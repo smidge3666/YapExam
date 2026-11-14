@@ -4,8 +4,9 @@ Here is the rewritten spec sheet. It switches the desktop shell to **Electron** 
 
 # SPM Practice Paper Grader — Master Spec Sheet
 
-**Version:** 3.0 · **Status:** Pre-build · **Audience:** Coding agents + human owner
+**Version:** 3.1 · **Status:** Phase 1 in build · **Audience:** Coding agents + human owner
 **Changelog vs 2.0:** Desktop shell changed from Tauri to Electron; Pi Durable adopted as the durable execution base; orchestrator reframed as a Pi Durable Harness configuration; voice path aligned to `pi-listen` (Deepgram); grading aligned to Pi's native Judge API; explicit pinning policy for the experimental Pi Durable API.
+**Changelog vs 3.0:** §4A added — package facts verified against `@earendil-works/pi-durable@1.5.2` during the Phase 1 spike, with every spec/package conflict recorded and the spec amended to match. Affected: §4 (storage + grading rows), §8 (Electron import note), §14 (Judge API), §20 (secret storage), §22 (rules 6 and 18). Details and evidence in `docs/pi-durable-recovery.md`.
 
 ---
 
@@ -68,12 +69,97 @@ Users are assumed to be on **budget laptops** — the app must remain responsive
 | UI framework | React + TypeScript | Portable and well-supported in Electron. |
 | PDF rendering | **PDF.js** with virtualized lazy rendering | IntersectionObserver + prefetch margin; canvases released off-viewport; render jobs cancelled on scroll. |
 | STT | **Deepgram** via `pi-listen` | Pi's voice package supports Deepgram streaming for hold-to-talk STT, with Deepgram recommended for live streaming. |
-| Durable substrate | **Pi Durable** (`@earendil-works/pi-durable`) | Provides Harness, Conversation, immutable Entries, Task checkpoints, Document store, and crash recovery in one commit stream. |
-| Grading primitive | **Pi native Judge API** | Typed bool / choice / score judgments against rubrics; model returns probabilities, not hard verdicts. |
-| Local storage | SQLite via Pi Durable's storage backend | The Harness opens one Session over one storage backend and serializes commits. |
+| Durable substrate | **Pi Durable** (`@earendil-works/pi-durable`) **+ `@earendil-works/chord`** | Provides Harness, Conversation, immutable Entries, Task checkpoints, Document store, and crash recovery in one commit stream. `chord` is a required host dependency: every Harness call takes a Chord `Context` (§4A.2). |
+| Grading primitive | **Pi native Judge API** — ⚠️ **not verified to exist** | Specified as typed bool / choice / score judgments against rubrics, returning probabilities. No such export exists in `pi-durable@1.5.2` or `pi-ai@1.5.2` (§4A.3). Phase 5 must resolve this before building. |
+| Local storage | SQLite via `openNodeSqliteStorage()` from `@earendil-works/pi-durable/storage/sqlite/node` | The Harness opens one Session over one storage backend and serializes commits. Built on Node's `node:sqlite`; requires **Node ≥ 22.19** and still emits an experimental warning (§4A.4). |
 | Model providers | User-configured (API key + base URL + discovery) | Per-role routing with thinking levels. |
 
 **Critical note on Pi Durable stability:** The package is **experimental** and its API can change without notice between releases. Pin the exact version in `package-lock.json`, and treat Pi Durable upgrades as deliberate migrations — rehearse storage recovery before upgrading.
+
+---
+
+## 4A. Verified Package Facts & Spec Conflicts
+
+Everything below was measured against the installed packages during the Phase 1 spike, not inferred
+from documentation. **Where this section and any other part of the spec disagree, this section wins**
+— it describes what the packages actually do. Evidence and reproduction steps live in
+`docs/pi-durable-recovery.md`.
+
+**Pinned versions:** `@earendil-works/pi-durable@1.5.2`, `@earendil-works/chord@1.5.2`,
+`@earendil-works/pi-ai@1.5.2` — all exact, no ranges.
+
+### 4A.1 React is transitively pinned
+
+`@earendil-works/chord@1.5.2` declares an *optional peer* on `react@19.3.0` **exactly**. The app
+must therefore pin `react` and `react-dom` to `19.3.0`. Any other React version produces `ERESOLVE`,
+and forcing past it nests a second `chord` copy under `pi-durable` — two copies means two incompatible
+`Context` types. `npm ls @earendil-works/chord` must show exactly one deduped 1.5.2.
+
+### 4A.2 Chord is a host dependency
+
+The spec never names `chord`, but every Harness call takes a `Context` from
+`@earendil-works/chord/context` (`BACKGROUND_CONTEXT` for non-cancellable work). It is a direct,
+exactly-pinned dependency, not a transitive detail.
+
+### 4A.3 The Judge API does not exist in the pinned packages
+
+Spec §14 specifies `Judge::evaluate` taking a `JudgmentRequest` with typed bool / choice / score
+questions and returning probabilities plus entropy-derived confidence. **No export named Judge,
+JudgmentRequest, or equivalent exists in `pi-durable@1.5.2` or `pi-ai@1.5.2`.** The grading section
+describes a primitive that is not present in the pinned dependencies.
+
+This is **not** resolved by stubbing. Phase 5 must either identify a real package and version that
+provides it (and pin that), or this spec must be rewritten around the grading primitive that actually
+exists. Until then, §14 is a specification of intent, not of an available API.
+
+### 4A.4 Documents require explicit semantics
+
+Spec §13 says Documents are "typed JSON records with revision history". In practice `defineDoc()`
+requires four declarations with **no defaults**, and refuses to compile without them:
+
+| Field | Values | Consequence |
+|---|---|---|
+| `scope` | `session` \| `conversation` \| `task` | Who owns the document's lifetime. |
+| `history` | `latest` \| `rewindable` | `rewindable` enables `snapshotAsOf()`; `latest` is cheaper. |
+| `fork` | `initial` \| `current` \| `asOf` | What a forked conversation starts with. |
+| `checkpointWhen` | `(value, ops, info) => boolean` | **Mandatory policy.** Returning `true` stores the change as a complete base, bounding replay. |
+
+Every application Document in this app declares all four explicitly and documents why.
+
+### 4A.5 The Electron import problem is CommonJS-only
+
+Spec §8 and rule §22.6 state that a static import of Pi Durable "fails during Electron startup".
+Measured on Electron 45.3.2 / Node 24.22.2:
+
+| Main entry | Import style | Result |
+|---|---|---|
+| `.mjs` (ESM) | static `import` | **works** |
+| `.mjs` (ESM) | dynamic `import()` | works |
+| `.cjs` (CommonJS) | `require("@earendil-works/pi-durable")` | root export resolves |
+| `.cjs` (CommonJS) | `require("@earendil-works/chord/context")` | **fails** — `ERR_PACKAGE_PATH_NOT_EXPORTED`; the `./context` subpath has no `require` condition |
+
+The real constraint is that CommonJS cannot reach `chord`'s subpath exports. The dynamic-import
+requirement is retained regardless (rule §22.6), because it also keeps the `node:sqlite`
+experimental warning off the startup path and provides a single seam for the pinned-version check and
+the Phase 8 upgrade rehearsal.
+
+### 4A.6 `safeStorage` is not always real encryption
+
+Spec §20 says keys are "encrypted at rest with the OS keychain". On Linux, Electron's `safeStorage`
+silently falls back to a `basic_text` backend when no keyring is available — a **hardcoded password**,
+which is obfuscation, not protection. The provider layer therefore reads
+`getSelectedStorageBackend()` at runtime and warns in the UI when it is `basic_text`, instead of
+claiming the key is protected.
+
+Electron 45 also deprecates the synchronous `safeStorage` API. The app uses
+`isAsyncEncryptionAvailable()`, `encryptStringAsync()`, and `decryptStringAsync()` exclusively, and
+honours the returned `shouldReEncrypt` flag so a rotated keyring key re-encrypts on next save.
+
+### 4A.7 One writer per storage
+
+Pi Durable documents "one process writes a storage at a time; there is no cross-process locking".
+SQLite file locks make a read-only second opener safe; JSONL does not. **One Electron main process per
+`userData` directory is an invariant**, enforced at startup rather than assumed.
 
 ---
 
@@ -206,7 +292,7 @@ Subjects/
 
 **Do not unify the two viewers into one shared state object.** They scroll independently.
 
-**Electron-specific note:** Keep Pi Durable's native dependencies out of the bundled CommonJS Main entry. The Pi adapter in Cherry Studio is loaded with `dynamic import()` because a static import fails during Electron startup. Apply the same pattern: load Pi Durable dynamically in the Electron main process.
+**Electron-specific note:** Load Pi Durable with `dynamic import()` in the Electron main process, as the Pi adapter in Cherry Studio does. The original rationale — "a static import fails during Electron startup" — was measured in Phase 1 and is only true for CommonJS entry points, and only for `chord` subpath exports (`ERR_PACKAGE_PATH_NOT_EXPORTED`); a static ESM import works (§4A.5). The dynamic-import boundary is retained anyway, and is the single module in main that references the package.
 
 ---
 
@@ -318,6 +404,9 @@ ERROR       ←── (any Task can settle as error; notification raised)
 ## 14. Grader — `agents/grader.md`
 
 **Scoring philosophy: keyword-exact.** The philosophy itself is defined in the schema; `grader.md` describes *how* to apply it.
+
+> ⚠️ **Unverified primitive.** §4A.3 records that no Judge API exists in the pinned packages. The
+description below is the intended contract; Phase 5 must confirm or replace it before implementing.
 
 **Grading primitive:** use Pi's **native Judge API** (`Judge::evaluate`). The Judge takes a `JudgmentRequest` containing **state** (the formatted written answer) and **questions** keyed by ID, each with rubric criteria:
 - **bool**: optional true/false rubric strings.
@@ -517,7 +606,7 @@ judge:
 
 **Judge API note:** The Judge does **not** select a model or add ambient credentials; the host must bind a Provider and StreamOptions before calling `Judge::evaluate`. The routing layer in this section is that binding.
 
-**Secrets:** encrypted at rest with the OS keychain. Never written to `agent-log.jsonl` (redacted as `sk-…REDACTED`).
+**Secrets:** encrypted at rest with the OS keychain via Electron `safeStorage` (async API only). Never written to `agent-log.jsonl` (redacted as `sk-…REDACTED`). The OS keychain is not guaranteed: on Linux without a keyring, `safeStorage` falls back to a `basic_text` backend that is obfuscation, not encryption. The provider screen reads `getSelectedStorageBackend()` and warns when that fallback is active rather than claiming the key is protected (§4A.6).
 
 **No default models shipped.** On first launch, the app prompts the user to add at least one provider before starting a session — otherwise the workspace is read-only.
 
@@ -550,7 +639,7 @@ judge:
 3. **Schema rules live in schema `.md` files only.** Never hardcode section names, length policies, language policies, or "SPM" behaviour in code.
 4. **Code that reads schemas is a generic interpreter.** It does not know what a "Bahagian" is — it only knows that a schema may define sections with policies.
 5. **Pin Pi Durable exactly.** The package is experimental and its API can change without notice between releases. Upgrade only after rehearsing storage recovery.
-6. **Load Pi Durable dynamically in the Electron main process.** A static import of its ESM-only native dependencies fails during Electron startup.
+6. **Load Pi Durable dynamically in the Electron main process, from exactly one module.** Measured cause of the original failure: CommonJS cannot reach `chord` subpath exports (`ERR_PACKAGE_PATH_NOT_EXPORTED`); static ESM import does work (§4A.5). The dynamic boundary is kept as the single seam for the pinned-version check and the upgrade rehearsal.
 7. **PDF viewer is virtualized.** IntersectionObserver, prefetch margin, canvas release, render-job cancellation. Test with 40-page paper.
 8. **Two PDF viewers are independent.** Do not share state.
 9. **Roman-numeral sub-parts group under their parent a/b/c box.**
@@ -562,6 +651,8 @@ judge:
 15. **Checker is a different provider family from grader by default.** Enforce at routing level, overridable by user.
 16. **API keys never appear in the agent log.** Redact at write time.
 17. **Do not infer exactly-once external effects from Pi Durable's durability guarantee.** Use idempotency keys where a write must not duplicate.
+18. **Verify a primitive exists before building on it.** The Judge API (§4A.3) and `pi-listen` are named in this spec but were not verified against a real package. Confirm the package, its version, and its API — and pin it — before writing code that depends on it. Never stub a primitive to make a phase look complete.
+19. **Record spec/package conflicts in §4A, not in chat.** If measurement contradicts the spec, amend the spec first, then build. `docs/pi-durable-recovery.md` holds the evidence.
 
 ---
 
@@ -572,6 +663,7 @@ Human review gates between phases.
 **Phase 1 — Electron shell + file explorer + provider setup.**
 Electron app skeleton (main + renderer), left panel (Subject → Session), subject settings, session creation with two PDFs. Provider configuration screen (base URL + API key + test connection + model discovery). Pi Durable dependency pinned and dynamically loaded in the main process.
 *Deliverable:* create a subject, add a provider, see its models listed.
+*Gate before Phase 2:* the spike in `docs/pi-durable-recovery.md` must pass (`node scripts/spike-gate.mjs`), and §4A must reflect the installed packages. Both are satisfied as of 3.1.
 
 **Phase 2 — PDF viewer (question paper only).**
 PDF.js virtualized infinite scroll, IntersectionObserver, canvas release, cancellation. Test with a 40-page paper on a modest laptop.
