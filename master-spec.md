@@ -1,0 +1,628 @@
+Here is the rewritten spec sheet. It switches the desktop shell to **Electron** and grounds the architecture in **Pi Durable** as the durable execution substrate, replacing the custom orchestrator state machine with Pi Durable's native Harness/Conversation/Task primitives.
+
+---
+
+# SPM Practice Paper Grader — Master Spec Sheet
+
+**Version:** 3.0 · **Status:** Pre-build · **Audience:** Coding agents + human owner
+**Changelog vs 2.0:** Desktop shell changed from Tauri to Electron; Pi Durable adopted as the durable execution base; orchestrator reframed as a Pi Durable Harness configuration; voice path aligned to `pi-listen` (Deepgram); grading aligned to Pi's native Judge API; explicit pinning policy for the experimental Pi Durable API.
+
+---
+
+## 1. Product Summary
+
+A desktop application for Malaysian SPM students to practise Paper 2 (science stream + Sejarah) by:
+1. Loading a real past-paper PDF and its answer-scheme PDF.
+2. Presenting the paper as an infinite-scroll view with each mark-bearing sub-part boxed.
+3. Letting the student answer **verbally** in BM or English (Deepgram via `pi-listen`).
+4. Formatting the spoken answer into a written answer in the subject's medium.
+5. Grading it against the scheme using **keyword-exact** logic (bolded/underlined scheme terms are mandatory near-exact matches) via Pi's native **Judge API**.
+6. Displaying a green/yellow/red overlay per sub-part with marks, keyword hits, and misses.
+
+The app is bilingual (Malay / English UI). **All grading rules, schemas, section policies, and role prompts live in editable Markdown files** — not hardcoded — so the same app can grade STPM, A-Levels, university coursework, or any rubric-based exam. Durable execution is provided by **Pi Durable**, not by a custom state machine.
+
+---
+
+## 2. Scope & Non-Goals
+
+**In scope**
+- Paper 2 only (structured + essay). Science stream subjects + Sejarah.
+- Two PDFs per session (question paper + answer scheme).
+- Voice-only answer input (transcription → written form).
+- Per-sub-part grading with rubric keyword anchoring.
+- Post-grading review overlay.
+- Subject-level settings including BM / DLP (English-medium) toggle.
+- Editable Markdown role files and grading schemas — the **only** place rules are defined.
+- Pluggable model providers (any OpenAI-compatible endpoint, or custom base URL + API key).
+- Agent log panel and error notifications.
+- Crash recovery via Pi Durable checkpoints.
+
+**Explicitly out of scope (v1)**
+- Paper 1 (objective), Paper 3 (practical).
+- Roman-numeral sub-parts (i, ii, iii) as separate answer units — grouped under their parent (a/b/c).
+- **Hardcoded length penalties anywhere in code.** Length policy is read from the schema `.md` file. Default SPM schema states that only Bahagian A carries limits; Bahagian B, C, and other sections do not.
+- Synchronisation between the scheme side panel and the current question.
+- Disagreement logging backend / analytics.
+- Retention policy (trial papers only; local storage).
+- Cost ceiling / budget mode (user picks models per role).
+- Mobile / web deployment (desktop only for v1).
+- **Exactly-once external side effects.** Pi Durable guarantees admitted work is recoverable, not that every external effect happens exactly once.
+
+---
+
+## 3. Target Users
+
+- **Primary:** SPM candidates in Form 4–5, science stream + Sejarah.
+- **Secondary:** DLP students answering science subjects in English.
+- **Tertiary:** STPM / A-Level / pre-university / university students — anyone who supplies their own schema and paper pair.
+
+Users are assumed to be on **budget laptops** — the app must remain responsive on modest hardware.
+
+---
+
+## 4. Tech Stack
+
+| Layer | Choice | Rationale |
+|---|---|---|
+| Desktop shell | **Electron** | Guaranteed PDF rendering consistency across Windows / macOS / Linux; no system-WebView variance. Trades ~200 MB idle footprint for predictable viewer behaviour on heterogeneous school hardware. Pi Durable has demonstrated desktop integration in Electron-based apps (Cherry Studio). |
+| UI framework | React + TypeScript | Portable and well-supported in Electron. |
+| PDF rendering | **PDF.js** with virtualized lazy rendering | IntersectionObserver + prefetch margin; canvases released off-viewport; render jobs cancelled on scroll. |
+| STT | **Deepgram** via `pi-listen` | Pi's voice package supports Deepgram streaming for hold-to-talk STT, with Deepgram recommended for live streaming. |
+| Durable substrate | **Pi Durable** (`@earendil-works/pi-durable`) | Provides Harness, Conversation, immutable Entries, Task checkpoints, Document store, and crash recovery in one commit stream. |
+| Grading primitive | **Pi native Judge API** | Typed bool / choice / score judgments against rubrics; model returns probabilities, not hard verdicts. |
+| Local storage | SQLite via Pi Durable's storage backend | The Harness opens one Session over one storage backend and serializes commits. |
+| Model providers | User-configured (API key + base URL + discovery) | Per-role routing with thinking levels. |
+
+**Critical note on Pi Durable stability:** The package is **experimental** and its API can change without notice between releases. Pin the exact version in `package-lock.json`, and treat Pi Durable upgrades as deliberate migrations — rehearse storage recovery before upgrading.
+
+---
+
+## 5. High-Level Architecture
+
+```
+┌───────────────────────────────────────────────────────────────┐
+│                        Electron Desktop Shell                  │
+│                                                                │
+│  ┌─────────────┐  ┌──────────────────────────┐  ┌──────────┐ │
+│  │  Left panel │  │  Infinite-scroll PDF view │  │ Scheme   │ │
+│  │  Subject /  │  │  (question paper)         │  │ panel    │ │
+│  │  Session    │  │  + box overlays            │  │ (toggle) │ │
+│  │  explorer   │  │  + answer input per box    │  │          │ │
+│  │             │  │                           │  │ ┌──────┐ │ │
+│  │             │  │                           │  │ │Agent │ │ │
+│  │             │  │                           │  │ │log   │ │ │
+│  │             │  │                           │  │ │panel │ │ │
+│  │             │  │                           │  │ └──────┘ │ │
+│  └─────────────┘  └──────────────────────────┘  └──────────┘ │
+│                                                                │
+│  ┌──────────────────────────────────────────────────────────┐ │
+│  │  Pi Durable Harness (one Session per active paper)       │ │
+│  │  - serializes commits, schedules Tasks                    │ │
+│  │  - Conversation holds immutable transcript Entries        │ │
+│  │  - Documents hold scheme, answers, grades (versioned)    │ │
+│  │  - recovery resumes from last committed checkpoint        │ │
+│  └──────────────────────────────────────────────────────────┘ │
+│           │              │             │            │          │
+│      ┌────▼──┐      ┌────▼────┐   ┌────▼───┐   ┌───▼────┐   │
+│      │Vision │      │Formatter│   │Grader  │   │Checker │   │
+│      │ Task  │      │ Task    │   │ Task   │   │ Task   │   │
+│      └───────┘      └─────────┘   └────────┘   └────────┘   │
+│       reads          reads          reads        reads       │
+│       vision.md      formatter.md   grader.md    checker.md  │
+│                                                                │
+│  ┌──────────────────────────────────────────────────────────┐ │
+│  │  Notifications (toasts) — errors, warnings, agent flags   │ │
+│  └──────────────────────────────────────────────────────────┘ │
+└───────────────────────────────────────────────────────────────┘
+```
+
+**Architectural shift from 2.0:** The deterministic orchestrator state machine is **replaced by Pi Durable's Harness**. The Harness opens one Session over one storage backend, serializes commits, and schedules Tasks. Each worker (Vision, Formatter, Grader, Checker) is a **Task phase** inside Pi Durable, not a separate process the orchestrator drives. Recovery is automatic: if the process dies mid-turn, reopening the storage picks the work up where it stopped. No custom checkpoint mechanism is built.
+
+**Important boundary:** Pi Durable does **not** replace a model-selection layer or provider adapter. The Harness needs models, execution environments, external idempotency, and client policy supplied by the host. Those are the responsibility of the Electron app and the model-provider configuration layer (§20).
+
+---
+
+## 6. Directory Structure
+
+```
+/harness
+  /agents
+    vision.md
+    formatter.md
+    grader.md
+    checker.md
+  /schemas
+    spm-science.md
+    spm-sejarah.md
+    stpm-science.md         ← example, user-editable
+    a-level-science.md      ← example, user-editable
+    generic-keyword.md      ← fallback for any rubric-based exam
+    /custom                 ← user-created schemas live here
+  /docs
+    architecture.md
+    rubric-schema.md
+    session-model.md
+    model-providers.md
+    pi-durable-recovery.md  ← recovery rehearsal notes and pinned version
+  /src
+    /app                    ← Electron main + renderer
+    /durable                ← Pi Durable Harness configuration
+    /pdf                    ← PDF.js viewer components
+    /agents                 ← LLM client adapters, one per role
+    /models                 ← provider registry, discovery, routing
+    /notifications          ← toast system
+```
+
+Every rule that could vary by exam board, subject, or level lives in a `.md` file under `/schemas/`. Code that reads these files is a **generic interpreter** — it does not know what "Bahagian A" is, only that the schema defines a section named `A` with certain policies.
+
+---
+
+## 7. File Explorer & Session Model
+
+**Left panel (persistent):** a two-level folder tree.
+
+```
+Subjects/
+  Biology (SPM)/
+    Settings (medium: BM | DLP, schema: spm-science.md)
+    Sessions/
+      2023 Trial Paper 2/
+        question.pdf
+        scheme.pdf
+        responses/   ← per-question transcripts + grades (Pi Durable Documents)
+        agent-log.jsonl
+  Chemistry (STPM)/
+    Settings (medium: EN, schema: stpm-science.md)
+    Sessions/
+      ...
+```
+
+**Subject-level settings:**
+- Medium: **BM** or **DLP (English)**.
+- Active schema selection (any `.md` file in `/schemas/`).
+- Per-role model + thinking level (can inherit from global defaults, §20).
+
+**Session creation:** user creates a session under a subject, drops in two PDFs. If the two PDFs cannot be paired, surface a **notification** (non-blocking); allow the session to proceed with known limitations.
+
+**Session state is a Pi Durable Session.** Opening a session opens a Harness over the session's storage backend. The session survives crash because Pi Durable commits conversation entries, task checkpoints, and application documents to one commit stream before anything is shown.
+
+**Recovery rehearsal:** Before shipping any Pi Durable upgrade, kill the process mid-grading and confirm the session resumes at the correct task phase with the rubric and the student's answer intact. This is mandatory per the Pi Durable documentation.
+
+---
+
+## 8. PDF Viewer Requirements
+
+**Highest-risk component. Build explicitly, not by default.**
+
+- PDF.js virtualized infinite scroll.
+- `IntersectionObserver` with generous prefetch margin (~600–800px).
+- Canvases released once a page leaves viewport.
+- Render jobs **cancelled** when the user scrolls away mid-render.
+- Test with a **40-page paper**, not a 3-page sample.
+
+**Two viewer instances:**
+1. **Question paper** (centre) — always mounted.
+2. **Answer scheme** (right side) — mounted on demand, toggled from a top-left button.
+
+**Do not unify the two viewers into one shared state object.** They scroll independently.
+
+**Electron-specific note:** Keep Pi Durable's native dependencies out of the bundled CommonJS Main entry. The Pi adapter in Cherry Studio is loaded with `dynamic import()` because a static import fails during Electron startup. Apply the same pattern: load Pi Durable dynamically in the Electron main process.
+
+---
+
+## 9. Question Segmentation & Boxes
+
+**Vision Task** returns structured question blocks with:
+- Bounding box coordinates (for overlay rendering).
+- Question number (e.g., `1(a)`, `2(b)(i)`) — display sub-parts a, b, c as separate boxes. **Roman numerals (i, ii, iii) group under their parent, not separate answer units.**
+- Mark allocation per box.
+- Associated stimulus reference (diagram / passage).
+- **Section tag** (see below).
+
+**Section tagging.** Every question block must be tagged with its paper section identifier (the heading text as printed: "Bahagian A", "Bahagian B", "Section A", "Paper 2 Part I", etc.). The vision agent extracts the raw heading; the **meaning** of each section is defined in the active schema `.md` file, not in code.
+
+- If section headers cannot be reliably identified, tag as `unspecified`.
+- The section tag is carried through to the grader and overlay.
+- Section-derived policies (length limits, matching strictness, mark ceilings) are **looked up from the schema at grading time** — never hardcoded.
+
+**Pre-grading overlay:** a subtle box drawn around each mark-bearing sub-part. Clicking a box focuses the answer input.
+
+**Failure modes:**
+- Vision cannot confidently transcribe a diagram → emits placeholder (§10).
+- Question/scheme alignment drifts → best-effort alignment + visible **notification flag** near the affected box; accept alternative answers where listed.
+
+---
+
+## 10. Vision Agent — `agents/vision.md`
+
+**Job:** transcribe the question PDF and scheme PDF faithfully. Do **not** interpret content.
+
+**Required output contract:**
+- Markdown with `<u>…</u>` for every underlined span and `<b>…</b>` for every bolded span in the scheme. **These formatting markers are the grading anchors.**
+- For diagrams that cannot be structurally transcribed: emit a `<figure id="…">` placeholder rather than guessing.
+- Preserve numbering exactly as printed.
+- Preserve mark allocations inline, e.g., `[3]`.
+- Preserve **section headings verbatim** so downstream code can tag sections and look up policies from the schema.
+
+**Model quality note:** "smart" here means **best document-vision model available**, not the strongest reasoning model.
+
+**Boundary of responsibility:** transcribe, don't interpret. Interpretation belongs to the grader.
+
+---
+
+## 11. Voice Answer Flow
+
+**One question at a time.**
+
+1. Student taps a boxed sub-part → recording starts.
+2. **Deepgram** via `pi-listen` returns transcript with language tags per segment. Pi's voice package supports Deepgram streaming for hold-to-talk STT and is the recommended backend for live streaming.
+3. Transcript appears in the answer box. Student can:
+   - **Send** → proceeds to normalization + grading.
+   - **Normalize** → formatter runs, filler words removed, sentence boundaries restored.
+4. Optional confirmation step: student reviews the transcript before grading.
+
+**Length limits are schema-driven.** In the default SPM schemas, only Bahagian A carries limits; Bahagian B, C, and other sections have none. In other schemas (STPM, A-Levels, generic), the user defines which sections have limits — or none at all. The app never warns about rambling unless the active schema's policy for that section says a limit applies.
+
+---
+
+## 12. Language Handling — `agents/formatter.md`
+
+**Normalization runs after transcription, before grading.** Formatter:
+- Removes filler words and repeated tokens.
+- Restores punctuation and sentence boundaries.
+- **Normalizes the answer to the subject's medium** (BM subject → BM output; DLP subject → EN output).
+- Preserves substantive content — never paraphrases content, only cleans structure.
+
+**Language warning — three tiers, driven by thresholds in code:**
+
+| Condition | UI signal | Behaviour |
+|---|---|---|
+| Answer medium matches subject medium | No indicator | Continue |
+| A few words of the other language mixed in | **Orange bar:** "Don't mix languages" | Continue, format, grade |
+| Answer is entirely in the wrong language | **Red warning** with re-record prompt | Warn loudly; student chooses re-record or proceed |
+
+**Language-policy specifics live in the schema `.md`** — including whether BM is always allowed (true for SPM), whether English technical terms in BM subjects count as mixing (false for SPM science), and whether DLP accepts both BM and EN (true). Changing exam board = editing the schema.
+
+---
+
+## 13. Grading Pipeline — Pi Durable Harness
+
+**The pipeline is a Pi Durable Harness, not a custom state machine.** The Harness opens one Session per active paper, serializes commits, and schedules Tasks. Each stage below is a Task phase:
+
+```
+INGEST      → vision transcribes paper + scheme (Vision Task)
+SEGMENT     → question blocks + boxes + section tags (Vision Task, same commit)
+READY       → student picks a box (client state)
+ANSWER      → audio recorded → transcript (client state, committed)
+FORMAT      → formatter runs (Formatter Task)
+GRADE       → grader produces judgment (Grader Task)
+CHECK       → checker audits grader (Checker Task)
+OVERLAY     → result surfaced to student (client reads committed Document)
+REOPEN_GRADE ←── (if checker flags an exact-match violation; new Grader Task)
+ERROR       ←── (any Task can settle as error; notification raised)
+```
+
+**How Pi Durable handles each of these:**
+
+- **Conversation Entries are immutable.** The student's transcript, the formatter's output, the grader's judgment, and the checker's flags are all Entries in the conversation. They are never mutated.
+- **Documents hold the scheme, answers, and grades.** Documents are typed JSON records with revision history. The original rubric and the original answer are never mutated.
+- **Tasks are checkpointed.** If the process dies mid-grading, reopening the storage picks the work up where it stopped.
+- **Replay safety is explicit.** Each tool call's replay policy is committed before execution. External side effects must supply idempotency keys where exactly-once behaviour matters. For grading, writes to the grading Document should be marked safe to replay only if the write is idempotent; otherwise an interrupted grader Task settles as an error result the model reads on its next turn.
+
+**What the Harness does *not* do:** It does not select models, add ambient credentials, retry, or fail over. The host (Electron app + model-provider layer) supplies the model binding, execution environment, and client policy.
+
+**Every Task transition and output is logged to `agent-log.jsonl`** (§18) — no exceptions.
+
+---
+
+## 14. Grader — `agents/grader.md`
+
+**Scoring philosophy: keyword-exact.** The philosophy itself is defined in the schema; `grader.md` describes *how* to apply it.
+
+**Grading primitive:** use Pi's **native Judge API** (`Judge::evaluate`). The Judge takes a `JudgmentRequest` containing **state** (the formatted written answer) and **questions** keyed by ID, each with rubric criteria:
+- **bool**: optional true/false rubric strings.
+- **choice**: 2–16 labels mapped to rubric text.
+- **score**: 2–16 ordered rubric strings, lowest first.
+
+The model returns **probabilities**, not a hard verdict. Score answers contain the weighted zero-based level index and confidence (one minus normalized entropy). This gives you a probabilistically grounded grade, not just "3/5".
+
+**For each mark-bearing sub-part:**
+1. Read the section tag; look up the section's policy from the active schema.
+2. Extract keyword anchors from the rubric — underlined/bolded spans are **mandatory near-exact** matches.
+3. Build a Judge `JudgmentRequest` per sub-part, with one question per mark-bearing criterion (or one score question per sub-part, depending on rubric granularity).
+4. Call `Judge::evaluate`. Do **not** select the model inside the Judge — the Judge does not select a model, add ambient credentials, retry, or fail over. Model selection is handled by the host routing layer (§20).
+5. Apply alternative answers verbatim from the scheme.
+6. Apply length penalty **only if the active schema's policy for this section specifies one and the scheme states a limit**. Never invent one.
+
+**Hard rules in `grader.md`:**
+- Do **not** invent rubric clauses.
+- Do **not** apply a length penalty to a section the schema marks as unlimited.
+- If a vision placeholder for a diagram exists and grading depends on it, request the original image before finalising.
+- Return, per sub-part: marks awarded / total, keyword hits (list), keyword misses (list), confidence, evidence spans, and **which section policy was applied**.
+- **Confidence is a model estimate, not calibrated accuracy** — surface it alongside the score, especially for high-stakes feedback.
+
+**Model note:** needs rubric discipline, not raw intelligence. The Judge API is stateless and tool-free, so the grader model is invoked through the host's provider binding, not through a general agent loop.
+
+---
+
+## 15. Checker — `agents/checker.md`
+
+**Job:** audit the grader; do not re-grade.
+
+**Checks:**
+- Mark awarded for semantic-only match where rubric required near-exact?
+- Mark awarded for blank/off-topic answer?
+- Explicit alternative answer ignored?
+- Length penalty applied to an unlimited section?
+- Rubric clauses skipped?
+- Judge confidence suspiciously high or low relative to evidence?
+
+**Output:** list of flagged discrepancies with confidence per flag. The Harness escalates high-confidence flags back to the Grader as a new Task with evidence attached.
+
+**Model note:** **smartest model in the pipeline, different provider family from the grader.** Weak checkers produce noisy scores; the whole value of this agent is catching what the grader cannot see.
+
+---
+
+## 16. Grading Schemas — Fully Modular
+
+Schemas are **plain Markdown files** in `/harness/schemas/`. The user selects one per subject, and can create/edit their own in `/schemas/custom/`.
+
+**A schema `.md` file must define (machine-readable YAML frontmatter + prose body):**
+
+```yaml
+---
+schema_id: spm-science
+display_name: "SPM Science (Paper 2)"
+regions: ["MY"]
+levels: ["SPM"]
+mediums: ["BM", "DLP"]
+sections:
+  - id: A
+    heading_pattern: "Bahagian A"
+    length_limit: "per_scheme"
+    matching: "keyword_exact_or_near"
+  - id: B
+    heading_pattern: "Bahagian B"
+    length_limit: none
+    matching: "keyword_exact_or_near"
+  - id: C
+    heading_pattern: "Bahagian C"
+    length_limit: none
+    matching: "keyword_exact_or_near"
+language:
+  bm_always_allowed: true
+  technical_terms_exempt: true
+  dlp_accepts_bm_and_en: true
+matching_policy:
+  bold_underline: required_near_exact
+  synonyms: no_mark
+  alternatives: as_listed_in_scheme
+diagram_policy:
+  placeholder_behaviour: grader_requests_image
+judge:
+  state_is_formatted_answer: true
+  question_type_per_criterion: "score"  # or "bool" / "choice"
+---
+# SPM Science Grading Rules
+(prose describing nuance, examples, edge cases — quoted into the grader/checker prompts)
+```
+
+**Provided schemas (editable by user):**
+- `spm-science.md` — SPM science stream, BM or DLP.
+- `spm-sejarah.md` — SPM Sejarah.
+- `stpm-science.md` — example for STPM.
+- `a-level-science.md` — example for A-Levels.
+- `generic-keyword.md` — fallback; user-supplied rubric is the only source of truth.
+
+**Rules for coding agents:**
+- Code **reads** the YAML frontmatter and **quotes** the prose body into the grader/checker prompts.
+- Code **never** hardcodes the word "Bahagian A", never hardcodes a length policy, never hardcodes "SPM" behaviour. If the active schema has no such concept, the app simply does not apply it.
+- Editing a schema `.md` changes grading behaviour on the next invocation — no rebuild required.
+
+---
+
+## 17. Post-Grading UI
+
+**Same infinite-scroll question paper view**, with results overlay:
+
+- Each sub-part box coloured **green** (full marks), **yellow** (partial), **red** (zero).
+- Click a box → expand panel showing:
+  - Marks awarded / total.
+  - Student's normalized answer.
+  - Keyword hits (green) and misses (red), with scheme's exact expected term.
+  - Checker flags (if any).
+  - Judge confidence.
+  - Model answer derived from the scheme.
+  - The section policy that was applied (e.g., "no length limit — Bahagian B").
+
+**No sync between scheme side panel and current question** (student scrolls the side panel themselves).
+
+---
+
+## 18. Agent Log Panel
+
+**Located in the right side panel, next to the answers button.** Toggleable, collapsible, always available (not just post-grading).
+
+**Shows, per Task phase:**
+- Worker name (Vision / Formatter / Grader / Checker).
+- Timestamp, duration, model used, thinking level.
+- **Input summary** (what the worker received — truncated, expandable).
+- **Thinking / reasoning trace** (if the model returns one; rendered as collapsible block).
+- **Output** (full structured output, expandable).
+- Judge probabilities and confidence (for Grader Task).
+- Token counts (in / out / thinking).
+- Task phase status (running / committed / settled-as-error / reopened).
+- Errors and retries with stack trace if available.
+
+**Purpose:** if the grader or checker behaves unexpectedly, the student can inspect exactly what each worker saw and produced — without needing developer tools. Pi Durable's Task phase telemetry (submission and task-phase spans, including tool identity and committed-entry events) is bridged to this panel.
+
+**Storage:** append-only `agent-log.jsonl` per session. Survives crash. Exportable as JSON for debugging. The panel reads from this file; the file is the source of truth.
+
+---
+
+## 19. Notifications
+
+**Toast-style notifications, top-right, dismissible.** Non-modal so they never block the student's flow.
+
+**Triggers:**
+- API errors (401, 429, 5xx) — with retry action.
+- Model discovery failure (bad base URL / key).
+- STT failures (Deepgram unreachable, quota).
+- Vision low-confidence transcript (with "review" action).
+- Question/scheme alignment drift (yellow flag).
+- Schema parse errors (invalid YAML).
+- Checker flagged a probable grading error (info-level).
+- **Pi Durable Task settled as error after a crash** (with "inspect log" action).
+- File write failures, disk-full.
+
+**Severity levels:** `info`, `warning`, `error`. Warning and error are also appended to the agent log so they are not lost when the toast dismisses.
+
+**Batch/deduplicate:** identical notifications within 5 seconds collapse into one with a count.
+
+---
+
+## 20. Model Provider Configuration
+
+**Fully user-configurable. No provider is hardcoded.**
+
+**Provider setup screen:**
+- **Base URL** (OpenAI-compatible endpoint; e.g., `https://api.openai.com/v1`, `https://openrouter.ai/api/v1`, local `http://localhost:11434/v1`, custom corporate endpoint).
+- **API key** (stored encrypted at rest; never logged; redacted in agent log).
+- **Provider label** (user-chosen, e.g., "OpenRouter", "Local Ollama").
+- **Test connection** button → runs `/v1/models` (or equivalent discovery call) and shows the list.
+
+**Model discovery:**
+- On provider save, fetch available models via the discovery endpoint.
+- Show them in a dropdown, with context length and modality metadata when the endpoint exposes it.
+- Users can also **paste a model ID manually** if the endpoint does not list it.
+
+**Per-role routing** (vision / formatter / grader / checker):
+
+| Field | Options |
+|---|---|
+| Provider | Any configured provider |
+| Model | Any model from that provider's discovery (or manually typed) |
+| Thinking level | **Preset** (off / low / medium / high — mapped per provider) **or Custom** (e.g., Anthropic budget tokens, OpenAI reasoning effort string, or "provider-specific: `{...}`" JSON field) |
+| Temperature | Optional; default per role |
+| Max output tokens | Optional |
+
+**Default routing table** (user can override):
+
+| Role | Intelligence rank | Default character | Notes |
+|---|---|---|---|
+| **Checker** | 1 (smartest) | Frontier **reasoning** model, **different provider family from grader** | Catches grader blind spots. |
+| **Vision** | 2 | Best document-vision model on the selected provider | Benchmark on scanned exam papers. |
+| **Grader** | 3 | Strong instruction-follower, mid-to-upper tier | Rubric discipline beats raw intelligence. |
+| **Formatter** | 4 (least) | Efficient model | Normalisation is lower-cognitive-load. |
+
+**Judge API note:** The Judge does **not** select a model or add ambient credentials; the host must bind a Provider and StreamOptions before calling `Judge::evaluate`. The routing layer in this section is that binding.
+
+**Secrets:** encrypted at rest with the OS keychain. Never written to `agent-log.jsonl` (redacted as `sk-…REDACTED`).
+
+**No default models shipped.** On first launch, the app prompts the user to add at least one provider before starting a session — otherwise the workspace is read-only.
+
+---
+
+## 21. Failure Modes & Recovery
+
+| Failure | Recovery |
+|---|---|
+| Vision misreads a diagram | Placeholder emitted; grader requests original image; notification raised |
+| Question/scheme alignment drifts | Best-effort alignment + yellow flag notification |
+| STT quality low | Optional confirmation step; re-record |
+| Student mixes languages | Orange warning; continue |
+| Student uses wrong language entirely | Red warning; student chooses re-record or proceed |
+| Grader awards semantic-only match | Checker flags → Harness reopens Grader with evidence |
+| Grader applies length penalty to unlimited section | Checker flags; Grader reopened; notification raised |
+| Process killed mid-grading | Pi Durable reopens storage and resumes at the last committed Task checkpoint |
+| Pi Durable Task settles as error after crash | Notification with "inspect log"; student can re-run the Task or accept partial result |
+| User edits a role or schema `.md` mid-session | Takes effect on next Task invocation (fresh read) |
+| Provider/API error | Notification with retry; error logged to agent log |
+| Invalid schema YAML | Notification; session blocked until fixed; existing session state preserved |
+| Pi Durable upgrade changes storage format | Roll forward only — rolling back may leave conversations unreadable |
+
+---
+
+## 22. Non-Negotiable Rules (for Coding Agents)
+
+1. **Durable execution is Pi Durable's Harness, not a custom state machine.** Each worker is a Task phase inside the Harness.
+2. **Role prompts live in Markdown files only.** Never inline into TypeScript.
+3. **Schema rules live in schema `.md` files only.** Never hardcode section names, length policies, language policies, or "SPM" behaviour in code.
+4. **Code that reads schemas is a generic interpreter.** It does not know what a "Bahagian" is — it only knows that a schema may define sections with policies.
+5. **Pin Pi Durable exactly.** The package is experimental and its API can change without notice between releases. Upgrade only after rehearsing storage recovery.
+6. **Load Pi Durable dynamically in the Electron main process.** A static import of its ESM-only native dependencies fails during Electron startup.
+7. **PDF viewer is virtualized.** IntersectionObserver, prefetch margin, canvas release, render-job cancellation. Test with 40-page paper.
+8. **Two PDF viewers are independent.** Do not share state.
+9. **Roman-numeral sub-parts group under their parent a/b/c box.**
+10. **`<b>` and `<u>` markers survive vision transcription.** They are the keyword anchors.
+11. **Length policy is read from the active schema per section.** The default SPM schema states only Bahagian A carries limits; other schemas may differ. The code has no opinion.
+12. **No default model hardcoded.** User must configure at least one provider before sessions can run.
+13. **Every Task phase and output is logged to `agent-log.jsonl`.** No silent worker invocations.
+14. **Every error surfaces as a notification AND is logged.** No swallowed exceptions.
+15. **Checker is a different provider family from grader by default.** Enforce at routing level, overridable by user.
+16. **API keys never appear in the agent log.** Redact at write time.
+17. **Do not infer exactly-once external effects from Pi Durable's durability guarantee.** Use idempotency keys where a write must not duplicate.
+
+---
+
+## 23. Phased Build Plan
+
+Human review gates between phases.
+
+**Phase 1 — Electron shell + file explorer + provider setup.**
+Electron app skeleton (main + renderer), left panel (Subject → Session), subject settings, session creation with two PDFs. Provider configuration screen (base URL + API key + test connection + model discovery). Pi Durable dependency pinned and dynamically loaded in the main process.
+*Deliverable:* create a subject, add a provider, see its models listed.
+
+**Phase 2 — PDF viewer (question paper only).**
+PDF.js virtualized infinite scroll, IntersectionObserver, canvas release, cancellation. Test with a 40-page paper on a modest laptop.
+*Deliverable:* 40-page paper scrolls smoothly; memory bounded.
+
+**Phase 3 — Pi Durable Harness + Vision Task + section tagging.**
+Open a Harness per session. Vision Task transcribes both PDFs, returns structured blocks with bounding boxes, mark allocations, section tags. Overlay renders boxes; roman numerals grouped. Schema is parsed and section policies are attached to boxes.
+*Deliverable:* every mark-bearing sub-part boxed; section tags correct on a real SPM paper; session survives a process kill mid-vision.
+
+**Phase 4 — Answer loop + notifications.**
+Mic capture via `pi-listen` → Deepgram → transcript in box → optional Normalize → Send. Language warning bar (orange / red) driven by schema policy. Notification system wired in for STT and API errors.
+*Deliverable:* answer five sub-parts by voice; transcripts appear; warnings fire per schema.
+
+**Phase 5 — Grading Task + Checker Task + agent log.**
+Formatter Task, Grader Task using Pi's Judge API, Checker Task. Judge `JudgmentRequest` built per sub-part from the schema's rubric mapping. Model routing table. Agent log panel + `agent-log.jsonl` written for every Task.
+*Deliverable:* a fully answered paper produces per-sub-part scores with Judge probabilities, keyword evidence, and checker flags — inspectable in the log.
+
+**Phase 6 — Scheme side panel + post-grading overlay.**
+Reuse virtualized viewer for scheme panel (toggle from top-left). Post-grading overlay with green/yellow/red boxes and expandable detail.
+*Deliverable:* full end-to-end flow on a real trial paper.
+
+**Phase 7 — Schema polish + non-SPM support.**
+Finalise all schemas (`spm-science`, `spm-sejarah`, `stpm-science`, `a-level-science`, `generic-keyword`); user can edit any `.md` and see behaviour change. Test with a non-SPM paper + custom schema.
+*Deliverable:* swap `spm-science.md` for `generic-keyword.md` and grade a non-SPM rubric successfully.
+
+**Phase 8 — Hardening + recovery rehearsal.**
+Crash recovery rehearsal (kill mid-grading, confirm resume), key encryption, dedupe notifications, log export, memory profiling on 40-page session. Document the pinned Pi Durable version and upgrade procedure.
+*Deliverable:* survives process kill mid-grading; restart resumes at last committed Task checkpoint.
+
+---
+
+## 24. Acceptance Criteria (v1)
+
+- A trial SPM Paper 2 (science + Sejarah) can be loaded end-to-end from two PDFs.
+- Every mark-bearing sub-part (a/b/c) has a box; roman-numeral sub-parts are grouped.
+- The student can answer each box by voice in BM, EN, or mixed.
+- Language warnings fire correctly per the active schema (orange mixed / red wrong-language / no warning for BM).
+- Formatting normalizes filler and preserves content.
+- Grading uses Pi's Judge API and awards marks only for exact/near-exact keyword matches and explicit alternatives.
+- **Length penalty is applied only to sections whose schema policy specifies a limit. Bahagian B, C, and other unlimited sections in the SPM schema never receive a length penalty.**
+- Checker flags semantic-only matches; flagged cases reopen the Grader Task.
+- Post-grading overlay shows green/yellow/red per box, clickable for detail.
+- Every role's behaviour changes when its MD file is edited.
+- Every schema change (including length policy) changes grading behaviour without rebuild.
+- User can add a provider with base URL + API key, discover models, and assign models + thinking levels per role.
+- Errors surface as notifications and are logged in `agent-log.jsonl`.
+- Agent log panel shows input, thinking, output, Judge probabilities, tokens, and errors per Task.
+- The app remains responsive on a modest laptop with a 40-page paper loaded.
+- The session survives a process kill mid-grading and resumes at the last committed Task checkpoint.
+- Swapping to `generic-keyword.md` lets the app grade a non-SPM rubric-based paper.
+
+---
+
+**End of spec.** This document is the input to the build. If a decision turns out wrong mid-build, edit this file *first*, then re-run the affected phase — not the other way around. **Any rule that a user might reasonably want to change for STPM, A-Levels, or a university course belongs in a `.md` file, not in the spec and not in code.** The pinned Pi Durable version and recovery rehearsal notes belong in `docs/pi-durable-recovery.md` and must be updated before any upgrade.
