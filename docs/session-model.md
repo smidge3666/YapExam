@@ -54,7 +54,7 @@ UI shows an unassigned role as a gap, not as a silent fallback.
   "createdAt": "2026-11-14T05:00:00.000Z",
   "questionPdf": { "fileName": "question.pdf", "bytes": 1843200, "sha256": "…" },
   "schemePdf":   { "fileName": "scheme.pdf",   "bytes": 921600,  "sha256": "…" },
-  "pairing": "paired",          // "paired" | "unpaired" | "unknown"
+  "pairing": "paired",          // "paired" | "suspicious" | "unknown"
   "pairingNote": null
 }
 ```
@@ -69,17 +69,24 @@ Spec §7 requires a non-blocking notification when the two PDFs cannot be paired
 and requires the session to proceed anyway. Phase 1 has no vision model, so
 pairing is judged from filenames and PDF structure only.
 
+**The user assigns the slots; the heuristic only verifies.** Each PDF is imported
+into an explicit slot — `question` or `scheme` — chosen by the user. The app
+never guesses which file is which, because a wrong guess is invisible to the
+user and poisons every downstream phase. The heuristic compares the *content*
+of the two slots against the user's labels.
+
 | Signal | Reading |
 |---|---|
-| Filename mentions scheme/answer/markah/skema/jawapan | likely the scheme |
-| Filename mentions question/paper/soalan/kertas | likely the question |
-| Both files identify the same way | `unpaired` — the two PDFs are probably the same document |
-| Neither file identifies | `unknown` |
-| Both identify, and differently | `paired` |
+| Filename mentions scheme/answer/markah/skema/jawapan | likely a scheme |
+| Filename mentions question/paper/soalan/kertas | likely a question |
+| Slot contents agree with the user's labels | `paired` |
+| Slot contents contradict the user's labels | `suspicious` — warning toast |
+| Neither file identifies | `unknown` — yellow note, session opens |
 
-`unknown` is a first-class outcome, not a failure. The UI shows a yellow
-"couldn't verify" note and the session opens. Only `unpaired` — where the
-filenames actively contradict each other — raises a warning toast.
+`suspicious` is the only outcome that raises a warning, because it is the only
+one where the user's explicit choice looks wrong. `unknown` is a first-class
+outcome, not a failure: the session opens normally with a note that pairing
+could not be verified.
 
 **This heuristic is a placeholder for Phase 3**, where the Vision Task reads
 both documents and can compare actual content. It is deliberately conservative
@@ -89,13 +96,15 @@ because a wrong `paired` verdict is worse than an honest `unknown`.
 
 Both PDFs are checked before any copy:
 
-1. Extension is `.pdf` (case-insensitive).
-2. Size is > 0 and < 200 MB.
-3. The first 5 bytes are `%PDF-`.
-4. The two paths are different files (same inode → rejected).
+1. Exactly two imports, one per slot, no duplicates and no missing slot.
+2. Extension is `.pdf` (case-insensitive).
+3. Size is > 0 and < 200 MB.
+4. The first 5 bytes are `%PDF-`.
+5. The two paths are different files (same inode → rejected).
 
 A failure returns a specific error code (`E_NOT_A_PDF`, `E_PDF_TOO_LARGE`,
-`E_SAME_FILE`) rather than a generic message, so the toast can say what to fix.
+`E_SAME_FILE`, `E_SLOT_MISSING`, `E_SLOT_DUPLICATE`) rather than a generic
+message, so the toast can say what to fix.
 
 ## Copy semantics
 
@@ -110,8 +119,12 @@ A failure returns a specific error code (`E_NOT_A_PDF`, `E_PDF_TOO_LARGE`,
 
 ## Deletion
 
+Deletion is immediate and unconfirmed (spec §7):
+
 - `session:delete` removes the session folder recursively.
-- `subject:delete` is **refused** while the subject holds any session. Deleting a
-  subject with sessions is a destructive act that deserves an explicit
-  two-step UI, and Phase 1 does not have one. The error is
-  `E_SUBJECT_NOT_EMPTY` with the session count.
+- `subject:delete` removes the subject folder and every session in it.
+- No confirmation dialog, no refusal while sessions exist. The session folder is
+  self-contained, so nothing outside it is affected.
+- The UI makes the consequence legible *before* the click (the delete control
+  names what will be removed, e.g. "Delete Biology (SPM) — 3 sessions"), but does
+  not interrupt with a modal afterwards.

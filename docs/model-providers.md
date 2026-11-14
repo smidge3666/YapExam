@@ -27,6 +27,12 @@ routing. It implements **no model calls** — nothing in Phase 1 sends a prompt.
       "label": "OpenRouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "hasKey": true,
+      "thinkingLevelMap": {
+        "off": null,
+        "low": "low",
+        "medium": "medium",
+        "high": "high"
+      },
       "createdAt": "…",
       "updatedAt": "…",
       "lastDiscovery": { "at": "…", "ok": true, "modelCount": 312 }
@@ -94,16 +100,25 @@ discovered one; nothing downstream distinguishes them.
 | Temperature | Optional; `null` = provider default. |
 | Max output tokens | Optional; `null` = provider default. |
 
-**Thinking levels are stored verbatim, not mapped.** Spec §20 says presets are
-"mapped per provider"; that mapping is a model-call concern and belongs to Phase
-5, where the request is actually built. Phase 1 stores the user's choice and
-validates only that it is a member of the union. Pre-mapping now would bake in
-assumptions about providers that are not configured yet.
+**Thinking levels are mapped per provider (spec §20).** Each provider record
+carries a `thinkingLevelMap` from the app's level names to that provider's own
+values. A role stores a level *name*; the value is resolved through the map of
+the provider that role's model belongs to.
+
+- The shape is pi-ai's `Model.thinkingLevelMap` — `Partial<Record<level, string | null>>` —
+  so the map can be handed to the model catalog unchanged in Phase 5.
+- An **absent** key means "use the provider's default for this level".
+- A **`null`** value means "this provider does not support this level". Assigning
+  such a level to a role is rejected at save time with a message naming the
+  provider, rather than failing later at request time.
+- The map is edited on the provider screen, not the subject screen, because it
+  describes the provider's vocabulary, not the subject's preference.
 
 **`custom` thinking is a JSON string.** It is provider-specific (Anthropic
 budget tokens, OpenAI reasoning effort, an arbitrary blob). Stored as text and
 validated in main on save; an invalid value is rejected with a message rather
-than crashing a structured clone.
+than crashing a structured clone. `custom` bypasses the map entirely — it is the
+escape hatch for a provider whose vocabulary the map does not cover.
 
 **Checker/grader family separation (spec §22.15).** Phase 1 does not enforce it —
 there are no model calls to route yet. The routing table records the provider

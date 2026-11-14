@@ -266,9 +266,13 @@ Subjects/
 **Subject-level settings:**
 - Medium: **BM** or **DLP (English)**.
 - Active schema selection (any `.md` file in `/schemas/`).
-- Per-role model + thinking level (can inherit from global defaults, §20).
+- Per-role model + thinking level. Thinking levels are **mapped per provider**: each provider carries a `thinkingLevelMap` from the app's level names to that provider's own values, and a role's level resolves through the map of the provider its model belongs to (§20).
 
-**Session creation:** user creates a session under a subject, drops in two PDFs. If the two PDFs cannot be paired, surface a **notification** (non-blocking); allow the session to proceed with known limitations.
+**Session creation:** the user creates a session under a subject and imports **two PDFs through two separate, explicit slots** — one for the question paper, one for the answer scheme. The user chooses which file goes in which slot; the app never infers the assignment from filenames. The main process copies each chosen file into the session folder. A single "choose both" picker is not offered, because a user who picks the scheme first would silently get the wrong file in the wrong slot.
+
+If the two PDFs cannot be paired, surface a **notification** (non-blocking); allow the session to proceed with known limitations. Pairing is a *verification* of the user's explicit choice, never a substitute for it.
+
+**Deletion is immediate.** Deleting a subject deletes its sessions and their files, with no confirmation step and no refusal while sessions exist. The session folder is self-contained, so nothing outside it is affected.
 
 **Session state is a Pi Durable Session.** Opening a session opens a Harness over the session's storage backend. The session survives crash because Pi Durable commits conversation entries, task checkpoints, and application documents to one commit stream before anything is shown.
 
@@ -585,13 +589,22 @@ judge:
 - Show them in a dropdown, with context length and modality metadata when the endpoint exposes it.
 - Users can also **paste a model ID manually** if the endpoint does not list it.
 
+**Thinking-level mapping (per provider, not global).** Each provider record carries a
+`thinkingLevelMap`: the app's level names (`off` / `minimal` / `low` / `medium` / `high` /
+`xhigh` / `max`) mapped to that provider's own values — an effort string, a token budget, or
+`null` for "this provider does not support this level". A role's thinking level is stored as a
+level name and resolved through the map of the provider that role's model belongs to. The shape
+matches pi-ai's `Model.thinkingLevelMap` (`Partial<Record<level, string | null>>`), so the map
+can be handed to the model catalog unchanged. A level mapped to `null` is rejected at save time
+with a message naming the provider, rather than failing later at request time.
+
 **Per-role routing** (vision / formatter / grader / checker):
 
 | Field | Options |
 |---|---|
 | Provider | Any configured provider |
 | Model | Any model from that provider's discovery (or manually typed) |
-| Thinking level | **Preset** (off / low / medium / high — mapped per provider) **or Custom** (e.g., Anthropic budget tokens, OpenAI reasoning effort string, or "provider-specific: `{...}`" JSON field) |
+| Thinking level | **Preset** (off / minimal / low / medium / high / xhigh / max, resolved through the provider's `thinkingLevelMap`) **or Custom** (e.g., Anthropic budget tokens, OpenAI reasoning effort string, or "provider-specific: `{...}`" JSON field) |
 | Temperature | Optional; default per role |
 | Max output tokens | Optional |
 

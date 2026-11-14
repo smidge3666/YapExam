@@ -14,6 +14,7 @@ import type {
   Bootstrap,
   CreateSessionInput,
   DiscoveredModel,
+  PdfSlot,
   ProviderInput,
   ProviderProbe,
   ProviderSummary,
@@ -64,7 +65,7 @@ export interface IpcContract {
     request: { subjectId: string; name: string };
     response: Subject;
   };
-  /** Deletes the subject folder. Refused while it holds sessions. */
+  /** Deletes the subject folder and everything in it. No confirmation, no refusal. */
   "subject:delete": { request: { subjectId: string }; response: void };
 
   // --- sessions (spec §7) -----------------------------------------------
@@ -72,10 +73,10 @@ export interface IpcContract {
     request: { subjectId: string };
     response: readonly SessionSummary[];
   };
-  /** Opens the OS file picker, then copies both PDFs into the session folder. */
-  "session:pickPdfs": {
-    request: void;
-    response: { questionPdfPath: string; schemePdfPath: string } | null;
+  /** Opens the OS file picker for one slot and returns the chosen path. Never copies. */
+  "session:pickPdf": {
+    request: { slot: PdfSlot };
+    response: { path: string; fileName: string; bytes: number } | null;
   };
   "session:create": { request: CreateSessionInput; response: SessionSummary };
   "session:delete": {
@@ -110,7 +111,7 @@ export const INVOKABLE_CHANNELS = [
   "subject:rename",
   "subject:delete",
   "session:list",
-  "session:pickPdfs",
+  "session:pickPdf",
   "session:create",
   "session:delete",
   "schema:list",

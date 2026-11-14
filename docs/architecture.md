@@ -119,7 +119,7 @@ writes its own error UI.
 | `subject:rename` | `{ subjectId, name }` | `Subject` |
 | `subject:delete` | `{ subjectId }` | — |
 | `session:list` | `{ subjectId }` | `SessionSummary[]` |
-| `session:pickPdfs` | — | `{ questionPdfPath, schemePdfPath } \| null` |
+| `session:pickPdf` | `{ slot }` | `{ path, fileName, bytes } \| null` |
 | `session:create` | `CreateSessionInput` | `SessionSummary` |
 | `session:delete` | `{ subjectId, sessionId }` | — |
 | `schema:list` | — | `SchemaRef[]` |

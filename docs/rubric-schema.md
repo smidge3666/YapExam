@@ -11,6 +11,7 @@ have so Phase 3 has a target, and so the Phase 1 UI can label them sensibly.
 ```
 <userData>/schemas/*.md          user-authored, editable
 <app>/resources/schemas/*.md     bundled defaults, read-only
+<app>/resources/schemas/custom/  reserved for user-created schemas
 ```
 
 A user file shadows a bundled file of the same stem. Editing a file takes effect
@@ -80,5 +81,12 @@ to SPM's.
   deleted the file). This is **not** an error in Phase 1: the reference is
   stored, and the UI marks it missing. Blocking a subject on a missing schema
   would be Phase 3's call, not Phase 1's.
-- No schema files are bundled in Phase 1. The `resources/schemas/` directory
-  exists and is empty; Phase 7 authors the real ones.
+- Five schema files exist as **empty skeletons** in `resources/schemas/`
+  (`spm-science`, `spm-sejarah`, `stpm-science`, `a-level-science`,
+  `generic-keyword`), plus `resources/schemas/custom/`. They are created so the
+  Phase 1 explorer has something to list and so Phase 7 only has to fill them in.
+  **They contain no content and are not valid schemas.** Phase 1 must not parse
+  them, and `schema:list` must not imply they are usable — an empty file is
+  listed with a "not yet written" marker in the UI.
+- An empty or unparseable schema is **not** an error in Phase 1, because nothing
+  parses it. Phase 3 introduces the parse error path (`E_SCHEMA_PARSE`, spec §19).

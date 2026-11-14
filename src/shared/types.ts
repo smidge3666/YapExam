@@ -43,6 +43,16 @@ export const THINKING_LEVELS = [
 export type ThinkingLevel = (typeof THINKING_LEVELS)[number];
 
 /**
+ * A provider's own values for each thinking level (spec §20).
+ *
+ * Shape matches pi-ai's `Model.thinkingLevelMap` (`Partial<Record<level, string
+ * | null>>`) so it can be handed to the model catalog unchanged. An absent key
+ * means "use the provider's default"; `null` means "this provider does not
+ * support this level" and is rejected at save time.
+ */
+export type ThinkingLevelMap = Partial<Record<ThinkingLevel, string | null>>;
+
+/**
  * How a role's thinking is configured (spec §20: preset or custom).
  *
  * `custom` carries a JSON *string*, not an object: it is provider-specific
@@ -100,6 +110,8 @@ export interface ProviderSummary {
   readonly label: string;
   readonly baseUrl: string;
   readonly hasKey: boolean;
+  /** Per-provider thinking-level mapping (spec §20). */
+  readonly thinkingLevelMap: ThinkingLevelMap;
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly lastDiscovery: DiscoverySnapshot | null;
@@ -117,6 +129,7 @@ export interface ProviderInput {
   readonly label: string;
   readonly baseUrl: string;
   readonly apiKey: string | null;
+  readonly thinkingLevelMap: ThinkingLevelMap;
 }
 
 /** What to probe when testing a connection: a saved provider or an unsaved draft. */
@@ -173,13 +186,35 @@ export interface PdfRef {
 }
 
 /**
+ * Which of the two session slots a PDF occupies.
+ *
+ * The user assigns each file explicitly (spec §7); the app never infers the
+ * assignment from filenames.
+ */
+export const PDF_SLOTS = ["question", "scheme"] as const;
+export type PdfSlot = (typeof PDF_SLOTS)[number];
+
+/**
+ * One imported PDF: the slot the user chose for it and the file they chose.
+ *
+ * `sourcePath` comes from the OS file dialog and is used only to copy the file
+ * into the session folder. It is never stored in the manifest and never
+ * returned to the renderer.
+ */
+export interface PdfImport {
+  readonly slot: PdfSlot;
+  readonly sourcePath: string;
+}
+
+/**
  * Whether the two PDFs look like a question/scheme pair.
  *
- * Phase 1 has no vision model, so this is a filename-and-header heuristic, not
- * a content judgement. `unknown` is honest: the files are valid PDFs but the
- * heuristic could not tell them apart. The session still opens (spec §7).
+ * This is a *verification* of the user's explicit slot assignment, never a
+ * substitute for it. Phase 1 has no vision model, so it is a filename-and-header
+ * heuristic. `unknown` is honest: the files are valid PDFs but the heuristic
+ * could not tell them apart. The session still opens (spec §7).
  */
-export type PdfPairingStatus = "paired" | "unpaired" | "unknown";
+export type PdfPairingStatus = "paired" | "suspicious" | "unknown";
 
 export interface SessionSummary {
   readonly id: string;
@@ -196,9 +231,8 @@ export interface SessionSummary {
 export interface CreateSessionInput {
   readonly subjectId: string;
   readonly name: string;
-  /** Absolute paths chosen in the OS file dialog. Copied, never moved. */
-  readonly questionPdfPath: string;
-  readonly schemePdfPath: string;
+  /** Exactly two entries, one per slot. Main rejects a missing or duplicate slot. */
+  readonly pdfs: readonly PdfImport[];
 }
 
 // ---------------------------------------------------------------------------
