@@ -1,0 +1,302 @@
+/**
+ * Shared contract types — the only vocabulary main and renderer share.
+ *
+ * Rules for this file (enforced by review, not by the compiler):
+ *   1. No imports from `electron`, `node:*`, or any runtime package. Types only.
+ *      It is bundled into the renderer, so anything imported here ships to the
+ *      renderer whether it is used or not.
+ *   2. No secrets. A provider key never appears in a type that crosses IPC
+ *      towards the renderer. `ProviderSummary.hasKey` is the only signal.
+ *   3. No rule content. Nothing here may name a section, a length policy, a
+ *      language policy, or an exam board (spec §22.3/§22.4).
+ */
+
+// ---------------------------------------------------------------------------
+// Roles
+// ---------------------------------------------------------------------------
+
+/** The four worker roles (spec §20). Order is the routing table's display order. */
+export const ROLES = ["checker", "vision", "grader", "formatter"] as const;
+export type Role = (typeof ROLES)[number];
+
+/** Subject answer medium (spec §7). */
+export const MEDIUMS = ["BM", "DLP"] as const;
+export type Medium = (typeof MEDIUMS)[number];
+
+/**
+ * Thinking levels, mirroring pi-ai's `ModelThinkingLevel` exactly.
+ *
+ * Declared here rather than imported: pi-ai is a main-process dependency and
+ * must not reach the renderer bundle. If pi-ai's union changes, this list is
+ * the one place to update, and the mismatch shows up as a type error in the
+ * main-process call site that consumes it.
+ */
+export const THINKING_LEVELS = [
+  "off",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+] as const;
+export type ThinkingLevel = (typeof THINKING_LEVELS)[number];
+
+/**
+ * How a role's thinking is configured (spec §20: preset or custom).
+ *
+ * `custom` carries a JSON *string*, not an object: it is provider-specific
+ * (Anthropic budget tokens, OpenAI reasoning effort, an arbitrary blob) and is
+ * validated in main before use. Keeping it a string means an invalid value can
+ * be rejected with a message instead of crashing a structured clone.
+ */
+export type ThinkingSetting =
+  | { readonly kind: "preset"; readonly level: ThinkingLevel }
+  | { readonly kind: "custom"; readonly json: string };
+
+/** A concrete model on a configured provider. */
+export interface ModelRef {
+  readonly providerId: string;
+  readonly modelId: string;
+}
+
+/**
+ * Per-role routing (spec §20).
+ *
+ * `model: null` means "unassigned" — there is no default model anywhere in the
+ * app (spec §22.12), so an unassigned role is a visible gap, not a fallback.
+ */
+export interface RoleRouting {
+  readonly model: ModelRef | null;
+  readonly thinking: ThinkingSetting;
+  readonly temperature: number | null;
+  readonly maxOutputTokens: number | null;
+}
+
+// ---------------------------------------------------------------------------
+// Providers (spec §20)
+// ---------------------------------------------------------------------------
+
+/** A model as reported by a provider's discovery endpoint. */
+export interface DiscoveredModel {
+  readonly id: string;
+  readonly ownedBy: string | null;
+  readonly contextLength: number | null;
+  readonly inputModalities: readonly string[];
+}
+
+/** Summary of the last discovery attempt, for display. */
+export interface DiscoverySnapshot {
+  readonly at: string;
+  readonly ok: boolean;
+  readonly modelCount: number;
+}
+
+/**
+ * A provider as the renderer sees it. Never carries the key.
+ */
+export interface ProviderSummary {
+  readonly id: string;
+  readonly label: string;
+  readonly baseUrl: string;
+  readonly hasKey: boolean;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly lastDiscovery: DiscoverySnapshot | null;
+}
+
+/**
+ * Create or update a provider.
+ *
+ * `apiKey: null` on update means "leave the stored key untouched" — the
+ * renderer never holds the key, so it cannot resend it. On create, `null` means
+ * "no key", which is valid for keyless local endpoints.
+ */
+export interface ProviderInput {
+  readonly id: string | null;
+  readonly label: string;
+  readonly baseUrl: string;
+  readonly apiKey: string | null;
+}
+
+/** What to probe when testing a connection: a saved provider or an unsaved draft. */
+export type ProviderProbe =
+  | { readonly kind: "saved"; readonly providerId: string }
+  | { readonly kind: "draft"; readonly baseUrl: string; readonly apiKey: string | null };
+
+/** Failure classes worth distinguishing in the UI (spec §19). */
+export type ProviderErrorKind =
+  | "unauthorized"
+  | "rate_limited"
+  | "server"
+  | "network"
+  | "timeout"
+  | "bad_response"
+  | "not_a_pdf" // reserved for Phase 2+; kept explicit so the union is stable
+  | "unsupported";
+
+/** Result of a test-connection / discovery call. */
+export interface ProviderTestResult {
+  readonly ok: boolean;
+  readonly status: number | null;
+  readonly latencyMs: number;
+  readonly models: readonly DiscoveredModel[];
+  readonly error: { readonly kind: ProviderErrorKind; readonly message: string } | null;
+}
+
+// ---------------------------------------------------------------------------
+// Subjects and sessions (spec §7)
+// ---------------------------------------------------------------------------
+
+/** Subject-level settings (spec §7). */
+export interface SubjectSettings {
+  readonly medium: Medium;
+  /** File stem of the selected schema, or null when none is selected. */
+  readonly schemaId: string | null;
+  /** Per-role routing. A role absent from this map is unassigned. */
+  readonly routing: Partial<Record<Role, RoleRouting>>;
+}
+
+export interface Subject {
+  readonly id: string;
+  readonly name: string;
+  readonly createdAt: string;
+  readonly settings: SubjectSettings;
+  readonly sessionCount: number;
+}
+
+/** A PDF copied into a session folder. */
+export interface PdfRef {
+  readonly fileName: string;
+  readonly bytes: number;
+  readonly sha256: string;
+}
+
+/**
+ * Whether the two PDFs look like a question/scheme pair.
+ *
+ * Phase 1 has no vision model, so this is a filename-and-header heuristic, not
+ * a content judgement. `unknown` is honest: the files are valid PDFs but the
+ * heuristic could not tell them apart. The session still opens (spec §7).
+ */
+export type PdfPairingStatus = "paired" | "unpaired" | "unknown";
+
+export interface SessionSummary {
+  readonly id: string;
+  readonly subjectId: string;
+  readonly name: string;
+  readonly createdAt: string;
+  readonly questionPdf: PdfRef | null;
+  readonly schemePdf: PdfRef | null;
+  readonly pairing: PdfPairingStatus;
+  /** Human-readable reason when `pairing` is not `paired`. */
+  readonly pairingNote: string | null;
+}
+
+export interface CreateSessionInput {
+  readonly subjectId: string;
+  readonly name: string;
+  /** Absolute paths chosen in the OS file dialog. Copied, never moved. */
+  readonly questionPdfPath: string;
+  readonly schemePdfPath: string;
+}
+
+// ---------------------------------------------------------------------------
+// Schemas (spec §16) — listed, never parsed, in Phase 1
+// ---------------------------------------------------------------------------
+
+export interface SchemaRef {
+  /** File stem, e.g. `spm-science`. Stable key for `SubjectSettings.schemaId`. */
+  readonly id: string;
+  readonly fileName: string;
+  /** Derived from the filename. Phase 3 parses frontmatter for a real title. */
+  readonly displayName: string;
+  readonly source: "bundled" | "user";
+}
+
+// ---------------------------------------------------------------------------
+// Workspace state (spec §20, gate 5)
+// ---------------------------------------------------------------------------
+
+/** Why the workspace is read-only, if it is. */
+export type ReadOnlyReason = "no_providers";
+
+export interface WorkspaceState {
+  readonly readOnly: boolean;
+  readonly reason: ReadOnlyReason | null;
+}
+
+/**
+ * Key-storage health (spec §20, §4A.6).
+ *
+ * `weak` is true when Electron fell back to `basic_text`, which encrypts with a
+ * hardcoded password. The UI must warn rather than claim the key is protected.
+ */
+export interface SafeStorageInfo {
+  readonly available: boolean;
+  readonly backend:
+    | "gnome_libsecret"
+    | "kwallet"
+    | "kwallet5"
+    | "kwallet6"
+    | "basic_text"
+    | "unknown"
+    | "not_linux";
+  readonly weak: boolean;
+}
+
+/** Everything the renderer needs to paint its first frame. */
+export interface Bootstrap {
+  readonly appVersion: string;
+  /** The pinned @earendil-works/pi-durable version, read from the loaded module. */
+  readonly durableVersion: string;
+  readonly userDataPath: string;
+  readonly schemasDir: string;
+  readonly safeStorage: SafeStorageInfo;
+  readonly workspace: WorkspaceState;
+  readonly providers: readonly ProviderSummary[];
+  readonly subjects: readonly Subject[];
+  readonly schemas: readonly SchemaRef[];
+}
+
+// ---------------------------------------------------------------------------
+// Notifications (spec §19)
+// ---------------------------------------------------------------------------
+
+export type NotificationSeverity = "info" | "warning" | "error";
+
+export interface NotificationAction {
+  readonly kind: "open-log" | "open-providers" | "retry";
+  readonly label: string;
+}
+
+export interface AppNotification {
+  readonly id: string;
+  readonly severity: NotificationSeverity;
+  readonly title: string;
+  readonly message: string;
+  readonly action: NotificationAction | null;
+  readonly createdAt: string;
+  /** >1 when identical notifications were collapsed (spec §19, 5s window). */
+  readonly count: number;
+}
+
+// ---------------------------------------------------------------------------
+// Errors
+// ---------------------------------------------------------------------------
+
+/**
+ * A failure that crossed IPC. `detail` is developer-facing and already
+ * redacted; `message` is safe to show.
+ */
+export interface AppError {
+  readonly code: string;
+  readonly message: string;
+  readonly detail: string | null;
+  readonly retryable: boolean;
+}
+
+/** Every IPC call resolves — nothing rejects across the bridge. */
+export type Result<T> =
+  | { readonly ok: true; readonly value: T }
+  | { readonly ok: false; readonly error: AppError };

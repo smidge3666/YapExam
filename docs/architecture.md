@@ -1,0 +1,144 @@
+# Architecture
+
+Phase 1 scope only. Later phases add to this file; nothing here anticipates them.
+
+## Process split
+
+```
+Electron main (Node 24, ESM)                    Renderer (Chromium, sandboxed)
+├── durable/load.ts   ← ONLY module that        ├── React 19
+│     imports pi-durable (dynamic import)       ├── no Node access
+├── durable/workspace.ts                        ├── no filesystem access
+├── providers/  (keys via safeStorage)          ├── window.harness (preload)
+├── subjects/   (folder CRUD)                   └── talks only through IPC
+├── sessions/   (PDF copy, pairing heuristic)
+├── schemas/    (list files, never parse)
+└── ipc/        (validate, dispatch, notify)
+```
+
+**Security defaults (non-negotiable):**
+
+| Setting | Value | Why |
+|---|---|---|
+| `nodeIntegration` | `false` | Renderer must not reach `node:*` or `fs`. |
+| `contextIsolation` | `true` | Preload and page share no object graph. |
+| `sandbox` | `true` | Renderer runs in the OS sandbox. |
+| `webSecurity` | `true` | No cross-origin relaxation. |
+| `allowRunningInsecureContent` | `false` | — |
+| `nodeIntegrationInWorker` / `InSubFrames` | `false` | — |
+| Navigation | blocked | `will-navigate` + `will-attach-webview` denied; new windows denied. |
+| CSP | set in main via `onHeadersReceived` | `default-src 'self'`; no `unsafe-eval`. |
+| Remote module | not used | Removed from Electron; never reintroduced. |
+
+Preload exposes **only** the channels in `src/shared/ipc.ts`. It does not expose
+`ipcRenderer`, and it validates that the channel is in `INVOKABLE_CHANNELS`
+before forwarding, so a compromised renderer cannot invent a channel.
+
+## userData layout
+
+```
+<userData>/                              e.g. ~/.config/spm-harness (Linux)
+├── providers.json                       provider metadata — NO keys
+├── keys/
+│   └── <providerId>.bin                 safeStorage-encrypted key blob
+├── subjects/
+│   └── <subjectId>/
+│       ├── subject.json                 name, settings, routing
+│       └── sessions/
+│           └── <sessionId>/
+│               ├── session.json         manifest: name, both PDFs, pairing
+│               ├── question.pdf         copied, never referenced in place
+│               └── scheme.pdf           copied, never referenced in place
+├── schemas/                             user-authored schema .md files
+└── logs/
+    └── main.log                         structured JSONL, redacted
+```
+
+### Why the split
+
+| Data | Home | Reason |
+|---|---|---|
+| Provider metadata | `providers.json` | Needed before any Harness opens (to build the model catalog). Host config, not conversation state — spec §20 makes routing the host's job. |
+| Provider keys | `keys/*.bin` | Separate file per provider so deleting a provider deletes its secret in one unlink, and so a corrupted key never takes the metadata with it. Encrypted with `safeStorage`. |
+| Subject settings | `subject.json` | Read on every session open; small; human-inspectable when a user reports a bug. |
+| Session manifest | `session.json` | Describes **files on disk** (which PDFs, their hashes, the pairing verdict). That is filesystem truth, not conversation state. |
+| Conversation / task / grading state | `sessions/<id>/session.sqlite` | **Phase 3.** The Pi Durable Session, one per session, opened on demand. Not created in Phase 1. |
+
+The manifest/harness split is deliberate and avoids a migration: the manifest
+answers "which files are these", the harness answers "what work was done". A
+PDF's hash belongs in the former; a grader's judgment belongs in the latter.
+
+### Invariants
+
+1. **One main process per `userData` directory.** Pi Durable documents "no
+   cross-process locking" (§4A.7). Enforced with a lock file at startup; a second
+   instance focuses the first and exits.
+2. **Nothing outside `userData` is written.** PDFs are copied in, never moved or
+   edited in place. The user's original file is untouched.
+3. **IDs are opaque and path-safe.** Generated as UUIDv4 hex with no dashes;
+   validated against `/^[0-9a-f]{32}$/` before any path join. This is the only
+   thing standing between a crafted ID and path traversal.
+4. **No key ever leaves main.** Not in `providers.json`, not over IPC, not in a
+   log line, not in an error message.
+5. **Every write is atomic.** `writeFile` to `<name>.tmp` then `rename`. A killed
+   process leaves either the old file or the new one.
+
+## IPC contract
+
+Defined once in `src/shared/ipc.ts`; both sides import it.
+
+**Every call resolves with `Result<T>` — nothing rejects across the bridge.** A
+rejected promise loses the error shape (message, code, retryability) and forces
+the renderer to guess. Errors are values here.
+
+```
+renderer ──invoke(channel, request)──► main
+                                        ├─ validate request shape
+                                        ├─ run handler
+                                        ├─ on failure: log + push notification
+                                        └─ return { ok, value | error }
+```
+
+Failure handling is centralised: a handler that throws is caught once, logged
+once, and surfaced as a toast **and** a log line (spec §22.14) — no handler
+writes its own error UI.
+
+### Channel list (Phase 1)
+
+| Channel | Request | Response |
+|---|---|---|
+| `app:bootstrap` | — | `Bootstrap` |
+| `provider:list` | — | `ProviderSummary[]` |
+| `provider:save` | `ProviderInput` | `ProviderSummary` |
+| `provider:delete` | `{ providerId }` | — |
+| `provider:test` | `ProviderProbe` | `ProviderTestResult` |
+| `provider:models` | `{ providerId }` | `DiscoveredModel[]` |
+| `subject:list` | — | `Subject[]` |
+| `subject:create` | `{ name, settings }` | `Subject` |
+| `subject:updateSettings` | `{ subjectId, settings }` | `Subject` |
+| `subject:rename` | `{ subjectId, name }` | `Subject` |
+| `subject:delete` | `{ subjectId }` | — |
+| `session:list` | `{ subjectId }` | `SessionSummary[]` |
+| `session:pickPdfs` | — | `{ questionPdfPath, schemePdfPath } \| null` |
+| `session:create` | `CreateSessionInput` | `SessionSummary` |
+| `session:delete` | `{ subjectId, sessionId }` | — |
+| `schema:list` | — | `SchemaRef[]` |
+| `notify:dismiss` | `{ id }` | — |
+| `notify:push` | *(main → renderer)* | `AppNotification` |
+
+**Channels that must never exist:** anything returning a key, anything accepting
+an arbitrary writable path, anything accepting a shell command, anything
+executing model output.
+
+## Read-only workspace (gate 5)
+
+With zero providers configured, `WorkspaceState.readOnly` is `true` and
+`reason` is `"no_providers"`. The renderer:
+
+- shows a persistent banner with a single action ("Add a provider"),
+- disables subject creation, session creation, and settings edits,
+- keeps the provider screen fully usable — it is the way out.
+
+Enforcement is in **main**, not the renderer: every mutating handler checks
+`workspace.readOnly` and returns `E_READ_ONLY`. The renderer's disabled buttons
+are a courtesy, not the control.
