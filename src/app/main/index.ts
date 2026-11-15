@@ -1,0 +1,138 @@
+/**
+ * Electron main entry.
+ *
+ * Security posture (docs/architecture.md): no node integration in the renderer,
+ * context isolation on, sandbox on, navigation and new windows denied, CSP set
+ * on the response headers, and a single-instance lock because Pi Durable
+ * documents no cross-process storage locking (§4A.7).
+ */
+
+import { app, BrowserWindow, session, shell } from "electron";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { mkdir } from "node:fs/promises";
+
+import { appPaths } from "./paths.js";
+import { attachFileSink, log } from "./logger.js";
+import { ProviderStore } from "./provider-store.js";
+import { SubjectStore } from "./subject-store.js";
+import { SessionStore } from "./session-store.js";
+import { registerIpc } from "./ipc-handlers.js";
+import { loadDurable } from "./durable.js";
+
+const isDev = !app.isPackaged;
+const here = fileURLToPath(new URL(".", import.meta.url));
+
+/** Resources live next to the app in dev, inside it when packaged. */
+const resourcesDir = app.isPackaged
+  ? join(process.resourcesPath, "app-resources")
+  : join(here, "..", "..", "resources");
+
+let mainWindow: BrowserWindow | null = null;
+
+// One writer per userData directory (§4A.7).
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    if (!mainWindow) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.focus();
+  });
+
+  void start();
+}
+
+async function start(): Promise<void> {
+  await app.whenReady();
+
+  const paths = appPaths(app.getPath("userData"));
+  await mkdir(paths.userData, { recursive: true });
+  await attachFileSink(paths.mainLogFile);
+  log.info("app.start", "Starting", { version: app.getVersion(), userData: paths.userData });
+
+  // Load Pi Durable through its single dynamic-import boundary at startup, so a
+  // broken install fails loudly here rather than at first use.
+  try {
+    const durable = await loadDurable();
+    log.info("durable.load", "Pi Durable loaded", { version: durable.version });
+  } catch (error) {
+    log.error("durable.load", "Pi Durable failed to load", error);
+  }
+
+  const providers = new ProviderStore(paths);
+  await providers.load();
+  const subjects = new SubjectStore(paths);
+  const sessions = new SessionStore(paths, subjects);
+
+  registerIpc({ paths, providers, subjects, sessions, resourcesDir });
+
+  installSecurityPolicy();
+  await createWindow();
+
+  app.on("activate", () => {
+    if (BrowserWindow.getAllWindows().length === 0) void createWindow();
+  });
+}
+
+function installSecurityPolicy(): void {
+  session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+    callback({
+      responseHeaders: {
+        ...details.responseHeaders,
+        "Content-Security-Policy": [
+          "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        ],
+      },
+    });
+  });
+}
+
+async function createWindow(): Promise<void> {
+  mainWindow = new BrowserWindow({
+    width: 1280,
+    height: 860,
+    minWidth: 940,
+    minHeight: 600,
+    show: false,
+    backgroundColor: "#12141a",
+    webPreferences: {
+      preload: join(here, "..", "preload", "index.cjs"),
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+      nodeIntegrationInWorker: false,
+      nodeIntegrationInSubFrames: false,
+      spellcheck: false,
+    },
+  });
+
+  mainWindow.once("ready-to-show", () => mainWindow?.show());
+
+  // Deny navigation and window creation; open real links in the OS browser.
+  mainWindow.webContents.on("will-navigate", (event, url) => {
+    event.preventDefault();
+    log.warn("window.navigate", "Blocked in-app navigation", { url });
+  });
+  mainWindow.webContents.on("will-attach-webview", (event) => event.preventDefault());
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (url.startsWith("https://")) void shell.openExternal(url);
+    return { action: "deny" };
+  });
+
+  mainWindow.on("closed", () => {
+    mainWindow = null;
+  });
+
+  if (isDev && process.env.ELECTRON_RENDERER_URL) {
+    await mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL);
+  } else {
+    await mainWindow.loadFile(join(here, "..", "renderer", "index.html"));
+  }
+}
+
+app.on("window-all-closed", () => {
+  if (process.platform !== "darwin") app.quit();
+});

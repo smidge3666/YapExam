@@ -197,13 +197,13 @@ export type PdfSlot = (typeof PDF_SLOTS)[number];
 /**
  * One imported PDF: the slot the user chose for it and the file they chose.
  *
- * `sourcePath` comes from the OS file dialog and is used only to copy the file
- * into the session folder. It is never stored in the manifest and never
- * returned to the renderer.
+ * `selectionId` is an opaque main-process token returned by the OS file dialog.
+ * The renderer never receives the source path; main resolves the token only
+ * during session creation and copies the file into the session folder.
  */
 export interface PdfImport {
   readonly slot: PdfSlot;
-  readonly sourcePath: string;
+  readonly selectionId: string;
 }
 
 /**

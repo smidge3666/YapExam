@@ -73,10 +73,10 @@ export interface IpcContract {
     request: { subjectId: string };
     response: readonly SessionSummary[];
   };
-  /** Opens the OS file picker for one slot and returns the chosen path. Never copies. */
+  /** Opens the OS file picker for one slot; main retains the path behind a token. */
   "session:pickPdf": {
     request: { slot: PdfSlot };
-    response: { path: string; fileName: string; bytes: number } | null;
+    response: { selectionId: string; fileName: string; bytes: number } | null;
   };
   "session:create": { request: CreateSessionInput; response: SessionSummary };
   "session:delete": {

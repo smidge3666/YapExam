@@ -1,0 +1,140 @@
+import { readFile } from "node:fs/promises";
+import { keyFile } from "./paths.js";
+import { ensureDir, readJson, writeJsonAtomic } from "./fs.js";
+import { decryptKey, encryptKey } from "./safe-storage.js";
+import type {
+  DiscoveredModel,
+  DiscoverySnapshot,
+  ProviderInput,
+  ProviderSummary,
+  ThinkingLevelMap,
+} from "@shared/types.js";
+import type { AppPaths } from "./paths.js";
+
+interface ProviderRecord {
+  readonly id: string;
+  readonly label: string;
+  readonly baseUrl: string;
+  readonly hasKey: boolean;
+  readonly thinkingLevelMap: ThinkingLevelMap;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly lastDiscovery: DiscoverySnapshot | null;
+}
+
+interface ProviderFile {
+  readonly version: 1;
+  readonly providers: readonly ProviderRecord[];
+}
+
+const EMPTY: ProviderFile = { version: 1, providers: [] };
+
+export class ProviderStore {
+  readonly #paths: AppPaths;
+  readonly #cache = new Map<string, ProviderRecord>();
+
+  constructor(paths: AppPaths) {
+    this.#paths = paths;
+  }
+
+  async load(): Promise<void> {
+    const file = await readJson<ProviderFile>(this.#paths.providersFile, EMPTY);
+    this.#cache.clear();
+    for (const provider of file.providers) this.#cache.set(provider.id, provider);
+  }
+
+  list(): readonly ProviderSummary[] {
+    return [...this.#cache.values()].map((provider) => ({ ...provider }));
+  }
+
+  get(providerId: string): ProviderRecord | undefined {
+    return this.#cache.get(providerId);
+  }
+
+  count(): number {
+    return this.#cache.size;
+  }
+
+  async save(input: ProviderInput, providerId: string): Promise<ProviderSummary> {
+    const now = new Date().toISOString();
+    const previous = input.id ? this.#cache.get(input.id) : undefined;
+    const record: ProviderRecord = {
+      id: providerId,
+      label: input.label,
+      baseUrl: input.baseUrl,
+      hasKey: input.apiKey === null ? (previous?.hasKey ?? false) : input.apiKey.length > 0,
+      thinkingLevelMap: { ...input.thinkingLevelMap },
+      createdAt: previous?.createdAt ?? now,
+      updatedAt: now,
+      lastDiscovery: previous?.lastDiscovery ?? null,
+    };
+
+    // Write the encrypted key before publishing metadata. If encryption fails,
+    // the old provider remains intact and the key never reaches providers.json.
+    if (input.apiKey !== null) {
+      await ensureDir(this.#paths.keysDir);
+      if (input.apiKey.length === 0) {
+        const { rm } = await import("node:fs/promises");
+        await rm(keyFile(this.#paths, providerId), { force: true });
+      } else {
+        const encrypted = await encryptKey(input.apiKey);
+        await writeFileMode600(keyFile(this.#paths, providerId), encrypted.blob);
+      }
+    }
+
+    this.#cache.set(providerId, record);
+    await this.#flush();
+    return { ...record };
+  }
+
+  async delete(providerId: string): Promise<void> {
+    if (!this.#cache.delete(providerId)) return;
+    const { rm } = await import("node:fs/promises");
+    await rm(keyFile(this.#paths, providerId), { force: true });
+    await this.#flush();
+  }
+
+  async readKey(providerId: string): Promise<string | null> {
+    const provider = this.#cache.get(providerId);
+    if (!provider?.hasKey) return null;
+    try {
+      const blob = await readFile(keyFile(this.#paths, providerId));
+      const decrypted = await decryptKey(blob);
+      if (decrypted.shouldReEncrypt) {
+        const encrypted = await encryptKey(decrypted.plaintext);
+        await writeFileMode600(keyFile(this.#paths, providerId), encrypted.blob);
+      }
+      return decrypted.plaintext;
+    } catch {
+      return null;
+    }
+  }
+
+  async setDiscovery(providerId: string, snapshot: DiscoverySnapshot): Promise<void> {
+    const provider = this.#cache.get(providerId);
+    if (!provider) return;
+    this.#cache.set(providerId, { ...provider, lastDiscovery: snapshot, updatedAt: new Date().toISOString() });
+    await this.#flush();
+  }
+
+  async modelsPath(providerId: string): Promise<readonly DiscoveredModel[]> {
+    // Discovery is intentionally not persisted in Phase 1. The test result is
+    // returned directly; this method remains a stable IPC boundary and returns
+    // an empty list until a later phase adds a cached catalogue.
+    void providerId;
+    return [];
+  }
+
+  async #flush(): Promise<void> {
+    await writeJsonAtomic(this.#paths.providersFile, {
+      version: 1,
+      providers: [...this.#cache.values()],
+    } satisfies ProviderFile);
+  }
+}
+
+async function writeFileMode600(path: string, data: Uint8Array): Promise<void> {
+  const { writeFile, chmod } = await import("node:fs/promises");
+  await writeFile(path, data, { mode: 0o600 });
+  await chmod(path, 0o600);
+}

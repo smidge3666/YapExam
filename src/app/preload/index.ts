@@ -1,0 +1,32 @@
+import { contextBridge, ipcRenderer } from "electron";
+import type { HarnessApi } from "@shared/ipc.js";
+import { INVOKABLE_CHANNELS } from "@shared/ipc.js";
+import type { AppNotification } from "@shared/types.js";
+
+const allowed = new Set<string>(INVOKABLE_CHANNELS);
+
+/**
+ * The only renderer bridge. `ipcRenderer` itself never crosses the boundary.
+ *
+ * The generic signature is compiled from the shared IPC contract; runtime still
+ * checks the channel because a compromised renderer can call this function with
+ * arbitrary JavaScript, not TypeScript.
+ */
+const api: HarnessApi = {
+  ...Object.fromEntries(
+    INVOKABLE_CHANNELS.map((channel) => [
+      channel,
+      (request: unknown) => {
+        if (!allowed.has(channel)) return Promise.resolve({ ok: false, error: { code: "E_INVALID", message: "Channel denied", detail: null, retryable: false } });
+        return ipcRenderer.invoke(channel, request);
+      },
+    ]),
+  ),
+  onNotification(listener: (notification: AppNotification) => void) {
+    const handler = (_event: Electron.IpcRendererEvent, notification: AppNotification) => listener(notification);
+    ipcRenderer.on("notify:push", handler);
+    return () => { ipcRenderer.removeListener("notify:push", handler); };
+  },
+} as unknown as HarnessApi;
+
+contextBridge.exposeInMainWorld("harness", api);
