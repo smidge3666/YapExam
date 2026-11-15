@@ -218,6 +218,9 @@ export class PdfViewerController {
           const record = this.#pages.get(Number((entry.target as HTMLElement).dataset.page));
           if (!record || !record.active) continue;
           record.active = false;
+          // Leaving the active zone is an explicit release event. The counter
+          // pass below remains authoritative for cap/pixel enforcement.
+          this.#release(record);
           changed = true;
         }
         if (changed) this.#onActiveChange();
@@ -385,6 +388,13 @@ export class PdfViewerController {
       record.canvasHost.replaceChildren(canvas);
       record.canvas = canvas;
       this.#livePixels += canvas.width * canvas.height;
+      // Enforce the hard bound immediately after allocation, before rendering
+      // can complete. Observer timing is never trusted for memory safety.
+      this.#enforceMemoryBound();
+      if (!record.canvas || this.#isStale(record, generation, taskGeneration)) {
+        pageProxy.cleanup();
+        return;
+      }
       record.task = pageProxy.render({
         canvas,
         canvasContext: canvas.getContext("2d")!,
@@ -392,8 +402,11 @@ export class PdfViewerController {
         transform: backingScale === 1 ? undefined : [backingScale, 0, 0, backingScale, 0, 0],
       });
       await record.task.promise;
+      // RenderTask can settle after cancellation. It is only a stale paint if
+      // this task's canvas is still attached to the DOM, i.e. something could
+      // actually have been shown from a released or superseded render.
       if (this.#isStale(record, generation, taskGeneration)) {
-        this.#stalePaints += 1;
+        if (record.canvas === canvas && canvas.isConnected) this.#stalePaints += 1;
         this.#release(record);
         return;
       }
@@ -539,6 +552,7 @@ export class PdfViewerController {
     if (!this.#disposed || this.#running.size !== 0 || this.#cancelled === 0 || this.#cancellationReported) return;
     this.#cancellationReported = true;
     this.#callbacks.onError("cancelled", `${this.#cancelled} renders cancelled`, undefined);
+    this.#cancelled = 0;
   }
 
   #emit(event: string, message?: string, pageNumber?: number): void {
