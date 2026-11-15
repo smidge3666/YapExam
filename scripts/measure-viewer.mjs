@@ -168,7 +168,7 @@ try {
   report.open = opened;
 
   // --- per-frame sampling + scripted scroll ------------------------------
-  const run = await evaluate(`(async () => {
+  const runPromise = evaluate(`(async () => {
     const scroller = document.querySelector(".pdf-scroll");
     const frames = [];
     const liveSamples = [];
@@ -220,11 +220,12 @@ try {
     const passMemory = [];
     for (let index = 0; index < ${passes}; index++) {
       await pass();
+      window.__measurePass = index + 1;
       passMemory.push({ pass: index + 1, live: liveSamples.at(-1)?.live ?? 0 });
       // Let the host sample process memory between passes; the measurement
       // harness polls /proc, so the page must yield long enough for it.
       await settle(1200);
-      await window.__measureCheckpoint?.(index + 1);
+      await settle(80);
     }
 
     // Instant jump 1 -> last -> 1 while renders are in flight. Settling first
@@ -271,8 +272,23 @@ try {
       passMemory,
     };
   })()`);
+  const memorySamples = [];
+  let runDone = false;
+  const runResult = runPromise.then((value) => { runDone = true; return value; });
+  let lastPass = -1;
+  while (!runDone) {
+    const pass = await evaluate("window.__measurePass ?? 0").catch(() => 0);
+    const memory = await rendererWorkingSet();
+    memorySamples.push({ pass, ...memory });
+    if (pass !== lastPass) lastPass = pass;
+    await sleep(180);
+  }
+  const run = await runResult;
   report.scroll = run;
-  report.memoryPass1 = await rendererWorkingSet();
+  report.memorySamples = memorySamples;
+  report.memoryPeak = memorySamples.reduce((peak, sample) => Math.max(peak, sample.totalMb), 0);
+  report.memoryAfterPass1 = memorySamples.filter((sample) => sample.pass === 1).at(-1) ?? null;
+  report.memoryAfterPass3 = memorySamples.filter((sample) => sample.pass === 3).at(-1) ?? null;
   report.heap = await evaluate("(() => { const m = performance.memory; return m ? { usedMb: +(m.usedJSHeapSize / 1048576).toFixed(1), totalMb: +(m.totalJSHeapSize / 1048576).toFixed(1) } : null; })()");
 
   // --- leak test: open/close 20 times ----------------------------------
