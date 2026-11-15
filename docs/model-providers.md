@@ -117,6 +117,22 @@ Phase 1 stores these settings only. It does not call a model or translate the
 values into a request. A model-specific setting overrides the provider-level
 legacy map when Phase 5 builds a request.
 
+## Universal role routing and subject model selections
+
+Role assignments are universal across subjects. The Models settings page has one
+role table for Vision, Formatter, Grader, and Checker. Each row has separate
+Model ID and Thinking level dropdowns; the selected thinking level is persisted
+with that universal role assignment.
+
+A subject's `＋` action adds a curated model selection using two dropdowns:
+
+1. **Model ID** — a discovered model from a configured provider.
+2. **Thinking level** — one of the app thinking levels.
+
+The subject selection stores provider ID, model ID, and thinking level. It can
+then be selected in the universal role table. There are no free-text display-name
+or model-ID fields for this flow.
+
 ## Per-role routing
 
 | Field | Notes |

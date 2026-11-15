@@ -21,6 +21,7 @@ import type {
   ProviderTestResult,
   Result,
   SchemaRef,
+  RoleRoutingTable,
   SessionSummary,
   Subject,
   SubjectSettings,
@@ -38,6 +39,7 @@ import type {
 export interface IpcContract {
   // --- app ---------------------------------------------------------------
   "app:bootstrap": { request: void; response: Bootstrap };
+  "settings:updateRoleRouting": { request: { routing: RoleRoutingTable }; response: RoleRoutingTable };
 
   // --- providers (spec §20) ---------------------------------------------
   "provider:list": { request: void; response: readonly ProviderSummary[] };
@@ -100,6 +102,7 @@ export type IpcResponse<C extends IpcChannel> = IpcContract[C]["response"];
 /** Channels the renderer may invoke. Everything else is main-only. */
 export const INVOKABLE_CHANNELS = [
   "app:bootstrap",
+  "settings:updateRoleRouting",
   "provider:list",
   "provider:save",
   "provider:delete",

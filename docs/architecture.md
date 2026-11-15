@@ -39,11 +39,12 @@ before forwarding, so a compromised renderer cannot invent a channel.
 ```
 <userData>/                              e.g. ~/.config/spm-harness (Linux)
 ├── providers.json                       provider metadata — NO keys
+├── settings.json                        universal role routing
 ├── keys/
 │   └── <providerId>.bin                 safeStorage-encrypted key blob
 ├── subjects/
 │   └── <subjectId>/
-│       ├── subject.json                 name, settings, routing
+│       ├── subject.json                 name, medium, schema, subject model selections
 │       └── sessions/
 │           └── <sessionId>/
 │               ├── session.json         manifest: name, both PDFs, pairing
@@ -60,7 +61,7 @@ before forwarding, so a compromised renderer cannot invent a channel.
 |---|---|---|
 | Provider metadata | `providers.json` | Needed before any Harness opens (to build the model catalog). Host config, not conversation state — spec §20 makes routing the host's job. |
 | Provider keys | `keys/*.bin` | Separate file per provider so deleting a provider deletes its secret in one unlink, and so a corrupted key never takes the metadata with it. Encrypted with `safeStorage`. |
-| Subject settings | `subject.json` | Read on every session open; small; human-inspectable when a user reports a bug. |
+| Subject settings | `subject.json` | Read on every session open; stores medium, schema, and subject-curated model selections. Universal role routing lives in `settings.json`. |
 | Session manifest | `session.json` | Describes **files on disk** (which PDFs, their hashes, the pairing verdict). That is filesystem truth, not conversation state. |
 | Conversation / task / grading state | `sessions/<id>/session.sqlite` | **Phase 3.** The Pi Durable Session, one per session, opened on demand. Not created in Phase 1. |
 

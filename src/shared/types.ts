@@ -110,6 +110,16 @@ export interface ModelConfig {
   readonly thinking: ModelThinkingPolicy;
 }
 
+/** A subject-curated model selection added through the Models settings page. */
+export interface CustomModel {
+  readonly providerId: string;
+  readonly modelId: string;
+  readonly thinkingLevel: ThinkingLevel;
+}
+
+/** Universal role routing, shared by all subjects. */
+export type RoleRoutingTable = Partial<Record<Role, RoleRouting>>;
+
 /** Summary of the last discovery attempt, for display. */
 export interface DiscoverySnapshot {
   readonly at: string;
@@ -185,8 +195,8 @@ export interface SubjectSettings {
   readonly medium: Medium;
   /** File stem of the selected schema, or null when none is selected. */
   readonly schemaId: string | null;
-  /** Per-role routing. A role absent from this map is unassigned. */
-  readonly routing: Partial<Record<Role, RoleRouting>>;
+  /** Subject-local model IDs added through the Models settings page. */
+  readonly customModels: readonly CustomModel[];
 }
 
 export interface Subject {
@@ -311,6 +321,8 @@ export interface Bootstrap {
   readonly providers: readonly ProviderSummary[];
   readonly subjects: readonly Subject[];
   readonly schemas: readonly SchemaRef[];
+  /** Universal role assignments; not repeated for each subject. */
+  readonly roleRouting: RoleRoutingTable;
 }
 
 // ---------------------------------------------------------------------------

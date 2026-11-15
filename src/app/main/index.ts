@@ -17,6 +17,7 @@ import { attachFileSink, log } from "./logger.js";
 import { ProviderStore } from "./provider-store.js";
 import { SubjectStore } from "./subject-store.js";
 import { SessionStore } from "./session-store.js";
+import { SettingsStore } from "./settings-store.js";
 import { registerIpc } from "./ipc-handlers.js";
 import { loadDurable } from "./durable.js";
 
@@ -62,10 +63,12 @@ async function start(): Promise<void> {
 
   const providers = new ProviderStore(paths);
   await providers.load();
+  const settings = new SettingsStore(paths);
+  await settings.load();
   const subjects = new SubjectStore(paths);
   const sessions = new SessionStore(paths, subjects);
 
-  registerIpc({ paths, providers, subjects, sessions, resourcesDir });
+  registerIpc({ paths, providers, subjects, sessions, settings, resourcesDir });
 
   installSecurityPolicy();
   await createWindow();

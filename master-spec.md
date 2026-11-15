@@ -4,10 +4,11 @@ Here is the rewritten spec sheet. It switches the desktop shell to **Electron** 
 
 # SPM Harness — Master Spec Sheet
 
-**Version:** 3.2 · **Status:** Phase 1 in build · **Audience:** Coding agents + human owner
+**Version:** 3.3 · **Status:** Phase 1 in build · **Audience:** Coding agents + human owner
 **Changelog vs 2.0:** Desktop shell changed from Tauri to Electron; Pi Durable adopted as the durable execution base; orchestrator reframed as a Pi Durable Harness configuration; voice path aligned to `pi-listen` (Deepgram); grading aligned to Pi's native Judge API; explicit pinning policy for the experimental Pi Durable API.
 **Changelog vs 3.0:** §4A added — package facts verified against `@earendil-works/pi-durable@1.5.2` during the Phase 1 spike, with every spec/package conflict recorded and the spec amended to match. Affected: §4 (storage + grading rows), §8 (Electron import note), §14 (Judge API), §20 (secret storage), §22 (rules 6 and 18). Details and evidence in `docs/pi-durable-recovery.md`.
 **Changelog vs 3.1:** Phase 1 shell revised to a pure file explorer. Subjects/sessions are writable local folders without providers; Providers moved behind the sidebar Settings gear; product name changed to SPM Harness; decorative gradient removed in favor of editable appearance tokens. Settings now keeps one persistent navigation bar for Appearance, Providers, and Models; Team is not included. Thinking configuration is model-specific, with reported or custom modes.
+**Changelog vs 3.2:** Custom subject model selections use dropdowns (provider-discovered model ID plus thinking level), and universal roles now expose a separate thinking-level dropdown.
 
 ---
 
@@ -591,6 +592,10 @@ to create or edit.
 Models. Team is not part of Phase 1. Navigating between these tabs must not remove the navigation bar.
 
 **Model-specific thinking configuration:** Each discovered model has an independent thinking policy.
+
+**Subject custom model selections:** The subject `＋` control opens dropdowns, not free-text fields. The first dropdown selects a discovered model ID from a configured provider. The second selects an app thinking level. A custom subject selection stores provider ID, model ID, and thinking level.
+
+**Universal role thinking:** The universal role table has separate dropdowns for Model ID and Thinking level. Changing a role's model does not silently erase its thinking selection unless the selected model is a subject custom selection with its own stored level.
 The policy is either `reported` (use the model/provider-reported capabilities) or `custom`. Custom
 expands to every app thinking level and lets the user mark each level enabled/disabled and enter the
 provider-specific value. These are configuration values only in Phase 1; they do not invoke models.

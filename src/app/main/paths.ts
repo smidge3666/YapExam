@@ -28,6 +28,7 @@ export function assertId(id: string, label = "id"): string {
 export interface AppPaths {
   readonly userData: string;
   readonly providersFile: string;
+  readonly settingsFile: string;
   readonly keysDir: string;
   readonly subjectsDir: string;
   readonly userSchemasDir: string;
@@ -40,6 +41,7 @@ export function appPaths(userData: string): AppPaths {
   return {
     userData,
     providersFile: join(userData, "providers.json"),
+    settingsFile: join(userData, "settings.json"),
     keysDir: join(userData, "keys"),
     subjectsDir: join(userData, "subjects"),
     userSchemasDir: join(userData, "schemas"),

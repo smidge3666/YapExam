@@ -27,21 +27,17 @@ subjects/
   "settings": {
     "medium": "BM",             // "BM" | "DLP"
     "schemaId": "spm-science",  // file stem, or null
-    "routing": {                // partial: an absent role is unassigned
-      "checker": {
-        "model": { "providerId": "…", "modelId": "…" },
-        "thinking": { "kind": "preset", "level": "high" },
-        "temperature": null,
-        "maxOutputTokens": null
-      }
-    }
+    "customModels": [            // subject-curated provider model selections
+      { "providerId": "…", "modelId": "…", "thinkingLevel": "medium" }
+    ]
   }
 }
 ```
 
-`routing` is `Partial<Record<Role, RoleRouting>>` on purpose. There is no
-default model (spec §22.12), so "no checker assigned" must be representable. The
-UI shows an unassigned role as a gap, not as a silent fallback.
+Universal role routing is stored in `<userData>/settings.json`, not repeated in
+`subject.json`. There is no default model, so an unassigned role must remain
+representable. Subject `customModels` contain only a provider/model selection and
+its thinking level; they do not invoke a model in Phase 1.
 
 ## `session.json`
 

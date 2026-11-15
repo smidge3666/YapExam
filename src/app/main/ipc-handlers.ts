@@ -1,7 +1,7 @@
 import { app, BrowserWindow, ipcMain } from "electron";
 import type { IpcChannel, IpcRequest, IpcResponse, InvokableChannel } from "@shared/ipc.js";
 import { INVOKABLE_CHANNELS } from "@shared/ipc.js";
-import type { AppError, Bootstrap, ProviderInput, ProviderProbe, SubjectSettings, CreateSessionInput, PdfSlot } from "@shared/types.js";
+import type { AppError, Bootstrap, ProviderInput, ProviderProbe, RoleRoutingTable, SubjectSettings, CreateSessionInput, PdfSlot } from "@shared/types.js";
 import { E, appError } from "@shared/errors.js";
 import { log } from "./logger.js";
 import type { AppPaths } from "./paths.js";
@@ -9,6 +9,7 @@ import { ProviderStore } from "./provider-store.js";
 import { testProvider } from "./provider-service.js";
 import { SubjectStore } from "./subject-store.js";
 import { SessionStore } from "./session-store.js";
+import { SettingsStore } from "./settings-store.js";
 import { listSchemas } from "./schema-service.js";
 import { describeSafeStorage } from "./safe-storage.js";
 import { loadDurable } from "./durable.js";
@@ -19,11 +20,12 @@ interface Services {
   readonly providers: ProviderStore;
   readonly subjects: SubjectStore;
   readonly sessions: SessionStore;
+  readonly settings: SettingsStore;
   readonly resourcesDir: string;
 }
 
 export function registerIpc(services: Services): void {
-  const { paths, providers, subjects, sessions, resourcesDir } = services;
+  const { paths, providers, subjects, sessions, settings, resourcesDir } = services;
 
   const notify = (title: string, message: string, severity: "info" | "warning" | "error" = "error"): void => {
     const notification = {
@@ -79,8 +81,11 @@ export function registerIpc(services: Services): void {
       providers: providerList,
       subjects: await subjects.list(),
       schemas: await listSchemas(paths, resourcesDir),
+      roleRouting: settings.roleRouting,
     } satisfies Bootstrap;
   });
+
+  handle("settings:updateRoleRouting", async ({ routing }) => settings.update(routing));
 
   handle("provider:list", async () => providers.list());
 
@@ -90,7 +95,11 @@ export function registerIpc(services: Services): void {
     const providerId = input.id ?? newId();
     const saved = await providers.save(input, providerId);
     log.info("provider.save", "Provider saved", { providerId, label: saved.label, hasKey: saved.hasKey });
-    return saved;
+    // Auto-discover on save so the provider's retained model list and UI stay in sync.
+    const discovery = await testProvider(providers, { kind: "saved", providerId: saved.id });
+    if (discovery.ok) log.info("provider.save", "Post-save discovery succeeded", { providerId: saved.id, models: discovery.models.length });
+    else if (discovery.error) log.warn("provider.save", "Post-save discovery failed", { providerId: saved.id, kind: discovery.error.kind });
+    return (providers.get(saved.id) ?? saved) as unknown as typeof saved;
   });
 
   handle("provider:delete", async ({ providerId }) => {

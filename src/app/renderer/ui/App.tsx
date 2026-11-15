@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import type {
   AppNotification,
+  CustomModel,
   DiscoveredModel,
   ProviderSummary,
+  RoleRoutingTable,
   SessionSummary,
   Subject,
   SubjectSettings,
@@ -82,6 +84,7 @@ function Shell({ bootstrap, view, setView, settingsTab, setSettingsTab, theme, s
   const [providers, setProviders] = useState(bootstrap.providers);
   const [subjects, setSubjects] = useState(bootstrap.subjects);
   const [models, setModels] = useState<Record<string, readonly DiscoveredModel[]>>(() => Object.fromEntries(bootstrap.providers.map((provider) => [provider.id, provider.models])));
+  const [roleRouting, setRoleRouting] = useState<RoleRoutingTable>(bootstrap.roleRouting ?? {});
   const [selectedSubject, setSelectedSubject] = useState<string | null>(bootstrap.subjects[0]?.id ?? null);
 
   const refresh = async () => {
@@ -89,7 +92,10 @@ function Shell({ bootstrap, view, setView, settingsTab, setSettingsTab, theme, s
       window.harness["provider:list"](undefined),
       window.harness["subject:list"](undefined),
     ]);
-    if (providerResult.ok) setProviders(providerResult.value);
+    if (providerResult.ok) {
+      setProviders(providerResult.value);
+      setModels(Object.fromEntries(providerResult.value.map((provider) => [provider.id, provider.models])));
+    }
     if (subjectResult.ok) setSubjects(subjectResult.value);
   };
 
@@ -107,7 +113,7 @@ function Shell({ bootstrap, view, setView, settingsTab, setSettingsTab, theme, s
     </aside>
     <main className="main-content">
       {view === "explorer" && <ExplorerContent subjects={subjects} selectedSubject={selectedSubject} setSelectedSubject={setSelectedSubject} onSubjects={refresh} />}
-      {view === "settings" && <Settings tab={settingsTab} setTab={setSettingsTab} theme={theme} setTheme={setTheme} providers={providers} models={models} onModels={onModels} onSaved={async () => { await refresh(); }} onDeleted={refresh} subjects={subjects} />}
+      {view === "settings" && <Settings tab={settingsTab} setTab={setSettingsTab} theme={theme} setTheme={setTheme} providers={providers} models={models} onModels={onModels} onSaved={refresh} onDeleted={refresh} subjects={subjects} onSubjects={refresh} roleRouting={roleRouting} onRoleRouting={setRoleRouting} />}
     </main>
     <Toasts notifications={notifications} dismiss={dismiss} />
   </div>;
@@ -169,7 +175,7 @@ function ExplorerContent({ subjects, selectedSubject, setSelectedSubject, onSubj
 
 function SubjectDialog({ close, onCreated }: { close: () => void; onCreated: () => Promise<void> }) {
   const [name, setName] = useState(""); const [error, setError] = useState(""); const [busy, setBusy] = useState(false);
-  const create = async () => { setBusy(true); const result = await window.harness["subject:create"]({ name, settings: { medium: "BM", schemaId: null, routing: {} } }); setBusy(false); if (result.ok) await onCreated(); else setError(result.error.message); };
+  const create = async () => { setBusy(true); const result = await window.harness["subject:create"]({ name, settings: { medium: "BM", schemaId: null, customModels: [] } }); setBusy(false); if (result.ok) await onCreated(); else setError(result.error.message); };
   return <div className="modal-backdrop"><div className="modal small-modal"><div className="modal-header"><div><div className="eyebrow">NEW SUBJECT</div><h2>Create folder</h2></div><button className="close-button" onClick={close}>×</button></div><label className="field">Subject name<input autoFocus value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. Biology (SPM)" /></label>{error && <div className="inline-error">{error}</div>}<div className="modal-actions"><button className="secondary-button" onClick={close}>Cancel</button><button className="primary-button" disabled={busy || !name.trim()} onClick={() => void create()}>{busy ? "Creating…" : "Create subject"}</button></div></div></div>;
 }
 
@@ -189,45 +195,103 @@ function SessionDialog({ subjectId, close, onCreated }: { subjectId: string; clo
 }
 function PdfSlotButton({ label, value, onClick }: { label: string; value?: string; onClick: () => void }) { return <button className={`pdf-slot ${value ? "chosen" : ""}`} onClick={onClick}><span className="pdf-icon">PDF</span><span><strong>{label}</strong><small>{value ?? "Choose a PDF…"}</small></span><span className="slot-action">{value ? "Change" : "Choose"}</span></button>; }
 
-function Settings({ tab, setTab, theme, setTheme, providers, models, onModels, onSaved, onDeleted, subjects }: { tab: SettingsTab; setTab: (tab: SettingsTab) => void; theme: Theme; setTheme: (theme: Theme) => void; providers: readonly ProviderSummary[]; models: Record<string, readonly DiscoveredModel[]>; onModels: (id: string, values: readonly DiscoveredModel[]) => void; onSaved: () => Promise<void>; onDeleted: () => Promise<void>; subjects: readonly Subject[] }) {
+function Settings({ tab, setTab, theme, setTheme, providers, models, onModels, onSaved, onDeleted, subjects, onSubjects, roleRouting, onRoleRouting }: { tab: SettingsTab; setTab: (tab: SettingsTab) => void; theme: Theme; setTheme: (theme: Theme) => void; providers: readonly ProviderSummary[]; models: Record<string, readonly DiscoveredModel[]>; onModels: (id: string, values: readonly DiscoveredModel[]) => void; onSaved: () => Promise<void>; onDeleted: () => Promise<void>; subjects: readonly Subject[]; onSubjects: () => Promise<void>; roleRouting: RoleRoutingTable; onRoleRouting: (routing: RoleRoutingTable) => void }) {
   const update = (key: keyof Theme, value: string) => setTheme({ ...theme, [key]: value });
-  return <div className="settings-page"><header className="page-heading"><div><div className="eyebrow">SETTINGS</div><h1>Settings</h1></div></header><div className="settings-nav"><button className={`settings-nav-item ${tab === "appearance" ? "active" : ""}`} onClick={() => setTab("appearance")}>Appearance</button><button className={`settings-nav-item ${tab === "providers" ? "active" : ""}`} onClick={() => setTab("providers")}>Providers <span>{providers.length}</span></button><button className={`settings-nav-item ${tab === "models" ? "active" : ""}`} onClick={() => setTab("models")}>Models</button></div>{tab === "appearance" && <section className="settings-card"><div><h2>Appearance</h2><p>Adjust the shell colors. Changes are saved locally on this device.</p></div><div className="color-controls"><ColorControl label="Accent" value={theme.accent} onChange={(value) => update("accent", value)} /><ColorControl label="Background" value={theme.background} onChange={(value) => update("background", value)} /><ColorControl label="Panel" value={theme.panel} onChange={(value) => update("panel", value)} /><ColorControl label="Text" value={theme.text} onChange={(value) => update("text", value)} /></div><div className="theme-presets"><span>Presets</span><button onClick={() => setTheme(DEFAULT_THEME)}>Neutral</button><button onClick={() => setTheme({ ...DEFAULT_THEME, accent: "#7aa6a0", background: "#151a19", panel: "#1d2423" })}>Sage</button><button onClick={() => setTheme({ ...DEFAULT_THEME, accent: "#b58c74", background: "#1b1716", panel: "#29201d" })}>Clay</button></div></section>}{tab === "providers" && <Providers providers={providers} models={models} onModels={onModels} onSaved={onSaved} onDeleted={onDeleted} />}{tab === "models" && <ModelSelection subjects={subjects} providers={providers} />}</div>;
+  return <div className="settings-page"><header className="page-heading"><div><div className="eyebrow">SETTINGS</div><h1>Settings</h1></div></header><div className="settings-nav"><button className={`settings-nav-item ${tab === "appearance" ? "active" : ""}`} onClick={() => setTab("appearance")}>Appearance</button><button className={`settings-nav-item ${tab === "providers" ? "active" : ""}`} onClick={() => setTab("providers")}>Providers <span>{providers.length}</span></button><button className={`settings-nav-item ${tab === "models" ? "active" : ""}`} onClick={() => setTab("models")}>Models</button></div>{tab === "appearance" && <section className="settings-card"><div><h2>Appearance</h2><p>Adjust the shell colors. Changes are saved locally on this device.</p></div><div className="color-controls"><ColorControl label="Accent" value={theme.accent} onChange={(value) => update("accent", value)} /><ColorControl label="Background" value={theme.background} onChange={(value) => update("background", value)} /><ColorControl label="Panel" value={theme.panel} onChange={(value) => update("panel", value)} /><ColorControl label="Text" value={theme.text} onChange={(value) => update("text", value)} /></div><div className="theme-presets"><span>Presets</span><button onClick={() => setTheme(DEFAULT_THEME)}>Neutral</button><button onClick={() => setTheme({ ...DEFAULT_THEME, accent: "#7aa6a0", background: "#151a19", panel: "#1d2423" })}>Sage</button><button onClick={() => setTheme({ ...DEFAULT_THEME, accent: "#b58c74", background: "#1b1716", panel: "#29201d" })}>Clay</button></div></section>}{tab === "providers" && <Providers providers={providers} models={models} onModels={onModels} onSaved={onSaved} onDeleted={onDeleted} />}{tab === "models" && <ModelSelection subjects={subjects} providers={providers} roleRouting={roleRouting} onRoleRouting={onRoleRouting} onSubjects={onSubjects} />}</div>;
 }
 function ColorControl({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) { return <label className="color-control"><span>{label}</span><input type="color" value={value} onChange={(event) => onChange(event.target.value)} /><code>{value}</code></label>; }
 
 function Providers({ providers, models, onModels, onSaved, onDeleted }: { providers: readonly ProviderSummary[]; models: Record<string, readonly DiscoveredModel[]>; onModels: (id: string, values: readonly DiscoveredModel[]) => void; onSaved: () => Promise<void>; onDeleted: () => Promise<void> }) {
   const [editing, setEditing] = useState<string | null>(null); const [showForm, setShowForm] = useState(providers.length === 0);
-  return <div className="providers-layout"><section className="panel provider-list"><div className="panel-header"><div><div className="eyebrow">SETTINGS</div><h2>Providers</h2></div><button className="icon-button" onClick={() => { setEditing(null); setShowForm(true); }}>＋</button></div>{providers.length === 0 ? <Empty icon="◈" title="Add a provider" body="Discover models from an OpenAI-compatible endpoint." /> : providers.map((provider) => <button className={`provider-row ${editing === provider.id ? "selected" : ""}`} key={provider.id} onClick={() => { setEditing(provider.id); setShowForm(true); }}><span className="provider-avatar">{provider.label.slice(0, 1).toUpperCase()}</span><span><strong>{provider.label}</strong><small>{provider.baseUrl}</small></span><span className="provider-model-count">{models[provider.id]?.length ?? provider.lastDiscovery?.modelCount ?? 0} models</span></button>)}</section>{showForm ? <ProviderForm provider={providers.find((provider) => provider.id === editing)} models={models[editing ?? ""] ?? []} onModels={(values) => editing && onModels(editing, values)} onSaved={onSaved} onDeleted={onDeleted} /> : <Empty icon="◈" title="Select a provider" body="Choose a provider or add a new one." />}</div>;
+  return <div className="providers-layout"><section className="panel provider-list"><div className="panel-header"><div><div className="eyebrow">SETTINGS</div><h2>Providers</h2></div><button className="icon-button" onClick={() => { setEditing(null); setShowForm(true); }}>＋</button></div>{providers.length === 0 ? <Empty icon="◈" title="Discover models from an OpenAI-compatible endpoint." body="" /> : providers.map((provider) => <button className={`provider-row ${editing === provider.id ? "selected" : ""}`} key={provider.id} onClick={() => { setEditing(provider.id); setShowForm(true); }}><span className="provider-avatar">{provider.label.slice(0, 1).toUpperCase()}</span><span><strong>{provider.label}</strong><small>{provider.baseUrl}</small></span><span className="provider-model-count">{(models[provider.id]?.length ?? provider.models.length ?? provider.lastDiscovery?.modelCount ?? 0)} models</span></button>)}</section>{showForm ? <ProviderForm key={editing ?? "new"} provider={providers.find((provider) => provider.id === editing)} models={models[editing ?? ""] ?? providers.find((provider) => provider.id === editing)?.models ?? []} onModels={onModels} onSaved={onSaved} onDeleted={async () => { setEditing(null); setShowForm(providers.length <= 1); await onDeleted(); }} /> : <Empty icon="◈" title="Select a provider" body="Choose a provider or add a new one." />}</div>;
 }
 
-function ProviderForm({ provider, models, onModels, onSaved, onDeleted }: { provider?: ProviderSummary; models: readonly DiscoveredModel[]; onModels: (values: readonly DiscoveredModel[]) => void; onSaved: () => Promise<void>; onDeleted: () => Promise<void> }) {
-  const [label, setLabel] = useState(provider?.label ?? ""); const [baseUrl, setBaseUrl] = useState(provider?.baseUrl ?? ""); const [apiKey, setApiKey] = useState(""); const [map, setMap] = useState<ThinkingLevelMap>({}); const [configs, setConfigs] = useState(provider?.modelConfigs ?? []); const [status, setStatus] = useState(""); const [busy, setBusy] = useState(false);
-  const test = async () => { setBusy(true); const result = await window.harness["provider:test"](provider ? { kind: "saved", providerId: provider.id } : { kind: "draft", baseUrl, apiKey: apiKey || null }); setBusy(false); if (result.ok) { onModels(result.value.models); setStatus(`${result.value.models.length} models found`); } else setStatus(result.error.message); };
-  const save = async () => { setBusy(true); const result = await window.harness["provider:save"]({ id: provider?.id ?? null, label, baseUrl, apiKey: apiKey || null, thinkingLevelMap: map, modelConfigs: configs }); if (!result.ok) { setBusy(false); setStatus(result.error.message); return; } const discovered = await window.harness["provider:test"]({ kind: "saved", providerId: result.value.id }); if (discovered.ok && discovered.value.ok) { onModels(discovered.value.models); setStatus(`${discovered.value.models.length} models found`); } else setStatus(discovered.ok ? (discovered.value.error?.message ?? "Discovery failed") : discovered.error.message); setBusy(false); await onSaved(); };
+function ProviderForm({ provider, models, onModels, onSaved, onDeleted }: { provider?: ProviderSummary; models: readonly DiscoveredModel[]; onModels: (id: string, values: readonly DiscoveredModel[]) => void; onSaved: () => Promise<void>; onDeleted: () => Promise<void> }) {
+  const [label, setLabel] = useState(provider?.label ?? ""); const [baseUrl, setBaseUrl] = useState(provider?.baseUrl ?? ""); const [apiKey, setApiKey] = useState(""); const [map, setMap] = useState<ThinkingLevelMap>({}); const [configs, setConfigs] = useState(provider?.modelConfigs ?? []); const [status, setStatus] = useState(""); const [busy, setBusy] = useState(false); const [found, setFound] = useState<readonly DiscoveredModel[]>(models);
+  useEffect(() => { setFound(models); }, [provider?.id, models.length]);
+  const report = (id: string, values: readonly DiscoveredModel[]) => { setFound(values); if (id) onModels(id, values); };
+  const test = async () => { setBusy(true); setStatus(""); const result = await window.harness["provider:test"](provider ? { kind: "saved", providerId: provider.id } : { kind: "draft", baseUrl, apiKey: apiKey || null }); setBusy(false); if (!result.ok) { setStatus(result.error.message); return; } report(provider?.id ?? "", result.value.models); setStatus(result.value.ok ? `${result.value.models.length} models found` : (result.value.error?.message ?? "Discovery failed")); };
+  const save = async () => { setBusy(true); setStatus(""); const result = await window.harness["provider:save"]({ id: provider?.id ?? null, label, baseUrl, apiKey: apiKey || null, thinkingLevelMap: map, modelConfigs: configs }); if (!result.ok) { setBusy(false); setStatus(result.error.message); return; } const saved = result.value; if (saved.models.length > 0) report(saved.id, saved.models); const discovered = await window.harness["provider:test"]({ kind: "saved", providerId: saved.id }); if (discovered.ok) { report(saved.id, discovered.value.models); setStatus(discovered.value.ok ? `${discovered.value.models.length} models found` : (discovered.value.error?.message ?? "Saved, but discovery failed")); } else { setStatus(discovered.error.message); } await onSaved(); setBusy(false); };
   const del = async () => { if (provider) { await window.harness["provider:delete"]({ providerId: provider.id }); await onDeleted(); } };
   const policy = (model: DiscoveredModel) => configs.find((config) => config.modelId === model.id)?.thinking ?? { mode: "reported" as const };
   const setPolicy = (model: DiscoveredModel, next: import("@shared/types.js").ModelThinkingPolicy) => setConfigs((current) => [...current.filter((config) => config.modelId !== model.id), { modelId: model.id, thinking: next }]);
-  return <section className="panel provider-form"><div className="panel-header"><div><div className="eyebrow">{provider ? "EDIT PROVIDER" : "NEW PROVIDER"}</div><h2>{provider ? provider.label : "Add provider"}</h2></div></div><label className="field">Provider label<input value={label} onChange={(event) => setLabel(event.target.value)} placeholder="e.g. OpenRouter" /></label><label className="field">Base URL<input value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://api.example.com/v1" /></label><label className="field">API key {provider?.hasKey && <span className="field-note">Key already stored · leave blank to keep it</span>}<input type="password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={provider?.hasKey ? "••••••••" : "Optional for local endpoints"} autoComplete="new-password" /></label><div className="storage-note"><span>♢</span><span>Key stays in the main process and is stored using your OS credential store.</span></div><div className="test-area"><button className="secondary-button" disabled={busy || !baseUrl} onClick={() => void test()}>{busy ? "Testing…" : "Test & discover"}</button>{status && <span className="test-status">{status}</span>}</div>{models.length > 0 && <div className="models"><div className="section-title-line"><h3>Models</h3><span className="muted">{models.length}</span></div>{models.map((model) => <ModelThinkingRow key={model.id} model={model} value={policy(model)} onChange={(next) => setPolicy(model, next)} />)}</div>}<div className="form-actions"><button className="primary-button" disabled={busy || !label || !baseUrl} onClick={() => void save()}>Save provider</button>{provider && <button className="danger-link" onClick={() => void del()}>Delete provider</button>}</div></section>;
+  return <section className="panel provider-form"><div className="panel-header"><div><div className="eyebrow">{provider ? "EDIT PROVIDER" : "NEW PROVIDER"}</div><h2>{provider ? provider.label : "Add provider"}</h2></div></div><label className="field">Provider label<input value={label} onChange={(event) => setLabel(event.target.value)} placeholder="e.g. OpenRouter" /></label><label className="field">Base URL<input value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://api.example.com/v1" /></label><label className="field">API key {provider?.hasKey && <span className="field-note">Key already stored · leave blank to keep it</span>}<input type="password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={provider?.hasKey ? "••••••••" : "Optional for local endpoints"} autoComplete="new-password" /></label><div className="storage-note"><span>♢</span><span>Key stays in the main process and is stored using your OS credential store.</span></div><div className="test-area"><button className="secondary-button" disabled={busy || !baseUrl} onClick={() => void test()}>{busy ? "Testing…" : "Test & discover"}</button>{status && <span className="test-status">{status}</span>}</div>{found.length > 0 && <div className="models"><div className="section-title-line"><h3>Models</h3><span className="muted">{found.length}</span></div>{found.map((model) => <ModelThinkingRow key={model.id} model={model} value={policy(model)} onChange={(next) => setPolicy(model, next)} />)}</div>}<div className="form-actions"><button className="primary-button" disabled={busy || !label || !baseUrl} onClick={() => void save()}>Save provider</button>{provider && <button className="danger-link" onClick={() => void del()}>Delete provider</button>}</div></section>;
 }
 
 function ModelThinkingRow({ model, value, onChange }: { model: DiscoveredModel; value: import("@shared/types.js").ModelThinkingPolicy; onChange: (value: import("@shared/types.js").ModelThinkingPolicy) => void }) { const custom = value.mode === "custom"; return <details className="model-thinking-row"><summary><span>◉</span><strong>{model.id}</strong><small>{model.contextLength ? `${model.contextLength.toLocaleString()} context` : "context unknown"}</small><select value={value.mode} onClick={(event) => event.stopPropagation()} onChange={(event) => onChange(event.target.value === "reported" ? { mode: "reported" } : { mode: "custom", levels: {} })}><option value="reported">Use reported</option><option value="custom">Custom</option></select></summary>{custom && <div className="model-levels">{THINKING_LEVELS.map((level) => { const entry = value.levels[level] ?? { enabled: false, value: "" }; return <label key={level}><span>{level}</span><input type="checkbox" checked={entry.enabled} onChange={(event) => onChange({ mode: "custom", levels: { ...value.levels, [level]: { ...entry, enabled: event.target.checked } } })} /><input value={entry.value} placeholder="provider value" onChange={(event) => onChange({ mode: "custom", levels: { ...value.levels, [level]: { ...entry, value: event.target.value } } })} /></label>; })}</div>}</details>; }
 
-function ModelSelection({ subjects, providers }: { subjects: readonly Subject[]; providers: readonly ProviderSummary[] }) {
-  const setRoleModel = async (subject: Subject, role: import("@shared/types.js").Role, value: string) => {
-    const routing = { ...subject.settings.routing };
+function ModelSelection({ subjects, providers, roleRouting, onRoleRouting, onSubjects }: { subjects: readonly Subject[]; providers: readonly ProviderSummary[]; roleRouting: RoleRoutingTable; onRoleRouting: (routing: RoleRoutingTable) => void; onSubjects: () => Promise<void> }) {
+  const [adding, setAdding] = useState<string | null>(null);
+  const [customModelValue, setCustomModelValue] = useState("");
+  const [customThinking, setCustomThinking] = useState<import("@shared/types.js").ThinkingLevel>("off");
+  const providerLabel = (providerId: string) => providers.find((provider) => provider.id === providerId)?.label ?? providerId;
+  const providerOptions = providers.flatMap((provider) => provider.models.map((model) => ({ value: `${provider.id}:${model.id}`, label: `${provider.label} / ${model.id}` })));
+  const customOptions = subjects.flatMap((subject) => (subject.settings.customModels ?? []).map((model) => ({
+    value: `${model.providerId}:${model.modelId}`,
+    label: `${subject.name} / ${providerLabel(model.providerId)} / ${model.modelId} (custom)`,
+    thinkingLevel: model.thinkingLevel,
+  })));
+  const modelLabel = (model: { providerId: string; modelId: string }) => `${providerLabel(model.providerId)} / ${model.modelId}`;
+
+  const saveRouting = async (routing: RoleRoutingTable) => {
+    const result = await window.harness["settings:updateRoleRouting"]({ routing });
+    onRoleRouting(result.ok ? result.value : routing);
+  };
+  const setRoleModel = async (role: import("@shared/types.js").Role, value: string) => {
+    const routing = { ...roleRouting };
     if (!value) delete routing[role];
     else {
       const [providerId, ...modelParts] = value.split(":");
+      const modelId = modelParts.join(":");
+      const prev = roleRouting[role];
+      const custom = customOptions.find((option) => option.value === value);
       routing[role] = {
-        model: { providerId: providerId ?? "", modelId: modelParts.join(":") },
-        thinking: { kind: "preset", level: "off" },
-        temperature: null,
-        maxOutputTokens: null,
+        model: { providerId: providerId ?? "", modelId },
+        thinking: { kind: "preset", level: custom?.thinkingLevel ?? (prev?.thinking.kind === "preset" ? prev.thinking.level : "off") },
+        temperature: prev?.temperature ?? null,
+        maxOutputTokens: prev?.maxOutputTokens ?? null,
       };
     }
-    await window.harness["subject:updateSettings"]({ subjectId: subject.id, settings: { ...subject.settings, routing } });
+    await saveRouting(routing);
   };
-  return <section className="model-selection"><div className="page-heading"><div><div className="eyebrow">SETTINGS</div><h1>Model selection</h1></div></div><p className="selection-intro">Assign models to roles for later model-backed tasks. These selections are stored for routing but do not invoke models yet.</p>{subjects.length === 0 ? <Empty icon="◌" title="Create a subject first" body="Role assignments are stored per subject." /> : subjects.map((subject) => <div className="role-routing-card" key={subject.id}><h2>{subject.name}</h2>{ROLES.map((role) => { const selected = subject.settings.routing[role]?.model; const current = selected ? `${selected.providerId}:${selected.modelId}` : ""; return <label className="routing-row" key={role}><span>{role}</span><select value={current} onChange={(event) => void setRoleModel(subject, role, event.target.value)}><option value="">Unassigned</option>{providers.flatMap((provider) => provider.models.map((model) => <option key={`${provider.id}:${model.id}`} value={`${provider.id}:${model.id}`}>{provider.label} / {model.id}</option>))}</select></label>; })}</div>)}</section>;
+  const setRoleThinking = async (role: import("@shared/types.js").Role, level: import("@shared/types.js").ThinkingLevel) => {
+    const prev = roleRouting[role];
+    if (!prev?.model) return;
+    await saveRouting({ ...roleRouting, [role]: { ...prev, thinking: { kind: "preset", level } } });
+  };
+  const addCustom = async (subject: Subject) => {
+    if (!customModelValue) return;
+    const [providerId, ...modelParts] = customModelValue.split(":");
+    const modelId = modelParts.join(":");
+    if (!providerId || !modelId) return;
+    const customModel = { providerId, modelId, thinkingLevel: customThinking };
+    const customModels = (subject.settings.customModels ?? []).some((m) => m.providerId === providerId && m.modelId === modelId)
+      ? (subject.settings.customModels ?? []).map((m) => m.providerId === providerId && m.modelId === modelId ? customModel : m)
+      : [...(subject.settings.customModels ?? []), customModel];
+    const result = await window.harness["subject:updateSettings"]({ subjectId: subject.id, settings: { ...subject.settings, customModels } });
+    if (result.ok) { await onSubjects(); setAdding(null); setCustomModelValue(""); setCustomThinking("off"); }
+  };
+  const removeCustom = async (subject: Subject, index: number) => {
+    const customModels = (subject.settings.customModels ?? []).filter((_, i) => i !== index);
+    const result = await window.harness["subject:updateSettings"]({ subjectId: subject.id, settings: { ...subject.settings, customModels } });
+    if (result.ok) await onSubjects();
+  };
+
+  return <section className="model-selection"><div className="page-heading"><div><div className="eyebrow">SETTINGS</div><h1>Model selection</h1></div></div><p className="selection-intro">Assign models and thinking levels to roles for later model-backed tasks. These assignments are universal across subjects. Use ＋ to add a subject model selection (model ID and thinking level).</p>
+    <div className="role-routing-card"><div className="role-routing-header"><h2>Roles</h2><span>Universal</span></div><div className="routing-columns"><span>Role</span><span>Model ID</span><span>Thinking level</span></div>
+      {ROLES.map((role) => {
+        const routing = roleRouting[role];
+        const selected = routing?.model;
+        const current = selected ? `${selected.providerId}:${selected.modelId}` : "";
+        const thinking = routing?.thinking.kind === "preset" ? routing.thinking.level : "off";
+        return <div className="routing-row routing-row-3" key={role}><span className="routing-role">{role}</span>
+          <select value={current} onChange={(event) => void setRoleModel(role, event.target.value)}><option value="">Unassigned</option>{providerOptions.map((option) => <option key={`p:${option.value}`} value={option.value}>{option.label}</option>)}{customOptions.length > 0 && <optgroup label="Subject selections">{customOptions.map((option) => <option key={`c:${option.label}:${option.value}`} value={option.value}>{option.label}</option>)}</optgroup>}</select>
+          <select value={thinking} disabled={!selected} onChange={(event) => void setRoleThinking(role, event.target.value as import("@shared/types.js").ThinkingLevel)}>{THINKING_LEVELS.map((level) => <option key={level} value={level}>{level}</option>)}</select>
+        </div>;
+      })}
+    </div>
+    {subjects.length === 0 ? <Empty icon="◌" title="No subjects yet" body="Create a subject to add custom model selections for it." /> : subjects.map((subject) => <div className="role-routing-card subject-model-card" key={subject.id}><div className="role-routing-header"><h2>{subject.name}</h2><button className="icon-button" title="Add model selection" onClick={() => { setAdding(adding === subject.id ? null : subject.id); setCustomModelValue(""); setCustomThinking("off"); }}>＋</button></div><p className="card-note">Subject model selections (model ID and thinking level). These can be chosen when assigning roles.</p>{(subject.settings.customModels ?? []).length === 0 && adding !== subject.id && <div className="muted">No model selections added.</div>}{(subject.settings.customModels ?? []).map((model, index) => <div className="custom-model-row" key={`${model.providerId}:${model.modelId}:${index}`}><div><strong>{modelLabel(model)}</strong><small>{model.thinkingLevel}</small></div><button className="danger-link" onClick={() => void removeCustom(subject, index)}>Remove</button></div>)}{adding === subject.id && <div className="custom-model-form"><div className="custom-model-fields"><label><span>Model ID</span><select value={customModelValue} onChange={(event) => setCustomModelValue(event.target.value)}><option value="">Select model…</option>{providerOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label><label><span>Thinking level</span><select value={customThinking} onChange={(event) => setCustomThinking(event.target.value as import("@shared/types.js").ThinkingLevel)}>{THINKING_LEVELS.map((level) => <option key={level} value={level}>{level}</option>)}</select></label></div><div className="custom-model-actions"><button className="secondary-button" onClick={() => setAdding(null)}>Cancel</button><button className="primary-button" disabled={!customModelValue} onClick={() => void addCustom(subject)}>Add model</button></div></div>}</div>)}
+  </section>;
 }
 
 function Empty({ icon, title, body }: { icon: string; title: string; body: string }) { return <div className="empty"><span className="empty-icon">{icon}</span><strong>{title}</strong><span>{body}</span></div>; }
