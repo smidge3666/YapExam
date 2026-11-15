@@ -91,10 +91,9 @@ function Shell({ bootstrap, view, setView, theme, setTheme, notifications, dismi
 
   return <div className="app-shell">
     <aside className="sidebar">
-      <button className="brand" onClick={() => setView("explorer")} aria-label="Open explorer">
+      <div className="brand">
         <span className="brand-mark">✦</span><strong>SPM Harness</strong>
-      </button>
-      <div className="explorer-heading"><span>SUBJECTS</span><button className="icon-button" onClick={() => setView("explorer")} title="Open subjects">＋</button></div>
+      </div>
       <FileExplorer subjects={subjects} selectedSubject={selectedSubject} onSelectSubject={setSelectedSubject} onSubjects={refresh} />
       <div className="sidebar-bottom">
         <button className={`sidebar-tool ${view !== "explorer" ? "active" : ""}`} onClick={() => setView("appearance")} title="Settings"><span>⚙</span><span>Settings</span></button>
@@ -126,6 +125,7 @@ function FileExplorer({ subjects, selectedSubject, onSelectSubject, onSubjects }
   };
 
   return <>
+    <div className="explorer-heading"><span>SUBJECTS</span><button className="icon-button" onClick={() => setShowCreate(true)} title="New subject" aria-label="New subject">＋</button></div>
     <div className="file-tree">
       {subjects.length === 0 && <div className="tree-empty">No subjects</div>}
       {subjects.map((subject) => <div key={subject.id}>
@@ -138,7 +138,6 @@ function FileExplorer({ subjects, selectedSubject, onSelectSubject, onSubjects }
         </div>}
       </div>)}
     </div>
-    <button className="add-subject" onClick={() => setShowCreate(true)}><span>＋</span> New subject</button>
     {showCreate && <SubjectDialog close={() => setShowCreate(false)} onCreated={async () => { setShowCreate(false); await onSubjects(); }} />}
   </>;
 }
