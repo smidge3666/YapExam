@@ -40,8 +40,13 @@ export function PdfViewer({ subjectId, session, onError }: { subjectId: string; 
       },
     });
     controllerRef.current = controller;
+    // Test-only event: asks the instance to release PDF.js document caches at a
+    // quiescent pass boundary. It exposes no document or page state.
+    const forceCleanup = () => { void controller.forceCleanup(); };
+    window.addEventListener("pdf-viewer-force-cleanup", forceCleanup);
     void controller.open(questionPdfUrl({ subjectId, sessionId: session.id }));
     return () => {
+      window.removeEventListener("pdf-viewer-force-cleanup", forceCleanup);
       controller.dispose();
       controllerRef.current = null;
     };

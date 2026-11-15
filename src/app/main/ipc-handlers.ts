@@ -27,6 +27,7 @@ interface Services {
 export function registerIpc(services: Services): void {
   const { paths, providers, subjects, sessions, settings, resourcesDir } = services;
 
+  const pdfToastCauses = new Set<string>();
   const notify = (title: string, message: string, severity: "info" | "warning" | "error" = "error"): void => {
     const notification = {
       id: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
@@ -91,8 +92,13 @@ export function registerIpc(services: Services): void {
     if (entry.kind === "cancelled") {
       // One aggregate line per document lifecycle, never one line per task.
       log.info("pdf.render.cancelled", "PDF renders cancelled", { documentKey: entry.documentKey, cancelledCount: entry.cancelledCount ?? parseCount(entry.message) });
-    } else {
-      log.error(`pdf.render.${entry.kind}`, entry.message, undefined, { documentKey: entry.documentKey, pageNumber: entry.pageNumber });
+      return;
+    }
+    log.error(`pdf.render.${entry.kind}`, entry.message, undefined, { documentKey: entry.documentKey, pageNumber: entry.pageNumber });
+    const cause = `${entry.documentKey}:${entry.kind}`;
+    if (!pdfToastCauses.has(cause)) {
+      pdfToastCauses.add(cause);
+      notify("Question paper error", entry.message, "error");
     }
   });
 

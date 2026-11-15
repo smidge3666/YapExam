@@ -88,6 +88,7 @@ function Shell({ bootstrap, view, setView, settingsTab, setSettingsTab, theme, s
   const [roleRouting, setRoleRouting] = useState<RoleRoutingTable>(bootstrap.roleRouting ?? {});
   const [selectedSubject, setSelectedSubject] = useState<string | null>(bootstrap.subjects[0]?.id ?? null);
   const [selectedSession, setSelectedSession] = useState<SessionSummary | null>(null);
+  const selectSession = (session: SessionSummary | null) => setSelectedSession(session);
   const reportPdfError = useCallback((kind: import("@shared/types.js").PdfViewerErrorKind, message: string, page?: number) => {
     void window.harness["renderer:log"]({ documentKey: selectedSession ? `${selectedSession.subjectId}/${selectedSession.id}` : "unknown", kind, message, ...(page ? { pageNumber: page } : {}) });
   }, [selectedSession]);
@@ -101,7 +102,10 @@ function Shell({ bootstrap, view, setView, settingsTab, setSettingsTab, theme, s
       setProviders(providerResult.value);
       setModels(Object.fromEntries(providerResult.value.map((provider) => [provider.id, provider.models])));
     }
-    if (subjectResult.ok) setSubjects(subjectResult.value);
+    if (subjectResult.ok) {
+      setSubjects(subjectResult.value);
+      if (selectedSession && !subjectResult.value.some((subject) => subject.id === selectedSession.subjectId)) setSelectedSession(null);
+    }
   };
 
   const onModels = (id: string, values: readonly DiscoveredModel[]) => setModels((current) => ({ ...current, [id]: values }));
@@ -111,7 +115,7 @@ function Shell({ bootstrap, view, setView, settingsTab, setSettingsTab, theme, s
       <div className="brand">
         <span className="brand-mark">✦</span><strong>SPM Harness</strong>
       </div>
-      <FileExplorer subjects={subjects} selectedSubject={selectedSubject} onSelectSubject={setSelectedSubject} selectedSession={selectedSession} onSelectSession={setSelectedSession} onSubjects={refresh} />
+      <FileExplorer subjects={subjects} selectedSubject={selectedSubject} onSelectSubject={(id) => { setSelectedSession(null); setSelectedSubject(id); }} selectedSession={selectedSession} onSelectSession={selectSession} onSubjects={refresh} />
       <div className="sidebar-bottom">
         <button className={`sidebar-tool ${view === "settings" ? "active" : ""}`} onClick={() => { setView("settings"); setSettingsTab("appearance"); }} title="Settings"><span>⚙</span><span>Settings</span></button>
       </div>

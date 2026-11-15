@@ -4,12 +4,12 @@ Here is the rewritten spec sheet. It switches the desktop shell to **Electron** 
 
 # SPM Harness — Master Spec Sheet
 
-**Version:** 3.4 · **Status:** Phase 2 in build · **Audience:** Coding agents + human owner
+**Version:** 3.4 · **Status:** Phase 2 implementation complete; human gate pending · **Audience:** Coding agents + human owner
 **Changelog vs 2.0:** Desktop shell changed from Tauri to Electron; Pi Durable adopted as the durable execution base; orchestrator reframed as a Pi Durable Harness configuration; voice path aligned to `pi-listen` (Deepgram); grading aligned to Pi's native Judge API; explicit pinning policy for the experimental Pi Durable API.
 **Changelog vs 3.0:** §4A added — package facts verified against `@earendil-works/pi-durable@1.5.2` during the Phase 1 spike, with every spec/package conflict recorded and the spec amended to match. Affected: §4 (storage + grading rows), §8 (Electron import note), §14 (Judge API), §20 (secret storage), §22 (rules 6 and 18). Details and evidence in `docs/pi-durable-recovery.md`.
 **Changelog vs 3.1:** Phase 1 shell revised to a pure file explorer. Subjects/sessions are writable local folders without providers; Providers moved behind the sidebar Settings gear; product name changed to SPM Harness; decorative gradient removed in favor of editable appearance tokens. Settings now keeps one persistent navigation bar for Appearance, Providers, and Models; Team is not included. Thinking configuration is model-specific, with reported or custom modes.
 **Changelog vs 3.2:** Custom subject model selections use dropdowns (provider-discovered model ID plus thinking level), and universal roles now expose a separate thinking-level dropdown.
-**Changelog vs 3.3:** Phase 2 pins `pdfjs-dist@6.5.438` and records its core-API signatures in §4A.8; records the session-scoped `question://` HTTP Range transport and the exact CSP additions in §4A.9. Phase 2 viewer implementation is in build; the 40-page performance gate remains open.
+**Changelog vs 3.3:** Phase 2 pins `pdfjs-dist@6.5.438` and records its core-API signatures in §4A.8; records the session-scoped `question://` HTTP Range transport and exact CSP additions in §4A.9; implements and measures the virtualized question-paper viewer. Automated gate passed except the documented software-rendering frame-p95 target; human hardware review remains.
 
 ---
 
@@ -720,7 +720,7 @@ Electron app skeleton (main + renderer), left panel (Subject → Session), subje
 
 **Phase 2 — PDF viewer (question paper only).**
 PDF.js 6.5.438 virtualized infinite scroll, IntersectionObserver, canvas release, cancellation, local worker/cMaps/fonts/wasm, and the session-scoped `question://` Range protocol. Measurement gate remains required for the 40-page fixture and laptop proxy.
-*Deliverable:* 40-page paper scrolls smoothly; memory bounded. **Implementation gate prepared; performance gate pending measurement.**
+*Deliverable:* 40-page paper scrolls smoothly; memory bounded. **Phase 2 gate measured:** canvas bound, cancellation, stale-paint, first-page, and ten-pass cleaned-memory results are documented in `docs/phase2-viewer-measurements.md`; software-rendering p95 remains a stated miss for human hardware review.
 
 **Phase 3 — Pi Durable Harness + Vision Task + section tagging.**
 Open a Harness per session. Vision Task transcribes both PDFs, returns structured blocks with bounding boxes, mark allocations, section tags. Overlay renders boxes; roman numerals grouped. Schema is parsed and section policies are attached to boxes.

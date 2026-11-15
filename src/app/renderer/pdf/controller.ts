@@ -531,6 +531,14 @@ export class PdfViewerController {
     return this.#pages.get(pageNumber)?.canvasHost ?? null;
   }
 
+  async forceCleanup(): Promise<void> {
+    // Measurement/manual-memory-pressure hook: only run when no render is in
+    // flight. It releases document-level worker caches without closing the
+    // document. Normal scrolling already cleans each released page.
+    if (this.#running.size !== 0) return;
+    await this.#document?.cleanup(false);
+  }
+
   metrics(): ViewerMetrics {
     return {
       liveCanvases: [...this.#pages.values()].filter((record) => record.canvas !== null).length,
