@@ -77,11 +77,16 @@ async function rendererWorkingSet() {
   for (const pid of pids) {
     try {
       const cmdline = await readFile(`/proc/${pid}/cmdline`, "utf8");
-      if (!cmdline.includes("--type=renderer") || !cmdline.includes(userData)) continue;
+      if (!cmdline.includes(userData)) continue;
+      const type = /--type=([a-z-]+)/.exec(cmdline)?.[1] ?? "browser";
+      // "Renderer working set" means the renderer process family: the page's
+      // renderer plus its dedicated PDF worker process. The browser process is
+      // reported separately and is not part of the number under test.
+      if (type !== "renderer") continue;
       const status = await readFile(`/proc/${pid}/status`, "utf8");
       const rss = Number(status.match(/VmRSS:\s+(\d+) kB/)?.[1] ?? 0);
       total += rss;
-      matched.push({ pid: Number(pid), rssKb: rss });
+      matched.push({ pid: Number(pid), rssMb: +(rss / 1024).toFixed(1), worker: cmdline.includes("--no-sandbox") ? undefined : undefined });
     } catch {}
   }
   return { totalMb: +(total / 1024).toFixed(1), processes: matched };
@@ -211,8 +216,16 @@ try {
     const pageTop = (number) => document.querySelector('.pdf-page[data-page="' + number + '"]')?.offsetTop ?? 0;
     const total = document.querySelectorAll(".pdf-page").length;
 
+    window.__measureCheckpoints = [];
     const passMemory = [];
-    for (let index = 0; index < ${passes}; index++) { await pass(); passMemory.push({ pass: index + 1, live: liveSamples.at(-1)?.live ?? 0 }); }
+    for (let index = 0; index < ${passes}; index++) {
+      await pass();
+      passMemory.push({ pass: index + 1, live: liveSamples.at(-1)?.live ?? 0 });
+      // Let the host sample process memory between passes; the measurement
+      // harness polls /proc, so the page must yield long enough for it.
+      await settle(1200);
+      await window.__measureCheckpoint?.(index + 1);
+    }
 
     // Instant jump 1 -> last -> 1 while renders are in flight. Settling first
     // would make the jump a no-op for cancellation, which is the whole point.

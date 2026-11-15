@@ -5,6 +5,8 @@ export const PDF_VIEWER_CONFIG = {
   hardCanvasCap: 8, // bounded DOM/backing stores on budget laptops.
   totalCanvasPixels: 32_000_000, // ~128 MiB RGBA worst case.
   perCanvasPixels: 8_000_000, // clamp rather than refuse at max zoom.
+  pdfJsImagePixels: 5_000_000, // bound decoded full-page raster images (~20 MiB RGBA).
+  pdfJsCanvasAreaBytes: 32_000_000, // allow PDF.js to downscale oversized image intermediates.
   dprCap: 2,
   renderConcurrency: 2, // measured conservative default for software/GPU paths.
   zoomSteps: [0.75, 1, 1.25, 1.5, 2] as const,

@@ -110,9 +110,13 @@ export class PdfViewerController {
         wasmUrl: new URL("pdf-assets/wasm/", document.baseURI).toString(),
         useWorkerFetch: true,
         enableXfa: false,
-        disableAutoFetch: false,
+        // Keep range streaming memory-bounded. Auto-fetching the remainder
+        // would defeat the protocol's purpose on large scanned papers.
+        disableAutoFetch: true,
         disableStream: false,
         rangeChunkSize: 65536,
+        maxImageSize: C.pdfJsImagePixels,
+        canvasMaxAreaInBytes: C.pdfJsCanvasAreaBytes,
         verbosity: 0,
       });
       this.#loading = task;
@@ -580,9 +584,11 @@ export class PdfViewerController {
     this.#livePixels = 0;
     const loading = this.#loading;
     this.#loading = null;
+    const document = this.#document;
     this.#document = null;
-    // Destroying the loading task terminates the document and the worker.
-    void loading?.destroy();
+    // Cleanup releases loaded fonts and transport resources before destroying
+    // the loading task, which is what terminates the worker.
+    void document?.cleanup().catch(() => undefined).finally(() => { void loading?.destroy(); });
     this.#maybeReportCancellation();
     this.#emit("document-closed");
   }
