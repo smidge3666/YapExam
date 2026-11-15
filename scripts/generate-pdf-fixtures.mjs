@@ -121,6 +121,19 @@ function rasterPage(pageNumber, width, height) {
     }
   };
   const seed = createHash("sha256").update(String(pageNumber)).digest();
+  // Scanner grain. Real 200-300 DPI scans are noisy, so they compress badly;
+  // without this the fixture would be an unrealistically small download and
+  // would not exercise Range streaming the way a real paper does.
+  let state = (seed[0] ?? 7) * 2654435761 + pageNumber;
+  const noise = () => {
+    state = (state * 1664525 + 1013904223) >>> 0;
+    return state >>> 24;
+  };
+  for (let index = 0; index < pixels.length; index += 1) {
+    const value = pixels[index];
+    if (value === 246) pixels[index] = 236 + (noise() % 14);
+    else pixels[index] = Math.max(0, Math.min(255, value + ((noise() % 24) - 12)));
+  }
   for (let line = 0; line < 46; line++) {
     const y = 150 + line * 44;
     const length = 900 + ((seed[line % seed.length] ?? 0) % 5) * 120;
