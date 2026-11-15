@@ -528,7 +528,11 @@ export class PdfViewerController {
   }
 
   #emitMetrics(): void {
-    this.#callbacks.onMetrics(this.metrics());
+    const metrics = this.metrics();
+    this.#callbacks.onMetrics(metrics);
+    // Test harness hook. It carries counters only; no renderer state is shared
+    // between viewer instances or exposed as a public application API.
+    window.dispatchEvent(new CustomEvent("pdf-viewer-metrics", { detail: metrics }));
   }
 
   #maybeReportCancellation(): void {
