@@ -2,17 +2,18 @@ Here is the rewritten spec sheet. It switches the desktop shell to **Electron** 
 
 ---
 
-# SPM Practice Paper Grader — Master Spec Sheet
+# SPM Harness — Master Spec Sheet
 
-**Version:** 3.1 · **Status:** Phase 1 in build · **Audience:** Coding agents + human owner
+**Version:** 3.2 · **Status:** Phase 1 in build · **Audience:** Coding agents + human owner
 **Changelog vs 2.0:** Desktop shell changed from Tauri to Electron; Pi Durable adopted as the durable execution base; orchestrator reframed as a Pi Durable Harness configuration; voice path aligned to `pi-listen` (Deepgram); grading aligned to Pi's native Judge API; explicit pinning policy for the experimental Pi Durable API.
 **Changelog vs 3.0:** §4A added — package facts verified against `@earendil-works/pi-durable@1.5.2` during the Phase 1 spike, with every spec/package conflict recorded and the spec amended to match. Affected: §4 (storage + grading rows), §8 (Electron import note), §14 (Judge API), §20 (secret storage), §22 (rules 6 and 18). Details and evidence in `docs/pi-durable-recovery.md`.
+**Changelog vs 3.1:** Phase 1 shell revised to a pure file explorer. Subjects/sessions are writable local folders without providers; Providers moved behind the sidebar Settings gear; product name changed to SPM Harness; decorative gradient removed in favor of editable appearance tokens.
 
 ---
 
 ## 1. Product Summary
 
-A desktop application for Malaysian SPM students to practise Paper 2 (science stream + Sejarah) by:
+SPM Harness is a desktop application for Malaysian SPM students to practise Paper 2 (science stream + Sejarah) by:
 1. Loading a real past-paper PDF and its answer-scheme PDF.
 2. Presenting the paper as an infinite-scroll view with each mark-bearing sub-part boxed.
 3. Letting the student answer **verbally** in BM or English (Deepgram via `pi-listen`).
@@ -245,30 +246,36 @@ Every rule that could vary by exam board, subject, or level lives in a `.md` fil
 
 ## 7. File Explorer & Session Model
 
-**Left panel (persistent):** a two-level folder tree.
+**Left panel (persistent):** the application is a file explorer, not a workspace navigation menu.
+It shows only the Subjects tree. Providers, appearance, team, and future administrative sections
+live behind the gear icon at the bottom of the sidebar, outside the file explorer.
 
 ```
-Subjects/
-  Biology (SPM)/
-    Settings (medium: BM | DLP, schema: spm-science.md)
-    Sessions/
-      2023 Trial Paper 2/
+Subjects/                         ← sidebar heading + tree
+  Biology (SPM)/                  ← subject folder
+    Sessions/                      ← child folder
+      2023 Trial Paper 2/          ← session folder
         question.pdf
         scheme.pdf
         responses/   ← per-question transcripts + grades (Pi Durable Documents)
         agent-log.jsonl
   Chemistry (STPM)/
-    Settings (medium: EN, schema: stpm-science.md)
     Sessions/
       ...
+
+[⚙ Settings]                     ← bottom of sidebar
 ```
+
+The product name shown in the shell is **SPM Harness**. Do not show the old
+"SPM Grader" label. Avoid decorative product subtitles, phase labels, or
+"workspace" status copy in the primary shell.
 
 **Subject-level settings:**
 - Medium: **BM** or **DLP (English)**.
 - Active schema selection (any `.md` file in `/schemas/`).
 - Per-role model + thinking level. Thinking levels are **mapped per provider**: each provider carries a `thinkingLevelMap` from the app's level names to that provider's own values, and a role's level resolves through the map of the provider its model belongs to (§20).
 
-**Session creation:** the user creates a session under a subject and imports **two PDFs through two separate, explicit slots** — one for the question paper, one for the answer scheme. The user chooses which file goes in which slot; the app never infers the assignment from filenames. The main process copies each chosen file into the session folder. A single "choose both" picker is not offered, because a user who picks the scheme first would silently get the wrong file in the wrong slot.
+**Session creation:** the user creates a session from the selected subject folder and imports **two PDFs through two separate, explicit slots** — one for the question paper, one for the answer scheme. The user chooses which file goes in which slot; the app never infers the assignment from filenames. The main process copies each chosen file into the session folder. A single "choose both" picker is not offered, because a user who picks the scheme first would silently get the wrong file in the wrong slot.
 
 If the two PDFs cannot be paired, surface a **notification** (non-blocking); allow the session to proceed with known limitations. Pairing is a *verification* of the user's explicit choice, never a substitute for it.
 
@@ -576,7 +583,9 @@ judge:
 
 ## 20. Model Provider Configuration
 
-**Fully user-configurable. No provider is hardcoded.**
+**Fully user-configurable. No provider is hardcoded. Provider configuration is a Settings concern,
+not part of the file explorer. Subjects and sessions are local folders and do not require a provider
+to create or edit.
 
 **Provider setup screen:**
 - **Base URL** (OpenAI-compatible endpoint; e.g., `https://api.openai.com/v1`, `https://openrouter.ai/api/v1`, local `http://localhost:11434/v1`, custom corporate endpoint).
@@ -621,7 +630,11 @@ with a message naming the provider, rather than failing later at request time.
 
 **Secrets:** encrypted at rest with the OS keychain via Electron `safeStorage` (async API only). Never written to `agent-log.jsonl` (redacted as `sk-…REDACTED`). The OS keychain is not guaranteed: on Linux without a keyring, `safeStorage` falls back to a `basic_text` backend that is obfuscation, not encryption. The provider screen reads `getSelectedStorageBackend()` and warns when that fallback is active rather than claiming the key is protected (§4A.6).
 
-**No default models shipped.** On first launch, the app prompts the user to add at least one provider before starting a session — otherwise the workspace is read-only.
+**No default models shipped.** On first launch, the app may show an informational prompt to configure a provider before model-backed work begins, but the file explorer remains writable: creating subjects, renaming subjects, changing subject settings, and importing sessions do not require a provider. Provider configuration is accessed from Settings.
+
+**Appearance settings:** The shell has a user-editable theme with at least accent, background, panel,
+and text colors. The default is a flat neutral theme without a decorative gradient. Theme values are
+local UI preferences and do not affect grading or schema behavior.
 
 ---
 
@@ -666,6 +679,10 @@ with a message naming the provider, rather than failing later at request time.
 17. **Do not infer exactly-once external effects from Pi Durable's durability guarantee.** Use idempotency keys where a write must not duplicate.
 18. **Verify a primitive exists before building on it.** The Judge API (§4A.3) and `pi-listen` are named in this spec but were not verified against a real package. Confirm the package, its version, and its API — and pin it — before writing code that depends on it. Never stub a primitive to make a phase look complete.
 19. **Record spec/package conflicts in §4A, not in chat.** If measurement contradicts the spec, amend the spec first, then build. `docs/pi-durable-recovery.md` holds the evidence.
+20. **The workspace shell is a file explorer.** Do not put Providers or other settings sections in the explorer navigation. Put them behind the sidebar gear icon.
+21. **Subjects are local folders.** Subject and session CRUD must not be blocked by missing providers. Providers are required only when a model-backed task is invoked.
+22. **Use the SPM Harness name.** Do not show "SPM Grader" or unnecessary product subtitles, phase labels, or workspace status copy in the primary shell.
+23. **Avoid decorative gradients.** Use a flat theme driven by editable appearance tokens; the default theme must be neutral and configurable.
 
 ---
 

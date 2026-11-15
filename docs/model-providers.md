@@ -125,7 +125,9 @@ there are no model calls to route yet. The routing table records the provider
 for each role, so the check is a comparison of two `providerId`s when Phase 5
 needs it. Noting it here so it is not forgotten.
 
-## Workspace read-only
+## Settings access
 
-Zero providers → `readOnly: true`, `reason: "no_providers"`. Enforced in main on
-every mutating handler (`E_READ_ONLY`), not merely by disabling buttons.
+Providers are accessed from the Settings gear at the bottom of the sidebar. They
+are not part of the file-explorer navigation. Subjects and sessions are local
+folders and can be created without a provider; provider configuration is needed
+when model-backed tasks are invoked.

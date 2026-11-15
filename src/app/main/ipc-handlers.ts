@@ -70,9 +70,11 @@ export function registerIpc(services: Services): void {
       userDataPath: paths.userData,
       schemasDir: paths.userSchemasDir,
       safeStorage: await describeSafeStorage(),
+      // Subjects and sessions are local filesystem objects. They remain
+      // available while providers are configured in Settings.
       workspace: {
-        readOnly: providerList.length === 0,
-        reason: providerList.length === 0 ? "no_providers" : null,
+        readOnly: false,
+        reason: null,
       },
       providers: providerList,
       subjects: await subjects.list(),
@@ -111,18 +113,15 @@ export function registerIpc(services: Services): void {
   handle("subject:list", async () => subjects.list());
 
   handle("subject:create", async ({ name, settings }) => {
-    if (isReadOnly()) throw appError(E.READ_ONLY, "Add a provider before creating subjects");
     if (!name.trim()) throw appError(E.INVALID, "Subject name is required");
     return subjects.create(name, settings);
   });
 
   handle("subject:updateSettings", async ({ subjectId, settings }) => {
-    if (isReadOnly()) throw appError(E.READ_ONLY, "Add a provider before changing settings");
     return subjects.update(subjectId, { settings });
   });
 
   handle("subject:rename", async ({ subjectId, name }) => {
-    if (isReadOnly()) throw appError(E.READ_ONLY, "Add a provider before renaming subjects");
     if (!name.trim()) throw appError(E.INVALID, "Subject name is required");
     return subjects.update(subjectId, { name: name.trim() });
   });
@@ -136,13 +135,11 @@ export function registerIpc(services: Services): void {
   handle("session:list", async ({ subjectId }) => sessions.list(subjectId));
 
   handle("session:pickPdf", async ({ slot }, window) => {
-    if (isReadOnly()) throw appError(E.READ_ONLY, "Add a provider before importing PDFs");
     if (!window) throw appError(E.INTERNAL, "No window available for the file dialog");
     return sessions.pickPdf(window, slot as PdfSlot);
   });
 
   handle("session:create", async (input: CreateSessionInput) => {
-    if (isReadOnly()) throw appError(E.READ_ONLY, "Add a provider before creating sessions");
     const created = await sessions.create(input);
     if (created.pairing !== "paired") {
       notify("PDF pairing needs review", created.pairingNote ?? "The two selected PDFs could not be verified as a pair", "warning");

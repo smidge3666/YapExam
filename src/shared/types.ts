@@ -252,12 +252,13 @@ export interface SchemaRef {
 // Workspace state (spec §20, gate 5)
 // ---------------------------------------------------------------------------
 
-/** Why the workspace is read-only, if it is. */
-export type ReadOnlyReason = "no_providers";
+/** Reserved for future model-operation gating; the file explorer is always writable. */
+export type ReadOnlyReason = null;
 
 export interface WorkspaceState {
-  readonly readOnly: boolean;
-  readonly reason: ReadOnlyReason | null;
+  /** Always false for the Phase 1 file explorer. */
+  readonly readOnly: false;
+  readonly reason: null;
 }
 
 /**

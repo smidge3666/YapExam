@@ -1,116 +1,208 @@
-import { useMemo, useState } from "react";
-import type { ProviderInput, SubjectSettings, PdfSlot, Subject, SessionSummary, ThinkingLevelMap } from "@shared/types.js";
+import { useEffect, useMemo, useState } from "react";
+import type {
+  AppNotification,
+  DiscoveredModel,
+  ProviderSummary,
+  SessionSummary,
+  Subject,
+  SubjectSettings,
+  ThinkingLevelMap,
+} from "@shared/types.js";
 import { ROLES, THINKING_LEVELS } from "@shared/types.js";
-import { useBootstrap, useIpc, useNotifications } from "./hooks.js";
+import { useBootstrap, useNotifications } from "./hooks.js";
+
+type View = "explorer" | "providers" | "appearance";
+
+type Theme = {
+  accent: string;
+  background: string;
+  panel: string;
+  text: string;
+  muted: string;
+};
+
+const DEFAULT_THEME: Theme = {
+  accent: "#8e86d8",
+  background: "#15171c",
+  panel: "#1d2027",
+  text: "#e7e8ec",
+  muted: "#9196a3",
+};
+
+const THEME_KEY = "spm-harness-theme";
 
 export function App() {
   const bootstrap = useBootstrap();
   const [notifications, dismiss] = useNotifications();
-  const [section, setSection] = useState<"workspace" | "providers">("workspace");
-  if (bootstrap.loading) return <div className="loading">Starting workspace…</div>;
+  const [view, setView] = useState<View>("explorer");
+  const [theme, setTheme] = useState<Theme>(() => {
+    try { return { ...DEFAULT_THEME, ...JSON.parse(localStorage.getItem(THEME_KEY) ?? "{}") }; }
+    catch { return DEFAULT_THEME; }
+  });
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.style.setProperty("--accent", theme.accent);
+    root.style.setProperty("--app-bg", theme.background);
+    root.style.setProperty("--panel", theme.panel);
+    root.style.setProperty("--text", theme.text);
+    root.style.setProperty("--muted", theme.muted);
+    localStorage.setItem(THEME_KEY, JSON.stringify(theme));
+  }, [theme]);
+
+  if (bootstrap.loading) return <div className="loading">Starting…</div>;
   if (bootstrap.error || !bootstrap.data) return <div className="fatal">{bootstrap.error ?? "Unable to start"}</div>;
-  return <Shell bootstrap={bootstrap.data} section={section} setSection={setSection} notifications={notifications} dismiss={dismiss} />;
+
+  return <Shell
+    bootstrap={bootstrap.data}
+    view={view}
+    setView={setView}
+    theme={theme}
+    setTheme={setTheme}
+    notifications={notifications}
+    dismiss={dismiss}
+  />;
 }
 
-function Shell({ bootstrap, section, setSection, notifications, dismiss }: {
+function Shell({ bootstrap, view, setView, theme, setTheme, notifications, dismiss }: {
   bootstrap: NonNullable<ReturnType<typeof useBootstrap>["data"]>;
-  section: "workspace" | "providers";
-  setSection: (value: "workspace" | "providers") => void;
-  notifications: readonly import("@shared/types.js").AppNotification[];
+  view: View;
+  setView: (view: View) => void;
+  theme: Theme;
+  setTheme: (theme: Theme) => void;
+  notifications: readonly AppNotification[];
   dismiss: (id: string) => void;
 }) {
   const [providers, setProviders] = useState(bootstrap.providers);
   const [subjects, setSubjects] = useState(bootstrap.subjects);
-  const [selectedSubject, setSelectedSubject] = useState<string | null>(subjects[0]?.id ?? null);
-  const [selectedSession, setSelectedSession] = useState<SessionSummary | null>(null);
-  const [readOnly, setReadOnly] = useState(bootstrap.workspace.readOnly);
-  const [models, setModels] = useState<Record<string, readonly import("@shared/types.js").DiscoveredModel[]>>({});
+  const [models, setModels] = useState<Record<string, readonly DiscoveredModel[]>>({});
+  const [selectedSubject, setSelectedSubject] = useState<string | null>(bootstrap.subjects[0]?.id ?? null);
 
   const refresh = async () => {
-    const p = await window.harness["provider:list"](undefined);
-    const s = await window.harness["subject:list"](undefined);
-    if (p.ok) { setProviders(p.value); setReadOnly(p.value.length === 0); }
-    if (s.ok) setSubjects(s.value);
+    const [providerResult, subjectResult] = await Promise.all([
+      window.harness["provider:list"](undefined),
+      window.harness["subject:list"](undefined),
+    ]);
+    if (providerResult.ok) setProviders(providerResult.value);
+    if (subjectResult.ok) setSubjects(subjectResult.value);
   };
 
-  const onProviderSaved = async () => { await refresh(); setSection("providers"); };
-  const onModels = (id: string, values: readonly import("@shared/types.js").DiscoveredModel[]) => setModels((m) => ({ ...m, [id]: values }));
+  const onModels = (id: string, values: readonly DiscoveredModel[]) => setModels((current) => ({ ...current, [id]: values }));
 
   return <div className="app-shell">
     <aside className="sidebar">
-      <div className="brand"><span className="brand-mark">✦</span><div><strong>SPM Grader</strong><small>Practice workspace</small></div></div>
-      <div className="side-section-title">WORKSPACE</div>
-      <button className={`nav-button ${section === "workspace" ? "active" : ""}`} onClick={() => setSection("workspace")}><span>⌂</span> Subjects</button>
-      <button className={`nav-button ${section === "providers" ? "active" : ""}`} onClick={() => setSection("providers")}><span>◈</span> Providers <em>{providers.length}</em></button>
-      <div className="sidebar-footer"><span className={`status-dot ${readOnly ? "off" : "on"}`} />{readOnly ? "Read-only workspace" : "Workspace ready"}<small>Pi Durable {bootstrap.durableVersion}</small></div>
+      <button className="brand" onClick={() => setView("explorer")} aria-label="Open explorer">
+        <span className="brand-mark">✦</span><strong>SPM Harness</strong>
+      </button>
+      <div className="explorer-heading"><span>SUBJECTS</span><button className="icon-button" onClick={() => setView("explorer")} title="Open subjects">＋</button></div>
+      <FileExplorer subjects={subjects} selectedSubject={selectedSubject} onSelectSubject={setSelectedSubject} onSubjects={refresh} />
+      <div className="sidebar-bottom">
+        <button className={`sidebar-tool ${view !== "explorer" ? "active" : ""}`} onClick={() => setView("appearance")} title="Settings"><span>⚙</span><span>Settings</span></button>
+      </div>
     </aside>
     <main className="main-content">
-      <header className="topbar"><div><div className="eyebrow">PRACTICE PAPER GRADER</div><h1>{section === "workspace" ? "Subjects" : "Model providers"}</h1></div><div className="top-meta">Phase 1 <span className="phase-pill">Shell</span></div></header>
-      {readOnly && <div className="read-only-banner"><span className="banner-icon">!</span><div><strong>Add a provider to unlock your workspace</strong><span>Subjects and sessions are read-only until at least one provider is configured.</span></div><button onClick={() => setSection("providers")}>Add provider <span>→</span></button></div>}
-      {section === "workspace" ? <Workspace subjects={subjects} selectedSubject={selectedSubject} selectedSession={selectedSession} setSelectedSubject={setSelectedSubject} setSelectedSession={setSelectedSession} readOnly={readOnly} onSubjects={refresh} /> : <Providers providers={providers} models={models} onModels={onModels} onSaved={onProviderSaved} onDeleted={refresh} />}
+      {view === "explorer" && <ExplorerContent subjects={subjects} selectedSubject={selectedSubject} setSelectedSubject={setSelectedSubject} onSubjects={refresh} />}
+      {view === "providers" && <Providers providers={providers} models={models} onModels={onModels} onSaved={async () => { await refresh(); }} onDeleted={refresh} />}
+      {view === "appearance" && <Settings theme={theme} setTheme={setTheme} onProviders={() => setView("providers")} providerCount={providers.length} />}
     </main>
     <Toasts notifications={notifications} dismiss={dismiss} />
   </div>;
 }
 
-function Workspace({ subjects, selectedSubject, selectedSession, setSelectedSubject, setSelectedSession, readOnly, onSubjects }: { subjects: readonly Subject[]; selectedSubject: string | null; selectedSession: SessionSummary | null; setSelectedSubject: (id: string | null) => void; setSelectedSession: (session: SessionSummary | null) => void; readOnly: boolean; onSubjects: () => Promise<void> }) {
+function FileExplorer({ subjects, selectedSubject, onSelectSubject, onSubjects }: { subjects: readonly Subject[]; selectedSubject: string | null; onSelectSubject: (id: string) => void; onSubjects: () => Promise<void> }) {
+  const selected = selectedSubject;
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [sessions, setSessions] = useState<Record<string, readonly SessionSummary[]>>({});
   const [showCreate, setShowCreate] = useState(false);
+
+  const load = async (id: string) => {
+    const result = await window.harness["session:list"]({ subjectId: id });
+    if (result.ok) setSessions((current) => ({ ...current, [id]: result.value }));
+  };
+  const select = (id: string) => {
+    onSelectSubject(id);
+    setExpanded((current) => ({ ...current, [id]: !current[id] }));
+    void load(id);
+  };
+
+  return <>
+    <div className="file-tree">
+      {subjects.length === 0 && <div className="tree-empty">No subjects</div>}
+      {subjects.map((subject) => <div key={subject.id}>
+        <button className={`tree-row ${selected === subject.id ? "selected" : ""}`} onClick={() => select(subject.id)}>
+          <span className="chevron">{expanded[subject.id] ? "⌄" : "›"}</span><span className="folder">▰</span><span>{subject.name}</span>
+        </button>
+        {expanded[subject.id] && <div className="tree-child">
+          <button className="session-folder" onClick={() => void load(subject.id)}><span className="folder muted-icon">▱</span><span>Sessions</span><span className="count">{subject.sessionCount}</span></button>
+          {(sessions[subject.id] ?? []).map((session) => <button className="session-row" key={session.id}><span className="file">▱</span>{session.name}</button>)}
+        </div>}
+      </div>)}
+    </div>
+    <button className="add-subject" onClick={() => setShowCreate(true)}><span>＋</span> New subject</button>
+    {showCreate && <SubjectDialog close={() => setShowCreate(false)} onCreated={async () => { setShowCreate(false); await onSubjects(); }} />}
+  </>;
+}
+
+function ExplorerContent({ subjects, selectedSubject, setSelectedSubject, onSubjects }: { subjects: readonly Subject[]; selectedSubject: string | null; setSelectedSubject: (id: string) => void; onSubjects: () => Promise<void> }) {
   const [sessions, setSessions] = useState<readonly SessionSummary[]>([]);
-  const subject = subjects.find((s) => s.id === selectedSubject) ?? null;
-  const loadSessions = async (id: string) => { const result = await window.harness["session:list"]({ subjectId: id }); if (result.ok) setSessions(result.value); };
-  const selectSubject = (id: string) => { setSelectedSubject(id); setSelectedSession(null); void loadSessions(id); };
-  return <div className="workspace-grid">
-    <section className="panel explorer-panel"><div className="panel-header"><div><div className="eyebrow">EXPLORER</div><h2>Subjects</h2></div><button className="icon-button" disabled={readOnly} onClick={() => setShowCreate(true)} title="Create subject">＋</button></div>
-      {subjects.length === 0 ? <Empty icon="⌁" title="No subjects yet" body={readOnly ? "Add a provider to create your first subject." : "Create a subject to begin."} /> : <div className="tree">{subjects.map((s) => <div key={s.id}><button className={`tree-row ${s.id === selectedSubject ? "selected" : ""}`} onClick={() => selectSubject(s.id)}><span className="chevron">{s.id === selectedSubject ? "⌄" : "›"}</span><span className="folder">▰</span><span>{s.name}</span><span className="count">{s.sessionCount}</span></button>{s.id === selectedSubject && <div className="tree-child"><div className="tree-label">SETTINGS <span>⚙</span></div><div className="tree-label">SESSIONS <span>＋</span></div>{sessions.map((session) => <button key={session.id} className={`session-row ${selectedSession?.id === session.id ? "selected" : ""}`} onClick={() => setSelectedSession(session)}><span className="file">▱</span>{session.name}</button>)}</div>}</div>)}</div>}
-    </section>
-    <section className="panel detail-panel">{subject ? <SubjectDetail subject={subject} sessions={sessions} readOnly={readOnly} showCreate={showCreate} setShowCreate={setShowCreate} onSubjects={onSubjects} onSession={(session) => setSelectedSession(session)} /> : <Empty icon="◫" title="Select a subject" body="Choose a subject from the explorer to see its settings and sessions." />}</section>
+  const [showSession, setShowSession] = useState(false);
+  const subject = subjects.find((value) => value.id === selectedSubject) ?? null;
+
+  useEffect(() => {
+    if (!selectedSubject) return;
+    void window.harness["session:list"]({ subjectId: selectedSubject }).then((result) => { if (result.ok) setSessions(result.value); });
+  }, [selectedSubject, subjects]);
+
+  if (!subject) return <div className="empty-page"><span className="empty-icon">⌁</span><h1>No subjects</h1><p>Create a subject from the file explorer.</p></div>;
+  return <div className="explorer-page">
+    <header className="page-heading"><div><div className="eyebrow">SUBJECT</div><h1>{subject.name}</h1></div><button className="primary-button" onClick={() => setShowSession(true)}>＋ New session</button></header>
+    <div className="subject-card"><div className="subject-card-icon">▰</div><div><strong>{subject.name}</strong><span>{sessions.length} session{sessions.length === 1 ? "" : "s"}</span></div><button className="secondary-button" onClick={() => setShowSession(true)}>Import PDFs</button></div>
+    <div className="sessions-heading"><div><h2>Sessions</h2><span>Question papers and answer schemes</span></div></div>
+    {sessions.length === 0 ? <div className="empty-section"><span className="empty-icon">▤</span><strong>No sessions yet</strong><span>Import a question paper and answer scheme to create a session.</span><button className="secondary-button" onClick={() => setShowSession(true)}>Import PDFs</button></div> : <div className="session-cards">{sessions.map((session) => <button className="session-card" key={session.id}><span className="card-icon">▤</span><span><strong>{session.name}</strong><small>{session.pairing === "paired" ? "Question + scheme ready" : session.pairingNote}</small></span><span>›</span></button>)}</div>}
+    {showSession && <SessionDialog subjectId={subject.id} close={() => setShowSession(false)} onCreated={async () => { setShowSession(false); await onSubjects(); }} />}
   </div>;
 }
 
-function SubjectDetail({ subject, sessions, readOnly, showCreate, setShowCreate, onSubjects, onSession }: { subject: Subject; sessions: readonly SessionSummary[]; readOnly: boolean; showCreate: boolean; setShowCreate: (v: boolean) => void; onSubjects: () => Promise<void>; onSession: (s: SessionSummary) => void }) {
-  const [settings, setSettings] = useState(subject.settings);
-  const [name, setName] = useState(subject.name);
+function SubjectDialog({ close, onCreated }: { close: () => void; onCreated: () => Promise<void> }) {
+  const [name, setName] = useState(""); const [error, setError] = useState(""); const [busy, setBusy] = useState(false);
+  const create = async () => { setBusy(true); const result = await window.harness["subject:create"]({ name, settings: { medium: "BM", schemaId: null, routing: {} } }); setBusy(false); if (result.ok) await onCreated(); else setError(result.error.message); };
+  return <div className="modal-backdrop"><div className="modal small-modal"><div className="modal-header"><div><div className="eyebrow">NEW SUBJECT</div><h2>Create folder</h2></div><button className="close-button" onClick={close}>×</button></div><label className="field">Subject name<input autoFocus value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. Biology (SPM)" /></label>{error && <div className="inline-error">{error}</div>}<div className="modal-actions"><button className="secondary-button" onClick={close}>Cancel</button><button className="primary-button" disabled={busy || !name.trim()} onClick={() => void create()}>{busy ? "Creating…" : "Create subject"}</button></div></div></div>;
+}
+
+function SubjectDetail({ subject, sessions, onSubjects, onSession }: { subject: Subject; sessions: readonly SessionSummary[]; onSubjects: () => Promise<void>; onSession: (session: SessionSummary) => void }) {
+  const [settings, setSettings] = useState(subject.settings); const [name, setName] = useState(subject.name); const [showSession, setShowSession] = useState(false);
   const saveSettings = async (next: SubjectSettings) => { const result = await window.harness["subject:updateSettings"]({ subjectId: subject.id, settings: next }); if (result.ok) { setSettings(result.value.settings); await onSubjects(); } };
   const rename = async () => { if (name.trim() && name !== subject.name) { await window.harness["subject:rename"]({ subjectId: subject.id, name }); await onSubjects(); } };
-  const del = async () => { await window.harness["subject:delete"]({ subjectId: subject.id }); await onSubjects(); };
-  return <><div className="detail-heading"><div><div className="eyebrow">SUBJECT</div><div className="title-edit"><input value={name} onChange={(e) => setName(e.target.value)} onBlur={() => void rename()} /><span>↗</span></div></div><button className="danger-link" onClick={() => void del()}>Delete subject</button></div><div className="settings-section"><h3>Subject settings</h3><div className="settings-row"><label>Answer medium<span>Language used for normalized answers</span></label><div className="segmented">{["BM", "DLP"].map((m) => <button key={m} disabled={readOnly} className={settings.medium === m ? "selected" : ""} onClick={() => void saveSettings({ ...settings, medium: m as "BM" | "DLP" })}>{m === "DLP" ? "DLP · English" : "BM · Bahasa Melayu"}</button>)}</div></div><div className="settings-row"><label>Active schema<span>Phase 1 lists schemas; parsing begins in Phase 3</span></label><select disabled={readOnly} value={settings.schemaId ?? ""} onChange={(e) => void saveSettings({ ...settings, schemaId: e.target.value || null })}><option value="">No schema selected</option><option value="spm-science">Spm Science · skeleton</option><option value="spm-sejarah">Spm Sejarah · skeleton</option><option value="generic-keyword">Generic Keyword · skeleton</option></select></div></div><div className="settings-section"><div className="section-title-line"><h3>Role routing</h3><span className="muted">No default models</span></div><div className="roles">{ROLES.map((role) => <div className="role-row" key={role}><span className="role-name">{role}</span><span className="unassigned">Unassigned</span><span className="role-chevron">›</span></div>)}</div></div><div className="sessions-heading"><div><h3>Sessions</h3><span>{sessions.length} imported paper{sessions.length === 1 ? "" : "s"}</span></div><button className="primary-button" disabled={readOnly} onClick={() => setShowCreate(true)}>＋ New session</button></div>{sessions.length === 0 ? <Empty icon="▤" title="No sessions" body="Import a question paper and answer scheme to create one." /> : <div className="session-cards">{sessions.map((s) => <button key={s.id} className="session-card" onClick={() => onSession(s)}><span className="card-icon">▤</span><span><strong>{s.name}</strong><small>{s.pairing === "paired" ? "Question + scheme ready" : s.pairingNote}</small></span><span>›</span></button>)}</div>}{showCreate && <SessionDialog subjectId={subject.id} close={() => setShowCreate(false)} onCreated={async () => { setShowCreate(false); await onSubjects(); }} />}</>;
+  const remove = async () => { await window.harness["subject:delete"]({ subjectId: subject.id }); await onSubjects(); };
+  return <div className="subject-detail"><div className="detail-heading"><div><div className="eyebrow">SUBJECT</div><div className="title-edit"><input value={name} onChange={(event) => setName(event.target.value)} onBlur={() => void rename()} /></div></div><button className="danger-link" onClick={() => void remove()}>Delete</button></div><div className="settings-section"><h3>Subject settings</h3><div className="settings-row"><label>Answer medium<span>Language for normalized answers</span></label><div className="segmented">{["BM", "DLP"].map((medium) => <button className={settings.medium === medium ? "selected" : ""} key={medium} onClick={() => void saveSettings({ ...settings, medium: medium as "BM" | "DLP" })}>{medium}</button>)}</div></div><div className="settings-row"><label>Active schema<span>Schema files are editable Markdown</span></label><select value={settings.schemaId ?? ""} onChange={(event) => void saveSettings({ ...settings, schemaId: event.target.value || null })}><option value="">No schema selected</option><option value="spm-science">Spm Science</option><option value="spm-sejarah">Spm Sejarah</option><option value="generic-keyword">Generic Keyword</option></select></div></div><div className="sessions-heading"><div><h2>Sessions</h2><span>{sessions.length} imported paper{sessions.length === 1 ? "" : "s"}</span></div><button className="primary-button" onClick={() => setShowSession(true)}>＋ New session</button></div>{sessions.length === 0 ? <div className="empty-section"><span className="empty-icon">▤</span><strong>No sessions yet</strong><span>Import a question paper and answer scheme to create one.</span></div> : <div className="session-cards">{sessions.map((session) => <button className="session-card" key={session.id} onClick={() => onSession(session)}><span className="card-icon">▤</span><span><strong>{session.name}</strong><small>{session.pairing === "paired" ? "Question + scheme ready" : session.pairingNote}</small></span><span>›</span></button>)}</div>}{showSession && <SessionDialog subjectId={subject.id} close={() => setShowSession(false)} onCreated={async () => { setShowSession(false); await onSubjects(); }} />}</div>;
 }
 
 function SessionDialog({ subjectId, close, onCreated }: { subjectId: string; close: () => void; onCreated: () => Promise<void> }) {
   const [name, setName] = useState(""); const [question, setQuestion] = useState<{ selectionId: string; fileName: string } | null>(null); const [scheme, setScheme] = useState<{ selectionId: string; fileName: string } | null>(null); const [busy, setBusy] = useState(false); const [error, setError] = useState("");
-  const choose = async (slot: PdfSlot) => { const r = await window.harness["session:pickPdf"]({ slot }); if (r.ok && r.value) slot === "question" ? setQuestion(r.value) : setScheme(r.value); else if (!r.ok) setError(r.error.message); };
-  const create = async () => { setBusy(true); const r = await window.harness["session:create"]({ subjectId, name, pdfs: question && scheme ? [{ slot: "question", selectionId: question.selectionId }, { slot: "scheme", selectionId: scheme.selectionId }] : [] }); setBusy(false); if (r.ok) await onCreated(); else setError(r.error.message); };
-  return <div className="modal-backdrop"><div className="modal"><div className="modal-header"><div><div className="eyebrow">NEW SESSION</div><h2>Import paper pair</h2></div><button className="close-button" onClick={close}>×</button></div><label className="field">Session name<input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. 2023 Trial Paper 2" /></label><div className="pdf-slots"><PdfSlotButton label="Question paper" value={question?.fileName} onClick={() => void choose("question")} /><PdfSlotButton label="Answer scheme" value={scheme?.fileName} onClick={() => void choose("scheme")} /></div><p className="hint">Choose each PDF explicitly. Files are copied into this session folder; your originals are unchanged.</p>{error && <div className="inline-error">{error}</div>}<div className="modal-actions"><button className="secondary-button" onClick={close}>Cancel</button><button className="primary-button" disabled={busy || !name.trim() || !question || !scheme} onClick={() => void create()}>{busy ? "Importing…" : "Create session"}</button></div></div></div>;
+  const choose = async (slot: "question" | "scheme") => { const result = await window.harness["session:pickPdf"]({ slot }); if (result.ok && result.value) slot === "question" ? setQuestion(result.value) : setScheme(result.value); else if (!result.ok) setError(result.error.message); };
+  const create = async () => { setBusy(true); const result = await window.harness["session:create"]({ subjectId, name, pdfs: question && scheme ? [{ slot: "question", selectionId: question.selectionId }, { slot: "scheme", selectionId: scheme.selectionId }] : [] }); setBusy(false); if (result.ok) await onCreated(); else setError(result.error.message); };
+  return <div className="modal-backdrop"><div className="modal"><div className="modal-header"><div><div className="eyebrow">NEW SESSION</div><h2>Import paper pair</h2></div><button className="close-button" onClick={close}>×</button></div><label className="field">Session name<input autoFocus value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. 2023 Trial Paper 2" /></label><div className="pdf-slots"><PdfSlotButton label="Question paper" value={question?.fileName} onClick={() => void choose("question")} /><PdfSlotButton label="Answer scheme" value={scheme?.fileName} onClick={() => void choose("scheme")} /></div><p className="hint">Choose each PDF explicitly. Files are copied into this session folder; originals are unchanged.</p>{error && <div className="inline-error">{error}</div>}<div className="modal-actions"><button className="secondary-button" onClick={close}>Cancel</button><button className="primary-button" disabled={busy || !name.trim() || !question || !scheme} onClick={() => void create()}>{busy ? "Importing…" : "Create session"}</button></div></div></div>;
 }
 function PdfSlotButton({ label, value, onClick }: { label: string; value?: string; onClick: () => void }) { return <button className={`pdf-slot ${value ? "chosen" : ""}`} onClick={onClick}><span className="pdf-icon">PDF</span><span><strong>{label}</strong><small>{value ?? "Choose a PDF…"}</small></span><span className="slot-action">{value ? "Change" : "Choose"}</span></button>; }
 
-function Providers({ providers, models, onModels, onSaved, onDeleted }: { providers: readonly import("@shared/types.js").ProviderSummary[]; models: Record<string, readonly import("@shared/types.js").DiscoveredModel[]>; onModels: (id: string, values: readonly import("@shared/types.js").DiscoveredModel[]) => void; onSaved: () => Promise<void>; onDeleted: () => Promise<void> }) {
+function Settings({ theme, setTheme, onProviders, providerCount }: { theme: Theme; setTheme: (theme: Theme) => void; onProviders: () => void; providerCount: number }) {
+  const update = (key: keyof Theme, value: string) => setTheme({ ...theme, [key]: value });
+  return <div className="settings-page"><header className="page-heading"><div><div className="eyebrow">SETTINGS</div><h1>Settings</h1></div></header><div className="settings-nav"><button className="settings-nav-item active">Appearance</button><button className="settings-nav-item" onClick={onProviders}>Providers <span>{providerCount}</span></button><button className="settings-nav-item disabled">Team <small>Later</small></button></div><section className="settings-card"><div><h2>Appearance</h2><p>Adjust the workspace colors. Changes are saved locally on this device.</p></div><div className="color-controls"><ColorControl label="Accent" value={theme.accent} onChange={(value) => update("accent", value)} /><ColorControl label="Background" value={theme.background} onChange={(value) => update("background", value)} /><ColorControl label="Panel" value={theme.panel} onChange={(value) => update("panel", value)} /><ColorControl label="Text" value={theme.text} onChange={(value) => update("text", value)} /></div><div className="theme-presets"><span>Presets</span><button onClick={() => setTheme(DEFAULT_THEME)}>Neutral</button><button onClick={() => setTheme({ ...DEFAULT_THEME, accent: "#7aa6a0", background: "#151a19", panel: "#1d2423" })}>Sage</button><button onClick={() => setTheme({ ...DEFAULT_THEME, accent: "#b58c74", background: "#1b1716", panel: "#29201d" })}>Clay</button></div></section></div>;
+}
+function ColorControl({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) { return <label className="color-control"><span>{label}</span><input type="color" value={value} onChange={(event) => onChange(event.target.value)} /><code>{value}</code></label>; }
+
+function Providers({ providers, models, onModels, onSaved, onDeleted }: { providers: readonly ProviderSummary[]; models: Record<string, readonly DiscoveredModel[]>; onModels: (id: string, values: readonly DiscoveredModel[]) => void; onSaved: () => Promise<void>; onDeleted: () => Promise<void> }) {
   const [editing, setEditing] = useState<string | null>(null); const [showForm, setShowForm] = useState(providers.length === 0);
-  return <div className="providers-layout"><section className="panel provider-list"><div className="panel-header"><div><div className="eyebrow">CONFIGURATION</div><h2>Providers</h2></div><button className="icon-button" onClick={() => { setEditing(null); setShowForm(true); }}>＋</button></div><p className="panel-intro">Connect an OpenAI-compatible endpoint. Keys are stored using the OS keychain and never sent to the renderer.</p>{providers.length === 0 ? <Empty icon="◈" title="No providers" body="Add one to unlock the workspace." /> : providers.map((p) => <button className={`provider-row ${editing === p.id ? "selected" : ""}`} key={p.id} onClick={() => { setEditing(p.id); setShowForm(true); }}><span className="provider-avatar">{p.label.slice(0, 1).toUpperCase()}</span><span><strong>{p.label}</strong><small>{p.baseUrl}</small></span><span className="provider-model-count">{models[p.id]?.length ?? p.lastDiscovery?.modelCount ?? 0} models</span></button>)}</section>{showForm ? <ProviderForm provider={providers.find((p) => p.id === editing)} models={models[editing ?? ""] ?? []} onModels={(v) => editing && onModels(editing, v)} onSaved={onSaved} onDeleted={onDeleted} /> : <Empty icon="◈" title="Select a provider" body="Choose a provider or add a new one." />}</div>;
+  return <div className="providers-layout"><section className="panel provider-list"><div className="panel-header"><div><div className="eyebrow">SETTINGS</div><h2>Providers</h2></div><button className="icon-button" onClick={() => { setEditing(null); setShowForm(true); }}>＋</button></div>{providers.length === 0 ? <Empty icon="◈" title="No providers" body="Add a provider to discover models." /> : providers.map((provider) => <button className={`provider-row ${editing === provider.id ? "selected" : ""}`} key={provider.id} onClick={() => { setEditing(provider.id); setShowForm(true); }}><span className="provider-avatar">{provider.label.slice(0, 1).toUpperCase()}</span><span><strong>{provider.label}</strong><small>{provider.baseUrl}</small></span><span className="provider-model-count">{models[provider.id]?.length ?? provider.lastDiscovery?.modelCount ?? 0} models</span></button>)}</section>{showForm ? <ProviderForm provider={providers.find((provider) => provider.id === editing)} models={models[editing ?? ""] ?? []} onModels={(values) => editing && onModels(editing, values)} onSaved={onSaved} onDeleted={onDeleted} /> : <Empty icon="◈" title="Select a provider" body="Choose a provider or add a new one." />}</div>;
 }
 
-function ProviderForm({ provider, models, onModels, onSaved, onDeleted }: { provider?: import("@shared/types.js").ProviderSummary; models: readonly import("@shared/types.js").DiscoveredModel[]; onModels: (values: readonly import("@shared/types.js").DiscoveredModel[]) => void; onSaved: () => Promise<void>; onDeleted: () => Promise<void> }) {
+function ProviderForm({ provider, models, onModels, onSaved, onDeleted }: { provider?: ProviderSummary; models: readonly DiscoveredModel[]; onModels: (values: readonly DiscoveredModel[]) => void; onSaved: () => Promise<void>; onDeleted: () => Promise<void> }) {
   const [label, setLabel] = useState(provider?.label ?? ""); const [baseUrl, setBaseUrl] = useState(provider?.baseUrl ?? ""); const [apiKey, setApiKey] = useState(""); const [map, setMap] = useState<ThinkingLevelMap>(provider?.thinkingLevelMap ?? {}); const [status, setStatus] = useState(""); const [busy, setBusy] = useState(false);
-  const test = async () => { setBusy(true); const result = await window.harness["provider:test"](provider ? { kind: "saved", providerId: provider.id } : { kind: "draft", baseUrl, apiKey: apiKey || null }); setBusy(false); if (result.ok) { onModels(result.value.models); setStatus(`${result.value.models.length} models found in ${result.value.latencyMs}ms`); } else setStatus(result.error.message); };
-  const save = async () => {
-    setBusy(true);
-    const result = await window.harness["provider:save"]({ id: provider?.id ?? null, label, baseUrl, apiKey: apiKey || null, thinkingLevelMap: map });
-    if (!result.ok) { setBusy(false); setStatus(result.error.message); return; }
-    // Spec §20: saving a provider immediately attempts discovery. The explicit
-    // Test button remains useful for retrying without changing metadata.
-    const discovered = await window.harness["provider:test"]({ kind: "saved", providerId: result.value.id });
-    if (discovered.ok && discovered.value.ok) {
-      onModels(discovered.value.models);
-      setStatus(`${discovered.value.models.length} models found in ${discovered.value.latencyMs}ms`);
-    } else {
-      setStatus(discovered.ok ? (discovered.value.error?.message ?? "Discovery failed") : discovered.error.message);
-    }
-    setBusy(false);
-    await onSaved();
-  };
+  const test = async () => { setBusy(true); const result = await window.harness["provider:test"](provider ? { kind: "saved", providerId: provider.id } : { kind: "draft", baseUrl, apiKey: apiKey || null }); setBusy(false); if (result.ok) { onModels(result.value.models); setStatus(`${result.value.models.length} models found`); } else setStatus(result.error.message); };
+  const save = async () => { setBusy(true); const result = await window.harness["provider:save"]({ id: provider?.id ?? null, label, baseUrl, apiKey: apiKey || null, thinkingLevelMap: map }); if (!result.ok) { setBusy(false); setStatus(result.error.message); return; } const discovered = await window.harness["provider:test"]({ kind: "saved", providerId: result.value.id }); if (discovered.ok && discovered.value.ok) { onModels(discovered.value.models); setStatus(`${discovered.value.models.length} models found`); } else setStatus(discovered.ok ? (discovered.value.error?.message ?? "Discovery failed") : discovered.error.message); setBusy(false); await onSaved(); };
   const del = async () => { if (provider) { await window.harness["provider:delete"]({ providerId: provider.id }); await onDeleted(); } };
-  return <section className="panel provider-form"><div className="panel-header"><div><div className="eyebrow">{provider ? "EDIT PROVIDER" : "NEW PROVIDER"}</div><h2>{provider ? provider.label : "Add provider"}</h2></div></div><p className="panel-intro">Any OpenAI-compatible API works. There are no shipped providers or default models.</p><label className="field">Provider label<input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="e.g. OpenRouter, Local Ollama" /></label><label className="field">Base URL<input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://api.example.com/v1" /></label><label className="field">API key {provider?.hasKey && <span className="field-note">Key already stored · leave blank to keep it</span>}<input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder={provider?.hasKey ? "••••••••" : "Optional for local endpoints"} autoComplete="new-password" /></label><div className="storage-note"><span>♢</span><span>Key stays in the main process and is encrypted with your OS credential store. Never logged or sent to the renderer.</span></div><div className="thinking-map"><div className="section-title-line"><h3>Thinking-level mapping</h3><span className="muted">provider-specific</span></div><p className="hint">Map app levels to this provider's values. Leave blank to use its default; use <code>null</code> to disable a level.</p>{THINKING_LEVELS.map((level) => <label key={level} className="map-row"><span>{level}</span><input value={map[level] ?? ""} onChange={(e) => setMap({ ...map, [level]: e.target.value || null })} placeholder="provider default" /></label>)}</div><div className="test-area"><button className="secondary-button" disabled={busy || !baseUrl} onClick={() => void test()}>{busy ? "Testing…" : "Test connection & discover"}</button>{status && <span className="test-status">{status}</span>}</div>{models.length > 0 && <div className="models"><div className="section-title-line"><h3>Discovered models</h3><span className="muted">{models.length}</span></div>{models.map((model) => <div className="model-row" key={model.id}><span>◉</span><strong>{model.id}</strong><small>{model.contextLength ? `${model.contextLength.toLocaleString()} context` : "context unknown"}</small></div>)}</div>}<div className="form-actions"><button className="primary-button" disabled={busy || !label || !baseUrl} onClick={() => void save()}>Save provider</button>{provider && <button className="danger-link" onClick={() => void del()}>Delete provider</button>}</div></section>;
+  return <section className="panel provider-form"><div className="panel-header"><div><div className="eyebrow">{provider ? "EDIT PROVIDER" : "NEW PROVIDER"}</div><h2>{provider ? provider.label : "Add provider"}</h2></div></div><label className="field">Provider label<input value={label} onChange={(event) => setLabel(event.target.value)} placeholder="e.g. OpenRouter" /></label><label className="field">Base URL<input value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://api.example.com/v1" /></label><label className="field">API key {provider?.hasKey && <span className="field-note">Key already stored · leave blank to keep it</span>}<input type="password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={provider?.hasKey ? "••••••••" : "Optional for local endpoints"} autoComplete="new-password" /></label><div className="storage-note"><span>♢</span><span>Key stays in the main process and is stored using your OS credential store.</span></div><div className="thinking-map"><div className="section-title-line"><h3>Thinking-level mapping</h3><span className="muted">provider-specific</span></div>{THINKING_LEVELS.map((level) => <label key={level} className="map-row"><span>{level}</span><input value={map[level] ?? ""} onChange={(event) => setMap({ ...map, [level]: event.target.value || null })} placeholder="provider default" /></label>)}</div><div className="test-area"><button className="secondary-button" disabled={busy || !baseUrl} onClick={() => void test()}>{busy ? "Testing…" : "Test & discover"}</button>{status && <span className="test-status">{status}</span>}</div>{models.length > 0 && <div className="models"><div className="section-title-line"><h3>Discovered models</h3><span className="muted">{models.length}</span></div>{models.map((model) => <div className="model-row" key={model.id}><span>◉</span><strong>{model.id}</strong><small>{model.contextLength ? `${model.contextLength.toLocaleString()} context` : "context unknown"}</small></div>)}</div>}<div className="form-actions"><button className="primary-button" disabled={busy || !label || !baseUrl} onClick={() => void save()}>Save provider</button>{provider && <button className="danger-link" onClick={() => void del()}>Delete provider</button>}</div></section>;
 }
 
 function Empty({ icon, title, body }: { icon: string; title: string; body: string }) { return <div className="empty"><span className="empty-icon">{icon}</span><strong>{title}</strong><span>{body}</span></div>; }
-function Toasts({ notifications, dismiss }: { notifications: readonly import("@shared/types.js").AppNotification[]; dismiss: (id: string) => void }) { return <div className="toasts">{notifications.map((n) => <div className={`toast ${n.severity}`} key={n.id}><span>{n.severity === "error" ? "!" : "i"}</span><div><strong>{n.title}</strong><p>{n.message}</p></div><button onClick={() => dismiss(n.id)}>×</button></div>)}</div>; }
+function Toasts({ notifications, dismiss }: { notifications: readonly AppNotification[]; dismiss: (id: string) => void }) { return <div className="toasts">{notifications.map((notification) => <div className={`toast ${notification.severity}`} key={notification.id}><span>{notification.severity === "error" ? "!" : "i"}</span><div><strong>{notification.title}</strong><p>{notification.message}</p></div><button onClick={() => dismiss(notification.id)}>×</button></div>)}</div>; }

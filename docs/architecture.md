@@ -130,15 +130,29 @@ writes its own error UI.
 an arbitrary writable path, anything accepting a shell command, anything
 executing model output.
 
-## Read-only workspace (gate 5)
+## File explorer and settings
 
-With zero providers configured, `WorkspaceState.readOnly` is `true` and
-`reason` is `"no_providers"`. The renderer:
+The primary shell is a file explorer. The sidebar contains only the Subjects tree:
+subjects are folders and Sessions are child folders. There is no Providers item in
+the explorer navigation, and there is no "Workspace" navigation label.
 
-- shows a persistent banner with a single action ("Add a provider"),
-- disables subject creation, session creation, and settings edits,
-- keeps the provider screen fully usable — it is the way out.
+The gear icon at the bottom of the sidebar opens Settings. Settings contains
+Appearance, Providers, and future administrative sections such as Team.
 
-Enforcement is in **main**, not the renderer: every mutating handler checks
-`workspace.readOnly` and returns `E_READ_ONLY`. The renderer's disabled buttons
-are a courtesy, not the control.
+Subjects and sessions are local filesystem objects. They remain writable with zero
+providers. Provider configuration is required only for model-backed work, not for
+creating folders or importing PDFs.
+
+## Appearance
+
+The default shell uses a flat neutral theme, not a decorative gradient. Appearance
+settings expose accent, background, panel, text, and muted colors. They are local
+UI preferences and do not affect the durable state, schemas, or grading behavior.
+
+## Removed Phase-1 read-only workspace gate
+
+The earlier contract made the whole workspace read-only with zero providers. That
+was incorrect for the file-explorer model and is superseded by the decisions in
+`master-spec.md` §7, §20, and §22: providers live in Settings and are not required
+for local subject/session CRUD. Model-backed operations may still require a
+configured provider when those operations are implemented.

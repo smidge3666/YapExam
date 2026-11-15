@@ -142,20 +142,20 @@ try {
   const bootstrap = await evaluate("window.harness['app:bootstrap'](undefined)");
   check("bootstrap resolves", bootstrap?.ok === true);
   check(
-    "workspace is read-only with no providers",
-    bootstrap?.value?.workspace?.readOnly === true &&
-      bootstrap?.value?.workspace?.reason === "no_providers",
+    "file explorer is writable with no providers",
+    bootstrap?.value?.workspace?.readOnly === false &&
+      bootstrap?.value?.workspace?.reason === null,
     JSON.stringify(bootstrap?.value?.workspace),
   );
   check("no providers ship by default", bootstrap?.value?.providers?.length === 0);
 
-  const blocked = await evaluate(
-    `window.harness['subject:create']({ name: 'Blocked', settings: { medium: 'BM', schemaId: null, routing: {} } })`,
+  const localSubject = await evaluate(
+    `window.harness['subject:create']({ name: 'Local folder', settings: { medium: 'BM', schemaId: null, routing: {} } })`,
   );
   check(
-    "subject creation is blocked in main while read-only",
-    blocked?.ok === false && blocked?.error?.code === "E_READ_ONLY",
-    blocked?.error?.code ?? "",
+    "subject creation works without a provider",
+    localSubject?.ok === true,
+    localSubject?.error?.code ?? "",
   );
 
   // --- providers --------------------------------------------------------
@@ -196,10 +196,11 @@ try {
     badKey?.value?.error?.kind ?? "",
   );
 
-  // --- workspace unlocked ----------------------------------------------
+  // The file explorer remains writable; adding a provider changes Settings
+  // availability, not subject/session folder permissions.
   const afterProvider = await evaluate("window.harness['app:bootstrap'](undefined)");
   check(
-    "workspace unlocks once a provider exists",
+    "file explorer remains writable after provider setup",
     afterProvider?.value?.workspace?.readOnly === false,
   );
 
