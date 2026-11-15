@@ -93,6 +93,21 @@ export interface DiscoveredModel {
   readonly ownedBy: string | null;
   readonly contextLength: number | null;
   readonly inputModalities: readonly string[];
+  /** Provider-reported mapping, when the endpoint exposes one. */
+  readonly reportedThinkingLevelMap: ThinkingLevelMap | null;
+}
+
+/** Model-specific thinking policy, editable from Settings. */
+export type ModelThinkingPolicy =
+  | { readonly mode: "reported" }
+  | {
+      readonly mode: "custom";
+      readonly levels: Partial<Record<ThinkingLevel, { readonly enabled: boolean; readonly value: string }>>;
+    };
+
+export interface ModelConfig {
+  readonly modelId: string;
+  readonly thinking: ModelThinkingPolicy;
 }
 
 /** Summary of the last discovery attempt, for display. */
@@ -110,8 +125,10 @@ export interface ProviderSummary {
   readonly label: string;
   readonly baseUrl: string;
   readonly hasKey: boolean;
-  /** Per-provider thinking-level mapping (spec §20). */
-  readonly thinkingLevelMap: ThinkingLevelMap;
+  /** Retained model catalogue from the last successful discovery. */
+  readonly models: readonly DiscoveredModel[];
+  /** Model-specific thinking settings, keyed by model ID. */
+  readonly modelConfigs: readonly ModelConfig[];
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly lastDiscovery: DiscoverySnapshot | null;
@@ -129,7 +146,9 @@ export interface ProviderInput {
   readonly label: string;
   readonly baseUrl: string;
   readonly apiKey: string | null;
+  /** Backward-compatible provider-level defaults; model settings override these. */
   readonly thinkingLevelMap: ThinkingLevelMap;
+  readonly modelConfigs?: readonly ModelConfig[];
 }
 
 /** What to probe when testing a connection: a saved provider or an unsaved draft. */

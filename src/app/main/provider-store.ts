@@ -17,6 +17,8 @@ interface ProviderRecord {
   readonly baseUrl: string;
   readonly hasKey: boolean;
   readonly thinkingLevelMap: ThinkingLevelMap;
+  readonly models: readonly DiscoveredModel[];
+  readonly modelConfigs: readonly import("@shared/types.js").ModelConfig[];
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly lastDiscovery: DiscoverySnapshot | null;
@@ -40,7 +42,14 @@ export class ProviderStore {
   async load(): Promise<void> {
     const file = await readJson<ProviderFile>(this.#paths.providersFile, EMPTY);
     this.#cache.clear();
-    for (const provider of file.providers) this.#cache.set(provider.id, provider);
+    for (const provider of file.providers) {
+      // Normalize records written before model-specific settings existed.
+      this.#cache.set(provider.id, {
+        ...provider,
+        models: provider.models ?? [],
+        modelConfigs: provider.modelConfigs ?? [],
+      });
+    }
   }
 
   list(): readonly ProviderSummary[] {
@@ -64,6 +73,8 @@ export class ProviderStore {
       baseUrl: input.baseUrl,
       hasKey: input.apiKey === null ? (previous?.hasKey ?? false) : input.apiKey.length > 0,
       thinkingLevelMap: { ...input.thinkingLevelMap },
+      models: previous?.models ?? [],
+      modelConfigs: [...(input.modelConfigs ?? previous?.modelConfigs ?? [])],
       createdAt: previous?.createdAt ?? now,
       updatedAt: now,
       lastDiscovery: previous?.lastDiscovery ?? null,
@@ -110,19 +121,20 @@ export class ProviderStore {
     }
   }
 
-  async setDiscovery(providerId: string, snapshot: DiscoverySnapshot): Promise<void> {
+  async setDiscovery(providerId: string, snapshot: DiscoverySnapshot, models?: readonly DiscoveredModel[]): Promise<void> {
     const provider = this.#cache.get(providerId);
     if (!provider) return;
-    this.#cache.set(providerId, { ...provider, lastDiscovery: snapshot, updatedAt: new Date().toISOString() });
+    this.#cache.set(providerId, {
+      ...provider,
+      ...(models ? { models: [...models] } : {}),
+      lastDiscovery: snapshot,
+      updatedAt: new Date().toISOString(),
+    });
     await this.#flush();
   }
 
   async modelsPath(providerId: string): Promise<readonly DiscoveredModel[]> {
-    // Discovery is intentionally not persisted in Phase 1. The test result is
-    // returned directly; this method remains a stable IPC boundary and returns
-    // an empty list until a later phase adds a cached catalogue.
-    void providerId;
-    return [];
+    return this.#cache.get(providerId)?.models ?? [];
   }
 
   async #flush(): Promise<void> {

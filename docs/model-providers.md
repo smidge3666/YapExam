@@ -90,6 +90,33 @@ OpenAI-compatible endpoints do not implement `/models` (local llama.cpp, some
 corporate gateways). A manual ID is stored in the routing table exactly like a
 discovered one; nothing downstream distinguishes them.
 
+## Settings navigation
+
+Settings has one persistent top navigation bar with three Phase 1 tabs:
+
+- **Appearance** — local accent, background, panel, text, and muted colors.
+- **Providers** — provider metadata, encrypted key, connection test, and discovery.
+- **Models** — assign discovered/manual models to the Vision, Formatter, Grader,
+  and Checker roles for each subject. These selections are stored for later
+  routing but do not invoke models in Phase 1.
+
+There is no Team tab in Phase 1. The navigation remains visible while switching
+tabs; Providers is not rendered as a separate page that drops the Settings shell.
+
+## Per-model thinking policy
+
+Thinking is configured per discovered model, not once for an entire provider.
+Each model has a dropdown:
+
+- **Use reported** — use the reported provider/model capability map.
+- **Custom** — expand the app levels (`off`, `minimal`, `low`, `medium`, `high`,
+  `xhigh`, `max`). Each level has an enabled checkbox and a provider-specific
+  value field.
+
+Phase 1 stores these settings only. It does not call a model or translate the
+values into a request. A model-specific setting overrides the provider-level
+legacy map when Phase 5 builds a request.
+
 ## Per-role routing
 
 | Field | Notes |

@@ -64,6 +64,13 @@ export async function testProvider(
       };
     }
 
+    if (probe.kind === "saved") {
+      await store.setDiscovery(probe.providerId, {
+        at: new Date().toISOString(),
+        ok: true,
+        modelCount: models.length,
+      }, models);
+    }
     return { ok: true, status: response.status, latencyMs, models, error: null };
   } catch (cause) {
     return failure(providerErrorKindFromCause(cause), null, started, publicCauseMessage(cause));
@@ -95,9 +102,21 @@ function parseModels(payload: unknown): readonly DiscoveredModel[] | null {
       ownedBy: typeof record.owned_by === "string" ? record.owned_by : null,
       contextLength: numberOrNull(record.context_length ?? record.context_window),
       inputModalities: modalities(record),
+      reportedThinkingLevelMap: reportedThinking(record),
     });
   }
   return models;
+}
+
+function reportedThinking(record: Record<string, unknown>): import("@shared/types.js").ThinkingLevelMap | null {
+  const value = record.thinking_level_map ?? record.thinkingLevelMap;
+  if (!value || typeof value !== "object") return null;
+  const map: import("@shared/types.js").ThinkingLevelMap = {};
+  for (const level of ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const) {
+    const entry = (value as Record<string, unknown>)[level];
+    if (typeof entry === "string" || entry === null) map[level] = entry;
+  }
+  return Object.keys(map).length > 0 ? map : null;
 }
 
 function modalities(record: Record<string, unknown>): readonly string[] {

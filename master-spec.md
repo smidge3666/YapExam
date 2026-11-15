@@ -7,7 +7,7 @@ Here is the rewritten spec sheet. It switches the desktop shell to **Electron** 
 **Version:** 3.2 · **Status:** Phase 1 in build · **Audience:** Coding agents + human owner
 **Changelog vs 2.0:** Desktop shell changed from Tauri to Electron; Pi Durable adopted as the durable execution base; orchestrator reframed as a Pi Durable Harness configuration; voice path aligned to `pi-listen` (Deepgram); grading aligned to Pi's native Judge API; explicit pinning policy for the experimental Pi Durable API.
 **Changelog vs 3.0:** §4A added — package facts verified against `@earendil-works/pi-durable@1.5.2` during the Phase 1 spike, with every spec/package conflict recorded and the spec amended to match. Affected: §4 (storage + grading rows), §8 (Electron import note), §14 (Judge API), §20 (secret storage), §22 (rules 6 and 18). Details and evidence in `docs/pi-durable-recovery.md`.
-**Changelog vs 3.1:** Phase 1 shell revised to a pure file explorer. Subjects/sessions are writable local folders without providers; Providers moved behind the sidebar Settings gear; product name changed to SPM Harness; decorative gradient removed in favor of editable appearance tokens.
+**Changelog vs 3.1:** Phase 1 shell revised to a pure file explorer. Subjects/sessions are writable local folders without providers; Providers moved behind the sidebar Settings gear; product name changed to SPM Harness; decorative gradient removed in favor of editable appearance tokens. Settings now keeps one persistent navigation bar for Appearance, Providers, and Models; Team is not included. Thinking configuration is model-specific, with reported or custom modes.
 
 ---
 
@@ -587,6 +587,14 @@ judge:
 not part of the file explorer. Subjects and sessions are local folders and do not require a provider
 to create or edit.
 
+**Settings navigation:** Settings has a persistent top navigation with Appearance, Providers, and
+Models. Team is not part of Phase 1. Navigating between these tabs must not remove the navigation bar.
+
+**Model-specific thinking configuration:** Each discovered model has an independent thinking policy.
+The policy is either `reported` (use the model/provider-reported capabilities) or `custom`. Custom
+expands to every app thinking level and lets the user mark each level enabled/disabled and enter the
+provider-specific value. These are configuration values only in Phase 1; they do not invoke models.
+
 **Provider setup screen:**
 - **Base URL** (OpenAI-compatible endpoint; e.g., `https://api.openai.com/v1`, `https://openrouter.ai/api/v1`, local `http://localhost:11434/v1`, custom corporate endpoint).
 - **API key** (stored encrypted at rest; never logged; redacted in agent log).
@@ -597,6 +605,7 @@ to create or edit.
 - On provider save, fetch available models via the discovery endpoint.
 - Show them in a dropdown, with context length and modality metadata when the endpoint exposes it.
 - Users can also **paste a model ID manually** if the endpoint does not list it.
+- The provider page retains the discovered model list and exposes model-specific thinking settings.
 
 **Thinking-level mapping (per provider, not global).** Each provider record carries a
 `thinkingLevelMap`: the app's level names (`off` / `minimal` / `low` / `medium` / `high` /
