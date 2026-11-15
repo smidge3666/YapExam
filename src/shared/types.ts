@@ -135,6 +135,7 @@ export interface ProviderSummary {
   readonly label: string;
   readonly baseUrl: string;
   readonly hasKey: boolean;
+  readonly manualModelIds: readonly string[];
   /** Retained model catalogue from the last successful discovery. */
   readonly models: readonly DiscoveredModel[];
   /** Model-specific thinking settings, keyed by model ID. */
@@ -159,6 +160,8 @@ export interface ProviderInput {
   /** Backward-compatible provider-level defaults; model settings override these. */
   readonly thinkingLevelMap: ThinkingLevelMap;
   readonly modelConfigs?: readonly ModelConfig[];
+  /** Model IDs typed by the user when discovery did not return them. */
+  readonly manualModelIds?: readonly string[];
 }
 
 /** What to probe when testing a connection: a saved provider or an unsaved draft. */
@@ -244,6 +247,27 @@ export interface PdfImport {
  * could not tell them apart. The session still opens (spec §7).
  */
 export type PdfPairingStatus = "paired" | "suspicious" | "unknown";
+
+export type PdfViewerErrorKind =
+  | "missing_file"
+  | "invalid_pdf"
+  | "password_protected"
+  | "worker_failure"
+  | "page_render_failure"
+  | "cancelled";
+
+export interface PdfRendererLog {
+  readonly documentKey: string;
+  readonly kind: PdfViewerErrorKind;
+  readonly message: string;
+  readonly pageNumber?: number;
+}
+
+export interface PdfQuestionSource {
+  readonly url: string;
+  readonly sessionId: string;
+  readonly subjectId: string;
+}
 
 export interface SessionSummary {
   readonly id: string;

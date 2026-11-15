@@ -7,7 +7,7 @@
  * documents no cross-process storage locking (§4A.7).
  */
 
-import { app, BrowserWindow, session, shell } from "electron";
+import { app, BrowserWindow, protocol, session, shell } from "electron";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { mkdir } from "node:fs/promises";
@@ -20,8 +20,15 @@ import { SessionStore } from "./session-store.js";
 import { SettingsStore } from "./settings-store.js";
 import { registerIpc } from "./ipc-handlers.js";
 import { loadDurable } from "./durable.js";
+import { registerQuestionProtocol } from "./question-protocol.js";
 
-const isDev = !app.isPackaged;
+protocol.registerSchemesAsPrivileged([
+  { scheme: "question", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
+]);
+
+// electron-vite dev sets ELECTRON_RENDERER_URL; an unpackaged production
+// smoke launch does not. CSP must follow the actual renderer mode.
+const isDev = process.env.NODE_ENV !== "production";
 const here = fileURLToPath(new URL(".", import.meta.url));
 
 /** Resources live next to the app in dev, inside it when packaged. */
@@ -69,6 +76,7 @@ async function start(): Promise<void> {
   const sessions = new SessionStore(paths, subjects);
 
   registerIpc({ paths, providers, subjects, sessions, settings, resourcesDir });
+  registerQuestionProtocol(paths);
 
   installSecurityPolicy();
   await createWindow();
@@ -83,8 +91,8 @@ function installSecurityPolicy(): void {
   // its HMR WebSocket during `npm run dev`. Production stays strict; dev gets
   // only the narrowly scoped localhost allowances required by the dev server.
   const contentSecurityPolicy = isDev
-    ? "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data:; connect-src 'self' http://localhost:5173 ws://localhost:5173; font-src 'self' https://fonts.gstatic.com; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-    : "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+    ? "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data:; connect-src 'self' question: http://localhost:5173 ws://localhost:5173; font-src 'self' https://fonts.gstatic.com; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    : "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' question:; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
     callback({

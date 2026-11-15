@@ -20,6 +20,8 @@ build/
 .next/
 out/
 coverage/
+fixtures/
+src/app/renderer/public/pdf-assets/
 
 # Python
 __pycache__/

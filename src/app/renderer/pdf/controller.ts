@@ -1,0 +1,563 @@
+import {
+  getDocument,
+  GlobalWorkerOptions,
+  type PDFDocumentLoadingTask,
+  type PDFDocumentProxy,
+  type PDFPageProxy,
+  type RenderTask,
+} from "pdfjs-dist";
+import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.mjs?url";
+import { PDF_VIEWER_CONFIG as C } from "../pdf-viewer-config.js";
+import type { PdfViewerErrorKind } from "@shared/types.js";
+
+GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+
+/**
+ * Page geometry in PDF units (CSS points at scale 1, origin top-left of the
+ * unrotated page). The overlay layer in Phase 3 works in page-relative units.
+ */
+export interface PageGeometry {
+  readonly pageNumber: number;
+  readonly width: number;
+  readonly height: number;
+  readonly rotation: number;
+}
+
+export interface ViewerMetrics {
+  readonly liveCanvases: number;
+  readonly livePixels: number;
+  readonly cancelledRenders: number;
+  readonly stalePaints: number;
+  readonly renderedPages: number;
+  readonly pageErrors: number;
+  readonly queuedJobs: number;
+  readonly documentPages: number;
+}
+
+export interface ViewerCallbacks {
+  readonly onPages: (pages: readonly PageGeometry[]) => void;
+  readonly onScale: (scale: number) => void;
+  readonly onError: (kind: PdfViewerErrorKind, message: string, pageNumber?: number) => void;
+  readonly onMetrics: (metrics: ViewerMetrics) => void;
+  readonly onCurrentPage: (page: number) => void;
+}
+
+interface PageRecord {
+  readonly pageNumber: number;
+  readonly geometry: PageGeometry;
+  readonly wrapper: HTMLDivElement;
+  readonly canvasHost: HTMLDivElement;
+  canvas: HTMLCanvasElement | null;
+  task: RenderTask | null;
+  taskGeneration: number;
+  renderedGeneration: number;
+  pageProxy: PDFPageProxy | null;
+  active: boolean;
+  error: { readonly kind: PdfViewerErrorKind; readonly message: string; readonly attempts: number } | null;
+  paintedAt: number;
+}
+
+interface RenderJob {
+  readonly pageNumber: number;
+  readonly priority: number;
+  readonly generation: number;
+}
+
+const PADDING = 16;
+
+export class PdfViewerController {
+  readonly #container: HTMLDivElement;
+  readonly #scroll: HTMLDivElement;
+  readonly #callbacks: ViewerCallbacks;
+  readonly #documentKey: string;
+  readonly #pages = new Map<number, PageRecord>();
+  readonly #queue: RenderJob[] = [];
+  readonly #running = new Set<number>();
+  #enterObserver: IntersectionObserver | null = null;
+  #exitObserver: IntersectionObserver | null = null;
+  #resizeObserver: ResizeObserver | null = null;
+  #loading: PDFDocumentLoadingTask | null = null;
+  #document: PDFDocumentProxy | null = null;
+  #generation = 0;
+  #zoom: number = C.defaultZoom;
+  #fitScale: number = 1;
+  #scale: number = C.defaultZoom;
+  #livePixels = 0;
+  #cancelled = 0;
+  #stalePaints = 0;
+  #rendered = 0;
+  #pageErrors = 0;
+  #disposed = false;
+  #pumpScheduled = false;
+  #resizeTimer: ReturnType<typeof setTimeout> | null = null;
+
+  constructor(container: HTMLDivElement, documentKey: string, callbacks: ViewerCallbacks) {
+    this.#container = container;
+    this.#documentKey = documentKey;
+    this.#callbacks = callbacks;
+    this.#scroll = container.querySelector<HTMLDivElement>(".pdf-scroll")!;
+  }
+
+  async open(url: string): Promise<void> {
+    const generation = ++this.#generation;
+    this.#emit("document-opened");
+    try {
+      const task = getDocument({
+        url,
+        cMapUrl: new URL("pdf-assets/cmaps/", document.baseURI).toString(),
+        standardFontDataUrl: new URL("pdf-assets/standard_fonts/", document.baseURI).toString(),
+        wasmUrl: new URL("pdf-assets/wasm/", document.baseURI).toString(),
+        useWorkerFetch: true,
+        enableXfa: false,
+        disableAutoFetch: false,
+        disableStream: false,
+        rangeChunkSize: 65536,
+        verbosity: 0,
+      });
+      this.#loading = task;
+      const pdf = await task.promise;
+      if (generation !== this.#generation || this.#disposed) {
+        void task.destroy();
+        return;
+      }
+      this.#document = pdf;
+      await this.#readGeometry(pdf, generation);
+      if (generation !== this.#generation) return;
+      this.#installObservers();
+      this.#measure();
+      this.#refreshPriorities();
+      this.#schedule();
+    } catch (error) {
+      if (generation !== this.#generation || this.#disposed) return;
+      this.#callbacks.onError(classify(error), messageOf(error));
+    }
+  }
+
+  /** Read every page's size up front, in batches, releasing each proxy. */
+  async #readGeometry(pdf: PDFDocumentProxy, generation: number): Promise<void> {
+    const batchSize = 4;
+    for (let start = 1; start <= pdf.numPages; start += batchSize) {
+      const numbers = Array.from({ length: Math.min(batchSize, pdf.numPages - start + 1) }, (_, index) => start + index);
+      const proxies = await Promise.all(numbers.map((pageNumber) => pdf.getPage(pageNumber)));
+      if (generation !== this.#generation) {
+        for (const proxy of proxies) proxy.cleanup();
+        return;
+      }
+      for (const proxy of proxies) {
+        const viewport = proxy.getViewport({ scale: 1 });
+        this.#createPage({
+          pageNumber: proxy.pageNumber,
+          width: viewport.width,
+          height: viewport.height,
+          rotation: proxy.rotate,
+        });
+        proxy.cleanup();
+      }
+      this.#callbacks.onPages([...this.#pages.values()].map((record) => record.geometry));
+      this.#measure();
+      this.#refreshPriorities();
+      this.#schedule();
+    }
+  }
+
+  #createPage(geometry: PageGeometry): void {
+    const wrapper = document.createElement("div");
+    wrapper.className = "pdf-page";
+    wrapper.dataset.page = String(geometry.pageNumber);
+    wrapper.setAttribute("role", "region");
+    wrapper.setAttribute("aria-label", `Page ${geometry.pageNumber}`);
+    const host = document.createElement("div");
+    host.className = "pdf-page-inner";
+    wrapper.append(host);
+    this.#scroll.append(wrapper);
+    this.#pages.set(geometry.pageNumber, {
+      pageNumber: geometry.pageNumber,
+      geometry,
+      wrapper,
+      canvasHost: host,
+      canvas: null,
+      task: null,
+      taskGeneration: 0,
+      renderedGeneration: -1,
+      pageProxy: null,
+      active: false,
+      error: null,
+      paintedAt: 0,
+    });
+  }
+
+  #installObservers(): void {
+    this.#enterObserver?.disconnect();
+    this.#exitObserver?.disconnect();
+    this.#resizeObserver?.disconnect();
+
+    this.#enterObserver = new IntersectionObserver(
+      (entries) => {
+        let changed = false;
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const record = this.#pages.get(Number((entry.target as HTMLElement).dataset.page));
+          if (!record || record.active) continue;
+          record.active = true;
+          changed = true;
+        }
+        if (changed) this.#onActiveChange();
+      },
+      { root: this.#scroll, rootMargin: `${C.prefetchMarginPx}px 0px` },
+    );
+
+    // A second, larger observer decides when a page really leaves. Because it
+    // fires later than the enter observer, the page has to travel an extra
+    // hysteresis distance before its canvas is eligible for release.
+    this.#exitObserver = new IntersectionObserver(
+      (entries) => {
+        let changed = false;
+        for (const entry of entries) {
+          if (entry.isIntersecting) continue;
+          const record = this.#pages.get(Number((entry.target as HTMLElement).dataset.page));
+          if (!record || !record.active) continue;
+          record.active = false;
+          changed = true;
+        }
+        if (changed) this.#onActiveChange();
+      },
+      { root: this.#scroll, rootMargin: `${C.prefetchMarginPx + C.hysteresisPx}px 0px` },
+    );
+
+    this.#resizeObserver = new ResizeObserver(() => this.#onResize());
+    this.#resizeObserver.observe(this.#scroll);
+
+    for (const record of this.#pages.values()) {
+      this.#enterObserver.observe(record.wrapper);
+      this.#exitObserver.observe(record.wrapper);
+    }
+  }
+
+  #onActiveChange(): void {
+    this.#refreshPriorities();
+    this.#enforceMemoryBound();
+    this.#schedule();
+    this.#emitMetrics();
+  }
+
+  #onResize(): void {
+    if (this.#resizeTimer) clearTimeout(this.#resizeTimer);
+    this.#resizeTimer = setTimeout(() => {
+      this.#resizeTimer = null;
+      const anchor = this.#captureAnchor();
+      this.#measure();
+      this.#restoreAnchor(anchor);
+      this.#refreshPriorities();
+      this.#schedule();
+    }, C.resizeDebounceMs);
+  }
+
+  setZoom(zoom: number): void {
+    if (zoom === this.#zoom) return;
+    const anchor = this.#captureAnchor();
+    this.#zoom = zoom;
+    this.#measure();
+    this.#restoreAnchor(anchor);
+    this.#callbacks.onScale(this.#scale);
+    this.#refreshPriorities();
+    this.#schedule();
+  }
+
+  /** Fit-to-width, multiplied by the discrete zoom step. */
+  #measure(): void {
+    const width = this.#scroll.clientWidth - PADDING * 2;
+    let widest = 0;
+    for (const record of this.#pages.values()) widest = Math.max(widest, record.geometry.width);
+    this.#fitScale = widest > 0 && width > 0 ? width / widest : 1;
+    this.#scale = this.#fitScale * this.#zoom;
+    for (const record of this.#pages.values()) {
+      const { width: pageWidth, height: pageHeight } = record.geometry;
+      record.wrapper.style.width = `${Math.round(pageWidth * this.#scale)}px`;
+      record.wrapper.style.height = `${Math.round(pageHeight * this.#scale)}px`;
+      record.canvasHost.style.width = `${Math.round(pageWidth * this.#scale)}px`;
+      record.canvasHost.style.height = `${Math.round(pageHeight * this.#scale)}px`;
+      if (record.canvas) {
+        record.canvas.style.width = `${Math.round(pageWidth * this.#scale)}px`;
+        record.canvas.style.height = `${Math.round(pageHeight * this.#scale)}px`;
+      }
+    }
+    this.#callbacks.onScale(this.#scale);
+  }
+
+  #captureAnchor(): { page: number; fraction: number } | null {
+    const top = this.#scroll.scrollTop;
+    for (const record of this.#pages.values()) {
+      const start = record.wrapper.offsetTop;
+      const end = start + record.wrapper.offsetHeight;
+      if (top >= start && top < end) {
+        return { page: record.pageNumber, fraction: (top - start) / Math.max(1, record.wrapper.offsetHeight) };
+      }
+    }
+    return null;
+  }
+
+  #restoreAnchor(anchor: { page: number; fraction: number } | null): void {
+    if (!anchor) return;
+    const record = this.#pages.get(anchor.page);
+    if (!record) return;
+    this.#scroll.scrollTop = record.wrapper.offsetTop + record.wrapper.offsetHeight * anchor.fraction;
+  }
+
+  #refreshPriorities(): void {
+    const center = this.#scroll.scrollTop + this.#scroll.clientHeight / 2;
+    this.#queue.length = 0;
+    for (const record of this.#pages.values()) {
+      if (!record.active || record.canvas || record.error) continue;
+      const middle = record.wrapper.offsetTop + record.wrapper.offsetHeight / 2;
+      this.#queue.push({
+        pageNumber: record.pageNumber,
+        priority: Math.abs(middle - center),
+        generation: this.#generation,
+      });
+    }
+    this.#queue.sort((a, b) => a.priority - b.priority);
+  }
+
+  #schedule(): void {
+    if (this.#pumpScheduled || this.#disposed) return;
+    this.#pumpScheduled = true;
+    queueMicrotask(() => {
+      this.#pumpScheduled = false;
+      void this.#pump();
+    });
+  }
+
+  async #pump(): Promise<void> {
+    if (this.#disposed) return;
+    while (this.#running.size < C.renderConcurrency && this.#queue.length > 0) {
+      const job = this.#queue.shift()!;
+      const record = this.#pages.get(job.pageNumber);
+      // A fast drag can move 30 pages in one frame. A job whose page left the
+      // active zone is dropped here and never started.
+      if (!record || !record.active || record.canvas || record.error) continue;
+      if (job.generation !== this.#generation) continue;
+      this.#running.add(job.pageNumber);
+      void this.#render(record, job.generation).finally(() => {
+        this.#running.delete(job.pageNumber);
+        this.#schedule();
+      });
+    }
+    this.#emitMetrics();
+  }
+
+  async #render(record: PageRecord, generation: number): Promise<void> {
+    const pdf = this.#document;
+    if (!pdf) return;
+    const taskGeneration = ++record.taskGeneration;
+    let pageProxy: PDFPageProxy | null = null;
+    try {
+      pageProxy = await pdf.getPage(record.pageNumber);
+      if (this.#isStale(record, generation, taskGeneration)) {
+        pageProxy.cleanup();
+        return;
+      }
+      record.pageProxy = pageProxy;
+      const viewport = pageProxy.getViewport({ scale: this.#scale });
+      const dpr = Math.min(window.devicePixelRatio || 1, C.dprCap);
+      const pixelBudgetScale = Math.sqrt(C.perCanvasPixels / Math.max(1, viewport.width * viewport.height));
+      const backingScale = Math.max(0.1, Math.min(dpr, pixelBudgetScale));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.floor(viewport.width * backingScale));
+      canvas.height = Math.max(1, Math.floor(viewport.height * backingScale));
+      canvas.style.width = `${Math.round(viewport.width)}px`;
+      canvas.style.height = `${Math.round(viewport.height)}px`;
+      canvas.dataset.page = String(record.pageNumber);
+      record.canvasHost.replaceChildren(canvas);
+      record.canvas = canvas;
+      this.#livePixels += canvas.width * canvas.height;
+      record.task = pageProxy.render({
+        canvas,
+        canvasContext: canvas.getContext("2d")!,
+        viewport,
+        transform: backingScale === 1 ? undefined : [backingScale, 0, 0, backingScale, 0, 0],
+      });
+      await record.task.promise;
+      if (this.#isStale(record, generation, taskGeneration)) {
+        this.#stalePaints += 1;
+        this.#release(record);
+        return;
+      }
+      record.renderedGeneration = generation;
+      record.paintedAt = performance.now();
+      record.error = null;
+      this.#rendered += 1;
+      this.#enforceMemoryBound();
+    } catch (error) {
+      if (isCancellation(error)) {
+        this.#cancelled += 1;
+        this.#emit("cancelled", "Render cancelled", record.pageNumber);
+        return;
+      }
+      if (this.#isStale(record, generation, taskGeneration)) return;
+      const attempts = (record.error?.attempts ?? 0) + 1;
+      this.#pageErrors += 1;
+      record.error = { kind: "page_render_failure", message: messageOf(error), attempts };
+      this.#callbacks.onError("page_render_failure", messageOf(error), record.pageNumber);
+      this.#release(record);
+    } finally {
+      record.task = null;
+      if (record.pageProxy) {
+        record.pageProxy.cleanup();
+        record.pageProxy = null;
+      }
+      this.#emitMetrics();
+    }
+  }
+
+  #isStale(record: PageRecord, generation: number, taskGeneration: number): boolean {
+    return (
+      this.#disposed ||
+      generation !== this.#generation ||
+      taskGeneration !== record.taskGeneration ||
+      !record.active
+    );
+  }
+
+  retry(pageNumber: number): void {
+    const record = this.#pages.get(pageNumber);
+    if (!record?.error) return;
+    if (record.error.attempts >= C.retryCap) return;
+    record.error = null;
+    record.active = true;
+    this.#refreshPriorities();
+    this.#schedule();
+  }
+
+  /**
+   * The memory bound is enforced by counters, not by trusting observers to have
+   * fired. Farthest-from-viewport pages lose their canvas first.
+   */
+  #enforceMemoryBound(): void {
+    const center = this.#scroll.scrollTop + this.#scroll.clientHeight / 2;
+    const live = [...this.#pages.values()].filter((record) => record.canvas !== null);
+    live.sort((a, b) => Math.abs(this.#middle(b) - center) - Math.abs(this.#middle(a) - center));
+    while (live.length > C.hardCanvasCap || this.#livePixels > C.totalCanvasPixels) {
+      const record = live.shift();
+      if (!record) break;
+      this.#release(record);
+    }
+    this.#emitMetrics();
+  }
+
+  #middle(record: PageRecord): number {
+    return record.wrapper.offsetTop + record.wrapper.offsetHeight / 2;
+  }
+
+  /** Cancel, zero the backing store, drop the element, release the page proxy. */
+  #release(record: PageRecord): void {
+    if (record.task) {
+      record.task.cancel();
+      record.task = null;
+      record.taskGeneration += 1;
+    }
+    if (record.pageProxy) {
+      record.pageProxy.cleanup();
+      record.pageProxy = null;
+    }
+    const canvas = record.canvas;
+    if (canvas) {
+      this.#livePixels -= canvas.width * canvas.height;
+      // Removing the element is not enough: zeroing the attributes frees the
+      // backing store, which is where the memory actually lives.
+      canvas.width = 0;
+      canvas.height = 0;
+      canvas.remove();
+      record.canvas = null;
+    }
+    record.canvasHost.replaceChildren();
+  }
+
+  scrollToPage(pageNumber: number): void {
+    const record = this.#pages.get(pageNumber);
+    if (!record) return;
+    this.#scroll.scrollTop = record.wrapper.offsetTop;
+    this.onScroll();
+  }
+
+  onScroll(): void {
+    const center = this.#scroll.scrollTop + this.#scroll.clientHeight / 3;
+    let current = 1;
+    for (const record of this.#pages.values()) {
+      if (record.wrapper.offsetTop <= center) current = record.pageNumber;
+    }
+    this.#callbacks.onCurrentPage(current);
+    this.#refreshPriorities();
+    this.#schedule();
+  }
+
+  get scrollElement(): HTMLDivElement {
+    return this.#scroll;
+  }
+
+  metrics(): ViewerMetrics {
+    return {
+      liveCanvases: [...this.#pages.values()].filter((record) => record.canvas !== null).length,
+      livePixels: this.#livePixels,
+      cancelledRenders: this.#cancelled,
+      stalePaints: this.#stalePaints,
+      renderedPages: this.#rendered,
+      pageErrors: this.#pageErrors,
+      queuedJobs: this.#queue.length,
+      documentPages: this.#pages.size,
+    };
+  }
+
+  #emitMetrics(): void {
+    this.#callbacks.onMetrics(this.metrics());
+  }
+
+  #emit(event: string, message?: string, pageNumber?: number): void {
+    window.dispatchEvent(
+      new CustomEvent("pdf-viewer-telemetry", {
+        detail: { documentKey: this.#documentKey, event, message, pageNumber },
+      }),
+    );
+  }
+
+  dispose(): void {
+    if (this.#disposed) return;
+    this.#disposed = true;
+    this.#generation += 1;
+    this.#queue.length = 0;
+    if (this.#resizeTimer) clearTimeout(this.#resizeTimer);
+    this.#enterObserver?.disconnect();
+    this.#exitObserver?.disconnect();
+    this.#resizeObserver?.disconnect();
+    this.#enterObserver = null;
+    this.#exitObserver = null;
+    this.#resizeObserver = null;
+    for (const record of this.#pages.values()) this.#release(record);
+    this.#pages.clear();
+    this.#livePixels = 0;
+    const loading = this.#loading;
+    this.#loading = null;
+    this.#document = null;
+    // Destroying the loading task terminates the document and the worker.
+    void loading?.destroy();
+    this.#emit("document-closed");
+  }
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function isCancellation(error: unknown): boolean {
+  const name = (error as { name?: string } | null)?.name ?? "";
+  return name === "RenderingCancelledException" || /RenderingCancelledException/.test(messageOf(error));
+}
+
+function classify(error: unknown): PdfViewerErrorKind {
+  const name = (error as { name?: string } | null)?.name ?? "";
+  if (name === "PasswordException") return "password_protected";
+  if (name === "MissingPDFException" || name === "UnexpectedResponseException") return "missing_file";
+  if (name === "InvalidPDFException") return "invalid_pdf";
+  if (/worker/i.test(messageOf(error))) return "worker_failure";
+  if (/invalid|corrupt|format/i.test(messageOf(error))) return "invalid_pdf";
+  return "invalid_pdf";
+}

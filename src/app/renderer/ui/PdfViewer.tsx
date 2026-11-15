@@ -1,0 +1,59 @@
+import { useEffect, useRef, useState } from "react";
+import type { PdfViewerErrorKind } from "@shared/types.js";
+import { questionPdfUrl } from "@shared/pdf-viewer.js";
+import type { SessionSummary } from "@shared/types.js";
+import { PDF_VIEWER_CONFIG as C } from "../pdf-viewer-config.js";
+import { PdfViewerController, type PageGeometry, type ViewerMetrics } from "../pdf/controller.js";
+import { PDF_VIEWER_STRINGS as S } from "./pdf-viewer-strings.js";
+import "./pdf-viewer.css";
+
+export function PdfViewer({ subjectId, session, onError }: { subjectId: string; session: SessionSummary; onError?: (kind: PdfViewerErrorKind, message: string, page?: number) => void }) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const controllerRef = useRef<PdfViewerController | null>(null);
+  const [pages, setPages] = useState<readonly PageGeometry[]>([]);
+  const [scale, setScale] = useState(1);
+  const [zoom, setZoom] = useState<number>(C.defaultZoom);
+  const [current, setCurrent] = useState(1);
+  const [metrics, setMetrics] = useState<ViewerMetrics | null>(null);
+  const [errors, setErrors] = useState<Record<number, string>>({});
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    const controller = new PdfViewerController(host, `${subjectId}/${session.id}`, {
+      onPages: setPages,
+      onScale: setScale,
+      onCurrentPage: setCurrent,
+      onMetrics: setMetrics,
+      onError: (kind, message, page) => {
+        if (page) setErrors((previous) => ({ ...previous, [page]: message }));
+        onError?.(kind, message, page);
+      },
+    });
+    controllerRef.current = controller;
+    void controller.open(questionPdfUrl({ subjectId, sessionId: session.id }));
+    return () => {
+      controller.dispose();
+      controllerRef.current = null;
+    };
+  }, [subjectId, session.id, onError]);
+
+  const changeZoom = (next: number) => {
+    setZoom(next);
+    controllerRef.current?.setZoom(next);
+  };
+
+  return <div className="pdf-viewer" ref={hostRef}>
+    <div className="pdf-toolbar">
+      <span>{S.pageOf(current, pages.length || null)}</span>
+      <span className="pdf-toolbar-spacer" aria-hidden="true" />
+      <select value={zoom} onChange={(event) => changeZoom(Number(event.target.value))} aria-label={S.zoom}>
+        {C.zoomSteps.map((step) => <option key={step} value={step}>{Math.round(step * 100)}%</option>)}
+      </select>
+      {metrics && <span className="pdf-debug-metrics" aria-label="PDF viewer metrics">{metrics.liveCanvases} canvases</span>}
+    </div>
+    <div className="pdf-scroll" onScroll={() => controllerRef.current?.onScroll()} role="document" aria-label="Question paper" />
+    {Object.entries(errors).map(([page, message]) => <div className="pdf-error-summary" key={page}>Page {page}: {message} <button type="button" onClick={() => { setErrors((previous) => { const next = { ...previous }; delete next[Number(page)]; return next; }); controllerRef.current?.retry(Number(page)); }}>{S.retryPage(Number(page))}</button></div>)}
+    <span className="sr-only">Scale {scale.toFixed(3)}</span>
+  </div>;
+}

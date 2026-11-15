@@ -11,6 +11,7 @@
 
 import type {
   AppNotification,
+  PdfRendererLog,
   Bootstrap,
   CreateSessionInput,
   DiscoveredModel,
@@ -40,6 +41,7 @@ export interface IpcContract {
   // --- app ---------------------------------------------------------------
   "app:bootstrap": { request: void; response: Bootstrap };
   "settings:updateRoleRouting": { request: { routing: RoleRoutingTable }; response: RoleRoutingTable };
+  "renderer:log": { request: PdfRendererLog; response: void };
 
   // --- providers (spec §20) ---------------------------------------------
   "provider:list": { request: void; response: readonly ProviderSummary[] };
@@ -119,6 +121,7 @@ export const INVOKABLE_CHANNELS = [
   "session:delete",
   "schema:list",
   "notify:dismiss",
+  "renderer:log",
 ] as const satisfies readonly IpcChannel[];
 
 /** Channels main pushes to the renderer. */

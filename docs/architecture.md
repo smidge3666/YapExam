@@ -4,6 +4,8 @@ Phase 1 scope only. Later phases add to this file; nothing here anticipates them
 
 ## Process split
 
+Phase 2 adds an instance-scoped PDF.js core viewer in the renderer. Main registers the privileged `question://` protocol, restricted to validated subject/session IDs and `question.pdf`; it serves byte ranges so large PDFs do not cross IPC as a whole-file ArrayBuffer. The worker, cMaps, standard fonts, and wasm are bundled locally. No second viewer or scheme viewer is mounted in this phase.
+
 ```
 Electron main (Node 24, ESM)                    Renderer (Chromium, sandboxed)
 ├── durable/load.ts   ← ONLY module that        ├── React 19

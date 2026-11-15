@@ -113,6 +113,10 @@ message, so the toast can say what to fix.
   manifest is written **last**. A crash mid-copy leaves an orphan session folder
   with no manifest, which the loader ignores and a later sweep can delete.
 
+## Phase 2 viewer lifecycle
+
+Selecting a session opens only its copied `question.pdf` through the main-process `question://` Range protocol. The renderer receives no filesystem path. Switching sessions unmounts the instance; its render tasks, loading task, document proxy, canvases, observer, and worker are torn down before the next document is opened. Deletion remains immediate; Windows file-handle behavior is not tested in this environment.
+
 ## Deletion
 
 Deletion is immediate and unconfirmed (spec §7):

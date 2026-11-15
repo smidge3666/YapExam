@@ -87,6 +87,11 @@ export function registerIpc(services: Services): void {
 
   handle("settings:updateRoleRouting", async ({ routing }) => settings.update(routing));
 
+  handle("renderer:log", async (entry) => {
+    if (entry.kind === "cancelled") log.info("pdf.render.cancelled", entry.message, { documentKey: entry.documentKey, pageNumber: entry.pageNumber });
+    else log.error(`pdf.render.${entry.kind}`, entry.message, undefined, { documentKey: entry.documentKey, pageNumber: entry.pageNumber });
+  });
+
   handle("provider:list", async () => providers.list());
 
   handle("provider:save", async (input: ProviderInput) => {
