@@ -172,10 +172,25 @@ function ExplorerContent({ subjects, selectedSubject, setSelectedSubject, select
     void window.harness["session:list"]({ subjectId: selectedSubject }).then((result) => { if (result.ok) setSessions(result.value); });
   }, [selectedSubject, subjects]);
 
+  const afterViewerUnmount = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  const deleteOpenSession = async () => {
+    if (!selectedSession) return;
+    const deleting = selectedSession;
+    setSelectedSession(null);
+    await afterViewerUnmount();
+    await window.harness["session:delete"]({ subjectId: deleting.subjectId, sessionId: deleting.id });
+    await onSubjects();
+  };
+  const deleteSubject = async () => {
+    setSelectedSession(null);
+    await afterViewerUnmount();
+    await window.harness["subject:delete"]({ subjectId: subject!.id });
+    await onSubjects();
+  };
   if (!subject) return <div className="empty-page"><span className="empty-icon">⌁</span><h1>No subjects</h1><p>Create a subject from the file explorer.</p></div>;
-  if (selectedSession && selectedSession.subjectId === subject.id) return <div className="question-paper-page"><header className="page-heading"><div><div className="eyebrow">QUESTION PAPER</div><h1>{selectedSession.name}</h1></div><button className="secondary-button" onClick={() => setSelectedSession(null)}>Close</button></header><div className="question-paper-host"><PdfViewer subjectId={subject.id} session={selectedSession} onError={reportPdfError} /></div></div>;
+  if (selectedSession && selectedSession.subjectId === subject.id) return <div className="question-paper-page"><header className="page-heading"><div><div className="eyebrow">QUESTION PAPER</div><h1>{selectedSession.name}</h1></div><div><button className="danger-link" onClick={() => void deleteOpenSession()}>Delete session</button><button className="secondary-button" onClick={() => setSelectedSession(null)}>Close</button></div></header><div className="question-paper-host"><PdfViewer subjectId={subject.id} session={selectedSession} onError={reportPdfError} /></div></div>;
   return <div className="explorer-page">
-    <header className="page-heading"><div><div className="eyebrow">SUBJECT</div><h1>{subject.name}</h1></div><button className="primary-button" onClick={() => setShowSession(true)}>＋ New session</button></header>
+    <header className="page-heading"><div><div className="eyebrow">SUBJECT</div><h1>{subject.name}</h1></div><div><button className="danger-link" onClick={() => void deleteSubject()}>Delete subject</button><button className="primary-button" onClick={() => setShowSession(true)}>＋ New session</button></div></header>
     <div className="subject-card"><div className="subject-card-icon">▰</div><div><strong>{subject.name}</strong><span>{sessions.length} session{sessions.length === 1 ? "" : "s"}</span></div><button className="secondary-button" onClick={() => setShowSession(true)}>Import PDFs</button></div>
     <div className="sessions-heading"><div><h2>Sessions</h2><span>Question papers and answer schemes</span></div></div>
     {sessions.length === 0 ? <div className="empty-section"><span className="empty-icon">▤</span><strong>No sessions yet</strong><span>Import a question paper and answer scheme to create a session.</span><button className="secondary-button" onClick={() => setShowSession(true)}>Import PDFs</button></div> : <div className="session-cards">{sessions.map((session) => <button className="session-card" key={session.id} onClick={() => setSelectedSession(session)}><span className="card-icon">▤</span><span><strong>{session.name}</strong><small>{session.pairing === "paired" ? "Question + scheme ready" : session.pairingNote}</small></span><span>›</span></button>)}</div>}
