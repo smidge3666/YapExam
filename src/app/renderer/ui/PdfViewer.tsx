@@ -4,7 +4,7 @@ import { questionPdfUrl } from "@shared/pdf-viewer.js";
 import type { SessionSummary } from "@shared/types.js";
 import { PDF_VIEWER_CONFIG as C } from "../pdf-viewer-config.js";
 import { PdfViewerController, type PageGeometry, type ViewerMetrics } from "../pdf/controller.js";
-import { PDF_VIEWER_STRINGS as S } from "./pdf-viewer-strings.js";
+import { currentPdfViewerLanguage, PDF_VIEWER_STRINGS } from "./pdf-viewer-strings.js";
 import "./pdf-viewer.css";
 
 export function PdfViewer({ subjectId, session, onError }: { subjectId: string; session: SessionSummary; onError?: (kind: PdfViewerErrorKind, message: string, page?: number) => void }) {
@@ -16,6 +16,9 @@ export function PdfViewer({ subjectId, session, onError }: { subjectId: string; 
   const [current, setCurrent] = useState(1);
   const [metrics, setMetrics] = useState<ViewerMetrics | null>(null);
   const [errors, setErrors] = useState<Record<number, string>>({});
+  const [cancellationCount, setCancellationCount] = useState(0);
+  const language = currentPdfViewerLanguage();
+  const S = PDF_VIEWER_STRINGS[language];
 
   useEffect(() => {
     const host = hostRef.current;
@@ -26,7 +29,13 @@ export function PdfViewer({ subjectId, session, onError }: { subjectId: string; 
       onCurrentPage: setCurrent,
       onMetrics: setMetrics,
       onError: (kind, message, page) => {
-        if (page) setErrors((previous) => ({ ...previous, [page]: message }));
+        if (kind === "cancelled") {
+          setCancellationCount(Number(message.match(/^(\d+)/)?.[1] ?? 0));
+        } else if (page) {
+          setErrors((previous) => ({ ...previous, [page]: message }));
+        }
+        // Cancellation is reported once per document as an aggregate count.
+        // The shell forwards real errors to the JSONL log only.
         onError?.(kind, message, page);
       },
     });
@@ -52,8 +61,8 @@ export function PdfViewer({ subjectId, session, onError }: { subjectId: string; 
       </select>
       {metrics && <span className="pdf-debug-metrics" aria-label="PDF viewer metrics">{metrics.liveCanvases} canvases</span>}
     </div>
-    <div className="pdf-scroll" onScroll={() => controllerRef.current?.onScroll()} role="document" aria-label="Question paper" />
+    <div className="pdf-scroll" onScroll={() => controllerRef.current?.onScroll()} role="document" aria-label={S.questionPaper} />
     {Object.entries(errors).map(([page, message]) => <div className="pdf-error-summary" key={page}>Page {page}: {message} <button type="button" onClick={() => { setErrors((previous) => { const next = { ...previous }; delete next[Number(page)]; return next; }); controllerRef.current?.retry(Number(page)); }}>{S.retryPage(Number(page))}</button></div>)}
-    <span className="sr-only">Scale {scale.toFixed(3)}</span>
+    <span className="sr-only">Scale {scale.toFixed(3)}; cancelled renders {cancellationCount}</span>
   </div>;
 }

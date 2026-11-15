@@ -84,6 +84,7 @@ export class PdfViewerController {
   #scale: number = C.defaultZoom;
   #livePixels = 0;
   #cancelled = 0;
+  #cancellationReported = false;
   #stalePaints = 0;
   #rendered = 0;
   #pageErrors = 0;
@@ -245,6 +246,7 @@ export class PdfViewerController {
     this.#resizeTimer = setTimeout(() => {
       this.#resizeTimer = null;
       const anchor = this.#captureAnchor();
+      this.#invalidateRenders();
       this.#measure();
       this.#restoreAnchor(anchor);
       this.#refreshPriorities();
@@ -255,6 +257,7 @@ export class PdfViewerController {
   setZoom(zoom: number): void {
     if (zoom === this.#zoom) return;
     const anchor = this.#captureAnchor();
+    this.#invalidateRenders();
     this.#zoom = zoom;
     this.#measure();
     this.#restoreAnchor(anchor);
@@ -303,6 +306,17 @@ export class PdfViewerController {
     this.#scroll.scrollTop = record.wrapper.offsetTop + record.wrapper.offsetHeight * anchor.fraction;
   }
 
+  #invalidateRenders(): void {
+    // Scale changes invalidate every bitmap. Generation invalidation makes an
+    // in-flight completion unable to paint the old viewport.
+    this.#generation += 1;
+    this.#queue.length = 0;
+    for (const record of this.#pages.values()) {
+      this.#release(record);
+      record.renderedGeneration = -1;
+    }
+  }
+
   #refreshPriorities(): void {
     const center = this.#scroll.scrollTop + this.#scroll.clientHeight / 2;
     this.#queue.length = 0;
@@ -339,6 +353,7 @@ export class PdfViewerController {
       this.#running.add(job.pageNumber);
       void this.#render(record, job.generation).finally(() => {
         this.#running.delete(job.pageNumber);
+        this.#maybeReportCancellation();
         this.#schedule();
       });
     }
@@ -390,7 +405,8 @@ export class PdfViewerController {
     } catch (error) {
       if (isCancellation(error)) {
         this.#cancelled += 1;
-        this.#emit("cancelled", "Render cancelled", record.pageNumber);
+        // Cancellation is control flow. It is reported once, at dispose, as
+        // an aggregate count rather than one JSONL line per cancelled task.
         return;
       }
       if (this.#isStale(record, generation, taskGeneration)) return;
@@ -494,6 +510,10 @@ export class PdfViewerController {
     return this.#scroll;
   }
 
+  pageHost(pageNumber: number): HTMLElement | null {
+    return this.#pages.get(pageNumber)?.canvasHost ?? null;
+  }
+
   metrics(): ViewerMetrics {
     return {
       liveCanvases: [...this.#pages.values()].filter((record) => record.canvas !== null).length,
@@ -509,6 +529,12 @@ export class PdfViewerController {
 
   #emitMetrics(): void {
     this.#callbacks.onMetrics(this.metrics());
+  }
+
+  #maybeReportCancellation(): void {
+    if (!this.#disposed || this.#running.size !== 0 || this.#cancelled === 0 || this.#cancellationReported) return;
+    this.#cancellationReported = true;
+    this.#callbacks.onError("cancelled", `${this.#cancelled} renders cancelled`, undefined);
   }
 
   #emit(event: string, message?: string, pageNumber?: number): void {
@@ -539,6 +565,7 @@ export class PdfViewerController {
     this.#document = null;
     // Destroying the loading task terminates the document and the worker.
     void loading?.destroy();
+    this.#maybeReportCancellation();
     this.#emit("document-closed");
   }
 }

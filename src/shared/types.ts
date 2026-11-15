@@ -261,6 +261,8 @@ export interface PdfRendererLog {
   readonly kind: PdfViewerErrorKind;
   readonly message: string;
   readonly pageNumber?: number;
+  /** Present only for the one per-document cancellation summary. */
+  readonly cancelledCount?: number;
 }
 
 export interface PdfQuestionSource {

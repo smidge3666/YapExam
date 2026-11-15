@@ -88,8 +88,12 @@ export function registerIpc(services: Services): void {
   handle("settings:updateRoleRouting", async ({ routing }) => settings.update(routing));
 
   handle("renderer:log", async (entry) => {
-    if (entry.kind === "cancelled") log.info("pdf.render.cancelled", entry.message, { documentKey: entry.documentKey, pageNumber: entry.pageNumber });
-    else log.error(`pdf.render.${entry.kind}`, entry.message, undefined, { documentKey: entry.documentKey, pageNumber: entry.pageNumber });
+    if (entry.kind === "cancelled") {
+      // One aggregate line per document lifecycle, never one line per task.
+      log.info("pdf.render.cancelled", "PDF renders cancelled", { documentKey: entry.documentKey, cancelledCount: entry.cancelledCount ?? parseCount(entry.message) });
+    } else {
+      log.error(`pdf.render.${entry.kind}`, entry.message, undefined, { documentKey: entry.documentKey, pageNumber: entry.pageNumber });
+    }
   });
 
   handle("provider:list", async () => providers.list());
@@ -171,6 +175,11 @@ export function registerIpc(services: Services): void {
   handle("notify:dismiss", async () => undefined);
 
   log.info("ipc.register", "IPC handlers registered", { channels: INVOKABLE_CHANNELS.length });
+}
+
+function parseCount(message: string): number {
+  const count = Number(message.match(/^(\d+)/)?.[1] ?? 0);
+  return Number.isFinite(count) ? count : 0;
 }
 
 function validateProviderInput(input: ProviderInput): AppError | null {
