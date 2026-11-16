@@ -88,6 +88,23 @@ export function registerIpc(services: Services): void {
 
   handle("settings:updateRoleRouting", async ({ routing }) => settings.update(routing));
 
+  // Window chrome (spec §7 v3.7). Window-scoped actions only: nothing here
+  // accepts a window id, bounds, URL, or path.
+  handle("window:minimize", async (_request, window) => {
+    window?.minimize();
+  });
+
+  handle("window:toggleFullScreen", async (_request, window) => {
+    if (!window) return { fullScreen: false };
+    window.setFullScreen(!window.isFullScreen());
+    log.info("window.fullscreen", "Full-screen toggled", { fullScreen: window.isFullScreen() });
+    return { fullScreen: window.isFullScreen() };
+  });
+
+  handle("window:close", async (_request, window) => {
+    window?.close();
+  });
+
   handle("renderer:log", async (entry) => {
     if (entry.kind === "cancelled") {
       // One aggregate line per document lifecycle, never one line per task.

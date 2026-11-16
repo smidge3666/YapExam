@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { QuestionPaper } from "./QuestionPaper.js";
+import { WindowChrome } from "./WindowChrome.js";
 import type {
   AppNotification,
   CustomModel,
@@ -45,6 +46,7 @@ export function App() {
     try { return { ...DEFAULT_THEME, ...JSON.parse(localStorage.getItem(THEME_KEY) ?? "{}") }; }
     catch { return DEFAULT_THEME; }
   });
+  const [chromeSlot, setChromeSlot] = useState<HTMLElement | null>(null);
   const [viewerMargin, setViewerMargin] = useState<number>(() => {
     const value = Number(localStorage.getItem(VIEWER_MARGIN_KEY));
     return Number.isFinite(value) ? Math.max(0, Math.min(300, value)) : 48;
@@ -77,10 +79,12 @@ export function App() {
     dismiss={dismiss}
     viewerMargin={viewerMargin}
     setViewerMargin={setViewerMargin}
+    chromeSlot={chromeSlot}
+    setChromeSlot={setChromeSlot}
   />;
 }
 
-function Shell({ bootstrap, view, setView, settingsTab, setSettingsTab, theme, setTheme, notifications, dismiss, viewerMargin, setViewerMargin }: {
+function Shell({ bootstrap, view, setView, settingsTab, setSettingsTab, theme, setTheme, notifications, dismiss, viewerMargin, setViewerMargin, chromeSlot, setChromeSlot }: {
   bootstrap: NonNullable<ReturnType<typeof useBootstrap>["data"]>;
   view: View;
   setView: (view: View) => void;
@@ -92,6 +96,8 @@ function Shell({ bootstrap, view, setView, settingsTab, setSettingsTab, theme, s
   dismiss: (id: string) => void;
   viewerMargin: number;
   setViewerMargin: (value: number) => void;
+  chromeSlot: HTMLElement | null;
+  setChromeSlot: (node: HTMLElement | null) => void;
 }) {
   const [providers, setProviders] = useState(bootstrap.providers);
   const [subjects, setSubjects] = useState(bootstrap.subjects);
@@ -121,22 +127,25 @@ function Shell({ bootstrap, view, setView, settingsTab, setSettingsTab, theme, s
 
   const onModels = (id: string, values: readonly DiscoveredModel[]) => setModels((current) => ({ ...current, [id]: values }));
 
-  return <div className="app-shell">
+  return <>
+    <WindowChrome onSlot={setChromeSlot} />
+    <div className="app-shell">
     <aside className="sidebar">
       <div className="brand">
         <span className="brand-mark">✦</span><strong>SPM Harness</strong>
       </div>
-      <FileExplorer subjects={subjects} selectedSubject={selectedSubject} onSelectSubject={(id) => { setView("explorer"); setSelectedSession(null); setSelectedSubject(id); }} selectedSession={selectedSession} onSelectSession={(session) => { setView("explorer"); selectSession(session); }} onSubjects={refresh} />
+      <FileExplorer subjects={subjects} selectedSubject={selectedSubject} onSelectSubject={(id) => { setView("explorer"); setSelectedSession(null); setSelectedSubject(id); }} selectedSession={selectedSession} onSelectSession={(session) => { setView("explorer"); if (session) setSelectedSubject(session.subjectId); selectSession(session); }} onSubjects={refresh} />
       <div className="sidebar-bottom">
         <button className={`sidebar-tool ${view === "settings" ? "active" : ""}`} onClick={() => { setView("settings"); setSettingsTab("appearance"); }} title="Settings"><span>⚙</span><span>Settings</span></button>
       </div>
     </aside>
     <main className="main-content">
-      {view === "explorer" && <ExplorerContent subjects={subjects} selectedSubject={selectedSubject} setSelectedSubject={setSelectedSubject} selectedSession={selectedSession} setSelectedSession={setSelectedSession} onSubjects={refresh} reportPdfError={reportPdfError} />}
+      {view === "explorer" && <ExplorerContent subjects={subjects} selectedSubject={selectedSubject} setSelectedSubject={setSelectedSubject} selectedSession={selectedSession} setSelectedSession={setSelectedSession} onSubjects={refresh} reportPdfError={reportPdfError} chromeSlot={chromeSlot} />}
       {view === "settings" && <Settings tab={settingsTab} setTab={setSettingsTab} theme={theme} setTheme={setTheme} viewerMargin={viewerMargin} setViewerMargin={setViewerMargin} providers={providers} models={models} onModels={onModels} onSaved={refresh} onDeleted={refresh} subjects={subjects} onSubjects={refresh} roleRouting={roleRouting} onRoleRouting={setRoleRouting} onClose={() => { setSettingsTab("appearance"); setView("explorer"); }} />}
     </main>
     <Toasts notifications={notifications} dismiss={dismiss} />
-  </div>;
+    </div>
+  </>;
 }
 
 function FileExplorer({ subjects, selectedSubject, onSelectSubject, selectedSession, onSelectSession, onSubjects }: { subjects: readonly Subject[]; selectedSubject: string | null; onSelectSubject: (id: string) => void; selectedSession: SessionSummary | null; onSelectSession: (session: SessionSummary | null) => void; onSubjects: () => Promise<void> }) {
@@ -144,15 +153,16 @@ function FileExplorer({ subjects, selectedSubject, onSelectSubject, selectedSess
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [sessions, setSessions] = useState<Record<string, readonly SessionSummary[]>>({});
   const [showCreate, setShowCreate] = useState(false);
+  const [creatingFor, setCreatingFor] = useState<string | null>(null);
 
   const load = async (id: string) => {
     const result = await window.harness["session:list"]({ subjectId: id });
     if (result.ok) setSessions((current) => ({ ...current, [id]: result.value }));
   };
-  const select = (id: string) => {
-    onSelectSubject(id);
-    setExpanded((current) => ({ ...current, [id]: !current[id] }));
-    void load(id);
+  const toggle = (id: string) => {
+    const next = !expanded[id];
+    setExpanded((current) => ({ ...current, [id]: next }));
+    if (next) void load(id);
   };
 
   return <>
@@ -160,19 +170,25 @@ function FileExplorer({ subjects, selectedSubject, onSelectSubject, selectedSess
     <div className="file-tree">
       {subjects.length === 0 && <div className="tree-empty">No subjects</div>}
       {subjects.map((subject) => <div key={subject.id}>
-        <button className={`tree-row ${selected === subject.id ? "selected" : ""}`} onClick={() => select(subject.id)}>
-          <span className="chevron">{expanded[subject.id] ? "⌄" : "›"}</span><span className="folder">▰</span><span>{subject.name}</span>
-        </button>
+        {/* Folder rows are containers, not actions: only the chevron toggles
+            the folder and only the trailing control adds a session. */}
+        <div className={`tree-row ${selected === subject.id ? "selected" : ""}`}>
+          <button type="button" className="tree-toggle" onClick={() => toggle(subject.id)} title={expanded[subject.id] ? "Collapse" : "Expand"} aria-expanded={Boolean(expanded[subject.id])} aria-label={`${expanded[subject.id] ? "Collapse" : "Expand"} ${subject.name}`}><span className="chevron">{expanded[subject.id] ? "⌄" : "›"}</span></button>
+          <span className="folder" aria-hidden="true">▰</span>
+          <span className="tree-label">{subject.name}</span>
+          <button type="button" className="tree-add" onClick={() => { onSelectSubject(subject.id); setCreatingFor(subject.id); }} title="New session" aria-label={`New session in ${subject.name}`}>＋</button>
+        </div>
         {expanded[subject.id] && <div className="tree-child">
           {(sessions[subject.id] ?? []).map((session) => <button className={`session-row ${selectedSession?.id === session.id ? "selected" : ""}`} key={session.id} onClick={() => onSelectSession(session)}><span className="file">▱</span>{session.name}</button>)}
         </div>}
       </div>)}
     </div>
     {showCreate && <SubjectDialog close={() => setShowCreate(false)} onCreated={async () => { setShowCreate(false); await onSubjects(); }} />}
+    {creatingFor && <SessionDialog subjectId={creatingFor} close={() => setCreatingFor(null)} onCreated={async () => { setCreatingFor(null); await onSubjects(); }} />}
   </>;
 }
 
-function ExplorerContent({ subjects, selectedSubject, setSelectedSubject, selectedSession, setSelectedSession, onSubjects, reportPdfError }: { subjects: readonly Subject[]; selectedSubject: string | null; setSelectedSubject: (id: string) => void; selectedSession: SessionSummary | null; setSelectedSession: (session: SessionSummary | null) => void; onSubjects: () => Promise<void>; reportPdfError: (kind: import("@shared/types.js").PdfViewerErrorKind, message: string, page?: number) => void }) {
+function ExplorerContent({ subjects, selectedSubject, setSelectedSubject, selectedSession, setSelectedSession, onSubjects, reportPdfError, chromeSlot }: { subjects: readonly Subject[]; selectedSubject: string | null; setSelectedSubject: (id: string) => void; selectedSession: SessionSummary | null; setSelectedSession: (session: SessionSummary | null) => void; onSubjects: () => Promise<void>; reportPdfError: (kind: import("@shared/types.js").PdfViewerErrorKind, message: string, page?: number) => void; chromeSlot: HTMLElement | null }) {
   const [sessions, setSessions] = useState<readonly SessionSummary[]>([]);
   const [showSession, setShowSession] = useState(false);
   const subject = subjects.find((value) => value.id === selectedSubject) ?? null;
@@ -198,7 +214,7 @@ function ExplorerContent({ subjects, selectedSubject, setSelectedSubject, select
     await onSubjects();
   };
   if (!subject) return <div className="empty-page"><span className="empty-icon">⌁</span><h1>No subjects</h1><p>Create a subject from the file explorer.</p></div>;
-  if (selectedSession && selectedSession.subjectId === subject.id) return <div className="question-paper-page"><header className="page-heading"><div><div className="eyebrow">QUESTION PAPER</div><h1>{selectedSession.name}</h1></div><div><button className="danger-link" onClick={() => void deleteOpenSession()}>Delete session</button><button className="secondary-button" onClick={() => setSelectedSession(null)}>Close</button></div></header><div className="question-paper-host"><QuestionPaper subjectId={subject.id} session={selectedSession} onError={reportPdfError} /></div></div>;
+  if (selectedSession && selectedSession.subjectId === subject.id) return <div className="question-paper-page"><header className="page-heading"><div><div className="eyebrow">QUESTION PAPER</div><h1>{selectedSession.name}</h1></div><div><button className="danger-link" onClick={() => void deleteOpenSession()}>Delete session</button><button className="secondary-button" onClick={() => setSelectedSession(null)}>Close</button></div></header><div className="question-paper-host"><QuestionPaper subjectId={subject.id} session={selectedSession} onError={reportPdfError} chromeSlot={chromeSlot} /></div></div>;
   return <div className="explorer-page">
     <header className="page-heading"><div><div className="eyebrow">SUBJECT</div><h1>{subject.name}</h1></div><div><button className="danger-link" onClick={() => void deleteSubject()}>Delete subject</button><button className="primary-button" onClick={() => setShowSession(true)}>＋ New session</button></div></header>
     <div className="subject-card"><div className="subject-card-icon">▰</div><div><strong>{subject.name}</strong><span>{sessions.length} session{sessions.length === 1 ? "" : "s"}</span></div><button className="secondary-button" onClick={() => setShowSession(true)}>Import PDFs</button></div>

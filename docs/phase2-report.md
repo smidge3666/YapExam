@@ -99,6 +99,12 @@ measured PDF.js requirement `wasm-unsafe-eval`. `unsafe-eval` was not added to
   navigation back to the explorer.
 - Application scrollbars are themed and the window uses internal dynamic
   scrolling rather than the default white document scrollbar.
+- The window is frameless with in-app macOS-style chrome (close, minimise,
+  full-screen/restore) driven by window-scoped IPC; the native title bar is gone.
+- The standalone viewer toolbar was removed; page indicator and zoom live in the
+  window chrome, and the scheme toggle sits beside them.
+- Folder rows are containers: the name is inert, only the chevron toggles a
+  folder, and only session rows are actionable.
 - Provider and model settings use bounded internal scroll regions.
 
 ### Slot-authoritative imports

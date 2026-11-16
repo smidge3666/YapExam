@@ -133,8 +133,8 @@ try {
   const workersBefore = await workerCount();
   const opened = await evaluate(`(async () => {
     const started = performance.now();
-    const click = (text, filter) => [...document.querySelectorAll("button")].find((button) => button.textContent?.includes(text) && (!filter || filter(button)));
-    click("Paper", (button) => button.className.includes("tree-row"))?.click();
+    const click = (text, filter) => [...document.querySelectorAll("button")].find((button) => (button.textContent?.includes(text) || button.getAttribute("aria-label")?.includes(text)) && (!filter || filter(button)));
+    click("Paper", (button) => button.className.includes("tree-toggle"))?.click();
     await new Promise((resolve) => setTimeout(resolve, 300));
     click("Set 1", (button) => button.className.includes("session-row"))?.click();
     const deadline = started + 20000;
@@ -195,8 +195,8 @@ try {
 
   // --- Gate 4: deletion order and error taxonomy -------------------------
   const clickSession = (subject, session) => evaluate(`(async () => {
-    const click = (text, filter) => [...document.querySelectorAll("button")].find((button) => button.textContent?.includes(text) && (!filter || filter(button)));
-    click(${JSON.stringify(subject)}, (button) => button.className.includes("tree-row"))?.click();
+    const click = (text, filter) => [...document.querySelectorAll("button")].find((button) => (button.textContent?.includes(text) || button.getAttribute("aria-label")?.includes(text)) && (!filter || filter(button)));
+    click(${JSON.stringify(subject)}, (button) => button.className.includes("tree-toggle"))?.click();
     await new Promise((resolve) => setTimeout(resolve, 250));
     click(${JSON.stringify(session)}, (button) => button.className.includes("session-row"))?.click();
     await new Promise((resolve) => setTimeout(resolve, 1600));

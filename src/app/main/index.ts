@@ -112,6 +112,11 @@ async function createWindow(): Promise<void> {
     minHeight: 600,
     show: false,
     backgroundColor: "#12141a",
+    // Frameless: the renderer draws the window chrome (spec §7 v3.7). The
+    // native frame is removed on every platform; macOS is the reference design.
+    frame: false,
+    titleBarStyle: "hidden",
+    trafficLightPosition: { x: -100, y: -100 },
     webPreferences: {
       preload: join(here, "..", "preload", "index.cjs"),
       nodeIntegration: false,

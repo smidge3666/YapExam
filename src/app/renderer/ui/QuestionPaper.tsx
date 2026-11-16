@@ -21,7 +21,7 @@ function storedSchemeWidth(): number {
  * Centre question viewer plus an optional, lazily mounted scheme viewer.
  * The two viewers are independent instances and can be scrolled separately.
  */
-export function QuestionPaper({ subjectId, session, onError }: { subjectId: string; session: SessionSummary; onError: (kind: PdfViewerErrorKind, message: string, page?: number) => void }) {
+export function QuestionPaper({ subjectId, session, onError, chromeSlot }: { subjectId: string; session: SessionSummary; onError: (kind: PdfViewerErrorKind, message: string, page?: number) => void; chromeSlot?: HTMLElement | null }) {
   const S = PDF_VIEWER_STRINGS[currentPdfViewerLanguage()];
   const questionRef = useRef<PdfViewerHandle>(null);
   const schemeRef = useRef<PdfViewerHandle>(null);
@@ -66,7 +66,7 @@ export function QuestionPaper({ subjectId, session, onError }: { subjectId: stri
   const address = { subjectId, sessionId: session.id };
   return <div className={`question-paper ${schemeOpen ? "with-scheme" : ""}`} ref={hostRef}>
     <div className="pdf-pane">
-      <PdfViewer ref={questionRef} documentKey={`${subjectId}/${session.id}/question`} url={questionPdfUrl(address)} label={S.questionPaper} session={session} onError={onError} actions={actions} />
+      <PdfViewer ref={questionRef} documentKey={`${subjectId}/${session.id}/question`} url={questionPdfUrl(address)} label={S.questionPaper} session={session} onError={onError} actions={actions} chromeSlot={chromeSlot} />
     </div>
     {schemeOpen && hasScheme && <div className="pdf-pane scheme-pane" style={{ ["--scheme-width" as string]: `${schemeWidth}px` } as React.CSSProperties}>
       <div className="scheme-resize-handle" role="separator" aria-orientation="vertical" aria-label={S.resizeScheme} onPointerDown={startResize} />

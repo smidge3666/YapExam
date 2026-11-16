@@ -151,8 +151,8 @@ try {
   // --- open the session through the real UI -----------------------------
   const opened = await evaluate(`(async () => {
     const started = performance.now();
-    const click = (text, filter) => [...document.querySelectorAll("button")].find((button) => button.textContent?.includes(text) && (!filter || filter(button)));
-    click("Measure", (button) => button.className.includes("tree-row"))?.click();
+    const click = (text, filter) => [...document.querySelectorAll("button")].find((button) => (button.textContent?.includes(text) || button.getAttribute("aria-label")?.includes(text)) && (!filter || filter(button)));
+    click("Measure", (button) => button.className.includes("tree-toggle"))?.click();
     await new Promise((resolve) => setTimeout(resolve, 250));
     click("Sessions")?.click();
     await new Promise((resolve) => setTimeout(resolve, 250));
@@ -329,7 +329,7 @@ try {
   const baselineTargets = (await send("Target.getTargets")).targetInfos.filter((target) => target.type === "worker").length;
   const baselineMemory = await rendererWorkingSet();
   const leak = await evaluate(`(async () => {
-    const click = (text, filter) => [...document.querySelectorAll("button")].find((button) => button.textContent?.includes(text) && (!filter || filter(button)));
+    const click = (text, filter) => [...document.querySelectorAll("button")].find((button) => (button.textContent?.includes(text) || button.getAttribute("aria-label")?.includes(text)) && (!filter || filter(button)));
     const settle = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     for (let index = 0; index < 20; index++) {
       click("Measure", (button) => button.className.includes("session-row"))?.click();

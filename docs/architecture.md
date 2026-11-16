@@ -147,6 +147,35 @@ Subjects and sessions are local filesystem objects. They remain writable with ze
 providers. Provider configuration is required only for model-backed work, not for
 creating folders or importing PDFs.
 
+## Window chrome (v3.7)
+
+The window is frameless (`frame: false`). The renderer draws the title bar, which
+is also the drag region (`-webkit-app-region: drag`); interactive children opt out
+with `no-drag`. Controls are macOS-style traffic lights on the left: close,
+minimise, full-screen/restore. Each is a dedicated IPC channel handled in main:
+
+| Channel | Request | Response |
+|---|---|---|
+| `window:close` | — | — |
+| `window:minimize` | — | — |
+| `window:toggleFullScreen` | — | `{ fullScreen }` |
+
+The channels are window-scoped: no window id, bounds, URL, or path is accepted,
+and the renderer never receives a `BrowserWindow`. Escape leaves full-screen so a
+frameless window cannot trap the user. Phase 2 uses macOS ordering and glyphs on
+every platform; per-platform chrome is a later refinement.
+
+The title bar also hosts the active viewer's page indicator and zoom control in a
+portal slot, which removes the separate toolbar strip above the document.
+
+## Explorer interaction (v3.7)
+
+Folder rows are containers, not actions. The subject name is inert; the chevron
+on the left is the only expand/collapse control, and the trailing `＋` opens the
+new-session dialog for that folder. Session rows are the only items that change
+the main view. This prevents a stray click on a folder name from navigating away
+from the open paper.
+
 ## Appearance
 
 The default shell uses a flat neutral theme, not a decorative gradient. Appearance

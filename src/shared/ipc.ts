@@ -42,6 +42,10 @@ export interface IpcContract {
   "app:bootstrap": { request: void; response: Bootstrap };
   "settings:updateRoleRouting": { request: { routing: RoleRoutingTable }; response: RoleRoutingTable };
   "renderer:log": { request: PdfRendererLog; response: void };
+  // --- window chrome (frameless window; v3.7) ---------------------------
+  "window:minimize": { request: void; response: void };
+  "window:toggleFullScreen": { request: void; response: { fullScreen: boolean } };
+  "window:close": { request: void; response: void };
 
   // --- providers (spec §20) ---------------------------------------------
   "provider:list": { request: void; response: readonly ProviderSummary[] };
@@ -122,6 +126,9 @@ export const INVOKABLE_CHANNELS = [
   "schema:list",
   "notify:dismiss",
   "renderer:log",
+  "window:minimize",
+  "window:toggleFullScreen",
+  "window:close",
 ] as const satisfies readonly IpcChannel[];
 
 /** Channels main pushes to the renderer. */
