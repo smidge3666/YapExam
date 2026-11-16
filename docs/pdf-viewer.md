@@ -39,9 +39,9 @@ The coordinate convention is PDF.js page coordinates: origin at the top-left of 
 
 ## Tunables and rationale
 
-All tunables are in `src/app/renderer/pdf-viewer-config.ts`: prefetch margin 700px; 180px hysteresis; hard cap 8 live canvases; 32,000,000 total live canvas pixels; 8,000,000 pixels per canvas; DPR cap 2; render concurrency 2; zoom steps 75/100/125/150/200%; retry cap 2; resize debounce 120ms (resize wiring remains to be completed in the measurement gate). At the per-canvas cap, maximum zoom is clamped to the available pixel budget and therefore becomes mildly blurred rather than refusing to display the page.
+All tunables are in `src/app/renderer/pdf-viewer-config.ts`: prefetch margin 700px; 180px hysteresis; hard cap 8 live canvases; 32,000,000 total live canvas pixels; 8,000,000 pixels per canvas; DPR cap 2; render concurrency 2; zoom steps 75/100/125/150/200%; retry cap 2; resize debounce 120ms; idle document cleanup 1500ms. Zoom range is 75–200% over fit-to-width; the viewer margin (0–300px, default 48px) is a separate shell preference. At the per-canvas cap, maximum zoom is clamped to the available pixel budget and therefore becomes mildly blurred rather than refusing to display the page.
 
-Pages are sized from real PDF viewports in batches of four, with page proxies cleaned after dimensions are read. IntersectionObserver activates the prefetch zone. Eviction is counter-enforced and farthest-first; release cancels the task, zeros canvas dimensions, removes the canvas, and calls `page.cleanup()`. Generation tokens prevent stale paints after teardown or document changes.
+Pages are sized from real PDF viewports in batches of four, with page proxies cleaned after dimensions are read. Two IntersectionObservers implement the prefetch zone and the hysteresis exit zone; leaving the exit zone releases immediately. Eviction is additionally counter-enforced and farthest-first, so the canvas and pixel caps hold even if observer callbacks arrive late. Release cancels the task, increments the page generation, zeros `canvas.width`/`canvas.height`, removes the element, and calls `page.cleanup()`. Generation tokens prevent stale paints after teardown, zoom, resize, or document destruction.
 
 ## Error taxonomy
 
