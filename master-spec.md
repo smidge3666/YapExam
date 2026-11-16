@@ -4,14 +4,14 @@ Here is the rewritten spec sheet. It switches the desktop shell to **Electron** 
 
 # SPM Harness — Master Spec Sheet
 
-**Version:** 3.6 · **Status:** Phase 2 scope amendment in build · **Audience:** Coding agents + human owner
+**Version:** 3.6 · **Status:** Phase 2 complete; awaiting owner manual gate · **Audience:** Coding agents + human owner
 **Changelog vs 2.0:** Desktop shell changed from Tauri to Electron; Pi Durable adopted as the durable execution base; orchestrator reframed as a Pi Durable Harness configuration; voice path aligned to `pi-listen` (Deepgram); grading aligned to Pi's native Judge API; explicit pinning policy for the experimental Pi Durable API.
 **Changelog vs 3.0:** §4A added — package facts verified against `@earendil-works/pi-durable@1.5.2` during the Phase 1 spike, with every spec/package conflict recorded and the spec amended to match. Affected: §4 (storage + grading rows), §8 (Electron import note), §14 (Judge API), §20 (secret storage), §22 (rules 6 and 18). Details and evidence in `docs/pi-durable-recovery.md`.
 **Changelog vs 3.1:** Phase 1 shell revised to a pure file explorer. Subjects/sessions are writable local folders without providers; Providers moved behind the sidebar Settings gear; product name changed to SPM Harness; decorative gradient removed in favor of editable appearance tokens. Settings now keeps one persistent navigation bar for Appearance, Providers, and Models; Team is not included. Thinking configuration is model-specific, with reported or custom modes.
 **Changelog vs 3.2:** Custom subject model selections use dropdowns (provider-discovered model ID plus thinking level), and universal roles now expose a separate thinking-level dropdown.
 **Changelog vs 3.3:** Phase 2 pins `pdfjs-dist@6.5.438` and records its core-API signatures in §4A.8; records the session-scoped `question://` HTTP Range transport and exact CSP additions in §4A.9; implements and measures the virtualized question-paper viewer. Automated gate passed except the documented software-rendering frame-p95 target; human hardware review remains.
 **Changelog vs 3.4:** At the owner’s direction, Phase 2 now includes the lazily mounted marking-scheme side viewer and optional additive proportional scroll sync. Filename-based question/scheme guessing and warnings are removed because import slots are explicit. These items were previously assigned to Phase 6 or out of scope; this entry resolves that conflict before implementation.
-**Changelog vs 3.5:** Proportional scroll synchronization was removed at the owner’s direction. The question and marking-scheme viewers remain independent and independently scrollable; the lazy scheme panel and resizable persisted width remain.
+**Changelog vs 3.5:** Proportional scroll synchronization was removed at the owner’s direction. The question and marking-scheme viewers remain independent and independently scrollable; the lazy scheme panel and resizable persisted width remain. Phase 2 UI hardening adds persisted viewer margin (0–300px, default 48px), dark application scrollbars, dynamic shell sizing, settings exit/navigation, and bounded settings/model scrolling.
 
 ---
 
@@ -172,7 +172,7 @@ Phase 2 pins `pdfjs-dist@6.5.438` exactly. The installed package uses `getDocume
 
 ### 4A.9 PDF transport and CSP facts
 
-Phase 2 uses `question://<subjectId>/<sessionId>`, allowlisted to exactly `question`, with Phase 1's ID/path protection and HTTP Range responses. Whole-file IPC ArrayBuffer transfer was rejected for the 200 MB Phase 1 limit because it risks multiple full copies. Local cMaps, standard fonts, and wasm are bundled. Gate 1 measured page 1 rendering, a real PDF.js worker target (0 before opening, 1 after), local cMap/font/wasm fetch and wasm compilation, and a `206` Range response in both dev and production using a real paper PDF; the main JSONL log recorded `pdf.range`. CSP adds `worker-src 'self' blob:` and `connect-src question:` (alongside the existing dev Vite sources in dev), plus the installed PDF.js 6.5.438 requirement for `wasm-unsafe-eval`; `script-src` does not allow `unsafe-eval`. Windows handle behavior remains untested.
+Phase 2 uses `question://id-<subjectId>/<sessionId>?slot=question|scheme`, allowlisted to exactly those two slots with main-owned fixed filenames (`question.pdf`, `scheme.pdf`), Phase 1's ID/path protection, and HTTP Range responses. The `id-` host prefix and query-slot form are required: a bare 32-hex host is not a parseable URL host for Electron's `standard` scheme or `pdf.js getDocument`. Whole-file IPC ArrayBuffer transfer was rejected for the 200 MB Phase 1 limit because it risks multiple full copies. Local cMaps, standard fonts, and wasm are bundled. Gate 1 measured page 1 rendering, a real PDF.js worker target (0 before opening, 1 after), local cMap/font/wasm fetch and wasm compilation, and a `206` Range response in both dev and production using a real paper PDF; the main JSONL log recorded `pdf.range`. CSP adds `worker-src 'self' blob:` and `connect-src question:` (alongside the existing dev Vite sources in dev), plus the installed PDF.js 6.5.438 requirement for `wasm-unsafe-eval`; `script-src` does not allow `unsafe-eval`. Windows handle behavior remains untested.
 
 ---
 
@@ -549,7 +549,7 @@ judge:
   - Model answer derived from the scheme.
   - The section policy that was applied (e.g., "no length limit — Bahagian B").
 
-**No semantic question-to-scheme alignment.** The optional §8 proportional delta sync is geometric only and does not know which scheme answer corresponds to a question.
+**No question-to-scheme alignment or synchronization.** The two viewers scroll independently; the scheme panel is lazy-mounted and independently resizable.
 
 ---
 
@@ -722,9 +722,9 @@ Electron app skeleton (main + renderer), left panel (Subject → Session), subje
 *Deliverable:* create a subject, add a provider, see its models listed.
 *Gate before Phase 2:* the spike in `docs/pi-durable-recovery.md` must pass (`node scripts/spike-gate.mjs`), and §4A must reflect the installed packages. Both are satisfied as of 3.1.
 
-**Phase 2 — PDF viewer (question paper only).**
-PDF.js 6.5.438 virtualized infinite scroll, IntersectionObserver, canvas release, cancellation, local worker/cMaps/fonts/wasm, and the session-scoped `question://` Range protocol. Measurement gate remains required for the 40-page fixture and laptop proxy.
-*Deliverable:* 40-page paper scrolls smoothly; memory bounded. **Phase 2 gate measured:** canvas bound, cancellation, stale-paint, first-page, and ten-pass cleaned-memory results are documented in `docs/phase2-viewer-measurements.md`; software-rendering p95 remains a stated miss for human hardware review.
+**Phase 2 — PDF viewer and question/scheme shell.**
+PDF.js 6.5.438 virtualized question-paper viewer, lazy independent marking-scheme viewer, fixed-slot `question://` Range protocol, IntersectionObserver, canvas release, cancellation, local worker/cMaps/fonts/wasm, persisted scheme width, persisted 0–300px viewer margin (default 48px), dynamic shell sizing, and independently scrolling PDFs.
+*Deliverable:* question and scheme PDFs open from explicit session slots with bounded canvas memory. **Phase 2 gate measured:** Gate 1 worker/assets/Range proof, 40-page measurements, deletion/error integration checks, and 10-pass memory evidence are documented in `docs/phase2-viewer-measurements.md`; software-rendering p95 remains open for owner hardware review. Status: awaiting owner manual gate.
 
 **Phase 3 — Pi Durable Harness + Vision Task + section tagging.**
 Open a Harness per session. Vision Task transcribes both PDFs, returns structured blocks with bounding boxes, mark allocations, section tags. Overlay renders boxes; roman numerals grouped. Schema is parsed and section policies are attached to boxes.

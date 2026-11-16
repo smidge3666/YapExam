@@ -2,7 +2,7 @@
   "name": "spm-harness",
   "version": "0.1.0",
   "private": true,
-  "description": "SPM Practice Paper Grader — Phase 1 (Electron shell, explorer, provider setup)",
+  "description": "SPM Practice Paper Grader \u2014 Phase 2 (Electron shell, explorer, providers, PDF viewer)",
   "type": "module",
   "main": "./out/main/index.mjs",
   "engines": {
@@ -14,7 +14,9 @@
     "start": "electron-vite preview",
     "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.web.json --noEmit",
     "test": "vitest run",
-    "spike": "node scripts/spike-durable.mjs"
+    "spike": "node scripts/spike-durable.mjs",
+    "test:phase2": "node scripts/test-phase2.mjs",
+    "fixtures": "node scripts/generate-pdf-fixtures.mjs"
   },
   "dependencies": {
     "@earendil-works/chord": "1.5.2",

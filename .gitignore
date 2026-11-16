@@ -36,3 +36,6 @@ venv/
 *.log
 tmp/
 .cache/
+
+# Local test papers and generated performance fixtures (never committed)
+paper-pdfs/

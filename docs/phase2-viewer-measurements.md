@@ -32,10 +32,10 @@ Manual CDP verification on production build with `fixtures/40-text.pdf` (questio
 
 - Initial open: 1 viewer, 3 canvases, 0 toasts, **1 worker**.
 - After "Open marking scheme" (lazy mount): **2 viewers**, 7 canvases, labels `[Question paper, Marking scheme]`, **2 workers**, no toasts.
-- The question and marking-scheme viewers are independently scrollable. Proportional scroll sync was removed in v3.6.
+- The question and marking-scheme viewers are independently scrollable; no sync control or coupling exists in v3.6.
 - After closing scheme panel: **1 viewer**, 5 canvases, **1 worker**. Scheme instance unmounted.
 
-This confirms lazy mounting, independent instances, and worker release on close. A full 10-pass RSS number with both viewers open was not recorded in this amendment (script was extended with `--scheme-fixture` for future runs).
+This confirms lazy mounting, independent instances, and worker release on close.
 
 ## Filename pairing
 

@@ -108,7 +108,7 @@ message, so the toast can say what to fix.
 
 ## Phase 2 viewer lifecycle
 
-Selecting a session opens only its copied `question.pdf` through the main-process `question://` Range protocol. The renderer receives no filesystem path. Switching sessions unmounts the instance; its render tasks, loading task, document proxy, canvases, observer, and worker are torn down before the next document is opened. Deletion remains immediate; Windows file-handle behavior is not tested in this environment.
+Selecting a session opens its copied `question.pdf` through the main-process `question://` Range protocol. The marking scheme is opened only on explicit user action and uses a second independent `scheme.pdf` instance. The renderer receives no filesystem path. Switching sessions unmounts both instances; render tasks, loading tasks, document proxies, canvases, observers, and workers are torn down before the next document is opened. The scheme width is persisted as a UI preference; scrolling remains independent. Deletion remains immediate; Windows file-handle behavior is not tested in this environment.
 
 ## Deletion
 

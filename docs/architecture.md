@@ -1,10 +1,10 @@
 # Architecture
 
-Phase 1 scope only. Later phases add to this file; nothing here anticipates them.
+Phase 1 and Phase 2 architecture. Later phases add to this file; no future worker or grading API is stubbed here.
 
 ## Process split
 
-Phase 2 adds an instance-scoped PDF.js core viewer in the renderer. Main registers the privileged `question://` protocol, restricted to validated subject/session IDs and `question.pdf`; it serves byte ranges so large PDFs do not cross IPC as a whole-file ArrayBuffer. The worker, cMaps, standard fonts, and wasm are bundled locally. No second viewer or scheme viewer is mounted in this phase.
+Phase 2 adds an instance-scoped PDF.js core viewer in the renderer. Main registers the privileged `question://` protocol, restricted to validated subject/session IDs and the fixed `question.pdf`/`scheme.pdf` slots; it serves byte ranges so large PDFs do not cross IPC as a whole-file ArrayBuffer. The worker, cMaps, standard fonts, and wasm are bundled locally. The question viewer is always mounted; the marking-scheme viewer mounts lazily as an independent instance and is destroyed when closed. The two viewers scroll independently.
 
 ```
 Electron main (Node 24, ESM)                    Renderer (Chromium, sandboxed)
@@ -29,7 +29,7 @@ Electron main (Node 24, ESM)                    Renderer (Chromium, sandboxed)
 | `allowRunningInsecureContent` | `false` | — |
 | `nodeIntegrationInWorker` / `InSubFrames` | `false` | — |
 | Navigation | blocked | `will-navigate` + `will-attach-webview` denied; new windows denied. |
-| CSP | set in main via `onHeadersReceived` | `default-src 'self'`; no `unsafe-eval`. |
+| CSP | set in main via `onHeadersReceived` | `default-src 'self'`; no `unsafe-eval`; `worker-src 'self' blob:`; `connect-src question:`; `wasm-unsafe-eval` only for PDF.js WebAssembly. |
 | Remote module | not used | Removed from Electron; never reintroduced. |
 
 Preload exposes **only** the channels in `src/shared/ipc.ts`. It does not expose
@@ -127,6 +127,7 @@ writes its own error UI.
 | `session:delete` | `{ subjectId, sessionId }` | — |
 | `schema:list` | — | `SchemaRef[]` |
 | `notify:dismiss` | `{ id }` | — |
+| `renderer:log` | `PdfRendererLog` | — |
 | `notify:push` | *(main → renderer)* | `AppNotification` |
 
 **Channels that must never exist:** anything returning a key, anything accepting
