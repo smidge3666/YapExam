@@ -165,9 +165,8 @@ export function registerIpc(services: Services): void {
 
   handle("session:create", async (input: CreateSessionInput) => {
     const created = await sessions.create(input);
-    if (created.pairing !== "paired") {
-      notify("PDF pairing needs review", created.pairingNote ?? "The two selected PDFs could not be verified as a pair", "warning");
-    }
+    // The two import slots are authoritative. Do not guess from filenames or
+    // emit a pairing warning.
     return created;
   });
 

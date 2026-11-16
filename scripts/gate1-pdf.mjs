@@ -192,7 +192,7 @@ try {
   // Range support, measured directly against the handler.
   const range = await evaluate(`(async () => {
     try {
-      const response = await fetch("question://${subjectId}/${sessionId}", { headers: { Range: "bytes=0-65535" } });
+      const response = await fetch("question://id-${subjectId}/${sessionId}?slot=question", { headers: { Range: "bytes=0-65535" } });
       const body = await response.arrayBuffer();
       return { status: response.status, length: body.byteLength, contentRange: response.headers.get("content-range"), acceptRanges: response.headers.get("accept-ranges") };
     } catch (error) { return { error: String(error) }; }

@@ -13,4 +13,5 @@ export const PDF_VIEWER_CONFIG = {
   defaultZoom: 1,
   retryCap: 2,
   resizeDebounceMs: 120,
+  idleCleanupMs: 1_500, // release PDF.js document caches after scroll quiescence.
 } as const;

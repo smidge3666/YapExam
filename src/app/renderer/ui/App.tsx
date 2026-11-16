@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { PdfViewer } from "./PdfViewer.js";
+import { QuestionPaper } from "./QuestionPaper.js";
 import type {
   AppNotification,
   CustomModel,
@@ -34,6 +34,7 @@ const DEFAULT_THEME: Theme = {
 };
 
 const THEME_KEY = "spm-harness-theme";
+const VIEWER_MARGIN_KEY = "spm-harness-viewer-margin";
 
 export function App() {
   const bootstrap = useBootstrap();
@@ -44,6 +45,10 @@ export function App() {
     try { return { ...DEFAULT_THEME, ...JSON.parse(localStorage.getItem(THEME_KEY) ?? "{}") }; }
     catch { return DEFAULT_THEME; }
   });
+  const [viewerMargin, setViewerMargin] = useState<number>(() => {
+    const value = Number(localStorage.getItem(VIEWER_MARGIN_KEY));
+    return Number.isFinite(value) ? Math.max(0, Math.min(300, value)) : 48;
+  });
 
   useEffect(() => {
     const root = document.documentElement;
@@ -53,7 +58,9 @@ export function App() {
     root.style.setProperty("--text", theme.text);
     root.style.setProperty("--muted", theme.muted);
     localStorage.setItem(THEME_KEY, JSON.stringify(theme));
-  }, [theme]);
+    root.style.setProperty("--viewer-margin", `${viewerMargin}px`);
+    localStorage.setItem(VIEWER_MARGIN_KEY, String(viewerMargin));
+  }, [theme, viewerMargin]);
 
   if (bootstrap.loading) return <div className="loading">Starting…</div>;
   if (bootstrap.error || !bootstrap.data) return <div className="fatal">{bootstrap.error ?? "Unable to start"}</div>;
@@ -68,10 +75,12 @@ export function App() {
     setTheme={setTheme}
     notifications={notifications}
     dismiss={dismiss}
+    viewerMargin={viewerMargin}
+    setViewerMargin={setViewerMargin}
   />;
 }
 
-function Shell({ bootstrap, view, setView, settingsTab, setSettingsTab, theme, setTheme, notifications, dismiss }: {
+function Shell({ bootstrap, view, setView, settingsTab, setSettingsTab, theme, setTheme, notifications, dismiss, viewerMargin, setViewerMargin }: {
   bootstrap: NonNullable<ReturnType<typeof useBootstrap>["data"]>;
   view: View;
   setView: (view: View) => void;
@@ -81,6 +90,8 @@ function Shell({ bootstrap, view, setView, settingsTab, setSettingsTab, theme, s
   setTheme: (theme: Theme) => void;
   notifications: readonly AppNotification[];
   dismiss: (id: string) => void;
+  viewerMargin: number;
+  setViewerMargin: (value: number) => void;
 }) {
   const [providers, setProviders] = useState(bootstrap.providers);
   const [subjects, setSubjects] = useState(bootstrap.subjects);
@@ -115,14 +126,14 @@ function Shell({ bootstrap, view, setView, settingsTab, setSettingsTab, theme, s
       <div className="brand">
         <span className="brand-mark">✦</span><strong>SPM Harness</strong>
       </div>
-      <FileExplorer subjects={subjects} selectedSubject={selectedSubject} onSelectSubject={(id) => { setSelectedSession(null); setSelectedSubject(id); }} selectedSession={selectedSession} onSelectSession={selectSession} onSubjects={refresh} />
+      <FileExplorer subjects={subjects} selectedSubject={selectedSubject} onSelectSubject={(id) => { setView("explorer"); setSelectedSession(null); setSelectedSubject(id); }} selectedSession={selectedSession} onSelectSession={(session) => { setView("explorer"); selectSession(session); }} onSubjects={refresh} />
       <div className="sidebar-bottom">
         <button className={`sidebar-tool ${view === "settings" ? "active" : ""}`} onClick={() => { setView("settings"); setSettingsTab("appearance"); }} title="Settings"><span>⚙</span><span>Settings</span></button>
       </div>
     </aside>
     <main className="main-content">
       {view === "explorer" && <ExplorerContent subjects={subjects} selectedSubject={selectedSubject} setSelectedSubject={setSelectedSubject} selectedSession={selectedSession} setSelectedSession={setSelectedSession} onSubjects={refresh} reportPdfError={reportPdfError} />}
-      {view === "settings" && <Settings tab={settingsTab} setTab={setSettingsTab} theme={theme} setTheme={setTheme} providers={providers} models={models} onModels={onModels} onSaved={refresh} onDeleted={refresh} subjects={subjects} onSubjects={refresh} roleRouting={roleRouting} onRoleRouting={setRoleRouting} />}
+      {view === "settings" && <Settings tab={settingsTab} setTab={setSettingsTab} theme={theme} setTheme={setTheme} viewerMargin={viewerMargin} setViewerMargin={setViewerMargin} providers={providers} models={models} onModels={onModels} onSaved={refresh} onDeleted={refresh} subjects={subjects} onSubjects={refresh} roleRouting={roleRouting} onRoleRouting={setRoleRouting} onClose={() => { setSettingsTab("appearance"); setView("explorer"); }} />}
     </main>
     <Toasts notifications={notifications} dismiss={dismiss} />
   </div>;
@@ -153,7 +164,6 @@ function FileExplorer({ subjects, selectedSubject, onSelectSubject, selectedSess
           <span className="chevron">{expanded[subject.id] ? "⌄" : "›"}</span><span className="folder">▰</span><span>{subject.name}</span>
         </button>
         {expanded[subject.id] && <div className="tree-child">
-          <button className="session-folder" onClick={() => void load(subject.id)}><span className="folder muted-icon">▱</span><span>Sessions</span><span className="count">{subject.sessionCount}</span></button>
           {(sessions[subject.id] ?? []).map((session) => <button className={`session-row ${selectedSession?.id === session.id ? "selected" : ""}`} key={session.id} onClick={() => onSelectSession(session)}><span className="file">▱</span>{session.name}</button>)}
         </div>}
       </div>)}
@@ -188,12 +198,12 @@ function ExplorerContent({ subjects, selectedSubject, setSelectedSubject, select
     await onSubjects();
   };
   if (!subject) return <div className="empty-page"><span className="empty-icon">⌁</span><h1>No subjects</h1><p>Create a subject from the file explorer.</p></div>;
-  if (selectedSession && selectedSession.subjectId === subject.id) return <div className="question-paper-page"><header className="page-heading"><div><div className="eyebrow">QUESTION PAPER</div><h1>{selectedSession.name}</h1></div><div><button className="danger-link" onClick={() => void deleteOpenSession()}>Delete session</button><button className="secondary-button" onClick={() => setSelectedSession(null)}>Close</button></div></header><div className="question-paper-host"><PdfViewer subjectId={subject.id} session={selectedSession} onError={reportPdfError} /></div></div>;
+  if (selectedSession && selectedSession.subjectId === subject.id) return <div className="question-paper-page"><header className="page-heading"><div><div className="eyebrow">QUESTION PAPER</div><h1>{selectedSession.name}</h1></div><div><button className="danger-link" onClick={() => void deleteOpenSession()}>Delete session</button><button className="secondary-button" onClick={() => setSelectedSession(null)}>Close</button></div></header><div className="question-paper-host"><QuestionPaper subjectId={subject.id} session={selectedSession} onError={reportPdfError} /></div></div>;
   return <div className="explorer-page">
     <header className="page-heading"><div><div className="eyebrow">SUBJECT</div><h1>{subject.name}</h1></div><div><button className="danger-link" onClick={() => void deleteSubject()}>Delete subject</button><button className="primary-button" onClick={() => setShowSession(true)}>＋ New session</button></div></header>
     <div className="subject-card"><div className="subject-card-icon">▰</div><div><strong>{subject.name}</strong><span>{sessions.length} session{sessions.length === 1 ? "" : "s"}</span></div><button className="secondary-button" onClick={() => setShowSession(true)}>Import PDFs</button></div>
     <div className="sessions-heading"><div><h2>Sessions</h2><span>Question papers and answer schemes</span></div></div>
-    {sessions.length === 0 ? <div className="empty-section"><span className="empty-icon">▤</span><strong>No sessions yet</strong><span>Import a question paper and answer scheme to create a session.</span><button className="secondary-button" onClick={() => setShowSession(true)}>Import PDFs</button></div> : <div className="session-cards">{sessions.map((session) => <button className="session-card" key={session.id} onClick={() => setSelectedSession(session)}><span className="card-icon">▤</span><span><strong>{session.name}</strong><small>{session.pairing === "paired" ? "Question + scheme ready" : session.pairingNote}</small></span><span>›</span></button>)}</div>}
+    {sessions.length === 0 ? <div className="empty-section"><span className="empty-icon">▤</span><strong>No sessions yet</strong><span>Import a question paper and answer scheme to create a session.</span><button className="secondary-button" onClick={() => setShowSession(true)}>Import PDFs</button></div> : <div className="session-cards">{sessions.map((session) => <button className="session-card" key={session.id} onClick={() => setSelectedSession(session)}><span className="card-icon">▤</span><span><strong>{session.name}</strong><small>{session.schemePdf ? "Question + scheme ready" : "Question paper only"}</small></span><span>›</span></button>)}</div>}
     {showSession && <SessionDialog subjectId={subject.id} close={() => setShowSession(false)} onCreated={async () => { setShowSession(false); await onSubjects(); }} />}
   </div>;
 }
@@ -209,7 +219,7 @@ function SubjectDetail({ subject, sessions, onSubjects, onSession }: { subject: 
   const saveSettings = async (next: SubjectSettings) => { const result = await window.harness["subject:updateSettings"]({ subjectId: subject.id, settings: next }); if (result.ok) { setSettings(result.value.settings); await onSubjects(); } };
   const rename = async () => { if (name.trim() && name !== subject.name) { await window.harness["subject:rename"]({ subjectId: subject.id, name }); await onSubjects(); } };
   const remove = async () => { await window.harness["subject:delete"]({ subjectId: subject.id }); await onSubjects(); };
-  return <div className="subject-detail"><div className="detail-heading"><div><div className="eyebrow">SUBJECT</div><div className="title-edit"><input value={name} onChange={(event) => setName(event.target.value)} onBlur={() => void rename()} /></div></div><button className="danger-link" onClick={() => void remove()}>Delete</button></div><div className="settings-section"><h3>Subject settings</h3><div className="settings-row"><label>Answer medium<span>Language for normalized answers</span></label><div className="segmented">{["BM", "DLP"].map((medium) => <button className={settings.medium === medium ? "selected" : ""} key={medium} onClick={() => void saveSettings({ ...settings, medium: medium as "BM" | "DLP" })}>{medium}</button>)}</div></div><div className="settings-row"><label>Active schema<span>Schema files are editable Markdown</span></label><select value={settings.schemaId ?? ""} onChange={(event) => void saveSettings({ ...settings, schemaId: event.target.value || null })}><option value="">No schema selected</option><option value="spm-science">Spm Science</option><option value="spm-sejarah">Spm Sejarah</option><option value="generic-keyword">Generic Keyword</option></select></div></div><div className="sessions-heading"><div><h2>Sessions</h2><span>{sessions.length} imported paper{sessions.length === 1 ? "" : "s"}</span></div><button className="primary-button" onClick={() => setShowSession(true)}>＋ New session</button></div>{sessions.length === 0 ? <div className="empty-section"><span className="empty-icon">▤</span><strong>No sessions yet</strong><span>Import a question paper and answer scheme to create one.</span></div> : <div className="session-cards">{sessions.map((session) => <button className="session-card" key={session.id} onClick={() => onSession(session)}><span className="card-icon">▤</span><span><strong>{session.name}</strong><small>{session.pairing === "paired" ? "Question + scheme ready" : session.pairingNote}</small></span><span>›</span></button>)}</div>}{showSession && <SessionDialog subjectId={subject.id} close={() => setShowSession(false)} onCreated={async () => { setShowSession(false); await onSubjects(); }} />}</div>;
+  return <div className="subject-detail"><div className="detail-heading"><div><div className="eyebrow">SUBJECT</div><div className="title-edit"><input value={name} onChange={(event) => setName(event.target.value)} onBlur={() => void rename()} /></div></div><button className="danger-link" onClick={() => void remove()}>Delete</button></div><div className="settings-section"><h3>Subject settings</h3><div className="settings-row"><label>Answer medium<span>Language for normalized answers</span></label><div className="segmented">{["BM", "DLP"].map((medium) => <button className={settings.medium === medium ? "selected" : ""} key={medium} onClick={() => void saveSettings({ ...settings, medium: medium as "BM" | "DLP" })}>{medium}</button>)}</div></div><div className="settings-row"><label>Active schema<span>Schema files are editable Markdown</span></label><select value={settings.schemaId ?? ""} onChange={(event) => void saveSettings({ ...settings, schemaId: event.target.value || null })}><option value="">No schema selected</option><option value="spm-science">Spm Science</option><option value="spm-sejarah">Spm Sejarah</option><option value="generic-keyword">Generic Keyword</option></select></div></div><div className="sessions-heading"><div><h2>Sessions</h2><span>{sessions.length} imported paper{sessions.length === 1 ? "" : "s"}</span></div><button className="primary-button" onClick={() => setShowSession(true)}>＋ New session</button></div>{sessions.length === 0 ? <div className="empty-section"><span className="empty-icon">▤</span><strong>No sessions yet</strong><span>Import a question paper and answer scheme to create one.</span></div> : <div className="session-cards">{sessions.map((session) => <button className="session-card" key={session.id} onClick={() => onSession(session)}><span className="card-icon">▤</span><span><strong>{session.name}</strong><small>{session.schemePdf ? "Question + scheme ready" : "Question paper only"}</small></span><span>›</span></button>)}</div>}{showSession && <SessionDialog subjectId={subject.id} close={() => setShowSession(false)} onCreated={async () => { setShowSession(false); await onSubjects(); }} />}</div>;
 }
 
 function SessionDialog({ subjectId, close, onCreated }: { subjectId: string; close: () => void; onCreated: () => Promise<void> }) {
@@ -220,9 +230,9 @@ function SessionDialog({ subjectId, close, onCreated }: { subjectId: string; clo
 }
 function PdfSlotButton({ label, value, onClick }: { label: string; value?: string; onClick: () => void }) { return <button className={`pdf-slot ${value ? "chosen" : ""}`} onClick={onClick}><span className="pdf-icon">PDF</span><span><strong>{label}</strong><small>{value ?? "Choose a PDF…"}</small></span><span className="slot-action">{value ? "Change" : "Choose"}</span></button>; }
 
-function Settings({ tab, setTab, theme, setTheme, providers, models, onModels, onSaved, onDeleted, subjects, onSubjects, roleRouting, onRoleRouting }: { tab: SettingsTab; setTab: (tab: SettingsTab) => void; theme: Theme; setTheme: (theme: Theme) => void; providers: readonly ProviderSummary[]; models: Record<string, readonly DiscoveredModel[]>; onModels: (id: string, values: readonly DiscoveredModel[]) => void; onSaved: () => Promise<void>; onDeleted: () => Promise<void>; subjects: readonly Subject[]; onSubjects: () => Promise<void>; roleRouting: RoleRoutingTable; onRoleRouting: (routing: RoleRoutingTable) => void }) {
+function Settings({ tab, setTab, theme, setTheme, viewerMargin, setViewerMargin, providers, models, onModels, onSaved, onDeleted, subjects, onSubjects, roleRouting, onRoleRouting, onClose }: { tab: SettingsTab; setTab: (tab: SettingsTab) => void; theme: Theme; setTheme: (theme: Theme) => void; viewerMargin: number; setViewerMargin: (value: number) => void; providers: readonly ProviderSummary[]; models: Record<string, readonly DiscoveredModel[]>; onModels: (id: string, values: readonly DiscoveredModel[]) => void; onSaved: () => Promise<void>; onDeleted: () => Promise<void>; subjects: readonly Subject[]; onSubjects: () => Promise<void>; roleRouting: RoleRoutingTable; onRoleRouting: (routing: RoleRoutingTable) => void; onClose: () => void }) {
   const update = (key: keyof Theme, value: string) => setTheme({ ...theme, [key]: value });
-  return <div className="settings-page"><header className="page-heading"><div><div className="eyebrow">SETTINGS</div><h1>Settings</h1></div></header><div className="settings-nav"><button className={`settings-nav-item ${tab === "appearance" ? "active" : ""}`} onClick={() => setTab("appearance")}>Appearance</button><button className={`settings-nav-item ${tab === "providers" ? "active" : ""}`} onClick={() => setTab("providers")}>Providers <span>{providers.length}</span></button><button className={`settings-nav-item ${tab === "models" ? "active" : ""}`} onClick={() => setTab("models")}>Models</button></div>{tab === "appearance" && <section className="settings-card"><div><h2>Appearance</h2><p>Adjust the shell colors. Changes are saved locally on this device.</p></div><div className="color-controls"><ColorControl label="Accent" value={theme.accent} onChange={(value) => update("accent", value)} /><ColorControl label="Background" value={theme.background} onChange={(value) => update("background", value)} /><ColorControl label="Panel" value={theme.panel} onChange={(value) => update("panel", value)} /><ColorControl label="Text" value={theme.text} onChange={(value) => update("text", value)} /></div><div className="theme-presets"><span>Presets</span><button onClick={() => setTheme(DEFAULT_THEME)}>Neutral</button><button onClick={() => setTheme({ ...DEFAULT_THEME, accent: "#7aa6a0", background: "#151a19", panel: "#1d2423" })}>Sage</button><button onClick={() => setTheme({ ...DEFAULT_THEME, accent: "#b58c74", background: "#1b1716", panel: "#29201d" })}>Clay</button></div></section>}{tab === "providers" && <Providers providers={providers} models={models} onModels={onModels} onSaved={onSaved} onDeleted={onDeleted} />}{tab === "models" && <ModelSelection subjects={subjects} providers={providers} roleRouting={roleRouting} onRoleRouting={onRoleRouting} onSubjects={onSubjects} />}</div>;
+  return <div className="settings-page" onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}><header className="page-heading"><div><div className="eyebrow">SETTINGS</div><h1>Settings</h1></div><button className="secondary-button" onClick={onClose} title="Close settings">✕ Close</button></header><div className="settings-nav"><button className={`settings-nav-item ${tab === "appearance" ? "active" : ""}`} onClick={() => setTab("appearance")}>Appearance</button><button className={`settings-nav-item ${tab === "providers" ? "active" : ""}`} onClick={() => setTab("providers")}>Providers <span>{providers.length}</span></button><button className={`settings-nav-item ${tab === "models" ? "active" : ""}`} onClick={() => setTab("models")}>Models</button></div>{tab === "appearance" && <section className="settings-card"><div><h2>Appearance</h2><p>Adjust the shell colors and viewer layout. Changes are saved locally on this device.</p></div><div className="color-controls"><ColorControl label="Accent" value={theme.accent} onChange={(value) => update("accent", value)} /><ColorControl label="Background" value={theme.background} onChange={(value) => update("background", value)} /><ColorControl label="Panel" value={theme.panel} onChange={(value) => update("panel", value)} /><ColorControl label="Text" value={theme.text} onChange={(value) => update("text", value)} /></div><label className="field margin-control"><span>Viewer margin <span className="field-note">Space around the PDF viewer (px)</span></span><div className="margin-control-row"><input type="range" min={0} max={300} value={viewerMargin} onChange={(event) => setViewerMargin(Number(event.target.value))} /><code>{viewerMargin}px</code></div></label><div className="theme-presets"><span>Presets</span><button onClick={() => setTheme(DEFAULT_THEME)}>Neutral</button><button onClick={() => setTheme({ ...DEFAULT_THEME, accent: "#7aa6a0", background: "#151a19", panel: "#1d2423" })}>Sage</button><button onClick={() => setTheme({ ...DEFAULT_THEME, accent: "#b58c74", background: "#1b1716", panel: "#29201d" })}>Clay</button></div></section>}{tab === "providers" && <Providers providers={providers} models={models} onModels={onModels} onSaved={onSaved} onDeleted={onDeleted} />}{tab === "models" && <ModelSelection subjects={subjects} providers={providers} roleRouting={roleRouting} onRoleRouting={onRoleRouting} onSubjects={onSubjects} />}</div>;
 }
 function ColorControl({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) { return <label className="color-control"><span>{label}</span><input type="color" value={value} onChange={(event) => onChange(event.target.value)} /><code>{value}</code></label>; }
 

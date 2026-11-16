@@ -4,12 +4,14 @@ Here is the rewritten spec sheet. It switches the desktop shell to **Electron** 
 
 # SPM Harness — Master Spec Sheet
 
-**Version:** 3.4 · **Status:** Phase 2 implementation complete; human gate pending · **Audience:** Coding agents + human owner
+**Version:** 3.6 · **Status:** Phase 2 scope amendment in build · **Audience:** Coding agents + human owner
 **Changelog vs 2.0:** Desktop shell changed from Tauri to Electron; Pi Durable adopted as the durable execution base; orchestrator reframed as a Pi Durable Harness configuration; voice path aligned to `pi-listen` (Deepgram); grading aligned to Pi's native Judge API; explicit pinning policy for the experimental Pi Durable API.
 **Changelog vs 3.0:** §4A added — package facts verified against `@earendil-works/pi-durable@1.5.2` during the Phase 1 spike, with every spec/package conflict recorded and the spec amended to match. Affected: §4 (storage + grading rows), §8 (Electron import note), §14 (Judge API), §20 (secret storage), §22 (rules 6 and 18). Details and evidence in `docs/pi-durable-recovery.md`.
 **Changelog vs 3.1:** Phase 1 shell revised to a pure file explorer. Subjects/sessions are writable local folders without providers; Providers moved behind the sidebar Settings gear; product name changed to SPM Harness; decorative gradient removed in favor of editable appearance tokens. Settings now keeps one persistent navigation bar for Appearance, Providers, and Models; Team is not included. Thinking configuration is model-specific, with reported or custom modes.
 **Changelog vs 3.2:** Custom subject model selections use dropdowns (provider-discovered model ID plus thinking level), and universal roles now expose a separate thinking-level dropdown.
 **Changelog vs 3.3:** Phase 2 pins `pdfjs-dist@6.5.438` and records its core-API signatures in §4A.8; records the session-scoped `question://` HTTP Range transport and exact CSP additions in §4A.9; implements and measures the virtualized question-paper viewer. Automated gate passed except the documented software-rendering frame-p95 target; human hardware review remains.
+**Changelog vs 3.4:** At the owner’s direction, Phase 2 now includes the lazily mounted marking-scheme side viewer and optional additive proportional scroll sync. Filename-based question/scheme guessing and warnings are removed because import slots are explicit. These items were previously assigned to Phase 6 or out of scope; this entry resolves that conflict before implementation.
+**Changelog vs 3.5:** Proportional scroll synchronization was removed at the owner’s direction. The question and marking-scheme viewers remain independent and independently scrollable; the lazy scheme panel and resizable persisted width remain.
 
 ---
 
@@ -45,7 +47,7 @@ The app is bilingual (Malay / English UI). **All grading rules, schemas, section
 - Paper 1 (objective), Paper 3 (practical).
 - Roman-numeral sub-parts (i, ii, iii) as separate answer units — grouped under their parent (a/b/c).
 - **Hardcoded length penalties anywhere in code.** Length policy is read from the schema `.md` file. Default SPM schema states that only Bahagian A carries limits; Bahagian B, C, and other sections do not.
-- Synchronisation between the scheme side panel and the current question.
+- Synchronisation between the scheme side panel and the current question (removed in 3.6; the two viewers remain independent).
 - Disagreement logging backend / analytics.
 - Retention policy (trial papers only; local storage).
 - Cost ceiling / budget mode (user picks models per role).
@@ -309,9 +311,11 @@ If the two PDFs cannot be paired, surface a **notification** (non-blocking); all
 
 **Two viewer instances:**
 1. **Question paper** (centre) — always mounted.
-2. **Answer scheme** (right side) — mounted on demand, toggled from a top-left button.
+2. **Answer scheme** (right side) — lazily mounted only when the user explicitly opens it from the viewer toolbar. Closing it unmounts it, terminates its worker, and releases its canvases.
 
-**Do not unify the two viewers into one shared state object.** They scroll independently.
+**Do not unify the two viewers into one shared state object.** Each instance owns its document, worker, queue, observers, counters, and scroll position.
+
+**Independent scrolling:** The question and marking-scheme viewers scroll independently. Proportional scroll synchronization was removed in v3.6; the scheme panel remains lazy-mounted and its width is user-resizable/persisted.
 
 **Electron-specific note:** Load Pi Durable with `dynamic import()` in the Electron main process, as the Pi adapter in Cherry Studio does. The original rationale — "a static import fails during Electron startup" — was measured in Phase 1 and is only true for CommonJS entry points, and only for `chord` subpath exports (`ERR_PACKAGE_PATH_NOT_EXPORTED`); a static ESM import works (§4A.5). The dynamic-import boundary is retained anyway, and is the single module in main that references the package.
 
@@ -545,7 +549,7 @@ judge:
   - Model answer derived from the scheme.
   - The section policy that was applied (e.g., "no length limit — Bahagian B").
 
-**No sync between scheme side panel and current question** (student scrolls the side panel themselves).
+**No semantic question-to-scheme alignment.** The optional §8 proportional delta sync is geometric only and does not know which scheme answer corresponds to a question.
 
 ---
 
@@ -734,8 +738,8 @@ Mic capture via `pi-listen` → Deepgram → transcript in box → optional Norm
 Formatter Task, Grader Task using Pi's Judge API, Checker Task. Judge `JudgmentRequest` built per sub-part from the schema's rubric mapping. Model routing table. Agent log panel + `agent-log.jsonl` written for every Task.
 *Deliverable:* a fully answered paper produces per-sub-part scores with Judge probabilities, keyword evidence, and checker flags — inspectable in the log.
 
-**Phase 6 — Scheme side panel + post-grading overlay.**
-Reuse virtualized viewer for scheme panel (toggle from top-left). Post-grading overlay with green/yellow/red boxes and expandable detail.
+**Phase 6 — Post-grading overlay.**
+The scheme side viewer moved to Phase 2 in v3.5. Phase 6 adds only the post-grading green/yellow/red box overlays and expandable detail; it does not rebuild the viewer.
 *Deliverable:* full end-to-end flow on a real trial paper.
 
 **Phase 7 — Schema polish + non-SPM support.**

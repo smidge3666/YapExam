@@ -7,24 +7,41 @@ import type { AppPaths } from "./paths.js";
 import { assertId, sessionDir } from "./paths.js";
 import { log } from "./logger.js";
 
-/** Registers the only Phase 2 privileged PDF scheme: question://subject/session. */
+/** Fixed filenames per slot. The renderer never supplies a filename or path. */
+const PDF_SLOT_FILES: Readonly<Record<string, string>> = {
+  question: "question.pdf",
+  scheme: "scheme.pdf",
+};
+
+/** Registers the only Phase 2 privileged PDF scheme: question://subject/session/slot. */
 export function registerQuestionProtocol(paths: AppPaths): void {
   protocol.handle("question", async (request) => {
-    log.info("pdf.request", "Question PDF request", { url: request.url, range: request.headers.get("range") });
     const parsed = new URL(request.url);
     let subjectId: string;
     let sessionId: string;
+    let slot: string;
     try {
-      if (parsed.username || parsed.password || parsed.search || parsed.hash || parsed.port || parsed.pathname.split("/").filter(Boolean).length !== 1) throw new Error("Invalid question URL");
-      subjectId = assertId(parsed.hostname, "subjectId");
-      sessionId = assertId(parsed.pathname.slice(1), "sessionId");
+      const segments = parsed.pathname.split("/").filter(Boolean);
+      if (parsed.username || parsed.password || parsed.hash || parsed.port || segments.length !== 1) throw new Error("Invalid PDF URL");
+      const host = parsed.hostname.startsWith("id-") ? parsed.hostname.slice(3) : parsed.hostname;
+      subjectId = assertId(host, "subjectId");
+      sessionId = assertId(segments[0]!, "sessionId");
+      // Exactly one query parameter, `slot`. Anything else is refused so the
+      // URL shape cannot smuggle extra meaning into the handler.
+      const keys = [...parsed.searchParams.keys()];
+      if (keys.length !== 1 || keys[0] !== "slot") throw new Error("Invalid PDF slot parameter");
+      slot = parsed.searchParams.get("slot") ?? "";
+      // Allowlist of exactly the two known PDF slots. Anything else is refused
+      // before any path join, so the scheme cannot be used to read other files.
+      if (!PDF_SLOT_FILES[slot]) throw new Error(`Unknown PDF slot ${slot}`);
     } catch {
       return new Response("Bad request", { status: 400 });
     }
-    const filePath = `${sessionDir(paths, subjectId, sessionId)}/question.pdf`;
+    const filePath = `${sessionDir(paths, subjectId, sessionId)}/${PDF_SLOT_FILES[slot]}`;
     const info = await stat(filePath).catch(() => null);
     if (!info?.isFile()) {
-      log.warn("pdf.missing", "Question PDF is missing", { subjectId, sessionId });
+      // The viewer reports the typed document error over renderer:log; avoid a
+      // second error record/toast here for the same cause.
       return new Response("Not found", { status: 404 });
     }
 
@@ -39,9 +56,9 @@ export function registerQuestionProtocol(paths: AppPaths): void {
         return new Response(null, { status: 416, headers: { "Content-Range": `bytes */${info.size}` } });
       }
       end = Math.min(end, info.size - 1);
-      log.info("pdf.range", "Question PDF range request", { subjectId, sessionId, start, end });
+      log.info("pdf.range", "PDF range request", { subjectId, sessionId, slot, start, end });
     } else {
-      log.info("pdf.full", "Question PDF full request", { subjectId, sessionId, bytes: info.size });
+      log.info("pdf.full", "PDF full request", { subjectId, sessionId, slot, bytes: info.size });
     }
 
     const length = end - start + 1;

@@ -1,9 +1,9 @@
 .pdf-viewer{display:flex;flex-direction:column;height:100%;min-height:0}
-.pdf-toolbar{display:flex;align-items:center;gap:10px;padding:8px 2px;font-size:11px;color:var(--muted)}
+.pdf-toolbar{display:flex;align-items:center;gap:10px;padding:8px 2px;font-size:11px;color:var(--muted);min-height:38px}
 .pdf-toolbar-spacer{flex:1}
 .pdf-toolbar select{background:#17191f;color:var(--text);border:1px solid var(--line);border-radius:4px;padding:5px;font-size:11px}
 .pdf-debug-metrics{color:var(--dim);font:10px ui-monospace,SFMono-Regular,monospace}
-.pdf-scroll{flex:1;min-height:0;overflow-y:auto;background:#0f1116;padding:0 16px 24px;scrollbar-gutter:stable}
+.pdf-scroll{flex:1;min-height:0;overflow-y:auto;background:#0f1116;padding:0 8px 24px;scrollbar-gutter:stable}
 .pdf-page{position:relative;margin:0 auto 16px;background:#fff;box-shadow:0 1px 3px #0006;overflow:hidden}
 .pdf-page-inner{position:absolute;inset:0}
 .pdf-page canvas{display:block}

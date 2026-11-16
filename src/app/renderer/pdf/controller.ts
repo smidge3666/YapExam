@@ -91,6 +91,9 @@ export class PdfViewerController {
   #disposed = false;
   #pumpScheduled = false;
   #resizeTimer: ReturnType<typeof setTimeout> | null = null;
+  #idleCleanupTimer: ReturnType<typeof setTimeout> | null = null;
+  #programmaticScrollDepth = 0;
+
 
   constructor(container: HTMLDivElement, documentKey: string, callbacks: ViewerCallbacks) {
     this.#container = container;
@@ -513,6 +516,12 @@ export class PdfViewerController {
   }
 
   onScroll(): void {
+    if (this.#programmaticScrollDepth > 0) return;
+    if (this.#idleCleanupTimer) clearTimeout(this.#idleCleanupTimer);
+    this.#idleCleanupTimer = setTimeout(() => {
+      this.#idleCleanupTimer = null;
+      void this.forceCleanup();
+    }, C.idleCleanupMs);
     const center = this.#scroll.scrollTop + this.#scroll.clientHeight / 3;
     let current = 1;
     for (const record of this.#pages.values()) {
@@ -527,15 +536,21 @@ export class PdfViewerController {
     return this.#scroll;
   }
 
+  get scrollableHeight(): number {
+    return Math.max(0, this.#scroll.scrollHeight - this.#scroll.clientHeight);
+  }
+
   pageHost(pageNumber: number): HTMLElement | null {
     return this.#pages.get(pageNumber)?.canvasHost ?? null;
   }
 
   async forceCleanup(): Promise<void> {
-    // Measurement/manual-memory-pressure hook: only run when no render is in
-    // flight. It releases document-level worker caches without closing the
-    // document. Normal scrolling already cleans each released page.
-    if (this.#running.size !== 0) return;
+    // Cleanup may have been requested while the final visible render was still
+    // settling. Retry briefly instead of silently dropping the idle cleanup.
+    for (let attempt = 0; attempt < 20 && this.#running.size !== 0 && !this.#disposed; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    if (this.#running.size !== 0 || this.#disposed) return;
     await this.#document?.cleanup(false);
   }
 
@@ -581,6 +596,7 @@ export class PdfViewerController {
     this.#generation += 1;
     this.#queue.length = 0;
     if (this.#resizeTimer) clearTimeout(this.#resizeTimer);
+    if (this.#idleCleanupTimer) clearTimeout(this.#idleCleanupTimer);
     this.#enterObserver?.disconnect();
     this.#exitObserver?.disconnect();
     this.#resizeObserver?.disconnect();
@@ -613,10 +629,10 @@ function isCancellation(error: unknown): boolean {
 
 function classify(error: unknown): PdfViewerErrorKind {
   const name = (error as { name?: string } | null)?.name ?? "";
+  const message = messageOf(error);
   if (name === "PasswordException") return "password_protected";
-  if (name === "MissingPDFException" || name === "UnexpectedResponseException") return "missing_file";
-  if (name === "InvalidPDFException") return "invalid_pdf";
-  if (/worker/i.test(messageOf(error))) return "worker_failure";
-  if (/invalid|corrupt|format/i.test(messageOf(error))) return "invalid_pdf";
+  if (name === "MissingPDFException" || name === "UnexpectedResponseException" || /404|not found|Unexpected server response/i.test(message)) return "missing_file";
+  if (name === "InvalidPDFException" || /invalid|corrupt|format|Invalid PDF structure/i.test(message)) return "invalid_pdf";
+  if (/worker/i.test(message)) return "worker_failure";
   return "invalid_pdf";
 }

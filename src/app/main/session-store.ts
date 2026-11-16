@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { basename, extname } from "node:path";
+import { extname } from "node:path";
 import { dialog } from "electron";
 import type { BrowserWindow } from "electron";
 import type {
@@ -23,8 +23,6 @@ interface PendingSelection {
 
 const MAX_PDF_BYTES = 200 * 1024 * 1024;
 const SELECTION_TTL_MS = 10 * 60 * 1000;
-const SCHEME_HINTS = /scheme|answer|markah|skema|jawapan/i;
-const QUESTION_HINTS = /question|paper|soalan|kertas/i;
 
 export class SessionStore {
   readonly #pending = new Map<string, PendingSelection>();
@@ -94,7 +92,8 @@ export class SessionStore {
     try {
       await copyAtomic(question.path, `${destination}/question.pdf`);
       await copyAtomic(scheme.path, `${destination}/scheme.pdf`);
-      const pairing = pairingCheck(question.fileName, scheme.fileName);
+      // Slot assignment is explicit; filenames are never guessed or used to warn.
+      const pairing = { status: "unknown" as const, note: null };
       const session: StoredSession = {
         version: 1,
         id,
@@ -138,10 +137,3 @@ async function pdfInfoChecked(path: string) {
   return info;
 }
 
-function pairingCheck(questionName: string, schemeName: string): { status: "paired" | "suspicious" | "unknown"; note: string | null } {
-  const q = QUESTION_HINTS.test(basename(questionName));
-  const s = SCHEME_HINTS.test(basename(schemeName));
-  if (q && s) return { status: "paired", note: null };
-  if (!q && !s) return { status: "unknown", note: "The filenames did not identify either PDF; pairing could not be verified." };
-  return { status: "suspicious", note: "The selected filenames do not look like a question-paper and answer-scheme pair." };
-}

@@ -30,6 +30,7 @@ const flag = (name) => args.includes(`--${name}`);
 const fixture = option("fixture", "fixtures/40-text.pdf");
 const throttle = Number(option("throttle", "1"));
 const noGpu = flag("no-gpu");
+const forceCleanup = !flag("no-force-cleanup");
 const passes = Number(option("passes", "3"));
 
 const subjectId = "a".repeat(32);
@@ -47,6 +48,10 @@ const port = await new Promise((resolve, reject) => {
 const sessionPath = join(userData, "subjects", subjectId, "sessions", sessionId);
 await mkdir(sessionPath, { recursive: true });
 await copyFile(fixture, join(sessionPath, "question.pdf"));
+// Optional scheme fixture for the two-viewer memory run.
+const schemeFixture = args.includes("--scheme-fixture") ? args[args.indexOf("--scheme-fixture") + 1] : null;
+const withScheme = Boolean(schemeFixture);
+if (schemeFixture) await copyFile(schemeFixture, join(sessionPath, "scheme.pdf"));
 const bytes = (await stat(join(sessionPath, "question.pdf"))).size;
 await writeFile(join(userData, "subjects", subjectId, "subject.json"), JSON.stringify({
   version: 1, id: subjectId, name: "Measure", createdAt: new Date().toISOString(),
@@ -55,7 +60,8 @@ await writeFile(join(userData, "subjects", subjectId, "subject.json"), JSON.stri
 await writeFile(join(sessionPath, "session.json"), JSON.stringify({
   version: 1, id: sessionId, subjectId, name: "Measure", createdAt: new Date().toISOString(),
   questionPdf: { fileName: "question.pdf", bytes, sha256: "0".repeat(64) },
-  schemePdf: null, pairing: "unknown", pairingNote: null,
+  schemePdf: withScheme ? { fileName: "scheme.pdf", bytes: 1, sha256: "0".repeat(64) } : null,
+  pairing: "unknown", pairingNote: null,
 }));
 
 const electronArgs = ["out/main/index.mjs", `--remote-debugging-port=${port}`, `--user-data-dir=${userData}`];
@@ -98,7 +104,7 @@ const cleanup = async () => {
   await rm(userData, { recursive: true, force: true });
 };
 
-const report = { fixture, bytes, throttle, gpu: noGpu ? "disabled" : "enabled", passes };
+const report = { fixture, schemeFixture, throttle, gpu: noGpu ? "disabled" : "enabled", passes };
 
 try {
   let page = null;
@@ -166,6 +172,15 @@ try {
     return { firstPageMs, pages: document.querySelectorAll(".pdf-page").length, scrollHeight: document.querySelector(".pdf-scroll")?.scrollHeight ?? 0 };
   })()`);
   report.open = opened;
+  if (withScheme) {
+    report.scheme = await evaluate(`(async () => {
+      const button = [...document.querySelectorAll("button")].find((item) => item.textContent?.includes("Open marking scheme"));
+      button?.click();
+      await new Promise((resolve) => setTimeout(resolve, 2500));
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      return { viewers: document.querySelectorAll(".pdf-viewer").length, canvases: document.querySelectorAll("canvas").length };
+    })()`);
+  }
 
   // --- per-frame sampling + scripted scroll ------------------------------
   const runPromise = evaluate(`(async () => {
@@ -220,14 +235,21 @@ try {
     const passMemory = [];
     for (let index = 0; index < ${passes}; index++) {
       await pass();
+      window.__measurePass = index + 1;
       passMemory.push({ pass: index + 1, live: liveSamples.at(-1)?.live ?? 0 });
-      // Force PDF.js document cache cleanup at a quiescent pass boundary. The
-      // host acknowledges only after taking the exact RSS sample for this pass.
-      window.dispatchEvent(new Event("pdf-viewer-force-cleanup"));
-      if (window.gc) window.gc();
-      await settle(1500);
-      window.__measurePassReady = index + 1;
-      while ((window.__measurePassAck ?? 0) < index + 1) await settle(50);
+      if (${forceCleanup}) {
+        // Force PDF.js document cache cleanup at a quiescent pass boundary. The
+        // host acknowledges only after taking the exact RSS sample for this pass.
+        window.dispatchEvent(new Event("pdf-viewer-force-cleanup"));
+        if (window.gc) window.gc();
+        await settle(1500);
+        window.__measurePassReady = index + 1;
+        while ((window.__measurePassAck ?? 0) < index + 1) await settle(50);
+      } else {
+        // Real-use: allow idle time for any automatic cleanup, but do not force
+        // a document cleanup event between passes.
+        await settle(1800);
+      }
     }
 
     // Instant jump 1 -> last -> 1 while renders are in flight. Settling first
@@ -279,14 +301,20 @@ try {
   const runResult = runPromise.then((value) => { runDone = true; return value; });
   let lastPass = 0;
   while (!runDone) {
-    const pass = await evaluate("window.__measurePassReady ?? 0").catch(() => 0);
-    if (pass > lastPass) {
+    const ready = await evaluate("window.__measurePassReady ?? 0").catch(() => 0);
+    const current = await evaluate("window.__measurePass ?? 0").catch(() => 0);
+    if (forceCleanup) {
+      if (ready > lastPass) {
+        const memory = await rendererWorkingSet();
+        memorySamples.push({ pass: ready, ...memory });
+        lastPass = ready;
+        await evaluate(`window.__measurePassAck = ${ready}`);
+      }
+    } else {
       const memory = await rendererWorkingSet();
-      memorySamples.push({ pass, ...memory });
-      lastPass = pass;
-      await evaluate(`window.__measurePassAck = ${pass}`);
+      memorySamples.push({ pass: current, ...memory });
     }
-    await sleep(80);
+    await sleep(forceCleanup ? 80 : 180);
   }
   const run = await runResult;
   report.scroll = run;

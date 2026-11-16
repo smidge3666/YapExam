@@ -65,28 +65,21 @@ Spec §7 requires a non-blocking notification when the two PDFs cannot be paired
 and requires the session to proceed anyway. Phase 1 has no vision model, so
 pairing is judged from filenames and PDF structure only.
 
-**The user assigns the slots; the heuristic only verifies.** Each PDF is imported
-into an explicit slot — `question` or `scheme` — chosen by the user. The app
-never guesses which file is which, because a wrong guess is invisible to the
-user and poisons every downstream phase. The heuristic compares the *content*
-of the two slots against the user's labels.
+**The user assigns the slots; nothing is guessed.** Each PDF is imported into an
+explicit slot — `question` or `scheme` — chosen by the user. As of v3.5 the
+filename heuristic and its warnings are removed: the two slots are
+authoritative, so inferring intent from filenames only produced false alarms.
+`pairing` is therefore always `unknown` with a null note, kept as a typed field
+so a future content-based check (Phase 3) can fill it without a migration.
 
 | Signal | Reading |
 |---|---|
-| Filename mentions scheme/answer/markah/skema/jawapan | likely a scheme |
-| Filename mentions question/paper/soalan/kertas | likely a question |
-| Slot contents agree with the user's labels | `paired` |
-| Slot contents contradict the user's labels | `suspicious` — warning toast |
-| Neither file identifies | `unknown` — yellow note, session opens |
+| Explicit user slot choice | authoritative, no verification needed |
+| Filename content | **ignored** (removed in v3.5) |
+| Content comparison | Phase 3, via the Vision Task |
 
-`suspicious` is the only outcome that raises a warning, because it is the only
-one where the user's explicit choice looks wrong. `unknown` is a first-class
-outcome, not a failure: the session opens normally with a note that pairing
-could not be verified.
-
-**This heuristic is a placeholder for Phase 3**, where the Vision Task reads
-both documents and can compare actual content. It is deliberately conservative
-because a wrong `paired` verdict is worse than an honest `unknown`.
+The session opens with no pairing note. A wrong filename is not a user error
+worth interrupting for, since the slot already records the user's intent.
 
 ## Validation
 
@@ -128,3 +121,9 @@ Deletion is immediate and unconfirmed (spec §7):
 - The UI makes the consequence legible *before* the click (the delete control
   names what will be removed, e.g. "Delete Biology (SPM) — 3 sessions"), but does
   not interrupt with a modal afterwards.
+
+## Phase 2 amendment (v3.5): authoritative slots and pairing
+
+- `questionPdf` and `schemePdf` remain the persisted slot refs (file metadata). The **slot chosen by the user** in the create/edit dialog is authoritative: question-slot file is saved as `question.pdf`, scheme-slot file as `scheme.pdf` (or cleared). There is no filename-based pairing inference, no pairing warnings/toasts, and no "detected question / detected scheme" UI copy.
+- `pairing` is stored as `"unknown"` and `pairingNote` as `null` for new/edited sessions. Existing fields are preserved for forward compatibility but are not derived from filenames.
+- `question://` now serves `?slot=question|scheme` with a main-owned filename map (`question.pdf`/`scheme.pdf`); renderer never passes filenames or paths.

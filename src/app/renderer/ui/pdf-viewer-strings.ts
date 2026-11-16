@@ -16,6 +16,10 @@ export interface PdfViewerStrings {
   readonly pageFailure: (page: number) => string;
   readonly unknownFailure: string;
   readonly questionPaper: string;
+  readonly markingScheme: string;
+  readonly openScheme: string;
+  readonly closeScheme: string;
+  readonly resizeScheme: string;
 }
 
 export const PDF_VIEWER_STRINGS: Record<PdfViewerLanguage, PdfViewerStrings> = {
@@ -30,6 +34,10 @@ export const PDF_VIEWER_STRINGS: Record<PdfViewerLanguage, PdfViewerStrings> = {
     pageFailure: (page) => `Page ${page} could not be rendered.`,
     unknownFailure: "The PDF could not be opened.",
     questionPaper: "Question paper",
+    markingScheme: "Marking scheme",
+    openScheme: "Open marking scheme",
+    closeScheme: "Close marking scheme",
+    resizeScheme: "Resize marking scheme panel",
   },
   ms: {
     pageOf: (page, total) => `Halaman ${page} daripada ${total ?? "…"}`,
@@ -42,6 +50,10 @@ export const PDF_VIEWER_STRINGS: Record<PdfViewerLanguage, PdfViewerStrings> = {
     pageFailure: (page) => `Halaman ${page} tidak dapat dipaparkan.`,
     unknownFailure: "PDF tidak dapat dibuka.",
     questionPaper: "Kertas soalan",
+    markingScheme: "Skema pemarkahan",
+    openScheme: "Buka skema pemarkahan",
+    closeScheme: "Tutup skema pemarkahan",
+    resizeScheme: "Ubah saiz panel skema pemarkahan",
   },
 };
 

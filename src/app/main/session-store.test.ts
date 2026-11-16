@@ -68,7 +68,8 @@ describe("session creation", () => {
       ],
     });
 
-    expect(session.pairing).toBe("paired");
+    expect(session.pairing).toBe("unknown");
+    expect(session.pairingNote).toBeNull();
     expect(session.questionPdf?.fileName).toBe("question.pdf");
     expect(session.schemePdf?.fileName).toBe("scheme.pdf");
 
@@ -87,7 +88,7 @@ describe("session creation", () => {
     expect(manifest).not.toContain(root);
   });
 
-  it("flags a suspicious pair but still creates the session", async () => {
+  it("does not guess slots or warn from filenames", async () => {
     const question = await chooseFor("question", "scheme-one.pdf");
     const scheme = await chooseFor("scheme", "scheme-two.pdf");
     const session = await store.create({
@@ -99,7 +100,8 @@ describe("session creation", () => {
         { slot: "scheme", selectionId: scheme!.selectionId },
       ],
     });
-    expect(["paired", "suspicious", "unknown"]).toContain(session.pairing);
+    expect(session.pairing).toBe("unknown");
+    expect(session.pairingNote).toBeNull();
   });
 
   it("rejects a duplicate slot", async () => {
