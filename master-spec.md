@@ -4,7 +4,7 @@ Here is the rewritten spec sheet. It switches the desktop shell to **Electron** 
 
 # SPM Harness — Master Spec Sheet
 
-**Version:** 3.8 · **Status:** Phase 2 complete; awaiting owner manual gate · **Audience:** Coding agents + human owner
+**Version:** 3.9 · **Status:** Phase 2 complete; awaiting owner manual gate · **Audience:** Coding agents + human owner
 **Changelog vs 2.0:** Desktop shell changed from Tauri to Electron; Pi Durable adopted as the durable execution base; orchestrator reframed as a Pi Durable Harness configuration; voice path aligned to `pi-listen` (Deepgram); grading aligned to Pi's native Judge API; explicit pinning policy for the experimental Pi Durable API.
 **Changelog vs 3.0:** §4A added — package facts verified against `@earendil-works/pi-durable@1.5.2` during the Phase 1 spike, with every spec/package conflict recorded and the spec amended to match. Affected: §4 (storage + grading rows), §8 (Electron import note), §14 (Judge API), §20 (secret storage), §22 (rules 6 and 18). Details and evidence in `docs/pi-durable-recovery.md`.
 **Changelog vs 3.1:** Phase 1 shell revised to a pure file explorer. Subjects/sessions are writable local folders without providers; Providers moved behind the sidebar Settings gear; product name changed to SPM Harness; decorative gradient removed in favor of editable appearance tokens. Settings now keeps one persistent navigation bar for Appearance, Providers, and Models; Team is not included. Thinking configuration is model-specific, with reported or custom modes.
@@ -12,6 +12,11 @@ Here is the rewritten spec sheet. It switches the desktop shell to **Electron** 
 **Changelog vs 3.3:** Phase 2 pins `pdfjs-dist@6.5.438` and records its core-API signatures in §4A.8; records the session-scoped `question://` HTTP Range transport and exact CSP additions in §4A.9; implements and measures the virtualized question-paper viewer. Automated gate passed except the documented software-rendering frame-p95 target; human hardware review remains.
 **Changelog vs 3.4:** At the owner’s direction, Phase 2 now includes the lazily mounted marking-scheme side viewer and optional additive proportional scroll sync. Filename-based question/scheme guessing and warnings are removed because import slots are explicit. These items were previously assigned to Phase 6 or out of scope; this entry resolves that conflict before implementation.
 **Changelog vs 3.5:** Proportional scroll synchronization was removed at the owner’s direction. The question and marking-scheme viewers remain independent and independently scrollable; the lazy scheme panel and resizable persisted width remain. Phase 2 UI hardening adds persisted viewer margin (0–300px, default 48px), dark application scrollbars, dynamic shell sizing, settings exit/navigation, and bounded settings/model scrolling.
+**Changelog vs 3.8:** At the owner's direction, subject folder rows are clickable again: clicking a
+folder name selects that subject and opens it in the main view. This supersedes the v3.7 rule that
+made the name inert. The chevron still only expands/collapses and the trailing control still only
+starts a new session, so the three affordances stay distinct. Documented in §7.
+
 **Changelog vs 3.7:** Shell layout pass. Window controls are reordered to minimise (left), full-screen (middle), close (right) — the red close control sits at the far right. Viewer controls move out of the window chrome into the question viewer's own toolbar, with the session Close action at the right end of that toolbar and Delete session in a footer strip at the bottom-left of the question pane. A welcome home screen becomes the launch view, with a placeholder Recent sessions section. Documented in §7.
 
 **Changelog vs 3.6:** Phase 2 shell interaction pass. The native OS title bar is replaced by an in-app window chrome with macOS-style close/minimise/full-screen controls driven by main-process window IPC. The explorer tree becomes container-first: subject folders are no longer clickable rows, only the chevron expands/collapses a folder and only session rows are actionable. The dedicated viewer toolbar strip is removed; viewer controls (page indicator, zoom, scheme toggle, panel resize, canvas counter) move into the window chrome / panel header. Documented in §7 and §8.
@@ -282,11 +287,12 @@ data is recorded in Phase 2, so the section renders three dimmed slots and the n
 open will be listed here." Nothing is fabricated and no new IPC or storage is added for it. The
 product name in the window chrome returns to this screen from anywhere in the shell.
 
-**Tree interaction (v3.7):** the explorer is container-first. A subject folder row is **not** an
-action; the folder name does nothing when clicked. Only two affordances sit on the row's edges:
-the chevron (left) toggles expand/collapse, and the add-session control (right) opens the session
-dialog for that folder. Session rows are the only clickable items that change the main view. This
-keeps a stray click on a folder name from navigating away from the open paper.
+**Tree interaction (v3.9):** each subject folder row carries three distinct affordances: the
+chevron (left) toggles expand/collapse without navigating, the folder name selects that subject and
+shows it in the main view, and the add-session control (right) opens the session dialog for that
+folder. Session rows select a session. Clicking a folder name therefore leaves the open paper only
+when a different subject is chosen, which is the owner's stated preference (v3.8 reversed the v3.7
+inert-name rule).
 
 **Left panel (persistent):** the application is a file explorer, not a workspace navigation menu.
 It shows only the Subjects tree. Providers, appearance, team, and future administrative sections

@@ -163,12 +163,12 @@ function FileExplorer({ subjects, selectedSubject, onSelectSubject, selectedSess
     <div className="file-tree">
       {subjects.length === 0 && <div className="tree-empty">No subjects</div>}
       {subjects.map((subject) => <div key={subject.id}>
-        {/* Folder rows are containers, not actions: only the chevron toggles
-            the folder and only the trailing control adds a session. */}
+        {/* The folder name selects the subject; the chevron only expands or
+            collapses it, and the trailing control adds a session. */}
         <div className={`tree-row ${selected === subject.id ? "selected" : ""}`}>
           <button type="button" className="tree-toggle" onClick={() => toggle(subject.id)} title={expanded[subject.id] ? "Collapse" : "Expand"} aria-expanded={Boolean(expanded[subject.id])} aria-label={`${expanded[subject.id] ? "Collapse" : "Expand"} ${subject.name}`}><span className="chevron">{expanded[subject.id] ? "⌄" : "›"}</span></button>
           <span className="folder" aria-hidden="true">▰</span>
-          <span className="tree-label">{subject.name}</span>
+          <button type="button" className="tree-label" onClick={() => onSelectSubject(subject.id)} title={`Open ${subject.name}`}>{subject.name}</button>
           <button type="button" className="tree-add" onClick={() => { onSelectSubject(subject.id); setCreatingFor(subject.id); }} title="New session" aria-label={`New session in ${subject.name}`}>＋</button>
         </div>
         {expanded[subject.id] && <div className="tree-child">

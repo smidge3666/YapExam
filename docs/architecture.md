@@ -186,13 +186,14 @@ three dimmed slots (`aria-hidden`) plus the note "Sessions you open will be list
 here." Adding real data means a new main-process query and IPC channel — not
 renderer-side scraping.
 
-## Explorer interaction (v3.7)
+## Explorer interaction (v3.9)
 
-Folder rows are containers, not actions. The subject name is inert; the chevron
-on the left is the only expand/collapse control, and the trailing `＋` opens the
-new-session dialog for that folder. Session rows are the only items that change
-the main view. This prevents a stray click on a folder name from navigating away
-from the open paper.
+Each subject folder row has three separate affordances: the chevron on the left
+expands/collapses the folder, the **folder name selects that subject** and shows
+it in the main view, and the trailing `＋` opens the new-session dialog for that
+folder. Session rows select a session. The v3.7 "inert folder name" rule was
+reversed at the owner's direction because selecting a subject by clicking its name
+is the expected file-explorer behaviour.
 
 ## Appearance
 
