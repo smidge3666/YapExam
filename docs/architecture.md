@@ -151,8 +151,9 @@ creating folders or importing PDFs.
 
 The window is frameless (`frame: false`). The renderer draws the title bar, which
 is also the drag region (`-webkit-app-region: drag`); interactive children opt out
-with `no-drag`. Controls are macOS-style traffic lights on the left: close,
-minimise, full-screen/restore. Each is a dedicated IPC channel handled in main:
+with `no-drag`. Controls are macOS-style traffic lights, right-aligned (owner
+preference over the native macOS left placement): close, minimise,
+full-screen/restore. Each is a dedicated IPC channel handled in main:
 
 | Channel | Request | Response |
 |---|---|---|
@@ -165,8 +166,9 @@ and the renderer never receives a `BrowserWindow`. Escape leaves full-screen so 
 frameless window cannot trap the user. Phase 2 uses macOS ordering and glyphs on
 every platform; per-platform chrome is a later refinement.
 
-The title bar also hosts the active viewer's page indicator and zoom control in a
-portal slot, which removes the separate toolbar strip above the document.
+Viewer controls sit on a second, right-aligned row directly under the window
+glyphs, not beside them. That row hosts the active viewer's page indicator, zoom,
+and marking-scheme toggle and collapses when no viewer is open.
 
 ## Explorer interaction (v3.7)
 
