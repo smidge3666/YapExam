@@ -12,7 +12,7 @@
 //            subject closes the viewer before removal, and a missing or corrupt
 //            PDF produces exactly one toast and one error log line per cause.
 //
-// Usage: node scripts/test-phase2.mjs ["paper-pdfs/<file>.pdf"]
+// Usage: npm run fixtures && node scripts/test-phase2.mjs ["path/to/real-paper.pdf"]
 import { spawn } from "node:child_process";
 import { mkdtemp, mkdir, copyFile, writeFile, rm, readFile, access, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -20,7 +20,7 @@ import { join } from "node:path";
 import { createServer } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 
-const realPaper = process.argv[2] ?? "paper-pdfs/2026 Selangor Biologi K2 Set 1.pdf";
+const realPaper = process.argv[2] ?? "fixtures/40-text.pdf";
 const userData = await mkdtemp(join(tmpdir(), "spm-phase2-"));
 const port = await new Promise((resolve, reject) => {
   const server = createServer();

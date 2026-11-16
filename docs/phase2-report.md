@@ -34,12 +34,16 @@ Gate 1 evidence is recorded in `docs/pdf-viewer.md`. The consolidated Phase 2
 verification script reproduces it together with the Gate 4 shell checks:
 
 ```bash
-npm run fixtures
+npm run fixtures                      # generate synthetic 40-page fixtures
 npm run build
-npm run test:phase2
+npm run test:phase2                   # 17/17, uses fixtures/40-text.pdf
+npm run test:phase2 -- paper-pdfs/2026\ Selangor\ Biologi\ K2\ Set\ 1.pdf
 ```
 
-Using `paper-pdfs/2026 Selangor Biologi K2 Set 1.pdf`:
+The real ownership papers are local-only test inputs and are gitignored.
+
+Using the owner-supplied `2026 Selangor Biologi K2 Set 1.pdf` (kept locally in
+`paper-pdfs/`, never committed):
 
 - Page 1 rendered in production and dev.
 - Production first page: 1,096 ms in the original Gate 1 run.
