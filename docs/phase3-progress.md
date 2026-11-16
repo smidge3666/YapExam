@@ -10,7 +10,7 @@ Prompt of record: [`docs/phase3-prompt.md`](phase3-prompt.md)
 
 | Step | Description | Status | Commit | Open questions |
 | ---- | ----------- | ------ | ------ | -------------- |
-| 0 | Pre-flight: spec/doc/localStorage hygiene | ✅ done | `956f24b` | — |
+| 0 | Pre-flight: spec/doc/localStorage hygiene | ✅ done | `d59e624` | — |
 | 1 | Probe: hybrid analysis go/no-go | ⛔ **blocked** | — | No vision model configured; no Sejarah papers; 29-page scanned paper |
 | 2 | Spike + contract (Durable facts, IPC, config) | ⬜ not started | — | — |
 | 3 | Build (harness, analysis, schema parser) | ⬜ not started | — | — |
@@ -55,7 +55,7 @@ Prompt of record: [`docs/phase3-prompt.md`](phase3-prompt.md)
    override, never copies the value) and image-input capability handling.
 8. **localStorage keys were split across 3 files in 2 naming conventions**
    (`spm-harness-*` and `spm.schemePaneWidth`). Unified in
-   `src/app/renderer/storage.ts` with one legacy-key migration.</dev/null>
+   `src/app/renderer/storage.ts` with one legacy-key migration.
 
 ## Open questions (blocking)
 
