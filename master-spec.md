@@ -262,7 +262,9 @@ Every rule that could vary by exam board, subject, or level lives in a `.md` fil
 **Window chrome (v3.7):** the window is frameless. Main sets `frame: false` and the renderer draws
 its own title bar with macOS-style traffic-light controls on the right
 (owner preference over the native macOS left placement): close, minimise, and
-full-screen/restore. The bar holds only the product name and those three glyphs. Those three controls are the only window actions, and each is a dedicated IPC
+full-screen/restore. The bar holds only the product name — with its placeholder logo mark, top
+left — and those three glyphs; the space between them stays blank until the header is designed.
+Those three controls are the only window actions, and each is a dedicated IPC
 channel handled in main (`window:close`, `window:minimize`, `window:toggleFullScreen`); the renderer
 never receives `BrowserWindow`, and no channel accepts a window id, path, or bounds. The title bar is
 the drag region (`-webkit-app-region: drag`); every interactive control inside it opts out with

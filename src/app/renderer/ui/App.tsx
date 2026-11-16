@@ -126,9 +126,6 @@ function Shell({ bootstrap, view, setView, settingsTab, setSettingsTab, theme, s
     <WindowChrome />
     <div className="app-shell">
     <aside className="sidebar">
-      <div className="brand">
-        <span className="brand-mark">✦</span><strong>SPM Harness</strong>
-      </div>
       <FileExplorer subjects={subjects} selectedSubject={selectedSubject} onSelectSubject={(id) => { setView("explorer"); setSelectedSession(null); setSelectedSubject(id); }} selectedSession={selectedSession} onSelectSession={(session) => { setView("explorer"); if (session) setSelectedSubject(session.subjectId); selectSession(session); }} onSubjects={refresh} />
       <div className="sidebar-bottom">
         <button className={`sidebar-tool ${view === "settings" ? "active" : ""}`} onClick={() => { setView("settings"); setSettingsTab("appearance"); }} title="Settings"><span>⚙</span><span>Settings</span></button>

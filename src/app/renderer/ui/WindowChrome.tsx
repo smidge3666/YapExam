@@ -30,7 +30,9 @@ export function WindowChrome() {
 
   return <header className="window-chrome">
       <div className="window-chrome-row">
-      <div className="window-chrome-title">SPM Harness</div>
+      {/* Placeholder logo + product name, top left. The rest of the bar stays
+          blank until the header is designed. */}
+      <div className="window-chrome-brand"><span className="brand-mark" aria-hidden="true">✦</span><span>SPM Harness</span></div>
       {/* macOS traffic-light glyphs, owner-preferred right placement. */}
       <div className="window-controls">
         <button type="button" className="window-control close" onClick={close} title="Close" aria-label="Close window"><span aria-hidden="true">×</span></button>

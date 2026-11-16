@@ -153,7 +153,9 @@ The window is frameless (`frame: false`). The renderer draws the title bar, whic
 is also the drag region (`-webkit-app-region: drag`); interactive children opt out
 with `no-drag`. Controls are macOS-style traffic lights on the right
 (owner preference over the native macOS left placement): close, minimise,
-full-screen/restore. The bar holds only the product name and those three glyphs. Each is a dedicated IPC channel handled in main:
+full-screen/restore. The bar holds only the product name and placeholder logo mark at
+top left, and those three glyphs at the right; the space between them is empty by
+design. The sidebar no longer repeats the brand. Each is a dedicated IPC channel handled in main:
 
 | Channel | Request | Response |
 |---|---|---|
