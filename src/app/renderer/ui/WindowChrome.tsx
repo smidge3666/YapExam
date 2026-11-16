@@ -36,17 +36,17 @@ export function WindowChrome({ onSlot, children }: { onSlot: (node: HTMLElement 
 
   return <header className="window-chrome">
     <div className="window-chrome-row">
-      <div className="window-chrome-title">SPM Harness</div>
-      {/* macOS traffic-light glyphs, right-aligned (owner preference over the
-          native macOS left placement). */}
+      {/* macOS traffic-light glyphs on the left, matching the native macOS
+          placement. */}
       <div className="window-controls">
         <button type="button" className="window-control close" onClick={close} title="Close" aria-label="Close window"><span aria-hidden="true">×</span></button>
         <button type="button" className="window-control minimize" onClick={minimize} title="Minimise" aria-label="Minimise window"><span aria-hidden="true">−</span></button>
         <button type="button" className="window-control zoom" onClick={() => void toggleFullScreen()} title="Full screen" aria-label="Toggle full screen" aria-pressed={fullScreen}><span aria-hidden="true">⤢</span></button>
       </div>
+      <div className="window-chrome-title">SPM Harness</div>
     </div>
     {/* Second row: the active viewer's controls (page, scheme toggle, zoom),
-        right-aligned and below the window glyphs. Collapses when empty. */}
+        left-aligned under the glyphs. Collapses when empty. */}
     <div className="window-chrome-controls" ref={slotRef}>{children}</div>
   </header>;
 }
