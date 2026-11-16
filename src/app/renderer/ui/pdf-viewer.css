@@ -1,5 +1,9 @@
-.pdf-viewer{display:flex;flex-direction:column;height:100%;min-height:0}
+.pdf-viewer{display:flex;flex-direction:column;height:100%;min-height:0;flex:1}
+.pdf-pane{display:flex;flex-direction:column}
+.pdf-pane-footer{flex:none;display:flex;align-items:center;gap:10px;padding:6px 8px;border-top:1px solid var(--line);background:#0f1116}
 .pdf-toolbar{display:flex;align-items:center;gap:10px;padding:8px 2px;font-size:11px;color:var(--muted);min-height:38px}
+.pdf-toolbar .secondary-button{padding:4px 9px;font-size:10px}
+.pdf-toolbar .danger-link{padding:4px 9px;font-size:10px}
 .pdf-toolbar-spacer{flex:1}
 .pdf-toolbar select{background:#17191f;color:var(--text);border:1px solid var(--line);border-radius:4px;padding:5px;font-size:11px}
 .pdf-debug-metrics{color:var(--dim);font:10px ui-monospace,SFMono-Regular,monospace}

@@ -1,21 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 /**
  * Window chrome (spec §7 v3.7). The window is frameless; this is the drag
- * region, the window controls, and the slot where the active viewer publishes
- * its page indicator and zoom control. macOS ordering/glyphs are used on every
- * platform for now. Every control opts out of the drag region so it stays
- * clickable, and each window action is a dedicated IPC channel — the renderer
- * never sees a BrowserWindow.
+ * region and the window controls only. Viewer controls live in the content
+ * area, not here. macOS ordering/glyphs are used on every platform for now.
+ * Every control opts out of the drag region so it stays clickable, and each
+ * window action is a dedicated IPC channel — the renderer never sees a
+ * BrowserWindow.
  */
-export function WindowChrome({ onSlot, children }: { onSlot: (node: HTMLElement | null) => void; children?: React.ReactNode }) {
+export function WindowChrome() {
   const [fullScreen, setFullScreen] = useState(false);
-  const slotRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    onSlot(slotRef.current);
-    return () => onSlot(null);
-  }, [onSlot]);
 
   const minimize = useCallback(() => { void window.harness["window:minimize"](undefined); }, []);
   const close = useCallback(() => { void window.harness["window:close"](undefined); }, []);
@@ -35,18 +29,14 @@ export function WindowChrome({ onSlot, children }: { onSlot: (node: HTMLElement 
   }, [fullScreen, toggleFullScreen]);
 
   return <header className="window-chrome">
-    <div className="window-chrome-row">
-      {/* macOS traffic-light glyphs on the left, matching the native macOS
-          placement. */}
+      <div className="window-chrome-row">
+      <div className="window-chrome-title">SPM Harness</div>
+      {/* macOS traffic-light glyphs, owner-preferred right placement. */}
       <div className="window-controls">
         <button type="button" className="window-control close" onClick={close} title="Close" aria-label="Close window"><span aria-hidden="true">×</span></button>
         <button type="button" className="window-control minimize" onClick={minimize} title="Minimise" aria-label="Minimise window"><span aria-hidden="true">−</span></button>
         <button type="button" className="window-control zoom" onClick={() => void toggleFullScreen()} title="Full screen" aria-label="Toggle full screen" aria-pressed={fullScreen}><span aria-hidden="true">⤢</span></button>
       </div>
-      <div className="window-chrome-title">SPM Harness</div>
     </div>
-    {/* Second row: the active viewer's controls (page, scheme toggle, zoom),
-        left-aligned under the glyphs. Collapses when empty. */}
-    <div className="window-chrome-controls" ref={slotRef}>{children}</div>
   </header>;
 }

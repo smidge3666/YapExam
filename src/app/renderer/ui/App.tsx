@@ -46,7 +46,6 @@ export function App() {
     try { return { ...DEFAULT_THEME, ...JSON.parse(localStorage.getItem(THEME_KEY) ?? "{}") }; }
     catch { return DEFAULT_THEME; }
   });
-  const [chromeSlot, setChromeSlot] = useState<HTMLElement | null>(null);
   const [viewerMargin, setViewerMargin] = useState<number>(() => {
     const value = Number(localStorage.getItem(VIEWER_MARGIN_KEY));
     return Number.isFinite(value) ? Math.max(0, Math.min(300, value)) : 48;
@@ -79,12 +78,10 @@ export function App() {
     dismiss={dismiss}
     viewerMargin={viewerMargin}
     setViewerMargin={setViewerMargin}
-    chromeSlot={chromeSlot}
-    setChromeSlot={setChromeSlot}
   />;
 }
 
-function Shell({ bootstrap, view, setView, settingsTab, setSettingsTab, theme, setTheme, notifications, dismiss, viewerMargin, setViewerMargin, chromeSlot, setChromeSlot }: {
+function Shell({ bootstrap, view, setView, settingsTab, setSettingsTab, theme, setTheme, notifications, dismiss, viewerMargin, setViewerMargin }: {
   bootstrap: NonNullable<ReturnType<typeof useBootstrap>["data"]>;
   view: View;
   setView: (view: View) => void;
@@ -96,8 +93,6 @@ function Shell({ bootstrap, view, setView, settingsTab, setSettingsTab, theme, s
   dismiss: (id: string) => void;
   viewerMargin: number;
   setViewerMargin: (value: number) => void;
-  chromeSlot: HTMLElement | null;
-  setChromeSlot: (node: HTMLElement | null) => void;
 }) {
   const [providers, setProviders] = useState(bootstrap.providers);
   const [subjects, setSubjects] = useState(bootstrap.subjects);
@@ -128,7 +123,7 @@ function Shell({ bootstrap, view, setView, settingsTab, setSettingsTab, theme, s
   const onModels = (id: string, values: readonly DiscoveredModel[]) => setModels((current) => ({ ...current, [id]: values }));
 
   return <>
-    <WindowChrome onSlot={setChromeSlot} />
+    <WindowChrome />
     <div className="app-shell">
     <aside className="sidebar">
       <div className="brand">
@@ -140,7 +135,7 @@ function Shell({ bootstrap, view, setView, settingsTab, setSettingsTab, theme, s
       </div>
     </aside>
     <main className="main-content">
-      {view === "explorer" && <ExplorerContent subjects={subjects} selectedSubject={selectedSubject} setSelectedSubject={setSelectedSubject} selectedSession={selectedSession} setSelectedSession={setSelectedSession} onSubjects={refresh} reportPdfError={reportPdfError} chromeSlot={chromeSlot} />}
+      {view === "explorer" && <ExplorerContent subjects={subjects} selectedSubject={selectedSubject} setSelectedSubject={setSelectedSubject} selectedSession={selectedSession} setSelectedSession={setSelectedSession} onSubjects={refresh} reportPdfError={reportPdfError} />}
       {view === "settings" && <Settings tab={settingsTab} setTab={setSettingsTab} theme={theme} setTheme={setTheme} viewerMargin={viewerMargin} setViewerMargin={setViewerMargin} providers={providers} models={models} onModels={onModels} onSaved={refresh} onDeleted={refresh} subjects={subjects} onSubjects={refresh} roleRouting={roleRouting} onRoleRouting={setRoleRouting} onClose={() => { setSettingsTab("appearance"); setView("explorer"); }} />}
     </main>
     <Toasts notifications={notifications} dismiss={dismiss} />
@@ -188,7 +183,7 @@ function FileExplorer({ subjects, selectedSubject, onSelectSubject, selectedSess
   </>;
 }
 
-function ExplorerContent({ subjects, selectedSubject, setSelectedSubject, selectedSession, setSelectedSession, onSubjects, reportPdfError, chromeSlot }: { subjects: readonly Subject[]; selectedSubject: string | null; setSelectedSubject: (id: string) => void; selectedSession: SessionSummary | null; setSelectedSession: (session: SessionSummary | null) => void; onSubjects: () => Promise<void>; reportPdfError: (kind: import("@shared/types.js").PdfViewerErrorKind, message: string, page?: number) => void; chromeSlot: HTMLElement | null }) {
+function ExplorerContent({ subjects, selectedSubject, setSelectedSubject, selectedSession, setSelectedSession, onSubjects, reportPdfError }: { subjects: readonly Subject[]; selectedSubject: string | null; setSelectedSubject: (id: string) => void; selectedSession: SessionSummary | null; setSelectedSession: (session: SessionSummary | null) => void; onSubjects: () => Promise<void>; reportPdfError: (kind: import("@shared/types.js").PdfViewerErrorKind, message: string, page?: number) => void }) {
   const [sessions, setSessions] = useState<readonly SessionSummary[]>([]);
   const [showSession, setShowSession] = useState(false);
   const subject = subjects.find((value) => value.id === selectedSubject) ?? null;
@@ -214,7 +209,7 @@ function ExplorerContent({ subjects, selectedSubject, setSelectedSubject, select
     await onSubjects();
   };
   if (!subject) return <div className="empty-page"><span className="empty-icon">⌁</span><h1>No subjects</h1><p>Create a subject from the file explorer.</p></div>;
-  if (selectedSession && selectedSession.subjectId === subject.id) return <div className="question-paper-page"><header className="page-heading"><div><div className="eyebrow">QUESTION PAPER</div><h1>{selectedSession.name}</h1></div><div><button className="danger-link" onClick={() => void deleteOpenSession()}>Delete session</button><button className="secondary-button" onClick={() => setSelectedSession(null)}>Close</button></div></header><div className="question-paper-host"><QuestionPaper subjectId={subject.id} session={selectedSession} onError={reportPdfError} chromeSlot={chromeSlot} /></div></div>;
+  if (selectedSession && selectedSession.subjectId === subject.id) return <div className="question-paper-page"><header className="page-heading"><div><div className="eyebrow">QUESTION PAPER</div><h1>{selectedSession.name}</h1></div></header><div className="question-paper-host"><QuestionPaper subjectId={subject.id} session={selectedSession} onError={reportPdfError} headerEnd={<button className="secondary-button" onClick={() => setSelectedSession(null)}>Close</button>} footerStart={<button className="danger-link" onClick={() => void deleteOpenSession()}>Delete session</button>} /></div></div>;
   return <div className="explorer-page">
     <header className="page-heading"><div><div className="eyebrow">SUBJECT</div><h1>{subject.name}</h1></div><div><button className="danger-link" onClick={() => void deleteSubject()}>Delete subject</button><button className="primary-button" onClick={() => setShowSession(true)}>＋ New session</button></div></header>
     <div className="subject-card"><div className="subject-card-icon">▰</div><div><strong>{subject.name}</strong><span>{sessions.length} session{sessions.length === 1 ? "" : "s"}</span></div><button className="secondary-button" onClick={() => setShowSession(true)}>Import PDFs</button></div>

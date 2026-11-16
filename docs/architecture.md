@@ -151,8 +151,9 @@ creating folders or importing PDFs.
 
 The window is frameless (`frame: false`). The renderer draws the title bar, which
 is also the drag region (`-webkit-app-region: drag`); interactive children opt out
-with `no-drag`. Controls are macOS-style traffic lights on the left, matching
-the native macOS placement: close, minimise, full-screen/restore. Each is a dedicated IPC channel handled in main:
+with `no-drag`. Controls are macOS-style traffic lights on the right
+(owner preference over the native macOS left placement): close, minimise,
+full-screen/restore. The bar holds only the product name and those three glyphs. Each is a dedicated IPC channel handled in main:
 
 | Channel | Request | Response |
 |---|---|---|
@@ -165,9 +166,11 @@ and the renderer never receives a `BrowserWindow`. Escape leaves full-screen so 
 frameless window cannot trap the user. Phase 2 uses macOS ordering and glyphs on
 every platform; per-platform chrome is a later refinement.
 
-Viewer controls sit on a second, left-aligned row directly under the window
-glyphs, not beside them. That row hosts the active viewer's page indicator, zoom,
-and marking-scheme toggle and collapses when no viewer is open.
+Viewer controls live in the question-paper view itself, not in the window chrome.
+The question viewer's toolbar holds the page indicator, zoom, and marking-scheme
+toggle; the session **Close** button sits at the right end of that same toolbar.
+A footer strip across the bottom-left of the question pane holds the session's
+**Delete session** action. The window chrome never carries viewer controls.
 
 ## Explorer interaction (v3.7)
 

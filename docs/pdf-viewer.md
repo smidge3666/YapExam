@@ -32,9 +32,10 @@ Shared types: `src/shared/pdf-viewer.ts`, `PdfRendererLog` in `src/shared/types.
 ```
 
 Question and scheme are mounted as separate instances. The question instance
-publishes its page indicator, zoom control, and the scheme toggle into a
-left-aligned control row directly below the window glyphs (`chromeSlot`), so no
-toolbar strip sits above the document; the scheme resize handle stays on the pane
+owns its toolbar: the page indicator, zoom control, and the scheme toggle, with
+the session's Close action at the right end; the session's Delete action sits in a
+footer strip across the bottom-left of the question pane. The toolbar no longer
+renders into the window chrome, and the scheme resize handle stays on the pane
 edge. There is no scroll-sync
 API: both native scroll containers remain independent. The scheme panel is
 opened lazily and its width is a local preference controlled by a drag handle.

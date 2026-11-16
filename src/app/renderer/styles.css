@@ -13,9 +13,9 @@
 
 /* Window chrome (spec §7 v3.7): frameless window, macOS-style controls. */
 #root{display:flex;flex-direction:column;height:100vh;min-height:0}
-.window-chrome{flex:none;display:flex;flex-direction:column;gap:0;background:var(--panel);border-bottom:1px solid var(--line);-webkit-app-region:drag;user-select:none}
-.window-chrome-row{height:var(--chrome-height);display:flex;align-items:center;gap:10px;padding:0 12px}
-.window-controls{display:flex;align-items:center;gap:8px;-webkit-app-region:no-drag}
+.window-chrome{flex:none;height:var(--chrome-height);display:flex;align-items:center;gap:10px;padding:0 12px;background:var(--panel);border-bottom:1px solid var(--line);-webkit-app-region:drag;user-select:none}
+.window-chrome-row{display:flex;align-items:center;gap:10px;flex:1;min-width:0}
+.window-controls{display:flex;align-items:center;gap:8px;-webkit-app-region:no-drag;margin-left:auto}
 .window-control{width:12px;height:12px;min-width:12px;border-radius:50%;border:1px solid #0003;padding:0;display:grid;place-items:center;line-height:0}
 .window-control span{font-size:9px;font-weight:700;color:#0000;line-height:1}
 .window-controls:hover .window-control span{color:#000000b3}
@@ -24,11 +24,6 @@
 .window-control.zoom{background:#28c840}
 .window-control:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .window-chrome-title{font-size:11px;color:var(--dim);letter-spacing:.02em;white-space:nowrap}
-.window-chrome-controls{display:flex;align-items:center;justify-content:flex-start;gap:8px;padding:0 12px 6px;min-height:0;-webkit-app-region:no-drag}
-.window-chrome-controls:empty{display:none}
-.window-chrome-controls .pdf-toolbar{padding:0;gap:8px;min-height:0}
-.window-chrome-controls .pdf-toolbar .pdf-toolbar-spacer{display:none}
-.window-chrome-controls .secondary-button{padding:4px 9px;font-size:10px}
 /* Folder rows are containers: name is inert, edges are the only actions. */
 .tree-row{position:relative}
 .tree-row .tree-label{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
