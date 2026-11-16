@@ -1,9 +1,21 @@
 /**
- * New Phase 2 copy is centralized here until a project-wide i18n catalog exists.
- * The shell's current language is persisted as `spm-harness-language`; English
- * remains the fallback for old Phase 1 profiles.
+ * Compatibility shim over the one app-language module (`i18n.ts`, spec §12).
+ *
+ * Phase 2 put its viewer copy here before a project-wide language module
+ * existed. The strings now live in `i18n.ts` and this file only re-expresses
+ * them in the Phase 2 shape so the viewer call sites stay readable. New code
+ * should use `i18n.ts` directly.
  */
-export type PdfViewerLanguage = "en" | "ms";
+
+import {
+  APP_STRINGS,
+  APP_LANGUAGE_FALLBACK,
+  currentAppLanguage,
+  translate,
+  type AppLanguage,
+} from "../i18n.js";
+
+export type PdfViewerLanguage = AppLanguage;
 
 export interface PdfViewerStrings {
   readonly pageOf: (page: number, total: number | null) => string;
@@ -22,45 +34,33 @@ export interface PdfViewerStrings {
   readonly resizeScheme: string;
 }
 
+function viewerStrings(language: PdfViewerLanguage): PdfViewerStrings {
+  return {
+    pageOf: translate(language, "viewer.pageOf"),
+    zoom: translate(language, "viewer.zoom"),
+    retryPage: translate(language, "viewer.retryPage"),
+    unsupportedPassword: translate(language, "viewer.unsupportedPassword"),
+    missingFile: translate(language, "viewer.missingFile"),
+    invalidPdf: translate(language, "viewer.invalidPdf"),
+    workerFailure: translate(language, "viewer.workerFailure"),
+    pageFailure: translate(language, "viewer.pageFailure"),
+    unknownFailure: translate(language, "viewer.unknownFailure"),
+    questionPaper: translate(language, "viewer.questionPaper"),
+    markingScheme: translate(language, "viewer.markingScheme"),
+    openScheme: translate(language, "viewer.openScheme"),
+    closeScheme: translate(language, "viewer.closeScheme"),
+    resizeScheme: translate(language, "viewer.resizeScheme"),
+  };
+}
+
 export const PDF_VIEWER_STRINGS: Record<PdfViewerLanguage, PdfViewerStrings> = {
-  en: {
-    pageOf: (page, total) => `Page ${page} of ${total ?? "…"}`,
-    zoom: "Zoom",
-    retryPage: (page) => `Retry page ${page}`,
-    unsupportedPassword: "Password-protected PDFs are unsupported in v1.",
-    missingFile: "The question-paper PDF is missing.",
-    invalidPdf: "The PDF is invalid or corrupt.",
-    workerFailure: "The PDF worker failed.",
-    pageFailure: (page) => `Page ${page} could not be rendered.`,
-    unknownFailure: "The PDF could not be opened.",
-    questionPaper: "Question paper",
-    markingScheme: "Marking scheme",
-    openScheme: "Open marking scheme",
-    closeScheme: "Close marking scheme",
-    resizeScheme: "Resize marking scheme panel",
-  },
-  ms: {
-    pageOf: (page, total) => `Halaman ${page} daripada ${total ?? "…"}`,
-    zoom: "Zum",
-    retryPage: (page) => `Cuba semula halaman ${page}`,
-    unsupportedPassword: "PDF berkata laluan tidak disokong dalam v1.",
-    missingFile: "PDF soalan tiada.",
-    invalidPdf: "PDF tidak sah atau rosak.",
-    workerFailure: "Pekerja PDF gagal.",
-    pageFailure: (page) => `Halaman ${page} tidak dapat dipaparkan.`,
-    unknownFailure: "PDF tidak dapat dibuka.",
-    questionPaper: "Kertas soalan",
-    markingScheme: "Skema pemarkahan",
-    openScheme: "Buka skema pemarkahan",
-    closeScheme: "Tutup skema pemarkahan",
-    resizeScheme: "Ubah saiz panel skema pemarkahan",
-  },
+  en: viewerStrings("en"),
+  ms: viewerStrings("ms"),
 };
 
+/** The persisted UI language. Kept for the Phase 2 call sites. */
 export function currentPdfViewerLanguage(): PdfViewerLanguage {
-  try {
-    return localStorage.getItem("spm-harness-language") === "ms" ? "ms" : "en";
-  } catch {
-    return "en";
-  }
+  return currentAppLanguage();
 }
+
+export { APP_STRINGS, APP_LANGUAGE_FALLBACK };

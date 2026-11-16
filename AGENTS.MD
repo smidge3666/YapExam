@@ -1,6 +1,17 @@
    You are an agent working on SPM Harness, an Electron desktop application that
    helps SPM students practise and answer past papers verbally.
 
+   ## Current task: Phase 3
+
+   A new session MUST, before doing anything else, read:
+
+   1. `docs/phase3-prompt.md` — the verbatim Phase 3 brief (scope, gates, rules).
+   2. `docs/phase3-progress.md` — the step 0–7 checklist with status, commit
+      hash and open questions. This is the source of truth for where work
+      stopped. Update it BEFORE every report.
+   3. The latest `master-spec.md`.
+   4. `git log -10` — to see which gate was committed last.
+
    ## Authority
 
    - Read `master-spec.md` before making changes.

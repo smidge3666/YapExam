@@ -4,17 +4,17 @@ import { questionPdfUrl, schemePdfUrl } from "@shared/pdf-viewer.js";
 import type { PdfViewerHandle } from "./PdfViewer.js";
 import { PdfViewer } from "./PdfViewer.js";
 import { currentPdfViewerLanguage, PDF_VIEWER_STRINGS } from "./pdf-viewer-strings.js";
+import { readStoredNumber, STORAGE_KEYS, writeStored } from "../storage.js";
 import "./pdf-viewer.css";
 
 /** Persisted scheme-panel width; user preference, not session data. */
-const SCHEME_WIDTH_KEY = "spm.schemePaneWidth";
+const SCHEME_WIDTH_KEY = STORAGE_KEYS.schemePaneWidth;
 const SCHEME_DEFAULT_WIDTH = 420;
 const SCHEME_MIN_WIDTH = 280;
 const QUESTION_MIN_WIDTH = 320;
 
 function storedSchemeWidth(): number {
-  const stored = Number(localStorage.getItem(SCHEME_WIDTH_KEY));
-  return Number.isFinite(stored) && stored >= SCHEME_MIN_WIDTH ? stored : SCHEME_DEFAULT_WIDTH;
+  return readStoredNumber(SCHEME_WIDTH_KEY, SCHEME_DEFAULT_WIDTH, SCHEME_MIN_WIDTH, 4000);
 }
 
 /**
@@ -53,7 +53,7 @@ export function QuestionPaper({ subjectId, session, onError, headerEnd, footerSt
       document.body.style.userSelect = "";
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", end);
-      localStorage.setItem(SCHEME_WIDTH_KEY, String(latest));
+      writeStored(SCHEME_WIDTH_KEY, String(latest));
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", end);

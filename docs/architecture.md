@@ -13,7 +13,7 @@ Electron main (Node 24, ESM)                    Renderer (Chromium, sandboxed)
 ├── durable/workspace.ts                        ├── no filesystem access
 ├── providers/  (keys via safeStorage)          ├── window.harness (preload)
 ├── subjects/   (folder CRUD)                   └── talks only through IPC
-├── sessions/   (PDF copy, pairing heuristic)
+├── sessions/   (PDF copy in two explicit slots; no inference)
 ├── schemas/    (list files, never parse)
 └── ipc/        (validate, dispatch, notify)
 ```
@@ -49,7 +49,7 @@ before forwarding, so a compromised renderer cannot invent a channel.
 │       ├── subject.json                 name, medium, schema, subject model selections
 │       └── sessions/
 │           └── <sessionId>/
-│               ├── session.json         manifest: name, both PDFs, pairing
+│               ├── session.json         manifest: name, both PDFs, hashes
 │               ├── question.pdf         copied, never referenced in place
 │               └── scheme.pdf           copied, never referenced in place
 ├── schemas/                             user-authored schema .md files
@@ -175,6 +175,10 @@ The question viewer's toolbar holds the page indicator, zoom, and marking-scheme
 toggle; the session **Close** button sits at the right end of that same toolbar.
 A footer strip across the bottom-left of the question pane holds the session's
 **Delete session** action. The window chrome never carries viewer controls.
+
+> Superseded in part by v3.7: the standalone viewer toolbar was removed and the
+> page indicator and zoom moved into the window chrome. See §8 of the spec.
+> The footer **Delete session** strip is current.
 
 ## Welcome screen (v3.8)
 

@@ -4,7 +4,7 @@ Here is the rewritten spec sheet. It switches the desktop shell to **Electron** 
 
 # SPM Harness — Master Spec Sheet
 
-**Version:** 3.9 · **Status:** Phase 2 complete; awaiting owner manual gate · **Audience:** Coding agents + human owner
+**Version:** 4.0 · **Status:** Phase 3 in progress; Phase 2 awaiting owner manual gate · **Audience:** Coding agents + human owner
 **Changelog vs 2.0:** Desktop shell changed from Tauri to Electron; Pi Durable adopted as the durable execution base; orchestrator reframed as a Pi Durable Harness configuration; voice path aligned to `pi-listen` (Deepgram); grading aligned to Pi's native Judge API; explicit pinning policy for the experimental Pi Durable API.
 **Changelog vs 3.0:** §4A added — package facts verified against `@earendil-works/pi-durable@1.5.2` during the Phase 1 spike, with every spec/package conflict recorded and the spec amended to match. Affected: §4 (storage + grading rows), §8 (Electron import note), §14 (Judge API), §20 (secret storage), §22 (rules 6 and 18). Details and evidence in `docs/pi-durable-recovery.md`.
 **Changelog vs 3.1:** Phase 1 shell revised to a pure file explorer. Subjects/sessions are writable local folders without providers; Providers moved behind the sidebar Settings gear; product name changed to SPM Harness; decorative gradient removed in favor of editable appearance tokens. Settings now keeps one persistent navigation bar for Appearance, Providers, and Models; Team is not included. Thinking configuration is model-specific, with reported or custom modes.
@@ -12,6 +12,15 @@ Here is the rewritten spec sheet. It switches the desktop shell to **Electron** 
 **Changelog vs 3.3:** Phase 2 pins `pdfjs-dist@6.5.438` and records its core-API signatures in §4A.8; records the session-scoped `question://` HTTP Range transport and exact CSP additions in §4A.9; implements and measures the virtualized question-paper viewer. Automated gate passed except the documented software-rendering frame-p95 target; human hardware review remains.
 **Changelog vs 3.4:** At the owner’s direction, Phase 2 now includes the lazily mounted marking-scheme side viewer and optional additive proportional scroll sync. Filename-based question/scheme guessing and warnings are removed because import slots are explicit. These items were previously assigned to Phase 6 or out of scope; this entry resolves that conflict before implementation.
 **Changelog vs 3.5:** Proportional scroll synchronization was removed at the owner’s direction. The question and marking-scheme viewers remain independent and independently scrollable; the lazy scheme panel and resizable persisted width remain. Phase 2 UI hardening adds persisted viewer margin (0–300px, default 48px), dark application scrollbars, dynamic shell sizing, settings exit/navigation, and bounded settings/model scrolling.
+**Changelog vs 3.9 (Phase 3 pre-flight):** Adds §4A.10–4A.13. §4A.10 fixes the definition of
+"released" (it exists only in code today: leaving the prefetch zone plus a hysteresis distance). §4A.11
+restores the Phase 2 memory and frame-time results as **measurements only** — the 500 MiB target is
+dropped by the owner, cleaned and real-use numbers are reported side by side, the 646.6 MiB pass-10
+spike is recorded, and GPU and software frame-time results are kept separate with software p95 still
+open. §4A.12 specifies the app-language contract (key, values, fallback), separate from the BM/DLP
+answer medium, implemented as one shared module. §4A.13 records that an exploratory measurement used
+`pdftotext` as an external developer tool, never as a shipped dependency.
+
 **Changelog vs 3.8:** At the owner's direction, subject folder rows are clickable again: clicking a
 folder name selects that subject and opens it in the main view. This supersedes the v3.7 rule that
 made the name inert. The chevron still only expands/collapses and the trailing control still only
@@ -181,6 +190,92 @@ Phase 2 pins `pdfjs-dist@6.5.438` exactly. The installed package uses `getDocume
 ### 4A.9 PDF transport and CSP facts
 
 Phase 2 uses `question://id-<subjectId>/<sessionId>?slot=question|scheme`, allowlisted to exactly those two slots with main-owned fixed filenames (`question.pdf`, `scheme.pdf`), Phase 1's ID/path protection, and HTTP Range responses. The `id-` host prefix and query-slot form are required: a bare 32-hex host is not a parseable URL host for Electron's `standard` scheme or `pdf.js getDocument`. Whole-file IPC ArrayBuffer transfer was rejected for the 200 MB Phase 1 limit because it risks multiple full copies. Local cMaps, standard fonts, and wasm are bundled. Gate 1 measured page 1 rendering, a real PDF.js worker target (0 before opening, 1 after), local cMap/font/wasm fetch and wasm compilation, and a `206` Range response in both dev and production using a real paper PDF; the main JSONL log recorded `pdf.range`. CSP adds `worker-src 'self' blob:` and `connect-src question:` (alongside the existing dev Vite sources in dev), plus the installed PDF.js 6.5.438 requirement for `wasm-unsafe-eval`; `script-src` does not allow `unsafe-eval`. Windows handle behavior remains untested.
+
+### 4A.10 "Released" has one meaning
+
+§8 says canvases are released once a page leaves the viewport, which is ambiguous — the viewer has
+*two* zones, and they are not the same distance from the viewport.
+
+**Definition.** A page is **released** when it leaves the *prefetch zone* and travels a further
+**hysteresis** distance. Concretely, in `src/app/renderer/pdf/controller.ts`:
+
+| Zone | Root margin | Effect on enter | Effect on leave |
+|---|---|---|---|
+| Active (prefetch) | `prefetchMarginPx` = 700 px | page becomes active, canvas may render | — |
+| Release | `prefetchMarginPx + hysteresisPx` = 880 px | — | page is released: canvas backing store zeroed, DOM removed |
+
+The 180 px hysteresis exists because two `IntersectionObserver`s with the *same* margin fire in the
+same frame, so a page straddling the boundary would release and immediately re-render on every scroll
+tick. The release margin is therefore strictly larger than the entry margin; a page must be 180 px
+further away to be released than it needed to be to be admitted. "Released" is never used in this
+spec to mean "left the viewport", and the memory caps in §4A.11 are enforced by a separate counter
+pass that can release pages earlier than either observer.
+
+### 4A.11 Phase 2 memory and frame-time results are measurements, not targets
+
+**There is no memory target.** The original 500 MiB figure was dropped by the owner after
+measurement; it is not a pass/fail threshold and must not be reintroduced as one. All numbers below
+are renderer RSS on this Linux host, with worker count reported separately, measured on
+`fixtures/40-scan.pdf` under synthetic 4× CDP CPU throttling. Full data and reproduction steps:
+`docs/phase2-viewer-measurements.md`.
+
+**The two numbers are not interchangeable and are never merged into one "peak".**
+
+| Run style | Scope | Result |
+|---|---|---|
+| **Cleaned steady state** (`pdf-viewer-force-cleanup` between passes, acknowledged pass boundary) | retention *after* a cleanup pass | 324.9 MiB pass 1 → 328.0 MiB pass 10; forced-cleanup peak 333.1 MiB; growth 0.95% |
+| **Real use** (`--no-force-cleanup`, peak sampled per pass) | no cleanup, closer to actual use | passes 1–9: 378.8, 389.3, 397.9, 380.0, 383.9, 383.2, 395.2, 390.6, 383.9 MiB |
+| **Real use, pass 10** | same run | **646.6 MiB** — recorded, not hidden, and explicitly deferred/open by the owner |
+
+The cleaned figure is **not** a real-use peak and is never labelled as one. The pass-10 spike in the
+real-use run is a known open observation: nine passes flatten, the tenth does not. It is not a pass,
+and it is not a silent omission either.
+
+**Frame time is reported per rendering path, never as one number.**
+
+| Path | Run | First page | Frame p95 |
+|---|---|---|---|
+| GPU enabled | 4× CPU, scanned fixture | 1,741 ms | **19.1 ms** |
+| GPU disabled (software) | 4× CPU, scanned fixture, 3-pass | 1,618 ms | 45.8 ms |
+| GPU disabled (software) | 4× CPU, scanned fixture, 10-pass | 1,640 ms | **47.7 ms** |
+
+The GPU path is inside the 33 ms budget. **The software-rendering p95 (47.7 ms) is open** and
+remains open until the owner tests real modest hardware; it is not a documented pass, and quoting the
+19.1 ms GPU figure as the app's frame time would be a false claim about software-only machines.
+
+### 4A.12 The app-language contract is one module, separate from the answer medium
+
+The UI language and the BM/DLP **answer medium** are two different things and are never stored in
+one setting:
+
+| Concept | What it controls | Where it lives |
+|---|---|---|
+| **App language** | the language of buttons, labels, tooltips, accessible names | renderer UI preference (`spm-harness-language`) |
+| **Answer medium** | the language a spoken answer is normalised into (§12) | subject settings (`subject.json`) |
+
+They are deliberately orthogonal: a DLP (English-medium) subject may be used by a student who
+prefers a Malay interface, and a BM subject by one who prefers English. Single module:
+`src/app/renderer/i18n.ts`. Its contract:
+
+- **Key** — a stable dotted string (`session.slot.remove`). Never shown to a user. Never contains
+  rule content: a key names a UI control, never a section name, mark policy, or exam board.
+- **Values** — one entry per language in a typed `AppStrings` interface, so a missing `ms` value is a
+  **compile error**, not a silent English string at runtime.
+- **Fallback** — English. Lookup falls back to `en` if a language lacks a key, and never throws. A
+  gap is therefore cosmetic, never a crash and never a blank label.
+
+The Phase 2 viewer strings (`src/app/renderer/ui/pdf-viewer-strings.ts`) are now a thin compatibility
+re-export over this module: the viewer copy moved into `i18n.ts` and every Phase 2 call site is
+unchanged. Accessibility names (`aria-label`, `title`) come from the same keys as the visible text, so
+the two cannot drift.
+
+### 4A.13 `pdftotext` is a developer instrument, not a dependency
+
+Step‑0 pre-flight used the system `pdftotext`/`pdfinfo` (poppler-utils) to inspect the owner's real
+papers ahead of the probe. It is a command-line tool on the developer's machine: it is **not** added
+to `package.json`, is **not** shipped, and no application code path calls it. The shipped text-extraction
+path is PDF.js's `getTextContent()`, which is already pinned (§4A.8). Recorded so a later reader does
+not mistake a measurement artefact for a product dependency.
 
 ---
 

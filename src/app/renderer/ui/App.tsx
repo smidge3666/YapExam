@@ -14,6 +14,8 @@ import type {
 } from "@shared/types.js";
 import { ROLES, THINKING_LEVELS } from "@shared/types.js";
 import { useBootstrap, useNotifications } from "./hooks.js";
+import { readStored, readStoredNumber, STORAGE_KEYS, writeStored } from "../storage.js";
+import { currentAppLanguage, setAppLanguage, type AppLanguage } from "../i18n.js";
 
 type View = "welcome" | "explorer" | "settings";
 type SettingsTab = "appearance" | "providers" | "models";
@@ -34,8 +36,8 @@ const DEFAULT_THEME: Theme = {
   muted: "#9196a3",
 };
 
-const THEME_KEY = "spm-harness-theme";
-const VIEWER_MARGIN_KEY = "spm-harness-viewer-margin";
+const THEME_KEY = STORAGE_KEYS.theme;
+const VIEWER_MARGIN_KEY = STORAGE_KEYS.viewerMargin;
 
 export function App() {
   const bootstrap = useBootstrap();
@@ -43,13 +45,12 @@ export function App() {
   const [view, setView] = useState<View>("welcome");
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("appearance");
   const [theme, setTheme] = useState<Theme>(() => {
-    try { return { ...DEFAULT_THEME, ...JSON.parse(localStorage.getItem(THEME_KEY) ?? "{}") }; }
+    try { return { ...DEFAULT_THEME, ...JSON.parse(readStored(THEME_KEY) ?? "{}") }; }
     catch { return DEFAULT_THEME; }
   });
-  const [viewerMargin, setViewerMargin] = useState<number>(() => {
-    const value = Number(localStorage.getItem(VIEWER_MARGIN_KEY));
-    return Number.isFinite(value) ? Math.max(0, Math.min(300, value)) : 48;
-  });
+  const [viewerMargin, setViewerMargin] = useState<number>(() =>
+    readStoredNumber(VIEWER_MARGIN_KEY, 48, 0, 300),
+  );
 
   useEffect(() => {
     const root = document.documentElement;
@@ -58,9 +59,9 @@ export function App() {
     root.style.setProperty("--panel", theme.panel);
     root.style.setProperty("--text", theme.text);
     root.style.setProperty("--muted", theme.muted);
-    localStorage.setItem(THEME_KEY, JSON.stringify(theme));
+    writeStored(THEME_KEY, JSON.stringify(theme));
     root.style.setProperty("--viewer-margin", `${viewerMargin}px`);
-    localStorage.setItem(VIEWER_MARGIN_KEY, String(viewerMargin));
+    writeStored(VIEWER_MARGIN_KEY, String(viewerMargin));
   }, [theme, viewerMargin]);
 
   if (bootstrap.loading) return <div className="loading">Starting…</div>;

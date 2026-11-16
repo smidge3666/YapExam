@@ -135,6 +135,42 @@ or model-ID fields for this flow.
 
 ## Per-role routing
 
+### Role resolution: subject override, else global
+
+This is the **one** rule that decides which model runs a role. It applies to
+every role (vision, formatter, grader, checker) and to every model-backed task:
+
+```
+effectiveModel(role, subject) =
+    subject.roleOverrides[role]     if that override is set
+    else roleRouting[role]          // the global assignment
+```
+
+Or in words: **the subject's override if set, else the global assignment.**
+There is no third fallback and **no default model anywhere** (spec §22.12) — if
+neither is set, the role is unassigned, model-backed work for that role is
+unavailable, and the UI says so instead of silently choosing something.
+
+The control that sets it is a per-subject override with an explicit
+**"Use global (default)"** option. Choosing that option clears the override; it
+does not copy the global value into the subject, so a later change to the global
+assignment still reaches that subject.
+
+| Subject override | Global assignment | Effective |
+|---|---|---|
+| set | any | the subject's override |
+| "Use global (default)" | set | the global assignment |
+| "Use global (default)" | unset | **unassigned** — the role cannot run |
+
+The resolution happens in main, at task-invocation time, not at save time and
+not in the renderer: a global assignment changed mid-session takes effect on the
+next task without touching any subject.
+
+**This is configuration only.** Phase 1 stores it and calls no model. Nothing
+here selects a model implicitly.
+
+### Per-role fields
+
 | Field | Notes |
 |---|---|
 | Provider | Any configured provider. |
@@ -162,6 +198,20 @@ budget tokens, OpenAI reasoning effort, an arbitrary blob). Stored as text and
 validated in main on save; an invalid value is rejected with a message rather
 than crashing a structured clone. `custom` bypasses the map entirely — it is the
 escape hatch for a provider whose vocabulary the map does not cover.
+
+### Image-input capability
+
+Some endpoints report `architecture.input_modalities`; many do not. When the
+vision role resolves to a model:
+
+- discovery says the model accepts `image` → proceed;
+- discovery positively says it does **not** → **warn** in the UI (a warning, not
+  a block — the report may be wrong);
+- discovery says nothing (`[]` or no metadata) → **allow**, because "unknown" is
+  not "incapable" and most OpenAI-compatible gateways omit the field.
+
+The first analysis attempt is the real test; a model that rejects image content
+produces the same classified error a 400 would.
 
 **Checker/grader family separation (spec §22.15).** Phase 1 does not enforce it —
 there are no model calls to route yet. The routing table records the provider
