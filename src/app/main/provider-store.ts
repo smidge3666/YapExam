@@ -16,6 +16,7 @@ interface ProviderRecord {
   readonly label: string;
   readonly baseUrl: string;
   readonly hasKey: boolean;
+  readonly manualModelIds: readonly string[];
   readonly thinkingLevelMap: ThinkingLevelMap;
   readonly models: readonly DiscoveredModel[];
   readonly modelConfigs: readonly import("@shared/types.js").ModelConfig[];
@@ -48,6 +49,7 @@ export class ProviderStore {
         ...provider,
         models: provider.models ?? [],
         modelConfigs: provider.modelConfigs ?? [],
+        manualModelIds: provider.manualModelIds ?? [],
       });
     }
   }
@@ -72,6 +74,7 @@ export class ProviderStore {
       label: input.label,
       baseUrl: input.baseUrl,
       hasKey: input.apiKey === null ? (previous?.hasKey ?? false) : input.apiKey.length > 0,
+      manualModelIds: [...new Set((input.manualModelIds ?? previous?.manualModelIds ?? []).map((id) => id.trim()).filter(Boolean))],
       thinkingLevelMap: { ...input.thinkingLevelMap },
       models: previous?.models ?? [],
       modelConfigs: [...(input.modelConfigs ?? previous?.modelConfigs ?? [])],

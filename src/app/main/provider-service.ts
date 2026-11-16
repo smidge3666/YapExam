@@ -52,7 +52,12 @@ export async function testProvider(
     }
 
     // Do not include a raw response body in an error or log. It can echo an API key.
-    const payload: unknown = await response.json();
+    let payload: unknown;
+    try {
+      payload = await response.json();
+    } catch {
+      return failure("bad_response", response.status, started, "The endpoint did not return valid JSON for /models");
+    }
     const models = parseModels(payload);
     if (!models) {
       return {
