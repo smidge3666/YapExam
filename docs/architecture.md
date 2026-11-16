@@ -152,10 +152,12 @@ creating folders or importing PDFs.
 The window is frameless (`frame: false`). The renderer draws the title bar, which
 is also the drag region (`-webkit-app-region: drag`); interactive children opt out
 with `no-drag`. Controls are macOS-style traffic lights on the right
-(owner preference over the native macOS left placement): close, minimise,
-full-screen/restore. The bar holds only the product name and placeholder logo mark at
-top left, and those three glyphs at the right; the space between them is empty by
-design. The sidebar no longer repeats the brand. Each is a dedicated IPC channel handled in main:
+(owner preference over the native macOS left placement), ordered left to right as
+**minimise · full-screen · close**, so the red close control is the outermost
+element. The bar holds only the product name and placeholder logo mark at top
+left — which doubles as the link back to the welcome screen — and those three
+glyphs at the right; the space between them is empty by design. The sidebar no
+longer repeats the brand. Each is a dedicated IPC channel handled in main:
 
 | Channel | Request | Response |
 |---|---|---|
@@ -173,6 +175,16 @@ The question viewer's toolbar holds the page indicator, zoom, and marking-scheme
 toggle; the session **Close** button sits at the right end of that same toolbar.
 A footer strip across the bottom-left of the question pane holds the session's
 **Delete session** action. The window chrome never carries viewer controls.
+
+## Welcome screen (v3.8)
+
+The launch view is `welcome`, not `explorer`. It shows an eyebrow, a one-line
+purpose statement, a **Recent sessions** section, and a Subjects list that jumps
+to the explorer for the chosen subject. The recent-sessions section is a
+documented placeholder: Phase 2 records no recent-session data, so it renders
+three dimmed slots (`aria-hidden`) plus the note "Sessions you open will be listed
+here." Adding real data means a new main-process query and IPC channel — not
+renderer-side scraping.
 
 ## Explorer interaction (v3.7)
 

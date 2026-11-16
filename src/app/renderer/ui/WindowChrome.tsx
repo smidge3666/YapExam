@@ -8,7 +8,7 @@ import { useCallback, useEffect, useState } from "react";
  * window action is a dedicated IPC channel — the renderer never sees a
  * BrowserWindow.
  */
-export function WindowChrome() {
+export function WindowChrome({ onHome }: { onHome: () => void }) {
   const [fullScreen, setFullScreen] = useState(false);
 
   const minimize = useCallback(() => { void window.harness["window:minimize"](undefined); }, []);
@@ -30,14 +30,15 @@ export function WindowChrome() {
 
   return <header className="window-chrome">
       <div className="window-chrome-row">
-      {/* Placeholder logo + product name, top left. The rest of the bar stays
-          blank until the header is designed. */}
-      <div className="window-chrome-brand"><span className="brand-mark" aria-hidden="true">✦</span><span>SPM Harness</span></div>
+      {/* Placeholder logo + product name, top left; clicking it returns to the
+          welcome screen. The rest of the bar stays blank until the header is
+          designed. */}
+      <button type="button" className="window-chrome-brand" onClick={onHome} title="Home"><span className="brand-mark" aria-hidden="true">✦</span><span>SPM Harness</span></button>
       {/* macOS traffic-light glyphs, owner-preferred right placement. */}
       <div className="window-controls">
-        <button type="button" className="window-control close" onClick={close} title="Close" aria-label="Close window"><span aria-hidden="true">×</span></button>
         <button type="button" className="window-control minimize" onClick={minimize} title="Minimise" aria-label="Minimise window"><span aria-hidden="true">−</span></button>
         <button type="button" className="window-control zoom" onClick={() => void toggleFullScreen()} title="Full screen" aria-label="Toggle full screen" aria-pressed={fullScreen}><span aria-hidden="true">⤢</span></button>
+        <button type="button" className="window-control close" onClick={close} title="Close" aria-label="Close window"><span aria-hidden="true">×</span></button>
       </div>
     </div>
   </header>;

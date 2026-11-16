@@ -15,7 +15,7 @@ import type {
 import { ROLES, THINKING_LEVELS } from "@shared/types.js";
 import { useBootstrap, useNotifications } from "./hooks.js";
 
-type View = "explorer" | "settings";
+type View = "welcome" | "explorer" | "settings";
 type SettingsTab = "appearance" | "providers" | "models";
 
 type Theme = {
@@ -40,7 +40,7 @@ const VIEWER_MARGIN_KEY = "spm-harness-viewer-margin";
 export function App() {
   const bootstrap = useBootstrap();
   const [notifications, dismiss] = useNotifications();
-  const [view, setView] = useState<View>("explorer");
+  const [view, setView] = useState<View>("welcome");
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("appearance");
   const [theme, setTheme] = useState<Theme>(() => {
     try { return { ...DEFAULT_THEME, ...JSON.parse(localStorage.getItem(THEME_KEY) ?? "{}") }; }
@@ -123,7 +123,7 @@ function Shell({ bootstrap, view, setView, settingsTab, setSettingsTab, theme, s
   const onModels = (id: string, values: readonly DiscoveredModel[]) => setModels((current) => ({ ...current, [id]: values }));
 
   return <>
-    <WindowChrome />
+    <WindowChrome onHome={() => { setView("welcome"); setSelectedSession(null); }} />
     <div className="app-shell">
     <aside className="sidebar">
       <FileExplorer subjects={subjects} selectedSubject={selectedSubject} onSelectSubject={(id) => { setView("explorer"); setSelectedSession(null); setSelectedSubject(id); }} selectedSession={selectedSession} onSelectSession={(session) => { setView("explorer"); if (session) setSelectedSubject(session.subjectId); selectSession(session); }} onSubjects={refresh} />
@@ -132,6 +132,7 @@ function Shell({ bootstrap, view, setView, settingsTab, setSettingsTab, theme, s
       </div>
     </aside>
     <main className="main-content">
+      {view === "welcome" && <Welcome subjects={subjects} onOpenSubject={(id) => { setView("explorer"); setSelectedSession(null); setSelectedSubject(id); }} />}
       {view === "explorer" && <ExplorerContent subjects={subjects} selectedSubject={selectedSubject} setSelectedSubject={setSelectedSubject} selectedSession={selectedSession} setSelectedSession={setSelectedSession} onSubjects={refresh} reportPdfError={reportPdfError} />}
       {view === "settings" && <Settings tab={settingsTab} setTab={setSettingsTab} theme={theme} setTheme={setTheme} viewerMargin={viewerMargin} setViewerMargin={setViewerMargin} providers={providers} models={models} onModels={onModels} onSaved={refresh} onDeleted={refresh} subjects={subjects} onSubjects={refresh} roleRouting={roleRouting} onRoleRouting={setRoleRouting} onClose={() => { setSettingsTab("appearance"); setView("explorer"); }} />}
     </main>
@@ -178,6 +179,30 @@ function FileExplorer({ subjects, selectedSubject, onSelectSubject, selectedSess
     {showCreate && <SubjectDialog close={() => setShowCreate(false)} onCreated={async () => { setShowCreate(false); await onSubjects(); }} />}
     {creatingFor && <SessionDialog subjectId={creatingFor} close={() => setCreatingFor(null)} onCreated={async () => { setCreatingFor(null); await onSubjects(); }} />}
   </>;
+}
+
+/**
+ * Landing screen. The recent-sessions list is a layout placeholder: nothing is
+ * recorded yet, so the section shows dimmed slots instead of fabricated data.
+ */
+function Welcome({ subjects, onOpenSubject }: { subjects: readonly Subject[]; onOpenSubject: (id: string) => void }) {
+  const RECENT_PLACEHOLDER_ROWS = 3;
+  return <div className="welcome-page">
+    <header className="welcome-hero">
+      <div className="eyebrow">WELCOME</div>
+      <h1>Practise SPM Paper 2 out loud</h1>
+      <p>Open a subject, choose a session, and read the paper. Answers will be graded once a provider is configured.</p>
+    </header>
+    <section className="welcome-section">
+      <div className="welcome-section-heading"><h2>Recent sessions</h2><span>Placeholder</span></div>
+      <div className="recent-list" aria-hidden="true">{Array.from({ length: RECENT_PLACEHOLDER_ROWS }, (_, index) => <div className="recent-slot" key={index}><span className="recent-slot-icon" /><span className="recent-slot-line" /><span className="recent-slot-meta" /></div>)}</div>
+      <p className="welcome-note">Sessions you open will be listed here.</p>
+    </section>
+    {subjects.length > 0 && <section className="welcome-section">
+      <div className="welcome-section-heading"><h2>Subjects</h2><span>{subjects.length}</span></div>
+      <div className="welcome-subjects">{subjects.map((subject) => <button className="welcome-subject" key={subject.id} onClick={() => onOpenSubject(subject.id)}><span className="card-icon">▰</span><strong>{subject.name}</strong><span aria-hidden="true">›</span></button>)}</div>
+    </section>}
+  </div>;
 }
 
 function ExplorerContent({ subjects, selectedSubject, setSelectedSubject, selectedSession, setSelectedSession, onSubjects, reportPdfError }: { subjects: readonly Subject[]; selectedSubject: string | null; setSelectedSubject: (id: string) => void; selectedSession: SessionSummary | null; setSelectedSession: (session: SessionSummary | null) => void; onSubjects: () => Promise<void>; reportPdfError: (kind: import("@shared/types.js").PdfViewerErrorKind, message: string, page?: number) => void }) {
