@@ -11,7 +11,7 @@ Prompt of record: [`docs/phase3-prompt.md`](phase3-prompt.md)
 | Step | Description | Status | Commit | Open questions |
 | ---- | ----------- | ------ | ------ | -------------- |
 | 0 | Pre-flight: spec/doc/localStorage hygiene | ✅ done | `d59e624` | — |
-| 1 | Probe: hybrid analysis go/no-go | ⛔ **NO-GO** | pending gate-1 retest commit | Bold sample passes; underline/geometry contract still fail. Owner geometry decision needed. |
+| 1 | Probe: hybrid analysis go/no-go | ⛔ **NO-GO** | `e0d2fc2` | Bold sample passes; underline/geometry contract still fail. Owner geometry decision needed. |
 | 2 | Spike + contract (Durable facts, IPC, config) | ⬜ not started | — | — |
 | 3 | Build (harness, analysis, schema parser) | ⬜ not started | — | — |
 | 4 | UI (session screen, icon, overlay) | ⬜ not started | — | — |
