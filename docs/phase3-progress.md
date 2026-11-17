@@ -11,7 +11,7 @@ Prompt of record: [`docs/phase3-prompt.md`](phase3-prompt.md)
 | Step | Description | Status | Commit | Open questions |
 | ---- | ----------- | ------ | ------ | -------------- |
 | 0 | Pre-flight: spec/doc/localStorage hygiene | ✅ done | `d59e624` | — |
-| 1 | Probe: hybrid analysis go/no-go | ⛔ **NO-GO** | See gate-1 report commit | Image loss, invented markers and unusable boxes; choose endpoint/prompt/geometry direction. |
+| 1 | Probe: hybrid analysis go/no-go | ⛔ **NO-GO** | `34bd9d4` | Image loss, invented markers and unusable boxes; choose endpoint/prompt/geometry direction. |
 | 2 | Spike + contract (Durable facts, IPC, config) | ⬜ not started | — | — |
 | 3 | Build (harness, analysis, schema parser) | ⬜ not started | — | — |
 | 4 | UI (session screen, icon, overlay) | ⬜ not started | — | — |
