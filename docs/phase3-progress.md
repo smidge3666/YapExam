@@ -1,6 +1,6 @@
 # Phase 3 — Progress
 
-**Status:** Step 0 complete · Step 1 revised acceptance recorded; grouped-box validation pending
+**Status:** Step 0 complete · Gate 1 closure probe NO-GO: typed marks and answer-entry geometry unresolved; Gate 2 untouched
 **Branch:** `main`
 **Spec version read:** v4.3 (option-2 boxes; scheme-body anchor acceptance; source-sharing intent)
 
@@ -11,7 +11,7 @@ Prompt of record: [`docs/phase3-prompt.md`](phase3-prompt.md)
 | Step | Description | Status | Commit | Open questions |
 | ---- | ----------- | ------ | ------ | -------------- |
 | 0 | Pre-flight: spec/doc/localStorage hygiene | ✅ done | `d59e624` | — |
-| 1 | Probe: hybrid analysis go/no-go | 🟨 **pending revised validation** | `e0d2fc2` (prior probe) | Owner chose option 2; cover/header underlines no longer block. Grouping/box validation remains. |
+| 1 | Probe: hybrid analysis go/no-go | ⛔ **closure NO-GO** | closure report commit (see git log) | Bold/grouping/native structure sample passes; scanned marks roles mixed; entry-label box crosses answer line. |
 | 2 | Spike + contract (Durable facts, IPC, config) | ⬜ not started | — | — |
 | 3 | Build (harness, analysis, schema parser) | ⬜ not started | — | — |
 | 4 | UI (session screen, icon, overlay) | ⬜ not started | — | — |
@@ -94,6 +94,39 @@ Prompt of record: [`docs/phase3-prompt.md`](phase3-prompt.md)
 - Gate 1 is not automatically passed: roman grouping, full own-diagram/text
   coverage and exclusion of answer lines still need revised validation. No
   new model calls or app changes made for this clarification; Gate 2 untouched.
+
+## Step 1 — option-2 closure probe (NO-GO)
+
+Report: [`phase3-closure-probe.md`](phase3-closure-probe.md).
+Probe Markdown: [`phase3-closure-prompt.md`](phase3-closure-prompt.md).
+
+- 10/10 HTTP-200 nonempty JSON calls: nine images plus one text-only native
+  structure association, configured GPT vision high captured in payload.
+- Scheme bold: 2/2 Biologi and 3/3 real scanned Sejarah exact body spans at
+  both resolutions, 0 invented in audited scope. Body underlines unmeasured;
+  cover/header underline styling intentionally not scored.
+- Grouped roman/F/H/P parent units: no standalone children or furniture blocks
+  in nine image outputs. Both question-heading resolutions preserve raw
+  `Bahagian A\nSection A`; generic bilingual heading matching not built.
+- Native scheme: 71/71 nonempty items accounted once, 0 missing/duplicate/
+  unknown IDs; native transcript/boxes reconstructed, criterion marks 1+1,
+  1+1, 1 separate from totals 2,2,1; both bold terms preserved.
+- Remaining fail: scheme image mark lists mix component and total values,
+  double-countable (4/4/2 instead of 2/2/1 if blindly summed). No unsafe sum
+  accepted/committed. Need typed observations and nullable total provenance.
+- p3 2(a) box crosses a writing line because it includes response-entry labels
+  J/K. Output reports conflict. Proposed clarification: entry labels retained
+  in transcript but outside question geometry; not owner-approved or tested.
+- Continuation flag disagrees across 1024/1600 despite next-page roman (ii).
+  Context was manually supplied; no stitching/recovery system implemented.
+- Local evidence `tmp/probe/raw/closure-*`, 10 annotated PNGs under
+  `tmp/probe/annotated/closure-*`, `tmp/probe/closure-metrics.json`.
+- Image mean 53.566 s; 40-image-page arithmetic 35.71 min sequential excluding
+  schemes/retries/commits. Costs unavailable. Native association 12.356 s.
+- npm test PASS (30/30), typecheck PASS, build PASS. No app/dependency/CSP
+  changes. Spec §4A.16 records limitations before any implementation.
+- Stop before Gate 2. Owner decision on entry-label geometry and focused
+  typed-marks re-probe needed; no new model search recommended.
 
 ## Step 1 — current-model GPT/high retest (historical criteria)
 

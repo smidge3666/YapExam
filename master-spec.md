@@ -302,6 +302,31 @@ not mistake a measurement artefact for a product dependency.
 
 ---
 
+### 4A.16 Gate 1 option-2 closure probe — still NO-GO
+
+Evidence: `docs/phase3-closure-probe.md`; editable probe prompt archived at
+`docs/phase3-closure-prompt.md`, not installed as an application role. No Harness
+or Phase 3 application features built. Audited scheme bold spans and parent
+roman grouping pass on the samples, and native structure associates all 71
+nonempty items exactly once with criterion/total marks separate. Image-path
+scheme observations still mix criterion marks and totals in an untyped list;
+these must not be summed or interpreted by a guessed maximum. A common typed
+criterion/total observation contract remains to be validated.
+
+Excluding distant marks resolves the original box conflict, but a later question
+has answer-entry labels on successive ruled lines. The grouped rectangle around
+both labels crosses an answer line; output explicitly reports the conflict.
+Excluding response-entry labels from geometry while retaining them in transcript
+is proposed, not approved or implemented. Do not silently replace owner option 2
+with disjoint geometry or call a conflicted page complete.
+
+Continuation flags disagree at 1024/1600 despite a visible next-page roman child.
+They are uncertain observations, not authority for deterministic stitching.
+Bilingual question section headings are preserved as raw newline-separated text;
+generic heading-line/alias association needs validation, not hardcoded names.
+Cover/header underline criteria remain excluded; genuine body underline recall
+is unmeasured in the tested pages. Gate 2 has not started.
+
 ### 4A.15 pi-ai custom OpenAI-compatible endpoint and high thinking
 
 Measured on pinned pi-ai 1.5.2: `createProvider`, `createModels`, the lazy
