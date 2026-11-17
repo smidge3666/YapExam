@@ -1,8 +1,8 @@
 # Phase 3 — Progress
 
-**Status:** Step 0 complete · Step 1 blocking on owner input
+**Status:** Step 0 complete · Step 1 NO-GO; awaiting owner decision before further probe / Step 2
 **Branch:** `main`
-**Spec version read:** v4.0 (bumped at Step 0 from 3.9)
+**Spec version read:** v4.1 (owner clarification on variable/absent sections and combined schemes)
 
 Prompt of record: [`docs/phase3-prompt.md`](phase3-prompt.md)
 
@@ -11,7 +11,7 @@ Prompt of record: [`docs/phase3-prompt.md`](phase3-prompt.md)
 | Step | Description | Status | Commit | Open questions |
 | ---- | ----------- | ------ | ------ | -------------- |
 | 0 | Pre-flight: spec/doc/localStorage hygiene | ✅ done | `d59e624` | — |
-| 1 | Probe: hybrid analysis go/no-go | ⛔ **blocked** | — | No vision model configured; no Sejarah papers; 29-page scanned paper |
+| 1 | Probe: hybrid analysis go/no-go | ⛔ **NO-GO** | See gate-1 report commit | Image loss, invented markers and unusable boxes; choose endpoint/prompt/geometry direction. |
 | 2 | Spike + contract (Durable facts, IPC, config) | ⬜ not started | — | — |
 | 3 | Build (harness, analysis, schema parser) | ⬜ not started | — | — |
 | 4 | UI (session screen, icon, overlay) | ⬜ not started | — | — |
@@ -57,20 +57,83 @@ Prompt of record: [`docs/phase3-prompt.md`](phase3-prompt.md)
    (`spm-harness-*` and `spm.schemePaneWidth`). Unified in
    `src/app/renderer/storage.ts` with one legacy-key migration.
 
-## Open questions (blocking)
+## Owner decisions — previous blocking questions resolved
 
-1. **No vision model is configured.** `providers.json` has one provider (`asair`,
-   `https://serveras.click/v1`) with models and keys, but `settings.json` does not
-   exist, so `roleRouting` is empty and **no role has a model**. Step 1 says "use
-   the model I configured for the vision role" — that model does not exist yet.
-   I will not choose a model for you (no default models, rule 12).
-2. **No Sejarah papers.** `paper-pdfs/` contains only
-   `2026 Selangor Biologi K2 Set 1.pdf` and `2026 Selangor Biologi K2 Skema.pdf`.
-   Step 5 requires "my real Biologi AND Sejarah papers with schemes". I can also
-   not verify "If Sejarah differs [Bahagian A/B/C], STOP and ask" without them.
-3. **Nothing in the supplied papers is digital except the scheme.** Measured with
-   `pdftotext` (see below): the question paper is a **29-page CamScanner scan**
-   (0 extractable characters on 27 of 29 pages). Only the scheme is digital.
+1. **Variable or absent sections.** Owner confirms no Bahagian C for this
+   Sejarah paper. Section names/counts are never hardcoded; this remains a
+   general past-paper application. Papers without headings use `unspecified`.
+   Editable schema patterns do not constrain the headings a paper may contain.
+2. **Intended Sejarah pair confirmed.** Muar K2 question + PG-labelled K1/K2
+   scheme is intentional. K1 multiple-choice answers in the combined scheme
+   must be excluded from K2 alignment and mark totals, including overlapping
+   question numbers. This is not Paper 1 feature scope.
+3. These decisions are recorded in master-spec.md v4.1 before implementation.
+   No application feature code has been changed; Step 1 is still not passed.
+
+### Previous blockers resolved
+
+- `settings.json` now assigns the vision role to `asai/freemodel-5-kimi`;
+  discovery reports text and image input. No model was chosen by the agent.
+- Sejarah question and scheme PDFs are now present (12 and 25 pages,
+  respectively); both are scanned. The Biologi scheme remains digital.
+
+## Step 1 — NO-GO report
+
+Full report: [`phase3-probe-report.md`](phase3-probe-report.md).
+
+- 18 streaming image calls: 10 empty HTTP-200 outputs (confidence 0) with
+  returned traces saying no image was supplied. Four earlier non-streaming
+  image calls returned 502 after about 120 seconds.
+- Digital scheme answer-body ground truth: 2 bold terms. Native extraction
+  caught 2/2 without invented markers; vision 1024 caught 0/2 exact bold spans,
+  invented 3 bold instruction spans and 2 underlines. All 3 vision 1600
+  attempts for this content page were empty.
+- Real scanned Sejarah scheme bold anchors: 0/3 in one nonempty 1600 response,
+  3/3 in another; initial attempts at both resolutions empty. No simulation.
+- Question-page annotations demonstrate 0/2 mark-label coverage at 1600,
+  clipped English text, ungrouped romans; literal figure placeholders absent
+  from transcript despite figure-array entries. Model boxes are not usable.
+- Separate contract conflict: one rectangle cannot enclose question text and
+  a mark label below answer lines while excluding those intervening lines.
+  Multiple disjoint regions or a mark-label exception need owner approval.
+- Local attachments: `tmp/probe/raw/` (all raw outputs, metrics and native
+  data), `tmp/probe/annotated/` (19 PNGs), `tmp/probe/metrics.json`.
+- PDF-native underline and complete structural validation remain unperformed;
+  full role-thinking fidelity was not tested (high was not explicitly sent).
+  Remaining limitations are listed rather than called a pass.
+- Validation: npm test PASS (30/30), typecheck PASS, build PASS. No app code or
+  dependency changes; smoke/Phase 2 integration/leak tests not rerun.
+- Spec §4A.14 records measured API/geometry limitations before implementation.
+  Steps 2–7 remain untouched. Owner decision needed; no automatic continuation.
+
+### Earlier partial findings (historical)
+
+- Local throwaway scripts and images are under gitignored `tmp/probe/`;
+  no real papers or raw responses committed, no dependencies added, no Harness
+  or application feature code built.
+- Visually inspected the Sejarah cover and Biologi question/scheme samples.
+  Confirmed a real scanned Sejarah scheme is available; no simulation needed.
+- Four non-streaming image calls (1024/1600 px long edge, Biologi pages 2/3)
+  each returned HTTP 502 after approximately 120 seconds. Raw failures remain
+  in `tmp/probe/raw/`. These are failures, not completed analysis pages.
+- A tiny text request succeeded. One subsequent streaming image call succeeded
+  on Biologi question page 3 at 1024 px: HTTP 200, 59,405 ms total, first byte
+  5,384 ms; 964 input / 5,276 output tokens (4,953 reasoning tokens).
+  Provider-reported cost: USD 0.00301035. This is one sample, not a cost model
+  or quality pass. It returned JSON with blocks and a figure placeholder;
+  accuracy, marker recall and box quality have not been scored.
+- Successful raw stream and content:
+  `tmp/probe/raw/bioq-subparts-lo-03.sse.txt` and
+  `tmp/probe/raw/bioq-subparts-lo-03.content.txt`.
+- Still outstanding: PDF.js-native extraction, scored marker/number/mark
+  comparison, successful two-resolution comparison, annotated box PNGs,
+  representative latency/cost projection, and final routing recommendation.
+- The stop instruction was initially misread as not blocking the probe; one
+  streaming call was made before correcting that interpretation. Work is now
+  paused at that point. Owner has since resolved both questions above;
+  remaining probe measurements may proceed. Steps 2–7 remain untouched.
+- At the earlier partial pause no gate validation had run; the completed
+  NO-GO report above now records all three passing validation commands.
 
 ## Measurements taken at Step 0 (no dependencies added)
 
@@ -82,15 +145,16 @@ not a dependency, not shipped, no app code path calls it (spec §4A.13).
 | `2026 Selangor Biologi K2 Set 1.pdf` (question) | CamScanner / intsig | 29 | 1271 × 1912 pt | **84** total; 0 on 27 pages |
 | `2026 Selangor Biologi K2 Skema.pdf` (scheme) | Microsoft Word 2019 | 29 | 544 × 849 pt | **25,471** total; 249–1,424 per page |
 
-The scheme prints **`BAHAGIAN A`**, **`BAHAGIAN B`**, **`BAHAGIAN C`** (verified
-in extracted text). So the owner's "both use Bahagian A/B/C" holds for Biologi;
-Sejarah is unverified.
+The Biologi scheme prints **`BAHAGIAN A`**, **`BAHAGIAN B`**, **`BAHAGIAN C`**
+(verified in extracted text). Sejarah was subsequently inspected and confirmed
+by the owner to use A/B only; no universal section inventory is assumed.
 
 **Consequence for the hybrid design:** on the owner's actual Biologi set, the
 digital path applies to the **scheme (29 digital pages)** and the vision path to
 the **question paper (29 scanned pages)**. The "one PDF may mix both" case is not
-represented in the supplied files, and there is **no real scanned-scheme page**
-for the probe — that part of Step 1 will have to be a declared simulation.
+represented in the supplied files. At Step 0 there was no scanned scheme;
+subsequently supplied Sejarah files provide a real scanned-scheme sample, so
+that part of Step 1 no longer requires simulation.
 
 ## Assumptions carried in
 

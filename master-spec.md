@@ -4,7 +4,7 @@ Here is the rewritten spec sheet. It switches the desktop shell to **Electron** 
 
 # SPM Harness — Master Spec Sheet
 
-**Version:** 4.0 · **Status:** Phase 3 in progress; Phase 2 awaiting owner manual gate · **Audience:** Coding agents + human owner
+**Version:** 4.1 · **Status:** Phase 3 in progress; Phase 2 awaiting owner manual gate · **Audience:** Coding agents + human owner
 **Changelog vs 2.0:** Desktop shell changed from Tauri to Electron; Pi Durable adopted as the durable execution base; orchestrator reframed as a Pi Durable Harness configuration; voice path aligned to `pi-listen` (Deepgram); grading aligned to Pi's native Judge API; explicit pinning policy for the experimental Pi Durable API.
 **Changelog vs 3.0:** §4A added — package facts verified against `@earendil-works/pi-durable@1.5.2` during the Phase 1 spike, with every spec/package conflict recorded and the spec amended to match. Affected: §4 (storage + grading rows), §8 (Electron import note), §14 (Judge API), §20 (secret storage), §22 (rules 6 and 18). Details and evidence in `docs/pi-durable-recovery.md`.
 **Changelog vs 3.1:** Phase 1 shell revised to a pure file explorer. Subjects/sessions are writable local folders without providers; Providers moved behind the sidebar Settings gear; product name changed to SPM Harness; decorative gradient removed in favor of editable appearance tokens. Settings now keeps one persistent navigation bar for Appearance, Providers, and Models; Team is not included. Thinking configuration is model-specific, with reported or custom modes.
@@ -12,6 +12,12 @@ Here is the rewritten spec sheet. It switches the desktop shell to **Electron** 
 **Changelog vs 3.3:** Phase 2 pins `pdfjs-dist@6.5.438` and records its core-API signatures in §4A.8; records the session-scoped `question://` HTTP Range transport and exact CSP additions in §4A.9; implements and measures the virtualized question-paper viewer. Automated gate passed except the documented software-rendering frame-p95 target; human hardware review remains.
 **Changelog vs 3.4:** At the owner’s direction, Phase 2 now includes the lazily mounted marking-scheme side viewer and optional additive proportional scroll sync. Filename-based question/scheme guessing and warnings are removed because import slots are explicit. These items were previously assigned to Phase 6 or out of scope; this entry resolves that conflict before implementation.
 **Changelog vs 3.5:** Proportional scroll synchronization was removed at the owner’s direction. The question and marking-scheme viewers remain independent and independently scrollable; the lazy scheme panel and resizable persisted width remain. Phase 2 UI hardening adds persisted viewer margin (0–300px, default 48px), dark application scrollbars, dynamic shell sizing, settings exit/navigation, and bounded settings/model scrolling.
+**Changelog vs 4.0 (Phase 3 owner clarification):** Section headings and section counts are
+paper-specific, never hardcoded or assumed universal. Papers without section headings are supported
+with `unspecified` tags. The supplied Sejarah K2 uses A/B only; the owner confirms the Muar question
+PDF and PG-labelled combined K1/K2 scheme are the intended pair. K1 multiple-choice answers in that
+scheme are outside the selected K2 paper and must not enter K2 alignment or mark totals.
+
 **Changelog vs 3.9 (Phase 3 pre-flight):** Adds §4A.10–4A.13. §4A.10 fixes the definition of
 "released" (it exists only in code today: leaving the prefetch zone plus a hysteresis distance). §4A.11
 restores the Phase 2 memory and frame-time results as **measurements only** — the 500 MiB target is
@@ -279,6 +285,32 @@ not mistake a measurement artefact for a product dependency.
 
 ---
 
+### 4A.14 Phase 3 Gate 1 probe limitations (NO-GO)
+
+Gate 1 has not passed. Evidence: `docs/phase3-probe-report.md`. No Harness or
+Phase 3 application features were built. Discovery's image modality does not
+establish actual image delivery: 10 of 18 streaming image responses from the
+configured endpoint/model returned empty output with confidence zero and traces
+reporting no image. Non-streaming image calls also hit a roughly 120-second 502.
+These are measured endpoint/model results, not a universal vision limitation.
+
+PDF.js 6.5.438 `getTextContent()` styles expose generic font families, not a
+complete bold/underline contract. For this digital sample, enabling
+`fontExtraProperties` and loading the operator list exposes font names; embedded
+bold font names identify terms even when the optional bold boolean is absent.
+Underlining requires drawing-operator analysis; complete underline detection and
+structural output are not yet validated. The loading task, not PDFDocumentProxy,
+provides the measured `destroy()` API in this installed version.
+
+**Unresolved geometry conflict:** some sampled marks labels follow printed answer
+lines. A single rectangle enclosing both question text and its marks necessarily
+encloses those answer lines. The brief requires inclusion of marks and exclusion
+of lines. Multiple disjoint regions or a marks-label exception require an owner
+decision before implementation; neither is silently adopted. Tested model boxes
+also cut text and miss marks, independently of this contract conflict.
+
+---
+
 ## 5. High-Level Architecture
 
 ```
@@ -422,6 +454,13 @@ The product name shown in the shell is **SPM Harness**. Do not show the old
 
 If the two PDFs cannot be paired, surface a **notification** (non-blocking); allow the session to proceed with known limitations. Pairing is a *verification* of the user's explicit choice, never a substitute for it.
 
+A scheme may contain answers for additional papers. Alignment and mark-total comparison must be
+scoped to the selected question paper, not all numbered entries in the scheme. In the supplied
+Sejarah fixture, the owner confirms that the Muar K2 question PDF and PG-labelled K1/K2 scheme are
+the intended pair: K1 multiple-choice answers are excluded from K2 alignment and totals, even where
+question numbers overlap. This does not introduce Paper 1 answering or grading support. Ambiguous
+paper membership must be flagged rather than silently matched by number alone.
+
 **Deletion is immediate.** Deleting a subject deletes its sessions and their files, with no confirmation step and no refusal while sessions exist. The session folder is self-contained, so nothing outside it is affected.
 
 **Session state is a Pi Durable Session.** Opening a session opens a Harness over the session's storage backend. The session survives crash because Pi Durable commits conversation entries, task checkpoints, and application documents to one commit stream before anything is shown.
@@ -468,7 +507,12 @@ viewer keeps no floating control bar over the document text.
 
 **Section tagging.** Every question block must be tagged with its paper section identifier (the heading text as printed: "Bahagian A", "Bahagian B", "Section A", "Paper 2 Part I", etc.). The vision agent extracts the raw heading; the **meaning** of each section is defined in the active schema `.md` file, not in code.
 
-- If section headers cannot be reliably identified, tag as `unspecified`.
+- Section headings and counts vary by paper, subject and exam board. Never assume an A/B/C
+  structure, require headings to exist, or hardcode heading text in application code. Schema
+  heading patterns are editable data, not a fixed inventory of allowed headings.
+- If section headers are absent or cannot be reliably identified, tag as `unspecified`.
+- The supplied Sejarah K2 has Bahagian A/B only (owner confirmed); Biologi's A/B/C is not a
+  universal contract. This is a fixture observation, not an application rule.
 - The section tag is carried through to the grader and overlay.
 - Section-derived policies (length limits, matching strictness, mark ceilings) are **looked up from the schema at grading time** — never hardcoded.
 
