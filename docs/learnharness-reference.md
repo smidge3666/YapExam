@@ -38,6 +38,10 @@ not a permissive license. The owner permits source reuse, but that does not remo
 upstream notice/source/license obligations. Before copying/adapting substantive
 code, preserve provenance and notices and establish compatible licensing and
 source-distribution obligations (including relevant network-use provisions).
+The owner subsequently confirmed they intend to share SPM's source and accept
+this copyleft reuse direction. This resolves the owner's distribution-intent
+question, not the need to preserve upstream notices, provenance and applicable
+license/source obligations for any actual reuse.
 No substantive Learn source was copied in this probe; patterns were inspected.
 Do not copy credentials, local settings, logs, user PDFs or private data.
 

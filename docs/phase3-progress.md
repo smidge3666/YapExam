@@ -1,8 +1,8 @@
 # Phase 3 — Progress
 
-**Status:** Step 0 complete · Step 1 current-model retest: bold sample PASS, overall NO-GO
+**Status:** Step 0 complete · Step 1 revised acceptance recorded; grouped-box validation pending
 **Branch:** `main`
-**Spec version read:** v4.2 (session-create PDF initialization and Learn reference)
+**Spec version read:** v4.3 (option-2 boxes; scheme-body anchor acceptance; source-sharing intent)
 
 Prompt of record: [`docs/phase3-prompt.md`](phase3-prompt.md)
 
@@ -11,7 +11,7 @@ Prompt of record: [`docs/phase3-prompt.md`](phase3-prompt.md)
 | Step | Description | Status | Commit | Open questions |
 | ---- | ----------- | ------ | ------ | -------------- |
 | 0 | Pre-flight: spec/doc/localStorage hygiene | ✅ done | `d59e624` | — |
-| 1 | Probe: hybrid analysis go/no-go | ⛔ **NO-GO** | `e0d2fc2` | Bold sample passes; underline/geometry contract still fail. Owner geometry decision needed. |
+| 1 | Probe: hybrid analysis go/no-go | 🟨 **pending revised validation** | `e0d2fc2` (prior probe) | Owner chose option 2; cover/header underlines no longer block. Grouping/box validation remains. |
 | 2 | Spike + contract (Durable facts, IPC, config) | ⬜ not started | — | — |
 | 3 | Build (harness, analysis, schema parser) | ⬜ not started | — | — |
 | 4 | UI (session screen, icon, overlay) | ⬜ not started | — | — |
@@ -77,7 +77,25 @@ Prompt of record: [`docs/phase3-prompt.md`](phase3-prompt.md)
 - Sejarah question and scheme PDFs are now present (12 and 25 pages,
   respectively); both are scanned. The Biologi scheme remains digital.
 
-## Step 1 — current-model GPT/high retest
+## Latest owner decisions — v4.3
+
+- Owner chose **option 2**: one box per page fragment encloses question text
+  and its own diagram, not answer lines; distant marks labels stay outside.
+  Marks remain question metadata stored once across fragments. Shared stimuli
+  remain linked outside individual sub-part boxes.
+- **Bold in answer-scheme content is the priority.** Cover/header underlines
+  do not matter for grading-anchor acceptance. Genuine body underlines in the
+  answer scheme remain in scope; the owner did not remove that requirement.
+- Owner plans to share source and accepts Learn's copyleft reuse direction.
+  Preserve provenance, notices and applicable source/license obligations.
+- Recorded in master-spec.md v4.3 before application changes. Historical probe
+  reports retain their measured outcomes; missing distant labels and cover
+  underlines are no longer blockers under the revised contract.
+- Gate 1 is not automatically passed: roman grouping, full own-diagram/text
+  coverage and exclusion of answer lines still need revised validation. No
+  new model calls or app changes made for this clarification; Gate 2 untouched.
+
+## Step 1 — current-model GPT/high retest (historical criteria)
 
 Report: [`phase3-gpt-high-retest.md`](phase3-gpt-high-retest.md).
 Learn reference/provenance: [`learnharness-reference.md`](learnharness-reference.md).

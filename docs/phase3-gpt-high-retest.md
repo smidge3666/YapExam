@@ -153,7 +153,16 @@ No lifecycle code was built during this probe.
 - Nine annotated PNGs: `tmp/probe/annotated/gpt-*.png`.
 - All files above gitignored; no real PDFs/images/raw responses committed.
 
-## Gate decision and validation
+## Subsequent owner clarification (v4.3)
+
+Owner selected option 2: distant marks labels need not be enclosed; marks remain
+metadata. Cover/header underlines are not grading anchors and no longer block
+acceptance; scheme-body bold is the priority. Actual answer-scheme-body underlines
+remain in scope. The observations below retain the original gate decision for
+provenance, not as a claim those superseded criteria still block progress.
+Grouping and full question/own-diagram coverage still need revised validation.
+
+## Gate decision and validation (at time of probe)
 
 **Overall NO-GO:** bold sample results now meet the requested criterion, but
 underline preservation and grouped geometry still fail/remain unresolved. Need

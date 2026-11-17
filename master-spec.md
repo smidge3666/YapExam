@@ -4,7 +4,7 @@ Here is the rewritten spec sheet. It switches the desktop shell to **Electron** 
 
 # SPM Harness — Master Spec Sheet
 
-**Version:** 4.2 · **Status:** Phase 3 in progress; Phase 2 awaiting owner manual gate · **Audience:** Coding agents + human owner
+**Version:** 4.3 · **Status:** Phase 3 in progress; Phase 2 awaiting owner manual gate · **Audience:** Coding agents + human owner
 **Changelog vs 2.0:** Desktop shell changed from Tauri to Electron; Pi Durable adopted as the durable execution base; orchestrator reframed as a Pi Durable Harness configuration; voice path aligned to `pi-listen` (Deepgram); grading aligned to Pi's native Judge API; explicit pinning policy for the experimental Pi Durable API.
 **Changelog vs 3.0:** §4A added — package facts verified against `@earendil-works/pi-durable@1.5.2` during the Phase 1 spike, with every spec/package conflict recorded and the spec amended to match. Affected: §4 (storage + grading rows), §8 (Electron import note), §14 (Judge API), §20 (secret storage), §22 (rules 6 and 18). Details and evidence in `docs/pi-durable-recovery.md`.
 **Changelog vs 3.1:** Phase 1 shell revised to a pure file explorer. Subjects/sessions are writable local folders without providers; Providers moved behind the sidebar Settings gear; product name changed to SPM Harness; decorative gradient removed in favor of editable appearance tokens. Settings now keeps one persistent navigation bar for Appearance, Providers, and Models; Team is not included. Thinking configuration is model-specific, with reported or custom modes.
@@ -12,6 +12,14 @@ Here is the rewritten spec sheet. It switches the desktop shell to **Electron** 
 **Changelog vs 3.3:** Phase 2 pins `pdfjs-dist@6.5.438` and records its core-API signatures in §4A.8; records the session-scoped `question://` HTTP Range transport and exact CSP additions in §4A.9; implements and measures the virtualized question-paper viewer. Automated gate passed except the documented software-rendering frame-p95 target; human hardware review remains.
 **Changelog vs 3.4:** At the owner’s direction, Phase 2 now includes the lazily mounted marking-scheme side viewer and optional additive proportional scroll sync. Filename-based question/scheme guessing and warnings are removed because import slots are explicit. These items were previously assigned to Phase 6 or out of scope; this entry resolves that conflict before implementation.
 **Changelog vs 3.5:** Proportional scroll synchronization was removed at the owner’s direction. The question and marking-scheme viewers remain independent and independently scrollable; the lazy scheme panel and resizable persisted width remain. Phase 2 UI hardening adds persisted viewer margin (0–300px, default 48px), dark application scrollbars, dynamic shell sizing, settings exit/navigation, and bounded settings/model scrolling.
+**Changelog vs 4.2 (owner box/anchor acceptance decision):** Question boxes contain
+question text and sub-part-specific diagrams, not printed answer lines; distant marks labels
+may remain outside. Marks remain question metadata stored once across fragments. Bold in
+the answer-scheme body is the primary formatting acceptance criterion. Cover/header
+underlines are not grading anchors or a Gate 1 blocker; genuine answer-scheme-body
+underlines remain within the transcription contract. Owner intends to share source and
+accepts Learn's copyleft reuse direction, with upstream obligations still to be honored.
+
 **Changelog vs 4.1 (owner initialization/reference decision):** Both session PDFs are
 read/initialized when a new session is created, rather than requiring a separate initial
 Analyze click. This supersedes the original Phase 3 prompt's “analysis is NEVER automatic”
@@ -329,12 +337,18 @@ Underlining requires drawing-operator analysis; complete underline detection and
 structural output are not yet validated. The loading task, not PDFDocumentProxy,
 provides the measured `destroy()` API in this installed version.
 
-**Unresolved geometry conflict:** some sampled marks labels follow printed answer
-lines. A single rectangle enclosing both question text and its marks necessarily
-encloses those answer lines. The brief requires inclusion of marks and exclusion
-of lines. Multiple disjoint regions or a marks-label exception require an owner
-decision before implementation; neither is silently adopted. Tested model boxes
-also cut text and miss marks, independently of this contract conflict.
+**Geometry conflict resolved by owner (v4.3, option 2):** some sampled marks labels
+follow printed answer lines. Boxes need not enclose distant marks labels; retain
+those marks as question metadata. Box question text and its own diagrams, excluding
+printed answer lines. This supersedes the original brief's requirement that every
+marks label be inside its box. Shared stimuli remain linked outside sub-part boxes.
+Grouping, text/diagram coverage and exclusion of answer lines still require validation.
+
+**Formatting acceptance clarified (v4.3):** bold in answer-scheme content is the
+primary requirement. Missing underline styling on covers or document headers is
+not a grading-anchor failure and does not block Gate 1. Genuine underlined spans
+in the answer-scheme body are still preserved; no change to that requirement is
+inferred. Earlier reports retain historical results under the earlier criteria.
 
 ---
 
@@ -536,9 +550,12 @@ viewer keeps no floating control bar over the document text.
 ## 9. Question Segmentation & Boxes
 
 **Vision Task** returns structured question blocks with:
-- Bounding box coordinates (for overlay rendering).
+- Bounding box coordinates (for overlay rendering): enclose question text and its own
+  diagrams, not printed answer lines. Distant marks labels may stay outside the rectangle
+  (owner option 2, v4.3). Shared stimuli are referenced, not duplicated inside each box.
 - Question number (e.g., `1(a)`, `2(b)(i)`) — display sub-parts a, b, c as separate boxes. **Roman numerals (i, ii, iii) group under their parent, not separate answer units.**
-- Mark allocation per box.
+- Mark allocation as question metadata, stored once per question, not duplicated across
+  page fragments. A distant printed marks label need not lie within the box.
 - Associated stimulus reference (diagram / passage).
 - **Section tag** (see below).
 
@@ -566,7 +583,11 @@ viewer keeps no floating control bar over the document text.
 **Job:** transcribe the question PDF and scheme PDF faithfully. Do **not** interpret content.
 
 **Required output contract:**
-- Markdown with `<u>…</u>` for every underlined span and `<b>…</b>` for every bolded span in the scheme. **These formatting markers are the grading anchors.**
+- Markdown with `<u>…</u>` for underlined answer-scheme-body spans and `<b>…</b>`
+  for bolded answer-scheme-body spans. **These body markers are the grading anchors;
+  bold preservation is the primary acceptance criterion.** Cover/header styling is
+  not a grading anchor and its missing underlines do not block analysis acceptance.
+  Preserve heading text independently of decorative styling.
 - For diagrams that cannot be structurally transcribed: emit a `<figure id="…">` placeholder rather than guessing.
 - Preserve numbering exactly as printed.
 - Preserve mark allocations inline, e.g., `[3]`.
