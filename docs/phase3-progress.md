@@ -1,6 +1,6 @@
 # Phase 3 — Progress
 
-**Status:** Step 0 complete · Step 1 NO-GO; awaiting owner decision before further probe / Step 2
+**Status:** Step 0 complete · Step 1 DeepSeek re-test still NO-GO; awaiting owner direction
 **Branch:** `main`
 **Spec version read:** v4.1 (owner clarification on variable/absent sections and combined schemes)
 
@@ -77,7 +77,29 @@ Prompt of record: [`docs/phase3-prompt.md`](phase3-prompt.md)
 - Sejarah question and scheme PDFs are now present (12 and 25 pages,
   respectively); both are scanned. The Biologi scheme remains digital.
 
-## Step 1 — NO-GO report
+## Step 1 — DeepSeek re-test (still NO-GO)
+
+Report: [`phase3-deepseek-retest.md`](phase3-deepseek-retest.md).
+
+- Owner changed vision assignment to `asai/deepseek-v4.1-flash-1017`.
+- Same prompt, three real pages at 1024/1600 long-edge, six streaming calls:
+  6/6 nonempty HTTP-200 JSON, latency 2.295–6.223 s (mean 4.140 s).
+- Both resolutions lost 2/2 Biologi scheme bold terms and 3/3 audited scanned
+  Sejarah scheme bold spans. No invented scheme markers, but no retained ones.
+- Question 1600: marks clipped, answer lines included, figure sides/caption
+  omitted; no literal figure placeholder, roman grouping unresolved. Initial
+  positive visual statement was corrected; this is not a box pass.
+- High thinking remains untested: stored role has high, controlled requests
+  did not send explicit reasoning effort; endpoint mapping still to verify.
+- Cost unavailable for all six calls; 40-image-page sample time ~2.76 min,
+  excluding scheme/retries/processing, not a completion guarantee.
+- Evidence: `tmp/probe/raw/deepseek-*`, six annotations in
+  `tmp/probe/annotated/deepseek-*.png`. No app/dependency changes.
+- Validation rerun: npm test PASS (30/30), typecheck PASS, build PASS.
+- Gate 2 not started. Next: owner choice on geometry, verify thinking mapping
+  and/or revise editable prompt or select another document-vision model.
+
+## Step 1 — initial NO-GO report
 
 Full report: [`phase3-probe-report.md`](phase3-probe-report.md).
 
