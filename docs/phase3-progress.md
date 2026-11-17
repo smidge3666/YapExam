@@ -11,7 +11,7 @@ Prompt of record: [`docs/phase3-prompt.md`](phase3-prompt.md)
 | Step | Description | Status | Commit | Open questions |
 | ---- | ----------- | ------ | ------ | -------------- |
 | 0 | Pre-flight: spec/doc/localStorage hygiene | ✅ done | `d59e624` | — |
-| 1 | Probe: hybrid analysis go/no-go | ⛔ **closure NO-GO** | closure report commit (see git log) | Bold/grouping/native structure sample passes; scanned marks roles mixed; entry-label box crosses answer line. |
+| 1 | Probe: hybrid analysis go/no-go | ⛔ **closure NO-GO** | `9ae0415` | Bold/grouping/native structure sample passes; scanned marks roles mixed; entry-label box crosses answer line. |
 | 2 | Spike + contract (Durable facts, IPC, config) | ⬜ not started | — | — |
 | 3 | Build (harness, analysis, schema parser) | ⬜ not started | — | — |
 | 4 | UI (session screen, icon, overlay) | ⬜ not started | — | — |
@@ -94,6 +94,26 @@ Prompt of record: [`docs/phase3-prompt.md`](phase3-prompt.md)
 - Gate 1 is not automatically passed: roman grouping, full own-diagram/text
   coverage and exclusion of answer lines still need revised validation. No
   new model calls or app changes made for this clarification; Gate 2 untouched.
+
+## Current design clarification — PDF initialization and marks alignment
+
+Written explanation and remaining Gate 1 checklist:
+[`pdf-initialization.md`](pdf-initialization.md). Documentation requested by the
+owner; no new model calls or application changes. This does not approve the
+pending answer-entry geometry clarification or constitute a Gate 1 pass.
+
+- Owner asked how both PDFs initialize, whether question/subpart marks can be
+  communicated to scheme analysis, and whether scheme totals already provide
+  maximum marks. This is a design explanation, not implemented behavior or a
+  new accepted contract. Gate 2 remains untouched.
+- Proposed explanation: extract question identities/printed marks and scheme
+  criterion marks/explicit caps separately; align by paper/question/subpart,
+  then compare declared caps. Question metadata can be provided as read-only
+  context to scheme structure analysis. Do not overwrite a printed scheme cap
+  with a question cap or sum alternatives/criterion marks into an invented cap.
+- A printed scheme maximum is useful evidence and should be preserved. The
+  closure failure is an untyped output list mixing those totals with component
+  marks, not an assertion that the supplied scheme lacks maximum marks.
 
 ## Step 1 — option-2 closure probe (NO-GO)
 
