@@ -1,8 +1,8 @@
 # Phase 3 — Progress
 
-**Status:** Step 0 complete · Step 1 DeepSeek re-test still NO-GO; awaiting owner direction
+**Status:** Step 0 complete · Step 1 current-model retest: bold sample PASS, overall NO-GO
 **Branch:** `main`
-**Spec version read:** v4.1 (owner clarification on variable/absent sections and combined schemes)
+**Spec version read:** v4.2 (session-create PDF initialization and Learn reference)
 
 Prompt of record: [`docs/phase3-prompt.md`](phase3-prompt.md)
 
@@ -11,7 +11,7 @@ Prompt of record: [`docs/phase3-prompt.md`](phase3-prompt.md)
 | Step | Description | Status | Commit | Open questions |
 | ---- | ----------- | ------ | ------ | -------------- |
 | 0 | Pre-flight: spec/doc/localStorage hygiene | ✅ done | `d59e624` | — |
-| 1 | Probe: hybrid analysis go/no-go | ⛔ **NO-GO** | `34bd9d4` | Image loss, invented markers and unusable boxes; choose endpoint/prompt/geometry direction. |
+| 1 | Probe: hybrid analysis go/no-go | ⛔ **NO-GO** | pending gate-1 retest commit | Bold sample passes; underline/geometry contract still fail. Owner geometry decision needed. |
 | 2 | Spike + contract (Durable facts, IPC, config) | ⬜ not started | — | — |
 | 3 | Build (harness, analysis, schema parser) | ⬜ not started | — | — |
 | 4 | UI (session screen, icon, overlay) | ⬜ not started | — | — |
@@ -76,6 +76,30 @@ Prompt of record: [`docs/phase3-prompt.md`](phase3-prompt.md)
   discovery reports text and image input. No model was chosen by the agent.
 - Sejarah question and scheme PDFs are now present (12 and 25 pages,
   respectively); both are scanned. The Biologi scheme remains digital.
+
+## Step 1 — current-model GPT/high retest
+
+Report: [`phase3-gpt-high-retest.md`](phase3-gpt-high-retest.md).
+Learn reference/provenance: [`learnharness-reference.md`](learnharness-reference.md).
+
+- Saved roles: vision GPT-6.1 Sol, checker Opus 5.5, grader DeepSeek v4.1
+  Flash, formatter Kimi K2.7, all high.
+- Pinned pi-ai custom-provider path tested with host-held key and saved base
+  URL; no custom HTTP adapter needed in these calls. No Learn code copied.
+- Captured payload confirms `reasoning_effort: high`; temporary model must set
+  `reasoning: true` or pi-ai can clamp high off. Persisted capability not changed.
+- DeepSeek observed 334 reasoning tokens high vs 0 omitted; Kimi reasoned in
+  both, Opus returned no thinking/reasoning breakdown, GPT returned small
+  thinking fields. Upstream internal effort budget is not proven by HTTP 200.
+- Vision GPT high: 9/9 nonempty image calls; exact audited bold anchors 2/2
+  Biologi both resolutions and 3/3 scanned Sejarah both resolutions, 0 invented
+  in audited body scopes. Omitted-effort Biologi control also 2/2.
+- Remaining NO-GO: cover underlines missed at both resolutions; mark labels
+  outside both question text boxes; ungrouped document/furniture/caption blocks;
+  geometry contract unresolved; native underline/question-heading checks open.
+- Owner amendment v4.2: initialize both PDFs at session creation; visible
+  blocked state if prerequisites missing; not yet implemented. Learn is AGPLv3.
+- Validation: npm test PASS (30), typecheck PASS, build PASS. Gate 2 untouched.
 
 ## Step 1 — DeepSeek re-test (still NO-GO)
 

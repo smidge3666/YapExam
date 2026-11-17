@@ -4,7 +4,7 @@ Here is the rewritten spec sheet. It switches the desktop shell to **Electron** 
 
 # SPM Harness — Master Spec Sheet
 
-**Version:** 4.1 · **Status:** Phase 3 in progress; Phase 2 awaiting owner manual gate · **Audience:** Coding agents + human owner
+**Version:** 4.2 · **Status:** Phase 3 in progress; Phase 2 awaiting owner manual gate · **Audience:** Coding agents + human owner
 **Changelog vs 2.0:** Desktop shell changed from Tauri to Electron; Pi Durable adopted as the durable execution base; orchestrator reframed as a Pi Durable Harness configuration; voice path aligned to `pi-listen` (Deepgram); grading aligned to Pi's native Judge API; explicit pinning policy for the experimental Pi Durable API.
 **Changelog vs 3.0:** §4A added — package facts verified against `@earendil-works/pi-durable@1.5.2` during the Phase 1 spike, with every spec/package conflict recorded and the spec amended to match. Affected: §4 (storage + grading rows), §8 (Electron import note), §14 (Judge API), §20 (secret storage), §22 (rules 6 and 18). Details and evidence in `docs/pi-durable-recovery.md`.
 **Changelog vs 3.1:** Phase 1 shell revised to a pure file explorer. Subjects/sessions are writable local folders without providers; Providers moved behind the sidebar Settings gear; product name changed to SPM Harness; decorative gradient removed in favor of editable appearance tokens. Settings now keeps one persistent navigation bar for Appearance, Providers, and Models; Team is not included. Thinking configuration is model-specific, with reported or custom modes.
@@ -12,6 +12,15 @@ Here is the rewritten spec sheet. It switches the desktop shell to **Electron** 
 **Changelog vs 3.3:** Phase 2 pins `pdfjs-dist@6.5.438` and records its core-API signatures in §4A.8; records the session-scoped `question://` HTTP Range transport and exact CSP additions in §4A.9; implements and measures the virtualized question-paper viewer. Automated gate passed except the documented software-rendering frame-p95 target; human hardware review remains.
 **Changelog vs 3.4:** At the owner’s direction, Phase 2 now includes the lazily mounted marking-scheme side viewer and optional additive proportional scroll sync. Filename-based question/scheme guessing and warnings are removed because import slots are explicit. These items were previously assigned to Phase 6 or out of scope; this entry resolves that conflict before implementation.
 **Changelog vs 3.5:** Proportional scroll synchronization was removed at the owner’s direction. The question and marking-scheme viewers remain independent and independently scrollable; the lazy scheme panel and resizable persisted width remain. Phase 2 UI hardening adds persisted viewer margin (0–300px, default 48px), dark application scrollbars, dynamic shell sizing, settings exit/navigation, and bounded settings/model scrolling.
+**Changelog vs 4.1 (owner initialization/reference decision):** Both session PDFs are
+read/initialized when a new session is created, rather than requiring a separate initial
+Analyze click. This supersedes the original Phase 3 prompt's “analysis is NEVER automatic”
+for initial creation only. Local session creation remains available without a provider;
+initialization must remain visibly pending/blocked until prerequisites are satisfied.
+No default model or silent fallback is introduced. Bold-anchor preservation must work
+before advancing beyond Gate 1. LearnHarness at `~/Projects/Learn` is an owner-approved
+source reference; see `docs/learnharness-reference.md` for provenance and license constraints.
+
 **Changelog vs 4.0 (Phase 3 owner clarification):** Section headings and section counts are
 paper-specific, never hardcoded or assumed universal. Papers without section headings are supported
 with `unspecified` tags. The supplied Sejarah K2 uses A/B only; the owner confirms the Muar question
@@ -285,7 +294,25 @@ not mistake a measurement artefact for a product dependency.
 
 ---
 
+### 4A.15 pi-ai custom OpenAI-compatible endpoint and high thinking
+
+Measured on pinned pi-ai 1.5.2: `createProvider`, `createModels`, the lazy
+`openai-completions` API and `completeSimple` accept the owner's saved base URL and a
+main/host-held credential resolver for the current assigned models. A temporary model
+object declaring `reasoning: true` keeps `high` and sends `reasoning_effort: high`.
+Without reasoning capability, pi-ai's thinking clamp can suppress a selected level.
+Current saved discovery has no reasoning capability/map metadata; do not infer it
+from model names or silently persist the probe hypothesis.
+
+Request acceptance is not proof of internal effort budget. On one diagnostic each:
+DeepSeek returned 334 reasoning tokens high and zero with effort omitted; Kimi
+reasoned in both; Opus returned no thinking/reasoning breakdown; GPT vision
+returned small thinking fields. Gate 2 must surface unknown/unsupported mapping.
+
 ### 4A.14 Phase 3 Gate 1 probe limitations (NO-GO)
+
+**Owner acceptance condition:** bold anchors must be demonstrably preserved before
+advancing beyond Gate 1; throughput or nonempty output alone is not a pass.
 
 Gate 1 has not passed. Evidence: `docs/phase3-probe-report.md`. No Harness or
 Phase 3 application features were built. Discovery's image modality does not
@@ -451,6 +478,16 @@ The product name shown in the shell is **SPM Harness**. Do not show the old
 - Per-role model + thinking level. Thinking levels are **mapped per provider**: each provider carries a `thinkingLevelMap` from the app's level names to that provider's own values, and a role's level resolves through the map of the provider its model belongs to (§20).
 
 **Session creation:** the user creates a session from the selected subject folder and imports **two PDFs through two separate, explicit slots** — one for the question paper, one for the answer scheme. The user chooses which file goes in which slot; the app never infers the assignment from filenames. The main process copies each chosen file into the session folder. A single "choose both" picker is not offered, because a user who picks the scheme first would silently get the wrong file in the wrong slot.
+
+**Initial PDF analysis (owner amendment, v4.2):** After both session copies and the
+manifest have been committed during new-session creation, initialize/read both the question
+and scheme PDFs using the configured vision role and hybrid per-page path. A separate initial
+Start/Analyze click is no longer required. This is initialization only, not Formatter/Grader/
+Checker execution. Keep progress, Stop/resume, immutable committed pages and explicit re-run
+controls. Session creation/import still succeeds without model prerequisites; show a pending/
+blocked initialization reason instead of silently skipping work or choosing a model. Replacing
+PDFs, automatic retries after configuration changes and handling existing uninitialized sessions
+remain lifecycle details to settle at Gate 2; do not infer paid re-runs on every open.
 
 If the two PDFs cannot be paired, surface a **notification** (non-blocking); allow the session to proceed with known limitations. Pairing is a *verification* of the user's explicit choice, never a substitute for it.
 
