@@ -240,10 +240,11 @@ scanned paper** end to end (contract §7.1, items 3 and 4).
 - **F.** Suites: **30/30** unit · **22/22** smoke · **17/17** Phase 2; typecheck PASS;
   build PASS.
 
-### Still open
+### Decided
 
-`imageBytesCap` (1 500 000 B) rejects every page of a paper shaped like `40-scan`
-(measured 1 742 334 B). Needs an owner decision in Step 3.
+`imageBytesCap` = **3 000 000 B** (owner §15b.6): 3.43× real max, 1.72× synthetic scan,
+one re-render at 1024 px then `image_too_large`. Provider per-image limit checked: none
+reported. No open item.
 
 ### Not done
 

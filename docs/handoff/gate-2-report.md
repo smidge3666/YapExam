@@ -395,8 +395,9 @@ Added for round 2:
 
 ---
 
-## 8. One item for the owner
+## 8. Owner decision recorded — no open items
 
-`imageBytesCap` = 1 500 000 B cannot hold a true full-page scan: the synthetic
-`40-scan` fixture renders **1 742 334 B** pages. Options for Step 3: raise the cap to
-~2 500 000, or make it scale with resolution. Nothing is changed until the owner says.
+Owner decision §15b.6 set `imageBytesCap` = **3 000 000 B** (3.43× real max 875 208 B,
+1.72× synthetic scan 1 742 334 B). Over-cap → one re-render at 1024 px long edge, then
+visible `image_too_large` page error. Provider per-image limit checked: none reported.
+No further owner decision is needed for the image cap.
