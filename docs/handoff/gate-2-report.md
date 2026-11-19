@@ -289,10 +289,10 @@ Everything else in the contract is a decision I can defend from measurement.
 
 ## 6. Commit
 
-Committing this gate with:
-
 ```
-docs: phase3 step 2 contract (spike, durable facts, IPC, config)
+fdac9b1  docs: phase3 step 2 contract (spike, durable facts, IPC, config)
+3990f03  docs: record gate 2 commit hash
+0f22823  docs: correct gate 2 commit hash after fixup squash
 ```
 
 Files: `docs/phase3-contract.md` (new), `docs/handoff/gate-2-report.md` (new),
