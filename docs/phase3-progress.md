@@ -1,11 +1,11 @@
 # Phase 3 — Progress
 
-**Status:** Step 0 complete · **Gate 1 PASSED** · **Gate 2 contract fixed after audit — awaiting owner approval**
+**Status:** Step 0 complete · **Gate 1 PASSED** · **Gate 2 contract fixed twice after audit — awaiting owner approval**
 **Branch:** `main` · working tree clean after this commit
-**Spec version read:** v4.5 (Gate 1 pass, output contract, classify()/pi-listen findings)
+**Spec version read:** v4.6 (Gate 2 contract decisions: confirm dialog, timeout, image cap, one staleness definition; §4A.19)
 **Owner decisions of record:** [`handoff/decisions.md`](handoff/decisions.md) — all chat decisions consolidated
 **Gate 1 report:** [`phase3-gate1-report.md`](phase3-gate1-report.md)
-**Gate 2 contract:** [`phase3-contract.md`](phase3-contract.md) · report [`handoff/gate-2-report.md`](handoff/gate-2-report.md) · audit [`handoff/audit-gate-2.md`](handoff/audit-gate-2.md)
+**Gate 2 contract:** [`phase3-contract.md`](phase3-contract.md) · report [`handoff/gate-2-report.md`](handoff/gate-2-report.md) · audits round 1 [`handoff/audit-gate-2.md`](handoff/audit-gate-2.md), round 2 [`handoff/audit-gate-2-round2.md`](handoff/audit-gate-2-round2.md)
 
 Prompt of record: [`docs/phase3-prompt.md`](phase3-prompt.md)
 
@@ -15,7 +15,7 @@ Prompt of record: [`docs/phase3-prompt.md`](phase3-prompt.md)
 | ---- | ----------- | ------ | ------ | -------------- |
 | 0 | Pre-flight: spec/doc/localStorage hygiene | ✅ done | `d59e624` | — |
 | 1 | Probe: hybrid analysis go/no-go | ✅ **PASS** | `fea79a5` | Residual risks listed in report; 1024 null did not reproduce |
-| 2 | Spike + contract (Durable facts, IPC, config) | ✅ **contract fixed after audit** — awaiting approval | `fdac9b1` + `c035058` (hash note `a956281`) | `imageBytesCap` too low for true scans (§20.5) |
+| 2 | Spike + contract (Durable facts, IPC, config) | ✅ **contract fixed (round 2)** — awaiting approval | `fdac9b1` · `c035058` · `a956281` · `5001acc` · round-2 commit | 60 s cap medium-safety to be validated at Gate 5 (§7.1) |
 | 3 | Build (harness, analysis, schema parser) | ⬜ not started | — | — |
 | 4 | UI (session screen, icon, overlay) | ⬜ not started | — | — |
 | 5 | Measure (gate) | ⬜ not started | — | — |
@@ -148,13 +148,57 @@ accepted or guessed**, per the brief's structured-output rule. No marker or box
 unusability was found; this is a validation/retry-policy question, not a
 new-model question.
 
-## Step 2 — Gate 2 FIX after the audit (still awaiting owner approval)
+## Step 2 — Gate 2 FIX 2 after round-2 audit (still awaiting owner approval)
 
 Contract: [`phase3-contract.md`](phase3-contract.md). Evidence:
-[`handoff/gate-2-report.md`](handoff/gate-2-report.md). Audit:
-[`handoff/audit-gate-2.md`](handoff/audit-gate-2.md). Decisions:
-[`handoff/decisions.md`](handoff/decisions.md) §15b. **Documentation only**;
-`src/` untouched; no dependency installed.
+[`handoff/gate-2-report.md`](handoff/gate-2-report.md) §5b. Audits:
+[`handoff/audit-gate-2.md`](handoff/audit-gate-2.md) (round 1),
+[`handoff/audit-gate-2-round2.md`](handoff/audit-gate-2-round2.md) (round 2).
+Decisions: [`handoff/decisions.md`](handoff/decisions.md) §15b.1–§15b.7.
+**Documentation only**; `src/` untouched; no dependency installed; **no model call
+made**; **`master-spec.md` bumped v4.5 → v4.6** for the confirm dialog.
+
+### Round 2 — the contradictions, not just the numbers
+
+Round 2's finding was that fix 1 corrected arithmetic while leaving two definitions of
+the same thing. Three were substantive:
+
+- **The 60 s premise was contradicted by this gate's own timing run.**
+  `tmp/spike2/time-med-bios-p2.metrics.json` is a **medium** call at **40.943 s**, above
+  the 40 s warning, while the contract said no medium call came close. Now stated
+  everywhere: medium/low evidence is **3 calls**; one exceeded the warning; the 60 s
+  limit is **assumed, not demonstrated**, and is a **Gate 5 validation item**.
+- **39.694 s was the wrong number on the wrong model** (`asai/freemodel-5-kimi`, not in
+  the n=31 set). Corrected to **36.974 s**.
+- **`imageBytesCap` was justified (3.3×, 453.6 KiB) and known-wrong (875 208 B) in the
+  same document.** Now one value, one justification: **3 000 000 B** = **3.43×** the
+  largest real render and **1.72×** the largest synthetic scan page.
+
+Also collapsed: **YAML** to one statement (decided, `yaml@2.8.1`, §15b.5; "Owner has not
+chosen" removed; decisions §16 rewritten) and **staleness** to one definition (§15b.7;
+schema edit = local host normaliser re-run, no model call; prompt edit = per-page
+`promptHash` + re-run banner).
+
+Fixed references and counts: §19.3→§19.2, §19.2→§19.1, §12→§18, and the channel total
+is now **13 invoke + 1 push = 14** (both §16b channels listed in §9's table). Memory
+claim corrected to what was measured: **2 of 4 real papers return RSS, 2 stay at peak**.
+The "15 of 31" error is attributed to **my round-1 report**, not the audit.
+
+### New owner decisions
+
+- **§15b.6** `imageBytesCap` = **3 000 000 B**, one re-render at a lower long edge
+  (**1024 px**, justified in §6), then the visible error **`image_too_large`**. Provider
+  per-image limit **checked: none reported**.
+- **§15b.7** Staleness has **one** definition: PDF replaced/removed or page range
+  changed. Schema edit → re-run the host normaliser locally on committed pages, **no
+  model call**. Prompt edit → not stale; per-page `promptHash` + a re-run banner.
+
+### Gate 5 plan additions
+
+Measure **analysis and the open viewer together in one renderer**, and a **real 30+ page
+scanned paper** end to end (contract §7.1, items 3 and 4).
+
+### Five earlier owner decisions (§15b.1–§15b.5)
 
 ### Five owner decisions recorded (§15b)
 
@@ -186,7 +230,8 @@ Contract: [`phase3-contract.md`](phase3-contract.md). Evidence:
   (§16b), pairing verification (§16c), drift flagging (§16d), full `PageAnalysis`
   field list with `promptHash`/`modelId`/`renderSettings` (§2.1), prompt loading and
   user-copy shadowing (§16e), page ranges (§16f), confirm dialog (§16g).
-- **D. Numbers corrected:** 9 not 15 >60 s; 11 invokable + 1 push; "3 unfinished /
+- **D. Numbers corrected:** 9 not 15 >60 s; **13 invoke + 1 push** (fix 1 said 11+1,
+  round 2 found §16b had added two channels and corrected the total); "3 unfinished /
   1 re-paid" not "4 re-sent"; confidence 0.92–0.99 page / 0.90–1.00 block;
   1.48× same-page; token median 1410 over n=31; `#measure()` not `#applyScale`;
   `OffscreenCanvas.convertToBlob`/`HTMLCanvasElement.toBlob`; "34–42 s" sourced to

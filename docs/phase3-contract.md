@@ -17,7 +17,7 @@ Gate 1 artefact. Adjectives without numbers are not used as evidence.
 | Per-page Task survives SIGKILL **inside** a page's call | 6 pages, **7 model calls**; p4 (in flight) re-paid once, p5–p6 never started |
 | Rasterised page bitmap, renderer → main | 700 KiB round trip **6.4 ms**; 220 KiB **1.6 ms** |
 | Renderer memory, analysis rasteriser | real papers peak **346.7 MiB** (29 scanned pages); 73.9 MiB synthetic 40-scan peaks **1150.4 MiB** (§20) |
-| `imageBytesCap` vs real renders | real papers max **875 208 B**; synthetic full-page scans hit **1 742 334 B**, above the 1 500 000 cap (§20.5) |
+| `imageBytesCap` = **3 000 000 B** (owner §15b.6) | real papers max **875 208 B** (3.43× headroom); synthetic full-page scans hit **1 742 334 B** (1.72× headroom); over-cap re-renders once at 1024, then `image_too_large` |
 | Timeout (owner §15b.1) | hard **60 000 ms**, warn at **40 000 ms**; **9/31** calls exceed 60 s, **18/31** exceed 40 s — all at `high` |
 | Digital/scanned test | `showText` count over **95 real pages**: digital **72–290**, scanned **0–2**; char count misclassifies 4 pages |
 | All three suites | unit **30/30**, smoke **22/22**, Phase 2 **17/17** |
@@ -46,7 +46,7 @@ are interesting.
 | `snapshot(doc, key, ctx)` returns `undefined` for an **absent** family member rather than throwing. This is what makes "which pages are committed" a cheap durable query. | `committedPages()` in the spike |
 
 **Consequence for the contract below:** every one of those **seven** is a way the
-product Harness would appear to work while doing nothing. §19.3 collects them as
+product Harness would appear to work while doing nothing. §19.2 collects them as
 required Step-3 assertions.
 
 ---
@@ -132,7 +132,7 @@ defineDoc({
 **Corrected after the audit.** The first draft declared `history: "latest"` and
 `fork: "current"` on a **session-scoped** document and omitted the required
 `initial()`. That does not compile: the installed `DocumentSemantics` types
-`history`/`fork` as `never` for `scope: "session"`. The compile proof is in §19.2.
+`history`/`fork` as `never` for `scope: "session"`. The compile proof is in §19.1.
 
 ```ts
 defineDoc({
@@ -338,6 +338,7 @@ export interface AnalysisConfig {
   readonly backoffMaxMs: number;
   readonly lowConfidenceThreshold: number;
   readonly imageBytesCap: number;
+  readonly imageBytesFallbackLongEdgePx: number;
   readonly digitalTextRunMin: number;
   readonly restartsBeforePageError: number;
 }
@@ -348,13 +349,14 @@ export interface AnalysisConfig {
 | `renderLongEdgePx` | **1600** | Gate 1 measured 1024 / 1600 / 2048 on the same page: **36.608 s / 34.051 s / 41.938 s**. 1600 was fastest *and* tied 2048 on every criterion (marks 1(b)=2, 1(c)=1, bilingual heading, figures). 2048 costs **+23%** time and **1.48×** bytes **on the same page** (670.7 KiB at 2048 vs 453.6 KiB at 1600) for no measured gain. 1024 is not chosen because it produced the `value: null` failures on the earlier prompt revision. |
 | `pagesPerCall` | **1** | Every Gate 1 call sent exactly one image (`imageCount: 1`). No measurement exists for 2 pages/call, so the config records the only shape with evidence. Raising it later is a measurement task, not a guess. |
 | `concurrency` | **1** | Owner decision: rasterise **one page at a time** (decisions.md §4). Also measured that Durable runs concurrently-created tasks in parallel, so this must be enforced by the host, not assumed from the runtime. |
-| `timeoutMs` | **60 000** | **Owner decision** ([`decisions.md`](handoff/decisions.md) §15b.1): hard 60 s cap, slow-endpoint warning at 40 s. Of the n=31 measured Gate 1 image calls, **9 (29%) exceed 60 s** and **18 (58%) exceed 40 s**, and **every call above 40 s was a `high`-thinking call** — the slowest sub-40 s call measured was 39.694 s, so no `medium`/`low`/`off` call came close. The setting therefore **presumes the vision role runs at medium or lower**. Gate 5 measures the timeout share and marks/bold recall medium vs high. This replaces the earlier 600 s value; the trade-off is accepted and stated, not hidden (§7). |
+| `timeoutMs` | **60 000** | **Owner decision** ([`decisions.md`](handoff/decisions.md) §15b.1): hard 60 s cap, slow warning at 40 s. In the n=31 Gate 1 image calls (`asai/gpt-6.1-sol`), **18 (58%) exceed 40 s** and **9 (29%) exceed 60 s**; every one of those 18 is a `high`-thinking call, and the slowest **sub-40 s** call in that set is **36.974 s**. **The cap is not proven safe at `medium`:** the medium/low evidence is only **three calls**, and one of them — `time-med-bios-p2` — is **40.943 s, above the 40 s warning**. So the setting **presumes** medium-or-lower and the **60 s limit is to be validated at Gate 5** (§7). |
 | `slowEndpointWarnMs` | **40 000** | Owner decision, same section: emits `analysis.model.slow` (a warning) **without** aborting, so a slow endpoint is visible before it becomes a 60 s failure. |
 | `retryCap` | **2** | Gate 1 had **one** prompt-revision-dependent null failure that resolved on re-run, and **0** failures across the final 10/10 round. 2 retries tolerates the observed transient class without turning a broken prompt into 3× spend per page. |
 | `backoffBaseMs` | **2 000** | Chosen so 2 retries span 2 s + 4 s = 6 s, which is far below one call's p50 (43.8 s). Backoff must not dominate the run: at 6 s total it is **14%** of a page. |
 | `backoffMaxMs` | **30 000** | Cap for the 429/5xx case, where the server's own `Retry-After` may ask for a long wait. Below the p50 so a capped backoff never exceeds the work it is delaying. |
 | `lowConfidenceThreshold` | **0.80** | Gate 1 measured **page confidence 0.92–0.99** and **block confidence 0.90–1.00** (n=31 pages, 135 blocks). The prompt's own contract treats a page as uncertain below 0.8. **This gates a warning, not a retry**: below 0.80 the page commits but is flagged in the UI and logged. It is a UI/observability threshold with a measured band above it, not a correctness gate — the gate is the null rule. |
-| `imageBytesCap` | **1 500 000** | Largest measured render at the chosen resolution: **453.6 KiB** (bioq-diagram-hi). The cap is **3.3×** the largest observed and is a hard reject before IPC, so a pathological render cannot silently ship a 10 MB image. Measured transfer cost at 700 KiB is **6.4 ms**, so the cap is nowhere near an IPC limit. |
+| `imageBytesCap` | **3 000 000** | **Owner decision** ([`decisions.md`](handoff/decisions.md) §15b.6). Measured real-page maximum at 1600 px: **875 208 B** (Biologi question), so the cap is **3.43×** the largest real render; a heavily scanned page renders **1 742 334 B** (`40-scan` fixture), which it clears by **1.72×**. A render over the cap is **re-rendered once** at `imageBytesFallbackLongEdgePx`; if still over, the page settles as the visible error **`image_too_large`**. No provider per-image limit is discoverable — `/models` carries no such field (§15b.6). |
+| `imageBytesFallbackLongEdgePx` | **1024** | Owner decision §15b.6 requires one lower re-render. 1024 is the **lowest resolution Gate 1 measured**: 212.9 KiB pages vs 453.6 KiB at 1600 (2.13× smaller) and it still returned correct marks (1(c)=1, 2(a)=2) in the medium/low runs. It is a **fallback only** — never the default — so it is chosen for size, not quality. |
 | `digitalTextRunMin` | **20** | Count of `showText` operators, measured on **every page of all four papers (95 pages)**. Digital pages span **72–290** runs; scanned pages span **0–2**. Lowest digital page is 72, highest scanned is 2, so 20 sits inside an empty band of 70. A char-count test *misclassifies 4 pages* (p22, p27 Biologi Q; p1, p6 Sejarah Q/K1 each have 42 chars of a "Join SPM Study Group" watermark but only 2 text runs and 2 image ops). 20 sits in the empty band **2 … 72**. |
 | `restartsBeforePageError` | **3** | `TaskRecord.restarts` counts crashes that cut a task off without a state change; at `HarnessSettings.restartLimit` the task ends. Rather than inherit the default, the page Task sets its own limit at 3 so a page that kills the process three times settles as a page error and is visible, instead of blocking the run forever. |
 
@@ -394,12 +396,52 @@ real and are among the 31 samples — but they sit **below the median** and nowh
 the tail.
 
 **What the cap means, stated plainly.** At `high`, **29% of measured calls would be
-killed** and re-paid under `retryCap`; **58% would raise a slow warning**. At `medium`
-or lower, **none** of the measured calls exceeded even the 40 s warning. The owner
-accepted this trade-off ([`decisions.md`](handoff/decisions.md) §15b.1); the contract
-records the number instead of softening it. Gate 5 must measure:
-1. the share of pages that time out at the default level, and
-2. marks and bold recall at medium vs high, page by page.
+killed** and re-paid under `retryCap`; **58% would raise a slow warning**.
+
+**The medium/lower premise is NOT established, and an earlier draft of this section
+stated the opposite.** That draft said "At `medium` or lower, none of the measured
+calls exceeded even the 40 s warning". The same gate's own timing run contradicts it:
+
+| Call | Level | Seconds | Over the 40 s warning? |
+|---|---|---:|---|
+| `time-med-p3` | medium | 22.062 | no |
+| `time-low-p3` | low | 25.903 | no |
+| **`time-med-bios-p2`** | **medium** | **40.943** | **YES** |
+
+A `medium` call **did** exceed the warning. The medium/low evidence is **three calls
+total** — two under, one over — which neither establishes nor refutes a rate. The
+60 s limit is therefore **assumed**, not demonstrated, at the level the app will
+actually run at. **Gate 5 must validate it**, not confirm it. The owner accepted the
+trade-off knowing this ([`decisions.md`](handoff/decisions.md) §15b.1); the contract
+records the uncertainty rather than softening it.
+
+Also corrected: the earlier "slowest sub-40 s call was 39.694 s" was wrong — 39.694 s
+is `bioq-diagram-lo-02` on **`asai/freemodel-5-kimi`**, a different model, and is not
+in the n=31 `gpt-6.1-sol` set at all. The correct figure inside that set is
+**36.974 s** (`gpt-high-bioq-diagram-lo-02`).
+
+Gate 5 must measure:
+1. the share of pages that time out at the default level, on a **real 30+ page scanned
+   paper**;
+2. marks and bold recall at medium vs high, page by page;
+3. **analysis and the open viewer together in one renderer** — both were measured
+   separately, and nothing has yet measured them interacting.
+
+### 7.1 Gate 5 plan — the measurements this contract defers
+
+Four things are **not** established by Gate 2 and are scheduled as Gate 5 work, each
+with the number Gate 2 could not produce:
+
+| # | Measurement | Why Gate 2 could not do it | Pass signal |
+|---|---|---|---|
+| 1 | **Timeout share** at the role's real thinking level, on a **real 30+ page scanned paper** | Gate 1 measured 31 calls on a handful of pages; the medium/low evidence is **3 calls**, one of which (40.943 s) already exceeded the 40 s warning | a measured timeout rate, and a decision to keep 60 s or move the default to medium |
+| 2 | **Marks and bold recall, medium vs high**, page by page | Gate 2 had 3 calls on 2 pages | recall at medium at least equal to high on the audited anchors |
+| 3 | **Analysis and the open viewer together, in one renderer** | §20 measured the analysis rasteriser with **no viewer open**; Phase 2 measured the viewer with **no analysis running** | combined peak RSS and no added timeouts, on real papers |
+| 4 | **A real 30+ page scanned paper end to end** | Gate 2 measured 29-page rasterisation and 31 model calls, never a whole paper through the pipeline | the Phase 3 deliverable: every mark-bearing sub-part boxed with correct section tags |
+
+Item 3 matters because the two memory measurements are separate: analysis peaks 346.7 MiB
+with nothing else open, and Phase 2's viewer sits at 324.9–328.0 MiB. **Nothing measured
+them at the same time**, and on a budget laptop that sum is the number that matters.
 
 **Overlay attribution correction.** The prompt of record requires "a separate
 instance-scoped layer **inside the existing page wrapper**"; it does **not** say "a
@@ -414,9 +456,9 @@ and every re-render. Recorded as hazard 8 in [`decisions.md`](handoff/decisions.
 | Step | Mechanism | Measurement |
 |---|---|---|
 | Rasterise | renderer, **separate** PDF.js instance, one page at a time (owner §4) | not re-measured here; Phase 2's renderer numbers stand |
-| Encode | `OffscreenCanvas.convertToBlob()` for an OffscreenCanvas, `HTMLCanvasElement.toBlob()` otherwise → `ArrayBuffer` | size at chosen res: **201–454 KiB** for question pages, **52–120 KiB** for scheme pages |
+| Encode | `OffscreenCanvas.convertToBlob()` for an OffscreenCanvas, `HTMLCanvasElement.toBlob()` otherwise → `ArrayBuffer` | size at chosen res (1600 px long edge, measured): real **question** pages **up to 875 208 B**; real **scheme** pages **up to 446 110 B**; heavily scanned pages reach **1 742 334 B** on the `40-scan` fixture (see §20.5) |
 | Transfer | one `ipcRenderer.invoke` with an `ArrayBuffer` (`Uint8Array` is structured-cloned, not copied per-field) | **6.4 ms** round trip at 700 KiB, **1.6 ms** at 225 KiB, **2.8 ms** at 460 KiB, measured in this step over the real bridge with `sandbox: true`, `contextIsolation: true`, `nodeIntegration: false` |
-| Cap | reject above `imageBytesCap` (1 500 000) **before** invoke | — |
+| Cap | above `imageBytesCap` (**3 000 000**) → re-render once at `imageBytesFallbackLongEdgePx` (**1024**), then `image_too_large` if still over (§15b.6) | max real render 875 208 B; synthetic scan 1 742 334 B |
 | Never | a filesystem path, a `Uint8Array` view of a shared buffer, or a canvas handle crosses IPC | — |
 
 **No sandbox weakening and no native module** is needed: the transfer is already
@@ -433,10 +475,15 @@ both on, and the transfer still completed. No `nodeIntegration`.
 
 ## 9. IPC channels and payload types (`src/shared`)
 
-New domain `analysis`. **11 invokable channels plus 1 new push channel**
-(`analysis:progress`) — 12 rows in the table below, of which one is the push. Existing
-`notify:push` stays the only other push. (The first draft said "12 invokable + 1 push",
-which double-counted the push; the audit found it.)
+New domain `analysis`. **13 invokable channels plus 1 push channel = 14 channels
+total**, which is the document-wide count: the **11** in the table below plus the
+**2** Harness-lifecycle channels specified in §16b (`analysis:harnessState`,
+`analysis:closeHarness`). Existing `notify:push` stays the only other push.
+
+*History of this count, since it has been wrong twice: the first draft said "12
+invokable + 1 push" and double-counted the push. The second draft fixed that table to
+11 + 1 but added two channels in §16b without updating the total, so the document
+claimed 12 while defining 14. **The number to implement is 13 invoke + 1 push.***
 
 ```ts
 // src/shared/analysis.ts (new) — types only, no runtime imports
@@ -522,10 +569,16 @@ Channels added to `IpcContract`:
 | `analysis:retryPage` | invoke | `{ subjectId, sessionId, runId, pageKey }` | `AnalysisRunSummary` |
 | `analysis:page` | invoke | `{ subjectId, sessionId, pageKey }` | `PageAnalysis` |
 | `analysis:unit` | invoke | `{ subjectId, sessionId, unitId }` | `QuestionUnit` |
-| `analysis:submitBitmap` | invoke | `{ subjectId, sessionId, runId, pageKey, bytes: ArrayBuffer, longEdgePx, sha256 }` | `{ accepted: true }` |
+| `analysis:submitBitmap` | invoke | `{ subjectId, sessionId, runId, pageKey, bytes: ArrayBuffer, longEdgePx, sha256 }` | `{ accepted: true } \| { accepted: false; code: "already_committed" \| "too_large" }` |
 | **`analysis:progress`** | **push (main → renderer)** | `AnalysisProgress` | — |
 | `session:removePdf` | invoke | `{ subjectId, sessionId, slot }` | `SessionSummary` |
 | `session:sha256` | invoke | `{ subjectId, sessionId }` | `{ question: string \| null; scheme: string \| null }` |
+| `analysis:harnessState` | invoke | `{ subjectId, sessionId }` | `{ open: boolean; since: string \| null; error: string \| null }` |
+| `analysis:closeHarness` | invoke | `{ subjectId, sessionId }` | `{ closed: boolean }` |
+
+**13 invoke + 1 push = 14.** The last two rows are specified in §16b (Harness
+lifecycle); they are listed here as well so this table is the single place a reader
+counts channels from.
 
 **Why `analysis:submitBitmap` exists at all:** main cannot rasterise (owner §4), so
 the renderer hands each page's bytes to main *per page*, keyed by run and page. Main
@@ -551,7 +604,8 @@ not_started ──confirm dialog [Start]──▶ running ──finish all ok─
                  │         └── fatal (no provider mid-run, storage) ──▶ blocked
                  └── blocked (prerequisite missing) ──▶ (Analyze disabled, reason shown)
 
-complete | complete_with_failures | stopped ──PDF removed/replaced or schema/role change──▶ stale
+complete | complete_with_failures | stopped ──PDF removed/replaced──▶ stale
+                 └──page range changed──▶ stale
 stale ──new analysis commits──▶ complete          (old run kept in `previous`)
 ```
 
@@ -565,6 +619,12 @@ stale ──new analysis commits──▶ complete          (old run kept in `pr
 | `stale` | red | **hidden** | "Analyze again" |
 | `blocked` | red | hidden | disabled, reason shown |
 
+**Schema and prompt edits are deliberately absent from this diagram.** They do **not**
+make an analysis stale (owner decision, [`decisions.md`](handoff/decisions.md) §15b.7):
+a schema edit re-runs the host normaliser locally on committed pages with **no model
+call**, and a prompt edit is shown per page through `promptHash` with a re-run banner.
+§10.2 defines staleness once.
+
 Never colour alone: every state carries an i18n tooltip and an `aria-label`, in
 **English and Bahasa Melayu**, from the shared language module. The module **already
 has** `analysis.status.notAnalysed`, `.inProgress`, `.complete`, `.stale`, `.failed`
@@ -572,30 +632,31 @@ and `analysis.openSessionScreen`; use those where their semantics match rather t
 inventing an `analysis.icon.*` family (the first draft claimed such keys existed —
 they do not). Genuinely new keys are added in Step 4.
 
-### 10.2 Staleness — sha256 of both PDFs
+### 10.2 Staleness — one definition (owner §15b.7)
 
-`AnalysisManifest` records `questionSha256` and `schemeSha256` **as copied into the
-session folder** at analysis start. Staleness is a pure comparison, recomputed on
-session open and after any remove/replace:
+`AnalysisManifest` records `questionSha256`, `schemeSha256` (as copied into the
+session folder) and `pageRanges`. Staleness is exactly one rule, recomputed on session
+open and after any remove/replace/range change:
 
 ```
 stale  ⟺  manifest.questionSha256 ≠ current question.pdf sha256
         ∨  manifest.schemeSha256   ≠ current scheme.pdf   sha256
-        ∨  manifest.pageRanges     ≠ current page selection      (owner §15b.3)
+        ∨  manifest.pageRanges     ≠ current page selection
 ```
 
-* Removing or replacing either PDF, **or changing the per-slot page range**, makes the
-  analysis stale (icon red, overlay hidden, **old data kept** until a new analysis
-  commits or the session is deleted).
-* Re-hashing 29+25 pages of PDF bytes is cheap (bytes, not renders) and is done on
-  the session screen open, not per scroll.
+**Nothing else makes an analysis stale.**
+
+| Change | Stale? | What happens instead |
+|---|---|---|
+| PDF replaced or removed | **Yes** | icon red, overlay hidden, **old data kept** until a new analysis commits or the session is deleted |
+| Per-slot page range changed | **Yes** | same |
+| **Schema edited** | **No** | re-run the **host normaliser locally on committed pages** — deterministic and idempotent (owner §1), **no model call, no re-payment**. Section tags are re-derived from the committed page text against the new schema. |
+| **Role prompt edited** | **No** | every page already records `promptHash`/`promptSource`, so the difference between pages is visible; a **banner** offers a re-run. The app never re-runs by itself. |
+
+* Re-hashing PDF bytes is cheap (bytes, not renders) and happens on session-screen
+  open, not per scroll.
 * **Old analyses are never deleted implicitly.** `analysis:rerun` creates a new
   `runId`; `previous` lists old runs. Deleting the session deletes all of them.
-* A role/schema edit does **not** make analysis stale — analysis output is
-  transcription, and the brief ties staleness to PDF sha256 only. A schema edit is
-  flagged separately at grading time. (Listed as an assumption in §12.)
-
----
 
 ## 11. Estimated-time display (Analyze screen)
 
@@ -754,12 +815,12 @@ export function matchSectionHeading(heading: string, schema: ParsedSchema): Sect
   `"Section A"`. No match → `null` → the caller tags `unspecified`.
 * No `"Bahagian"` literal appears in the interpreter; it exists only in schemas and
   test data.
-* **YAML dependency:** `yaml@2.8.1`, exact-pinned. Justification: it is the
-  maintained parser with a real spec-compliance suite and a documented
-  `parse` that throws with a line/column on invalid input, which is what the
-  "invalid YAML = toast + log" requirement needs. `js-yaml@4` is the alternative;
-  both are pure-JS with no native build. **Owner has not chosen** (decisions.md §16
-  lists it open) — this is a proposal, listed in §18.
+* **YAML dependency: decided — `yaml@2.8.1`, exact-pinned** (owner decision
+  [`decisions.md`](handoff/decisions.md) §15b.5). Registry-verified: version **2.8.1**
+  exists, licence **ISC**, **no dependencies**, 683.0 kB unpacked. ISC is permissive
+  and imposes no copyleft on an AGPLv3 work, so it is compatible with the owner's
+  distribution intent. It provides a `parse` that fails with line/column, which is what
+  "invalid YAML = toast + log" needs. **Installed in Step 3, not here.**
 
 **Non-SPM proof (Step 3):** a `part-i-ii.md` test fixture with
 `heading_pattern: ["Part I", "Part II"]` and no SPM concepts, asserted to parse and
@@ -784,7 +845,12 @@ to tag pages correctly.
 | `missing_pdf` | file absent | no | error | `analysis.blocked.missing_pdf` |
 | `invalid_schema` | YAML parse failed | no | error | `analysis.blocked.invalid_schema` |
 | `page_failed` | retries exhausted | no (manual retry) | warning | `analysis.page.failed` |
+| `image_too_large` | still over `imageBytesCap` after the one fallback re-render | **no** (terminal) | error | `analysis.page.image_too_large` |
+| `slow_endpoint` | a call passed `slowEndpointWarnMs` (40 s) but finished | no (warning only) | warning | `analysis.model.slow` |
 | `harness_fault` | `onReport` fired | no | error | `analysis.harness.fault` |
+| `harness_already_open` | storage held by another process (§16b) | no | error | `analysis.harness.already_open` |
+| `harness_close_failed` | `close()` rejected before a delete (§16b) | no | error | `analysis.harness.close_failed` |
+| `missing_role_prompt` | no bundled or user `agents/vision.md` (§16e) | no | error | `analysis.blocked.no_prompt` |
 
 Every one **must be assigned** an i18n key for the toast (`i18n.ts`, en + ms) in
 Step 3 — the analysis-specific error keys described here **do not exist yet**; the
@@ -827,7 +893,8 @@ failure Phase 2 already paid for.
 | Storage held by **another process** (stale lock) | `node:sqlite` errors → `harness_already_open` toast **and** log line; do **not** delete |
 | Re-open **after a crash** | allowed — the previous process is gone and never called `close()`; SQLite recovery is the whole point |
 
-**IPC.**
+**IPC.** Two invokable channels, also listed in §9's table so the document-wide count
+(13 invoke + 1 push) is countable in one place:
 
 | Channel | Request | Response |
 |---|---|---|
@@ -1067,26 +1134,28 @@ code above, and it satisfies the prompt: the overlay stays inside `div.pdf-page`
 
 ## 18. Decisions and remaining assumptions
 
-Five items an earlier draft listed here as assumptions are now **owner decisions**
+Seven items an earlier draft listed here as assumptions are now **owner decisions**
 in [`decisions.md`](handoff/decisions.md) §15b:
 
 | Was an assumption | Now |
 |---|---|
-| Timeout value | **Owner decision §15b.1** — 60 s hard, 40 s warning |
+| Timeout value | **Owner decision §15b.1** — 60 s hard, 40 s warning; medium safety unproven |
 | Estimate display | **Owner decision §15b.2** — p50–p95 before start, live pace after |
 | YAML dependency | **Owner decision §15b.5** — `yaml@2.8.1`, ISC, registry-verified |
 | Per-slot page range | **Owner decision §15b.3** — default all pages, validated, stale on change |
 | Confirm dialog | **Owner decision §15b.4** — one dialog before the first analysis |
+| Image size cap | **Owner decision §15b.6** — 3 000 000 B, one re-render at 1024, then `image_too_large` |
+| Staleness triggers | **Owner decision §15b.7** — one definition; schema/prompt edits are not stale |
 
 Still assumptions (mine, flagged, not owner decisions):
 
 1. **`low_confidence` threshold 0.80** gates a **warning**, never a retry. Measured
    page confidence 0.92–0.99 and block confidence 0.90–1.00, so 0.80 sits below every
    observed value. A UI/observability number, not a correctness gate.
-2. **Schema/role edits do not mark analysis stale.** Staleness is bound to PDF sha256
-   **and** the page selection (owner §15b.3). A schema edit changes *grading* (Phase
-   5). Each page still records `promptHash`/`modelId`/`renderSettings` (§2.1), so a
-   mid-run role edit is visible per page.
+2. **Schema/role edits do not mark analysis stale — owner-decided (§15b.7), not my
+   assumption.** Staleness is bound to PDF sha256 **and** the page selection. A schema
+   edit re-runs the host normaliser locally on committed pages (no model call); a
+   prompt edit is visible per page through `promptHash` and offers a re-run banner.
 3. **Shared stimulus:** linked by `stimulusRefs` and outside every sub-part box unless
    specific to that sub-part (the brief's stated assumption, carried unchanged).
 4. **One Harness per open session, opened on session selection**, closed on switch and
@@ -1099,9 +1168,12 @@ Still assumptions (mine, flagged, not owner decisions):
    supersedes v4.2/§10's "initialise at session creation" for the *start* of work:
    the dialog's [Start analysis] begins it; [Not now] leaves the session red with
    Analyze available.
-7. **`imageBytesCap` is knowingly too low for true full-page scans** (§20.5). Left
-   unchanged pending an owner decision, because changing a config value is not this
-   gate's remit.
+7. **`imageBytesCap` is now owner-decided at 3 000 000 B** with one fallback re-render
+   at 1024 px, then a visible `image_too_large` error (§15b.6, §20.5). No provider
+   per-image limit is discoverable, so the local cap is the only enforced one.
+8. **Schema and prompt edits are not staleness triggers** (owner §15b.7). §10.2 states
+   the single definition; the schema case re-runs the host normaliser locally with no
+   model call, and the prompt case is visible per page via `promptHash`.
 
 ## 19. Validation
 
@@ -1194,14 +1266,27 @@ not the visible viewer:
 | Sejarah **K1/K2 scheme** (scanned) | 25 | 250.8 MiB | **316.3 MiB** | 316.3 MiB | +65.5 MiB | 108.3 MiB |
 
 Per-page samples on the largest paper (every 10 pages): 341.7 → 346.7 → **268.5** MiB.
-RSS comes **back down**, so the rasteriser is bounded on real material.
+
+**Return behaviour, stated exactly as measured: two of the four real papers return
+memory and two do not.** Biologi question returns 346.7 → 268.5 MiB and Biologi scheme
+returns 187.5 → 163.9 MiB; **Sejarah question (246.1 → 246.1) and Sejarah K1/K2 scheme
+(316.3 → 316.3) stay at peak**. An earlier draft generalised "RSS comes back down"
+from the one paper whose samples were printed. The accurate claim is: the rasteriser's
+peak is bounded on real material, and **half the measured papers retain their peak**
+rather than releasing it.
 
 ### 20.3 Against Phase 2's band
 
 Phase 2's cleaned steady state was **324.9 → 328.0 MiB** for the *visible viewer* under
-a 40-page fixture. The analysis rasteriser peaks **346.7 MiB** on the largest real paper
-— within **18.7 MiB (5.8%)** of that band, while doing a different and cheaper job: one
-page at a time, no virtualised scroll, no second viewer.
+a 40-page fixture, over a **10-pass** run. The analysis rasteriser peaks **346.7 MiB**
+on the largest real paper, **+18.7 MiB (+5.8%)** above the top of that band.
+
+**This is a reference point, not a threshold.** §4A.11 records that the owner dropped
+the memory target and that no figure is a pass/fail bound; the comparison is here
+because a reader will otherwise make it unstated. The two measurements are also **not
+like-for-like**: Phase 2's is a cleaned 10-pass figure with a forced cleanup between
+passes, while §20.2 is a **single run** per configuration with no leak test. Different
+workload too — one page at a time, no virtualised scroll, no second viewer.
 
 ### 20.4 The 40-page fixtures — and the one result that is not bounded
 
@@ -1232,33 +1317,42 @@ returns to 268.5 MiB. The software-path growth is recorded because it is a real
 software-rendering cost, in the same spirit as Phase 2 leaving its software p95 open.
 
 **No target is asserted.** The owner dropped the 500 MiB figure (§4A.11); none is
-reintroduced.
+reintroduced, and §20.3's band comparison is labelled as a reference rather than a
+bound.
 
-### 20.5 A config consequence: `imageBytesCap` is too low for true scans
+### 20.5 Why `imageBytesCap` is 3 000 000 B
 
-PNG sizes at 1600 px long edge, measured:
+Measured PNG sizes at 1600 px long edge:
 
-| Source | Max encoded page | Pages over 1 500 000 B |
-|---|---:|---:|
-| Biologi question (real) | 875 208 B | 0 |
-| Sejarah K1/K2 scheme (real) | 446 110 B | 0 |
-| Biologi scheme (real) | 217 226 B | 0 |
-| `40-text.pdf` | 32 603 B | 0 |
-| **`40-scan.pdf`** (synthetic full-page scans) | **1 742 334 B** | **all** |
+| Source | Max encoded page | vs 3 000 000 cap |
+|---|---:|---|
+| Biologi question (real) | 875 208 B | 3.43× headroom |
+| Sejarah K1/K2 scheme (real) | 446 110 B | 6.72× headroom |
+| Biologi scheme (real) | 217 226 B | 13.81× headroom |
+| `40-text.pdf` | 32 603 B | 92× headroom |
+| `40-scan.pdf` (synthetic full-page scans) | 1 742 334 B | 1.72× headroom |
 
-A 1 500 000 B hard cap would **reject every page** of a paper shaped like `40-scan` —
-the shape of a poorly scanned real paper. Step 3 must raise the cap above the largest
-legitimate render or make it resolution-aware. Left as a contract value pending an
-owner decision, because changing a config number is not this gate's remit.
+The earlier contract value of **1 500 000 B** would have **rejected every page** of a
+paper shaped like `40-scan` — the shape of a poorly scanned real paper. The owner set
+**3 000 000 B, fixed** ([`decisions.md`](handoff/decisions.md) §15b.6), which clears
+the largest measured real render by **3.43×** and the largest synthetic scan by
+**1.72×**. Over-cap pages get **one** re-render at 1024 px long edge; if still over,
+the page settles as the visible error **`image_too_large`** — never a silent skip and
+never a third attempt.
 
----
+**Provider per-image limit checked: none discoverable.** The configured provider's
+`GET /models` returns no per-image byte limit for `asai/gpt-6.1-sol`
+(`contextLength: 1050000`, `inputModalities: ["text","image","file"]`,
+`reportedThinkingLevelMap: null`), and `DiscoveredModel` has no field for one. The
+local cap is the only enforced limit; a provider-side rejection would surface as
+`server_error`/`bad_response`, not as a guessed size.
 
 ## 21. What this gate did NOT do (plain list)
 
 * **No feature code.** No Harness in `src/`, no analysis pipeline, no schema parser,
   no IPC implementation, no overlay, no session screen, no explorer icon, no confirm
   dialog. Everything above is a contract for Steps 3–5.
-* **`src/` was not touched at all in this fix gate** — including `src/shared`, so
+* **`src/` was not touched at all in either fix gate** — including `src/shared`, so
   "payload types in `src/shared`" remains a Markdown design, not code.
 * **`roleOverrides` not implemented** (§14 specifies it; nothing exists in code).
 * **`resources/schemas/*.md` are still 0 bytes** and `resources/agents/` still does not
@@ -1279,11 +1373,16 @@ owner decision, because changing a config number is not this gate's remit.
   exist yet. Step 5 repeats it with the real pipeline.
 * **Memory is one run per fixture.** No 10-pass leak test as in Phase 2. The two-sweep
   runs were to diagnose the software-path growth, not to certify a leak bound.
-* **`imageBytesCap` is known too low for true scans** (§20.5) and is left unchanged as a
-  contract value pending the owner's decision.
+* **`imageBytesCap` is now decided (3 000 000 B) but the fallback path is unbuilt and
+  unexercised.** No page has ever rendered over 3 000 000 B in any measurement, so the
+  one-shot re-render at 1024 px and the `image_too_large` terminal error are
+  **specified, never triggered**. Step 5 should construct a page that exceeds the cap to
+  prove the path, rather than assuming it works.
 * **`timeoutMs` was changed by owner decision, not by measurement preference.** The
-  60 s cap will kill 29% of the measured `high`-thinking calls (§7). Accepted, stated,
-  and to be measured at Gate 5 — not re-litigated here.
+  60 s cap will kill 29% of the measured `high`-thinking calls. **The medium-safety
+  premise is unproven**: one measured `medium` call was 40.943 s, above the 40 s warning,
+  and the medium/low sample is 3 calls (§7). To be validated at Gate 5, not re-litigated
+  here.
 * **Windows PDF-handle/EBUSY behaviour untested**; §16b says so explicitly.
 * **The EBUSY deletion test is specified, not run** — it needs the Harness (Step 3/5).
 * **Pairing verification and drift flagging are contracted, not built.**
@@ -1300,13 +1399,21 @@ owner decision, because changing a config number is not this gate's remit.
 
 ## 22. Files changed in this gate
 
-* `docs/phase3-contract.md` — corrected and extended: §0, §1, §2.1 (full field list),
-  §2.3 (compile fix), §6 (timeout), §7 (latency/attribution), §8, §9 (channel count),
-  §10 (staleness, i18n), §11 (estimate), §12 (zoom reference), §16 (i18n tense),
-  §16b–16g (new), §17, §18, §19 (validation + compile proof), §20 (memory), §21–22.
-* `docs/handoff/decisions.md` — status line, commit hashes, new §15b (five owner
-  decisions).
-* `docs/handoff/gate-2-report.md` — evidence for this fix gate.
+* `docs/phase3-contract.md` — corrected: §6 (timeout premise + `imageBytesCap` 3 000 000 B
+  + `imageBytesFallbackLongEdgePx`), §7 (medium-safety correction, 39.694 s→36.974 s,
+  new §7.1 Gate 5 plan), §8 (encode sizes + cap path), §9 (13 invoke + 1 push, both
+  lifecycle channels listed), §10.1 (diagram: PDF/range only), §10.2 (single definition,
+  schema/prompt rows), §15 (YAML decided), §18 (seven decisions, cap and staleness
+  moved), §20.2 (return behaviour: 2 of 4 flat), §20.3 (reference not threshold,
+  not like-for-like), §20.5 (`imageBytesCap` now decided, provider limit checked),
+  §21, §22.
+* `master-spec.md` — **v4.5 → v4.6**: changelog entry, §4A.19 (six Gate 2 clauses that
+  amend the spec + the `defineDoc` conflict), §7 initial-analysis paragraph amended for
+  the confirm dialog.
+* `docs/handoff/decisions.md` — §15b.1 premise corrected; new §15b.6 (`imageBytesCap`)
+  and §15b.7 (one staleness definition); §16 rewritten to stop contradicting §15b.
+* `docs/handoff/gate-2-report.md` — round-2 evidence, self-check table, corrected
+  attribution of the "15 of 31" error.
+* `docs/handoff/audit-gate-2-round2.md` — the audit being answered (unchanged).
 * `docs/phase3-progress.md` — Step 2 row and section.
-* `tmp/spike2/**` — throwaway spikes (memory probe, compile checks, text-run scan),
-  gitignored, not committed.
+* `tmp/spike2/**` — throwaway spikes, gitignored, not committed.

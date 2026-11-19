@@ -385,14 +385,30 @@ Gate 1 image calls for `asai/gpt-6.1-sol`:
 | **> 40 s** | **18 of 31** (58%) | 18 of 18 |
 | **> 60 s** | **9 of 31** (29%) | 9 of 9 |
 
-Every call above 40 s was a `high`-thinking call; no `medium`, `low` or `off` call in
-the record exceeded 40 s. The setting therefore **presumes the vision role runs at
-medium or lower**. At `high`, 9 of 31 calls (29%) would have been killed by the hard
-limit and re-paid under the retry cap.
+Every call above 40 s in that 31-call set was a `high`-thinking call. The slowest
+**sub-40 s** call inside that same set is **36.974 s**.
+
+**The premise is only partly evidenced, and must not be overstated.** The
+`medium`/`low` evidence is **three calls**, not a distribution:
+
+| Call | Level | Seconds | Over the 40 s warning? |
+|---|---|---:|---|
+| `time-med-p3` | medium | 22.062 | no |
+| `time-low-p3` | low | 25.903 | no |
+| **`time-med-bios-p2`** | **medium** | **40.943** | **YES** |
+
+So a `medium` call **did** exceed the 40 s warning (40.943 s). The 60 s cap therefore
+**presumes** medium-or-lower and is **not proven safe at medium**: at `high`, 9 of 31
+calls would be killed and re-paid; at medium, one of the three measured calls tripped
+the warning and none reached 60 s, but n=3 cannot establish a rate. **The 60 s limit
+is to be validated at Gate 5**, not asserted here.
 
 **Gate 5 must measure** (added to the Gate 5 plan):
-1. the **share of pages that time out** at the default thinking level, and
-2. **marks and bold recall at medium vs high**, page by page, on the real papers.
+1. the **share of pages that time out** at the default thinking level, on a real
+   30+ page scanned paper;
+2. **marks and bold recall at medium vs high**, page by page, on the real papers;
+3. **analysis and the open viewer running together in one renderer** (memory and
+   timeout interaction), since both previously measured in isolation only.
 
 This supersedes the 600 s value in contract §6. The earlier justification (6.8× the
 observed 88.771 s maximum) is retained as the reason the old number existed, not as
@@ -462,19 +478,79 @@ Registry confirmed before adoption:
 `yaml` is **not installed yet**; it is added in Step 3, exact-pinned, when the
 parser is written. `js-yaml@4` was the alternative and is no longer needed.
 
+### 15b.6 `imageBytesCap` = 3 000 000 B, with one re-render, then a visible error
+
+**Decision (owner).** The per-page image cap is **3 000 000 B, fixed**.
+
+| Situation | Behaviour |
+|---|---|
+| Render ≤ 3 000 000 B | send as-is |
+| Render > 3 000 000 B | **re-render once** at a lower long edge (the lower value lives in the config module and is justified there) |
+| Still > 3 000 000 B after that one re-render | the page settles as a **visible error `image_too_large`** — no third attempt, no silent skip |
+
+**Why 3 000 000 and not 1 500 000.** The measured real-page maximum is **875 208 B**
+(Biologi question paper at 1600 px long edge), so 3 000 000 is **3.43×** the largest
+real render — real headroom, not a squeeze. The previous 1 500 000 cap would have
+rejected pages of a heavily scanned paper, which render up to **1 742 334 B** in the
+`40-scan` fixture; 3 000 000 clears that by **1.72×**.
+
+**Provider per-image limit: checked, and none is reported.** The configured provider
+(`serveras.click/v1`, id `786b1d2b…`) exposes `GET /models`, and the discovered model
+records for `asai/gpt-6.1-sol` carry `contextLength: 1050000`, `inputModalities:
+["text","image","file"]` and **no per-image byte limit field**. `DiscoveredModel` in
+`src/shared/types.ts` has no field for one either. So the app cannot discover a
+provider cap and must not invent one: the local 3 000 000 B cap is the only enforced
+limit, and if a provider later rejects an image the taxonomy code is
+`server_error`/`bad_response`, not a guessed size.
+
+### 15b.7 Staleness has exactly ONE definition
+
+**Decision (owner).** There is one rule, stated once:
+
+```
+stale  ⟺  a PDF was replaced or removed
+        ∨  the per-slot page range changed
+```
+
+Nothing else makes an analysis stale.
+
+| Change | Stale? | What happens instead |
+|---|---|---|
+| **PDF replaced or removed** | **Yes** | icon red, overlay hidden, old data kept until a new analysis commits |
+| **Per-slot page range changed** | **Yes** | same |
+| **Schema edited** | **No** | re-run the **host normaliser locally on committed pages** — deterministic, idempotent, **no model call**, no re-payment. Section tags are re-derived from the new schema and the committed page text. |
+| **Role prompt edited** | **No** | each committed page already records its own `promptHash` and `promptSource`, so the difference between pages is visible; a **banner** offers a re-run. The app never re-runs by itself. |
+
+This supersedes the earlier wording in contract §10.1 that listed "schema/role change"
+as a staleness trigger, which contradicted §10.2, and the earlier "schema edit is
+flagged at grading time" note, which was vaguer than the owner's decision.
+
 ---
 
 ## 16. What this handoff does *not* decide
 
-- Rasterisation resolution, concurrency, timeout, retry cap, backoff, image size cap,
-  low-confidence threshold — all live in the ONE config module (Gate 2), each
-  justified.
-- Analysis status state machine details and staleness detection (Gate 2), beyond
-  "failed pages are visible and re-runnable" (§3).
-- Whether a session's Harness opens on selection or on first analysis (Gate 2).
-- Cost estimation: only when the endpoint reports pricing; never invented. All
-  Gate 1 calls reported no cost.
-- Which YAML dependency (Gate 2; `yaml` vs `js-yaml`, exact-pinned, justified).
+Items this section used to list as undecided have since been decided in §15b; they
+are removed here rather than left contradicting it.
+
+**Now decided, see §15b:** timeout and slow warning (§15b.1) · estimate display
+(§15b.2) · page selection and K1 scope (§15b.3) · confirm dialog (§15b.4) · **YAML
+dependency — decided: `yaml@2.8.1`, exact-pinned** (§15b.5) · **image size cap —
+decided: 3 000 000 B with one re-render then `image_too_large`** (§15b.6) ·
+**staleness — one definition** (§15b.7) · whether a session's Harness opens on
+selection (decided: on session selection, closed before delete — contract §16b).
+
+**Still not decided here (they are mine to justify in the config module, not owner
+choices):** rasterisation resolution, concurrency, retry cap, backoff base/cap,
+low-confidence threshold, `digitalTextRunMin`, restart cap. Each carries a measured
+justification in contract §6.
+
+**Still genuinely open:**
+
+- **Cost estimation** beyond "only when the endpoint reports pricing, never
+  invented". All Gate 1 calls reported no cost, so the UI shows "cost unknown".
+- **The real analysis timeout rate.** The 60 s limit is to be validated at Gate 5;
+  the medium/low evidence is three calls (§15b.1).
+- **Whether `yaml` is installed.** Decided and registry-verified, installed in Step 3.
 
 ## 17. Known hazards carried into Gate 2
 

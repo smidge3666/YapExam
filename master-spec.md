@@ -4,7 +4,7 @@ Here is the rewritten spec sheet. It switches the desktop shell to **Electron** 
 
 # SPM Harness — Master Spec Sheet
 
-**Version:** 4.5 · **Status:** Phase 3 in progress; Phase 2 awaiting owner manual gate · **Audience:** Coding agents + human owner
+**Version:** 4.6 · **Status:** Phase 3 in progress; Phase 2 awaiting owner manual gate · **Audience:** Coding agents + human owner
 **Changelog vs 2.0:** Desktop shell changed from Tauri to Electron; Pi Durable adopted as the durable execution base; orchestrator reframed as a Pi Durable Harness configuration; voice path aligned to `pi-listen` (Deepgram); grading aligned to Pi's native Judge API; explicit pinning policy for the experimental Pi Durable API.
 **Changelog vs 3.0:** §4A added — package facts verified against `@earendil-works/pi-durable@1.5.2` during the Phase 1 spike, with every spec/package conflict recorded and the spec amended to match. Affected: §4 (storage + grading rows), §8 (Electron import note), §14 (Judge API), §20 (secret storage), §22 (rules 6 and 18). Details and evidence in `docs/pi-durable-recovery.md`.
 **Changelog vs 3.1:** Phase 1 shell revised to a pure file explorer. Subjects/sessions are writable local folders without providers; Providers moved behind the sidebar Settings gear; product name changed to SPM Harness; decorative gradient removed in favor of editable appearance tokens. Settings now keeps one persistent navigation bar for Appearance, Providers, and Models; Team is not included. Thinking configuration is model-specific, with reported or custom modes.
@@ -12,6 +12,24 @@ Here is the rewritten spec sheet. It switches the desktop shell to **Electron** 
 **Changelog vs 3.3:** Phase 2 pins `pdfjs-dist@6.5.438` and records its core-API signatures in §4A.8; records the session-scoped `question://` HTTP Range transport and exact CSP additions in §4A.9; implements and measures the virtualized question-paper viewer. Automated gate passed except the documented software-rendering frame-p95 target; human hardware review remains.
 **Changelog vs 3.4:** At the owner’s direction, Phase 2 now includes the lazily mounted marking-scheme side viewer and optional additive proportional scroll sync. Filename-based question/scheme guessing and warnings are removed because import slots are explicit. These items were previously assigned to Phase 6 or out of scope; this entry resolves that conflict before implementation.
 **Changelog vs 3.5:** Proportional scroll synchronization was removed at the owner’s direction. The question and marking-scheme viewers remain independent and independently scrollable; the lazy scheme panel and resizable persisted width remain. Phase 2 UI hardening adds persisted viewer margin (0–300px, default 48px), dark application scrollbars, dynamic shell sizing, settings exit/navigation, and bounded settings/model scrolling.
+**Changelog vs 4.5 (Gate 2 contract decisions):** Owner decisions taken during the Gate 2
+contract, recorded here before any code relies on them (rule 19). **§7's Session-creation
+initialisation is amended:** analysis no longer begins unconditionally at session creation.
+One confirm dialog now precedes the first analysis, showing the selected page counts, the
+p50–p95 time range, the effective vision model and a cost line ("cost unknown" when the
+provider reports no pricing), with **[Start analysis]** and **[Not now]**; [Not now] keeps
+the session with a red icon and Analyze available. This supersedes v4.2's "a separate
+initial Start/Analyze click is no longer required" for the *start* of work only — v4.2's
+"do not pay to re-analyse on every open" and all Stop/resume, immutable-page and explicit
+re-run rules stand. Also recorded: a **60 s hard per-call timeout with a 40 s slow-endpoint
+warning** (§4A.19), a **3 000 000 B per-page image cap** with one fallback re-render at
+1024 px long edge then a visible `image_too_large` page error, **one definition of analysis
+staleness** (PDF replaced/removed or page-range change; schema edits re-run the host
+normaliser locally with no model call; prompt edits are shown per page via `promptHash`),
+per-slot page ranges with **K1 unsupported**, and the YAML dependency `yaml@2.8.1` (ISC).
+Evidence: `docs/phase3-contract.md`, `docs/handoff/decisions.md` §15b,
+`docs/handoff/gate-2-report.md`.
+
 **Changelog vs 4.4 (Gate 1 pass + handoff decisions):** Gate 1 passes. Normative additions:
 both analysis paths normalise into one shape, with PDF-native ID-only structure normalised by a
 single shared host step (§4A.17); `heading_pattern` is line-wise so a bilingual heading matches a
@@ -475,6 +493,28 @@ several alphabetic units, and model-delivery reliability (an earlier round retur
 10 of 18 empty HTTP-200 responses). Gate 1 proves the *contract and per-page
 behaviour on samples*; §5 of the Phase 3 brief is the measurement gate.
 
+### 4A.19 Gate 2 contract decisions that amend this spec
+
+Recorded before implementation (rule 19). Full contract: `docs/phase3-contract.md`;
+owner decisions: `docs/handoff/decisions.md` §15b.
+
+| Spec clause | Was | Now | Why |
+|---|---|---|---|
+| §7 "Initial PDF analysis (v4.2)" | "A separate initial Start/Analyze click is no longer required." | **One confirm dialog precedes the first analysis** — selected page counts, p50–p95 time range, model name, cost line (`cost unknown` when unreported), **[Start analysis]** / **[Not now]** | Owner decision §15b.4. The dialog exists because analysis *may cost money* and the user must see the scope before paying. [Not now] leaves the session red with Analyze available. All other v4.2 rules (no re-analysis on every open, Stop/resume, immutable pages, explicit re-run) are unchanged. |
+| §9 / §21 (implicit) | no per-call ceiling | **60 s hard timeout, 40 s slow warning** | Owner decision §15b.1. Measured: 9 of 31 Gate 1 calls exceeded 60 s and 18 of 31 exceeded 40 s, all at `high` thinking. A `medium` call at 40.943 s also exceeded the warning, so the medium-safety premise is **assumed, not demonstrated** — the limit is to be validated at Gate 5. |
+| §9 rasterisation (§4A.17) | no image size cap | **3 000 000 B per page**, one fallback re-render at **1024 px** long edge, then a visible **`image_too_large`** page error | Owner decision §15b.6. Largest real render measured 875 208 B (3.43× headroom); a heavily scanned page reaches 1 742 334 B (1.72× headroom). The configured provider exposes no per-image limit, so this local cap is the only enforced one. |
+| §7 / §9 staleness | implied PDF-hash staleness, schema/role edits ambiguous | **One definition:** stale ⟺ PDF replaced/removed ∨ page range changed. **Schema edit** → re-run the host normaliser locally on committed pages, **no model call**. **Prompt edit** → not stale; per-page `promptHash` plus a re-run banner. | Owner decision §15b.7. Removes a real contradiction between the earlier state diagram and its prose. |
+| §7 session settings | none | **Per-slot "pages to analyse"** (`5-12, 14`), default all pages, stored in the session manifest; out-of-range pages never rasterised or sent; **K1 unsupported and skipped** | Owner decision §15b.3. Lets the owner analyse a page subset (the Sejarah K1/K2 combined scheme) without inventing K1 detection. |
+| §4 / §16 dependencies | YAML library unspecified | **`yaml@2.8.1`, exact-pinned** (ISC, no dependencies, registry-verified) | Owner decision §15b.5. ISC imposes no copyleft on this AGPLv3-distributed work. Installed in Step 3. |
+
+**Conflict recorded, not silently resolved:** the Phase 3 prompt's step-2 instruction
+"every Document declares scope, history, fork, checkpointWhen explicitly" **cannot** be
+satisfied as written. The installed `@earendil-works/pi-durable@1.5.2` types make
+`history`/`fork` **`never`** for `scope: "session"`, so two of the four Documents legally
+have no such fields; `initial()` is also mandatory and was missing from an earlier draft.
+The contract records the real declarations, their reasons, and a compile proof rather
+than declaring impossible fields.
+
 ---
 
 ## 5. High-Level Architecture
@@ -618,10 +658,16 @@ The product name shown in the shell is **SPM Harness**. Do not show the old
 
 **Session creation:** the user creates a session from the selected subject folder and imports **two PDFs through two separate, explicit slots** — one for the question paper, one for the answer scheme. The user chooses which file goes in which slot; the app never infers the assignment from filenames. The main process copies each chosen file into the session folder. A single "choose both" picker is not offered, because a user who picks the scheme first would silently get the wrong file in the wrong slot.
 
-**Initial PDF analysis (owner amendment, v4.2):** After both session copies and the
-manifest have been committed during new-session creation, initialize/read both the question
-and scheme PDFs using the configured vision role and hybrid per-page path. A separate initial
-Start/Analyze click is no longer required. This is initialization only, not Formatter/Grader/
+**Initial PDF analysis (owner amendment, v4.2; start gate amended in v4.6, §4A.19):**
+After both session copies and the manifest have been committed during new-session creation,
+initialize/read both the question and scheme PDFs using the configured vision role and
+hybrid per-page path. **v4.6 amendment:** a **confirm dialog** now precedes the first
+analysis — selected page counts, p50–p95 time range, model name, cost line
+(`cost unknown` when the provider reports no pricing), with **[Start analysis]** and
+**[Not now]**. [Not now] keeps the session with a red status icon and Analyze available.
+Analysis still never starts on every open, and Stop/resume, immutable committed pages and
+explicit re-run are unchanged. The dialog shows scope before money is spent; it is not an
+extra click for its own sake. This is initialization only, not Formatter/Grader/
 Checker execution. Keep progress, Stop/resume, immutable committed pages and explicit re-run
 controls. Session creation/import still succeeds without model prerequisites; show a pending/
 blocked initialization reason instead of silently skipping work or choosing a model. Replacing
