@@ -15,7 +15,7 @@ Prompt of record: [`docs/phase3-prompt.md`](phase3-prompt.md)
 | ---- | ----------- | ------ | ------ | -------------- |
 | 0 | Pre-flight: spec/doc/localStorage hygiene | ✅ done | `d59e624` | — |
 | 1 | Probe: hybrid analysis go/no-go | ✅ **PASS** | `fea79a5` | Residual risks listed in report; 1024 null did not reproduce |
-| 2 | Spike + contract (Durable facts, IPC, config) | ✅ **contract fixed (round 2)** — awaiting approval | `fdac9b1` · `c035058` · `a956281` · `5001acc` · round-2 commit | 60 s cap medium-safety to be validated at Gate 5 (§7.1) |
+| 2 | Spike + contract (Durable facts, IPC, config) | ✅ **contract fixed (round 2)** — awaiting approval | `fdac9b1` · `c035058` · `a956281` · `5001acc` · `97f953f` | 60 s cap medium-safety to be validated at Gate 5 (§7.1) |
 | 3 | Build (harness, analysis, schema parser) | ⬜ not started | — | — |
 | 4 | UI (session screen, icon, overlay) | ⬜ not started | — | — |
 | 5 | Measure (gate) | ⬜ not started | — | — |

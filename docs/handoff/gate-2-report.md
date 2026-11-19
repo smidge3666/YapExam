@@ -317,7 +317,7 @@ fdac9b1  docs: phase3 step 2 contract (spike, durable facts, ipc, config)
 c035058  docs: gate 2 fix — owner decisions, audit corrections, memory measurement
 a956281  docs: record gate 2 fix commit hash
 5001acc  docs: note gate 2 hash-bookkeeping commit in progress
-<this>   docs: gate 2 fix 2 — owner decisions, staleness, cap, spec v4.6
+97f953f  docs: gate 2 fix 2 — owner decisions, staleness, image cap, spec v4.6
 ```
 
 The earlier history contains a self-correction: `3990f03` recorded `ece6742`, a hash
