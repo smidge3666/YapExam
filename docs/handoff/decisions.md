@@ -385,3 +385,16 @@ exact scheme transcript, so it is not a drop-in for this phase.
 5. The native path is proven only through a throwaway Python normaliser (§1).
 6. `<u>` recall in scheme bodies is unmeasured (§0).
 7. No progress-streaming IPC exists; `notify:push` is the only main→renderer push.
+8. **The overlay must be a sibling of `canvasHost`, never a child.** The host exists
+   in the DOM as `div.pdf-page-inner` inside `div.pdf-page`, and
+   `src/app/renderer/pdf/controller.ts` calls `record.canvasHost.replaceChildren()`
+   in **two** places: `#render` (line 395, every paint) and `#release` (line 508,
+   every scroll release). `#release` additionally zeroes `canvas.width/height` and
+   removes the element. Anything appended *inside* `canvasHost` is therefore
+   destroyed on every page release and every re-render — the overlay would vanish
+   exactly when the user scrolls back to a page, and any leaked box nodes would be
+   unreachable rather than collected. The overlay layer must be a child of
+   `div.pdf-page` alongside `div.pdf-page-inner`, owned by the controller instance
+   that created it, and removed with the page wrapper. Confirmed by reading the
+   installed renderer, not inferred. Recorded in
+   [`docs/phase3-contract.md`](../phase3-contract.md) §12.

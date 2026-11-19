@@ -1,10 +1,11 @@
 # Phase 3 — Progress
 
-**Status:** Step 0 complete · **Gate 1 PASSED** · Step 2 not started (awaiting owner go-ahead)
+**Status:** Step 0 complete · **Gate 1 PASSED** · **Step 2 contract produced — awaiting owner approval**
 **Branch:** `main` · working tree clean after this commit
 **Spec version read:** v4.5 (Gate 1 pass, output contract, classify()/pi-listen findings)
 **Owner decisions of record:** [`handoff/decisions.md`](handoff/decisions.md) — all chat decisions consolidated
 **Gate 1 report:** [`phase3-gate1-report.md`](phase3-gate1-report.md)
+**Gate 2 contract:** [`phase3-contract.md`](phase3-contract.md) · report [`handoff/gate-2-report.md`](handoff/gate-2-report.md)
 
 Prompt of record: [`docs/phase3-prompt.md`](phase3-prompt.md)
 
@@ -14,7 +15,7 @@ Prompt of record: [`docs/phase3-prompt.md`](phase3-prompt.md)
 | ---- | ----------- | ------ | ------ | -------------- |
 | 0 | Pre-flight: spec/doc/localStorage hygiene | ✅ done | `d59e624` | — |
 | 1 | Probe: hybrid analysis go/no-go | ✅ **PASS** | `fea79a5` | Residual risks listed in report; 1024 null did not reproduce |
-| 2 | Spike + contract (Durable facts, IPC, config) | ⬜ not started | — | Awaiting owner go-ahead |
+| 2 | Spike + contract (Durable facts, IPC, config) | ✅ **contract produced** — awaiting approval | see gate-2 commit | 2 owner questions: 600 s timeout, and p50 vs p50–p95 estimate |
 | 3 | Build (harness, analysis, schema parser) | ⬜ not started | — | — |
 | 4 | UI (session screen, icon, overlay) | ⬜ not started | — | — |
 | 5 | Measure (gate) | ⬜ not started | — | — |
@@ -147,24 +148,88 @@ accepted or guessed**, per the brief's structured-output rule. No marker or box
 unusability was found; this is a validation/retry-policy question, not a
 new-model question.
 
-## Next — Step 2 (Gate 2): spike + contract. Not started.
+## Step 2 — CONTRACT PRODUCED (awaiting owner approval)
 
-Owner go-ahead required before any Step 2 work. Planned scope, in order:
+Contract: [`phase3-contract.md`](phase3-contract.md). Evidence:
+[`handoff/gate-2-report.md`](handoff/gate-2-report.md). Hazard 8 added to
+`handoff/decisions.md` §17. **No feature code was written**; throwaway spikes are
+in gitignored `tmp/spike2/`; `src/` unmodified.
 
-1. **Spike** (throwaway, no app features): `Harness.open` lifecycle over a real
-   SQLite file; one checkpointed Task unit **per page**; open/close on switch and
-   before delete; double-open guard.
-2. **Contract to show the owner**: every `defineDoc` declaration (`scope`, `history`,
-   `fork`, `checkpointWhen`) with its reason; the model-call path using pinned pi-ai
-   with host-held keys; how a page bitmap gets from the renderer to main (measured)
-   and the ONE config module (resolution, concurrency, timeout, retry cap, backoff,
-   image cap, low-confidence threshold — each justified); IPC channels and payload
-   types in `src/shared`; the schema-parser interface; structured-output validation
-   with null-marks-as-page-error; the error taxonomy (each = toast AND log line);
-   analysis status states and staleness.
-3. Decisions still open at Step 2 (see `handoff/decisions.md` §16): YAML dependency,
-   rasterisation resolution/memory budget, status-state machine details, when a
-   session's Harness opens.
+### What the contract contains
+
+- **Four Documents** with all declarations and reasons: `PageAnalysis` (session,
+  family, `checkpointWhen: ()=>true` — a committed page is immutable),
+  `RunState` (conversation, `latest`, `initial`, base every 64 deltas),
+  `AnalysisManifest` (session, `latest`, `current`, base always), `QuestionUnit`
+  (session, family, base always). A session-scoped doc **cannot** declare
+  `history`/`fork` — they are typed `never`.
+- **One checkpointed Task per page** (`pick → call → validate → commit`).
+- **Model-call path:** main calls pinned `pi-ai@1.5.2` directly inside the Task,
+  with `createProvider({baseUrl, auth:{apiKey:{resolve}}})` and a key held only in
+  main. No HTTP adapter branch was needed. Replay bounded by the Task boundary
+  (no idempotency key exists in the protocol).
+- **Page data → main:** renderer rasterises (owner §4), one page at a time; bytes
+  over IPC with a pre-invoke size cap. **No sandbox weakening, no native module.**
+- **ONE config module** with 11 keys, each justified by a measured number.
+- **12 new invokable IPC channels + 1 new push** (`analysis:progress`).
+- **Schema parser interface** (`string | string[]`, line-wise matching).
+- **Structured-output validation** with null-mark = page error after retry cap.
+- **Error taxonomy**, 14 codes, each toast AND log line.
+- **Status states** + sha256 staleness of both PDFs.
+- **Estimated-time display** for the Analyze screen (cost stays `null`).
+- **Overlay as a sibling of `canvasHost`** — mandatory, both `#render` and
+  `#release` call `canvasHost.replaceChildren()`.
+- **Redaction by renaming** (`pageKey`, `boxId`, no `key`/`token` fields).
+- **`roleOverrides`** in types + store normalisation + "Use global (default)".
+
+### Measured in this step
+
+| Measurement | Result |
+|---|---|
+| SIGKILL between pages | 8 pages, 8 calls, **0 re-sent**, every page `calls:1` |
+| SIGKILL inside a call | 6 pages, **7 calls** — exactly one page re-paid (rule 17 ceiling) |
+| Renderer→main bitmap | 700 KiB **6.4 ms**; 220 KiB **1.6 ms**; sandbox intact |
+| Thinking level, page 3 | high 46.626 s · **medium 22.062 s** · **low 25.903 s**, marks correct at all three |
+| Thinking level, scheme p2 | high 54.546 s · **medium 40.943 s**, maxima 2/2/1 + criteria identical |
+| Digital/scanned test | text-run count: digital 72–217, scanned 0–2 (char count misclassifies 4 pages) |
+| Latency distribution | n=31: p50 43.754 s, p95 83.630 s, max 88.771 s |
+| Suites | **30/30** unit · **22/22** smoke · **17/17** Phase 2 |
+
+### Spike failures found and fixed (all six now Step-3 assertions)
+
+Unregistered task → `blocked: missing_task`; missing `harness.resume()`; reading
+`task.state.pageKey` instead of `task.state.checkpoint.pageKey`; missing
+`onReport` (faults were silent); conversation-doc owner ID; tasks created in one
+commit run **concurrently** (concurrency is host policy).
+
+### Blocking questions for the owner
+
+1. **`timeoutMs` = 600 s.** Justified from the n=31 distribution (p95 83.6 s, max
+   88.8 s), **not** from the brief's "34-42 s", which is only 6 of 31 samples. A
+   60 s timeout would have failed 15 of 31 measured calls. Accept 600 s, or cap
+   lower with a slow-endpoint warning?
+2. **Estimate display:** p50 only (42.3 min for the Biologi pair) or the p50–p95
+   range (42.3–80.8 min)?
+
+### Not done
+
+No feature code; `roleOverrides` specified only; schemas still 0 bytes;
+`resources/agents/` still absent; no YAML parser (dependency `yaml@2.8.1` proposed,
+not chosen); kill test simulated the model call; whole-paper analysis not run;
+`<u>` detection unbuilt; Windows untested; `fixtures/` had to be regenerated.
+Full list: gate-2 report §4.
+
+---
+
+## Next — Step 3 (BUILD), blocked on Gate 2 approval.
+
+Only after the owner answers the two questions and approves the contract:
+schema parser; role prompt loading; one Harness per session over the session's
+SQLite file; page analysis producing transcript/bold/underline, question blocks,
+numbers, marks, section tag, stimulus refs, figure placeholders; scheme keyed by
+question number; immutable committed pages; close on switch and before deletion
+(EBUSY); double-open guard; every Task transition to `agent-log.jsonl`; pairing
+verification with mark totals.
 
 Residual Gate 1 risks to keep visible: `<u>` recall in scheme bodies is
 unmeasured; whole-paper accuracy is unproven (2 pages per paper); Sejarah question
