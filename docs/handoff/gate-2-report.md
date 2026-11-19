@@ -235,7 +235,7 @@ fdac9b1  docs: phase3 step 2 contract (spike, durable facts, ipc, config)
 3990f03  docs: record gate 2 commit hash
 0f22823  docs: correct gate 2 commit hash after fixup squash
 8a7dda7  docs: record gate 2 commit hashes in the report
-<fix>    docs: gate 2 fix — owner decisions, audit corrections, memory measurement
+c035058  docs: gate 2 fix — owner decisions, audit corrections, memory measurement
 ```
 
 The earlier history contains a self-correction: `3990f03` recorded `ece6742`, a hash

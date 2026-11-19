@@ -14,8 +14,7 @@ The contract gate produced documentation only; no `src/` change, no dependency.
 
 **Commit hashes of record:** Gate 0 `d59e624` · Gate 1 report `fea79a5` ·
 progress-hash follow-up `6788499` · Gate 2 contract `fdac9b1` (+ `3990f03`,
-`0f22823`, `8a7dda7` hash bookkeeping) · Gate 2 fix — see the fix commit in
-[`gate-2-report.md`](gate-2-report.md) §6.
+`0f22823`, `8a7dda7` hash bookkeeping) · **Gate 2 fix `c035058`**.
 
 ---
 
