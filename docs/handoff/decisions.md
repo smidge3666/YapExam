@@ -7,10 +7,15 @@ on it is written (rule 19).
 
 **Spec version at time of writing:** v4.5.
 **Gate 0:** complete. **Gate 1:** passed (`fea79a5`, hash follow-up `6788499`).
-**Gate 2 (step 2):** not started.
+**Gate 2 (step 2):** **contract awaiting approval.** Contract
+[`../phase3-contract.md`](../phase3-contract.md), report
+[`gate-2-report.md`](gate-2-report.md), audit [`audit-gate-2.md`](audit-gate-2.md).
+The contract gate produced documentation only; no `src/` change, no dependency.
 
 **Commit hashes of record:** Gate 0 `d59e624` · Gate 1 report `fea79a5` ·
-progress-hash follow-up `6788499`.
+progress-hash follow-up `6788499` · Gate 2 contract `fdac9b1` (+ `3990f03`,
+`0f22823`, `8a7dda7` hash bookkeeping) · Gate 2 fix — see the fix commit in
+[`gate-2-report.md`](gate-2-report.md) §6.
 
 ---
 
@@ -359,6 +364,104 @@ exact scheme transcript, so it is not a drop-in for this phase.
    misreported as aborted; the correction is recorded in §0.
 4. **Check which physical page a sample came from** before quoting it. One XL sample
    was the wrong page and was deleted rather than reinterpreted.
+
+---
+
+## 15b. Gate 2 owner decisions (fix round after the audit)
+
+These five are **owner decisions**, made in the Gate 2 fix message. They supersede
+the corresponding assumptions in [`../phase3-contract.md`](../phase3-contract.md)
+§18. Recorded here before the contract is amended, per rule 19.
+
+### 15b.1 Model-call timeout: hard limit 60 s, warning at 40 s
+
+**Decision (owner).** A model call has a **hard 60 s limit** and a **slow-endpoint
+warning at 40 s**. These numbers are fixed; they are not to be re-derived.
+
+**Measured consequence, stated in the contract as required.** Of the 31 measured
+Gate 1 image calls for `asai/gpt-6.1-sol`:
+
+| Threshold | Calls exceeding it | Of which at `high` thinking |
+|---|---:|---|
+| **> 40 s** | **18 of 31** (58%) | 18 of 18 |
+| **> 60 s** | **9 of 31** (29%) | 9 of 9 |
+
+Every call above 40 s was a `high`-thinking call; no `medium`, `low` or `off` call in
+the record exceeded 40 s. The setting therefore **presumes the vision role runs at
+medium or lower**. At `high`, 9 of 31 calls (29%) would have been killed by the hard
+limit and re-paid under the retry cap.
+
+**Gate 5 must measure** (added to the Gate 5 plan):
+1. the **share of pages that time out** at the default thinking level, and
+2. **marks and bold recall at medium vs high**, page by page, on the real papers.
+
+This supersedes the 600 s value in contract §6. The earlier justification (6.8× the
+observed 88.771 s maximum) is retained as the reason the old number existed, not as
+a live setting.
+
+### 15b.2 Time estimate: p50-p95 before start, live pace after first pages
+
+**Decision (owner).** Before starting, the Analyze screen shows a **p50-p95 range**.
+After the first pages complete, that range is **replaced by an estimate derived from
+the observed live pace** of the current run. Cost stays `null` unless the endpoint
+reports pricing. This supersedes contract §11's static range only.
+
+### 15b.3 K1 unsupported; per-slot page ranges; stale on change
+
+**Decision (owner).**
+- **K1 (Paper 1, multiple choice) is unsupported and skipped.** No K1 detection and
+  no hardcoded K1 labels in code — this is a *scope* statement, not a new feature.
+  The earlier §13 rule that PG-labelled K1 answers must be excluded from K2 totals
+  still stands, implemented by the owner's page selection, not by label guessing.
+- **Per-slot "pages to analyse" setting** on the session screen, one for the question
+  slot and one for the scheme slot. **Default: all pages.** Accepts ranges (`5-12`)
+  and lists (`5-12, 14`).
+- Stored in the **session manifest**, not in renderer state.
+- Pages **outside the selection are never rasterised and never sent to a model** —
+  the saving is real, not cosmetic.
+- **Changing the selection makes the analysis stale** (§9 staleness), because the
+  committed page set no longer matches the requested one.
+- **Pairing verification and mark totals use only the selected pages.**
+- Validation: every index must be **inside the page count**, and an **empty
+  selection is rejected**. No silent clamping.
+
+### 15b.4 One confirm dialog before the first analysis
+
+**Decision (owner).** Session creation shows **one** confirm dialog before the first
+analysis, containing:
+
+| Field | Content |
+|---|---|
+| Page counts | pages **selected** per slot (after 15b.3), not total pages |
+| Estimated time | the **p50-p95 range** (15b.2) |
+| Model | the effective vision model's display name |
+| Cost | a cost line, showing **"cost unknown"** when the provider reports none |
+| Actions | **[Start analysis]** and **[Not now]** |
+
+[Not now] keeps the session, leaves the **red** icon, and leaves **Analyze**
+available. All dialog text goes through the shared language module
+(`src/app/renderer/i18n.ts`) in **English and Bahasa Melayu**. Draft wording:
+"Analyse this paper now? … may cost money."
+
+This **amends v4.2 / §10's "both PDFs initialise at session creation"**:
+initialisation now begins only after [Start analysis]. [Not now] is a first-class
+outcome, not an error.
+
+### 15b.5 YAML library: `yaml@2.8.1`, exact-pinned
+
+**Decision (owner), conditional on the registry check.** `yaml@2.8.1`, exact-pinned.
+Registry confirmed before adoption:
+
+| Check | Result |
+|---|---|
+| `npm view yaml@2.8.1 version` | **2.8.1** — exists |
+| `npm view yaml@2.8.1 license` | **ISC** |
+| Dependencies | **none** (`deps: none`) |
+| Unpacked size | 683.0 kB |
+| Licence compatibility with AGPLv3 distribution | **Compatible.** ISC is permissive and one-way compatible with the GPL family: it imposes no copyleft, adds no obligation to the AGPLv3 work, and its notice may be preserved alongside AGPLv3. No conflict with the owner's source-sharing intent (§14.3). |
+
+`yaml` is **not installed yet**; it is added in Step 3, exact-pinned, when the
+parser is written. `js-yaml@4` was the alternative and is no longer needed.
 
 ---
 

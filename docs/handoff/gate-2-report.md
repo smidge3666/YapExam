@@ -1,47 +1,42 @@
-# Gate 2 report — CONTRACT (Step 2 of 7)
+# Gate 2 report — CONTRACT (fixed after audit)
 
-**Status: contract produced, awaiting owner approval. Step 3 NOT started.**
+**Status: contract fixed; awaiting owner approval. Step 3 NOT started.**
 
-The contract of record is [`docs/phase3-contract.md`](../phase3-contract.md). This
-report is the evidence: commands, outputs, counts and hashes, plus a plain list of
-what was not done.
+Contract of record: [`../phase3-contract.md`](../phase3-contract.md).
+Audit answered: [`audit-gate-2.md`](audit-gate-2.md).
+Owner decisions recorded: [`decisions.md`](decisions.md) §15b.
 
-No feature code was written. Throwaway spikes live in gitignored `tmp/spike2/`.
-`src/` was not modified.
+**Documentation only. `src/` was not touched. No dependency was added. No model call
+was made.**
 
 ---
 
-## 1. Commands run, with output
+## 1. Commands run, verbatim
 
-### Validation (all three, required by AGENTS.MD)
+### Required validation
 
 ```
 $ npm test
  Test Files  3 passed (3)
       Tests  30 passed (30)
-   Duration  418ms
+   Duration  625ms
 
 $ npm run typecheck
 > tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.web.json --noEmit
-(no output, exit 0)
+(exit 0, no output)
 
 $ npm run build
-✓ 42 modules transformed.
 out/renderer/assets/index-7gYvNxGT.js  1,619.44 kB
-✓ built in 2.51s
+✓ built in 3.10s
 pdf-assets copied to .../src/app/renderer/public/pdf-assets
 (exit 0)
 ```
 
-### The two integration suites (question 3 asked for all three)
+### Integration suites
 
 ```
 $ node scripts/smoke.mjs
 22/22 checks passed
-
-$ npm run fixtures            # fixtures/ was absent and gitignored
-fixtures/40-text.pdf  133 KiB
-fixtures/40-scan.pdf  73.9 MiB
 
 $ node scripts/test-phase2.mjs
 17/17 checks passed
@@ -49,252 +44,241 @@ $ node scripts/test-phase2.mjs
 
 | Suite | Passed | Total |
 |---|---:|---:|
-| Unit (`npm test`) | 30 | 30 |
+| Unit | 30 | 30 |
 | Smoke | 22 | 22 |
 | Phase 2 | 17 | 17 |
 | **Total** | **69** | **69** |
 
-### Per-page Task crash behaviour
+### Compile proof (audit finding B)
 
 ```
-$ SPIKE_PAGES=8 SPIKE_CALL_MS=100 node tmp/spike2/task.mjs write tmp/spike2/db5/s.sqlite 3
-(bash) Killed — exit 137
-$ cat tmp/spike2/db5/s.sqlite.before.json
-{ "settledPage": "p3", "settledState": "terminal",
-  "committedBefore": ["p1","p2","p3"], "modelCallsBefore": 3 }
+$ npx tsc -p tmp/spike2/compile/tsconfig.json
+(no output — exit 0)          # corrected declarations: all four compile
 
-$ SPIKE_PAGES=8 SPIKE_CALL_MS=100 node tmp/spike2/task.mjs resume tmp/spike2/db5/s.sqlite
-case-between.json:
-  committedBefore : ['p1','p2','p3']
-  modelCallsBefore: 3
-  pagesReSentOnResume: ['p4','p5','p6','p7','p8']
-  modelCallsAfter : 8
-  per-page calls  : {'p1':1,'p2':1,'p3':1,'p4':1,'p5':1,'p6':1,'p7':1,'p8':1}
-  maxCallsAnyPage : 1
+$ npx tsc -p tmp/spike2/compile/bad/tsconfig.json
+tmp/spike2/compile/bad/manifest-bad.ts(7,3): error TS2769: No overload matches this call.
+  The last overload gave the following error.
+    Type '"session"' is not assignable to type '"task"'.      # original §2.3, reproduced
 ```
 
-```
-$ SPIKE_PAGES=6 SPIKE_CALL_MS=100 SPIKE_KILL_IN_CALL=p4 node tmp/spike2/task.mjs write tmp/spike2/db4/s.sqlite
-(bash) Killed — exit 137   # killed INSIDE p4's model call, after memo, before commit
-
-$ SPIKE_PAGES=6 SPIKE_CALL_MS=100 node tmp/spike2/task.mjs resume tmp/spike2/db4/s.sqlite
-case-in-call.json:
-  committedBefore : ['p1','p2','p3']   calls: [1,1,1]
-  modelCallsBefore: 3
-  pagesReSentOnResume: ['p4','p5','p6']
-  modelCallsAfter : 7
-  per-page calls  : {'p1':1,'p2':1,'p3':1,'p4':1,'p5':1,'p6':1}
-  maxCallsAnyPage : 1
-```
-
-**6 pages cost 7 model calls** after a crash inside a call. The one extra call is the
-in-flight page. This is rule 17's permitted ceiling, measured, not asserted as
-exactly-once.
-
-### Renderer → main bitmap transfer
+### YAML registry check (owner decision 5)
 
 ```
-$ node_modules/.bin/electron tmp/spike2/ipc/main.cjs
-{"bytes":65536, "roundTripMs":2.6, "received":65536}
-{"bytes":98304, "roundTripMs":0.9, "received":98304}
-{"bytes":225280,"roundTripMs":1.6, "received":225280}
-{"bytes":460800,"roundTripMs":2.8, "received":460800}
-{"bytes":716800,"roundTripMs":6.4, "received":716800}
-```
-`sandbox: true`, `contextIsolation: true`, `nodeIntegration: false` — unchanged.
+$ npm view yaml@2.8.1 version license dist-tags
+version = '2.8.1'
+license = 'ISC'
+dist-tags = { next: '3.0.0-2', latest: '2.9.1' }
 
-### Thinking-level timing (question 2)
-
-```
-$ SPIKE_PAGE=tmp/probe/out/bioq-subparts-hi-03.png \
-  node_modules/.bin/electron tmp/probe/getkey3.mjs tmp/spike2/timeit.mjs medium time-med-p3
-{"level":"medium","payload":{"model":"asai/gpt-6.1-sol","reasoning_effort":"medium"},
- "status":200,"seconds":22.062,"usage":{"prompt_tokens":8063,"completion_tokens":775},
- "costReported":false}
-
-$ ... timeit.mjs low time-low-p3
-{"level":"low","payload":{"model":"asai/gpt-6.1-sol","reasoning_effort":"low"},
- "status":200,"seconds":25.903,"usage":{"prompt_tokens":8063,"completion_tokens":864},
- "costReported":false}
-
-$ SPIKE_PAGE=tmp/probe/out/bios-p2-hi-02.png ... timeit.mjs medium time-med-bios-p2
-{"level":"medium","payload":{"model":"asai/gpt-6.1-sol","reasoning_effort":"medium"},
- "status":200,"seconds":40.943,"usage":{"prompt_tokens":7943,"completion_tokens":1667},
- "costReported":false}
+$ npm view yaml@2.8.1
+yaml@2.8.1 | ISC | deps: none | versions: 105
+unpackedSize: 683.0 kB
 ```
 
-Marks still correct at every level: `1(c)=1, 2(a)=2` on the question page;
-`maximum 2/2/1 + criterion 1+1/1+1/1` on the scheme page.
+**Reported:** version **2.8.1 exists**; licence **ISC**; **no dependencies**.
+**Licence compatibility with AGPLv3 distribution:** compatible — ISC is permissive and
+imposes no copyleft, so it adds no obligation to an AGPLv3 work and its notice can be
+preserved alongside it. Not installed yet (Step 3).
 
-### Digital/scanned page test
+### Latency recount (audit finding 6 — the 15-vs-9 error)
 
-```
-$ node tmp/spike2/digitest.mjs
- file                                        page  chars  showText  imageOps
- 2026 Selangor Biologi K2 Skema.pdf          1     248    72        1
- 2026 Selangor Biologi K2 Skema.pdf          2     665    201       0
- 2026 Selangor Biologi K2 Skema.pdf          5     761    217       0
- 2026 Selangor Biologi K2 Skema.pdf          14    915    179       0
- 2026 Selangor Biologi K2 Skema.pdf          25    448    132       1
- 2026 Selangor Biologi K2 Set 1.pdf          1     0      0         1
- 2026 Selangor Biologi K2 Set 1.pdf          22    42     2         2
- 2026 Selangor Biologi K2 Set 1.pdf          27    42     2         2
- 2026 Selangor Biologi K2 Set 1.pdf          3     0      0         1
- 2026 Johor Muar Sejarah K2.pdf              1     42     2         2
- 2026 Johor Muar Sejarah K2.pdf              6     42     2         2
- 2026 Johor Muar Sejarah K2.pdf              2     0      0         1
- 2026 Johor Muar Sejarah K2.pdf              5     0      0         1
- 2026 Johor PG Sejarah K1 & K2 Skema.pdf     1     42     2         2
- 2026 Johor PG Sejarah K1 & K2 Skema.pdf     6     0      0         1
- 2026 Johor PG Sejarah K1 & K2 Skema.pdf     3     0      0         1
-```
-
-A **character-count** test misclassifies 4 pages: the "Join SPM Study Group" watermark
-gives 42 chars on scanned pages. A **text-run (`showText`) count** separates them
-cleanly — digital **72–217** runs, scanned **0–2** runs. Threshold set at 20.
-
-### Latency distribution used for the timeout (question for owner)
-
-Computed from every Gate 1 `*.metrics.json` for the configured vision model, image
-calls only (n=31):
+Recomputed from every Gate 1 `*.metrics.json`, filtered to `asai/gpt-6.1-sol` with
+`payload.imageCount === 1`:
 
 ```
-min=18.089  p50=43.754  p90=74.578  p95=83.630  max=88.771
-calls in 34-42 s: 6 of 31
-calls > 45 s     : 15 of 31
-calls > 60 s     : 9 of 31
+n=31  min=18.089  p50=43.754  p90=74.578  p95=83.630  max=88.771
+> 40 s : 18 of 31  → thinking levels: ['high']
+> 60 s :  9 of 31  → thinking levels: ['high']
+slowest call ≤ 40 s: 39.694 s
 ```
+
+**9 of 31 exceed 60 s, 18 of 31 exceed 40 s, and every call above 40 s was `high`.**
+The audit's "15 of 31" was the >45 s count; that error is corrected in three places.
+
+### Confidence recount (audit finding 8)
+
+```
+page confidence : n=31  min=0.92  max=0.99
+block confidence: n=135 min=0.90  max=1.00
+```
+
+### Token medians (audit finding 11)
+
+```
+n=31 image calls: input median 6898, output median 1410
+```
+
+The earlier 1357.5 came from the 32-call set including the 340-token native call.
+
+### Text-run recount (audit finding 9)
+
+Every page of all four papers (95 pages):
+
+| File | Pages | Digital pages | Scanned pages | Digital runs | Scanned runs |
+|---|---:|---:|---:|---|---|
+| Biologi K2 Set 1 | 29 | 0 | 29 | — | 0–2 |
+| Biologi K2 Skema | 29 | 29 | 0 | **72–290** | — |
+| Johor Muar Sejarah K2 | 12 | 0 | 12 | — | 0–2 |
+| Johor PG Sejarah K1&K2 Skema | 25 | 0 | 25 | — | 0–2 |
+
+Minimum digital is **72** (not 27); threshold 20 sits in a band of 70.
 
 ---
 
-## 2. Gate 2 questions — direct answers
+## 2. Task A — memory measurement
 
-### 1. Which path produced the Gate 1 bold results? Does the native path call a model for structure?
+Throwaway probe `tmp/spike2/mem/` (Electron + separate PDF.js instance, one page at a
+time, 1600 px long edge, `page.cleanup()` per page, canvas zeroed and removed, PNG
+encoded then released). Renderer RSS read from `/proc/<pid>/status` for the renderer
+process family by unique `--user-data-dir` — **the same method as
+`scripts/measure-viewer.mjs`**. `sandbox: true`, `contextIsolation: true`,
+`nodeIntegration: false`.
 
-**Native font data produced the bold.** `tmp/probe/raw/bios-p2.native-marked.md`
-contains `<b>dua</b>` and `<b>two</b>` — the two audited Biologi anchors — derived
-from the embedded font name `BCDFEE+TimesNewRomanPS-BoldMT`. No model is involved in
-deciding bold. Underline spans found: **0** (underlining is a drawing operator, not a
-font property; `<u>` detection is unbuilt).
+### Real papers, GPU enabled (app default)
 
-**Yes, the native path calls a model — for structure only, with no image.**
-`closure-native-bios-p2.metrics.json`: `imageCount: 0`, `asai/gpt-6.1-sol` at
-`reasoning_effort: high`, **12.356 s**, 7625 in / 340 out tokens. Output is ID-only
-(`bodyItemIds`/`markItemIds`/`totalItemIds`/`sectionItemIds`), which the shared host
-normaliser converts to the same `PageAnalysis` shape.
+| Source | Pages | Baseline | **Peak** | Final | Peak JS heap |
+|---|---:|---:|---:|---:|---:|
+| Biologi question (scanned) | 29 | 306.5 MiB | **346.7 MiB** | 268.5 MiB | 125.9 MiB |
+| Biologi scheme (digital) | 29 | 172.7 MiB | **187.5 MiB** | 163.9 MiB | 18.2 MiB |
+| Sejarah question (scanned) | 12 | 192.1 MiB | **246.1 MiB** | 246.1 MiB | 57.7 MiB |
+| Sejarah K1/K2 scheme (scanned) | 25 | 250.8 MiB | **316.3 MiB** | 316.3 MiB | 108.3 MiB |
 
-### 2. Lower thinking level: seconds and correctness
+Per-page samples, Biologi question, every 10 pages: `341.7 → 346.7 → 268.5` MiB.
 
-| Level | Page | Seconds | Marks correct? |
-|---|---|---:|---|
-| high (Gate 1 baseline) | bioq-subparts p3 | 46.626 | ✔ |
-| **medium** | bioq-subparts p3 | **22.062** | ✔ 1(c)=1, 2(a)=2 |
-| **low** | bioq-subparts p3 | **25.903** | ✔ 1(c)=1, 2(a)=2 |
-| high (Gate 1 baseline) | bios-p2 scheme | 54.546 | ✔ max 2/2/1 |
-| **medium** | bios-p2 scheme | **40.943** | ✔ max 2/2/1, criterion 1+1/1+1/1 |
+**Comparison with Phase 2's 324.9–328.0 MiB cleaned band:** the largest real-paper peak
+(346.7 MiB) is **+18.7 MiB (+5.8%)** above the top of that band, and RSS returns to
+268.5 MiB, i.e. **below** the band. Different workload: one page at a time, no
+virtualised scroll, no second viewer.
 
-Medium was **2.1× faster** than high on the question page and **1.33×** faster on the
-scheme page, with identical scored marks. One reported difference: at medium the
-scheme page **omitted bold on the header `SOALAN 1`**; both audited **body** anchors
-(`dua`, `two`) were kept. Header styling is out of scope by owner decision (v4.3), so
-the acceptance criterion is unaffected.
+### 40-page fixtures
 
-**The default comes from the role setting, not code.** The config module contains no
-thinking level; it resolves from `roleOverrides.vision?.thinking ?? roleRouting.vision.thinking`
-at invocation. The owner's saved `high` was not changed.
+| Fixture | Pages | Baseline | **Peak** | Final | Peak JS heap |
+|---|---:|---:|---:|---:|---:|
+| `40-text.pdf` | 40 | 122.8 MiB | **158.2 MiB** | 158.2 MiB | 7.9 MiB |
+| `40-scan.pdf` (73.9 MiB scans) | 40 | 1005.3 MiB | **1150.4 MiB** | 574.7 MiB | 770.5 MiB |
 
-### 3. Suite counts
+The **1150.4 MiB** peak is reported, not hidden. It is the synthetic stress fixture,
+not the owner's material; the peak is JS-heap decoded image data (770.5 MiB) and RSS
+falls to 574.7 MiB when the document image cache is released. With GPU disabled:
+1113.0 MiB (vs 1150.4) on `40-scan`, 142.1 MiB (vs 158.2) on `40-text`.
 
-30 unit · 22 smoke · 17 Phase 2 = **69 passed, 0 failed**.
+**Diagnostic that changed the conclusion.** An early run with the GPU **disabled**
+appeared to grow monotonically to **832.3 MiB**. A control rendering **one page 25
+times** grew **+237.9 MiB**, proving the growth was per-render software-compositing
+allocation, not retained page data. GPU enabled — the app's real configuration —
+peaks at 346.7 MiB and returns to 268.5 MiB.
 
-### 4. Hazard added to `decisions.md` §17
+**No target invented.** §4A.11's dropped 500 MiB figure is not reintroduced.
 
-Added as hazard 8, with line numbers: `controller.ts:395` (`#render`) and
-`controller.ts:508` (`#release`) both call `record.canvasHost.replaceChildren()`, and
-`#release` zeroes the canvas backing store. The overlay must be a sibling of
-`canvasHost` (a child of `div.pdf-page`, beside `div.pdf-page-inner`), never inside it.
+### Discovered problem: `imageBytesCap` is too low
+
+| Source | Max encoded page | Pages over 1 500 000 B |
+|---|---:|---:|
+| Biologi question (real) | 875 208 B | 0 |
+| Sejarah K1/K2 scheme (real) | 446 110 B | 0 |
+| Biologi scheme (real) | 217 226 B | 0 |
+| `40-text.pdf` | 32 603 B | 0 |
+| **`40-scan.pdf`** | **1 742 334 B** | **all sampled** |
+
+The 1 500 000 B cap would **reject every page** of a paper shaped like `40-scan`.
+Flagged for an owner decision; not silently changed.
 
 ---
 
-## 3. Numbers asserted in the contract
+## 3. Task B — `AnalysisManifest` compiles
 
-| Claim | Number |
+Original declaration (session scope with `history`/`fork`, no `initial`) reproduced the
+audit's `TS2769` exactly. Corrected declaration — session scope, **no** history/fork,
+`initial()` present — compiles clean. Both outputs are in §1 above and in contract
+§19.1.
+
+---
+
+## 4. Task C — contract additions
+
+| Added | Section |
 |---|---|
-| Config `timeoutMs` | 600 000 ms = 6.8× observed max 88.771 s |
-| Config `renderLongEdgePx` | 1600 (fastest of 1024/1600/2048; tied 2048 on all criteria) |
-| 2048 cost vs 1600 | +23% time, 1.55× bytes, no measured quality gain |
-| Config `imageBytesCap` | 1 500 000 = 3.3× largest measured render (453.6 KiB) |
-| Config `digitalTextRunMin` | 20, in the empty band 2…72 |
-| Config `retryCap` / backoff | 2 retries; 2 s + 4 s = 6 s = 14% of one p50 page |
-| Config `lowConfidenceThreshold` | 0.80, below every accepted page (0.93–0.99) |
-| IPC cost at 700 KiB | 6.4 ms = 0.015% of a 43.8 s page |
-| Biologi pair estimate | 58 calls → p50 42.3 min, p95 80.8 min |
-| Documents declared | 4 (`PageAnalysis`, `RunState`, `AnalysisManifest`, `QuestionUnit`) |
-| IPC channels added | 12 invokable + **1 new push** (`analysis:progress`) |
+| Harness lifecycle: close-before-delete ordering, double-open guard, `analysis:harnessState`/`analysis:closeHarness`, error path, EBUSY test, original-file byte-identical | §16b |
+| Pairing verification (set equality of question ids, selected pages only, non-blocking notification) | §16c |
+| Question-to-scheme drift flagging (4 flag kinds, per unit, yellow marker, never reconciles) | §16d |
+| Role prompt loading + user-copy shadowing (`<userData>/agents/vision.md` wins, bundled fallback, fresh read, `promptHash` recorded) | §16e |
+| Per-slot page range (`PageRangeSpec`, validation, stale-on-change, K1 skipped) | §16f |
+| Pre-analysis confirm dialog (counts, range, model, cost/"cost unknown", Start/Not now, en+ms) | §16g |
+| Full `PageAnalysis` field list — no `/* … */`, including `promptHash`, `promptSource`, `modelId`, `providerId`, `renderSettings`, `requestSettings`, `usage`, `latencyMs`, `attempts`, `error` | §2.1 |
 
 ---
 
-## 4. What I did NOT do / could not test
+## 5. Task D — every audit number corrected
 
-1. **No feature code.** No Harness in `src/`, no analysis pipeline, no schema parser,
-   no IPC implementation, no overlay, no session screen, no explorer icon.
-2. **`roleOverrides` not implemented.** Specified in contract §14 only; not added to
-   `SubjectSettings`, the store, or the UI.
-3. **`resources/schemas/*.md` remain 0 bytes** and `resources/agents/` still does not
-   exist (hazard 4). The parser spec has no real input; the prompt loader has no file.
-4. **No YAML parser written or tested**, including the required non-SPM
-   "Part I / Part II" proof. Specified only.
-5. **The "34-42 s per page" figure in the brief is contradicted by the Gate 1 data.**
-   That range is 6 of 31 image calls; p50 is 43.754 s, p95 83.630 s, max 88.771 s. The
-   timeout was therefore justified from the distribution (600 s), not the range.
-   **This needs an owner decision** — it is not something I should settle alone.
-6. **Kill test simulated the model call** (a 100 ms timer), not a real model call in a
-   real Electron Harness. Real-SIGKILL-mid-model-call is Step 5's gate.
-7. **Whole-paper analysis not run.** 2 pages per paper, as in Gate 1.
-8. **`<u>` detection unbuilt and unmeasured** in scheme bodies, on both paths.
-9. **Native structure cost modelled, not measured per paper.** One call measured
-   (12.356 s); "one call per digital page" is an extrapolation.
-10. **Thinking-level sweep is 3 calls on 2 pages**, not a level study.
-11. **Windows PDF-handle behaviour untested** (as in Phase 2).
-12. **`fixtures/` was absent** (gitignored) and had to be regenerated to run the
-    Phase 2 suite. A fresh clone cannot run `test:phase2` without `npm run fixtures`.
-13. **`low_confidence` is specified as a warning, not a retry** — my reading of the
-    brief's "low confidence" error-taxonomy item. Flagged as assumption 2 in the
-    contract; the brief lists it under errors "each = toast AND log line", which the
-    design satisfies, but the recovery differs from other errors.
-14. **YAML dependency is a proposal (`yaml@2.8.1`), not an owner decision**
-    (decisions.md §16 still lists it open).
-15. **Six spike failures are recorded, not hidden**: unregistered task definitions
-    (`missing_task`), missing `resume()`, `task.state.pageKey` vs
-    `task.state.checkpoint.pageKey`, missing `onReport`, conversation-doc owner ID,
-    and unordered concurrency when tasks are created in one commit. All six are
-    pinned as Step-3 assertions in contract §1.
+| Audit item | Was | Now |
+|---|---|---|
+| 6. 60 s failures | 15 of 31 | **9 of 31** (18 of 31 > 40 s) |
+| 5. channel count | 12 invokable + 1 push | **11 invokable + 1 push** |
+| 7 / 18. re-sent | "4 pages re-sent" vs a 3-item list | **6 pages, 7 calls, 1 re-paid**; "unfinished" not "re-sent" |
+| 8. confidence | page 0.93–0.99, block 0.95–0.99 | page **0.92–0.99**, block **0.90–1.00** |
+| 10. size ratio | 1.55× (cross-page) | **1.48× same page** (670.7 / 453.6) |
+| 11. token medians | 6898 / 1357 (mixed samples) | **6898 / 1410**, both n=31 |
+| 9. text runs | "digital ≥ 27" | **digital 72–290** over 95 pages |
+| 12. zoom reference | `#applyScale` | **`#measure()`** |
+| 17. encode API | `canvas.convertToBlob` | **`OffscreenCanvas.convertToBlob` / `HTMLCanvasElement.toBlob`** |
+| 1 / 2. attribution | both quotes attributed to the brief | **"34–42 s" from the owner's Gate 2 start message**; the overlay "sibling" wording is derived from code, not quoted |
+| 13. assertions | "pinned in §6", "six" of seven | **§19.2**, seven rows |
+| 19. i18n tense | keys described as existing | **present tense corrected**; `analysis.icon.*` claim removed |
+| 3. `AnalysisManifest` | did not compile | compiles (§19.1) |
+| 14. decisions status | "not started" | **"contract awaiting approval"** + §15b |
 
 ---
 
-## 5. One thing I want the owner's ruling on before Step 3
-
-The contract sets `timeoutMs` to **600 s** because the measured n=31 distribution has
-p95 **83.6 s** and max **88.8 s**, and a 60 s timeout would have failed **15 of 31**
-measured calls. The brief's "above the measured 34-42 s per page" is satisfied but
-understates the real tail. Two questions:
-
-1. Is 600 s accepted, or should the owner cap it lower with a "slow endpoint" warning?
-2. Should the estimate shown to the user use p50 only (42.3 min for the Biologi pair)
-   or the p50–p95 range (42.3–80.8 min)?
-
-Everything else in the contract is a decision I can defend from measurement.
-
----
-
-## 6. Commit
+## 6. Commits
 
 ```
-fdac9b1  docs: phase3 step 2 contract (spike, durable facts, IPC, config)
+fdac9b1  docs: phase3 step 2 contract (spike, durable facts, ipc, config)
 3990f03  docs: record gate 2 commit hash
 0f22823  docs: correct gate 2 commit hash after fixup squash
+8a7dda7  docs: record gate 2 commit hashes in the report
+<fix>    docs: gate 2 fix — owner decisions, audit corrections, memory measurement
 ```
 
-Files: `docs/phase3-contract.md` (new), `docs/handoff/gate-2-report.md` (new),
-`docs/phase3-progress.md`, `docs/handoff/decisions.md` (hazard 8).
-No `src/`, no dependency, no CSP change.
+The earlier history contains a self-correction: `3990f03` recorded `ece6742`, a hash
+that a subsequent `--fixup` squash invalidated, and `0f22823` corrected it. Disclosed
+rather than tidied away.
+
+---
+
+## 7. Not done / could not test (plain list)
+
+1. **No feature code.** No Harness in `src/`, no pipeline, no parser, no IPC, no
+   overlay, no session screen, no icon, no confirm dialog.
+2. **`src/` untouched in this fix**, including `src/shared` — payload types are still a
+   Markdown design, not code.
+3. **`roleOverrides` still not implemented** — specified only.
+4. **`resources/schemas/*.md` still 0 bytes; `resources/agents/` still absent.** The
+   prompt-loading contract (§16e) has no file to load.
+5. **No YAML parser written or tested**, including the non-SPM "Part I / Part II"
+   proof. `yaml@2.8.1` chosen and verified but **not installed**.
+6. **Analysis i18n keys not added.** `analysis.confirm.*`, `analysis.model.slow` and the
+   error-taxonomy keys are required by contract and absent from code (Step 4).
+7. **Memory measured on the rasteriser shape, not the real pipeline**, which does not
+   exist yet. Same PDF.js API and same RSS method as Phase 2, but not the product path.
+8. **No 10-pass leak test.** One run per fixture; the two-sweep runs were diagnostic.
+9. **`timeoutMs` changed to 60 s by owner decision.** It will kill 29% of measured
+   `high`-thinking calls. Not re-litigated; Gate 5 must measure the real timeout share
+   and marks/bold recall at medium vs high.
+10. **No model call in this gate.** All latency figures are re-read from Gate 1.
+11. **EBUSY deletion test specified, not run** — needs the Harness.
+12. **Pairing verification and drift flagging contracted, not built.**
+13. **Windows untested.**
+14. **Kill test remains a spike with a simulated call.**
+15. **No whole-paper analysis** (2 pages per paper).
+16. **`<u>` detection unbuilt.**
+17. **`imageBytesCap` known wrong for true scans** and left unchanged pending the
+    owner's decision.
+18. **`fixtures/` is gitignored**, so `test:phase2` needs `npm run fixtures` on a fresh
+    clone.
+
+---
+
+## 8. One item for the owner
+
+`imageBytesCap` = 1 500 000 B cannot hold a true full-page scan: the synthetic
+`40-scan` fixture renders **1 742 334 B** pages. Options for Step 3: raise the cap to
+~2 500 000, or make it scale with resolution. Nothing is changed until the owner says.

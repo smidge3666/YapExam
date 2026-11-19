@@ -1,11 +1,11 @@
 # Phase 3 — Progress
 
-**Status:** Step 0 complete · **Gate 1 PASSED** · **Step 2 contract produced — awaiting owner approval**
+**Status:** Step 0 complete · **Gate 1 PASSED** · **Gate 2 contract fixed after audit — awaiting owner approval**
 **Branch:** `main` · working tree clean after this commit
 **Spec version read:** v4.5 (Gate 1 pass, output contract, classify()/pi-listen findings)
 **Owner decisions of record:** [`handoff/decisions.md`](handoff/decisions.md) — all chat decisions consolidated
 **Gate 1 report:** [`phase3-gate1-report.md`](phase3-gate1-report.md)
-**Gate 2 contract:** [`phase3-contract.md`](phase3-contract.md) · report [`handoff/gate-2-report.md`](handoff/gate-2-report.md)
+**Gate 2 contract:** [`phase3-contract.md`](phase3-contract.md) · report [`handoff/gate-2-report.md`](handoff/gate-2-report.md) · audit [`handoff/audit-gate-2.md`](handoff/audit-gate-2.md)
 
 Prompt of record: [`docs/phase3-prompt.md`](phase3-prompt.md)
 
@@ -15,7 +15,7 @@ Prompt of record: [`docs/phase3-prompt.md`](phase3-prompt.md)
 | ---- | ----------- | ------ | ------ | -------------- |
 | 0 | Pre-flight: spec/doc/localStorage hygiene | ✅ done | `d59e624` | — |
 | 1 | Probe: hybrid analysis go/no-go | ✅ **PASS** | `fea79a5` | Residual risks listed in report; 1024 null did not reproduce |
-| 2 | Spike + contract (Durable facts, IPC, config) | ✅ **contract produced** — awaiting approval | `fdac9b1` | 2 owner questions: 600 s timeout, and p50 vs p50–p95 estimate |
+| 2 | Spike + contract (Durable facts, IPC, config) | ✅ **contract fixed after audit** — awaiting approval | `fdac9b1` + fix commit | `imageBytesCap` too low for true scans (§20.5) |
 | 3 | Build (harness, analysis, schema parser) | ⬜ not started | — | — |
 | 4 | UI (session screen, icon, overlay) | ⬜ not started | — | — |
 | 5 | Measure (gate) | ⬜ not started | — | — |
@@ -148,76 +148,64 @@ accepted or guessed**, per the brief's structured-output rule. No marker or box
 unusability was found; this is a validation/retry-policy question, not a
 new-model question.
 
-## Step 2 — CONTRACT PRODUCED (awaiting owner approval)
+## Step 2 — Gate 2 FIX after the audit (still awaiting owner approval)
 
 Contract: [`phase3-contract.md`](phase3-contract.md). Evidence:
-[`handoff/gate-2-report.md`](handoff/gate-2-report.md). Hazard 8 added to
-`handoff/decisions.md` §17. **No feature code was written**; throwaway spikes are
-in gitignored `tmp/spike2/`; `src/` unmodified.
+[`handoff/gate-2-report.md`](handoff/gate-2-report.md). Audit:
+[`handoff/audit-gate-2.md`](handoff/audit-gate-2.md). Decisions:
+[`handoff/decisions.md`](handoff/decisions.md) §15b. **Documentation only**;
+`src/` untouched; no dependency installed.
 
-### What the contract contains
+### Five owner decisions recorded (§15b)
 
-- **Four Documents** with all declarations and reasons: `PageAnalysis` (session,
-  family, `checkpointWhen: ()=>true` — a committed page is immutable),
-  `RunState` (conversation, `latest`, `initial`, base every 64 deltas),
-  `AnalysisManifest` (session, `latest`, `current`, base always), `QuestionUnit`
-  (session, family, base always). A session-scoped doc **cannot** declare
-  `history`/`fork` — they are typed `never`.
-- **One checkpointed Task per page** (`pick → call → validate → commit`).
-- **Model-call path:** main calls pinned `pi-ai@1.5.2` directly inside the Task,
-  with `createProvider({baseUrl, auth:{apiKey:{resolve}}})` and a key held only in
-  main. No HTTP adapter branch was needed. Replay bounded by the Task boundary
-  (no idempotency key exists in the protocol).
-- **Page data → main:** renderer rasterises (owner §4), one page at a time; bytes
-  over IPC with a pre-invoke size cap. **No sandbox weakening, no native module.**
-- **ONE config module** with 11 keys, each justified by a measured number.
-- **12 new invokable IPC channels + 1 new push** (`analysis:progress`).
-- **Schema parser interface** (`string | string[]`, line-wise matching).
-- **Structured-output validation** with null-mark = page error after retry cap.
-- **Error taxonomy**, 14 codes, each toast AND log line.
-- **Status states** + sha256 staleness of both PDFs.
-- **Estimated-time display** for the Analyze screen (cost stays `null`).
-- **Overlay as a sibling of `canvasHost`** — mandatory, both `#render` and
-  `#release` call `canvasHost.replaceChildren()`.
-- **Redaction by renaming** (`pageKey`, `boxId`, no `key`/`token` fields).
-- **`roleOverrides`** in types + store normalisation + "Use global (default)".
+1. **Timeout** 60 s hard, 40 s warning. Measured **9/31** calls >60 s and **18/31**
+   >40 s, **all at high**; presumes medium or lower. Gate 5 must measure the timeout
+   share and marks/bold recall medium vs high.
+2. **Estimate** p50–p95 before start, replaced by live pace after the first pages.
+3. **K1 unsupported/skipped**; per-slot page ranges (default all, `5-12, 14`), stored
+   in the manifest, validated in-range, empty rejected; out-of-range pages never
+   rasterised or sent; changing it makes analysis stale; pairing/totals use selected
+   pages only; no K1 detection in code.
+4. **One confirm dialog** before the first analysis: selected page counts, time range,
+   model name, cost line ("cost unknown" when unreported), [Start analysis] /
+   [Not now]; red icon and Analyze remain on [Not now]; English + BM via the shared
+   module.
+5. **`yaml@2.8.1`** exact-pinned; registry confirms `2.8.1` exists, licence **ISC**,
+   no dependencies; ISC is compatible with AGPLv3 distribution.
 
-### Measured in this step
+### Fixed
 
-| Measurement | Result |
-|---|---|
-| SIGKILL between pages | 8 pages, 8 calls, **0 re-sent**, every page `calls:1` |
-| SIGKILL inside a call | 6 pages, **7 calls** — exactly one page re-paid (rule 17 ceiling) |
-| Renderer→main bitmap | 700 KiB **6.4 ms**; 220 KiB **1.6 ms**; sandbox intact |
-| Thinking level, page 3 | high 46.626 s · **medium 22.062 s** · **low 25.903 s**, marks correct at all three |
-| Thinking level, scheme p2 | high 54.546 s · **medium 40.943 s**, maxima 2/2/1 + criteria identical |
-| Digital/scanned test | text-run count: digital 72–217, scanned 0–2 (char count misclassifies 4 pages) |
-| Latency distribution | n=31: p50 43.754 s, p95 83.630 s, max 88.771 s |
-| Suites | **30/30** unit · **22/22** smoke · **17/17** Phase 2 |
+- **A. Memory measured** (§20): real papers peak **346.7 MiB** (29 scanned pages),
+  within 5.8% of Phase 2's 324.9–328.0 MiB band; `40-text` **158.2 MiB**; the 73.9 MiB
+  synthetic `40-scan` peaks **1150.4 MiB** and is reported as such. A same-page
+  control proved the earlier 832 MiB growth was software-compositing per-render
+  allocation, not retained page data.
+- **B. `AnalysisManifest` compiles** (§2.3, §19.1). Corrected version compiles (exit 0);
+  the original reproduces the audit's `TS2769`.
+- **C. Added** Harness lifecycle/close-before-delete/double-open/EBUSY/byte-identical
+  (§16b), pairing verification (§16c), drift flagging (§16d), full `PageAnalysis`
+  field list with `promptHash`/`modelId`/`renderSettings` (§2.1), prompt loading and
+  user-copy shadowing (§16e), page ranges (§16f), confirm dialog (§16g).
+- **D. Numbers corrected:** 9 not 15 >60 s; 11 invokable + 1 push; "3 unfinished /
+  1 re-paid" not "4 re-sent"; confidence 0.92–0.99 page / 0.90–1.00 block;
+  1.48× same-page; token median 1410 over n=31; `#measure()` not `#applyScale`;
+  `OffscreenCanvas.convertToBlob`/`HTMLCanvasElement.toBlob`; "34–42 s" sourced to
+  the owner's Gate 2 start message, not `docs/phase3-prompt.md`.
+- **E.** `decisions.md` status line now "Gate 2 contract awaiting approval" + §15b.
+- **F.** Suites: **30/30** unit · **22/22** smoke · **17/17** Phase 2; typecheck PASS;
+  build PASS.
 
-### Spike failures found and fixed (all six now Step-3 assertions)
+### Still open
 
-Unregistered task → `blocked: missing_task`; missing `harness.resume()`; reading
-`task.state.pageKey` instead of `task.state.checkpoint.pageKey`; missing
-`onReport` (faults were silent); conversation-doc owner ID; tasks created in one
-commit run **concurrently** (concurrency is host policy).
-
-### Blocking questions for the owner
-
-1. **`timeoutMs` = 600 s.** Justified from the n=31 distribution (p95 83.6 s, max
-   88.8 s), **not** from the brief's "34-42 s", which is only 6 of 31 samples. A
-   60 s timeout would have failed 15 of 31 measured calls. Accept 600 s, or cap
-   lower with a slow-endpoint warning?
-2. **Estimate display:** p50 only (42.3 min for the Biologi pair) or the p50–p95
-   range (42.3–80.8 min)?
+`imageBytesCap` (1 500 000 B) rejects every page of a paper shaped like `40-scan`
+(measured 1 742 334 B). Needs an owner decision in Step 3.
 
 ### Not done
 
-No feature code; `roleOverrides` specified only; schemas still 0 bytes;
-`resources/agents/` still absent; no YAML parser (dependency `yaml@2.8.1` proposed,
-not chosen); kill test simulated the model call; whole-paper analysis not run;
-`<u>` detection unbuilt; Windows untested; `fixtures/` had to be regenerated.
-Full list: gate-2 report §4.
+No feature code; no `src/` change; `roleOverrides` still specified only; schemas still
+0 bytes; `resources/agents/` still absent; `yaml` not installed; analysis i18n keys not
+added; memory not measured inside the real pipeline; EBUSY test specified, not run;
+no model call made. Full list: contract §21.
 
 ---
 
