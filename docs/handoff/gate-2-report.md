@@ -318,6 +318,7 @@ c035058  docs: gate 2 fix — owner decisions, audit corrections, memory measure
 a956281  docs: record gate 2 fix commit hash
 5001acc  docs: note gate 2 hash-bookkeeping commit in progress
 97f953f  docs: gate 2 fix 2 — owner decisions, staleness, image cap, spec v4.6
+ea515fb  docs: record gate 2 fix 2 commit hash
 ```
 
 The earlier history contains a self-correction: `3990f03` recorded `ece6742`, a hash
