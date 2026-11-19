@@ -1,9 +1,10 @@
 # Phase 3 — Progress
 
 **Status:** Step 0 complete · **Gate 1 PASSED** · Step 2 not started (awaiting owner go-ahead)
-**Branch:** `main`
+**Branch:** `main` · working tree clean after this commit
 **Spec version read:** v4.5 (Gate 1 pass, output contract, classify()/pi-listen findings)
-**Owner decisions of record:** [`handoff/decisions.md`](handoff/decisions.md)
+**Owner decisions of record:** [`handoff/decisions.md`](handoff/decisions.md) — all chat decisions consolidated
+**Gate 1 report:** [`phase3-gate1-report.md`](phase3-gate1-report.md)
 
 Prompt of record: [`docs/phase3-prompt.md`](phase3-prompt.md)
 
@@ -145,6 +146,29 @@ owner's redirect). The null case must be **rejected as a page error, not
 accepted or guessed**, per the brief's structured-output rule. No marker or box
 unusability was found; this is a validation/retry-policy question, not a
 new-model question.
+
+## Next — Step 2 (Gate 2): spike + contract. Not started.
+
+Owner go-ahead required before any Step 2 work. Planned scope, in order:
+
+1. **Spike** (throwaway, no app features): `Harness.open` lifecycle over a real
+   SQLite file; one checkpointed Task unit **per page**; open/close on switch and
+   before delete; double-open guard.
+2. **Contract to show the owner**: every `defineDoc` declaration (`scope`, `history`,
+   `fork`, `checkpointWhen`) with its reason; the model-call path using pinned pi-ai
+   with host-held keys; how a page bitmap gets from the renderer to main (measured)
+   and the ONE config module (resolution, concurrency, timeout, retry cap, backoff,
+   image cap, low-confidence threshold — each justified); IPC channels and payload
+   types in `src/shared`; the schema-parser interface; structured-output validation
+   with null-marks-as-page-error; the error taxonomy (each = toast AND log line);
+   analysis status states and staleness.
+3. Decisions still open at Step 2 (see `handoff/decisions.md` §16): YAML dependency,
+   rasterisation resolution/memory budget, status-state machine details, when a
+   session's Harness opens.
+
+Residual Gate 1 risks to keep visible: `<u>` recall in scheme bodies is
+unmeasured; whole-paper accuracy is unproven (2 pages per paper); Sejarah question
+paper OCR not yet exercised; model-delivery reliability is not established.
 
 ## Gate 1 — PASSED
 

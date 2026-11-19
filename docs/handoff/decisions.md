@@ -1,13 +1,53 @@
 # Handoff — owner decisions (Phase 3)
 
-**Status:** recorded decisions binding on Phase 3 implementation. Written after the
-Gate 1 closure probe and the context-gathering subagent round. Nothing here is
-implemented yet unless a section says so. Where a decision amends the spec,
+**Status:** every owner decision made in chat, consolidated. Nothing here is
+implemented unless a section says so. Where a decision amends the spec,
 `master-spec.md` is the authority and must be updated before the code that relies
 on it is written (rule 19).
 
-**Spec version at time of writing:** v4.4 (dirty → committed with this handoff).
-**Gate 1:** passed (see §0). **Gate 2:** not started.
+**Spec version at time of writing:** v4.5.
+**Gate 0:** complete. **Gate 1:** passed (`fea79a5`, hash follow-up `6788499`).
+**Gate 2 (step 2):** not started.
+
+**Commit hashes of record:** Gate 0 `d59e624` · Gate 1 report `fea79a5` ·
+progress-hash follow-up `6788499`.
+
+---
+
+## Version history — why the spec is now v4.5
+
+Read this before the decisions; it explains what changed and when.
+
+| Version | Commit | Change |
+|---|---|---|
+| v3.9 | `a0fd94e` | Phase 2 close-out (pre-Phase 3 state) |
+| **v4.0** | `d59e624` | Gate 0 pre-flight: §4A.10–4A.13 added (definition of "released", Phase 2 memory/frame-time as measurements only, app-language contract, `pdftotext` as a developer instrument) |
+| **v4.1** | `34bd9d4` | Owner clarification: sections are paper-specific, never universal; Sejarah K2 is A/B only; the Muar question + PG-labelled K1/K2 scheme are the intended pair, and K1 multiple-choice answers must not enter K2 totals |
+| **v4.2** | `e0d2fc2` | Owner: both PDFs initialise at session creation (supersedes "analysis is NEVER automatic" for initial creation); LearnHarness recorded as an approved reference with AGPLv3 obligations |
+| **v4.3** | `3d32470` | Owner: option-2 boxes (no distant marks label inside the box); answer-scheme **bold** is the primary anchor and cover/header underlines are not a gate blocker; source-sharing intent |
+| **v4.4** | *(never committed under that number)* | Owner: exclude duplicated `J :`/`K :` response labels from geometry while keeping the diagram's own labels — see the correction below |
+| **v4.5** | `fea79a5` | Gate 1 pass; §4A.17 (output contract, line-wise headings, rasterisation ownership), §4A.18 (Gate 1 result), §4A.3 corrected to `classify()`, §4A.3b (`pi-listen`) |
+
+**The v4.4 gap is real and is disclosed, not tidied away.** During the J/K work I
+edited the version string to `4.4` in the working tree, then in the same session
+bumped it straight to `4.5` when writing the Gate 1 changelog. `grep` over every
+commit confirms **no committed state ever carried `**Version:** 4.4`**. The J/K
+decision itself was written into the spec body and its changelog under v4.2/v4.3
+wording, so the **content is committed**; only the version *label* skipped a
+number. The lesson is in §13.
+
+**What "§4 backdated" meant — and why I am not using that phrase any more.** In my
+Gate 1 summary I wrote "§4 backdated". That was imprecise and is retracted. What I
+actually did was update **three places in the same commit**: the §4 Tech Stack
+table row for the grading primitive, the §14 "Judge API" warning, and rule 18 in
+§22. None of them was backdated in the sense of falsifying history. The reason
+they all had to change is the `classify()` finding (§11): §4A.3 had asserted that
+no *equivalent* to the Judge API existed, and that assertion was false, so every
+sentence that repeated it became wrong at once. The correct description is
+"**corrected a spec claim in the same commit as the evidence, across §4/§14/§22**",
+which is exactly what rule 19 asks for. Current wording in the spec says
+"Corrected 2026-11 (Phase 3 handoff, rule 18)" and does not claim retroactive
+history.
 
 ---
 
@@ -29,17 +69,17 @@ Final closure probe, `asai/gpt-6.1-sol` at preset `high`, prompt
 **Correction to an earlier report in this session:** the claim that
 `final-bioq-diagram-lo-02-retry1` was "aborted" was wrong. It completed
 (51.556 s) and returned `value: null`. The failure was reproduced twice at 1024
-against an earlier prompt revision, not a stale-contract artefact. It resolved
-only when re-run against the current typed prompt (§1 measurement table below).
+against an earlier prompt revision. It resolved only when re-run against the
+current typed prompt (§0 table below).
 
-Residual risk carried into Gate 2, not blocking: no sampled scheme page contains
+Residual risk carried forward, not blocking: no sampled scheme page contains
 genuine **body** underlines, so `<u>` recall in scheme bodies is **unmeasured**
 (not zero, not proven). Decorative cover/header underlines are out of scope by
 owner decision (v4.3).
 
-### Re-run measurements (seconds per page, same page, pages 3 of Biologi K2)
+### Re-run measurements (seconds per page, physical page index 2 = printed page 3)
 
-Physical page index 2 (printed page 3). Same prompt, same model/effort, one call each.
+Same prompt, same model/effort, one call each.
 
 | Long edge | Pixel size | Seconds | In / out tokens | Marks returned |
 |---|---:|---:|---:|---|
@@ -55,153 +95,286 @@ reported on any call (`totalFromProvider: false`), so none is quoted.
 
 ## 1. Output shape: one shared normalisation for both paths
 
-**Decision.** The PDF-native path and the vision path both produce the **same**
-`PageAnalysis` shape. The native path does **not** have to emit
+**Decision (owner).** The PDF-native path and the vision path both produce the
+**same** `PageAnalysis` shape. The native path does **not** have to emit
 `parentNumber` / `subpart` / `sectionTag` / `stimulusRefs` / continuation flags
 itself: it emits ID-only structure, and a **single shared host step** normalises
 both producers into the common shape.
 
 **Consequences.**
-- One normaliser module, used by both paths; not two parallel converters.
+- One normaliser module used by both paths; not two parallel converters.
 - Native input remains `{bodyItemIds, markItemIds, totalItemIds, sectionItemIds,
   unassignedItemIds}` (proven: 71/71, 0 duplicates).
 - Normalisation is deterministic and idempotent, so it can be re-run on committed
   page data without re-calling a model.
-- The previously proven Python normaliser (`tmp/probe/final-audit.py`) is a
-  throwaway reference only; the product version is TypeScript in main.
+- The proven Python normaliser (`tmp/probe/final-audit.py`) is a throwaway
+  reference only; the product version is TypeScript in main.
 
 ---
 
 ## 2. Heading matching: line-wise, either line may match
 
-**Decision.** `heading_pattern` accepts `string | string[]`. Matching is
+**Decision (owner).** `heading_pattern` accepts `string | string[]`. Matching is
 **line-wise** against the raw heading text: a multi-line heading such as
 `"Bahagian A\nSection A"` is split into lines, and **any single line** may match
 any pattern. Case-insensitive; extra whitespace tolerated and collapsed.
 
 **Consequences.**
-- A schema with `heading_pattern: "Bahagian A"` matches `"Bahagian A\nSection A"`.
-- A list (`["Bahagian A", "Section A"]`) is also accepted; both forms behave
-  identically for single-line papers, which is the backward-compatible case.
-- A **test for bilingual headings is required** (two-line heading, one-line
-  pattern; two-line heading, list pattern; non-matching line).
-- Zero hardcoded section names: `Bahagian` appears only in schema files and tests
-  as test data, never in interpreter logic (rule 3/4).
+- `heading_pattern: "Bahagian A"` matches `"Bahagian A\nSection A"`.
+- A list (`["Bahagian A", "Section A"]`) also works; both forms behave identically
+  on single-line papers, which is the backward-compatible case.
+- A **bilingual-heading test is mandatory** (two-line heading × one-line pattern;
+  two-line heading × list; non-matching line).
+- Zero hardcoded section names: `Bahagian` appears only in schemas and test data,
+  never in interpreter logic (rules 3/4).
 - Papers with no heading still tag `unspecified`.
 
 ---
 
 ## 3. Null mark values: page error, never a guess
 
-**Decision.** A mark observation whose printed `label` exists but whose `value`
-cannot be parsed is a **page error**.
+**Decision (owner).** A mark observation whose printed `label` exists but whose
+`value` cannot be parsed is a **page error**:
 - Retry up to the configured cap.
 - If retries are exhausted, the page **settles visibly as failed**.
 - A guessed value is **never** committed.
 - Failed pages can be **re-run on their own**, without re-paying for committed pages.
 
-**Consequences.** Analysis can legitimately finish as `complete-with-failures`
-rather than `complete`; the explorer icon and session screen must show that state
-honestly. This drives the analysis status model in Gate 2 (§8).
+**Scope (owner, explicit).** This rule applies to marks read from the **question
+paper AND the marking scheme**. Neither source may commit a guessed number; a
+null in either settles as a page error after the retry cap.
+
+**Consequences.** Analysis may legitimately finish as complete-with-failures rather
+than complete; the explorer icon and session screen must show that honestly. This
+drives the analysis status model in Gate 2 (§9).
 
 ---
 
 ## 4. Rasterisation: renderer, separate instance, one page at a time
 
-**Decision.** Page images for analysis are produced **in the renderer**, using a
-**separate** PDF.js instance. It must **never** use the visible viewer's canvases.
-**One page at a time.** Memory must be measured.
+**Decision (owner).** Page images for analysis are produced **in the renderer**,
+using a **separate** PDF.js instance. It must **never** use the visible viewer's
+canvases. **One page at a time.** Memory must be **measured**.
 
 **Consequences and open details for Gate 2.**
 - The visible viewer keeps its own document, worker and canvases (Phase 2 rule:
-  two viewers stay independent; this is effectively a third, analysis-only
+  the two viewers stay independent; this is effectively a third, analysis-only
   instance).
-- Page bitmap → main travels as a bounded transfer; size cap and resolution live
-  in the config module.
+- Page bitmap → main travels as a bounded transfer; size cap and resolution live in
+  the config module.
 - Memory measurement is a Gate 2 deliverable with numbers, reported like the
-  Phase 2 memory results (measurements, no invented target).
-- `@napi-rs/canvas@1.1.1` exists as an optional transitive dependency of
-  `pdfjs-dist`, but this decision deliberately does **not** rely on a main-process
-  native rasteriser.
+  Phase 2 memory results (measurements; no invented target).
+- `@napi-rs/canvas@1.1.1` exists only as an optional transitive dependency of
+  `pdfjs-dist`; this decision does **not** adopt a main-process native rasteriser.
 
 ---
 
 ## 5. `agent-log.jsonl` stays in Phase 3
 
-**Decision.** `agent-log.jsonl` is Phase 3 scope (rule 13). The logger comment that
-assigns it to Phase 5 is **wrong and must be fixed** in this phase.
+**Decision (owner).** `agent-log.jsonl` is Phase 3 scope (rule 13). The logger
+comment assigning it to Phase 5 was **wrong and has been fixed** in this phase.
 
 **Consequences.** Per-session log sink, appended for every Task transition, redacted
-at write time, surviving crash. Panel UI remains out of scope.
+at write time, surviving crash. The log *panel* remains out of scope.
 
 ---
 
 ## 6. Rename analysis fields rather than weaken redaction
 
-**Decision.** The redaction rule stays exactly as it is. Analysis payload field
-names that would collide with `SECRET_KEYS` are **renamed**.
+**Decision (owner).** The redaction rule stays exactly as it is. Analysis payload
+field names that would collide with `SECRET_KEYS` are **renamed**.
 
-**Consequences.** `key` is in `SECRET_KEYS`; computed property keys are not
-redacted, so values still survive, but a field literally named `key` is a trap.
-Use unambiguous names (`boxId`, `unitId`, `sectionId`, `observationId`,
-`figureId`). No new exceptions added to the redaction list.
+**Consequences.** `key` is in `SECRET_KEYS`. Computed property keys are not
+redacted, so values survive — but a field literally named `key` is a trap because
+its *value* is replaced with `[REDACTED]`. Use unambiguous names: `boxId`,
+`unitId`, `sectionId`, `observationId`, `figureId`. No exceptions added to the
+redaction list; `logger.ts` now documents this at the list itself.
 
 ---
 
 ## 7. Build `roleOverrides` as documented
 
-**Decision.** Implement the per-subject override exactly as
+**Decision (owner).** Implement the per-subject override exactly as
 `docs/model-providers.md` already describes: `subject.roleOverrides[role]` if set,
 else the global assignment; **"Use global (default)" clears the override** and
 never copies the value.
 
-**Consequences.** The field is currently documented but absent from every type and
-store — the code is behind the doc. Add it to `SubjectSettings`, normalise it
-defensively like `customModels`, and resolve in main at task-invocation time. No
-default model.
+**Consequences.** The field is documented but absent from every type and store —
+the code is behind the doc. Add it to `SubjectSettings`, normalise it defensively
+like `customModels`, and resolve in main at task-invocation time. No default model.
 
 ---
 
-## 8. Spec findings to record now, build nothing on (rule 19)
+## 8. Optional provider blocking, and local CRUD staying writable
 
-Both are recorded in `master-spec.md` §4A as of this handoff.
+**Decision (owner).** A missing provider, a missing vision model, a missing PDF or
+an invalid schema **does not block** creating, importing, renaming, editing or
+deleting subjects and sessions. It blocks only model-backed work: **Analyze is
+disabled with the reason shown**, while import and remove still work.
 
-### 8.1 The "Judge API" exists, named `classify()`
+**Consequences.**
+- Session creation still succeeds with no provider; the session is saved locally
+  (see §10 on initialisation) and shows a blocked/pending reason.
+- This matches rule 21 and §20's "no provider required to create or edit".
+- No silent model selection and no default model may be introduced to "unblock" it.
+
+---
+
+## 9. Marks: the scheme already prints maximum marks
+
+**Decision / clarification (owner asked; answered in design, adopted).** The scheme
+usually prints the maximum itself (Biologi's `Jumlah`/`Total` column), so a maximum
+must be **extracted and classified**, never invented.
+
+**Consequences.**
+- Separate **question allocation** (question paper) from **scheme maximum**
+  (scheme's explicit total cell) from **criterion marks** (individual points) from
+  **selection instructions** ("any two").
+- The question paper's marks may be passed as **read-only context** to scheme
+  analysis to help association, but must **never overwrite** a conflicting printed
+  scheme maximum.
+- Criterion values and their total are never summed together. Sejarah 1(b) prints 15
+  criteria and no cap, so its maximum is `null` — correct behaviour, not a failure.
+- Where the two sources disagree, preserve both and flag the mismatch.
+
+See also `docs/pdf-initialization.md`.
+
+---
+
+## 10. Session-create initialisation
+
+**Decision (owner, v4.2).** Both PDFs are read/initialised **when a new session is
+created**, not only on a separate initial Analyze click. This supersedes the
+original Phase 3 prompt's "analysis is NEVER automatic" **for the initial
+creation step only**.
+
+**Consequences.**
+- Order: copy both PDFs → write the manifest → initialise (question, then scheme).
+- Still **not** automatic on every open: opening a session must not silently pay to
+  re-analyse everything. Explicit re-run creates a new analysis.
+- No provider at creation time → the session is still created and shows a blocked
+  reason (§8).
+- Progress, Stop/resume, committed pages and explicit re-run all remain.
+- Replacement of PDFs and handling of pre-existing uninitialised sessions are Gate 2
+  lifecycle details.
+
+---
+
+## 11. Question boxes: option 2, and the J/K exclusion
+
+**Decision (owner, v4.3 → J/K follow-up).**
+- **Option 2:** one rectangle per question fragment encloses the question text and
+  its **own** diagrams; a **distant marks label may stay outside** the box and is
+  kept as mark metadata. This supersedes the original brief's "box includes its
+  `[marks]` label".
+- **J/K exclusion:** where diagram labels are repeated as response-only labels
+  beside answer-writing lines (`J :`, `K :`), the **repeated copies are excluded**
+  from the box geometry, because the labels are already present inside the diagram.
+  The diagram itself, **including its own labels, stays inside the box**.
+  Transcript text may retain the response labels as source text.
+
+**Consequences.**
+- Answer-writing lines are never inside a box.
+- Shared stimuli across different alphabetic units stay outside individual boxes and
+  are linked by stimulus id.
+- This is a safe rule generally: exclude labels whose only function is to introduce
+  a response line when the same label already appears in the enclosed diagram.
+
+---
+
+## 12. Formatting anchors: bold first
+
+**Decision (owner, v4.3).**
+- **Bold in answer-scheme content is the priority** for grading anchors.
+- Missing underlines on covers/headers are **not** a grading-anchor failure and do
+  **not** block acceptance.
+- Genuine underlined spans in the **answer-scheme body** remain in scope; the owner
+  did not remove that requirement. It is simply unmeasured so far (§0).
+- Underline detection on the native/digital path is still unbuilt.
+
+---
+
+## 13. Variable or absent sections; the Sejarah pair
+
+**Decision (owner, v4.1).**
+- Section **names and counts are paper-specific**. Never assume A/B/C, never require
+  headings to exist, never hardcode heading text in application code.
+- Papers with no headings are tagged `unspecified`.
+- The supplied Sejarah K2 has **Bahagian A/B only** (no C). Biologi's A/B/C is not a
+  universal contract.
+- The supplied **Muar K2 question PDF + PG-labelled combined K1/K2 scheme are the
+  intended pair**. K1 multiple-choice answers must be **excluded** from K2 alignment
+  and mark totals, even where question numbers overlap. This does not add Paper 1
+  support.
+
+---
+
+## 14. Spec findings recorded now, built later (rule 19)
+
+### 14.1 The "Judge API" exists, named `classify()`
 
 Verified directly in `@earendil-works/pi-ai@1.5.2` `dist/types.d.ts`:
-`ClassifierScoreQuestion` / `ClassifierChoiceQuestion` / `ClassifierBoolQuestion`,
-`ClassifierChoiceAnswer { probabilities, confidence }`,
-`ClassifierBoolAnswer { probability }`,
-`ClassifierContext { state, images?, questions }`, `ClassifierResult { answers, usage?, stopReason }`.
+`ClassifierScoreQuestion` / `ClassifierChoiceQuestion` / `ClassifierBoolQuestion`;
+`ClassifierChoiceAnswer { probabilities, confidence }`;
+`ClassifierBoolAnswer { probability }`;
+`ClassifierContext { state, images?, questions }`;
+`ClassifierResult { answers, usage?, stopReason }`.
 
-§4A.3 said no "Judge, JudgmentRequest, **or equivalent**" exists. The first two
-clauses hold; **"or equivalent" is false**. Phase 5 must be replanned around
-`classify()` (or an explicitly pinned alternative). **Nothing is built on it in
-Phase 3.**
+§4A.3 had said no "Judge, JudgmentRequest, **or equivalent**" exists. The first two
+clauses hold; **"or equivalent" was false**. Consequences: (a) the primitive Phase 5
+needs does ship in a pinned dependency; (b) `classify()` is a **separate classifier
+model surface**, not the chat models role routing selects, so Phase 5 must decide
+how to bind a classifier-capable model; (c) **nothing is built on it in Phase 3**.
 
-### 8.2 `pi-listen` exists
+### 14.2 `pi-listen` exists
 
-`npm view pi-listen` → version `1.0.3`, published 2026-03-12, maintainer `engaze`,
-repo `github.com/codexstar69/pi-listen`, described as "Voice input, first-run
-onboarding, and side-channel BTW conversations for Pi". Published once in 2026-03;
-not present in this repo's dependency tree. Its **export surface, licensing and
-API stability are unverified** — Gate 7 must check exports before anyone builds on
-it. **Nothing is built on it in Phase 3.**
+`npm view pi-listen` → `1.0.3`, published 2026-03-12, maintainer `engaze`, repo
+`github.com/codexstar69/pi-listen`, described as "Voice input, first-run onboarding,
+and side-channel BTW conversations for Pi". Published once in 2026-03; absent from
+this repo's dependency tree.
+
+**Unverified:** exported API surface, whether it wraps Deepgram, license, and
+whether it belongs in main or the renderer. Phase 4 must read its real exports and
+pin the exact version before building. **Nothing is built on it in Phase 3.**
+
+### 14.3 LearnHarness is an approved reference
+
+`~/Projects/Learn` is an owner-approved source reference for agent setup
+(`docs/learnharness-reference.md`). It is **AGPLv3**; the owner intends to share
+SPM's source and accepts the copyleft direction. No substantive Learn source has
+been copied. Any future reuse must preserve provenance, notices and the applicable
+source/license obligations. Learn's PDF reader produces a teaching brief, not an
+exact scheme transcript, so it is not a drop-in for this phase.
 
 ---
 
-## 9. What this handoff does *not* decide
+## 15. Process lessons (not decisions, but binding on how work is reported)
 
-- Rasterisation resolution, concurrency, timeout, retry cap, backoff, image size
-  cap, low-confidence threshold — all live in the ONE config module (Gate 2), each
+1. **Version strings must be committed in step with changelog entries.** v4.4 existed
+   only in an uncommitted working tree; that is why the version sequence has a gap
+   (§0). Commit a version bump in the same commit as the change it describes.
+2. **Do not describe an edit as "backdated"** unless history was actually rewritten.
+   Say which sections changed and why.
+3. **Report retries and failures with their real outcome.** The `-retry1` call was
+   misreported as aborted; the correction is recorded in §0.
+4. **Check which physical page a sample came from** before quoting it. One XL sample
+   was the wrong page and was deleted rather than reinterpreted.
+
+---
+
+## 16. What this handoff does *not* decide
+
+- Rasterisation resolution, concurrency, timeout, retry cap, backoff, image size cap,
+  low-confidence threshold — all live in the ONE config module (Gate 2), each
   justified.
 - Analysis status state machine details and staleness detection (Gate 2), beyond
-  the "failed pages are visible and re-runnable" requirement above.
+  "failed pages are visible and re-runnable" (§3).
 - Whether a session's Harness opens on selection or on first analysis (Gate 2).
 - Cost estimation: only when the endpoint reports pricing; never invented. All
   Gate 1 calls reported no cost.
+- Which YAML dependency (Gate 2; `yaml` vs `js-yaml`, exact-pinned, justified).
 
-## 10. Known hazards carried into Gate 2
+## 17. Known hazards carried into Gate 2
 
 1. `Harness.open` must be closed before `rm -rf` of a session/subject (same EBUSY
    class as Phase 2 PDF handles); today deletion is a bare recursive remove.
@@ -211,3 +384,4 @@ it. **Nothing is built on it in Phase 3.**
    both must be authored before the parser and prompt loader have inputs.
 5. The native path is proven only through a throwaway Python normaliser (§1).
 6. `<u>` recall in scheme bodies is unmeasured (§0).
+7. No progress-streaming IPC exists; `notify:push` is the only main→renderer push.
