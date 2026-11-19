@@ -319,7 +319,16 @@ a956281  docs: record gate 2 fix commit hash
 5001acc  docs: note gate 2 hash-bookkeeping commit in progress
 97f953f  docs: gate 2 fix 2 — owner decisions, staleness, image cap, spec v4.6
 ea515fb  docs: record gate 2 fix 2 commit hash
+415c244  docs: include the hash-bookkeeping commit in both records
 ```
+
+**The hash-bookkeeping chain stops here, on purpose.** Each attempt to record a commit's
+own hash needs another commit, which then needs recording — that recursion is what round 1
+and round 2 both flagged, and continuing it would produce more bookkeeping commits than
+content commits. From this point **`git log` is the authority** for the exact tip; the four
+hashes above are the substantive gate commits and they will not be re-recorded. `97f953f`
+is the fix-2 content commit; the three after it are bookkeeping and one of them is by
+definition always one behind.
 
 The earlier history contains a self-correction: `3990f03` recorded `ece6742`, a hash
 that a subsequent `--fixup` squash invalidated, and `0f22823` corrected it. Disclosed
