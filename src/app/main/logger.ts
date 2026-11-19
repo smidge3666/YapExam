@@ -5,8 +5,10 @@
  * Secrets are redacted at write time, so a key cannot reach the log even if a
  * caller passes one by mistake (spec §22.16).
  *
- * Phase 1 writes one file: `<userData>/logs/main.log` as JSONL. The per-session
- * `agent-log.jsonl` in spec §18 belongs to Phase 5 and is not created here.
+ * Two sinks are supported. Phase 1 wrote one file: `<userData>/logs/main.log` as
+ * JSONL. `agent-log.jsonl` per session is **Phase 3 scope** (spec §18, rule 13):
+ * it is attached per session via `addSink` and removed when that session's Harness
+ * closes. The panel that reads it is not part of Phase 3.
  */
 
 import { appendFile, mkdir } from "node:fs/promises";
@@ -27,7 +29,14 @@ export interface LogEntry {
 
 // --- redaction -------------------------------------------------------------
 
-/** Field names whose value is always a secret, at any depth. */
+/**
+ * Field names whose value is always a secret, at any depth.
+ *
+ * NOTE: `key` is deliberately included and must stay. If an analysis payload names
+ * a field `key` (a JSON object key, a box key), its VALUE is redacted while the
+ * property name survives. Do not weaken this list to suit a payload; rename the
+ * field instead (e.g. `boxId`, `unitId`, `sectionId`, `observationId`).
+ */
 const SECRET_KEYS = new Set([
   "apikey",
   "api_key",

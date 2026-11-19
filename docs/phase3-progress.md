@@ -1,8 +1,9 @@
 # Phase 3 — Progress
 
-**Status:** Step 0 complete · Gate 1 closure probe NO-GO: typed marks and answer-entry geometry unresolved; Gate 2 untouched
+**Status:** Step 0 complete · **Gate 1 PASSED** · Step 2 not started (awaiting owner go-ahead)
 **Branch:** `main`
-**Spec version read:** v4.3 (option-2 boxes; scheme-body anchor acceptance; source-sharing intent)
+**Spec version read:** v4.5 (Gate 1 pass, output contract, classify()/pi-listen findings)
+**Owner decisions of record:** [`handoff/decisions.md`](handoff/decisions.md)
 
 Prompt of record: [`docs/phase3-prompt.md`](phase3-prompt.md)
 
@@ -11,8 +12,8 @@ Prompt of record: [`docs/phase3-prompt.md`](phase3-prompt.md)
 | Step | Description | Status | Commit | Open questions |
 | ---- | ----------- | ------ | ------ | -------------- |
 | 0 | Pre-flight: spec/doc/localStorage hygiene | ✅ done | `d59e624` | — |
-| 1 | Probe: hybrid analysis go/no-go | ⛔ **closure NO-GO** | `9ae0415` | Bold/grouping/native structure sample passes; scanned marks roles mixed; entry-label box crosses answer line. |
-| 2 | Spike + contract (Durable facts, IPC, config) | ⬜ not started | — | — |
+| 1 | Probe: hybrid analysis go/no-go | ✅ **PASS** | `9ae0415` + this commit | Residual risks listed in report; 1024 null did not reproduce |
+| 2 | Spike + contract (Durable facts, IPC, config) | ⬜ not started | — | Awaiting owner go-ahead |
 | 3 | Build (harness, analysis, schema parser) | ⬜ not started | — | — |
 | 4 | UI (session screen, icon, overlay) | ⬜ not started | — | — |
 | 5 | Measure (gate) | ⬜ not started | — | — |
@@ -114,6 +115,63 @@ pending answer-entry geometry clarification or constitute a Gate 1 pass.
 - A printed scheme maximum is useful evidence and should be preserved. The
   closure failure is an untyped output list mixing those totals with component
   marks, not an assertion that the supplied scheme lacks maximum marks.
+
+## Step 1 — final closure probe (typed marks + J/K geometry)
+
+Probe prompt: `tmp/probe/final-vision.md` (variant of
+[`phase3-closure-prompt.md`](phase3-closure-prompt.md) with typed mark roles).
+Interrupted mid-way (owner asked for context-gathering subagents); not yet reported
+as a gate result and **not committed**. Raw output is local only.
+
+Passes measured so far:
+- Typed marks: criterion vs maximum vs selection instruction separated at both
+  resolutions. Biologi scheme maxima 2/2/1 correct (no 4/4/2 double count);
+  Sejarah 1(a) gives 1+1 criteria, `[Mana-mana 2 x 1]` selection and `[2 markah]`
+  maximum separately; 1(b) 15 criteria with **null** maximum (not invented).
+- Native and scanned/image typed evidence agree on roles/scope/values when
+  native is normalised from original PDF item IDs.
+- Bold: Biologi `dua`/`two` both resolutions; Sejarah audited spans preserved.
+- J/K geometry: `2(a)` box now ends above the repeated `J :`/`K :` response
+  labels, diagram labels still inside the box; no `geometryConflicts`.
+- Parent stitching throwaway check: page 2 `1(c)(i)` + page 3 `1(c)(ii)` merge to
+  one `1(c)` unit with 1+1 = 2; idempotent, order-independent, continuation-flag
+  independent. Marks never stored per fragment.
+- Out-of-bounds/duplicate-observation validation passed on accepted outputs.
+
+Remaining blocker: `final-bioq-diagram-lo-02` (1024) and
+`final-bioq-subparts-lo-03` (1024) returned printed labels with `value: null`.
+A retry was issued for the latter (passes) and for the former (aborted by the
+owner's redirect). The null case must be **rejected as a page error, not
+accepted or guessed**, per the brief's structured-output rule. No marker or box
+unusability was found; this is a validation/retry-policy question, not a
+new-model question.
+
+## Gate 1 — PASSED
+
+Full report: [`phase3-gate1-report.md`](phase3-gate1-report.md). Owner decisions:
+[`handoff/decisions.md`](handoff/decisions.md). Spec §4A.18 records the result.
+
+- Typed marks, parent grouping, J/K geometry, bilingual heading, figures and
+  native structure all pass on the tested samples.
+- The 1024 `value: null` failure did **not** reproduce against the current typed
+  prompt (2 and 1 returned). Correction recorded: the earlier `-retry1` call was
+  **not** aborted; it completed and still returned null, so the failure was real
+  but prompt-version dependent.
+- Re-run timings, one page, one call each: 1024 → 36.608 s, 1600 → 34.051 s,
+  2048 → 41.938 s. Single samples; no cost reported by the endpoint.
+- One mis-rendered XL sample (wrong physical page) was deleted, not reinterpreted.
+- Decisions recorded for Step 2: shared host normalisation for both paths;
+  line-wise `heading_pattern`; null marks = page error with re-runnable failed
+  pages; renderer-side separate rasteriser, one page at a time, memory measured;
+  `agent-log.jsonl` stays in Phase 3; rename colliding fields rather than weaken
+  redaction; build `roleOverrides` as documented.
+- Recorded, not built: `pi-ai@1.5.2` ships `classify()` (the "Judge API"
+  equivalent) — spec §4A.3 corrected; `pi-listen@1.0.3` exists on the registry
+  with its API still unverified — §4A.3b. Nothing built on either.
+- Code touched: `src/app/main/logger.ts` comments only (Phase 5 → Phase 3 scope;
+  redaction note). No behaviour change, no dependencies, no CSP change.
+- `npm test` 30/30 PASS · `npm run typecheck` PASS · `npm run build` PASS.
+- **Step 2 not started.** Awaiting owner go-ahead.
 
 ## Step 1 — option-2 closure probe (NO-GO)
 

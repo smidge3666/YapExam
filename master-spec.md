@@ -4,7 +4,7 @@ Here is the rewritten spec sheet. It switches the desktop shell to **Electron** 
 
 # SPM Harness — Master Spec Sheet
 
-**Version:** 4.3 · **Status:** Phase 3 in progress; Phase 2 awaiting owner manual gate · **Audience:** Coding agents + human owner
+**Version:** 4.5 · **Status:** Phase 3 in progress; Phase 2 awaiting owner manual gate · **Audience:** Coding agents + human owner
 **Changelog vs 2.0:** Desktop shell changed from Tauri to Electron; Pi Durable adopted as the durable execution base; orchestrator reframed as a Pi Durable Harness configuration; voice path aligned to `pi-listen` (Deepgram); grading aligned to Pi's native Judge API; explicit pinning policy for the experimental Pi Durable API.
 **Changelog vs 3.0:** §4A added — package facts verified against `@earendil-works/pi-durable@1.5.2` during the Phase 1 spike, with every spec/package conflict recorded and the spec amended to match. Affected: §4 (storage + grading rows), §8 (Electron import note), §14 (Judge API), §20 (secret storage), §22 (rules 6 and 18). Details and evidence in `docs/pi-durable-recovery.md`.
 **Changelog vs 3.1:** Phase 1 shell revised to a pure file explorer. Subjects/sessions are writable local folders without providers; Providers moved behind the sidebar Settings gear; product name changed to SPM Harness; decorative gradient removed in favor of editable appearance tokens. Settings now keeps one persistent navigation bar for Appearance, Providers, and Models; Team is not included. Thinking configuration is model-specific, with reported or custom modes.
@@ -12,6 +12,24 @@ Here is the rewritten spec sheet. It switches the desktop shell to **Electron** 
 **Changelog vs 3.3:** Phase 2 pins `pdfjs-dist@6.5.438` and records its core-API signatures in §4A.8; records the session-scoped `question://` HTTP Range transport and exact CSP additions in §4A.9; implements and measures the virtualized question-paper viewer. Automated gate passed except the documented software-rendering frame-p95 target; human hardware review remains.
 **Changelog vs 3.4:** At the owner’s direction, Phase 2 now includes the lazily mounted marking-scheme side viewer and optional additive proportional scroll sync. Filename-based question/scheme guessing and warnings are removed because import slots are explicit. These items were previously assigned to Phase 6 or out of scope; this entry resolves that conflict before implementation.
 **Changelog vs 3.5:** Proportional scroll synchronization was removed at the owner’s direction. The question and marking-scheme viewers remain independent and independently scrollable; the lazy scheme panel and resizable persisted width remain. Phase 2 UI hardening adds persisted viewer margin (0–300px, default 48px), dark application scrollbars, dynamic shell sizing, settings exit/navigation, and bounded settings/model scrolling.
+**Changelog vs 4.4 (Gate 1 pass + handoff decisions):** Gate 1 passes. Normative additions:
+both analysis paths normalise into one shape, with PDF-native ID-only structure normalised by a
+single shared host step (§4A.17); `heading_pattern` is line-wise so a bilingual heading matches a
+single-line pattern (§4A.17); null mark values are page errors retried to the cap, settled visibly,
+never guessed, and failed pages are re-runnable alone; page rasterisation uses a separate
+renderer-side instance one page at a time, never the visible viewer's canvases; `agent-log.jsonl`
+is Phase 3 scope; redaction is never weakened — colliding payload fields are renamed.
+§4A.3 corrected: `pi-ai@1.5.2` ships `classify()`, the missing "equivalent"; §4A.3b records
+`pi-listen@1.0.3` on the registry with its API still unverified. Nothing is built on either.
+Owner decisions of record: `docs/handoff/decisions.md`.
+
+**Changelog vs 4.3 (owner Gate 1 closure clarification):** Exclude duplicated
+response-only labels beside writing lines from question-box geometry when the
+same labels already appear in the diagram (the supplied J/K example). Preserve
+the diagram, including its labels; do not expand the rectangle to include repeated
+answer-entry labels. The transcript can retain those labels as source text.
+This resolves the pending entry-label decision, not the need to validate boxes.
+
 **Changelog vs 4.2 (owner box/anchor acceptance decision):** Question boxes contain
 question text and sub-part-specific diagrams, not printed answer lines; distant marks labels
 may remain outside. Marks remain question metadata stored once across fragments. Bold in
@@ -115,7 +133,7 @@ Users are assumed to be on **budget laptops** — the app must remain responsive
 | PDF rendering | **PDF.js 6.5.438** with virtualized lazy rendering | IntersectionObserver + prefetch margin; canvases released off-viewport; render jobs cancelled on scroll. Exact pin verified in §4A.8. |
 | STT | **Deepgram** via `pi-listen` | Pi's voice package supports Deepgram streaming for hold-to-talk STT, with Deepgram recommended for live streaming. |
 | Durable substrate | **Pi Durable** (`@earendil-works/pi-durable`) **+ `@earendil-works/chord`** | Provides Harness, Conversation, immutable Entries, Task checkpoints, Document store, and crash recovery in one commit stream. `chord` is a required host dependency: every Harness call takes a Chord `Context` (§4A.2). |
-| Grading primitive | **Pi native Judge API** — ⚠️ **not verified to exist** | Specified as typed bool / choice / score judgments against rubrics, returning probabilities. No such export exists in `pi-durable@1.5.2` or `pi-ai@1.5.2` (§4A.3). Phase 5 must resolve this before building. |
+| Grading primitive | **`classify()` in `pi-ai@1.5.2`** (the "Judge API" equivalent) | No `Judge`/`JudgmentRequest` export exists, but `classify()` takes typed bool/choice/score questions over `{state, questions}` and returns probabilities and confidence (§4A.3). It is a separate classifier-model surface, so Phase 5 must bind classifier-capable models or drive grading with structured chat output. |
 | Local storage | SQLite via `openNodeSqliteStorage()` from `@earendil-works/pi-durable/storage/sqlite/node` | The Harness opens one Session over one storage backend and serializes commits. Built on Node's `node:sqlite`; requires **Node ≥ 22.19** and still emits an experimental warning (§4A.4). |
 | Model providers | User-configured (API key + base URL + discovery) | Per-role routing with thinking levels. |
 
@@ -146,16 +164,50 @@ The spec never names `chord`, but every Harness call takes a `Context` from
 `@earendil-works/chord/context` (`BACKGROUND_CONTEXT` for non-cancellable work). It is a direct,
 exactly-pinned dependency, not a transitive detail.
 
-### 4A.3 The Judge API does not exist in the pinned packages
+### 4A.3 The Judge API does not exist — but `classify()` is the equivalent
 
 Spec §14 specifies `Judge::evaluate` taking a `JudgmentRequest` with typed bool / choice / score
-questions and returning probabilities plus entropy-derived confidence. **No export named Judge,
-JudgmentRequest, or equivalent exists in `pi-durable@1.5.2` or `pi-ai@1.5.2`.** The grading section
-describes a primitive that is not present in the pinned dependencies.
+questions and returning probabilities plus entropy-derived confidence. **No export named `Judge` or
+`JudgmentRequest` exists in `pi-durable@1.5.2` or `pi-ai@1.5.2`.**
 
-This is **not** resolved by stubbing. Phase 5 must either identify a real package and version that
-provides it (and pin that), or this spec must be rewritten around the grading primitive that actually
-exists. Until then, §14 is a specification of intent, not of an available API.
+**Corrected 2026-11 (Phase 3 handoff, rule 18):** the earlier text here also claimed no
+*equivalent* exists. That is **false**, verified directly in the installed
+`pi-ai@1.5.2` `dist/types.d.ts`:
+
+| Spec (§14) concept | Installed `classify()` API |
+|---|---|
+| `score` question (ordered rubric strings) | `ClassifierScoreQuestion { type:"score"; instructions; criteria: string[] }` |
+| `choice` question (2–16 labels) | `ClassifierChoiceQuestion { type:"choice"; instructions; criteria: Record<string,string> }` |
+| `bool` question (true/false rubric) | `ClassifierBoolQuestion { type:"bool"; instructions; criteria: { true; false } }` |
+| probabilities + entropy confidence | `ClassifierChoiceAnswer { choice; probabilities; confidence }` |
+| bool probability | `ClassifierBoolAnswer { probability }` |
+| request carrying state + questions | `ClassifierContext { state: JsonObject; images?: ImageContent[]; questions }` |
+| result | `ClassifierResult { api; provider; model; answers; usage?; stopReason }` |
+
+`Models.classify()` never rejects: unknown providers, unconfigured auth and providers without a
+classifier return an error result. Only models whose `input` includes `"image"` accept `images`.
+
+**Consequences.** (a) The primitive Phase 5 needs **does** ship in a pinned dependency; §14's
+"no available API" framing is obsolete. (b) `classify()` is a *separate model surface* from chat
+streaming — its catalog entries are classifier models (`type: "classifier"`), not the chat models
+this app's role routing selects, so Phase 5 cannot simply hand a chat `ModelRef` to it. That
+mismatch must be designed before Grading is built. (c) Nothing is built on this in Phase 3.
+
+Recorded, not resolved: Phase 5 decides whether to bind `classify()` to classifier-capable models, or
+to drive grading with structured chat output.
+
+### 4A.3b `pi-listen` exists on the registry
+
+Spec §4 and §11 name `pi-listen` without a verified package. Registry evidence (Gate 1 handoff):
+`pi-listen@1.0.3`, published 2026-03-12, maintainer `engaze`, repository
+`github.com/codexstar69/pi-listen`, described as "Voice input, first-run onboarding, and side-channel
+BTW conversations for Pi".
+
+**Still unverified:** its exported API surface, whether it wraps Deepgram, its license, and whether
+it is suitable for an Electron renderer or must run in main. A single publication in 2026-03 is a
+maintenance-risk signal, not proof of abandonment. Phase 4 must read its real exports and pin the
+exact version before building; rule 18 is therefore **partially** satisfied — the package exists,
+the API does not yet have evidence.
 
 ### 4A.4 Documents require explicit semantics
 
@@ -302,7 +354,13 @@ not mistake a measurement artefact for a product dependency.
 
 ---
 
-### 4A.16 Gate 1 option-2 closure probe — still NO-GO
+### 4A.16 Gate 1 probes — superseded by the pass recorded in §4A.18
+
+**Historical.** This section recorded the option-2 closure probe as NO-GO for two
+reasons: untyped scheme mark lists and an answer-entry geometry conflict. Both were
+subsequently resolved — typed mark roles (§4A.17 / handoff §3) and the owner's
+J/K decision (v4.4) — and Gate 1 passed. The original measurements are retained
+below because they are evidence, not because they are current constraints.
 
 Evidence: `docs/phase3-closure-probe.md`; editable probe prompt archived at
 `docs/phase3-closure-prompt.md`, not installed as an application role. No Harness
@@ -316,8 +374,9 @@ criterion/total observation contract remains to be validated.
 Excluding distant marks resolves the original box conflict, but a later question
 has answer-entry labels on successive ruled lines. The grouped rectangle around
 both labels crosses an answer line; output explicitly reports the conflict.
-Excluding response-entry labels from geometry while retaining them in transcript
-is proposed, not approved or implemented. Do not silently replace owner option 2
+Excluding duplicated response-entry labels from geometry while retaining them in
+transcript was subsequently approved by the owner in v4.4: keep labels inside the
+diagram, exclude their repetition beside answer-writing lines. Do not silently replace owner option 2
 with disjoint geometry or call a conflicted page complete.
 
 Continuation flags disagree at 1024/1600 despite a visible next-page roman child.
@@ -374,6 +433,47 @@ primary requirement. Missing underline styling on covers or document headers is
 not a grading-anchor failure and does not block Gate 1. Genuine underlined spans
 in the answer-scheme body are still preserved; no change to that requirement is
 inferred. Earlier reports retain historical results under the earlier criteria.
+
+### 4A.17 Phase 3 output contract, heading matching, and rasterisation ownership
+
+Owner decisions of record: `docs/handoff/decisions.md` §1–§4.
+
+| Question | Decision |
+|---|---|
+| Do both paths emit the identical shape natively? | No. PDF-native pages emit **ID-only structure** (`bodyItemIds`/`markItemIds`/`totalItemIds`/`sectionItemIds`/`unassignedItemIds`); one **shared host normaliser** produces the common `PageAnalysis` for both producers. Normalisation is deterministic and idempotent, re-runnable on committed page data with no model call. Proven on one page (71/71 items, 0 unknown/duplicate/omitted) and only through a throwaway normaliser — the product normaliser is still to be written. |
+| `heading_pattern` matching | `string \| string[]` (backward compatible). Matching is **line-wise**: split the raw heading on newlines and allow **any single line** to match any pattern, case-insensitive, whitespace-collapsed. This is required because real headings are bilingual (`"Bahagian A\nSection A"`). A bilingual-heading test is mandatory. No heading → `unspecified`. |
+| Printed mark label with unparseable value | **Page error.** Retry to the configured cap, then settle visibly as failed. Never commit a guess. Failed pages are re-runnable on their own without re-paying for committed pages. Analysis may therefore finish as complete-with-failures. |
+| Where page images come from | **Renderer**, from a **separate** PDF.js instance used only for analysis, **one page at a time**, never the visible viewer's canvases. Memory must be measured before it is called acceptable. `@napi-rs/canvas` is present only as an optional transitive dependency of `pdfjs-dist`; this decision does not adopt a main-process native rasteriser. |
+
+Measured seconds per page for one physical page at three long edges (same page, same
+model/effort, one call each): 1024 → 36.608 s, 1600 → 34.051 s, 2048 → 41.938 s. These are
+single samples from a developer host, not a throughput budget, and no cost was reported.
+Resolution and image-size caps belong to the single config module (§2 of the Gate 2 contract),
+not to this section.
+
+### 4A.18 Gate 1 result — PASS
+
+Gate 1 is **passed** on the tested samples. Evidence: `docs/phase3-progress.md`,
+`docs/handoff/decisions.md` §0, and the gitignored probe artefacts under
+`tmp/probe/` (raw SSE, content, metrics, annotated PNGs).
+
+| Criterion | Result |
+|---|---|
+| Scheme-body bold anchors | Biologi 2/2 and scanned Sejarah 3/3 at 1024 and 1600, 0 invented in audited scope |
+| Bold from the digital path | Native item extraction retains both terms; a typed structure model over PDF item IDs associated 71/71 items once |
+| Question-subpart grouping | Grouped parent units only; no standalone roman, F/H/P or furniture blocks |
+| Boxes | Question text and own diagram enclosed; answer lines excluded; distant marks labels outside by design; repeated J/K entry labels excluded from geometry while kept in the diagram |
+| Marks | criterion / maximum / selection_instruction as separate typed observations; maxima 2/2/1; alternatives not summed into a cap |
+| Section heading | Raw bilingual heading preserved; line-wise matching decision recorded (§4A.17) |
+| Figures | Literal `<figure id="…"/>` placeholders present in transcript text |
+| 1024 null values | Did **not** reproduce with the current typed prompt |
+
+**Not certified by Gate 1**, and carried forward explicitly: whole-paper accuracy,
+`<u>` recall in answer-scheme bodies (no sampled page contains a genuine body
+underline), OCR of the 12-page Sejarah question paper, shared stimuli spanning
+several alphabetic units, and model-delivery reliability (an earlier round returned
+10 of 18 empty HTTP-200 responses). Gate 1 proves the *contract and per-page
+behaviour on samples*; §5 of the Phase 3 brief is the measurement gate.
 
 ---
 
@@ -577,7 +677,10 @@ viewer keeps no floating control bar over the document text.
 **Vision Task** returns structured question blocks with:
 - Bounding box coordinates (for overlay rendering): enclose question text and its own
   diagrams, not printed answer lines. Distant marks labels may stay outside the rectangle
-  (owner option 2, v4.3). Shared stimuli are referenced, not duplicated inside each box.
+  (owner option 2, v4.3). Duplicated response-only labels beside writing lines are
+  excluded from box geometry when already present in the diagram (v4.4); retain
+  the full diagram and its internal labels. Shared stimuli are referenced, not
+  duplicated inside each box.
 - Question number (e.g., `1(a)`, `2(b)(i)`) — display sub-parts a, b, c as separate boxes. **Roman numerals (i, ii, iii) group under their parent, not separate answer units.**
 - Mark allocation as question metadata, stored once per question, not duplicated across
   page fragments. A distant printed marks label need not lie within the box.
@@ -693,8 +796,11 @@ ERROR       ←── (any Task can settle as error; notification raised)
 
 **Scoring philosophy: keyword-exact.** The philosophy itself is defined in the schema; `grader.md` describes *how* to apply it.
 
-> ⚠️ **Unverified primitive.** §4A.3 records that no Judge API exists in the pinned packages. The
-description below is the intended contract; Phase 5 must confirm or replace it before implementing.
+> ⚠️ **Primitive exists, binding unresolved.** §4A.3 records that no `Judge`/`JudgmentRequest` export
+exists, but `pi-ai@1.5.2` ships `classify()` with typed score/choice/bool questions returning
+probabilities and confidence. The description below is the intended contract mapped onto `classify()`
+(§4A.3 table); Phase 5 must still decide how a classifier-capable model is bound, because classifier
+catalog entries are not the chat models role routing selects.
 
 **Grading primitive:** use Pi's **native Judge API** (`Judge::evaluate`). The Judge takes a `JudgmentRequest` containing **state** (the formatted written answer) and **questions** keyed by ID, each with rubric criteria:
 - **bool**: optional true/false rubric strings.
@@ -967,7 +1073,7 @@ local UI preferences and do not affect grading or schema behavior.
 15. **Checker is a different provider family from grader by default.** Enforce at routing level, overridable by user.
 16. **API keys never appear in the agent log.** Redact at write time.
 17. **Do not infer exactly-once external effects from Pi Durable's durability guarantee.** Use idempotency keys where a write must not duplicate.
-18. **Verify a primitive exists before building on it.** The Judge API (§4A.3) and `pi-listen` are named in this spec but were not verified against a real package. Confirm the package, its version, and its API — and pin it — before writing code that depends on it. Never stub a primitive to make a phase look complete.
+18. **Verify a primitive exists before building on it.** The grading primitive exists as `classify()` in `pi-ai@1.5.2` (§4A.3); `pi-listen@1.0.3` exists on the registry but its API is unverified (§4A.3b). Confirm the package, its version, and its API — and pin it — before writing code that depends on it. Never stub a primitive to make a phase look complete.
 19. **Record spec/package conflicts in §4A, not in chat.** If measurement contradicts the spec, amend the spec first, then build. `docs/pi-durable-recovery.md` holds the evidence.
 20. **The workspace shell is a file explorer.** Do not put Providers or other settings sections in the explorer navigation. Put them behind the sidebar gear icon.
 21. **Subjects are local folders.** Subject and session CRUD must not be blocked by missing providers. Providers are required only when a model-backed task is invoked.
@@ -992,6 +1098,7 @@ PDF.js 6.5.438 virtualized question-paper viewer, lazy independent marking-schem
 **Phase 3 — Pi Durable Harness + Vision Task + section tagging.**
 Open a Harness per session. Vision Task transcribes both PDFs, returns structured blocks with bounding boxes, mark allocations, section tags. Overlay renders boxes; roman numerals grouped. Schema is parsed and section policies are attached to boxes.
 *Deliverable:* every mark-bearing sub-part boxed; section tags correct on a real SPM paper; session survives a process kill mid-vision.
+**Phase 3 Gate 1 (probe) passed** — see §4A.18 and `docs/phase3-progress.md`. Steps 2–5 have not started; the Phase 3 deliverable above is not yet met.
 
 **Phase 4 — Answer loop + notifications.**
 Mic capture via `pi-listen` → Deepgram → transcript in box → optional Normalize → Send. Language warning bar (orange / red) driven by schema policy. Notification system wired in for STT and API errors.
