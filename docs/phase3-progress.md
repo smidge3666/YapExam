@@ -15,7 +15,7 @@ Prompt of record: [`docs/phase3-prompt.md`](phase3-prompt.md)
 | ---- | ----------- | ------ | ------ | -------------- |
 | 0 | Pre-flight: spec/doc/localStorage hygiene | ✅ done | `d59e624` | — |
 | 1 | Probe: hybrid analysis go/no-go | ✅ **PASS** | `fea79a5` | Residual risks listed in report; 1024 null did not reproduce |
-| 2 | Spike + contract (Durable facts, IPC, config) | ✅ **contract produced** — awaiting approval | `ece6742` | 2 owner questions: 600 s timeout, and p50 vs p50–p95 estimate |
+| 2 | Spike + contract (Durable facts, IPC, config) | ✅ **contract produced** — awaiting approval | `fdac9b1` | 2 owner questions: 600 s timeout, and p50 vs p50–p95 estimate |
 | 3 | Build (harness, analysis, schema parser) | ⬜ not started | — | — |
 | 4 | UI (session screen, icon, overlay) | ⬜ not started | — | — |
 | 5 | Measure (gate) | ⬜ not started | — | — |
