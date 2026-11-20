@@ -1,9 +1,10 @@
 # PDF initialization and marks alignment — Phase 3 design
 
-Status: documented design, **not implemented**. Gate 1 is still NO-GO; Gate 2
-has not started. Master spec v4.3 remains authoritative. This document explains
-initialization and proposes the question-first data flow; it does not claim a
-validated output contract or approve the outstanding geometry clarification.
+Status: documented design, **not implemented**. Gate 1 PASSED; Gate 2 contract
+fixed twice after audit — awaiting owner approval. Master spec v4.6 remains
+authoritative. This document explains initialization and proposes the question-
+first data flow; it does not claim a validated output contract or approve the
+outstanding geometry clarification.
 
 ## Session creation and initialization
 

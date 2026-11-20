@@ -1,5 +1,10 @@
 # Phase 2 completion report — PDF viewer
 
+⚠️ **Historical snapshot — v3.6.** This report describes Phase 2 as delivered
+under spec v3.6. It is retained for context only; it is not the authoritative
+description of any Phase 3 contract, and nothing in it supersedes decisions
+recorded in `docs/handoff/decisions.md` or `master-spec.md`.
+
 **Spec:** v3.6
 **Status:** Awaiting owner manual gate
 **Implementation commit:** `92511be` (`viewer: remove proportional scroll sync`)

@@ -2,6 +2,30 @@ You are building Phase 3 of the attached spec (latest version in the repo;
 the Phase 2 report is attached for context). Do not reopen Phase 1 or
 Phase 2 decisions.
 
+---
+### OVERRIDES (owner decisions that supersede this prompt)
+The following sections of this prompt are **overridden by [`docs/handoff/decisions.md`](handoff/decisions.md)**.
+Where this prompt and that file conflict, **decisions.md wins**.
+
+| Prompt section | Overridden by decisions.md | Decision summary |
+|---|---|---|
+| § BOXES (bullet 3) | §11 | Option 2: box encloses question text + own diagram; distant marks labels stay outside as metadata. |
+| § SCHEMAS ("Bahagian A / B / C") | §13 | Sejarah K2 is **A/B only**; no universal section inventory. |
+| § SESSION SCREEN ("Analysis is NEVER automatic") | §10, §15b.4 | **Both PDFs initialise at session creation**; one **confirm dialog** before first analysis with [Start analysis] / [Not now]. |
+| (no section) | §15b.3 | **Per-slot page ranges** on session screen (default all); stored in manifest; out-of-range pages never rasterised; changing range makes analysis stale. |
+| (no section) | §9 | Scheme already prints maximum marks; extract and classify, never invent; preserve both sources on mismatch. |
+| (no section) | §3 | Null mark values (printed label, unparseable value) → page error after retry cap, never guessed, failed pages re-runnable. Applies to **both question paper AND marking scheme**. |
+| (no section) | §8 | Missing provider/model/schema/PDF blocks only Analyze (with reason); CRUD still works. |
+| (no section) | §2 | `heading_pattern` matched **line-wise** (any line of a multi-line heading). |
+| (no section) | §4 | Rasterisation in renderer, separate instance, one page at a time, memory measured. |
+| (no section) | §14 | `roleOverrides` built as documented; "Use global (default)" clears the override. |
+| (no section) | §15b.5 | YAML dependency: **`yaml@2.8.1`, exact-pinned** (registry-verified). |
+| (no section) | §15b.6 | `imageBytesCap` = **3 000 000 B**; one re-render at 1024 px, then visible `image_too_large` error. |
+| (no section) | §15b.1 | Timeout: hard **60 000 ms**, warn at **40 000 ms** (to be validated at Gate 5). |
+| (no section) | §15b.7 | **Staleness = PDF replaced/removed OR page range changed**; schema edit = local host normaliser re-run (no model call); prompt edit = promptHash + banner. |
+
+---
+
 FIRST, before any work: save this prompt word for word to
 docs/phase3-prompt.md. Create docs/phase3-progress.md: a checklist of steps
 0-7 with status, commit hash and open questions. Add a "Current task:

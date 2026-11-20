@@ -1,469 +1,258 @@
 # Phase 3 — Progress
 
-**Status:** Step 0 complete · **Gate 1 PASSED** · **Gate 2 contract fixed twice after audit — awaiting owner approval**
-**Branch:** `main` · working tree clean after this commit
-**Spec version read:** v4.6 (Gate 2 contract decisions: confirm dialog, timeout, image cap, one staleness definition; §4A.19)
+## CURRENT STATE
+
+**Status:** Step 0 complete · **Gate 1 PASSED** · **Gate 2 contract approved (with caveats)** · Step 3 not started
+**Branch:** `main` · working tree has pre-existing unstaged changes
+**Spec version read:** v4.7 (Gate 2 approval + vision-first Step 3b split + guardrails)
 **Owner decisions of record:** [`handoff/decisions.md`](handoff/decisions.md) — all chat decisions consolidated
 **Gate 1 report:** [`phase3-gate1-report.md`](phase3-gate1-report.md)
 **Gate 2 contract:** [`phase3-contract.md`](phase3-contract.md) · report [`handoff/gate-2-report.md`](handoff/gate-2-report.md) · audits round 1 [`handoff/audit-gate-2.md`](handoff/audit-gate-2.md), round 2 [`handoff/audit-gate-2-round2.md`](handoff/audit-gate-2-round2.md)
+**Prompt of record:** [`docs/phase3-prompt.md`](phase3-prompt.md)
 
-Prompt of record: [`docs/phase3-prompt.md`](phase3-prompt.md)
-
-## Checklist
+### Checklist
 
 | Step | Description | Status | Commit | Open questions |
 | ---- | ----------- | ------ | ------ | -------------- |
 | 0 | Pre-flight: spec/doc/localStorage hygiene | ✅ done | `d59e624` | — |
 | 1 | Probe: hybrid analysis go/no-go | ✅ **PASS** | `fea79a5` | Residual risks listed in report; 1024 null did not reproduce |
-| 2 | Spike + contract (Durable facts, IPC, config) | ✅ **contract fixed (round 2)** — awaiting approval | `fdac9b1` · `c035058` · `a956281` · `5001acc` · `97f953f` (content) | 60 s cap medium-safety to be validated at Gate 5 (§7.1) |
-| 3 | Build (harness, analysis, schema parser) | ⬜ not started | — | — |
+| 2 | Spike + contract (Durable facts, IPC, config) | ✅ **contract approved** | `fdac9b1` · `c035058` · `a956281` · `5001acc` · `97f953f` (content) · `f0dfd51` (handoff consolidation) | 60 s cap medium-safety to be validated at Gate 5 (§7.1); image cap unverified against provider |
+| 3 | Build (harness, analysis, schema parser) | ⬜ not started | — | Vision-first split (§3b) per owner decision |
 | 4 | UI (session screen, icon, overlay) | ⬜ not started | — | — |
 | 5 | Measure (gate) | ⬜ not started | — | — |
 | 6 | Spec housekeeping | ⬜ not started | — | — |
 | 7 | Report-only: registry check | ⬜ not started | — | — |
 
-## Step 0 — what was found and fixed
+### Summary
 
-**Found missing / wrong (all fixed):**
-
-1. **There is no memory target in the spec at all** — the Phase 2 results existed
-   only in `docs/phase2-report.md`. Added spec §4A.11: measurements only, 500 MiB
-   dropped by owner, cleaned (324.9→328.0 MiB) and real-use (378.8…646.6 MiB)
-   side by side, pass-10 646.6 MiB spike recorded as deferred/open.
-2. **"Released" was undefined in the spec** and only implied in code. Added
-   §4A.10: leaving the prefetch zone (700 px) **plus** 180 px hysteresis
-   (release margin 880 px).
-3. **Frame time was one blended number.** Added the GPU (19.1 ms) vs software
-   (45.8 / 47.7 ms) split, with software p95 explicitly **open**.
-4. **The app-language contract did not exist.** Found two defects:
-   - there were **two** string systems (`PDF_VIEWER_STRINGS` + hardcoded English
-     in `WindowChrome.tsx`, `App.tsx`), not one module;
-   - `pdf-viewer-strings.ts` claimed "English remains the fallback for old Phase 1
-     profiles" but `en`/`ms` was a total record — no fallback path existed.
-   Added spec §4A.12 and built `src/app/renderer/i18n.ts`: typed `AppStrings`
-   (a missing `ms` key is a compile error), English fallback, app language kept
-   explicitly separate from the BM/DLP answer medium. Viewer copy now re-exported
-   from it, so all Phase 2 call sites are unchanged.
-5. **`docs/phase2-viewer-measurements.md`** — the throttling note was broken
-   prose ("passed to Electron as `--renderer-process-limit=...` not directly;
-   the script uses CDP emulation? (see script)"). Replaced with the measured
-   fact: CDP `Emulation.setCPUThrottlingRate`. Restored the cleaned 10-pass
-   table, the GPU run table and the 20-cycle leak test.
-6. **`docs/architecture.md`** — removed "pairing heuristic" (2 places); the
-   Phase 2 v3.5 change had already deleted the heuristic. Also fixed a
-   contradiction: the doc said viewer controls live in the viewer toolbar while
-   v3.7 moved them into the window chrome.
-7. **`docs/model-providers.md`** — added the per-subject-override-else-global
-   rule with a truth table, plus "Use global (default)" semantics (clears the
-   override, never copies the value) and image-input capability handling.
-8. **localStorage keys were split across 3 files in 2 naming conventions**
-   (`spm-harness-*` and `spm.schemePaneWidth`). Unified in
-   `src/app/renderer/storage.ts` with one legacy-key migration.
-
-## Owner decisions — previous blocking questions resolved
-
-1. **Variable or absent sections.** Owner confirms no Bahagian C for this
-   Sejarah paper. Section names/counts are never hardcoded; this remains a
-   general past-paper application. Papers without headings use `unspecified`.
-   Editable schema patterns do not constrain the headings a paper may contain.
-2. **Intended Sejarah pair confirmed.** Muar K2 question + PG-labelled K1/K2
-   scheme is intentional. K1 multiple-choice answers in the combined scheme
-   must be excluded from K2 alignment and mark totals, including overlapping
-   question numbers. This is not Paper 1 feature scope.
-3. These decisions are recorded in master-spec.md v4.1 before implementation.
-   No application feature code has been changed; Step 1 is still not passed.
-
-### Previous blockers resolved
-
-- `settings.json` now assigns the vision role to `asai/freemodel-5-kimi`;
-  discovery reports text and image input. No model was chosen by the agent.
-- Sejarah question and scheme PDFs are now present (12 and 25 pages,
-  respectively); both are scanned. The Biologi scheme remains digital.
-
-## Latest owner decisions — v4.3
-
-- Owner chose **option 2**: one box per page fragment encloses question text
-  and its own diagram, not answer lines; distant marks labels stay outside.
-  Marks remain question metadata stored once across fragments. Shared stimuli
-  remain linked outside individual sub-part boxes.
-- **Bold in answer-scheme content is the priority.** Cover/header underlines
-  do not matter for grading-anchor acceptance. Genuine body underlines in the
-  answer scheme remain in scope; the owner did not remove that requirement.
-- Owner plans to share source and accepts Learn's copyleft reuse direction.
-  Preserve provenance, notices and applicable source/license obligations.
-- Recorded in master-spec.md v4.3 before application changes. Historical probe
-  reports retain their measured outcomes; missing distant labels and cover
-  underlines are no longer blockers under the revised contract.
-- Gate 1 is not automatically passed: roman grouping, full own-diagram/text
-  coverage and exclusion of answer lines still need revised validation. No
-  new model calls or app changes made for this clarification; Gate 2 untouched.
-
-## Current design clarification — PDF initialization and marks alignment
-
-Written explanation and remaining Gate 1 checklist:
-[`pdf-initialization.md`](pdf-initialization.md). Documentation requested by the
-owner; no new model calls or application changes. This does not approve the
-pending answer-entry geometry clarification or constitute a Gate 1 pass.
-
-- Owner asked how both PDFs initialize, whether question/subpart marks can be
-  communicated to scheme analysis, and whether scheme totals already provide
-  maximum marks. This is a design explanation, not implemented behavior or a
-  new accepted contract. Gate 2 remains untouched.
-- Proposed explanation: extract question identities/printed marks and scheme
-  criterion marks/explicit caps separately; align by paper/question/subpart,
-  then compare declared caps. Question metadata can be provided as read-only
-  context to scheme structure analysis. Do not overwrite a printed scheme cap
-  with a question cap or sum alternatives/criterion marks into an invented cap.
-- A printed scheme maximum is useful evidence and should be preserved. The
-  closure failure is an untyped output list mixing those totals with component
-  marks, not an assertion that the supplied scheme lacks maximum marks.
-
-## Step 1 — final closure probe (typed marks + J/K geometry)
-
-Probe prompt: `tmp/probe/final-vision.md` (variant of
-[`phase3-closure-prompt.md`](phase3-closure-prompt.md) with typed mark roles).
-Interrupted mid-way (owner asked for context-gathering subagents); not yet reported
-as a gate result and **not committed**. Raw output is local only.
-
-Passes measured so far:
-- Typed marks: criterion vs maximum vs selection instruction separated at both
-  resolutions. Biologi scheme maxima 2/2/1 correct (no 4/4/2 double count);
-  Sejarah 1(a) gives 1+1 criteria, `[Mana-mana 2 x 1]` selection and `[2 markah]`
-  maximum separately; 1(b) 15 criteria with **null** maximum (not invented).
-- Native and scanned/image typed evidence agree on roles/scope/values when
-  native is normalised from original PDF item IDs.
-- Bold: Biologi `dua`/`two` both resolutions; Sejarah audited spans preserved.
-- J/K geometry: `2(a)` box now ends above the repeated `J :`/`K :` response
-  labels, diagram labels still inside the box; no `geometryConflicts`.
-- Parent stitching throwaway check: page 2 `1(c)(i)` + page 3 `1(c)(ii)` merge to
-  one `1(c)` unit with 1+1 = 2; idempotent, order-independent, continuation-flag
-  independent. Marks never stored per fragment.
-- Out-of-bounds/duplicate-observation validation passed on accepted outputs.
-
-Remaining blocker: `final-bioq-diagram-lo-02` (1024) and
-`final-bioq-subparts-lo-03` (1024) returned printed labels with `value: null`.
-A retry was issued for the latter (passes) and for the former (aborted by the
-owner's redirect). The null case must be **rejected as a page error, not
-accepted or guessed**, per the brief's structured-output rule. No marker or box
-unusability was found; this is a validation/retry-policy question, not a
-new-model question.
-
-## Step 2 — Gate 2 FIX 2 after round-2 audit (still awaiting owner approval)
-
-Contract: [`phase3-contract.md`](phase3-contract.md). Evidence:
-[`handoff/gate-2-report.md`](handoff/gate-2-report.md) §5b. Audits:
-[`handoff/audit-gate-2.md`](handoff/audit-gate-2.md) (round 1),
-[`handoff/audit-gate-2-round2.md`](handoff/audit-gate-2-round2.md) (round 2).
-Decisions: [`handoff/decisions.md`](handoff/decisions.md) §15b.1–§15b.7.
-**Documentation only**; `src/` untouched; no dependency installed; **no model call
-made**; **`master-spec.md` bumped v4.5 → v4.6** for the confirm dialog.
-
-### Round 2 — the contradictions, not just the numbers
-
-Round 2's finding was that fix 1 corrected arithmetic while leaving two definitions of
-the same thing. Three were substantive:
-
-- **The 60 s premise was contradicted by this gate's own timing run.**
-  `tmp/spike2/time-med-bios-p2.metrics.json` is a **medium** call at **40.943 s**, above
-  the 40 s warning, while the contract said no medium call came close. Now stated
-  everywhere: medium/low evidence is **3 calls**; one exceeded the warning; the 60 s
-  limit is **assumed, not demonstrated**, and is a **Gate 5 validation item**.
-- **39.694 s was the wrong number on the wrong model** (`asai/freemodel-5-kimi`, not in
-  the n=31 set). Corrected to **36.974 s**.
-- **`imageBytesCap` was justified (3.3×, 453.6 KiB) and known-wrong (875 208 B) in the
-  same document.** Now one value, one justification: **3 000 000 B** = **3.43×** the
-  largest real render and **1.72×** the largest synthetic scan page.
-
-Also collapsed: **YAML** to one statement (decided, `yaml@2.8.1`, §15b.5; "Owner has not
-chosen" removed; decisions §16 rewritten) and **staleness** to one definition (§15b.7;
-schema edit = local host normaliser re-run, no model call; prompt edit = per-page
-`promptHash` + re-run banner).
-
-Fixed references and counts: §19.3→§19.2, §19.2→§19.1, §12→§18, and the channel total
-is now **13 invoke + 1 push = 14** (both §16b channels listed in §9's table). Memory
-claim corrected to what was measured: **2 of 4 real papers return RSS, 2 stay at peak**.
-The "15 of 31" error is attributed to **my round-1 report**, not the audit.
-
-### New owner decisions
-
-- **§15b.6** `imageBytesCap` = **3 000 000 B**, one re-render at a lower long edge
-  (**1024 px**, justified in §6), then the visible error **`image_too_large`**. Provider
-  per-image limit **checked: none reported**.
-- **§15b.7** Staleness has **one** definition: PDF replaced/removed or page range
-  changed. Schema edit → re-run the host normaliser locally on committed pages, **no
-  model call**. Prompt edit → not stale; per-page `promptHash` + a re-run banner.
-
-### Gate 5 plan additions
-
-Measure **analysis and the open viewer together in one renderer**, and a **real 30+ page
-scanned paper** end to end (contract §7.1, items 3 and 4).
-
-### Five earlier owner decisions (§15b.1–§15b.5)
-
-### Five owner decisions recorded (§15b)
-
-1. **Timeout** 60 s hard, 40 s warning. Measured **9/31** calls >60 s and **18/31**
-   >40 s, **all at high**; presumes medium or lower. Gate 5 must measure the timeout
-   share and marks/bold recall medium vs high.
-2. **Estimate** p50–p95 before start, replaced by live pace after the first pages.
-3. **K1 unsupported/skipped**; per-slot page ranges (default all, `5-12, 14`), stored
-   in the manifest, validated in-range, empty rejected; out-of-range pages never
-   rasterised or sent; changing it makes analysis stale; pairing/totals use selected
-   pages only; no K1 detection in code.
-4. **One confirm dialog** before the first analysis: selected page counts, time range,
-   model name, cost line ("cost unknown" when unreported), [Start analysis] /
-   [Not now]; red icon and Analyze remain on [Not now]; English + BM via the shared
-   module.
-5. **`yaml@2.8.1`** exact-pinned; registry confirms `2.8.1` exists, licence **ISC**,
-   no dependencies; ISC is compatible with AGPLv3 distribution.
-
-### Fixed
-
-- **A. Memory measured** (§20): real papers peak **346.7 MiB** (29 scanned pages),
-  within 5.8% of Phase 2's 324.9–328.0 MiB band; `40-text` **158.2 MiB**; the 73.9 MiB
-  synthetic `40-scan` peaks **1150.4 MiB** and is reported as such. A same-page
-  control proved the earlier 832 MiB growth was software-compositing per-render
-  allocation, not retained page data.
-- **B. `AnalysisManifest` compiles** (§2.3, §19.1). Corrected version compiles (exit 0);
-  the original reproduces the audit's `TS2769`.
-- **C. Added** Harness lifecycle/close-before-delete/double-open/EBUSY/byte-identical
-  (§16b), pairing verification (§16c), drift flagging (§16d), full `PageAnalysis`
-  field list with `promptHash`/`modelId`/`renderSettings` (§2.1), prompt loading and
-  user-copy shadowing (§16e), page ranges (§16f), confirm dialog (§16g).
-- **D. Numbers corrected:** 9 not 15 >60 s; **13 invoke + 1 push** (fix 1 said 11+1,
-  round 2 found §16b had added two channels and corrected the total); "3 unfinished /
-  1 re-paid" not "4 re-sent"; confidence 0.92–0.99 page / 0.90–1.00 block;
-  1.48× same-page; token median 1410 over n=31; `#measure()` not `#applyScale`;
-  `OffscreenCanvas.convertToBlob`/`HTMLCanvasElement.toBlob`; "34–42 s" sourced to
-  the owner's Gate 2 start message, not `docs/phase3-prompt.md`.
-- **E.** `decisions.md` status line now "Gate 2 contract awaiting approval" + §15b.
-- **F.** Suites: **30/30** unit · **22/22** smoke · **17/17** Phase 2; typecheck PASS;
-  build PASS.
-
-### Decided
-
-`imageBytesCap` = **3 000 000 B** (owner §15b.6): 3.43× real max, 1.72× synthetic scan,
-one re-render at 1024 px then `image_too_large`. Provider per-image limit checked: none
-reported. No open item.
-
-### Not done
-
-No feature code; no `src/` change; `roleOverrides` still specified only; schemas still
-0 bytes; `resources/agents/` still absent; `yaml` not installed; analysis i18n keys not
-added; memory not measured inside the real pipeline; EBUSY test specified, not run;
-no model call made. Full list: contract §21.
+- **Gate 0**: Pre-flight complete (`d59e624`).
+- **Gate 1**: Probe passed (`fea79a5`). Typed marks, J/K geometry, bilingual heading, native structure all pass on tested samples. 1024 null values did not reproduce against final prompt.
+- **Gate 2**: Contract fixed twice after audit rounds, **approved by owner** with caveats (fix 2 not independently audited; 60 s timeout unvalidated until Gate 5; image cap unverified against provider). Commit `f0dfd51` consolidated all owner decisions into `handoff/decisions.md`.
+- **New owner decisions recorded** (this session): Step 3b split into vision-first then native; two guardrails: (a) scheme page with marks but zero bold/underline anchors → visible non-blocking flag; (b) empty/null HTTP-200 model result → page failure, never success.
+- **Step 3 (Build)** blocked only on source implementation; contract and decisions are complete.
 
 ---
 
-## Next — Step 3 (BUILD), blocked on Gate 2 approval.
+## Archive
 
-Only after the owner answers the two questions and approves the contract:
-schema parser; role prompt loading; one Harness per session over the session's
-SQLite file; page analysis producing transcript/bold/underline, question blocks,
-numbers, marks, section tag, stimulus refs, figure placeholders; scheme keyed by
-question number; immutable committed pages; close on switch and before deletion
-(EBUSY); double-open guard; every Task transition to `agent-log.jsonl`; pairing
-verification with mark totals.
+All historical step detail, probe logs, and superseded status lines are preserved below for traceability.
 
-Residual Gate 1 risks to keep visible: `<u>` recall in scheme bodies is
-unmeasured; whole-paper accuracy is unproven (2 pages per paper); Sejarah question
-paper OCR not yet exercised; model-delivery reliability is not established.
+### Step 0 — what was found and fixed
 
-## Gate 1 — PASSED
+**Found missing / wrong (all fixed):**
 
-Full report: [`phase3-gate1-report.md`](phase3-gate1-report.md). Owner decisions:
-[`handoff/decisions.md`](handoff/decisions.md). Spec §4A.18 records the result.
+1. **There is no memory target in the spec at all** — the Phase 2 results existed only in `docs/phase2-report.md`. Added spec §4A.11: measurements only, 500 MiB dropped by owner, cleaned (324.9→328.0 MiB) and real-use (378.8…646.6 MiB) side by side, pass-10 646.6 MiB spike recorded as deferred/open.
+2. **"Released" was undefined in the spec** and only implied in code. Added §4A.10: leaving the prefetch zone (700 px) **plus** 180 px hysteresis (release margin 880 px).
+3. **Frame time was one blended number.** Added the GPU (19.1 ms) vs software (45.8 / 47.7 ms) split, with software p95 explicitly **open**.
+4. **The app-language contract did not exist.** Found two defects:
+   - there were **two** string systems (`PDF_VIEWER_STRINGS` + hardcoded English in `WindowChrome.tsx`, `App.tsx`), not one module;
+   - `pdf-viewer-strings.ts` claimed "English remains the fallback for old Phase 1 profiles" but `en`/`ms` was a total record — no fallback path existed.
+   Added spec §4A.12 and built `src/app/renderer/i18n.ts`: typed `AppStrings` (a missing `ms` key is a compile error), English fallback, app language kept explicitly separate from the BM/DLP answer medium. Viewer copy now re-exported from it, so all Phase 2 call sites are unchanged.
+5. **`docs/phase2-viewer-measurements.md`** — the throttling note was broken prose ("passed to Electron as `--renderer-process-limit=...` not directly; the script uses CDP emulation? (see script)"). Replaced with the measured fact: CDP `Emulation.setCPUThrottlingRate`. Restored the cleaned 10-pass table, the GPU run table and the 20-cycle leak test.
+6. **`docs/architecture.md`** — removed "pairing heuristic" (2 places); the Phase 2 v3.5 change had already deleted the heuristic. Also fixed a contradiction: the doc said viewer controls live in the viewer toolbar while v3.7 moved them into the window chrome.
+7. **`docs/model-providers.md`** — added the per-subject-override-else-global rule with a truth table, plus "Use global (default)" semantics (clears the override, never copies the value) and image-input capability handling.
+8. **localStorage keys were split across 3 files in 2 naming conventions** (`spm-harness-*` and `spm.schemePaneWidth`). Unified in `src/app/renderer/storage.ts` with one legacy-key migration.
 
-- Typed marks, parent grouping, J/K geometry, bilingual heading, figures and
-  native structure all pass on the tested samples.
-- The 1024 `value: null` failure did **not** reproduce against the current typed
-  prompt (2 and 1 returned). Correction recorded: the earlier `-retry1` call was
-  **not** aborted; it completed and still returned null, so the failure was real
-  but prompt-version dependent.
-- Re-run timings, one page, one call each: 1024 → 36.608 s, 1600 → 34.051 s,
-  2048 → 41.938 s. Single samples; no cost reported by the endpoint.
+### Owner decisions — previous blocking questions resolved
+
+1. **Variable or absent sections.** Owner confirms no Bahagian C for this Sejarah paper. Section names/counts are never hardcoded; this remains a general past-paper application. Papers without headings use `unspecified`. Editable schema patterns do not constrain the headings a paper may contain.
+2. **Intended Sejarah pair confirmed.** Muar K2 question + PG-labelled K1/K2 scheme is intentional. K1 multiple-choice answers in the combined scheme must be excluded from K2 alignment and mark totals, including overlapping question numbers. This is not Paper 1 feature scope.
+3. These decisions are recorded in master-spec.md v4.1 before implementation. No application feature code has been changed; Step 1 is still not passed.
+
+#### Previous blockers resolved
+
+- `settings.json` now assigns the vision role to `asai/freemodel-5-kimi`; discovery reports text and image input. No model was chosen by the agent.
+- Sejarah question and scheme PDFs are now present (12 and 25 pages, respectively); both are scanned. The Biologi scheme remains digital.
+
+### Latest owner decisions — v4.3
+
+- Owner chose **option 2**: one box per page fragment encloses question text and its own diagram, not answer lines; distant marks labels stay outside. Marks remain question metadata stored once across fragments. Shared stimuli remain linked outside individual sub-part boxes.
+- **Bold in answer-scheme content is the priority.** Cover/header underlines do not matter for grading-anchor acceptance. Genuine body underlines in the answer scheme remain in scope; the owner did not remove that requirement.
+- Owner plans to share source and accepts Learn's copyleft reuse direction. Preserve provenance, notices and applicable source/license obligations.
+- Recorded in master-spec.md v4.3 before application changes. Historical probe reports retain their measured outcomes; missing distant labels and cover underlines are no longer blockers under the revised contract.
+- Gate 1 is not automatically passed: roman grouping, full own-diagram/text coverage and exclusion of answer lines still need revised validation. No new model calls or app changes made for this clarification; Gate 2 untouched.
+
+### Current design clarification — PDF initialization and marks alignment
+
+Written explanation and remaining Gate 1 checklist: [`pdf-initialization.md`](pdf-initialization.md). Documentation requested by the owner; no new model calls or application changes. This does not approve the pending answer-entry geometry clarification or constitute a Gate 1 pass.
+
+- Owner asked how both PDFs initialize, whether question/subpart marks can be communicated to scheme analysis, and whether scheme totals already provide maximum marks. This is a design explanation, not implemented behavior or a new accepted contract. Gate 2 remains untouched.
+- Proposed explanation: extract question identities/printed marks and scheme criterion marks/explicit caps separately; align by paper/question/subpart, then compare declared caps. Question metadata can be provided as read-only context to scheme structure analysis. Do not overwrite a printed scheme cap with a question cap or sum alternatives/criterion marks into an invented cap.
+- A printed scheme maximum is useful evidence and should be preserved. The closure failure is an untyped output list mixing those totals with component marks, not an assertion that the supplied scheme lacks maximum marks.
+
+### Step 1 — final closure probe (typed marks + J/K geometry)
+
+Probe prompt: `tmp/probe/final-vision.md` (variant of [`phase3-closure-prompt.md`](phase3-closure-prompt.md) with typed mark roles). Interrupted mid-way (owner asked for context-gathering subagents); not yet reported as a gate result and **not committed**. Raw output is local only.
+
+Passes measured so far:
+- Typed marks: criterion vs maximum vs selection instruction separated at both resolutions. Biologi scheme maxima 2/2/1 correct (no 4/4/2 double count); Sejarah 1(a) gives 1+1 criteria, `[Mana-mana 2 x 1]` selection and `[2 markah]` maximum separately; 1(b) 15 criteria with **null** maximum (not invented).
+- Native and scanned/image typed evidence agree on roles/scope/values when native is normalised from original PDF item IDs.
+- Bold: Biologi `dua`/`two` both resolutions; Sejarah audited spans preserved.
+- J/K geometry: `2(a)` box now ends above the repeated `J :`/`K :` response labels, diagram labels still inside the box; no `geometryConflicts`.
+- Parent stitching throwaway check: page 2 `1(c)(i)` + page 3 `1(c)(ii)` merge to one `1(c)` unit with 1+1 = 2; idempotent, order-independent, continuation-flag independent. Marks never stored per fragment.
+- Out-of-bounds/duplicate-observation validation passed on accepted outputs.
+
+Remaining blocker: `final-bioq-diagram-lo-02` (1024) and `final-bioq-subparts-lo-03` (1024) returned printed labels with `value: null`. A retry was issued for the latter (passes) and for the former (aborted by the owner's redirect). The null case must be **rejected as a page error, not accepted or guessed**, per the brief's structured-output rule. No marker or box unusability was found; this is a validation/retry-policy question, not a new-model question.
+
+### Step 2 — Gate 2 FIX 2 after round-2 audit (formerly awaiting approval, now approved)
+
+Contract: [`phase3-contract.md`](phase3-contract.md). Evidence: [`handoff/gate-2-report.md`](handoff/gate-2-report.md) §5b. Audits: [`handoff/audit-gate-2.md`](handoff/audit-gate-2.md) (round 1), [`handoff/audit-gate-2-round2.md`](handoff/audit-gate-2-round2.md) (round 2). Decisions: [`handoff/decisions.md`](handoff/decisions.md) §15b.1–§15b.7.
+
+**Documentation only**; `src/` untouched; no dependency installed; **no model call made**; **`master-spec.md` bumped v4.5 → v4.6** for the confirm dialog.
+
+#### Round 2 — the contradictions, not just the numbers
+
+Round 2's finding was that fix 1 corrected arithmetic while leaving two definitions of the same thing. Three were substantive:
+
+- **The 60 s premise was contradicted by this gate's own timing run.** `tmp/spike2/time-med-bios-p2.metrics.json` is a **medium** call at **40.943 s**, above the 40 s warning, while the contract said no medium call came close. Now stated everywhere: medium/low evidence is **3 calls**; one exceeded the warning; the 60 s limit is **assumed, not demonstrated**, and is a **Gate 5 validation item**.
+- **39.694 s was the wrong number on the wrong model** (`asai/freemodel-5-kimi`, not in the n=31 set). Corrected to **36.974 s**.
+- **`imageBytesCap` was justified (3.3×, 453.6 KiB) and known-wrong (875 208 B) in the same document.** Now one value, one justification: **3 000 000 B** = **3.43×** the largest real render and **1.72×** the largest synthetic scan page.
+
+Also collapsed: **YAML** to one statement (decided, `yaml@2.8.1`, §15b.5; "Owner has not chosen" removed; decisions §16 rewritten) and **staleness** to one definition (§15b.7; schema edit = local host normaliser re-run, no model call; prompt edit = per-page `promptHash` + re-run banner).
+
+Fixed references and counts: §19.3→§19.2, §19.2→§19.1, §12→§18, and the channel total is now **13 invoke + 1 push = 14** (both §16b channels listed in §9's table). Memory claim corrected to what was measured: **2 of 4 real papers return RSS, 2 stay at peak**. The "15 of 31" error is attributed to **my round-1 report**, not the audit.
+
+#### New owner decisions (Gate 2 fix round)
+
+- **§15b.6** `imageBytesCap` = **3 000 000 B**, one re-render at a lower long edge (**1024 px**, justified in §6), then the visible error **`image_too_large`**. Provider per-image limit **checked: none reported**.
+- **§15b.7** Staleness has **one** definition: PDF replaced/removed or page range changed. Schema edit → re-run the host normaliser locally on committed pages, **no model call**. Prompt edit → not stale; per-page `promptHash` + a re-run banner.
+
+#### Gate 5 plan additions
+
+Measure **analysis and the open viewer together in one renderer**, and a **real 30+ page scanned paper** end to end (contract §7.1, items 3 and 4).
+
+#### Five earlier owner decisions (§15b.1–§15b.5)
+
+1. **Timeout** 60 s hard, 40 s warning. Measured **9/31** calls >60 s and **18/31** >40 s, **all at high**; presumes medium or lower. Gate 5 must measure the timeout share and marks/bold recall medium vs high.
+2. **Estimate** p50–p95 before start, replaced by live pace after the first pages.
+3. **K1 unsupported/skipped**; per-slot page ranges (default all, `5-12, 14`), stored in the manifest, validated in-range, empty rejected; out-of-range pages never rasterised or sent; changing it makes analysis stale; pairing/totals use selected pages only; no K1 detection in code.
+4. **One confirm dialog** before the first analysis: selected page counts, time range, model name, cost line ("cost unknown" when unreported), [Start analysis] / [Not now]; red icon and Analyze remain on [Not now]; English + BM via the shared module.
+5. **`yaml@2.8.1`** exact-pinned; registry confirms `2.8.1` exists, licence **ISC**, no dependencies; ISC is compatible with AGPLv3 distribution.
+
+#### Fixed (in Gate 2 fix round)
+
+- **A. Memory measured** (§20): real papers peak **346.7 MiB** (29 scanned pages), within 5.8% of Phase 2's 324.9–328.0 MiB band; `40-text` **158.2 MiB**; the 73.9 MiB synthetic `40-scan` peaks **1150.4 MiB** and is reported as such. A same-page control proved the earlier 832 MiB growth was software-compositing per-render allocation, not retained page data.
+- **B. `AnalysisManifest` compiles** (§2.3, §19.1). Corrected version compiles (exit 0); the original reproduces the audit's `TS2769`.
+- **C. Added** Harness lifecycle/close-before-delete/double-open/EBUSY/byte-identical (§16b), pairing verification (§16c), drift flagging (§16d), full `PageAnalysis` field list with `promptHash`/`modelId`/`renderSettings` (§2.1), prompt loading and user-copy shadowing (§16e), page ranges (§16f), confirm dialog (§16g).
+- **D. Numbers corrected:** 9 not 15 >60 s; **13 invoke + 1 push** (fix 1 said 11+1, round 2 found §16b had added two channels and corrected the total); "3 unfinished / 1 re-paid" not "4 re-sent"; confidence 0.92–0.99 page / 0.90–1.00 block; 1.48× same-page; token median 1410 over n=31; `#measure()` not `#applyScale`; `OffscreenCanvas.convertToBlob`/`HTMLCanvasElement.toBlob`; "34–42 s" sourced to the owner's Gate 2 start message, not `docs/phase3-prompt.md`.
+- **E.** `decisions.md` status line now "Gate 2 contract awaiting approval" + §15b.
+- **F.** Suites: **30/30** unit · **22/22** smoke · **17/17** Phase 2; typecheck PASS; build PASS.
+
+#### Decided
+
+`imageBytesCap` = **3 000 000 B** (owner §15b.6): 3.43× real max, 1.72× synthetic scan, one re-render at 1024 px then `image_too_large`. Provider per-image limit checked: none reported. No open item.
+
+#### Not done
+
+No feature code; no `src/` change; `roleOverrides` still specified only; schemas still 0 bytes; `resources/agents/` still absent; `yaml` not installed; analysis i18n keys not added; memory not measured inside the real pipeline; EBUSY test specified, not run; no model call made. Full list: contract §21.
+
+### Next — Step 3 (BUILD), blocked on Gate 2 approval.
+
+Only after the owner answers the two questions and approves the contract: schema parser; role prompt loading; one Harness per session over the session's SQLite file; page analysis producing transcript/bold/underline, question blocks, numbers, marks, section tag, stimulus refs, figure placeholders; scheme keyed by question number; immutable committed pages; close on switch and before deletion (EBUSY); double-open guard; every Task transition to `agent-log.jsonl`; pairing verification with mark totals.
+
+Residual Gate 1 risks to keep visible: `<u>` recall in scheme bodies is unmeasured; whole-paper accuracy is unproven (2 pages per paper); Sejarah question paper OCR not yet exercised; model-delivery reliability is not established.
+
+### Gate 1 — PASSED
+
+Full report: [`phase3-gate1-report.md`](phase3-gate1-report.md). Owner decisions: [`handoff/decisions.md`](handoff/decisions.md). Spec §4A.18 records the result.
+
+- Typed marks, parent grouping, J/K geometry, bilingual heading, figures and native structure all pass on the tested samples.
+- The 1024 `value: null` failure did **not** reproduce against the current typed prompt (2 and 1 returned). Correction recorded: the earlier `-retry1` call was **not** aborted; it completed and still returned null, so the failure was real but prompt-version dependent.
+- Re-run timings, one page, one call each: 1024 → 36.608 s, 1600 → 34.051 s, 2048 → 41.938 s. Single samples; no cost reported by the endpoint.
 - One mis-rendered XL sample (wrong physical page) was deleted, not reinterpreted.
-- Decisions recorded for Step 2: shared host normalisation for both paths;
-  line-wise `heading_pattern`; null marks = page error with re-runnable failed
-  pages; renderer-side separate rasteriser, one page at a time, memory measured;
-  `agent-log.jsonl` stays in Phase 3; rename colliding fields rather than weaken
-  redaction; build `roleOverrides` as documented.
-- Recorded, not built: `pi-ai@1.5.2` ships `classify()` (the "Judge API"
-  equivalent) — spec §4A.3 corrected; `pi-listen@1.0.3` exists on the registry
-  with its API still unverified — §4A.3b. Nothing built on either.
-- Code touched: `src/app/main/logger.ts` comments only (Phase 5 → Phase 3 scope;
-  redaction note). No behaviour change, no dependencies, no CSP change.
+- Decisions recorded for Step 2: shared host normalisation for both paths; line-wise `heading_pattern`; null marks = page error with re-runnable failed pages; renderer-side separate rasteriser, one page at a time, memory measured; `agent-log.jsonl` stays in Phase 3; rename colliding fields rather than weaken redaction; build `roleOverrides` as documented.
+- Recorded, not built: `pi-ai@1.5.2` ships `classify()` (the "Judge API" equivalent) — spec §4A.3 corrected; `pi-listen@1.0.3` exists on the registry with its API still unverified — §4A.3b. Nothing built on either.
+- Code touched: `src/app/main/logger.ts` comments only (Phase 5 → Phase 3 scope; redaction note). No behaviour change, no dependencies, no CSP change.
 - `npm test` 30/30 PASS · `npm run typecheck` PASS · `npm run build` PASS.
 - **Step 2 not started.** Awaiting owner go-ahead.
 
-## Step 1 — option-2 closure probe (NO-GO)
+### Step 1 — option-2 closure probe (NO-GO)
 
-Report: [`phase3-closure-probe.md`](phase3-closure-probe.md).
-Probe Markdown: [`phase3-closure-prompt.md`](phase3-closure-prompt.md).
+Report: [`phase3-closure-probe.md`](phase3-closure-probe.md). Probe Markdown: [`phase3-closure-prompt.md`](phase3-closure-prompt.md).
 
-- 10/10 HTTP-200 nonempty JSON calls: nine images plus one text-only native
-  structure association, configured GPT vision high captured in payload.
-- Scheme bold: 2/2 Biologi and 3/3 real scanned Sejarah exact body spans at
-  both resolutions, 0 invented in audited scope. Body underlines unmeasured;
-  cover/header underline styling intentionally not scored.
-- Grouped roman/F/H/P parent units: no standalone children or furniture blocks
-  in nine image outputs. Both question-heading resolutions preserve raw
-  `Bahagian A\nSection A`; generic bilingual heading matching not built.
-- Native scheme: 71/71 nonempty items accounted once, 0 missing/duplicate/
-  unknown IDs; native transcript/boxes reconstructed, criterion marks 1+1,
-  1+1, 1 separate from totals 2,2,1; both bold terms preserved.
-- Remaining fail: scheme image mark lists mix component and total values,
-  double-countable (4/4/2 instead of 2/2/1 if blindly summed). No unsafe sum
-  accepted/committed. Need typed observations and nullable total provenance.
-- p3 2(a) box crosses a writing line because it includes response-entry labels
-  J/K. Output reports conflict. Proposed clarification: entry labels retained
-  in transcript but outside question geometry; not owner-approved or tested.
-- Continuation flag disagrees across 1024/1600 despite next-page roman (ii).
-  Context was manually supplied; no stitching/recovery system implemented.
-- Local evidence `tmp/probe/raw/closure-*`, 10 annotated PNGs under
-  `tmp/probe/annotated/closure-*`, `tmp/probe/closure-metrics.json`.
-- Image mean 53.566 s; 40-image-page arithmetic 35.71 min sequential excluding
-  schemes/retries/commits. Costs unavailable. Native association 12.356 s.
-- npm test PASS (30/30), typecheck PASS, build PASS. No app/dependency/CSP
-  changes. Spec §4A.16 records limitations before any implementation.
-- Stop before Gate 2. Owner decision on entry-label geometry and focused
-  typed-marks re-probe needed; no new model search recommended.
+- 10/10 HTTP-200 nonempty JSON calls: nine images plus one text-only native structure association, configured GPT vision high captured in payload.
+- Scheme bold: 2/2 Biologi and 3/3 real scanned Sejarah exact body spans at both resolutions, 0 invented in audited scope. Body underlines unmeasured; cover/header underline styling intentionally not scored.
+- Grouped roman/F/H/P parent units: no standalone children or furniture blocks in nine image outputs. Both question-heading resolutions preserve raw `Bahagian A\nSection A`; generic bilingual heading matching not built.
+- Native scheme: 71/71 nonempty items accounted once, 0 missing/duplicate/unknown IDs; native transcript/boxes reconstructed, criterion marks 1+1, 1+1, 1 separate from totals 2,2,1; both bold terms preserved.
+- Remaining fail: scheme image mark lists mix component and total values, double-countable (4/4/2 instead of 2/2/1 if blindly summed). No unsafe sum accepted/committed. Need typed observations and nullable total provenance.
+- p3 2(a) box crosses a writing line because it includes response-entry labels J/K. Output reports conflict. Proposed clarification: entry labels retained in transcript but outside question geometry; not owner-approved or tested.
+- Continuation flag disagrees across 1024/1600 despite next-page roman (ii). Context was manually supplied; no stitching/recovery system implemented.
+- Local evidence `tmp/probe/raw/closure-*`, 10 annotated PNGs under `tmp/probe/annotated/closure-*`, `tmp/probe/closure-metrics.json`.
+- Image mean 53.566 s; 40-image-page arithmetic 35.71 min sequential excluding schemes/retries/commits. Costs unavailable. Native association 12.356 s.
+- npm test PASS (30/30), typecheck PASS, build PASS. No app/dependency/CSP changes. Spec §4A.16 records limitations before any implementation.
+- Stop before Gate 2. Owner decision on entry-label geometry and focused typed-marks re-probe needed; no new model search recommended.
 
-## Step 1 — current-model GPT/high retest (historical criteria)
+### Step 1 — current-model GPT/high retest (historical criteria)
 
-Report: [`phase3-gpt-high-retest.md`](phase3-gpt-high-retest.md).
-Learn reference/provenance: [`learnharness-reference.md`](learnharness-reference.md).
+Report: [`phase3-gpt-high-retest.md`](phase3-gpt-high-retest.md). Learn reference/provenance: [`learnharness-reference.md`](learnharness-reference.md).
 
-- Saved roles: vision GPT-6.1 Sol, checker Opus 5.5, grader DeepSeek v4.1
-  Flash, formatter Kimi K2.7, all high.
-- Pinned pi-ai custom-provider path tested with host-held key and saved base
-  URL; no custom HTTP adapter needed in these calls. No Learn code copied.
-- Captured payload confirms `reasoning_effort: high`; temporary model must set
-  `reasoning: true` or pi-ai can clamp high off. Persisted capability not changed.
-- DeepSeek observed 334 reasoning tokens high vs 0 omitted; Kimi reasoned in
-  both, Opus returned no thinking/reasoning breakdown, GPT returned small
-  thinking fields. Upstream internal effort budget is not proven by HTTP 200.
-- Vision GPT high: 9/9 nonempty image calls; exact audited bold anchors 2/2
-  Biologi both resolutions and 3/3 scanned Sejarah both resolutions, 0 invented
-  in audited body scopes. Omitted-effort Biologi control also 2/2.
-- Remaining NO-GO: cover underlines missed at both resolutions; mark labels
-  outside both question text boxes; ungrouped document/furniture/caption blocks;
-  geometry contract unresolved; native underline/question-heading checks open.
-- Owner amendment v4.2: initialize both PDFs at session creation; visible
-  blocked state if prerequisites missing; not yet implemented. Learn is AGPLv3.
+- Saved roles: vision GPT-6.1 Sol, checker Opus 5.5, grader DeepSeek v4.1 Flash, formatter Kimi K2.7, all high.
+- Pinned pi-ai custom-provider path tested with host-held key and saved base URL; no custom HTTP adapter needed in these calls. No Learn code copied.
+- Captured payload confirms `reasoning_effort: high`; temporary model must set `reasoning: true` or pi-ai can clamp high off. Persisted capability not changed.
+- DeepSeek observed 334 reasoning tokens high vs 0 omitted; Kimi reasoned in both, Opus returned no thinking/reasoning breakdown, GPT returned small thinking fields. Upstream internal effort budget is not proven by HTTP 200.
+- Vision GPT high: 9/9 nonempty image calls; exact audited bold anchors 2/2 Biologi both resolutions and 3/3 scanned Sejarah both resolutions, 0 invented in audited body scopes. Omitted-effort Biologi control also 2/2.
+- Remaining NO-GO: cover underlines missed at both resolutions; mark labels outside both question text boxes; ungrouped document/furniture/caption blocks; geometry contract unresolved; native underline/question-heading checks open.
+- Owner amendment v4.2: initialize both PDFs at session creation; visible blocked state if prerequisites missing; not yet implemented. Learn is AGPLv3.
 - Validation: npm test PASS (30), typecheck PASS, build PASS. Gate 2 untouched.
 
-## Step 1 — DeepSeek re-test (still NO-GO)
+### Step 1 — DeepSeek re-test (still NO-GO)
 
 Report: [`phase3-deepseek-retest.md`](phase3-deepseek-retest.md).
 
 - Owner changed vision assignment to `asai/deepseek-v4.1-flash-1017`.
-- Same prompt, three real pages at 1024/1600 long-edge, six streaming calls:
-  6/6 nonempty HTTP-200 JSON, latency 2.295–6.223 s (mean 4.140 s).
-- Both resolutions lost 2/2 Biologi scheme bold terms and 3/3 audited scanned
-  Sejarah scheme bold spans. No invented scheme markers, but no retained ones.
-- Question 1600: marks clipped, answer lines included, figure sides/caption
-  omitted; no literal figure placeholder, roman grouping unresolved. Initial
-  positive visual statement was corrected; this is not a box pass.
-- High thinking remains untested: stored role has high, controlled requests
-  did not send explicit reasoning effort; endpoint mapping still to verify.
-- Cost unavailable for all six calls; 40-image-page sample time ~2.76 min,
-  excluding scheme/retries/processing, not a completion guarantee.
-- Evidence: `tmp/probe/raw/deepseek-*`, six annotations in
-  `tmp/probe/annotated/deepseek-*.png`. No app/dependency changes.
+- Same prompt, three real pages at 1024/1600 long-edge, six streaming calls: 6/6 nonempty HTTP-200 JSON, latency 2.295–6.223 s (mean 4.140 s).
+- Both resolutions lost 2/2 Biologi scheme bold terms and 3/3 audited scanned Sejarah scheme bold spans. No invented scheme markers, but no retained ones.
+- Question 1600: marks clipped, answer lines included, figure sides/caption omitted; no literal figure placeholder, roman grouping unresolved. Initial positive visual statement was corrected; this is not a box pass.
+- High thinking remains untested: stored role has high, controlled requests did not send explicit reasoning effort; endpoint mapping still to verify.
+- Cost unavailable for all six calls; 40-image-page sample time ~2.76 min, excluding scheme/retries/processing, not a completion guarantee.
+- Evidence: `tmp/probe/raw/deepseek-*`, six annotations in `tmp/probe/annotated/deepseek-*.png`. No app/dependency changes.
 - Validation rerun: npm test PASS (30/30), typecheck PASS, build PASS.
-- Gate 2 not started. Next: owner choice on geometry, verify thinking mapping
-  and/or revise editable prompt or select another document-vision model.
+- Gate 2 not started. Next: owner choice on geometry, verify thinking mapping and/or revise editable prompt or select another document-vision model.
 
-## Step 1 — initial NO-GO report
+### Step 1 — initial NO-GO report
 
 Full report: [`phase3-probe-report.md`](phase3-probe-report.md).
 
-- 18 streaming image calls: 10 empty HTTP-200 outputs (confidence 0) with
-  returned traces saying no image was supplied. Four earlier non-streaming
-  image calls returned 502 after about 120 seconds.
-- Digital scheme answer-body ground truth: 2 bold terms. Native extraction
-  caught 2/2 without invented markers; vision 1024 caught 0/2 exact bold spans,
-  invented 3 bold instruction spans and 2 underlines. All 3 vision 1600
-  attempts for this content page were empty.
-- Real scanned Sejarah scheme bold anchors: 0/3 in one nonempty 1600 response,
-  3/3 in another; initial attempts at both resolutions empty. No simulation.
-- Question-page annotations demonstrate 0/2 mark-label coverage at 1600,
-  clipped English text, ungrouped romans; literal figure placeholders absent
-  from transcript despite figure-array entries. Model boxes are not usable.
-- Separate contract conflict: one rectangle cannot enclose question text and
-  a mark label below answer lines while excluding those intervening lines.
-  Multiple disjoint regions or a mark-label exception need owner approval.
-- Local attachments: `tmp/probe/raw/` (all raw outputs, metrics and native
-  data), `tmp/probe/annotated/` (19 PNGs), `tmp/probe/metrics.json`.
-- PDF-native underline and complete structural validation remain unperformed;
-  full role-thinking fidelity was not tested (high was not explicitly sent).
-  Remaining limitations are listed rather than called a pass.
-- Validation: npm test PASS (30/30), typecheck PASS, build PASS. No app code or
-  dependency changes; smoke/Phase 2 integration/leak tests not rerun.
-- Spec §4A.14 records measured API/geometry limitations before implementation.
-  Steps 2–7 remain untouched. Owner decision needed; no automatic continuation.
+- 18 streaming image calls: 10 empty HTTP-200 outputs (confidence 0) with returned traces saying no image was supplied. Four earlier non-streaming image calls returned 502 after about 120 seconds.
+- Digital scheme answer-body ground truth: 2 bold terms. Native extraction caught 2/2 without invented markers; vision 1024 caught 0/2 exact bold spans, invented 3 bold instruction spans and 2 underlines. All 3 vision 1600 attempts for this content page were empty.
+- Real scanned Sejarah scheme bold anchors: 0/3 in one nonempty 1600 response, 3/3 in another; initial attempts at both resolutions empty. No simulation.
+- Question-page annotations demonstrate 0/2 mark-label coverage at 1600, clipped English text, ungrouped romans; literal figure placeholders absent from transcript despite figure-array entries. Model boxes are not usable.
+- Separate contract conflict: one rectangle cannot enclose question text and a mark label below answer lines while excluding those intervening lines. Multiple disjoint regions or a mark-label exception need owner approval.
+- Local attachments: `tmp/probe/raw/` (all raw outputs, metrics and native data), `tmp/probe/annotated/` (19 PNGs), `tmp/probe/metrics.json`.
+- PDF-native underline and complete structural validation remain unperformed; full role-thinking fidelity was not tested (high was not explicitly sent). Remaining limitations are listed rather than called a pass.
+- Validation: npm test PASS (30/30), typecheck PASS, build PASS. No app code or dependency changes; smoke/Phase 2 integration/leak tests not rerun.
+- Spec §4A.14 records measured API/geometry limitations before implementation. Steps 2–7 remain untouched. Owner decision needed; no automatic continuation.
 
 ### Earlier partial findings (historical)
 
-- Local throwaway scripts and images are under gitignored `tmp/probe/`;
-  no real papers or raw responses committed, no dependencies added, no Harness
-  or application feature code built.
-- Visually inspected the Sejarah cover and Biologi question/scheme samples.
-  Confirmed a real scanned Sejarah scheme is available; no simulation needed.
-- Four non-streaming image calls (1024/1600 px long edge, Biologi pages 2/3)
-  each returned HTTP 502 after approximately 120 seconds. Raw failures remain
-  in `tmp/probe/raw/`. These are failures, not completed analysis pages.
-- A tiny text request succeeded. One subsequent streaming image call succeeded
-  on Biologi question page 3 at 1024 px: HTTP 200, 59,405 ms total, first byte
-  5,384 ms; 964 input / 5,276 output tokens (4,953 reasoning tokens).
-  Provider-reported cost: USD 0.00301035. This is one sample, not a cost model
-  or quality pass. It returned JSON with blocks and a figure placeholder;
-  accuracy, marker recall and box quality have not been scored.
-- Successful raw stream and content:
-  `tmp/probe/raw/bioq-subparts-lo-03.sse.txt` and
-  `tmp/probe/raw/bioq-subparts-lo-03.content.txt`.
-- Still outstanding: PDF.js-native extraction, scored marker/number/mark
-  comparison, successful two-resolution comparison, annotated box PNGs,
-  representative latency/cost projection, and final routing recommendation.
-- The stop instruction was initially misread as not blocking the probe; one
-  streaming call was made before correcting that interpretation. Work is now
-  paused at that point. Owner has since resolved both questions above;
-  remaining probe measurements may proceed. Steps 2–7 remain untouched.
-- At the earlier partial pause no gate validation had run; the completed
-  NO-GO report above now records all three passing validation commands.
+- Local throwaway scripts and images are under gitignored `tmp/probe/`; no real papers or raw responses committed, no dependencies added, no Harness or application feature code built.
+- Visually inspected the Sejarah cover and Biologi question/scheme samples. Confirmed a real scanned Sejarah scheme is available; no simulation needed.
+- Four non-streaming image calls (1024/1600 px long edge, Biologi pages 2/3) each returned HTTP 502 after approximately 120 seconds. Raw failures remain in `tmp/probe/raw/`. These are failures, not completed analysis pages.
+- A tiny text request succeeded. One subsequent streaming image call succeeded on Biologi question page 3 at 1024 px: HTTP 200, 59,405 ms total, first byte 5,384 ms; 964 input / 5,276 output tokens (4,953 reasoning tokens). Provider-reported cost: USD 0.00301035. This is one sample, not a cost model or quality pass. It returned JSON with blocks and a figure placeholder; accuracy, marker recall and box quality have not been scored.
+- Successful raw stream and content: `tmp/probe/raw/bioq-subparts-lo-03.sse.txt` and `tmp/probe/raw/bioq-subparts-lo-03.content.txt`.
+- Still outstanding: PDF.js-native extraction, scored marker/number/mark comparison, successful two-resolution comparison, annotated box PNGs, representative latency/cost projection, and final routing recommendation.
+- The stop instruction was initially misread as not blocking the probe; one streaming call was made before correcting that interpretation. Work is now paused at that point. Owner has since resolved both questions above; remaining probe measurements may proceed. Steps 2–7 remain untouched.
+- At the earlier partial pause no gate validation had run; the completed NO-GO report above now records all three passing validation commands.
 
-## Measurements taken at Step 0 (no dependencies added)
+### Measurements taken at Step 0 (no dependencies added)
 
-`pdfinfo` / `pdftotext` from poppler-utils, used as a **developer tool only** —
-not a dependency, not shipped, no app code path calls it (spec §4A.13).
+`pdfinfo` / `pdftotext` from poppler-utils, used as a **developer tool only** — not a dependency, not shipped, no app code path calls it (spec §4A.13).
 
 | File | Producer | Pages | Page size | Extractable chars |
 |---|---|---:|---|---|
 | `2026 Selangor Biologi K2 Set 1.pdf` (question) | CamScanner / intsig | 29 | 1271 × 1912 pt | **84** total; 0 on 27 pages |
 | `2026 Selangor Biologi K2 Skema.pdf` (scheme) | Microsoft Word 2019 | 29 | 544 × 849 pt | **25,471** total; 249–1,424 per page |
 
-The Biologi scheme prints **`BAHAGIAN A`**, **`BAHAGIAN B`**, **`BAHAGIAN C`**
-(verified in extracted text). Sejarah was subsequently inspected and confirmed
-by the owner to use A/B only; no universal section inventory is assumed.
+The Biologi scheme prints **`BAHAGIAN A`**, **`BAHAGIAN B`**, **`BAHAGIAN C`** (verified in extracted text). Sejarah was subsequently inspected and confirmed by the owner to use A/B only; no universal section inventory is assumed.
 
-**Consequence for the hybrid design:** on the owner's actual Biologi set, the
-digital path applies to the **scheme (29 digital pages)** and the vision path to
-the **question paper (29 scanned pages)**. The "one PDF may mix both" case is not
-represented in the supplied files. At Step 0 there was no scanned scheme;
-subsequently supplied Sejarah files provide a real scanned-scheme sample, so
-that part of Step 1 no longer requires simulation.
+**Consequence for the hybrid design:** on the owner's actual Biologi set, the digital path applies to the **scheme (29 digital pages)** and the vision path to the **question paper (29 scanned pages)**. The "one PDF may mix both" case is not represented in the supplied files. At Step 0 there was no scanned scheme; subsequently supplied Sejarah files provide a real scanned-scheme sample, so that part of Step 1 no longer requires simulation.
 
-## Assumptions carried in
+### Assumptions carried in
 
-1. **Step 0 fixes are pre-flight hygiene, not Phase 1/2 redesign.** No Phase 1 or
-   Phase 2 decision was reopened; the localStorage and string-module changes are
-   behaviour-preserving refactors (legacy scheme-width key migrates on read).
-2. The spec's `heading_pattern` examples are single strings; the Phase 3 brief
-   requires string-or-list. I will implement string-or-list and record it in 4A
-   at Step 6 rather than changing §16 now.
+1. **Step 0 fixes are pre-flight hygiene, not Phase 1/2 redesign.** No Phase 1 or Phase 2 decision was reopened; the localStorage and string-module changes are behaviour-preserving refactors (legacy scheme-width key migrates on read).
+2. The spec's `heading_pattern` examples are single strings; the Phase 3 brief requires string-or-list. I will implement string-or-list and record it in 4A at Step 6 rather than changing §16 now.
 
-## Known items to report at the end
+### Known items to report at the end
 
 - shared-stimulus handling
 - in-progress icon

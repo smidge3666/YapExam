@@ -308,6 +308,7 @@ ordered**; the first failure decides the outcome.
 | Every `markObservations[].role` ∈ {`question_allocation`,`criterion`,`maximum`,`selection_instruction`} | retry |
 | `explicitMaximum.observationIds` all resolve, and all are `role: maximum` with the same scope and value | retry |
 | **A printed mark label has `value: null`** | retry, then **page error** |
+| **Empty or null HTTP-200 model result** (no JSON, empty body, or `null` root) | **page error** — never a success, never committed |
 | Observation ids unique within the page | retry |
 
 Retry cap and backoff live in the config module (§6). After the cap, the page
@@ -316,8 +317,11 @@ and the failed page is **individually re-runnable** without touching committed p
 
 **The null rule is the owner decision (decisions.md §3) and applies to both papers.**
 It is not a warning: a null on a printed mark label is never committed as a number.
-Sejarah 1(b)'s 15 criteria with no printed maximum is **not** this case — that is a
-legitimately absent maximum (`explicitMaximum: null`), which is valid.
+The empty/null rule is an owner guardrail (decisions.md §19): a model that returns
+HTTP 200 with an empty body, a literal `null`, or a vacuous JSON root is **not** a
+successful page — it is a page failure, re-runnable on its own, and never committed
+as a page. This is independent of `malformed_output` (which covers unparseable
+JSON): an empty body parses as `null`, which is valid JSON but not a page.
 
 ---
 
@@ -840,7 +844,17 @@ to tag pages correctly.
 | `malformed_output` | JSON/structural validation failed | yes, to cap | warning | `analysis.validate.malformed` |
 | `low_confidence` | `confidence < 0.80` | **no** (commits + flags) | info | `analysis.page.low_confidence` |
 | `null_mark_value` | printed label, unparseable value | yes, to cap → page error | error | `analysis.validate.null_mark` |
+| `empty_model_result` | empty/null HTTP-200 model result | **no** → page error | error | `analysis.validate.empty_result` |
+| `zero_anchor_scheme` | scheme page with marks but zero bold/underline anchors | **no** (commits + flags) | info | `analysis.page.zero_anchor` |
 | `missing_provider` | no provider configured | no | error | `analysis.blocked.no_provider` |
+
+The `zero_anchor_scheme` code is an **owner guardrail** (decisions.md §19): a scheme
+page that contains mark observations but no bold/underline anchors is committed
+normally with its marks, but receives a **visible non-blocking flag** in the UI and a
+log line. It is **not** a page error and does **not** block analysis; it signals that
+the grading-anchor extraction (bold/underline) found nothing on a page that clearly
+has marks, which usually means a prompt or rasterisation problem. The flag is cleared
+when the page is re-run and yields anchors.
 | `missing_model` | role unassigned | no | error | `analysis.blocked.no_model` |
 | `missing_pdf` | file absent | no | error | `analysis.blocked.missing_pdf` |
 | `invalid_schema` | YAML parse failed | no | error | `analysis.blocked.invalid_schema` |

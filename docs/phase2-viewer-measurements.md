@@ -68,7 +68,7 @@ Scroll/cancel sample from the same no-force run: frame p50 17.7 ms, p95 56.7 ms,
 p99 91.6 ms, worst 210 ms, max 4 live canvases, cancelled renders 93 (52 during
 fling/jump segments), stale paints 0.
 
-> p95 is over the 40 ms target; this is a software-rendered, throttled CDP run.
+> p95 is over the 33 ms budget; this is a software-rendered, throttled CDP run.
 > Treat as a regression/diagnostic signal, not a hardware-pass claim.
 
 ## Frame time, split by rendering path

@@ -4,7 +4,7 @@ Here is the rewritten spec sheet. It switches the desktop shell to **Electron** 
 
 # SPM Harness — Master Spec Sheet
 
-**Version:** 4.6 · **Status:** Phase 3 in progress; Phase 2 awaiting owner manual gate · **Audience:** Coding agents + human owner
+**Version:** 4.7 · **Status:** Phase 3 in progress; Phase 2 awaiting owner manual gate · **Audience:** Coding agents + human owner
 **Changelog vs 2.0:** Desktop shell changed from Tauri to Electron; Pi Durable adopted as the durable execution base; orchestrator reframed as a Pi Durable Harness configuration; voice path aligned to `pi-listen` (Deepgram); grading aligned to Pi's native Judge API; explicit pinning policy for the experimental Pi Durable API.
 **Changelog vs 3.0:** §4A added — package facts verified against `@earendil-works/pi-durable@1.5.2` during the Phase 1 spike, with every spec/package conflict recorded and the spec amended to match. Affected: §4 (storage + grading rows), §8 (Electron import note), §14 (Judge API), §20 (secret storage), §22 (rules 6 and 18). Details and evidence in `docs/pi-durable-recovery.md`.
 **Changelog vs 3.1:** Phase 1 shell revised to a pure file explorer. Subjects/sessions are writable local folders without providers; Providers moved behind the sidebar Settings gear; product name changed to SPM Harness; decorative gradient removed in favor of editable appearance tokens. Settings now keeps one persistent navigation bar for Appearance, Providers, and Models; Team is not included. Thinking configuration is model-specific, with reported or custom modes.
@@ -12,6 +12,16 @@ Here is the rewritten spec sheet. It switches the desktop shell to **Electron** 
 **Changelog vs 3.3:** Phase 2 pins `pdfjs-dist@6.5.438` and records its core-API signatures in §4A.8; records the session-scoped `question://` HTTP Range transport and exact CSP additions in §4A.9; implements and measures the virtualized question-paper viewer. Automated gate passed except the documented software-rendering frame-p95 target; human hardware review remains.
 **Changelog vs 3.4:** At the owner’s direction, Phase 2 now includes the lazily mounted marking-scheme side viewer and optional additive proportional scroll sync. Filename-based question/scheme guessing and warnings are removed because import slots are explicit. These items were previously assigned to Phase 6 or out of scope; this entry resolves that conflict before implementation.
 **Changelog vs 3.5:** Proportional scroll synchronization was removed at the owner’s direction. The question and marking-scheme viewers remain independent and independently scrollable; the lazy scheme panel and resizable persisted width remain. Phase 2 UI hardening adds persisted viewer margin (0–300px, default 48px), dark application scrollbars, dynamic shell sizing, settings exit/navigation, and bounded settings/model scrolling.
+**Changelog vs 4.6 (Gate 2 approval + guardrails):** Gate 2 contract approved by the
+owner with caveats: fix 2 was not independently audited; the 60 s timeout is unvalidated
+until Gate 5; the image cap is unverified against the provider. Owner decisions recorded:
+Step 3b is split into **vision path first, native path second**; two new guardrails added
+to the contract: (a) a scheme page with marks but **zero bold/underline anchors** gets a
+visible non-blocking flag; (b) an **empty or null HTTP-200 model result** is a page
+failure, never a success. Both are normative and are reflected in contract §5
+(structured-output validation) and §16 (error taxonomy). Evidence:
+`docs/handoff/decisions.md` §§18–19, `docs/phase3-contract.md` §§5/16.
+
 **Changelog vs 4.5 (Gate 2 contract decisions):** Owner decisions taken during the Gate 2
 contract, recorded here before any code relies on them (rule 19). **§7's Session-creation
 initialisation is amended:** analysis no longer begins unconditionally at session creation.
@@ -506,6 +516,8 @@ owner decisions: `docs/handoff/decisions.md` §15b.
 | §7 / §9 staleness | implied PDF-hash staleness, schema/role edits ambiguous | **One definition:** stale ⟺ PDF replaced/removed ∨ page range changed. **Schema edit** → re-run the host normaliser locally on committed pages, **no model call**. **Prompt edit** → not stale; per-page `promptHash` plus a re-run banner. | Owner decision §15b.7. Removes a real contradiction between the earlier state diagram and its prose. |
 | §7 session settings | none | **Per-slot "pages to analyse"** (`5-12, 14`), default all pages, stored in the session manifest; out-of-range pages never rasterised or sent; **K1 unsupported and skipped** | Owner decision §15b.3. Lets the owner analyse a page subset (the Sejarah K1/K2 combined scheme) without inventing K1 detection. |
 | §4 / §16 dependencies | YAML library unspecified | **`yaml@2.8.1`, exact-pinned** (ISC, no dependencies, registry-verified) | Owner decision §15b.5. ISC imposes no copyleft on this AGPLv3-distributed work. Installed in Step 3. |
+| §5 / §16 (new) | no empty-result guardrail | **Empty/null HTTP-200 model result → page failure, never success** (error code `empty_model_result`) | Owner decision §19.3. An empty body, literal `null`, or `{}` from a model is a delivery failure; re-run the page, do not commit it. |
+| §16 (new) | no zero-anchor flag | **Scheme page with marks but zero bold/underline anchors → visible non-blocking flag** (`zero_anchor_scheme`) | Owner decision §19.2. Commits marks normally; flags a probable prompt/rasterisation problem without blocking the run or forcing a re-payment. |
 
 **Conflict recorded, not silently resolved:** the Phase 3 prompt's step-2 instruction
 "every Document declares scope, history, fork, checkpointWhen explicitly" **cannot** be

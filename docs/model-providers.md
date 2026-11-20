@@ -97,8 +97,9 @@ Settings has one persistent top navigation bar with three Phase 1 tabs:
 - **Appearance** — local accent, background, panel, text, and muted colors.
 - **Providers** — provider metadata, encrypted key, connection test, and discovery.
 - **Models** — assign discovered/manual models to the Vision, Formatter, Grader,
-  and Checker roles for each subject. These selections are stored for later
-  routing but do not invoke models in Phase 1.
+  and Checker roles via a **global role assignment** with an optional
+  **per-subject override**. These selections are stored for later routing but do
+  not invoke models in Phase 1.
 
 There is no Team tab in Phase 1. The navigation remains visible while switching
 tabs; Providers is not rendered as a separate page that drops the Settings shell.

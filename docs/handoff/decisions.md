@@ -5,7 +5,7 @@ implemented unless a section says so. Where a decision amends the spec,
 `master-spec.md` is the authority and must be updated before the code that relies
 on it is written (rule 19).
 
-**Spec version at time of writing:** v4.5.
+**Spec version at time of writing:** v4.6.
 **Gate 0:** complete. **Gate 1:** passed (`fea79a5`, hash follow-up `6788499`).
 **Gate 2 (step 2):** **contract awaiting approval.** Contract
 [`../phase3-contract.md`](../phase3-contract.md), report
@@ -576,3 +576,52 @@ justification in contract §6.
    that created it, and removed with the page wrapper. Confirmed by reading the
    installed renderer, not inferred. Recorded in
    [`docs/phase3-contract.md`](../phase3-contract.md) §12.
+
+---
+
+## 18. Gate 2 contract approved (owner decision, 2026-11-19)
+
+**Decision (owner).** The Gate 2 contract is **approved** with the following caveats:
+
+| Caveat | Status |
+|---|---|
+| Fix 2 was not independently audited | Acknowledged; the contract records the audit rounds and their corrections. |
+| 60 s timeout is unvalidated until Gate 5 | The timeout is **assumed**, not demonstrated at medium thinking; Gate 5 must measure the timeout share and marks/bold recall at medium vs high (contract §7.1, item 1). |
+| Image cap (3 000 000 B) is unverified against the provider | No per-image byte limit is discoverable via `/models`; if a provider later rejects an image, the taxonomy code is `server_error`/`bad_response`, not a guessed size (decisions.md §15b.6). |
+
+The contract remains at `docs/phase3-contract.md` with the two additional guardrails
+(§19) incorporated into §5 and §16. The spec is bumped to v4.7 in the same commit
+(rule 19).
+
+---
+
+## 19. Step 3b vision-first split and guardrails (owner decisions, 2026-11-19)
+
+### 19.1 Step 3b split: vision path first, native path second
+
+**Decision (owner).** Step 3 (Build) is split into two ordered sub-steps:
+
+1. **3b-vision** — implement the vision analysis path end-to-end (rasterisation in renderer, page Task, model call via pi-ai, structured-output validation, PageAnalysis commit, RunState counters, stop/resume, kill test). The native/digital path is **not** built in this sub-step.
+2. **3b-native** — implement the digital path (PDF-native text/font/position extraction, the shared host normaliser that both paths feed into, the typed mark/section/figure normalisation, and the cross-page stitching).
+
+**Consequences.**
+- The shared host normaliser (§1) is still built once and used by both paths, but the native path does not need to work for the vision-first deliverable to be testable.
+- Gate 5 measurement (the Phase 3 acceptance gate) runs against the vision-first build on real scanned papers (Biologi question 29 pages + Sejarah question 12 pages + Sejarah scheme 25 pages). The native path is measured separately on the Biologi scheme (29 digital pages).
+- The Step 3 checklist in `phase3-progress.md` is updated to reflect this split.
+
+### 19.2 Guardrail A: zero-anchor scheme page → visible non-blocking flag
+
+**Decision (owner).** A marking-scheme page that contains mark observations (i.e., the model found `[2 markah]`, `[1 markah]`, etc.) but **zero bold/underline anchors** in the transcript receives a **visible non-blocking flag** (`zero_anchor_scheme`), not a page error. The page commits with its marks and section tags; the UI shows a warning icon/tooltip on that page; the log records `analysis.page.zero_anchor`. The flag is cleared on re-run if anchors appear.
+
+**Rationale.** A scheme page with marks but no bold/underline usually indicates a prompt/rasterisation problem, not a fundamentally broken page. Failing the page would force a re-payment for marks that were correctly extracted. The flag makes the problem visible without blocking the run.
+
+### 19.3 Guardrail B: empty/null HTTP-200 → page failure
+
+**Decision (owner).** Any model call that returns HTTP 200 with an **empty body**, a literal **`null`** JSON root, or a vacuous JSON object (e.g. `{}`) is classified as a **page failure**, never a success. The page settles as `status: "failed"` with error code `empty_model_result` (new taxonomy code), is re-runnable on its own, and is **never** committed as a page.
+
+**Rationale.** An empty or null response from a model is a delivery failure, not a page without content. It must not be confused with `malformed_output` (which covers invalid JSON). The fix is to re-run the page, not to accept it.
+
+Both guardrails are normative and are reflected in:
+- Contract §5 (structured-output validation): empty/null check added to the validation table.
+- Contract §16 (error taxonomy): `zero_anchor_scheme` and `empty_model_result` codes added.
+- Spec §4A.19 (new) and changelog v4.7.
