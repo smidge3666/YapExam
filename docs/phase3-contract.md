@@ -765,6 +765,15 @@ both the settle and the fail paths refuse once teardown has begun. The renderer 
 measured document under the **run** (not a constant), and opening a new run disposes the older
 document for that session/slot, so a replaced PDF can never be measured against stale bytes.
 
+**An open failure is a measurement failure (§4A.23).** Opening the document happens **inside**
+the guarded region on both paths, and a rejection is reported as the same bound failure (run,
+page, `phase=inspect` for a measurement, `phase=initial|fallback_after_cap` for a render) that
+`ipc-handlers.ts` already parses. Before this, the open was awaited outside the `try` and the
+render queue swallowed the rejected handler: measured, the open was attempted **once** and
+**zero** reports were sent, so main settled nothing until its own 120 s timer expired. The
+render path had the identical defect and is fixed beside the measurement path — a fix on only
+the named path would have left a render hanging on the broker's timer for the same reason.
+
 **The count, recounted rather than adjusted.** This contract's §9 table totals a **planned**
 13 invoke + 1 push. What the code implements today is **8 analysis invokes** (`state`, `start`,
 `stop`, `retryPage`, `page`, `submitBitmap`, `submitInspection`, `closeHarness`) and **2
@@ -1461,12 +1470,20 @@ silently replaced. The stored `number` is the source item's own text.
 
 **A printed mark is read, never failed for being printed (§4A.22, §16l).** The value is
 the number the cell prints: a bare digit, a bracketed quantity (`[2 markah]`, `(1)`), or a
-number followed by a unit from `nativeMarkUnits` (`2 marks`, `2 markah`). `null` is
-reserved for a mark-shaped cell that prints **no** number (`[?]`, `[? markah]`,
-`[ markah ]`), which is the case decisions §3 says must retry and then settle as a
-visible page failure. A label that is not a mark at all — prose containing a digit, a sub-part
-`(a)`, a numbered child `2a` — is ignored rather than guessed, and the mark-unit
-vocabulary is configuration, never a literal in code.
+number followed by a unit from `nativeMarkUnits` (`2 marks`, `2 markah`). A label that is not
+a mark at all — prose containing a digit, a sub-part `(a)`, a numbered child `2a` — is ignored
+rather than guessed, and the mark-unit vocabulary is configuration, never a literal in code.
+
+**A quantity must be COMPLETE to be a value (§4A.23).** This is the round-4 narrowing: the
+decision "this cell is a mark" and the decision "this is its number" are now **one** function,
+because taking them separately let a cell the file marks as uncertain become a definite
+maximum. A quantity reads only when there is **no `?` anywhere in the cell** and **exactly one
+distinct run of digits**. So `[2 markah]`, `2 marks`, `[10 marks]`, `(1)`, `2 markah` and `7`
+read at their printed values in one call; `[2? markah]`, `[?2 markah]`, `[ 2 ? ]`,
+`[2 or 3 markah]` and `[2 / 3 markah]` are **unreadable** — label preserved verbatim, page
+retried to the cap, then settled as `null_mark_value`. `null` therefore covers both a cell with
+no number at all (`[?]`, `[ markah ]`) and a cell whose number is stated ambiguously, and in
+both cases decisions §3's fail-visibly rule applies rather than a guess.
 
 **Roles follow the slot.** On a scheme page a `markItemIds` cell is a `criterion` and a
 `totalItemIds` cell is a `maximum`. On a question paper the printed allocation is a

@@ -21,7 +21,7 @@ inspection only; **[N]** not done.
 > the missing production schema loader — plus the stale channel/preload claim. Each section
 > records the reproduction first and the test that fails if the fix is undone. Sections above
 > are left as written for their round so the reviewer can see what changed.
-> Numbers: **498/498** unit across 37 files. **0 paid calls** throughout.
+> Numbers: **507/507** unit across 37 files. **0 paid calls** throughout.
 
 ---
 
@@ -296,8 +296,8 @@ All commands run in `/home/psyop/Projects/SPM-harness`, on this host, this gate.
 
 | Command | Result | Notes |
 |---|---|---|
-| `npm test -- --fileParallelism=false` | **498/498**, 37 files, exit 0 | round 1: 421/421, 30 files · round 2: 472/472, 34 · this round: 489/489, 36 · baseline: 337/337, 24 |
-| `npm test` (default parallel) | **498/498**, 37 files, exit 0, **5 consecutive runs** | one 500 ms wall-clock assertion flaked under load and was replaced by a state assertion (§13 R6c) |
+| `npm test -- --fileParallelism=false` | **507/507**, 37 files, exit 0 | round 1: 421/421, 30 files · round 2: 472/472, 34 · round 3: 489/489, 36 (498/498 after my own additions) · baseline: 337/337, 24. **Requires `npm run fixtures` first** (§14) |
+| `npm test` (default parallel) | **507/507**, 37 files, exit 0, **5 consecutive runs** | one 500 ms wall-clock assertion flaked under load and was replaced by a state assertion (§13 R6c) |
 | `npm run typecheck` | exit 0 | node + web, no errors |
 | `npm run build` | exit 0 | `pdf-assets copied`; main bundle carries the digital path and keeps PDF.js external (`import("pdfjs-dist/legacy/build/pdf.mjs")`, 2 dynamic imports) |
 | `node scripts/smoke.mjs` | **22/22**, exit 0 | first run, no retry needed this gate |
@@ -716,7 +716,93 @@ resolves, because the section exists.
 
 ---
 
-## 14. Recommendation
+## 14. Round 4 — the two blockers from the round-3 re-review **[V]**
+
+The re-review of `6641db4` reproduced two concrete gaps with negative controls, and asked for
+the report to be reconciled with its independent run. Both are fixed below with the
+reproduction first. **0 paid calls**; synthetic PDFs and injected rasterisers only.
+
+### S1. A partly unreadable mark was committed as a definite value
+
+**Reproduced, not argued.** Two real Durable tasks with `[2? markah]` and `[?2 markah]`
+explicitly assigned as printed maxima **both committed `maximum: 2` after one local call.** My
+own parser probe agreed: `[2? markah]`, `[?2 markah]` and `[ 2 ? ]` all returned `value: 2`.
+
+**Cause.** `readPrintedMark` asked `markShape` whether a label *was a mark* and then ran a
+**separate** `/(\d{1,3})/` to find the number. Those two steps could disagree: the shape test
+accepted `[2? markah]` as mark-shaped (correctly — it *is* a printed mark cell) and the digit
+scan then took the `2` out of a quantity the file itself marks as uncertain. That is a definite
+maximum invented from an ambiguous cell, the exact thing decisions §3 forbids, and a false
+total waiting to reach Gate 3c.
+
+**Fix, one source for the value.** The two steps are now one: `readQuantity()` decides both
+whether the quantity is readable *and* what it is. A quantity is read only when it is
+**complete** — no `?` anywhere in the cell, and exactly one distinct run of digits. Anything
+else keeps its label verbatim and returns `value: null`, so the page retries and then settles
+`null_mark_value` rather than committing a guess. A two-number cell (`[2 / 3 markah]`, a range
+or a correction) is unreadable for the same reason. The readable forms are untouched.
+
+**Pinned by:** `source-marks.test.ts` (28, was 22) — five ambiguous labels are unreadable with
+their exact label preserved, six complete forms still read, and the shape table gains the three
+reviewer rows. **Negative controls:** restoring the old "first digits" scan fails **all five**
+ambiguous cases *and* the shape table. My own earlier task-level suite keeps `[2 markah]` and
+`2 marks` committing in **one** call.
+
+### S2. A PDF that would not open was swallowed before the inspection failure handler
+
+**Reproduced.** In the real bridge with an injected opener that rejects, the open was attempted
+**once** and **zero** failure reports were sent.
+
+**Cause.** `#handleInspection()` awaited the opener **outside** its `try`, and the render queue
+catches a rejected handler so the rejection disappeared. Main then waited out its 120 s
+inspection timer on a failure the renderer already knew about.
+
+**Fix.** Opening is now inside the guarded region, and a rejection reports the **same bound
+failure** as an inspection rejection — same run, page and `phase=inspect`, which is the shape
+`ipc-handlers.ts` parses to settle the waiter.
+
+**The render path had the identical defect, and is fixed beside it.** `#handle` awaited
+`#rasteriserFor` outside its `try` for exactly the same reason, so a PDF that would not open
+also left a *render* waiting on the broker's 120 s timer with no report. Fixing only the path
+the review named would have been half a fix.
+
+**Pinned by:** `analysis-bridge.test.ts` **+2** plus `inspection-teardown.test.ts` **+1** (the
+report side, and the main side: the waiter is gone, the run settles instead of hanging, and the
+`pendingInspectionsForTest` count goes 1 → 0). **Negative controls:** moving the inspection open
+back outside the `try` fails the bridge test; making `failInspection` never settle fails the
+service test.
+
+### Reconciling the report with the independent run
+
+The review asked for four distinctions the earlier wording blurred. Recorded as it measured
+them, not as I would prefer them to read:
+
+* **Crash driver, two attempts, not one.** `mid-call --pages 1-5` passed (**1** durable commit,
+  **9** new calls, **11** total). The **first between-pages run did not** — it sampled the run
+  still `running` at **4/10** after the driver's fixed wait, and the cause was **not
+  established**. Its rerun passed (**3** durable commits, **7** new calls, **10** total). Both
+  *passing* runs finished 10/10 on the same run ID with no committed-page resend. Earlier
+  report text quoting the between-pages numbers without that failed attempt was incomplete.
+* **Fixture preparation is a precondition, not a detail.** In an isolated archive before
+  `npm run fixtures`, the suite was **484 passed, 5 failed, 9 skipped** in both modes, and all
+  five failures were fixture-dependent PDF page-count checks. After `npm run fixtures`, both
+  modes pass. Every figure in this report (498/498 as reported, **507/507** now) is a run with
+  the gitignored papers present; a fresh clone that skips `npm run fixtures` will not see it.
+* **Built-app mixed-wire evidence is separate and temporary.** A temporary
+  `scripts/reviewer-mixed-wire.mjs mid-call --pages 1-5` run, exit 0, on one synthetic PDF with
+  text and image pages, captured **3 digital calls (all text-only)** and **8 vision calls with
+  images**; the app saved `textRuns: 24` and the exact `[2 markah]` maximum of `2`, and the
+  non-text page saved `producer: vision`. **The kill was during a vision call**, so this is
+  **not** a digital in-flight kill test.
+* **The digital recovery evidence is injected, not built-app.** The digital close/reopen suite
+  uses an **injected** caller; it is not a built-app run.
+* **Unverified, unchanged:** first clean build assets (**14/17** before `npm run fixtures`,
+  **17/17** prepared), packaged resources, live provider behaviour, Windows, real underline
+  recall. Smoke **22/22**.
+
+---
+
+## 15. Recommendation
 
 **This gate is ready for review.** It is a build gate with **0 paid calls**, so nothing here
 depends on a provider being reachable or affordable. What the reviewer should check hardest:

@@ -379,3 +379,71 @@ describe("a measurement never reuses another run's document", () => {
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// A document that will not OPEN must report, not vanish (review round 3).
+// ---------------------------------------------------------------------------
+
+describe("an open rejection settles its own waiter", () => {
+  /**
+   * The reviewer's reproduction: with an injected opener that rejects, the open was attempted
+   * and **zero** failure reports were sent, because `#handleInspection` awaited the opener
+   * outside its `try` and the queue swallows a rejected handler. Main then waited out its
+   * 120 s inspection timer on a failure the renderer already knew about.
+   *
+   * The render path had the identical defect and is fixed beside it: a fix in one place only
+   * would have been half a fix.
+   */
+  it("a measurement whose document will not open reports the failure, bound to run and page", async () => {
+    const f = fakeHarness([]);
+    // Observed through the fixture's own reply hook rather than a count on the stub: the point
+    // is that NO measurement was submitted, so nothing can be mistaken for a successful page.
+    const replies: { runId: string; pageKey: string }[] = [];
+    f.onInspectionReply((input) => replies.push(input));
+    let opens = 0;
+    const bridge = new AnalysisBridge({
+      harness: f.harness,
+      openRasteriser: async () => {
+        opens += 1;
+        throw new Error("the PDF will not open");
+      },
+    });
+    bridge.start();
+    try {
+      f.deliverInspection({ ...REQUEST, runId: "run-open-fail", slot: "scheme", pageNumber: 3 });
+      await settle();
+      // The open really was attempted, so this cannot pass because nothing ran.
+      expect(opens).toBe(1);
+      // Exactly one report, and it carries what main parses to bind it to the waiter.
+      expect(f.failures).toHaveLength(1);
+      const report = f.failures[0]!;
+      expect(report).toContain("s:03");
+      expect(report).toContain("run=run-open-fail");
+      expect(report).toContain("phase=inspect");
+      // No measurement was submitted, so nothing can be mistaken for a successful page.
+      expect(replies).toEqual([]);
+    } finally {
+      bridge.stop();
+    }
+  });
+
+  it("a render whose document will not open reports too, so neither path can hang main", async () => {
+    const f = fakeHarness([]);
+    const bridge = new AnalysisBridge({
+      harness: f.harness,
+      openRasteriser: async () => {
+        throw new Error("the PDF will not open");
+      },
+    });
+    bridge.start();
+    try {
+      f.deliver(REQUEST);
+      await settle();
+      expect(f.failures).toHaveLength(1);
+      expect(f.failures[0]).toContain("q:07");
+      expect(f.submissions).toHaveLength(0);
+    } finally {
+      bridge.stop();
+    }
+  });
+});

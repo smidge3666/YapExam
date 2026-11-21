@@ -300,3 +300,52 @@ describe("a failed measurement settles its own request", () => {
     }
   }, 30_000);
 });
+
+// ---------------------------------------------------------------------------
+// The failure the renderer now sends must actually settle main's waiter
+// (review round 3, blocker 2).
+// ---------------------------------------------------------------------------
+
+describe("a reported open failure settles the page promptly", () => {
+  /**
+   * The renderer test proves the REPORT is sent. This proves the other half the reviewer asked
+   * for: that the report reaches the waiter and the page fails, rather than main sitting on its
+   * 120 s inspection timer. The message shape is the renderer's own
+   * (`<pageKey> run=<runId> phase=<reason>: …`), because that is what `ipc-handlers.ts` parses.
+   */
+  it("fails the pending measurement instead of waiting out the timer", async () => {
+    const { root, service } = await openSession();
+    try {
+      let requested!: () => void;
+      const asked = new Promise<void>((resolve) => {
+        requested = resolve;
+      });
+      service.setPageInspector(() => {
+        requested();
+        return 1;
+      });
+      const run = startRun(service);
+      await asked;
+      expect(service.pendingInspectionsForTest(SUBJECT, SESSION)).toBe(1);
+
+      // The exact string the bridge sends for an open rejection.
+      const message = "s:01 run=run-measure phase=inspect: the page document could not be opened";
+      expect(service.failInspection(SUBJECT, SESSION, "q:01", message, { runId: RUN, senderId: 1 })).toBe(
+        true,
+      );
+      // The waiter is gone, so no 120 s timer can still be running for it.
+      expect(service.pendingInspectionsForTest(SUBJECT, SESSION)).toBe(0);
+
+      // The run settles rather than hanging: this is the property the reviewer measured as a
+      // 120 s stall.
+      const outcome = await Promise.race([
+        run.then(() => "settled").catch(() => "settled"),
+        new Promise<string>((resolve) => setTimeout(() => resolve("hung"), 5_000)),
+      ]);
+      expect(outcome).toBe("settled");
+      await service.close(SUBJECT, SESSION);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 30_000);
+});

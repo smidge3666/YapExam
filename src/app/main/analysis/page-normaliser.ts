@@ -133,6 +133,14 @@ const DEFAULT_MARK_UNITS: readonly string[] = ANALYSIS_CONFIG.nativeMarkUnits;
  * whose number is genuinely absent or lost (`[?]`, `[ markah ]`), which is the case decisions
  * §3 says must fail the page rather than disappear.
  *
+ * **A partly unreadable quantity is unreadable, not a value** (review round 3). A cell printing
+ * `[2? markah]` or `[?2 markah]` states a figure the file itself marks as uncertain; taking the
+ * digits out of it invents a definite maximum from an ambiguous cell, which is exactly what
+ * decisions §3 forbids and what would feed a false total into Gate 3c. The value is read only
+ * when the quantity is a COMPLETE number standing alone: no `?` in the token at all. The exact
+ * label is still preserved, and the cell is reported so the page retries and then fails
+ * `null_mark_value` rather than committing a guess.
+ *
  * Prose is excluded by form and length together: `Answer text` carries no quantity, and a
  * sentence containing a digit is longer than a mark cell. A sub-part label (`(a)`, `(i)`) is an
  * identifier and never a mark, however short.
@@ -158,11 +166,40 @@ export function readPrintedMark(
   const shape = markShape(label, unitWords);
   if (shape === "not-a-mark") return null;
   if (shape === "unreadable") {
-    // Mark-shaped but no number to read: reported so the page can fail visibly.
+    // Mark-shaped but no single readable number: reported so the page fails visibly.
     return { itemId: item.itemId, label, value: null };
   }
-  const quantity = /(\d{1,3})/u.exec(label);
-  return { itemId: item.itemId, label, value: quantity === null ? null : Number(quantity[1]) };
+  const value = readQuantity(label);
+  if (value === null) {
+    // Mark-shaped and ambiguous (`[2? markah]`): the label is preserved and the page is
+    // failed rather than committing a guess. This branch is what makes a mix of digits and
+    // `?` unreadable instead of "the first digits".
+    return { itemId: item.itemId, label, value: null };
+  }
+  return { itemId: item.itemId, label, value };
+}
+
+/**
+ * The number a mark-shaped label prints **unambiguously**, or `null`.
+ *
+ * ONE source for the value and the "is it readable" decision, so the two can never disagree:
+ * the previous version asked `markShape` whether the label was a mark and then ran a separate
+ * `/(\d{1,3})/` over it, which is how `[2? markah]` came back as a confident `2`.
+ *
+ * A quantity is readable only when it is a run of digits with nothing else marking it as
+ * uncertain — no `?` anywhere in the cell, and exactly one distinct run of digits. A cell that
+ * prints two different numbers (`[2 / 3 markah]`) is a range or a correction, not a value, and
+ * is treated as unreadable for the same reason.
+ */
+function readQuantity(label: string): number | null {
+  // Any `?` in the cell means the printed quantity itself is marked as uncertain. This is the
+  // rule the reviewer's two cases turn on, and it is deliberately checked before the digits.
+  if (label.includes("?")) return null;
+  const runs = label.match(/\d{1,3}/gu);
+  if (runs === null) return null;
+  const distinct = new Set(runs);
+  if (distinct.size !== 1) return null;
+  return Number(runs[0]);
 }
 
 /**

@@ -108,17 +108,26 @@ export class AnalysisBridge {
     slot: "question" | "scheme";
     pageNumber: number;
   }): Promise<void> {
-    const rasteriser = await this.#rasteriserFor(
-      request.subjectId,
-      request.sessionId,
-      request.slot,
-      // Keyed by the RUN, like a render. Round 3 found this keyed by a constant `"inspect"`, so
-      // a replaced PDF in the same session/slot reused the old document's bytes: the page would
-      // be measured against the previous file. A new run now re-opens, and `#rasteriserFor`
-      // drops the older document for this session/slot, so stale bytes cannot linger.
-      request.runId,
-    );
     const pageKey = `${request.slot === "question" ? "q" : "s"}:${String(request.pageNumber).padStart(2, "0")}`;
+    // Opening the document belongs INSIDE the guarded region (review round 3). It used to be
+    // awaited before anything was reported, and the queue swallows a rejected handler, so a
+    // PDF that would not open produced an attempted open and **zero** failure reports: main
+    // then waited out its 120 s inspection timer on a failure the renderer already knew about.
+    // A failure to open is a failure to measure, so it now settles the SAME waiter, under the
+    // same run/page identity, and no bitmap or model call is involved either way.
+    let rasteriser: PdfPageSource;
+    try {
+      rasteriser = await this.#rasteriserFor(request.subjectId, request.sessionId, request.slot, request.runId);
+    } catch {
+      // A failure to OPEN is a failure to measure, so it settles this waiter now instead of
+      // letting main sit on its 120 s timer. Bound to the same run/page identity.
+      this.#stats.failed += 1;
+      await this.#reportFailure(
+        { ...request, pageKey, reason: "inspect" },
+        "the page document could not be opened",
+      );
+      return;
+    }
     let inspection: PageInspection;
     try {
       inspection = await rasteriser.inspectPage(pageKey, request.pageNumber);
@@ -168,11 +177,18 @@ export class AnalysisBridge {
     // Keyed by RUN as well as slot: a new run means a possibly replaced PDF, so the document is
     // re-opened rather than reusing bytes cached under an earlier revision. The review's point
     // (round 2, finding 3) was that a session/slot cache could analyse stale bytes.
-    const rasteriser = await this.#rasteriserFor(request.subjectId, request.sessionId, request.slot, request.runId);
     const longEdge = request.reason === "fallback_after_cap" ? this.#fallbackLongEdgePx : request.longEdgePx;
 
     let page: RasterisedPage;
+    // Held outside the `try` because the fallback below renders through the SAME document.
+    let rasteriser: PdfPageSource;
     try {
+      // Opening the document is INSIDE the guarded region for the same reason as the
+      // measurement above: a rejected open used to escape the handler, and the queue swallows
+      // that rejection, so a PDF that would not open left main on the broker's 120 s timer with
+      // no report at all (review round 3 found this on the inspection path; the render path had
+      // the identical defect).
+      rasteriser = await this.#rasteriserFor(request.subjectId, request.sessionId, request.slot, request.runId);
       page = await rasteriser.renderPage(request.pageKey, request.pageNumber, longEdge);
       this.#stats.rendered += 1;
     } catch (error) {

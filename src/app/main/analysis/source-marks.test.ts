@@ -290,6 +290,82 @@ describe("a readable printed mark is read, not failed (review round 2)", () => {
   });
 });
 
+describe("a PARTLY unreadable quantity is unreadable, not a value (review round 3)", () => {
+  /**
+   * The reviewer's reproduction: two real Durable tasks, `[2? markah]` and `[?2 markah]`
+   * explicitly assigned as printed maxima, both committed `maximum: 2` after one call.
+   * `readPrintedMark` accepted a mixed digit/`?` token and then took its first digits, which
+   * turns a cell the file itself marks as uncertain into a definite maximum — the exact thing
+   * decisions §3 forbids, and a false total waiting to reach Gate 3c.
+   *
+   * A quantity is readable only when it is a COMPLETE number: no `?` in the cell, and one
+   * distinct run of digits. Everything else keeps its label and fails the page.
+   */
+  it.each(["[2? markah]", "[?2 markah]", "[ 2 ? ]", "[2 or 3 markah]", "[3 / 2 markah]"])(
+    "%s is unreadable and keeps its exact label",
+    (label) => {
+      const source = page([
+        { text: "(a)" },
+        { text: "Answer text", width: 120 },
+        { text: label, x: 470, width: 60 },
+      ]);
+      const result = build({
+        page: source,
+        slot: "scheme",
+        reply: {
+          sectionItemIds: [],
+          blocks: [{ bodyItemIds: ["i:0", "i:1"], markItemIds: [], totalItemIds: ["i:2"] }],
+          unassignedItemIds: [],
+          confidence: 0.9,
+        },
+      });
+      expect(result.accepted).toBe(true);
+      if (!result.accepted) return;
+      // No observation was invented…
+      expect(result.content.blocks[0]!.observations).toEqual([]);
+      // …and the cell is reported with its label verbatim, so the page can fail visibly.
+      expect(result.content.unreadableMarks).toEqual([
+        { itemId: "i:2", label, value: null },
+      ]);
+    },
+  );
+
+  it("the readable forms are unaffected by the stricter rule", () => {
+    // The complement that keeps this from being a test that always fails the page: a complete
+    // quantity still reads, in every shape the file prints one.
+    for (const [label, expected] of [
+      ["[2 markah]", 2],
+      ["2 marks", 2],
+      ["[10 marks]", 10],
+      ["(1)", 1],
+      ["2 markah", 2],
+      ["7", 7],
+    ] as const) {
+      const source = page([
+        { text: "(a)" },
+        { text: "Answer text", width: 120 },
+        { text: label, x: 470, width: 60 },
+      ]);
+      const result = build({
+        page: source,
+        slot: "scheme",
+        reply: {
+          sectionItemIds: [],
+          blocks: [{ bodyItemIds: ["i:0", "i:1"], markItemIds: [], totalItemIds: ["i:2"] }],
+          unassignedItemIds: [],
+          confidence: 0.9,
+        },
+      });
+      expect(result.accepted, label).toBe(true);
+      if (!result.accepted) continue;
+      expect(result.content.unreadableMarks, label).toEqual([]);
+      expect(result.content.blocks[0]!.observations, label).toEqual([
+        { observationId: "obs:i:2", role: "maximum", label, value: expected },
+      ]);
+    }
+  });
+});
+
 describe("the printed role depends on the paper, not on the parser", () => {
   const source = page([
     { text: "1(a)" },
@@ -449,6 +525,11 @@ describe("a printed mark whose value cannot be read is reported (decisions §3)"
       { text: "2", expected: "value:2" },
       { text: "10", expected: "value:10" },
       { text: "[2 markah]", expected: "value:2" },
+      // Review round 3: a quantity the file marks as uncertain is NOT a value. These were
+      // committed as `2` before the fix.
+      { text: "[2? markah]", expected: "unreadable" },
+      { text: "[?2 markah]", expected: "unreadable" },
+      { text: "[ 2 ? ]", expected: "unreadable" },
       { text: "(1)", expected: "value:1" },
       { text: "2 markah", expected: "value:2" },
       { text: "2 marks", expected: "value:2" },
