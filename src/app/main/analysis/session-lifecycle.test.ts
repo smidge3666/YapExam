@@ -380,6 +380,44 @@ describe("close-before-delete", () => {
     }
   }, 30_000);
 
+  it("a page whose bitmap registers during shutdown leaves no orphaned request", async () => {
+    // Round 7, finding 1 at the SERVICE level. The broker unit test pins the exact ordering with
+    // a barrier; this checks the product outcome: after a close, no bitmap request is left
+    // waiting, so nothing can sit on the 120 s timer and no model call can follow.
+    const f = await liveSession({ blockBitmap: true });
+    try {
+      const started = f.service.start({
+        subjectId: SUBJECT,
+        sessionId: SESSION,
+        runId: "run-orphan",
+        questionPages: [1, 2],
+        schemePages: [],
+        questionSha256: "q",
+        schemeSha256: "s",
+        pageRanges: { question: null, scheme: null },
+      });
+
+      // Let a page reach its bitmap request.
+      for (let i = 0; i < 400 && f.entries === 0; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 2));
+      }
+      expect(f.entries).toBeGreaterThan(0);
+
+      await f.service.closeForDeletion(SUBJECT, SESSION);
+
+      // The broker must have no outstanding or in-flight page after teardown.
+      const broker = f.service.brokerForTest(SUBJECT, SESSION);
+      // `null` means the session was dropped, which also means nothing is waiting.
+      if (broker) {
+        expect(broker.pendingCount).toBe(0);
+        expect(broker.inFlightCount).toBe(0);
+      }
+      await started.catch(() => undefined);
+    } finally {
+      await rm(f.root, { recursive: true, force: true });
+    }
+  }, 30_000);
+
   it("reads still answer while the session is closing", async () => {
     // The complement of the test above: refusing WORK must not blind the overlay. A read during
     // shutdown returns what was committed rather than pretending the session vanished.

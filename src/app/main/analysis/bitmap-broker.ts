@@ -104,6 +104,16 @@ export interface BitmapBrokerOptions {
 
 export class BitmapBroker {
   readonly #pending = new Map<string, PendingRequest>();
+  /**
+   * Set once the broker has been shut down. No request may register after this.
+   *
+   * Round 7's finding: `request()` awaits `isCommitted` and `isSelected` BEFORE adding the
+   * pending entry, so `abortAll()` could run with nothing to clear and the request would then
+   * register anyway — a page waiting on a bitmap that a closing session would never cancel,
+   * for up to `requestTimeoutMs`. The flag makes "shutdown" a state the request is checked
+   * against rather than a single moment.
+   */
+  #aborted: { reason: string } | null = null;
   readonly #inFlight = new Set<string>();
   /** Rejections recorded for a page so a retried render cannot loop on the same fault. */
   readonly #rejections = new Map<string, BitmapRejectionCode>();
@@ -127,12 +137,23 @@ export class BitmapBroker {
    * hide the fact that concurrency is 1 by design.
    */
   async request(request: BitmapRequest, senderId: number | null = null): Promise<PageBitmap> {
+    // Refuse immediately if shutdown has already happened. This is the cheap check; the
+    // authoritative one is repeated after the awaits below, because shutdown can begin while
+    // this request is still being validated.
+    this.#assertNotAborted();
+
     if (await this.options.isCommitted(request.runId, request.pageKey)) {
       throw new BitmapRejected("already_committed", "page is already committed");
     }
+    // The committed/selected checks are awaited I/O: a close can land in between, so the
+    // shutdown state is re-checked on the other side of each one.
+    this.#assertNotAborted();
+
     if (!(await this.options.isSelected(request.runId, request.pageKey))) {
       throw new BitmapRejected("page_out_of_range", "page is outside the selected range");
     }
+    this.#assertNotAborted();
+
     if (this.#pending.has(request.pageKey) || this.#inFlight.size > 0) {
       throw new BitmapRejected("busy", "another page bitmap is already in flight");
     }
@@ -140,6 +161,14 @@ export class BitmapBroker {
     this.#inFlight.add(request.pageKey);
     try {
       return await new Promise<PageBitmap>((resolve, reject) => {
+        // Final gate, synchronous with registration: after this point the entry is visible to
+        // `abortAll`, so a shutdown either saw it or will see it.
+        if (this.#aborted) {
+          this.#inFlight.delete(request.pageKey);
+          reject(new BitmapRejected("unknown_run", this.#aborted.reason));
+          return;
+        }
+
         const timer = setTimeout(() => {
           this.#pending.delete(request.pageKey);
           this.#inFlight.delete(request.pageKey);
@@ -160,6 +189,11 @@ export class BitmapBroker {
       this.#inFlight.delete(request.pageKey);
       throw error;
     }
+  }
+
+  /** Throw if the broker has been shut down. */
+  #assertNotAborted(): void {
+    if (this.#aborted) throw new BitmapRejected("unknown_run", this.#aborted.reason);
   }
 
   /**
@@ -318,12 +352,33 @@ export class BitmapBroker {
 
   /** Abandon every pending request; used when a run stops. */
   abortAll(reason: string): void {
+    // Latch shutdown FIRST (round 7, finding 1). Clearing the map alone left the window open:
+    // a request still inside its `isCommitted`/`isSelected` awaits would register afterwards and
+    // wait out the request timer, because the abort had already happened.
+    this.#aborted = { reason };
+
     for (const [pageKey, pending] of this.#pending) {
       clearTimeout(pending.timer);
       pending.reject(new BitmapRejected("unknown_run", reason));
       this.#pending.delete(pageKey);
       this.#inFlight.delete(pageKey);
     }
+  }
+
+  /**
+   * Re-open the broker for a new run.
+   *
+   * `abortAll` latches a permanent shutdown for the *current* run's lifetime. Gate 3b-ii and
+   * later UI flows start a fresh run on a live session, so the latch has to be clearable at a
+   * deliberate boundary rather than being a one-way door.
+   */
+  reset(): void {
+    this.#aborted = null;
+  }
+
+  /** Has this broker been shut down? Diagnostic only. */
+  get isAborted(): boolean {
+    return this.#aborted !== null;
   }
 
   #reject(pageKey: string, code: BitmapRejectionCode, message: string): BitmapAcceptance {

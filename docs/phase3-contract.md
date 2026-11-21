@@ -1119,6 +1119,18 @@ Recorded because the first build and this document disagreed (review findings 1â
 
 ---
 
+## 16g-octies. Round-7 corrections that change the contract text
+
+| Was | Now | Why |
+|---|---|---|
+| `abortAll()` cleared registered requests only | It latches a shutdown state that `request()` re-checks before, between and at registration | A request held in `isCommitted`/`isSelected` registered after the abort and waited out the request timer |
+| The broker had no way to re-open | `reset()` clears the latch at a deliberate boundary | Closing latched a state that a later run would inherit |
+
+The latch is scoped to **teardown**. An ordinary Stop does not abort the broker, so a stopped run
+resumes on the same broker.
+
+---
+
 ## 16g-septies. Round-6 corrections that change the contract text
 
 | Was | Now | Why |

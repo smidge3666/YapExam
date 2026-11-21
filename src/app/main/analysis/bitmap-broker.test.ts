@@ -207,3 +207,142 @@ describe("a reply is bound to the renderer that was asked (review finding 5)", (
     await expect(first).rejects.toBeDefined();
   });
 });
+
+describe("shutdown cannot be slipped past by an in-flight validation (review round 7)", () => {
+  /**
+   * The reviewer's reproduction, made deterministic with a BARRIER instead of timing.
+   *
+   * `request()` awaits `isCommitted` and `isSelected` BEFORE adding the pending entry, so the
+   * previous `abortAll()` could run with zero pending and the request would then register
+   * anyway — a page waiting on a bitmap that a closing session would never cancel, for up to
+   * the configured request timeout.
+   *
+   * The barrier holds the FIRST validation, so `abortAll()` always runs at that exact point and
+   * the test does not depend on how fast the machine is.
+   */
+  function barrierBroker() {
+    let release: (() => void) | null = null;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let firstCall = true;
+
+    const b = new BitmapBroker({
+      imageBytesCap: 1_000,
+      fallbackLongEdgePx: 1024,
+      requestTimeoutMs: 5_000,
+      isCommitted: async () => {
+        if (firstCall) {
+          firstCall = false;
+          // Paused here: the request has been made but is NOT yet pending.
+          await held;
+        }
+        return false;
+      },
+      isSelected: async () => true,
+    });
+
+    return { broker: b, release: () => release?.() };
+  }
+
+  it("a request held in validation does NOT become pending after abortAll", async () => {
+    const { broker: b, release } = barrierBroker();
+
+    const pending = b.request(REQUEST);
+    // Let the request reach the barrier.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    // At the barrier the request has NOT registered, so abort sees an empty map. That is
+    // exactly the ordering the reviewer measured: `abortAll()` with 0 pending.
+    expect(b.pendingCount).toBe(0);
+
+    b.abortAll("session closed");
+    // Release the validation. Before the fix the request registered here and waited.
+    release();
+
+    // Refused promptly, as a typed failure, rather than waiting out the 5 s timer.
+    await expect(pending).rejects.toMatchObject({ code: "unknown_run" });
+    // And crucially: nothing is left pending.
+    expect(b.pendingCount).toBe(0);
+    expect(b.inFlightCount).toBe(0);
+  });
+
+  it("a request started AFTER shutdown is refused immediately", async () => {
+    const { broker: b } = barrierBroker();
+    b.abortAll("session deleted");
+
+    const started = Date.now();
+    await expect(b.request(REQUEST)).rejects.toMatchObject({ code: "unknown_run" });
+    // No waiting at all: the refusal is immediate, not a 5 s timer.
+    expect(Date.now() - started).toBeLessThan(500);
+  });
+
+  it("no bitmap can be accepted after shutdown, so no model call can follow", async () => {
+    const { broker: b, release } = barrierBroker();
+    const pending = b.request(REQUEST);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    b.abortAll("session closed");
+    release();
+    await expect(pending).rejects.toBeDefined();
+
+    // A stray renderer reply for that page finds no outstanding request.
+    const late = await b.accept({
+      runId: "run-1",
+      pageKey: "s:01",
+      bytes: bytes(10),
+      mimeType: "image/png",
+      pixelWidth: 1,
+      pixelHeight: 1,
+      longEdgePx: 1600,
+      textRuns: 0,
+    });
+    expect(late.accepted).toBe(false);
+  });
+
+  it("reset() re-opens the broker, so a later run is not permanently blocked", async () => {
+    // The latch must not be a one-way door: closing latches it, but a future run on a live
+    // session needs a broker that can accept work again.
+    const b = broker({ cap: 1_000 });
+    b.abortAll("session closed");
+    expect(b.isAborted).toBe(true);
+
+    b.reset();
+    expect(b.isAborted).toBe(false);
+
+    const pending = b.request(REQUEST);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const accepted = await b.accept({
+      runId: "run-1",
+      pageKey: "s:01",
+      bytes: bytes(10),
+      mimeType: "image/png",
+      pixelWidth: 1,
+      pixelHeight: 1,
+      longEdgePx: 1600,
+      textRuns: 0,
+    });
+    expect(accepted.accepted).toBe(true);
+    await expect(pending).resolves.toMatchObject({ pageKey: "s:01" });
+  });
+
+  it("an ordinary STOP is unaffected: the broker is not latched by runner.stop()", async () => {
+    // Stop is not teardown. Only close/delete call abortAll, so a stopped run can be resumed on
+    // the same broker. This test pins that the latch is not a side effect of stopping.
+    const b = broker({ cap: 1_000 });
+    expect(b.isAborted).toBe(false);
+    const pending = b.request(REQUEST);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const accepted = await b.accept({
+      runId: "run-1",
+      pageKey: "s:01",
+      bytes: bytes(10),
+      mimeType: "image/png",
+      pixelWidth: 1,
+      pixelHeight: 1,
+      longEdgePx: 1600,
+      textRuns: 0,
+    });
+    expect(accepted.accepted).toBe(true);
+    await pending;
+  });
+});

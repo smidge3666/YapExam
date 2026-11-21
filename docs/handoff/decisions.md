@@ -1133,3 +1133,33 @@ the new one. That test also exposed a fixture defect worth recording: it origina
 **separate** `AnalysisRunner` the test constructed over the same Harness, whose `isRunning` is
 always false, so the concurrency assertion was meaningless. It now reads the service's own runner
 through `runnerForTest`.
+
+---
+
+## 28. Gate 3b-i round 7 (2026-11-21) — shutdown latches the broker
+
+**Not new owner decisions.** 0 paid calls; the deferred diagnostic stays deferred.
+
+### 28.1 Cancelling pending work is not the same as preventing late registration
+
+The reviewer reproduced this with a controlled pause over real storage: holding the broker's
+first committed-page snapshot, then closing, showed `abortAll()` running with **0 pending**; on
+release, the request registered anyway and the close kept waiting. `request()` awaits
+`isCommitted`/`isSelected` **before** adding its pending entry, so clearing the map could never
+be sufficient — the abort had already happened by the time the entry existed.
+
+Shutdown is now a **state**, not a moment: `abortAll()` latches `#aborted`, and `request()`
+checks it before the awaits, after each await, and once more synchronously at registration. A
+request held in validation therefore cannot slip past a shutdown that ran while it was checking.
+
+`reset()` clears the latch at a deliberate boundary. The latch is scoped to **teardown**: an
+ordinary Stop calls `runner.stop()` and never aborts the broker, so a stopped run can resume on
+the same broker, and a later run is not permanently blocked.
+
+### 28.2 Evidence
+
+A barrier holds the first `isCommitted` call, so the abort always lands at that exact point and
+the test does not depend on machine speed. Without the latch the test **fails after 5 004 ms** —
+the request timer itself, which is precisely the symptom the reviewer described. Two further
+tests pin that a request started after shutdown is refused immediately, and that no bitmap can
+be accepted afterwards (so no model call can follow).

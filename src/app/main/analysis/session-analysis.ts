@@ -581,6 +581,16 @@ export class SessionAnalysisService {
    * A fixture that constructs its own `AnalysisRunner` over the same Harness sees
    * `isRunning === false` forever, which silently makes a concurrency test meaningless.
    */
+  /**
+   * The live broker for a session, for tests that must observe outstanding requests.
+   *
+   * Returns `null` once the session has been torn down, which is itself the answer to "is
+   * anything still waiting?".
+   */
+  brokerForTest(subjectId: string, sessionId: string): BitmapBroker | null {
+    return this.#sessions.get(this.#key(subjectId, sessionId))?.broker ?? null;
+  }
+
   runnerForTest(subjectId: string, sessionId: string): AnalysisRunner | null {
     return this.#sessions.get(this.#key(subjectId, sessionId))?.runner ?? null;
   }
