@@ -2,13 +2,21 @@
 
 ## CURRENT STATE
 
-**Status:** Step 0 complete · **Gate 1 PASSED** · **Gate 2 contract approved (with caveats)** · Step 3 not started
-**Branch:** `main` · working tree has pre-existing unstaged changes
+**Status:** Step 0 complete · **Gate 1 PASSED** · **Gate 2 contract approved (with caveats)** · doc-housekeeping pass done · Step 3 not started
+**Branch:** `main` · working tree was clean at the start of this housekeeping pass (`git status --short` empty except the untracked `docs/handoff/reviewer-brief.md`)
 **Spec version read:** v4.7 (Gate 2 approval + vision-first Step 3b split + guardrails)
 **Owner decisions of record:** [`handoff/decisions.md`](handoff/decisions.md) — all chat decisions consolidated
 **Gate 1 report:** [`phase3-gate1-report.md`](phase3-gate1-report.md)
 **Gate 2 contract:** [`phase3-contract.md`](phase3-contract.md) · report [`handoff/gate-2-report.md`](handoff/gate-2-report.md) · audits round 1 [`handoff/audit-gate-2.md`](handoff/audit-gate-2.md), round 2 [`handoff/audit-gate-2-round2.md`](handoff/audit-gate-2-round2.md)
+**Doc-housekeeping report:** [`handoff/gate-3-doc-housekeeping-report.md`](handoff/gate-3-doc-housekeeping-report.md)
 **Prompt of record:** [`docs/phase3-prompt.md`](phase3-prompt.md)
+
+### Deferred TODOs (do not lose these)
+
+| # | Where | TODO | When |
+| - | ----- | ---- | ---- |
+| D1 | `docs/architecture.md` | Line reads `schemas/ (list files, never parse)` and earlier prose says schemas are never parsed. **Schemas are now parsed (Step 6).** The line is still true for today's committed code — update it in the Step 6 spec/document housekeeping pass, not before. | Step 6 |
+| D2 | `master-spec.md` §14 (lines ~863, ~878, ~889), §20 (~line 1098), and the §23 Phase 5 row | These sections still say the grading primitive is `Judge::evaluate` with a `JudgmentRequest`. §4A.3 already records that no such export exists; the real primitive is **`classify()`** in `pi-ai@1.5.2`. **Replace `Judge::evaluate` with `classify()` in §14, §20 and §23 before Phase 5 starts** (rule 19: spec amended before the code that relies on it). §4A.3 line ~197 is *correct* — it is describing the old claim, not asserting it. | Before Phase 5 |
 
 ### Checklist
 
@@ -18,6 +26,8 @@
 | 1 | Probe: hybrid analysis go/no-go | ✅ **PASS** | `fea79a5` | Residual risks listed in report; 1024 null did not reproduce |
 | 2 | Spike + contract (Durable facts, IPC, config) | ✅ **contract approved** | `fdac9b1` · `c035058` · `a956281` · `5001acc` · `97f953f` (content) · `f0dfd51` (handoff consolidation) | 60 s cap medium-safety to be validated at Gate 5 (§7.1); image cap unverified against provider |
 | 3 | Build (harness, analysis, schema parser) | ⬜ not started | — | Vision-first split (§3b) per owner decision |
+| 3b-i | Vision path end-to-end (Step 3, first half) | ⬜ not started | — | Owner order: vision first (decisions.md §19.1) |
+| 3b-ii | Native/digital path + shared normaliser (Step 3, second half) | ⬜ not started | — | Blocked on 3b-i |
 | 4 | UI (session screen, icon, overlay) | ⬜ not started | — | — |
 | 5 | Measure (gate) | ⬜ not started | — | — |
 | 6 | Spec housekeeping | ⬜ not started | — | — |
@@ -30,6 +40,7 @@
 - **Gate 2**: Contract fixed twice after audit rounds, **approved by owner** with caveats (fix 2 not independently audited; 60 s timeout unvalidated until Gate 5; image cap unverified against provider). Commit `f0dfd51` consolidated all owner decisions into `handoff/decisions.md`.
 - **New owner decisions recorded** (this session): Step 3b split into vision-first then native; two guardrails: (a) scheme page with marks but zero bold/underline anchors → visible non-blocking flag; (b) empty/null HTTP-200 model result → page failure, never success.
 - **Step 3 (Build)** blocked only on source implementation; contract and decisions are complete.
+- **Doc housekeeping pass** (this session, no `src/`, no model calls): 6 stale items fixed — decisions.md header, spec §4A.14 marked superseded, session-model.md pairing section replaced, pi-durable-recovery.md §4/§7 updated, pdf-initialization.md status line, progress file's staged/unstaged note. Two deferred TODOs added (D1, D2 above). `docs/handoff/reviewer-brief.md` committed for the first time. Report: [`handoff/gate-3-doc-housekeeping-report.md`](handoff/gate-3-doc-housekeeping-report.md).
 
 ---
 

@@ -429,12 +429,27 @@ DeepSeek returned 334 reasoning tokens high and zero with effort omitted; Kimi
 reasoned in both; Opus returned no thinking/reasoning breakdown; GPT vision
 returned small thinking fields. Gate 2 must surface unknown/unsupported mapping.
 
-### 4A.14 Phase 3 Gate 1 probe limitations (NO-GO)
+### 4A.14 Phase 3 Gate 1 probe limitations — **SUPERSEDED BY §4A.18**
 
-**Owner acceptance condition:** bold anchors must be demonstrably preserved before
-advancing beyond Gate 1; throughput or nonempty output alone is not a pass.
+> **SUPERSEDED. Do not read this section as a current constraint.** It records the
+> Gate 1 NO-GO state as measured on the Kimi probe. Gate 1 subsequently **PASSED**
+> against `asai/gpt-6.1-sol` at `high`; the current result and its acceptance table
+> are in **§4A.18**. The output contract that resolved these limitations is
+> **§4A.17**; the typed-marks and J/K geometry decisions are in
+> [`docs/handoff/decisions.md`](docs/handoff/decisions.md) §0, §3 and §11.
+>
+> What this section still legitimately documents: the measured per-model failure
+> modes (empty HTTP-200 responses, roughly 120 s non-streaming 502s, PDF.js
+> `getTextContent()` style limitations). Those are endpoint and library facts and
+> remain relevant evidence. Its *verdict* — "Gate 1 has not passed" — is historical
+> and wrong as of `fea79a5`.
 
-Gate 1 has not passed. Evidence: `docs/phase3-probe-report.md`. No Harness or
+**Historical owner acceptance condition:** bold anchors must be demonstrably
+preserved before advancing beyond Gate 1; throughput or nonempty output alone is
+not a pass.
+
+**Historical verdict (superseded):** Gate 1 had not passed at the time of writing.
+Evidence: `docs/phase3-probe-report.md`. No Harness or
 Phase 3 application features were built. Discovery's image modality does not
 establish actual image delivery: 10 of 18 streaming image responses from the
 configured endpoint/model returned empty output with confidence zero and traces

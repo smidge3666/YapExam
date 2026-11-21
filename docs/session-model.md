@@ -55,31 +55,63 @@ its thinking level; they do not invoke a model in Phase 1.
 }
 ```
 
-The manifest records **filesystem truth** — which files, how big, what hash, and
-whether they look like a pair. It never records grading state. That belongs to
-the Pi Durable Session (Phase 3), so adding it later needs no migration here.
+The manifest records **filesystem truth** — which files, how big, what hash — plus
+the **pairing verdict**, which is derived from committed analysis rather than from
+filenames (see "Pairing: content-based verification" below). It never records
+grading state. That belongs to the Pi Durable Session (Phase 3), so adding it later
+needs no migration here.
 
-## The pairing heuristic
+## Pairing: content-based verification (Phase 3)
 
 Spec §7 requires a non-blocking notification when the two PDFs cannot be paired,
-and requires the session to proceed anyway. Phase 1 has no vision model, so
-pairing is judged from filenames and PDF structure only.
+and requires the session to proceed anyway. Phase 1 had no vision model and no
+analysis output to compare, so it left `pairing` at `unknown`. Phase 3 resolves it
+**from committed analysis**, which is content-based and costs **no model call**
+(contract §16c).
 
-**The user assigns the slots; nothing is guessed.** Each PDF is imported into an
-explicit slot — `question` or `scheme` — chosen by the user. As of v3.5 the
-filename heuristic and its warnings are removed: the two slots are
-authoritative, so inferring intent from filenames only produced false alarms.
-`pairing` is therefore always `unknown` with a null note, kept as a typed field
-so a future content-based check (Phase 3) can fill it without a migration.
+**The user still assigns the slots; nothing is guessed from filenames.** Each PDF
+is imported into an explicit slot — `question` or `scheme` — chosen by the user.
+Filename inference was removed in v3.5 because the two slots are authoritative and
+filename guessing only produced false alarms; it is **not** reintroduced here.
+
+### The rule (contract §16c)
+
+Run after **both** slots have committed pages, over the **owner's selected page
+range only** (§15b.3 — comparing unselected pages would invent a mismatch the user
+cannot act on):
+
+```
+qNumbers = question ids found in question-slot committed pages
+sNumbers = question ids found in scheme-slot committed pages
+qMarks   = per-question question_allocation totals
+sMarks   = per-question scheme maximum totals
+
+paired     ⟺ qNumbers == sNumbers (set equality)
+           AND every shared question's question_allocation == scheme maximum
+suspicious ⟺ symmetric difference non-empty,
+           OR a shared question's question_allocation and scheme maximum disagree
+unknown    ⟺ either slot has zero committed pages
+```
+
+**Consequences.**
+
+- The verdict is stored in the **manifest** and mirrored to
+  `SessionSummary.pairing`; `pairingNote` names the differing question ids.
+- A `suspicious` verdict raises a **non-blocking notification**; the session stays
+  usable and grading is not blocked.
+- Pairing requires analysis. Before any page is committed the field stays `unknown`
+  with a null note — that is a correct state, not a failure.
+- Pairing is **not** staleness: see contract §16d for question-to-scheme *drift*,
+  which asks "did the two analyses disagree about **this** question?"
 
 | Signal | Reading |
 |---|---|
-| Explicit user slot choice | authoritative, no verification needed |
-| Filename content | **ignored** (removed in v3.5) |
-| Content comparison | Phase 3, via the Vision Task |
+| Explicit user slot choice | authoritative for *which file is which* |
+| Filename content | **ignored** (removed in v3.5, still ignored) |
+| Committed question and scheme page content | **the pairing verdict** (Phase 3, contract §16c) |
 
-The session opens with no pairing note. A wrong filename is not a user error
-worth interrupting for, since the slot already records the user's intent.
+Status: **specified, not built.** Phase 3 Step 3. Coupling to the analysis pipeline
+is in [`phase3-contract.md`](phase3-contract.md) §16c.
 
 ## Validation
 
@@ -126,4 +158,5 @@ Deletion is immediate and unconfirmed (spec §7):
 
 - `questionPdf` and `schemePdf` remain the persisted slot refs (file metadata). The **slot chosen by the user** in the create/edit dialog is authoritative: question-slot file is saved as `question.pdf`, scheme-slot file as `scheme.pdf` (or cleared). There is no filename-based pairing inference, no pairing warnings/toasts, and no "detected question / detected scheme" UI copy.
 - `pairing` is stored as `"unknown"` and `pairingNote` as `null` for new/edited sessions. Existing fields are preserved for forward compatibility but are not derived from filenames.
+- **Superseded for the verdict only (Phase 3):** `pairing` is now filled from committed question and scheme page content, not from filenames — see "Pairing: content-based verification" above and contract §16c. The v3.5 rule that filenames never determine pairing still stands.
 - `question://` now serves `?slot=question|scheme` with a main-owned filename map (`question.pdf`/`scheme.pdf`); renderer never passes filenames or paths.

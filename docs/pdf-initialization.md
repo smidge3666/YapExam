@@ -1,18 +1,23 @@
 # PDF initialization and marks alignment — Phase 3 design
 
-Status: documented design, **not implemented**. Gate 1 PASSED; Gate 2 contract
-fixed twice after audit — awaiting owner approval. Master spec v4.6 remains
-authoritative. This document explains initialization and proposes the question-
-first data flow; it does not claim a validated output contract or approve the
-outstanding geometry clarification.
+Status: documented design, **not implemented**. **Gate 1 PASSED** (spec §4A.18);
+**Gate 2 contract APPROVED** with caveats ([`handoff/decisions.md`](handoff/decisions.md)
+§18); **Step 3 not started** (split into 3b-vision then 3b-native, decisions §19.1).
+Master spec **v4.7** is authoritative. Per §15b.4 the first analysis now begins only
+after a single confirm dialog ([Start analysis] / [Not now]), so step 2 below is
+amended: both PDFs initialise **after** that dialog, not unconditionally at creation.
+This document explains initialization and the question-first data flow; the output
+contract is in [`phase3-contract.md`](phase3-contract.md).
 
 ## Session creation and initialization
 
 1. Copy the question and scheme PDFs into the session folder, leaving the
    originals untouched. Record their hashes and commit the manifest.
-2. Automatically initialize both PDFs after creation (owner amendment in spec
-   §7). Missing provider/model/schema prerequisites must leave a saved local
-   session with a visible blocked reason, not select defaults or discard it.
+2. Initialize **both** PDFs after the owner presses **[Start analysis]** in the one
+   confirm dialog (decisions §15b.4, spec §4A.19). [Not now] keeps the session with
+   a red icon and Analyze available. Missing provider/model/schema prerequisites
+   must leave a saved local session with a visible blocked reason, not select
+   defaults or discard it.
 3. Read each page through the hybrid path: usable native PDF text/font/position
    data supplies exact content; scanned or watermark-only pages require vision.
    A model supplies only structure that the native data cannot determine.

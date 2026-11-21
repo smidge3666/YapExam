@@ -5,20 +5,24 @@ implemented unless a section says so. Where a decision amends the spec,
 `master-spec.md` is the authority and must be updated before the code that relies
 on it is written (rule 19).
 
-**Spec version at time of writing:** v4.6.
+**Spec version at time of writing:** **v4.7** (Gate 2 approval + vision-first
+Step 3b split + guardrails).
 **Gate 0:** complete. **Gate 1:** passed (`fea79a5`, hash follow-up `6788499`).
-**Gate 2 (step 2):** **contract awaiting approval.** Contract
-[`../phase3-contract.md`](../phase3-contract.md), report
-[`gate-2-report.md`](gate-2-report.md), audit [`audit-gate-2.md`](audit-gate-2.md).
+**Gate 2 (step 2):** **APPROVED by owner** (2026-11-19, §18) with three caveats.
+Contract [`../phase3-contract.md`](../phase3-contract.md), report
+[`gate-2-report.md`](gate-2-report.md), audits [`audit-gate-2.md`](audit-gate-2.md)
+and [`audit-gate-2-round2.md`](audit-gate-2-round2.md).
 The contract gate produced documentation only; no `src/` change, no dependency.
+**Step 3 (Build):** not started. Split into 3b-vision then 3b-native (§19.1).
 
 **Commit hashes of record:** Gate 0 `d59e624` · Gate 1 report `fea79a5` ·
 progress-hash follow-up `6788499` · Gate 2 contract `fdac9b1` (+ `3990f03`,
-`0f22823`, `8a7dda7` hash bookkeeping) · **Gate 2 fix `c035058`**.
+`0f22823`, `8a7dda7` hash bookkeeping) · Gate 2 fix `c035058` · **Gate 2 approval
+and decisions §18–§19 `f76f15b`**.
 
 ---
 
-## Version history — why the spec is now v4.5
+## Version history — why the spec is now v4.7
 
 Read this before the decisions; it explains what changed and when.
 
@@ -31,6 +35,8 @@ Read this before the decisions; it explains what changed and when.
 | **v4.3** | `3d32470` | Owner: option-2 boxes (no distant marks label inside the box); answer-scheme **bold** is the primary anchor and cover/header underlines are not a gate blocker; source-sharing intent |
 | **v4.4** | *(never committed under that number)* | Owner: exclude duplicated `J :`/`K :` response labels from geometry while keeping the diagram's own labels — see the correction below |
 | **v4.5** | `fea79a5` | Gate 1 pass; §4A.17 (output contract, line-wise headings, rasterisation ownership), §4A.18 (Gate 1 result), §4A.3 corrected to `classify()`, §4A.3b (`pi-listen`) |
+| **v4.6** | `97f953f` | Gate 2 fix 2: one staleness definition, `imageBytesCap` 3 000 000 B, 14 channels, §4A.19 contract amendments |
+| **v4.7** | `f76f15b` | Gate 2 approved (caveats §18); vision-first Step 3b split and two guardrails (§19); §4A.19 extended |
 
 **The v4.4 gap is real and is disclosed, not tidied away.** During the J/K work I
 edited the version string to `4.4` in the working tree, then in the same session

@@ -2,6 +2,9 @@
 
 **Status:** Phase 1 spike passed. This file is the record required by spec §6, §7 and §23 Phase 8.
 Update it before **any** Pi Durable upgrade.
+**Last doc review:** Gate 2 close-out — §4 row 2 and §7 updated because `classify()`
+and `pi-listen@1.0.3` were confirmed to exist at Gate 1 (spec §4A.3/§4A.3b). No
+package version in §1 changed.
 
 ---
 
@@ -90,7 +93,7 @@ Recorded per the brief: where the spec's description disagrees with the package,
 | # | Spec says | Package actually does | Decision |
 |---|---|---|---|
 | 1 | §4: "SQLite via Pi Durable's storage backend". | SQLite is a *subpath adapter*: `openNodeSqliteStorage(path)` from `@earendil-works/pi-durable/storage/sqlite/node`, built on Node's `node:sqlite` (`DatabaseSync`). Requires Node ≥ 22.19. Emits an experimental warning. | Use the adapter. Record Node floor in `engines`. |
-| 2 | §4/§13: "Pi native Judge API", `Judge::evaluate`, `JudgmentRequest`. | **No such export exists** in `pi-durable@1.5.2` or `pi-ai@1.5.2`. Neither package exports anything named Judge, JudgmentRequest, or evaluate-with-probabilities. | Out of scope for Phase 1. Flagged for Phase 5 (§7 below). Do not stub. |
+| 2 | §4/§13: "Pi native Judge API", `Judge::evaluate`, `JudgmentRequest`. | **No such export exists** in `pi-durable@1.5.2` or `pi-ai@1.5.2`. Neither package exports anything named Judge, JudgmentRequest, or evaluate-with-probabilities. **But the equivalent does ship:** `pi-ai@1.5.2` exports **`classify()`** with `ClassifierScoreQuestion` / `ClassifierChoiceQuestion` / `ClassifierBoolQuestion`, `ClassifierChoiceAnswer {probabilities, confidence}`, `ClassifierBoolAnswer {probability}`, `ClassifierContext {state, images?, questions}`, `ClassifierResult {answers, usage?, stopReason}` — verified in `dist/types.d.ts`. | Phase 1: out of scope, not stubbed. **Gate 1 recorded the correction** (spec §4A.3, `docs/handoff/decisions.md` §14.1). Phase 5 may use `classify()`, but it is a **separate classifier-model surface**, so Phase 5 must decide how to bind a classifier-capable model. Nothing is built on it. **Superseded wording:** `Judge::evaluate` in §14/§22 of the spec is stale prose pending the Phase 5 rewrite — see `docs/phase3-progress.md` deferred TODOs. |
 | 3 | §5/§13: the Harness supplies durable execution; the host supplies models. | Accurate, but the host also needs a **`Context`** from `@earendil-works/chord/context` — a package the spec never names. | `chord` added as a direct, exactly-pinned dependency. |
 | 4 | §13: "Documents are typed JSON records with revision history." | `defineDoc` requires an explicit `scope` (`session` / `conversation` / `task`), `history` (`latest` / `rewindable`), `fork` policy, and a mandatory `checkpointWhen()` policy. There is no default. | Every app Document declares all four explicitly. |
 | 5 | §7: "Session is a Pi Durable Session." | Correct: `Harness extends Session`; `Session` is the commit stream. `Harness` adds scheduling, `resume()`, `root()`. | Session = one SQLite file. `Harness.open` per open session. |
@@ -133,12 +136,57 @@ files. Never downgrade a user's `userData` directory.
 
 ## 7. Open items handed to later phases
 
-- **Judge API (Phase 5):** the primitive the spec describes does not exist in the pinned packages.
-  Phase 5 must either find the real package/version that ships it, or the spec must be amended to
-  describe the actual grading primitive. Do not build a stub that pretends it exists.
-- **`pi-listen` (Phase 4):** not installed, not verified. Same treatment — confirm the package exists
-  and its API before Phase 4 starts.
-- **PDF.js (Phase 2):** not installed. Deliberately absent from Phase 1 dependencies.
-- **Multi-process storage safety:** the package documents "one process writes a storage at a time; no
-  cross-process locking" (SQLite file locks make a read-only second opener safe, JSONL does not). One
-  Electron main process per `userData` directory is therefore an invariant, not an accident.
+**Two items that used to be listed here are now resolved** (Gate 1, spec §4A.3 /
+§4A.3b, `docs/handoff/decisions.md` §14). They are kept below with their current
+status rather than deleted, because the resolution is a package fact other phases
+depend on.
+
+### 7.1 RESOLVED — the grading primitive exists, as `classify()`
+
+The Judge API as the spec describes it (`Judge::evaluate`, `JudgmentRequest`) does
+not exist. The **equivalent does**: `pi-ai@1.5.2` ships **`classify()`** with a typed
+classifier question/answer surface (`ClassifierBoolQuestion` →
+`ClassifierBoolAnswer {probability}`, `ClassifierChoiceQuestion` →
+`ClassifierChoiceAnswer {probabilities, confidence}`, `ClassifierScoreQuestion`,
+`ClassifierResult {answers, usage?, stopReason}`), verified by reading
+`dist/types.d.ts` in the installed package.
+
+Consequence for Phase 5, unchanged and still open:
+
+- `classify()` is a **separate classifier-model surface**, not the chat models role
+  routing selects. Phase 5 must decide how a classifier-capable model is bound.
+- `classify()` may require token probabilities that some providers do not return
+  (inference, **unverified**).
+- **Nothing is built on it in Phase 3.** Do not stub it.
+- Spec §14/§22 still contain the `Judge::evaluate` wording; that is a Phase 5
+  rewrite, tracked as a deferred TODO in `docs/phase3-progress.md`.
+
+### 7.2 RESOLVED (existence) — `pi-listen` exists, API unverified
+
+| Check | Result |
+|---|---|
+| `npm view pi-listen version` | **`1.0.3`** — exists |
+| Published | **2026-03-12**, single publish |
+| Maintainer | `engaze` |
+| Repository | `github.com/codexstar69/pi-listen` |
+| Description | "Voice input, first-run onboarding, and side-channel BTW conversations for Pi" |
+| In this repo's dependency tree | **absent** |
+| **Exports** | **UNVERIFIED** — not read, not installed |
+| Whether it wraps Deepgram | **UNVERIFIED** |
+| License | **UNVERIFIED** |
+| Main or renderer | **UNVERIFIED** |
+
+Phase 4 must read its real exports and pin the exact version before building
+anything. Existence is confirmed; **nothing else about it is**. Do not describe it
+as "the voice layer" until its exports are read. Recorded in spec §4A.3b.
+
+### 7.3 Still open
+
+- **PDF.js (Phase 2):** not installed in Phase 1 by design. (Phase 2 subsequently
+  pinned `pdfjs-dist@6.5.438` — see spec §4A.8.)
+- **Multi-process storage safety:** the package documents "one process writes a
+  storage at a time; no cross-process locking" (SQLite file locks make a read-only
+  second opener safe, JSONL does not). One Electron main process per `userData`
+  directory is therefore an invariant, not an accident.
+- **Windows:** every recovery result above was measured on Linux. EBUSY behaviour
+  on deleting an open session or PDF is untested on Windows.
