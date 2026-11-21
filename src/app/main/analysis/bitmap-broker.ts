@@ -282,11 +282,22 @@ export class BitmapBroker {
     code: BitmapRejectionCode,
     reason: string,
     senderId: number | null = null,
+    /**
+     * The outstanding request this report is about.
+     *
+     * Round 4: sender + page was not enough identity. A render can fail late, after the app has
+     * moved on to a NEW request for the same page (a retry, or a fallback render), and the old
+     * report would then settle the new request. When a caller supplies the run and render
+     * phase, both must match the outstanding request or the report is ignored.
+     */
+    identity?: { readonly runId?: string; readonly reason?: string },
   ): boolean {
     const pending = this.#pending.get(pageKey);
     if (!pending) return false;
     // A failure report is bound to the asking renderer for the same reason a bitmap is.
     if (pending.senderId !== null && senderId !== null && pending.senderId !== senderId) return false;
+    if (identity?.runId !== undefined && pending.request.runId !== identity.runId) return false;
+    if (identity?.reason !== undefined && pending.request.reason !== identity.reason) return false;
     clearTimeout(pending.timer);
     this.#pending.delete(pageKey);
     this.#inFlight.delete(pageKey);

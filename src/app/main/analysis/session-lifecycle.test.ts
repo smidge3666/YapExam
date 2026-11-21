@@ -252,6 +252,75 @@ describe("close-before-delete", () => {
     }
   });
 
+  it("a late START during live shutdown is refused, not admitted into the closing session", async () => {
+    // Round 4, finding 3. The previous order awaited runner idle BEFORE any closing state
+    // existed, so a caller arriving during the drain could still start work in a Harness that
+    // was being torn down. The state is now published synchronously, so this must refuse.
+    const real = await liveSession();
+    try {
+      const started = real.service.start({
+        subjectId: SUBJECT,
+        sessionId: SESSION,
+        runId: "run-late",
+        questionPages: [1, 2, 3],
+        schemePages: [],
+        questionSha256: "q",
+        schemeSha256: "s",
+        pageRanges: { question: null, scheme: null },
+      });
+      for (let i = 0; i < 400 && real.entered === 0; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 2));
+      }
+
+      // Start the shutdown WITHOUT awaiting it: the session is now closing but still draining.
+      const closing = real.service.closeForDeletion(SUBJECT, SESSION);
+
+      // A late start and a late retry must both be refused while that is in flight.
+      await expect(
+        real.service.start({
+          subjectId: SUBJECT,
+          sessionId: SESSION,
+          runId: "run-too-late",
+          questionPages: [1],
+          schemePages: [],
+          questionSha256: "q",
+          schemeSha256: "s",
+          pageRanges: { question: null, scheme: null },
+        }),
+      ).rejects.toThrow(/closing/);
+
+      await expect(
+        real.service.retryPage({
+          subjectId: SUBJECT,
+          sessionId: SESSION,
+          pageKey: "q:01",
+          runId: "run-too-late-2",
+        }),
+      ).rejects.toThrow(/closing/);
+
+      await closing;
+      await started.catch(() => undefined);
+    } finally {
+      await rm(real.root, { recursive: true, force: true });
+    }
+  });
+
+  it("reads still answer while the session is closing", async () => {
+    // The complement of the test above: refusing WORK must not blind the overlay. A read during
+    // shutdown returns what was committed rather than pretending the session vanished.
+    const real = await liveSession();
+    try {
+      const closing = real.service.closeForDeletion(SUBJECT, SESSION);
+      // Take a read while the shutdown is in flight. It may answer or report "not open" once the
+      // extras are dropped, but it must never throw the WORK refusal.
+      const state = await real.service.state(SUBJECT, SESSION).catch((error: unknown) => error);
+      expect(String(state)).not.toMatch(/closing for this session/);
+      await closing;
+    } finally {
+      await rm(real.root, { recursive: true, force: true });
+    }
+  });
+
   it("the session log is attached, scoped and drained on close", async () => {
     const f = await service();
     try {

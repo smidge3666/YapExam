@@ -998,3 +998,56 @@ Scanning for `/Count` or `/Type /Page` does not establish the page tree: a docum
 `/Count 99` but holds 7 pages was reported as 99. Main now parses with PDF.js — already a production
 dependency — and a document it cannot parse is refused rather than trusted. Measured: the byte scan
 answered 99 where the parser answers 7.
+
+---
+
+## 25. Gate 3b-i round 4 (2026-11-21) — boundary corrections
+
+**Not new owner decisions.** 0 paid calls; the deferred diagnostic stays deferred.
+
+### 25.1 A cancelled retry must not mutate live state
+
+`retryPage` set `session.selected` to the single page and only then let `runner.start` throw
+"already in progress", so a REFUSED retry had already replaced the running run's selection. The
+busy check now precedes every mutation.
+
+### 25.2 A retry after a read-only reopen can actually run
+
+`analysis:retryPage` called the service without opening it for work, so a session opened for
+reading kept dependencies that deliberately throw for prompt/model resolution: every repair
+failed `missing_role_prompt` with zero model calls. Retry now opens for work through the **same**
+helper start uses. Two further defects surfaced while proving it:
+
+- Upgrading a read-only session replaced `service.deps` but not the **registered page-task host**,
+  which is what a running page actually reads. The host is now re-registered.
+- The upgrade path always built the pi-ai caller, discarding a caller supplied by the host
+  (the test seam). It now honours it, matching a fresh open.
+
+Retry is also refused when the run's **recorded selection** differs from the current one, not
+only when the file hashes differ. A selection that was never recorded is not a change.
+
+### 25.3 Closing is published before it waits
+
+`close`/`closeForDeletion` awaited runner idle before anything marked the session closing, and
+`open`/`#requireOpen` kept accepting callers throughout. A flag set **synchronously** now refuses
+new WORK (start, retry, range change, bitmap) for the whole shutdown, while READS stay available
+so the overlay can still show committed pages. Both paths publish one shared `shutdown` promise
+that late callers join, so a second caller cannot start a competing teardown.
+
+### 25.4 A failure report is bound to its request, not just its page
+
+Sender + page did not identify a request: a late render failure could settle a NEWER request for
+the same page (a retry, or the fallback render). The report now carries the run and render phase,
+and an unknown mismatch is ignored rather than settled.
+
+### 25.5 A faulted page is a visible failure
+
+`recordPageFailure` demanded a full `PageTaskDeps`, so the runner cast a partial object into it;
+`settleFailure` then called the missing `logEvent`, threw, and the error was swallowed. The
+function now names the two facilities it actually uses, so the runner passes a real log sink and
+a fault is recorded instead of lost.
+
+**Not changed, deliberately:** `pagesDone` still counts pages that reached a terminal state,
+including failures (owner §23.1). A round-4 test initially pushed toward counting commits only;
+that would silently redefine an approved counter, and the success count is `pagesDone -
+pagesFailed`. The round-2 assertions were restored unchanged.

@@ -156,15 +156,25 @@ export class AnalysisBridge {
    * vocabulary to main; no new channel and no free text from the provider.
    */
   async #reportFailure(
-    request: { pageKey: string; subjectId: string; sessionId: string },
+    request: {
+      pageKey: string;
+      subjectId: string;
+      sessionId: string;
+      runId: string;
+      reason: string;
+    },
     message: string,
   ): Promise<void> {
     // The page key is part of the message because `PdfRendererLog` is the existing validated
     // shape and main already parses it; no new channel and no provider text is sent.
+    //
+    // Round 4: the report also carries the RUN and RENDER PHASE it belongs to. Without them a
+    // late failure for one request would settle a newer request for the same page (a retry, or
+    // the fallback render), which is exactly the wrong page failing.
     await this.#harness["renderer:log"]({
       documentKey: `${request.subjectId}/${request.sessionId}/analysis`,
       kind: "page_render_failure",
-      message: `${request.pageKey}: ${message}`,
+      message: `${request.pageKey} run=${request.runId} phase=${request.reason}: ${message}`,
     });
   }
 

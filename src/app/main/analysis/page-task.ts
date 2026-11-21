@@ -736,9 +736,21 @@ export async function recordPageFailure(
   checkpoint: PageTaskState,
   failure: ClassifiedFailure,
   held: { bitmap: PageBitmap | null; reply: PageCallResult | null },
-  deps: PageTaskDeps,
+  /**
+   * Only the two facilities `settleFailure` actually uses.
+   *
+   * The previous signature demanded a full `PageTaskDeps`, so the runner had to cast a partial
+   * object into it — and `settleFailure` then called the missing `logEvent`, threw, and had its
+   * error swallowed by a `.catch`. Naming the real dependency removes both the cast and the
+   * silent failure (review round 4).
+   */
+  deps: {
+    readonly logEvent: PageTaskDeps["logEvent"];
+    readonly now?: PageTaskDeps["now"];
+  },
 ): Promise<void> {
-  return settleFailure(runtime, context, checkpoint, failure, held, deps);
+  // `settleFailure` reads only these fields, so this is the whole dependency surface.
+  return settleFailure(runtime, context, checkpoint, failure, held, deps as PageTaskDeps);
 }
 
 async function settleFailure(

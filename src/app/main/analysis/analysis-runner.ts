@@ -378,7 +378,18 @@ export class AnalysisRunner {
         status: null,
       },
       { bitmap: null, reply: null },
-      { now: () => Date.now() } as unknown as Parameters<typeof recordPageFailure>[5],
+      {
+        // A real log sink, so the failure is reported instead of throwing into the catch below.
+        logEvent: (event) => {
+          log.info(event.event, "Page task event", {
+            runId: input.runId,
+            pageKey: event.pageKey,
+            attempt: event.attempt,
+            code: event.code,
+          });
+        },
+        now: () => Date.now(),
+      },
     ).catch((writeError: unknown) => {
       log.error("analysis.task.join_failed_record", "Could not record the failed page", writeError, {
         runId: input.runId,
@@ -497,6 +508,11 @@ export class AnalysisRunner {
         input.context,
       );
       if (!page) continue;
+      // `pagesDone` counts pages that have reached a terminal state, which INCLUDES failures
+      // (owner §23.1: "one page contributes one pagesDone regardless of attempts"). The UI shows
+      // `done - failed` as successes, so a failed page is one processed page and the failure is
+      // visible separately. Changing this to committed-only would silently redefine an approved
+      // counter; the distinction the round-4 test needed is expressed through `pagesFailed`.
       pagesDone += 1;
       modelCalls += page.attempts;
       if (page.status === "failed") pagesFailed += 1;

@@ -259,16 +259,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
     const schema = await schemaFor(subjectId);
     if (!schema.ok) throw appError(E.INVALID, "The active schema could not be read");
 
-    const taskDeps = await buildDeps(subjectId, sessionId, schema);
-    await sessionService.open({
-      subjectId,
-      sessionId,
-      deps: taskDeps,
-      // BOUND to this subject: passing the bare resolver here discarded the subject and made
-      // every run global-only, which the review caught (round 2, finding 3).
-      resolveTarget: () => resolveVisionTarget(subjectId),
-      resolveApiKey,
-    });
+    await openForWork(subjectId, sessionId, schema);
 
     const [questionSha256, schemeSha256] = await Promise.all([
       sha256File(`${dir}/question.pdf`).catch(() => null),
@@ -346,6 +337,14 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
   });
 
   handle("analysis:retryPage", async ({ subjectId, sessionId, pageKey }) => {
+    // Retry is a WORK path, so it needs a runnable host exactly like start does (round 4,
+    // finding 2). Previously it called the service directly: after a read-only reopen the
+    // session's dependencies deliberately threw for prompt/model resolution, so a repair could
+    // never actually run, and a session that was never opened was not opened at all.
+    const schema = await schemaFor(subjectId);
+    if (!schema.ok) throw appError(E.INVALID, "The active schema could not be read");
+    await openForWork(subjectId, sessionId, schema);
+
     const runId = newRunId(Date.now(), () => Math.random().toString(16).slice(2, 10));
     const progress = await sessionService.retryPage({ subjectId, sessionId, pageKey, runId });
     return { runId: progress.runId, status: progress.status };
@@ -407,6 +406,31 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
 
     return outcome;
   });
+
+  /**
+   * Open (or upgrade) this session's harness so it can RUN pages.
+   *
+   * One definition, used by both `analysis:start` and `analysis:retryPage`. The review found the
+   * two paths had diverged: start built real dependencies and retry did not, so a retry after a
+   * read-only reopen inherited dependencies that deliberately throw.
+   *
+   * `resolveTarget` is BOUND to the subject: passing the bare resolver discarded it and made
+   * every run global-only (round 2, finding 3).
+   */
+  async function openForWork(
+    subjectId: string,
+    sessionId: string,
+    schema: Awaited<ReturnType<typeof schemaFor>>,
+  ): Promise<void> {
+    const taskDeps = await buildDeps(subjectId, sessionId, schema);
+    await sessionService.open({
+      subjectId,
+      sessionId,
+      deps: taskDeps,
+      resolveTarget: () => resolveVisionTarget(subjectId),
+      resolveApiKey,
+    });
+  }
 
   handle("analysis:closeHarness", async ({ subjectId, sessionId }) => {
     await sessionService.close(subjectId, sessionId);

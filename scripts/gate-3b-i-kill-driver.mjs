@@ -301,28 +301,47 @@ try {
   const first = await launch();
   await first.evaluate(`window.harness["provider:save"]({ id: "${"c".repeat(32)}", label: "loopback", baseUrl: "http://127.0.0.1:${modelPort}/v1", apiKey: "sk-driver-dummy", thinkingLevelMap: {}, modelConfigs: [], manualModelIds: [] })`);
 
-  // Let a few pages through so there is committed work, then apply the kill policy.
-  const warm = Math.max(1, Math.floor(pages.length / 3));
-  await first.evaluate(startExpr);
-  for (let i = 0; i < 400 && received < warm; i += 1) await sleep(50);
-  await sleep(600);
+  // ---- deterministic kill boundary ---------------------------------------
+  //
+  // Round 4, finding 1: the previous `between-pages` mode waited for a call COUNT, which let all
+  // the pages finish before the kill, and `analysis:start` then correctly began a NEW run. That
+  // measured nothing about resuming. The boundary is now a DURABLE COMMIT plus a margin of
+  // remaining work, so there is always unfinished work when the kill lands.
+  //
+  // The run is deliberately larger than the window we let it complete: `TOTAL_PAGES` is the
+  // whole selection, and we stop after roughly a third of it is durably committed.
+  const targetCommit = Math.max(1, Math.floor(TOTAL_PAGES / 3));
 
-  const beforeHold = await first.evaluate(stateExpr);
-  const baseline = received;
-  console.log(`warm state          ${JSON.stringify(beforeHold?.value)}`);
-  console.log(`warm calls          ${received}`);
+  // Read the durable commit count from main's own log: a reply received is not a commit.
+  const countCommits = async () => {
+    const text = await readFile(join(userData, "logs", "main.log"), "utf8").catch(() => "");
+    return text
+      .trim()
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line))
+      .filter((entry) => entry.scope === "analysis.task.commit" && entry.level === "info").length;
+  };
+
+  await first.evaluate(startExpr);
 
   if (mode === "mid-call") {
+    // Wait for SOME durable work, then hold the NEXT request in flight and kill.
+    for (let i = 0; i < 600 && (await countCommits()) < 1; i += 1) await sleep(50);
     withhold = true;
-    // Wait until the NEXT request is confirmed received and left unanswered.
-    for (let i = 0; i < 400 && received <= baseline; i += 1) await sleep(50);
+    const heldAt = received;
+    for (let i = 0; i < 600 && received <= heldAt; i += 1) await sleep(50);
   } else {
-    // Let a few more commit; nothing will be in flight when the kill lands.
-    for (let i = 0; i < 400 && received < baseline + 2; i += 1) await sleep(50);
+    // Between pages: wait until the durable commit count reaches the target, then kill at once.
+    for (let i = 0; i < 900 && (await countCommits()) < targetCommit; i += 1) await sleep(50);
   }
 
   const atKill = await first.evaluate(stateExpr);
-  const confirmedInFlight = mode === "mid-call" && received > baseline;
+  const confirmedInFlight =
+    mode === "mid-call" && callsByPage.filter((call) => call.phase === "held").length === 1;
+  // Round 4, finding 1: an endpoint call is NOT a commit. Both are reported so the number at the
+  // kill is the durable one, not a warm-up count or a receipt.
+  const receivedAtKill = received;
   // The kill condition is ASSERTED, not inferred from the mode: these commands must fail loudly
   // if the endpoint did not actually reach the intended state.
   if (mode === "mid-call") {
@@ -336,13 +355,9 @@ try {
       throw new Error(`between-pages: expected nothing in flight at the kill, saw ${inFlight}`);
     }
   }
-  // Count pages committed at the moment of the kill from the durable log, which cannot race
-  // the in-memory projection the way a state read can.
-  const committedAtKill = (await readFile(join(userData, "logs", "main.log"), "utf8"))
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line))
-    .filter((entry) => entry.scope === "analysis.task.commit" && entry.level === "info").length;
+  // The durable commit count at the kill, from main's own log. This cannot race the in-memory
+  // projection the way a state read can, and it is what "committed at kill" means.
+  const committedAtKill = await countCommits();
   // Mark the kill in the call log itself: segmentation by "the held call" only works in
   // mid-call mode, and a mode-dependent slice is how the previous audit mixed the two phases.
   callsByPage.push({ pageDigest: "--kill--", phase: "kill" });
@@ -374,8 +389,9 @@ try {
   console.log(`mode                ${mode}`);
   console.log(`range               ${pageRange} on BOTH slots (${TOTAL_PAGES} pages)`);
   console.log(`confirmed in flight ${confirmedInFlight}`);
-  console.log(`committed at kill   ${committedAtKill} (durable log) / ${atKill?.value?.pagesDone ?? "?"} (state read)`);
-  console.log(`calls at kill       endpoint saw ${baseline + (confirmedInFlight ? 1 : 0)} before the kill`);
+  console.log(`state read at kill  pagesDone=${atKill?.value?.pagesDone ?? "?"}`);
+  console.log(`endpoint calls at kill ${receivedAtKill} (received; a reply is not a commit)`);
+  console.log(`durably committed at kill ${committedAtKill}`);
   console.log(`reopen state        ${JSON.stringify(reopen?.value?.status)} runId=${reopen?.value?.runId}`);
   console.log(`resume runId        ${resume?.value?.runId}`);
   console.log(`same run id         ${resume?.value?.runId === atKill?.value?.runId}`);
@@ -404,17 +420,53 @@ try {
   console.log(`distinct pages post-kill ${new Set(callsAfter.map((c) => c.pageDigest)).size}`);
   console.log(`already-done pages re-sent ${resent.length === 0 ? "none" : resent.join(",")}`);
 
-  // Only a page that was IN FLIGHT at the kill may be re-sent; the caller decides the budget,
-  // and these assertions are what let the report state a real number.
-  const expectedNewCalls = TOTAL_PAGES - committedAtKill;
-  const ok = newCalls === expectedNewCalls || (confirmedInFlight && newCalls === expectedNewCalls + 1);
-  if (!ok) {
-    throw new Error(
-      `unexpected call budget: ${newCalls} new calls for ${TOTAL_PAGES} pages with ${committedAtKill} committed`,
+  // ---- assertions: the driver fails rather than describing a bad run -------------
+  //
+  // Round 4, finding 1 asked for the same run id, the final state, and exact call counts in
+  // BOTH modes. A driver that only printed them let a broken between-pages case exit 1 without
+  // saying which expectation failed, and let an all-pages-finished run look like a resume.
+  const failures = [];
+
+  // The kill must have landed with work remaining, or nothing about resuming is measured.
+  if (committedAtKill < 1) {
+    failures.push(`no page was durably committed before the kill (${committedAtKill})`);
+  }
+  if (committedAtKill >= TOTAL_PAGES) {
+    failures.push(
+      `the run finished before the kill (${committedAtKill}/${TOTAL_PAGES}); no work was left to resume`,
     );
   }
-  if (mode === "between-pages" && resent.length > 0) {
-    throw new Error(`between-pages re-sent finished pages: ${resent.join(",")}`);
+  // Same run id: a new run would mean the resume silently discarded committed work.
+  if (resume?.value?.runId !== atKill?.value?.runId) {
+    failures.push(
+      `the resumed run id ${resume?.value?.runId} is not the killed run ${atKill?.value?.runId}`,
+    );
+  }
+  // Final state: every selected page accounted for, none silently dropped.
+  const final = after?.value;
+  if (final?.status !== "complete" || final?.pagesDone !== TOTAL_PAGES || final?.pagesFailed !== 0) {
+    failures.push(
+      `final state was done=${final?.pagesDone} total=${final?.pagesTotal} failed=${final?.pagesFailed} status=${final?.status}, expected ${TOTAL_PAGES}/${TOTAL_PAGES} complete with 0 failed`,
+    );
+  }
+  // Exact call budget: one call per page not already committed, plus at most the single
+  // in-flight request that a mid-call kill legitimately re-pays.
+  const expectedNewCalls = TOTAL_PAGES - committedAtKill;
+  if (newCalls !== expectedNewCalls && !(confirmedInFlight && newCalls === expectedNewCalls + 1)) {
+    failures.push(
+      `expected ${expectedNewCalls} new calls${confirmedInFlight ? " (or +1 for the in-flight page)" : ""}, saw ${newCalls}`,
+    );
+  }
+  // No page the endpoint had already ANSWERED may be requested again, in EITHER mode.
+  if (resent.length > 0) {
+    failures.push(`already-completed pages were re-sent: ${resent.join(",")}`);
+  }
+  if (mode === "between-pages" && callsByPage.some((call) => call.phase === "held")) {
+    failures.push("between-pages held a request open, so it did not kill between pages");
+  }
+
+  if (failures.length > 0) {
+    throw new Error(`kill driver expectations failed:\n  - ${failures.join("\n  - ")}`);
   }
 } finally {
   modelServer.close();

@@ -97,6 +97,17 @@ interface SessionExtras {
    * detected.
    */
   pageRanges: { question: string | null; scheme: string | null };
+  /**
+   * Set the moment a close/delete begins, BEFORE any wait.
+   *
+   * Round 4, finding 3: `close` awaited runner idle before anything marked the session as
+   * closing, and `open`/`#requireOpen` kept accepting callers throughout that window, so new
+   * work could be admitted into a session that was already shutting down. A boolean set
+   * synchronously closes that window without introducing another await.
+   */
+  closing: boolean;
+  /** The one shutdown operation, published before it is awaited so late callers join it. */
+  shutdown?: Promise<void>;
   /** Replaced when a read-only open is upgraded to a real analysis host. */
   deps: PageTaskDeps;
   /** The private session log, attached per session (contract §20; decisions §20.7). */
@@ -264,6 +275,9 @@ export class SessionAnalysisService {
 
     const existing = this.#sessions.get(key);
     if (existing) {
+      // A session that is shutting down must not be handed out or upgraded: doing so would
+      // admit work into a Harness that is being closed (round 4, finding 3).
+      if (existing.closing) throw new Error("the analysis harness is closing for this session");
       // A session opened for reading installs deliberately-failing host dependencies, so
       // starting an analysis on it must **replace** them rather than silently reuse them.
       if (input.deps.config != null) {
@@ -271,8 +285,19 @@ export class SessionAnalysisService {
           ...existing.deps,
           ...input.deps,
           resolveTarget: input.resolveTarget,
-          caller: createPageModelCaller(input.resolveApiKey),
+          // A caller supplied by the caller WINS, exactly as on a fresh open. The upgrade path
+          // previously always built the pi-ai caller, so a host-supplied caller (the test seam,
+          // or a future local endpoint) was silently replaced by a real network client.
+          caller: input.deps.caller ?? createPageModelCaller(input.resolveApiKey),
         };
+        // Re-register the host that the page task actually reads (round 4, finding 2).
+        //
+        // Replacing `existing.deps` alone changed nothing that a running page could see: the
+        // host is a per-conversation registry populated at open time, so it kept handing out the
+        // READ-ONLY dependencies, which throw for prompt/model resolution. Every page then
+        // failed `missing_role_prompt` and a repair made zero model calls — precisely the
+        // reviewer's finding, reproduced here before the fix.
+        registerPageTaskDeps(String(existing.conversationId), existing.deps);
       }
       return { opened: false };
     }
@@ -361,6 +386,8 @@ export class SessionAnalysisService {
         broker,
         selected: new Set<string>(),
         pageRanges: { question: null, scheme: null },
+        // Written and read synchronously, so no await can slip between the check and the set.
+        closing: false,
         deps,
         sessionLog,
       });
@@ -407,18 +434,35 @@ export class SessionAnalysisService {
     const extras = this.#sessions.get(key);
     if (!extras) return;
 
-    // Stop the live run first: a page must not be admitted into a Harness that is closing.
-    extras.runner.stop();
-    await extras.runner.waitForIdle();
-    extras.broker.abortAll("session closed");
+    // A late caller joins the shutdown that is already running rather than starting a second
+    // one or observing a half-closed session.
+    if (extras.shutdown) return extras.shutdown;
 
-    await this.#guard.close(subjectId, sessionId, context);
-    await extras.sessionLog.close();
-    // Drop the host registration so a stale host cannot outlive its Harness.
-    unregisterPageTaskDeps(String(extras.conversationId));
+    // Mark closing SYNCHRONOUSLY, before the async body runs its first await (round 4, finding
+    // 3). An IIFE starts executing immediately, but the flag must be visible to any caller that
+    // arrives while `waitForIdle` is draining, so it is set here rather than inside.
+    extras.closing = true;
 
-    this.#sessions.delete(key);
-    log.info("analysis.harness.close", "Session analysis harness closed", { subjectId, sessionId });
+    // Publish the closing operation BEFORE the first await. Everything below — including
+    // `waitForIdle` — is inside this promise, so a caller that arrives while the run is
+    // draining joins it instead of mutating live state.
+    const shutdown = (async () => {
+      // Stop the live run first: a page must not be admitted into a Harness that is closing.
+      extras.runner.stop();
+      await extras.runner.waitForIdle();
+      extras.broker.abortAll("session closed");
+
+      await this.#guard.close(subjectId, sessionId, context);
+      await extras.sessionLog.close();
+      // Drop the host registration so a stale host cannot outlive its Harness.
+      unregisterPageTaskDeps(String(extras.conversationId));
+
+      this.#sessions.delete(key);
+      log.info("analysis.harness.close", "Session analysis harness closed", { subjectId, sessionId });
+    })();
+
+    extras.shutdown = shutdown;
+    return shutdown;
   }
 
   /** Close before a delete, refusing to continue when the handle may still be live. */
@@ -428,20 +472,33 @@ export class SessionAnalysisService {
     const key = this.#key(subjectId, sessionId);
     const extras = this.#sessions.get(key);
 
-    // Stop and drain BEFORE the guard releases storage: the session log is append-only and
-    // a delete must not race a queued write (the test caught a pending write keeping the
-    // directory non-empty).
-    if (extras) {
-      extras.runner.stop();
-      await extras.runner.waitForIdle();
-      extras.broker.abortAll("session deleted");
-      await extras.sessionLog.close();
+    if (extras) extras.closing = true;
+
+    if (extras?.shutdown) {
+      // A close already owns this session's teardown; deleting waits for it, then releases
+      // storage. Re-running the drain would race the log the close is still writing.
+      await extras.shutdown.catch(() => undefined);
     }
 
-    // The guard refuses again for a session whose close failed, which is what keeps a
-    // half-deleted analysed session from happening.
-    await this.#guard.closeForDeletion(subjectId, sessionId, context);
-    this.#sessions.delete(key);
+    const shutdown = (async () => {
+      // Stop and drain BEFORE the guard releases storage: the session log is append-only and
+      // a delete must not race a queued write (the test caught a pending write keeping the
+      // directory non-empty).
+      if (extras) {
+        extras.runner.stop();
+        await extras.runner.waitForIdle();
+        extras.broker.abortAll("session deleted");
+        await extras.sessionLog.close();
+      }
+
+      // The guard refuses again for a session whose close failed, which is what keeps a
+      // half-deleted analysed session from happening.
+      await this.#guard.closeForDeletion(subjectId, sessionId, context);
+      this.#sessions.delete(key);
+    })();
+
+    if (extras) extras.shutdown = shutdown;
+    return shutdown;
   }
 
   /**
@@ -457,12 +514,21 @@ export class SessionAnalysisService {
     pageKey: string,
     message: string,
     senderId?: number | null,
+    /**
+     * The request the failure is about, so a LATE report cannot settle a newer one.
+     *
+     * Round 4: sender + page identified the renderer but not the request. A retry or a fallback
+     * render for the same page would be settled by a stale failure report.
+     */
+    identity?: { readonly runId?: string; readonly reason?: string },
   ): boolean {
     const extras = this.#sessions.get(this.#key(subjectId, sessionId));
     if (!extras) return false;
+    // A session that is shutting down takes no new page work, including settling one.
+    if (extras.closing) return false;
     // The same binding applies to a failure report: it may only settle a page this renderer
-    // was asked for.
-    return extras.broker.failPage(pageKey, "unknown_page", message, senderId ?? null);
+    // was asked for, and only the request it is actually about.
+    return extras.broker.failPage(pageKey, "unknown_page", message, senderId ?? null, identity);
   }
 
   /** Wire the push that asks the renderer for a page (contract §9.1). */
@@ -507,7 +573,12 @@ export class SessionAnalysisService {
       readonly context?: Context;
     },
   ): Promise<RunProgress> {
-    const session = await this.#requireOpen(input.subjectId, input.sessionId, input.context ?? this.#context);
+    const session = await this.#requireOpen(
+      input.subjectId,
+      input.sessionId,
+      input.context ?? this.#context,
+      { forWork: true },
+    );
     if (session.runner.isRunning) throw new Error("an analysis run is already in progress");
 
     session.pageRanges = { question: input.pageRanges.question, scheme: input.pageRanges.scheme };
@@ -570,7 +641,7 @@ export class SessionAnalysisService {
     sessionId: string,
     ranges: { readonly question: string | null; readonly scheme: string | null },
   ): Promise<void> {
-    const session = await this.#requireOpen(subjectId, sessionId, this.#context);
+    const session = await this.#requireOpen(subjectId, sessionId, this.#context, { forWork: true });
     session.pageRanges = { question: ranges.question, scheme: ranges.scheme };
     // Persist the USER's selection separately from what the analysis was made with, so a
     // restart does not lose it and report a spurious `stale`.
@@ -596,7 +667,17 @@ export class SessionAnalysisService {
     readonly runId: string;
     readonly context?: Context;
   }): Promise<RunProgress> {
-    const session = await this.#requireOpen(input.subjectId, input.sessionId, input.context ?? this.#context);
+    const session = await this.#requireOpen(
+      input.subjectId,
+      input.sessionId,
+      input.context ?? this.#context,
+      { forWork: true },
+    );
+    // Refuse BEFORE mutating the live selection (round 4, finding 2). The previous order set
+    // `session.selected` and only then let `runner.start` throw "already in progress", leaving
+    // the running run's selection replaced by this one page.
+    if (session.runner.isRunning) throw new Error("an analysis run is already in progress");
+
     const parsed = parsePageKey(input.pageKey);
     if (!parsed) throw new Error("invalid page key");
 
@@ -689,12 +770,43 @@ export class SessionAnalysisService {
    * would mix two documents inside one run's evidence.
    */
   async #inputsStillMatch(
-    manifest: { readonly questionSha256: string | null; readonly schemeSha256: string | null } | undefined,
+    manifest:
+      | {
+          readonly questionSha256: string | null;
+          readonly schemeSha256: string | null;
+          readonly pageRanges: { readonly question: string | null; readonly scheme: string | null };
+          readonly selectedRanges?: { readonly question: string | null; readonly scheme: string | null };
+        }
+      | undefined,
     subjectId: string,
     sessionId: string,
     context: Context,
   ): Promise<{ ok: true } | { ok: false; reason: string }> {
     if (!manifest) return { ok: true };
+
+    // The SELECTION must still be the run's selection too (round 4, finding 2). Checking only
+    // the file hashes let a retry repair a page of a run whose page range had since changed,
+    // mixing two selections inside one run.
+    //
+    // A selection that was never recorded is NOT a change: a run started without the renderer
+    // calling `setPageRanges` has no `selectedRanges`, and treating that as "changed" would
+    // refuse every legitimate repair. Only a recorded, differing selection is a change.
+    // The manifest initialises `selectedRanges` to `{null, null}`, so "never recorded" is a
+    // null PAIR rather than `undefined`. Treating that as a change would refuse every repair in
+    // a session whose selection was never explicitly set.
+    const selected = manifest.selectedRanges;
+    const recorded = selected !== undefined && (selected.question !== null || selected.scheme !== null);
+    if (
+      selected &&
+      recorded &&
+      (selected.question !== manifest.pageRanges.question ||
+        selected.scheme !== manifest.pageRanges.scheme)
+    ) {
+      return {
+        ok: false,
+        reason: "the page selection changed since this run; start a new run instead of retrying",
+      };
+    }
     const dir = sessionDir(this.paths, subjectId, sessionId);
     const [questionSha256, schemeSha256] = await Promise.all([
       sha256File(join(dir, "question.pdf")).catch(() => null),
@@ -808,7 +920,9 @@ export class SessionAnalysisService {
     /** The renderer that submitted the bytes, when main knows it. */
     readonly senderId?: number | null;
   }): Promise<BitmapAcceptance> {
-    const session = await this.#requireOpen(input.subjectId, input.sessionId, this.#context);
+    const session = await this.#requireOpen(input.subjectId, input.sessionId, this.#context, {
+      forWork: true,
+    });
 
     if (!session.selected.has(input.pageKey)) {
       return { accepted: false, code: "page_out_of_range", message: "page is outside the selected range" };
@@ -964,9 +1078,23 @@ export class SessionAnalysisService {
     subjectId: string,
     sessionId: string,
     context: Context,
+    /**
+     * Require a session that can accept NEW WORK.
+     *
+     * Reads (`analysis:state`, `analysis:page`, staleness) stay available while a shutdown
+     * drains, because the renderer still needs to show what was committed. Work — start, retry,
+     * range changes — must refuse rather than mutate a session that is being torn down
+     * (round 4, finding 3).
+     */
+    options?: { readonly forWork?: boolean },
   ): Promise<SessionExtras> {
     const extras = this.#sessions.get(this.#key(subjectId, sessionId));
     if (!extras) throw new Error("the analysis harness is not open for this session");
+    // A session whose shutdown has begun accepts no new WORK (round 4, finding 3). The check is
+    // on the flag, which is set synchronously, so it cannot race the drain. Reads stay allowed.
+    if (extras.closing && options?.forWork) {
+      throw new Error("the analysis harness is closing for this session");
+    }
     // The REAL extras object is returned, not a copy: `selected` is reassigned per run and
     // the broker reads it through the map. Returning a spread made every page look
     // "out of range" because the assignment landed on a throwaway object.

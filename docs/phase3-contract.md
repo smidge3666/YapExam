@@ -1119,6 +1119,22 @@ Recorded because the first build and this document disagreed (review findings 1โ
 
 ---
 
+## 16g-quinquies. Round-4 corrections that change the contract text
+
+| Was | Now | Why |
+|---|---|---|
+| Retry could run against a session opened for reading | Retry opens the session for WORK through the same helper as start | A read-only host's dependencies throw, so every repair failed with zero calls |
+| Upgrading a read-only session replaced `service.deps` only | The registered page-task host is re-registered too | A running page reads the host, not the service field |
+| A session accepted new work while closing | A synchronous closing flag refuses work (start/retry/ranges/bitmap); reads still answer | Work could be admitted into a Harness being torn down |
+| `close` awaited runner idle before publishing anything | One shared shutdown promise is published first and joined by late callers | A late caller could start a competing teardown |
+| A render failure was bound to sender + page | Also bound to the run and render phase | A late failure could settle a newer request for the same page |
+| `recordPageFailure` required all of `PageTaskDeps` | Names only `logEvent`/`now` | The runner's cast made a fault throw and be swallowed |
+
+`pagesDone` semantics are **unchanged**: it counts pages that reached a terminal state,
+including failures (owner ยง23.1).
+
+---
+
 ## 16g-quater. Round-3 corrections that change the contract text
 
 | Was | Now | Why |

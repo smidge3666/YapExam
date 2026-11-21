@@ -122,8 +122,19 @@ export function registerIpc(services: Services): void {
     if (entry.kind === "page_render_failure") {
       const [subjectId, sessionId] = entry.documentKey.split("/");
       const pageKey = entry.message.match(/\b([qs]:\d+)\b/)?.[1] ?? null;
+      // The report names the run and render phase it belongs to, so a LATE failure cannot
+      // settle a newer request for the same page (round 4).
+      const runId = entry.message.match(/\brun=(\S+)/)?.[1];
+      const reason = entry.message.match(/\bphase=(\S+?):/)?.[1];
       if (subjectId && sessionId && pageKey) {
-        analysis.failPageRender(subjectId, sessionId, pageKey, entry.message, window?.webContents.id ?? null);
+        analysis.failPageRender(
+          subjectId,
+          sessionId,
+          pageKey,
+          entry.message,
+          window?.webContents.id ?? null,
+          { runId, reason },
+        );
       }
     }
     if (entry.kind === "cancelled") {
