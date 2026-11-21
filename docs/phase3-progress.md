@@ -10,6 +10,8 @@
 **Gate 2 contract:** [`phase3-contract.md`](phase3-contract.md) · report [`handoff/gate-2-report.md`](handoff/gate-2-report.md) · audits round 1 [`handoff/audit-gate-2.md`](handoff/audit-gate-2.md), round 2 [`handoff/audit-gate-2-round2.md`](handoff/audit-gate-2-round2.md)
 **Doc-housekeeping report:** [`handoff/gate-3-doc-housekeeping-report.md`](handoff/gate-3-doc-housekeeping-report.md)
 **Prompt of record:** [`docs/phase3-prompt.md`](phase3-prompt.md)
+**Reviewer notification (every gate, every round):** after suites pass and the
+commit exists, send `intercom({action:"send", to:"review", message:"report written: <path>, tip <hash>"})`. Pointer only — never a decision, approval or prompt body. Recorded in `AGENTS.MD`.
 
 ### Deferred TODOs (do not lose these)
 

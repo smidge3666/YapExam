@@ -65,3 +65,16 @@
  ```
 
  Report the results before continuing.
+
+   ## Reporting to the reviewer (every time)
+
+   After running the gate's validation suites and committing, send the reviewer
+   session a short Intercom message before you report to the owner:
+
+       intercom({ action: "send", to: "review",
+                 message: "report written: <report path>, tip <commit hash>" })
+
+   One line is the minimum. Every gate, every correction round, every time. If the
+   send fails, retry it and say so in the owner report; do not silently skip it.
+   Never put a prompt body, an approval or a decision in that message — the report
+   on disk is the source of truth, the message is only a pointer.
