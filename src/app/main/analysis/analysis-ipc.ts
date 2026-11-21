@@ -24,6 +24,7 @@ import { E, appError } from "@shared/errors.js";
 import { ANALYSIS_CONFIG } from "./analysis-config.js";
 import { analysisBlockReason, type Clerk, type VisionTargetSource } from "./analysis-blocking.js";
 import { loadPagePrompt } from "./analysis-prompt.js";
+import { extractNativePage, nativeExtractionConfigFrom } from "./native-extract.js";
 import { SessionAnalysisService, type PartialPageTaskDeps } from "./session-analysis.js";
 import { loadSchemaResult, resolveSectionTag } from "./schema-parser.js";
 import { parsePageRange } from "./page-range.js";
@@ -145,11 +146,20 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
         backoffMaxMs: ANALYSIS_CONFIG.backoffMaxMs,
         lowConfidenceThreshold: ANALYSIS_CONFIG.lowConfidenceThreshold,
         digitalTextRunMin: ANALYSIS_CONFIG.digitalTextRunMin,
+        structureCallMaxItems: ANALYSIS_CONFIG.structureCallMaxItems,
       },
-      // Gate 3b-i ships the vision producer only (owner §19.1). A digital page is read by
-      // vision and the routing reason records why, instead of silently skipping it.
-      producers: { vision: true, digital: false },
+      // Both producers are installed as of Gate 3b-ii. Routing decides per page (§4.1).
+      producers: { vision: true, digital: true },
       loadPrompt: () => loadPagePrompt(paths, resourcesDir, "vision"),
+      // The structure role is its own prompt file, read fresh per invocation (§16e).
+      loadStructurePrompt: () => loadPagePrompt(paths, resourcesDir, "structure"),
+      // The digital path reads the session's own copy, the same bytes the manifest hashed.
+      extractNative: async ({ slot, pageNumber }) =>
+        extractNativePage({
+          path: `${dir}/${slot}.pdf`,
+          pageNumber,
+          config: nativeExtractionConfigFrom(ANALYSIS_CONFIG),
+        }),
       // The subject is bound here, so the resolver can apply that subject's overrides.
       resolveTarget: () => resolveVisionTarget(subjectId),
       resolveSectionTag: async (heading: string | null) => {

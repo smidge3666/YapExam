@@ -77,8 +77,22 @@ async function openRun(options?: {
       slowEndpointWarnMs: ANALYSIS_CONFIG.slowEndpointWarnMs,
       lowConfidenceThreshold: ANALYSIS_CONFIG.lowConfidenceThreshold,
       digitalTextRunMin: ANALYSIS_CONFIG.digitalTextRunMin,
+      structureCallMaxItems: ANALYSIS_CONFIG.structureCallMaxItems,
     },
     producers: { vision: true, digital: false },
+    // The digital producer is not exercised in this suite: a page that routed to it would
+    // need a real document, and this fixture's purpose is run admission and counters.
+    extractNative: async () => {
+      throw new Error("this fixture answers vision pages only");
+    },
+    loadStructurePrompt: async () => ({
+      role: "structure",
+      text: "synthetic",
+      promptHash: "d".repeat(64),
+      source: "bundled",
+      path: "/synthetic/structure.md",
+    }),
+    releaseBitmap: async () => {},
     loadPrompt: async () => ({
       role: "vision",
       text: "synthetic",

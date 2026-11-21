@@ -32,8 +32,19 @@ function deps(): PartialPageTaskDeps {
       backoffMaxMs: 1,
       lowConfidenceThreshold: 0.8,
       digitalTextRunMin: 20,
+      structureCallMaxItems: 400,
     },
     producers: { vision: true, digital: false },
+    extractNative: async () => {
+      throw new Error("this fixture answers vision pages only");
+    },
+    loadStructurePrompt: async () => ({
+      role: "structure",
+      text: "synthetic",
+      promptHash: "f".repeat(64),
+      source: "bundled",
+      path: "/synthetic/structure.md",
+    }),
     loadPrompt: async () => ({
       role: "vision",
       text: "x",

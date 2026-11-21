@@ -98,6 +98,25 @@ export interface PageModelTarget {
 /** A caller: one page in, one reply out. */
 export interface PageModelCaller {
   call(target: PageModelTarget, input: PageCallInput): Promise<PageCallResult>;
+  /**
+   * A text-only call, used by the digital structure pass (contract §16j).
+   *
+   * Separate from `call` on purpose: the vision input TYPE requires an image, so a
+   * digital page could only use it by fabricating one. There is no image on this path at
+   * all — the page is never rendered — and the absence is expressed in the interface
+   * rather than left as a convention.
+   */
+  callText(target: PageModelTarget, input: PageTextCallInput): Promise<PageCallResult>;
+}
+
+/** What a text-only call is given. No image field exists, so none can be sent. */
+export interface PageTextCallInput {
+  /** The role prompt plus the page's own item digest. */
+  readonly promptText: string;
+  readonly signal: AbortSignal;
+  readonly timeoutMs: number;
+  readonly slowWarnMs: number;
+  readonly onSlow?: (elapsedMs: number) => void;
 }
 
 /** Resolves the provider key at call time. Never returns it past this boundary. */
@@ -111,8 +130,24 @@ export type ApiKeyResolver = (providerId: string) => Promise<string | null>;
  * (contract §14, spec §22 rule 12).
  */
 export function createPageModelCaller(resolveKey: ApiKeyResolver): PageModelCaller {
-  return {
-    async call(target, input) {
+  /**
+   * One request, two optional content parts.
+   *
+   * The vision call sends text + image; the structure call sends text only. Sharing the
+   * body is what keeps the deadline, the live slow warning, the `Retry-After` handling
+   * and the status observation identical on both paths, so a fix applies to both.
+   */
+  async function invoke(
+    target: PageModelTarget,
+    input: {
+      readonly promptText: string;
+      readonly image?: { readonly bytes: Uint8Array; readonly mimeType: string };
+      readonly signal: AbortSignal;
+      readonly timeoutMs: number;
+      readonly slowWarnMs: number;
+      readonly onSlow?: (elapsedMs: number) => void;
+    },
+  ): Promise<PageCallResult> {
       const started = performance.now();
 
       const model: Model<"openai-completions"> = {
@@ -194,14 +229,17 @@ export function createPageModelCaller(resolveKey: ApiKeyResolver): PageModelCall
           messages: [
             {
               role: "user",
-              content: [
-                { type: "text", text: input.promptText },
-                {
-                  type: "image",
-                  data: Buffer.from(input.image.bytes).toString("base64"),
-                  mimeType: input.image.mimeType,
-                },
-              ],
+              content:
+                input.image === undefined
+                  ? [{ type: "text" as const, text: input.promptText }]
+                  : [
+                      { type: "text" as const, text: input.promptText },
+                      {
+                        type: "image" as const,
+                        data: Buffer.from(input.image.bytes).toString("base64"),
+                        mimeType: input.image.mimeType,
+                      },
+                    ],
               timestamp: Date.now(),
             },
           ],
@@ -256,6 +294,31 @@ export function createPageModelCaller(resolveKey: ApiKeyResolver): PageModelCall
         if (slowTimer !== null) clearTimeout(slowTimer);
         input.signal.removeEventListener("abort", forwardAbort);
       }
+  }
+
+  return {
+    async call(target, input) {
+      // The image is passed through by reference; only `bytes`/`mimeType` are read, so no
+      // copy of a multi-megabyte page is made at this seam.
+      return invoke(target, {
+        promptText: input.promptText,
+        image: input.image,
+        signal: input.signal,
+        timeoutMs: input.timeoutMs,
+        slowWarnMs: input.slowWarnMs,
+        ...(input.onSlow ? { onSlow: input.onSlow } : {}),
+      });
+    },
+    async callText(target, input) {
+      // No `image` key at all: the body below is built without one, so a digital page's
+      // pixels cannot reach a provider even by mistake (contract §16j).
+      return invoke(target, {
+        promptText: input.promptText,
+        signal: input.signal,
+        timeoutMs: input.timeoutMs,
+        slowWarnMs: input.slowWarnMs,
+        ...(input.onSlow ? { onSlow: input.onSlow } : {}),
+      });
     },
   };
 }
@@ -269,6 +332,22 @@ export function createPageModelCaller(resolveKey: ApiKeyResolver): PageModelCall
  */
 export function createFakeModelCaller(
   reply: (input: PageCallInput) => { text: string; latencyMs?: number; failure?: PageCallResult },
+  /**
+   * The script for text-only (structure) calls.
+   *
+   * Kept separate from `reply` because the two calls receive different inputs and a
+   * single script would let a test pass a structure reply to the vision path by
+   * accident — the exact confusion contract §16j exists to prevent.
+   */
+  textReplyScript: (
+    input: PageTextCallInput,
+  ) => { text: string; latencyMs?: number; failure?: PageCallResult } = () => ({
+    // No script: an empty reply. The pipeline classifies that as `empty_model_result`,
+    // so an unscripted structure call fails visibly instead of passing as a page with
+    // no blocks.
+    text: "",
+    latencyMs: 1,
+  }),
 ): PageModelCaller {
   return {
     async call(_target, input) {
@@ -285,6 +364,32 @@ export function createFakeModelCaller(
         errorMessage: null,
         usage: { inputTokens: 0, outputTokens: 0, reasoningTokens: 0, cost: null },
         latencyMs: produced.latencyMs ?? 1,
+        status: 200,
+        retryAfterMs: null,
+        timedOut: false,
+      };
+    },
+
+    /**
+     * The text-only path.
+     *
+     * A fake reply function expecting an image cannot be called without one, so a
+     * structure call needs its own script. The default is the honest one for a test that
+     * forgot to script it: a delivery failure, which the pipeline records as a page
+     * failure rather than a page with no blocks.
+     */
+    async callText(_target, input) {
+      const textReply = textReplyScript(input);
+      if (input.onSlow && (textReply.latencyMs ?? 1) >= input.slowWarnMs) {
+        input.onSlow(textReply.latencyMs ?? 1);
+      }
+      if (textReply.failure) return textReply.failure;
+      return {
+        text: textReply.text,
+        stopReason: "stop",
+        errorMessage: null,
+        usage: { inputTokens: 0, outputTokens: 0, reasoningTokens: 0, cost: null },
+        latencyMs: textReply.latencyMs ?? 1,
         status: 200,
         retryAfterMs: null,
         timedOut: false,

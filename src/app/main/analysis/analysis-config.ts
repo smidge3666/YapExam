@@ -30,6 +30,17 @@ export interface AnalysisConfig {
   readonly imageBytesFallbackLongEdgePx: number;
   readonly digitalTextRunMin: number;
   readonly restartsBeforePageError: number;
+  /** Digital producer: how a ruled line is recognised as an underline (contract §4.1). */
+  readonly nativeRuleMaxHeightPt: number;
+  readonly nativeRuleMinWidthPt: number;
+  readonly nativeUnderlineBaselineMinPt: number;
+  readonly nativeUnderlineBaselineMaxPt: number;
+  readonly nativeUnderlineWidthRatioMin: number;
+  readonly nativeUnderlineWidthRatioMax: number;
+  /** Digital producer: how big a picture must be to be a figure, not an ornament. */
+  readonly nativeFigureMinSidePt: number;
+  /** Digital structure call: the most items one page may send. */
+  readonly structureCallMaxItems: number;
 }
 
 export const ANALYSIS_CONFIG: AnalysisConfig = Object.freeze({
@@ -117,4 +128,56 @@ export const ANALYSIS_CONFIG: AnalysisConfig = Object.freeze({
    * explicitly rather than inheriting `HarnessSettings.restartLimit`.
    */
   restartsBeforePageError: 3,
+
+  /**
+   * 1.5 pt — a path this thin is a rule, not a box. Measured on the digital Biologi
+   * scheme (29 pages): every table-cell fill AND every underline in the document is
+   * 0.48 pt tall, while every drawn table border is a `stroke` path 1 pt tall. 1.5
+   * separates rules from borders with 2x headroom on the rule side.
+   */
+  nativeRuleMaxHeightPt: 1.5,
+
+  /**
+   * 8 pt — below this a rule spans no glyph and cannot be an underline. The digital
+   * scheme's underlines are 97–343 pt wide; its cell fills are 100–500 pt. 8 is the
+   * "some text must fit on it" floor, not a tuned value.
+   */
+  nativeRuleMinWidthPt: 8,
+
+  /**
+   * 0..5 pt — how far below a glyph baseline a rule may sit and still underline it.
+   * Measured: the 13 confirmed body underlines sit 3.16–4.16 pt below their run's
+   * baseline (a 12 pt font); the same-measurement decoys sat in the same band, so the
+   * band itself is NOT the discriminator — the width ratio is. This band only rejects
+   * rules that are nowhere near a baseline.
+   */
+  nativeUnderlineBaselineMinPt: 0,
+  nativeUnderlineBaselineMaxPt: 5,
+
+  /**
+   * 0.85–1.20 x — the ruled line must be about as wide as the text run it marks.
+   * Measured on the digital scheme: of 130 rule/text overlaps, the 13 genuine
+   * underlines fall at 1.03–1.20x their run's width (confirmed by eye on pages 6, 15,
+   * 21, 23), while table-cell shading sits at 2–10x (63 overlaps) or 10x+ (27).
+   * Pure cell fills that happen to hug one run stay indistinguishable from an
+   * underline by any means available in the content stream; the ambiguity is one of
+   * the deferred items in the gate report.
+   */
+  nativeUnderlineWidthRatioMin: 0.85,
+  nativeUnderlineWidthRatioMax: 1.2,
+
+  /**
+   * 8 pt — below this a picture placement is an ornament (a bullet, a line), not a
+   * diagram worth a `<figure>` placeholder. The digital scheme places 3 images and
+   * every one is 45x45 or 100x100 pt; the scanned question papers place up to 31.
+   */
+  nativeFigureMinSidePt: 8,
+
+  /**
+   * 400 — the most items one structure call may describe. Measured: the largest page
+   * of the digital Biologi scheme carries 106 non-empty items, so 400 is 3.8x the
+   * largest observed page. Above it the page is refused as `page_too_complex` rather
+   * than truncated: a truncated item list would silently drop printed marks.
+   */
+  structureCallMaxItems: 400,
 });

@@ -37,8 +37,19 @@ function deps(): PartialPageTaskDeps {
       backoffMaxMs: 1,
       lowConfidenceThreshold: 0.8,
       digitalTextRunMin: 20,
+      structureCallMaxItems: 400,
     },
     producers: { vision: true, digital: false },
+    extractNative: async () => {
+      throw new Error("this fixture answers vision pages only");
+    },
+    loadStructurePrompt: async () => ({
+      role: "structure",
+      text: "synthetic",
+      promptHash: "d".repeat(64),
+      source: "bundled",
+      path: "/synthetic/structure.md",
+    }),
     loadPrompt: async () => ({
       role: "vision",
       text: "synthetic",
@@ -445,8 +456,15 @@ describe("close-before-delete", () => {
         resolveApiKey: async () => null,
       });
       const logPath = join(f.sessionDirectory, "agent-log.jsonl");
+      // Attaching the log creates the file, so its existence does not depend on whether a
+      // record happened to be projected yet (which made this assertion scheduling-dependent).
       expect(existsSync(logPath)).toBe(true);
 
+      // Drain before reading: writes are queued by design (contract §20.8), and `flush()` is
+      // the documented way to see the file as of this moment.
+      const sessionLog = f.service.sessionLogForTest(SUBJECT, SESSION);
+      expect(sessionLog).not.toBeNull();
+      await sessionLog!.flush();
       const written = await readFile(logPath, "utf8");
       const lines = written
         .trim()
@@ -571,6 +589,20 @@ async function liveSession(options?: { readonly blockBitmap?: boolean }): Promis
   // page is genuinely mid-call. A synchronous busy-wait starves the loop and makes the
   // observation impossible, which is a property of the fixture, not of the product.
   const caller: PageModelCaller = {
+    async callText() {
+      // This suite's subject is teardown, not the digital path: a text-only call is a
+      // delivery failure so a page that somehow routed there fails visibly.
+      return {
+        text: "",
+        stopReason: "stop",
+        errorMessage: null,
+        usage: { inputTokens: 0, outputTokens: 0, reasoningTokens: 0, cost: null },
+        latencyMs: 1,
+        status: 200,
+        retryAfterMs: null,
+        timedOut: false,
+      };
+    },
     async call() {
       state.entered += 1;
       await new Promise((resolve) => setTimeout(resolve, 150));
@@ -597,8 +629,14 @@ async function liveSession(options?: { readonly blockBitmap?: boolean }): Promis
       backoffMaxMs: 1,
       lowConfidenceThreshold: 0.8,
       digitalTextRunMin: 20,
+      structureCallMaxItems: 400,
     },
     producers: { vision: true, digital: false },
+    extractNative: async () => {
+      throw new Error("this fixture answers vision pages only");
+    },
+    loadStructurePrompt: async () => ({ role: "structure", text: "x", promptHash: "e".repeat(64), source: "bundled", path: "/x" }),
+    releaseBitmap: async () => {},
     loadPrompt: async () => ({ role: "vision", text: "x", promptHash: "e".repeat(64), source: "bundled", path: "/x" }),
     resolveTarget: async () => ({
       target: {

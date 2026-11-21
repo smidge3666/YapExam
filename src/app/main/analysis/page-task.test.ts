@@ -32,6 +32,15 @@ const PROMPT: RolePrompt = {
   path: "/synthetic/vision.md",
 };
 
+/** The structure role prompt, as this fixture supplies it. */
+const STRUCTURE_PROMPT: RolePrompt = {
+  role: "structure",
+  text: "synthetic structure prompt",
+  promptHash: "1".repeat(64),
+  source: "bundled",
+  path: "/synthetic/structure.md",
+};
+
 /** A valid reply for a scheme page with one block, one mark and one bold anchor. */
 export function schemeReply(): string {
   return JSON.stringify({
@@ -116,10 +125,18 @@ export async function openFixture(options?: {
       slowEndpointWarnMs: ANALYSIS_CONFIG.slowEndpointWarnMs,
       lowConfidenceThreshold: ANALYSIS_CONFIG.lowConfidenceThreshold,
       digitalTextRunMin: ANALYSIS_CONFIG.digitalTextRunMin,
+      structureCallMaxItems: ANALYSIS_CONFIG.structureCallMaxItems,
       ...options?.configOverrides,
     },
     producers: options?.producers ?? { vision: true, digital: false },
     loadPrompt: async () => PROMPT,
+    // A vision-only fixture: a task that somehow routed to the digital path fails here
+    // rather than silently analysing a page nobody set up.
+    extractNative: async () => {
+      throw new Error("this fixture answers vision pages only");
+    },
+    loadStructurePrompt: async () => STRUCTURE_PROMPT,
+    releaseBitmap: async () => {},
     resolveTarget: async () => ({
       target: {
         providerId: "fake-provider",

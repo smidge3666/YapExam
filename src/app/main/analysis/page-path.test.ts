@@ -157,9 +157,16 @@ async function fixture(options: {
       slowEndpointWarnMs: ANALYSIS_CONFIG.slowEndpointWarnMs,
       lowConfidenceThreshold: ANALYSIS_CONFIG.lowConfidenceThreshold,
       digitalTextRunMin: ANALYSIS_CONFIG.digitalTextRunMin,
+      structureCallMaxItems: ANALYSIS_CONFIG.structureCallMaxItems,
     },
     producers: options.producers ?? { vision: true, digital: false },
     loadPrompt: async () => PROMPT,
+    // A vision fixture: a page that routed to the digital path fails here visibly.
+    extractNative: async () => {
+      throw new Error("this fixture answers vision pages only");
+    },
+    loadStructurePrompt: async () => PROMPT,
+    releaseBitmap: async () => {},
     resolveTarget: async () => ({
       target: {
         providerId: "fake-provider",
@@ -585,9 +592,15 @@ describe("crash recovery: finished pages are never re-sent (contract §3.2, rule
         slowEndpointWarnMs: 40_000,
         lowConfidenceThreshold: 0.8,
         digitalTextRunMin: 20,
+        structureCallMaxItems: 400,
       },
       producers: { vision: true, digital: false },
       loadPrompt: async () => PROMPT,
+      extractNative: async () => {
+        throw new Error("this fixture answers vision pages only");
+      },
+      loadStructurePrompt: async () => PROMPT,
+      releaseBitmap: async () => {},
       resolveTarget: async () => ({
         target: {
           providerId: "p",

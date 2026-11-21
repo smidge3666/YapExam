@@ -4,7 +4,7 @@ Here is the rewritten spec sheet. It switches the desktop shell to **Electron** 
 
 # SPM Harness — Master Spec Sheet
 
-**Version:** 4.9 · **Status:** Phase 3 in progress; Phase 2 awaiting owner manual gate · **Audience:** Coding agents + human owner
+**Version:** 4.10 · **Status:** Phase 3 in progress; Phase 2 awaiting owner manual gate · **Audience:** Coding agents + human owner
 **Changelog vs 2.0:** Desktop shell changed from Tauri to Electron; Pi Durable adopted as the durable execution base; orchestrator reframed as a Pi Durable Harness configuration; voice path aligned to `pi-listen` (Deepgram); grading aligned to Pi's native Judge API; explicit pinning policy for the experimental Pi Durable API.
 **Changelog vs 3.0:** §4A added — package facts verified against `@earendil-works/pi-durable@1.5.2` during the Phase 1 spike, with every spec/package conflict recorded and the spec amended to match. Affected: §4 (storage + grading rows), §8 (Electron import note), §14 (Judge API), §20 (secret storage), §22 (rules 6 and 18). Details and evidence in `docs/pi-durable-recovery.md`.
 **Changelog vs 3.1:** Phase 1 shell revised to a pure file explorer. Subjects/sessions are writable local folders without providers; Providers moved behind the sidebar Settings gear; product name changed to SPM Harness; decorative gradient removed in favor of editable appearance tokens. Settings now keeps one persistent navigation bar for Appearance, Providers, and Models; Team is not included. Thinking configuration is model-specific, with reported or custom modes.
@@ -34,6 +34,17 @@ the paid Sejarah diagnostic is deferred, so the vision build gate runs at **0 pa
 model calls** against a local fake endpoint. No product behaviour outside Phase 3
 changes; the timeout, provider image-cap and real-paper accuracy claims remain
 **unvalidated** and are not asserted here.
+
+**Changelog vs 4.9 (Gate 3b-ii digital path):** Records §4A.21 before the code that
+depends on it. The digital path reads the PDF's own text, fonts, geometry and
+drawing operators deterministically and calls a model **only for structure**, on both
+paths; the structure reply carries item **IDs and roles**, never a transcript, box,
+mark value or figure text. Stored boxes become **PDF points** in a named frame, which
+needs the new `PageAnalysis.pageHeightPt` field (measured: two page heights in one
+document). The page-underline requirement moves from "unbuilt" to **BUILT on the
+digital path only**, with the ruled-line evidence and its measured counts. No limit
+(timeout, image cap, guardrails), no owner rule and no pricing claim changes.
+**0 paid model calls**; real-body recall stays NOT MEASURED.
 
 **Changelog vs 4.7 (Gate 3a foundations):** Corrects §4A.4, which claimed every
 Document declares all four semantics fields. Installed `pi-durable@1.5.2`
@@ -610,6 +621,31 @@ Recorded **before** the code that depends on them (rule 19). Decision text:
 **Not amended, deliberately:** the 60 s timeout, the 3 000 000 B image cap and the
 `zero_anchor_scheme` / `empty_model_result` guardrails stand exactly as v4.6–v4.7
 recorded them. This entry changes *what may be passed to the model*, not any limit.
+
+---
+
+### 4A.21 Gate 3b-ii: the digital page path, structure-only, and what the PDF's own data can and cannot give
+
+Recorded **before** the code that depends on it (rule 19). Contract sections amended in the
+same commit: §2.1 (page-height provenance and the box frame), §3.1/§3.3 (two wire shapes,
+one normaliser), §4.1 (routing and the `showText` measurement), §5 (structure-reply
+validation), §16j (structure-call independence), §16k (re-tagging without a model), §16l
+(native marks are observations, never facts). Owner decisions of record: `decisions.md`
+§§1–4, 9, 12–13, 15b.3, 15b.7, 19.1 (cited, not restated as new decisions).
+
+| Clause | Was | Now | Evidence |
+|---|---|---|---|
+| §4A.17 "both paths emit the same shape" | One shape, produced by "a shared host normaliser" that was to be written in the digital step | **Two wire shapes, one normaliser.** The digital producer reads the PDF itself (deterministic, no model). The structure call — on **both** paths — replies with **item IDs and their role only**: a section item, or a question block rebuilt from body/mark/total IDs, with an optional explicit number. There is no transcript, box, mark value or figure text on that wire | The native path already had no other way to be source-faithful: text, geometry and formatting are facts of the file, and a model asked to repeat them can only add error. Measured: the Biologi scheme (29 digital pages) yields **1 989 text items, max 106 per page**, all with font, size and box |
+| §2.1 `PageAnalysis.blocks[].box` | Documented as normalised 0–1, "converted once, in the shared host normaliser, before storage — the stored value is already points" | **Stored boxes are PDF points at scale 1, top-left origin, page-relative** (the frame Phase 2's viewer uses). Digital boxes are unioned from source item rectangles. Vision (0–1) boxes stay in the 0–1 space they were reported in until Gate 4's overlay converts them against the page size it actually rendered — the conversion needs that size, which the page path does not measure | The two sentences contradicted each other and neither matched the code (vision boxes were stored 0–1). A pixel space would break on the two page sizes this paper uses: measured **544.32×849.16** and **595.32×953.92 pt** in one digital document |
+| New: `PageAnalysis.pageHeightPt` | — | **Added.** A PDF-point box is meaningless without its page height, and the page record is the only durable place it can live | Same measurement: two heights in one document, so a default height would be wrong for 1+ pages |
+| §6 `digitalTextRunMin` | 20, justified by `showText` counts (digital 72–290, scanned 0–2) | **Unchanged (20), and the run counter is fixed.** The renderer counted `OPS.showText`/`showSpacedText` only, but PDF.js groups content into `constructPath` (`stroke`/`fill*`) operators: a scanned page whose only text is a watermark reports **0–2 runs** by any measure, while a digital line reports **one `showText` per line**. Measured with the same counter on all four supplied papers: every page of the three scanned files is **0–2**; the digital scheme is **72–290** and stays **29 of 29** digital after the fix | pbk. The alternative (`constructPath` sub-ops like `endPath`/`eoFill`) would be counting paths, not text, and the threshold's justification is a *text* run |
+| New: structure-call independence (§16j) | Only the **vision** call's input shape excluded cross-slot material | The **structure** call is equally independent, and additionally excludes **this page's own extracted marks**. It organises the page's own items; it is never told a mark value | A structure model that can read a mark value can copy it into a "maximum", which is exactly the failure `decisions.md` §21.2 exists to prevent |
+| New: re-tagging (§16k) | §10.2 said a schema edit re-runs "the host normaliser locally on committed pages, no model call" | **Named as a separate, idempotent function** (`retag`) over stored page text and source items. It rewrites only derived fields, never an observation | Owner decision §15b.7 already required this; the step that builds the normaliser is where it has to exist |
+| New: native marks (§16l) | "Extract and classify, never invent" (decisions §9) | On a digital page the app records **what the file prints** — the item's text, whether its font is bold, whether a ruled line sits under it — as *observations*. It does **not** decide that a number is a criterion mark or a maximum | The design brief forbids "mark assignment" from PDF data; a font is evidence of formatting, not of role |
+| Underline | `<u>` marked as an open requirement, unbuilt on both paths | **BUILT for the digital path only**, from two operator classes with a declared evidence kind. The vision path still has no `<u>` of its own | Measured on the digital scheme: 130 ruled-line/text overlaps; a line whose width is within **0.85–1.20×** the run it sits under isolates **13 candidates**, each a genuine bilingual body underline (visually confirmed on pages 6, 10 and 21). Stroke-drawn rules: **4 in the whole document, 1** matching a run. Everything else is table-cell shading |
+| Figures | `<figure id>` placeholders on both paths | Digital pages: a **picture placement** (image XObject under its CTM) becomes a figure with its own PDF-point box; the placeholder is inserted at the anchor item nearest that placement | The digital scheme places **3** images, all small (100×100, 45×45 pt). The 29-page question papers in the same set have up to 31 placements each, so the rule is exercised at the right scale |
+
+**What this entry does NOT claim.** No structure call was made (0 paid calls; the build runs against a local fake endpoint). Real-body recall of bold or underline on the owner's papers is **not measured** — the annotated-sample comparison is Gate 5. Digital pages are **not** covered by Gate 5's scanned-paper requirement, so those numbers remain NOT MEASURED until the owner asks for them.
 
 ---
 

@@ -1,0 +1,407 @@
+# Gate 3b-ii report — the digital page path
+
+**Date:** 2026-11-21
+**Gate:** 3b-ii only. No UI, no overlay, no stitching, no pairing, no paid model call.
+**Starting tip:** `105f9d9547a21df69d93b023bf2059412ba0f665` — verified with `git cat-file -t`
+(`commit`) and `git rev-parse HEAD` before any work, as the prompt requires. Direct child of
+nothing else changed; `git log -10` showed the reviewed Gate 3b-i round-7 commit on top.
+**Ending tip:** read `git log -1`. This report contains no self-referential hash.
+**Paid model calls this gate: 0.** Every call in every test goes to an injected fake caller
+or a pure function; nothing opened a socket, and no provider credential was read.
+**Prompt of record verified:** `docs/handoff/prompts/gate-3b-ii-implementor.md`,
+sha256 `1c95304a55c33abb2a80469c7ba48febfa10d6f09dde810480a5bfc4e5966a92` — matches the
+pointer the reviewer sent.
+
+**Evidence classes:** **[V]** a deterministic test or repeatable command I ran; **[I]** by
+inspection only; **[N]** not done.
+
+---
+
+## 0. The one-line answer to each thing the prompt asked me to report
+
+| Asked | Answer |
+|---|---|
+| Route counts / evidence by test PDF and page | **29/29** pages of the digital Biologi scheme route `digital`; **66/66** pages of the three scanned papers route `vision`. Per-file: Biologi scheme 29 digital / 0 vision, Biologi question 0/29, Sejarah K2 question 0/12, Sejarah K1+K2 scheme 0/25. §2 |
+| Native bold found / expected / invented | **148** bold items on **21 of 29** pages, all from resolved font properties; **0 invented** by construction (an unresolvable font is *not* bold). The audited anchors `dua`/`two` on page 2 are found. §3 |
+| Underline | **BUILT** for the digital path from drawing operators: **13** candidates out of 682 thin painted paths, all visually confirmed as real bilingual body underlines. **NOT BUILT** for the vision path. §4 |
+| Text & position fidelity | Text is the file's `str` values in the file's own order, with only `<b>`/`<u>` wrapping. Boxes are PDF points at scale 1 measured from item transforms; no coordinate is accepted from a model. §5 |
+| ID coverage / failure counterexamples | Each of unknown / duplicate / omitted / contradictory IDs is a refusal with its own test and its own counterexample. §6 |
+| No image for digital calls | The structure call's input type has **no image field**; a test asserts the recorded call had no image; the broker refuses a bitmap for a digital page; the payload capture shows no image data. §7 |
+| Local re-tag tests | 8 tests on one pure function; a committed page's tag re-derives with **zero** model calls and nothing but `sectionTag` changes. §8 |
+| Provenance & regression counts | **421/421** unit across **30** files (serial **and** default parallel, 8 consecutive runs), 22/22 smoke, 17/17 Phase 2, typecheck PASS, build PASS. §9 |
+| Still needs real scans / a real provider / real underlined body | §10 says all of it plainly. |
+
+---
+
+## 1. What was built, and the spec amendments that preceded it (rule 19)
+
+Master spec **v4.9 → v4.10** and `docs/phase3-contract.md` were amended **before** the code
+that depends on them. New spec section **§4A.21** records eight clauses; each is also in the
+contract with the reasoning:
+
+| Clause | Amendment |
+|---|---|
+| §4A.17 "both paths emit the same shape" | **Two wire shapes, one normaliser.** The digital producer reads the PDF itself; the structure call on **both** paths replies with **item IDs and roles only**, never transcript/box/mark value/figure text |
+| §2.1 `blocks[].box` | Stored boxes are **PDF points, scale 1, top-left origin, page-relative** for the digital path; the vision path stores its 0–1 boxes unchanged in that space, with the frame **named in the type** |
+| New `PageAnalysis.pageHeightPt` | A points box is unusable without the page height, and one document here uses **two** heights |
+| §6 `digitalTextRunMin` | **Unchanged (20)**; the run counter was fixed and re-measured on all 95 pages |
+| New §16j | Structure-call independence: no cross-slot material **and** no mark value; IDs in, IDs out |
+| New §16k | `retag` — the local, idempotent re-tag the staleness rule already required |
+| New §16l | Native formatting is an **observation**, never a mark fact |
+| Underline | Moves from "unbuilt on both paths" to **BUILT on the digital path only**, with its evidence and its one unresolved ambiguity |
+
+Contract edits in the same commit: §2.1 (new fields), §3.3 (both producers, one task shape,
+named frames), §4.1 (routing measurement and what the digital path may decide), §5 (pointer to
+the structure validator), §9.1 (channel count re-stated: **3b-ii adds no channel**), §16j/§16k/
+§16l (new).
+
+**New code, 1 411 lines including the prompt file:**
+
+| File | Lines | What it is |
+|---|---:|---|
+| `analysis/native-page.ts` | 325 | Pure rules: ruled-line candidate, underline decision, bold detection, page assembly, box union |
+| `analysis/native-extract.ts` | 285 | The only PDF.js contact in the digital path: text items + operators → `native-page` |
+| `analysis/page-normaliser.ts` | 337 | **The one normaliser both producers feed** (owner §1) |
+| `analysis/structure-reply.ts` | 254 | Structure reply parse + the four ID validators |
+| `analysis/structure-call.ts` | 94 | The text-only request: digest in, raw reply out |
+| `analysis/retag.ts` | 38 | Local re-tagging (§16k) |
+| `resources/agents/structure.md` | 78 | The structure role prompt (no prompt text in TypeScript) |
+
+Modified: `analysis-config.ts` (8 new values, each justified), `analysis-docs.ts` (frame and
+evidence fields), `page-task.ts` (digital `pick`/`call`/`validate`), `page-normaliser` wiring,
+`page-model-caller.ts` (`callText` seam), `bitmap-broker.ts` (digital verdict + `digital_page`
+refusal), `session-analysis.ts` (native extractor, structure prompt, `releaseBitmap`, read
+mapping), `analysis-ipc.ts` (both producers on), `analysis-runner.ts`, `shared/analysis.ts`
+(`Box` with `unit`, `NativeEvidence`, two error codes), `renderer/i18n.ts` (2 keys, en + ms).
+
+---
+
+## 2. Routing: mixed and watermark-only, measured per page **[V]**
+
+`page-routing.test.ts` re-measures the `showText` count on all four supplied papers with the
+renderer's own counter and asserts the decision **per page**:
+
+| Paper | Pages | `showText` range | Routed digital | Routed vision |
+|---|---:|---|---:|---:|
+| `2026 Selangor Biologi K2 Skema.pdf` | 29 | 72–290 | **29** | 0 |
+| `2026 Selangor Biologi K2 Set 1.pdf` | 29 | 0–2 | 0 | **29** |
+| `2026 Johor Muar Sejarah K2.pdf` | 12 | 0–2 | 0 | **12** |
+| `2026 Johor PG Sejarah K1 & K2 Skema.pdf` | 25 | 0–2 | 0 | **25** |
+| **total** | **95** | | **29** | **66** |
+
+* The cutoff **20** is unchanged. The band it sits in is re-measured: the lowest digital page
+  is **72**, the highest scanned page is **2**.
+* **Watermark-only scans stay scanned.** The three scanned papers carry "Join SPM Study Group"
+  watermarks; they produce **0–2** text runs, not the 42 characters a character count would
+  see. The per-page assertion is what proves it, not a claim.
+* **Mixed-document routing is measured, not one paper at a time:** one test walks all 95 pages
+  in one run and asserts **29 digital / 66 vision**.
+* Decision function unchanged in value; `producers.digital` is now `true` in the product
+  (`analysis-ipc.ts`), so the `digital_path_not_built` fallback is a covered branch rather
+  than the shipped behaviour.
+
+**[V] The renderer's count is what routes.** The count travels with the bitmap
+(`analysis:submitBitmap` already carried `textRuns`), and `pick` decides from it. A digital
+page's bytes are then dropped and the broker told (`releaseBitmap`), so **the routing evidence
+and the "no image sent" guarantee come from the same value**.
+
+---
+
+## 3. Native bold: found, expected, invented **[V]**
+
+Measured on the real digital scheme by the product's own extractor:
+
+| Measure | Value |
+|---|---:|
+| Non-empty text items, 29 pages | **1 989** |
+| Largest page | **106** items |
+| Bold items | **148** |
+| Pages with any bold | **21 of 29** |
+| Bold fonts resolved | `TimesNewRomanPS-BoldMT`, `BCDFEE+TimesNewRomanPS-BoldMT`, `BCDHEE+TimesNewRomanPS-BoldItalicMT`, `Helvetica-Bold` |
+
+* **Expected:** every item whose font is bold. The paper's body anchors are
+  `BCDFEE+TimesNewRomanPS-BoldMT` for the Malay/English term pairs.
+* **Invented: 0 — and that is structural, not a measurement.** `isBoldFont` returns `true`
+  only on a resolved `bold`/`black` flag or a `Bold`/`Black`/`Heavy`/`Semibold` name; an
+  **unresolvable font returns `false`**, so "unknown" can never become "bold" (test:
+  `an unknown font is NOT bold`).
+* The two anchors Gate 1 audited on page 2 (`dua`, `two`) are found in the real document
+  (`reads a real body underline and the real bold anchor on one page`).
+* **Not measured:** recall against an annotated sample of the owner's papers. That is Gate 5,
+  and §10 repeats it.
+
+---
+
+## 4. Underline: **BUILT** for the digital path; how it was distinguished from ruled lines **[V]**
+
+The prompt required a decision, not a relabel, and this is the requirement that was open since
+Gate 1. It is **BUILT** for digital pages, and the evidence is drawing operators:
+
+| Evidence | Measurement |
+|---|---|
+| Thin painted paths in the whole document | **682** |
+| … of which stroke-drawn | **4**, and only **1** matches a text run |
+| … that pass the ruled-underline test | **13** |
+| Visually confirmed as genuine body underlines | **13 of 13** (pages 6, 10, 21, 23) |
+| Confirmed as table-cell shading or other | the remaining 669 (2–10× wider than any run) |
+
+**The discriminator is width, and I measured why it has to be.** Height alone does **not**
+separate them: every cell fill *and* every underline in this document is **0.48 pt** tall,
+while borders are 1 pt strokes. What separates them is that an underline is about as long as
+the run it marks:
+
+* honest underlines sit at **1.03–1.20×** their run's width;
+* cell shading sits at **2–10×** (63 overlaps) or **>10×** (27 overlaps).
+
+So the rule is: a painted path ≤ 1.5 pt tall and ≥ 8 pt wide, painted in the text colour,
+sitting **0–5 pt below a run's baseline** (the real underlines are 3.16–4.16 pt), overlapping
+that run horizontally, and **0.85–1.20×** its width. All six limits live in the config module
+with their measurements.
+
+**Visually verified, not inferred.** I rendered pages 6, 10 and 21 with `pdftoppm` and read
+them: page 6's `Able to explain the effect to the formation of tomato fruit…` is underlined on
+both language lines; page 10's `Symptoms appear during/…` and `Symptoms appear before` are
+underlined inside a comparison table; page 21's `in the gene that produces`,
+`Causes sickle cell anemia`, `tangan /kaki membengkak` and `bayi/ pertumbuhan lambat/` are
+underlined. Evidence: `tmp/gate3bii/p06-06.png`, `p10-10.png`, `p21-21.png` (gitignored).
+
+**One ambiguity, reported not hidden:** a table cell that is exactly one run wide is
+indistinguishable from an underline in the content stream, because both are the same operator
+with the same geometry. No information available to the extractor resolves it. The rule
+therefore *matches* it, and this is stated in the contract (§4.1), in the config's
+justification, and pinned by a test named
+`the ambiguous case is reported as matched, not hidden`.
+
+**NOT BUILT on the vision path.** A scanned page has no drawing operators to read; the vision
+prompt asks for `<u>` and Gate 1 could never confirm it, because no audited sample contained a
+genuine body underline. That stays exactly as it was, and the report says so rather than
+implying the requirement is closed for both paths.
+
+---
+
+## 5. Text and position fidelity **[V]**
+
+* **Text** is the file's `str` values in the file's own stream order, each wrapped in `<b>`
+  and/or `<u>` only where that item's own font or rule says so. No item text is rewritten,
+  reordered, merged or split. Test: a synthetic page asserts the exact transcript line by line.
+* **Order** is the stream's order, deliberately not re-sorted by y/x: the scheme's answer
+  tables emit a row's cells left-to-right inside a content stream, so a geometric sort would
+  interleave rows. **[I]** by code, **[V]** by the transcript test.
+* **Boxes** are `{ unit: "pdf-points", x, y, width, height }`, measured from the item
+  transform (`x`, `baselineY`, `width`, font size) and converted once to a top-left frame
+  (`y = pageHeight − (baselineY + height)`). A block's box is the **union of its own body
+  items**; no model-supplied geometry is read at all.
+* **Two page heights in one document** — 544.32×849.16 pt (28 pages) and 595.32×953.92 pt
+  (page 1) — which is why `pageHeightPt` is stored per page instead of assumed.
+* **`<figure>` placement** comes from a picture placement's CTM-derived rectangle, and the
+  placeholder is emitted at the item the picture was placed beside. A figure too small to be a
+  diagram (≥ 8 pt per side) is ignored. 3 placements in the real scheme; the scanned question
+  papers have up to 31 each, so this is exercised at the real scale for scans in Gate 3b-i.
+* **The frame is named in the data**, so no reader has to guess: `Box.unit` is
+  `"normalised"` for vision and `"pdf-points"` for digital. A test asserts that the two
+  producers emit **the same field set** and that **neither inherits the other's units**.
+
+---
+
+## 6. ID coverage and the four counterexamples **[V]**
+
+Wire shape (`structure-reply.ts`, `resources/agents/structure.md`): the model is given
+`{ itemId, text, bold, underline }` per item and returns
+`{ sectionItemIds, blocks[{number?, bodyItemIds, markItemIds, totalItemIds}], unassignedItemIds, confidence }`.
+
+| Class | Counterexample used | Outcome | Retryable |
+|---|---|---|---|
+| **Unknown** | `bodyItemIds: ["i:0","i:999"]` where `i:999` is not on the page | `unknown_item`, page failure | yes |
+| **Duplicate** | `i:1` in block `(a)` **and** block `(b)`; also `i:0` as body *and* as mark; also body *and* unassigned | `duplicate_item` | yes |
+| **Omitted** | an item in no block and not in `unassignedItemIds` | `omitted_item` | yes |
+| **Contradictory** | `number: "1(a)(ii)"` (a roman child promoted to a unit); marks with an empty body | `contradictory_assignment` | yes |
+| **Empty delivery** | `""`, `"   "`, `"null"`, `"{}"` | `empty_model_result`, **terminal**, 1 call, no retry | no |
+
+* **Omission is refused because silence loses printed marks.** Every item on the page must be
+  assigned or explicitly declared unassigned; the check is a set comparison against the page's
+  real item list, not a count.
+* **Every assignment is rebuilt from real items.** The block's text, box, bold, underline and
+  figure references come from the source items; the reply contributes identifiers and an
+  optional printed number only.
+* **Retry cap proven on this path:** a stubbornly wrong reply takes **1 + `retryCap` = 3**
+  structure calls and then settles `malformed_output` (test asserts both the call count and the
+  stored `attempts`).
+* **A page with more items than one call may describe** settles `page_too_complex` with **0
+  model calls** rather than being truncated (`structureCallMaxItems: 400`, 3.8× the largest
+  observed page).
+
+---
+
+## 7. No image for a digital call — proven four ways **[V]**
+
+1. **By type.** `PageTextCallInput` has `promptText`, `signal`, `timeoutMs`, `slowWarnMs`,
+   `onSlow` — and **no image field**. `PageCallInput` (the vision input) requires one. A digital
+   page cannot use the vision seam without fabricating an image.
+2. **By capture.** The structure payload on real pages carries 4 keys per item
+   (`itemId`, `text`, `bold`, `underline`) and a test asserts the JSON contains no `"image"`,
+   no `base64`, no `data:image`. Measured payload sizes: page 1 **1 180 B**, page 2 4 961 B,
+   page 6 4 807 B, page 21 6 449 B.
+3. **By the broker.** `markOutcome({digital:true})` makes `accept()` return
+   `{accepted:false, code:"digital_page"}`; a test submits a bitmap for a digital page and is
+   refused. So even a buggy renderer cannot get an image into a digital page's analysis.
+4. **By the committed record.** A digital page's `renderSettings` are all zero
+   (`longEdgePx: 0`, `encodedBytes: 0`) — an audit can see that no image existed rather than
+   reading a plausible-looking default.
+
+**And the other direction is proven too:** with **both** producers installed (the shipped
+configuration), a page with 2 text runs routes to **vision**, makes **1 vision call with an
+image**, makes **0 structure calls**, and stores `nativeEvidence: null`.
+
+**A note on how routing learns the count.** The count is measured by the renderer's pass, so a
+digital page *is* rendered once in the renderer and its bytes are then discarded. Nothing is
+sent to a model: the call carries no image and the broker refuses a late submission. This is
+the one design cost of keeping a single measured routing signal, and it is stated here rather
+than buried: a future refactor could count runs in main and avoid the render, at the cost of a
+second document parse. Not done in this gate.
+
+---
+
+## 8. Local re-tagging **[V]**
+
+`retag.ts` is one pure function: `retagPage(page, schema)` re-derives `sectionTag` from the
+page's **own recorded** `sectionHeading`, writes nothing else, and is idempotent.
+
+| Test | Result |
+|---|---|
+| A stale tag is corrected from the recorded heading | `unspecified` → `A` |
+| Only `sectionTag` changes (field-by-field diff) | exactly `["sectionTag"]` |
+| Observations, boxes, figures, provenance are the **same objects** | identity-equal |
+| Re-tagging twice | returns the **same object** (identity), so a caller detects "nothing to do" |
+| Heading matches nothing / no heading | `unspecified`, never guessed |
+| A whole run's pages | tags updated, order and keys preserved |
+| Two different schemas over one page | section names are data: `A` vs `one`, no code knows either |
+
+**And no model call:** the real-Harness test re-tags a freshly committed digital page against a
+schema authored inside the test and asserts the structure call count **did not change** and the
+stored page's own tag is **untouched** (a committed page is immutable evidence).
+
+---
+
+## 9. Validation **[V]**
+
+All commands run in `/home/psyop/Projects/SPM-harness`, on this host, this gate.
+
+| Command | Result | Notes |
+|---|---|---|
+| `npm test -- --fileParallelism=false` | **421/421**, 30 files, exit 0 | was 337/337, 24 files |
+| `npm test` (default parallel) | **421/421**, 30 files, exit 0 | run **8 consecutive times** after the fix in §9.1; all 8 green |
+| `npm run typecheck` | exit 0 | node + web, no errors |
+| `npm run build` | exit 0 | `pdf-assets copied`; main bundle carries the digital path and keeps PDF.js external (`import("pdfjs-dist/legacy/build/pdf.mjs")`, 2 dynamic imports) |
+| `node scripts/smoke.mjs` | **22/22**, exit 0 | first run, no retry needed this gate |
+| `npm run fixtures` | exit 0 | `40-text.pdf` 133 KiB, `40-scan.pdf` 73.9 MiB regenerated (gitignored) |
+| `npm run test:phase2` | **17/17**, exit 0 | assets present (prepared baseline, labelled as such in §9.2) |
+
+**New tests: 84** across 6 new files (337 → 421): `native-page.test.ts` **27** (synthetic
+rules + real-paper extraction), `structure-reply.test.ts` **18**, `page-normaliser.test.ts`
+**13**, `digital-page.test.ts` **11** (real Durable Harness, end to end),
+`page-routing.test.ts` **7**, `retag.test.ts` **8**.
+
+### 9.1 A real intermittent failure was found and fixed (not papered over)
+
+While proving the suite in the **default parallel** mode I hit an intermittent failure I had
+not seen before:
+
+```
+FAIL session-lifecycle.test.ts > close-before-delete > the session log is attached, scoped and drained on close
+AssertionError: expected false to be true   (existsSync(logPath))
+```
+
+**Diagnosis, measured:** the parent commit (`105f9d9`) is **8/8 clean** on the same suite shape,
+so this was not simply inherited. The cause is a genuine product ambiguity that my change
+exposed: `openSessionLog` created the file **lazily** in the first queued `appendFile`, so "is
+the log attached?" depended on whether a record happened to be projected before the check — a
+scheduling race, and a real problem for anyone diagnosing a session.
+
+**Fix (product, not test):** `openSessionLog` now creates the file when it attaches, so an
+attached log is observable immediately. The test also stops racing the queue: it calls the
+log's documented `flush()` (contract §20.8) through a new
+`sessionService.sessionLogForTest(...)` seam that belongs to the object owning the log, and it
+asserts the file contains at least the session's own open line. **No assertion was loosened** —
+the per-line `sid`/`sub` scoping checks and the drain-on-close check are unchanged.
+
+**Evidence:** after the fix, **8 consecutive default-parallel runs** of the full suite were
+green (421/421); before it, 2 of 6 were red. Serial mode was green throughout.
+
+### 9.2 Prepared vs clean build — stated honestly
+
+`npm run build` here ran **after** fixtures and PDF assets already existed, so the Phase 2
+**17/17** is a **prepared-baseline** result, not a clean-build one. The reviewer's standing
+release blocker (a first build on a fresh clone omitting `out/renderer/pdf-assets`) is
+**unchanged by this gate** and was not re-tested; this gate adds no asset and changes no
+build step. `npm run build` in this run did print `pdf-assets copied to …`.
+
+### 9.3 What was NOT run
+
+* **No paid model call.** No real structure call, no real vision call, no provider contact, no
+  credential read. The Sejarah diagnostic remains deferred (owner §21.1).
+* **No Electron end-to-end run of the digital path.** The digital path is proven at the
+  Durable-Harness level plus the file level, not by launching the app and watching a page
+  commit. The renderer already reports `textRuns` and needs no change for this gate; I did not
+  add a UI to trigger a run (that is Gate 4).
+* **No kill test on the digital path.** It needs no special evidence: a digital page re-reads
+  the file on resume, which costs nothing and calls nothing. I did not write a dedicated kill
+  test for it, so "a digital page's crash cost is zero" is **[I]** (by the code path), not
+  **[V]**.
+* **Windows anything** — untested, as always.
+
+---
+
+## 10. Known limits, stated plainly
+
+1. **Real-body recall is NOT MEASURED.** The counts in §3/§4 are what the file states, not what
+   an annotated sample says the paper means. Gate 5 owns that.
+2. **No real structure call has been made.** The wire is validated against local replies; real
+   model behaviour on this digest (does a real model cover every item?) is unmeasured. The
+   `omitted_item` refusal exists precisely because a real model probably will.
+3. **The vision path still has no `<u>` of its own**, and no audited sample contains a genuine
+   body underline to check it against.
+4. **The one-cell-wide rule ambiguity** (§4) is real and unresolvable from the content stream.
+5. **Digital pages are not covered by Gate 5's scanned-paper requirement.** Those numbers
+   remain NOT MEASURED until the owner asks for them.
+6. **`retag` is a function, not a wired command.** Nothing in the product calls it yet: no
+   channel re-tags a session, and the UI that would offer it is Gate 4. The staleness rule it
+   serves is implemented; the invocation is not.
+7. **A digital page is still rendered once** to learn its text-run count (§7). Deliberate and
+   explained; not optimal.
+8. **`boxFrame`** is expressed as `Box.unit` rather than a page-level field, so a page whose
+   producers disagree would be visible per box rather than per page. No page can currently
+   disagree.
+
+---
+
+## 11. Plain list of what was NOT done
+
+* No UI: no session screen, no explorer icon, no overlay, no confirm dialog, no progress bar.
+* No cross-page stitching, no `QuestionUnit`, no pairing, no drift flags, no printed-total
+  comparison (Gate 3c).
+* No `analysis:progress` push, no `analysis:estimate`, no `analysis:rerun`, no `unit` channel,
+  no `removePdf`, no `sha256` channel (their own gates). **No channel was added by 3b-ii.**
+* No paid call of any kind, and no live provider contact.
+* No real-paper measurement, no kill test for the digital path, no Phase 2 clean-build rerun.
+* No change to the timeout, the image cap, the guardrails, `SECRET_KEYS`, the sandbox, the CSP,
+  the preload surface, or any dependency (`yaml@2.8.1` was already pinned in Gate 3a).
+* No reviewer file was staged, edited or committed; `docs/handoff/reviewer-brief.md` remains
+  modified and unstaged exactly as it was found.
+
+---
+
+## 12. Recommendation
+
+**This gate is ready for review.** It is a build gate with **0 paid calls**, so nothing here
+depends on a provider being reachable or affordable. What the reviewer should check hardest:
+
+* that the digital path really cannot send an image (§7 lists four independent proofs, and one
+  test per proof);
+* that a structure reply which would change what the page means is refused rather than
+  repaired (§6);
+* that "underline is BUILT" is scoped to the digital path only, with its ambiguity stated
+  (§4, §10.4);
+* that the parallel-suite fix in §9.1 is a product fix, with the parent's clean 8/8 and the
+  post-fix 8/8 both given.
+
+**Not reviewed, not approved, not continued:** Gate 3c has not started, and I am stopping here.

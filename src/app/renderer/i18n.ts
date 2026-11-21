@@ -87,6 +87,8 @@ export interface AppStrings {
   readonly "analysis.disabled.noVisionModel": string;
   readonly "analysis.disabled.missingPdf": (slot: string) => string;
   readonly "analysis.disabled.invalidSchema": string;
+  readonly "analysis.page.tooComplex": string;
+  readonly "analysis.page.unreadable": string;
   readonly "analysis.unreliableEstimates": string;
 
   // ── overlay ───────────────────────────────────────────────────────────────
@@ -150,6 +152,8 @@ const EN: AppStrings = {
   "analysis.disabled.noVisionModel": "Assign a vision model for this subject.",
   "analysis.disabled.missingPdf": (slot) => `Import the ${slot} first.`,
   "analysis.disabled.invalidSchema": "The active schema could not be read.",
+  "analysis.page.tooComplex": "This page has too much text for one structure pass; it can be retried later.",
+  "analysis.page.unreadable": "This page's own text could not be read.",
   "analysis.unreliableEstimates": "Estimate only — token counts are refined after the first page.",
 
   "overlay.questionBox": (number, marks) => `Question ${number}, ${marks}`,
@@ -212,6 +216,8 @@ const MS: AppStrings = {
   "analysis.disabled.noVisionModel": "Tetapkan model visual untuk subjek ini.",
   "analysis.disabled.missingPdf": (slot) => `Import ${slot} dahulu.`,
   "analysis.disabled.invalidSchema": "Skema aktif tidak dapat dibaca.",
+  "analysis.page.tooComplex": "Halaman ini mempunyai teks terlalu banyak untuk satu proses struktur; ia boleh dicuba semula kemudian.",
+  "analysis.page.unreadable": "Teks halaman ini tidak dapat dibaca.",
   "analysis.unreliableEstimates": "Anggaran sahaja — kiraan token diperhalusi selepas halaman pertama.",
 
   "overlay.questionBox": (number, marks) => `Soalan ${number}, ${marks}`,

@@ -45,7 +45,7 @@ import { log } from "../logger.js";
  * caller (so the credential stays in its closure) and the bitmap broker (so a renderer
  * submission is paired with a waiting request). Everything else comes from the caller.
  */
-export type PartialPageTaskDeps = Omit<PageTaskDeps, "caller" | "requestBitmap"> & {
+export type PartialPageTaskDeps = Omit<PageTaskDeps, "caller" | "requestBitmap" | "releaseBitmap"> & {
   /**
    * Optional caller override.
    *
@@ -236,9 +236,18 @@ export class SessionAnalysisService {
           backoffMaxMs: ANALYSIS_CONFIG.backoffMaxMs,
           lowConfidenceThreshold: ANALYSIS_CONFIG.lowConfidenceThreshold,
           digitalTextRunMin: ANALYSIS_CONFIG.digitalTextRunMin,
+          structureCallMaxItems: ANALYSIS_CONFIG.structureCallMaxItems,
         },
-        producers: { vision: true, digital: false },
+        // A read-only harness runs no pages at all, so both producers are absent: nothing
+        // can be routed to a path that would need a model.
+        producers: { vision: false, digital: false },
         loadPrompt: async () => {
+          throw new Error("this harness is open for reading; analysis has not been started");
+        },
+        loadStructurePrompt: async () => {
+          throw new Error("this harness is open for reading; analysis has not been started");
+        },
+        extractNative: async () => {
           throw new Error("this harness is open for reading; analysis has not been started");
         },
         resolveTarget: async () => {
@@ -372,6 +381,12 @@ export class SessionAnalysisService {
         // product supplies none, so the real pi-ai caller is built here with the key resolved
         // inside its closure.
         caller: input.deps.caller ?? createPageModelCaller(input.resolveApiKey),
+        releaseBitmap: async (outcome) => {
+          // The page has been routed. A digital page's image is discarded here and the
+          // broker refuses any later submission for it, so "no image is sent" is a property
+          // of this pipeline rather than of the model call's good behaviour (§4.1).
+          broker.markOutcome({ pageKey: outcome.pageKey, digital: outcome.digital });
+        },
         requestBitmap: (request: Parameters<PageTaskDeps["requestBitmap"]>[0]) => {
           // Publish the request first so a renderer receiver can answer it, then wait for
           // THAT renderer's reply.
@@ -593,6 +608,17 @@ export class SessionAnalysisService {
 
   runnerForTest(subjectId: string, sessionId: string): AnalysisRunner | null {
     return this.#sessions.get(this.#key(subjectId, sessionId))?.runner ?? null;
+  }
+
+  /**
+   * The session's private log, for a caller that must read what has been written so far.
+   *
+   * `flush()` is the documented way to see the file as of this moment (contract §20.8).
+   * Reading the file without it races queued writes — a test's bug, not the product's — but
+   * the seam belongs to the object that owns the log, so it is exposed here.
+   */
+  sessionLogForTest(subjectId: string, sessionId: string): SessionLog | null {
+    return this.#sessions.get(this.#key(subjectId, sessionId))?.sessionLog ?? null;
   }
 
   /** Wire the push that asks the renderer for a page (contract §9.1). */
@@ -1074,6 +1100,8 @@ export class SessionAnalysisService {
       producer: page.producer,
       status: page.status,
       approachEvidence: { ...page.approachEvidence },
+      pageHeightPt: page.pageHeightPt,
+      nativeEvidence: page.nativeEvidence ? { ...page.nativeEvidence } : null,
       transcript: page.transcript,
       sectionHeading: page.sectionHeading,
       sectionTag: page.sectionTag,

@@ -83,8 +83,20 @@ async function openRun(options: { readonly failing: () => Set<string> }) {
       backoffMaxMs: 2,
       lowConfidenceThreshold: ANALYSIS_CONFIG.lowConfidenceThreshold,
       digitalTextRunMin: ANALYSIS_CONFIG.digitalTextRunMin,
+      structureCallMaxItems: ANALYSIS_CONFIG.structureCallMaxItems,
     },
     producers: { vision: true, digital: false },
+    extractNative: async () => {
+      throw new Error("this fixture answers vision pages only");
+    },
+    loadStructurePrompt: async () => ({
+      role: "structure",
+      text: "synthetic",
+      promptHash: "e".repeat(64),
+      source: "bundled",
+      path: "/synthetic/structure.md",
+    }),
+    releaseBitmap: async () => {},
     loadPrompt: async () => ({
       role: "vision",
       text: "synthetic",

@@ -412,6 +412,7 @@ export class AnalysisRunner {
         pageNumber: page.pageNumber,
         attempt: (existing?.attempts ?? 0) + 1,
         approach: existing?.producer ?? null,
+        pageHeightPt: existing?.pageHeightPt ?? 0,
       },
       {
         code: "page_failed",

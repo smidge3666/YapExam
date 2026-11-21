@@ -289,6 +289,14 @@ export async function openSessionLog(
 ): Promise<SessionLog> {
   const path = agentLogPath(paths, subjectId, sessionId);
   await mkdir(dirname(path), { recursive: true });
+  // Create the file as part of attaching the log.
+  //
+  // "The log is attached" is only observable through the file, and a file created lazily by
+  // the first queued write makes that observation depend on scheduling: a session opened and
+  // closed before any record was projected left no file at all, so a caller could not tell an
+  // attached-but-idle log from a missing one (found as an intermittent failure in the
+  // lifecycle suite, and a real ambiguity for anyone diagnosing a session).
+  await appendFile(path, "", "utf8");
 
   let pending: Promise<void> = Promise.resolve();
 

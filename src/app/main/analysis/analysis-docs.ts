@@ -45,9 +45,28 @@ import type {
  * `toPageBlocks`/`toFigures` copy into them at commit time. Keeping the two shapes
  * separate avoids weakening the read-side types just to satisfy storage.
  */
+/** Counts of what the digital producer read from a page. No text, no image. */
+export type EvidenceDoc = {
+  readonly items: number;
+  readonly boldItems: number;
+  readonly underlinedItems: number;
+  readonly figures: number;
+  readonly ruleCandidates: number;
+} & JsonObject;
+
+export type BoxDoc = {
+  readonly unit: string;
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+};
+
 export type BlockDoc = {
   readonly number: string;
-  readonly box: { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
+  readonly box: BoxDoc;
+  /** The block's verbatim text, when a producer had one (digital). */
+  readonly text: string | null;
   readonly children: string[];
   readonly observations: {
     readonly observationId: string;
@@ -61,7 +80,7 @@ export type BlockDoc = {
 
 export type FigureDoc = {
   readonly figureId: string;
-  readonly box: { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
+  readonly box: BoxDoc;
   readonly caption: string | null;
   readonly shared: boolean;
 } & JsonObject;
@@ -75,6 +94,10 @@ export type PageDoc = {
   readonly producer: "vision" | "digital";
   readonly status: PageStatus;
   readonly approachEvidence: { readonly textRuns: number };
+  /** The page's own height in PDF points; a `pdf-points` box is unusable without it. */
+  readonly pageHeightPt: number;
+  /** What the digital producer read, when the page was digital (counts only). */
+  readonly nativeEvidence: EvidenceDoc | null;
   readonly transcript: string;
   readonly sectionHeading: string | null;
   readonly sectionTag: string;
@@ -113,6 +136,8 @@ export const PageAnalysisDoc = defineDocFamily<PageDoc, string>({
     producer: "vision",
     status: "failed",
     approachEvidence: { textRuns: 0 },
+    pageHeightPt: 0,
+    nativeEvidence: null,
     transcript: "",
     sectionHeading: null,
     sectionTag: "unspecified",
@@ -283,6 +308,7 @@ export function toBlockDocs(blocks: readonly import("@shared/analysis.js").PageB
   return blocks.map((block) => ({
     number: block.number,
     box: { ...block.box },
+    text: block.text ?? null,
     children: [...block.children],
     observations: block.observations.map((observation) => ({
       observationId: observation.observationId,
@@ -299,7 +325,13 @@ export function toBlockDocs(blocks: readonly import("@shared/analysis.js").PageB
 export function toFigureDocs(figures: readonly import("@shared/analysis.js").FigureRef[]): FigureDoc[] {
   return figures.map((figure) => ({
     figureId: figure.figureId,
-    box: { ...figure.box },
+    box: {
+      unit: figure.box.unit as import("@shared/analysis.js").BoxUnit,
+      x: figure.box.x,
+      y: figure.box.y,
+      width: figure.box.width,
+      height: figure.box.height,
+    },
     caption: figure.caption,
     shared: figure.shared,
   }));
@@ -309,7 +341,13 @@ export function toFigureDocs(figures: readonly import("@shared/analysis.js").Fig
 export function fromBlockDocs(blocks: readonly BlockDoc[]): readonly import("@shared/analysis.js").PageBlock[] {
   return blocks.map((block) => ({
     number: block.number,
-    box: { ...block.box },
+    box: {
+      unit: block.box.unit as import("@shared/analysis.js").BoxUnit,
+      x: block.box.x,
+      y: block.box.y,
+      width: block.box.width,
+      height: block.box.height,
+    },
     children: [...block.children],
     observations: block.observations.map((observation) => ({
       observationId: observation.observationId,
@@ -319,6 +357,7 @@ export function fromBlockDocs(blocks: readonly BlockDoc[]): readonly import("@sh
     })),
     stimulusRefs: [...block.stimulusRefs],
     figureRefs: [...block.figureRefs],
+    ...(block.text === null ? {} : { text: block.text }),
   }));
 }
 
@@ -326,7 +365,13 @@ export function fromBlockDocs(blocks: readonly BlockDoc[]): readonly import("@sh
 export function fromFigureDocs(figures: readonly FigureDoc[]): readonly import("@shared/analysis.js").FigureRef[] {
   return figures.map((figure) => ({
     figureId: figure.figureId,
-    box: { ...figure.box },
+    box: {
+      unit: figure.box.unit as import("@shared/analysis.js").BoxUnit,
+      x: figure.box.x,
+      y: figure.box.y,
+      width: figure.box.width,
+      height: figure.box.height,
+    },
     caption: figure.caption,
     shared: figure.shared,
   }));

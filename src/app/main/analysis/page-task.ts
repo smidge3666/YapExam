@@ -39,6 +39,7 @@ import {
 } from "./analysis-docs.js";
 import { decideApproach, type ProducerCapabilities } from "./page-routing.js";
 import {
+  classify,
   classifyModelFailure,
   classifyValidationFailure,
   isRetryableCode,
@@ -49,8 +50,10 @@ import {
   parseReplyText,
   shouldFlagZeroAnchor,
   validateReply,
-  type NormalisedPageContent,
 } from "./page-validation.js";
+import { normaliseDigitalPage, normaliseVisionPage } from "./page-normaliser.js";
+import { parseStructureReply, validateStructure } from "./structure-reply.js";
+import { requestStructure } from "./structure-call.js";
 import type { PageCallResult, PageModelCaller, PageModelTarget } from "./page-model-caller.js";
 import { BitmapRejected, type PageBitmap } from "./bitmap-broker.js";
 import { attemptDocKey, pageDocKey } from "./run-manifest.js";
@@ -75,6 +78,13 @@ interface PageTaskCommon {
   readonly attempt: number;
   /** The chosen path, recorded so a resumed page does not re-route. */
   readonly approach: "vision" | "digital" | null;
+  /**
+   * The page's own height in PDF points, once it is known.
+   *
+   * Part of the checkpoint rather than the invocation because a resumed page must be able
+   * to write its points-frame boxes without re-reading the page. `0` until `pick` learns it.
+   */
+  readonly pageHeightPt: number;
 }
 
 /**
@@ -130,6 +140,10 @@ export interface PageLogEvent {
   readonly model?: string;
   readonly thinking?: string;
   readonly imageBytes?: number;
+  /** How many images the call carried. `0` for a structure call (contract §16j). */
+  readonly imageCount?: number;
+  /** How many text items a structure call described. */
+  readonly items?: number;
   readonly backoffMs?: number;
   readonly markCount?: number;
   readonly anchorCount?: number;
@@ -163,13 +177,41 @@ export interface PageTaskDeps {
     readonly backoffMaxMs: number;
     readonly lowConfidenceThreshold: number;
     readonly digitalTextRunMin: number;
+    /** Digital producer: the most items one structure call may describe (§16j). */
+    readonly structureCallMaxItems: number;
   };
   readonly producers: ProducerCapabilities;
+  /**
+   * Read one digital page's own content (contract §4.1).
+   *
+   * Injected so the task never opens a file itself and so a test can supply a page
+   * without a document. The product implementation is `native-extract.ts`.
+   */
+  readonly extractNative: (input: {
+    readonly slot: "question" | "scheme";
+    readonly pageNumber: number;
+  }) => Promise<import("./native-page.js").NativePage>;
+  /** The structure role prompt, read fresh per invocation (contract §16e). */
+  readonly loadStructurePrompt: () => Promise<RolePrompt>;
   /** Read the prompt fresh per invocation (contract §16e). */
   readonly loadPrompt: () => Promise<RolePrompt>;
   /** Resolve the effective vision target from role settings (contract §14). */
   readonly resolveTarget: () => Promise<ResolvedVisionTarget>;
   readonly caller: PageModelCaller;
+  /**
+   * Tell the host what happened to the page image the renderer supplied.
+   *
+   * A vision page keeps its bytes for the call. A digital page's bytes are dropped here
+   * and were never sent anywhere: the model call for that page carries no image, and the
+   * host marks the page digital so a late submission cannot be accepted. Calling this is
+   * what makes "no image is sent for a digital page" a property of the pipeline rather
+   * than of the caller's discipline.
+   */
+  readonly releaseBitmap: (input: {
+    readonly runId: string;
+    readonly pageKey: string;
+    readonly digital: boolean;
+  }) => Promise<void>;
   /** Obtain the page image; the host enforces the cap and the single fallback re-render. */
   readonly requestBitmap: (input: {
     readonly runId: string;
@@ -204,13 +246,16 @@ type PageRunningTask = RunningTask<PageTaskInput, PageTaskState, PageTaskResultV
  * keeps the at-most-one-page re-payment bound honest (rule 17).
  */
 interface HeldCall {
-  readonly bitmap: PageBitmap;
+  /** `null` on a digital page: nothing was rendered for it and nothing will be sent. */
+  readonly bitmap: PageBitmap | null;
   readonly prompt: RolePrompt;
   readonly resolved: ResolvedVisionTarget;
   readonly reply: PageCallResult;
+  /** The page's own items, on a digital page; `null` on a vision page. */
+  readonly native?: import("./native-page.js").NativePage | null;
 }
 interface HeldContent {
-  readonly content: NormalisedPageContent;
+  readonly content: import("./page-normaliser.js").NormalisedPage;
   readonly sectionTag: string;
   readonly flags: readonly PageFlag[];
   readonly held: HeldCall;
@@ -219,12 +264,20 @@ interface HeldContent {
 const invocationBitmaps = new Map<number, PageBitmap>();
 const invocationCalls = new Map<number, HeldCall>();
 const invocationContents = new Map<number, HeldContent>();
+/**
+ * Digital pages read from the file, keyed by task id.
+ *
+ * Never persisted: the file is the record, so a restart re-reads it for free (no model
+ * call, no payment), which is what keeps a digital page's crash cost at zero.
+ */
+const invocationNative = new Map<number, import("./native-page.js").NativePage>();
 
 /** Test-only: empty the invocation caches so a suite can simulate a process restart. */
 export function __resetInvocationCachesForTest(): void {
   invocationBitmaps.clear();
   invocationCalls.clear();
   invocationContents.clear();
+  invocationNative.clear();
 }
 
 // --- deps access ------------------------------------------------------------
@@ -249,6 +302,7 @@ export const AnalyzePageTask = defineTask<PageTaskInput, PageTaskState, PageTask
     // Offset by the attempts already recorded, so evidence accumulates and never collides.
     attempt: (typeof input.priorAttempts === "number" ? input.priorAttempts : 0) + 1,
     approach: null,
+    pageHeightPt: 0,
   }),
   phases: {
     // --- pick ---------------------------------------------------------------
@@ -284,6 +338,54 @@ export const AnalyzePageTask = defineTask<PageTaskInput, PageTaskState, PageTask
         return;
       }
 
+      // A page whose own text layer says "digital" never reaches the renderer for a model
+      // call: its content is read from the file and only the structure pass costs anything.
+      //
+      // The text-run count comes from the renderer because only the renderer's PDF.js can
+      // count operators without main re-parsing the document twice; the routing decision
+      // itself is the shared pure function (contract §6 `digitalTextRunMin`).
+      // Routing needs the page's `showText` count, and that count is measured in the
+      // renderer by the same pass that renders the page (contract §6 measured it on all 95
+      // pages this way). The render is therefore always invited; a digital page's bytes are
+      // then **dropped without ever being sent** — the model call for it carries no image,
+      // and the broker is told the page is digital so a late submission cannot land.
+      const isDigital = bitmap.textRuns >= deps.config.digitalTextRunMin && deps.producers.digital;
+      await deps.releaseBitmap({ runId: checkpoint.runId, pageKey: checkpoint.pageKey, digital: isDigital })
+        .catch(() => undefined);
+
+      if (isDigital) {
+        let native: import("./native-page.js").NativePage;
+        try {
+          native = await deps.extractNative({ slot: checkpoint.slot, pageNumber: checkpoint.pageNumber });
+        } catch {
+          await settleFailure(runtime, context, checkpoint, classify("native_extraction_failed"), { bitmap: null, reply: null, pageHeightPt: bitmap.pageHeightPt }, deps);
+          return;
+        }
+
+        if (native.items.length > deps.config.structureCallMaxItems) {
+          // Refused, never truncated: a truncated item list would drop printed marks
+          // silently, which is the one outcome the structure rules exist to prevent.
+          await settleFailure(runtime, context, checkpoint, classify("page_too_complex"), { bitmap: null, reply: null, pageHeightPt: native.heightPt }, deps);
+          return;
+        }
+
+        invocationNative.set(task.id as unknown as number, native);
+
+        await runtime.commit(
+          (): NextTaskState<PageTaskState, PageTaskResultValue> => ({
+            status: "running",
+            checkpoint: {
+              ...checkpoint,
+              phase: "call",
+              approach: "digital",
+              pageHeightPt: native.heightPt,
+            },
+          }),
+          context,
+        );
+        return;
+      }
+
       const decision = decideApproach({
         textRuns: bitmap.textRuns,
         digitalTextRunMin: deps.config.digitalTextRunMin,
@@ -295,7 +397,12 @@ export const AnalyzePageTask = defineTask<PageTaskInput, PageTaskState, PageTask
       await runtime.commit(
         (): NextTaskState<PageTaskState, PageTaskResultValue> => ({
           status: "running",
-          checkpoint: { ...checkpoint, phase: "call", approach: decision.approach },
+          checkpoint: {
+            ...checkpoint,
+            phase: "call",
+            approach: decision.approach,
+            pageHeightPt: bitmap.pageHeightPt ?? 0,
+          },
         }),
         context,
       );
@@ -307,6 +414,12 @@ export const AnalyzePageTask = defineTask<PageTaskInput, PageTaskState, PageTask
       const checkpoint = task.state.checkpoint;
       const taskId = task.id as unknown as number;
       const bitmap = invocationBitmaps.get(taskId);
+
+      // --- digital: the structure call, text only (contract §16j) -------------
+      if (checkpoint.approach === "digital") {
+        await runStructureCall(task, runtime, context, deps);
+        return;
+      }
 
       if (!bitmap) {
         // A restart lost the bitmap (it was never persisted). Re-route: a render, never
@@ -442,6 +555,13 @@ export const AnalyzePageTask = defineTask<PageTaskInput, PageTaskState, PageTask
       const deps = depsOf(runtime);
       const checkpoint = task.state.checkpoint;
       const taskId = task.id as unknown as number;
+
+      // --- digital: rebuild the page from its own items ---------------------
+      if (checkpoint.approach === "digital") {
+        await validateDigital(task, runtime, context, deps);
+        return;
+      }
+
       const held = invocationCalls.get(taskId);
 
       if (!held) {
@@ -500,10 +620,11 @@ export const AnalyzePageTask = defineTask<PageTaskInput, PageTaskState, PageTask
 
       const sectionTag = await deps.resolveSectionTag(validated.value.sectionHeading);
       invocationContents.set(taskId, {
-        content: validated.value,
+        // One normaliser per producer, one shape out (owner §1).
+        content: normaliseVisionPage(validated.value, flags),
         sectionTag,
         flags,
-        held,
+        held: { ...held, native: null },
       });
 
       await runtime.commit(
@@ -549,7 +670,9 @@ export const AnalyzePageTask = defineTask<PageTaskInput, PageTaskState, PageTask
         prompt: ready.held.prompt,
         resolved: ready.held.resolved,
         reply: ready.held.reply,
-        bitmap: ready.held.bitmap,
+        bitmap: ready.held.bitmap ?? null,
+        native: ready.held.native ?? null,
+        pageHeightPt: checkpoint.pageHeightPt || (ready.held.native?.heightPt ?? 0),
         committedAt: now,
       });
 
@@ -616,6 +739,8 @@ export const AnalyzePageTask = defineTask<PageTaskInput, PageTaskState, PageTask
       invocationBitmaps.delete(taskId);
       invocationCalls.delete(taskId);
       invocationContents.delete(taskId);
+      invocationNative.delete(taskId);
+      invocationStructure.delete(taskId);
     },
   },
 
@@ -631,8 +756,263 @@ export const AnalyzePageTask = defineTask<PageTaskInput, PageTaskState, PageTask
     invocationBitmaps.delete(task.id as unknown as number);
     invocationCalls.delete(task.id as unknown as number);
     invocationContents.delete(task.id as unknown as number);
+    invocationNative.delete(task.id as unknown as number);
+    invocationStructure.delete(task.id as unknown as number);
   },
 });
+
+// --- the digital rebuild ----------------------------------------------------
+
+/**
+ * Rebuild a digital page from its own items, then move to `commit`.
+ *
+ * The reply that arrives here has already been validated against the page's real item IDs
+ * (§16j). Everything the page stores — transcript, boxes, bold, underline, figures — is
+ * built from the file, so this step cannot introduce text the file does not contain.
+ */
+async function validateDigital(
+  task: PageRunningTask,
+  runtime: PageRuntime,
+  context: Context,
+  deps: PageTaskDeps,
+): Promise<void> {
+  const checkpoint = task.state.checkpoint;
+  const taskId = task.id as unknown as number;
+  const held = invocationStructure.get(taskId);
+
+  if (!held) {
+    // The reply was never committed, so it is gone with the invocation. Re-entering
+    // `call` is the one path that may pay twice for this page (contract §3.2).
+    await runtime.commit(
+      (): NextTaskState<PageTaskState, PageTaskResultValue> => ({
+        status: "running",
+        checkpoint: { ...checkpoint, phase: "call" },
+      }),
+      context,
+    );
+    return;
+  }
+
+  const content = normaliseDigitalPage({ page: held.native, assignment: held.assignment });
+
+  if (content.blocks.length === 0 && held.native.items.length > 0) {
+    // The structure call assigned nothing on a page that has text. That is not a page
+    // with no questions; it is a structure result that cannot be used, so it settles as a
+    // visible, retryable failure rather than being committed as an empty page.
+    await advanceOrSettle(task, runtime, context, {
+      code: "malformed_output",
+      message: "The structure reply put every item of this page outside any question block.",
+      retryable: true,
+      status: 200,
+    }, { bitmap: null, reply: held.reply, resolved: held.resolved, prompt: held.prompt, native: held.native }, deps);
+    return;
+  }
+
+  const sectionTag = await deps.resolveSectionTag(content.sectionHeading);
+  invocationContents.set(taskId, {
+    content,
+    sectionTag,
+    flags: content.flags,
+    held: {
+      bitmap: null,
+      prompt: held.prompt,
+      resolved: held.resolved,
+      reply: held.reply,
+      native: held.native,
+    },
+  });
+
+  await runtime.commit(
+    (): NextTaskState<PageTaskState, PageTaskResultValue> => ({
+      status: "running",
+      checkpoint: { ...checkpoint, phase: "commit" },
+    }),
+    context,
+  );
+}
+
+// --- the digital call -------------------------------------------------------
+
+/**
+ * One digital page: read the file (already done in `pick`), ask for structure only, and
+ * rebuild the page from the **source items** (contract §16j).
+ *
+ * Every failure below is a value, not an exception: a delivery failure, an unknown or
+ * duplicate or omitted identifier, and an exhausted retry all settle as a visible page
+ * failure that can be retried on its own (decisions §3).
+ */
+async function runStructureCall(
+  task: PageRunningTask,
+  runtime: PageRuntime,
+  context: Context,
+  deps: PageTaskDeps,
+): Promise<void> {
+  const checkpoint = task.state.checkpoint;
+  const taskId = task.id as unknown as number;
+  const native = invocationNative.get(taskId);
+
+  if (!native) {
+    // A restart between `pick` and `call` lost the extracted page. Re-entering `pick`
+    // re-reads the file, which costs nothing and sends nothing.
+    await runtime.commit(
+      (): NextTaskState<PageTaskState, PageTaskResultValue> => ({
+        status: "running",
+        checkpoint: { ...checkpoint, phase: "pick" },
+      }),
+      context,
+    );
+    return;
+  }
+
+  let prompt: RolePrompt;
+  try {
+    prompt = await deps.loadStructurePrompt();
+  } catch {
+    await settleFailure(runtime, context, checkpoint, classify("missing_role_prompt"), {
+      bitmap: null,
+      reply: null,
+      pageHeightPt: native.heightPt,
+      native,
+    }, deps);
+    return;
+  }
+
+  let resolved: ResolvedVisionTarget;
+  try {
+    resolved = await deps.resolveTarget();
+  } catch {
+    await settleFailure(runtime, context, checkpoint, classify("missing_model"), {
+      bitmap: null,
+      reply: null,
+      pageHeightPt: native.heightPt,
+      native,
+    }, deps);
+    return;
+  }
+
+  deps.logEvent({
+    event: "analysis.task.start",
+    pageKey: checkpoint.pageKey,
+    runId: checkpoint.runId,
+    attempt: checkpoint.attempt,
+    model: resolved.modelId,
+    thinking: resolved.thinking,
+    imageCount: 0,
+    items: native.items.length,
+  });
+
+  let reply: PageCallResult | null = null;
+  let thrown: unknown = null;
+  try {
+    reply = await requestStructure({
+      caller: deps.caller,
+      target: resolved.target,
+      promptText: prompt.text,
+      page: native,
+      slot: checkpoint.slot,
+      signal: runtime.signal,
+      timeoutMs: deps.config.timeoutMs,
+      slowWarnMs: deps.config.slowEndpointWarnMs,
+      onSlow: (elapsedMs) => {
+        deps.logEvent({
+          event: "analysis.model.slow",
+          pageKey: checkpoint.pageKey,
+          runId: checkpoint.runId,
+          attempt: checkpoint.attempt,
+          ms: elapsedMs,
+        });
+      },
+    });
+  } catch (error) {
+    thrown = error;
+  }
+
+  if (reply && reply.status !== null && reply.status >= 400) {
+    await advanceOrSettle(task, runtime, context, classifyModelFailure({
+      errorMessage: reply.errorMessage,
+      thrown: null,
+      aborted: false,
+      timedOut: reply.timedOut,
+      status: reply.status,
+    }), { bitmap: null, reply, resolved, prompt, native }, deps);
+    return;
+  }
+
+  if (thrown !== null || reply === null || reply.stopReason !== "stop") {
+    const failure = classifyModelFailure({
+      errorMessage: reply?.errorMessage ?? null,
+      thrown,
+      aborted: runtime.signal.aborted,
+      timedOut: reply?.timedOut ?? false,
+      status: reply?.status ?? null,
+    });
+    await advanceOrSettle(
+      task,
+      runtime,
+      context,
+      failure,
+      reply === null ? null : { bitmap: null, reply, resolved, prompt, native },
+      deps,
+    );
+    return;
+  }
+
+  // Parse, then validate against the page's REAL items.
+  const parsed = parseStructureReply(reply.text);
+  if (!parsed.ok) {
+    await advanceOrSettle(task, runtime, context, {
+      code: parsed.issue.code === "empty_model_result" ? "empty_model_result" : "malformed_output",
+      message: parsed.issue.message,
+      retryable: parsed.issue.retryable,
+      status: 200,
+    }, { bitmap: null, reply, resolved, prompt, native }, deps);
+    return;
+  }
+
+  const validated = validateStructure(parsed.value, {
+    pageKey: checkpoint.pageKey,
+    existingIds: native.items.map((item) => item.itemId),
+  });
+  if (!validated.ok) {
+    // Every one of these is retryable up to the cap: an unknown, duplicate or omitted
+    // identifier is a structural mistake a second attempt can avoid, unlike an empty
+    // delivery (contract §16j).
+    await advanceOrSettle(task, runtime, context, {
+      code: "malformed_output",
+      message: validated.issue.message,
+      retryable: validated.issue.retryable,
+      status: 200,
+    }, { bitmap: null, reply, resolved, prompt, native }, deps);
+    return;
+  }
+
+  invocationStructure.set(taskId, {
+    assignment: validated.value,
+    resolved,
+    prompt,
+    reply,
+    native,
+  });
+
+  await runtime.commit(
+    (): NextTaskState<PageTaskState, PageTaskResultValue> => ({
+      status: "running",
+      checkpoint: { ...checkpoint, phase: "validate" },
+    }),
+    context,
+  );
+}
+
+/** A validated structure reply, held in the invocation for `validate`/`commit`. */
+interface HeldStructure {
+  readonly assignment: import("./structure-reply.js").StructureAssignment;
+  readonly resolved: ResolvedVisionTarget;
+  readonly prompt: RolePrompt;
+  readonly reply: PageCallResult;
+  readonly native: import("./native-page.js").NativePage;
+}
+
+const invocationStructure = new Map<number, HeldStructure>();
 
 // --- retry / settlement -----------------------------------------------------
 
@@ -735,7 +1115,14 @@ export async function recordPageFailure(
   context: Context,
   checkpoint: PageTaskState,
   failure: ClassifiedFailure,
-  held: { bitmap: PageBitmap | null; reply: PageCallResult | null },
+  held: {
+    bitmap: PageBitmap | null;
+    reply: PageCallResult | null;
+    /** The page's own height, when a producer read it. */
+    pageHeightPt?: number;
+    /** The page's own items, on a digital page. */
+    native?: import("./native-page.js").NativePage | null;
+  },
   /**
    * Only the two facilities `settleFailure` actually uses.
    *
@@ -758,7 +1145,14 @@ async function settleFailure(
   context: Context,
   checkpoint: PageTaskState,
   failure: ClassifiedFailure,
-  held: { bitmap: PageBitmap | null; reply: PageCallResult | null },
+  held: {
+    bitmap: PageBitmap | null;
+    reply: PageCallResult | null;
+    /** The page's own height, when a producer read it. */
+    pageHeightPt?: number;
+    /** The page's own items, on a digital page. */
+    native?: import("./native-page.js").NativePage | null;
+  },
   deps: PageTaskDeps,
 ): Promise<void> {
   const now = deps.now ? deps.now() : Date.now();
@@ -778,6 +1172,10 @@ async function settleFailure(
         producer: checkpoint.approach ?? "vision",
         status: "failed",
         approachEvidence: { textRuns: held.bitmap?.textRuns ?? 0 },
+        // A failure still records what the page measured, so a retry and an audit both know
+        // which space its boxes would have been in and how tall the page is (§3.3).
+        pageHeightPt: held.pageHeightPt ?? held.native?.heightPt ?? 0,
+        nativeEvidence: held.native ? toEvidenceDoc(held.native.evidence) : null,
         transcript: "",
         sectionHeading: null,
         sectionTag: "unspecified",
@@ -862,13 +1260,17 @@ function buildPageDoc(input: {
   pageNumber: number;
   approach: "vision" | "digital";
   attempt: number;
-  content: NormalisedPageContent;
+  content: import("./page-normaliser.js").NormalisedPage;
   sectionTag: string;
   flags: readonly PageFlag[];
   prompt: RolePrompt;
   resolved: ResolvedVisionTarget;
   reply: PageCallResult;
-  bitmap: PageBitmap;
+  /** `null` on a digital page: no render happened and no image was sent. */
+  bitmap: PageBitmap | null;
+  /** The page's own items, on a digital page. */
+  native: import("./native-page.js").NativePage | null;
+  pageHeightPt: number;
   committedAt: number;
 }): PageDoc {
   return {
@@ -878,7 +1280,9 @@ function buildPageDoc(input: {
     pageNumber: input.pageNumber,
     producer: input.approach,
     status: "committed",
-    approachEvidence: { textRuns: input.bitmap.textRuns },
+    approachEvidence: { textRuns: input.bitmap?.textRuns ?? 0 },
+    pageHeightPt: input.pageHeightPt,
+    nativeEvidence: input.native ? toEvidenceDoc(input.native.evidence) : null,
     transcript: input.content.transcript,
     sectionHeading: input.content.sectionHeading,
     sectionTag: input.sectionTag,
@@ -888,12 +1292,14 @@ function buildPageDoc(input: {
     prompt: { promptHash: input.prompt.promptHash, promptSource: input.prompt.source },
     modelId: input.resolved.modelId,
     providerId: input.resolved.providerId,
+    // On a digital page nothing was rendered, so the render settings are empty rather than
+    // a plausible-looking default: an audit must be able to see that no image existed.
     renderSettings: {
-      longEdgePx: input.bitmap.longEdgePx,
-      pixelWidth: input.bitmap.pixelWidth,
-      pixelHeight: input.bitmap.pixelHeight,
-      mimeType: input.bitmap.mimeType,
-      encodedBytes: input.bitmap.bytes.byteLength,
+      longEdgePx: input.bitmap?.longEdgePx ?? 0,
+      pixelWidth: input.bitmap?.pixelWidth ?? 0,
+      pixelHeight: input.bitmap?.pixelHeight ?? 0,
+      mimeType: input.bitmap?.mimeType ?? "image/png",
+      encodedBytes: input.bitmap?.bytes.byteLength ?? 0,
     },
     requestSettings: {
       thinking: input.resolved.thinking,
@@ -925,4 +1331,20 @@ function defaultSleep(ms: number, signal: AbortSignal): Promise<void> {
       { once: true },
     );
   });
+}
+
+/**
+ * The page's measured evidence, as a JSON object for the document.
+ *
+ * A copy rather than a spread of the shared type: Durable documents are `JsonObject`, and
+ * the shared `NativeEvidence` is readonly by design on the read side (§2.1's note).
+ */
+function toEvidenceDoc(evidence: import("@shared/analysis.js").NativeEvidence): import("./analysis-docs.js").EvidenceDoc {
+  return {
+    items: evidence.items,
+    boldItems: evidence.boldItems,
+    underlinedItems: evidence.underlinedItems,
+    figures: evidence.figures,
+    ruleCandidates: evidence.ruleCandidates,
+  };
 }

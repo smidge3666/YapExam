@@ -17,7 +17,7 @@
 /** Which of the two session slots a page belongs to. Mirrors `PdfSlot`, not redefined. */
 export type PaperSlot = "question" | "scheme";
 
-/** How a page was analysed. Only `vision` is built in Gate 3b-i (decisions §19.1). */
+/** How a page was analysed. `vision` = rendered page image; `digital` = the PDF's own text (Gate 3b-ii). */
 export type PageApproach = "vision" | "digital";
 
 /** Terminal or in-flight state of one page. */
@@ -59,19 +59,36 @@ export interface MarkObservation {
   readonly value: number | null;
 }
 
-/** A normalised box: 0–1 of page width/height, top-left origin (contract §12). */
-export interface NormalisedBox {
+/**
+ * A box, with the frame it was measured in named.
+ *
+ * Two producers measure in two spaces and neither may be silently converted into the
+ * other by a reader that does not know the page size:
+ *
+ * - `"normalised"` — 0–1 of page width/height, top-left origin. What a vision model
+ *   reports, and what the vision path stores unchanged.
+ * - `"pdf-points"` — PDF points at scale 1, top-left origin, page-relative. Phase 2's
+ *   viewer frame. What the digital producer measures directly from the file, and what
+ *   Gate 4's overlay draws in (needs `PageAnalysis.pageHeightPt`).
+ *
+ * The unit is part of the type because a mix-up here is invisible until a box is drawn
+ * in the wrong place, and by then it is stored evidence (contract §3.3).
+ */
+export interface Box {
+  readonly unit: BoxUnit;
   readonly x: number;
   readonly y: number;
   readonly width: number;
   readonly height: number;
 }
 
+export type BoxUnit = "normalised" | "pdf-points";
+
 /** One question fragment located on a page. */
 export interface PageBlock {
   /** Question number exactly as printed, e.g. `1(a)`, `2(b)(i)`. */
   readonly number: string;
-  readonly box: NormalisedBox;
+  readonly box: Box;
   /** Roman children group under their parent; never separate units (spec §22 rule 9). */
   readonly children: readonly string[];
   readonly observations: readonly MarkObservation[];
@@ -79,12 +96,19 @@ export interface PageBlock {
   readonly stimulusRefs: readonly string[];
   /** Literal `<figure id="…"/>` ids appearing in this block's text. */
   readonly figureRefs: readonly string[];
+  /**
+   * The block's verbatim text, when a source produced it (digital pages always do).
+   *
+   * Kept because re-tagging and later re-derivation must not need a model call (§16k),
+   * and because the transcript alone does not say which text belongs to which block.
+   */
+  readonly text?: string;
 }
 
 /** A figure placeholder found on the page. */
 export interface FigureRef {
   readonly figureId: string;
-  readonly box: NormalisedBox;
+  readonly box: Box;
   readonly caption: string | null;
   /** True when the same figure is referenced by more than one block. */
   readonly shared: boolean;
@@ -125,6 +149,24 @@ export interface UsageRecord {
 export type PageFlag = "zero_anchor_scheme" | "low_confidence";
 
 /**
+ * What the digital producer read from one page, kept for audit (§4.1).
+ *
+ * Counts only: no text, no image, nothing that could carry a prompt or a credential.
+ */
+export interface NativeEvidence {
+  /** Non-empty text items on the page. */
+  readonly items: number;
+  /** Items whose font is bold. */
+  readonly boldItems: number;
+  /** Items a ruled line sits under. */
+  readonly underlinedItems: number;
+  /** Picture placements that became figures. */
+  readonly figures: number;
+  /** Ruled-line candidates examined (thin paths/paintings). */
+  readonly ruleCandidates: number;
+}
+
+/**
  * The immutable result of analysing one page.
  *
  * Both producers (vision now, digital in 3b-ii) emit this same shape through one
@@ -141,6 +183,16 @@ export interface PageAnalysis {
   readonly status: PageStatus;
   /** The `showText` count that chose the path, kept for audit (contract §2.1). */
   readonly approachEvidence: { readonly textRuns: number };
+  /**
+   * The page's own height in PDF points.
+   *
+   * Required by any reader that resolves a `pdf-points` box. Measured: one document in
+   * this paper set uses two heights (544.32x849.16 and 595.32x953.92 pt), so a default
+   * would be wrong on at least one page. `0` when the page failed before it was read.
+   */
+  readonly pageHeightPt: number;
+  /** What the digital producer read, when the page was digital. `null` for vision pages. */
+  readonly nativeEvidence: NativeEvidence | null;
   readonly transcript: string;
   readonly sectionHeading: string | null;
   readonly sectionTag: string;
@@ -185,7 +237,15 @@ export type AnalysisErrorCode =
   | "missing_pdf"
   | "invalid_schema"
   | "missing_role_prompt"
-  | "harness_fault";
+  | "harness_fault"
+  /**
+   * A digital page carried more items than one structure call may describe
+   * (contract §6 `structureCallMaxItems`). Terminal: the page is refused rather than
+   * truncated, because a truncated item list would drop printed marks silently.
+   */
+  | "page_too_complex"
+  /** The digital producer could not read the page's own content (a damaged or encrypted page). */
+  | "native_extraction_failed";
 
 /** Why analysis (or one page) cannot proceed. */
 export type AnalysisBlockCode =

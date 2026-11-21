@@ -88,11 +88,12 @@ model id, render settings) went missing. Nothing is elided now.
 | `producer` | `"native" \| "vision"` | Which path produced it (§4). |
 | `status` | `"committed" \| "failed"` | A failed page is stored, visible and re-runnable. |
 | `approachEvidence` | `{ textRuns: number }` | The `showText` count that chose the path, kept for audit. |
+| `pageHeightPt` | `number` | The page's own height in PDF points (see §4.1: a points box is unusable without it, and one document here has two heights). `0` when the page failed before a height was read. |
 | `transcript` | `string` | Markdown with `<b>`/`<u>` and literal `<figure id="…"/>`. |
 | `sectionHeading` | `string \| null` | Verbatim heading printed on/above the page. |
 | `sectionTag` | `string` | Verbatim heading or `"unspecified"` (§15). |
-| `blocks` | `readonly PageBlock[]` | Question blocks: boxes + typed mark observations. |
-| `figures` | `readonly FigureRef[]` | `{ figureId, box, caption, shared }`. |
+| `blocks` | `readonly PageBlock[]` | Question blocks: boxes + typed mark observations. **Boxes are PDF points at scale 1, top-left origin, page-relative** (§3.3). |
+| `figures` | `readonly FigureRef[]` | `{ figureId, box, caption, shared }` |
 | `confidence` | `number` | Model-reported page confidence; `1` for native. |
 | **`promptHash`** | `string` | **sha256 of the exact prompt text sent**, so a mid-run edit of `agents/vision.md` is visible per page. |
 | **`promptSource`** | `"bundled" \| "user"` | Which prompt file won the shadowing rule (§16e). |
@@ -246,6 +247,31 @@ correctness defect — p5 and p6 had not started yet, so they were never "re-sen
 they were simply not yet done. `calls` per page stays 1 for every page, so no page
 was ever paid for twice.
 
+### 3.3 Both producers, one Task shape (Gate 3b-ii)
+
+The phases are unchanged. What differs per page is **what `pick` and `call` do**:
+
+| Phase | Vision page (`textRuns < digitalTextRunMin`) | Digital page (`textRuns ≥ digitalTextRunMin`) |
+|---|---|---|
+| `pick` | ask the renderer for a bitmap; record the chosen approach | read the page's own items, fonts, rectangle placements and ruled lines (main, PDF.js); record the chosen approach — **no bitmap is requested and none may be accepted** |
+| `call` | the vision call (prompt + image), exactly as Gate 3b-i | the **structure call** (prompt + item digest, no image), §16j |
+| `validate` | `validateReply` as documented in §5 | `validateStructure` in §16j, whose items are rebuilt from the **real source items** |
+| `commit` | unchanged | unchanged, plus `pageHeightPt` and points-frame boxes |
+
+Both producers reach one normaliser (`normalisePageContent`). The frame of a stored
+box is named by the producer's `boxFrame` (`"normalised"` or `"pdf-points"`), so a
+reader never has to guess which space it is looking at:
+
+* **vision** keeps the 0–1 space it reported, untouched — Gate 4's overlay converts it
+  against the page size it rendered;
+* **digital** boxes are already PDF points at scale 1, top-left origin, page-relative
+  (Phase 2's viewer frame), unioned from source item rectangles and picture placements.
+
+A points box without its height is meaningless, so `PageAnalysis.pageHeightPt` is
+stored. Measured on the digital Biologi scheme: **two page heights in one document**
+(544.32 × 849.16 pt on 28 pages, 595.32 × 953.92 pt on one), so a constant would be a
+quiet lie on at least one page.
+
 ---
 
 ## 4. Model-call path decision
@@ -290,6 +316,44 @@ in `agent-log.jsonl`, never in a Task checkpoint. The `onPayload` summary is red
 by `logger.ts` on write, and its field is `model`/`reasoning_effort`, neither of which
 is in `SECRET_KEYS` — no rename needed here, and §8's rename rule is what keeps it
 that way.
+
+### 4.1 Which pages take which path, and what the digital path is allowed to decide (Gate 3b-ii)
+
+**Routing is unchanged in value and corrected in wiring.** The decision stays "count
+`showText` operators, compare to `digitalTextRunMin` (20)". The renderer's counter
+counted `OPS.showText`/`OPS.showSpacedText` only, which is an incomplete measure of
+what PDF.js emits: measured on all four supplied papers with the same counter, every
+page of the three scanned files reports **0–2** runs and the digital scheme **72–290**,
+so **29/29** pages of the digital paper route correctly and no scanned page is
+misrouted. The watermarks on the scanned papers stay at 0–2 runs and do **not** make
+them look digital, which is the exact failure a character count would produce (42
+characters, 2 runs). No tuning was needed, and none was done.
+
+**The digital path is deterministic and free.** For a digital page the app reads:
+
+| What | From | Used for |
+|---|---|---|
+| text runs, in reading order | `getTextContent()` items | the transcript, verbatim |
+| font name, weight, italic | item font (`bold`/`black`, or `Bold`/`Black`/`Heavy` in the resolved font name) | `<b>` spans, as **observation** (§16l) |
+| item rectangle | item transform + width | block boxes, item addresses |
+| picture placements | `paintImageXObject`/`paintInlineImageXObject` under its CTM | figure boxes |
+| ruled lines | `constructPath` with a bbox ≤ 1.5 pt tall and ≥ 8 pt wide, painted in the text colour, sized 0.85–1.20× the run above it (baseline 0–5 pt) | `<u>` spans, as **observation** (§16l) |
+
+**Measured on the digital Biologi scheme (29 pages):** 1 989 non-empty text items, max
+106 on one page; 148 bold items on 21 pages; 3 picture placements; 682 thin filled
+rules, of which **13** pass the ruled-underline test and each of those was visually
+confirmed as a real bilingual body underline (pages 6, 10, 21, 23). Stroke-drawn
+rules: **4** in the whole document, **1** matching a run. The rest of the thin fills
+are table-cell shading — a cell fill is 2–10× wider than any single run it sits under.
+
+**What the digital path may NOT decide.** Role. A bold item is `bold: true`; a bold
+item reading `2` is not thereby a printed maximum. §16l records the boundary.
+
+**The model's job on a digital page is structure only.** One text-only call whose reply
+is item **IDs and roles** — which items are a section heading, which belong to which
+question block as body / mark / total. That reply is validated against the page's real
+items (§16j) and rebuilt by the host from those items. It carries no image, no
+transcript, no box, no mark value and no figure text.
 
 ---
 
@@ -610,13 +674,17 @@ The reply is not a response on this channel: the renderer renders and calls
 request/one reply pairing explicit and means a dropped or duplicated render is visible as
 an `unknown_page`/`already_committed` refusal rather than as a silent second model call.
 
-**Channel count after this gate:** the analysis domain now declares **7 invokable**
+**Channel count after this gate:** the analysis domain declares **7 invokable**
 channels in code (`state`, `start`, `stop`, `retryPage`, `page`, `submitBitmap`,
 `closeHarness`) plus **1 push** (`requestPage`). The remaining channels in §9's table are
-**not** built in 3b-i and are still owed by their own gates — `estimate` and `rerun`
+**not** built and are still owed by their own gates — `estimate` and `rerun`
 (Step 4 UI), `unit` (3c stitching), `progress` (3c), `removePdf` and `sha256` (Step 4).
-The document-wide total is therefore **provisional in this gate** and must be recounted
-when each of those lands. Counting 13 invoke + 1 push at this point would be false.
+The document-wide total is therefore **provisional** and must be recounted when each of
+those lands. Counting 13 invoke + 1 push at this point would be false.
+
+**Gate 3b-ii added no channel.** The digital path needs nothing new over the wire: routing
+is decided in `pick` from the text-run count the renderer already reports with the bitmap,
+and the page's own content is read in main. **7 invoke + 1 push is unchanged.**
 
 ### 9.2 A renderer-side rate limiter was tried and removed
 
@@ -1259,6 +1327,98 @@ Gate 3b-i is built and tested against a **local fake OpenAI-compatible endpoint*
 real-paper accuracy.** Those remain Gate 5 measurements. A test that must wait out a
 timeout uses an injected clock or a very short configured limit in the test harness —
 never a real 60 s wall-clock wait unless it is explicitly reported.
+
+---
+
+## 16j. The structure call: IDs in, IDs out, and no cross-material (Gate 3b-ii)
+
+**The wire shape.** Both paths use one structure call; the digital path is the one that
+needs it in this gate.
+
+```ts
+// what the model is sent (text only, never an image)
+{
+  slot: "question" | "scheme",
+  pageNumber: number,
+  sectionHeadings: string[],        // lines already recognised as section headings
+  items: [{ itemId: string, text: string, bold: boolean, underline: boolean }],
+}
+
+// what the model may reply
+{
+  sectionItemIds: string[],                                   // items that ARE a section heading and were missed
+  blocks: [{
+    number?: string,                                          // the printed identifier, optional
+    bodyItemIds: string[], markItemIds: string[], totalItemIds: string[],
+  }],
+  unassignedItemIds: string[],
+  confidence: number,
+}
+```
+
+**Validation is strict and every failure is retryable up to the same cap as §5:**
+
+| Check | Outcome |
+|---|---|
+| Reply is JSON with the four keys and a numeric `confidence` | retry |
+| Every ID in every list **exists on this page** (no invented IDs) | retry |
+| No ID appears **twice across the whole reply** (duplicate assignment) | retry |
+| Every page item is either assigned or listed in `unassignedItemIds` — **no silent omission** | retry |
+| No item is both body and mark, or both body and total (contradictory role) | retry |
+| A block's `number`, when present, is not a roman child (`(i)`) | retry (§5's rule, same reason) |
+| Empty body / `null` / `{}` | **page error**, `empty_model_result` (§5's guardrail, unchanged) |
+
+**The host builds the page, not the model.** Text, boxes, bold, underline and figure
+geometry come from the page's own items. The block box is the union of its body items'
+rectangles in PDF points; nothing about geometry is accepted from the reply.
+
+**No cross-material, by construction.** The request type has no field for a mark value,
+for another page, or for another slot. The digital path additionally strips this page's
+own extracted mark values before sending: the model receives the item's **text and
+formatting**, never a parsed value. `§16h`'s independence is thereby extended to the
+structure path, and the vision path is unaffected (its prompt is an image).
+
+**No paid calls in this gate.** The structure call is exercised through the same
+`PageModelCaller` seam as the vision call, against the local fake endpoint (§16i). A
+real structure call is still a model call and needs its own owner go and call count.
+
+---
+
+## 16k. Re-tagging without a model (`retag`)
+
+Owner decision §15b.7 requires a schema edit to re-derive section tags locally on
+committed pages with **no model call**. That is one pure function:
+
+```ts
+retagPage(page: PageAnalysis, schema: ParsedSchema): PageAnalysis
+```
+
+* It reads the page's stored `sectionHeading` and item text; it writes only
+  `sectionTag`. Observations, boxes, transcript and provenance are copied unchanged,
+  because a committed page is immutable evidence.
+* It is **idempotent**: `retag(retag(p))` equals `retag(p)`.
+* It never makes a committed page older than the analysis that produced it: the result
+  is a new value, and the caller decides whether to store a re-tagged projection.
+* Because the page document is immutable, the product form of "re-tag" is a local
+  re-derivation at read time, not a rewrite of stored evidence.
+
+---
+
+## 16l. Native formatting is an observation, never a mark fact
+
+On a digital page the app records, per item, **what the file shows**: its text, whether
+its font is bold, and whether a ruled line sits under it. It does not decide that the
+item is a criterion, a maximum or a question allocation.
+
+| Recorded | Not recorded |
+|---|---|
+| `bold: true` on `dua` (font `TimesNewRomanPS-BoldMT`) | "this is a grading anchor" |
+| `underline: true` under `Causes sickle cell anemia` (a 139 pt rule 4 pt below the baseline) | "this criterion scores 1" |
+| the item's PDF-point rectangle | any interpretation of its role |
+
+A printed mark is still read where §16h says: from the page's own printed label, with
+its role assigned by the vision path or by the structure call — never by a font or a
+box.
 
 ---
 
