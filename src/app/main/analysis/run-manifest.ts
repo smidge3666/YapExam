@@ -73,6 +73,21 @@ export function pageKeyFor(slot: "question" | "scheme", pageNumber: number): str
   return `${prefix}:${String(pageNumber).padStart(2, "0")}`;
 }
 
+/**
+ * The household address of one committed page: **run-scoped**.
+ *
+ * The review found that keying the page family by `pageKey` alone let a new run overwrite
+ * the previous run's page, which destroys the very evidence Gate 3c must compare and makes
+ * "keep both sources" untrue across runs. The address is therefore `<runId>/<pageKey>`,
+ * while `PageDoc.pageKey` stays the slot-page identity a reader asks for.
+ *
+ * `analysis:page` resolves "the page in the *current* run", so the overlay is unaffected;
+ * prior runs remain addressable by their own run id.
+ */
+export function pageDocKey(runId: string, pageKey: string): string {
+  return `${runId}/${pageKey}`;
+}
+
 /** Inverse of {@link pageKeyFor}; `null` when the key is not in the expected shape. */
 export function parsePageKey(pageKey: string): { slot: "question" | "scheme"; pageNumber: number } | null {
   const match = /^([qs]):(\d{2,})$/.exec(pageKey);

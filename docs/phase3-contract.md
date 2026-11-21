@@ -1105,6 +1105,20 @@ Keys to add in Step 4: `analysis.confirm.title`, `.body`, `.pages`, `.estimate`,
 
 ---
 
+## 16g-bis. Gate 3b-i corrections that change the contract text
+
+Recorded because the first build and this document disagreed (review findings 1–3).
+
+| Was | Now | Why |
+|---|---|---|
+| §5 listed `pageKind` as a required key and did not define a blank page | A blank page is a **valid page** (empty transcript, empty blocks, low confidence) that commits; an empty body / `null` / `{}` stays a **delivery failure** | The prompt and the validator disagreed, and "no content" was being confused with "no delivery" |
+| §5 implied `observations` directly on a block | The prompt documents `blocks[].marks.observations`; the validator accepts that **and** the bare form | A printed mark was silently dropped when the prompt's own shape was used |
+| §2.1 `PageAnalysis` keyed by `pageKey` | Stored at a **run-scoped** address `<runId>/<pageKey>`; `pageKey` remains the slot-page identity | A new run overwrote the previous run's page, destroying the evidence Gate 3c compares |
+| A single-page retry is "a new run" | A retry **reuses the current run** and preserves the paper's totals | Promoting a one-page retry reset counters and hid every other result |
+| The renderer answers every request; failures are invisible | Requests are **queued** one at a time; a render failure is reported and settles the page | Returning early refused every page after the first, silently |
+
+---
+
 ## 16h. Independent extraction of scheme marks (owner §21.2)
 
 **Normative for Phase 3.** Scheme analysis must be able to disagree with the question

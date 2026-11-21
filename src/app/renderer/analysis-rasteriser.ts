@@ -109,8 +109,10 @@ export class AnalysisRasteriser {
       const viewport = page.getViewport({ scale });
 
       const canvas = document.createElement("canvas");
-      canvas.width = Math.max(1, Math.floor(viewport.width));
-      canvas.height = Math.max(1, Math.floor(viewport.height));
+      const pixelWidth = Math.max(1, Math.floor(viewport.width));
+      const pixelHeight = Math.max(1, Math.floor(viewport.height));
+      canvas.width = pixelWidth;
+      canvas.height = pixelHeight;
       const context = canvas.getContext("2d", { alpha: false });
       if (!context) throw new Error("could not create a 2d context for the analysis page");
 
@@ -133,8 +135,10 @@ export class AnalysisRasteriser {
         pageKey,
         bytes,
         mimeType: PNG,
-        pixelWidth: viewport.width,
-        pixelHeight: viewport.height,
+        // The canvas is an integer grid; the viewport is fractional. Report what was
+        // actually rendered, and keep the type honest as integers.
+        pixelWidth,
+        pixelHeight,
         longEdgePx,
         textRuns,
         sha256: await sha256Hex(bytes),

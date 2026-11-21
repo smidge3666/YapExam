@@ -1,0 +1,186 @@
+/**
+ * Staleness in the PRODUCT path (contract §10.2; review finding 5).
+ *
+ * The review's finding was that `computeStaleness` existed only as a unit-tested helper with
+ * no product caller, so `analysis:state` reported a replaced PDF's analysis as current for
+ * ever. These tests commit a manifest through real Durable storage, then change the files on
+ * disk and assert what the product reports.
+ */
+
+import { createHash } from "node:crypto";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { appPaths } from "../paths.js";
+import { SessionAnalysisService } from "./session-analysis.js";
+import type { PartialPageTaskDeps } from "./session-analysis.js";
+import { AnalysisManifestDoc } from "./analysis-docs.js";
+
+const SUBJECT = "a".repeat(32);
+const SESSION = "b".repeat(32);
+
+function deps(): PartialPageTaskDeps {
+  return {
+    config: {
+      renderLongEdgePx: 1600,
+      timeoutMs: 60_000,
+      slowEndpointWarnMs: 40_000,
+      retryCap: 0,
+      backoffBaseMs: 1,
+      backoffMaxMs: 1,
+      lowConfidenceThreshold: 0.8,
+      digitalTextRunMin: 20,
+    },
+    producers: { vision: true, digital: false },
+    loadPrompt: async () => ({
+      role: "vision",
+      text: "x",
+      promptHash: "e".repeat(64),
+      source: "bundled",
+      path: "/x",
+    }),
+    resolveTarget: async () => {
+      throw new Error("no model in a staleness test");
+    },
+    resolveSectionTag: async () => "unspecified",
+    logEvent: () => {},
+  };
+}
+
+async function openSession() {
+  const root = await mkdtemp(join(tmpdir(), "spm-3bi-stale-"));
+  const paths = appPaths(root);
+  const sessionDirectory = join(paths.subjectsDir, SUBJECT, "sessions", SESSION);
+  await mkdir(sessionDirectory, { recursive: true });
+  await writeFile(join(sessionDirectory, "question.pdf"), "question-bytes-v1");
+  await writeFile(join(sessionDirectory, "scheme.pdf"), "scheme-bytes-v1");
+
+  const service = new SessionAnalysisService(paths);
+  await service.open({
+    subjectId: SUBJECT,
+    sessionId: SESSION,
+    deps: deps(),
+    resolveTarget: deps().resolveTarget,
+    resolveApiKey: async () => null,
+  });
+  return { root, sessionDirectory, service };
+}
+
+/** Seed a manifest describing a completed run over the CURRENT file bytes. */
+async function recordManifest(service: SessionAnalysisService, sessionDirectory: string): Promise<void> {
+  const harness = await service.harnessForTest(SUBJECT, SESSION);
+  const hash = async (name: string): Promise<string> =>
+    createHash("sha256").update(await readFile(join(sessionDirectory, name))).digest("hex");
+
+  const questionSha256 = await hash("question.pdf");
+  const schemeSha256 = await hash("scheme.pdf");
+
+  await harness.commit(async (tx) => {
+    const manifest = await tx.doc(AnalysisManifestDoc);
+    manifest.runId = "run-seeded";
+    manifest.status = "complete";
+    manifest.questionSha256 = questionSha256;
+    manifest.schemeSha256 = schemeSha256;
+    manifest.pageRanges = { question: null, scheme: null };
+  }, BACKGROUND_CONTEXT);
+}
+
+describe("staleness is computed by the product, not just a helper", () => {
+  it("a session with no run is not stale", async () => {
+    const { root, service } = await openSession();
+    try {
+      const verdict = await service.staleness(SUBJECT, SESSION);
+      expect(verdict).toEqual({ stale: false, reasons: [] });
+    } finally {
+      await service.closeForDeletion(SUBJECT, SESSION);
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("a recorded run over unchanged files is not stale", async () => {
+    const { root, sessionDirectory, service } = await openSession();
+    try {
+      await recordManifest(service, sessionDirectory);
+      expect((await service.staleness(SUBJECT, SESSION)).stale).toBe(false);
+    } finally {
+      await service.closeForDeletion(SUBJECT, SESSION);
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("replacing the question PDF makes the recorded analysis stale", async () => {
+    const { root, sessionDirectory, service } = await openSession();
+    try {
+      await recordManifest(service, sessionDirectory);
+      await writeFile(join(sessionDirectory, "question.pdf"), "question-bytes-v2");
+
+      const verdict = await service.staleness(SUBJECT, SESSION);
+      expect(verdict.stale).toBe(true);
+      expect(verdict.reasons).toContain("pdf_replaced_or_removed");
+    } finally {
+      await service.closeForDeletion(SUBJECT, SESSION);
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("removing the scheme PDF makes it stale", async () => {
+    const { root, sessionDirectory, service } = await openSession();
+    try {
+      await recordManifest(service, sessionDirectory);
+      await rm(join(sessionDirectory, "scheme.pdf"));
+
+      const verdict = await service.staleness(SUBJECT, SESSION);
+      expect(verdict.stale).toBe(true);
+      expect(verdict.reasons).toContain("pdf_replaced_or_removed");
+    } finally {
+      await service.closeForDeletion(SUBJECT, SESSION);
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("a changed page range is stale; a schema edit is not a reason the product can produce", async () => {
+    const { root, sessionDirectory, service } = await openSession();
+    try {
+      await recordManifest(service, sessionDirectory);
+
+      expect((await service.staleness(SUBJECT, SESSION, { question: null, scheme: null })).stale).toBe(false);
+
+      const changed = await service.staleness(SUBJECT, SESSION, { question: "1-5", scheme: null });
+      expect(changed.stale).toBe(true);
+      expect(changed.reasons).toContain("page_range_changed");
+
+      // Owner §15b.7: a schema edit re-tags locally with no model call. The reason union has
+      // no such member, so it cannot be reported even by accident.
+      expect(changed.reasons).not.toContain("schema_changed");
+      expect(["pdf_replaced_or_removed", "page_range_changed"]).toContain(changed.reasons[0]);
+    } finally {
+      await service.closeForDeletion(SUBJECT, SESSION);
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("analysis:state reports `stale` rather than the stored terminal status, keeping the run", async () => {
+    const { root, sessionDirectory, service } = await openSession();
+    try {
+      await recordManifest(service, sessionDirectory);
+
+      const fresh = await service.state(SUBJECT, SESSION);
+      expect(fresh.status).toBe("complete");
+      expect(fresh.stale).toBe(false);
+
+      await writeFile(join(sessionDirectory, "scheme.pdf"), "scheme-bytes-v2");
+
+      const stale = await service.state(SUBJECT, SESSION);
+      expect(stale.status).toBe("stale");
+      expect(stale.stale).toBe(true);
+      expect(stale.staleReasons).toContain("pdf_replaced_or_removed");
+      // The old data is kept until a new analysis commits (contract §10.2).
+      expect(stale.runId).toBe("run-seeded");
+    } finally {
+      await service.closeForDeletion(SUBJECT, SESSION);
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});

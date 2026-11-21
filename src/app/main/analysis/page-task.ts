@@ -46,6 +46,7 @@ import {
 } from "./page-validation.js";
 import type { PageCallResult, PageModelCaller, PageModelTarget } from "./page-model-caller.js";
 import { BitmapRejected, type PageBitmap } from "./bitmap-broker.js";
+import { pageDocKey } from "./run-manifest.js";
 import { pageTaskDeps } from "./analysis-host.js";
 import type { RolePrompt } from "./role-prompt.js";
 
@@ -138,10 +139,13 @@ export interface ResolvedVisionTarget {
 export interface PageTaskDeps {
   readonly config: {
     readonly renderLongEdgePx: number;
+    /** Hard per-call limit (contract §6). Enforced by the model caller's own deadline. */
+    readonly timeoutMs: number;
+    /** The threshold at which a still-pending call warns (contract §6). */
+    readonly slowEndpointWarnMs: number;
     readonly retryCap: number;
     readonly backoffBaseMs: number;
     readonly backoffMaxMs: number;
-    readonly slowEndpointWarnMs: number;
     readonly lowConfidenceThreshold: number;
     readonly digitalTextRunMin: number;
   };
@@ -352,7 +356,22 @@ export const AnalyzePageTask = defineTask<PageTaskInput, PageTaskState, PageTask
           },
           slot: checkpoint.slot,
           pageNumber: checkpoint.pageNumber,
+          // Task cancellation and the per-call deadline are different events; the caller
+          // owns the deadline so a stalled provider is bounded even if nothing else fires.
           signal: runtime.signal,
+          timeoutMs: deps.config.timeoutMs,
+          slowWarnMs: deps.config.slowEndpointWarnMs,
+          onSlow: (elapsedMs) => {
+            // Fires WHILE the call is pending, which is the only time a slow warning is
+            // useful; the old code warned only after a call had already finished.
+            deps.logEvent({
+              event: "analysis.model.slow",
+              pageKey: checkpoint.pageKey,
+              runId: checkpoint.runId,
+              attempt: checkpoint.attempt,
+              ms: elapsedMs,
+            });
+          },
         });
       } catch (error) {
         thrown = error;
@@ -363,6 +382,7 @@ export const AnalyzePageTask = defineTask<PageTaskInput, PageTaskState, PageTask
           errorMessage: reply.errorMessage,
           thrown: null,
           aborted: false,
+          timedOut: reply.timedOut,
           status: reply.status,
         });
         await advanceOrSettle(task, runtime, context, failure, { bitmap, prompt, resolved, reply }, deps);
@@ -373,7 +393,10 @@ export const AnalyzePageTask = defineTask<PageTaskInput, PageTaskState, PageTask
         const failure = classifyModelFailure({
           errorMessage: reply?.errorMessage ?? null,
           thrown,
+          // A deadline hit is a timeout; a stopped run is not a timeout. The caller tells
+          // us which, because both look like an aborted signal from here.
           aborted: runtime.signal.aborted,
+          timedOut: reply?.timedOut ?? false,
           status: reply?.status ?? null,
         });
         await advanceOrSettle(
@@ -385,16 +408,6 @@ export const AnalyzePageTask = defineTask<PageTaskInput, PageTaskState, PageTask
           deps,
         );
         return;
-      }
-
-      if (reply.latencyMs >= deps.config.slowEndpointWarnMs) {
-        deps.logEvent({
-          event: "analysis.model.slow",
-          pageKey: checkpoint.pageKey,
-          runId: checkpoint.runId,
-          attempt: checkpoint.attempt,
-          ms: reply.latencyMs,
-        });
       }
 
       invocationCalls.set(taskId, { bitmap, prompt, resolved, reply });
@@ -526,7 +539,12 @@ export const AnalyzePageTask = defineTask<PageTaskInput, PageTaskState, PageTask
 
       await runtime.commit(
         async (tx) => {
-          const doc = await tx.doc(PageAnalysisDoc, checkpoint.pageKey, checkpoint.pageKey);
+          // Run-scoped address: a later run must not overwrite this evidence.
+          const doc = await tx.doc(
+            PageAnalysisDoc,
+            pageDocKey(checkpoint.runId, checkpoint.pageKey),
+            checkpoint.pageKey,
+          );
           Object.assign(doc, page);
 
           const run = await tx.doc(RunStateDocToken, runtime.conversationId);
@@ -655,7 +673,11 @@ async function settleFailure(
 
   await runtime.commit(
     async (tx) => {
-      const doc = await tx.doc(PageAnalysisDoc, checkpoint.pageKey, checkpoint.pageKey);
+      const doc = await tx.doc(
+        PageAnalysisDoc,
+        pageDocKey(checkpoint.runId, checkpoint.pageKey),
+        checkpoint.pageKey,
+      );
       Object.assign(doc, {
         pageKey: checkpoint.pageKey,
         runId: checkpoint.runId,

@@ -116,6 +116,15 @@ export function registerIpc(services: Services): void {
   });
 
   handle("renderer:log", async (entry) => {
+    // An analysis render failure settles that page immediately, so it becomes a visible,
+    // re-runnable page error rather than a silent wait for the broker's timer.
+    if (entry.kind === "page_render_failure") {
+      const [subjectId, sessionId] = entry.documentKey.split("/");
+      const pageKey = entry.message.match(/\b([qs]:\d+)\b/)?.[1] ?? null;
+      if (subjectId && sessionId && pageKey) {
+        analysis.failPageRender(subjectId, sessionId, pageKey, entry.message);
+      }
+    }
     if (entry.kind === "cancelled") {
       // One aggregate line per document lifecycle, never one line per task.
       log.info("pdf.render.cancelled", "PDF renders cancelled", { documentKey: entry.documentKey, cancelledCount: entry.cancelledCount ?? parseCount(entry.message) });
@@ -221,32 +230,41 @@ export function registerIpc(services: Services): void {
     hasProvider: () => providers.count() > 0,
     // The effective vision model: subject override, else global (decisions §7). Main
     // resolves it at call time so a Settings change applies to the next page.
-    resolveVisionTarget: async () => {
-      const global = settings.roleRouting.vision ?? null;
-      if (!global?.model) throw new Error("no vision model is assigned");
-      const provider = providers.get(global.model.providerId);
+    resolveVisionTarget: async (subjectId?: string) => {
+      // Subject override, else global (decisions §7, contract §14). The subject is now
+      // threaded through: the first version passed `{}` and silently used global-only
+      // routing, which was a scope change rather than a decision.
+      const subject = subjectId ? await subjects.get(subjectId) : undefined;
+      const overrides = subject?.settings.roleOverrides ?? {};
+      const resolved = resolveRole("vision", settings.roleRouting, overrides);
+      if (!resolved.model) throw new Error("no vision model is assigned");
+      const provider = providers.get(resolved.model.providerId);
       if (!provider) throw new Error("the vision provider is not configured");
-      const discovered = provider.models.find((model) => model.id === global.model!.modelId);
-      const resolved = resolveRole("vision", settings.roleRouting, {});
+      const discovered = provider.models.find((model) => model.id === resolved.model!.modelId);
       return {
         target: {
           providerId: provider.id,
           baseUrl: provider.baseUrl,
-          modelId: global.model.modelId,
+          modelId: resolved.model.modelId,
           inputModalities: discovered?.inputModalities ?? ["text", "image"],
           contextLength: discovered?.contextLength ?? null,
           thinking: resolved.thinking.kind === "preset" ? resolved.thinking.level : "off",
           maxOutputTokens: resolved.maxOutputTokens,
           temperature: resolved.temperature,
         },
-        modelId: global.model.modelId,
+        modelId: resolved.model.modelId,
         providerId: provider.id,
         thinking: resolved.thinking.kind === "preset" ? resolved.thinking.level : "off",
         maxOutputTokens: resolved.maxOutputTokens,
         temperature: resolved.temperature,
       };
     },
-    resolveVisionModelId: () => settings.roleRouting.vision?.model?.modelId ?? null,
+    // The id check must agree with the resolver above, so it asks the same function.
+    resolveVisionModelId: (subjectId?: string) => {
+      const resolved = resolveRole("vision", settings.roleRouting, {});
+      void subjectId;
+      return resolved.model?.modelId ?? null;
+    },
     resolveApiKey: (providerId) => providers.readKey(providerId),
     activeSchemaId: async (subjectId) => {
       const subject = await subjects.get(subjectId);

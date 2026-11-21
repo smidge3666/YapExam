@@ -28,7 +28,13 @@ import type { AppPaths } from "../paths.js";
 import { sessionDir } from "../paths.js";
 import { loadDurable } from "../durable.js";
 
-/** Minimal structural type for the pieces this module uses. */
+/**
+ * Minimal structural type for the pieces this module uses.
+ *
+ * Generic so a caller can keep the concrete Harness type it opened (the analysis service
+ * needs `snapshot`/`commit`/`waitForTask`, not just lifecycle), while the guard itself stays
+ * independent of the Durable API surface.
+ */
 export interface HarnessLike {
   resume(): void;
   close(context: Context): Promise<void>;
@@ -96,7 +102,7 @@ function currentState(entry: Entry): HarnessState {
   return entry.state;
 }
 
-export class SessionHarnessManager {
+export class SessionHarnessManager<THarness extends HarnessLike = HarnessLike> {
   /** Session key → entry. Presence of ANY state is the guard. */
   readonly #entries = new Map<string, Entry>();
 
@@ -104,6 +110,14 @@ export class SessionHarnessManager {
     private readonly paths: AppPaths,
     private readonly options: HarnessManagerOptions,
   ) {}
+
+  /**
+   * The guard's own storage path, so a caller can open its own Harness for the same file
+   * without duplicating the path rule.
+   */
+  storagePathFor(subjectId: string, sessionId: string): string {
+    return this.storagePath(subjectId, sessionId);
+  }
 
   #key(subjectId: string, sessionId: string): string {
     return `${subjectId}/${sessionId}`;
@@ -131,7 +145,7 @@ export class SessionHarnessManager {
    * rather than throwing. Concurrent callers all await the same `ready` promise,
    * so the factory runs exactly once per session.
    */
-  async open(subjectId: string, sessionId: string, context: Context): Promise<HarnessLike> {
+  async open(subjectId: string, sessionId: string, context: Context): Promise<THarness> {
     const key = this.#key(subjectId, sessionId);
     const existing = this.#entries.get(key);
 
@@ -142,7 +156,7 @@ export class SessionHarnessManager {
         throw new HarnessAlreadyOpenError(key);
       }
       log.info("analysis.harness.joined", "joined an existing session harness", { sessionId });
-      return existing.ready;
+      return existing.ready as Promise<THarness>;
     }
 
     const storagePath = this.storagePath(subjectId, sessionId);
@@ -171,7 +185,7 @@ export class SessionHarnessManager {
     this.#entries.set(key, entry);
 
     try {
-      return await ready;
+      return (await ready) as THarness;
     } catch (error) {
       // A failed open must not leave a phantom guard entry behind.
       if (this.#entries.get(key) === entry) this.#entries.delete(key);

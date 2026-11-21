@@ -208,10 +208,26 @@ describe("reply validation (contract §5)", () => {
   };
 
   it("accepts a valid page and numbers its observations", () => {
-    const result = validateReply(valid, { pageKey: "s:01", slot: "scheme" });
+    // The bundled prompt documents `marks.observations`; that is the shape proved here.
+    const bundledShape = {
+      sectionHeading: valid.sectionHeading,
+      confidence: valid.confidence,
+      transcript: valid.transcript,
+      figures: valid.figures,
+      blocks: valid.blocks.map((block) => ({
+        number: block.number,
+        box: block.box,
+        children: block.children,
+        stimulusRefs: block.stimulusRefs,
+        figureRefs: block.figureRefs,
+        marks: { observations: block.observations },
+      })),
+    };
+    const result = validateReply(bundledShape, { pageKey: "s:01", slot: "scheme" });
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.value.blocks[0]!.observations[0]!.observationId).toBe("obs:s:01:1");
+      expect(result.value.blocks[0]!.observations[0]!.value).toBe(2);
       expect(result.value.confidence).toBe(0.9);
     }
   });

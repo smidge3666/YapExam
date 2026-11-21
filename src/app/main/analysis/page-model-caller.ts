@@ -36,7 +36,24 @@ export interface PageCallInput {
   /** Which slot this page belongs to — used for prompt framing only, never for lookup. */
   readonly slot: "question" | "scheme";
   readonly pageNumber: number;
+  /**
+   * Task cancellation, from Durable (`runtime.signal`). Distinct from the per-call
+   * deadline below: this means "the run was stopped", the deadline means "the provider did
+   * not answer in time". They are different events and are reported differently.
+   */
   readonly signal: AbortSignal;
+  /** The configured hard per-call limit (contract §6 `timeoutMs`). */
+  readonly timeoutMs: number;
+  /** The configured slow-call warning threshold (contract §6 `slowEndpointWarnMs`). */
+  readonly slowWarnMs: number;
+  /**
+   * Called once if the call is still pending at `slowWarnMs`.
+   *
+   * A warning that only fires after a call *finishes* tells the user nothing while they are
+   * waiting, which is when it matters, so this is driven by a live timer rather than by the
+   * reply.
+   */
+  readonly onSlow?: (elapsedMs: number) => void;
 }
 
 /** What one call returns. The raw text is validated by `page-validation.ts`. */
@@ -57,6 +74,12 @@ export interface PageCallResult {
   readonly status: number | null;
   /** `Retry-After` in milliseconds when the server sent one. Never invented. */
   readonly retryAfterMs: number | null;
+  /**
+   * True when the configured deadline ended this call, as distinct from the run being
+   * stopped. The task uses this to classify the failure as `timeout` rather than a
+   * user-initiated stop.
+   */
+  readonly timedOut: boolean;
 }
 
 /** The effective, resolved role model. Built by the caller, never hardcoded here. */
@@ -139,6 +162,32 @@ export function createPageModelCaller(resolveKey: ApiKeyResolver): PageModelCall
       let status: number | null = null;
       let retryAfterMs: number | null = null;
 
+      // --- the deadline and the live slow warning --------------------------------
+      //
+      // The caller is given one signal that aborts when EITHER its own task signal aborts
+      // (the run was stopped) or the configured deadline elapses. `timedOut` is what lets
+      // the task distinguish the two afterwards, because both otherwise look like "aborted".
+      const deadline = new AbortController();
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        deadline.abort(new Error("the model call exceeded the configured time limit"));
+      }, input.timeoutMs);
+
+      const slowTimer = input.onSlow
+        ? setTimeout(
+            // Elapsed must be measured on the SAME clock as `started`; mixing
+            // `performance.now()` with `Date.now()` here reported an epoch timestamp.
+            () => input.onSlow!(Math.round(performance.now() - started)),
+            input.slowWarnMs,
+          )
+        : null;
+
+      const forwardAbort = (): void => deadline.abort(input.signal.reason);
+      if (input.signal.aborted) forwardAbort();
+      else input.signal.addEventListener("abort", forwardAbort, { once: true });
+
+      try {
       const result = await models.completeSimple(
         model,
         {
@@ -160,7 +209,7 @@ export function createPageModelCaller(resolveKey: ApiKeyResolver): PageModelCall
         {
           maxTokens: model.maxTokens,
           maxRetries: 0,
-          signal: input.signal,
+          signal: deadline.signal,
           // The thinking level comes from the resolved role, never from this module.
           ...(target.thinking === "" || target.thinking === "off"
             ? {}
@@ -198,7 +247,15 @@ export function createPageModelCaller(resolveKey: ApiKeyResolver): PageModelCall
         latencyMs: Math.round(performance.now() - started),
         status,
         retryAfterMs,
-      };
+        timedOut,
+      } as PageCallResult;
+      } finally {
+        // Timers are cleared on every path: a leaked warning timer would fire into a
+        // later page and report a slow call that no longer exists.
+        clearTimeout(timer);
+        if (slowTimer !== null) clearTimeout(slowTimer);
+        input.signal.removeEventListener("abort", forwardAbort);
+      }
     },
   };
 }
@@ -215,7 +272,12 @@ export function createFakeModelCaller(
 ): PageModelCaller {
   return {
     async call(_target, input) {
+      // The fake honours the same contract as the real caller, so a test of the slow-warning
+      // path exercises the product's timing rather than a mock that never warns.
       const produced = reply(input);
+      if (input.onSlow && (produced.latencyMs ?? 1) >= input.slowWarnMs) {
+        input.onSlow(produced.latencyMs ?? 1);
+      }
       if (produced.failure) return produced.failure;
       return {
         text: produced.text,
@@ -225,6 +287,7 @@ export function createFakeModelCaller(
         latencyMs: produced.latencyMs ?? 1,
         status: 200,
         retryAfterMs: null,
+        timedOut: false,
       };
     },
   };

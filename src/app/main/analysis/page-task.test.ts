@@ -11,6 +11,7 @@ import {
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { ANALYSIS_CONFIG } from "./analysis-config.js";
 import { AnalysisManifestDoc, PageAnalysisDoc, RunStateDocToken } from "./analysis-docs.js";
+import { pageDocKey } from "./run-manifest.js";
 import { BitmapBroker, type BitmapRequest } from "./bitmap-broker.js";
 import { AnalyzePageTask, __resetInvocationCachesForTest, type PageTaskDeps, type PageLogEvent } from "./page-task.js";
 import { decideApproach } from "./page-routing.js";
@@ -107,6 +108,7 @@ export async function openFixture(options?: {
   const deps: PageTaskDeps = {
     config: {
       renderLongEdgePx: ANALYSIS_CONFIG.renderLongEdgePx,
+      timeoutMs: ANALYSIS_CONFIG.timeoutMs,
       retryCap: ANALYSIS_CONFIG.retryCap,
       backoffBaseMs: ANALYSIS_CONFIG.backoffBaseMs,
       backoffMaxMs: ANALYSIS_CONFIG.backoffMaxMs,
@@ -233,7 +235,7 @@ describe("one Durable Task per page commits an immutable PageAnalysis", () => {
     try {
       await runPage(fixture, { runId: "run-1", pageKey: "s:01", slot: "scheme", pageNumber: 1 });
 
-      const page = await fixture.harness.snapshot(PageAnalysisDoc, "s:01", ctx);
+      const page = await fixture.harness.snapshot(PageAnalysisDoc, pageDocKey("run-1", "s:01"), ctx);
       expect(page).toBeDefined();
       expect(page!.status).toBe("committed");
       expect(page!.pageKey).toBe("s:01");
@@ -281,22 +283,27 @@ describe("one Durable Task per page commits an immutable PageAnalysis", () => {
     }
   });
 
-  it("a committed page is never rewritten by a second run (history is kept by run id)", async () => {
+  it("a second run writes its own address and cannot erase the first run's page", async () => {
     __resetInvocationCachesForTest();
     const fixture = await openFixture({ replies: [schemeReply(), questionReply()] });
     try {
       await runPage(fixture, { runId: "run-1", pageKey: "s:01", slot: "scheme", pageNumber: 1 });
-      const first = await fixture.harness.snapshot(PageAnalysisDoc, "s:01", ctx);
+      const first = await fixture.harness.snapshot(PageAnalysisDoc, pageDocKey("run-1", "s:01"), ctx);
 
       await runPage(fixture, { runId: "run-2", pageKey: "s:01", slot: "scheme", pageNumber: 1 });
-      const second = await fixture.harness.snapshot(PageAnalysisDoc, "s:01", ctx);
+      const second = await fixture.harness.snapshot(PageAnalysisDoc, pageDocKey("run-2", "s:01"), ctx);
 
       expect(first!.runId).toBe("run-1");
       expect(second!.runId).toBe("run-2");
-      expect(second!.committedAt).toBe(first!.committedAt); // same injected clock
-      // Documents are address-keyed, so the newer run replaces the value at that
-      // address; the manifest (not the page) is what lists previous runs (§2.3).
+
+      // The addresses differ, so run 2 cannot erase run 1's evidence (review finding 3).
+      // Both records exist and keep their own transcript.
       expect(second!.transcript).not.toBe(first!.transcript);
+
+      // Re-reading run 1 after run 2 committed still returns run 1's page, unchanged.
+      const firstAgain = await fixture.harness.snapshot(PageAnalysisDoc, pageDocKey("run-1", "s:01"), ctx);
+      expect(firstAgain!.runId).toBe("run-1");
+      expect(firstAgain!.transcript).toBe(first!.transcript);
     } finally {
       await fixture.close();
     }
@@ -346,7 +353,7 @@ describe("shared page shape: the digital producer feeds the same document", () =
     const fixture = await openFixture({ textRuns: 120 });
     try {
       await runPage(fixture, { runId: "run-1", pageKey: "s:02", slot: "scheme", pageNumber: 2 });
-      const page = await fixture.harness.snapshot(PageAnalysisDoc, "s:02", ctx);
+      const page = await fixture.harness.snapshot(PageAnalysisDoc, pageDocKey("run-1", "s:02"), ctx);
       // Vision produced it because no digital producer exists yet, and the evidence
       // records the real text-run count so the report can show it.
       expect(page!.producer).toBe("vision");

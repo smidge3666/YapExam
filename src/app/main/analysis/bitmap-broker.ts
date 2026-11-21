@@ -56,6 +56,14 @@ export interface PageBitmap {
 /** A pending request main is waiting on. */
 interface PendingRequest {
   readonly request: BitmapRequest;
+  /**
+   * The renderer that was asked, when main knows it.
+   *
+   * The review asked for replies to be bound to the requesting renderer: a bitmap from a
+   * different `webContents` is refused rather than accepted because it happened to name the
+   * right page. `null` means "any sender" and is used only by local tests.
+   */
+  readonly senderId: number | null;
   readonly resolve: (bitmap: PageBitmap) => void;
   readonly reject: (error: Error) => void;
   readonly timer: ReturnType<typeof setTimeout>;
@@ -96,7 +104,7 @@ export class BitmapBroker {
    * Refuses rather than queues when another page is already in flight: a queue would
    * hide the fact that concurrency is 1 by design.
    */
-  async request(request: BitmapRequest): Promise<PageBitmap> {
+  async request(request: BitmapRequest, senderId: number | null = null): Promise<PageBitmap> {
     if (await this.options.isCommitted(request.runId, request.pageKey)) {
       throw new BitmapRejected("already_committed", "page is already committed");
     }
@@ -116,7 +124,7 @@ export class BitmapBroker {
           reject(new BitmapRejected("unknown_page", "the renderer did not supply this page in time"));
         }, this.options.requestTimeoutMs);
 
-        this.#pending.set(request.pageKey, { request, resolve, reject, timer });
+        this.#pending.set(request.pageKey, { request, resolve, reject, timer, senderId });
       });
     } catch (error) {
       this.#inFlight.delete(request.pageKey);
@@ -139,12 +147,29 @@ export class BitmapBroker {
     readonly pixelHeight: number;
     readonly longEdgePx: number;
     readonly textRuns: number;
+    /** The renderer that supplied these bytes, when main knows it. */
+    readonly senderId?: number | null;
   }): Promise<BitmapAcceptance> {
     if (await this.options.isCommitted(input.runId, input.pageKey)) {
       return this.#reject(input.pageKey, "already_committed", "page is already committed");
     }
 
     if (input.bytes.byteLength > this.options.imageBytesCap) {
+      // Settle any waiting request NOW. The review found the over-cap path returning
+      // `too_large` twice and leaving the page to die on a generic request timeout, which
+      // made a correct, terminal condition look like a hung renderer.
+      const oversized = this.#pending.get(input.pageKey);
+      if (oversized) {
+        clearTimeout(oversized.timer);
+        this.#pending.delete(input.pageKey);
+        this.#inFlight.delete(input.pageKey);
+        oversized.reject(
+          new BitmapRejected(
+            "too_large",
+            `page image is ${input.bytes.byteLength} B, over the ${this.options.imageBytesCap} B cap`,
+          ),
+        );
+      }
       return this.#reject(
         input.pageKey,
         "too_large",
@@ -159,6 +184,16 @@ export class BitmapBroker {
         accepted: false,
         code: prior ?? "unknown_page",
         message: "no outstanding request for this page",
+      };
+    }
+
+    // Bind the reply to the renderer that was asked. `null` on either side means the caller
+    // is a local test with no renderer, which is not a product path.
+    if (pending.senderId !== null && input.senderId != null && pending.senderId !== input.senderId) {
+      return {
+        accepted: false,
+        code: "unknown_page",
+        message: "this page was requested from a different renderer",
       };
     }
 
@@ -178,6 +213,25 @@ export class BitmapBroker {
     });
 
     return { accepted: true, pageKey: input.pageKey, bytes: input.bytes.byteLength };
+  }
+
+  /**
+   * Settle one pending request as failed, because the renderer could not produce it.
+   *
+   * Without this the page waits for the broker's request timer and surfaces as a generic
+   * timeout, which hides the real cause. The renderer now reports its render failures
+   * (`renderer:log` kind `page_render_failure`) and this converts them into an immediate,
+   * typed page failure that the user can see and re-run.
+   */
+  failPage(pageKey: string, code: BitmapRejectionCode, reason: string): boolean {
+    const pending = this.#pending.get(pageKey);
+    if (!pending) return false;
+    clearTimeout(pending.timer);
+    this.#pending.delete(pageKey);
+    this.#inFlight.delete(pageKey);
+    this.#rejections.set(pageKey, code);
+    pending.reject(new BitmapRejected(code, reason));
+    return true;
   }
 
   /** Abandon every pending request; used when a run stops. */

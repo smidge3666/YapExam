@@ -118,8 +118,14 @@ export function classifyModelFailure(input: {
   readonly errorMessage: string | null;
   readonly thrown: unknown;
   readonly aborted: boolean;
+  /** The caller's own deadline ended the call (distinct from a stopped run). */
+  readonly timedOut?: boolean;
   readonly status: number | null;
 }): ClassifiedFailure {
+  // The configured deadline is the product's timeout, so it is reported as one. A plain
+  // task cancellation is the user stopping the run; it is also retryable in principle but
+  // is never reached because the runner stops admitting pages.
+  if (input.timedOut) return classify("timeout", input.status);
   if (input.aborted) return classify("timeout", input.status);
 
   const statusFromText = input.status ?? statusFromMessage(input.errorMessage);

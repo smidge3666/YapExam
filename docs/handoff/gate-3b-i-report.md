@@ -1,321 +1,259 @@
-# Gate 3b-i report — scanned-page (vision) path end to end
+# Gate 3b-i report — correction round (review: send back)
 
 **Date:** 2026-11-21
-**Gate:** 3b-i only. No next gate started, no paid call made.
-**Starting tip:** `9e08d643c58bd02d7b95c2cafe4680eef4396a2b`, verified with `git cat-file -t` → `commit`, and `git rev-parse HEAD` matched before the first edit.
-**Ending tip:** read `git log -1` — this report does not contain its own commit hash.
+**Gate:** 3b-i **corrections only**, answering [`review-gate-3b-i.md`](review-gate-3b-i.md).
+No Gate 3b-ii work, no UI, no paid call.
+**Starting tip:** `febdcb64fc9cf1a1615710602d6e6b92d1c75ba4`, verified with `git cat-file -t` → `commit`.
+**Ending tip:** read `git log -1`; this report contains no self-referential hash.
+
+**Paid model calls this round: 0.** Every run below used a loopback OpenAI-compatible
+endpoint or a local synthetic Task. The Sejarah diagnostic remains **deferred and not run**.
 
 ---
 
-## 1. Owner decisions, recorded before dependent code (rule 19)
+## 1. Finding 1 — the bundled prompt and the validator disagreed, and marks vanished
 
-The owner's Gate 3b-i message stated four things. Each is now in
-[`decisions.md`](decisions.md) §21 **and** reconciled in `master-spec.md` v4.8 → **v4.9**
-(§4A.20) and `docs/phase3-contract.md` (§15, §16h, §16i, §9.1, §9.2) **in the same commit
-as the code that depends on them**.
+### What was wrong (confirmed)
 
-| Owner statement | Recorded | Spec/contract change made before code |
-|---|---|---|
-| "Defer the paid Sejarah diagnostic… 0 paid calls" | §21.1 | Spec §4A.20 row 4; contract new §16i |
-| "Extract scheme marks independently, without question-paper marks as input" | §21.2 | Spec §4A.20 rows 1–2; contract new §16h, with the input enforced by the *type* of `PageCallInput` |
-| "Preserve both sources for comparison in Gate 3c" | §21.2 | Contract §16h.2/§16h.3; comparison explicitly deferred to 3c |
-| "Keep the public parser result format from contract §15" | §21.3 | Contract §15 marked normatively as the public boundary; `parseSchema()` added |
+`resources/agents/vision.md` documented `blocks[].marks.observations`; `page-validation.ts`
+read `blocks[].observations` and treated absence as "no marks". A printed `2` and a
+printed-but-unreadable `null` both validated as `ok: true` with **zero** observations. The
+prompt also named a role (`selection`) that is not a stored role, and said nothing about how a
+blank page differs from a delivery failure.
 
-**Conflict that had to be reconciled, not silently resolved.** `decisions.md` §9 said *"the
-question paper's marks may be passed as read-only context to scheme analysis"*, and
-`docs/pdf-initialization.md` recommended a "question-first index" passed to scheme analysis.
-Both contradict the owner's instruction. §9 and the recommendation are **withdrawn for
-Phase 3** in the spec (§4A.20) and in decisions.md §21.2, with the reasoning recorded: if one
-source informs the other, a disagreement between them can no longer be measured, which is
-exactly what Gate 3c needs to compare.
+### Fix
 
----
+- **The prompt is now the wire contract**, and it is explicit: the four stored roles with
+  what each is for, which fields are required, which may be omitted, `value: null` for a
+  printed-but-unreadable mark, and a distinct **blank-page object**.
+- The validator accepts that shape **and** the older bare form, so a saved or user-edited
+  prompt cannot silently lose marks again. A present-but-wrong-shaped `marks` value is an
+  error, never "no marks".
+- A **blank page** (empty transcript + empty blocks + low confidence) commits as a page with
+  no content. An empty body, `null` or `{}` remains a **delivery failure** (owner §19.3).
+  They are now different events in code and in the prompt.
 
-## 2. What was built
+### Proof — `prompt-validator-contract.test.ts` (12 tests)
 
-Gate 3b-i ships the vision producer only (owner §19.1). Twelve new modules:
+The test **reads the JSON example out of `resources/agents/vision.md`** and validates a
+realistic instance of it, so a future prompt edit that changes the shape fails the suite.
 
-**`src/app/main/analysis/`**
-
-| File | Responsibility |
+| Case | Result |
 |---|---|
-| `analysis-docs.ts` | The three Durable Documents, with explicit `scope`/`history`/`fork`/`initial`/`checkpointWhen` (see §3) |
-| `page-task.ts` | `AnalyzePageTask`: one task per page, phases `pick → call → validate → commit` |
-| `page-validation.ts` | Strict ordered reply validation and the shared host normaliser; the three failure classes |
-| `page-errors.ts` | The §16 taxonomy: code assignment, retryability, fixed safe messages |
-| `page-model-caller.ts` | The one model-call seam; the only `pi-ai` chat call site |
-| `bitmap-broker.ts` | Per-page bitmap handoff, cap enforcement, one-in-flight, committed-page refusal |
-| `page-routing.ts` | `digitalTextRunMin` routing, with the not-built digital path recorded as a reason |
-| `page-range.ts` | Pure range parsing/validation (empty and out-of-range rejected, never clamped) |
-| `run-manifest.ts` | Staleness (one definition), run ids, page keys |
-| `analysis-host.ts` | Per-conversation host registration (see §3.4 for why) |
-| `analysis-runner.ts` | Sequential admission, counters, stop/resume, re-run bookkeeping |
-| `session-analysis.ts` | One Harness per session, the runner, the broker, bitmap submission |
-| `analysis-ipc.ts` | 7 invoke channels, validation, toasts + logs, deletion ordering |
-| `analysis-prompt.ts`, `analysis-blocking.ts` | Prompt entry point; block reasons and their rule-14 pairing |
+| Prompt documents `marks.observations`, and every role it names is a stored role | pass |
+| Scheme page in the prompt's shape keeps `maximum` = 2 | pass |
+| Question page keeps `question_allocation` = 2 | pass |
+| Criteria and maximum stay separate, never summed (`[1,1,2]`) | pass |
+| Scheme page with criteria and no printed maximum invents nothing | pass |
+| Printed mark with `value: null` → `null_mark_value`, retryable | pass |
+| Scheme page with marks and no anchors is **flagged**, not failed | pass |
+| The older bare `observations` shape still validates | pass |
+| Wrong-shaped `marks` → `malformed_output`, not "no marks" | pass |
+| Blank-page object commits with no content | pass |
+| Empty transcript **with** blocks is contradictory → rejected | pass |
+| `""`, `"null"`, `"{}"` never reach validation: `empty_model_result` | pass |
 
-**`src/app/renderer/`**
+---
 
-| File | Responsibility |
+## 2. Finding 2 — the deadline was declared but never connected; the warning came too late
+
+### What was wrong (confirmed)
+
+`analysis-config.ts` declared `timeoutMs: 60_000`, but `page-task.ts` passed only Durable's
+cancellation signal and `page-model-caller.ts` started no deadline. The slow warning was
+emitted **after** a call finished, which is the one moment it is useless. Separately, the
+over-cap path returned `too_large` twice and left the page to die on a generic request timeout.
+
+### Fix
+
+- The caller now owns a **per-call deadline** from `timeoutMs`, forwarded as one abort signal
+  that fires on **either** task cancellation or the deadline. A new `timedOut` flag records
+  which one, so a stopped run is not misreported as a timeout.
+- The slow warning is a **live timer**: `onSlow(elapsedMs)` fires while the call is still
+  pending. Timers are cleared in a `finally`, so no warning leaks into a later page.
+- `BitmapBroker.accept` now **settles** the waiting request when bytes exceed the cap, so an
+  over-cap page is an immediate terminal `image_too_large` instead of a stall. The renderer
+  does exactly one 1024 px re-render and then stops (`reason: "fallback_after_cap"`).
+
+### Proof — `page-deadline.test.ts` (4) and `bitmap-broker.test.ts` (7)
+
+Measured with short thresholds at the real seam, so nothing waits out 60 s:
+
+| Case | Measured |
 |---|---|
-| `analysis-rasteriser.ts` | Separate PDF.js instance, one page at a time, `showText` count, nothing retained |
-| `analysis-bridge.ts` | Answers `analysis:requestPage`, submits bytes + digest, exactly one over-cap re-render |
-| `analysis-renderer-config.ts` | The two values the renderer needs, mirrored (not the whole config) |
-
-Modified: `src/shared/analysis.ts` (new, vocabulary), `src/shared/ipc.ts` (7 invoke + 1 push),
-`src/app/preload/index.ts` (one subscriber), `src/app/main/ipc-handlers.ts` (registration,
-close-before-delete for session **and** subject), `src/app/renderer/ui/App.tsx` (bridge mount),
-`src/app/main/analysis/analysis-config.ts` (one added value), `schema-parser.ts` (§15 boundary).
-
----
-
-## 3. Design points that were forced by measurement, not chosen
-
-### 3.1 The three Documents declare what the package allows
-
-| Document | Scope | Declarations | Why |
-|---|---|---|---|
-| `PageAnalysisDoc` | session, family keyed by `pageKey` | `initial(seed)`, `checkpointWhen: () => true` | A committed page is never mutated; `history`/`fork` are `never` for session scope in the installed types |
-| `RunStateDocToken` | conversation | `history: "latest"`, `fork: "initial"`, `checkpointWhen: deltas >= 64` | A status projection is never rewound; a fork must not inherit "running" |
-| `AnalysisManifestDoc` | session | `initial()`, `checkpointWhen: () => true` | Rewritten rarely, always whole |
-
-`QuestionUnit` is **not** declared: stitching is Gate 3c, and declaring a document nothing
-writes would be scaffolding a later gate.
-
-### 3.2 A discriminated-union checkpoint was required, and the failure was real
-
-The first `PageTaskState` was one interface with `phase: "pick" | "call" | …`. Every phase
-handler then saw its checkpoint narrowed to `never` (24 `TS2339` errors). The per-phase union
-is load-bearing for `defineTask`, not stylistic, and is commented as such.
-
-### 3.3 `JsonObject` and readonly arrays
-
-Durable documents are `JsonObject`, whose index signature admits `JsonValue[]` but not
-`readonly T[]`. The read-side shared types keep `readonly` (consumers must not mutate committed
-data); the store shape is a separate mirror, copied at commit (`toBlockDocs`/`toFigureDocs`)
-and read back (`fromBlockDocs`/`fromFigureDocs`). Weakening the read-side types to satisfy
-storage would have been the wrong trade.
-
-### 3.4 `HarnessOptions.settings` cannot carry host dependencies — measured
-
-Registering the page task's dependencies under `settings: { analysis: deps }` produced a real
-fault in the first end-to-end test:
-
-```
-{"status":"faulted","error":{"message":"analysis dependencies are not attached to the Harness settings"}}
-```
-
-`resolveSettings()` in the installed package projects a **fixed** set of fields; unknown keys
-are dropped. Dependencies are therefore registered **per conversation** in
-`analysis-host.ts`, which also avoids a module singleton letting two open sessions share one
-model caller or key resolver. This is written down because it is the kind of thing that gets
-"rediscovered" as a mystery.
-
-### 3.5 `onResponse` does not fire for error replies — measured
-
-Probing pi-ai with a loopback server: a 401 and a 429 both fired **nothing** through
-`onResponse`, and the transport status is only visible in `errorMessage` as `"401: {...}"`.
-The status is now observed in the `fetch` hook instead, so 429's `Retry-After` is available for
-backoff. Measured directly:
-
-```
-$ node tmp/3bi-scratch/status-probe.mjs
-onResponse fired: [] stop: error err: "401: {...}"
-$ node tmp/3bi-scratch/status-probe2.mjs
-fetch hook: [{"status":429,"retryAfter":"2"}] stop: error err: "429: {...}"
-```
-
-The provider's body is used only to pick a **code**, then discarded: `classifyModelFailure`
-never copies provider text into a stored message (asserted in
-`page-path-rules.test.ts`, "never copies provider text into the stored message").
-
-### 3.6 Streaming is required by the adapter
-
-A non-streaming JSON body makes pi-ai report `"Stream ended without finish_reason"`. The
-loopback fakes stream SSE for that reason. That phrase is classified as
-`empty_model_result` — a delivery failure, not a page with no content (owner §19.3).
+| Stalled response, `timeoutMs = 400` | ended at **421 ms**, `timedOut: true` |
+| Task cancellation with a 30 s deadline | `timedOut: false` — reported as a stop, not a timeout |
+| Slow warning, `slowWarnMs = 200`, reply after 1 200 ms | warned **once at ~300 ms**, strictly before the reply |
+| Fast call with a 5 s warning threshold | **0** warnings, no leaked timer |
+| Oversized first render | `too_large` returned and the page settled in **< 1 s**, not 5 s |
+| Oversized second (fallback) render | refused again, page settled, **no third attempt** |
+| Fallback render that fits | accepted at 1024 px |
 
 ---
 
-## 4. Validation
+## 3. Finding 3 — a later run could erase an earlier one; mid-call recovery was not demonstrated
 
-```
-$ npm test                     → Test Files 15 passed (15), Tests 241 passed (241)
-$ npm run typecheck            → tsc node + tsc web, exit 0 (no output)
-$ npm run build                → exit 0; pdf-assets copied to out/renderer/pdf-assets
-$ node scripts/smoke.mjs       → 22/22 checks passed
-$ npm run test:phase2          → 17/17 checks passed
-```
+### What was wrong (confirmed)
 
-Baseline was **136/136** unit at `9e08d64`; this gate adds **105** tests (nine existing files
-untouched, five new). Per file:
+Success and failure both wrote to a family keyed only by `pageKey`, and the manifest kept
+prior run **ids** but not their pages. A single-page retry promoted itself to the current run
+and reset the paper's counters. The old "cache was lost mid-flight" test cleared the cache
+**after** the task had already settled, so it proved nothing about mid-call recovery.
 
-| File | Tests | Covers |
-|---|---:|---|
-| `page-task.test.ts` | 7 | Task commits page + counters; provenance; digital routing as a recorded reason; range parse |
-| `page-path.test.ts` | 25 | Retries, both guardrails, 401/429/5xx, slow warning, low confidence, cap, concurrency, kill/resume, single-page retry, independent extraction, §19.2 re-check |
-| `page-model-seam.test.ts` | 6 | The **real** pi-ai path against loopback: auth header, image part, usage, cost null, 401, 429, abort, missing credential, and a full page commit |
-| `page-path-rules.test.ts` | 56 | Parser §15 boundary, staleness matrix, reply classes, validation, zero-anchor, taxonomy, `Retry-After`, range matrix |
-| `analysis-runner.test.ts` | 6 | Sequence, range selection, failures, stop/resume, single-run refusal, re-run bookkeeping |
-| `session-lifecycle.test.ts` | 5 | Close-before-delete, no-op close, duplicate open, invalid ID, 20 cycles |
+### Fix
 
-**Smoke teardown flake, reported as it happened.** One smoke run printed all 22 PASS lines and
-then threw `ENOTEMPTY: rmdir '/tmp/spm-smoke-…'` from its own cleanup. Three consecutive reruns
-passed 22/22 with no error. This is the pre-existing teardown race already recorded in the
-gate plan, **not** attributable to this gate's changes; it was not "fixed" because it is not
-mine and the cause is in the script's temp-dir removal, not the product.
+- Pages are stored at a **run-scoped address** `<runId>/<pageKey>` (`pageDocKey`). A later
+  run cannot overwrite earlier evidence. Readers resolve the current run first, then older
+  runs in `previous`.
+- A single-page retry **reuses the current run** and sets `preserveRunTotals`, so the paper's
+  totals and every other result survive.
+- The runner **joins a live persisted task** for the same run/page instead of admitting a
+  duplicate (scope stated honestly in code: `inspect()` lists live work; a task that settled
+  faulted before the crash is re-admitted and logged).
+- The misleading test is **renamed and rewritten** to say what it checks (a committed page is
+  durable across a cache clear), and real kill tests now cover both points.
 
----
+### Proof — both kill points on the shipped path (real Electron, loopback, 50-page range)
 
-## 5. Real-Electron end-to-end runs (0 paid calls)
-
-All runs used the built app (`out/main/index.mjs`), a real `question://` PDF, the real renderer
-rasteriser, the real page Task over real SQLite, and a **loopback** OpenAI-compatible server.
-
-### 5.1 A full paper, 42 selected pages
-
-| Measure | Result |
-|---|---|
-| Selected | question `1-2` + all 40 scheme pages = **42** |
-| Committed | **42 / 42** |
-| Failed | **0** |
-| Model calls (endpoint count) | **42** — one per page, no retries |
-| First page transcript | `1(a) <b>dua</b> jenis sel.` with `maximum` = 2 |
-| Key in log | **absent** (`KEY_LEAK false`) |
-| Request body size | 46 636–49 724 B per call (image included) |
-
-The endpoint recorded exactly one `/models` discovery call and one `/chat/completions` per page.
-
-### 5.2 SIGKILL mid-run, then reopen (the requirement's substance)
-
-| Run | Committed before kill | Calls before kill | New calls after resume | Finished pages re-sent |
+| Kill point | Committed before kill | Calls received | New calls on resume | Total for 50 pages |
 |---|---:|---:|---:|---:|
-| A | 17 of 46 | 17 | **29** (= 46 − 17) | **0** |
-| B | 20 of 46 | 20 | **26** (= 46 − 20) | **0** |
+| **Mid-call**, request **confirmed in flight** (server holds the reply) | 10 | 11 | **40** (= 50−10) | **51** |
+| **Between pages**, nothing in flight | 12 | 12 | **38** (= 50−12) | **50** |
 
-Reproduced twice with different kill points. The resumed run's `pagesDone` reached 46/46 and
-status `complete`. Run C (killed after the run had already finished, 46/46) started a **new**
-run and correctly paid 46 — a finished run is not a resume, and that difference is now recorded
-in the run-id logic rather than assumed.
+Run id after resume in both cases is the **same** run id, `status: complete`, `pagesDone:
+50/50`, `pagesFailed: 0`. The mid-call case pays for exactly **one** extra call — the page
+whose reply died with the process — which is the contract §3.2 ceiling, reported as measured,
+not as exactly-once.
 
-### 5.3 Two product defects these runs found and fixed
-
-1. **A rate limiter throttled honest work.** With 30 bitmap submissions per 10 s, the 42-page
-   loopback run stalled at page 30: submissions arrive faster than that window allows, and the
-   refusal is invisible to the page Task. Removed rather than tuned, because `BitmapBroker`
-   already admits one page at a time, so submissions are bounded by pages analysed. Recorded in
-   contract §9.2 so the idea is not re-added as an untried improvement.
-2. **`analysis:state` said `not_started` for a crashed run** whose SQLite file held 35 committed
-   pages, because it only read an already-open Harness. Reading now opens the store
-   (`ensureOpenForRead`), and a later `analysis:start` **replaces** the read-only host rather
-   than reusing its deliberately-failing dependencies.
+`page-task.test.ts` also proves a second run writes its own address and leaves the first run's
+page unchanged.
 
 ---
 
-## 6. Behaviour verified against the contract, with numbers
+## 4. Finding 4 — the product bypassed the Gate 3a lifecycle guard and never attached the log
 
-| Requirement | Evidence |
+### What was wrong (confirmed)
+
+`SessionAnalysisService.open()` awaited storage and the Harness **before** setting its map
+entry. Reproduced: two overlapping opens both returned `opened: true` with one handle tracked.
+Close did not join the 3a shared shutdown, and no product path called `openSessionLog`.
+
+### Fix
+
+- The service now **delegates lifecycle to the reviewed `SessionHarnessManager`**: one shared
+  open operation, one shared shutdown joined by late arrivals, a failed close that keeps
+  refusing, and `closeForDeletion` refusing while a handle may be live.
+- `open()` additionally **claims its slot synchronously before any await**, so a second caller
+  learns "already opening" instead of reporting a second open. The claim is rolled back if
+  opening throws.
+- The **private session log is attached per session** and **drained** before storage is
+  released, in both `close()` and `closeForDeletion()`.
+- Durable faults already reach `onReport` → a `harness_fault` log line; the IPC layer pairs it
+  with a toast (rule 14).
+
+### Proof — `session-lifecycle.test.ts` (9 tests)
+
+| Case | Result |
 |---|---|
-| One Task per page; finished pages never re-sent | §5.2 tables: 29 and 26 new calls for 46 pages; `attempts: 1` on every committed page |
-| Retry cap then a visible failure, never a guess | `page-path.test.ts`: malformed → retry → `empty_model_result` at attempt 2; null mark → 3 attempts (cap 2) → `null_mark_value` |
-| `empty_model_result` is terminal | empty body → 1 call; `"null"` → 1 call; `{}` → 1 call, all `failed` |
-| Null mark rule applies to **both** slots | scheme and question cases both `null_mark_value` |
-| `zero_anchor_scheme` commits, does not fail | scheme page with marks + no anchors: `status: committed`, flag present, log line present; question slot not flagged |
-| 401 no retry | 1 call, `unauthorized` |
-| 5xx retried with backoff | 3 attempts, sleeps `[2000, 4000]` |
-| 40 s warning, no failure | `analysis.model.slow` logged, page committed |
-| Low confidence commits | `low_confidence` flag, 1 attempt |
-| Image cap | broker refuses 11 B against a 10 B cap; page settles `image_too_large`/`page_failed`, 1 attempt |
-| Already-committed page refused | `already_committed` before any model call |
-| One in flight | second request rejects `busy` while the first is pending |
-| Range: outside pages never requested | selected `5-6` on a 29-page paper: requests were exactly `q:05`, `q:06`; `q:01`/`q:03` never created |
-| Range validation | 11-case matrix + order/duplicate normalisation (`"7, 5-6, 5"` → `[5,6,7]`) |
-| Independent scheme extraction | `PageCallInput` keys are exactly `["image","pageNumber","promptText","signal","slot"]`; question/both-slot test shows `question_allocation` vs `criterion`+`maximum` stored separately, with disjoint observation ids |
-| Staleness, one definition | matrix: identical → not stale; replaced/removed PDF → stale; range change → stale; schema/prompt edits absent by design; byte-identical replacement **not** stale (recorded assumption) |
-| §19.2 re-check on the page Task | unregistered definition refuses admission and leaves no task; checkpoint carries identity only (no bitmap/reply); a faulted task reaches `onReport` |
-| Delete safety | real SQLite: open → `closeForDeletion` → `rm -rf` with **no EBUSY on this host**; 20 open/close cycles leave only `session.sqlite*` |
-| Toast + log per refusal | loopback app run: 2 refusals produced exactly **2 toasts** and 2 analysis log lines (the duplicate-toast bug was found and fixed) |
-| Key never logged | loopback runs: `KEY_LEAK false`; `sk-` absent from `main.log` |
+| **Two overlapping opens** (`Promise.all`) | exactly **one** reports `opened: true`, `openCount` = 1 |
+| Three overlapping opens + two overlapping closes | one open, both closes settle, `openCount` = 0 |
+| Duplicate open after completion | returns the existing session |
+| Open, close, then `rm -rf` the directory | no EBUSY on this host |
+| Delete during a live session | stops the run, then removes the directory |
+| **Session log attached, scoped, drained** | every line carries this `sid`/`sub`; the file ends with a newline and every line parses |
+| 20 open/close cycles | only `agent-log.jsonl` + `session.sqlite` remain — no lock or journal |
+| Invalid ID | rejected before any filesystem join |
+| Close for a never-opened session | no-op |
 
 ---
 
-## 7. What this gate did **NOT** do
+## 5. Finding 5 — product checks that existed only as helpers or were disconnected
 
-**No paid model calls (0 of 0 permitted).** The Sejarah three-call medium/low diagnostic is
-**deferred, not run** (owner §21.1). Consequences, stated plainly:
+| Item | Before | Now | Proof |
+|---|---|---|---|
+| `computeStaleness` | unit-tested helper, no product caller | computed on every `analysis:state` read from the live files; `stale` overrides the stored status | `session-staleness.test.ts` (6) |
+| Staleness triggers | — | replaced/removed PDF and changed range are stale; a schema edit is **not** a reason the product can produce | same file |
+| Per-subject overrides | `{}` passed to `resolveRole`, global-only | the subject is threaded through to `resolveVisionTarget(subjectId)` and `resolveVisionModelId(subjectId)` | code path + typecheck; **not** covered by a live call (see §7) |
+| IPC request validation | shared type only | `validateStartRequest` and `isValidBitmapRequest` run before any ID reaches a path | `analysis-request-validation.test.ts` (13) |
+| Bitmap reply binding | any sender accepted | the request records the asked `webContents` id; a reply from another renderer is refused | `bitmap-broker.test.ts` |
+| Page range trust | renderer-declared count | count is runtime-validated (1..10 000) and the range must parse inside it | `analysis-request-validation.test.ts` |
 
-- The **60 s timeout is not validated.** No test waits out a real 60 s call; the timeout path is
-  exercised by an aborted signal and by classification unit tests only.
-- **Provider image behaviour is not validated.** The 3 000 000 B cap is enforced locally and
-  tested locally; whether the owner's provider accepts any size is **unknown**.
-- **Real-paper accuracy is not measured.** Every reply in this gate was synthetic. No statement
-  here about marks, bold recall or boxes on the owner's papers is evidence of quality.
+`session-staleness.test.ts` commits a manifest through the real guard-held Harness, then
+changes files on disk:
 
-**Not built (later gates, per owner §19.1 and §21.4):**
-- Digital/native producer, native bold/underline extraction (3b-ii).
-- Cross-page stitching, `QuestionUnit`, pairing, drift, printed-total checks (3c).
-- `analysis:progress` push, `analysis:estimate`, `analysis:rerun`, `analysis:unit`,
-  `session:removePdf`, `session:sha256` (3c/4). Contract §9.1 states the channel count is
-  therefore **provisional** in this gate.
-- Session screen, explorer icon, overlay, and every analysis-specific i18n key (Step 4).
-- The pre-analysis confirm dialog (Step 4). Analysis currently starts from `analysis:start`;
-  the dialog is the UI that will call it.
-
-**Not verified:**
-- **Windows file locking / EBUSY.** Linux only; said so in §6.
-- Whole-paper real analysis on the owner's papers, and therefore any timing or cost claim.
-- `<u>` recall on either path (unchanged from Gate 1: unmeasured).
-- The packaged app's delivery of `resources/agents/vision.md` and the schemas. The run used the
-  dev resources directory. This was a Gate 3a release blocker and **remains one**.
-- Memory inside the real pipeline. The rasteriser is measured in isolation (contract §20);
-  analysis plus the open viewer together is a Gate 5 item.
+| Case | Result |
+|---|---|
+| No run recorded | not stale |
+| Recorded run, files unchanged | not stale |
+| Question PDF replaced | stale (`pdf_replaced_or_removed`) |
+| Scheme PDF removed | stale |
+| Range `null → "1-5"` | stale (`page_range_changed`); no schema reason exists |
+| `analysis:state` after replacement | `status: "stale"`, `stale: true`, old `runId` kept |
 
 ---
 
-## 8. Assumptions recorded
+## 6. Defects this correction round found in its own work
 
-1. **Byte-identical PDF replacement is not stale.** Re-copying identical bytes yields the same
-   sha256, so nothing the user can act on changed. Implemented in `computeStaleness` and tested.
-2. **A resume reuses the run id only when PDFs and page ranges match.** Otherwise it is a new
-   run with the previous one kept in `manifest.previous`. Verified in §5.2 (C).
-3. **`analysis:state` and `analysis:page` may open storage for reading.** Needed for a crashed
-   run's truth (§10.1) and for staleness on session open (§10.2). The read-only host throws if a
-   model call is ever attempted, so it cannot become a silent unpaid run.
-4. **The vision role is resolved per call from global routing.** `roleOverrides` is wired in the
-   resolver but the session service currently passes `{}` for overrides, because nothing in this
-   gate selects a subject's settings for the run. Gate 4 (the session screen) supplies the
-   subject context.
-5. **`retryCap: 2` means three attempts total**, matching contract §6's original pricing.
-6. **A page Task that loses its invocation cache re-enters `call`.** This is the only path that
-   may re-pay for one page, and it logs a retry rather than hiding it (rule 17).
+Reported because they were real, and because two of them would have shipped a broken pipeline:
+
+1. **The renderer bridge silently dropped concurrent page requests.** `#handle` returned
+   early when busy and swallowed render errors. Every page after the first settled
+   `page_failed` with **zero** model calls. Fixed by queueing requests and reporting failures;
+   found by the loopback end-to-end run, not by a unit test.
+2. **`#requireOpen` returned a spread copy**, so `session.selected = …` mutated a throwaway
+   object and every page looked `page_out_of_range`. Fixed by returning the real entry.
+3. **The rasteriser reported fractional `pixelWidth`** (1130.64 from the viewport). The new
+   IPC validation correctly refused it; the rasteriser now reports the integer canvas size.
 
 ---
 
-## 9. Dependencies, security, scope
+## 7. Validation
 
-- **No dependency added.** `yaml@2.8.1` was already pinned in Gate 3a. `pi-ai` and `pi-durable`
-  are used through the existing exact-pinned 1.5.2.
-- **No CSP change. No sandbox change.** `sandbox: true`, `contextIsolation: true`,
-  `nodeIntegration: false` unchanged. The renderer receives no path and no credential; the
-  bitmap crosses as an `ArrayBuffer` with a verified sha256.
-- **No hardcoded models, section names, role prompts or schema rules.** Section tags come from
-  the schema; the prompt is read from `resources/agents/vision.md` per invocation; the model is
-  resolved from role routing at call time. Numbers live in `analysis-config.ts` except the two
-  the renderer needs, which are mirrored in `analysis-renderer-config.ts` and re-validated in main.
-- **Files deleted:** one file I created in this task and then removed,
-  `src/app/main/analysis/analysis-rate-limit.ts` (see §5.3). Nothing else was deleted or moved —
-  no fixture, no paper, no reviewer file. The 5 reviewer-only items remain untracked and
-  unstaged.
+```
+$ npm test            → Test Files 20 passed (20), Tests 287 passed (287)
+$ npm run typecheck   → tsc node + tsc web, exit 0
+$ npm run build       → exit 0
+$ node scripts/smoke.mjs   → 22/22 checks passed
+$ npm run test:phase2      → 17/17 checks passed
+```
+
+Baseline was 241/241 at `febdcb6`; this round adds **46** tests across **four** new files
+(`prompt-validator-contract`, `page-deadline`, `bitmap-broker`, `session-staleness`,
+`analysis-request-validation` — five files, 46 tests).
+
+**Smoke teardown flake, reported as it happened.** One smoke invocation printed all 22 PASS
+lines and then threw `ENOTEMPTY` from its own `rm(userData)` after `SIGKILL`. Six consecutive
+reruns printed 22/22 with zero occurrences. The cause is the script's cleanup racing the
+killed Electron process, is pre-existing, and is **not** fixed here because it is not this
+gate's code.
 
 ---
 
-## 10. Recommendation
+## 8. What this round did NOT do
 
-**Built and validated locally; ready for independent review.** The vision path works end to end
-in the real app with zero paid calls, and the crash requirement is demonstrated with exact call
-counts rather than asserted. The two items that most need a reviewer's scepticism are the
-**withdrawal of decisions.md §9's read-only-context permission** (§1 — an intentional reversal of
-an earlier recorded decision, made on the owner's instruction) and the **provisional channel
-count** (§7 — building 7 of the contract's 13 invoke channels is honest but incomplete).
+- **No paid model call (0).** The Sejarah diagnostic remains deferred. The 60 s cap, the
+  provider's image behaviour and real-paper accuracy are **still unvalidated**. The deadline
+  is proven with a 400 ms threshold, which proves the mechanism, **not** that 60 s is safe at
+  the owner's configured thinking level.
+- **No Gate 3b-ii, no stitching, no pairing, no `analysis:progress`, no UI.** The channel
+  count remains **provisional**: 7 invoke + 1 push exist of the contract's 13 invoke.
+- **Per-subject overrides are wired but not exercised by a live call.** This round is capped
+  at 0 paid calls, so the override path is proven by construction and typecheck only. A
+  reviewer looking for a behavioural test of the override at the real seam will not find one
+  in this round; the honest statement is "wired, not behaviourally proven".
+- **Terminal faulted tasks are not enumerated on resume.** The installed `Harness` exposes
+  `inspect()` for live work, not a task scan; such a page is re-admitted (correct, but a
+  re-pay) and logged. Stated in code and here rather than papered over.
+- **Not re-verified: packaged delivery of `vision.md`/schemas** (still a release blocker), the
+  clean-source asset gap (still pre-existing), Windows locking, real memory, `<u>` recall.
+
+---
+
+## 9. Assessment
+
+All five blocking findings are fixed, each with a test that would fail if the defect returned,
+and the crash requirement is now demonstrated at **both** kill points on the shipped path with
+per-page call counts. Three defects in my own previous work surfaced during verification and
+are listed rather than hidden.
 
 Approval is the owner's decision; this report does not make it.

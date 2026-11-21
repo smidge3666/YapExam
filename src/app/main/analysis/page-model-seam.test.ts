@@ -22,6 +22,7 @@ import { createRegistry, Harness } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { ANALYSIS_CONFIG } from "./analysis-config.js";
 import { PageAnalysisDoc } from "./analysis-docs.js";
+import { pageDocKey } from "./run-manifest.js";
 import { createPageModelCaller, type PageModelTarget } from "./page-model-caller.js";
 
 const ctx: Context = BACKGROUND_CONTEXT;
@@ -164,6 +165,8 @@ describe("the real pi-ai call seam against 127.0.0.1", () => {
       slot: "scheme",
       pageNumber: 1,
       signal: AbortSignal.timeout(5_000),
+      timeoutMs: 60_000,
+      slowWarnMs: 40_000,
     });
 
     expect(result.stopReason).toBe("stop");
@@ -197,6 +200,8 @@ describe("the real pi-ai call seam against 127.0.0.1", () => {
       slot: "scheme",
       pageNumber: 1,
       signal: AbortSignal.timeout(5_000),
+      timeoutMs: 60_000,
+      slowWarnMs: 40_000,
     });
 
     expect(result.stopReason).toBe("error");
@@ -216,6 +221,8 @@ describe("the real pi-ai call seam against 127.0.0.1", () => {
       slot: "scheme",
       pageNumber: 1,
       signal: AbortSignal.timeout(5_000),
+      timeoutMs: 60_000,
+      slowWarnMs: 40_000,
     });
 
     expect(result.status).toBe(429);
@@ -233,6 +240,8 @@ describe("the real pi-ai call seam against 127.0.0.1", () => {
       slot: "scheme",
       pageNumber: 1,
       signal: AbortSignal.timeout(150),
+      timeoutMs: 60_000,
+      slowWarnMs: 40_000,
     });
 
     expect(result.stopReason).not.toBe("stop");
@@ -249,6 +258,8 @@ describe("the real pi-ai call seam against 127.0.0.1", () => {
       slot: "scheme",
       pageNumber: 1,
       signal: AbortSignal.timeout(5_000),
+      timeoutMs: 60_000,
+      slowWarnMs: 40_000,
     }).catch((error: unknown) => ({ thrown: error }));
 
     // Either a thrown auth error or an error stop is acceptable; a 200 with the model
@@ -291,6 +302,7 @@ describe("the page Task drives the real seam end to end", () => {
     registerPageTaskDeps(String(root.id), {
       config: {
         renderLongEdgePx: ANALYSIS_CONFIG.renderLongEdgePx,
+        timeoutMs: ANALYSIS_CONFIG.timeoutMs,
         retryCap: ANALYSIS_CONFIG.retryCap,
         backoffBaseMs: 1,
         backoffMaxMs: 2,
@@ -351,7 +363,7 @@ describe("the page Task drives the real seam end to end", () => {
       );
       await harness.waitForTask(id as never, ctx);
 
-      const page = await harness.snapshot(PageAnalysisDoc, "s:01", ctx);
+      const page = await harness.snapshot(PageAnalysisDoc, pageDocKey("seam-run", "s:01"), ctx);
       expect(page?.status).toBe("committed");
       expect(page?.transcript).toBe("SOALAN 1 <b>dua</b>");
       expect(page?.blocks[0]?.observations[0]).toMatchObject({ role: "maximum", value: 2 });

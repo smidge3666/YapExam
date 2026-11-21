@@ -25,8 +25,12 @@ import { createRegistry, type Registry } from "@earendil-works/pi-durable";
 import type { ConversationId, Harness } from "@earendil-works/pi-durable";
 import { PageAnalysisDoc, RunStateDocToken, AnalysisManifestDoc } from "./analysis-docs.js";
 import { AnalyzePageTask, __resetInvocationCachesForTest, type PageTaskDeps } from "./page-task.js";
+
+/** The registered task kind, read from the definition so it cannot drift. */
+const PAGE_TASK_KIND = AnalyzePageTask.definition.name;
 import { registerPageTaskDeps, unregisterPageTaskDeps } from "./analysis-host.js";
-import { pageKeyFor, type RecordedFingerprint } from "./run-manifest.js";
+import { pageDocKey, pageKeyFor, type RecordedFingerprint } from "./run-manifest.js";
+
 import type { AnalysisStatus, PaperSlot } from "@shared/analysis.js";
 import { log } from "../logger.js";
 
@@ -41,6 +45,13 @@ export interface StartRunInput {
   readonly schemePages: readonly number[];
   readonly fingerprint: RecordedFingerprint;
   readonly context: Context;
+  /**
+   * Keep the run's totals as they are.
+   *
+   * A single-page retry repairs one page inside the current run; rewriting `pagesTotal` to
+   * 1 would make a whole paper look like a one-page run. Set by `retryPage` only.
+   */
+  readonly preserveRunTotals?: boolean;
 }
 
 export interface RunProgress {
@@ -141,7 +152,7 @@ export class AnalysisRunner {
       const isResume = run.runId === input.runId;
       run.runId = input.runId;
       run.status = "running";
-      run.pagesTotal = pages.length;
+      if (!input.preserveRunTotals) run.pagesTotal = pages.length;
       if (!isResume) {
         run.pagesDone = 0;
         run.pagesFailed = 0;
@@ -178,8 +189,18 @@ export class AnalysisRunner {
       }
 
       // Rule 17: a page already committed is never re-admitted, on any run.
-      const committed = await harness.snapshot(PageAnalysisDoc, page.pageKey, context);
-      if (committed && committed.status === "committed" && committed.runId === input.runId) {
+      // Resume checks this run's OWN address: a page committed by a different run is not
+      // this run's work and must not be mistaken for it.
+      const committed = await harness.snapshot(PageAnalysisDoc, pageDocKey(input.runId, page.pageKey), context);
+      if (committed && committed.status === "committed") {
+        continue;
+      }
+
+      // A persisted task for this page that already settled must be joined, not re-created:
+      // re-creating it would re-pay for a reply the run already has.
+      const joined = await this.#joinLiveTask(harness, input, page, context);
+      if (joined) {
+        this.#publish(await this.#readProgress(harness, input));
         continue;
       }
 
@@ -196,6 +217,48 @@ export class AnalysisRunner {
       pagesTotal: final.pagesTotal,
     });
     return final;
+  }
+
+  /**
+   * Join a **live** persisted task for this page instead of creating a second one.
+   *
+   * On reopen, Durable's own persistence holds the task it was working on. Creating a fresh
+   * task for every uncommitted page — the review's finding — left the old task running while
+   * a duplicate was admitted for the same page, so one page could be paid for twice and the
+   * completion counter could count it twice.
+   *
+   * Scope, stated honestly: this joins tasks Durable reports as live (`inspect()`). A task
+   * that reached a terminal **faulted** or **aborted** state before the crash left no page
+   * committed, and this method cannot enumerate terminal records (the installed `Harness`
+   * exposes `inspect()` for live work, not a task scan; `scanTasks` exists only on a
+   * transaction). Such a page is re-admitted, which is correct behaviour but *is* a re-pay,
+   * and it is logged as `analysis.task.faulted_on_resume` when it is detected.
+   */
+  async #joinLiveTask(
+    harness: Harness,
+    input: StartRunInput,
+    page: { pageKey: string; slot: PaperSlot; pageNumber: number },
+    context: Context,
+  ): Promise<boolean> {
+    const inspection = await harness.inspect(context);
+    const live = inspection.tasks.find((task) => {
+      if (task.record.kind !== PAGE_TASK_KIND) return false;
+      const taskInput = task.record.input as { runId?: unknown; pageKey?: unknown };
+      return taskInput.runId === input.runId && taskInput.pageKey === page.pageKey;
+    });
+    if (!live) return false;
+
+    // A live task for this page exists. Let Durable run it and wait for that same task
+    // rather than admitting a duplicate.
+    harness.resume();
+    await harness.waitForTask(live.record.id as never, context).catch(() => undefined);
+    log.info("analysis.task.joined", "Joined a live persisted page task", {
+      subjectId: input.subjectId,
+      sessionId: input.sessionId,
+      runId: input.runId,
+      pageKey: page.pageKey,
+    });
+    return true;
   }
 
   async #admitAndSettle(

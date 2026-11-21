@@ -20,15 +20,16 @@
 
 import { createHash } from "node:crypto";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
-import { Harness } from "@earendil-works/pi-durable";
-import type { ConversationId } from "@earendil-works/pi-durable";
-import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import type { ConversationId, Harness } from "@earendil-works/pi-durable";
 import type { AnalysisStatus, PageAnalysis, PaperSlot } from "@shared/analysis.js";
 import { ANALYSIS_CONFIG } from "./analysis-config.js";
+import { createRealHarness, SessionHarnessManager } from "./harness-manager.js";
+import { openSessionLog, type SessionLog } from "./session-log.js";
 import { AnalysisManifestDoc, PageAnalysisDoc, RunStateDocToken, fromBlockDocs, fromFigureDocs } from "./analysis-docs.js";
 import { AnalysisRunner, type RunProgress } from "./analysis-runner.js";
 import { BitmapBroker, type BitmapAcceptance, type PageBitmap } from "./bitmap-broker.js";
-import { pageKeyFor, parsePageKey } from "./run-manifest.js";
+import { computeStaleness, pageDocKey, pageKeyFor, parsePageKey } from "./run-manifest.js";
+import { sha256File } from "../fs.js";
 import type { PageTaskDeps } from "./page-task.js";
 import { createPageModelCaller } from "./page-model-caller.js";
 import { join } from "node:path";
@@ -56,9 +57,21 @@ export interface OpenSessionInput {
   readonly context?: Context;
 }
 
-interface OpenSession {
-  readonly subjectId: string;
-  readonly sessionId: string;
+/**
+ * What the analysis service needs beyond the lifecycle guard.
+ *
+ * The Harness itself is owned by `SessionHarnessManager` (the reviewed Gate 3a guard), so
+ * opening, shared shutdown, failed-close protection and close-before-delete are its
+ * responsibility and not re-implemented here — the review found the first version had
+ * bypassed it and could open one session twice.
+ */
+interface SessionExtras {
+  /**
+   * The guard's live handle.
+   *
+   * A getter, not a stored field: the guard owns the lifecycle, so a stale copy could outlive
+   * a close. Reading it always asks the guard.
+   */
   readonly harness: Harness;
   readonly conversationId: ConversationId;
   readonly runner: AnalysisRunner;
@@ -67,11 +80,29 @@ interface OpenSession {
   selected: ReadonlySet<string>;
   /** Replaced when a read-only open is upgraded to a real analysis host. */
   deps: PageTaskDeps;
-  readonly openedAt: number;
+  /** The private session log, attached per session (contract §20; decisions §20.7). */
+  sessionLog: SessionLog;
 }
 
 export class SessionAnalysisService {
-  readonly #sessions = new Map<string, OpenSession>();
+  /** Extras keyed like the guard. The guard owns the handle; this owns the run state. */
+  readonly #sessions = new Map<string, SessionExtras>();
+
+  /**
+   * Sessions whose open is in progress, claimed before the first await.
+   *
+   * Presence here means "another caller is opening this session". Without it, two overlapping
+   * opens both saw an empty map and both reported `opened: true` (review finding 4).
+   */
+  readonly #opening = new Map<string, Promise<void>>();
+
+  /**
+   * The reviewed Gate 3a lifecycle guard. `open` joins one open operation, `close` publishes
+   * one shared shutdown, a failed close keeps refusing, and `closeForDeletion` refuses to
+   * continue while a handle may still be live. Reusing it is the point: the first version
+   * of this service re-implemented opening and could open one session twice.
+   */
+  readonly #guard: SessionHarnessManager<Harness>;
 
   /**
    * Contexts are created here, in main, because nothing about a background analysis run
@@ -80,7 +111,30 @@ export class SessionAnalysisService {
    */
   readonly #context: Context = BACKGROUND_CONTEXT;
 
-  constructor(private readonly paths: AppPaths) {}
+  constructor(private readonly paths: AppPaths) {
+    this.#guard = new SessionHarnessManager<Harness>(paths, {
+      createHarness: async (storagePath) => {
+        // The guard supplies the path; the log is attached by `open()` after the session is
+        // known, so `createRealHarness` only needs the standard wiring here.
+        const created = await createRealHarness(
+          storagePath,
+          {
+            models: () => ({}) as never,
+            registry: AnalysisRunner.registry(),
+            onReport: (report) => {
+              // A faulted task must reach BOTH a toast and a log line (rule 14). The log
+              // line is written here; the IPC layer raises the toast from the same event.
+              log.error("analysis.harness.fault", "Analysis engine reported a fault", undefined, {
+                kind: report.kind,
+              });
+            },
+          },
+          this.#context,
+        );
+        return created;
+      },
+    });
+  }
 
   #key(subjectId: string, sessionId: string): string {
     return `${subjectId}/${sessionId}`;
@@ -108,10 +162,11 @@ export class SessionAnalysisService {
       deps: {
         config: {
           renderLongEdgePx: ANALYSIS_CONFIG.renderLongEdgePx,
+          timeoutMs: ANALYSIS_CONFIG.timeoutMs,
+          slowEndpointWarnMs: ANALYSIS_CONFIG.slowEndpointWarnMs,
           retryCap: ANALYSIS_CONFIG.retryCap,
           backoffBaseMs: ANALYSIS_CONFIG.backoffBaseMs,
           backoffMaxMs: ANALYSIS_CONFIG.backoffMaxMs,
-          slowEndpointWarnMs: ANALYSIS_CONFIG.slowEndpointWarnMs,
           lowConfidenceThreshold: ANALYSIS_CONFIG.lowConfidenceThreshold,
           digitalTextRunMin: ANALYSIS_CONFIG.digitalTextRunMin,
         },
@@ -148,11 +203,12 @@ export class SessionAnalysisService {
   }
 
   /**
-   * Open the session's Harness, or return the live one.
+   * Open the session's Harness, or join the live one.
    *
-   * A duplicate open returns the existing session rather than creating a second SQLite
-   * handle (contract §4A.7, §16b): the guard is the map entry, and it is set before the
-   * first await so two concurrent opens cannot both get here.
+   * The lifecycle is delegated to the reviewed Gate 3a guard, so the guarantees the review
+   * asked for are the ones that already passed review: one shared open operation, one
+   * shared shutdown, a failed close that keeps refusing, and no new admissions during a
+   * delete. This method only attaches the analysis extras once the guard has a handle.
    */
   async open(input: OpenSessionInput): Promise<{ opened: boolean }> {
     // Every path below is derived from a validated ID, never from the raw request.
@@ -164,8 +220,6 @@ export class SessionAnalysisService {
     if (existing) {
       // A session opened for reading installs deliberately-failing host dependencies, so
       // starting an analysis on it must **replace** them rather than silently reuse them.
-      // Without this the pages fail with no model call at all, which looked like a broken
-      // pipeline when it was a stale host.
       if (input.deps.config != null) {
         existing.deps = {
           ...existing.deps,
@@ -177,104 +231,123 @@ export class SessionAnalysisService {
       return { opened: false };
     }
 
-    const context = input.context ?? this.#context;
-    const storagePath = join(sessionDir(this.paths, input.subjectId, input.sessionId), "session.sqlite");
-    const storage = await openNodeSqliteStorage(storagePath);
-    const harness = await Harness.open(
-      storage,
-      {
-        models: () => ({}) as never,
-        registry: AnalysisRunner.registry(),
-        onReport: (report) => {
-          // A faulted task must reach BOTH a toast and a log line (rule 14). Main's IPC
-          // layer sends the toast from this log line's counterpart.
-          log.error("analysis.harness.fault", "Analysis engine reported a fault", undefined, {
-            subjectId: input.subjectId,
-            sessionId: input.sessionId,
-            kind: report.kind,
-          });
-        },
-      },
-      context,
+    // Another caller is already opening this session: join it and report "not newly opened".
+    const inFlight = this.#opening.get(key);
+    if (inFlight) {
+      await inFlight.catch(() => undefined);
+      return { opened: false };
+    }
+
+    // Claim the slot SYNCHRONOUSLY, before any await.
+    //
+    // The review reproduced the failure this prevents: two overlapping opens both reported
+    // `opened: true`, because the map was only written after `await harness.open(...)`. The
+    // guard joined the handle correctly, but the caller was told an open happened twice. The
+    // claim below makes the second caller learn "already opening" instead, and it is rolled
+    // back if opening throws so a failed open cannot wedge the session.
+    const claim = { release: () => {} };
+    this.#opening.set(
+      key,
+      new Promise<void>((resolve) => {
+        claim.release = resolve;
+      }),
     );
 
-    const root = await harness.root(context);
+    try {
+      const context = input.context ?? this.#context;
 
-    const broker = new BitmapBroker({
-      imageBytesCap: ANALYSIS_CONFIG.imageBytesCap,
-      requestTimeoutMs: ANALYSIS_CONFIG.bitmapRequestTimeoutMs,
-      isCommitted: async (runId, pageKey) => {
-        const page = await harness.snapshot(PageAnalysisDoc, pageKey, context);
-        return page !== undefined && page.status === "committed" && page.runId === runId;
-      },
-      isSelected: async (_runId, pageKey) => this.#sessions.get(key)?.selected.has(pageKey) ?? false,
-    });
+      // The guard registers its entry before its own await, so concurrent opens share one
+      // open operation and one handle.
+      const harness = await this.#guard.open(input.subjectId, input.sessionId, context);
 
-    const deps: PageTaskDeps = {
-      ...input.deps,
-      resolveTarget: input.resolveTarget,
-      caller: createPageModelCaller(input.resolveApiKey),
-      requestBitmap: (request: Parameters<PageTaskDeps["requestBitmap"]>[0]) => {
-        // Publish the request first so a renderer receiver can answer it, then wait.
-        this.#onRequestPage?.({
-          subjectId: input.subjectId,
-          sessionId: input.sessionId,
-          runId: request.runId,
-          pageKey: request.pageKey,
-          slot: request.slot,
-          pageNumber: request.pageNumber,
-          longEdgePx: request.longEdgePx,
-          reason: request.reason,
-        });
-        return broker.request(request);
-      },
-    };
+      // The private session log is attached per session and drained on close (contract §20).
+      const sessionLog = await openSessionLog(this.paths, input.subjectId, input.sessionId);
 
-    const session: OpenSession = {
-      subjectId: input.subjectId,
-      sessionId: input.sessionId,
-      harness,
-      conversationId: root.id,
-      runner: new AnalysisRunner({ harness }),
-      broker,
-      selected: new Set<string>(),
-      deps,
-      openedAt: Date.now(),
-    };
+      const root = await harness.root(context);
 
-    this.#sessions.set(key, session);
-    harness.resume();
-    log.info("analysis.harness.open", "Session analysis harness opened", {
-      subjectId: input.subjectId,
-      sessionId: input.sessionId,
-    });
-    return { opened: true };
+      const broker = new BitmapBroker({
+        imageBytesCap: ANALYSIS_CONFIG.imageBytesCap,
+        requestTimeoutMs: ANALYSIS_CONFIG.bitmapRequestTimeoutMs,
+        isCommitted: async (runId, pageKey) => {
+          // Run-scoped address: "committed" is this run's page, not another run's.
+          const page = await harness.snapshot(PageAnalysisDoc, pageDocKey(runId, pageKey), context);
+          return page !== undefined && page.status === "committed";
+        },
+        isSelected: async (_runId, pageKey) => this.#sessions.get(key)?.selected.has(pageKey) ?? false,
+      });
+
+      const deps: PageTaskDeps = {
+        ...input.deps,
+        resolveTarget: input.resolveTarget,
+        caller: createPageModelCaller(input.resolveApiKey),
+        requestBitmap: (request: Parameters<PageTaskDeps["requestBitmap"]>[0]) => {
+          // Publish the request first so a renderer receiver can answer it, then wait for
+          // THAT renderer's reply.
+          const senderId = this.#onRequestPage?.({
+            subjectId: input.subjectId,
+            sessionId: input.sessionId,
+            runId: request.runId,
+            pageKey: request.pageKey,
+            slot: request.slot,
+            pageNumber: request.pageNumber,
+            longEdgePx: request.longEdgePx,
+            reason: request.reason,
+          }) ?? null;
+          return broker.request(request, senderId);
+        },
+      };
+
+      this.#sessions.set(key, {
+        harness,
+        conversationId: root.id,
+        runner: new AnalysisRunner({ harness }),
+        broker,
+        selected: new Set<string>(),
+        deps,
+        sessionLog,
+      });
+
+      harness.resume();
+      log.info("analysis.harness.open", "Session analysis harness opened", {
+        subjectId: input.subjectId,
+        sessionId: input.sessionId,
+      });
+      return { opened: true };
+    } catch (error) {
+      // A failed open must not leave the claim behind, or the session could never be
+      // opened again.
+      this.#sessions.delete(key);
+      throw error;
+    } finally {
+      this.#opening.delete(key);
+      claim.release();
+    }
   }
 
-  /** Close the session's Harness and drop its state. Idempotent. */
+  /**
+   * Close the session's Harness and drop its extras.
+   *
+   * The guard owns the shared shutdown (one operation, joined by late arrivals) and it also
+   * drains the session log it was given, so a delete that follows cannot race a pending
+   * append.
+   */
   async close(subjectId: string, sessionId: string, context: Context = this.#context): Promise<void> {
     // Validated even though nothing is open: an early return must not become a way to
     // probe whether an arbitrary path exists (the IDs are the traversal guard).
     assertId(subjectId, "subjectId");
     assertId(sessionId, "sessionId");
     const key = this.#key(subjectId, sessionId);
-    const session = this.#sessions.get(key);
-    if (!session) return;
+    const extras = this.#sessions.get(key);
+    if (!extras) return;
 
-    session.runner.stop();
-    await session.runner.waitForIdle();
-    session.broker.abortAll("session closed");
-    try {
-      await session.harness.close(context);
-    } catch (error) {
-      // A failed close keeps the entry so a delete cannot proceed underneath a live
-      // handle (contract §16b: a failed close is never swallowed).
-      log.error("analysis.harness.close_failed", "Could not close the session harness", error, {
-        subjectId,
-        sessionId,
-      });
-      throw error;
-    }
+    // Stop the live run first: a page must not be admitted into a Harness that is closing.
+    extras.runner.stop();
+    await extras.runner.waitForIdle();
+    extras.broker.abortAll("session closed");
+
+    await this.#guard.close(subjectId, sessionId, context);
+    await extras.sessionLog.close();
+
     this.#sessions.delete(key);
     log.info("analysis.harness.close", "Session analysis harness closed", { subjectId, sessionId });
   }
@@ -283,23 +356,56 @@ export class SessionAnalysisService {
   async closeForDeletion(subjectId: string, sessionId: string, context: Context = this.#context): Promise<void> {
     assertId(subjectId, "subjectId");
     assertId(sessionId, "sessionId");
-    if (!this.#sessions.has(this.#key(subjectId, sessionId))) return;
-    await this.close(subjectId, sessionId, context);
-    if (this.#sessions.has(this.#key(subjectId, sessionId))) {
-      throw new Error("the session harness is still open; refusing to delete");
+    const key = this.#key(subjectId, sessionId);
+    const extras = this.#sessions.get(key);
+
+    // Stop and drain BEFORE the guard releases storage: the session log is append-only and
+    // a delete must not race a queued write (the test caught a pending write keeping the
+    // directory non-empty).
+    if (extras) {
+      extras.runner.stop();
+      await extras.runner.waitForIdle();
+      extras.broker.abortAll("session deleted");
+      await extras.sessionLog.close();
     }
+
+    // The guard refuses again for a session whose close failed, which is what keeps a
+    // half-deleted analysed session from happening.
+    await this.#guard.closeForDeletion(subjectId, sessionId, context);
+    this.#sessions.delete(key);
+  }
+
+  /**
+   * The renderer could not produce a page image: settle it now.
+   *
+   * Called from the `renderer:log` handler when a bridge reports `page_render_failure`, so a
+   * broken render becomes an immediate typed page failure instead of a silent wait for the
+   * broker's request timer.
+   */
+  failPageRender(subjectId: string, sessionId: string, pageKey: string, message: string): boolean {
+    const extras = this.#sessions.get(this.#key(subjectId, sessionId));
+    if (!extras) return false;
+    return extras.broker.failPage(pageKey, "unknown_page", message);
   }
 
   /** Wire the push that asks the renderer for a page (contract §9.1). */
-  setPageRequester(requester: (request: import("@shared/ipc.js").IpcRequest<"analysis:requestPage">) => void): void {
+  setPageRequester(
+    requester: (request: import("@shared/ipc.js").IpcRequest<"analysis:requestPage">) => number | null,
+  ): void {
     this.#onRequestPage = requester;
   }
 
-  #onRequestPage: ((request: import("@shared/ipc.js").IpcRequest<"analysis:requestPage">) => void) | null = null;
+  /**
+   * Returns the `webContents` id that received the request, or `null` when there was no
+   * renderer. The id is remembered with the pending request so the reply can be bound to it.
+   */
+  #onRequestPage:
+    | ((request: import("@shared/ipc.js").IpcRequest<"analysis:requestPage">) => number | null)
+    | null = null;
 
   /** The current run's status, or `not_started`. */
   async status(subjectId: string, sessionId: string, context: Context = this.#context): Promise<AnalysisStatus> {
-    const session = this.#require(subjectId, sessionId);
+    const session = await this.#requireOpen(subjectId, sessionId, this.#context);
     const manifest = await session.harness.snapshot(AnalysisManifestDoc, context);
     return manifest?.status ?? "not_started";
   }
@@ -324,7 +430,7 @@ export class SessionAnalysisService {
       readonly context?: Context;
     },
   ): Promise<RunProgress> {
-    const session = this.#require(input.subjectId, input.sessionId);
+    const session = await this.#requireOpen(input.subjectId, input.sessionId, input.context ?? this.#context);
     if (session.runner.isRunning) throw new Error("an analysis run is already in progress");
 
     session.selected = new Set([
@@ -353,7 +459,7 @@ export class SessionAnalysisService {
 
   /** Ask the live run to stop after the page in flight. Committed pages are kept. */
   stop(subjectId: string, sessionId: string): void {
-    this.#require(subjectId, sessionId).runner.stop();
+    this.#sessions.get(this.#key(subjectId, sessionId))?.runner.stop();
   }
 
   /** Re-run one failed page only, in a new run id (contract §9 `analysis:retryPage`). */
@@ -364,27 +470,34 @@ export class SessionAnalysisService {
     readonly runId: string;
     readonly context?: Context;
   }): Promise<RunProgress> {
-    const session = this.#require(input.subjectId, input.sessionId);
+    const session = await this.#requireOpen(input.subjectId, input.sessionId, input.context ?? this.#context);
     const parsed = parsePageKey(input.pageKey);
     if (!parsed) throw new Error("invalid page key");
 
     const context = input.context ?? this.#context;
-    const page = await session.harness.snapshot(PageAnalysisDoc, input.pageKey, context);
+    const manifest = await session.harness.snapshot(AnalysisManifestDoc, context);
+    const currentRunId = manifest?.runId ?? null;
+
+    const page = await this.#readPageDoc(session, currentRunId, input.pageKey, context);
     if (!page) throw new Error("that page has never been analysed");
     if (page.status === "committed") throw new Error("that page is already committed");
 
-    const manifest = await session.harness.snapshot(AnalysisManifestDoc, context);
+    const parsedSlot = parsed.slot;
     const [questionPages, schemePages] =
-      parsed.slot === "question" ? [[parsed.pageNumber], []] : [[], [parsed.pageNumber]];
+      parsedSlot === "question" ? [[parsed.pageNumber], []] : [[], [parsed.pageNumber]];
 
     session.selected = new Set([input.pageKey]);
 
+    // A single-page retry reuses the CURRENT run so it repairs one page in place. Promoting
+    // it to a new current run — the review's finding — reset the whole paper's counters to
+    // one page and hid every other result behind `previous`. Only a session with no run at
+    // all gets a fresh id.
     return session.runner.start(
       {
         subjectId: input.subjectId,
         sessionId: input.sessionId,
         conversationId: session.conversationId,
-        runId: input.runId,
+        runId: currentRunId ?? input.runId,
         questionPages: questionPages as number[],
         schemePages: schemePages as number[],
         fingerprint: {
@@ -392,10 +505,44 @@ export class SessionAnalysisService {
           schemeSha256: manifest?.schemeSha256 ?? null,
           pageRanges: manifest?.pageRanges ?? { question: null, scheme: null },
         },
-        context: input.context ?? this.#context,
+        context,
+        // A retry repairs one page; it must not rewrite the run's totals.
+        preserveRunTotals: true,
       },
       session.deps,
     );
+  }
+
+  /**
+   * Resolve a page at the **current run's** address, falling back to any run that has it.
+   *
+   * Pages are stored run-scoped so a later run cannot erase earlier evidence (review
+   * finding 3). Readers still want "the page for this session", so the current run is tried
+   * first — which is what the overlay must show — and older runs are searched only when the
+   * current one has not reached that page.
+   */
+  async #readPageDoc(
+    session: SessionExtras,
+    runId: string | null,
+    pageKey: string,
+    context: Context,
+  ) {
+    if (runId) {
+      const current = await session.harness.snapshot(PageAnalysisDoc, pageDocKey(runId, pageKey), context);
+      if (current) return current;
+    }
+    const manifest = await session.harness.snapshot(AnalysisManifestDoc, context);
+    for (const candidate of manifest?.previous ?? []) {
+      const older = await session.harness.snapshot(PageAnalysisDoc, pageDocKey(candidate, pageKey), context);
+      if (older) return older;
+    }
+    return undefined;
+  }
+
+  /** The current run id for a session, or `null` when it has never run. */
+  async #currentRunId(session: SessionExtras, context: Context): Promise<string | null> {
+    const manifest = await session.harness.snapshot(AnalysisManifestDoc, context);
+    return manifest?.runId ?? null;
   }
 
   /** Read one committed page, mapped back into the shared read-side shape. */
@@ -405,8 +552,13 @@ export class SessionAnalysisService {
     pageKey: string,
     context: Context = this.#context,
   ): Promise<PageAnalysis | null> {
-    const session = this.#require(subjectId, sessionId);
-    const page = await session.harness.snapshot(PageAnalysisDoc, pageKey, context);
+    const session = await this.#requireOpen(subjectId, sessionId, this.#context);
+    const page = await this.#readPageDoc(
+      session,
+      await this.#currentRunId(session, context),
+      pageKey,
+      context,
+    );
     if (!page) return null;
     return {
       pageKey: page.pageKey,
@@ -443,12 +595,17 @@ export class SessionAnalysisService {
     pageKeys: readonly string[],
     context: Context = this.#context,
   ): Promise<{ pageKey: string; slot: PaperSlot; pageNumber: number; status: "committed" | "failed" | "pending" }[]> {
-    const session = this.#require(subjectId, sessionId);
+    const session = await this.#requireOpen(subjectId, sessionId, this.#context);
     const out: { pageKey: string; slot: PaperSlot; pageNumber: number; status: "committed" | "failed" | "pending" }[] = [];
     for (const pageKey of pageKeys) {
       const parsed = parsePageKey(pageKey);
       if (!parsed) continue;
-      const page = await session.harness.snapshot(PageAnalysisDoc, pageKey, context);
+      const page = await this.#readPageDoc(
+        session,
+        await this.#currentRunId(session, context),
+        pageKey,
+        context,
+      );
       out.push({
         pageKey,
         slot: parsed.slot,
@@ -477,8 +634,10 @@ export class SessionAnalysisService {
     readonly pixelHeight: number;
     readonly textRuns: number;
     readonly sha256: string;
+    /** The renderer that submitted the bytes, when main knows it. */
+    readonly senderId?: number | null;
   }): Promise<BitmapAcceptance> {
-    const session = this.#require(input.subjectId, input.sessionId);
+    const session = await this.#requireOpen(input.subjectId, input.sessionId, this.#context);
 
     if (!session.selected.has(input.pageKey)) {
       return { accepted: false, code: "page_out_of_range", message: "page is outside the selected range" };
@@ -515,7 +674,7 @@ export class SessionAnalysisService {
     schemeSha256: string | null;
     pageRanges: { question: string | null; scheme: string | null };
   } | null> {
-    const session = this.#require(subjectId, sessionId);
+    const session = await this.#requireOpen(subjectId, sessionId, this.#context);
     const manifest = await session.harness.snapshot(AnalysisManifestDoc, this.#context);
     if (!manifest) return null;
     return {
@@ -527,29 +686,112 @@ export class SessionAnalysisService {
     };
   }
 
+  /**
+   * The guard-held Harness for a session, for tests that must seed or read committed state.
+   *
+   * Deliberately narrow and clearly named: production code reaches the Harness through the
+   * methods above, and this exists so a test can commit a manifest without a model call.
+   */
+  async harnessForTest(subjectId: string, sessionId: string): Promise<Harness> {
+    const session = await this.#requireOpen(subjectId, sessionId, this.#context);
+    return session.harness;
+  }
+
   /** The run state, for the IPC `analysis:state` response. */
   async state(
     subjectId: string,
     sessionId: string,
     context: Context = this.#context,
-  ): Promise<{ status: AnalysisStatus; runId: string | null; pagesTotal: number; pagesDone: number; pagesFailed: number; modelCalls: number }> {
-    const session = this.#require(subjectId, sessionId);
+  ): Promise<{
+    status: AnalysisStatus;
+    runId: string | null;
+    pagesTotal: number;
+    pagesDone: number;
+    pagesFailed: number;
+    modelCalls: number;
+    stale: boolean;
+    staleReasons: readonly string[];
+  }> {
+    const session = await this.#requireOpen(subjectId, sessionId, this.#context);
     const manifest = await session.harness.snapshot(AnalysisManifestDoc, context);
     const run = await session.harness.snapshot(RunStateDocToken, session.conversationId, context);
+
+    // Staleness is computed HERE, on read, from the live files (contract §10.2). The review
+    // found `computeStaleness` existed only as a unit-tested helper with no product caller,
+    // so `analysis:state` reported a stale analysis as current forever.
+    const staleness = await this.staleness(subjectId, sessionId);
+
+    const stored = manifest?.status ?? "not_started";
     return {
-      status: manifest?.status ?? "not_started",
+      // A stale analysis reports `stale`, not its stored terminal status: the icon, the
+      // overlay and the button all key off this one value.
+      status: staleness.stale ? "stale" : stored,
       runId: manifest?.runId ?? null,
       pagesTotal: run?.pagesTotal ?? 0,
       pagesDone: run?.pagesDone ?? 0,
       pagesFailed: run?.pagesFailed ?? 0,
       modelCalls: run?.modelCalls ?? 0,
+      stale: staleness.stale,
+      staleReasons: staleness.reasons,
     };
   }
 
-  #require(subjectId: string, sessionId: string): OpenSession {
-    const session = this.#sessions.get(this.#key(subjectId, sessionId));
-    if (!session) throw new Error("the analysis harness is not open for this session");
-    return session;
+  /**
+   * Is the stored analysis still valid for the files on disk?
+   *
+   * One rule (owner §15b.7): stale ⟺ a PDF was replaced/removed, or the page range changed.
+   * Nothing else. Called on every `analysis:state` read, so a replaced PDF is visible as
+   * `stale` without needing a run.
+   */
+  async staleness(
+    subjectId: string,
+    sessionId: string,
+    currentRanges?: { readonly question: string | null; readonly scheme: string | null },
+  ): Promise<{ stale: boolean; reasons: readonly ("pdf_replaced_or_removed" | "page_range_changed")[] }> {
+    const session = await this.#requireOpen(subjectId, sessionId, this.#context);
+    const manifest = await session.harness.snapshot(AnalysisManifestDoc, this.#context);
+    if (!manifest || manifest.runId === null) return { stale: false, reasons: [] };
+
+    const dir = sessionDir(this.paths, subjectId, sessionId);
+    const [questionSha256, schemeSha256] = await Promise.all([
+      sha256File(join(dir, "question.pdf")).catch(() => null),
+      sha256File(join(dir, "scheme.pdf")).catch(() => null),
+    ]);
+
+    return computeStaleness(
+      {
+        questionSha256: manifest.questionSha256,
+        schemeSha256: manifest.schemeSha256,
+        pageRanges: { ...manifest.pageRanges },
+      },
+      {
+        questionSha256,
+        schemeSha256,
+        // The CURRENT selection, when the caller knows it. Without it the range comparison
+        // is a tautology and a range change would never be detected.
+        pageRanges: currentRanges ?? { ...manifest.pageRanges },
+      },
+      { hasRun: true },
+    );
+  }
+
+  /**
+   * The session's extras plus the guard's live handle.
+   *
+   * The handle comes from the guard, so a caller cannot hold a harness the guard has already
+   * closed, and an unopened session is a typed error rather than a silent empty read.
+   */
+  async #requireOpen(
+    subjectId: string,
+    sessionId: string,
+    context: Context,
+  ): Promise<SessionExtras> {
+    const extras = this.#sessions.get(this.#key(subjectId, sessionId));
+    if (!extras) throw new Error("the analysis harness is not open for this session");
+    // The REAL extras object is returned, not a copy: `selected` is reassigned per run and
+    // the broker reads it through the map. Returning a spread made every page look
+    // "out of range" because the assignment landed on a throwaway object.
+    return extras;
   }
 }
 

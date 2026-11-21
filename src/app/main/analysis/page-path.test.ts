@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { ANALYSIS_CONFIG } from "./analysis-config.js";
 import { PageAnalysisDoc, RunStateDocToken } from "./analysis-docs.js";
+import { pageDocKey } from "./run-manifest.js";
 import { BitmapBroker, type BitmapRequest } from "./bitmap-broker.js";
 import {
   AnalyzePageTask,
@@ -121,6 +122,7 @@ async function fixture(options: {
           latencyMs: step.latencyMs ?? 1,
           status: step.status,
           retryAfterMs: null,
+          timedOut: false,
         },
       };
     }
@@ -136,6 +138,7 @@ async function fixture(options: {
           latencyMs: step.latencyMs ?? 1,
           status: step.status ?? null,
           retryAfterMs: null,
+          timedOut: false,
         },
       };
     }
@@ -146,6 +149,7 @@ async function fixture(options: {
   const deps: PageTaskDeps = {
     config: {
       renderLongEdgePx: ANALYSIS_CONFIG.renderLongEdgePx,
+      timeoutMs: ANALYSIS_CONFIG.timeoutMs,
       retryCap: options.retryCap ?? ANALYSIS_CONFIG.retryCap,
       backoffBaseMs: ANALYSIS_CONFIG.backoffBaseMs,
       backoffMaxMs: ANALYSIS_CONFIG.backoffMaxMs,
@@ -243,7 +247,7 @@ describe("structured-output retries (contract §5)", () => {
     const f = await fixture({ script: [{ text: "{not json" }, { text: "{}" }, { text: "" }], retryCap: 2 });
     try {
       await createPage(f, { runId: "r1", pageKey: "s:01", slot: "scheme", pageNumber: 1 });
-      const page = await f.harness.snapshot(PageAnalysisDoc, "s:01", ctx);
+      const page = await f.harness.snapshot(PageAnalysisDoc, pageDocKey("r1", "s:01"), ctx);
 
       expect(page!.status).toBe("failed");
       // Attempt 1 is malformed (retry). Attempt 2 is `{}` → empty_model_result, which is
@@ -260,7 +264,7 @@ describe("structured-output retries (contract §5)", () => {
     const f = await fixture({ script: [{ text: "" }], retryCap: 2 });
     try {
       await createPage(f, { runId: "r1", pageKey: "s:01", slot: "scheme", pageNumber: 1 });
-      const page = await f.harness.snapshot(PageAnalysisDoc, "s:01", ctx);
+      const page = await f.harness.snapshot(PageAnalysisDoc, pageDocKey("r1", "s:01"), ctx);
       expect(page!.status).toBe("failed");
       expect(page!.error!.code).toBe("empty_model_result");
       expect(page!.attempts).toBe(1);
@@ -274,7 +278,7 @@ describe("structured-output retries (contract §5)", () => {
     const f = await fixture({ script: [{ text: "null" }] });
     try {
       await createPage(f, { runId: "r1", pageKey: "s:01", slot: "scheme", pageNumber: 1 });
-      const page = await f.harness.snapshot(PageAnalysisDoc, "s:01", ctx);
+      const page = await f.harness.snapshot(PageAnalysisDoc, pageDocKey("r1", "s:01"), ctx);
       expect(page!.error!.code).toBe("empty_model_result");
       expect(f.calls).toBe(1);
     } finally {
@@ -302,7 +306,7 @@ describe("structured-output retries (contract §5)", () => {
     const f = await fixture({ script: [{ text: nullMark }], retryCap: 2 });
     try {
       await createPage(f, { runId: "r1", pageKey: "s:01", slot: "scheme", pageNumber: 1 });
-      const page = await f.harness.snapshot(PageAnalysisDoc, "s:01", ctx);
+      const page = await f.harness.snapshot(PageAnalysisDoc, pageDocKey("r1", "s:01"), ctx);
       expect(page!.status).toBe("failed");
       expect(page!.error!.code).toBe("null_mark_value");
       // 1 + 2 retries = the cap, all three attempts spent on the same unreadable label.
@@ -334,7 +338,7 @@ describe("structured-output retries (contract §5)", () => {
     const f = await fixture({ script: [{ text: nullMark }], retryCap: 1 });
     try {
       await createPage(f, { runId: "r1", pageKey: "q:01", slot: "question", pageNumber: 1 });
-      const page = await f.harness.snapshot(PageAnalysisDoc, "q:01", ctx);
+      const page = await f.harness.snapshot(PageAnalysisDoc, pageDocKey("r1", "q:01"), ctx);
       expect(page!.error!.code).toBe("null_mark_value");
       expect(page!.attempts).toBe(2);
     } finally {
@@ -346,7 +350,7 @@ describe("structured-output retries (contract §5)", () => {
     const f = await fixture({ script: [{ text: "not json" }, { text: reply() }], retryCap: 2 });
     try {
       await createPage(f, { runId: "r1", pageKey: "s:01", slot: "scheme", pageNumber: 1 });
-      const page = await f.harness.snapshot(PageAnalysisDoc, "s:01", ctx);
+      const page = await f.harness.snapshot(PageAnalysisDoc, pageDocKey("r1", "s:01"), ctx);
       expect(page!.status).toBe("committed");
       expect(page!.attempts).toBe(2);
       expect(f.logEvents.filter((e) => e.event === "analysis.task.retry")).toHaveLength(1);
@@ -377,7 +381,7 @@ describe("two guardrails (owner §19.2/§19.3)", () => {
     const f = await fixture({ script: [{ text: noAnchors }] });
     try {
       await createPage(f, { runId: "r1", pageKey: "s:01", slot: "scheme", pageNumber: 1 });
-      const page = await f.harness.snapshot(PageAnalysisDoc, "s:01", ctx);
+      const page = await f.harness.snapshot(PageAnalysisDoc, pageDocKey("r1", "s:01"), ctx);
       expect(page!.status).toBe("committed");
       expect(page!.flags).toContain("zero_anchor_scheme");
       expect(page!.blocks[0]!.observations[0]!.value).toBe(2);
@@ -407,7 +411,7 @@ describe("two guardrails (owner §19.2/§19.3)", () => {
     const f = await fixture({ script: [{ text: noAnchors }] });
     try {
       await createPage(f, { runId: "r1", pageKey: "q:01", slot: "question", pageNumber: 1 });
-      const page = await f.harness.snapshot(PageAnalysisDoc, "q:01", ctx);
+      const page = await f.harness.snapshot(PageAnalysisDoc, pageDocKey("r1", "q:01"), ctx);
       expect(page!.flags).not.toContain("zero_anchor_scheme");
     } finally {
       await f.close();
@@ -418,7 +422,7 @@ describe("two guardrails (owner §19.2/§19.3)", () => {
     const f = await fixture({ script: [{ text: "", status: 401 }] });
     try {
       await createPage(f, { runId: "r1", pageKey: "s:01", slot: "scheme", pageNumber: 1 });
-      const page = await f.harness.snapshot(PageAnalysisDoc, "s:01", ctx);
+      const page = await f.harness.snapshot(PageAnalysisDoc, pageDocKey("r1", "s:01"), ctx);
       expect(page!.error!.code).toBe("unauthorized");
       expect(page!.attempts).toBe(1);
       expect(f.calls).toBe(1);
@@ -432,7 +436,7 @@ describe("two guardrails (owner §19.2/§19.3)", () => {
     const f = await fixture({ script: [{ text: "", status: 500 }], retryCap: 2, sleepRecorder: sleeps });
     try {
       await createPage(f, { runId: "r1", pageKey: "s:01", slot: "scheme", pageNumber: 1 });
-      const page = await f.harness.snapshot(PageAnalysisDoc, "s:01", ctx);
+      const page = await f.harness.snapshot(PageAnalysisDoc, pageDocKey("r1", "s:01"), ctx);
       expect(page!.error!.code).toBe("server_error");
       expect(page!.attempts).toBe(3);
       expect(sleeps).toEqual([2_000, 4_000]);
@@ -446,7 +450,7 @@ describe("two guardrails (owner §19.2/§19.3)", () => {
     const f = await fixture({ script: [{ text: reply(), latencyMs: ANALYSIS_CONFIG.slowEndpointWarnMs }] });
     try {
       await createPage(f, { runId: "r1", pageKey: "s:01", slot: "scheme", pageNumber: 1 });
-      const page = await f.harness.snapshot(PageAnalysisDoc, "s:01", ctx);
+      const page = await f.harness.snapshot(PageAnalysisDoc, pageDocKey("r1", "s:01"), ctx);
       expect(page!.status).toBe("committed");
       expect(f.logEvents.map((e) => e.event)).toContain("analysis.model.slow");
     } finally {
@@ -458,7 +462,7 @@ describe("two guardrails (owner §19.2/§19.3)", () => {
     const f = await fixture({ script: [{ text: reply({ confidence: 0.4 }) }] });
     try {
       await createPage(f, { runId: "r1", pageKey: "s:01", slot: "scheme", pageNumber: 1 });
-      const page = await f.harness.snapshot(PageAnalysisDoc, "s:01", ctx);
+      const page = await f.harness.snapshot(PageAnalysisDoc, pageDocKey("r1", "s:01"), ctx);
       expect(page!.status).toBe("committed");
       expect(page!.flags).toContain("low_confidence");
       expect(page!.attempts).toBe(1);
@@ -481,7 +485,7 @@ describe("image cap and the single fallback re-render (owner §15b.6)", () => {
       // The broker rejects over-cap bytes; the fake failure carries the same code the
       // broker uses so the page path's terminal branch is exercised.
       await createPage(f, { runId: "r1", pageKey: "s:01", slot: "scheme", pageNumber: 1 }).catch(() => undefined);
-      const page = await f.harness.snapshot(PageAnalysisDoc, "s:01", ctx);
+      const page = await f.harness.snapshot(PageAnalysisDoc, pageDocKey("r1", "s:01"), ctx);
       // `BitmapRejected` is the product type; a plain Error is classified as page_failed,
       // which is the honest outcome for an unexpected render fault.
       expect(page!.status).toBe("failed");
@@ -568,6 +572,7 @@ describe("crash recovery: finished pages are never re-sent (contract §3.2, rule
     const makeDeps = (): PageTaskDeps => ({
       config: {
         renderLongEdgePx: ANALYSIS_CONFIG.renderLongEdgePx,
+        timeoutMs: ANALYSIS_CONFIG.timeoutMs,
         retryCap: 0,
         backoffBaseMs: 1,
         backoffMaxMs: 1,
@@ -639,7 +644,7 @@ describe("crash recovery: finished pages are never re-sent (contract §3.2, rule
     expect(callsBeforeKill).toBe(3);
 
     const committedBeforeKill = await Promise.all(
-      [1, 2, 3].map((n) => harness1.snapshot(PageAnalysisDoc, `q:0${n}`, ctx)),
+      [1, 2, 3].map((n) => harness1.snapshot(PageAnalysisDoc, pageDocKey("run-1", `q:0${n}`), ctx)),
     );
     expect(committedBeforeKill.every((page) => page?.status === "committed")).toBe(true);
 
@@ -657,7 +662,7 @@ describe("crash recovery: finished pages are never re-sent (contract §3.2, rule
 
     const callsAtReopen = callCounter.calls;
     for (const pageNumber of [4, 5, 6]) {
-      const stillCommitted = await harness2.snapshot(PageAnalysisDoc, `q:0${pageNumber}`, ctx);
+      const stillCommitted = await harness2.snapshot(PageAnalysisDoc, pageDocKey("run-1", `q:0${pageNumber}`), ctx);
       if (stillCommitted) continue; // a finished page is never re-created
       const id = await root2.commit(
         async (tx) =>
@@ -678,7 +683,7 @@ describe("crash recovery: finished pages are never re-sent (contract §3.2, rule
     expect(callCounter.calls).toBe(6);
 
     for (const pageNumber of [1, 2, 3]) {
-      const page = await harness2.snapshot(PageAnalysisDoc, `q:0${pageNumber}`, ctx);
+      const page = await harness2.snapshot(PageAnalysisDoc, pageDocKey("run-1", `q:0${pageNumber}`), ctx);
       expect(page?.status).toBe("committed");
       // The attempt count proves the page was committed in the first process, not redone.
       expect(page?.attempts).toBe(1);
@@ -687,15 +692,22 @@ describe("crash recovery: finished pages are never re-sent (contract §3.2, rule
     await harness2.close(ctx);
   });
 
-  it("a page whose invocation cache was lost mid-flight re-asks the model once and says so", async () => {
+  it("losing the invocation cache after a page COMMITTED changes nothing (not a mid-flight test)", async () => {
+    // The review correctly pointed out that the previous test here cleared the cache AFTER
+    // the task had already settled, so it could not demonstrate mid-call recovery. It is
+    // renamed to say what it actually checks: a committed page is durable, and an emptied
+    // in-memory cache cannot undo it.
     const f = await fixture({ script: [{ text: reply() }], retryCap: 0 });
     try {
-      // Simulate a restart after `call` but before `validate` by emptying the caches
-      // while the task is durable. The page must re-enter `call`, not commit empty data.
       await createPage(f, { runId: "r1", pageKey: "s:01", slot: "scheme", pageNumber: 1 });
+      const before = await f.harness.snapshot(PageAnalysisDoc, pageDocKey("r1", "s:01"), ctx);
+      expect(before!.status).toBe("committed");
+
       __resetInvocationCachesForTest();
-      const page = await f.harness.snapshot(PageAnalysisDoc, "s:01", ctx);
-      expect(page!.status).toBe("committed");
+
+      const after = await f.harness.snapshot(PageAnalysisDoc, pageDocKey("r1", "s:01"), ctx);
+      expect(after!.status).toBe("committed");
+      expect(after!.transcript).toBe(before!.transcript);
     } finally {
       await f.close();
     }
@@ -707,21 +719,28 @@ describe("stop / resume and single-page retry keep committed pages", () => {
     const f = await fixture({ script: [{ text: "" }, { text: reply() }], retryCap: 0 });
     try {
       await createPage(f, { runId: "r1", pageKey: "s:01", slot: "scheme", pageNumber: 1 });
-      const failed = await f.harness.snapshot(PageAnalysisDoc, "s:01", ctx);
+      const failed = await f.harness.snapshot(PageAnalysisDoc, pageDocKey("r1", "s:01"), ctx);
       expect(failed!.status).toBe("failed");
 
       await createPage(f, { runId: "r1", pageKey: "s:02", slot: "scheme", pageNumber: 2 });
-      const good = await f.harness.snapshot(PageAnalysisDoc, "s:02", ctx);
+      const good = await f.harness.snapshot(PageAnalysisDoc, pageDocKey("r1", "s:02"), ctx);
       expect(good!.status).toBe("committed");
 
-      // Re-run only the failed page, in a new run id, as `analysis:retryPage` will.
+      // Re-run only the failed page under a new run id. Because pages are stored at
+      // run-scoped addresses, the retry cannot erase the earlier run's evidence
+      // (review finding 3) — the failed record and the repaired one both survive.
       await createPage(f, { runId: "r1-retry", pageKey: "s:01", slot: "scheme", pageNumber: 1 });
-      const retried = await f.harness.snapshot(PageAnalysisDoc, "s:01", ctx);
+      const retried = await f.harness.snapshot(PageAnalysisDoc, pageDocKey("r1-retry", "s:01"), ctx);
       expect(retried!.status).toBe("committed");
       expect(retried!.runId).toBe("r1-retry");
 
+      // The original failed page is still there, unchanged: immutable evidence.
+      const original = await f.harness.snapshot(PageAnalysisDoc, pageDocKey("r1", "s:01"), ctx);
+      expect(original!.status).toBe("failed");
+      expect(original!.runId).toBe("r1");
+
       // The untouched page is still the original record.
-      const stillGood = await f.harness.snapshot(PageAnalysisDoc, "s:02", ctx);
+      const stillGood = await f.harness.snapshot(PageAnalysisDoc, pageDocKey("r1", "s:02"), ctx);
       expect(stillGood!.runId).toBe("r1");
     } finally {
       await f.close();
@@ -773,8 +792,19 @@ describe("independent scheme extraction (owner §21.2, contract §16h)", () => {
 
       expect(captured).not.toBeNull();
       const keys = Object.keys(captured!).sort();
-      // The whole input shape, listed: prompt, image, slot, page number, abort signal.
-      expect(keys).toEqual(["image", "pageNumber", "promptText", "signal", "slot"]);
+      // The whole input shape, listed. Every field is either this page's own material
+      // (prompt, image, slot, page number), its cancellation signal, or the timing policy.
+      // Nothing here can carry another slot's marks — which is the property being proved.
+      expect(keys).toEqual([
+        "image",
+        "onSlow",
+        "pageNumber",
+        "promptText",
+        "signal",
+        "slot",
+        "slowWarnMs",
+        "timeoutMs",
+      ]);
       expect(JSON.stringify(captured)).not.toMatch(/question_allocation|questionSha|allocation/);
     } finally {
       await f.close();
@@ -824,8 +854,8 @@ describe("independent scheme extraction (owner §21.2, contract §16h)", () => {
       await createPage(f, { runId: "r1", pageKey: "q:01", slot: "question", pageNumber: 1 });
       await createPage(f, { runId: "r1", pageKey: "s:01", slot: "scheme", pageNumber: 1 });
 
-      const questionPage = await f.harness.snapshot(PageAnalysisDoc, "q:01", ctx);
-      const schemePage = await f.harness.snapshot(PageAnalysisDoc, "s:01", ctx);
+      const questionPage = await f.harness.snapshot(PageAnalysisDoc, pageDocKey("r1", "q:01"), ctx);
+      const schemePage = await f.harness.snapshot(PageAnalysisDoc, pageDocKey("r1", "s:01"), ctx);
 
       const questionRoles = questionPage!.blocks.flatMap((b) => b.observations.map((o) => o.role));
       const schemeRoles = schemePage!.blocks.flatMap((b) => b.observations.map((o) => o.role));
@@ -895,7 +925,7 @@ describe("§19.2 re-check against the page Task", () => {
       // inspection instead: what matters is that no page committed without a checkpoint
       // phase of `commit`.
       expect(settled).toBeDefined();
-      const page = await f.harness.snapshot(PageAnalysisDoc, "s:01", ctx);
+      const page = await f.harness.snapshot(PageAnalysisDoc, pageDocKey("r1", "s:01"), ctx);
       expect(page!.attempts).toBe(1);
 
       // A checkpoint is identity + progress only. Assert no field could carry bytes or

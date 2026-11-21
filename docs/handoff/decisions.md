@@ -856,3 +856,45 @@ Recorded because the reviewer must be able to check it mechanically:
   ranges, staleness, the two guardrails, shared page-shape seam.
 - **Out:** digital/native producer, cross-page stitching, pairing/drift computation,
   `analysis:progress` push, and all user-facing UI (Gate 3b-ii / 3c / 4).
+
+---
+
+## 22. Gate 3b-i correction round (2026-11-21)
+
+**Not new owner decisions.** These implement rules the owner already approved; the review
+([`review-gate-3b-i.md`](review-gate-3b-i.md)) found the first build did not enforce them.
+Recorded here because two of them changed documented wire behaviour.
+
+### 22.1 The bundled prompt is the wire contract, and the validator follows it
+
+The prompt documented `blocks[].marks.observations`; the validator read
+`blocks[].observations` and treated absence as "no marks", so a printed mark could be
+dropped **without an error**. The prompt also named a role (`selection`) that is not a stored
+role, and it did not say how a blank page differs from a delivery failure.
+
+Fixed by making the **prompt the contract**: it now documents the four stored roles, the
+required and optional fields, `value: null` for an unreadable printed mark, and an explicit
+blank-page object. The validator accepts that shape (and the older bare form), and a
+round-trip test reads the JSON example **out of the prompt file** so a future edit that
+changes the shape fails the suite. See `prompt-validator-contract.test.ts`.
+
+### 22.2 A blank page is a page; a delivery failure is not
+
+Owner §19.3 says an empty body, `null` or `{}` is a **failure**. The prompt's blank-page
+object (empty transcript, empty blocks, low confidence) is the opposite: a real page with no
+content, which commits. The two are now distinct in code and in the prompt, and both are
+tested.
+
+### 22.3 Every page is stored at a run-scoped address
+
+`PageAnalysisDoc` is keyed `<runId>/<pageKey>`, not `pageKey`. A later run therefore cannot
+erase an earlier run's page, which "preserve both sources" requires. Readers resolve the
+current run first, then older runs. A single-page retry reuses the current run and does
+**not** rewrite the paper's totals.
+
+### 22.4 A renderer failure is reported, not swallowed
+
+The renderer bridge previously returned early when a request arrived while another was
+rendering, and swallowed render errors. Both are now fixed: requests are **queued**, and a
+render failure is reported to main through the existing `renderer:log` channel, which settles
+that page as an immediate typed failure instead of waiting out the broker's timer.

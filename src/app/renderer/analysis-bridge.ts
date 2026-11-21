@@ -37,7 +37,18 @@ export class AnalysisBridge {
   readonly #fallbackLongEdgePx: number;
   readonly #rasterisers = new Map<string, AnalysisRasteriser>();
   #unsubscribe: (() => void) | null = null;
-  #busy = false;
+  /**
+   * The tail of the render queue.
+   *
+   * Requests are **queued**, not dropped. The first version returned early when a request
+   * arrived while one was rendering, which silently refused every page after the first and
+   * settled them as `page_failed` — the "hidden failure" the gate forbids. Queueing keeps
+   * "one page at a time" (which is what memory and the broker both assume) without losing
+   * work.
+   */
+  #queue: Promise<void> = Promise.resolve();
+  /** Renders attempted and failures reported, for the diagnostics in the report. */
+  #stats = { rendered: 0, submitted: 0, failed: 0 };
 
   constructor(options: AnalysisBridgeOptions) {
     this.#harness = options.harness;
@@ -49,7 +60,7 @@ export class AnalysisBridge {
   start(): () => void {
     this.#unsubscribe?.();
     this.#unsubscribe = this.#harness.onAnalysisRequestPage((request) => {
-      void this.#handle(request);
+      this.#queue = this.#queue.then(() => this.#handle(request)).catch(() => undefined);
     });
     return () => this.stop();
   }
@@ -71,38 +82,79 @@ export class AnalysisBridge {
     longEdgePx: number;
     reason: "initial" | "fallback_after_cap";
   }): Promise<void> {
-    // One page at a time, end to end: a second request waits, and main's broker would
-    // refuse it anyway rather than run two renders at once.
-    if (this.#busy) return;
-    this.#busy = true;
+    // Runs one page at a time because the caller chains every request on `#queue`.
+    const rasteriser = await this.#rasteriserFor(request.subjectId, request.sessionId, request.slot);
+    const longEdge = request.reason === "fallback_after_cap" ? this.#fallbackLongEdgePx : request.longEdgePx;
+
+    let page: RasterisedPage;
     try {
-      const rasteriser = await this.#rasteriserFor(request.subjectId, request.sessionId, request.slot);
-      const longEdge = request.reason === "fallback_after_cap" ? this.#fallbackLongEdgePx : request.longEdgePx;
-
-      let page: RasterisedPage;
-      try {
-        page = await rasteriser.renderPage(request.pageKey, request.pageNumber, longEdge);
-      } catch {
-        // A render failure is reported to main as a refusal-free non-answer: the broker's
-        // request timer settles the page as a failure, which is visible and re-runnable.
-        return;
-      }
-
-      const accepted = await this.#submit(request, page);
-      if (accepted?.accepted) return;
-
-      // Exactly one over-cap re-render (owner §15b.6), never a loop.
-      if (accepted?.code === "too_large" && longEdge !== this.#fallbackLongEdgePx) {
-        const smaller = await rasteriser.renderPage(request.pageKey, request.pageNumber, this.#fallbackLongEdgePx);
-        await this.#submit(request, smaller);
-      }
-    } finally {
-      this.#busy = false;
+      page = await rasteriser.renderPage(request.pageKey, request.pageNumber, longEdge);
+      this.#stats.rendered += 1;
+    } catch (error) {
+      // A render failure is REPORTED to main rather than swallowed. Main settles the page
+      // as a visible failure, so a broken render is re-runnable instead of a silent stall.
+      this.#stats.failed += 1;
+      await this.#reportFailure(request, error instanceof Error ? error.message : "render failed");
+      return;
     }
+
+    const accepted = await this.#submit(request, page);
+    if (accepted?.accepted) {
+      this.#stats.submitted += 1;
+      return;
+    }
+
+    if (accepted === null) {
+      // The IPC call itself failed (not a refusal): report it rather than leave the page to
+      // time out with no explanation.
+      this.#stats.failed += 1;
+      await this.#reportFailure(request, "the page image could not be submitted");
+      return;
+    }
+
+    // Exactly one over-cap re-render (owner §15b.6), never a loop. Main has already settled
+    // the page as `image_too_large` when the second submission is still over the cap, so
+    // there is deliberately no third attempt.
+    if (accepted.code === "too_large" && request.reason !== "fallback_after_cap") {
+      const smaller = await rasteriser.renderPage(request.pageKey, request.pageNumber, this.#fallbackLongEdgePx);
+      const second = await this.#submit({ ...request, reason: "fallback_after_cap" }, smaller);
+      if (second?.accepted) this.#stats.submitted += 1;
+      else this.#stats.failed += 1;
+      if (second?.accepted) return;
+    }
+
+    // The final refusal (usually `image_too_large`) is reported so main can settle it now
+    // instead of waiting out the broker's request timer.
+    this.#stats.failed += 1;
+    await this.#reportFailure(request, `page image refused: ${accepted.code}`);
+  }
+
+  /** Diagnostics for the gate report: what the bridge actually did. */
+  get stats(): { readonly rendered: number; readonly submitted: number; readonly failed: number } {
+    return { ...this.#stats };
+  }
+
+  /**
+   * Tell main a page could not be produced.
+   *
+   * Uses the existing validated `renderer:log` channel, which already carries a fixed error
+   * vocabulary to main; no new channel and no free text from the provider.
+   */
+  async #reportFailure(
+    request: { pageKey: string; subjectId: string; sessionId: string },
+    message: string,
+  ): Promise<void> {
+    // The page key is part of the message because `PdfRendererLog` is the existing validated
+    // shape and main already parses it; no new channel and no provider text is sent.
+    await this.#harness["renderer:log"]({
+      documentKey: `${request.subjectId}/${request.sessionId}/analysis`,
+      kind: "page_render_failure",
+      message: `${request.pageKey}: ${message}`,
+    });
   }
 
   async #submit(
-    request: { subjectId: string; sessionId: string; runId: string; pageKey: string },
+    request: { subjectId: string; sessionId: string; runId: string; pageKey: string; reason: string },
     page: RasterisedPage,
   ): Promise<{ accepted: boolean; code?: string } | null> {
     const result = await this.#harness["analysis:submitBitmap"]({

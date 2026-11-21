@@ -173,8 +173,10 @@ export function validateReply(
   },
 ): ValidationResult<NormalisedPageContent> {
   const transcript = root.transcript;
-  if (typeof transcript !== "string" || transcript.trim().length === 0) {
-    return emptyResult("The model returned a page with no transcript.");
+  if (typeof transcript !== "string") {
+    // A missing or non-string transcript is a structural fault, not a blank page: the
+    // prompt tells the model to send `""` for a blank page and to always include the key.
+    return malformed("The model reply did not include a transcript string.");
   }
 
   const confidence = root.confidence;
@@ -182,25 +184,46 @@ export function validateReply(
     return malformed("The model reply did not include a numeric confidence.");
   }
 
+  const blocks = root.blocks;
+  const figures = root.figures;
+  if (!Array.isArray(blocks)) {
+    return malformed("The model reply did not include a blocks array.");
+  }
+  if (!Array.isArray(figures)) {
+    return malformed("The model reply did not include a figures array.");
+  }
+
+  // --- blank page, distinct from a delivery failure (contract §5) -----------
+  //
+  // An EMPTY transcript with EMPTY blocks is a legitimate blank page (the prompt's own
+  // blank-page object): it commits as a page with no content and low confidence, and the
+  // zero-anchor guardrail does not fire because there are no marks. This is deliberately
+  // NOT the same event as an empty body, `null`, or `{}`, which never reach here because
+  // `parseReplyText` classifies them as `empty_model_result` (owner §19.3).
+  if (transcript.trim().length === 0) {
+    if (blocks.length > 0 || figures.length > 0) {
+      // An empty transcript cannot describe blocks or figures: the model contradicted
+      // itself, which is a retryable structural fault.
+      return malformed("The model returned an empty transcript with blocks or figures.");
+    }
+    return {
+      ok: true,
+      value: { transcript: "", sectionHeading: readHeading(root.sectionHeading), confidence, blocks: [], figures: [] },
+    };
+  }
+
   const sectionHeading = root.sectionHeading;
   if (sectionHeading !== null && typeof sectionHeading !== "string") {
     return malformed("The model reply's section heading was neither text nor null.");
   }
 
-  if (!Array.isArray(root.blocks)) {
-    return malformed("The model reply did not include a blocks array.");
-  }
-  if (!Array.isArray(root.figures)) {
-    return malformed("The model reply did not include a figures array.");
-  }
-
-  const blocks: NormalisedBlock[] = [];
+  const normalisedBlocks: NormalisedBlock[] = [];
   const seenObservationIds = new Set<string>();
   const figureIdsInTranscript = new Set(
     [...transcript.matchAll(/<figure\s+id="([^"]+)"\s*\/>/g)].map((match) => match[1]!),
   );
 
-  for (const [index, rawBlock] of root.blocks.entries()) {
+  for (const [index, rawBlock] of blocks.entries()) {
     if (typeof rawBlock !== "object" || rawBlock === null || Array.isArray(rawBlock)) {
       return malformed(`Block ${index} was not an object.`);
     }
@@ -232,13 +255,18 @@ export function validateReply(
       return malformed(`Block ${number} figureRefs were not a string list.`);
     }
 
+    // The bundled prompt documents `marks.observations`. The bare `observations` form is
+    // also accepted, because an earlier revision of the prompt used it and a saved or
+    // user-edited prompt may still; the review found the two shapes had silently diverged
+    // and that printed marks were dropped without an error. Both now resolve to one list.
     const observations: MarkObservation[] = [];
-    const rawMarks = block["observations"];
-    if (rawMarks !== undefined) {
-      if (!Array.isArray(rawMarks)) {
-        return malformed(`Block ${number} observations were not a list.`);
-      }
-      for (const [markIndex, rawMark] of rawMarks.entries()) {
+    const rawMarks = readObservationList(block);
+    if (rawMarks.error !== null) {
+      return malformed(`Block ${number} ${rawMarks.error}`);
+    }
+    if (rawMarks.list !== null) {
+      const list = rawMarks.list;
+      for (const [markIndex, rawMark] of list.entries()) {
         if (typeof rawMark !== "object" || rawMark === null || Array.isArray(rawMark)) {
           return malformed(`Block ${number} observation ${markIndex} was not an object.`);
         }
@@ -284,12 +312,12 @@ export function validateReply(
       }
     }
 
-    blocks.push({ number: number.trim(), box, children, observations, stimulusRefs, figureRefs });
+    normalisedBlocks.push({ number: number.trim(), box, children, observations, stimulusRefs, figureRefs });
   }
 
-  const figures: NormalisedFigure[] = [];
+  const normalisedFigures: NormalisedFigure[] = [];
   const seenFigureIds = new Set<string>();
-  for (const [index, rawFigure] of root.figures.entries()) {
+  for (const [index, rawFigure] of figures.entries()) {
     if (typeof rawFigure !== "object" || rawFigure === null || Array.isArray(rawFigure)) {
       return malformed(`Figure ${index} was not an object.`);
     }
@@ -308,7 +336,7 @@ export function validateReply(
     if (caption !== null && caption !== undefined && typeof caption !== "string") {
       return malformed(`Figure ${figureId} had a non-text caption.`);
     }
-    figures.push({
+    normalisedFigures.push({
       figureId,
       box,
       caption: typeof caption === "string" ? caption : null,
@@ -334,12 +362,49 @@ export function validateReply(
     ok: true,
     value: {
       transcript,
-      sectionHeading: typeof sectionHeading === "string" ? sectionHeading : null,
+      sectionHeading: readHeading(sectionHeading),
       confidence,
-      blocks,
-      figures,
+      blocks: normalisedBlocks,
+      figures: normalisedFigures,
     },
   };
+}
+
+/** The section heading as printed, or `null`. A non-string, non-null value is rejected. */
+function readHeading(value: unknown): string | null {
+  return typeof value === "string" ? value : null;
+}
+
+/**
+ * Find a block's observation list in either documented position.
+ *
+ * Returns `{ list: null, error: null }` when the block legitimately has no marks, and an
+ * `error` when a present value is the wrong shape — a wrong shape must be visible, because
+ * silently treating it as "no marks" is exactly how printed marks disappeared.
+ */
+function readObservationList(block: Record<string, unknown>): {
+  list: readonly unknown[] | null;
+  error: string | null;
+} {
+  const marks = block["marks"];
+  if (marks !== undefined && marks !== null) {
+    if (typeof marks !== "object" || Array.isArray(marks)) {
+      return { list: null, error: "marks was not an object." };
+    }
+    const nested = (marks as Record<string, unknown>)["observations"];
+    if (nested !== undefined && nested !== null) {
+      if (!Array.isArray(nested)) return { list: null, error: "marks.observations was not a list." };
+      return { list: nested, error: null };
+    }
+  }
+
+  const bare = block["observations"];
+  if (bare !== undefined && bare !== null) {
+    if (!Array.isArray(bare)) return { list: null, error: "observations was not a list." };
+    return { list: bare, error: null };
+  }
+
+  return { list: null, error: null };
 }
 
 function readStringArray(value: unknown, what: string): readonly string[] | null {

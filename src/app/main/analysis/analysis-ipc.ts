@@ -40,8 +40,8 @@ export interface AnalysisHandlerDeps {
   readonly resourcesDir: string;
   readonly clerk: Clerk;
   /** Effective vision model for the current subject, resolved from role settings. */
-  readonly resolveVisionTarget: VisionTargetSource;
-  readonly resolveVisionModelId: () => string | null;
+  readonly resolveVisionTarget: (subjectId?: string) => ReturnType<VisionTargetSource>;
+  readonly resolveVisionModelId: (subjectId?: string) => string | null;
   readonly resolveApiKey: (providerId: string) => Promise<string | null>;
   readonly hasProvider: () => boolean;
   /** Which schema is active for this session's subject, if any. */
@@ -51,7 +51,11 @@ export interface AnalysisHandlerDeps {
 
 type Invoke = <C extends keyof AnalysisChannels>(
   channel: C,
-  fn: (request: AnalysisChannels[C]["request"]) => Promise<AnalysisChannels[C]["response"]>,
+  fn: (
+    request: AnalysisChannels[C]["request"],
+    /** The sender's window, when the channel needs to bind a reply to it. */
+    window: import("electron").BrowserWindow | null,
+  ) => Promise<AnalysisChannels[C]["response"]>,
 ) => void;
 
 /** The channels this module registers, typed from the shared contract. */
@@ -84,11 +88,19 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
     activeSchemaId,
   } = deps;
 
-  /** Push one page request to every live window (contract §9.1). */
-  const requestPage = (request: IpcRequest<"analysis:requestPage">): void => {
-    for (const window of BrowserWindow.getAllWindows()) {
-      if (!window.isDestroyed()) window.webContents.send("analysis:requestPage", request);
-    }
+  /**
+   * Push one page request to the renderer (contract §9.1) and return its `webContents` id.
+   *
+   * Only one window may answer: sending to every window would let a second window submit
+   * bytes for a page it never rendered. The most recently focused live window that has an
+   * analysis bridge is the requester; with a single window — this app's shape — the choice
+   * is unambiguous.
+   */
+  const requestPage = (request: IpcRequest<"analysis:requestPage">): number | null => {
+    const window = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows().find((w) => !w.isDestroyed());
+    if (!window || window.isDestroyed()) return null;
+    window.webContents.send("analysis:requestPage", request);
+    return window.webContents.id;
   };
 
   // The session service asks for bitmaps; it must not know about BrowserWindow.
@@ -123,10 +135,11 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
     return {
       config: {
         renderLongEdgePx: ANALYSIS_CONFIG.renderLongEdgePx,
+        timeoutMs: ANALYSIS_CONFIG.timeoutMs,
+        slowEndpointWarnMs: ANALYSIS_CONFIG.slowEndpointWarnMs,
         retryCap: ANALYSIS_CONFIG.retryCap,
         backoffBaseMs: ANALYSIS_CONFIG.backoffBaseMs,
         backoffMaxMs: ANALYSIS_CONFIG.backoffMaxMs,
-        slowEndpointWarnMs: ANALYSIS_CONFIG.slowEndpointWarnMs,
         lowConfidenceThreshold: ANALYSIS_CONFIG.lowConfidenceThreshold,
         digitalTextRunMin: ANALYSIS_CONFIG.digitalTextRunMin,
       },
@@ -134,7 +147,8 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
       // vision and the routing reason records why, instead of silently skipping it.
       producers: { vision: true, digital: false },
       loadPrompt: () => loadPagePrompt(paths, resourcesDir, "vision"),
-      resolveTarget: resolveVisionTarget,
+      // The subject is bound here, so the resolver can apply that subject's overrides.
+      resolveTarget: () => resolveVisionTarget(subjectId),
       resolveSectionTag: async (heading: string | null) => {
         if (!schema.ok || !schema.schema) return "unspecified";
         return resolveSectionTag(heading, schema.schema.sections);
@@ -171,6 +185,13 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
   });
 
   handle("analysis:start", async (request) => {
+    // Runtime validation of the wire shape, not just its TypeScript type. A compromised or
+    // buggy renderer can send anything; these checks run before any ID is used in a path.
+    const invalid = validateStartRequest(request);
+    if (invalid) {
+      log.warn("analysis.invalid_request", "Analysis start request failed validation", { reason: invalid });
+      throw appError(E.INVALID, invalid);
+    }
     const { subjectId, sessionId } = request;
 
     // Order is deliberate: cheapest and most specific refusal first, so the user is told
@@ -183,7 +204,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
 
     const providerBlock = analysisBlockReason({
       hasProvider,
-      hasVisionModel: () => resolveVisionModelId() !== null,
+      hasVisionModel: () => resolveVisionModelId(subjectId) !== null,
       // PDF existence is checked below with a real stat; claiming it here would be a lie.
       questionPdfExists: () => true,
       schemePdfExists: () => true,
@@ -299,8 +320,19 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
     return sessionService.readPage(subjectId, sessionId, pageKey);
   });
 
-  handle("analysis:submitBitmap", async (request) => {
-    const bytes = new Uint8Array(request.bytes);
+  handle("analysis:submitBitmap", async (request, window) => {
+    // The submitted payload is re-checked here: a declared digest, a bounded size, a real
+    // ArrayBuffer and a well-formed page key. The shared type is a contract, not a check.
+    if (!isValidBitmapRequest(request)) {
+      log.warn("analysis.invalid_bitmap", "Bitmap submission failed validation", {
+        subjectId: typeof request?.subjectId === "string" ? request.subjectId : "?",
+        // Which field failed, so a shape mismatch is diagnosable without guessing.
+        field: firstInvalidBitmapField(request),
+        bytesKind: describeBytes(request?.bytes),
+      });
+      return { accepted: false, code: "duplicate", message: "the bitmap submission was malformed" };
+    }
+    const bytes = toBytes(request.bytes);
     if (bytes.byteLength > ANALYSIS_CONFIG.imageBytesCap) {
       // Owner §15b.6: enforced here as well as in the broker, so an oversized render
       // cannot reach the model. The renderer may re-render once at the fallback edge.
@@ -327,6 +359,8 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
       pixelHeight: request.pixelHeight,
       textRuns: request.textRuns,
       sha256: request.sha256,
+      // The reply must come from the renderer that was asked, not merely one that exists.
+      senderId: window?.webContents.id ?? null,
     });
   });
 
@@ -342,3 +376,110 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
  * Exported so the product wiring can be type-checked without importing Electron.
  */
 export type AnalysisResponse<C extends keyof AnalysisChannels> = IpcResponse<C>;
+
+/**
+ * The permitted shapes of the two mutating analysis requests (contract §9).
+ *
+ * Kept as plain predicates so they are unit-testable without Electron, and so the IPC
+ * handler cannot "forget" one by reading a field the type allowed but the wire did not.
+ */
+export function validateStartRequest(request: {
+  readonly subjectId?: unknown;
+  readonly sessionId?: unknown;
+  readonly questionPageRange?: unknown;
+  readonly schemePageRange?: unknown;
+  readonly questionPageCount?: unknown;
+  readonly schemePageCount?: unknown;
+}): string | null {
+  if (!isId(request.subjectId)) return "subjectId must be 32 lowercase hex characters";
+  if (!isId(request.sessionId)) return "sessionId must be 32 lowercase hex characters";
+  if (!isRangeSpec(request.questionPageRange)) return "questionPageRange must be a string or null";
+  if (!isRangeSpec(request.schemePageRange)) return "schemePageRange must be a string or null";
+  // A page count outside this range is not a real PDF, and using it would let a caller make
+  // an out-of-range selection look valid.
+  if (!isPageCount(request.questionPageCount)) return "questionPageCount must be 1..10000";
+  if (!isPageCount(request.schemePageCount)) return "schemePageCount must be 1..10000";
+  return null;
+}
+
+export function isValidBitmapRequest(request: {
+  readonly runId?: unknown;
+  readonly pageKey?: unknown;
+  readonly bytes?: unknown;
+  readonly longEdgePx?: unknown;
+  readonly pixelWidth?: unknown;
+  readonly pixelHeight?: unknown;
+  readonly textRuns?: unknown;
+  readonly sha256?: unknown;
+  readonly subjectId?: unknown;
+  readonly sessionId?: unknown;
+}): boolean {
+  return (
+    isId(request.subjectId) &&
+    isId(request.sessionId) &&
+    typeof request.runId === "string" &&
+    request.runId.length > 0 &&
+    typeof request.pageKey === "string" &&
+    /^[qs]:\d{2,}$/.test(request.pageKey) &&
+    // Electron structured-clones an ArrayBuffer across the bridge, but a `Uint8Array` view
+    // may arrive instead depending on how the sender built it. Both are acceptable; a string
+    // or an object is not.
+    isBinaryPayload(request.bytes) &&
+    isPositiveInt(request.longEdgePx, 100, 10_000) &&
+    isPositiveInt(request.pixelWidth, 1, 50_000) &&
+    isPositiveInt(request.pixelHeight, 1, 50_000) &&
+    isPositiveInt(request.textRuns, 0, 100_000) &&
+    typeof request.sha256 === "string" &&
+    /^[0-9a-f]{64}$/.test(request.sha256)
+  );
+}
+
+/** Copy a submitted payload into a plain byte view, whichever binary form arrived. */
+function toBytes(value: ArrayBuffer | ArrayBufferView): Uint8Array {
+  if (ArrayBuffer.isView(value)) {
+    return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  }
+  return new Uint8Array(value);
+}
+
+/** Name the first field that fails validation, for the diagnostic log line. */
+function firstInvalidBitmapField(request: Record<string, unknown> | null | undefined): string {
+  if (!request) return "request";
+  if (!isId(request["subjectId"])) return "subjectId";
+  if (!isId(request["sessionId"])) return "sessionId";
+  if (typeof request["runId"] !== "string" || request["runId"].length === 0) return "runId";
+  if (typeof request["pageKey"] !== "string" || !/^[qs]:\d{2,}$/.test(request["pageKey"])) return "pageKey";
+  if (!isBinaryPayload(request["bytes"])) return "bytes";
+  if (!isPositiveInt(request["longEdgePx"], 100, 10_000)) return "longEdgePx";
+  if (!isPositiveInt(request["pixelWidth"], 1, 50_000)) return "pixelWidth";
+  if (!isPositiveInt(request["pixelHeight"], 1, 50_000)) return "pixelHeight";
+  if (!isPositiveInt(request["textRuns"], 0, 100_000)) return "textRuns";
+  if (typeof request["sha256"] !== "string" || !/^[0-9a-f]{64}$/.test(request["sha256"])) return "sha256";
+  return "unknown";
+}
+
+function describeBytes(value: unknown): string {
+  if (value instanceof ArrayBuffer) return `ArrayBuffer(${value.byteLength})`;
+  if (ArrayBuffer.isView(value)) return `${value.constructor.name}(${value.byteLength})`;
+  return typeof value;
+}
+
+function isBinaryPayload(value: unknown): boolean {
+  return value instanceof ArrayBuffer || ArrayBuffer.isView(value);
+}
+
+function isId(value: unknown): value is string {
+  return typeof value === "string" && /^[0-9a-f]{32}$/.test(value);
+}
+
+function isRangeSpec(value: unknown): boolean {
+  return value === null || typeof value === "string";
+}
+
+function isPageCount(value: unknown): boolean {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 10_000;
+}
+
+function isPositiveInt(value: unknown, min: number, max: number): boolean {
+  return typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;
+}

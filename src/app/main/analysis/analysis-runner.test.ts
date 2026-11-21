@@ -16,6 +16,7 @@ import { Harness } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { ANALYSIS_CONFIG } from "./analysis-config.js";
 import { AnalysisManifestDoc, PageAnalysisDoc, RunStateDocToken } from "./analysis-docs.js";
+import { pageDocKey } from "./run-manifest.js";
 import { AnalysisRunner } from "./analysis-runner.js";
 import { BitmapBroker } from "./bitmap-broker.js";
 import { createFakeModelCaller } from "./page-model-caller.js";
@@ -68,6 +69,7 @@ async function openRun(options?: {
   const deps: PageTaskDeps = {
     config: {
       renderLongEdgePx: ANALYSIS_CONFIG.renderLongEdgePx,
+      timeoutMs: ANALYSIS_CONFIG.timeoutMs,
       retryCap: 0,
       backoffBaseMs: 1,
       backoffMaxMs: 2,
@@ -174,7 +176,7 @@ describe("the run orchestrator", () => {
       expect(result.modelCalls).toBe(3);
 
       for (const pageKey of ["q:01", "q:02", "s:01"]) {
-        const page = await f.harness.snapshot(PageAnalysisDoc, pageKey, ctx);
+        const page = await f.harness.snapshot(PageAnalysisDoc, pageDocKey("run-a", pageKey), ctx);
         expect(page?.status).toBe("committed");
         expect(page?.runId).toBe("run-a");
       }
@@ -215,8 +217,8 @@ describe("the run orchestrator", () => {
       );
 
       expect(requested.sort()).toEqual(["q:05", "q:06"]);
-      expect(await f.harness.snapshot(PageAnalysisDoc, "q:01", ctx)).toBeUndefined();
-      expect(await f.harness.snapshot(PageAnalysisDoc, "q:03", ctx)).toBeUndefined();
+      expect(await f.harness.snapshot(PageAnalysisDoc, pageDocKey("run-range", "q:01"), ctx)).toBeUndefined();
+      expect(await f.harness.snapshot(PageAnalysisDoc, pageDocKey("run-range", "q:03"), ctx)).toBeUndefined();
     } finally {
       await f.close();
     }
@@ -243,11 +245,11 @@ describe("the run orchestrator", () => {
       expect(result.status).toBe("complete_with_failures");
       expect(result.pagesFailed).toBe(1);
 
-      const failed = await f.harness.snapshot(PageAnalysisDoc, "q:02", ctx);
+      const failed = await f.harness.snapshot(PageAnalysisDoc, pageDocKey("run-fail", "q:02"), ctx);
       expect(failed?.status).toBe("failed");
       // The other pages still committed: one bad page does not abort the paper.
-      expect((await f.harness.snapshot(PageAnalysisDoc, "q:01", ctx))?.status).toBe("committed");
-      expect((await f.harness.snapshot(PageAnalysisDoc, "q:03", ctx))?.status).toBe("committed");
+      expect((await f.harness.snapshot(PageAnalysisDoc, pageDocKey("run-fail", "q:01"), ctx))?.status).toBe("committed");
+      expect((await f.harness.snapshot(PageAnalysisDoc, pageDocKey("run-fail", "q:03"), ctx))?.status).toBe("committed");
     } finally {
       await f.close();
     }
@@ -318,7 +320,7 @@ describe("the run orchestrator", () => {
 
       // Every page is committed exactly once, and each records one attempt.
       for (const pageKey of ["q:01", "q:02", "q:03", "q:04"]) {
-        const page = await f.harness.snapshot(PageAnalysisDoc, pageKey, ctx);
+        const page = await f.harness.snapshot(PageAnalysisDoc, pageDocKey("run-stop", pageKey), ctx);
         expect(page?.status).toBe("committed");
         expect(page?.attempts).toBe(1);
       }
