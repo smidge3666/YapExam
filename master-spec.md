@@ -4,7 +4,7 @@ Here is the rewritten spec sheet. It switches the desktop shell to **Electron** 
 
 # SPM Harness — Master Spec Sheet
 
-**Version:** 4.13 · **Status:** Phase 3 in progress; Phase 2 awaiting owner manual gate · **Audience:** Coding agents + human owner
+**Version:** 4.14 · **Status:** Phase 3 in progress; Phase 2 awaiting owner manual gate · **Audience:** Coding agents + human owner
 **Changelog vs 2.0:** Desktop shell changed from Tauri to Electron; Pi Durable adopted as the durable execution base; orchestrator reframed as a Pi Durable Harness configuration; voice path aligned to `pi-listen` (Deepgram); grading aligned to Pi's native Judge API; explicit pinning policy for the experimental Pi Durable API.
 **Changelog vs 3.0:** §4A added — package facts verified against `@earendil-works/pi-durable@1.5.2` during the Phase 1 spike, with every spec/package conflict recorded and the spec amended to match. Affected: §4 (storage + grading rows), §8 (Electron import note), §14 (Judge API), §20 (secret storage), §22 (rules 6 and 18). Details and evidence in `docs/pi-durable-recovery.md`.
 **Changelog vs 3.1:** Phase 1 shell revised to a pure file explorer. Subjects/sessions are writable local folders without providers; Providers moved behind the sidebar Settings gear; product name changed to SPM Harness; decorative gradient removed in favor of editable appearance tokens. Settings now keeps one persistent navigation bar for Appearance, Providers, and Models; Team is not included. Thinking configuration is model-specific, with reported or custom modes.
@@ -34,6 +34,18 @@ the paid Sejarah diagnostic is deferred, so the vision build gate runs at **0 pa
 model calls** against a local fake endpoint. No product behaviour outside Phase 3
 changes; the timeout, provider image-cap and real-paper accuracy claims remain
 **unvalidated** and are not asserted here.
+
+**Changelog vs 4.13 (Gate 3b-ii round 6):** Records §4A.25 before the code that depends on
+it. The mark reader gains an **invariant** rather than another format rule: an item the
+structure call **explicitly assigns** as a mark or total must yield a valid value or **fail
+visibly**; it may never silently disappear. Rounds 4 and 5 each narrowed the parser and each
+left `if (!mark) continue` in place, so a reviewer reproduced four assigned forms (`? marks`,
+`?2 marks`, `� marks`, `[�]`) that all committed with **zero** maximum observations.
+Requiring the parser to recognise every mangled spelling is unbounded; requiring an *assigned*
+cell to be readable is one rule. Assigned prose or an identifier is now **rejected visibly**
+rather than stored or dropped, and the **body-text heuristic is untouched** — the invariant
+governs assignment, never scanning. No limit, owner rule, dependency, IPC or CSP change.
+**0 paid model calls.**
 
 **Changelog vs 4.12 (Gate 3b-ii round 5):** Records §4A.24 before the code that depends on
 it. The mark reader becomes a **grammar over the whole label**, not a scan of it. Round 3 had
@@ -770,6 +782,29 @@ Owner decisions cited, not restated: `decisions.md` §1, §3, §9.
 `2 markah`, `7`) read at the same values in **one** call. The round-4 open-failure fix on both
 the measurement and render paths is untouched. No limit, owner decision, dependency, IPC,
 preload or CSP change.
+
+**What this entry does NOT claim.** No paid call, no provider contact, no built-app rerun.
+Real-body recall, live-provider behaviour, Windows, packaging and the first-clean-build asset
+gap remain **unverified**, exactly as §4A.23 recorded them.
+
+---
+
+### 4A.25 Gate 3b-ii round 6: an assigned mark is readable or visible, never absent
+
+Recorded **before** the code that depends on it (rule 19). One **invariant**, not another
+format rule. Contract sections amended in the same commit: §16j (the assignment invariant),
+§16l (the observation boundary). Owner decisions cited, not restated: `decisions.md` §1, §3, §9.
+
+| Clause | Was | Now | Why |
+|---|---|---|---|
+| An item **explicitly assigned** as a mark or total (contract §16j) | `addMarks()` did `if (!mark) continue`: a parser miss on an assigned item was treated as permission to skip it | **The invariant: a value, or a visible failure — never an absence.** A readable value is stored. A cell that yields a value **or no parse at all** is reported in `unreadableMarks` with the item's **own printed text** as the label, so the page retries to the cap and settles `null_mark_value` | Measured, four real Durable tasks: `? marks`, `?2 marks`, `� marks` and `[�]`, each explicitly assigned as a printed maximum, **all four committed after one call with zero maximum observations**. Round 4 fixed a scan, round 5 fixed a grammar — both narrowed the *parser* and both left the skip. Recognising every mangled spelling is unbounded; requiring an assigned cell to be readable is one rule |
+| Prose or an identifier **assigned** as a mark (contract §16j) | skipped by the same line, so a wrong assignment was silently absorbed | **Rejected visibly**: nothing stored as a mark, and the contradiction reported, so the page fails rather than committing a page whose assigned evidence is missing | A prose line named as a `maximum` is a model claim that is simply false. Storing it would invent a mark; dropping it loses the claim. Reporting it does neither |
+| Scanning **unassigned** body text (contract §16l) | prose and identifiers are not marks | **Unchanged, deliberately.** A cell that is not a mark stays not a mark, so an unassigned question number still cannot become a criterion | The invariant governs **assignment**, not **scanning**. Applying it to the scan would make every prose line in a block an unreadable mark, which is the opposite failure |
+
+**Unchanged, deliberately.** The three readable forms of §4A.24 (`[2 markah]`, `2 marks`,
+`[10 marks]`, `(1)`, `2 markah`, `7`) read at their printed values in **one** call. The round-4
+open-failure fix on the measurement and render paths is untouched. No limit, owner decision,
+dependency, IPC, preload or CSP change.
 
 **What this entry does NOT claim.** No paid call, no provider contact, no built-app rerun.
 Real-body recall, live-provider behaviour, Windows, packaging and the first-clean-build asset

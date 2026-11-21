@@ -331,14 +331,40 @@ function blockFromNative(input: {
   const unreadable: PrintedMark[] = [];
   const observations: MarkObservation[] = [];
 
+  /**
+   * Read every item the structure call EXPLICITLY assigned a mark role.
+   *
+   * **The invariant (contract §16j, review round 5): an assigned cell yields a valid value or
+   * fails visibly. It never disappears.** This is the one place that rule belongs, because this
+   * is the only path where the model has named the item and its role — so a parse miss here is
+   * not silence about an unknown, it is a contradiction with the assignment.
+   *
+   * The round-4 and round-5 fixes both narrowed the PARSER, and both left this line as
+   * `if (!mark) continue`: a label the grammar did not recognise (`? marks`, `\uFFFD marks`,
+   * `[\uFFFD]`) returned no match, and the assigned maximum vanished while the page committed.
+   * Requiring the parser to recognise every possible spelling is unbounded; requiring an
+   * ASSIGNED cell to be readable is one rule. So the parse result is no longer allowed to
+   * decide whether the assignment is honoured:
+   *
+   * - a readable value is stored;
+   * - neither a readable value nor a recognised mark cell is still reported as unreadable,
+   *   with the item's own text as the label, so the page retries then fails `null_mark_value`.
+   *
+   * The label fallback is the mechanism: an unrecognised cell has no parsed label, but the item
+   * always has its own text, and that is what the failure must name.
+   */
   const addMarks = (itemIds: readonly string[] | undefined, role: MarkRoleForList): void => {
     for (const item of itemsById(input.page, itemIds ?? [])) {
       // A mark cell that the reply also put in the body is a contradiction the validator
       // already refuses; here the list is authoritative for that item's role.
       const mark = readPrintedMark(item, input.markLabelMaxChars, input.markUnits);
-      if (!mark) continue;
-      if (mark.value === null) {
-        unreadable.push(mark);
+      if (!mark || mark.value === null) {
+        // ASSIGNED but not readable. Never skipped: reported with the item's own printed text.
+        unreadable.push({
+          itemId: item.itemId,
+          label: mark?.label ?? cleanText(item.text),
+          value: null,
+        });
         continue;
       }
       observations.push({

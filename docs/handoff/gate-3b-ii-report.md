@@ -21,7 +21,7 @@ inspection only; **[N]** not done.
 > the missing production schema loader — plus the stale channel/preload claim. Each section
 > records the reproduction first and the test that fails if the fix is undone. Sections above
 > are left as written for their round so the reviewer can see what changed.
-> Numbers: **513/513** unit across 37 files. **0 paid calls** throughout.
+> Numbers: **531/531** unit across 37 files. **0 paid calls** throughout.
 
 ---
 
@@ -296,8 +296,8 @@ All commands run in `/home/psyop/Projects/SPM-harness`, on this host, this gate.
 
 | Command | Result | Notes |
 |---|---|---|
-| `npm test -- --fileParallelism=false` | **513/513**, 37 files, exit 0 | round 1: 421/421, 30 files · round 2: 472/472, 34 · round 3: 489/489, 36 (498/498 after my own additions) · baseline: 337/337, 24. **Requires `npm run fixtures` first** (§14) |
-| `npm test` (default parallel) | **513/513**, 37 files, exit 0, **5 consecutive runs** | one 500 ms wall-clock assertion flaked under load and was replaced by a state assertion (§13 R6c) |
+| `npm test -- --fileParallelism=false` | **531/531**, 37 files, exit 0 | round 1: 421/421, 30 files · round 2: 472/472, 34 · round 3: 489/489, 36 (498/498 after my own additions) · baseline: 337/337, 24. **Requires `npm run fixtures` first** (§14) |
+| `npm test` (default parallel) | **531/531**, 37 files, exit 0, **3 consecutive runs** | one 500 ms wall-clock assertion flaked under load and was replaced by a state assertion (§13 R6c) |
 | `npm run typecheck` | exit 0 | node + web, no errors |
 | `npm run build` | exit 0 | `pdf-assets copied`; main bundle carries the digital path and keeps PDF.js external (`import("pdfjs-dist/legacy/build/pdf.mjs")`, 2 dynamic imports) |
 | `node scripts/smoke.mjs` | **22/22**, exit 0 | first run, no retry needed this gate |
@@ -786,7 +786,7 @@ them, not as I would prefer them to read:
 * **Fixture preparation is a precondition, not a detail.** In an isolated archive before
   `npm run fixtures`, the suite was **484 passed, 5 failed, 9 skipped** in both modes, and all
   five failures were fixture-dependent PDF page-count checks. After `npm run fixtures`, both
-  modes pass. Every figure in this report (498/498 as reported, **513/513** now) is a run with
+  modes pass. Every figure in this report (498/498 as reported, **531/531** now) is a run with
   the gitignored papers present; a fresh clone that skips `npm run fixtures` will not see it.
 * **Built-app mixed-wire evidence is separate and temporary.** A temporary
   `scripts/reviewer-mixed-wire.mjs mid-call --pages 1-5` run, exit 0, on one synthetic PDF with
@@ -882,7 +882,84 @@ stated so the reviewer can hold it to the same standard.
 
 ---
 
-## 16. Recommendation
+## 16. Round 6 — the explicit-assignment invariant **[V]**
+
+The round-5 re-review reproduced **four** forms and, more importantly, named the actual defect:
+`? marks`, `?2 marks`, `\uFFFD marks` and `[\uFFFD]` were each **explicitly assigned** as a
+printed maximum, and all four pages **committed after one call with zero maximum observations**.
+That is not a spelling problem. **0 paid calls**; local replies only.
+
+### U1. The invariant, not another spelling
+
+**Reproduced.** My own probe returned `null` for all four labels, and `addMarks()` did
+`if (!mark) continue` — so a **parser miss** on an item the model had **explicitly named** was
+treated as permission to skip it.
+
+**Why rounds 4 and 5 did not catch it, and why this fix is different.** Both earlier rounds
+narrowed the *parser*: round 4 rejected a literal `?`, round 5 replaced the scan with a grammar
+over the whole label. Each fixed exactly the spellings it was shown, and each left `if (!mark)
+continue` untouched. Recognising every possible way a printed quantity can be mangled is
+**unbounded** — the next spelling always exists. Requiring an **assigned** cell to be readable is
+**one rule**.
+
+**Fix, one line of policy in one place.** On the explicit mark/total path only:
+
+* a readable value is stored, exactly as before;
+* a cell that yields no value **or no parse at all** is reported in `unreadableMarks`, using the
+  **item's own printed text** as the label — because an unrecognised cell has no parsed label, and
+  the failure must still name the cell;
+* the page then retries to the cap and settles `null_mark_value` instead of committing without
+  its assigned maximum.
+
+**Genuine prose or an identifier, assigned as a mark, is REJECTED rather than stored** — which is
+what the review asked for explicitly. A prose line named as a `maximum` now reports as unreadable
+and fails the page; it does not become a mark, and it does not vanish.
+
+**The body-text heuristic is untouched.** The invariant applies to **assignment**, never to
+scanning. When the reply names no mark lists, an unassigned body line that is not a mark is still
+simply not a mark, so a question number still cannot become a criterion.
+
+**Pinned by the invariant, deliberately not by a spelling table.**
+`digital-routing.test.ts` **+3** (20, was 12) runs **six** assigned forms through the **real
+Durable task** — including `marks` and `[ ]`, which were never in any review — and asserts the
+page **fails** `null_mark_value` after **2** calls (`retryCap: 1`), nothing stored, nothing
+skipped. `source-marks.test.ts` **+3** (44, was 34) pins the same invariant at the normaliser
+level over eight forms, plus prose/identifier rejection and the unaffected scan. A suite that
+enumerated characters would repeat the mistake, so the assertion is *"assigned ⇒ value or
+visible failure"*, which no new spelling can escape.
+
+**Negative controls:** restoring `if (!mark) continue` fails **all six** task-level cases and the
+normaliser cases; the readable forms (`[2 markah]`, `2 marks`, `[10 marks]`, `(1)`, `2 markah`,
+`7`) still commit in **one** call.
+
+### Two pre-existing tests this change corrected, stated plainly
+
+Neither was weakened to make the suite green; both were **wrong** under the invariant:
+
+* `a scheme page's mark cell is a criterion…` used the shared fixture whose criterion slot holds
+  `(i)`. With the invariant, an **assigned identifier** is now (correctly) reported instead of
+  skipped, so the test now uses its own page with a real criterion `1` and asserts **both**
+  observations. The claim it exists for is unchanged and strengthened.
+* My own round-4 test asserted that prose **assigned** as a total is "not a mark" with no
+  unreadable report — which is precisely the silent-skip path the review reproduced. It now
+  distinguishes the two questions: **scanning** prose is not a mark; **assigning** prose is a
+  claim to reject visibly.
+
+### Model and session
+
+| | |
+|---|---|
+| Model | **`asai/deepseek-v4.1-flash-1017`**, provider `asai`, reasoning `high` |
+| Session | **`01a1fda3-6e06-7571-bd10-6cc02b03b9d2`** |
+| Tip at start | `c49dcb557a815367600534bbeaa8d1e8064d1f9c` (verified, plus Round-5 review SHA-256 `b1631185…`) |
+
+The four forms were reproduced from scratch before any code changed, the negative control was
+re-run against the new implementation, and the full matrix was re-executed after
+`npm run fixtures`. The fix is deterministic policy, not model judgement.
+
+---
+
+## 17. Recommendation
 
 **This gate is ready for review.** It is a build gate with **0 paid calls**, so nothing here
 depends on a provider being reachable or affordable. What the reviewer should check hardest:

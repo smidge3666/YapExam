@@ -399,8 +399,18 @@ describe("the printed role depends on the paper, not on the parser", () => {
   });
 
   it("a scheme page's mark cell is a criterion, and its total stays a maximum", () => {
+    // Its own page, because this test needs a genuine CRITERION cell as well as a total. The
+    // shared `source` page carries `(i)` in that slot, and since round 5 an explicitly
+    // assigned identifier is reported rather than skipped (§16j's invariant), which is a
+    // different assertion from this one.
+    const scheme = page([
+      { text: "1(a)" },
+      { text: "Nyatakan jenis sel.", width: 120 },
+      { text: "[2 marks]", x: 470, width: 44 },
+      { text: "1", x: 533 },
+    ]);
     const result = build({
-      page: source,
+      page: scheme,
       slot: "scheme",
       reply: {
         sectionItemIds: [],
@@ -412,10 +422,11 @@ describe("the printed role depends on the paper, not on the parser", () => {
     expect(result.accepted).toBe(true);
     if (!result.accepted) return;
     // `[2 marks]` is a readable printed total, so it is stored as a maximum with the value
-    // the cell prints — not guessed, and not failed.
+    // the cell prints — not guessed, and not failed; `1` is a criterion with its own role.
     expect(result.content.unreadableMarks).toEqual([]);
     expect(result.content.blocks[0]!.observations).toEqual([
       { observationId: "obs:i:2", role: "maximum", label: "[2 marks]", value: 2 },
+      { observationId: "obs:i:3", role: "criterion", label: "1", value: 1 },
     ]);
   });
 
@@ -712,14 +723,117 @@ describe("an assigned maximum that is not ONE number fails visibly, never vanish
     }
   });
 
-  it("prose and identifiers are still not marks, so the body scan stays excluded", () => {
-    // The complement that keeps the grammar from widening into "any short text": a label that
-    // matches no form is still not a mark, exactly as before.
-    for (const label of ["(a)", "(i)", "Answer text", "J :", "2a", "Nyatakan dua fungsi."]) {
+  it("prose and identifiers are not marks when SCANNED, and are rejected when ASSIGNED", () => {
+    // Two different questions, and round 5 was caused by conflating them:
+    //
+    // * **Scanning** unassigned body text, a prose line or an identifier is simply not a mark.
+    //   That is what keeps a question number from becoming a criterion (the case below).
+    // * **Assignment** is a claim by the model that this item IS a mark or total. If the cell
+    //   is prose or an identifier, that claim is wrong and must be rejected — storing nothing
+    //   AND dropping nothing, which is what `unreadableMarks` makes visible (§16j).
+    //
+    // The previous version of this test asserted the scanning answer for an ASSIGNED item,
+    // which is exactly the silent-skip path the review reproduced.
+    for (const label of ["(a)", "(i)", "Answer text", "J :", "Nyatakan dua fungsi."]) {
       const source = page([
         { text: "(a)" },
         { text: "Answer text", width: 120 },
         { text: label, x: 470, width: 80 },
+      ]);
+      const result = build({
+        page: source,
+        slot: "scheme",
+        reply: {
+          sectionItemIds: [],
+          // ASSIGNED as a total: the claim must be rejected visibly.
+          blocks: [{ bodyItemIds: ["i:0", "i:1"], markItemIds: [], totalItemIds: ["i:2"] }],
+          unassignedItemIds: [],
+          confidence: 0.9,
+        },
+      });
+      expect(result.accepted, label).toBe(true);
+      if (!result.accepted) continue;
+      // Not stored as a mark…
+      expect(result.content.blocks[0]!.observations, label).toEqual([]);
+      // …and not silently dropped: the contradiction is named.
+      expect(result.content.unreadableMarks.map((mark) => mark.itemId), label).toEqual(["i:2"]);
+    }
+
+    // And the SCANNING behaviour is unchanged: with no mark lists at all, a prose body item is
+    // not reported as unreadable.
+    const scanned = page([
+      { text: "(a)" },
+      { text: "Answer text", width: 120 },
+      { text: "Nyatakan dua fungsi.", x: 470, width: 120 },
+    ]);
+    const result = build({
+      page: scanned,
+      slot: "scheme",
+      reply: {
+        sectionItemIds: [],
+        blocks: [{ bodyItemIds: ["i:0", "i:1"], markItemIds: [], totalItemIds: [] }],
+        unassignedItemIds: ["i:2"],
+        confidence: 0.9,
+      },
+    });
+    expect(result.accepted).toBe(true);
+    if (!result.accepted) return;
+    expect(result.content.unreadableMarks).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The explicit-assignment invariant (review round 5).
+// ---------------------------------------------------------------------------
+
+describe("an ASSIGNED cell yields a value or is reported — never silently skipped", () => {
+  /**
+   * The reviewer's four reproduced forms, at the normaliser level: `? marks`, `?2 marks`,
+   * `\uFFFD marks` and `[\uFFFD]` were each explicitly assigned as a printed maximum, and all
+   * four pages committed with **zero** maximum observations because `addMarks()` did
+   * `if (!mark) continue`.
+   *
+   * This suite deliberately does NOT enumerate character spellings as its main claim — that is
+   * what made rounds 3–4 fix one spelling at a time. It asserts the INVARIANT: whatever the cell
+   * says, an assigned item is either stored with a value or reported in `unreadableMarks`.
+   */
+  it.each(["? marks", "?2 marks", "\uFFFD marks", "[\uFFFD]", "marks", "[ ]", "?", "\uFFFD"])(
+    "%s assigned as a maximum is reported, not dropped",
+    (label) => {
+      const source = page([
+        { text: "(a)" },
+        { text: "Answer text", width: 120 },
+        { text: label, x: 470, width: 60 },
+      ]);
+      const result = build({
+        page: source,
+        slot: "scheme",
+        reply: {
+          sectionItemIds: [],
+          blocks: [{ bodyItemIds: ["i:0", "i:1"], markItemIds: [], totalItemIds: ["i:2"] }],
+          unassignedItemIds: [],
+          confidence: 0.9,
+        },
+      });
+      expect(result.accepted, label).toBe(true);
+      if (!result.accepted) return;
+      // Nothing was stored as if it had been read…
+      expect(result.content.blocks[0]!.observations, label).toEqual([]);
+      // …and the assigned cell is NAMED, so the page can fail with it rather than without it.
+      expect(result.content.unreadableMarks, label).toEqual([
+        { itemId: "i:2", label, value: null },
+      ]);
+    },
+  );
+
+  it("an assigned cell that is genuine prose or an identifier is REJECTED, not stored", () => {
+    // The reviewer's explicit instruction: "if the model assigned genuine prose or an
+    // identifier, reject that assignment rather than storing a mark or dropping it silently".
+    for (const label of ["Nyatakan dua fungsi akar.", "(b)", "Answer line", "J :"]) {
+      const source = page([
+        { text: "(a)" },
+        { text: "Answer text", width: 120 },
+        { text: label, x: 470, width: 140 },
       ]);
       const result = build({
         page: source,
@@ -733,9 +847,35 @@ describe("an assigned maximum that is not ONE number fails visibly, never vanish
       });
       expect(result.accepted, label).toBe(true);
       if (!result.accepted) continue;
-      // Not a mark at all: it does not become an unreadable cell and it does not become an
-      // observation — it is simply not a quantity, which is what keeps the body fallback honest.
-      expect(result.content.unreadableMarks, label).toEqual([]);
+      // Not stored as a mark…
+      expect(result.content.blocks[0]!.observations, label).toEqual([]);
+      // …and not silently dropped: the contradiction is visible.
+      expect(result.content.unreadableMarks.map((mark) => mark.itemId), label).toEqual(["i:2"]);
     }
+  });
+
+  it("the body heuristic is unaffected: an UNASSIGNED non-mark stays unread", () => {
+    // Keep the heuristic exactly as it was. With no mark lists at all, a body item that is not
+    // a mark is not reported as unreadable — the invariant is about assignment, not scanning.
+    const source = page([
+      { text: "(a)" },
+      { text: "Answer text", width: 120 },
+      { text: "Nyatakan dua fungsi akar.", x: 470, width: 140 },
+      { text: "2", x: 533, width: 6 },
+    ]);
+    const result = build({
+      page: source,
+      slot: "scheme",
+      reply: {
+        sectionItemIds: [],
+        blocks: [{ bodyItemIds: ["i:0", "i:1"], markItemIds: [], totalItemIds: [] }],
+        unassignedItemIds: ["i:2", "i:3"],
+        confidence: 0.9,
+      },
+    });
+    expect(result.accepted).toBe(true);
+    if (!result.accepted) return;
+    expect(result.content.unreadableMarks).toEqual([]);
+    expect(result.content.blocks[0]!.observations).toEqual([]);
   });
 });

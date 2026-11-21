@@ -1497,12 +1497,29 @@ with a unit but does not have them adjacent. That includes `[?]`, `[ markah ]`, 
 preserved **verbatim**, the cell is reported in `unreadableMarks`, the page is retried to the
 cap, and it then settles as `null_mark_value`.
 
-**An assigned cell can never vanish.** The normaliser reports an unreadable mark rather than
-skipping it, so an item the structure call explicitly assigned as a mark or total cannot
-disappear into "not a mark" — which is what happened to `2? marks` before this rule. Only
-genuine prose and identifiers (`Answer text`, `(a)`, `J :`, `Nyatakan dua fungsi.`) return no
-mark at all, which is what keeps the body fallback from reading a question number as a
-criterion.
+**THE ASSIGNMENT INVARIANT (§4A.25): an assigned cell yields a value or fails visibly, and
+never disappears.** This is the rule that supersedes spelling-by-spelling recognition. On the
+explicit mark/total path the normaliser does **not** treat a parse miss as permission to skip:
+every item the structure call named as a `markItemId` or `totalItemId` either produces an
+observation with a value, or is reported in `unreadableMarks` using the item's **own printed
+text** as the label. The page then retries to the cap and settles `null_mark_value`.
+
+The reason is bounded vs unbounded: round 4 fixed a digit scan, round 5 fixed a grammar over the
+whole label, and both left `if (!mark) continue` in place — so each round recognised the
+spellings it was shown and the next mangled form (`? marks`, `?2 marks`, `\uFFFD marks`,
+`[\uFFFD]`) vanished again, with four real tasks committing **zero** maximum observations.
+Requiring the parser to recognise every possible mangling is unbounded; requiring an **assigned**
+cell to be readable is one rule, and it is the rule the contract now states.
+
+**Prose or an identifier assigned as a mark is REJECTED visibly**, not stored and not dropped: a
+prose line named as a `maximum` is a false claim, so nothing is stored as a mark and the
+contradiction is reported.
+
+**Scanning is a different question, and is unchanged.** When the reply names **no** mark lists
+the body heuristic scans the block's own items, and there a line that is not a mark is still
+simply not a mark — so an unassigned question number still cannot become a criterion. Applying
+the invariant to the scan would turn every prose line into an unreadable mark, which is the
+opposite failure.
 
 **Roles follow the slot.** On a scheme page a `markItemIds` cell is a `criterion` and a
 `totalItemIds` cell is a `maximum`. On a question paper the printed allocation is a

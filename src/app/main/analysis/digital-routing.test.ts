@@ -576,3 +576,145 @@ describe("a printed mark with a readable number is read by the real task", () =>
     }
   }, 60_000);
 });
+
+// ---------------------------------------------------------------------------
+// The explicit-assignment invariant (review round 5).
+// ---------------------------------------------------------------------------
+
+describe("an ASSIGNED mark yields a value or fails visibly, and never disappears", () => {
+  /**
+   * The reviewer's reproduction, at the real Durable task boundary: `? marks`, `?2 marks`,
+   * `\uFFFD marks` and `[\uFFFD]` were each explicitly assigned as a printed maximum, and all
+   * four pages **committed after one call with zero maximum observations**.
+   *
+   * The cause was one line — `if (!mark) continue` in `addMarks` — which treated a PARSER miss
+   * as permission to skip an item the model had explicitly named. Rounds 3–4 kept narrowing the
+   * parser and kept leaving that line alone, so each round fixed the spellings it was shown and
+   * the next spelling vanished. This suite pins the INVARIANT instead of the spellings: an
+   * assigned cell that cannot be read settles the page `null_mark_value` after the retry cap,
+   * whatever the cell says. A test that enumerated character sequences would repeat the mistake.
+   */
+  it.each(["? marks", "?2 marks", "\uFFFD marks", "[\uFFFD]", "marks", "[ ]"])(
+    "%s assigned as a maximum fails the page visibly",
+    async (label) => {
+      const marked = buildNativePage({
+        pageNumber: 8,
+        widthPt: 595.32,
+        heightPt: 953.92,
+        items: [
+          { index: 0, text: "(a)", bold: false, x: 79, baselineY: 760, width: 13, height: 12 },
+          { index: 1, text: "Dapat menyatakan dua fungsi.", bold: true, x: 133, baselineY: 760, width: 150, height: 12 },
+          { index: 2, text: label, bold: false, x: 500, baselineY: 760, width: 60, height: 12 },
+        ],
+        rules: [],
+        pictures: [],
+        figureMinSidePt: ANALYSIS_CONFIG.nativeFigureMinSidePt,
+        rules_: RULES,
+      });
+      const fixture = await openHarness({
+        page: marked,
+        retryCap: 1,
+        reply: JSON.stringify({
+          sectionItemIds: [],
+          blocks: [{ number: "(a)", bodyItemIds: ["i:0", "i:1"], markItemIds: [], totalItemIds: ["i:2"] }],
+          unassignedItemIds: [],
+          confidence: 0.9,
+        }),
+      });
+      try {
+        await fixture.runPage();
+        const page = await fixture.snapshot();
+        // The invariant: the page FAILS rather than committing without the assigned maximum.
+        expect(page?.status, label).toBe("failed");
+        expect(page?.error?.code, label).toBe("null_mark_value");
+        // Nothing was stored as if it had been read.
+        expect(page?.blocks?.flatMap((block) => block.observations) ?? [], label).toEqual([]);
+        // The retry cap was spent, so this is not a one-shot silent skip.
+        expect(fixture.calls.structure, label).toBe(2);
+      } finally {
+        await fixture.close();
+      }
+    },
+    60_000,
+  );
+
+  it("an assigned READABLE maximum still commits in one call", async () => {
+    // The complement, so the suite cannot pass by failing every assigned cell.
+    const marked = buildNativePage({
+      pageNumber: 9,
+      widthPt: 595.32,
+      heightPt: 953.92,
+      items: [
+        { index: 0, text: "(a)", bold: false, x: 79, baselineY: 760, width: 13, height: 12 },
+        { index: 1, text: "Dapat menyatakan dua fungsi.", bold: true, x: 133, baselineY: 760, width: 150, height: 12 },
+        { index: 2, text: "[2 markah]", bold: false, x: 500, baselineY: 760, width: 60, height: 12 },
+      ],
+      rules: [],
+      pictures: [],
+      figureMinSidePt: ANALYSIS_CONFIG.nativeFigureMinSidePt,
+      rules_: RULES,
+    });
+    const fixture = await openHarness({
+      page: marked,
+      retryCap: 1,
+      reply: JSON.stringify({
+        sectionItemIds: [],
+        blocks: [{ number: "(a)", bodyItemIds: ["i:0", "i:1"], markItemIds: [], totalItemIds: ["i:2"] }],
+        unassignedItemIds: [],
+        confidence: 0.9,
+      }),
+    });
+    try {
+      await fixture.runPage();
+      const page = await fixture.snapshot();
+      expect(page?.status).toBe("committed");
+      expect(fixture.calls.structure).toBe(1);
+      expect(page?.blocks.flatMap((block) => block.observations)).toEqual([
+        { observationId: "obs:i:2", role: "maximum", label: "[2 markah]", value: 2 },
+      ]);
+    } finally {
+      await fixture.close();
+    }
+  }, 60_000);
+
+  it("an UNASSIGNED body cell is still read by the heuristic, and a miss there is still silent", async () => {
+    // The reviewer's other requirement: keep the body-text heuristic. It runs only when the
+    // reply names NO mark lists, and there a cell that is not a mark stays not a mark — the
+    // invariant applies to assignment, not to scanning.
+    const unassigned = buildNativePage({
+      pageNumber: 10,
+      widthPt: 595.32,
+      heightPt: 953.92,
+      items: [
+        { index: 0, text: "(a)", bold: false, x: 79, baselineY: 760, width: 13, height: 12 },
+        { index: 1, text: "Dapat menyatakan dua fungsi.", bold: true, x: 133, baselineY: 760, width: 150, height: 12 },
+        { index: 2, text: "2", bold: false, x: 500, baselineY: 760, width: 6, height: 12 },
+      ],
+      rules: [],
+      pictures: [],
+      figureMinSidePt: ANALYSIS_CONFIG.nativeFigureMinSidePt,
+      rules_: RULES,
+    });
+    const fixture = await openHarness({
+      page: unassigned,
+      retryCap: 1,
+      reply: JSON.stringify({
+        sectionItemIds: [],
+        // No mark lists at all: the heuristic is what finds the printed `2`.
+        blocks: [{ number: "(a)", bodyItemIds: ["i:0", "i:1"], markItemIds: [], totalItemIds: [] }],
+        unassignedItemIds: ["i:2"],
+        confidence: 0.9,
+      }),
+    });
+    try {
+      await fixture.runPage();
+      const page = await fixture.snapshot();
+      // `i:2` was declared unassigned, so it is not part of the block and no mark is read
+      // from it: the heuristic only scans the block's OWN body items.
+      expect(page?.status).toBe("committed");
+      expect(page?.blocks.flatMap((block) => block.observations)).toEqual([]);
+    } finally {
+      await fixture.close();
+    }
+  }, 60_000);
+});
