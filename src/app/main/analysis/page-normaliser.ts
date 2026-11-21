@@ -133,17 +133,27 @@ const DEFAULT_MARK_UNITS: readonly string[] = ANALYSIS_CONFIG.nativeMarkUnits;
  * whose number is genuinely absent or lost (`[?]`, `[ markah ]`), which is the case decisions
  * §3 says must fail the page rather than disappear.
  *
- * **A partly unreadable quantity is unreadable, not a value** (review round 3). A cell printing
- * `[2? markah]` or `[?2 markah]` states a figure the file itself marks as uncertain; taking the
- * digits out of it invents a definite maximum from an ambiguous cell, which is exactly what
- * decisions §3 forbids and what would feed a false total into Gate 3c. The value is read only
- * when the quantity is a COMPLETE number standing alone: no `?` in the token at all. The exact
- * label is still preserved, and the cell is reported so the page retries and then fails
- * `null_mark_value` rather than committing a guess.
+ * **The WHOLE label must match a supported mark form, and its quantity must be one complete
+ * number** (review rounds 3–5). This is a grammar, not a digit scan: "is this a mark cell?" and
+ * "what number does it print?" are decided together, because the two rounds of review were both
+ * caused by deciding them separately. Three forms are supported, and nothing else:
  *
- * Prose is excluded by form and length together: `Answer text` carries no quantity, and a
- * sentence containing a digit is longer than a mark cell. A sub-part label (`(a)`, `(i)`) is an
- * identifier and never a mark, however short.
+ * | Form | Readable when | Examples |
+ * |---|---|---|
+ * | bare digits | the whole label is one number | `2`, `10` |
+ * | bracketed `[quantity]` / `(quantity)` | the interior is one number, optionally followed by one unit word | `[2]`, `[2 markah]`, `[10 marks]`, `(1)` |
+ * | number + unit | the digits and the unit are the whole label, whitespace only between | `2 markah`, `2 marks` |
+ *
+ * Anything else that is *mark-shaped* — a bracket containing a digit, `?` or a unit word, or a
+ * label that starts with digits and ends with a unit — is **unreadable**: the exact label is
+ * preserved, `value` is `null`, and the page retries then fails `null_mark_value`. That is the
+ * case decisions §3 says must fail the page rather than disappear, and it is what the reviewer's
+ * `[2? markah]`, `[2 + 2 markah]` and `[2 markah]` (a replacement glyph for a lost character)
+ * all are: none of them prints one complete number, so none of them yields one. An assigned
+ * cell therefore cannot vanish into "not a mark" and cannot commit a guess.
+ *
+ * Prose is excluded by form: `Answer text` matches no form, and a sub-part label (`(a)`, `(i)`)
+ * is an identifier, never a mark, however short.
  */
 export function readPrintedMark(
   item: NativeItem,
@@ -163,43 +173,88 @@ export function readPrintedMark(
     return { itemId: item.itemId, label, value: Number(label) };
   }
 
-  const shape = markShape(label, unitWords);
-  if (shape === "not-a-mark") return null;
-  if (shape === "unreadable") {
-    // Mark-shaped but no single readable number: reported so the page fails visibly.
-    return { itemId: item.itemId, label, value: null };
-  }
-  const value = readQuantity(label);
-  if (value === null) {
-    // Mark-shaped and ambiguous (`[2? markah]`): the label is preserved and the page is
-    // failed rather than committing a guess. This branch is what makes a mix of digits and
-    // `?` unreadable instead of "the first digits".
-    return { itemId: item.itemId, label, value: null };
-  }
-  return { itemId: item.itemId, label, value };
+  const parsed = parseMarkCell(label, unitWords);
+  if (parsed === null) return null;
+  // `null` here is the unreadable case, not a mark-cell absence: the label is kept verbatim so
+  // the page can fail with the cell named, and an ASSIGNED cell can never silently vanish.
+  return { itemId: item.itemId, label, value: parsed.value };
 }
 
 /**
- * The number a mark-shaped label prints **unambiguously**, or `null`.
+ * The mark grammar: the whole label against the three supported forms, at once.
  *
- * ONE source for the value and the "is it readable" decision, so the two can never disagree:
- * the previous version asked `markShape` whether the label was a mark and then ran a separate
- * `/(\d{1,3})/` over it, which is how `[2? markah]` came back as a confident `2`.
- *
- * A quantity is readable only when it is a run of digits with nothing else marking it as
- * uncertain — no `?` anywhere in the cell, and exactly one distinct run of digits. A cell that
- * prints two different numbers (`[2 / 3 markah]`) is a range or a correction, not a value, and
- * is treated as unreadable for the same reason.
+ * Returns `null` when the label is not a mark cell at all (prose, an identifier, furniture),
+ * and `{ value: N }` or `{ value: null }` when it is — the number it prints, or unreadable.
+ * One function decides both, which is what the previous split into `markShape` + a digit scan
+ * could not guarantee: a shape test that accepted `[2? markah]` as mark-shaped and a scan that
+ * then took the `2` produced a confident maximum from an ambiguous cell (review round 3), and
+ * the same split made `2? marks` look like prose, so an ASSIGNED maximum silently vanished
+ * (review round 5).
  */
-function readQuantity(label: string): number | null {
-  // Any `?` in the cell means the printed quantity itself is marked as uncertain. This is the
-  // rule the reviewer's two cases turn on, and it is deliberately checked before the digits.
-  if (label.includes("?")) return null;
-  const runs = label.match(/\d{1,3}/gu);
-  if (runs === null) return null;
-  const distinct = new Set(runs);
-  if (distinct.size !== 1) return null;
-  return Number(runs[0]);
+function parseMarkCell(
+  label: string,
+  unitWords: readonly string[],
+): { readonly value: number | null } | null {
+  // Bare digits: the whole label is one number.
+  if (/^\d{1,4}$/u.test(label)) return { value: Number(label) };
+
+  // Bracketed: `[quantity]` or `(quantity)`. The interior may carry one unit word after the
+  // number (`[2 markah]`), because that is how the papers print it, but nothing else.
+  const bracketed = /^[[(]\s*([^\])]*)[\])]$/u.exec(label);
+  if (bracketed !== null) {
+    const inner = bracketed[1]!.trim();
+    const stripped = stripTrailingUnit(inner, unitWords);
+    if (/^\d{1,3}$/u.test(stripped)) return { value: Number(stripped) };
+    // Mark-shaped interior: a digit, a lost-value marker, or a unit word, but not ONE number.
+    // `[?]`, `[? markah]`, `[2? markah]`, `[2 + 2 markah]`, `[2 markah]`.
+    if (isMarkCellInterior(inner, unitWords)) return { value: null };
+    // `[Section A]`, `[betul]`: a bracket with neither a quantity nor a mark word. Furniture.
+    return null;
+  }
+
+  // Number + unit: the digits and one configured unit are the whole label, whitespace only
+  // between them. `2 markah`, `2 marks`, `2MARKS`.
+  for (const unit of unitWords) {
+    const matched = new RegExp(`^(\\d{1,3})\\s*${unit}$`, "iu").exec(label);
+    if (matched !== null) return { value: Number(matched[1]) };
+  }
+  // Mark-shaped without brackets: starts with a number and ends with a unit, but the two are
+  // not adjacent (`2? marks`, `2 / 3 marks`). Unreadable, never prose, so an assigned cell
+  // cannot vanish.
+  if (/^\d/u.test(label) && endsWithUnit(label, unitWords)) return { value: null };
+
+  return null;
+}
+
+/** The text after one trailing unit word and the whitespace before it. */
+function stripTrailingUnit(text: string, unitWords: readonly string[]): string {
+  for (const unit of unitWords) {
+    const matched = new RegExp(`^(.*\\S)\\s*${unit}$`, "iu").exec(text);
+    if (matched !== null) return matched[1]!.trim();
+  }
+  return text;
+}
+
+/** Does the label end with a configured unit word (case-insensitive)? */
+function endsWithUnit(label: string, unitWords: readonly string[]): boolean {
+  return unitWords.some((unit) =>
+    new RegExp(`\\s*${unit}$`, "iu").test(label),
+  );
+}
+
+/**
+ * Does a bracket's interior say "mark cell" at all? A digit, a lost-value marker or a unit word
+ * anywhere does; words with none of those (`Section A`, `betul`) are furniture, not a quantity.
+ */
+function isMarkCellInterior(text: string, unitWords: readonly string[]): boolean {
+  if (/\d/u.test(text)) return true;
+  if (text.includes("?")) return true;
+  return containsUnit(text, unitWords);
+}
+
+function containsUnit(text: string, unitWords: readonly string[]): boolean {
+  const lower = text.toLocaleLowerCase();
+  return unitWords.some((unit) => lower.includes(unit.toLocaleLowerCase()));
 }
 
 /**

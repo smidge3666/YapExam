@@ -530,6 +530,13 @@ describe("a printed mark whose value cannot be read is reported (decisions §3)"
       { text: "[2? markah]", expected: "unreadable" },
       { text: "[?2 markah]", expected: "unreadable" },
       { text: "[ 2 ? ]", expected: "unreadable" },
+      // Review round 4: three more forms an ASSIGNED maximum must not turn into a guess or a
+      // vanished cell. `2? marks` was prose, so the assigned item disappeared; the two
+      // bracketed forms committed a definite 2 out of an ambiguous or two-number quantity.
+      { text: "2? marks", expected: "unreadable" },
+      { text: "[2\uFFFD markah]", expected: "unreadable" },
+      { text: "[2 + 2 markah]", expected: "unreadable" },
+      { text: "[2 / 3 markah]", expected: "unreadable" },
       { text: "(1)", expected: "value:1" },
       { text: "2 markah", expected: "value:2" },
       { text: "2 marks", expected: "value:2" },
@@ -624,5 +631,111 @@ describe("with no mark list, the body is read without mistaking its identifier f
     if (!result.accepted) return;
     expect(result.content.blocks[0]!.number).toBe("1");
     expect(result.content.blocks[0]!.observations).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Review round 4: an ASSIGNED mark must not vanish or guess (three more forms).
+// ---------------------------------------------------------------------------
+
+describe("an assigned maximum that is not ONE number fails visibly, never vanishes", () => {
+  /**
+   * The reviewer's three cases, each explicitly assigned as a printed maximum on a real page,
+   * each of which previously committed a WRONG page: `2? marks` was read as prose, so the
+   * assigned item silently disappeared and the page committed with no maximum at all; the two
+   * bracketed forms yielded a definite `2` from a quantity the file marks as ambiguous or that
+   * prints two numbers. All three must keep their label and fail `null_mark_value`.
+   *
+   * Nothing here is a parser-only check: `build()` runs the same validate → normalise path the
+   * page Task runs, so a cell that vanished would show as an empty observation list rather than
+   * as an unreadable one.
+   */
+  it.each(["2? marks", "[2\uFFFD markah]", "[2 + 2 markah]", "[2 / 3 markah]"])(
+    "%s is an unreadable maximum with its label kept, not a commit and not a silence",
+    (label) => {
+      const source = page([
+        { text: "(a)" },
+        { text: "Answer text", width: 120 },
+        { text: label, x: 470, width: 70 },
+      ]);
+      const result = build({
+        page: source,
+        slot: "scheme",
+        reply: {
+          sectionItemIds: [],
+          blocks: [{ bodyItemIds: ["i:0", "i:1"], markItemIds: [], totalItemIds: ["i:2"] }],
+          unassignedItemIds: [],
+          confidence: 0.9,
+        },
+      });
+      expect(result.accepted).toBe(true);
+      if (!result.accepted) return;
+      // No maximum was invented from the ambiguous or two-number quantity.
+      expect(result.content.blocks[0]!.observations).toEqual([]);
+      // The cell is REPORTED with its label verbatim: it did not vanish as prose would.
+      expect(result.content.unreadableMarks).toEqual([
+        { itemId: "i:2", label, value: null },
+      ]);
+    },
+  );
+
+  it("the readable forms are untouched by the stricter grammar", () => {
+    for (const [label, expected] of [
+      ["[2 markah]", 2],
+      ["2 marks", 2],
+      ["[10 marks]", 10],
+      ["(1)", 1],
+      ["2 markah", 2],
+      ["7", 7],
+    ] as const) {
+      const source = page([
+        { text: "(a)" },
+        { text: "Answer text", width: 120 },
+        { text: label, x: 470, width: 60 },
+      ]);
+      const result = build({
+        page: source,
+        slot: "scheme",
+        reply: {
+          sectionItemIds: [],
+          blocks: [{ bodyItemIds: ["i:0", "i:1"], markItemIds: [], totalItemIds: ["i:2"] }],
+          unassignedItemIds: [],
+          confidence: 0.9,
+        },
+      });
+      expect(result.accepted, label).toBe(true);
+      if (!result.accepted) continue;
+      expect(result.content.unreadableMarks, label).toEqual([]);
+      expect(result.content.blocks[0]!.observations, label).toEqual([
+        { observationId: "obs:i:2", role: "maximum", label, value: expected },
+      ]);
+    }
+  });
+
+  it("prose and identifiers are still not marks, so the body scan stays excluded", () => {
+    // The complement that keeps the grammar from widening into "any short text": a label that
+    // matches no form is still not a mark, exactly as before.
+    for (const label of ["(a)", "(i)", "Answer text", "J :", "2a", "Nyatakan dua fungsi."]) {
+      const source = page([
+        { text: "(a)" },
+        { text: "Answer text", width: 120 },
+        { text: label, x: 470, width: 80 },
+      ]);
+      const result = build({
+        page: source,
+        slot: "scheme",
+        reply: {
+          sectionItemIds: [],
+          blocks: [{ bodyItemIds: ["i:0", "i:1"], markItemIds: [], totalItemIds: ["i:2"] }],
+          unassignedItemIds: [],
+          confidence: 0.9,
+        },
+      });
+      expect(result.accepted, label).toBe(true);
+      if (!result.accepted) continue;
+      // Not a mark at all: it does not become an unreadable cell and it does not become an
+      // observation — it is simply not a quantity, which is what keeps the body fallback honest.
+      expect(result.content.unreadableMarks, label).toEqual([]);
+    }
   });
 });

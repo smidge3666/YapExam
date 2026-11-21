@@ -1474,16 +1474,35 @@ number followed by a unit from `nativeMarkUnits` (`2 marks`, `2 markah`). A labe
 a mark at all — prose containing a digit, a sub-part `(a)`, a numbered child `2a` — is ignored
 rather than guessed, and the mark-unit vocabulary is configuration, never a literal in code.
 
-**A quantity must be COMPLETE to be a value (§4A.23).** This is the round-4 narrowing: the
-decision "this cell is a mark" and the decision "this is its number" are now **one** function,
-because taking them separately let a cell the file marks as uncertain become a definite
-maximum. A quantity reads only when there is **no `?` anywhere in the cell** and **exactly one
-distinct run of digits**. So `[2 markah]`, `2 marks`, `[10 marks]`, `(1)`, `2 markah` and `7`
-read at their printed values in one call; `[2? markah]`, `[?2 markah]`, `[ 2 ? ]`,
-`[2 or 3 markah]` and `[2 / 3 markah]` are **unreadable** — label preserved verbatim, page
-retried to the cap, then settled as `null_mark_value`. `null` therefore covers both a cell with
-no number at all (`[?]`, `[ markah ]`) and a cell whose number is stated ambiguously, and in
-both cases decisions §3's fail-visibly rule applies rather than a guess.
+**The whole label is matched as a grammar, not scanned for digits (§4A.23, §4A.24).** This is
+the round-4 and round-5 narrowing. "Is this cell a mark?" and "what number does it print?" are
+**one** decision, because taking them separately is what produced both rounds of defects: a
+separate shape test plus a digit scan let a cell the file marks as uncertain become a definite
+maximum, and let a label the shape test called prose disappear entirely.
+
+Exactly **three** forms are supported. A label reads only when the **whole** label is one of
+them:
+
+| Form | Readable when | Examples |
+|---|---|---|
+| bare digits | the whole label is a number | `2`, `10`, `7` |
+| bracketed `[q]` / `(q)` | the interior is one number, optionally followed by **one** unit word | `[2]`, `[2 markah]`, `[10 marks]`, `(1)` |
+| number + unit | the digits and **one** configured unit are the whole label, whitespace only between | `2 markah`, `2 marks` |
+
+Anything else that is **mark-shaped** is **unreadable**: a bracket whose interior contains a
+digit, a `?` or a unit word but is not one number; or a label that starts with digits and ends
+with a unit but does not have them adjacent. That includes `[?]`, `[ markah ]`, `[? markah]`,
+`[2? markah]`, `[?2 markah]`, `[2 or 3 markah]`, `[2 / 3 markah]`, `[2 + 2 markah]`,
+`[2\uFFFD markah]` (a missing-character glyph) and `2? marks`. In every such case the label is
+preserved **verbatim**, the cell is reported in `unreadableMarks`, the page is retried to the
+cap, and it then settles as `null_mark_value`.
+
+**An assigned cell can never vanish.** The normaliser reports an unreadable mark rather than
+skipping it, so an item the structure call explicitly assigned as a mark or total cannot
+disappear into "not a mark" — which is what happened to `2? marks` before this rule. Only
+genuine prose and identifiers (`Answer text`, `(a)`, `J :`, `Nyatakan dua fungsi.`) return no
+mark at all, which is what keeps the body fallback from reading a question number as a
+criterion.
 
 **Roles follow the slot.** On a scheme page a `markItemIds` cell is a `criterion` and a
 `totalItemIds` cell is a `maximum`. On a question paper the printed allocation is a

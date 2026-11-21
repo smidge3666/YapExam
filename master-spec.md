@@ -4,7 +4,7 @@ Here is the rewritten spec sheet. It switches the desktop shell to **Electron** 
 
 # SPM Harness — Master Spec Sheet
 
-**Version:** 4.12 · **Status:** Phase 3 in progress; Phase 2 awaiting owner manual gate · **Audience:** Coding agents + human owner
+**Version:** 4.13 · **Status:** Phase 3 in progress; Phase 2 awaiting owner manual gate · **Audience:** Coding agents + human owner
 **Changelog vs 2.0:** Desktop shell changed from Tauri to Electron; Pi Durable adopted as the durable execution base; orchestrator reframed as a Pi Durable Harness configuration; voice path aligned to `pi-listen` (Deepgram); grading aligned to Pi's native Judge API; explicit pinning policy for the experimental Pi Durable API.
 **Changelog vs 3.0:** §4A added — package facts verified against `@earendil-works/pi-durable@1.5.2` during the Phase 1 spike, with every spec/package conflict recorded and the spec amended to match. Affected: §4 (storage + grading rows), §8 (Electron import note), §14 (Judge API), §20 (secret storage), §22 (rules 6 and 18). Details and evidence in `docs/pi-durable-recovery.md`.
 **Changelog vs 3.1:** Phase 1 shell revised to a pure file explorer. Subjects/sessions are writable local folders without providers; Providers moved behind the sidebar Settings gear; product name changed to SPM Harness; decorative gradient removed in favor of editable appearance tokens. Settings now keeps one persistent navigation bar for Appearance, Providers, and Models; Team is not included. Thinking configuration is model-specific, with reported or custom modes.
@@ -34,6 +34,18 @@ the paid Sejarah diagnostic is deferred, so the vision build gate runs at **0 pa
 model calls** against a local fake endpoint. No product behaviour outside Phase 3
 changes; the timeout, provider image-cap and real-paper accuracy claims remain
 **unvalidated** and are not asserted here.
+
+**Changelog vs 4.12 (Gate 3b-ii round 5):** Records §4A.24 before the code that depends on
+it. The mark reader becomes a **grammar over the whole label**, not a scan of it. Round 3 had
+replaced a digit scan with a stricter scan (reject a literal `?`, collapse digit runs), which
+left three holes a reviewer reproduced on real Durable tasks: `2? marks` was classified as
+prose, so an **explicitly assigned** maximum **silently vanished**; `[2� markah]` (a
+missing-character glyph) and `[2 + 2 markah]` each committed a definite **2**. Exactly three
+forms are now supported — bare digits; a bracketed quantity with at most one trailing unit
+word; number plus one configured unit — and anything else mark-*shaped* is unreadable, keeps
+its label, and fails `null_mark_value` instead of vanishing or guessing. Readable labels,
+prose/identifier exclusion and the round-4 open-failure fix are unchanged. No limit, owner
+rule, dependency, IPC or CSP change. **0 paid model calls.**
 
 **Changelog vs 4.11 (Gate 3b-ii round 4):** Records §4A.23 before the code that depends on
 it. Two narrow corrections, both found by negative controls rather than argument. (1) A
@@ -738,6 +750,30 @@ as a *readable* quantity; it does not change the rule that an unreadable one mus
 Real-body recall, live-provider behaviour, Windows, packaging and the first-clean-build asset
 gap remain **unverified**. The built-app mixed-wire evidence is a temporary script and its kill
 landed during a **vision** call, so it is not a digital in-flight kill test.
+
+---
+
+### 4A.24 Gate 3b-ii round 5: a mark label is matched whole, not scanned
+
+Recorded **before** the code that depends on it (rule 19). One correction, found by a reviewer
+negative control on three forms an **assigned** printed maximum can take. Contract sections
+amended in the same commit: §16j (the value rule), §16l (the observation boundary, restated).
+Owner decisions cited, not restated: `decisions.md` §1, §3, §9.
+
+| Clause | Was | Now | Why |
+|---|---|---|---|
+| How a printed mark's value is read (contract §16j/§16l) | A **scan over the label**: round 3 rejected any literal `?` and collapsed digit runs into a `Set`, then took the value; a separate shape test decided whether the label was a mark at all | A **grammar over the whole label**. Exactly three forms are supported — bare digits (`2`, `10`); a bracketed quantity, optionally followed by one unit word (`[2]`, `[2 markah]`, `(1)`); number plus one configured unit, whitespace only between (`2 markah`, `2 marks`). Anything else mark-*shaped* is `unreadable` | Measured, three cases, each assigned as a printed maximum on a real Durable task: `2? marks` was called prose, so the assigned cell **vanished** and the page committed with **no** maximum; `[2� markah]` (replacement glyph for a lost character) and `[2 + 2 markah]` each committed a definite **2**. A scan asks "does a number appear?"; the question is "is the whole cell one number?" |
+| An **assigned** mark cell that cannot be read (contract §16l/§16j) | The normaliser did `if (!mark) continue`, so a cell the shape test called prose disappeared without a trace | Every mark-*shaped* label returns a `PrintedMark` with `value: null`, which the normaliser reports in `unreadableMarks`; the page retries to the cap and then settles `null_mark_value`. Only genuine prose and identifiers still return no mark | Silence is the one failure that loses a printed maximum without a trace, which is what decisions §3 exists to prevent — and what happened to `2? marks` |
+| Figures' and non-mark body text (unchanged) | prose and identifiers excluded from automatic body scanning | **Unchanged.** The grammar widens only what counts as *unreadable*, never what counts as a mark | Widening "unreadable" must not widen "mark", or a question number or an answer line could become a criterion |
+
+**Unchanged, deliberately.** The readable forms (`[2 markah]`, `2 marks`, `[10 marks]`, `(1)`,
+`2 markah`, `7`) read at the same values in **one** call. The round-4 open-failure fix on both
+the measurement and render paths is untouched. No limit, owner decision, dependency, IPC,
+preload or CSP change.
+
+**What this entry does NOT claim.** No paid call, no provider contact, no built-app rerun.
+Real-body recall, live-provider behaviour, Windows, packaging and the first-clean-build asset
+gap remain **unverified**, exactly as §4A.23 recorded them.
 
 ---
 

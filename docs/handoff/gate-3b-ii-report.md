@@ -21,7 +21,7 @@ inspection only; **[N]** not done.
 > the missing production schema loader — plus the stale channel/preload claim. Each section
 > records the reproduction first and the test that fails if the fix is undone. Sections above
 > are left as written for their round so the reviewer can see what changed.
-> Numbers: **507/507** unit across 37 files. **0 paid calls** throughout.
+> Numbers: **513/513** unit across 37 files. **0 paid calls** throughout.
 
 ---
 
@@ -296,8 +296,8 @@ All commands run in `/home/psyop/Projects/SPM-harness`, on this host, this gate.
 
 | Command | Result | Notes |
 |---|---|---|
-| `npm test -- --fileParallelism=false` | **507/507**, 37 files, exit 0 | round 1: 421/421, 30 files · round 2: 472/472, 34 · round 3: 489/489, 36 (498/498 after my own additions) · baseline: 337/337, 24. **Requires `npm run fixtures` first** (§14) |
-| `npm test` (default parallel) | **507/507**, 37 files, exit 0, **5 consecutive runs** | one 500 ms wall-clock assertion flaked under load and was replaced by a state assertion (§13 R6c) |
+| `npm test -- --fileParallelism=false` | **513/513**, 37 files, exit 0 | round 1: 421/421, 30 files · round 2: 472/472, 34 · round 3: 489/489, 36 (498/498 after my own additions) · baseline: 337/337, 24. **Requires `npm run fixtures` first** (§14) |
+| `npm test` (default parallel) | **513/513**, 37 files, exit 0, **5 consecutive runs** | one 500 ms wall-clock assertion flaked under load and was replaced by a state assertion (§13 R6c) |
 | `npm run typecheck` | exit 0 | node + web, no errors |
 | `npm run build` | exit 0 | `pdf-assets copied`; main bundle carries the digital path and keeps PDF.js external (`import("pdfjs-dist/legacy/build/pdf.mjs")`, 2 dynamic imports) |
 | `node scripts/smoke.mjs` | **22/22**, exit 0 | first run, no retry needed this gate |
@@ -786,7 +786,7 @@ them, not as I would prefer them to read:
 * **Fixture preparation is a precondition, not a detail.** In an isolated archive before
   `npm run fixtures`, the suite was **484 passed, 5 failed, 9 skipped** in both modes, and all
   five failures were fixture-dependent PDF page-count checks. After `npm run fixtures`, both
-  modes pass. Every figure in this report (498/498 as reported, **507/507** now) is a run with
+  modes pass. Every figure in this report (498/498 as reported, **513/513** now) is a run with
   the gitignored papers present; a fresh clone that skips `npm run fixtures` will not see it.
 * **Built-app mixed-wire evidence is separate and temporary.** A temporary
   `scripts/reviewer-mixed-wire.mjs mid-call --pages 1-5` run, exit 0, on one synthetic PDF with
@@ -802,7 +802,87 @@ them, not as I would prefer them to read:
 
 ---
 
-## 15. Recommendation
+## 15. Round 5 — the three remaining assigned-mark forms **[V]**
+
+The round-4 re-review reproduced three more forms of an **explicitly assigned** printed maximum.
+All three are fixed below, with the reproduction first. **0 paid calls**; local replies only.
+
+### T1. Three forms that committed a wrong page
+
+**Reproduced, all three.** My own parser probe agreed with the reviewer's task-level run:
+
+| Source label | Before | After |
+|---|---|---|
+| `2? marks` | **silently vanished** — read as prose, so the assigned maximum disappeared and the page committed with none | unreadable, label kept, page fails `null_mark_value` |
+| `[2� markah]` (`�` = missing-character glyph) | committed a definite **2** | unreadable, label kept, page fails `null_mark_value` |
+| `[2 + 2 markah]` | committed a definite **2** (a `Set` collapsed two tokens to one value) | unreadable, label kept, page fails `null_mark_value` |
+
+**Cause, and why round 3 did not catch it.** The round-3 fix replaced the digit scan with a
+`readQuantity()` that rejected any `?` and collapsed digits into a `Set`. That is a **scan over
+the label**, not a match of the label. It therefore had three holes: a `?` that was not literal
+(the replacement glyph) passed; two equal-digit tokens (`+ 2`) collapsed to one value; and a
+label the *shape* test called prose (`2? marks`) never reached the extractor at all, so an
+assigned cell vanished through `if (!mark) continue`.
+
+**Fix: a grammar, not a scan.** `parseMarkCell()` matches the **whole label** against exactly
+three supported forms and returns the value (or `unreadable`) in one step:
+
+| Form | Readable when |
+|---|---|
+| bare digits | the whole label is one number (`2`, `10`) |
+| bracketed `[q]` / `(q)` | the interior is one number, optionally followed by one unit word (`[2]`, `[2 markah]`, `(1)`) |
+| number + unit | the digits and one unit are the whole label, whitespace only between (`2 markah`, `2 marks`) |
+
+Any mark-*shaped* label that is not one of those is **unreadable**: a bracket containing a
+digit, `?` or a unit word, or a label starting with digits and ending with a unit. That covers
+all three of the reviewer's forms plus the round-3 ones, without enumerating them.
+
+**Assigned cells can no longer vanish.** The `if (!mark) continue` path is unchanged for genuine
+prose, but every mark-shaped form now returns a `PrintedMark` with `value: null` rather than
+`null`, so the normaliser reports it in `unreadableMarks` and the page fails visibly. That is
+the property the reviewer's `2? marks` case turned on.
+
+**Pinned by:** `source-marks.test.ts` (**34**, was 22) — the three new forms plus `[2 / 3 markah]`
+as unreadable-in-`unreadableMarks`, six readable forms still committing their printed values, and
+prose/identifiers still not marks so the body scan stays excluded. The round-3 forms and the
+shape table keep passing. **Negative controls:** restoring the round-3 "first digits" scan fails
+**all five** ambiguous bracketed cases *and* the shape table; restoring the prose classification
+for `2? marks` makes it vanish again.
+
+### What this round did NOT change
+
+* The readable forms (`[2 markah]`, `2 marks`, `[10 marks]`, `(1)`, `2 markah`, `7`) read at the
+  same values, in **one** call.
+* The PDF-open fix from round 4 is untouched: both the measurement and render paths still report
+  a bound failure, and both regression tests still pass.
+* Prose and identifiers are still excluded from automatic body scanning; the grammar only
+  widens what counts as *unreadable*, never what counts as a mark.
+* No limit (timeout, image cap, guardrails), owner decision, dependency, IPC, preload or CSP
+  change. No UI, no future features, no Gate 3c.
+
+### Model and session (owner asked for this to be recorded)
+
+The owner changed the underlying model for this correction, so it is recorded here rather than
+left implicit:
+
+| | |
+|---|---|
+| Model | **`asai/deepseek-v4.1-flash-1017`**, provider `asai`, reasoning `high` |
+| Session | **`01a1fda3-6e06-7571-bd10-6cc02b03b9d2`** (`/home/psyop/Projects/SPM-harness`) |
+| Tip at start | `379dbc58678ba4211ce67670fa3c970515fea8f1` (verified, plus the Round-4 review SHA-256 `d49dc02a…`) |
+
+Every number in this section was produced **in this session, on this host, with that model**,
+using the same tests, the same generated fixtures and the same scope as the previous rounds.
+Nothing was carried over from a different model's run: the three cases were reproduced from
+scratch first (my parser probe matched the reviewer's task-level result before I changed any
+code), the negative control was re-run against the new implementation, and the full matrix was
+re-executed after `npm run fixtures`. The correction is deterministic — a label grammar, not a
+model judgement — so the model choice does not affect the evidence, but the provenance is
+stated so the reviewer can hold it to the same standard.
+
+---
+
+## 16. Recommendation
 
 **This gate is ready for review.** It is a build gate with **0 paid calls**, so nothing here
 depends on a provider being reachable or affordable. What the reviewer should check hardest:
