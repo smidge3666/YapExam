@@ -21,6 +21,8 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { readFile } from "node:fs/promises";
+import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { ANALYSIS_CONFIG } from "./analysis-config.js";
 import { extractNativePage, nativeExtractionConfigFrom } from "./native-extract.js";
 import { MIXED_DOCUMENT, writeMixedPdf } from "./test-pdf-generator.js";
@@ -50,9 +52,9 @@ function extract(pageNumber: number) {
 describe("one PDF with a digital page, a scanned page and a rotated page", () => {
   it("the digital page carries its text and its formatting", async () => {
     const page = await extract(1);
-    // Eight non-empty runs: the heading, the identifier, two answer lines, the marked run,
-    // the near-miss run and the two printed mark cells.
-    expect(page.items.map((item) => item.text)).toEqual([
+    const texts = page.items.map((item) => item.text);
+    // The fixture's own tagged lines come first, in the file's order, verbatim.
+    expect(texts.slice(0, 8)).toEqual([
       "BAHAGIAN A",
       "(a)",
       "Answer line",
@@ -62,7 +64,10 @@ describe("one PDF with a digital page, a scanned page and a rotated page", () =>
       "3",
       "Answer line",
     ]);
-    // Only the heading is bold, and the page has no empty-transcript items.
+    // Then the body lines that make the page clear the shipped routing cutoff.
+    expect(texts).toHaveLength(8 + TRUTH.fillerLines);
+    expect(texts[8]).toBe("Line 1 of the answer.");
+    // Only the heading is bold; the page has no empty-transcript items.
     expect(page.evidence.boldItems).toBe(1);
     expect(page.items.filter((item) => item.bold).map((item) => item.text)).toEqual(["BAHAGIAN A"]);
   });
@@ -86,35 +91,55 @@ describe("one PDF with a digital page, a scanned page and a rotated page", () =>
     expect(page.heightPt).toBe(TRUTH.pageWidthPt);
   });
 
-  it("routing is decided per page inside one file", async () => {
-    // A synthetic page has few text runs, so the real cutoff (20, measured on real papers)
-    // would route all three to vision — which proves nothing about mixing. The mixed-document
-    // claim is therefore tested on the MEASURED count with a cutoff that separates them,
-    // using the same pure decision function the product uses.
+  it("routing is decided per page inside one file, at the SHIPPED cutoff", async () => {
+    // Review round 2: this used a cutoff of 1 and extracted item counts, which proved the
+    // rule but not that a real mixed document routes the way production does. Page 1 now
+    // carries enough real body lines to clear `digitalTextRunMin` (20) on its own.
     const pages = await Promise.all([1, 2, 3].map((pageNumber) => extract(pageNumber)));
     const counts = pages.map((page) => page.items.length);
-    expect(counts).toEqual([8, 0, 1]);
+    expect(counts[0]).toBeGreaterThan(ANALYSIS_CONFIG.digitalTextRunMin);
+    expect(counts[1]).toBe(0);
+    expect(counts[2]).toBeLessThan(ANALYSIS_CONFIG.digitalTextRunMin);
 
-    const mix = pages.map((page) =>
-      decideApproach({
-        textRuns: page.items.length,
-        digitalTextRunMin: 1,
-        producers: { vision: true, digital: true },
-      }).approach,
-    );
-    // One file, both paths: pages 1 and 3 digital, page 2 (no text layer) vision.
-    expect(mix).toEqual(["digital", "vision", "digital"]);
-
-    // And at the shipped cutoff, the same file routes entirely to vision, which is also the
-    // honest answer for pages this sparse.
-    const shipped = pages.map((page) =>
+    const decisions = pages.map((page) =>
       decideApproach({
         textRuns: page.items.length,
         digitalTextRunMin: ANALYSIS_CONFIG.digitalTextRunMin,
         producers: { vision: true, digital: true },
       }).approach,
     );
-    expect(shipped).toEqual(["vision", "vision", "vision"]);
+    // One file, both paths, decided per page by the shipped rule.
+    expect(decisions).toEqual(["digital", "vision", "vision"]);
+  });
+
+  it("counts the page's real text operators for routing, not its extracted items", async () => {
+    // The inspection pass counts `showText`/`showSpacedText` operators; extraction groups
+    // adjacent tokens into items. They agree in order of magnitude but are not the same
+    // number, and routing must use the operator count the renderer measures — that is what
+    // `digitalTextRunMin` was justified against (§4.1).
+    const path = documentPath;
+    const loading = getDocument({ data: new Uint8Array(await readFile(path)) });
+    try {
+      const pdf = await loading.promise;
+      const page = await pdf.getPage(1);
+      const ops = await page.getOperatorList();
+      const { OPS } = await import("pdfjs-dist/legacy/build/pdf.mjs");
+      const textOperators = ops.fnArray.filter(
+        (fn) => fn === OPS.showText || fn === OPS.showSpacedText,
+      ).length;
+      // Every text line in the fixture is one `Tj`, so the operator count is the line count.
+      expect(textOperators).toBeGreaterThanOrEqual(ANALYSIS_CONFIG.digitalTextRunMin);
+      // And the same page is routed digital from that count.
+      expect(
+        decideApproach({
+          textRuns: textOperators,
+          digitalTextRunMin: ANALYSIS_CONFIG.digitalTextRunMin,
+          producers: { vision: true, digital: true },
+        }).approach,
+      ).toBe("digital");
+    } finally {
+      await loading.destroy();
+    }
   });
 });
 
@@ -250,52 +275,121 @@ describe("a figure is linked to a block by enclosure, in print space", () => {
 // The frame transform itself.
 // ---------------------------------------------------------------------------
 
-describe("print space to viewer frame, for every rotation", () => {
-  const W = 600;
-  const H = 800;
+describe("print space to viewer frame, compared against PDF.js itself", () => {
+  /**
+   * Review round 2: the previous version of this suite checked dimensions and round-tripped
+   * through the same transform it was testing, which cannot catch a swapped rotation — and
+   * 90/270 were swapped, so every box on a `/Rotate 90` page was misplaced. These cases
+   * compare against `PageViewport.convertToViewportPoint`, which is what the viewer draws.
+   */
+  async function pdfjsPage(documentPath: string, pageNumber: number) {
+    const loading = getDocument({ data: new Uint8Array(await readFile(documentPath)) });
+    const pdf = await loading.promise;
+    const page = await pdf.getPage(pageNumber);
+    return { loading, page, viewport: page.getViewport({ scale: 1 }) };
+  }
 
-  it("rotation 0 puts a print point at (x, H − y) and keeps the size", () => {
-    const box = toViewerBox({ x: 10, y: 100, width: 50, height: 20 }, { widthPt: W, heightPt: H, rotation: 0 });
-    expect(box).toEqual({ unit: "pdf-points", x: 10, y: H - 120, width: 50, height: 20 });
+  it("the generated rotated page's box equals the PDF.js viewport box", async () => {
+    const { loading, page, viewport } = await pdfjsPage(documentPath, 3);
+    try {
+      const content = await page.getTextContent();
+      const run = content.items.find(
+        (item): item is Extract<(typeof content.items)[number], { str: string }> =>
+          "str" in item && item.str === TRUTH.page3.text,
+      )!;
+      // The run's own print-space rectangle, straight from PDF.js.
+      const [, , c, d, x, y] = run.transform as number[];
+      const left = x!;
+      const bottom = y!;
+      const top = bottom + Math.hypot(c!, d!);
+      const right = left + run.width;
+      const a = viewport.convertToViewportPoint(left, top);
+      const b = viewport.convertToViewportPoint(right, bottom);
+      const expected = { x: Math.min(a[0], b[0]), y: Math.min(a[1], b[1]) };
+
+      const native = await extract(3);
+      const actual = native.items.find((item) => item.text === TRUTH.page3.text)!.box;
+      expect(actual.x).toBeCloseTo(expected.x, 6);
+      expect(actual.y).toBeCloseTo(expected.y, 6);
+    } finally {
+      await loading.destroy();
+    }
   });
 
-  it("rotation 90 swaps the axes", () => {
-    const box = toViewerBox({ x: 10, y: 100, width: 50, height: 20 }, { widthPt: W, heightPt: H, rotation: 90 });
-    // Displayed page is H × W. The rect's top-left in print space (10, 120) maps to
-    // (H − 120, W − 10) as its far corner; the stored box is the hull of the corners.
-    expect(box.width).toBe(20);
-    expect(box.height).toBe(50);
-    const displayed = displayedSize({ widthPt: W, heightPt: H, rotation: 90 });
-    expect(box.x + box.width).toBeLessThanOrEqual(displayed.widthPt + 0.001);
-    expect(box.y + box.height).toBeLessThanOrEqual(displayed.heightPt + 0.001);
+  it("matches PDF.js for every rotation, including an offset view box", async () => {
+    // PDF.js's own `getViewport` transform table, applied here as the reference. The product
+    // transform is compared to it, corner by corner. `PDFJS_ROTATE` is transcribed from
+    // pdf.js `PageViewport` and is the only place these numbers appear twice — deliberately,
+    // so a change to either side fails.
+    const PDFJS_ROTATE: Record<number, readonly number[]> = {
+      180: Object.freeze([-1, 0, 0, 1, 0, 0]),
+      90: Object.freeze([0, 1, 1, 0, 0, 0]),
+      270: Object.freeze([0, -1, -1, 0, 0, 0]),
+    };
+    const reference = (rotation: number, W: number, H: number, x0: number, y0: number) => {
+      const base = rotation === 0 ? [1, 0, 0, -1, 0, H] : [PDFJS_ROTATE[rotation]![0]!, PDFJS_ROTATE[rotation]![1]!, PDFJS_ROTATE[rotation]![2]!, PDFJS_ROTATE[rotation]![3]!, 0, 0];
+      // PDF.js then adds the rotation-dependent offsets (`applyTransformToPoint`-free form).
+      const offset: Record<number, [number, number]> = { 0: [0, H], 90: [0, 0], 180: [W, 0], 270: [H, W] };
+      base[4] = offset[rotation]![0];
+      base[5] = offset[rotation]![1];
+      // Subtract the view-box origin, exactly as PageViewport does.
+      base[4]! -= x0 * base[0]! + y0 * base[2]!;
+      base[5]! -= x0 * base[1]! + y0 * base[3]!;
+      return base as number[];
+    };
+    const apply = (t: number[], x: number, y: number): [number, number] => [
+      t[0]! * x + t[2]! * y + t[4]!,
+      t[1]! * x + t[3]! * y + t[5]!,
+    ];
+
+    for (const { W, H, x0, y0 } of [
+      { W: 595, H: 842, x0: 0, y0: 0 },
+      { W: 595, H: 842, x0: 30, y0: 40 },
+    ]) {
+      for (const rotation of [0, 90, 180, 270]) {
+        const frame = { widthPt: W, heightPt: H, rotation, originX: x0, originY: y0 };
+        const t = reference(rotation, W, H, x0, y0);
+        const rect = { x: x0 + 100, y: y0 + 200, width: 88.056, height: 12 };
+        const a = apply(t, rect.x, rect.y + rect.height);
+        const b = apply(t, rect.x + rect.width, rect.y);
+        const expected = { x: Math.min(a[0], b[0]), y: Math.min(a[1], b[1]) };
+
+        const got = toViewerBox(rect, frame);
+        expect(got.x, `rotation ${rotation}, origin ${x0}/${y0}`).toBeCloseTo(expected.x, 6);
+        expect(got.y, `rotation ${rotation}, origin ${x0}/${y0}`).toBeCloseTo(expected.y, 6);
+        // Dimensions swap only for 90/270, and the size must match the hull the viewer draws.
+        expect(got.width).toBeCloseTo(rotation === 90 || rotation === 270 ? 12 : 88.056, 6);
+        expect(got.height).toBeCloseTo(rotation === 90 || rotation === 270 ? 88.056 : 12, 6);
+      }
+    }
   });
 
-  it("rotation 180 mirrors both axes", () => {
-    const box = toViewerBox({ x: 10, y: 100, width: 50, height: 20 }, { widthPt: W, heightPt: H, rotation: 180 });
-    expect(box).toEqual({ unit: "pdf-points", x: W - 60, y: 100, width: 50, height: 20 });
+  it("the reviewer's exact case: a 90° page puts the run where the viewer draws it", async () => {
+    // Their reproduction: transform [12, 0, 0, 12, 200, 400], page 595×842 rotated 90, which
+    // PDF.js maps to (400, 200). Before the fix the product stored (430, 306.944).
+    const frame = { widthPt: 595, heightPt: 842, rotation: 90 };
+    const box = toViewerBox({ x: 200, y: 400, width: 88.056, height: 12 }, frame);
+    expect(box.x).toBeCloseTo(400, 6);
+    expect(box.y).toBeCloseTo(200, 6);
   });
 
-  it("rotation 270 swaps the axes the other way", () => {
-    const box = toViewerBox({ x: 10, y: 100, width: 50, height: 20 }, { widthPt: W, heightPt: H, rotation: 270 });
-    expect(box.width).toBe(20);
-    expect(box.height).toBe(50);
-  });
-
-  it("round-trips through the inverse for every rotation", () => {
-    for (const rotation of [0, 90, 180, 270]) {
-      const frame = { widthPt: W, heightPt: H, rotation };
-      const rect = { x: 30, y: 200, width: 70, height: 25 };
-      const back = fromViewerBox(toViewerBox(rect, frame), frame);
-      expect(back.x).toBeCloseTo(rect.x, 6);
-      expect(back.y).toBeCloseTo(rect.y, 6);
-      expect(back.width).toBeCloseTo(rect.width, 6);
-      expect(back.height).toBeCloseTo(rect.height, 6);
+  it("round-trips through the inverse for every rotation, with and without an offset", () => {
+    for (const origin of [{ originX: 0, originY: 0 }, { originX: 30, originY: 40 }]) {
+      for (const rotation of [0, 90, 180, 270]) {
+        const frame = { widthPt: 600, heightPt: 800, rotation, ...origin };
+        const rect = { x: origin.originX + 30, y: origin.originY + 200, width: 70, height: 25 };
+        const back = fromViewerBox(toViewerBox(rect, frame), frame);
+        expect(back.x).toBeCloseTo(rect.x, 6);
+        expect(back.y).toBeCloseTo(rect.y, 6);
+        expect(back.width).toBeCloseTo(rect.width, 6);
+        expect(back.height).toBeCloseTo(rect.height, 6);
+      }
     }
   });
 
   it("a rotation of 450 degrees normalises to 90", () => {
-    const a = toViewerBox({ x: 10, y: 100, width: 50, height: 20 }, { widthPt: W, heightPt: H, rotation: 450 });
-    const b = toViewerBox({ x: 10, y: 100, width: 50, height: 20 }, { widthPt: W, heightPt: H, rotation: 90 });
+    const a = toViewerBox({ x: 10, y: 100, width: 50, height: 20 }, { widthPt: 600, heightPt: 800, rotation: 450 });
+    const b = toViewerBox({ x: 10, y: 100, width: 50, height: 20 }, { widthPt: 600, heightPt: 800, rotation: 90 });
     expect(a).toEqual(b);
   });
 

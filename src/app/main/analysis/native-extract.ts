@@ -279,6 +279,10 @@ async function readPage(
     widthPt: rawWidthPt > 0 ? rawWidthPt : viewport.width,
     heightPt: rawHeightPt > 0 ? rawHeightPt : viewport.height,
     rotation: viewport.rotation ?? pageRotation,
+    // The view box's own origin: PDF.js's viewport transform includes it, so a cropped or
+    // offset page would otherwise be displaced by exactly that amount (review round 2).
+    originX: viewBox[0] ?? 0,
+    originY: viewBox[1] ?? 0,
     items,
     rules,
     pictures,

@@ -601,6 +601,7 @@ describe("crash recovery: finished pages are never re-sent (contract §3.2, rule
         lowConfidenceThreshold: 0.8,
         digitalTextRunMin: 20,
         structureCallMaxItems: 400,
+        nativeMarkUnits: ["markah", "mark", "marks"],
       nativeMarkLabelMaxChars: 24,
       },
       producers: { vision: true, digital: false },

@@ -189,6 +189,13 @@ export interface PageTaskDeps {
     readonly structureCallMaxItems: number;
     /** A printed label longer than this is prose, not a mark cell (§16l). */
     readonly nativeMarkLabelMaxChars: number;
+    /**
+     * The words a printed mark cell may carry beside its number (§6, §16l).
+     *
+     * Optional so a fixture that only exercises bare digits need not repeat the vocabulary;
+     * the production deps builder always passes `ANALYSIS_CONFIG.nativeMarkUnits`.
+     */
+    readonly nativeMarkUnits?: readonly string[];
   };
   readonly producers: ProducerCapabilities;
   /**
@@ -231,6 +238,8 @@ export interface PageTaskDeps {
    * the viewport, no canvas.
    */
   readonly inspectPage: (input: {
+    /** The run this measurement belongs to, so the reply can be bound to it. */
+    readonly runId: string;
     readonly slot: "question" | "scheme";
     readonly pageNumber: number;
   }) => Promise<PageInspection>;
@@ -338,7 +347,11 @@ export const AnalyzePageTask = defineTask<PageTaskInput, PageTaskState, PageTask
       // page costs no pixels and cannot fail on the image cap before its text is read.
       let inspection: PageInspection;
       try {
-        inspection = await deps.inspectPage({ slot: checkpoint.slot, pageNumber: checkpoint.pageNumber });
+        inspection = await deps.inspectPage({
+          runId: checkpoint.runId,
+          slot: checkpoint.slot,
+          pageNumber: checkpoint.pageNumber,
+        });
       } catch {
         await settleFailure(runtime, context, checkpoint, classify("native_extraction_failed"), {
           bitmap: null,
@@ -843,6 +856,7 @@ async function validateDigital(
     assignment: held.assignment,
     slot: checkpoint.slot,
     markLabelMaxChars: deps.config.nativeMarkLabelMaxChars,
+    markUnits: deps.config.nativeMarkUnits,
   });
 
   if (content.unreadableMarks.length > 0) {

@@ -474,3 +474,105 @@ describe("the digital path keeps the zero-anchor guardrail (owner §19.2)", () =
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// A readable printed mark commits on the FIRST call, in the real task
+// (review round 2, blocker 2).
+// ---------------------------------------------------------------------------
+
+describe("a printed mark with a readable number is read by the real task", () => {
+  /**
+   * The reviewer's own two cases, at the level where they failed: two real Durable tasks, a
+   * known source item assigned as a maximum, `[2 markah]` and `2 marks`. Before the fix each
+   * spent **3** structure calls and committed `null_mark_value`. The parser-level cases in
+   * `source-marks.test.ts` pin the unit rule; this pins the whole task, including the
+   * shipped config projection and the retry cap, which is what the reviewer measured.
+   */
+  it.each(["[2 markah]", "2 marks"])(
+    "%s commits in ONE call with the label and value the file prints",
+    async (label) => {
+      const marked = buildNativePage({
+        pageNumber: 6,
+        widthPt: 595.32,
+        heightPt: 953.92,
+        items: [
+          { index: 0, text: "(a)", bold: false, x: 79, baselineY: 760, width: 13, height: 12 },
+          { index: 1, text: "Dapat menyatakan dua fungsi.", bold: true, x: 133, baselineY: 760, width: 150, height: 12 },
+          { index: 2, text: label, bold: false, x: 500, baselineY: 760, width: 60, height: 12 },
+        ],
+        rules: [],
+        pictures: [],
+        figureMinSidePt: ANALYSIS_CONFIG.nativeFigureMinSidePt,
+        rules_: RULES,
+      });
+      // `retryCap: 2` is the SHIPPED cap, so a failure would show as three calls, exactly
+      // as the reviewer measured — not as one call in a fixture configured not to retry.
+      const fixture = await openHarness({
+        page: marked,
+        retryCap: 2,
+        reply: JSON.stringify({
+          sectionItemIds: [],
+          blocks: [{ number: "(a)", bodyItemIds: ["i:0", "i:1"], markItemIds: [], totalItemIds: ["i:2"] }],
+          unassignedItemIds: [],
+          confidence: 0.9,
+        }),
+      });
+      try {
+        await fixture.runPage();
+        const page = await fixture.snapshot();
+        expect(page?.status).toBe("committed");
+        expect(page?.error).toBeNull();
+        expect(page?.attempts).toBe(1);
+        // The decisive assertion: one call, not the reviewer's three.
+        expect(fixture.calls.structure).toBe(1);
+        // The value is the printed number and the label is the cell exactly as printed.
+        const observations = page?.blocks.flatMap((block) => block.observations) ?? [];
+        expect(observations).toEqual([
+          { observationId: "obs:i:2", role: "maximum", label, value: 2 },
+        ]);
+      } finally {
+        await fixture.close();
+      }
+    },
+    60_000,
+  );
+
+  it("a mark-shaped label with NO number still fails visibly, so the rule is not weakened", async () => {
+    // The negative control for the row above: widening "readable" must not turn decisions
+    // §3's fail-visibly rule into a guess. `[?]` prints a mark cell whose value was lost.
+    const unreadable = buildNativePage({
+      pageNumber: 7,
+      widthPt: 595.32,
+      heightPt: 953.92,
+      items: [
+        { index: 0, text: "(a)", bold: false, x: 79, baselineY: 760, width: 13, height: 12 },
+        { index: 1, text: "Dapat menyatakan dua fungsi.", bold: true, x: 133, baselineY: 760, width: 150, height: 12 },
+        { index: 2, text: "[?]", bold: false, x: 500, baselineY: 760, width: 20, height: 12 },
+      ],
+      rules: [],
+      pictures: [],
+      figureMinSidePt: ANALYSIS_CONFIG.nativeFigureMinSidePt,
+      rules_: RULES,
+    });
+    const fixture = await openHarness({
+      page: unreadable,
+      retryCap: 0,
+      reply: JSON.stringify({
+        sectionItemIds: [],
+        blocks: [{ number: "(a)", bodyItemIds: ["i:0", "i:1"], markItemIds: [], totalItemIds: ["i:2"] }],
+        unassignedItemIds: [],
+        confidence: 0.9,
+      }),
+    });
+    try {
+      await fixture.runPage();
+      const page = await fixture.snapshot();
+      expect(page?.status).toBe("failed");
+      expect(page?.error?.code).toBe("null_mark_value");
+      // Nothing was invented to make the page commit.
+      expect(page?.blocks).toEqual([]);
+    } finally {
+      await fixture.close();
+    }
+  }, 60_000);
+});

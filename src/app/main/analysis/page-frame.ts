@@ -12,14 +12,25 @@
  * a print-space rectangle through an explicit transform, so rotation is visible and testable
  * instead of being an assumption.
  *
- * Every case below is derived from the definition, not tuned:
+ * Every case below is derived from PDF.js's own `PageViewport` transform, which is the thing
+ * the viewer actually draws with, so "matches the viewer" is checkable rather than asserted:
  *
- * | Rotation | Displayed size | A print point (x, y) appears at |
- * |---|---|---|
- * | 0° | W × H | (x, H − y) |
- * | 90° | H × W | (H − y, W − x) |
- * | 180° | W × H | (W − x, y) |
- * | 270° | H × W | (y, x) |
+ * | Rotation | Displayed size | Transform | A print point (x, y) appears at |
+ * |---|---|---|---|
+ * | 0° | W × H | `[1, 0, 0, −1, −x0, y1]` | (x − x0, y1 − y) |
+ * | 90° | H × W | `[0, 1, 1, 0, −y0, −x0]` | (y − y0, x − x0) |
+ * | 180° | W × H | `[−1, 0, 0, 1, x1, y0]` | (x1 − x, y − y0) |
+ * | 270° | H × W | `[0, −1, −1, 0, y1, x1]` | (y1 − y, x1 − x) |
+ *
+ * Review round 2 caught the previous table with 90° and 270° **swapped** — 90° was written as
+ * `(H − y, W − x)`, which is PDF.js's 270°, so every box on a `/Rotate 90` page was misplaced
+ * (a reviewer-measured `(430, 306.9)` where the viewer draws `(400, 200)`). The table above is
+ * read off `PageViewport.transform`, and `native-pdf.test.ts` now compares against
+ * `getViewport()` itself for all four rotations rather than against a second copy of this code.
+ *
+ * `x0`/`y0` are the view box's own origin. They are not always zero — a cropped or offset
+ * `MediaBox`/`CropBox` starts elsewhere — which is why the frame carries them instead of
+ * assuming `(0, 0)`.
  *
  * For a rectangle, the print-space *top* edge is `y + height`; each corner is transformed
  * and the result is the axis-aligned box around them, so the conversion is correct for
@@ -36,14 +47,18 @@ export interface PrintRect {
   readonly height: number;
 }
 
-/** How a page is laid out: its unrotated size and its `/Rotate` value. */
+/** How a page is laid out: its unrotated size, its view-box origin and its `/Rotate`. */
 export interface PageFrame {
-  /** Unrotated width in points (the PDF's `MediaBox` width). */
+  /** Unrotated width in points (the view box's width). */
   readonly widthPt: number;
   /** Unrotated height in points. */
   readonly heightPt: number;
   /** Degrees clockwise: 0, 90, 180 or 270. */
   readonly rotation: number;
+  /** The view box's left edge (default 0). */
+  readonly originX?: number;
+  /** The view box's bottom edge (default 0). */
+  readonly originY?: number;
 }
 
 /** Normalise any `/Rotate` value onto {0, 90, 180, 270}. */
@@ -67,15 +82,18 @@ function transformPoint(
 ): { readonly x: number; readonly y: number } {
   const rotation = normaliseRotation(frame.rotation);
   const { widthPt: w, heightPt: h } = frame;
+  const x0 = frame.originX ?? 0;
+  const y0 = frame.originY ?? 0;
+  // The four cases below are `PageViewport.transform` applied to a point, written out.
   switch (rotation) {
     case 0:
-      return { x: point.x, y: h - point.y };
+      return { x: point.x - x0, y: y0 + h - point.y };
     case 90:
-      return { x: h - point.y, y: w - point.x };
+      return { x: point.y - y0, y: point.x - x0 };
     case 180:
-      return { x: w - point.x, y: point.y };
+      return { x: x0 + w - point.x, y: point.y - y0 };
     case 270:
-      return { x: point.y, y: point.x };
+      return { x: y0 + h - point.y, y: x0 + w - point.x };
   }
 }
 
@@ -125,16 +143,17 @@ export function toViewerBox(rect: PrintRect, frame: PageFrame): Box {
 export function fromViewerBox(box: Box, frame: PageFrame): PrintRect {
   const rotation = normaliseRotation(frame.rotation);
   const { widthPt: w, heightPt: h } = frame;
+  const x0 = { originX: frame.originX ?? 0, originY: frame.originY ?? 0 };
   const inverse = (point: { readonly x: number; readonly y: number }): { readonly x: number; readonly y: number } => {
     switch (rotation) {
       case 0:
-        return { x: point.x, y: h - point.y };
+        return { x: point.x + x0.originX, y: x0.originY + h - point.y };
       case 90:
-        return { x: w - point.y, y: h - point.x };
+        return { x: point.y + x0.originX, y: point.x + x0.originY };
       case 180:
-        return { x: w - point.x, y: point.y };
+        return { x: x0.originX + w - point.x, y: point.y + x0.originY };
       case 270:
-        return { x: point.y, y: point.x };
+        return { x: x0.originX + w - point.y, y: x0.originY + h - point.x };
     }
   };
   const corners = [

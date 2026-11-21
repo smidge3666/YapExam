@@ -127,14 +127,25 @@ export function registerIpc(services: Services): void {
       const runId = entry.message.match(/\brun=(\S+)/)?.[1];
       const reason = entry.message.match(/\bphase=(\S+?):/)?.[1];
       if (subjectId && sessionId && pageKey) {
-        analysis.failPageRender(
-          subjectId,
-          sessionId,
-          pageKey,
-          entry.message,
-          window?.webContents.id ?? null,
-          { runId, reason },
-        );
+        // A failure report belongs either to a bitmap request or to a page MEASUREMENT. Round 3
+        // found a measurement failure going only to the bitmap handler, where it could never
+        // find a matching request, so the page waited out its timer instead of failing now.
+        // Both are offered the report; each accepts only the request whose identity matches, and
+        // a session can have both outstanding for a page only if they are different requests.
+        const settledInspection = analysis.failInspection(subjectId, sessionId, pageKey, entry.message, {
+          runId,
+          senderId: window?.webContents.id ?? null,
+        });
+        if (!settledInspection) {
+          analysis.failPageRender(
+            subjectId,
+            sessionId,
+            pageKey,
+            entry.message,
+            window?.webContents.id ?? null,
+            { runId, reason },
+          );
+        }
       }
     }
     if (entry.kind === "cancelled") {

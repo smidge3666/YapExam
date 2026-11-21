@@ -182,7 +182,7 @@ describe("a printed maximum is stored as a maximum, not lost or flattened", () =
     expect(observations.every((entry) => entry.role !== "question_allocation")).toBe(true);
   });
 
-  it("stores the source text as the label, including a printed bracket form", () => {
+  it("READS a bracketed printed mark instead of calling it unreadable", () => {
     const bracketed = page([
       { text: "(a)" },
       { text: "Answer text" },
@@ -199,9 +199,12 @@ describe("a printed maximum is stored as a maximum, not lost or flattened", () =
     });
     expect(result.accepted).toBe(true);
     if (!result.accepted) return;
-    // `[2 markah]` is a printed label with no bare number: it is unreadable, and reported.
-    expect(result.content.unreadableMarks.map((mark) => mark.label)).toEqual(["[2 markah]"]);
-    expect(result.content.blocks[0]!.observations).toEqual([]);
+    // Review round 2: `[2 markah]` prints its number as plainly as a bare cell does. The
+    // previous version called this unreadable and failed a page whose maximum was legible.
+    expect(result.content.unreadableMarks).toEqual([]);
+    expect(result.content.blocks[0]!.observations).toEqual([
+      { observationId: "obs:i:2", role: "maximum", label: "[2 markah]", value: 2 },
+    ]);
   });
 
   it("does not invent a maximum when the page prints only criteria", () => {
@@ -226,6 +229,64 @@ describe("a printed maximum is stored as a maximum, not lost or flattened", () =
       "criterion",
       "criterion",
     ]);
+  });
+});
+
+describe("a readable printed mark is read, not failed (review round 2)", () => {
+  /**
+   * The reviewer's own two cases, at the parser and normaliser level: `[2 markah]` and
+   * `2 marks` print their number, so the page must commit with that value on the first
+   * attempt. The previous rule treated anything but bare digits as unreadable, which spent
+   * three structure calls and then failed a page whose maximum was legible.
+   */
+  it.each(["[2 markah]", "2 marks", "[2 marks]", "2 markah", "(2)"])(
+    "reads %s as a maximum of 2 with the label exactly as printed",
+    (label) => {
+      const source = page([
+        { text: "(a)" },
+        { text: "Answer text", width: 120 },
+        { text: label, x: 470, width: 50 },
+      ]);
+      const result = build({
+        page: source,
+        slot: "scheme",
+        reply: {
+          sectionItemIds: [],
+          blocks: [{ bodyItemIds: ["i:0", "i:1"], markItemIds: [], totalItemIds: ["i:2"] }],
+          unassignedItemIds: [],
+          confidence: 0.9,
+        },
+      });
+      expect(result.accepted).toBe(true);
+      if (!result.accepted) return;
+      expect(result.content.unreadableMarks).toEqual([]);
+      expect(result.content.blocks[0]!.observations).toEqual([
+        { observationId: "obs:i:2", role: "maximum", label, value: 2 },
+      ]);
+    },
+  );
+
+  it("still reports a mark with NO printed number, so the page can fail", () => {
+    // The complement: widening the rule must not turn "unreadable" into "guessed".
+    const source = page([
+      { text: "(a)" },
+      { text: "Answer text", width: 120 },
+      { text: "[? markah]", x: 470, width: 50 },
+    ]);
+    const result = build({
+      page: source,
+      slot: "scheme",
+      reply: {
+        sectionItemIds: [],
+        blocks: [{ bodyItemIds: ["i:0", "i:1"], markItemIds: [], totalItemIds: ["i:2"] }],
+        unassignedItemIds: [],
+        confidence: 0.9,
+      },
+    });
+    expect(result.accepted).toBe(true);
+    if (!result.accepted) return;
+    expect(result.content.unreadableMarks.map((mark) => mark.label)).toEqual(["[? markah]"]);
+    expect(result.content.blocks[0]!.observations).toEqual([]);
   });
 });
 
@@ -274,10 +335,12 @@ describe("the printed role depends on the paper, not on the parser", () => {
     });
     expect(result.accepted).toBe(true);
     if (!result.accepted) return;
-    // `[2 marks]` is a printed label with no bare number, so it is reported as unreadable
-    // (and the page then fails) rather than stored as a criterion of some guessed value.
-    expect(result.content.unreadableMarks.map((mark) => mark.label)).toEqual(["[2 marks]"]);
-    expect(result.content.blocks[0]!.observations).toEqual([]);
+    // `[2 marks]` is a readable printed total, so it is stored as a maximum with the value
+    // the cell prints — not guessed, and not failed.
+    expect(result.content.unreadableMarks).toEqual([]);
+    expect(result.content.blocks[0]!.observations).toEqual([
+      { observationId: "obs:i:2", role: "maximum", label: "[2 marks]", value: 2 },
+    ]);
   });
 
   it("a scheme page's bare cells keep their own roles", () => {
@@ -380,20 +443,29 @@ describe("a printed mark whose value cannot be read is reported (decisions §3)"
     // A table of every shape the rule has to tell apart. Widening the rule must break a row
     // here, which is what keeps "short and unreadable" from becoming "any short text".
     const cases: { text: string; expected: PrintedMarkExpectation }[] = [
+      // A printed number is READ, however it is printed. Review round 2: the previous table
+      // pinned `[2 markah]` and `(1)` as unreadable, which is how two pages with a legible
+      // maximum ended up failing. Every row here is a value the file actually prints.
       { text: "2", expected: "value:2" },
       { text: "10", expected: "value:10" },
-      { text: "[2 markah]", expected: "unreadable" },
-      { text: "(1)", expected: "unreadable" },
+      { text: "[2 markah]", expected: "value:2" },
+      { text: "(1)", expected: "value:1" },
+      { text: "2 markah", expected: "value:2" },
+      { text: "2 marks", expected: "value:2" },
+      { text: "[10 marks]", expected: "value:10" },
+      // Genuinely unreadable: mark-shaped, no number printed. This is the case decisions §3
+      // says must fail the page rather than disappear.
       { text: "[? markah]", expected: "unreadable" },
       { text: "[?]", expected: "unreadable" },
-      { text: "2 markah", expected: "unreadable" },
-      // Not marks: an identifier, a bracketed word, prose, an answer label, and a sentence
-      // that merely contains a digit.
+      { text: "[ markah ]", expected: "unreadable" },
+      // Not marks: an identifier, a bracketed word, prose, an answer label, a numbered
+      // sub-part and a sentence that merely contains a digit.
       { text: "(a)", expected: "not-a-mark" },
       { text: "(i)", expected: "not-a-mark" },
       { text: "(betul)", expected: "not-a-mark" },
       { text: "Answer text", expected: "not-a-mark" },
       { text: "J :", expected: "not-a-mark" },
+      { text: "2a", expected: "not-a-mark" },
       { text: "Nyatakan dua fungsi akar.", expected: "not-a-mark" },
       { text: "Menyatakan 2 fungsi utama akar tumbuhan", expected: "not-a-mark" },
     ];
@@ -416,7 +488,7 @@ describe("a printed mark whose value cannot be read is reported (decisions §3)"
     expect(readPrintedMark(items[1]!, MAX_LABEL)).toEqual({
       itemId: "i:1",
       label: "[2 markah]",
-      value: null,
+      value: 2,
     });
     expect(readPrintedMark(items[2]!, MAX_LABEL)).toBeNull();
   });

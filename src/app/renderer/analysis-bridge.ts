@@ -104,6 +104,7 @@ export class AnalysisBridge {
   async #handleInspection(request: {
     subjectId: string;
     sessionId: string;
+    runId: string;
     slot: "question" | "scheme";
     pageNumber: number;
   }): Promise<void> {
@@ -111,9 +112,11 @@ export class AnalysisBridge {
       request.subjectId,
       request.sessionId,
       request.slot,
-      // Keyed by slot only for an inspection: no run exists yet, and an inspection must not
-      // create a per-run document that outlives it.
-      "inspect",
+      // Keyed by the RUN, like a render. Round 3 found this keyed by a constant `"inspect"`, so
+      // a replaced PDF in the same session/slot reused the old document's bytes: the page would
+      // be measured against the previous file. A new run now re-opens, and `#rasteriserFor`
+      // drops the older document for this session/slot, so stale bytes cannot linger.
+      request.runId,
     );
     const pageKey = `${request.slot === "question" ? "q" : "s"}:${String(request.pageNumber).padStart(2, "0")}`;
     let inspection: PageInspection;
@@ -122,14 +125,18 @@ export class AnalysisBridge {
       this.#stats.inspected += 1;
     } catch {
       // A page that cannot be measured is reported so main settles it now, rather than
-      // waiting out its timer.
-      await this.#reportFailure({ ...request, runId: "inspect", pageKey, reason: "inspect" }, "page measurement failed");
+      // waiting out its timer. Round 3: it is reported as a MEASUREMENT failure under the
+      // real run, so it settles the inspection that asked for it instead of going through
+      // the bitmap-only page-failure handler with a fabricated `runId`.
+      await this.#reportFailure({ ...request, pageKey, reason: "inspect" }, "page measurement failed");
       return;
     }
 
     await this.#harness["analysis:submitInspection"]({
       subjectId: request.subjectId,
       sessionId: request.sessionId,
+      // The run this measurement serves: main binds the reply to it (round 3).
+      runId: request.runId,
       pageKey,
       textRuns: inspection.textRuns,
       widthPt: inspection.widthPt,

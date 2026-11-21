@@ -33,6 +33,7 @@ function deps(): PartialPageTaskDeps {
       lowConfidenceThreshold: 0.8,
       digitalTextRunMin: 20,
       structureCallMaxItems: 400,
+      nativeMarkUnits: ["markah", "mark", "marks"],
       nativeMarkLabelMaxChars: 24,
     },
     producers: { vision: true, digital: false },

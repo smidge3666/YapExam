@@ -25,6 +25,8 @@ import { parseSchema } from "./schema-parser.js";
 import { buildNativePage } from "./native-page.js";
 import { nativeExtractionConfigFrom } from "./native-extract.js";
 import { ANALYSIS_CONFIG } from "./analysis-config.js";
+import { registerAnalysisIpc } from "./analysis-ipc.js";
+import { loadSchemaResult } from "./schema-parser.js";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { Harness } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
@@ -109,6 +111,7 @@ function deps(): PartialPageTaskDeps {
       lowConfidenceThreshold: 0.8,
       digitalTextRunMin: 20,
       structureCallMaxItems: 400,
+      nativeMarkUnits: ["markah", "mark", "marks"],
       nativeMarkLabelMaxChars: 24,
     },
     producers: { vision: true, digital: false },
@@ -154,7 +157,10 @@ async function openSession() {
     resolveTarget: deps().resolveTarget,
     resolveApiKey: async () => null,
   });
-  return { service };
+  // The session's own paths go back to the caller: a test that registers the production
+  // handler set must give it the SAME paths the service was opened with, or the loader it
+  // installs reads a different directory and the test proves nothing.
+  return { service, root, paths };
 }
 
 /**
@@ -327,6 +333,7 @@ describe("a committed digital page is never re-analysed, so its structure call i
         lowConfidenceThreshold: 0.8,
         digitalTextRunMin: 20,
         structureCallMaxItems: 400,
+        nativeMarkUnits: ["markah", "mark", "marks"],
         nativeMarkLabelMaxChars: 24,
       },
       producers: { vision: true, digital: true },
@@ -430,5 +437,78 @@ describe("a committed digital page is never re-analysed, so its structure call i
     } finally {
       await harness.close(BACKGROUND_CONTEXT);
     }
+  }, 60_000);
+});
+
+// ---------------------------------------------------------------------------
+// The registration the PRODUCT makes, not the seam a test can call.
+// ---------------------------------------------------------------------------
+
+/**
+ * Review round 2 found `setSchemaLoader` called **only in tests**: every seam-level test above
+ * passed while the shipped app returned stale tags, because nothing registered the loader at
+ * startup. This suite therefore goes through `registerAnalysisIpc` — the same function
+ * `ipc-handlers.ts` calls — and asks the registered handlers to read a page.
+ */
+describe("registerAnalysisIpc wires the schema loader the product uses", () => {
+  it("a schema edit changes what an existing page read returns, with no model call", async () => {
+    const { service, paths } = await openSession();
+    await commitPage(service, pageDoc());
+
+    // The schema the product's loader will find. `loadSchema` reads
+    // `<userData>/schemas/<id>.md`, so it is written exactly there, under the SAME userData
+    // the opened session uses — a second temp root would make this test prove nothing.
+    const schemaText = `---
+id: read-path
+name: Read path
+sections:
+  - id: bahagian-a
+    heading_pattern: ["BAHAGIAN A", "Section A"]
+---
+`;
+    await mkdir(paths.userSchemasDir, { recursive: true });
+    await writeFile(join(paths.userSchemasDir, "read-path.md"), schemaText, "utf8");
+    // The file is what the loader reads, so a failure to find it must fail the test loudly
+    // rather than looking like "the tag did not change".
+    const loaded = await loadSchemaResult(paths, join(paths.userData, "resources"), "read-path");
+    expect(loaded.ok, loaded.ok ? "" : loaded.message).toBe(true);
+
+    // Before registration, the read returns exactly what was committed.
+    const before = await service.readPage(SUBJECT, SESSION, "s:02");
+    expect(before!.sectionTag).toBe("unspecified");
+
+    // Register the PRODUCT's handler set — the same call `ipc-handlers.ts` makes. This is the
+    // step review round 2 found missing: every seam test passed while the app installed no
+    // loader, so a schema edit changed nothing on screen.
+    const handlers = new Map<string, (request: unknown) => Promise<unknown>>();
+    registerAnalysisIpc(((channel: string, fn: (request: unknown) => Promise<unknown>) => {
+      handlers.set(channel, fn);
+    }) as never, {
+      paths,
+      resourcesDir: join(paths.userData, "resources"),
+      clerk: { notify: () => {} },
+      hasProvider: () => false,
+      resolveVisionTarget: async () => {
+        throw new Error("reading a committed page needs no model");
+      },
+      resolveVisionModelId: () => null,
+      resolveApiKey: async () => null,
+      activeSchemaId: async () => "read-path",
+      sessionService: service,
+    });
+    // Registration really happened (a table was built), so the assertion below cannot pass
+    // because nothing ran.
+    expect(handlers.size).toBeGreaterThan(0);
+
+    // The same read, after registration: the stored tag re-derives from the page's own
+    // recorded heading. No model call, no storage rewrite.
+    const page = await service.readPage(SUBJECT, SESSION, "s:02");
+    expect(page!.sectionTag).toBe("bahagian-a");
+    // And nothing else about the page changed: an observation is never rewritten.
+    expect(page!.blocks[0]!.observations).toEqual([
+      { observationId: "obs:i:2", role: "criterion", label: "2", value: 2 },
+    ]);
+    expect(page!.transcript).toBe(before!.transcript);
+    expect(page!.blocks[0]!.box).toEqual(before!.blocks[0]!.box);
   }, 60_000);
 });

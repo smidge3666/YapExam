@@ -252,6 +252,7 @@ export class SessionAnalysisService {
           digitalTextRunMin: ANALYSIS_CONFIG.digitalTextRunMin,
           structureCallMaxItems: ANALYSIS_CONFIG.structureCallMaxItems,
           nativeMarkLabelMaxChars: ANALYSIS_CONFIG.nativeMarkLabelMaxChars,
+          nativeMarkUnits: ANALYSIS_CONFIG.nativeMarkUnits,
         },
         // A read-only harness runs no pages at all, so both producers are absent: nothing
         // can be routed to a path that would need a model.
@@ -511,6 +512,10 @@ export class SessionAnalysisService {
       // Cancel the outstanding bitmap BEFORE draining. A page blocked on its image never returns
       // from `requestBitmap`, so `waitForIdle` would sit for up to `bitmapRequestTimeoutMs`.
       extras.broker.abortAll("session closed");
+      // The same applies to a pending MEASUREMENT: it has its own timer and no broker entry, so
+      // closing used to wait it out (round 3, blocker 1). Cancel before draining, and make the
+      // latch refuse any late reply.
+      this.#abortInspections(subjectId, sessionId, "session closed");
       await extras.runner.waitForIdle();
 
       await this.#guard.close(subjectId, sessionId, context);
@@ -554,6 +559,8 @@ export class SessionAnalysisService {
         // Same order as `close`: cancel the pending bitmap, THEN drain (round 6, finding 2).
         extras.runner.stop();
         extras.broker.abortAll("session deleted");
+        // And the pending measurement, for the same reason (round 3, blocker 1).
+        this.#abortInspections(subjectId, sessionId, "session deleted");
         await extras.runner.waitForIdle();
         await extras.sessionLog.close();
       }
@@ -634,6 +641,23 @@ export class SessionAnalysisService {
   }
 
   /**
+   * How many page measurements are outstanding for this session, for the teardown proofs.
+   *
+   * Exposed because the property under test is "teardown CANCELLED the measurement", and the
+   * only load-independent way to observe that is the count itself. A wall-clock assertion
+   * ("close settled inside 500 ms") is a race: it is green on an idle host and red when the
+   * suite runs in parallel, which says nothing about the product (review round 3).
+   */
+  pendingInspectionsForTest(subjectId: string, sessionId: string): number {
+    let count = 0;
+    const prefix = `${this.#key(subjectId, sessionId)}/`;
+    for (const key of this.#inspections.keys()) {
+      if (key.startsWith(prefix)) count += 1;
+    }
+    return count;
+  }
+
+  /**
    * The session's private log, for a caller that must read what has been written so far.
    *
    * `flush()` is the documented way to see the file as of this moment (contract §20.8).
@@ -654,9 +678,10 @@ export class SessionAnalysisService {
     inspector: (request: {
       readonly subjectId: string;
       readonly sessionId: string;
+      readonly runId: string;
       readonly slot: "question" | "scheme";
       readonly pageNumber: number;
-    }) => boolean,
+    }) => number | null,
   ): void {
     this.#onInspectPage = inspector;
   }
@@ -665,18 +690,31 @@ export class SessionAnalysisService {
     | ((request: {
         readonly subjectId: string;
         readonly sessionId: string;
+        readonly runId: string;
         readonly slot: "question" | "scheme";
         readonly pageNumber: number;
-      }) => boolean)
+      }) => number | null)
     | null = null;
 
-  /** Inspection waiters, keyed by `subjectId/sessionId/pageKey`. */
+  /**
+   * Inspection waiters, keyed by `subjectId/sessionId/pageKey`.
+   *
+   * Round 3: each waiter carries the **request identity** it was created for. A reply, a
+   * failure report or a cleanup therefore settles only the request it is actually about; a
+   * late answer for an older measurement of the same page cannot resolve a newer one.
+   */
   readonly #inspections = new Map<
     string,
     {
       readonly resolve: (inspection: PageInspection) => void;
       readonly reject: (error: Error) => void;
       readonly timer: ReturnType<typeof setTimeout>;
+      /** The run this measurement belongs to. */
+      readonly runId: string;
+      readonly slot: "question" | "scheme";
+      readonly pageNumber: number;
+      /** The renderer the request was delivered to, when one was identified. */
+      readonly senderId: number | null;
     }
   >();
 
@@ -690,38 +728,133 @@ export class SessionAnalysisService {
   async #requestInspection(
     subjectId: string,
     sessionId: string,
-    request: { readonly slot: "question" | "scheme"; readonly pageNumber: number },
+    request: {
+      readonly runId: string;
+      readonly slot: "question" | "scheme";
+      readonly pageNumber: number;
+    },
   ): Promise<PageInspection> {
     if (!this.#onInspectPage) throw new Error("no renderer is available to measure a page");
+    // A session that is tearing down takes no new measurement, exactly like a bitmap request
+    // (round 3, blocker 1: closing used to wait out the inspection's own 120 s timer).
+    const extras = this.#sessions.get(this.#key(subjectId, sessionId));
+    if (extras?.closing) throw new Error("the session is closing");
 
     const pageKey = pageKeyFor(request.slot, request.pageNumber);
     const key = `${this.#key(subjectId, sessionId)}/${pageKey}`;
     if (this.#inspections.has(key)) throw new Error("this page is already being measured");
 
+    let senderId: number | null = null;
     const promised = new Promise<PageInspection>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.#inspections.delete(key);
         reject(new Error("the renderer did not measure this page in time"));
       }, ANALYSIS_CONFIG.bitmapRequestTimeoutMs);
-      this.#inspections.set(key, { resolve, reject, timer });
+      this.#inspections.set(key, {
+        resolve,
+        reject,
+        timer,
+        runId: request.runId,
+        slot: request.slot,
+        pageNumber: request.pageNumber,
+        senderId: null,
+      });
     });
 
-    // Same page, same session: the renderer is told which page to measure and nothing else.
-    if (!this.#onInspectPage({ subjectId, sessionId, slot: request.slot, pageNumber: request.pageNumber })) {
+    // Same page, same session, and now the run: the renderer is told which measurement this is
+    // so a reply can be bound to it.
+    senderId = this.#onInspectPage({
+      subjectId,
+      sessionId,
+      runId: request.runId,
+      slot: request.slot,
+      pageNumber: request.pageNumber,
+    });
+    if (senderId === null) {
       this.#settleInspectionError(key, new Error("no renderer received the measurement request"));
+    } else {
+      // Record who was asked, so a reply from a different window is refused rather than
+      // allowed to answer for a page it never measured.
+      const waiter = this.#inspections.get(key);
+      if (waiter) {
+        this.#inspections.set(key, { ...waiter, senderId });
+      }
     }
     return promised;
   }
 
-  /** Resolve a pending inspection from the renderer's reply. Returns false when none waits. */
-  settleInspection(subjectId: string, sessionId: string, inspection: PageInspection): boolean {
+  /**
+   * Resolve a pending inspection from the renderer's reply. Returns false when none waits.
+   *
+   * A reply is accepted only when it matches the waiter's identity: same page, and — when both
+   * sides name one — the same run and the same renderer. Round 3 found that a withheld
+   * measurement could be delivered after `close()` had already torn the session down, and that
+   * an answer carried no run at all.
+   */
+  settleInspection(
+    subjectId: string,
+    sessionId: string,
+    inspection: PageInspection,
+    identity?: { readonly runId?: string; readonly senderId?: number | null },
+  ): boolean {
     const key = `${this.#key(subjectId, sessionId)}/${inspection.pageKey}`;
     const waiter = this.#inspections.get(key);
     if (!waiter) return false;
+    // A session that is shutting down accepts no measurement, even one that was in flight.
+    if (this.#sessions.get(this.#key(subjectId, sessionId))?.closing) return false;
+    if (identity?.runId !== undefined && identity.runId !== waiter.runId) return false;
+    if (identity?.senderId != null && waiter.senderId != null && identity.senderId !== waiter.senderId) {
+      return false;
+    }
     clearTimeout(waiter.timer);
     this.#inspections.delete(key);
     waiter.resolve(inspection);
     return true;
+  }
+
+  /**
+   * Fail a pending measurement, from the renderer's own report.
+   *
+   * Symmetric with `settleInspection`, and bound to the same identity for the same reason: a
+   * late "measurement failed" for an older request must not fail a newer one.
+   */
+  failInspection(
+    subjectId: string,
+    sessionId: string,
+    pageKey: string,
+    message: string,
+    identity?: { readonly runId?: string; readonly senderId?: number | null },
+  ): boolean {
+    const key = `${this.#key(subjectId, sessionId)}/${pageKey}`;
+    const waiter = this.#inspections.get(key);
+    if (!waiter) return false;
+    if (this.#sessions.get(this.#key(subjectId, sessionId))?.closing) return false;
+    if (identity?.runId !== undefined && identity.runId !== waiter.runId) return false;
+    if (identity?.senderId != null && waiter.senderId != null && identity.senderId !== waiter.senderId) {
+      return false;
+    }
+    this.#settleInspectionError(key, new Error(message));
+    return true;
+  }
+
+  /**
+   * Cancel every pending measurement for this session.
+   *
+   * Called from both teardown paths *before* draining, exactly like `broker.abortAll`. A page
+   * blocked on a renderer that has gone away would otherwise sit on the inspection's own
+   * timer for up to 120 s and hold the close open (round 3, blocker 1).
+   */
+  #abortInspections(subjectId: string, sessionId: string, reason: string): number {
+    let aborted = 0;
+    const prefix = `${this.#key(subjectId, sessionId)}/`;
+    for (const [key, waiter] of this.#inspections) {
+      if (!key.startsWith(prefix)) continue;
+      clearTimeout(waiter.timer);
+      this.#inspections.delete(key);
+      waiter.reject(new Error(reason));
+      aborted += 1;
+    }
+    return aborted;
   }
 
   #settleInspectionError(key: string, error: Error): void {

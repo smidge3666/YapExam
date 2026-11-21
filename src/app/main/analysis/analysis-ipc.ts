@@ -21,7 +21,7 @@
 import { BrowserWindow } from "electron";
 import type { IpcRequest, IpcResponse } from "@shared/ipc.js";
 import { E, appError } from "@shared/errors.js";
-import { ANALYSIS_CONFIG } from "./analysis-config.js";
+import { ANALYSIS_CONFIG, pageTaskConfigFrom } from "./analysis-config.js";
 import { analysisBlockReason, type Clerk, type VisionTargetSource } from "./analysis-blocking.js";
 import { loadPagePrompt } from "./analysis-prompt.js";
 import { extractNativePage, nativeExtractionConfigFrom } from "./native-extract.js";
@@ -114,11 +114,13 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
    */
   sessionService.setPageInspector((request) => {
     const window = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows().find((w) => !w.isDestroyed());
-    if (!window || window.isDestroyed()) return false;
+    if (!window || window.isDestroyed()) return null;
     window.webContents.send("analysis:requestInspection", {
       ...request,
     } satisfies IpcRequest<"analysis:requestInspection">);
-    return true;
+    // The sender id goes back to the service so the reply can be bound to the window that was
+    // actually asked (round 3, blocker 1), exactly as a page request is.
+    return window.webContents.id;
   });
 
   // The session service asks for bitmaps; it must not know about BrowserWindow.
@@ -145,6 +147,25 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
     return { ok: true as const, schema: result.schema };
   };
 
+
+  /**
+   * Give the read boundary the session's current schema, so a read re-derives a committed
+   * page's tag instead of returning whatever was stored at commit time (contract §16k).
+   *
+   * Review round 2 found this registered **only in tests**: `describe`-level seams existed and
+   * were exercised, but the product never called `setSchemaLoader`, so a schema edit changed no
+   * page on screen. It is registered here, at the same place the inspector and requester are,
+   * because this is the layer that owns the schema store.
+   *
+   * A schema that cannot be read yields `null` rather than throwing: displaying a page that was
+   * already committed must not depend on the schema file, and `#retagIfSchema` already treats a
+   * failed load as "keep the stored tag".
+   */
+  sessionService.setSchemaLoader(async (subjectId: string) => {
+    const resolved = await schemaFor(subjectId);
+    return resolved.ok ? resolved.schema : null;
+  });
+
   /** Build the page Task's host dependencies for this session. */
   const buildDeps = async (
     subjectId: string,
@@ -153,18 +174,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
   ): Promise<PartialPageTaskDeps> => {
     const dir = sessionDir(paths, subjectId, sessionId);
     return {
-      config: {
-        renderLongEdgePx: ANALYSIS_CONFIG.renderLongEdgePx,
-        timeoutMs: ANALYSIS_CONFIG.timeoutMs,
-        slowEndpointWarnMs: ANALYSIS_CONFIG.slowEndpointWarnMs,
-        retryCap: ANALYSIS_CONFIG.retryCap,
-        backoffBaseMs: ANALYSIS_CONFIG.backoffBaseMs,
-        backoffMaxMs: ANALYSIS_CONFIG.backoffMaxMs,
-        lowConfidenceThreshold: ANALYSIS_CONFIG.lowConfidenceThreshold,
-        digitalTextRunMin: ANALYSIS_CONFIG.digitalTextRunMin,
-        structureCallMaxItems: ANALYSIS_CONFIG.structureCallMaxItems,
-        nativeMarkLabelMaxChars: ANALYSIS_CONFIG.nativeMarkLabelMaxChars,
-      },
+      config: pageTaskConfigFrom(ANALYSIS_CONFIG),
       // Both producers are installed as of Gate 3b-ii. Routing decides per page (§4.1).
       producers: { vision: true, digital: true },
       loadPrompt: () => loadPagePrompt(paths, resourcesDir, "vision"),
@@ -459,7 +469,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
     });
   }
 
-  handle("analysis:submitInspection", async (request) => {
+  handle("analysis:submitInspection", async (request, window) => {
     // Runtime-validated like every other wire input: a measurement is small, but it decides
     // which path a page takes, so a malformed one must be refused rather than trusted.
     if (!isValidInspection(request)) {
@@ -468,14 +478,21 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
       });
       return { accepted: false };
     }
+    // Bound to the request AND the renderer: the sender id comes from the IPC frame, not from
+    // anything the renderer can claim (round 3, blocker 1).
     return {
-      accepted: sessionService.settleInspection(request.subjectId, request.sessionId, {
-        pageKey: request.pageKey,
-        textRuns: request.textRuns,
-        widthPt: request.widthPt,
-        heightPt: request.heightPt,
-        rotation: request.rotation,
-      }),
+      accepted: sessionService.settleInspection(
+        request.subjectId,
+        request.sessionId,
+        {
+          pageKey: request.pageKey,
+          textRuns: request.textRuns,
+          widthPt: request.widthPt,
+          heightPt: request.heightPt,
+          rotation: request.rotation,
+        },
+        { runId: request.runId, senderId: window?.webContents?.id ?? null },
+      ),
     };
   });
 
@@ -591,6 +608,7 @@ function isId(value: unknown): value is string {
 export function isValidInspection(request: {
   readonly subjectId?: unknown;
   readonly sessionId?: unknown;
+  readonly runId?: unknown;
   readonly pageKey?: unknown;
   readonly textRuns?: unknown;
   readonly widthPt?: unknown;
@@ -600,6 +618,9 @@ export function isValidInspection(request: {
   return (
     isId(request.subjectId) &&
     isId(request.sessionId) &&
+    typeof request.runId === "string" &&
+    request.runId.length > 0 &&
+    request.runId.length <= 128 &&
     typeof request.pageKey === "string" &&
     /^[qs]:\d{2,}$/.test(request.pageKey) &&
     isPositiveInt(request.textRuns, 0, 100_000) &&

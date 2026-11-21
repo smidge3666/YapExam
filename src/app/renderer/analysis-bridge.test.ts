@@ -38,6 +38,7 @@ function fakeHarness(answers: Array<(input: { longEdgePx: number; reason: string
   const failures: string[] = [];
   let listener: ((request: unknown) => void) | null = null;
   let inspectionListener: ((request: unknown) => void) | null = null;
+  let replyListener: ((input: { runId: string; pageKey: string }) => void) | null = null;
 
   const harness = {
     onAnalysisRequestInspection(callback: (request: unknown) => void) {
@@ -68,6 +69,10 @@ function fakeHarness(answers: Array<(input: { longEdgePx: number; reason: string
       });
       return { ok: true, value: result };
     },
+    "analysis:submitInspection": async (input: { runId: string; pageKey: string }) => {
+      replyListener?.(input);
+      return { ok: true, value: { accepted: true } };
+    },
     "renderer:log": async (entry: { kind: string; message: string }) => {
       if (entry.kind === "page_render_failure") failures.push(entry.message);
       return { ok: true, value: undefined };
@@ -89,6 +94,18 @@ function fakeHarness(answers: Array<(input: { longEdgePx: number; reason: string
       longEdgePx: number;
       reason: "initial" | "fallback_after_cap";
     }) => listener?.(request),
+    /** Deliver one MEASUREMENT request to the running bridge. */
+    deliverInspection: (request: {
+      subjectId: string;
+      sessionId: string;
+      runId: string;
+      slot: "question" | "scheme";
+      pageNumber: number;
+    }) => inspectionListener?.(request),
+    /** Observe the bridge's measurement replies. */
+    onInspectionReply: (callback: (input: { runId: string; pageKey: string }) => void) => {
+      replyListener = callback;
+    },
     isListening: () => listener !== null,
   };
 }
@@ -279,5 +296,86 @@ describe("the bridge never shares a buffer", () => {
     await settle();
     expect(f.submissions[0]?.bytes).toBe(16);
     expect(PNG.byteLength).toBe(8);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Cache freshness: a new run must re-open the PDF (review round 3).
+// ---------------------------------------------------------------------------
+
+describe("a measurement never reuses another run's document", () => {
+  /**
+   * The review's finding: inspections were keyed under a constant `"inspect"`, so a replaced
+   * PDF in the same session/slot was measured against the PREVIOUS file's bytes. The key is now
+   * the run, so a new run re-opens — and the older document for that session/slot is disposed.
+   */
+  it("opens the document once per run, and disposes the older one", async () => {
+    const opened: { runId: string; slot: string }[] = [];
+    const disposed: string[] = [];
+    const f = fakeHarness([]);
+    const bridge = new AnalysisBridge({
+      harness: f.harness,
+      openRasteriser: async (input) => {
+        opened.push({ runId: input.runId, slot: input.slot });
+        return {
+          async inspectPage(pageKey: string) {
+            return { pageKey, textRuns: 95, widthPt: 595.32, heightPt: 953.92, rotation: 0 };
+          },
+          async renderPage() {
+            throw new Error("this suite measures only");
+          },
+          dispose() {
+            disposed.push(`${input.runId}/${input.slot}`);
+          },
+        };
+      },
+    });
+    bridge.start();
+    try {
+      // Two measurements in run one: ONE document open, because the bytes are the same.
+      f.deliverInspection({ ...REQUEST, runId: "run-1", slot: "scheme", pageNumber: 1 });
+      await settle();
+      f.deliverInspection({ ...REQUEST, runId: "run-1", slot: "scheme", pageNumber: 2 });
+      await settle();
+      expect(opened).toEqual([{ runId: "run-1", slot: "scheme" }]);
+
+      // A NEW run after a PDF replacement must re-open rather than reuse run-1's document.
+      f.deliverInspection({ ...REQUEST, runId: "run-2", slot: "scheme", pageNumber: 1 });
+      await settle();
+      expect(opened).toEqual([
+        { runId: "run-1", slot: "scheme" },
+        { runId: "run-2", slot: "scheme" },
+      ]);
+      // And the replaced file's document is released, so its bytes cannot linger.
+      expect(disposed).toContain("run-1/scheme");
+    } finally {
+      bridge.stop();
+    }
+  });
+
+  it("sends the run with the measurement, so main can bind the reply", async () => {
+    const replies: { runId: string; pageKey: string }[] = [];
+    const f = fakeHarness([]);
+    f.onInspectionReply((input) => replies.push({ runId: input.runId, pageKey: input.pageKey }));
+    const bridge = new AnalysisBridge({
+      harness: f.harness,
+      openRasteriser: async () => ({
+        async inspectPage(pageKey: string) {
+          return { pageKey, textRuns: 41, widthPt: 595.32, heightPt: 953.92, rotation: 90 };
+        },
+        async renderPage() {
+          throw new Error("this suite measures only");
+        },
+        dispose() {},
+      }),
+    });
+    bridge.start();
+    try {
+      f.deliverInspection({ ...REQUEST, runId: "run-identity", slot: "scheme", pageNumber: 5 });
+      await settle();
+      expect(replies).toEqual([{ runId: "run-identity", pageKey: "s:05" }]);
+    } finally {
+      bridge.stop();
+    }
   });
 });

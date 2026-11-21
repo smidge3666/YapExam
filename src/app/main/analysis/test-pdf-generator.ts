@@ -128,6 +128,8 @@ export const MIXED_DOCUMENT = {
       /** The run on the rotated page, and its box in the displayed frame. */
       text: "Rotated heading",
     },
+    /** Digital body lines, so the page clears the SHIPPED routing cutoff (20 `showText`). */
+    fillerLines: 24,
     pageWidthPt: 595,
     pageHeightPt: 842,
   },
@@ -190,6 +192,12 @@ export function buildMixedPdf(): Buffer {
     // Near miss 2: a GREY band over a run — a highlight, not an underline.
     filledRect({ x: 170, y: 560, width: 132, height: 0.5, grey: 0.75 }),
     textAt({ text: "Answer line", x: 174, baselineY: 564 }),
+    // Real body lines. They exist so this page crosses the SHIPPED `digitalTextRunMin` (20)
+    // and the mixed-file routing test therefore exercises production behaviour, not a
+    // cutoff of 1 chosen to make a sparse fixture pass (review round 2, blocker 3).
+    ...Array.from({ length: truth.fillerLines }, (_, index) =>
+      textAt({ text: `Line ${index + 1} of the answer.`, x: 90, baselineY: 520 - index * 14 }),
+    ),
   ].join("");
 
   // --- page 2: scanned, in the SAME file ---------------------------------------

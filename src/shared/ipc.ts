@@ -201,16 +201,24 @@ export interface IpcContract {
     request: {
       subjectId: string;
       sessionId: string;
+      /** The run this measurement serves: main binds the reply to it (round 3). */
+      runId: string;
       slot: PaperSlot;
       pageNumber: number;
     };
     response: void;
   };
-  /** The renderer's answer to `analysis:requestInspection`. */
+  /**
+   * The renderer's answer to `analysis:requestInspection`.
+   *
+   * `runId` and `pageKey` together are the request identity: main refuses an answer that
+   * belongs to a different run or an older measurement of the same page.
+   */
   "analysis:submitInspection": {
     request: {
       subjectId: string;
       sessionId: string;
+      runId: string;
       pageKey: string;
       textRuns: number;
       widthPt: number;

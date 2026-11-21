@@ -31,6 +31,7 @@ import type {
   PageBlock,
   PageFlag,
 } from "@shared/analysis.js";
+import { ANALYSIS_CONFIG } from "./analysis-config.js";
 import { unionBoxes, type NativeItem, type NativePage } from "./native-page.js";
 import { countAnchors } from "./page-validation.js";
 import type { NormalisedPageContent } from "./page-validation.js";
@@ -112,41 +113,91 @@ export interface PrintedMark {
 export type MarkRoleForList = "criterion" | "maximum" | "question_allocation";
 
 /**
+ * The default mark-unit vocabulary, used when a caller passes none.
+ *
+ * Imported from the config module rather than written out again: a second copy of this list
+ * is how the shipped path silently used a hardcoded default while `nativeMarkUnits` sat
+ * unpassed (review round 3). Configuration may be defaulted here for a fixture, but there is
+ * now exactly one list, so a fourth language is still a config change.
+ */
+const DEFAULT_MARK_UNITS: readonly string[] = ANALYSIS_CONFIG.nativeMarkUnits;
+
+/**
  * Read one printed mark cell from its source item.
  *
- * A bare number is its value. Anything else within `maxLabelChars` is a printed label whose
- * value is **unreadable** — returned as `null` so the caller fails the page, instead of the
- * cell silently vanishing (review finding 1). Prose longer than that is not a mark cell at
- * all and is ignored, which is why answer text containing a digit cannot invent a mark.
+ * A printed mark is **read**, not guessed: the value is the number the cell prints and the
+ * label is the cell's text exactly as the file has it. Bare digits are the common case (`1`,
+ * `10`), but `[2 markah]` and `2 marks` print a number just as legibly — review round 2 caught
+ * the previous version calling those unreadable and failing two pages whose maximum was right
+ * there in front of it. `value: null` is therefore reserved for a cell that is mark-shaped but
+ * whose number is genuinely absent or lost (`[?]`, `[ markah ]`), which is the case decisions
+ * §3 says must fail the page rather than disappear.
+ *
+ * Prose is excluded by form and length together: `Answer text` carries no quantity, and a
+ * sentence containing a digit is longer than a mark cell. A sub-part label (`(a)`, `(i)`) is an
+ * identifier and never a mark, however short.
  */
-export function readPrintedMark(item: NativeItem, maxLabelChars: number): PrintedMark | null {
+export function readPrintedMark(
+  item: NativeItem,
+  maxLabelChars: number,
+  unitWords: readonly string[] = DEFAULT_MARK_UNITS,
+): PrintedMark | null {
   const label = cleanText(item.text);
   if (label.length === 0) return null;
+  if (label.length > maxLabelChars) return null;
 
   // A sub-part label (`(a)`, `(i)`, `(A)`) is an identifier, never a mark cell, however
   // short it is: it is the one bracketed form that is not a mark.
   if (isSubpartLabel(label)) return null;
 
-  // A bare number is the value.
+  // A bare number is the value (`1`, `10`).
   if (/^\d{1,4}$/u.test(label)) {
     return { itemId: item.itemId, label, value: Number(label) };
   }
 
-  // Otherwise it must still LOOK like a mark cell: bracketed (`[2 markah]`, `(1)`), or a
-  // number followed by a short unit (`2 markah`, `2m`). Length alone is not evidence —
-  // `Answer text` is short and is prose — and form alone is not either, so both apply.
-  // A bracketed label is a mark when its FIRST token is a quantity: `[2 markah]`, `[?]`,
-  // `(1)`. A bracketed word with no quantity (`(betul)`) is furniture, not a mark cell.
-  // The `?` case matters: it is precisely a printed mark whose value was lost, which is the
-  // cell decisions §3 says must fail the page rather than disappear.
-  const looksLikeLabel =
-    /^[[(]\s*(?:\d{1,3}|[?])[^\])]*[\])]$/u.test(label) ||
-    /^\d{1,3}\s*[a-z]{1,8}$/iu.test(label);
-  if (!looksLikeLabel) return null;
-  if (label.length > maxLabelChars) return null;
+  const shape = markShape(label, unitWords);
+  if (shape === "not-a-mark") return null;
+  if (shape === "unreadable") {
+    // Mark-shaped but no number to read: reported so the page can fail visibly.
+    return { itemId: item.itemId, label, value: null };
+  }
+  const quantity = /(\d{1,3})/u.exec(label);
+  return { itemId: item.itemId, label, value: quantity === null ? null : Number(quantity[1]) };
+}
 
-  // A mark-shaped cell whose number we cannot read: reported so the page can fail.
-  return { itemId: item.itemId, label, value: null };
+/**
+ * Is this text shaped like a mark cell, and can its number be read?
+ *
+ * Three-valued on purpose: `not-a-mark` for prose and identifiers, `unreadable` for a cell
+ * whose number is printed as `?` or left out, and `mark` when a number is present —
+ * `readPrintedMark` then reads that number from the same label.
+ */
+function markShape(
+  label: string,
+  unitWords: readonly string[],
+): "mark" | "unreadable" | "not-a-mark" {
+  // `[2 markah]`, `(1)`, `[?]`: a bracket whose first token is a quantity (or the lost-value
+  // marker, which matters precisely because it is a printed mark that must fail the page).
+  const bracketed = /^[[(]\s*([\d?]{1,3})[^\])]*[\])]$/u.exec(label);
+  if (bracketed) return bracketed[1] === "?" ? "unreadable" : "mark";
+
+  // A number followed by a short word: a mark only when that word is a configured unit, so
+  // `2a` (a sub-part) or `12 b` (an answer reference) stays prose.
+  const numberThenWord = /^(\d{1,3})\s*([a-z]{1,8})$/iu.exec(label);
+  if (numberThenWord) {
+    const word = numberThenWord[2]!.toLocaleLowerCase();
+    return unitWords.some((unit) => unit.toLocaleLowerCase() === word) ? "mark" : "not-a-mark";
+  }
+
+  // A bracket that says "mark cell" without printing its number: `[ markah ]`, `(markah)`.
+  if (/^[[(][^\])]*[\])]$/u.test(label)) {
+    const lower = label.toLocaleLowerCase();
+    if (label.includes("?") || unitWords.some((unit) => lower.includes(unit.toLocaleLowerCase()))) {
+      return "unreadable";
+    }
+  }
+
+  return "not-a-mark";
 }
 
 /**
@@ -168,6 +219,8 @@ function blockFromNative(input: {
   readonly totalItemIds?: readonly string[];
   readonly slot: "question" | "scheme";
   readonly markLabelMaxChars: number;
+  /** The words a printed mark cell may carry beside its number (config §6). */
+  readonly markUnits: readonly string[];
   readonly figureIds: readonly string[];
 }): { readonly block: PageBlock; readonly unreadable: readonly PrintedMark[] } | null {
   const byId = new Map(input.page.items.map((item) => [item.itemId, item]));
@@ -190,7 +243,7 @@ function blockFromNative(input: {
     for (const item of itemsById(input.page, itemIds ?? [])) {
       // A mark cell that the reply also put in the body is a contradiction the validator
       // already refuses; here the list is authoritative for that item's role.
-      const mark = readPrintedMark(item, input.markLabelMaxChars);
+      const mark = readPrintedMark(item, input.markLabelMaxChars, input.markUnits);
       if (!mark) continue;
       if (mark.value === null) {
         unreadable.push(mark);
@@ -219,7 +272,7 @@ function blockFromNative(input: {
   const noMarkLists = (input.markItemIds ?? []).length === 0 && (input.totalItemIds ?? []).length === 0;
   if (noMarkLists) {
     for (const item of items) {
-      const mark = readPrintedMark(item, input.markLabelMaxChars);
+      const mark = readPrintedMark(item, input.markLabelMaxChars, input.markUnits);
       // A bare identifier (`(a)`, `1`) is the block's own number, never its mark.
       if (!mark || mark.itemId === firstIdentifierItemId(items)) continue;
       if (mark.value === null) {
@@ -325,6 +378,8 @@ export function normaliseDigitalPage(input: {
   readonly slot: "question" | "scheme";
   /** A printed label longer than this is prose, not a mark cell (config). */
   readonly markLabelMaxChars: number;
+  /** The words a printed mark cell may carry beside its number (config §6). */
+  readonly markUnits?: readonly string[];
 }): NormalisedPage {
   const page = input.page;
   const figures: FigureRef[] = page.figures.map((figure) => ({
@@ -371,6 +426,7 @@ export function normaliseDigitalPage(input: {
         totalItemIds: structureBlock.totalItemIds,
         slot: input.slot,
         markLabelMaxChars: input.markLabelMaxChars,
+        markUnits: input.markUnits ?? DEFAULT_MARK_UNITS,
         figureIds,
       });
       if (built) {

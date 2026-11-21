@@ -411,6 +411,21 @@ export interface AnalysisConfig {
   readonly imageBytesFallbackLongEdgePx: number;
   readonly digitalTextRunMin: number;
   readonly restartsBeforePageError: number;
+  /** Digital producer: how a ruled line is recognised as an underline (§4.1). */
+  readonly nativeRuleMaxHeightPt: number;
+  readonly nativeRuleMinWidthPt: number;
+  readonly nativeUnderlineBaselineMinPt: number;
+  readonly nativeUnderlineBaselineMaxPt: number;
+  readonly nativeUnderlineWidthRatioMin: number;
+  readonly nativeUnderlineWidthRatioMax: number;
+  /** Digital producer: how big a picture must be to be a figure, not an ornament. */
+  readonly nativeFigureMinSidePt: number;
+  /** Digital structure call: the most items one page may send (§16j). */
+  readonly structureCallMaxItems: number;
+  /** Digital marks: the longest printed label that can still be a mark cell (§16l). */
+  readonly nativeMarkLabelMaxChars: number;
+  /** Digital marks: the words a printed mark cell may carry beside its number (§16l). */
+  readonly nativeMarkUnits: readonly string[];
 }
 ```
 
@@ -429,6 +444,14 @@ export interface AnalysisConfig {
 | `imageBytesFallbackLongEdgePx` | **1024** | Owner decision §15b.6 requires one lower re-render. 1024 is the **lowest resolution Gate 1 measured**: 212.9 KiB pages vs 453.6 KiB at 1600 (2.13× smaller) and it still returned correct marks (1(c)=1, 2(a)=2) in the medium/low runs. It is a **fallback only** — never the default — so it is chosen for size, not quality. |
 | `digitalTextRunMin` | **20** | Count of `showText` operators, measured on **every page of all four papers (95 pages)**. Digital pages span **72–290** runs; scanned pages span **0–2**. Lowest digital page is 72, highest scanned is 2, so 20 sits inside an empty band of 70. A char-count test *misclassifies 4 pages* (p22, p27 Biologi Q; p1, p6 Sejarah Q/K1 each have 42 chars of a "Join SPM Study Group" watermark but only 2 text runs and 2 image ops). 20 sits in the empty band **2 … 72**. |
 | `restartsBeforePageError` | **3** | `TaskRecord.restarts` counts crashes that cut a task off without a state change; at `HarnessSettings.restartLimit` the task ends. Rather than inherit the default, the page Task sets its own limit at 3 so a page that kills the process three times settles as a page error and is visible, instead of blocking the run forever. |
+| `nativeRuleMaxHeightPt` | **1.5** | A path this thin is a rule, not a box. Measured on the digital Biologi scheme (29 pages): every table-cell fill **and** every underline is 0.48 pt tall, while every drawn table border is a `stroke` path 1 pt tall. 1.5 separates rules from borders with 2× headroom on the rule side. |
+| `nativeRuleMinWidthPt` | **8** | Below this a rule spans no glyph and cannot be an underline. The scheme's underlines are 97–343 pt wide; its cell fills are 100–500 pt. 8 is the "some text must fit on it" floor, not a tuned value. |
+| `nativeUnderlineBaselineMinPt` / `MaxPt` | **0 / 5** | How far below a glyph baseline a rule may sit and still underline it. Measured: the 13 confirmed body underlines sit **3.16–4.16 pt** below their run's baseline (12 pt font). Decoys sat in the same band, so the band is **not** the discriminator — the width ratio is. It only rejects rules nowhere near a baseline. |
+| `nativeUnderlineWidthRatioMin` / `Max` | **0.85 / 1.20** | Measured on the digital scheme: of 130 rule/text overlaps, the 13 genuine underlines fall at **1.03–1.20×** their run's width, while table-cell shading sits at 2–10× (63 overlaps) or 10×+ (27). A cell fill that happens to hug one run is indistinguishable from an underline by any means available in the content stream — that ambiguity is stated in the gate report, not hidden here. |
+| `nativeFigureMinSidePt` | **8** | Below this a picture placement is an ornament (a bullet, a line), not a diagram worth a `<figure>` placeholder. The digital scheme places 3 images, all 45×45 or 100×100 pt; the scanned question papers place up to 31. |
+| `structureCallMaxItems` | **400** | The most items one structure call may describe. Measured: the largest page of the digital Biologi scheme carries **106** non-empty items, so 400 is **3.8×** the largest observed page. Above it the page is refused as `page_too_complex` rather than truncated: a truncated item list would silently drop printed marks. |
+| `nativeMarkLabelMaxChars` | **24** | How long a printed label may be and still be a mark cell rather than prose. Measured on the digital scheme: mark cells are **1–3** characters (`1`, `2`, `10`) and the longest printed mark phrase is `[2 markah]` at **10**; the shortest scheme answer line is **18**. 24 is above every mark label observed and below every answer line, so a mark-shaped label prints a mark (and settles the page if its number is lost), while prose that happens to contain a digit is not a mark. |
+| `nativeMarkUnits` | **`["markah", "mark", "marks"]`** | The words a printed mark cell may carry beside its number. `[2 markah]` and `2 marks` print their number as legibly as a bare `2`, so calling them unreadable failed pages whose maximum was visible (measured: two tasks, 3 calls each, `null_mark_value`). The vocabulary is configuration because it is paper wording, not a rule of the glyphs. Listed as singular/plural rather than **stemmed**, so `marking`/`marked` cannot become a unit and `2a` stays a sub-part. |
 
 **Deliberately not in the config:** model id, thinking level, the prompt, the
 temperature, and the schema. Those come from the role setting and the schema file
@@ -682,9 +705,12 @@ channels in code (`state`, `start`, `stop`, `retryPage`, `page`, `submitBitmap`,
 The document-wide total is therefore **provisional** and must be recounted when each of
 those lands. Counting 13 invoke + 1 push at this point would be false.
 
-**Gate 3b-ii added no channel.** The digital path needs nothing new over the wire: routing
-is decided in `pick` from the text-run count the renderer already reports with the bitmap,
-and the page's own content is read in main. **7 invoke + 1 push is unchanged.**
+**Gate 3b-ii DID add two channels and a preload method (§9.4).** An earlier draft of this
+paragraph said the digital path needed nothing new over the wire. That was wrong the moment
+routing stopped depending on a successful bitmap: the renderer is the only place the page's
+`showText` operator count can be read without producing pixels, so a **measurement request**
+had to exist. The channels, their payloads and the corrected counts are in §9.4. What is still
+true is that no channel was added for a **later** gate's feature.
 
 ### 9.2 A renderer-side rate limiter was tried and removed
 
@@ -709,6 +735,43 @@ caller; main logs it), so a duplicated render cannot cause a second model call.
 `preload/index.ts` gains `analysis:*` invokables and one `onAnalysisProgress`
 subscriber, mirroring the existing `onNotification` shape (returns an unsubscribe
 function; `ipcRenderer.on` with exactly one handler).
+
+### 9.4 Gate 3b-ii round 3: the page measurement, and the channel count recounted
+
+**Why the channels exist.** Routing needs one number per page: how many text operators the
+page draws. Gate 3b-i obtained it as a side effect of rendering, which made a digital page
+depend on a **successful PNG**: a page over the image cap failed `image_too_large` before its
+text-only path was ever reached, and a page that did route digital lost its measured count when
+the bitmap was discarded. The measurement therefore has its own request, produces no canvas and
+no pixels, and rides the **same queue** as a render so "one page's PDF.js work at a time" (the
+premise of §20's memory measurement) still holds.
+
+| Channel | Direction | Payload | Notes |
+|---|---|---|---|
+| **`analysis:requestInspection`** | **push (main → renderer)** | `{ subjectId, sessionId, runId, slot, pageNumber }` | Main asks; the reply is not on this channel |
+| **`analysis:submitInspection`** | **invoke (renderer → main)** | `{ subjectId, sessionId, runId, pageKey, textRuns, widthPt, heightPt, rotation }` → `{ accepted: boolean }` | No pixels, no text, no path |
+| `onAnalysisRequestInspection` | preload | one named listener, returns an unsubscribe | Same shape as `onAnalysisRequestPage`; exposes no file, shell, path or credential |
+
+**Identity is decided in main, from the IPC frame.** The reply is accepted only when its
+`runId` and `pageKey` match the pending measurement **and** the sender `webContents` id is the
+window that was asked. A sender id supplied by the renderer is never consulted. The payload is
+runtime-validated (`isValidInspection`) before use: ids are 32 hex characters, `pageKey` is
+`q:`/`s:` plus a zero-padded number, `textRuns` is an integer in `0 … 100 000`, the sizes are
+finite and positive, and `rotation` normalises onto `0/90/180/270`.
+
+**Teardown, identity and freshness, in one place each.** Closing or deleting cancels every
+pending measurement for the session *before* draining, exactly like `BitmapBroker.abortAll`, and
+both the settle and the fail paths refuse once teardown has begun. The renderer caches the
+measured document under the **run** (not a constant), and opening a new run disposes the older
+document for that session/slot, so a replaced PDF can never be measured against stale bytes.
+
+**The count, recounted rather than adjusted.** This contract's §9 table totals a **planned**
+13 invoke + 1 push. What the code implements today is **8 analysis invokes** (`state`, `start`,
+`stop`, `retryPage`, `page`, `submitBitmap`, `submitInspection`, `closeHarness`) and **2
+analysis pushes** (`requestPage`, `requestInspection`). Still unbuilt, each owed by its own
+gate: `estimate` and `rerun` (Step 4), `unit` (3c), `progress` (3c). `removePdf` and `sha256`
+(Step 4) are a different domain. The earlier "7 invoke + 1 push is unchanged" line was true for
+3b-i only and stale for 3b-ii.
 
 ---
 
@@ -1390,6 +1453,25 @@ structure path, and the vision path is unaffected (its prompt is an image).
 `PageModelCaller` seam as the vision call, against the local fake endpoint (§16i). A
 real structure call is still a model call and needs its own owner go and call count.
 
+**Block identity comes from the page, not the reply (§4A.22).** A reply may *suggest* a
+block `number`, but it is accepted only when one of that block's own body items prints
+textually the same identifier. A suggested number with no printed origin — a reviewer's
+invented `999(a)` — is refused as `contradictory_assignment`, not committed and not
+silently replaced. The stored `number` is the source item's own text.
+
+**A printed mark is read, never failed for being printed (§4A.22, §16l).** The value is
+the number the cell prints: a bare digit, a bracketed quantity (`[2 markah]`, `(1)`), or a
+number followed by a unit from `nativeMarkUnits` (`2 marks`, `2 markah`). `null` is
+reserved for a mark-shaped cell that prints **no** number (`[?]`, `[? markah]`,
+`[ markah ]`), which is the case decisions §3 says must retry and then settle as a
+visible page failure. A label that is not a mark at all — prose containing a digit, a sub-part
+`(a)`, a numbered child `2a` — is ignored rather than guessed, and the mark-unit
+vocabulary is configuration, never a literal in code.
+
+**Roles follow the slot.** On a scheme page a `markItemIds` cell is a `criterion` and a
+`totalItemIds` cell is a `maximum`. On a question paper the printed allocation is a
+`question_allocation`. A reply's role word is never stored as the observation's role.
+
 ---
 
 ## 16k. Re-tagging without a model (`retag`)
@@ -1409,6 +1491,19 @@ retagPage(page: PageAnalysis, schema: ParsedSchema): PageAnalysis
   is a new value, and the caller decides whether to store a re-tagged projection.
 * Because the page document is immutable, the product form of "re-tag" is a local
   re-derivation at read time, not a rewrite of stored evidence.
+
+**The PRODUCT installs the loader (§4A.22).** A pure function called only by tests changed
+nothing on screen: the reviewer's repo-wide search found `setSchemaLoader()` called **nowhere in
+`src` outside tests**. `registerAnalysisIpc` — the function `ipc-handlers.ts` calls at startup —
+now installs it, resolving the schema through the same `schemaFor` the analysis paths use. An
+unreadable schema yields `null` rather than throwing, so displaying an already-committed page
+never depends on the schema file.
+
+**What proves it.** The test registers the **product's own handler set** (not a seam), writes a
+schema under the same `userData` the session was opened with, and asserts that the same
+`readPage` call returns `unspecified` before registration and `bahagian-a` after — with
+observations, transcript and box byte-identical. A test against a second temp root, or one that
+called the loader directly, would prove nothing about the shipped path.
 
 ---
 

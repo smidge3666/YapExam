@@ -4,7 +4,7 @@ Here is the rewritten spec sheet. It switches the desktop shell to **Electron** 
 
 # SPM Harness — Master Spec Sheet
 
-**Version:** 4.10 · **Status:** Phase 3 in progress; Phase 2 awaiting owner manual gate · **Audience:** Coding agents + human owner
+**Version:** 4.11 · **Status:** Phase 3 in progress; Phase 2 awaiting owner manual gate · **Audience:** Coding agents + human owner
 **Changelog vs 2.0:** Desktop shell changed from Tauri to Electron; Pi Durable adopted as the durable execution base; orchestrator reframed as a Pi Durable Harness configuration; voice path aligned to `pi-listen` (Deepgram); grading aligned to Pi's native Judge API; explicit pinning policy for the experimental Pi Durable API.
 **Changelog vs 3.0:** §4A added — package facts verified against `@earendil-works/pi-durable@1.5.2` during the Phase 1 spike, with every spec/package conflict recorded and the spec amended to match. Affected: §4 (storage + grading rows), §8 (Electron import note), §14 (Judge API), §20 (secret storage), §22 (rules 6 and 18). Details and evidence in `docs/pi-durable-recovery.md`.
 **Changelog vs 3.1:** Phase 1 shell revised to a pure file explorer. Subjects/sessions are writable local folders without providers; Providers moved behind the sidebar Settings gear; product name changed to SPM Harness; decorative gradient removed in favor of editable appearance tokens. Settings now keeps one persistent navigation bar for Appearance, Providers, and Models; Team is not included. Thinking configuration is model-specific, with reported or custom modes.
@@ -34,6 +34,23 @@ the paid Sejarah diagnostic is deferred, so the vision build gate runs at **0 pa
 model calls** against a local fake endpoint. No product behaviour outside Phase 3
 changes; the timeout, provider image-cap and real-paper accuracy claims remain
 **unvalidated** and are not asserted here.
+
+**Changelog vs 4.10 (Gate 3b-ii round 3):** Records §4A.22 before the code that
+depends on it. Four corrections to what 3b-ii had already built, each found by a
+reviewer reproduction: (1) a **page measurement** now has the same teardown, identity
+and cache-freshness properties a bitmap had — closing/deleting cancels it instead of
+waiting out its 120 s timer, a reply is bound to the **run, page and renderer** that
+were asked, and the renderer keys the measured document by **run** rather than by a
+constant key; (2) a **readable printed mark is read** — `[2 markah]` and `2 marks`
+yield their printed value instead of being called unreadable, and the unit vocabulary
+is configuration (`nativeMarkUnits`), not a rule in code; (3) the print→viewer
+transform is read off **PDF.js's own `PageViewport`**, with the view-box origin, and
+is compared against `getViewport()` itself for all four rotations rather than against
+a second copy of the table; (4) the **product** installs the schema loader, so a
+schema edit reaches an already-committed page's read. Two interfaces changed shape:
+the inspection reply gained `runId` (request identity), and `PageTaskDeps.config`
+gained `nativeMarkUnits`. No limit (timeout, image cap, guardrails, mark rule), no
+owner rule and no pricing claim changes. **0 paid model calls.**
 
 **Changelog vs 4.9 (Gate 3b-ii digital path):** Records §4A.21 before the code that
 depends on it. The digital path reads the PDF's own text, fonts, geometry and
@@ -646,6 +663,42 @@ validation), §16j (structure-call independence), §16k (re-tagging without a mo
 | Figures | `<figure id>` placeholders on both paths | Digital pages: a **picture placement** (image XObject under its CTM) becomes a figure with its own PDF-point box; the placeholder is inserted at the anchor item nearest that placement | The digital scheme places **3** images, all small (100×100, 45×45 pt). The 29-page question papers in the same set have up to 31 placements each, so the rule is exercised at the right scale |
 
 **What this entry does NOT claim.** No structure call was made (0 paid calls; the build runs against a local fake endpoint). Real-body recall of bold or underline on the owner's papers is **not measured** — the annotated-sample comparison is Gate 5. Digital pages are **not** covered by Gate 5's scanned-paper requirement, so those numbers remain NOT MEASURED until the owner asks for them.
+
+---
+
+### 4A.22 Gate 3b-ii round 3: measurement teardown, readable marks, PDF.js geometry, product re-tag
+
+Recorded **before** the code that depends on it (rule 19). Four corrections to what
+§4A.21 had already built, plus one stale claim. Contract sections amended in the same
+commit: §4.1 (the measurement pass), §6 (`nativeMarkUnits`), §9.4 (the inspection
+channels and their counts), §13 (a stored box's frame), §16k (product re-tag),
+§16l (mark labels are read, not failed). Owner decisions cited, not restated:
+`decisions.md` §1, §3, §9, §15b.7, §19.2.
+
+| Clause | Was | Now | Why |
+|---|---|---|---|
+| Closing and deleting | Cancelled the **bitmap** broker, then drained | Cancels a pending **measurement** too, and latches it, exactly as the bitmap broker latches on shutdown | A page waiting on a renderer that had gone away sat on the inspection's own **120 s** timer and held the close open; measured with a withheld reply, both `close()` and `closeForDeletion()` failed to settle inside 500 ms |
+| New: measurement identity | `analysis:requestInspection` carried ids, slot and page; the reply carried no run | The request carries the **run**, and the reply carries `runId`; main records the **sender window** it was delivered to and refuses a reply or a failure report whose run or window does not match | A late answer for an older measurement of the same page could settle a newer request; measured, and the bad reply was **accepted** |
+| New: measurement failure | An explicit measurement failure went through the bitmap-only `page_render_failure` handler | `failInspection` settles the pending measurement; the handler offers the report to the measurement first and falls through to the bitmap path only when none matches | The bitmap handler could never find an inspection waiter, so the page waited out its timer instead of failing now |
+| Renderer document cache | Inspections were cached under the constant key `"inspect"` | Cached by **run**, like a render, and the older document for that session/slot is disposed | A replaced PDF in the same session/slot was measured against the **previous file's** document |
+| New: readable printed marks | `readPrintedMark` returned a value only for bare digits, and tests pinned `[2 markah]` as **unreadable** | A bracketed quantity (`[2 markah]`, `(1)`) or a number followed by a configured **mark unit** (`2 marks`, `2 markah`) yields its printed value; `null` is reserved for a mark-shaped cell printing **no** number (`[?]`, `[ markah ]`) | Measured: two real tasks with a legible maximum each spent **3** structure calls and failed `null_mark_value`. A mark whose number is printed is read, not guessed; decisions §3's fail-visibly rule still applies to a label with no number |
+| New: mark-unit vocabulary | — | Config key `nativeMarkUnits`, default `["markah", "mark", "marks"]` | The words are paper wording, not glyph rules; a third language is a config change. Listed as singular/plural rather than stemmed so `marking`/`marked` cannot become a unit |
+| Print→viewer transform | `(H − y, W − x)` for 90°, no view-box origin, tested by dimensions and round-trip only | The table is read off **`PageViewport.transform`**, all four rotations carry the view-box origin, and the tests compare against `getViewport().convertToViewportPoint` **itself** | Measured mismatch on a `/Rotate 90` fixture: the viewer draws the run at **(400, 200) pt**, the product stored **(430, 306.944) pt**. 90° and 270° were swapped, and a round-trip through the same wrong transform cannot catch that |
+| Product re-tag | `setSchemaLoader()` was called **only in tests** | `registerAnalysisIpc` — the function `ipc-handlers.ts` calls at startup — installs it, using the same `schemaFor` the analysis paths use; an unreadable schema yields `null` rather than throwing | Every seam-level test passed while the shipped app installed no loader, so a schema edit changed no page on screen |
+| Mixed-document routing evidence | The mixed fixture routed at a cutoff of **1**, on extracted item counts | The fixture carries enough real body lines to clear the **shipped** cutoff of **20**, and a second test counts the page's real `showText` operators | A cutoff chosen to make a sparse fixture pass proves the rule, not production behaviour |
+| Stale claim: "3b-ii added no channel" | Contract §9.1 said 3b-ii needed nothing new over the wire | **Corrected.** 3b-ii adds **`analysis:requestInspection`** (push) and **`analysis:submitInspection`** (invoke), plus `onAnalysisRequestInspection` on preload; §9.4 records both, their payloads and why they exist | The measurement pass is the only way routing can read a page's operator count without producing a PNG — the alternative was a digital page failing `image_too_large` before its text-only path was reached |
+
+**Channel count, recounted rather than adjusted.** §9's table's "13 invoke + 1 push" is a
+**future** total, and it is still wrong for today: implemented are **8 analysis invokes**
++ **2 analysis pushes**, against the table's 11 invokes + 1 push. The three invokes still
+unbuilt are `estimate` and `rerun` (Step 4) and `unit` (3c); `progress` is the push still
+unbuilt (3c). §9.4 carries the count that the code actually implements, so a reader will no
+longer mistake the planned total for the current one.
+
+**What this entry does NOT claim.** No paid model call. The structure call was not made
+against a provider: every reply is a local fixture, and PDF extraction runs locally.
+Real-body recall, live-provider behaviour, Windows and packaging remain **unverified**.
+The one-cell-wide underline ambiguity (§4A.21) is unchanged.
 
 ---
 

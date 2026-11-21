@@ -210,6 +210,10 @@ export function buildNativePage(input: {
   readonly heightPt: number;
   /** The page's `/Rotate` value. Boxes are converted through it (review finding 3). */
   readonly rotation?: number;
+  /** The view box's left edge; not always 0 (a cropped or offset page). */
+  readonly originX?: number;
+  /** The view box's bottom edge. */
+  readonly originY?: number;
   readonly items: readonly {
     readonly index: number;
     readonly text: string;
@@ -230,6 +234,8 @@ export function buildNativePage(input: {
     widthPt: input.widthPt,
     heightPt: input.heightPt,
     rotation: input.rotation ?? 0,
+    originX: input.originX ?? 0,
+    originY: input.originY ?? 0,
   };
   // A rotated page is displayed at its swapped size, and that is what a stored box's frame
   // is measured in.

@@ -43,6 +43,16 @@ export interface AnalysisConfig {
   readonly structureCallMaxItems: number;
   /** Digital marks: the longest printed label that can still be a mark cell. */
   readonly nativeMarkLabelMaxChars: number;
+  /**
+   * Digital marks: the words a printed mark cell may carry beside its number.
+   *
+   * `[2 markah]` and `2 marks` are readable marks, not unreadable ones: the number is
+   * printed and the word only says what the number counts. The vocabulary is configuration
+   * because it is paper-and-subject wording (Bahasa Melayu `markah`, English `mark`/`marks`),
+   * not a rule of the glyphs, and a fourth language would be a config change rather than a
+   * code change.
+   */
+  readonly nativeMarkUnits: readonly string[];
 }
 
 export const ANALYSIS_CONFIG: AnalysisConfig = Object.freeze({
@@ -192,4 +202,53 @@ export const ANALYSIS_CONFIG: AnalysisConfig = Object.freeze({
    * settles the page), while prose that happens to contain a digit is not.
    */
   nativeMarkLabelMaxChars: 24,
+
+  /**
+   * The mark units the two languages of a Malaysian SPM paper print. Lower-cased and matched
+   * case-insensitively; the singular/plural pair is listed rather than stemmed so a
+   * near-miss word (`marking`, `marked`) cannot become a unit.
+   */
+  nativeMarkUnits: Object.freeze(["markah", "mark", "marks"]),
 });
+
+/**
+ * The config subset the page Task receives, projected from this module.
+ *
+ * Exported so the SHIPPED projection is a value a test can inspect, not a literal buried
+ * inside Electron registration. Review round 3 found `nativeMarkUnits` defined here and
+ * passed by **no** production path, so the shipped product silently used a hardcoded
+ * fallback list while the config key looked authoritative — a fourth language would have
+ * been a code change after all. Every key below is deliberately listed by name rather than
+ * spread, so adding a config key can never silently fail to reach the task.
+ */
+export function pageTaskConfigFrom(config: AnalysisConfig): AnalysisConfigSubset {
+  return {
+    renderLongEdgePx: config.renderLongEdgePx,
+    timeoutMs: config.timeoutMs,
+    slowEndpointWarnMs: config.slowEndpointWarnMs,
+    retryCap: config.retryCap,
+    backoffBaseMs: config.backoffBaseMs,
+    backoffMaxMs: config.backoffMaxMs,
+    lowConfidenceThreshold: config.lowConfidenceThreshold,
+    digitalTextRunMin: config.digitalTextRunMin,
+    structureCallMaxItems: config.structureCallMaxItems,
+    nativeMarkLabelMaxChars: config.nativeMarkLabelMaxChars,
+    nativeMarkUnits: config.nativeMarkUnits,
+  };
+}
+
+/** The shape `pageTaskConfigFrom` produces; a subset of `AnalysisConfig` by design. */
+export type AnalysisConfigSubset = Pick<
+  AnalysisConfig,
+  | "renderLongEdgePx"
+  | "timeoutMs"
+  | "slowEndpointWarnMs"
+  | "retryCap"
+  | "backoffBaseMs"
+  | "backoffMaxMs"
+  | "lowConfidenceThreshold"
+  | "digitalTextRunMin"
+  | "structureCallMaxItems"
+  | "nativeMarkLabelMaxChars"
+  | "nativeMarkUnits"
+>;

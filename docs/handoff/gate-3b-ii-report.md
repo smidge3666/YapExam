@@ -15,12 +15,13 @@ pointer the reviewer sent.
 **Evidence classes:** **[V]** a deterministic test or repeatable command I ran; **[I]** by
 inspection only; **[N]** not done.
 
-> **Round 2 (this file, §12).** The review of `27334a5` raised five blocking areas — marks and
-> identity, routing's dependence on a bitmap, geometry/underline evidence, the product paths,
-> and a false claim in the report and spec. All five are fixed, with a reproduction first and a
-> test that fails if the fix is undone. **§12 is the current state where it overlaps §§1–11**;
-> sections above are left as written for round 1 so the reviewer can see what changed.
-> Numbers: **472/472** unit across 34 files (was 421/30). **0 paid calls** throughout.
+> **Round 3 (this file, §13) is the current state.** Round 2 (§12) closed five blocking areas
+> from the review of `27334a5`; round 3 closes the four the re-review of `cdc08ae` reproduced —
+> measurement teardown and identity, readable printed marks, the PDF.js viewport mismatch, and
+> the missing production schema loader — plus the stale channel/preload claim. Each section
+> records the reproduction first and the test that fails if the fix is undone. Sections above
+> are left as written for their round so the reviewer can see what changed.
+> Numbers: **498/498** unit across 37 files. **0 paid calls** throughout.
 
 ---
 
@@ -295,13 +296,23 @@ All commands run in `/home/psyop/Projects/SPM-harness`, on this host, this gate.
 
 | Command | Result | Notes |
 |---|---|---|
-| `npm test -- --fileParallelism=false` | **472/472**, 34 files, exit 0 | first round: 421/421, 30 files; baseline before this gate: 337/337, 24 files |
-| `npm test` (default parallel) | **472/472**, 34 files, exit 0 | the known `page-deadline`/loopback flake (§9.1) did not recur in this round's runs |
+| `npm test -- --fileParallelism=false` | **498/498**, 37 files, exit 0 | round 1: 421/421, 30 files · round 2: 472/472, 34 · this round: 489/489, 36 · baseline: 337/337, 24 |
+| `npm test` (default parallel) | **498/498**, 37 files, exit 0, **5 consecutive runs** | one 500 ms wall-clock assertion flaked under load and was replaced by a state assertion (§13 R6c) |
 | `npm run typecheck` | exit 0 | node + web, no errors |
 | `npm run build` | exit 0 | `pdf-assets copied`; main bundle carries the digital path and keeps PDF.js external (`import("pdfjs-dist/legacy/build/pdf.mjs")`, 2 dynamic imports) |
 | `node scripts/smoke.mjs` | **22/22**, exit 0 | first run, no retry needed this gate |
 | `npm run fixtures` | exit 0 | `40-text.pdf` 133 KiB, `40-scan.pdf` 73.9 MiB regenerated (gitignored) |
 | `npm run test:phase2` | **17/17**, exit 0 | assets present (prepared baseline, labelled as such in §9.2) |
+
+**Round 3 added 26 tests** (472 → 498, 34 → 37 files): `inspection-teardown.test.ts` **7**
+(teardown cancellation, late-reply refusal, run/sender identity, failure routing),
+`digital-reopen.test.ts` **1** (a real close and reopen with exactly 4 calls for 4 outstanding
+pages), `retag-product.test.ts` **+1** (the product's own registration proves a re-tag), and the
+bridge **+2** (one document per run; the run travels with the measurement). My own
+verification pass added **9** more: `analysis-config.test.ts` (new, **6** — the shipped config
+projection and the one-vocabulary rule, §13 R6a) and `digital-routing.test.ts` **+3** (the
+reviewer's two mark cases run through the real task at the shipped retry cap, plus the
+unreadable-label negative control, §13 R6b).
 
 **New tests: 84** across 6 new files (337 → 421): `native-page.test.ts` **27** (synthetic
 rules + real-paper extraction), `structure-reply.test.ts` **18**, `page-normaliser.test.ts`
@@ -350,10 +361,19 @@ build step. `npm run build` in this run did print `pdf-assets copied to …`.
   Durable-Harness level plus the file level, not by launching the app and watching a page
   commit. The renderer already reports `textRuns` and needs no change for this gate; I did not
   add a UI to trigger a run (that is Gate 4).
-* **No kill test on the digital path.** It needs no special evidence: a digital page re-reads
-  the file on resume, which costs nothing and calls nothing. I did not write a dedicated kill
-  test for it, so "a digital page's crash cost is zero" is **[I]** (by the code path), not
-  **[V]**.
+* **No kill test on the digital path.** Round 3 added a **real close/reopen** recovery test
+  (§12 C4): a run stopped with 1 of 5 pages committed, then closed and reopened, made exactly
+  **4** further structure calls — the outstanding pages and no others. That is recovery
+  evidence, not a SIGKILL: a crash *between* pages is the same shape, but a crash **mid-call**
+  still re-pays the page whose request was in flight.
+
+  **Corrected claim (the review caught the old wording).** "A digital page's crash cost is
+  zero" was wrong as stated. Native **extraction** is free — a resumed page re-reads the file
+  and calls nothing to obtain its text, boxes and formatting. The **structure call is not
+  free**: a page whose structure reply was in flight when the process died has no committed
+  page, so resuming sends it again. A digital page's crash cost is therefore *one structure
+  call for the page in flight at the crash, and zero for every page already committed* — which
+  is the same re-pay bound the vision path has (§9.3, round 2's kill driver), not zero.
 * **Windows anything** — untested, as always.
 
 ---
@@ -370,13 +390,14 @@ build step. `npm run build` in this run did print `pdf-assets copied to …`.
 4. **The one-cell-wide rule ambiguity** (§4) is real and unresolvable from the content stream.
 5. **Digital pages are not covered by Gate 5's scanned-paper requirement.** Those numbers
    remain NOT MEASURED until the owner asks for them.
-6. **`retag` is wired into the read boundary, but no command exposes it.** Round 2 made
-   `readPage` re-tag a committed page under the session's current schema (§12 C4), so the
-   function now runs in the product. There is still no channel or UI that asks for a re-tag;
-   that is Gate 4.
+6. **`retag` runs in the product, but no command exposes it.** Round 2 made `readPage` re-tag a
+   committed page, and round 3 wired the loader at product registration (§13 R4), so a schema
+   edit now changes what a read returns. There is still no channel or UI that *asks* for a
+   re-tag; that is Gate 4.
 7. **A digital page is no longer rendered at all.** Round 2 replaced the render-and-count with
    an operator-counting inspection pass that creates no canvas (§12 C2), so the "renders once"
-   cost recorded in round 1 is gone.
+   cost recorded in round 1 is gone. Round 3 gave that pass the teardown, identity and
+   cache-freshness properties a render already had (§13 R1).
 8. **`boxFrame`** is expressed as `Box.unit` rather than a page-level field, so a page whose
    producers disagree would be visible per box rather than per page. No page can currently
    disagree.
@@ -389,11 +410,32 @@ build step. `npm run build` in this run did print `pdf-assets copied to …`.
 * No cross-page stitching, no `QuestionUnit`, no pairing, no drift flags, no printed-total
   comparison (Gate 3c).
 * No `analysis:progress` push, no `analysis:estimate`, no `analysis:rerun`, no `unit` channel,
-  no `removePdf`, no `sha256` channel (their own gates). **No channel was added by 3b-ii.**
+  no `removePdf`, no `sha256` channel (their own gates).
+
+  **Correction: 3b-ii DID add two channels and a preload method.** Round 2 added
+  `analysis:requestInspection` (main → renderer push) and `analysis:submitInspection` (renderer
+  → main invoke), plus `onAnalysisRequestInspection` on the preload surface. Saying "no channel
+  was added" was stale as of round 2 and the review is right to flag it. The exact boundary:
+
+  | Channel | Direction | Payload | Why it has to exist |
+  |---|---|---|---|
+  | `analysis:requestInspection` | main → renderer (push) | ids, run, slot, page number | Only the renderer's PDF.js has the page open; routing must read its operator count without producing a bitmap |
+  | `analysis:submitInspection` | renderer → main (invoke) | ids, run, page key, `textRuns`, `widthPt`, `heightPt`, `rotation` | The measurement comes back with **no pixels, no text and no path**; it is runtime-validated before use |
+
+  Both are in the same shape as the existing `analysis:requestPage` / `analysis:submitBitmap`
+  pair (contract §9.1), validated in `isValidInspection`, and bound to the requesting renderer
+  and run (§12 C1). They carry no credential, prompt or model output in either direction. What
+  the round-1 sentence was trying to say — and should have said — is that 3b-ii adds **no
+  channel for a later gate's feature** (no progress, estimate, rerun, `unit`, `removePdf` or
+  `sha256`).
 * No paid call of any kind, and no live provider contact.
 * No real-paper measurement, no kill test for the digital path, no Phase 2 clean-build rerun.
-* No change to the timeout, the image cap, the guardrails, `SECRET_KEYS`, the sandbox, the CSP,
-  the preload surface, or any dependency (`yaml@2.8.1` was already pinned in Gate 3a).
+* No change to the timeout, the image cap, the guardrails, `SECRET_KEYS`, the sandbox, the CSP or
+  any dependency (`yaml@2.8.1` was already pinned in Gate 3a).
+* The **preload surface did change**, deliberately: `onAnalysisRequestInspection` was added in
+  round 2 alongside the two channels above. It exposes one named listener and returns an
+  unsubscribe function, exactly like `onAnalysisRequestPage`; it exposes no file access, no
+  shell, no path and no credential. See the table above and §12 C1.
 * No reviewer file was staged, edited or committed; `docs/handoff/reviewer-brief.md` remains
   modified and unstaged exactly as it was found.
 
@@ -515,7 +557,166 @@ re-transcribing).
 
 ---
 
-## 13. Recommendation
+## 13. Round 3 — the four blockers from the round-2 re-review **[V]**
+
+The re-review of `cdc08ae` reproduced four blockers and one stale claim. Each is fixed below
+with a reproduction first and a test that fails if the fix is undone. **0 paid calls**; the
+reviewer's own reproduction files were run against my tree unchanged.
+
+### R1. Closing or deleting waited on a pending measurement, and accepted a late reply
+
+**Reproduced:** the reviewer withheld a measurement reply, then called `close()` and
+`closeForDeletion()`. Neither settled inside 500 ms, and **both accepted** the late reply. Cause:
+closing aborted the bitmap broker but had no equivalent for `#inspections`, so a page waiting
+on a renderer that had gone away sat on the inspection's own **120 s** timer and held the close
+open. An explicit measurement failure also went through the bitmap-only handler, which could
+never find a matching request.
+
+**Fix.** Measurements now have the same three properties bitmaps already had:
+
+* **Cancellation.** `#abortInspections` clears every waiter for the session, and both teardown
+  paths call it next to `broker.abortAll`, before draining.
+* **A latch.** `#requestInspection` refuses while the session is closing, and `settleInspection`
+  / `failInspection` refuse a reply or a report once teardown has begun.
+* **Identity.** A waiter carries the **run**, slot and page number, plus the sender id of the
+  window that was asked. A reply is accepted only when it matches, so a late answer for an older
+  measurement of the same page, or an answer from a window that was never asked, cannot settle
+  a newer request. `analysis:submitInspection` gained `runId`, and the sender comes from the IPC
+  frame rather than from anything the renderer can claim.
+* **Failure routing.** `failInspection` settles the pending measurement; the handler offers a
+  report to it first and only falls through to the bitmap path when no measurement matches.
+
+**Stale cache, also fixed.** Inspections were cached under the constant key `"inspect"`, so a
+replaced PDF in the same session/slot was measured against the **previous file's** document. The
+key is now the run, exactly like a render, and `#rasteriserFor` disposes the older document for
+that session/slot.
+
+**Pinned by:** `inspection-teardown.test.ts` (7) and two bridge tests. Negative controls: with
+the constant key restored, `opens the document once per run, and disposes the older one` fails.
+
+### R2. Readable printed marks failed after three calls
+
+**Reproduced:** the reviewer's two cases — `[2 markah]` and `2 marks`, each assigned as a
+maximum with a known source item — used **3** structure calls each and failed
+`null_mark_value`. The parser returned a value only for bare digits, and my own round-2 tests
+**pinned that as correct** (`{ text: "[2 markah]", expected: "unreadable" }`).
+
+**Fix.** `readPrintedMark` now reads the value out of a mark-shaped label: a bracketed quantity
+(`[2 markah]`, `(1)`), or a number followed by a configured mark unit (`2 marks`, `2 markah`).
+`null` is reserved for a cell that is mark-shaped but prints **no** number — `[?]`,
+`[? markah]`, `[ markah ]` — which is the case decisions §3 says must fail the page. The unit
+vocabulary is **configuration** (`nativeMarkUnits: ["markah", "mark", "marks"]`), not a rule in
+code, so a fourth language is a config change. A number followed by a non-unit word (`2a`) stays
+prose, so a numbered sub-part cannot become a mark.
+
+**Pinned by:** the reviewer's own two cases now commit in **1 call** with the exact printed
+label and value; `source-marks.test.ts` (22) covers five readable forms, three unreadable ones
+and the prose/identifier cases. Negative control: restoring the bare-digit-only rule fails the
+readable-mark cases.
+
+### R3. A rotated page's box did not match what the viewer draws
+
+**Reproduced:** on my own `/Rotate 90` fixture, PDF.js maps the run to **(400, 200)** while the
+product stored **(430, 306.944)**. My tests passed because they compared **dimensions** and
+round-tripped through the same transform they were testing — which cannot catch a swapped case.
+
+**Cause.** The 90° and 270° rows of my transform table were **swapped**: 90° was written as
+`(H − y, W − x)`, which is PDF.js's 270°. The view box's own origin was also ignored, so a
+cropped or offset page would be displaced by exactly that amount.
+
+**Fix.** `page-frame.ts` now carries the transform **read off PDF.js's `PageViewport`**, for all
+four rotations, with `originX`/`originY` for a non-zero view box. `native-extract.ts` passes the
+view box origin, and `buildNativePage` threads it into the frame.
+
+**Pinned by:** `native-pdf.test.ts` now compares against **PDF.js itself** — the generated
+rotated page's box against `getViewport().convertToViewportPoint`, and all four rotations
+(including an offset view box) against the `PageViewport` transform table. The reviewer's exact
+`(400, 200)` case is a named test.
+
+**Also from this finding:** the mixed-file fixture now carries enough real body lines to clear
+the **shipped** cutoff of 20, so the routing test exercises production behaviour instead of a
+cutoff of 1; and a second test counts the page's real `showText` operators for routing rather
+than its extracted item count.
+
+### R4. Re-tag and reopen were not proven in the product
+
+**Reproduced:** a repo-wide search showed `setSchemaLoader()` called **only in tests**. Every
+seam-level test passed while the shipped app installed no loader, so a schema edit changed
+nothing on screen.
+
+**Fix.** `registerAnalysisIpc` — the function `ipc-handlers.ts` calls at startup — now installs
+the loader, using the same `schemaFor` the analysis paths use. A schema that cannot be read
+yields `null` rather than throwing, so displaying an already-committed page never depends on
+the schema file.
+
+**Pinned by:** `retag-product.test.ts` now registers the **product's handler set** and asserts
+that a page committed with `sectionTag: "unspecified"` reads back as `bahagian-a` under a schema
+the product's own loader finds, with observations, transcript and box unchanged. Negative
+control: removing the registration makes that test fail with `'unspecified'`.
+
+**Recovery after a real reopen.** The round-2 test used the **same open Harness** for both
+starts, which proved the skip rule but not a reopen. `digital-reopen.test.ts` now runs a 5-page
+digital run, stops it with **1** page committed, **closes** the session (releasing SQLite),
+reopens through the read path, and resumes the same run: **4** further structure calls — exactly
+the outstanding pages — then 5/5 committed. Measured, printed during development, and asserted.
+
+### R5. The stale channel/preload claim
+
+Corrected in §11: 3b-ii **did** add `analysis:requestInspection`, `analysis:submitInspection`
+and `onAnalysisRequestInspection`, with a table of direction, payload and justification. The
+crash-cost sentence in §9.3 was also wrong and is corrected there: native extraction is free on
+resume, but a structure call that was in flight at a crash is re-sent.
+
+### R6. Two defects this round's own verification found (not in the review)
+
+While re-checking R2 and R5 against the shipped code I found two more, both real, and both
+fixed rather than reported as "already correct":
+
+**(a) `nativeMarkUnits` reached no production path.** The key was declared in
+`analysis-config.ts`, documented in the contract, and passed by **no** deps builder — neither
+`analysis-ipc.ts` nor the read-only builder in `session-analysis.ts`. Nothing failed, because
+`page-normaliser.ts` carried its **own** hardcoded copy of `['markah','mark','marks']`, so the
+product got the right words by luck while the config key was dead weight and the contract's
+"a fourth language is a config change" claim was **false**. Fixed three ways: the projection is
+now one exported function (`pageTaskConfigFrom`, so the shipped config is a value a test can
+inspect instead of a literal buried in Electron registration); the normaliser's default **is**
+`ANALYSIS_CONFIG.nativeMarkUnits` rather than a second literal; and `analysis-config.test.ts`
+pins both the projection's contents and the absence of a duplicate list. Negative control:
+deleting one line from `pageTaskConfigFrom` fails 2 of its 6 tests.
+
+**(b) The reviewer's two mark cases were pinned only at parser level.** The blocker was
+measured on **two real Durable tasks** that spent **3** calls each and committed
+`null_mark_value`. The round-3 fix added parser and normaliser tests but no task-level one, so
+"commits in 1 call" was asserted, not measured. `digital-routing.test.ts` now runs the
+reviewer's exact two cases through the real task at the **shipped** `retryCap` of 2: each
+commits in **1** call with the printed label and value, and `[?]` still fails `null_mark_value`
+with no invented value. Negative control: restoring the pre-fix "bare digits only" rule fails
+**both** readable-mark cases and leaves the unreadable-mark case passing, so the pair is a real
+discriminator rather than a test that always passes.
+
+**(c) A wall-clock assertion was replaced by a state assertion.** `inspection-teardown.test.ts`
+asserted that `close()` settled inside **500 ms** — the reviewer's own observation window, and
+the right shape for their reproduction. But it is a **race**: measured on an idle host, close
+takes **20–130 ms**, and the bound went red once when all 36 other files ran at once, then
+passed in 9 of 10 subsequent runs including 5 consecutive parallel ones. It was not a product
+regression (**removing the fix reproduces the failure deterministically**, as a 30 s timeout),
+but a test that is green or red depending on machine load proves nothing and trains a reader to
+ignore red. It is now asserted as what the product actually promises: the pending measurement
+count goes 1 → 0 across the close, the close still completes (bounded generously at 30 s, not
+used as the discriminator), and a late reply is still refused. Negative control: deleting the
+`#abortInspections` call in `close` now fails **3** of the 7 tests, with `expected 1 to be +0`
+on the state assertion and two 30 s timeouts that reproduce the reviewer's original hang.
+
+**Channel count, recounted.** The contract's "13 invoke + 1 push" is a **planned** total and
+was still being quoted as current. Implemented today: **8 analysis invokes** and **2 analysis
+pushes**. The unbuilt three (`estimate`, `rerun`, `unit`) and the unbuilt push (`progress`)
+belong to Steps 4 and 3c. Contract §9.4 now carries the implemented count so a reader cannot
+mistake the plan for the state; `src/shared/ipc.ts`'s citation of a non-existent `§9.4` now
+resolves, because the section exists.
+
+---
+
+## 14. Recommendation
 
 **This gate is ready for review.** It is a build gate with **0 paid calls**, so nothing here
 depends on a provider being reachable or affordable. What the reviewer should check hardest:
