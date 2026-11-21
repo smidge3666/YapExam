@@ -16,6 +16,8 @@
 
 export interface AnalysisConfig {
   readonly renderLongEdgePx: number;
+  /** How long main waits for the renderer to supply one page's bitmap. */
+  readonly bitmapRequestTimeoutMs: number;
   readonly pagesPerCall: number;
   readonly concurrency: number;
   readonly timeoutMs: number;
@@ -38,6 +40,14 @@ export const ANALYSIS_CONFIG: AnalysisConfig = Object.freeze({
    * measured gain. 1024 produced `value: null` on an earlier prompt revision.
    */
   renderLongEdgePx: 1600,
+
+  /**
+   * 120 000 — a render must not be cut off by a short timer (a 29-page scanned paper
+   * renders tens of MB), but a renderer that died must not hang the run forever. Two
+   * minutes is above every measured render and far below a user's patience for a stuck
+   * page; a timeout here is a retryable page failure, not a lost run.
+   */
+  bitmapRequestTimeoutMs: 120_000,
 
   /** 1 — every Gate 1 call sent exactly one image. No 2-per-call measurement exists. */
   pagesPerCall: 1,

@@ -4,7 +4,7 @@ Here is the rewritten spec sheet. It switches the desktop shell to **Electron** 
 
 # SPM Harness — Master Spec Sheet
 
-**Version:** 4.8 · **Status:** Phase 3 in progress; Phase 2 awaiting owner manual gate · **Audience:** Coding agents + human owner
+**Version:** 4.9 · **Status:** Phase 3 in progress; Phase 2 awaiting owner manual gate · **Audience:** Coding agents + human owner
 **Changelog vs 2.0:** Desktop shell changed from Tauri to Electron; Pi Durable adopted as the durable execution base; orchestrator reframed as a Pi Durable Harness configuration; voice path aligned to `pi-listen` (Deepgram); grading aligned to Pi's native Judge API; explicit pinning policy for the experimental Pi Durable API.
 **Changelog vs 3.0:** §4A added — package facts verified against `@earendil-works/pi-durable@1.5.2` during the Phase 1 spike, with every spec/package conflict recorded and the spec amended to match. Affected: §4 (storage + grading rows), §8 (Electron import note), §14 (Judge API), §20 (secret storage), §22 (rules 6 and 18). Details and evidence in `docs/pi-durable-recovery.md`.
 **Changelog vs 3.1:** Phase 1 shell revised to a pure file explorer. Subjects/sessions are writable local folders without providers; Providers moved behind the sidebar Settings gear; product name changed to SPM Harness; decorative gradient removed in favor of editable appearance tokens. Settings now keeps one persistent navigation bar for Appearance, Providers, and Models; Team is not included. Thinking configuration is model-specific, with reported or custom modes.
@@ -21,6 +21,19 @@ visible non-blocking flag; (b) an **empty or null HTTP-200 model result** is a p
 failure, never a success. Both are normative and are reflected in contract §5
 (structured-output validation) and §16 (error taxonomy). Evidence:
 `docs/handoff/decisions.md` §§18–19, `docs/phase3-contract.md` §§5/16.
+
+**Changelog vs 4.8 (Gate 3b-i decisions):** Three owner decisions recorded before the
+code that depends on them (rule 19), and one earlier permission withdrawn.
+**§9's "the question paper's marks may be passed as read-only context to scheme
+analysis" is withdrawn for Phase 3:** scheme analysis now extracts its own printed
+evidence from the page alone, and both sources are preserved separately for a later
+local comparison. §4A.20 records the amendment and §21 of
+`docs/handoff/decisions.md` holds the decision text. Also recorded: the public schema
+parser boundary is the contract §15 result union (a typed throw stays internal), and
+the paid Sejarah diagnostic is deferred, so the vision build gate runs at **0 paid
+model calls** against a local fake endpoint. No product behaviour outside Phase 3
+changes; the timeout, provider image-cap and real-paper accuracy claims remain
+**unvalidated** and are not asserted here.
 
 **Changelog vs 4.7 (Gate 3a foundations):** Corrects §4A.4, which claimed every
 Document declares all four semantics fields. Installed `pi-durable@1.5.2`
@@ -577,6 +590,26 @@ satisfied as written. The installed `@earendil-works/pi-durable@1.5.2` types mak
 have no such fields; `initial()` is also mandatory and was missing from an earlier draft.
 The contract records the real declarations, their reasons, and a compile proof rather
 than declaring impossible fields.
+
+---
+
+### 4A.20 Gate 3b-i decisions: independent scheme extraction, parser boundary, no paid calls
+
+Recorded **before** the code that depends on them (rule 19). Decision text:
+`docs/handoff/decisions.md` §21. Contract sections amended in the same commit:
+§5 (validation), §6 (config), §15 (parser boundary), §16 (taxonomy), new §16h
+(independent extraction) and §16i (no-paid-call build seam).
+
+| Clause | Was | Now | Why |
+|---|---|---|---|
+| §9 (question segmentation) + `pdf-initialization.md` "recommended question-first data flow" | "The question paper's marks **may be passed as read-only context** to scheme analysis to help association" | **Withdrawn for Phase 3.** Scheme analysis input is the scheme page image, the vision prompt and its own page position — **no question-paper marks, maximums or mark-derived context** | Owner decision §21.2. Passing one source into the other makes a disagreement between them unmeasurable: if the question paper informs the scheme, a scheme that quietly copied a question allocation can no longer be distinguished from one that read its own printed total. Two independent extractions are the only way Gate 3c can compare them. |
+| §9 / §10 (mark semantics) | marks compared per question during analysis | **Both sources are preserved separately with provenance** (`slot`, `pageKey`, `observationId`, `role`, `label`, `value`); comparison is a **later local step** (contract §16c/§16d, Gate 3c) and never feeds back into extraction | Owner decision §21.2. Keeps extraction and reconciliation as separate, individually testable stages, so a comparison bug cannot corrupt stored evidence. |
+| Contract §15 interface | `parseSchema(text)` documented as returning `SchemaParseResult`, implemented as a typed throw | **§15 result shape at the public boundary** — `{ ok: true, schema }` \| `{ ok: false, code, message }`; a typed throw remains **internal** | Owner decision §21.3, resolving the Gate 3a review's open interface item. Callers must not need `try/catch` to block analysis, and a bad schema must never escape as an unhandled rejection. |
+| §23 Phase 3 / Gate 1 probe plan | the paid three-call medium/low Sejarah diagnostic was the next measurement | **Deferred, not run.** The vision build gate runs at **0 paid model calls** against a local fake OpenAI-compatible endpoint; the 60 s cap, the provider image cap and real-paper accuracy remain **unvalidated** | Owner decision §21.1. A build gate must not depend on a paid measurement, and nothing in the build validates the cap. |
+
+**Not amended, deliberately:** the 60 s timeout, the 3 000 000 B image cap and the
+`zero_anchor_scheme` / `empty_model_result` guardrails stand exactly as v4.6–v4.7
+recorded them. This entry changes *what may be passed to the model*, not any limit.
 
 ---
 

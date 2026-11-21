@@ -9,6 +9,7 @@
  * `session`, `schema`, `notify`.
  */
 
+import type { PageRangeSpec, PaperSlot, PageAnalysis } from "./analysis.js";
 import type {
   AppNotification,
   PdfRendererLog,
@@ -95,6 +96,106 @@ export interface IpcContract {
   // --- schemas (spec §16) -----------------------------------------------
   "schema:list": { request: void; response: readonly SchemaRef[] };
 
+  // --- analysis (contract §9) -------------------------------------------
+  /** Current run status for a session. Opens the session harness on first use. */
+  "analysis:state": {
+    request: { subjectId: string; sessionId: string };
+    response: {
+      readonly status: string;
+      readonly runId: string | null;
+      readonly pagesTotal: number;
+      readonly pagesDone: number;
+      readonly pagesFailed: number;
+      readonly modelCalls: number;
+    };
+  };
+  /**
+   * Ask the renderer what to rasterise and start a run.
+   *
+   * The renderer already knows the page count, because it opened the PDF. Main validates
+   * the *selection* against that count; it does not re-open the PDF to count pages.
+   */
+  "analysis:start": {
+    request: {
+      subjectId: string;
+      sessionId: string;
+      questionPageRange: PageRangeSpec;
+      schemePageRange: PageRangeSpec;
+      questionPageCount: number;
+      schemePageCount: number;
+    };
+    response: {
+      readonly runId: string;
+      readonly status: string;
+      readonly pagesTotal: number;
+      readonly pagesDone: number;
+      readonly pagesFailed: number;
+      readonly modelCalls: number;
+    };
+  };
+  "analysis:stop": {
+    request: { subjectId: string; sessionId: string };
+    response: { readonly stopping: true };
+  };
+  "analysis:retryPage": {
+    request: { subjectId: string; sessionId: string; pageKey: string };
+    response: { readonly runId: string; readonly status: string };
+  };
+  /** One page's committed analysis, for the overlay (Gate 4). */
+  "analysis:page": {
+    request: { subjectId: string; sessionId: string; pageKey: string };
+    response: PageAnalysis | null;
+  };
+  /**
+   * The renderer hands one page's PNG to main (contract §8).
+   *
+   * `bytes` travels as an `ArrayBuffer`: structured-cloned, not a view of a shared
+   * buffer, and never a canvas handle or a filesystem path.
+   */
+  "analysis:submitBitmap": {
+    request: {
+      subjectId: string;
+      sessionId: string;
+      runId: string;
+      pageKey: string;
+      bytes: ArrayBuffer;
+      longEdgePx: number;
+      pixelWidth: number;
+      pixelHeight: number;
+      textRuns: number;
+      sha256: string;
+    };
+    response:
+      | { readonly accepted: true; readonly pageKey: string; readonly bytes: number }
+      | { readonly accepted: false; readonly code: string; readonly message: string };
+  };
+  /**
+   * Main asks the renderer to rasterise one page (contract §9.1).
+   *
+   * The image can only be produced in the renderer (owner §4) while main decides which
+   * page is next, so this is the one direction the §9 table did not cover. The renderer
+   * answers by calling `analysis:submitBitmap`; there is no response on this channel.
+   */
+  "analysis:requestPage": {
+    request: {
+      subjectId: string;
+      sessionId: string;
+      runId: string;
+      pageKey: string;
+      slot: PaperSlot;
+      pageNumber: number;
+      longEdgePx: number;
+      reason: "initial" | "fallback_after_cap";
+    };
+    response: void;
+  };
+
+  /** Close the session harness (contract §16b). Used by delete and by switching sessions. */
+  "analysis:closeHarness": {
+    request: { subjectId: string; sessionId: string };
+    response: { readonly closed: boolean };
+  };
+
   // --- notifications (spec §19) -----------------------------------------
   /** Main -> renderer push. Not request/response. */
   "notify:push": { request: AppNotification; response: void };
@@ -126,13 +227,20 @@ export const INVOKABLE_CHANNELS = [
   "schema:list",
   "notify:dismiss",
   "renderer:log",
+  "analysis:state",
+  "analysis:start",
+  "analysis:stop",
+  "analysis:retryPage",
+  "analysis:page",
+  "analysis:submitBitmap",
+  "analysis:closeHarness",
   "window:minimize",
   "window:toggleFullScreen",
   "window:close",
 ] as const satisfies readonly IpcChannel[];
 
 /** Channels main pushes to the renderer. */
-export const PUSH_CHANNELS = ["notify:push"] as const satisfies readonly IpcChannel[];
+export const PUSH_CHANNELS = ["notify:push", "analysis:requestPage"] as const satisfies readonly IpcChannel[];
 
 export type InvokableChannel = (typeof INVOKABLE_CHANNELS)[number];
 export type PushChannel = (typeof PUSH_CHANNELS)[number];
@@ -146,4 +254,11 @@ export type HarnessApi = {
 } & {
   /** Subscribe to main-pushed notifications. Returns an unsubscribe function. */
   onNotification(listener: (notification: AppNotification) => void): () => void;
+  /**
+   * Subscribe to page rasterisation requests (contract §9.1).
+   *
+   * Returns an unsubscribe function, exactly like `onNotification`, so a bridge that stops
+   * cannot leave a handler writing into a dead document.
+   */
+  onAnalysisRequestPage(listener: (request: IpcRequest<"analysis:requestPage">) => void): () => void;
 };

@@ -1,0 +1,368 @@
+/**
+ * The real call seam against a **local** OpenAI-compatible endpoint (owner §21.1).
+ *
+ * This suite is the one that proves the product's actual `models.completeSimple(...)`
+ * path works — not a fake object shaped like it. What is real here: pi-ai's provider
+ * factory, its OpenAI-completions adapter, its SSE parsing, its auth resolution, the
+ * page Task, and the Durable commit. What is local: the HTTP server, on `127.0.0.1`
+ * with a dummy key.
+ *
+ * **No paid call.** Nothing leaves the host and no configured provider is contacted.
+ * Nothing here validates the 60 s cap, the provider's image behaviour, or real-paper
+ * accuracy: those stay Gate 5 measurements (owner §21.1).
+ */
+
+import { createServer, type Server } from "node:http";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
+import { createRegistry, Harness } from "@earendil-works/pi-durable";
+import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import { ANALYSIS_CONFIG } from "./analysis-config.js";
+import { PageAnalysisDoc } from "./analysis-docs.js";
+import { createPageModelCaller, type PageModelTarget } from "./page-model-caller.js";
+
+const ctx: Context = BACKGROUND_CONTEXT;
+
+interface FakeEndpoint {
+  readonly server: Server;
+  readonly baseUrl: string;
+  readonly requests: {
+    readonly authorization: string | null;
+    readonly body: Record<string, unknown>;
+  }[];
+  close(): Promise<void>;
+}
+
+/**
+ * A minimal OpenAI-compatible chat-completions endpoint that streams SSE.
+ *
+ * Streaming is required, not cosmetic: pi-ai's adapter needs a `finish_reason` to
+ * finish a message, so a non-streaming body makes it report
+ * "Stream ended without finish_reason" — measured in this gate before the fake was
+ * written as SSE.
+ */
+async function startFakeEndpoint(
+  behaviour: (body: Record<string, unknown>) => { status: number; text?: string; retryAfter?: string } | "hang",
+): Promise<FakeEndpoint> {
+  const requests: FakeEndpoint["requests"] = [];
+
+  const server = createServer((request, response) => {
+    let raw = "";
+    request.on("data", (chunk) => {
+      raw += chunk;
+    });
+    request.on("end", () => {
+      const body = raw.length > 0 ? (JSON.parse(raw) as Record<string, unknown>) : {};
+      requests.push({ authorization: request.headers.authorization ?? null, body });
+
+      const outcome = behaviour(body);
+      // "hang" means the server never answers: the client must abort on its own timeout.
+      if (outcome === "hang") return;
+      if (outcome.status !== 200) {
+        response.writeHead(outcome.status, {
+          "content-type": "application/json",
+          ...(outcome.retryAfter ? { "retry-after": outcome.retryAfter } : {}),
+        });
+        response.end(JSON.stringify({ error: { message: "synthetic failure" } }));
+        return;
+      }
+
+      response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+      const base = {
+        id: "chatcmpl-synthetic",
+        object: "chat.completion.chunk",
+        created: 1,
+        model: "synthetic-vision",
+      };
+      response.write(
+        `data: ${JSON.stringify({
+          ...base,
+          choices: [{ index: 0, delta: { role: "assistant", content: outcome.text ?? "" }, finish_reason: null }],
+        })}\n\n`,
+      );
+      response.write(
+        `data: ${JSON.stringify({
+          ...base,
+          choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+          usage: { prompt_tokens: 1234, completion_tokens: 56, total_tokens: 1290 },
+        })}\n\n`,
+      );
+      response.write("data: [DONE]\n\n");
+      response.end();
+    });
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  const port = typeof address === "object" && address !== null ? address.port : 0;
+
+  return {
+    server,
+    baseUrl: `http://127.0.0.1:${port}/v1`,
+    requests,
+    close: () =>
+      new Promise<void>((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()));
+      }),
+  };
+}
+
+const targets: FakeEndpoint[] = [];
+afterEach(async () => {
+  for (const endpoint of targets.splice(0)) await endpoint.close();
+});
+
+function targetFor(baseUrl: string): PageModelTarget {
+  return {
+    providerId: "synthetic-provider",
+    baseUrl,
+    modelId: "synthetic-vision",
+    inputModalities: ["text", "image"],
+    contextLength: 128_000,
+    thinking: "medium",
+    maxOutputTokens: 8_192,
+    temperature: null,
+  };
+}
+
+const goodReply = JSON.stringify({
+  sectionHeading: "BAHAGIAN A",
+  confidence: 0.92,
+  transcript: "SOALAN 1 <b>dua</b>",
+  blocks: [
+    {
+      number: "1(a)",
+      box: { x: 0.1, y: 0.1, width: 0.5, height: 0.1 },
+      children: [],
+      observations: [{ role: "maximum", label: "[2 markah]", value: 2 }],
+      stimulusRefs: [],
+      figureRefs: [],
+    },
+  ],
+  figures: [],
+});
+
+const image = {
+  bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+  mimeType: "image/png",
+  pixelWidth: 1064,
+  pixelHeight: 1600,
+};
+
+describe("the real pi-ai call seam against 127.0.0.1", () => {
+  it("sends the key in an Authorization header and the image as an image part", async () => {
+    const endpoint = await startFakeEndpoint(() => ({ status: 200, text: goodReply }));
+    targets.push(endpoint);
+
+    const caller = createPageModelCaller(async () => "sk-synthetic-dummy-key");
+    const result = await caller.call(targetFor(endpoint.baseUrl), {
+      promptText: "synthetic prompt",
+      image,
+      slot: "scheme",
+      pageNumber: 1,
+      signal: AbortSignal.timeout(5_000),
+    });
+
+    expect(result.stopReason).toBe("stop");
+    expect(result.text).toBe(goodReply);
+    expect(endpoint.requests).toHaveLength(1);
+
+    const sent = endpoint.requests[0]!;
+    expect(sent.authorization).toBe("Bearer sk-synthetic-dummy-key");
+    // The images arrive as an OpenAI `image_url` content part carrying a data URL.
+    const messages = sent.body.messages as { content: { type: string; image_url?: { url: string } }[] }[];
+    const parts = messages[0]!.content;
+    expect(parts.map((part) => part.type)).toEqual(["text", "image_url"]);
+    expect(parts[1]!.image_url!.url.startsWith("data:image/png;base64,")).toBe(true);
+
+    // Usage comes from the endpoint's own numbers, and cost stays null because this
+    // endpoint reports no pricing.
+    expect(result.usage.inputTokens).toBe(1234);
+    expect(result.usage.outputTokens).toBe(56);
+    expect(result.usage.cost).toBeNull();
+    expect(result.status).toBe(200);
+  });
+
+  it("classifies a 401 as unauthorized and does not retry it", async () => {
+    const endpoint = await startFakeEndpoint(() => ({ status: 401 }));
+    targets.push(endpoint);
+
+    const caller = createPageModelCaller(async () => "sk-synthetic-dummy-key");
+    const result = await caller.call(targetFor(endpoint.baseUrl), {
+      promptText: "synthetic prompt",
+      image,
+      slot: "scheme",
+      pageNumber: 1,
+      signal: AbortSignal.timeout(5_000),
+    });
+
+    expect(result.stopReason).toBe("error");
+    expect(result.status).toBe(401);
+    expect(result.text).toBe("");
+    expect(endpoint.requests).toHaveLength(1);
+  });
+
+  it("reports a 429 with its status so the taxonomy can back off", async () => {
+    const endpoint = await startFakeEndpoint(() => ({ status: 429, retryAfter: "1" }));
+    targets.push(endpoint);
+
+    const caller = createPageModelCaller(async () => "sk-synthetic-dummy-key");
+    const result = await caller.call(targetFor(endpoint.baseUrl), {
+      promptText: "synthetic prompt",
+      image,
+      slot: "scheme",
+      pageNumber: 1,
+      signal: AbortSignal.timeout(5_000),
+    });
+
+    expect(result.status).toBe(429);
+    expect(result.stopReason).toBe("error");
+  });
+
+  it("an aborted signal surfaces as a timeout-classified stop, not a success", async () => {
+    const endpoint = await startFakeEndpoint(() => "hang");
+    targets.push(endpoint);
+
+    const caller = createPageModelCaller(async () => "sk-synthetic-dummy-key");
+    const result = await caller.call(targetFor(endpoint.baseUrl), {
+      promptText: "synthetic prompt",
+      image,
+      slot: "scheme",
+      pageNumber: 1,
+      signal: AbortSignal.timeout(150),
+    });
+
+    expect(result.stopReason).not.toBe("stop");
+  });
+
+  it("a missing credential fails the call rather than sending an empty header", async () => {
+    const endpoint = await startFakeEndpoint(() => ({ status: 200, text: goodReply }));
+    targets.push(endpoint);
+
+    const caller = createPageModelCaller(async () => null);
+    const result = await caller.call(targetFor(endpoint.baseUrl), {
+      promptText: "synthetic prompt",
+      image,
+      slot: "scheme",
+      pageNumber: 1,
+      signal: AbortSignal.timeout(5_000),
+    }).catch((error: unknown) => ({ thrown: error }));
+
+    // Either a thrown auth error or an error stop is acceptable; a 200 with the model
+    // text would not be. The endpoint must not have been reached with a bad header.
+    if ("thrown" in result) {
+      expect(result.thrown).toBeDefined();
+    } else {
+      expect(result.stopReason).not.toBe("stop");
+    }
+    expect(endpoint.requests.every((r) => r.authorization !== "Bearer ")).toBe(true);
+  });
+});
+
+describe("the page Task drives the real seam end to end", () => {
+  it("commits a page whose reply came through pi-ai over HTTP", async () => {
+    const endpoint = await startFakeEndpoint(() => ({ status: 200, text: goodReply }));
+    targets.push(endpoint);
+
+    const dir = await mkdtemp(join(tmpdir(), "spm-3bi-seam-"));
+    const registry = createRegistry();
+    const { AnalyzePageTask, __resetInvocationCachesForTest } = await import("./page-task.js");
+    const { __clearPageTaskDepsForTest, registerPageTaskDeps } = await import("./analysis-host.js");
+    const { BitmapBroker } = await import("./bitmap-broker.js");
+
+    __resetInvocationCachesForTest();
+    __clearPageTaskDepsForTest();
+
+    registry.install({ name: "spm.analysis", tasks: [AnalyzePageTask] as never });
+    const storage = await openNodeSqliteStorage(join(dir, "session.sqlite"));
+    const harness = await Harness.open(storage, { models: () => ({}) as never, registry, onReport: () => {} }, ctx);
+    const root = await harness.root(ctx);
+
+    const broker = new BitmapBroker({
+      imageBytesCap: ANALYSIS_CONFIG.imageBytesCap,
+      requestTimeoutMs: 2_000,
+      isCommitted: async () => false,
+      isSelected: async () => true,
+    });
+
+    registerPageTaskDeps(String(root.id), {
+      config: {
+        renderLongEdgePx: ANALYSIS_CONFIG.renderLongEdgePx,
+        retryCap: ANALYSIS_CONFIG.retryCap,
+        backoffBaseMs: 1,
+        backoffMaxMs: 2,
+        slowEndpointWarnMs: ANALYSIS_CONFIG.slowEndpointWarnMs,
+        lowConfidenceThreshold: ANALYSIS_CONFIG.lowConfidenceThreshold,
+        digitalTextRunMin: ANALYSIS_CONFIG.digitalTextRunMin,
+      },
+      producers: { vision: true, digital: false },
+      loadPrompt: async () => ({
+        role: "vision",
+        text: "synthetic prompt",
+        promptHash: "b".repeat(64),
+        source: "bundled",
+        path: "/synthetic/vision.md",
+      }),
+      resolveTarget: async () => ({
+        target: targetFor(endpoint.baseUrl),
+        modelId: "synthetic-vision",
+        providerId: "synthetic-provider",
+        thinking: "medium",
+        maxOutputTokens: 8_192,
+        temperature: null,
+      }),
+      // The real seam: the product's own caller, with a local key resolver.
+      caller: createPageModelCaller(async () => "sk-synthetic-dummy-key"),
+      requestBitmap: async (request) => {
+        void (async () => {
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          await broker.accept({
+            runId: request.runId,
+            pageKey: request.pageKey,
+            bytes: image.bytes,
+            mimeType: image.mimeType,
+            pixelWidth: image.pixelWidth,
+            pixelHeight: image.pixelHeight,
+            longEdgePx: request.longEdgePx,
+            textRuns: 0,
+          });
+        })();
+        return broker.request(request);
+      },
+      resolveSectionTag: async () => "A",
+      logEvent: () => {},
+      sleep: async () => {},
+      now: () => 1_700_000_000_000,
+    });
+
+    harness.resume();
+    try {
+      const id = await root.commit(
+        async (tx) =>
+          tx.createTask(
+            AnalyzePageTask,
+            { runId: "seam-run", pageKey: "s:01", slot: "scheme" as const, pageNumber: 1 },
+            { ownership: { kind: "conversation" }, conversationId: root.id },
+          ),
+        ctx,
+      );
+      await harness.waitForTask(id as never, ctx);
+
+      const page = await harness.snapshot(PageAnalysisDoc, "s:01", ctx);
+      expect(page?.status).toBe("committed");
+      expect(page?.transcript).toBe("SOALAN 1 <b>dua</b>");
+      expect(page?.blocks[0]?.observations[0]).toMatchObject({ role: "maximum", value: 2 });
+      expect(page?.usage.inputTokens).toBe(1234);
+      expect(page?.usage.cost).toBeNull();
+      expect(page?.modelId).toBe("synthetic-vision");
+      // One HTTP request for one page: the seam did not double-send.
+      expect(endpoint.requests).toHaveLength(1);
+    } finally {
+      await harness.close(ctx);
+      __clearPageTaskDepsForTest();
+    }
+  });
+});

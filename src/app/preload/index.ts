@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { HarnessApi } from "@shared/ipc.js";
+import type { HarnessApi, IpcRequest } from "@shared/ipc.js";
 import { INVOKABLE_CHANNELS } from "@shared/ipc.js";
 import type { AppNotification } from "@shared/types.js";
 
@@ -26,6 +26,11 @@ const api: HarnessApi = {
     const handler = (_event: Electron.IpcRendererEvent, notification: AppNotification) => listener(notification);
     ipcRenderer.on("notify:push", handler);
     return () => { ipcRenderer.removeListener("notify:push", handler); };
+  },
+  onAnalysisRequestPage(listener: (request: IpcRequest<"analysis:requestPage">) => void) {
+    const handler = (_event: Electron.IpcRendererEvent, request: IpcRequest<"analysis:requestPage">) => listener(request);
+    ipcRenderer.on("analysis:requestPage", handler);
+    return () => { ipcRenderer.removeListener("analysis:requestPage", handler); };
   },
 } as unknown as HarnessApi;
 

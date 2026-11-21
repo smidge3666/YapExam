@@ -1,0 +1,254 @@
+/**
+ * The Durable Documents the page path uses (contract §2, decisions §1).
+ *
+ * Three Documents in Gate 3b-i:
+ *
+ * | Document | Scope | Declarations |
+ * |---|---|---|
+ * | `PageAnalysisDoc` | session, **family** keyed by `pageKey` | `initial(seed)`, `checkpointWhen: () => true` |
+ * | `RunStateDoc` | conversation | `history: "latest"`, `fork: "initial"`, `checkpointWhen: deltas >= 64` |
+ * | `AnalysisManifestDoc` | session | `initial()`, `checkpointWhen: () => true` |
+ *
+ * `QuestionUnit` (§2.4) is **not** declared here: stitching is Gate 3c, and declaring a
+ * document nothing writes would be scaffolding a later gate.
+ *
+ * The declarations are constrained by the installed package, not by preference: for
+ * `scope: "session"` the types make `history`/`fork` **`never`**, so declaring them is a
+ * compile error (spec §4A.4, contract §19.1). `initial()` is mandatory on a singleton.
+ * `PageAnalysisDoc` is appended **once and never mutated** — a committed page is the
+ * record that the page is done, which is what makes crash recovery free.
+ *
+ * `JsonObject` is intersected into every document type because `defineDoc` requires an
+ * index signature; the intersection keeps the real field types instead of widening to
+ * `JsonValue` (proved with `tsc` before writing this file).
+ */
+
+import { defineDoc, defineDocFamily } from "@earendil-works/pi-durable";
+import type { JsonObject } from "@earendil-works/pi-durable";
+import type {
+  AnalysisStatus,
+  PageError,
+  PageStatus,
+  PaperSlot,
+  PromptProvenance,
+  RenderSettings,
+  RequestSettings,
+  UsageRecord,
+} from "@shared/analysis.js";
+
+/**
+ * JSON-shaped mirrors of the shared field types.
+ *
+ * Durable documents are `JsonObject`, whose index signature admits `JsonValue[]` but
+ * **not** `readonly T[]`. The shared types use readonly arrays because consumers must
+ * not mutate committed data; these mirrors are the store representation, and
+ * `toPageBlocks`/`toFigures` copy into them at commit time. Keeping the two shapes
+ * separate avoids weakening the read-side types just to satisfy storage.
+ */
+export type BlockDoc = {
+  readonly number: string;
+  readonly box: { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
+  readonly children: string[];
+  readonly observations: {
+    readonly observationId: string;
+    readonly role: string;
+    readonly label: string;
+    readonly value: number | null;
+  }[];
+  readonly stimulusRefs: string[];
+  readonly figureRefs: string[];
+} & JsonObject;
+
+export type FigureDoc = {
+  readonly figureId: string;
+  readonly box: { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
+  readonly caption: string | null;
+  readonly shared: boolean;
+} & JsonObject;
+
+/** One page's committed record. Field list: contract §2.1, nothing elided. */
+export type PageDoc = {
+  readonly pageKey: string;
+  readonly runId: string;
+  readonly slot: PaperSlot;
+  readonly pageNumber: number;
+  readonly producer: "vision" | "digital";
+  readonly status: PageStatus;
+  readonly approachEvidence: { readonly textRuns: number };
+  readonly transcript: string;
+  readonly sectionHeading: string | null;
+  readonly sectionTag: string;
+  readonly blocks: BlockDoc[];
+  readonly figures: FigureDoc[];
+  readonly confidence: number;
+  readonly prompt: PromptProvenance;
+  readonly modelId: string;
+  readonly providerId: string;
+  readonly renderSettings: RenderSettings;
+  readonly requestSettings: RequestSettings;
+  readonly usage: UsageRecord;
+  readonly latencyMs: number;
+  readonly attempts: number;
+  readonly flags: string[];
+  readonly error: PageError | null;
+  readonly committedAt: number;
+} & JsonObject;
+
+/**
+ * One page per family member, keyed by `pageKey` (`q:07`, `s:03`).
+ *
+ * `checkpointWhen: () => true` because a page is written once and never mutated: delta
+ * storage would store a base *and* deltas of an immutable value.
+ */
+export const PageAnalysisDoc = defineDocFamily<PageDoc, string>({
+  kind: "spm.analysis.page",
+  version: 1,
+  scope: "session",
+  family: true,
+  initial: (seed: string): PageDoc => ({
+    pageKey: String(seed),
+    runId: "",
+    slot: "question",
+    pageNumber: 0,
+    producer: "vision",
+    status: "failed",
+    approachEvidence: { textRuns: 0 },
+    transcript: "",
+    sectionHeading: null,
+    sectionTag: "unspecified",
+    blocks: [],
+    figures: [],
+    confidence: 0,
+    prompt: { promptHash: "", promptSource: "bundled" },
+    modelId: "",
+    providerId: "",
+    renderSettings: {
+      longEdgePx: 0,
+      pixelWidth: 0,
+      pixelHeight: 0,
+      mimeType: "image/png",
+      encodedBytes: 0,
+    },
+    requestSettings: { thinking: "", maxOutputTokens: null, temperature: null },
+    usage: { inputTokens: 0, outputTokens: 0, reasoningTokens: 0, cost: null },
+    latencyMs: 0,
+    attempts: 0,
+    flags: [],
+    error: null,
+    committedAt: 0,
+  }),
+  checkpointWhen: () => true,
+});
+
+/** The run's status projection. Tiny and rewritten once per page. */
+export type RunStateDoc = {
+  readonly runId: string;
+  readonly status: AnalysisStatus;
+  readonly pagesTotal: number;
+  readonly pagesDone: number;
+  readonly pagesFailed: number;
+  readonly modelCalls: number;
+  readonly startedAt: number;
+  readonly finishedAt: number | null;
+} & JsonObject;
+
+export const RunStateDocToken = defineDoc<RunStateDoc>({
+  kind: "spm.analysis.runState",
+  version: 1,
+  scope: "conversation",
+  history: "latest",
+  fork: "initial",
+  initial: (): RunStateDoc => ({
+    runId: "",
+    status: "not_started",
+    pagesTotal: 0,
+    pagesDone: 0,
+    pagesFailed: 0,
+    modelCalls: 0,
+    startedAt: 0,
+    finishedAt: null,
+  }),
+  // 64 deltas: the largest paper we have is 29 pages, so one paper never forces a base
+  // write, and 64 tiny projections replay in microseconds.
+  checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 64,
+});
+
+/** Which analysis is current, and what it was computed from (contract §2.3). */
+export type ManifestDoc = {
+  readonly runId: string | null;
+  readonly status: AnalysisStatus;
+  readonly questionSha256: string | null;
+  readonly schemeSha256: string | null;
+  readonly pageRanges: { readonly question: string | null; readonly scheme: string | null };
+  readonly previous: string[];
+} & JsonObject;
+
+export const AnalysisManifestDoc = defineDoc<ManifestDoc>({
+  kind: "spm.analysis.manifest",
+  version: 1,
+  scope: "session",
+  initial: (): ManifestDoc => ({
+    runId: null,
+    status: "not_started",
+    questionSha256: null,
+    schemeSha256: null,
+    pageRanges: { question: null, scheme: null },
+    previous: [],
+  }),
+  // Rewritten rarely (start, finish, range change) and always whole.
+  checkpointWhen: () => true,
+});
+
+/** Copy the read-side block shape into the store shape (readonly → JSON array). */
+export function toBlockDocs(blocks: readonly import("@shared/analysis.js").PageBlock[]): BlockDoc[] {
+  return blocks.map((block) => ({
+    number: block.number,
+    box: { ...block.box },
+    children: [...block.children],
+    observations: block.observations.map((observation) => ({
+      observationId: observation.observationId,
+      role: observation.role,
+      label: observation.label,
+      value: observation.value,
+    })),
+    stimulusRefs: [...block.stimulusRefs],
+    figureRefs: [...block.figureRefs],
+  }));
+}
+
+/** Copy the read-side figure shape into the store shape. */
+export function toFigureDocs(figures: readonly import("@shared/analysis.js").FigureRef[]): FigureDoc[] {
+  return figures.map((figure) => ({
+    figureId: figure.figureId,
+    box: { ...figure.box },
+    caption: figure.caption,
+    shared: figure.shared,
+  }));
+}
+
+/** Read back the shared block shape from stored data. */
+export function fromBlockDocs(blocks: readonly BlockDoc[]): readonly import("@shared/analysis.js").PageBlock[] {
+  return blocks.map((block) => ({
+    number: block.number,
+    box: { ...block.box },
+    children: [...block.children],
+    observations: block.observations.map((observation) => ({
+      observationId: observation.observationId,
+      role: observation.role as import("@shared/analysis.js").MarkRole,
+      label: observation.label,
+      value: observation.value,
+    })),
+    stimulusRefs: [...block.stimulusRefs],
+    figureRefs: [...block.figureRefs],
+  }));
+}
+
+/** Read back the shared figure shape from stored data. */
+export function fromFigureDocs(figures: readonly FigureDoc[]): readonly import("@shared/analysis.js").FigureRef[] {
+  return figures.map((figure) => ({
+    figureId: figure.figureId,
+    box: { ...figure.box },
+    caption: figure.caption,
+    shared: figure.shared,
+  }));
+}

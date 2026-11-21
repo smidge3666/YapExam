@@ -14,6 +14,9 @@ import { listSchemas } from "./schema-service.js";
 import { describeSafeStorage } from "./safe-storage.js";
 import { loadDurable } from "./durable.js";
 import { newId } from "./fs.js";
+import { SessionAnalysisService } from "./analysis/session-analysis.js";
+import { registerAnalysisIpc } from "./analysis/analysis-ipc.js";
+import { resolveRole } from "./analysis/role-resolution.js";
 
 interface Services {
   readonly paths: AppPaths;
@@ -26,6 +29,13 @@ interface Services {
 
 export function registerIpc(services: Services): void {
   const { paths, providers, subjects, sessions, settings, resourcesDir } = services;
+
+  /**
+   * One analysis service for the whole app. It owns the per-session Harnesses and the
+   * bitmap brokers (contract §16b), and is the only thing that opens a session's SQLite
+   * file for analysis.
+   */
+  const analysis = new SessionAnalysisService(paths);
 
   const pdfToastCauses = new Set<string>();
   const notify = (title: string, message: string, severity: "info" | "warning" | "error" = "error"): void => {
@@ -169,6 +179,11 @@ export function registerIpc(services: Services): void {
 
   // Immediate, unconfirmed deletion (spec §7).
   handle("subject:delete", async ({ subjectId }) => {
+    // Every session Harness under the subject must close first (§16b).
+    const subjectSessions = await sessions.list(subjectId);
+    for (const session of subjectSessions) {
+      await analysis.closeForDeletion(subjectId, session.id);
+    }
     await subjects.remove(subjectId);
     log.info("subject.delete", "Subject deleted", { subjectId });
   });
@@ -188,11 +203,57 @@ export function registerIpc(services: Services): void {
   });
 
   handle("session:delete", async ({ subjectId, sessionId }) => {
+    // Contract §16b: close the Harness BEFORE the directory is removed, or the SQLite
+    // handle makes the rm fail on a host that locks (the EBUSY class Phase 2 paid for).
+    // A failed close refuses the delete rather than half-removing an analysed session.
+    await analysis.closeForDeletion(subjectId, sessionId);
     await sessions.remove(subjectId, sessionId);
     log.info("session.delete", "Session deleted", { subjectId, sessionId });
   });
 
   handle("schema:list", async () => listSchemas(paths, resourcesDir));
+
+  // --- analysis (contract §9, §9.1) ---------------------------------------
+  registerAnalysisIpc(handle as never, {
+    paths,
+    resourcesDir,
+    clerk: { notify: (title, message, severity) => notify(title, message, severity) },
+    hasProvider: () => providers.count() > 0,
+    // The effective vision model: subject override, else global (decisions §7). Main
+    // resolves it at call time so a Settings change applies to the next page.
+    resolveVisionTarget: async () => {
+      const global = settings.roleRouting.vision ?? null;
+      if (!global?.model) throw new Error("no vision model is assigned");
+      const provider = providers.get(global.model.providerId);
+      if (!provider) throw new Error("the vision provider is not configured");
+      const discovered = provider.models.find((model) => model.id === global.model!.modelId);
+      const resolved = resolveRole("vision", settings.roleRouting, {});
+      return {
+        target: {
+          providerId: provider.id,
+          baseUrl: provider.baseUrl,
+          modelId: global.model.modelId,
+          inputModalities: discovered?.inputModalities ?? ["text", "image"],
+          contextLength: discovered?.contextLength ?? null,
+          thinking: resolved.thinking.kind === "preset" ? resolved.thinking.level : "off",
+          maxOutputTokens: resolved.maxOutputTokens,
+          temperature: resolved.temperature,
+        },
+        modelId: global.model.modelId,
+        providerId: provider.id,
+        thinking: resolved.thinking.kind === "preset" ? resolved.thinking.level : "off",
+        maxOutputTokens: resolved.maxOutputTokens,
+        temperature: resolved.temperature,
+      };
+    },
+    resolveVisionModelId: () => settings.roleRouting.vision?.model?.modelId ?? null,
+    resolveApiKey: (providerId) => providers.readKey(providerId),
+    activeSchemaId: async (subjectId) => {
+      const subject = await subjects.get(subjectId);
+      return subject?.settings.schemaId ?? null;
+    },
+    sessionService: analysis,
+  });
 
   handle("notify:dismiss", async () => undefined);
 

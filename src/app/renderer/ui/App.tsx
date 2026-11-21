@@ -16,6 +16,7 @@ import { ROLES, THINKING_LEVELS } from "@shared/types.js";
 import { useBootstrap, useNotifications } from "./hooks.js";
 import { readStored, readStoredNumber, STORAGE_KEYS, writeStored } from "../storage.js";
 import { currentAppLanguage, setAppLanguage, type AppLanguage } from "../i18n.js";
+import { AnalysisBridge } from "../analysis-bridge.js";
 
 type View = "welcome" | "explorer" | "settings";
 type SettingsTab = "appearance" | "providers" | "models";
@@ -42,6 +43,22 @@ const VIEWER_MARGIN_KEY = STORAGE_KEYS.viewerMargin;
 export function App() {
   const bootstrap = useBootstrap();
   const [notifications, dismiss] = useNotifications();
+
+  /**
+   * Answer main's page-rasterisation requests for the whole app lifetime (contract §9.1).
+   *
+   * Mounted once, at the app root, because analysis is not tied to any one screen: a run
+   * continues while the user navigates, and the bridge must be listening the whole time.
+   * It owns its own PDF.js instance and never touches the visible viewers (owner §4).
+   */
+  useEffect(() => {
+    const bridge = new AnalysisBridge({ harness: window.harness });
+    const stop = bridge.start();
+    return () => {
+      stop();
+      bridge.stop();
+    };
+  }, []);
   const [view, setView] = useState<View>("welcome");
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("appearance");
   const [theme, setTheme] = useState<Theme>(() => {

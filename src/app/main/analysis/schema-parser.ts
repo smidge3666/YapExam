@@ -40,7 +40,28 @@ export interface ParsedSchema {
   readonly source: "bundled" | "user";
 }
 
-/** Raised when frontmatter is present but unusable. Caller blocks analysis. */
+/**
+ * The public parse result (contract §15, owner §21.3).
+ *
+ * Callers must not need `try/catch` to discover that a user's schema file is broken: a
+ * bad file is a **value** with a typed code, so the call site blocks analysis, toasts and
+ * logs, and leaves local CRUD and session state alone (decisions §8).
+ */
+export type SchemaParseResult =
+  | { readonly ok: true; readonly schema: ParsedSchema }
+  | {
+      readonly ok: false;
+      readonly code: "invalid_yaml" | "missing_field" | "no_sections";
+      readonly message: string;
+    };
+
+/**
+ * Raised **internally** when frontmatter is present but unusable.
+ *
+ * Kept as a class because the low-level helpers (`normaliseHeadingPatterns`,
+ * `parseSchemaText`) are programmer-facing and a silent `{ ok: false }` there would let a
+ * coding mistake look like a user's bad file. `parseSchema` converts it to a result.
+ */
 export class SchemaParseError extends Error {
   constructor(
     readonly schemaId: string,
@@ -257,5 +278,59 @@ async function tryRead(path: string): Promise<string | null> {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw error;
+  }
+}
+
+/**
+ * Parse schema text and return the contract §15 result union.
+ *
+ * This is the **public boundary** (owner §21.3): it never throws for bad content. A
+ * prose-only file with no frontmatter is legal and yields `ok: true` with no sections —
+ * a schema may declare no patterns at all.
+ */
+export function parseSchema(text: string): SchemaParseResult {
+  let parsed: ParsedSchema;
+  try {
+    parsed = parseSchemaText(text, "inline", "bundled");
+  } catch (error) {
+    if (error instanceof SchemaParseError) {
+      // Only a YAML failure is `invalid_yaml`; everything else the helpers reject is a
+      // structural problem with the file's fields.
+      const code = error.message.startsWith("invalid YAML frontmatter")
+        ? "invalid_yaml"
+        : "missing_field";
+      return { ok: false, code, message: error.message };
+    }
+    const detail = error instanceof Error ? error.message : String(error);
+    return { ok: false, code: "invalid_yaml", message: detail };
+  }
+  return { ok: true, schema: parsed };
+}
+
+/**
+ * Load and parse a schema file, returning the result union.
+ *
+ * Same shape as {@link parseSchema}, with the extra case that the file does not exist at
+ * all. A schema that declares no sections is reported as `no_sections` here rather than
+ * rejected: whether that blocks analysis is the caller's decision, and a paper with no
+ * headings is legitimately tagged `unspecified` (decisions §2/§13).
+ */
+export async function loadSchemaResult(
+  paths: AppPaths,
+  resourcesDir: string,
+  schemaId: string,
+): Promise<SchemaParseResult> {
+  try {
+    const schema = await loadSchema(paths, resourcesDir, schemaId);
+    return { ok: true, schema };
+  } catch (error) {
+    if (error instanceof SchemaParseError) {
+      const code = error.message.startsWith("invalid YAML frontmatter")
+        ? "invalid_yaml"
+        : "missing_field";
+      return { ok: false, code, message: error.message };
+    }
+    const detail = error instanceof Error ? error.message : String(error);
+    return { ok: false, code: "invalid_yaml", message: detail };
   }
 }

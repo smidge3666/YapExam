@@ -783,3 +783,76 @@ found defective by the round-2 review.
 3. **Drain on close.** `SessionLog.close()` now drains queued writes before
    resolving, and the Harness manager awaits that drain before reporting a close or
    permitting a delete.
+
+---
+
+## 21. Gate 3b-i owner decisions (2026-11-21)
+
+Taken in the owner's Gate 3b-i start message and confirmed directly with the
+implementor before dependent code. `master-spec.md` v4.9 and
+`docs/phase3-contract.md` are amended in the same commit (rule 19).
+
+### 21.1 The paid Sejarah diagnostic is deferred; this gate spends nothing
+
+**Decision (owner).** The three-call medium/low diagnostic on the Sejarah scheme is
+**deferred** and is **not a prerequisite** for Gate 3b-i.
+
+**Consequences.**
+- Gate 3b-i has a **maximum of 0 paid model calls**. Every call in this gate goes to a
+  **local fake OpenAI-compatible endpoint** on `127.0.0.1`, or is a local synthetic
+  Task. No provider credential is used and no request leaves the host.
+- The 60 s limit, the provider's per-image behaviour and real-paper accuracy remain
+  **unvalidated**. Nothing in this gate may be reported as validating them.
+- The diagnostic is recorded as **deferred / not run** in the gate report; offering it
+  again is a separate owner decision with its own go.
+
+### 21.2 Scheme marks are extracted independently of the question paper
+
+**Decision (owner).** Scheme analysis receives **no question-paper marks, maximums or
+mark-derived context as input**. The scheme's own printed evidence is extracted on its
+own terms.
+
+**This supersedes the earlier permission in §9**, which allowed the question paper's
+marks to be passed as read-only context to scheme analysis, and it supersedes the
+"question-first index as context" recommendation in
+[`../pdf-initialization.md`](../pdf-initialization.md) for **Phase 3**.
+
+**Consequences.**
+- The scheme page's model call payload contains the page image, the vision prompt, and
+  the scheme's own page position. It does **not** contain question numbers, question
+  allocations, maximums or another slot's extracted marks.
+- **Both sources are preserved separately** with their provenance (`slot`,
+  `pageKey`, `observationId`, `role`, `label`, `value`) so Gate 3c/3c can compare them.
+  Nothing is merged, overwritten or reconciled at extraction time.
+- Question-paper marks remain `question_allocation`; scheme marks remain `criterion` /
+  `maximum` / `selection_instruction`. The comparison is a later, separate, local step
+  (contract §16c/§16d, Gate 3c) — it never feeds back into extraction.
+- A disagreement between the two sources is therefore **measurable**, not hidden by
+  having one source inform the other.
+
+### 21.3 The public schema parser returns the contract §15 result shape
+
+**Decision (owner).** The **public** parser boundary returns
+`SchemaParseResult` (`{ ok: true, schema }` | `{ ok: false, code, message }`). A typed
+throw may remain **internal** to the module.
+
+**Consequences.**
+- `parseSchema(text)` returns the contract §15 union; it never throws for bad YAML.
+- `SchemaParseError` stays as the internal mechanism (and is still thrown by the
+  low-level helpers), so a programmer error is not silently turned into a result.
+- Callers that must block analysis check `ok === false` and surface a toast **and** a
+  log line without disturbing local CRUD or session state (§8).
+- This resolves the Gate 3a review's open item: the §15 shape wins at the public
+  boundary, the throw stays internal.
+
+### 21.4 Scope confirmation for this gate
+
+Recorded because the reviewer must be able to check it mechanically:
+
+- **In:** scanned-page path end to end — renderer rasteriser (separate instance, one
+  page at a time, 1600 px, one 1024 px fallback), bounded transfer, one Durable Task
+  per page, main-only pi-ai call, structured-output validation, retries, immutable
+  page commit with provenance, run counters, Stop/Resume, single-page retry, page
+  ranges, staleness, the two guardrails, shared page-shape seam.
+- **Out:** digital/native producer, cross-page stitching, pairing/drift computation,
+  `analysis:progress` push, and all user-facing UI (Gate 3b-ii / 3c / 4).

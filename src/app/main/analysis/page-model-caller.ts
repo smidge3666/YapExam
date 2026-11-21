@@ -1,0 +1,254 @@
+/**
+ * The one model-call seam (contract §4, §16i; spec §22 rules 6 and 16).
+ *
+ * Every model call in Phase 3 goes through `PageModelCaller`. That is what makes the
+ * following true by construction rather than by discipline:
+ *
+ * - **Credentials stay in main.** The key is resolved per call inside a closure and
+ *   never returned, logged, put in a Document, or sent to the renderer.
+ * - **One call shape.** The vision path (3b-i) and the native structure pass (3b-ii)
+ *   differ only in the inputs they build, not in how the request is made.
+ * - **Zero paid calls is testable.** `createFakeModelCaller` returns the same
+ *   interface, so the whole pipeline can run against a loopback endpoint or a canned
+ *   reply without any product code knowing the difference (owner §21.1).
+ *
+ * The pi-ai boundary: this module is the only place that imports `pi-ai`'s provider
+ * factory for chat calls. It uses the **same** `createProvider({ baseUrl, auth })` +
+ * `models.completeSimple(...)` path Gate 1 measured, because that path accepts a
+ * user-supplied OpenAI-compatible base URL and a main-held key (spec §4A.15).
+ */
+
+import { createModels, createProvider } from "@earendil-works/pi-ai";
+import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
+import type { Model } from "@earendil-works/pi-ai";
+
+/** What one page call is given. No cross-slot material exists in this type (contract §16h). */
+export interface PageCallInput {
+  /** The vision prompt bytes read for this invocation (contract §16e). */
+  readonly promptText: string;
+  /** The page image, PNG bytes plus its pixel size. */
+  readonly image: {
+    readonly bytes: Uint8Array;
+    readonly mimeType: string;
+    readonly pixelWidth: number;
+    readonly pixelHeight: number;
+  };
+  /** Which slot this page belongs to — used for prompt framing only, never for lookup. */
+  readonly slot: "question" | "scheme";
+  readonly pageNumber: number;
+  readonly signal: AbortSignal;
+}
+
+/** What one call returns. The raw text is validated by `page-validation.ts`. */
+export interface PageCallResult {
+  /** Model output text. Never logged (contract §16). */
+  readonly text: string;
+  /** `stop` on a normal finish; otherwise pi-ai's `stopReason`. */
+  readonly stopReason: string;
+  readonly errorMessage: string | null;
+  readonly usage: {
+    readonly inputTokens: number;
+    readonly outputTokens: number;
+    readonly reasoningTokens: number;
+    readonly cost: number | null;
+  };
+  readonly latencyMs: number;
+  /** HTTP status when the transport reported one; for classification/logging only. */
+  readonly status: number | null;
+  /** `Retry-After` in milliseconds when the server sent one. Never invented. */
+  readonly retryAfterMs: number | null;
+}
+
+/** The effective, resolved role model. Built by the caller, never hardcoded here. */
+export interface PageModelTarget {
+  readonly providerId: string;
+  readonly baseUrl: string;
+  readonly modelId: string;
+  readonly inputModalities: readonly string[];
+  readonly contextLength: number | null;
+  /** pi-ai thinking level, already resolved from role settings (contract §14). */
+  readonly thinking: string;
+  readonly maxOutputTokens: number | null;
+  readonly temperature: number | null;
+}
+
+/** A caller: one page in, one reply out. */
+export interface PageModelCaller {
+  call(target: PageModelTarget, input: PageCallInput): Promise<PageCallResult>;
+}
+
+/** Resolves the provider key at call time. Never returns it past this boundary. */
+export type ApiKeyResolver = (providerId: string) => Promise<string | null>;
+
+/**
+ * Build the real caller.
+ *
+ * The model record is assembled from configuration at call time rather than captured
+ * at construction, so a role change takes effect on the next page with no restart
+ * (contract §14, spec §22 rule 12).
+ */
+export function createPageModelCaller(resolveKey: ApiKeyResolver): PageModelCaller {
+  return {
+    async call(target, input) {
+      const started = performance.now();
+
+      const model: Model<"openai-completions"> = {
+        id: target.modelId,
+        name: target.modelId,
+        provider: target.providerId,
+        baseUrl: target.baseUrl,
+        api: "openai-completions",
+        type: "chat",
+        // `reasoning` is only asserted when the role asks for a thinking level; the
+        // capability itself is not invented here. Gate 1 measured that a temporary
+        // model must set `reasoning: true` or pi-ai can clamp `high` off.
+        reasoning: target.thinking !== "" && target.thinking !== "off",
+        input: target.inputModalities.filter(
+          (modality): modality is "text" | "image" =>
+            modality === "text" || modality === "image",
+        ),
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        contextWindow: target.contextLength ?? 128_000,
+        maxTokens: target.maxOutputTokens ?? 8_192,
+        compat: { maxTokensField: "max_tokens" },
+      };
+
+      const models = createModels();
+      models.setProvider(
+        createProvider({
+          id: target.providerId,
+          baseUrl: target.baseUrl,
+          auth: {
+            apiKey: {
+              name: target.providerId,
+              resolve: async () => {
+                const apiKey = await resolveKey(target.providerId);
+                if (!apiKey) throw new Error("no credential for provider");
+                return { auth: { apiKey }, source: "safeStorage" };
+              },
+            },
+          },
+          models: [model],
+          api: openAICompletionsApi(),
+        }),
+      );
+
+      // pi-ai's `onResponse` is NOT invoked for non-2xx replies (measured in this gate:
+      // a 401 and a 429 both fired nothing), so the transport hook is where a status is
+      // observed. `retryAfterMs` is kept for the 429 backoff the contract asks for.
+      let status: number | null = null;
+      let retryAfterMs: number | null = null;
+
+      const result = await models.completeSimple(
+        model,
+        {
+          messages: [
+            {
+              role: "user",
+              content: [
+                { type: "text", text: input.promptText },
+                {
+                  type: "image",
+                  data: Buffer.from(input.image.bytes).toString("base64"),
+                  mimeType: input.image.mimeType,
+                },
+              ],
+              timestamp: Date.now(),
+            },
+          ],
+        },
+        {
+          maxTokens: model.maxTokens,
+          maxRetries: 0,
+          signal: input.signal,
+          // The thinking level comes from the resolved role, never from this module.
+          ...(target.thinking === "" || target.thinking === "off"
+            ? {}
+            : { reasoning: target.thinking as never }),
+          ...(target.temperature === null ? {} : { temperature: target.temperature }),
+          onResponse: (response) => {
+            status = response.status;
+          },
+          fetch: async (input, init) => {
+            const response = await globalThis.fetch(input, { ...init, redirect: "error" });
+            status = response.status;
+            retryAfterMs = parseRetryAfter(response.headers.get("retry-after"));
+            return response;
+          },
+        },
+      );
+
+      const text = result.content
+        .filter((part): part is { type: "text"; text: string } => part.type === "text")
+        .map((part) => part.text)
+        .join("");
+
+      return {
+        text,
+        stopReason: result.stopReason,
+        errorMessage: result.errorMessage ?? null,
+        usage: {
+          inputTokens: result.usage.input,
+          outputTokens: result.usage.output,
+          reasoningTokens: result.usage.reasoning ?? 0,
+          // `totalFromProvider` is pi-ai's own signal that the endpoint reported a
+          // price. No Gate 1 call did, so this stays null rather than invented.
+          cost: result.usage.cost.totalFromProvider ? result.usage.cost.total : null,
+        },
+        latencyMs: Math.round(performance.now() - started),
+        status,
+        retryAfterMs,
+      };
+    },
+  };
+}
+
+/**
+ * A caller that never touches the network (owner §21.1: 0 paid calls).
+ *
+ * Used by tests and by any local verification of the page pipeline. It is production
+ * code, not a test double smuggled into `src`: the pipeline takes a `PageModelCaller`,
+ * so substituting it is the intended extension point rather than a special case.
+ */
+export function createFakeModelCaller(
+  reply: (input: PageCallInput) => { text: string; latencyMs?: number; failure?: PageCallResult },
+): PageModelCaller {
+  return {
+    async call(_target, input) {
+      const produced = reply(input);
+      if (produced.failure) return produced.failure;
+      return {
+        text: produced.text,
+        stopReason: "stop",
+        errorMessage: null,
+        usage: { inputTokens: 0, outputTokens: 0, reasoningTokens: 0, cost: null },
+        latencyMs: produced.latencyMs ?? 1,
+        status: 200,
+        retryAfterMs: null,
+      };
+    },
+  };
+}
+
+/**
+ * Parse a `Retry-After` header into milliseconds.
+ *
+ * Both documented forms are accepted (delta-seconds and an HTTP date); anything else is
+ * `null` rather than a guess, so the configured backoff stays authoritative when the
+ * server is vague.
+ */
+export function parseRetryAfter(value: string | null): number | null {
+  if (value === null) return null;
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return null;
+
+  if (/^\d+$/.test(trimmed)) {
+    const seconds = Number(trimmed);
+    return Number.isFinite(seconds) ? seconds * 1000 : null;
+  }
+
+  const at = Date.parse(trimmed);
+  if (Number.isNaN(at)) return null;
+  const delta = at - Date.now();
+  return delta > 0 ? delta : 0;
+}

@@ -309,6 +309,8 @@ ordered**; the first failure decides the outcome.
 | `explicitMaximum.observationIds` all resolve, and all are `role: maximum` with the same scope and value | retry |
 | **A printed mark label has `value: null`** | retry, then **page error** |
 | **Empty or null HTTP-200 model result** (no JSON, empty body, or `null` root) | **page error** — never a success, never committed |
+| **Vacuous JSON root** (`{}`, or an object with none of the required keys) | **page error** (`empty_model_result`) — an empty object is a delivery failure, not a page with no content |
+| **A scheme page with mark observations but zero `<b>`/`<u>` anchors** | **commits** with the non-blocking flag `zero_anchor_scheme` (a warning, never a retry) |
 | Observation ids unique within the page | retry |
 
 Retry cap and backoff live in the config module (§6). After the cap, the page
@@ -584,6 +586,52 @@ Channels added to `IpcContract`:
 lifecycle); they are listed here as well so this table is the single place a reader
 counts channels from.
 
+### 9.1 Gate 3b-i transport clarification: the page request must be pushed
+
+**Found while building, recorded before the channel was added** (gate prompt: clarify an
+underspecified page-request transport in the docs first, do not quietly extend the
+allowlist).
+
+The §9 table is one-directional for rasterisation: the renderer *submits* a bitmap. But
+the page image can only be produced **in the renderer** (owner §4), and main is what
+decides *which* page to analyse next and *when* — only main knows whether a page is
+already committed, whether the run was stopped, and which retry is due. With no
+main→renderer request, main would have to poll or the renderer would have to guess, and
+both break the "one page at a time" and "never re-render a committed page" rules.
+
+So one push channel is added, and exactly one:
+
+| Channel | Direction | Payload |
+|---|---|---|
+| **`analysis:requestPage`** | **push (main → renderer)** | `{ subjectId, sessionId, runId, pageKey, slot, pageNumber, longEdgePx, reason: "initial" \| "fallback_after_cap" }` |
+
+The reply is not a response on this channel: the renderer renders and calls
+`analysis:submitBitmap`, which resolves the pending request. That keeps the one
+request/one reply pairing explicit and means a dropped or duplicated render is visible as
+an `unknown_page`/`already_committed` refusal rather than as a silent second model call.
+
+**Channel count after this gate:** the analysis domain now declares **7 invokable**
+channels in code (`state`, `start`, `stop`, `retryPage`, `page`, `submitBitmap`,
+`closeHarness`) plus **1 push** (`requestPage`). The remaining channels in §9's table are
+**not** built in 3b-i and are still owed by their own gates — `estimate` and `rerun`
+(Step 4 UI), `unit` (3c stitching), `progress` (3c), `removePdf` and `sha256` (Step 4).
+The document-wide total is therefore **provisional in this gate** and must be recounted
+when each of those lands. Counting 13 invoke + 1 push at this point would be false.
+
+### 9.2 A renderer-side rate limiter was tried and removed
+
+First implementation added a sliding-window limiter on `analysis:submitBitmap`
+(30 submissions per 10 s) to stop a runaway renderer loop. **It throttled a legitimate
+run**: the loopback end-to-end probe stalled at page 30 of 42 because honest submissions
+were arriving faster than 30 per 10 s, and the refusal is silent from the page Task's
+point of view.
+
+It was removed rather than tuned, because it duplicated a guarantee the pipeline already
+has: `BitmapBroker` admits **one** page at a time and refuses a second request while one
+is pending (measured: `page-path.test.ts`, "only one bitmap may be in flight"). With that,
+the number of submissions is bounded by the number of pages analysed, so a limiter can
+only misfire. Recorded here so the idea is not "rediscovered" as an untried improvement.
+
 **Why `analysis:submitBitmap` exists at all:** main cannot rasterise (owner §4), so
 the renderer hands each page's bytes to main *per page*, keyed by run and page. Main
 does not trust the ordering; the page Task asks for its bitmap and waits. A bitmap
@@ -785,6 +833,10 @@ export type RoleOverride =
 
 Zero hardcoded section names. `heading_pattern` is `string | string[]`, matched
 **line-wise**, case-insensitive, whitespace-collapsed (owner §2).
+
+**Owner decision §21.3 (this gate): the public boundary is this result union.** A typed
+throw may exist inside the module; it must not be the way a caller learns that a user's
+schema file is broken.
 
 ```ts
 // src/app/main/analysis/schema.ts
@@ -1050,6 +1102,72 @@ All text comes from `src/app/renderer/i18n.ts` in **English and Bahasa Melayu**
 (§4A.12); the typed `AppStrings` interface makes a missing `ms` value a compile error.
 Keys to add in Step 4: `analysis.confirm.title`, `.body`, `.pages`, `.estimate`,
 `.model`, `.cost`, `.start`, `.notNow`.
+
+---
+
+## 16h. Independent extraction of scheme marks (owner §21.2)
+
+**Normative for Phase 3.** Scheme analysis must be able to disagree with the question
+paper, so it must never be told what the question paper says.
+
+### 16h.1 What goes into a scheme page call
+
+| Input | Included? |
+|---|---|
+| The scheme page image (or, in 3b-ii, the scheme page's own PDF-native text) | **yes** |
+| The vision role prompt bytes read this invocation (§16e) | **yes** |
+| The page's own identity: `slot`, `pageNumber` for logging only | **yes** |
+| Question-paper numbers, allocations, maximums or section tags | **no** |
+| Any earlier slot's extracted marks, or a partially built question index | **no** |
+| Any scheme mark derived from the question paper | **no** |
+
+The page prompt contains **no cross-slot material of any kind**. This is enforced by
+the shape of the call input: `PageCallInput` (see §9) has no field for another slot's
+data, so independent extraction is a **type-level** property, not a convention a caller
+could forget.
+
+### 16h.2 Both sources are preserved, with provenance
+
+Every mark observation keeps its own origin. `MarkObservation` is stored under the
+page that printed it, with:
+
+| Field | Meaning |
+|---|---|
+| `observationId` | unique within the page (`obs:<pageKey>:<n>`) — the join key, never a bare `key` (§13) |
+| `slot` | `question` \| `scheme` — which paper printed it |
+| `pageKey` | the page it was read from |
+| `role` | `question_allocation` \| `criterion` \| `maximum` \| `selection_instruction` |
+| `label` | the printed label exactly as it appears, e.g. `[2 markah]` |
+| `value` | the parsed number, or `null` when printed-but-unreadable (§3) |
+
+Nothing is merged or overwritten at extraction time. Two observations that disagree
+are **two records**, not a conflict to resolve.
+
+### 16h.3 Comparison is a later, local step
+
+Pairing, drift and printed-total checks (§16c/§16d) run in **Gate 3c**, over committed
+pages, **without a model call**. Because extraction never saw the other source, a
+matching total is genuine agreement. The comparison never writes back into a page:
+committed page documents are immutable (§2.1).
+
+---
+
+## 16i. The vision build gate runs with zero paid calls (owner §21.1)
+
+Gate 3b-i is built and tested against a **local fake OpenAI-compatible endpoint** on
+`127.0.0.1`. Consequences that must hold in the code, not just in the test:
+
+| Requirement | How it is satisfied |
+|---|---|
+| No provider credential is needed to build or test | the fake endpoint accepts a fixed dummy key; nothing reads `safeStorage` on this path |
+| The real call seam is exercised | the test drives the **same** `models.completeSimple(...)` path and `createProvider({ baseUrl, auth })` shape the product uses; only the URL differs |
+| No request leaves the host | the fake binds `127.0.0.1` on an ephemeral port |
+| The page pipeline is real | the Task, validation, commit, counters, retry and range logic are production code, not stubs |
+
+**Nothing in this gate validates the 60 s cap, the provider's per-image behaviour, or
+real-paper accuracy.** Those remain Gate 5 measurements. A test that must wait out a
+timeout uses an injected clock or a very short configured limit in the test harness —
+never a real 60 s wall-clock wait unless it is explicitly reported.
 
 ---
 
