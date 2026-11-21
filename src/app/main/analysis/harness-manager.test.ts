@@ -270,6 +270,153 @@ describe("close / delete ordering — a closing handle is still a handle (findin
   });
 });
 
+describe("Round 2: one shared close operation (finding: later callers awaited open)", () => {
+  it("a caller arriving AFTER close starts waits for it instead of returning early", async () => {
+    const log = freshLog();
+    let releaseClose!: () => void;
+    const closeGate = new Promise<void>((resolve) => {
+      releaseClose = resolve;
+    });
+    const m = await manager(controllable(log, { closeGate }));
+    await m.open(SUBJECT, SESSION_A, ctx);
+
+    // First close starts the operation and blocks on the gate.
+    const first = m.close(SUBJECT, SESSION_A, ctx);
+    await new Promise((r) => setTimeout(r, 20));
+
+    // Second caller arrives strictly AFTER the close began.
+    let secondSettled = false;
+    const second = m.closeForDeletion(SUBJECT, SESSION_A, ctx).then(
+      () => {
+        secondSettled = true;
+      },
+      () => {
+        secondSettled = true;
+      },
+    );
+
+    // It must NOT settle while the underlying close is still running.
+    await new Promise((r) => setTimeout(r, 30));
+    expect(secondSettled).toBe(false);
+    expect(m.stateOf(SUBJECT, SESSION_A)).toBe("closing");
+
+    releaseClose();
+    await Promise.all([first, second]);
+    // Exactly ONE close invocation, despite two callers.
+    expect(log.closed).toBe(1);
+    expect(m.size).toBe(0);
+  });
+
+  it("two callers both arriving before close starts share ONE close invocation", async () => {
+    const log = freshLog();
+    const m = await manager(controllable(log));
+    await m.open(SUBJECT, SESSION_A, ctx);
+
+    await Promise.all([
+      m.close(SUBJECT, SESSION_A, ctx),
+      m.closeForDeletion(SUBJECT, SESSION_A, ctx),
+    ]);
+    expect(log.closed).toBe(1);
+    expect(m.size).toBe(0);
+  });
+
+  it("three overlapping closes still invoke close exactly once", async () => {
+    const log = freshLog();
+    let releaseClose!: () => void;
+    const closeGate = new Promise<void>((resolve) => {
+      releaseClose = resolve;
+    });
+    const m = await manager(controllable(log, { closeGate }));
+    await m.open(SUBJECT, SESSION_A, ctx);
+
+    const all = [
+      m.close(SUBJECT, SESSION_A, ctx),
+      m.close(SUBJECT, SESSION_A, ctx),
+      m.closeForDeletion(SUBJECT, SESSION_A, ctx),
+    ];
+    releaseClose();
+    await Promise.all(all);
+    expect(log.closed).toBe(1);
+  });
+
+  it("all callers observe the SAME failure when the shared close fails", async () => {
+    const log = freshLog();
+    let releaseClose!: () => void;
+    const closeGate = new Promise<void>((resolve) => {
+      releaseClose = resolve;
+    });
+    const m = await manager(
+      async () => {
+        log.created += 1;
+        return {
+          harness: {
+            resume() {
+              log.resumed += 1;
+            },
+            async close() {
+              await closeGate;
+              throw new Error("EBUSY: shared failure");
+            },
+          },
+          detachLog: () => {},
+        };
+      },
+    );
+    await m.open(SUBJECT, SESSION_A, ctx);
+
+    const first = m.close(SUBJECT, SESSION_A, ctx).catch((e: unknown) => e);
+    await new Promise((r) => setTimeout(r, 10));
+    const second = m.closeForDeletion(SUBJECT, SESSION_A, ctx).catch((e: unknown) => e);
+
+    releaseClose();
+    const [a, b] = await Promise.all([first, second]);
+    expect(a).toBeInstanceOf(HarnessCloseFailedError);
+    expect(b).toBeInstanceOf(HarnessCloseFailedError);
+    // Entry stays guarded after the failure.
+    expect(m.stateOf(SUBJECT, SESSION_A)).toBe("failed");
+    expect(m.size).toBe(1);
+  });
+
+  it("drains the session log before reporting close success", async () => {
+    const log = freshLog();
+    let drained = false;
+    let releaseDrain!: () => void;
+    const drainGate = new Promise<void>((resolve) => {
+      releaseDrain = resolve;
+    });
+    const m = await manager(async () => {
+      log.created += 1;
+      return {
+        harness: {
+          resume() {},
+          async close() {
+            log.closed += 1;
+          },
+        },
+        detachLog: () => {},
+        drainLog: async () => {
+          await drainGate;
+          drained = true;
+        },
+      };
+    });
+    await m.open(SUBJECT, SESSION_A, ctx);
+
+    let closeSettled = false;
+    const closing = m.close(SUBJECT, SESSION_A, ctx).then(() => {
+      closeSettled = true;
+    });
+
+    await new Promise((r) => setTimeout(r, 20));
+    // close() must not report success while the log is still draining.
+    expect(closeSettled).toBe(false);
+    releaseDrain();
+    await closing;
+    expect(drained).toBe(true);
+    expect(m.size).toBe(0);
+  });
+});
+
 describe("real SQLite — open and close through a real Durable Harness", () => {
   it("opens a real session.sqlite, then closes it and removes the folder", async () => {
     const root = await mkdtemp(join(tmpdir(), "spm-hm-real-"));

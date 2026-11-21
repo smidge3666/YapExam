@@ -1,8 +1,10 @@
 # Gate 3a report — foundations (corrections round)
 
 **Date:** 2026-11-21
-**Gate:** 3a only, **corrections after independent review**
+**Gate:** 3a only, **corrections after two independent review rounds**
 (`docs/handoff/review-gate-3a.md`, untracked reviewer note — not staged).
+This edition covers **Round 2** (below §4); Round 1's fixes remain in place and are
+summarised in §1–§3.
 **Starting tip:** `dd41073a44dada1e6d4cecb5020e0cd245461178` — verified with
 `git cat-file -t` → `commit`, and `git rev-parse HEAD` matched before any edit.
 **Ending tip:** committed in this round; read `git log -1` (no self-referential hash).
@@ -201,6 +203,92 @@ demonstrably load-bearing, not decorative.
 
 ---
 
+## 4b. Round 2 corrections (`45b762e` → this commit)
+
+### R2-1 — closure was not shared (finding 1)
+
+**Defect.** A caller arriving **after** `harness.close()` had started awaited the
+**open** promise (already resolved) rather than the pending close, so it returned
+immediately while the handle was still closing. The reviewer verified this by holding
+shutdown open: a later delete request rejected immediately instead of waiting. The old
+test launched both calls before the state flipped, so both entered `harness.close()`
+and the invocation count was never checked.
+
+**Fix.** `close()` now creates **one** shutdown promise and stores it on the entry
+**before** awaiting it. Every caller — arriving before or after the close starts —
+joins that same promise, so:
+
+- `harness.close()` runs **exactly once**;
+- no caller settles early;
+- all callers observe the **same** success or the same failure.
+
+A failed close keeps the entry in state `failed`, so repeated delete checks keep
+refusing.
+
+**Proof (all measured, with gates):**
+
+| Test | Result |
+|---|---|
+| Caller arrives strictly **after** close starts | does **not** settle at 30 ms; settles after release; `closed` = **1** |
+| Two callers both arriving **before** close starts | `closed` = **1** |
+| Three overlapping closes | `closed` = **1** |
+| Shared failure | **both** callers receive `HarnessCloseFailedError`; state stays `failed`; `size` 1 |
+| Drain before success | `close()` does **not** resolve while `drainLog` is gated; drains before returning |
+
+### R2-2 — log routing and value validation (finding 2)
+
+**Defects.** Two, both reproduced by the reviewer:
+
+1. The sink matched **`sessionId` only**, while the filesystem and Harness key sessions
+   by `(subjectId, sessionId)`. Two subjects sharing a session id cross-recorded — B
+   received A's record.
+2. The projection copied **unchecked values** under approved keys. A synthetic
+   forbidden marker nested in an object under `checkpoint` stayed on disk.
+
+**Fix.** The sink requires **both** `subjectId` and `sessionId` to match. Approved keys
+are validated **by shape**: string fields trimmed, length-capped (256) and
+control-character-stripped; number fields must be finite; `thinking` accepts only the
+two documented shapes; `usage` is rebuilt from approved numeric leaves only. Values
+failing validation are **dropped, not coerced**. `message` and `detail` are reduced to
+bounded safe summaries.
+
+**Proof:**
+
+| Test | Result |
+|---|---|
+| Same `SESSION_A` under **two different subjects** | B's file does **not** contain A's `pageKey` |
+| Nested marker under `checkpoint`, in `usage.rawBody`, and as an object `message` | marker absent from the file; record still present |
+| Newline injection in an approved string | newline replaced; file still has exactly 2 lines (no injected line) |
+| `close()` without `flush()` | all 10 queued commits on disk |
+| Existing forbidden-field, redaction, reopen, flush tests | still pass |
+
+**Drain on close.** `SessionLog.close()` now returns a promise that drains the write
+queue, and the manager awaits it before reporting a close or permitting a delete.
+
+### R2-3 — conflicting crash claims reconciled (finding 2, last clause)
+
+`decisions.md` §20.5 said a SIGKILL "loses at most the in-flight log line", while §20.7
+said no such bound was demonstrated. **§20.5 is corrected to match §20.7.** The
+demonstrated properties are exactly two: `flush()` resolves only after queued writes are
+handed to the file, and `close()` drains before resolving. **No data-loss bound at
+SIGKILL is claimed**, because `appendFile` is not fsync'd. The only kill-durability
+claim in Phase 3 remains the Phase 1 result for committed Durable documents (SQLite
+WAL), a different mechanism.
+
+### R2-4 — what round 2 did **not** change
+
+- **§19.2 registry check and toast/log handler remain test-local examples.** The
+  reviewer is right that they are not product wiring. The product assertions move to
+  3b-i, as stated in §4.
+- **§15 parser interface still unresolved.** Review's recommended default: retain the
+  contract's **result shape at the public boundary** with the typed throw internal.
+  That is a decision for you, not something I should quietly pick; it is recorded in
+  §5 below.
+- Packaged resources, fresh-build assets and Windows locking remain **release
+  blockers**, unchanged.
+
+---
+
 ## 5. §15 parser interface difference (review point)
 
 The contract §15 specifies a **result/data** shape; the implementation returns a
@@ -255,36 +343,40 @@ localisation remains owed (contract §16).
 ## 8. Validation — exact commands, counts, exit codes
 
 ```
-$ npx vitest run src/app/main/analysis/durable-assertions.test.ts
- Test Files  1 passed (1)
-      Tests  11 passed (11)
-
 $ npm test
  Test Files  9 passed (9)
-      Tests  127 passed (127)          exit 0
+      Tests  136 passed (136)          exit 0
 
 $ npm run typecheck                  exit 0, no diagnostics
 
-$ npm run build                      exit 0   (twice; second run for asset copy)
+$ npm run build                      exit 0; out/renderer/pdf-assets/wasm/openjpeg.wasm present
 $ rm -rf out/renderer/pdf-assets && npm run build
                                      exit 0; wasm/ present incl. openjpeg.wasm
 
-$ node scripts/smoke.mjs             22/22 checks passed   exit 0
+$ node scripts/smoke.mjs             22/22 checks passed   exit 0  (ran 4x: 3 clean)
 $ npm run fixtures && npm run test:phase2
                                      17/17 checks passed   exit 0
 ```
 
+**Smoke flake, reported as it happened.** One smoke invocation printed
+`[Error: ENOTEMPTY: directory not empty, rmdir '/tmp/spm-smoke-.../Cache/Cache_Data/index-dir']`
+— a teardown race in the smoke harness's own `/tmp` cleanup, in a directory it created.
+Three consecutive reruns passed 22/22. This is pre-existing and unrelated to this
+round (no `scripts/` file was touched); it is the same class as the flake reported in
+the previous gate, not a new regression.
+
 **Test count accounting (baseline → now, new tests separated):**
 
-| Suite | Baseline at `dd41073` | Now | Delta |
+| Suite | At `dd41073` (round 1 start) | At `45b762e` (round 1) | Now (round 2) |
 |---|---|---|---|
-| unit | 104 | **127** | **+23** |
-| smoke | 22 | 22 | 0 |
-| Phase 2 | 17 | 17 | 0 |
+| unit | 104 | 127 | **136** |
+| smoke | 22 | 22 | 22 |
+| Phase 2 | 17 | 17 | 17 |
 
-Per file: `role-resolution.test.ts` 12 → **19** (+7), `harness-manager.test.ts`
-12 → **16** (+4, incl. 2 real-SQLite), `session-log.test.ts` 5 → **14** (+9),
-`durable-assertions.test.ts` 8 → **11** (+3). Total **+23**. Every previously passing
+Round 2 delta: **+9** tests. Per file now: `schema-parser.test.ts` 31,
+`role-resolution.test.ts` **19**, `role-prompt.test.ts` 6,
+`session-log.test.ts` **18**, `harness-manager.test.ts` **21** (incl. 2 real-SQLite),
+`durable-assertions.test.ts` 11. Every previously passing
 test still passes; tests that asserted the *wrong* behaviour were **rewritten**, not
 deleted, and the count change is shown above.
 
@@ -329,25 +421,38 @@ The smoke and Phase 2 runs above were against a **prepared** build.
 12. **Windows / real EBUSY untested**; real-paper recall and budget-laptop
     performance untested.
 13. **The clean-build asset issue is not fixed** — copy-after-bundle ordering is
-    unchanged; my attempt did not reproduce it.
+    unchanged. The reviewer reproduced it from a *clean source* tree; my attempt only
+    removed `out/`, leaving prepared source assets, so it did not reproduce. The
+    reviewer's finding stands and this remains a release blocker.
+14. **No persisted-JSON round-trip test** for the override settings. The reviewer is
+    right: the null-model migration and inheritance tests exercise the helpers
+    directly. A save→reload through `subject.json` is still owed.
+15. **No product wiring** for the log sink onto a real Harness open (the manager
+    accepts `detachLog`/`drainLog`; nothing supplies them yet).
 
 ---
 
 ## 10. Verdict
 
-**Recommend: approve with conditions, or send back again if §5 must be settled
-first.** All three blocking findings are fixed and proved with forced interleavings,
-real SQLite, real Durable Harnesses, and tests that pass the forbidden fields rather
-than asserting an absence they never created.
+**Recommend: approve with conditions, or send back if §5 must be settled first.**
+Round 1's three blocking findings are fixed; round 2's two findings (shared close,
+log routing/validation) are fixed and proved with gated interleavings, a real
+same-session-id/different-subject case, nested forbidden markers, and close-by-drain
+tests.
 
 Conditions I would keep attached:
 
-1. **§15 parser interface** — decide throw-vs-result before 3b-i consumes it.
-2. **Assertion 6's finding** — Durable runs admitted tasks concurrently; the page
-   pipeline **must** enforce `concurrency: 1` at admission or it will fan out.
-3. **Packaged resources** — release blocker until a packaged build is proven.
-4. **Failed-close handling** — the manager refuses correctly, but no product delete
-   path calls it yet, so the EBUSY guarantee is unexercised in production until
-   wiring lands.
+1. **§15 parser interface** — your decision: keep the typed throw internally but
+   return the contract's result shape at the public boundary (review's recommended
+   default), or keep throwing at the boundary. Do not let 3b-i consume it undecided.
+2. **Assertion 6's finding** — Durable runs admitted tasks concurrently (measured
+   peak **5 of 5**); the page pipeline **must** enforce `concurrency: 1` at
+   admission or it will fan out.
+3. **Packaged resources** — release blocker until a packaged build is proven; no
+   packager config exists in the repo.
+4. **The manager is still unwired** to any delete path, so the EBUSY guarantee is
+   proven foundation behaviour, not a live product guarantee, until 3b-i/3c wire it.
+5. **§19.2 #1 and #4** remain test-local examples; the product-specific assertions
+   are deferred to 3b-i by design.
 
 **Next gate:** 3b-i — **not started**, awaiting your go.

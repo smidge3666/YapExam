@@ -693,8 +693,23 @@ IPC channel is added in Gate 3a**, so the contract's 13 invoke + 1 push count is
 unchanged.
 
 The log is append-only and is **not** written into a Task checkpoint (contract §7).
-Each line is an async `appendFile`, so a SIGKILL loses at most the in-flight line,
-never a committed record.
+Each line is an async `appendFile`, so lines already handed to the file survive a
+process kill; nothing beyond that is claimed.
+
+**Corrected 2026-11-21 (round 2 review).** An earlier version of this section said
+"so a SIGKILL loses at most the in-flight log line." That was **not demonstrated** and
+contradicted §20.7. `appendFile` is not fsync'd, so buffered writes can be lost on a
+power failure or hard host reset beyond the last successful flush. The demonstrated
+properties are exactly two:
+
+1. `flush()` resolves only once queued writes have been handed to the file, so a
+   caller that awaits it sees an ordered, complete file **for that moment**; and
+2. `SessionLog.close()` drains the queue before resolving, so a delete that waits
+   for it cannot race a pending append.
+
+**No bound on data loss at SIGKILL is claimed.** The only kill-durability claim in
+Phase 3 remains the Phase 1 result for *committed Durable documents* (a different
+mechanism: SQLite WAL), which is what the kill tests actually exercised.
 
 ### 20.6 Clean-tree exception (confirmed)
 
@@ -742,3 +757,29 @@ never passed those fields, so it asserted nothing.
 
 Additions to either list require an owner decision, because the allowlist is the
 log's privacy boundary.
+
+### 20.8 Round 2 refinements (2026-11-21)
+
+**Not new owner decisions.** Both implement the boundary already approved in §20.2,
+found defective by the round-2 review.
+
+1. **One shared shutdown operation.** The first correction left a gap: a caller
+   arriving *after* `harness.close()` started awaited the **open** promise (already
+   resolved) instead of the pending close, so it returned immediately while the
+   handle was still closing. `close()` now publishes a single shutdown promise on
+   the entry **before** awaiting it, so every caller — before or after the close
+   starts — joins the same operation and observes the same success or failure, and
+   `harness.close()` is invoked exactly once. A failed close keeps the entry in
+   state `failed` so repeated delete checks keep refusing.
+2. **Routing and value validation for the log.** Sessions are keyed by
+   `(subjectId, sessionId)` on disk and in the Harness, so the sink now requires
+   **both** to match; matching `sessionId` alone let two subjects sharing a session
+   id cross-record. Approved keys are also validated **by shape**: string fields are
+   trimmed, length-capped and control-character-free; number fields must be finite;
+   `thinking` accepts only the two documented shapes; `usage` is rebuilt from
+   approved numeric leaves. A value that fails validation is dropped, never coerced,
+   so a nested marker under an approved key cannot reach disk. `message` and `detail`
+   are reduced to bounded safe summaries for the same reason.
+3. **Drain on close.** `SessionLog.close()` now drains queued writes before
+   resolving, and the Harness manager awaits that drain before reporting a close or
+   permitting a delete.

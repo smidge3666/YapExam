@@ -105,24 +105,138 @@ const APPROVED_USAGE = new Set([
   "cost",
 ]);
 
-/** Project a context object onto the approved allowlist. Pure, for testing. */
+/** Field groups, so each approved key is validated by SHAPE, not just by name. */
+const STRING_FIELDS = new Set([
+  "sessionId",
+  "subjectId",
+  "runId",
+  "pageKey",
+  "slot",
+  "taskId",
+  "operation",
+  "model",
+  "providerId",
+  "promptHash",
+  "promptSource",
+  "status",
+  "code",
+  "kind",
+  "checkpoint",
+]);
+const NUMBER_FIELDS = new Set([
+  "pageNumber",
+  "ms",
+  "latencyMs",
+  "attempt",
+  "attempts",
+  "backoffMs",
+  "deltasSinceBase",
+  "pagesDone",
+  "pagesTotal",
+  "imageCount",
+  "imageBytes",
+  "markCount",
+  "anchorCount",
+  "temperature",
+  "maxOutputTokens",
+]);
+
+/** Longest string kept. A "safe summary" is short by definition. */
+const MAX_STRING_LEN = 256;
+
+/** A value that is a primitive string, truncated to a safe summary. */
+function safeString(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return undefined;
+  // Control characters would let a caller smuggle structured content into a
+  // single-line JSONL file; drop them rather than escape them.
+  const cleaned = trimmed.replace(/[\u0000-\u001f\u007f]/g, " ");
+  return cleaned.length > MAX_STRING_LEN ? `${cleaned.slice(0, MAX_STRING_LEN)}\u2026` : cleaned;
+}
+
+/** A finite number, or undefined. Rejects NaN/Infinity so the JSON stays valid. */
+function safeNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+/**
+ * Project a context object onto the approved allowlist.
+ *
+ * Round 2's finding: matching a key name is not enough — the previous version
+ * copied ANY value stored under an approved key, so a `checkpoint` object could
+ * carry forbidden text onto disk. Each field is now validated by **shape**:
+ *
+ * - string fields take a trimmed, length-capped, control-character-free string;
+ * - number fields take a finite number only;
+ * - `thinking` takes a preset level string or a custom json string, nothing else;
+ * - `usage` is rebuilt from approved numeric leaves only.
+ *
+ * Values that fail shape validation are dropped, never coerced. Applied to nested
+ * objects structurally (there are no approved nested objects other than `usage`
+ * and `thinking`), so a nested marker cannot survive.
+ */
 export function projectLogContext(
   context: Record<string, unknown> | undefined,
 ): Record<string, unknown> | undefined {
   if (!context) return undefined;
   const out: Record<string, unknown> = {};
+
   for (const [key, value] of Object.entries(context)) {
-    if (!APPROVED.has(key)) continue; // unknown/forbidden: dropped silently
-    if (key === "usage" && value && typeof value === "object" && !Array.isArray(value)) {
-      const usage: Record<string, unknown> = {};
-      for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-        if (APPROVED_USAGE.has(k)) usage[k] = v;
-      }
-      out[key] = usage;
+    if (!APPROVED.has(key)) continue; // unknown/forbidden: dropped
+
+    if (NUMBER_FIELDS.has(key)) {
+      const n = safeNumber(value);
+      if (n !== undefined) out[key] = n;
       continue;
     }
-    out[key] = value;
+
+    if (key === "usage") {
+      if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+      const usage: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+        if (!APPROVED_USAGE.has(k)) continue;
+        if (k === "cost") {
+          // null unless the endpoint reports pricing; a number if it does.
+          usage[k] = v === null ? null : safeNumber(v);
+        } else {
+          const n = safeNumber(v);
+          if (n !== undefined) usage[k] = n;
+        }
+      }
+      if (Object.keys(usage).length > 0) out[key] = usage;
+      continue;
+    }
+
+    if (key === "thinking") {
+      // Only the two documented thinking shapes; never a free-form object.
+      if (typeof value === "string") {
+        const t = safeString(value);
+        if (t !== undefined) out[key] = t;
+        continue;
+      }
+      if (value && typeof value === "object" && !Array.isArray(value)) {
+        const entry = value as Record<string, unknown>;
+        if (entry["kind"] === "preset" && typeof entry["level"] === "string") {
+          const level = safeString(entry["level"]);
+          if (level !== undefined) out[key] = { kind: "preset", level };
+        } else if (entry["kind"] === "custom" && typeof entry["json"] === "string") {
+          const json = safeString(entry["json"]);
+          if (json !== undefined) out[key] = { kind: "custom", json };
+        }
+      }
+      continue;
+    }
+
+    if (STRING_FIELDS.has(key)) {
+      const t = safeString(value);
+      if (t !== undefined) out[key] = t;
+      continue;
+    }
+
+    // Approved key with no shape rule: drop rather than copy blindly.
   }
+
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
@@ -150,8 +264,13 @@ export function agentLogPath(paths: AppPaths, subjectId: string, sessionId: stri
 
 export interface SessionLog {
   readonly path: string;
-  /** Detach the sink. Call when the session's Harness closes. */
-  close(): void;
+  /**
+   * Detach the sink and drain every write queued so far.
+   *
+   * Draining on close matters before a delete: without it a delete could run while
+   * an append is still pending. Resolves only when the queue is empty.
+   */
+  close(): Promise<void>;
   /** Resolves once every write queued so far has been handed to the file. */
   flush(): Promise<void>;
 }
@@ -183,22 +302,31 @@ export async function openSessionLog(
       }
 
       // --- session scoping -------------------------------------------------
+      // The filesystem and the Harness key sessions by (subjectId, sessionId).
+      // Matching sessionId alone let two subjects that happened to share a
+      // session id cross-record (round 2 finding), so both must match.
       const context = record["context"] as Record<string, unknown> | undefined;
-      const recordSession = context?.["sessionId"];
-      // A record with no sessionId is an app-level event, not this session's.
-      if (recordSession !== sessionId) return;
+      if (context?.["sessionId"] !== sessionId) return;
+      if (context?.["subjectId"] !== subjectId) return;
 
       // --- field projection ------------------------------------------------
+      // `message` and `detail` are caller-supplied too, so they are reduced to
+      // bounded safe summaries rather than copied. A multi-kilobyte `detail` is
+      // exactly where a raw model output would end up if a caller passed one.
       const projected = projectLogContext(context);
       const projectedRecord: Record<string, unknown> = {
-        ts: record["ts"],
-        level: record["level"],
-        scope: record["scope"],
-        message: record["message"],
+        ts: safeString(record["ts"]),
+        level: safeString(record["level"]),
+        scope: safeString(record["scope"]),
+        message: safeString(record["message"]) ?? "",
         ...(projected ? { context: projected } : {}),
-        // `detail` may carry a stack trace; it is redacted by the logger and kept
-        // because a fault line without a cause is useless.
-        ...(typeof record["detail"] === "string" ? { detail: record["detail"] } : {}),
+        ...(safeString(record["detail"]) !== undefined
+          ? { detail: safeString(record["detail"]) }
+          : {}),
+        // The filesystem/Harness key, written explicitly so every line is
+        // unambiguously attributable even if a caller omits it from context.
+        sid: sessionId,
+        sub: subjectId,
       };
 
       const lineOut = `${JSON.stringify(projectedRecord)}\n`;
@@ -217,6 +345,7 @@ export async function openSessionLog(
     path,
     close() {
       detach();
+      return pending;
     },
     async flush() {
       await pending;

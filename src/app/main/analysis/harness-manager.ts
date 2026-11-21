@@ -41,9 +41,21 @@ interface Entry {
   state: HarnessState;
   /** Resolves to the live Harness; rejects if opening failed. Set once, before await. */
   ready: Promise<HarnessLike>;
+  /**
+   * The ONE shutdown operation for this session, published **before** it is
+   * awaited so every caller — whether it arrives before or after `close()` starts —
+   * joins the same promise and observes the same success or failure.
+   *
+   * Round 2's finding: the previous code had later callers await `ready` (the
+   * open promise, already resolved) instead of the pending close, so they returned
+   * immediately while `harness.close()` was still running.
+   */
+  shutdown?: Promise<void>;
   harness?: HarnessLike;
   closeError?: unknown;
   detachLog: () => void;
+  /** Drain queued log writes before a close/delete is reported complete. */
+  drainLog?: () => Promise<void>;
 }
 
 /** Thrown to a caller whose open failed while another caller was opening it. */
@@ -71,9 +83,12 @@ export interface HarnessManagerOptions {
    * static Pi Durable reference and tests can substitute a fake that simulates
    * overlap, slow closes and failures.
    */
-  readonly createHarness: (
-    storagePath: string,
-  ) => Promise<{ harness: HarnessLike; detachLog: () => void }>;
+  readonly createHarness: (storagePath: string) => Promise<{
+    harness: HarnessLike;
+    detachLog: () => void;
+    /** Drains queued log writes; awaited before a close reports success. */
+    drainLog?: () => Promise<void>;
+  }>;
 }
 
 /** Read an entry's state without letting the caller's narrowing become stale. */
@@ -141,9 +156,10 @@ export class SessionHarnessManager {
     };
 
     const ready = (async () => {
-      const { harness, detachLog } = await this.options.createHarness(storagePath);
+      const { harness, detachLog, drainLog } = await this.options.createHarness(storagePath);
       entry.harness = harness;
       entry.detachLog = detachLog;
+      entry.drainLog = drainLog;
       entry.state = "open";
       // `resume()` before work is expected to run (contract §19.2 assertion 2).
       harness.resume();
@@ -167,8 +183,16 @@ export class SessionHarnessManager {
   /**
    * Close a session's Harness.
    *
-   * The entry stays in the map with state `closing` until `close()` settles, so an
-   * overlapping `closeForDeletion` can never conclude the handle is gone early.
+   * **One close operation per session.** The first caller creates the shutdown
+   * promise and stores it on the entry *before* awaiting anything; every later
+   * caller joins that same promise. So `harness.close()` runs exactly once, and a
+   * caller arriving after the close started waits for it rather than returning
+   * early.
+   *
+   * The entry is removed only after the close resolves. A failed close keeps the
+   * entry in state `failed`, so a repeated delete check refuses again instead of
+   * concluding the file is safe to unlink.
+   *
    * Idempotent for a session that was never opened.
    */
   async close(subjectId: string, sessionId: string, context: Context): Promise<void> {
@@ -176,27 +200,28 @@ export class SessionHarnessManager {
     const entry = this.#entries.get(key);
     if (!entry) return;
 
-    // A close that already failed keeps failing loudly on a second attempt.
-    if (entry.state === "failed") throw new HarnessCloseFailedError(key, entry.closeError);
-    if (entry.state === "closing") {
-      // Another close is in flight: wait for it, then report its outcome. The
-      // state is re-read through a widening cast because TypeScript cannot see
-      // that the awaited close may have mutated `entry.state` to "failed".
-      await entry.ready.catch(() => undefined);
-      // The awaited close may have mutated the entry to "failed". Reading it
-      // through a function defeats TypeScript's narrowing of the literal above,
-      // which is what makes the re-check honest rather than dead code.
-      if (currentState(entry) === "failed") {
-        throw new HarnessCloseFailedError(key, entry.closeError);
-      }
-      return;
+    // A close that already failed keeps failing loudly on every later attempt.
+    if (currentState(entry) === "failed") {
+      throw new HarnessCloseFailedError(key, entry.closeError);
     }
 
+    // Join an existing shutdown, or start the one and publish it immediately.
+    if (!entry.shutdown) {
+      entry.shutdown = this.#runShutdown(key, entry, context);
+    }
+    await entry.shutdown;
+  }
+
+  /**
+   * The single close implementation. Publishes nothing itself: `close()` stores the
+   * returned promise before awaiting, which is what makes it shared.
+   */
+  async #runShutdown(key: string, entry: Entry, context: Context): Promise<void> {
     let harness: HarnessLike;
     try {
       harness = await entry.ready;
     } catch (error) {
-      // Opening failed; nothing to close, drop the entry.
+      // Opening failed; nothing to close, drop the guard entry.
       this.#entries.delete(key);
       entry.detachLog();
       throw error;
@@ -205,13 +230,21 @@ export class SessionHarnessManager {
     entry.state = "closing";
     try {
       await harness.close(context);
+      // Drain the session log's queued writes BEFORE reporting success, so a delete
+      // that follows cannot race a pending append (round 2 finding).
+      await entry.drainLog?.();
       this.#entries.delete(key);
-      log.info("analysis.harness.close", "session harness closed", { sessionId });
+      log.info("analysis.harness.close", "session harness closed", {});
     } catch (error) {
-      // Keep the entry, marked failed, so a second delete check refuses again.
+      // Keep the entry, marked failed, so a repeat delete check refuses again.
       entry.state = "failed";
       entry.closeError = error;
-      log.error("analysis.harness.close_failed", `close() failed for ${key}`, error, { sessionId });
+      try {
+        await entry.drainLog?.();
+      } catch {
+        // Draining is best-effort on the failure path; the close error is the story.
+      }
+      log.error("analysis.harness.close_failed", `close() failed for ${key}`, error);
       throw new HarnessCloseFailedError(key, error);
     } finally {
       entry.detachLog();
@@ -228,8 +261,8 @@ export class SessionHarnessManager {
     const key = this.#key(subjectId, sessionId);
     if (!this.#entries.has(key)) return; // never opened → nothing holds the file
     await this.close(subjectId, sessionId, context);
-    // After `close()` resolves without throwing the entry is gone; if it somehow
-    // is not, treat that as a live handle rather than deleting under it.
+    // `close()` removed the entry on success. If it somehow remains, treat that as
+    // a live handle rather than deleting underneath it.
     const remaining = this.#entries.get(key);
     if (remaining) throw new HarnessCloseFailedError(key, remaining.closeError);
   }
@@ -265,6 +298,7 @@ export async function createRealHarness(
     readonly registry: unknown;
     readonly onReport: (report: { kind: string; error: unknown }) => void;
     readonly detachLog?: () => void;
+    readonly drainLog?: () => Promise<void>;
   },
   context: Context,
 ): Promise<{ harness: HarnessLike; detachLog: () => void }> {
@@ -281,5 +315,9 @@ export async function createRealHarness(
     context,
   );
 
-  return { harness, detachLog: options.detachLog ?? (() => {}) };
+  return {
+    harness,
+    detachLog: options.detachLog ?? (() => {}),
+    ...(options.drainLog ? { drainLog: options.drainLog } : {}),
+  };
 }

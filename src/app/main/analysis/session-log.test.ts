@@ -107,8 +107,8 @@ describe("session scoping — two logs stay separate (finding 2)", () => {
     const logA = await openSessionLog(paths, SUBJECT, SESSION_A);
     const logB = await openSessionLog(paths, SUBJECT, SESSION_B);
 
-    log.info("analysis.task.start", "A page", { sessionId: SESSION_A, pageKey: "q:01" });
-    log.info("analysis.task.start", "B page", { sessionId: SESSION_B, pageKey: "q:02" });
+    log.info("analysis.task.start", "A page", { sessionId: SESSION_A, subjectId: SUBJECT, pageKey: "q:01" });
+    log.info("analysis.task.start", "B page", { sessionId: SESSION_B, subjectId: SUBJECT, pageKey: "q:02" });
 
     await Promise.all([logA.flush(), logB.flush()]);
 
@@ -123,8 +123,8 @@ describe("session scoping — two logs stay separate (finding 2)", () => {
     expect(bPages).toContain("q:02");
     expect(bPages).not.toContain("q:01");
 
-    logA.close();
-    logB.close();
+    await logA.close();
+    await logB.close();
   });
 
   it("an app-level record with no sessionId reaches neither log", async () => {
@@ -134,7 +134,7 @@ describe("session scoping — two logs stay separate (finding 2)", () => {
     await logA.flush();
     const a = await readLines(logA.path);
     expect(a.some((l) => l["scope"] === "app.startup")).toBe(false);
-    logA.close();
+    await logA.close();
   });
 
   it("forbidden fields never reach either log even when logged to both", async () => {
@@ -145,6 +145,7 @@ describe("session scoping — two logs stay separate (finding 2)", () => {
     for (const sessionId of [SESSION_A, SESSION_B]) {
       log.info("analysis.task.start", "leaky", {
         sessionId,
+        subjectId: SUBJECT,
         pageKey: "q:09",
         promptText: "FULL PROMPT TEXT SHOULD NOT APPEAR",
         imageBase64: "BASE64IMAGEDATA",
@@ -168,8 +169,96 @@ describe("session scoping — two logs stay separate (finding 2)", () => {
       expect(text).toContain("q:09");
     }
 
-    logA.close();
-    logB.close();
+    await logA.close();
+    await logB.close();
+  });
+});
+
+describe("Round 2: subject+session routing and nested value validation", () => {
+  it("same session ID under DIFFERENT subjects does not cross-record", async () => {
+    const paths = await freshPaths();
+    const OTHER_SUBJECT = "11111111111111111111111111111111";
+    // Same SESSION_A under both subjects — the exact case the reviewer ran.
+    const logA = await openSessionLog(paths, SUBJECT, SESSION_A);
+    const logB = await openSessionLog(paths, OTHER_SUBJECT, SESSION_A);
+
+    log.info("analysis.task.start", "belongs to subject A", {
+      sessionId: SESSION_A,
+      subjectId: SUBJECT,
+      pageKey: "A-page",
+    });
+    await Promise.all([logA.flush(), logB.flush()]);
+
+    const a = await readFile(logA.path, "utf8");
+    const b = await readFile(logB.path, "utf8");
+
+    expect(a).toContain("A-page");
+    // The critical assertion: B must NOT receive A's record.
+    expect(b).not.toContain("A-page");
+
+    await logA.close();
+    await logB.close();
+  });
+
+  it("a synthetic forbidden marker nested under an approved key does not reach disk", async () => {
+    const paths = await freshPaths();
+    const handle = await openSessionLog(paths, SUBJECT, SESSION_A);
+    const MARKER = "NESTED-SYNTHETIC-FORBIDDEN-MARKER";
+
+    // `checkpoint` is an approved key, but its value must be a safe summary —
+    // an object must not be copied through with nested text inside it.
+    log.info("analysis.task.checkpoint", "checkpoint advanced", {
+      sessionId: SESSION_A,
+      subjectId: SUBJECT,
+      checkpoint: { nested: MARKER, deeper: { promptText: MARKER } },
+      usage: { inputTokens: 1, outputTokens: 2, rawBody: MARKER },
+      message: { text: MARKER },
+    });
+    await handle.flush();
+
+    const text = await readFile(handle.path, "utf8");
+    expect(text).not.toContain(MARKER);
+    // The approved scalar identity still landed, so the record was not dropped.
+    expect(text).toContain("analysis.task.checkpoint");
+
+    await handle.close();
+  });
+
+  it("a nested marker in an approved STRING field is truncated, not smuggled", async () => {
+    const paths = await freshPaths();
+    const handle = await openSessionLog(paths, SUBJECT, SESSION_A);
+    // A very long string under an approved key is capped, and control characters
+    // are stripped, so it cannot carry structured content into one JSONL line.
+    log.info("analysis.task.start", "long value", {
+      sessionId: SESSION_A,
+      subjectId: SUBJECT,
+      pageKey: "q:01\n{\"promptText\":\"injected\"}",
+    });
+    await handle.flush();
+    const text = await readFile(handle.path, "utf8");
+    const record = JSON.parse(text.trim().split("\n").pop()!) as Record<string, unknown>;
+    const ctx = record["context"] as Record<string, unknown>;
+    // The newline was replaced, so no injected second line exists.
+    expect(String(ctx["pageKey"])).not.toContain("\n");
+    expect(text.split("\n").filter((l) => l.length > 0)).toHaveLength(2); // attach + this
+    await handle.close();
+  });
+
+  it("close() drains queued writes before resolving", async () => {
+    const paths = await freshPaths();
+    const handle = await openSessionLog(paths, SUBJECT, SESSION_A);
+    for (let i = 0; i < 10; i += 1) {
+      log.info("analysis.task.commit", `p${i}`, {
+        sessionId: SESSION_A,
+        subjectId: SUBJECT,
+        pageKey: `q:${i}`,
+      });
+    }
+    // No explicit flush: close() alone must drain.
+    await handle.close();
+    const lines = await readLines(handle.path);
+    const commits = lines.filter((l) => l["scope"] === "analysis.task.commit");
+    expect(commits).toHaveLength(10);
   });
 });
 
@@ -181,13 +270,14 @@ describe("redaction still applies on top of projection (rules 13/16)", () => {
     // key-shaped value there without the allowlist being weakened.
     log.info("analysis.task.start", "secret in an approved field", {
       sessionId: SESSION_A,
+      subjectId: SUBJECT,
       model: "sk-abcdefghijklmnopqrstuvwxyz",
     });
     await handle.flush();
     const text = await readFile(handle.path, "utf8");
     expect(text).not.toContain("sk-abcdefghijklmnopqrstuvwxyz");
     expect(text).toContain("[REDACTED]");
-    handle.close();
+    await handle.close();
   });
 });
 
@@ -195,12 +285,12 @@ describe("close / reopen / flush behaviour", () => {
   it("after close, further events do not reach the file", async () => {
     const paths = await freshPaths();
     const handle = await openSessionLog(paths, SUBJECT, SESSION_A);
-    log.info("analysis.task.start", "before close", { sessionId: SESSION_A, pageKey: "q:01" });
+    log.info("analysis.task.start", "before close", { sessionId: SESSION_A, subjectId: SUBJECT, pageKey: "q:01" });
     await handle.flush();
     const before = (await readLines(handle.path)).length;
 
-    handle.close();
-    log.info("analysis.task.start", "after close", { sessionId: SESSION_A, pageKey: "q:02" });
+    await handle.close();
+    log.info("analysis.task.start", "after close", { sessionId: SESSION_A, subjectId: SUBJECT, pageKey: "q:02" });
     const after = (await readLines(handle.path)).length;
     expect(after).toBe(before);
   });
@@ -209,7 +299,7 @@ describe("close / reopen / flush behaviour", () => {
     const paths = await freshPaths();
     const handle = await openSessionLog(paths, SUBJECT, SESSION_A);
     for (let i = 0; i < 25; i += 1) {
-      log.info("analysis.task.commit", `page ${i}`, { sessionId: SESSION_A, pageKey: `q:${i}` });
+      log.info("analysis.task.commit", `page ${i}`, { sessionId: SESSION_A, subjectId: SUBJECT, pageKey: `q:${i}` });
     }
     await handle.flush();
     // Everything logged before flush must be present when flush resolves.
@@ -218,21 +308,21 @@ describe("close / reopen / flush behaviour", () => {
     const commits = lines.filter((l) => l["scope"] === "analysis.task.commit").length;
     expect(attached).toBe(1);
     expect(commits).toBe(25);
-    handle.close();
+    await handle.close();
   });
 
   it("reopening appends rather than truncating", async () => {
     const paths = await freshPaths();
     const first = await openSessionLog(paths, SUBJECT, SESSION_A);
-    log.info("analysis.run.stop", "stop", { sessionId: SESSION_A, runId: "r-1" });
+    log.info("analysis.run.stop", "stop", { sessionId: SESSION_A, subjectId: SUBJECT, runId: "r-1" });
     await first.flush();
-    first.close();
+    await first.close();
     const afterFirst = (await readLines(first.path)).length;
 
     const second = await openSessionLog(paths, SUBJECT, SESSION_A);
-    log.info("analysis.run.resume", "resume", { sessionId: SESSION_A, runId: "r-1" });
+    log.info("analysis.run.resume", "resume", { sessionId: SESSION_A, subjectId: SUBJECT, runId: "r-1" });
     await second.flush();
-    second.close();
+    await second.close();
 
     const total = (await readLines(first.path)).length;
     expect(total).toBeGreaterThan(afterFirst);
