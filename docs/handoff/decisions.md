@@ -707,3 +707,38 @@ committed** by the implementor:
 4. `docs/handoff/review-phase3-plan.md` (untracked)
 
 Anything else unexpected in the tree is a stop condition.
+
+### 20.7 Log privacy boundary — refined after independent review (2026-11-21)
+
+**Not a new owner decision.** This implements the privacy boundary the owner already
+approved in §20.2/§20.4; the independent review found the first implementation did
+not enforce it.
+
+**Defect found.** The first `session-log.ts` attached an unfiltered global sink.
+`logger.ts` broadcasts every record to every attached sink, so two open sessions
+would each have recorded the other's events and unrelated app events. It also relied
+on the credential redactor to remove prompt/image/raw-output fields, which the
+redactor does not do — it removes secrets, not prompts. Its "forbidden field" test
+never passed those fields, so it asserted nothing.
+
+**Refinement (normative).**
+
+1. **Session scoping.** A session log writes **only** records whose
+   `context.sessionId` equals that session. A record with no `sessionId` is an
+   app-level event and is written nowhere.
+2. **Approved-field projection.** Records are projected onto an explicit allowlist
+   before writing (`APPROVED_LOG_FIELDS`: identity, timings, sizes, counts, model id,
+   thinking, prompt hash/source, token usage, cost). Unknown fields are **dropped**.
+   `FORBIDDEN_LOG_FIELDS` names the dangerous cases explicitly
+   (`promptText`, `imageBase64`, `rawResponse`, `reasoningText`, credentials) so the
+   intent is reviewable and testable.
+3. **The existing redactor is unchanged.** No key is added to or removed from
+   `SECRET_KEYS`. Redaction still runs on the projected record, so a secret reaching
+   an approved field is still scrubbed. Two barriers, not one.
+4. **Crash claims stay bounded to what is tested.** `flush()` guarantees ordering and
+   that queued writes are handed to the file. `appendFile` is not fsync'd, so **no
+   one-line-loss bound on SIGKILL is claimed**. The only kill-related durability claim
+   in Phase 3 remains the Phase 1 result for committed Durable documents.
+
+Additions to either list require an owner decision, because the allowlist is the
+log's privacy boundary.

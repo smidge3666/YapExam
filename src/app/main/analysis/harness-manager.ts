@@ -1,21 +1,24 @@
 /**
  * One Harness per session, over that session's SQLite file (contract §16b).
  *
- * Rules this module exists to enforce, each of which has a real failure mode:
+ * Two hard-won rules drive this design, both from the Gate 3a review:
  *
- * 1. **One Harness per session at a time.** Durable documents "one process writes
- *    a storage at a time"; opening the same session twice is a duplicate-handle bug
- *    the review process checks for. The guard here is an in-memory map keyed by
- *    `${subjectId}/${sessionId}`, which is stronger than relying on the SQLite lock
- *    because it fails fast with a typed error instead of an opaque storage error.
- * 2. **Close before delete.** The SQLite handle is the same EBUSY hazard Phase 2
- *    hit with PDF handles. `closeForDeletion` awaits `close()` and returns a typed
- *    result, so the caller can refuse to delete when the close failed.
- * 3. **Close on session switch.** `closeForSubject`/`closeAll` exist so switching
- *    sessions or subjects does not leak handles.
+ * 1. **The guard must hold across the await.** Checking a map, awaiting the
+ *    factory, then registering lets two concurrent opens both enter the factory —
+ *    each gets its own SQLite handle to the same file. The fix is to register a
+ *    *pending* entry synchronously, before any await, so the second caller sees it
+ *    immediately. Contract §16b also says an in-process duplicate should **return
+ *    the existing handle**, not throw; the caller gets the same handle either way.
  *
- * The dynamic import boundary stays in `durable.ts` (spec §22.6); nothing here
- * statically imports the package.
+ * 2. **A closing handle is still a handle.** Removing the map entry before
+ *    `close()` resolves lets a delete check observe "not open" while the SQLite
+ *    handle is still live or while a close is failing — exactly the EBUSY trap
+ *    Phase 2 paid for. Entries therefore carry a state (`opening` / `open` /
+ *    `closing` / `failed`) and are only removed once the handle is provably gone.
+ *    A `failed` entry keeps the handle recorded so a second delete check refuses
+ *    again instead of concluding it is safe to delete.
+ *
+ * The dynamic import boundary stays in `durable.ts` (spec §22.6).
  */
 
 import { join } from "node:path";
@@ -26,26 +29,32 @@ import { sessionDir } from "../paths.js";
 import { loadDurable } from "../durable.js";
 
 /** Minimal structural type for the pieces this module uses. */
-interface HarnessLike {
+export interface HarnessLike {
   resume(): void;
   close(context: Context): Promise<void>;
 }
 
-interface Handle {
+export type HarnessState = "opening" | "open" | "closing" | "failed";
+
+interface Entry {
   readonly key: string;
-  readonly harness: HarnessLike;
-  readonly closeLog: () => void;
+  state: HarnessState;
+  /** Resolves to the live Harness; rejects if opening failed. Set once, before await. */
+  ready: Promise<HarnessLike>;
+  harness?: HarnessLike;
+  closeError?: unknown;
+  detachLog: () => void;
 }
 
-/** Raised when a session's storage is already open in this process. */
+/** Thrown to a caller whose open failed while another caller was opening it. */
 export class HarnessAlreadyOpenError extends Error {
   constructor(readonly key: string) {
-    super(`storage for ${key} is already open in this process (contract §4A.7 double-open guard)`);
+    super(`storage for ${key} is already being opened (contract §4A.7 double-open guard)`);
     this.name = "HarnessAlreadyOpenError";
   }
 }
 
-/** Raised when `close()` failed and the caller asked to delete anyway. */
+/** Thrown when `close()` failed and the caller asked to continue with a delete. */
 export class HarnessCloseFailedError extends Error {
   constructor(
     readonly key: string,
@@ -56,109 +65,179 @@ export class HarnessCloseFailedError extends Error {
   }
 }
 
-/**
- * Owns the open Harnesses. One instance per Electron main process.
- *
- * Not a singleton export: `index.ts` constructs it and passes it to the IPC layer,
- * so tests can build their own without global state leaking between cases.
- */
-export class SessionHarnessManager {
-  /** Session key → open handle. Presence is the double-open guard. */
-  readonly #open = new Map<string, Handle>();
+export interface HarnessManagerOptions {
+  /**
+   * Opens the real Harness for a storage path. Injected so this module holds no
+   * static Pi Durable reference and tests can substitute a fake that simulates
+   * overlap, slow closes and failures.
+   */
+  readonly createHarness: (
+    storagePath: string,
+  ) => Promise<{ harness: HarnessLike; detachLog: () => void }>;
+}
 
-  constructor(private readonly paths: AppPaths) {}
+/** Read an entry's state without letting the caller's narrowing become stale. */
+function currentState(entry: Entry): HarnessState {
+  return entry.state;
+}
+
+export class SessionHarnessManager {
+  /** Session key → entry. Presence of ANY state is the guard. */
+  readonly #entries = new Map<string, Entry>();
+
+  constructor(
+    private readonly paths: AppPaths,
+    private readonly options: HarnessManagerOptions,
+  ) {}
 
   #key(subjectId: string, sessionId: string): string {
     return `${subjectId}/${sessionId}`;
   }
 
-  /** Storage file for a session. Inside the session dir, so deletion takes it. */
-  #storagePath(subjectId: string, sessionId: string): string {
+  /** Storage file for a session, inside its folder so deletion takes it. */
+  storagePath(subjectId: string, sessionId: string): string {
     return join(sessionDir(this.paths, subjectId, sessionId), "session.sqlite");
   }
 
-  isOpen(subjectId: string, sessionId: string): boolean {
-    return this.#open.has(this.#key(subjectId, sessionId));
+  /** Live-or-opening handle count. Used by leak/cycle checks. */
+  get size(): number {
+    return this.#entries.size;
   }
 
-  /** Number of live handles. Used by the leak/cycle checks. */
-  get size(): number {
-    return this.#open.size;
+  /** State of a session's handle, or `undefined` when there is none at all. */
+  stateOf(subjectId: string, sessionId: string): HarnessState | undefined {
+    return this.#entries.get(this.#key(subjectId, sessionId))?.state;
   }
 
   /**
-   * Open the Harness for a session.
+   * Open (or join) the Harness for a session.
    *
-   * `createHarness` is injected rather than imported so this module never holds a
-   * static Pi Durable reference and so tests can substitute a fake. The caller
-   * supplies `onReport` wiring (toast + log) and the registry.
+   * Contract §16b: a duplicate in-process open **returns the existing handle**
+   * rather than throwing. Concurrent callers all await the same `ready` promise,
+   * so the factory runs exactly once per session.
    */
-  async open(
-    subjectId: string,
-    sessionId: string,
-    createHarness: (storagePath: string) => Promise<{ harness: HarnessLike; detachLog: () => void }>,
-    context: Context,
-  ): Promise<HarnessLike> {
+  async open(subjectId: string, sessionId: string, context: Context): Promise<HarnessLike> {
     const key = this.#key(subjectId, sessionId);
+    const existing = this.#entries.get(key);
 
-    const existing = this.#open.get(key);
     if (existing) {
-      log.error("analysis.harness.already_open", `storage already open for ${key}`, undefined, {
-        sessionId,
-      });
-      throw new HarnessAlreadyOpenError(key);
+      if (existing.state === "closing" || existing.state === "failed") {
+        // Reusing a closing or failed handle would resurface the very race this
+        // guard exists to prevent. Re-open only after it has fully gone.
+        throw new HarnessAlreadyOpenError(key);
+      }
+      log.info("analysis.harness.joined", "joined an existing session harness", { sessionId });
+      return existing.ready;
     }
 
-    const storagePath = this.#storagePath(subjectId, sessionId);
-    const { harness, detachLog } = await createHarness(storagePath);
+    const storagePath = this.storagePath(subjectId, sessionId);
 
-    // `resume()` before work is expected to run (contract §19.2 assertion 2).
-    harness.resume();
+    // Register BEFORE any await: this is the whole point of the fix.
+    const entry: Entry = {
+      key,
+      state: "opening",
+      ready: Promise.resolve(undefined as unknown as HarnessLike),
+      detachLog: () => {},
+    };
 
-    this.#open.set(key, { key, harness, closeLog: detachLog });
-    log.info("analysis.harness.open", "session harness opened", { sessionId });
-    return harness;
+    const ready = (async () => {
+      const { harness, detachLog } = await this.options.createHarness(storagePath);
+      entry.harness = harness;
+      entry.detachLog = detachLog;
+      entry.state = "open";
+      // `resume()` before work is expected to run (contract §19.2 assertion 2).
+      harness.resume();
+      log.info("analysis.harness.open", "session harness opened", { sessionId });
+      return harness;
+    })();
+
+    entry.ready = ready;
+    this.#entries.set(key, entry);
+
+    try {
+      return await ready;
+    } catch (error) {
+      // A failed open must not leave a phantom guard entry behind.
+      if (this.#entries.get(key) === entry) this.#entries.delete(key);
+      entry.detachLog();
+      throw error;
+    }
   }
 
   /**
-   * Close a session's Harness. Idempotent: closing an unopened session is a no-op,
-   * so session-switch code can call it unconditionally.
+   * Close a session's Harness.
+   *
+   * The entry stays in the map with state `closing` until `close()` settles, so an
+   * overlapping `closeForDeletion` can never conclude the handle is gone early.
+   * Idempotent for a session that was never opened.
    */
   async close(subjectId: string, sessionId: string, context: Context): Promise<void> {
     const key = this.#key(subjectId, sessionId);
-    const handle = this.#open.get(key);
-    if (!handle) return;
+    const entry = this.#entries.get(key);
+    if (!entry) return;
 
-    this.#open.delete(key);
+    // A close that already failed keeps failing loudly on a second attempt.
+    if (entry.state === "failed") throw new HarnessCloseFailedError(key, entry.closeError);
+    if (entry.state === "closing") {
+      // Another close is in flight: wait for it, then report its outcome. The
+      // state is re-read through a widening cast because TypeScript cannot see
+      // that the awaited close may have mutated `entry.state` to "failed".
+      await entry.ready.catch(() => undefined);
+      // The awaited close may have mutated the entry to "failed". Reading it
+      // through a function defeats TypeScript's narrowing of the literal above,
+      // which is what makes the re-check honest rather than dead code.
+      if (currentState(entry) === "failed") {
+        throw new HarnessCloseFailedError(key, entry.closeError);
+      }
+      return;
+    }
+
+    let harness: HarnessLike;
     try {
-      await handle.harness.close(context);
+      harness = await entry.ready;
+    } catch (error) {
+      // Opening failed; nothing to close, drop the entry.
+      this.#entries.delete(key);
+      entry.detachLog();
+      throw error;
+    }
+
+    entry.state = "closing";
+    try {
+      await harness.close(context);
+      this.#entries.delete(key);
       log.info("analysis.harness.close", "session harness closed", { sessionId });
     } catch (error) {
+      // Keep the entry, marked failed, so a second delete check refuses again.
+      entry.state = "failed";
+      entry.closeError = error;
       log.error("analysis.harness.close_failed", `close() failed for ${key}`, error, { sessionId });
       throw new HarnessCloseFailedError(key, error);
     } finally {
-      handle.closeLog();
+      entry.detachLog();
     }
   }
 
   /**
-   * Close a Harness **before** a delete, and refuse to continue if it failed.
+   * Close before a delete, refusing to continue when the handle may still be live.
    *
-   * Returns normally only when the storage is provably closed. The caller must not
-   * unlink the session folder otherwise (contract §16b: same EBUSY hazard as
-   * Phase 2's PDF handles).
+   * Only returns normally when the storage is provably closed. Repeat calls after a
+   * failed close keep throwing (contract §16b: never swallow a failed close).
    */
   async closeForDeletion(subjectId: string, sessionId: string, context: Context): Promise<void> {
     const key = this.#key(subjectId, sessionId);
-    if (!this.#open.has(key)) return; // never opened → nothing holds the file
+    if (!this.#entries.has(key)) return; // never opened → nothing holds the file
     await this.close(subjectId, sessionId, context);
-    if (this.#open.has(key)) throw new HarnessCloseFailedError(key, undefined);
+    // After `close()` resolves without throwing the entry is gone; if it somehow
+    // is not, treat that as a live handle rather than deleting under it.
+    const remaining = this.#entries.get(key);
+    if (remaining) throw new HarnessCloseFailedError(key, remaining.closeError);
   }
 
-  /** Close every Harness belonging to a subject. Used on subject delete/switch. */
+  /** Close every Harness belonging to a subject. */
   async closeForSubject(subjectId: string, context: Context): Promise<void> {
     const prefix = `${subjectId}/`;
-    const ids = [...this.#open.keys()]
+    const ids = [...this.#entries.keys()]
       .filter((key) => key.startsWith(prefix))
       .map((key) => key.slice(prefix.length));
     for (const sessionId of ids) await this.close(subjectId, sessionId, context);
@@ -166,8 +245,7 @@ export class SessionHarnessManager {
 
   /** Close everything. Used on app quit. */
   async closeAll(context: Context): Promise<void> {
-    const entries = [...this.#open.keys()];
-    for (const key of entries) {
+    for (const key of [...this.#entries.keys()]) {
       const [subjectId, sessionId] = key.split("/");
       if (subjectId && sessionId) await this.close(subjectId, sessionId, context);
     }
@@ -175,11 +253,10 @@ export class SessionHarnessManager {
 }
 
 /**
- * Convenience wrapper that opens a real Durable Harness with the standard wiring.
+ * Open a real Durable Harness with the standard wiring.
  *
- * Kept here (not in `index.ts`) so both the product path and tests share one
- * definition of "a session Harness". `loadDurable()` remains the only import
- * boundary.
+ * Kept here so the product path and the tests share one definition of "a session
+ * Harness". `loadDurable()` remains the only import boundary.
  */
 export async function createRealHarness(
   storagePath: string,
@@ -187,27 +264,22 @@ export async function createRealHarness(
     readonly models: unknown;
     readonly registry: unknown;
     readonly onReport: (report: { kind: string; error: unknown }) => void;
+    readonly detachLog?: () => void;
   },
   context: Context,
 ): Promise<{ harness: HarnessLike; detachLog: () => void }> {
   const durable = await loadDurable();
-  const storage = await (
-    durable.openNodeSqliteStorage as (p: string) => Promise<unknown>
-  )(storagePath);
+  const storage = await (durable.openNodeSqliteStorage as (p: string) => Promise<unknown>)(
+    storagePath,
+  );
 
   const harness = await (
-    durable.Harness as {
-      open: (s: unknown, o: unknown, c: Context) => Promise<HarnessLike>;
-    }
+    durable.Harness as { open: (s: unknown, o: unknown, c: Context) => Promise<HarnessLike> }
   ).open(
     storage,
-    {
-      models: options.models,
-      registry: options.registry,
-      onReport: options.onReport,
-    },
+    { models: options.models, registry: options.registry, onReport: options.onReport },
     context,
   );
 
-  return { harness, detachLog: () => {} };
+  return { harness, detachLog: options.detachLog ?? (() => {}) };
 }

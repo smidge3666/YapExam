@@ -4,10 +4,17 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { appPaths } from "../paths.js";
 import { log } from "../logger.js";
-import { agentLogPath, openSessionLog } from "./session-log.js";
+import {
+  agentLogPath,
+  APPROVED_LOG_FIELDS,
+  FORBIDDEN_LOG_FIELDS,
+  openSessionLog,
+  projectLogContext,
+} from "./session-log.js";
 
 const SUBJECT = "0123456789abcdef0123456789abcdef";
-const SESSION = "fedcba9876543210fedcba9876543210";
+const SESSION_A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const SESSION_B = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
 async function readLines(path: string): Promise<Record<string, unknown>[]> {
   const text = await readFile(path, "utf8");
@@ -17,103 +24,220 @@ async function readLines(path: string): Promise<Record<string, unknown>[]> {
     .map((line) => JSON.parse(line) as Record<string, unknown>);
 }
 
-describe("agent-log.jsonl — path (decisions §20.1)", () => {
-  it("derives the path inside the session folder via paths.ts", () => {
+async function freshPaths() {
+  return appPaths(join(await mkdtemp(join(tmpdir(), "spm-log-")), "ud"));
+}
+
+describe("path — derived through paths.ts so assertId covers it (§20.1)", () => {
+  it("is inside the session folder", () => {
     const paths = appPaths("/tmp/ud");
-    expect(agentLogPath(paths, SUBJECT, SESSION)).toBe(
-      join("/tmp/ud", "subjects", SUBJECT, "sessions", SESSION, "agent-log.jsonl"),
+    expect(agentLogPath(paths, SUBJECT, SESSION_A)).toBe(
+      join("/tmp/ud", "subjects", SUBJECT, "sessions", SESSION_A, "agent-log.jsonl"),
     );
   });
 
-  it("rejects a path-traversal session id (inherited assertId guard)", () => {
+  it("rejects a traversal session id", () => {
     const paths = appPaths("/tmp/ud");
     expect(() => agentLogPath(paths, SUBJECT, "../../etc")).toThrow(/Invalid/);
   });
 });
 
-describe("openSessionLog — records are written, redacted, and detachable", () => {
-  it("writes a JSONL line and detaches on close", async () => {
-    const paths = appPaths(join(await mkdtemp(join(tmpdir(), "spm-log-")), "ud"));
-    const handle = await openSessionLog(paths, SUBJECT, SESSION);
-
-    log.info("analysis.task.start", "page task start", {
-      sessionId: SESSION,
+describe("projectLogContext — the allowlist is the privacy boundary (finding 2)", () => {
+  it("keeps approved identity and timing fields", () => {
+    const out = projectLogContext({
+      sessionId: SESSION_A,
       pageKey: "q:07",
-      imageCount: 1,
+      ms: 45475,
       imageBytes: 742113,
       model: "asai/gpt-6.1-sol",
-      thinking: "medium",
+      promptHash: "a1b2",
     });
+    expect(out).toEqual({
+      sessionId: SESSION_A,
+      pageKey: "q:07",
+      ms: 45475,
+      imageBytes: 742113,
+      model: "asai/gpt-6.1-sol",
+      promptHash: "a1b2",
+    });
+  });
 
-    const path = agentLogPath(paths, SUBJECT, SESSION);
-    const lines = await readLines(path);
+  it("DROPS every forbidden field even when a caller passes it", () => {
+    const context: Record<string, unknown> = { sessionId: SESSION_A, pageKey: "q:07" };
+    for (const field of FORBIDDEN_LOG_FIELDS) context[field] = "sensitive-value";
 
-    const start = lines.find((l) => l["scope"] === "analysis.task.start");
-    expect(start).toBeDefined();
-    expect(start!["ts"]).toMatch(/^\d{4}-\d{2}-\d{2}T/);
-    const context = start!["context"] as Record<string, unknown>;
-    expect(context["pageKey"]).toBe("q:07");
-    expect(context["imageBytes"]).toBe(742113);
+    const out = projectLogContext(context) ?? {};
+    for (const field of FORBIDDEN_LOG_FIELDS) {
+      expect(out).not.toHaveProperty(field);
+    }
+    // The allowed identity survived, so the log still says which page it was.
+    expect(out["pageKey"]).toBe("q:07");
+  });
+
+  it("keeps only approved nested usage fields", () => {
+    const out = projectLogContext({
+      sessionId: SESSION_A,
+      usage: { inputTokens: 1, outputTokens: 2, reasoningTokens: 3, cost: null, rawBody: "x" },
+    });
+    expect(out?.["usage"]).toEqual({
+      inputTokens: 1,
+      outputTokens: 2,
+      reasoningTokens: 3,
+      cost: null,
+    });
+    expect(JSON.stringify(out)).not.toContain("rawBody");
+  });
+
+  it("returns undefined when nothing survives", () => {
+    expect(projectLogContext({ promptText: "secret" })).toBeUndefined();
+    expect(projectLogContext(undefined)).toBeUndefined();
+  });
+
+  it("the approved list and the forbidden list do not overlap", () => {
+    const approved = new Set<string>(APPROVED_LOG_FIELDS);
+    for (const field of FORBIDDEN_LOG_FIELDS) {
+      expect(approved.has(field)).toBe(false);
+    }
+  });
+});
+
+describe("session scoping — two logs stay separate (finding 2)", () => {
+  it("records only its own session's events when both logs are open", async () => {
+    const paths = await freshPaths();
+    const logA = await openSessionLog(paths, SUBJECT, SESSION_A);
+    const logB = await openSessionLog(paths, SUBJECT, SESSION_B);
+
+    log.info("analysis.task.start", "A page", { sessionId: SESSION_A, pageKey: "q:01" });
+    log.info("analysis.task.start", "B page", { sessionId: SESSION_B, pageKey: "q:02" });
+
+    await Promise.all([logA.flush(), logB.flush()]);
+
+    const a = await readLines(logA.path);
+    const b = await readLines(logB.path);
+
+    const aPages = a.map((l) => (l["context"] as Record<string, unknown>)?.["pageKey"]);
+    const bPages = b.map((l) => (l["context"] as Record<string, unknown>)?.["pageKey"]);
+
+    expect(aPages).toContain("q:01");
+    expect(aPages).not.toContain("q:02");
+    expect(bPages).toContain("q:02");
+    expect(bPages).not.toContain("q:01");
+
+    logA.close();
+    logB.close();
+  });
+
+  it("an app-level record with no sessionId reaches neither log", async () => {
+    const paths = await freshPaths();
+    const logA = await openSessionLog(paths, SUBJECT, SESSION_A);
+    log.info("app.startup", "no session here", { something: 1 });
+    await logA.flush();
+    const a = await readLines(logA.path);
+    expect(a.some((l) => l["scope"] === "app.startup")).toBe(false);
+    logA.close();
+  });
+
+  it("forbidden fields never reach either log even when logged to both", async () => {
+    const paths = await freshPaths();
+    const logA = await openSessionLog(paths, SUBJECT, SESSION_A);
+    const logB = await openSessionLog(paths, SUBJECT, SESSION_B);
+
+    for (const sessionId of [SESSION_A, SESSION_B]) {
+      log.info("analysis.task.start", "leaky", {
+        sessionId,
+        pageKey: "q:09",
+        promptText: "FULL PROMPT TEXT SHOULD NOT APPEAR",
+        imageBase64: "BASE64IMAGEDATA",
+        rawResponse: "RAW MODEL OUTPUT",
+        reasoningText: "CHAIN OF THOUGHT",
+      });
+    }
+    await Promise.all([logA.flush(), logB.flush()]);
+
+    for (const path of [logA.path, logB.path]) {
+      const text = await readFile(path, "utf8");
+      for (const needle of [
+        "FULL PROMPT TEXT",
+        "BASE64IMAGEDATA",
+        "RAW MODEL OUTPUT",
+        "CHAIN OF THOUGHT",
+      ]) {
+        expect(text).not.toContain(needle);
+      }
+      // The approved identity is present, proving the record was not simply dropped.
+      expect(text).toContain("q:09");
+    }
+
+    logA.close();
+    logB.close();
+  });
+});
+
+describe("redaction still applies on top of projection (rules 13/16)", () => {
+  it("a secret in an approved field is still scrubbed by the existing redactor", async () => {
+    const paths = await freshPaths();
+    const handle = await openSessionLog(paths, SUBJECT, SESSION_A);
+    // `model` is approved, so it is written — and the redactor must still catch a
+    // key-shaped value there without the allowlist being weakened.
+    log.info("analysis.task.start", "secret in an approved field", {
+      sessionId: SESSION_A,
+      model: "sk-abcdefghijklmnopqrstuvwxyz",
+    });
+    await handle.flush();
+    const text = await readFile(handle.path, "utf8");
+    expect(text).not.toContain("sk-abcdefghijklmnopqrstuvwxyz");
+    expect(text).toContain("[REDACTED]");
+    handle.close();
+  });
+});
+
+describe("close / reopen / flush behaviour", () => {
+  it("after close, further events do not reach the file", async () => {
+    const paths = await freshPaths();
+    const handle = await openSessionLog(paths, SUBJECT, SESSION_A);
+    log.info("analysis.task.start", "before close", { sessionId: SESSION_A, pageKey: "q:01" });
+    await handle.flush();
+    const before = (await readLines(handle.path)).length;
 
     handle.close();
-
-    // After close, further lines do not reach this session's file.
-    const before = (await readLines(path)).length;
-    log.info("analysis.task.start", "after close", { pageKey: "q:08" });
-    const after = (await readLines(path)).length;
+    log.info("analysis.task.start", "after close", { sessionId: SESSION_A, pageKey: "q:02" });
+    const after = (await readLines(handle.path)).length;
     expect(after).toBe(before);
   });
 
-  it("redacts a credential even if a caller passes one (rules 13/16)", async () => {
-    const paths = appPaths(join(await mkdtemp(join(tmpdir(), "spm-log-")), "ud"));
-    const handle = await openSessionLog(paths, SUBJECT, SESSION);
-
-    log.info("analysis.task.start", "leaky caller", {
-      apiKey: "sk-abcdefghijklmnop",
-      authorization: "Bearer supersecrettoken123",
-      model: "asai/gpt-6.1-sol",
-    });
-
-    const path = agentLogPath(paths, SUBJECT, SESSION);
-    const text = await readFile(path, "utf8");
+  it("flush() guarantees queued writes are on disk before it resolves", async () => {
+    const paths = await freshPaths();
+    const handle = await openSessionLog(paths, SUBJECT, SESSION_A);
+    for (let i = 0; i < 25; i += 1) {
+      log.info("analysis.task.commit", `page ${i}`, { sessionId: SESSION_A, pageKey: `q:${i}` });
+    }
+    await handle.flush();
+    // Everything logged before flush must be present when flush resolves.
+    const lines = await readLines(handle.path);
+    const attached = lines.filter((l) => l["scope"] === "analysis.log.attached").length;
+    const commits = lines.filter((l) => l["scope"] === "analysis.task.commit").length;
+    expect(attached).toBe(1);
+    expect(commits).toBe(25);
     handle.close();
-
-    expect(text).not.toContain("sk-abcdefghijklmnop");
-    expect(text).not.toContain("supersecrettoken123");
-    expect(text).toContain("[REDACTED]");
-    // The non-secret field survives, so the log stays useful.
-    expect(text).toContain("asai/gpt-6.1-sol");
   });
 
-  it("records identity and timing but never prompt/image/raw-output fields", async () => {
-    const paths = appPaths(join(await mkdtemp(join(tmpdir(), "spm-log-")), "ud"));
-    const handle = await openSessionLog(paths, SUBJECT, SESSION);
+  it("reopening appends rather than truncating", async () => {
+    const paths = await freshPaths();
+    const first = await openSessionLog(paths, SUBJECT, SESSION_A);
+    log.info("analysis.run.stop", "stop", { sessionId: SESSION_A, runId: "r-1" });
+    await first.flush();
+    first.close();
+    const afterFirst = (await readLines(first.path)).length;
 
-    log.info("analysis.task.commit", "page committed", {
-      sessionId: SESSION,
-      runId: "r-3",
-      pageKey: "q:07",
-      ms: 45475,
-      promptHash: "a1b2c3",
-      promptSource: "bundled",
-      usage: { inputTokens: 6898, outputTokens: 1305, reasoningTokens: 412, cost: null },
-      status: "committed",
-    });
+    const second = await openSessionLog(paths, SUBJECT, SESSION_A);
+    log.info("analysis.run.resume", "resume", { sessionId: SESSION_A, runId: "r-1" });
+    await second.flush();
+    second.close();
 
-    const path = agentLogPath(paths, SUBJECT, SESSION);
-    const lines = await readLines(path);
-    handle.close();
-
-    const commit = lines.find((l) => l["scope"] === "analysis.task.commit");
-    const context = commit!["context"] as Record<string, unknown>;
-    expect(context["promptHash"]).toBe("a1b2c3");
-    expect(context["ms"]).toBe(45475);
-    const usage = context["usage"] as Record<string, unknown>;
-    expect(usage["cost"]).toBeNull();
-    // No forbidden field names anywhere in the record.
-    const serialised = JSON.stringify(commit);
-    for (const forbidden of ["promptText", "imageBase64", "rawResponse", "reasoningText"]) {
-      expect(serialised).not.toContain(forbidden);
-    }
+    const total = (await readLines(first.path)).length;
+    expect(total).toBeGreaterThan(afterFirst);
+    const scopes = (await readLines(first.path)).map((l) => l["scope"]);
+    expect(scopes).toContain("analysis.run.stop");
+    expect(scopes).toContain("analysis.run.resume");
   });
 });

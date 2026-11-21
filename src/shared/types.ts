@@ -203,16 +203,34 @@ export interface SubjectSettings {
   /**
    * Per-subject role overrides (decisions §7, contract §14).
    *
-   * Effective model for a role = the subject's override if set, else the global
-   * assignment. `undefined`/absent means "use global (default)"; the UI's
-   * "Use global (default)" control **clears** the key — it never copies the
-   * global value into the override.
+   * Effective model for a role = `overrides[role]?.model ?? global[role].model ?? null`.
+   * `null` means **unassigned** — there is no default model (spec §22.12).
    *
-   * There is no default model anywhere (spec §22.12): an unassigned role stays a
-   * visible gap rather than falling back to a built-in choice.
+   * The other three fields are **nullable so they can inherit field by field**: an
+   * override that sets only the model keeps the global thinking level, temperature
+   * and output limit (contract §14). Overriding a model must not silently drop the
+   * global thinking setting.
+   *
+   * The store normalises `{ model: null }` to "override absent", so a subject file
+   * never holds two representations of "use global" (contract §14, decision §7).
    */
-  readonly roleOverrides: Partial<Record<Role, RoleRouting>>;
+  readonly roleOverrides: Partial<Record<Role, RoleOverride>>;
 }
+
+/**
+ * One subject-level role override (contract §14).
+ *
+ * `model: null` is the wire form of "Use global (default)" and is normalised away
+ * by the store rather than persisted.
+ */
+export type RoleOverride =
+  | { readonly model: null }
+  | {
+      readonly model: ModelRef;
+      readonly thinking: ThinkingSetting | null;
+      readonly temperature: number | null;
+      readonly maxOutputTokens: number | null;
+    };
 
 export interface Subject {
   readonly id: string;

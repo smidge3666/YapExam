@@ -1,173 +1,335 @@
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
-import type { Context } from "@earendil-works/chord/context";
+import { describe, expect, it } from "vitest";
+import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import { appPaths } from "../paths.js";
 import {
-  createRealHarness,
   HarnessAlreadyOpenError,
   HarnessCloseFailedError,
   SessionHarnessManager,
+  type HarnessLike,
 } from "./harness-manager.js";
 
 const SUBJECT = "0123456789abcdef0123456789abcdef";
 const SESSION_A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SESSION_B = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-
-/** A fake context: these tests never touch a real Harness. */
 const ctx = {} as Context;
 
-function fakeFactory(log: { opened: string[]; closed: string[]; resumed: number }) {
-  return async () => ({
-    harness: {
-      resume() {
-        log.resumed += 1;
-      },
-      async close() {
-        log.closed.push("x");
-      },
-    },
-    detachLog: () => {},
-  });
+interface FakeLog {
+  created: number;
+  resumed: number;
+  closed: number;
 }
 
-async function manager(): Promise<SessionHarnessManager> {
-  const paths = appPaths(join(await mkdtemp(join(tmpdir(), "spm-h-")), "ud"));
-  return new SessionHarnessManager(paths);
-}
-
-describe("SessionHarnessManager — one Harness per session (contract §16b, §4A.7)", () => {
-  it("opens a session and resumes before work runs (§19.2 assertion 2)", async () => {
-    const m = await manager();
-    const state = { opened: [], closed: [], resumed: 0 };
-    const harness = await m.open(SUBJECT, SESSION_A, fakeFactory(state), ctx);
-    expect(harness).toBeDefined();
-    expect(state.resumed).toBe(1);
-    expect(m.isOpen(SUBJECT, SESSION_A)).toBe(true);
-    expect(m.size).toBe(1);
-  });
-
-  it("refuses a second simultaneous open of the same session", async () => {
-    const m = await manager();
-    const state = { opened: [], closed: [], resumed: 0 };
-    const factory = fakeFactory(state);
-    await m.open(SUBJECT, SESSION_A, factory, ctx);
-    await expect(m.open(SUBJECT, SESSION_A, factory, ctx)).rejects.toThrow(
-      HarnessAlreadyOpenError,
-    );
-    expect(m.size).toBe(1);
-  });
-
-  it("allows the same session id under a different subject (distinct key)", async () => {
-    const m = await manager();
-    const state = { opened: [], closed: [], resumed: 0 };
-    const factory = fakeFactory(state);
-    const other = "11111111111111111111111111111111";
-    await m.open(SUBJECT, SESSION_A, factory, ctx);
-    await m.open(other, SESSION_A, factory, ctx);
-    expect(m.size).toBe(2);
-  });
-
-  it("opens two different sessions concurrently without collapsing them", async () => {
-    const m = await manager();
-    const state = { opened: [], closed: [], resumed: 0 };
-    const factory = fakeFactory(state);
-    await Promise.all([
-      m.open(SUBJECT, SESSION_A, factory, ctx),
-      m.open(SUBJECT, SESSION_B, factory, ctx),
-    ]);
-    expect(m.size).toBe(2);
-  });
-
-  it("close is idempotent for a session that was never opened", async () => {
-    const m = await manager();
-    await expect(m.close(SUBJECT, SESSION_A, ctx)).resolves.toBeUndefined();
-    expect(m.size).toBe(0);
-  });
-
-  it("close removes the handle and allows reopening", async () => {
-    const m = await manager();
-    const state = { opened: [], closed: [], resumed: 0 };
-    const factory = fakeFactory(state);
-    await m.open(SUBJECT, SESSION_A, factory, ctx);
-    await m.close(SUBJECT, SESSION_A, ctx);
-    expect(m.isOpen(SUBJECT, SESSION_A)).toBe(false);
-    await expect(m.open(SUBJECT, SESSION_A, factory, ctx)).resolves.toBeDefined();
-  });
-
-  it("closeForDeletion closes before the caller deletes", async () => {
-    const m = await manager();
-    const state = { opened: [], closed: [], resumed: 0 };
-    await m.open(SUBJECT, SESSION_A, fakeFactory(state), ctx);
-    await m.closeForDeletion(SUBJECT, SESSION_A, ctx);
-    expect(state.closed).toHaveLength(1);
-    expect(m.isOpen(SUBJECT, SESSION_A)).toBe(false);
-  });
-
-  it("a failed close is surfaced, and closeForDeletion refuses to continue", async () => {
-    const m = await manager();
-    const factory = async () => ({
+/**
+ * A factory whose open and close are *controllable*, so tests can force the exact
+ * interleavings the review asked for instead of hoping for them.
+ */
+function controllable(log: FakeLog, opts: {
+  openGate?: Promise<void>;
+  closeGate?: Promise<void>;
+  closeThrows?: boolean;
+} = {}) {
+  return async (): Promise<{ harness: HarnessLike; detachLog: () => void }> => {
+    log.created += 1;
+    if (opts.openGate) await opts.openGate;
+    return {
       harness: {
-        resume() {},
+        resume() {
+          log.resumed += 1;
+        },
         async close() {
-          throw new Error("EBUSY: resource busy or locked");
+          if (opts.closeGate) await opts.closeGate;
+          if (opts.closeThrows) throw new Error("EBUSY: resource busy or locked");
+          log.closed += 1;
         },
       },
       detachLog: () => {},
+    };
+  };
+}
+
+async function manager(createHarness: (p: string) => Promise<{ harness: HarnessLike; detachLog: () => void }>) {
+  const paths = appPaths(join(await mkdtemp(join(tmpdir(), "spm-hm-")), "ud"));
+  return new SessionHarnessManager(paths, { createHarness });
+}
+
+const freshLog = (): FakeLog => ({ created: 0, resumed: 0, closed: 0 });
+
+describe("overlapping open — the guard holds ACROSS the await (finding 1)", () => {
+  it("two concurrent opens run the factory exactly once and share the handle", async () => {
+    const log = freshLog();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
     });
-    await m.open(SUBJECT, SESSION_A, factory, ctx);
-    await expect(m.closeForDeletion(SUBJECT, SESSION_A, ctx)).rejects.toThrow(
-      HarnessCloseFailedError,
-    );
-  });
+    const m = await manager(controllable(log, { openGate: gate }));
 
-  it("closeForSubject closes only that subject's sessions", async () => {
-    const m = await manager();
-    const state = { opened: [], closed: [], resumed: 0 };
-    const factory = fakeFactory(state);
-    const other = "11111111111111111111111111111111";
-    await m.open(SUBJECT, SESSION_A, factory, ctx);
-    await m.open(SUBJECT, SESSION_B, factory, ctx);
-    await m.open(other, SESSION_A, factory, ctx);
+    // Both calls issued BEFORE either completes — the real race.
+    const first = m.open(SUBJECT, SESSION_A, ctx);
+    const second = m.open(SUBJECT, SESSION_A, ctx);
 
-    await m.closeForSubject(SUBJECT, ctx);
+    release();
+    const [a, b] = await Promise.all([first, second]);
 
-    expect(m.isOpen(SUBJECT, SESSION_A)).toBe(false);
-    expect(m.isOpen(SUBJECT, SESSION_B)).toBe(false);
-    expect(m.isOpen(other, SESSION_A)).toBe(true);
+    // One factory call, one resume, and both callers got the same object.
+    expect(log.created).toBe(1);
+    expect(log.resumed).toBe(1);
+    expect(a).toBe(b);
     expect(m.size).toBe(1);
   });
 
-  it("closeAll returns to zero handles (20-cycle leak shape)", async () => {
-    const m = await manager();
-    const state = { opened: [], closed: [], resumed: 0 };
-    const factory = fakeFactory(state);
-    for (let i = 0; i < 20; i += 1) {
-      const sessionId = i.toString(16).padStart(32, "0");
-      await m.open(SUBJECT, sessionId, factory, ctx);
-      expect(m.size).toBe(1);
-      await m.close(SUBJECT, sessionId, ctx);
-      expect(m.size).toBe(0);
-    }
-    await m.open(SUBJECT, SESSION_A, factory, ctx);
-    await m.closeAll(ctx);
-    expect(m.size).toBe(0);
+  it("a duplicate open returns the existing handle instead of throwing (§16b)", async () => {
+    const log = freshLog();
+    const m = await manager(controllable(log));
+    const first = await m.open(SUBJECT, SESSION_A, ctx);
+    const second = await m.open(SUBJECT, SESSION_A, ctx);
+    expect(second).toBe(first);
+    expect(log.created).toBe(1);
   });
 
-  it("does not hold a handle when createHarness throws", async () => {
-    const m = await manager();
-    const factory = vi.fn(async () => {
+  it("three concurrent opens still create one handle", async () => {
+    const log = freshLog();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const m = await manager(controllable(log, { openGate: gate }));
+    const all = [
+      m.open(SUBJECT, SESSION_A, ctx),
+      m.open(SUBJECT, SESSION_A, ctx),
+      m.open(SUBJECT, SESSION_A, ctx),
+    ];
+    release();
+    await Promise.all(all);
+    expect(log.created).toBe(1);
+  });
+
+  it("refuses to reuse a CLOSING handle rather than reviving a dying one", async () => {
+    const log = freshLog();
+    let releaseClose!: () => void;
+    const closeGate = new Promise<void>((resolve) => {
+      releaseClose = resolve;
+    });
+    const m = await manager(controllable(log, { closeGate }));
+
+    await m.open(SUBJECT, SESSION_A, ctx);
+    const closing = m.close(SUBJECT, SESSION_A, ctx);
+    // `close()` awaits the already-resolved open promise before flipping state, so
+    // let that microtask run; the entry must remain recorded throughout.
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(m.size).toBe(1);
+    expect(m.stateOf(SUBJECT, SESSION_A)).toBe("closing");
+
+    await expect(m.open(SUBJECT, SESSION_A, ctx)).rejects.toThrow(HarnessAlreadyOpenError);
+
+    releaseClose();
+    await closing;
+    expect(m.size).toBe(0);
+    // Only now may it be reopened, with a fresh factory call.
+    await m.open(SUBJECT, SESSION_A, ctx);
+    expect(log.created).toBe(2);
+  });
+
+  it("a failed open leaves no phantom guard entry", async () => {
+    const m = await manager(async () => {
       throw new Error("open failed");
     });
-    await expect(m.open(SUBJECT, SESSION_A, factory, ctx)).rejects.toThrow("open failed");
+    await expect(m.open(SUBJECT, SESSION_A, ctx)).rejects.toThrow("open failed");
     expect(m.size).toBe(0);
-    expect(m.isOpen(SUBJECT, SESSION_A)).toBe(false);
+    expect(m.stateOf(SUBJECT, SESSION_A)).toBeUndefined();
+  });
+
+  it("distinct sessions created concurrently both get handles", async () => {
+    const log = freshLog();
+    const m = await manager(controllable(log));
+    await Promise.all([
+      m.open(SUBJECT, SESSION_A, ctx),
+      m.open(SUBJECT, SESSION_B, ctx),
+    ]);
+    expect(log.created).toBe(2);
+    expect(m.size).toBe(2);
   });
 });
 
-describe("createRealHarness — the load boundary stays in durable.ts", () => {
-  it("is exported and callable (smoke: real Durable wiring exists)", () => {
-    expect(typeof createRealHarness).toBe("function");
+describe("close / delete ordering — a closing handle is still a handle (finding 1)", () => {
+  it("closeForDeletion during an in-flight close does not report success early", async () => {
+    const log = freshLog();
+    let releaseClose!: () => void;
+    const closeGate = new Promise<void>((resolve) => {
+      releaseClose = resolve;
+    });
+    const m = await manager(controllable(log, { closeGate }));
+    await m.open(SUBJECT, SESSION_A, ctx);
+
+    const closing = m.close(SUBJECT, SESSION_A, ctx);
+    const deleting = m.closeForDeletion(SUBJECT, SESSION_A, ctx);
+
+    // The delete check must be blocked, not resolved, while close is in progress.
+    let deleteSettled = false;
+    void deleting.then(
+      () => {
+        deleteSettled = true;
+      },
+      () => {
+        deleteSettled = true;
+      },
+    );
+    await new Promise((r) => setTimeout(r, 30));
+    expect(deleteSettled).toBe(false);
+    expect(m.stateOf(SUBJECT, SESSION_A)).toBe("closing");
+
+    releaseClose();
+    await Promise.all([closing, deleting]);
+    expect(m.size).toBe(0);
   });
+
+  it("after a failed close, closeForDeletion refuses AGAIN on a repeat call", async () => {
+    const log = freshLog();
+    const m = await manager(controllable(log, { closeThrows: true }));
+    await m.open(SUBJECT, SESSION_A, ctx);
+
+    await expect(m.closeForDeletion(SUBJECT, SESSION_A, ctx)).rejects.toThrow(
+      HarnessCloseFailedError,
+    );
+    // The handle stays recorded, so the second check cannot conclude "safe".
+    expect(m.stateOf(SUBJECT, SESSION_A)).toBe("failed");
+    expect(m.size).toBe(1);
+
+    await expect(m.closeForDeletion(SUBJECT, SESSION_A, ctx)).rejects.toThrow(
+      HarnessCloseFailedError,
+    );
+    // A plain close after a failure also keeps failing loudly (§16b).
+    await expect(m.close(SUBJECT, SESSION_A, ctx)).rejects.toThrow(HarnessCloseFailedError);
+    expect(m.size).toBe(1);
+  });
+
+  it("a failed close is never swallowed and the handle is not lost", async () => {
+    const log = freshLog();
+    const m = await manager(controllable(log, { closeThrows: true }));
+    await m.open(SUBJECT, SESSION_A, ctx);
+    await expect(m.close(SUBJECT, SESSION_A, ctx)).rejects.toThrow(HarnessCloseFailedError);
+    expect(m.size).toBe(1);
+  });
+
+  it("closeForDeletion on a never-opened session is a no-op", async () => {
+    const log = freshLog();
+    const m = await manager(controllable(log));
+    await expect(m.closeForDeletion(SUBJECT, SESSION_A, ctx)).resolves.toBeUndefined();
+    expect(log.closed).toBe(0);
+  });
+
+  it("successful closeForDeletion closes exactly once", async () => {
+    const log = freshLog();
+    const m = await manager(controllable(log));
+    await m.open(SUBJECT, SESSION_A, ctx);
+    await m.closeForDeletion(SUBJECT, SESSION_A, ctx);
+    expect(log.closed).toBe(1);
+    expect(m.size).toBe(0);
+  });
+
+  it("closeForSubject closes only that subject", async () => {
+    const log = freshLog();
+    const m = await manager(controllable(log));
+    const other = "11111111111111111111111111111111";
+    await m.open(SUBJECT, SESSION_A, ctx);
+    await m.open(SUBJECT, SESSION_B, ctx);
+    await m.open(other, SESSION_A, ctx);
+
+    await m.closeForSubject(SUBJECT, ctx);
+
+    expect(m.stateOf(SUBJECT, SESSION_A)).toBeUndefined();
+    expect(m.stateOf(SUBJECT, SESSION_B)).toBeUndefined();
+    expect(m.stateOf(other, SESSION_A)).toBe("open");
+    expect(m.size).toBe(1);
+  });
+
+  it("20 open/close cycles return to zero handles", async () => {
+    const log = freshLog();
+    const m = await manager(controllable(log));
+    for (let i = 0; i < 20; i += 1) {
+      const sessionId = i.toString(16).padStart(32, "0");
+      await m.open(SUBJECT, sessionId, ctx);
+      expect(m.size).toBe(1);
+      await m.closeForDeletion(SUBJECT, sessionId, ctx);
+      expect(m.size).toBe(0);
+    }
+    expect(log.created).toBe(20);
+    expect(log.closed).toBe(20);
+  });
+
+  it("closeAll clears everything", async () => {
+    const log = freshLog();
+    const m = await manager(controllable(log));
+    await m.open(SUBJECT, SESSION_A, ctx);
+    await m.open(SUBJECT, SESSION_B, ctx);
+    await m.closeAll(ctx);
+    expect(m.size).toBe(0);
+  });
+});
+
+describe("real SQLite — open and close through a real Durable Harness", () => {
+  it("opens a real session.sqlite, then closes it and removes the folder", async () => {
+    const root = await mkdtemp(join(tmpdir(), "spm-hm-real-"));
+    const paths = appPaths(join(root, "ud"));
+    const { createRealHarness } = await import("./harness-manager.js");
+    const { createRegistry } = await import("@earendil-works/pi-durable");
+
+    const m = new SessionHarnessManager(paths, {
+      createHarness: (storagePath) =>
+        createRealHarness(
+          storagePath,
+          {
+            models: () => ({}) as never,
+            registry: createRegistry(),
+            onReport: () => {},
+          },
+          BACKGROUND_CONTEXT,
+        ),
+    });
+
+    const storagePath = m.storagePath(SUBJECT, SESSION_A);
+
+    await m.open(SUBJECT, SESSION_A, BACKGROUND_CONTEXT);
+    expect(m.stateOf(SUBJECT, SESSION_A)).toBe("open");
+    // The SQLite file really exists on disk.
+    const info = await stat(storagePath);
+    expect(info.isFile()).toBe(true);
+
+    await m.closeForDeletion(SUBJECT, SESSION_A, BACKGROUND_CONTEXT);
+    expect(m.size).toBe(0);
+
+    // With the handle released, removing the session directory must not EBUSY.
+    const dir = join(paths.subjectsDir, SUBJECT, "sessions", SESSION_A);
+    await expect(rm(dir, { recursive: true, force: true })).resolves.toBeUndefined();
+    await rm(root, { recursive: true, force: true });
+  }, 30_000);
+
+  it("two real handles for different sessions coexist and both close", async () => {
+    const root = await mkdtemp(join(tmpdir(), "spm-hm-real2-"));
+    const paths = appPaths(join(root, "ud"));
+    const { createRealHarness } = await import("./harness-manager.js");
+    const { createRegistry } = await import("@earendil-works/pi-durable");
+
+    const m = new SessionHarnessManager(paths, {
+      createHarness: (storagePath) =>
+        createRealHarness(
+          storagePath,
+          { models: () => ({}) as never, registry: createRegistry(), onReport: () => {} },
+          BACKGROUND_CONTEXT,
+        ),
+    });
+
+    await Promise.all([
+      m.open(SUBJECT, SESSION_A, BACKGROUND_CONTEXT),
+      m.open(SUBJECT, SESSION_B, BACKGROUND_CONTEXT),
+    ]);
+    expect(m.size).toBe(2);
+
+    await m.closeAll(BACKGROUND_CONTEXT);
+    expect(m.size).toBe(0);
+    await rm(root, { recursive: true, force: true });
+  }, 30_000);
 });

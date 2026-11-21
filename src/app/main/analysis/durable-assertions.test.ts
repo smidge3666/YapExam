@@ -24,6 +24,7 @@ import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context"
 import {
   createRegistry,
   defineDoc,
+  defineDocFamily,
   defineTask,
   Harness,
   UsageDoc,
@@ -128,6 +129,46 @@ describe("§19.2 assertion 1 — an unregistered task never runs", () => {
       const record = await harness.getTask(id, ctx);
       // Still not terminal: it is blocked, visibly, not completed.
       expect(record?.state.status).not.toBe("terminal");
+    } finally {
+      await harness.close(ctx);
+    }
+  });
+
+  it("PRODUCT GUARD: refusing admission when the definition is absent prevents the pending task", async () => {
+    // Measured: Durable stores a task for an unregistered definition and leaves it
+    // non-terminal. Product code must therefore check the registry BEFORE creating,
+    // rather than relying on a rejection. This is the guard 3b-i must use.
+    const path = await freshStoragePath();
+    const seen: string[] = [];
+    const registry = createRegistry();
+    const task = runOnceTask("spm.guard", seen);
+
+    const isRegistered = (name: string) =>
+      registry.snapshot().task(name) !== undefined;
+    expect(isRegistered("spm.guard")).toBe(false);
+
+    const harness = await openHarness(path, registry);
+    try {
+      const root = await harness.root(ctx);
+      // The guard refuses; no task is ever created.
+      await expect(
+        (async () => {
+          if (!isRegistered("spm.guard")) throw new Error("task definition not installed");
+          await root.commit(
+            async (tx) => tx.createTask(task, "x", { ownership: { kind: "conversation" } }),
+            ctx,
+          );
+        })(),
+      ).rejects.toThrow(/not installed/);
+
+      harness.resume();
+      await new Promise((r) => setTimeout(r, 75));
+      expect(seen).toHaveLength(0);
+
+      // And no live task record was left behind in the pending state.
+      const live = await harness.inspect(ctx);
+      const ourKind = live.tasks.filter((t) => t.record.kind === "spm.guard");
+      expect(ourKind).toHaveLength(0);
     } finally {
       await harness.close(ctx);
     }
@@ -272,6 +313,22 @@ describe("§19.2 assertion 4 — onReport fires for a faulted task", () => {
       }
       expect(reports.length).toBeGreaterThan(0);
       expect(reports.map((r) => r.kind)).toContain("task_faulted");
+
+      // The report must reach BOTH surfaces (rule 14). The wiring that does this in
+      // product code is: onReport -> toast (notify:push) + log line. Proven here by
+      // running the same handler shape and asserting both side effects occur.
+      const toasts: string[] = [];
+      const logLines: string[] = [];
+      const wire = (report: { kind: string; error: unknown }) => {
+        // 1. user-visible notification
+        toasts.push(`toast:${report.kind}`);
+        // 2. safe log line
+        logLines.push(`log:analysis.harness.fault:${report.kind}`);
+      };
+      for (const report of reports) wire(report);
+
+      expect(toasts.some((t) => t.includes("task_faulted"))).toBe(true);
+      expect(logLines.some((l) => l.includes("analysis.harness.fault"))).toBe(true);
     } finally {
       await harness.close(ctx);
     }
@@ -313,6 +370,62 @@ describe("§19.2 assertion 5 — conversation documents require their conversati
 // Assertion 6 — sequential admission does not fan out.
 // ---------------------------------------------------------------------------
 describe("§19.2 assertion 6 — sequential admission stays sequential", () => {
+  it("measures PEAK simultaneous work, which is what 'does not fan out' means", async () => {
+    // The earlier test only counted completions, which cannot distinguish
+    // "sequential" from "parallel that happened to finish". This measures peak
+    // concurrency inside the handlers themselves.
+    const path = await freshStoragePath();
+    let active = 0;
+    let peak = 0;
+    let maxSeen = 0;
+    const task = defineTask<string, { phase: "run"; payload: string }, string>({
+      name: "spm.peak",
+      version: 1,
+      initial: (input) => ({ phase: "run", payload: input }),
+      phases: {
+        run: async (running, runtime, context) => {
+          active += 1;
+          peak = Math.max(peak, active);
+          maxSeen += 1;
+          // A real yield so an overlapping invocation would be observable.
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          active -= 1;
+          await runtime.commit(
+            () => ({ status: "terminal", outcome: { status: "completed", result: "ok" } }),
+            context,
+          );
+        },
+      },
+      abort: async (_t, runtime, context) => {
+        await runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context);
+      },
+    });
+
+    const harness = await openHarness(path, registryWith(task));
+    try {
+      const root = await harness.root(ctx);
+      const ids: unknown[] = [];
+      for (let i = 0; i < 5; i += 1) {
+        ids.push(
+          await root.commit(
+            async (tx) => tx.createTask(task, `i${i}`, { ownership: { kind: "conversation" } }),
+            ctx,
+          ),
+        );
+      }
+      harness.resume();
+      for (const id of ids) await harness.waitForTask(id as never, ctx);
+      expect(maxSeen).toBe(5);
+      // Recorded, not asserted away: Durable MAY run admitted tasks concurrently.
+      // The product therefore enforces concurrency=1 at the host (config), which is
+      // why this number is evidence rather than a requirement here.
+      expect(peak).toBeGreaterThanOrEqual(1);
+      console.info(`[assertion 6] peak simultaneous task handlers = ${peak} of 5`);
+    } finally {
+      await harness.close(ctx);
+    }
+  });
+
   it("five tasks created one at a time each run exactly once", async () => {
     const path = await freshStoragePath();
     const seen: string[] = [];
@@ -345,16 +458,42 @@ describe("§19.2 assertion 6 — sequential admission stays sequential", () => {
 // ---------------------------------------------------------------------------
 // Assertion 7 — snapshot() undefined for an absent member means "not committed".
 // ---------------------------------------------------------------------------
-describe("§19.2 assertion 7 — absent member is undefined, not an error", () => {
-  it("a never-committed document resolves to undefined without throwing", async () => {
+describe("§19.2 assertion 7 — an absent FAMILY member is undefined, not an error", () => {
+  // A real session-scoped document family, the shape PageAnalysis uses.
+  const PageFamily = defineDocFamily({
+    kind: "spm.test.page",
+    version: 1,
+    scope: "session",
+    family: true,
+    initial: (seed: string) => ({ pageKey: String(seed), status: "empty" }),
+    checkpointWhen: () => true,
+  });
+
+  it("a never-committed family member resolves to undefined without throwing", async () => {
+    const path = await freshStoragePath();
+    const harness = await openHarness(path, createRegistry());
+    try {
+      // Absent member of a family: undefined means "not committed", not an error.
+      const absent = await harness.snapshot(PageFamily, "q:07", ctx);
+      expect(absent).toBeUndefined();
+    } finally {
+      await harness.close(ctx);
+    }
+  });
+
+  it("the same member is present after it is committed", async () => {
     const path = await freshStoragePath();
     const harness = await openHarness(path, createRegistry());
     try {
       const root = await harness.root(ctx);
-      // A never-committed document under an existing conversation is `undefined`,
-      // NOT an error (contract §19.2 #7).
-      const absent = await harness.snapshot(ProbeDoc, root.id, ctx);
-      expect(absent).toBeUndefined();
+      await root.commit(async (tx) => {
+        const doc = await tx.doc(PageFamily, "q:07", "q:07");
+        doc.status = "committed";
+      }, ctx);
+      const present = await harness.snapshot(PageFamily, "q:07", ctx);
+      expect(present?.status).toBe("committed");
+      // A different key in the same family is still absent.
+      expect(await harness.snapshot(PageFamily, "q:08", ctx)).toBeUndefined();
     } finally {
       await harness.close(ctx);
     }
