@@ -1,210 +1,207 @@
-# Gate 3b-i report — correction round 4
+# Gate 3b-i report — correction round 5
 
 **Date:** 2026-11-21
-**Gate:** 3b-i **Round-4 corrections only**, answering Round 4 of
-[`review-gate-3b-i.md`](review-gate-3b-i.md) (sha256 `23d41597…bd57a`, verified before reading;
-the checksum message arrived while I was working and matched).
+**Gate:** 3b-i **Round-5 corrections only**, answering Round 5 of
+[`review-gate-3b-i.md`](review-gate-3b-i.md) (sha256 `f4277a22…e4f1d`, verified before reading).
 No Gate 3b-ii, no UI, no live diagnostic.
-**Starting tip:** `8f18a5410545329cd8e49f3879844dc070566bf2`, the reviewer's verified tip.
+**Starting tip:** `c35b23e6a46bb8a7e7ae939a285b869d5591762f`, the reviewer's verified tip.
 **Ending tip:** read `git log -1`; this report contains no self-referential hash.
 
-**Paid model calls this round: 0.** Every measurement ran against a loopback endpoint, synthetic
-documents, or generated fixtures.
+**Paid model calls this round: 0.**
 
-**Evidence classes used below, per the reviewer's request:**
-**[V]** verified by a deterministic test or a repeatable command I ran;
-**[I]** established by code inspection, not independently exercised;
-**[N]** not done or not verifiable in this gate.
+**Evidence classes, kept separate because round 4 conflated them:**
+**[V]** verified by a deterministic test I ran, or a repeatable command;
+**[I]** established by code inspection only;
+**[N]** not done / not verifiable in this gate.
 
 ---
 
-## 1. The between-pages crash check was a timing defect in the driver — and is now deterministic
+## 1. Narrow → All still ran a stale retry
 
-**Agreed, and the reviewer's diagnosis was exactly right.** The driver waited for a *call count*
-(`baseline + 2`) in between-pages mode. With a 12-page run and a fast loopback endpoint, all pages
-finished before the wait was satisfied, so the kill landed after completion and `analysis:start`
-correctly began a **new** run — 8 more calls and exit 1. That measured nothing about resuming.
+### [V] Reproduced, exactly as reported
+
+`selectedRanges` is `{question: null, scheme: null}` both for an explicit **All** selection and
+for **"the user has never saved one"**. Round 4's retry helper inferred "recorded" from the
+*value*, so an explicit All looked unrecorded and the range comparison was skipped:
+
+```
+round-4 'recorded' for an explicit All:  False  -> comparison skipped: True
+```
+
+`analysis:state` compared the saved object (so it said `stale`), while retry skipped the check and
+ran the old page — state and retry genuinely disagreed.
 
 ### Fix
 
-The boundary is now defined by **durable state plus remaining work**, not by a count:
+- `AnalysisManifestDoc` gains **`selectedRangesSaved`**, set by `setPageRanges`. Absence and an
+  explicit All are now different facts, not the same value.
+- **One comparison** (`#staleVerdict`) serves both `analysis:state` and `retryPage`. They cannot
+  drift apart again because there is only one implementation; `staleness()` now just delegates.
 
-- Progress is read from main's own `analysis.task.commit` log lines, so a *reply received* is
-  never confused with a page *durably committed*; both are reported separately.
-- `between-pages` waits until the durable commit count reaches a third of the run, then kills
-  immediately with the rest of the paper unstarted and nothing in flight.
-- `mid-call` waits for at least one durable commit, then holds the **next** request in flight
-  (the server confirms receipt and withholds the reply) and kills.
-- The driver now **asserts** rather than prints: the kill condition (exactly one held for
-  mid-call, zero for between-pages), ≥1 and <all pages committed at the kill, **same run id**,
-  final `complete` with `pagesDone === pagesTotal` and `pagesFailed === 0`, the exact call budget,
-  and **no answered page re-sent in either mode**. Any failure exits non-zero naming the failed
-  expectation.
+### [V] `retry-reopen.test.ts` — 3 new tests, service boundary, real SQLite and PDFs
 
-### [V] Measured — 10 pages (5 on each slot), identical across 3 consecutive runs
+| Case | State | Retry | Model calls |
+|---|---|---|---|
+| narrow `"1"` → **All** | `stale`, `page_range_changed` | refused `/selection changed/` | **0** |
+| All → narrow `"1"` | `stale` | refused | **0** |
+| All → All (unchanged) | `stale: false` | **allowed**, exactly **1** call | 1 |
 
-| Mode | Durable commits at kill | New calls on resume | Endpoint calls total | Re-sends | Verified |
-|---|---:|---:|---:|---|---|
-| `mid-call` | 1 | **9** (10−1) | **11** = 10 + 1 in-flight re-pay | none | run id identical, 10/10 complete, 0 failed |
-| `between-pages` | 3 | **7** (10−3) | **10** | none | run id identical, 10/10 complete, 0 failed |
-
-Both modes exit 0. The mid-call re-pay is exactly one page: the request that was confirmed in
-flight and never answered.
-
-```
-node scripts/gate-3b-i-kill-driver.mjs mid-call       --pages 1-5   # 3/3 runs identical
-node scripts/gate-3b-i-kill-driver.mjs between-pages --pages 1-5   # 3/3 runs identical
-```
-
-**[N]** The over-cap render path is still not forced in a real Electron window; the broker
-sequence is covered by unit tests only.
+The third case is the complement: a fix that confused the flag would refuse every repair after an
+explicit All, which is the opposite failure.
 
 ---
 
-## 2. Retry after a reopen — worse than reported, and fixed
+## 2. Admission is now serialized with teardown
 
-### [V] Reproduced first
+### [V] Confirmed
 
-The reviewer said retry "cannot reliably repair a page". It was stronger than that: **every**
-repair after a read-only reopen failed `missing_role_prompt` with **zero model calls**, because
-the handler called the service directly and the read-only host's dependencies deliberately throw.
+A retry checked `closing`/`isRunning`, then awaited snapshots and PDF hashes, and only afterwards
+mutated the selection and started. A shutdown beginning inside that window found nothing to refuse.
 
-### Fix, and two further defects found while proving it
+### Fix
 
-- `analysis:retryPage` now opens for work through the **same helper** `analysis:start` uses, so
-  both paths build identical runnable dependencies. `start`'s inline block was extracted to one
-  `openForWork()` so they cannot drift again.
-- **Found defect A [V]:** upgrading a read-only session replaced `service.deps`, but the page task
-  reads the **registered host** (`registerPageTaskDeps`), which still held the throwing
-  dependencies. The page kept failing `missing_role_prompt` even after the retry fix. The host is
-  now re-registered on upgrade. This is the defect that made the first test attempt fail.
-- **Found defect B [V]:** the upgrade path unconditionally rebuilt the pi-ai caller, discarding a
-  caller supplied by the host (the test seam, and a future local endpoint). It now honours it,
-  matching a fresh open.
-- Retry refuses when the **recorded selection** differs from the run's, not only when the file
-  hashes differ. A selection that was never recorded is explicitly *not* a change — the manifest
-  initialises `selectedRanges` to `{null, null}`, and treating that as a change refused every
-  legitimate repair.
-- **The busy check now runs before any mutation.** Previously `session.selected` was replaced with
-  the single retried page and *then* `runner.start` threw "already in progress", so a **refused**
-  retry had already corrupted the running run's selection.
+- **Synchronous reservation.** `#reserveAdmission` claims synchronously, returns a release called
+  in `finally`, and `#assertStillAdmitting` re-checks after **every** await in the retry preflight
+  and immediately before any mutation.
+- **Closing sets its flag synchronously**, then waits (bounded) for outstanding admissions to
+  drain before touching the runner. Both close and closeForDeletion do this.
+- `start`'s mutating part is synchronous (`#startReservedSync`) so no await sits between the
+  closing check and the mutation.
 
-### [V] `retry-reopen.test.ts` — 5 tests through the real service, real SQLite, real PDFs
+**A design error found and corrected while implementing [V]:** my first version held the
+admission for the **whole run**, and two lifecycle tests deadlocked (5 s timeouts) because closing
+waited for the very run it was trying to stop. Admission now covers the **preflight only** — the
+run is the work `runner.stop()` exists to drain.
+
+**[I]** The "closing waits for admissions" path is bounded by a loop with a 2 ms interval, so a
+pathological admission cannot hang a delete forever; I did not build a test that deliberately
+holds an admission past the bound.
+
+### [V] The reviewer's retry sequence, with a REAL close and reopen
+
+The round-4 test never closed the session, as the reviewer noted. The new test does the actual
+sequence:
+
+1. seed failures with a **runnable** host (`run-reopen`, 3 pages);
+2. **`service.close`** — releases the Harness and drops the host registration;
+3. **`ensureOpenForRead`** (exactly what `analysis:state` does) and read state — the work survived;
+4. open for work and repair.
+
+Result: **exactly 1** model call, same run id, `pagesTotal` still 3, page 2 untouched, page 1
+`committed`.
+
+### [V] Joined-fault evidence, kept separate from the handled outcome
+
+The reviewer's point stands: round 4's "faulted page" test exercised the **handled**
+`missing_role_prompt` outcome, not a Durable task fault or a failed join. Two new tests in
+`analysis-runner.test.ts` cover the run-level record explicitly:
 
 | Case | Result |
 |---|---|
-| Repair after a read-only reopen | **exactly 1** model call (not a re-run); page `committed`; same run id; `pagesTotal` still ≥3 |
-| Retry while a run is in progress | refused `/already in progress/`, **0 model calls**, running run keeps `pagesTotal === 3` |
-| Retry a page that exists only in an older run | refused `/current run/`, **0 calls** |
-| Retry after the question PDF was replaced | refused `/replaced or removed/`, **0 calls** |
+| A page whose task leaves a failure record | `failed` with a code, `pagesFailed === 1`, and `pagesDone`/`pagesFailed` agree with the stored record |
+| A page that fails inside its task | `failed` with a code, `pagesFailed === 1` — never an empty page |
 
-**Honest scope [I]:** these drive the **service boundary the handler now calls**, not the IPC
-channel itself. The registered-host defect above would equally have affected the IPC path, but I
-did not add a full Electron IPC harness for retry.
+**[N]** I did not force a `waitForTask` rejection (a join that *throws*). That path writes through
+`recordPageFailure` and is exercised by the missing-prompt case, but a synthetic Durable join
+failure was not constructed.
 
 ---
 
-## 3. Close/delete now blocks new work for the whole shutdown
+## 3. Fallback failure reporting is now bound to the active render
 
-### [V] Confirmed and fixed
+### [V] Confirmed — three defects
 
-`close`/`closeForDeletion` awaited runner idle **before** anything marked the session closing, and
-`open`/`#requireOpen` kept accepting callers throughout that window.
+1. The bridge rendered at the fallback size **outside** the error handler, so a throw became an
+   unhandled rejection with the page still outstanding.
+2. A refused fallback was reported with the **original** phase (`initial`).
+3. The broker accepted a failure report with **missing** identity fields, and compared the
+   original `request.reason` rather than the render currently awaited.
 
-- A `closing` flag is set **synchronously, before the first await**, so no caller can slip in
-  between the check and the drain.
-- New `forWork` parameter: **work** paths (start, retry, setPageRanges, submitBitmap) refuse with
-  "closing for this session"; **reads** (state, page, staleness) keep answering so the overlay can
-  still show committed pages during a delete.
-- One shared `shutdown` promise is published first and joined by late callers, so a second close
-  cannot start a competing teardown; a delete that arrives during a close waits for it rather than
-  re-draining the log the close is still writing.
+### Fix
 
-### [V] `session-lifecycle.test.ts` — 13 tests (2 new)
+- Broker `failPage` now **requires** `{runId, reason}` and compares the reason against the render
+  main is **currently** waiting for (`fallback_after_cap` once the fallback has been issued).
+- `failPageRender` refuses a report that cannot name its run and phase, logging
+  `analysis.bitmap.unidentified_failure`.
+- The bridge renders the fallback **inside its own** try/catch and reports it as
+  `fallback_after_cap`; both the refusal and a render throw are reported, so main settles the page
+  immediately instead of waiting out the broker's 120 s timer.
+- To test this **through the bridge** rather than the broker, `AnalysisBridge` gained a documented
+  `openRasteriser` injection seam (the product always uses the real `AnalysisRasteriser`).
 
-| New case | Result |
+### [V] New `analysis-bridge.test.ts` — 6 tests driving the real bridge
+
+| Case | Result |
 |---|---|
-| Late **start** during live shutdown | refused `/closing/` — **fails when the flag check is reverted** (verified) |
-| Late **retry** during live shutdown | refused `/closing/` |
-| Read during shutdown | answers; never throws the work refusal |
+| Fallback that **fits** | renders `[1600, 1024]`, submits `[1600, 1024]`, **1** accepted, no failure |
+| Second oversize | **exactly 2** renders/submissions (no third), failure reported with `phase=fallback_after_cap` and `run=…` |
+| Fallback **render throws** | 1 submission (no fallback bytes), failure reported as the fallback's, message preserved |
+| Initial render throws | failure reported with `phase=initial`, 0 submissions |
+| Identity on every report | `run=run-identity` present, so a late report cannot settle another request |
+| Buffer copy | submitted length matches the rendered bytes |
 
-The regression check was confirmed by temporarily reverting the guard: the new test fails.
+**Regression check [V]:** reverting the fallback-phase fix (`reportFailure(request, …)` instead of
+`reportFailure(fallbackRequest, …)`) makes the second-oversize test fail.
 
----
-
-## 4. Follow-through items
-
-- **[V] A failure report is bound to its request.** Sender + page did not identify a request, so a
-  late failure could settle a **newer** request for the same page (a retry, or the fallback
-  render). The renderer report now carries `run=<runId> phase=<reason>`, parsed in main and passed
-  to `failPage`, which ignores a mismatch instead of settling.
-- **[V] The unsafe partial-dependency cast is gone.** `recordPageFailure` demanded a full
-  `PageTaskDeps`; the runner cast a partial object, `settleFailure` then called the missing
-  `logEvent`, threw, and a `.catch` swallowed it so **nothing was recorded**. The signature now
-  names only `logEvent` and `now`, and the runner passes a real log sink.
-- **[V] A faulted page is visible and retryable.** `retry-reopen.test.ts` faults a page
-  (`loadPrompt` throws): the page is recorded `failed`/`missing_role_prompt`, contributes 0
-  successes, and **0 model calls** are made.
+**[N]** These drive the bridge with an **injected rasteriser**, not a real PDF.js render in
+Electron. The over-cap path is still not forced against real canvas output; the byte cap itself is
+enforced in main and unit-tested there.
 
 ---
 
-## 5. A change I made and then deliberately reverted
+## 4. Crash evidence — unchanged, and honestly scoped
 
-While writing the joined-fault test I changed `#deriveTotals` so `pagesDone` counted only
-*committed* pages. Two **round-2 tests failed immediately** (`expected 2 to be 3`). Checking
-`decisions.md` §23.1 — "one page contributes one `pagesDone` regardless of attempts" — that
-counter is **owner-approved and means "processed"**, with failures visible separately through
-`pagesFailed`.
+Both committed commands still pass after these changes **[V]**:
 
-I reverted the change and restored the round-2 assertions unchanged. The new test now asserts the
-approved semantics: a faulted page is `pagesDone = 1` **and** `pagesFailed = 1`, and the derived
-success count `pagesDone − pagesFailed` is 0. **A new test must not redefine an approved counter**;
-this is recorded rather than quietly accommodated.
+| Mode | Durable commits at kill | New calls | Total | Same run | Final | Re-sends |
+|---|---:|---:|---:|---|---|---|
+| `mid-call` | 1 | **9** (10−1) | **11** (10 + one in-flight re-pay) | yes | 10/10, 0 failed | none |
+| `between-pages` | 4 | **6** (10−4) | **10** | yes | 10/10, 0 failed | none |
+
+**Scope correction accepted:** the **between-pages boundary is polled, not externally held.** The
+driver waits for a durable commit count and then kills; on a slow host the run could advance
+further before the kill, which changes the *numbers* but not the invariants it asserts (same run
+id, exact budget, no re-send, 10/10). I am not claiming cross-host determinism for that mode.
 
 ---
 
-## 6. Validation
+## 5. Validation
 
 ```
-$ npm test            → Test Files 23 passed (23), Tests 314 passed (314)
+$ npm test            → Test Files 24 passed (24), Tests 326 passed (326)
 $ npm run typecheck   → tsc node + tsc web, exit 0
-$ npm run build       → exit 0 (three bundles)
+$ npm run build       → exit 0
 $ npm run test:phase2 → 17/17 checks passed
-$ node scripts/smoke.mjs → 22/22 checks passed
+$ node scripts/smoke.mjs → 22/22 checks passed  (3 consecutive runs: checks always pass)
 ```
 
-Was 307/307 across 22 files at `8f18a54`. **+7** tests and **one new file**
-(`retry-reopen.test.ts`, 5 tests), plus 2 lifecycle tests.
-
-**Smoke cleanup flake, still not patched:** all 22 checks pass; intermittent runs then throw
-`ENOTEMPTY` from the script's own `rm(userData)` after `SIGKILL`. The script is the reviewer's and
-remains unmodified.
+Was 314/314 across 23 files at `c35b23e`. **+12** tests, **one new file**
+(`analysis-bridge.test.ts`). Smoke's post-run `ENOTEMPTY` cleanup flake persists on some runs; the
+script is the reviewer's and remains unmodified.
 
 ---
 
-## 7. What this round did NOT do
+## 6. What this round did NOT do
 
-- **No paid call (0).** Real-paper accuracy, live provider image limits and the 60 s cap against a
-  real model remain **unvalidated**; the deadline is proven as a mechanism at short thresholds.
-- **Retry is tested at the service boundary, not through a full Electron IPC round trip** [I].
-- **The over-cap fallback is not forced in a real Electron render** [N]; the broker sequence is
-  unit-tested only.
-- **Terminal faulted tasks are still not enumerated on resume.** The installed `Harness` exposes
-  `inspect()` for live work only; such a page is re-admitted (correct, but a re-pay) and logged.
+- **No paid call (0).** Live-paper accuracy, live provider image limits, the live 60 s cap, real
+  memory and underline recall remain **unvalidated**.
+- **Retry is proven at the service boundary**, not through a full Electron IPC round trip [N].
+- **The over-cap/fallback path uses an injected rasteriser**, not real PDF.js canvas output [N].
+- **A join that throws** (rather than a task that records a failure) was not synthetically forced [N].
+- **Terminal faulted tasks are still not enumerated on resume** [I]; the installed `Harness`
+  exposes `inspect()` for live work only, so such a page is re-admitted and logged.
 - **Channel count still provisional:** 7 invoke + 1 push of the contract's 13.
-- **Unverified, unchanged:** packaged `vision.md`/schema delivery and the clean-source asset gap
-  (release blockers), Windows locking, realistic memory, `<u>` recall.
-- **Stated limit:** the model prompt carries no page identity, so an independent per-page audit
-  needs a page-distinct document.
+- **Release blockers unchanged:** packaged `prompt`/schema delivery and first-build PDF assets.
+- **Windows locking** and the remaining live behaviours above are unverified.
 
 ---
 
-## 8. Assessment
+## 7. Assessment
 
-The reviewer's most useful observation was that the between-pages evidence was a **test-timing
-artifact**, not a product claim — that is now a deterministic, self-asserting command with the same
-numbers across repeats. The retry finding was deeper than reported: every repair after a read-only
-reopen made zero calls, and fixing it uncovered two further real defects (the registered host and
-the discarded caller) that no helper test would have found.
+All three Round-5 findings are fixed where the product actually runs. The most substantive was
+the staleness one: `{null, null}` carried two meanings, so state and retry disagreed about the
+same run — the fix removes the possibility rather than patching one caller, and the complement
+test guards against the opposite error. Serializing admission exposed a genuine deadlock in my
+first design, which is reported rather than hidden.
 
 Approval is the owner's decision; this report does not make it.

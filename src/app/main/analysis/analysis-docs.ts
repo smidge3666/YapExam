@@ -248,6 +248,15 @@ export type ManifestDoc = {
    * choice and report a spurious `stale`.
    */
   readonly selectedRanges: { readonly question: string | null; readonly scheme: string | null };
+  /**
+   * Has the user's selection ever been EXPLICITLY recorded?
+   *
+   * `selectedRanges` alone cannot answer this, because `{question: null, scheme: null}` is a
+   * legitimate selection meaning "All". Without this flag, "All" is indistinguishable from
+   * "never saved", so changing a narrow range to All did not look like a change and a stale
+   * retry was allowed to run (review round 5, finding 1).
+   */
+  readonly selectedRangesSaved: boolean;
   readonly previous: string[];
 } & JsonObject;
 
@@ -262,6 +271,7 @@ export const AnalysisManifestDoc = defineDoc<ManifestDoc>({
     schemeSha256: null,
     pageRanges: { question: null, scheme: null },
     selectedRanges: { question: null, scheme: null },
+    selectedRangesSaved: false,
     previous: [],
   }),
   // Rewritten rarely (start, finish, range change) and always whole.

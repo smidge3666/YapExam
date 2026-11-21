@@ -29,13 +29,34 @@ export interface AnalysisBridgeOptions {
   readonly longEdgePx?: number;
   /** Long edge for the single over-cap re-render (1024 px). */
   readonly fallbackLongEdgePx?: number;
+  /**
+   * Opens a document for a slot. Defaults to the real `AnalysisRasteriser`.
+   *
+   * A seam, not a shim: the product always uses the real one. Tests inject a rasteriser so the
+   * BRIDGE's fallback and failure logic can be exercised without PDF.js or a canvas — the
+   * reviewer's point was that broker-only tests never drove the bridge (review round 5,
+   * finding 3).
+   */
+  readonly openRasteriser?: (input: {
+    readonly subjectId: string;
+    readonly sessionId: string;
+    readonly slot: PdfDocumentSlot;
+    readonly runId: string;
+  }) => Promise<PdfPageSource>;
+}
+
+/** The slice of the rasteriser the bridge uses. */
+export interface PdfPageSource {
+  renderPage(pageKey: string, pageNumber: number, longEdgePx: number): Promise<RasterisedPage>;
+  dispose(): Promise<void> | void;
 }
 
 export class AnalysisBridge {
   readonly #harness: Window["harness"];
   readonly #longEdgePx: number;
   readonly #fallbackLongEdgePx: number;
-  readonly #rasterisers = new Map<string, AnalysisRasteriser>();
+  readonly #rasterisers = new Map<string, PdfPageSource>();
+  readonly #openRasteriser: NonNullable<AnalysisBridgeOptions["openRasteriser"]>;
   #unsubscribe: (() => void) | null = null;
   /**
    * The tail of the render queue.
@@ -54,6 +75,7 @@ export class AnalysisBridge {
     this.#harness = options.harness;
     this.#longEdgePx = options.longEdgePx ?? RENDERER_ANALYSIS_CONFIG.renderLongEdgePx;
     this.#fallbackLongEdgePx = options.fallbackLongEdgePx ?? RENDERER_ANALYSIS_CONFIG.imageBytesFallbackLongEdgePx;
+    this.#openRasteriser = options.openRasteriser ?? defaultOpenRasteriser;
   }
 
   /** Start answering page requests. Returns a stop function. */
@@ -123,18 +145,36 @@ export class AnalysisBridge {
     // page as `image_too_large` when the second submission is still over the cap.
     if (accepted.code === "too_large" && typeof accepted.retryLongEdgePx === "number") {
       const fallbackEdge = accepted.retryLongEdgePx;
-      const smaller = await rasteriser.renderPage(request.pageKey, request.pageNumber, fallbackEdge);
-      const second = await this.#submit(
-        { ...request, reason: "fallback_after_cap" },
-        smaller,
-      );
+      // The fallback is its OWN render phase, with its own identity (review round 5, finding 3).
+      // Reporting a fallback failure as the initial phase meant main's bound check rejected the
+      // only report that could settle that render, and the page waited out the broker timer.
+      const fallbackRequest = { ...request, reason: "fallback_after_cap" };
+
+      let smaller: RasterisedPage;
+      try {
+        // A fallback RENDER failure is that render's failure: it is reported (so main settles
+        // the page now), not left to escape. Previously this throw was outside the handler and
+        // became an unhandled rejection with the page still outstanding.
+        smaller = await rasteriser.renderPage(request.pageKey, request.pageNumber, fallbackEdge);
+        this.#stats.rendered += 1;
+      } catch (error) {
+        this.#stats.failed += 1;
+        await this.#reportFailure(
+          fallbackRequest,
+          error instanceof Error ? error.message : "fallback render failed",
+        );
+        return;
+      }
+
+      const second = await this.#submit(fallbackRequest, smaller);
       // `retryLongEdgePx` is what main expects next, so the submitted long edge must match it.
       if (second?.accepted) {
         this.#stats.submitted += 1;
         return;
       }
       this.#stats.failed += 1;
-      await this.#reportFailure(request, `page image refused: ${second?.code ?? "unknown"}`);
+      // Reported as the FALLBACK's failure, which is the render main is now waiting on.
+      await this.#reportFailure(fallbackRequest, `page image refused: ${second?.code ?? "unknown"}`);
       return;
     }
 
@@ -206,7 +246,7 @@ export class AnalysisBridge {
     sessionId: string,
     slot: PdfDocumentSlot,
     runId: string,
-  ): Promise<AnalysisRasteriser> {
+  ): Promise<PdfPageSource> {
     // Keyed by run + slot. Starting a new run must re-open the PDF, because a replaced file
     // shares the session/slot address but not its bytes (review round 2, finding 3).
     const key = `${subjectId}/${sessionId}/${slot}/${runId}`;
@@ -222,17 +262,29 @@ export class AnalysisBridge {
       }
     }
 
-    const rasteriser = new AnalysisRasteriser({
-      longEdgePx: this.#longEdgePx,
-      // The same PDF.js knobs the viewer uses; the rasteriser is a separate instance, so
-      // these are its limits, not a shared budget.
-      maxImagePixels: RENDERER_ANALYSIS_CONFIG.pdfJsMaxImagePixels,
-      canvasAreaBytes: RENDERER_ANALYSIS_CONFIG.pdfJsCanvasAreaBytes,
-    });
-    await rasteriser.open(pdfUrl(slot, { subjectId, sessionId }));
+    const rasteriser = await this.#openRasteriser({ subjectId, sessionId, slot, runId });
     this.#rasterisers.set(key, rasteriser);
     return rasteriser;
   }
+}
+
+/** The product's rasteriser: a separate PDF.js instance per run and slot. */
+async function defaultOpenRasteriser(input: {
+  readonly subjectId: string;
+  readonly sessionId: string;
+  readonly slot: PdfDocumentSlot;
+  readonly runId: string;
+  readonly longEdgePx?: number;
+}): Promise<PdfPageSource> {
+  const rasteriser = new AnalysisRasteriser({
+    longEdgePx: input.longEdgePx ?? RENDERER_ANALYSIS_CONFIG.renderLongEdgePx,
+    // The same PDF.js knobs the viewer uses; the rasteriser is a separate instance, so
+    // these are its limits, not a shared budget.
+    maxImagePixels: RENDERER_ANALYSIS_CONFIG.pdfJsMaxImagePixels,
+    canvasAreaBytes: RENDERER_ANALYSIS_CONFIG.pdfJsCanvasAreaBytes,
+  });
+  await rasteriser.open(pdfUrl(input.slot, { subjectId: input.subjectId, sessionId: input.sessionId }));
+  return rasteriser;
 }
 
 /** A fresh `ArrayBuffer` holding exactly these bytes (never a shared-buffer view). */

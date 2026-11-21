@@ -290,14 +290,24 @@ export class BitmapBroker {
      * report would then settle the new request. When a caller supplies the run and render
      * phase, both must match the outstanding request or the report is ignored.
      */
-    identity?: { readonly runId?: string; readonly reason?: string },
+    identity: { readonly runId: string; readonly reason: string },
   ): boolean {
     const pending = this.#pending.get(pageKey);
     if (!pending) return false;
     // A failure report is bound to the asking renderer for the same reason a bitmap is.
     if (pending.senderId !== null && senderId !== null && pending.senderId !== senderId) return false;
-    if (identity?.runId !== undefined && pending.request.runId !== identity.runId) return false;
-    if (identity?.reason !== undefined && pending.request.reason !== identity.reason) return false;
+
+    // Identity is REQUIRED (review round 5, finding 3). Missing fields used to be accepted, so a
+    // report that named neither run nor phase could settle whatever request happened to be
+    // outstanding for that page.
+    if (pending.request.runId !== identity.runId) return false;
+
+    // The phase must match the render main is CURRENTLY waiting for, not the phase the renderer
+    // started with. After an over-cap refusal the outstanding render is the fallback, so a
+    // failure of the FALLBACK must be reported as `fallback_after_cap`; checking the original
+    // `request.reason` would reject the only report that can settle it.
+    const outstandingPhase = pending.fallbackIssued ? "fallback_after_cap" : pending.request.reason;
+    if (identity.reason !== outstandingPhase) return false;
     clearTimeout(pending.timer);
     this.#pending.delete(pageKey);
     this.#inFlight.delete(pageKey);

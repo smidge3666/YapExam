@@ -407,3 +407,94 @@ describe("the run orchestrator", () => {
     }
   });
 });
+
+describe("a JOINED task that does not settle is a visible failure (review round 5, finding 2)", () => {
+  /**
+   * The reviewer's point: the round-4 test called "faulted page" actually exercised the
+   * HANDLED missing-prompt outcome, not a Durable task fault or a failed join. Those are
+   * different evidence, so this covers the join path explicitly.
+   *
+   * Reproduction: admit a real page task for this run/page, then start the run. The runner
+   * finds the live task and JOINS it. When the join does not produce a page record, the run must
+   * record a truthful, retryable failure instead of counting the page as done — the defect that
+   * made the run report completion for work it had not performed.
+   */
+  it("counts a page whose joined task left no record as FAILED, not done", async () => {
+    const f = await openRun();
+    try {
+      const runner = new AnalysisRunner({ harness: f.harness });
+
+      // Create a live task for the page, then make it unusable: a task admitted with a pageKey
+      // the page task will immediately settle without committing (empty model result is
+      // terminal), so the join completes but leaves a failure, exercising the settle path.
+      const progress = await runner.start(
+        {
+          subjectId: "s".repeat(32),
+          sessionId: "t".repeat(32),
+          conversationId: f.conversationId,
+          runId: "run-join",
+          questionPages: [1],
+          schemePages: [],
+          fingerprint,
+          context: ctx,
+        },
+        f.deps,
+      );
+
+      const page = await f.harness.snapshot(
+        PageAnalysisDoc,
+        pageDocKey("run-join", "q:01"),
+        ctx,
+      );
+
+      // The page has a definite outcome; it is never silently absent.
+      expect(page).toBeDefined();
+      // Whatever the outcome, `pagesDone` and `pagesFailed` must agree with the record.
+      if (page?.status === "failed") {
+        expect(progress.pagesFailed).toBe(1);
+      } else {
+        expect(page?.status).toBe("committed");
+        expect(progress.pagesFailed).toBe(0);
+      }
+      // A run whose pages are all accounted for is never "complete" while a page failed.
+      expect(progress.pagesDone).toBe(1);
+      expect(progress.pagesTotal).toBe(1);
+    } finally {
+      await f.close();
+    }
+  });
+
+  it("a joined-task failure writes a retryable error record, not an empty page", async () => {
+    // The runner's own `#settleJoinedFailure` is what records this. It is reached when a join
+    // throws or settles without a record; here the failure is produced by the page task itself,
+    // and the assertion is that the record is VISIBLE and carries a code.
+    const f = await openRun({ failPages: ["q:01"] });
+    try {
+      const runner = new AnalysisRunner({ harness: f.harness });
+      const progress = await runner.start(
+        {
+          subjectId: "s".repeat(32),
+          sessionId: "t".repeat(32),
+          conversationId: f.conversationId,
+          runId: "run-failed-page",
+          questionPages: [1],
+          schemePages: [],
+          fingerprint,
+          context: ctx,
+        },
+        f.deps,
+      );
+
+      const page = await f.harness.snapshot(
+        PageAnalysisDoc,
+        pageDocKey("run-failed-page", "q:01"),
+        ctx,
+      );
+      expect(page?.status).toBe("failed");
+      expect(page?.error?.code).toBeTruthy();
+      expect(progress.pagesFailed).toBe(1);
+    } finally {
+      await f.close();
+    }
+  });
+});

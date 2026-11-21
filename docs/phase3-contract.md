@@ -1119,6 +1119,19 @@ Recorded because the first build and this document disagreed (review findings 1â
 
 ---
 
+## 16g-sexies. Round-5 corrections that change the contract text
+
+| Was | Now | Why |
+|---|---|---|
+| `{null, null}` meant both "All" and "never saved" | `selectedRangesSaved` records an explicit save | Narrow â†’ All was invisible to retry, so a stale page ran |
+| `analysis:state` and retry had separate staleness rules | One `#staleVerdict` serves both | They could disagree about the same run |
+| A retry could await preflight then mutate after a close began | Admission is reserved synchronously, re-checked after every await, released in `finally` | Admission and teardown could interleave |
+| Closing did not wait for in-flight preflights | Closing sets its flag synchronously, then waits (bounded) for admissions | A preflight past its last check could mutate during teardown |
+| A failure report's identity was optional | Run and phase are REQUIRED; the phase is the render CURRENTLY awaited | A report missing fields could settle any outstanding request |
+| The fallback render ran outside the error handler and reported the initial phase | It has its own handler and reports `fallback_after_cap` | A fallback throw escaped; its failure report was rejected by identity |
+
+---
+
 ## 16g-quinquies. Round-4 corrections that change the contract text
 
 | Was | Now | Why |

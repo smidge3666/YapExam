@@ -98,7 +98,17 @@ interface SessionExtras {
    */
   pageRanges: { question: string | null; scheme: string | null };
   /**
-   * Set the moment a close/delete begins, BEFORE any wait.
+   * Work admissions currently authorised for this session.
+   *
+   * Round 5, finding 2: a retry checked `closing`/`isRunning`, then awaited snapshots and PDF
+   * hashes, and only afterwards changed the selection and started. A shutdown beginning inside
+   * that await window found nothing to refuse, so admission and teardown could interleave.
+   *
+   * Admission now RESERVES synchronously, re-checks after every await, and releases in a
+   * `finally`. Closing refuses to begin while a reservation is held, so the two cannot overlap.
+   */
+  admissions: number;
+  /** Set the moment a close/delete begins, BEFORE any wait.
    *
    * Round 4, finding 3: `close` awaited runner idle before anything marked the session as
    * closing, and `open`/`#requireOpen` kept accepting callers throughout that window, so new
@@ -387,6 +397,7 @@ export class SessionAnalysisService {
         selected: new Set<string>(),
         pageRanges: { question: null, scheme: null },
         // Written and read synchronously, so no await can slip between the check and the set.
+        admissions: 0,
         closing: false,
         deps,
         sessionLog,
@@ -438,15 +449,21 @@ export class SessionAnalysisService {
     // one or observing a half-closed session.
     if (extras.shutdown) return extras.shutdown;
 
-    // Mark closing SYNCHRONOUSLY, before the async body runs its first await (round 4, finding
-    // 3). An IIFE starts executing immediately, but the flag must be visible to any caller that
-    // arrives while `waitForIdle` is draining, so it is set here rather than inside.
+    // Set the flag SYNCHRONOUSLY (round 4, finding 3), then wait for any admission already in
+    // preflight to finish or observe the flag (round 5, finding 2). Setting the flag first means
+    // every admission that has not yet mutated will refuse; waiting for the count to reach zero
+    // means teardown cannot begin underneath a reservation that is already past its last check.
     extras.closing = true;
 
     // Publish the closing operation BEFORE the first await. Everything below — including
     // `waitForIdle` — is inside this promise, so a caller that arrives while the run is
     // draining joins it instead of mutating live state.
     const shutdown = (async () => {
+      // Wait for admissions that were already authorised when closing began. Bounded, because
+      // every admission re-checks the flag after each await and releases in `finally`.
+      for (let i = 0; i < 2_000 && extras.admissions > 0; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 2));
+      }
       // Stop the live run first: a page must not be admitted into a Harness that is closing.
       extras.runner.stop();
       await extras.runner.waitForIdle();
@@ -481,6 +498,11 @@ export class SessionAnalysisService {
     }
 
     const shutdown = (async () => {
+      if (extras) {
+        for (let i = 0; i < 2_000 && extras.admissions > 0; i += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 2));
+        }
+      }
       // Stop and drain BEFORE the guard releases storage: the session log is append-only and
       // a delete must not race a queued write (the test caught a pending write keeping the
       // directory non-empty).
@@ -526,9 +548,24 @@ export class SessionAnalysisService {
     if (!extras) return false;
     // A session that is shutting down takes no new page work, including settling one.
     if (extras.closing) return false;
+    // Identity is REQUIRED from the product path (review round 5, finding 3). A report that
+    // cannot name its run and phase is refused rather than allowed to settle whatever request
+    // happens to be outstanding for that page.
+    if (identity?.runId === undefined || identity.reason === undefined) {
+      log.warn("analysis.bitmap.unidentified_failure", "A render failure report had no request identity", {
+        subjectId,
+        sessionId,
+        pageKey,
+      });
+      return false;
+    }
     // The same binding applies to a failure report: it may only settle a page this renderer
     // was asked for, and only the request it is actually about.
-    return extras.broker.failPage(pageKey, "unknown_page", message, senderId ?? null, identity);
+    // Narrowed above: both fields are known to be present.
+    return extras.broker.failPage(pageKey, "unknown_page", message, senderId ?? null, {
+      runId: identity.runId,
+      reason: identity.reason,
+    });
   }
 
   /** Wire the push that asks the renderer for a page (contract §9.1). */
@@ -581,6 +618,39 @@ export class SessionAnalysisService {
     );
     if (session.runner.isRunning) throw new Error("an analysis run is already in progress");
 
+    const release = this.#reserveAdmission(input.subjectId, input.sessionId);
+    let started: Promise<RunProgress>;
+    try {
+      // Admission covers the PREFLIGHT only. The run itself is not an admission: it is the work
+      // `runner.stop()` exists to drain, and holding a reservation for its whole duration would
+      // make a close wait for the run it is trying to stop.
+      started = this.#startReservedSync(input, session);
+    } finally {
+      release();
+    }
+    // `runner.start` has already mutated the session synchronously by the time it returns its
+    // promise, so the admission is safely released and the caller awaits the run itself.
+    return started;
+  }
+
+  /**
+   * The synchronous, state-mutating part of `start`.
+   *
+   * Synchronous on purpose: with no await between the closing check and the admission, there is
+   * no window for a shutdown to slip in (review round 5, finding 2).
+   */
+  #startReservedSync(input: {
+    readonly subjectId: string;
+    readonly sessionId: string;
+    readonly runId: string;
+    readonly questionPages: readonly number[];
+    readonly schemePages: readonly number[];
+    readonly questionSha256: string | null;
+    readonly schemeSha256: string | null;
+    readonly pageRanges: { readonly question: string | null; readonly scheme: string | null };
+    readonly context?: Context;
+  }, session: SessionExtras): Promise<RunProgress> {
+    this.#assertStillAdmitting(input.subjectId, input.sessionId);
     session.pageRanges = { question: input.pageRanges.question, scheme: input.pageRanges.scheme };
     session.selected = new Set([
       ...input.questionPages.map((pageNumber) => pageKeyFor("question", pageNumber)),
@@ -609,6 +679,39 @@ export class SessionAnalysisService {
       },
       session.deps,
     );
+  }
+
+  /**
+   * Claim the right to admit work, synchronously.
+   *
+   * Returns a release function to call in `finally`. Throws when the session is closing, which
+   * is the single boundary teardown also uses: closing refuses to start while `admissions > 0`,
+   * so admission and shutdown cannot interleave (review round 5, finding 2).
+   */
+  #reserveAdmission(subjectId: string, sessionId: string): () => void {
+    const extras = this.#sessions.get(this.#key(subjectId, sessionId));
+    if (!extras) throw new Error("the analysis harness is not open for this session");
+    if (extras.closing) throw new Error("the analysis harness is closing for this session");
+    extras.admissions += 1;
+    let released = false;
+    return () => {
+      // Idempotent: a double release would let a later close start early.
+      if (released) return;
+      released = true;
+      extras.admissions -= 1;
+    };
+  }
+
+  /**
+   * Re-check an admission after an await.
+   *
+   * Any await inside an admission is a window where a close could begin. Callers must re-check
+   * after every await, so a shutdown that started mid-preflight is observed rather than ignored.
+   */
+  #assertStillAdmitting(subjectId: string, sessionId: string): void {
+    const extras = this.#sessions.get(this.#key(subjectId, sessionId));
+    if (!extras) throw new Error("the analysis harness is not open for this session");
+    if (extras.closing) throw new Error("the analysis harness is closing for this session");
   }
 
   /**
@@ -651,6 +754,9 @@ export class SessionAnalysisService {
         question: ranges.question,
         scheme: ranges.scheme,
       };
+      // An explicit save is recorded as such, so "All" ({null,null}) is distinguishable from
+      // "never saved" (review round 5, finding 1).
+      manifest.selectedRangesSaved = true;
     }, this.#context);
   }
 
@@ -681,8 +787,32 @@ export class SessionAnalysisService {
     const parsed = parsePageKey(input.pageKey);
     if (!parsed) throw new Error("invalid page key");
 
+    // Reserve BEFORE the first await of the preflight (review round 5, finding 2). Closing now
+    // refuses to begin while this is held, so a shutdown can never start mid-preflight and find
+    // nothing to refuse; every await below is followed by a re-check.
+    const release = this.#reserveAdmission(input.subjectId, input.sessionId);
+    try {
+      return await this.#retryReserved(input, session, parsed);
+    } finally {
+      release();
+    }
+  }
+
+  /** The body of `retryPage`, run while an admission is held. */
+  async #retryReserved(
+    input: {
+      readonly subjectId: string;
+      readonly sessionId: string;
+      readonly pageKey: string;
+      readonly runId: string;
+      readonly context?: Context;
+    },
+    session: SessionExtras,
+    parsed: { readonly slot: PaperSlot; readonly pageNumber: number },
+  ): Promise<RunProgress> {
     const context = input.context ?? this.#context;
     const manifest = await session.harness.snapshot(AnalysisManifestDoc, context);
+    this.#assertStillAdmitting(input.subjectId, input.sessionId);
     const currentRunId = manifest?.runId ?? null;
 
     // Read the page at the CURRENT run's address ONLY (round 3, finding 3).
@@ -693,13 +823,30 @@ export class SessionAnalysisService {
     const page = currentRunId
       ? await session.harness.snapshot(PageAnalysisDoc, pageDocKey(currentRunId, input.pageKey), context)
       : undefined;
+    this.#assertStillAdmitting(input.subjectId, input.sessionId);
     if (!page) throw new Error("that page has never been analysed in the current run");
     if (page.status === "committed") throw new Error("that page is already committed");
 
-    // The file the retry will re-read must be the file this run was made from. If the PDF was
-    // replaced, retrying with the old fingerprint would mix two documents in one run.
-    const stillMatches = await this.#inputsStillMatch(manifest, input.subjectId, input.sessionId, context);
-    if (!stillMatches.ok) throw new Error(stillMatches.reason);
+    // The retry will re-read the CURRENT files, so they must be the files this run was made
+    // from, and the user's selection must still be the run's selection. Both checks come from
+    // the SAME comparison `analysis:state` uses (review round 5, finding 1), so state and retry
+    // can no longer disagree about whether a run is stale.
+    const stale = await this.#staleVerdict(
+      input.subjectId,
+      input.sessionId,
+      undefined,
+      session.pageRanges,
+    );
+    // Last check before ANY mutation: a shutdown that began during the hash/snapshot awaits is
+    // observed here rather than racing the selection change below.
+    this.#assertStillAdmitting(input.subjectId, input.sessionId);
+    if (stale.stale) {
+      throw new Error(
+        stale.reasons.includes("pdf_replaced_or_removed")
+          ? "a PDF was replaced or removed since this run; start a new run instead of retrying"
+          : "the page selection changed since this run; start a new run instead of retrying",
+      );
+    }
 
     const parsedSlot = parsed.slot;
     const [questionPages, schemePages] =
@@ -769,57 +916,61 @@ export class SessionAnalysisService {
    * Used by retry (round 3, finding 3): re-running a page of an old run against a replaced PDF
    * would mix two documents inside one run's evidence.
    */
-  async #inputsStillMatch(
-    manifest:
-      | {
-          readonly questionSha256: string | null;
-          readonly schemeSha256: string | null;
-          readonly pageRanges: { readonly question: string | null; readonly scheme: string | null };
-          readonly selectedRanges?: { readonly question: string | null; readonly scheme: string | null };
-        }
-      | undefined,
+  /**
+   * The ONE fingerprint comparison, used by `analysis:state` and by retry.
+   *
+   * Round 5, finding 1: the two paths had separate notions of "changed". `staleness` compared
+   * against `selectedRanges` whenever it existed, while retry additionally invented a
+   * "never recorded" rule that treated `{null, null}` — a legitimate selection meaning All — as
+   * unrecorded. So changing a narrow range to All made state say `stale` while retry happily ran
+   * the old page. Both now call this, and "recorded" is an explicit persisted flag rather than
+   * inferred from the value.
+   */
+  /**
+   * The ONE staleness comparison, used by `analysis:state` AND by retry.
+   *
+   * Round 5, finding 1: the two paths had separate notions of "changed". `staleness` compared
+   * against `selectedRanges` whenever that object existed, while retry invented a "never
+   * recorded" rule that treated `{null, null}` — a legitimate selection meaning All — as
+   * unrecorded. Changing a narrow range to All therefore made state report `stale` while retry
+   * ran the old page anyway. Both now call this.
+   *
+   * "Recorded" is an explicit persisted flag, never inferred from the value, because
+   * `{null, null}` is a real selection.
+   */
+  async #staleVerdict(
     subjectId: string,
     sessionId: string,
-    context: Context,
-  ): Promise<{ ok: true } | { ok: false; reason: string }> {
-    if (!manifest) return { ok: true };
+    current?: { readonly question: string | null; readonly scheme: string | null },
+    liveMirror?: { readonly question: string | null; readonly scheme: string | null },
+  ): Promise<{ stale: boolean; reasons: readonly ("pdf_replaced_or_removed" | "page_range_changed")[] }> {
+    const session = await this.#requireOpen(subjectId, sessionId, this.#context);
+    const manifest = await session.harness.snapshot(AnalysisManifestDoc, this.#context);
+    if (!manifest || manifest.runId === null) return { stale: false, reasons: [] };
 
-    // The SELECTION must still be the run's selection too (round 4, finding 2). Checking only
-    // the file hashes let a retry repair a page of a run whose page range had since changed,
-    // mixing two selections inside one run.
-    //
-    // A selection that was never recorded is NOT a change: a run started without the renderer
-    // calling `setPageRanges` has no `selectedRanges`, and treating that as "changed" would
-    // refuse every legitimate repair. Only a recorded, differing selection is a change.
-    // The manifest initialises `selectedRanges` to `{null, null}`, so "never recorded" is a
-    // null PAIR rather than `undefined`. Treating that as a change would refuse every repair in
-    // a session whose selection was never explicitly set.
-    const selected = manifest.selectedRanges;
-    const recorded = selected !== undefined && (selected.question !== null || selected.scheme !== null);
-    if (
-      selected &&
-      recorded &&
-      (selected.question !== manifest.pageRanges.question ||
-        selected.scheme !== manifest.pageRanges.scheme)
-    ) {
-      return {
-        ok: false,
-        reason: "the page selection changed since this run; start a new run instead of retrying",
-      };
-    }
     const dir = sessionDir(this.paths, subjectId, sessionId);
     const [questionSha256, schemeSha256] = await Promise.all([
       sha256File(join(dir, "question.pdf")).catch(() => null),
       sha256File(join(dir, "scheme.pdf")).catch(() => null),
     ]);
-    if (questionSha256 !== manifest.questionSha256 || schemeSha256 !== manifest.schemeSha256) {
-      return {
-        ok: false,
-        reason: "a PDF was replaced or removed since this run; start a new run instead of retrying",
-      };
-    }
-    void context;
-    return { ok: true };
+
+    // The selection to compare against: the caller's, else the SAVED one, else the live mirror.
+    // The saved flag distinguishes an explicit All from "never saved".
+    const pageRanges =
+      current ??
+      (manifest.selectedRangesSaved
+        ? { ...manifest.selectedRanges }
+        : { ...(liveMirror ?? session.pageRanges) });
+
+    return computeStaleness(
+      {
+        questionSha256: manifest.questionSha256,
+        schemeSha256: manifest.schemeSha256,
+        pageRanges: { ...manifest.pageRanges },
+      },
+      { questionSha256, schemeSha256, pageRanges },
+      { hasRun: true },
+    );
   }
 
   /** The current run id for a session, or `null` when it has never run. */
@@ -1036,37 +1187,10 @@ export class SessionAnalysisService {
     sessionId: string,
     currentRanges?: { readonly question: string | null; readonly scheme: string | null },
   ): Promise<{ stale: boolean; reasons: readonly ("pdf_replaced_or_removed" | "page_range_changed")[] }> {
-    const session = await this.#requireOpen(subjectId, sessionId, this.#context);
-    const manifest = await session.harness.snapshot(AnalysisManifestDoc, this.#context);
-    if (!manifest || manifest.runId === null) return { stale: false, reasons: [] };
-
-    const dir = sessionDir(this.paths, subjectId, sessionId);
-    const [questionSha256, schemeSha256] = await Promise.all([
-      sha256File(join(dir, "question.pdf")).catch(() => null),
-      sha256File(join(dir, "scheme.pdf")).catch(() => null),
-    ]);
-
-    return computeStaleness(
-      {
-        questionSha256: manifest.questionSha256,
-        schemeSha256: manifest.schemeSha256,
-        pageRanges: { ...manifest.pageRanges },
-      },
-      {
-        questionSha256,
-        schemeSha256,
-        // The user's CURRENT selection. It comes from the caller when it knows it (the session
-        // screen holds it), else from what this session last recorded — never from the
-        // manifest, which would compare the manifest to itself.
-        pageRanges:
-          currentRanges ??
-          (manifest.selectedRanges
-            ? { ...manifest.selectedRanges }
-            : { ...session.pageRanges }),
-      },
-      { hasRun: true },
-    );
+    // One implementation, shared with retry (review round 5, finding 1).
+    return this.#staleVerdict(subjectId, sessionId, currentRanges);
   }
+
 
   /**
    * The session's extras plus the guard's live handle.

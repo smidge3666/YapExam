@@ -267,6 +267,59 @@ describe("retry after a read-only reopen (review round 4, finding 2)", () => {
     }
   }, SUBJECT_TEST_TIMEOUT);
 
+  it("seeds failures, REALLY closes and reopens, then repairs through the handler path", async () => {
+    // The reviewer's objection to the round-4 test: it never closed the session between the
+    // initial failure and the repair, so it did not prove a retry after a genuine reopen.
+    //
+    // This closes the session (releasing storage), opens it again through the READ path
+    // (`analysis:state` does exactly that), reads state, then repairs. That is the real sequence.
+    const f = await setup();
+    try {
+      // 1. Seed failures with a RUNNABLE host.
+      await f.openForWork();
+      const seeded = await f.startRun({
+        runId: "run-reopen",
+        questionPages: [1, 2, 3],
+        questionRange: "1-3",
+      });
+      expect(seeded.pagesFailed).toBeGreaterThan(0);
+      const callsAfterSeed = f.calls.length;
+
+      // 2. REALLY close: this is what releases the Harness and drops the host registration.
+      await f.service.close(SUBJECT, SESSION);
+
+      // 3. Reopen through the READ path, exactly as `analysis:state` does.
+      await f.service.ensureOpenForRead(SUBJECT, SESSION);
+      const state = await f.service.state(SUBJECT, SESSION);
+      // The committed/failed work survived the reopen.
+      expect(state.runId).toBe("run-reopen");
+      expect(state.pagesDone).toBeGreaterThan(0);
+
+      // 4. Repair through the product path: the handler opens for work, then calls the service.
+      f.setFailing(false);
+      await f.openForWork();
+      const repaired = await f.service.retryPage({
+        subjectId: SUBJECT,
+        sessionId: SESSION,
+        pageKey: "q:01",
+        runId: "run-reopen-2",
+      });
+
+      // Exactly ONE call for the one repaired page.
+      expect(f.calls.length - callsAfterSeed).toBe(1);
+      // The OTHER pages are untouched: same run, same evidence.
+      expect(repaired.runId).toBe("run-reopen");
+      expect(repaired.pagesTotal).toBe(3);
+      const otherPage = await f.service.readPage(SUBJECT, SESSION, "q:02");
+      expect(otherPage?.runId).toBe("run-reopen");
+      // And the repaired page is committed.
+      const page = await f.service.readPage(SUBJECT, SESSION, "q:01");
+      expect(page?.status).toBe("committed");
+    } finally {
+      await f.close();
+    }
+  }, SUBJECT_TEST_TIMEOUT);
+
   it("refuses a retry while a run is in progress, WITHOUT changing its selection", async () => {
     const f = await setup();
     try {
@@ -421,6 +474,102 @@ describe("a faulted page settles to a visible, retryable outcome (review round 4
       // VISIBLE record rather than a silently absorbed page.
       // No model call was made, so nothing was paid for.
       expect(f.calls).toHaveLength(0);
+    } finally {
+      await f.close();
+    }
+  }, SUBJECT_TEST_TIMEOUT);
+});
+
+describe("state and retry agree about staleness (review round 5, finding 1)", () => {
+  /**
+   * The reviewer reproduced this in the real service: a one-page run failed, then saving ALL
+   * pages (`{question: null, scheme: null}`) made `analysis:state` say `stale`, but retry still
+   * called the stub and marked the old run complete.
+   *
+   * The cause was that `{null, null}` is a legitimate selection ("All") AND the initial value, so
+   * retry treated an explicitly saved All as "never recorded" and skipped the comparison. State
+   * and retry now share one comparison keyed on an explicit saved flag.
+   */
+  it("narrow -> All is stale, and retry is refused with zero calls", async () => {
+    const f = await setup();
+    try {
+      await f.openForWork();
+      await f.startRun({ runId: "run-narrow", questionPages: [1], questionRange: "1" });
+
+      // The user widens the selection to ALL pages. This IS a change from "1".
+      await f.service.setPageRanges(SUBJECT, SESSION, { question: null, scheme: null });
+
+      // State must call the run stale.
+      const state = await f.service.state(SUBJECT, SESSION);
+      expect(state.stale).toBe(true);
+      expect(state.staleReasons).toContain("page_range_changed");
+
+      // And retry must refuse it, with no model call.
+      const before = f.calls.length;
+      await expect(
+        f.service.retryPage({
+          subjectId: SUBJECT,
+          sessionId: SESSION,
+          pageKey: "q:01",
+          runId: "run-narrow-2",
+        }),
+      ).rejects.toThrow(/selection changed/);
+      expect(f.calls.length).toBe(before);
+    } finally {
+      await f.close();
+    }
+  }, SUBJECT_TEST_TIMEOUT);
+
+  it("All -> narrow is stale, and retry is refused with zero calls", async () => {
+    const f = await setup();
+    try {
+      await f.openForWork();
+      // A run made with ALL pages selected.
+      await f.startRun({ runId: "run-all", questionPages: [1, 2, 3], questionRange: null });
+
+      // The user narrows to one page.
+      await f.service.setPageRanges(SUBJECT, SESSION, { question: "1", scheme: null });
+
+      const state = await f.service.state(SUBJECT, SESSION);
+      expect(state.stale).toBe(true);
+
+      const before = f.calls.length;
+      await expect(
+        f.service.retryPage({
+          subjectId: SUBJECT,
+          sessionId: SESSION,
+          pageKey: "q:01",
+          runId: "run-all-2",
+        }),
+      ).rejects.toThrow(/selection changed/);
+      expect(f.calls.length).toBe(before);
+    } finally {
+      await f.close();
+    }
+  }, SUBJECT_TEST_TIMEOUT);
+
+  it("an UNCHANGED All selection is not stale, and a repair is allowed", async () => {
+    // The complement: if the flag is confused, the fix would refuse every retry after an
+    // explicit All, which is the opposite failure.
+    const f = await setup();
+    try {
+      await f.openForWork();
+      await f.startRun({ runId: "run-all-2", questionPages: [1], questionRange: null });
+      await f.service.setPageRanges(SUBJECT, SESSION, { question: null, scheme: null });
+
+      const state = await f.service.state(SUBJECT, SESSION);
+      expect(state.stale).toBe(false);
+
+      f.setFailing(false);
+      const before = f.calls.length;
+      await f.service.retryPage({
+        subjectId: SUBJECT,
+        sessionId: SESSION,
+        pageKey: "q:01",
+        runId: "run-all-3",
+      });
+      // Allowed, and exactly one call: the repair actually ran.
+      expect(f.calls.length - before).toBe(1);
     } finally {
       await f.close();
     }

@@ -1051,3 +1051,45 @@ a fault is recorded instead of lost.
 including failures (owner §23.1). A round-4 test initially pushed toward counting commits only;
 that would silently redefine an approved counter, and the success count is `pagesDone -
 pagesFailed`. The round-2 assertions were restored unchanged.
+
+---
+
+## 26. Gate 3b-i round 5 (2026-11-21) — identity and serialization
+
+**Not new owner decisions.** 0 paid calls; the deferred diagnostic stays deferred.
+
+### 26.1 "All" is a selection; "never saved" is a flag
+
+`selectedRanges` was `{null, null}` both for an explicit "All" selection and for "the user has
+never saved one", so a change from a narrow range to All was invisible. `analysis:state` still
+reported `stale` (it compared the saved object) but retry's own rule treated the value as
+unrecorded and ran the stale page. The manifest now carries `selectedRangesSaved`, and exactly
+ONE comparison (`#staleVerdict`) serves both `analysis:state` and retry, so they cannot disagree.
+
+### 26.2 Admission and teardown share one boundary
+
+A retry checked `closing`/`isRunning`, then awaited snapshots and PDF hashes, and only afterwards
+mutated the selection and started — a shutdown beginning inside that window found nothing to
+refuse. Admission now RESERVES synchronously (`admissions`), re-checks after every await, and
+releases in `finally`; closing sets its flag synchronously and waits for outstanding admissions,
+bounded, before draining. Admission covers the PREFLIGHT only: the run itself is the work
+`runner.stop()` exists to drain, and holding a reservation for its whole duration deadlocked a
+close against the run it was trying to stop (observed while implementing this).
+
+The synchronous part of `start` is now separate so no await sits between the closing check and
+the mutation.
+
+### 26.3 A render failure names the render it belongs to
+
+Identity is REQUIRED, not optional: a report without a run and phase is refused. The phase
+compared is the one main is CURRENTLY waiting for, so after an over-cap refusal the outstanding
+render is `fallback_after_cap` and a fallback failure settles it. The bridge also renders the
+fallback inside its own error handler and reports it as that render's failure, instead of letting
+a throw escape the queue with the page still outstanding.
+
+### 26.4 Evidence classes
+
+A test that exercises the HANDLED `missing_role_prompt` outcome is not evidence about a Durable
+task fault or a failed join. Round 4 conflated them; the join path now has its own tests, and the
+report distinguishes verified outcomes from code inspection and from the polled between-pages
+boundary.
