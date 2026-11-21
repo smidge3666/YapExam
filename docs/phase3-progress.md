@@ -30,7 +30,7 @@ commit exists, send `intercom({action:"send", to:"review", message:"report writt
 | 3 | Build (harness, analysis, schema parser) | 🟡 in progress | — | Step 3 split by owner |
 | **3a** | **Foundations: config, schema parser, prompt loader, roleOverrides, Harness lifecycle, agent-log** | ✅ **built + corrections; awaiting independent review** | `dd41073` (first round) + corrections commit (`git log -1`) | Review: `handoff/review-gate-3a.md` (untracked). Report: [`handoff/gate-3a-report.md`](handoff/gate-3a-report.md) |
 | **3b-i** | **Vision path end to end** (renderer rasteriser, one Task per page, main-only call, validation, retries, ranges, staleness, guardrails, kill/resume) | ✅ **built + round-7 shutdown-latch corrections; awaiting re-review** | `git log -1` (see report) | **0 paid calls** (owner §21.1). Digital producer, stitching, pairing, `analysis:progress`, UI all deferred (§21.4) |
-| **3b-ii** | **Native/digital path + shared normaliser** (Step 3, second half) | ✅ **built; awaiting review** | see report | **0 paid calls.** Underline BUILT for the digital path only (§4A.21); real-body recall still NOT MEASURED |
+| **3b-ii** | **Native/digital path + shared normaliser** (Step 3, second half) | ✅ **built; awaiting review** | `fc7bfff` | **0 paid calls.** Underline BUILT for the digital path only (§4A.21); real-body recall still NOT MEASURED |
 | 4 | UI (session screen, icon, overlay) | ⬜ not started | — | — |
 | 5 | Measure (gate) | ⬜ not started | — | — |
 | 6 | Spec housekeeping | ⬜ not started | — | — |
