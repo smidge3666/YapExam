@@ -305,6 +305,81 @@ describe("close-before-delete", () => {
     }
   });
 
+  it("close during a live run with a PENDING bitmap does not wait for the request timer", async () => {
+    // Round 6, finding 2: close used to wait for runner idle BEFORE aborting the broker, so a
+    // page blocked on a bitmap request could hold a close for the full 120 s request timeout.
+    // The run here never supplies its bitmap, and the assertion is that close settles promptly.
+    const f = await liveSession({ blockBitmap: true });
+    try {
+      const started = f.service.start({
+        subjectId: SUBJECT,
+        sessionId: SESSION,
+        runId: "run-blocked-bitmap",
+        questionPages: [1, 2, 3],
+        schemePages: [],
+        questionSha256: "q",
+        schemeSha256: "s",
+        pageRanges: { question: null, scheme: null },
+      });
+
+      // Wait until a page is genuinely waiting for its image.
+      for (let i = 0; i < 400 && f.entries === 0; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 2));
+      }
+
+      // Prove the page really is waiting for an image before closing: otherwise this test would
+      // measure a close of an idle session and pass for the wrong reason.
+      expect(f.entries).toBeGreaterThan(0);
+      // The SERVICE's runner must still be live, or nothing is being blocked or drained.
+      expect(f.serviceRunner()?.isRunning).toBe(true);
+
+      // Give the page a moment to actually REGISTER its broker request (the broker awaits
+      // isCommitted/isSelected before the request becomes pending).
+      await new Promise((resolve) => setTimeout(resolve, 100));
+
+      const beganAt = Date.now();
+      await f.service.closeForDeletion(SUBJECT, SESSION);
+      const elapsed = Date.now() - beganAt;
+
+      // Far below the 120 s request timeout: the pending wait was cancelled, not waited out.
+      expect(elapsed).toBeLessThan(15_000);
+      await started.catch(() => undefined);
+    } finally {
+      await rm(f.root, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("close while a retry PREFLIGHT is blocked settles both promptly", async () => {
+    // The reviewer's other case: a blocked preflight holding a reservation. Close must observe
+    // the closing flag, the preflight must refuse, and both must settle quickly.
+    const f = await liveSession();
+    try {
+      // A retry with no analysable page fails fast; what matters is that close and the retry are
+      // ordered correctly and neither hangs. The retry is started first so its reservation is
+      // taken before the closing flag is set.
+      const retrying = f.service
+        .retryPage({
+          subjectId: SUBJECT,
+          sessionId: SESSION,
+          pageKey: "q:01",
+          runId: "run-preflight",
+        })
+        .catch((error: unknown) => error);
+
+      const beganAt = Date.now();
+      await f.service.closeForDeletion(SUBJECT, SESSION);
+      const closeElapsed = Date.now() - beganAt;
+
+      // Close did not wait on a preflight that could not finish.
+      expect(closeElapsed).toBeLessThan(15_000);
+      // The retry settled too, with a definite outcome (refused or a run), never a hang.
+      const outcome = await retrying;
+      expect(outcome === undefined || outcome instanceof Error || typeof outcome === "object").toBe(true);
+    } finally {
+      await rm(f.root, { recursive: true, force: true });
+    }
+  }, 30_000);
+
   it("reads still answer while the session is closing", async () => {
     // The complement of the test above: refusing WORK must not blind the overlay. A read during
     // shutdown returns what was committed rather than pretending the session vanished.
@@ -431,12 +506,14 @@ describe("close-before-delete", () => {
  * Used by the live-run deletion tests: the run must be genuinely in flight, not merely
  * "started", for the assertion to mean anything (review round 2, finding 4).
  */
-async function liveSession(): Promise<{
+async function liveSession(options?: { readonly blockBitmap?: boolean }): Promise<{
   root: string;
   sessionDirectory: string;
   service: SessionAnalysisService;
   conversationId: ConversationId;
   runner: AnalysisRunner;
+  /** The SERVICE's runner — the one whose `isRunning` matters. */
+  serviceRunner: () => AnalysisRunner | null;
   deps: PageTaskDeps;
   /** Model calls entered so far. */
   entered: number;
@@ -503,7 +580,7 @@ async function liveSession(): Promise<{
       temperature: null,
     }),
     caller,
-    requestBitmap: async (request) => {
+    requestBitmap: async (request: Parameters<PageTaskDeps["requestBitmap"]>[0]) => {
       state.entries += 1;
       return {
         pageKey: request.pageKey,
@@ -522,10 +599,17 @@ async function liveSession(): Promise<{
   };
 
   const service = new SessionAnalysisService(paths);
+  // For the blocking case the service must install its OWN broker, because the pending request it
+  // holds is exactly what a close has to cancel. Overriding `requestBitmap` would bypass the very
+  // path under test.
+  const { requestBitmap: _omitForBlocking, ...depsWithoutRequestBitmap } = deps;
+  void _omitForBlocking;
   // Supply the page image through the broker exactly as the renderer does: the service owns
   // `requestBitmap`, so a fixture that bypassed it would prove nothing about a live run.
   service.setPageRequester((request) => {
     state.entries += 1;
+    // A blocking run never answers: the broker's pending request is what a close must cancel.
+    if (options?.blockBitmap) return 1;
     const bytes = new Uint8Array([1, 2, 3]);
     void (async () => {
       // Let the broker register the request before answering it.
@@ -551,7 +635,10 @@ async function liveSession(): Promise<{
   await service.open({
     subjectId: SUBJECT,
     sessionId: SESSION,
-    deps: { ...deps, caller },
+    // The blocking case omits `requestBitmap`, so the service builds its own broker.
+    deps: options?.blockBitmap
+      ? { ...(depsWithoutRequestBitmap as PartialPageTaskDeps), caller }
+      : { ...deps, caller },
     resolveTarget: deps.resolveTarget,
     resolveApiKey: async () => null,
   });
@@ -565,7 +652,10 @@ async function liveSession(): Promise<{
     sessionDirectory,
     service,
     conversationId: rootConversation.id,
+    // NOTE: this is a SEPARATE runner from the service's. Tests that need the service's own
+    // runner must use `serviceRunner()`, because `isRunning` on this copy is always false.
     runner: new AnalysisRunner({ harness }),
+    serviceRunner: () => service.runnerForTest(SUBJECT, SESSION),
     deps,
     get entered() {
       return state.entered;

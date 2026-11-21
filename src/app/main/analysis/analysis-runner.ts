@@ -90,6 +90,40 @@ export class AnalysisRunner {
     return this.#active !== null;
   }
 
+  /**
+   * Claim the run slot SYNCHRONOUSLY, or throw.
+   *
+   * Round 6, finding 1: `retryPage` checked `isRunning`, awaited three snapshots, and only then
+   * replaced the session's page selection and called `start`. A second retry could pass the same
+   * early check during those awaits, so a REFUSED contender had already corrupted the selection
+   * of the run that won — the reviewer reproduced exactly that with a controlled pause.
+   *
+   * The check and the claim are now one synchronous operation, so a contender either owns the
+   * slot (and may then mutate state) or is refused having changed nothing. `begin()` adopts the
+   * claim; `abandon()` releases it if the caller fails before starting.
+   */
+  claim(runId: string): RunClaim {
+    if (this.#active) throw new Error("an analysis run is already in progress for this session");
+    const active = { runId, stop: false, done: Promise.resolve() };
+    this.#active = active;
+    return new RunClaim(this, active);
+  }
+
+  /** Adopt a claim and run. Throws only if the claim was already released. */
+  begin(claim: RunClaim, input: StartRunInput, deps: PageTaskDeps): Promise<RunProgress> {
+    return claim.begin(input, deps);
+  }
+
+  /** Release a claim without running, so a failed preflight cannot wedge the session. */
+  abandon(claim: RunClaim): void {
+    claim.abandon();
+  }
+
+  /** @internal Called by `RunClaim`; keeps the active record in one place. */
+  _release(active: { runId: string; stop: boolean; done: Promise<void> }): void {
+    if (this.#active === active) this.#active = null;
+  }
+
   /** The registry a Harness must be opened with, so the page task can be admitted. */
   static registry(): Registry {
     const registry = createRegistry();
@@ -102,16 +136,25 @@ export class AnalysisRunner {
    * when the run was stopped. Never rejects for a page failure: a failed page is data.
    */
   async start(input: StartRunInput, deps: PageTaskDeps): Promise<RunProgress> {
-    if (this.#active) throw new Error("an analysis run is already in progress for this session");
+    // One path: claim synchronously, then run. The claim is what makes the busy check and the
+    // reservation indivisible, so every caller gets the same guarantee.
+    const claim = this.claim(input.runId);
+    return claim.begin(input, deps);
+  }
 
-    // Publish the live-run record BEFORE `#run()` executes a single statement.
-    //
-    // `#run` is async, so it yields at its first await, but a `stop()` arriving before that
-    // assignment was silently dropped: `stop()` saw no active run and the flag was never
-    // raised. Registering first means a stop is never lost (review round 2, finding 4).
-    const active = { runId: input.runId, stop: false, done: Promise.resolve() };
-    this.#active = active;
-
+  /**
+   * Run under an already-published active record.
+   *
+   * The record is created by `claim()` (or by `start` above), before `#run` executes a single
+   * statement. `#run` is async, so it yields at its first await, but a `stop()` arriving before
+   * the record existed was silently dropped: `stop()` saw no active run and the flag was never
+   * raised. Publishing first means a stop is never lost (review round 2, finding 4).
+   */
+  async _runClaimed(
+    active: { runId: string; stop: boolean; done: Promise<void> },
+    input: StartRunInput,
+    deps: PageTaskDeps,
+  ): Promise<RunProgress> {
     const work = this.#run(input, deps);
     active.done = work.then(
       () => undefined,
@@ -580,3 +623,44 @@ export class AnalysisRunner {
 
 /** Test-only: clear the per-invocation caches so a suite can simulate a restart. */
 export const __resetRunnerCachesForTest = __resetInvocationCachesForTest;
+
+/**
+ * A synchronously held run slot.
+ *
+ * Round 6, finding 1: checking `isRunning` and later mutating session state were separate
+ * operations with awaits between them, so a losing contender could corrupt the winner's page
+ * selection before being refused. Holding a claim means the caller either owns the slot or has
+ * changed nothing.
+ */
+export class RunClaim {
+  #active: { runId: string; stop: boolean; done: Promise<void> } | null;
+
+  constructor(
+    private readonly runner: AnalysisRunner,
+    active: { runId: string; stop: boolean; done: Promise<void> },
+  ) {
+    this.#active = active;
+  }
+
+  /** True while this claim still owns the slot. */
+  get isHeld(): boolean {
+    return this.#active !== null;
+  }
+
+  /** Run under this claim. Returns the run's progress once it settles. */
+  begin(input: StartRunInput, deps: PageTaskDeps): Promise<RunProgress> {
+    const active = this.#active;
+    if (!active) throw new Error("the analysis run slot was already released");
+    // The claim is consumed by the run: `_runClaimed` releases the slot in its `finally`.
+    this.#active = null;
+    return this.runner._runClaimed(active, input, deps);
+  }
+
+  /** Release the slot without running (a preflight that failed after claiming). */
+  abandon(): void {
+    const active = this.#active;
+    if (!active) return;
+    this.#active = null;
+    this.runner._release(active);
+  }
+}

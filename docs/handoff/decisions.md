@@ -1093,3 +1093,43 @@ A test that exercises the HANDLED `missing_role_prompt` outcome is not evidence 
 task fault or a failed join. Round 4 conflated them; the join path now has its own tests, and the
 report distinguishes verified outcomes from code inspection and from the polled between-pages
 boundary.
+
+---
+
+## 27. Gate 3b-i round 6 (2026-11-21) — atomic admission
+
+**Not new owner decisions.** 0 paid calls; the deferred diagnostic stays deferred.
+
+### 27.1 The run slot is claimed synchronously
+
+The reviewer reproduced selection corruption with a **controlled pause**, not a timing guess: two
+retries both passed the `isRunning` check, the loser was refused only by `runner.start` — after it
+had replaced `session.selected` — and the winner's valid bitmap was then rejected as
+`page_out_of_range`.
+
+`AnalysisRunner.claim(runId)` now checks and claims in **one synchronous operation**, returning a
+`RunClaim`. A contender either owns the slot or throws having changed nothing. `session.selected`
+is mutated only after the claim succeeds, and everything from that point to `claim.begin` is
+synchronous so no new await can reopen the window. A preflight that fails after claiming calls
+`abandon()`, so a failed retry cannot wedge the session.
+
+`start()` uses the same path, so Start-versus-retry is equally protected.
+
+### 27.2 The reservation ends at admission, not at the end of the run
+
+Round 5's report claimed preflight-only, but `return await this.#retryReserved(...)` held the
+admission until the whole run settled, so a close polled a reservation that would not clear until
+the run it was trying to stop had finished. The preflight now returns the run's promise, the
+reservation is released, and only then is the run awaited.
+
+### 27.3 Closing cancels the pending bitmap before draining
+
+`close`/`closeForDeletion` waited for runner idle **before** `broker.abortAll`, so a page blocked
+on its image held the close for up to `bitmapRequestTimeoutMs` (120 s). The order is now: stop the
+run, abort the outstanding bitmap, then drain.
+
+Verified by a test that **times out at 30 s under the old order** and completes in ~100 ms under
+the new one. That test also exposed a fixture defect worth recording: it originally observed a
+**separate** `AnalysisRunner` the test constructed over the same Harness, whose `isRunning` is
+always false, so the concurrency assertion was meaningless. It now reads the service's own runner
+through `runnerForTest`.

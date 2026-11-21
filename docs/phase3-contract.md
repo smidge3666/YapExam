@@ -1119,6 +1119,16 @@ Recorded because the first build and this document disagreed (review findings 1â
 
 ---
 
+## 16g-septies. Round-6 corrections that change the contract text
+
+| Was | Now | Why |
+|---|---|---|
+| `isRunning` was checked, then session state mutated after several awaits | `AnalysisRunner.claim()` checks and claims in one synchronous operation; state mutates only after the claim | A refused retry corrupted the winning run's page selection |
+| The retry reservation lasted the whole run | It ends at admission; the run's lifetime is the runner's | A close polled a reservation that could not clear |
+| Close drained the runner before aborting the bitmap | Abort the outstanding bitmap, THEN drain | A blocked page held close for up to 120 s |
+
+---
+
 ## 16g-sexies. Round-5 corrections that change the contract text
 
 | Was | Now | Why |

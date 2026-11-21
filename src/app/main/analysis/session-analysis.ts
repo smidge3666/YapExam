@@ -26,7 +26,7 @@ import { ANALYSIS_CONFIG } from "./analysis-config.js";
 import { createRealHarness, SessionHarnessManager } from "./harness-manager.js";
 import { openSessionLog, type SessionLog } from "./session-log.js";
 import { AnalysisManifestDoc, PageAnalysisDoc, RunStateDocToken, fromBlockDocs, fromFigureDocs } from "./analysis-docs.js";
-import { AnalysisRunner, type RunProgress } from "./analysis-runner.js";
+import { AnalysisRunner, type RunClaim, type RunProgress } from "./analysis-runner.js";
 import { BitmapBroker, type BitmapAcceptance, type PageBitmap } from "./bitmap-broker.js";
 import { computeStaleness, pageDocKey, pageKeyFor, parsePageKey } from "./run-manifest.js";
 import { sha256File } from "../fs.js";
@@ -464,10 +464,16 @@ export class SessionAnalysisService {
       for (let i = 0; i < 2_000 && extras.admissions > 0; i += 1) {
         await new Promise((resolve) => setTimeout(resolve, 2));
       }
-      // Stop the live run first: a page must not be admitted into a Harness that is closing.
+      // Stop the live run, then CANCEL any page image it is waiting for, and only then drain.
+      //
+      // Round 6, finding 2: the old order waited for idle before aborting the broker, so a close
+      // blocked behind an outstanding bitmap request for up to `bitmapRequestTimeoutMs` (120 s).
+      // Cancelling the wait first makes the page settle immediately and unblocks the drain.
       extras.runner.stop();
-      await extras.runner.waitForIdle();
+      // Cancel the outstanding bitmap BEFORE draining. A page blocked on its image never returns
+      // from `requestBitmap`, so `waitForIdle` would sit for up to `bitmapRequestTimeoutMs`.
       extras.broker.abortAll("session closed");
+      await extras.runner.waitForIdle();
 
       await this.#guard.close(subjectId, sessionId, context);
       await extras.sessionLog.close();
@@ -507,9 +513,10 @@ export class SessionAnalysisService {
       // a delete must not race a queued write (the test caught a pending write keeping the
       // directory non-empty).
       if (extras) {
+        // Same order as `close`: cancel the pending bitmap, THEN drain (round 6, finding 2).
         extras.runner.stop();
-        await extras.runner.waitForIdle();
         extras.broker.abortAll("session deleted");
+        await extras.runner.waitForIdle();
         await extras.sessionLog.close();
       }
 
@@ -566,6 +573,16 @@ export class SessionAnalysisService {
       runId: identity.runId,
       reason: identity.reason,
     });
+  }
+
+  /**
+   * The live runner for a session, for tests that must observe the REAL one.
+   *
+   * A fixture that constructs its own `AnalysisRunner` over the same Harness sees
+   * `isRunning === false` forever, which silently makes a concurrency test meaningless.
+   */
+  runnerForTest(subjectId: string, sessionId: string): AnalysisRunner | null {
+    return this.#sessions.get(this.#key(subjectId, sessionId))?.runner ?? null;
   }
 
   /** Wire the push that asks the renderer for a page (contract §9.1). */
@@ -779,27 +796,58 @@ export class SessionAnalysisService {
       input.context ?? this.#context,
       { forWork: true },
     );
-    // Refuse BEFORE mutating the live selection (round 4, finding 2). The previous order set
-    // `session.selected` and only then let `runner.start` throw "already in progress", leaving
-    // the running run's selection replaced by this one page.
-    if (session.runner.isRunning) throw new Error("an analysis run is already in progress");
-
     const parsed = parsePageKey(input.pageKey);
     if (!parsed) throw new Error("invalid page key");
 
-    // Reserve BEFORE the first await of the preflight (review round 5, finding 2). Closing now
-    // refuses to begin while this is held, so a shutdown can never start mid-preflight and find
-    // nothing to refuse; every await below is followed by a re-check.
-    const release = this.#reserveAdmission(input.subjectId, input.sessionId);
+    // Claim the run slot SYNCHRONOUSLY, before the preflight's first await (round 6, finding 1).
+    //
+    // Every previous version checked `isRunning` and then awaited snapshots and hashes before
+    // mutating `session.selected`. Two retries could both pass that check, and the loser was
+    // refused only by `runner.start` — AFTER it had replaced the winner's page selection, so the
+    // winner's legitimate bitmap was rejected as `page_out_of_range`. The reviewer reproduced
+    // exactly that with a controlled pause. A claim is atomic: the loser throws here having
+    // changed nothing.
+    const claim = session.runner.claim(input.runId);
+
+    // Admission (the closing boundary) is separate from the run slot: it covers the preflight
+    // and is released before the run itself, so a close can still drain a live run.
+    let release: () => void;
     try {
-      return await this.#retryReserved(input, session, parsed);
+      release = this.#reserveAdmission(input.subjectId, input.sessionId);
+    } catch (error) {
+      // A session that is closing must not hold the run slot either.
+      session.runner.abandon(claim);
+      throw error;
+    }
+
+    let running: Promise<RunProgress>;
+    try {
+      // The reservation ends AT ADMISSION, not at the end of the run (review round 6, finding 2).
+      //
+      // The previous `return await` held it for the whole run, so a close polled a reservation
+      // that would not clear until the run it was trying to stop had finished. Admission covers
+      // the preflight; the run itself is what `runner.stop()` drains.
+      const admitted = await this.#retryPreflight(input, session, parsed, claim);
+      running = admitted.running;
+    } catch (error) {
+      // A preflight that failed after claiming must release the slot, or the session would be
+      // wedged with no run and no way to start one.
+      session.runner.abandon(claim);
+      throw error;
     } finally {
       release();
     }
+    // Now outside the reservation: the run's own lifetime is the runner's business.
+    return running;
   }
 
-  /** The body of `retryPage`, run while an admission is held. */
-  async #retryReserved(
+  /**
+   * The retry PREFLIGHT: everything that must happen before the run starts.
+   *
+   * Returns the run's promise once admission has happened, so the caller can release its
+   * reservation without waiting for the run to finish.
+   */
+  async #retryPreflight(
     input: {
       readonly subjectId: string;
       readonly sessionId: string;
@@ -809,7 +857,8 @@ export class SessionAnalysisService {
     },
     session: SessionExtras,
     parsed: { readonly slot: PaperSlot; readonly pageNumber: number },
-  ): Promise<RunProgress> {
+    claim: RunClaim,
+  ): Promise<{ readonly running: Promise<RunProgress> }> {
     const context = input.context ?? this.#context;
     const manifest = await session.harness.snapshot(AnalysisManifestDoc, context);
     this.#assertStillAdmitting(input.subjectId, input.sessionId);
@@ -852,6 +901,15 @@ export class SessionAnalysisService {
     const [questionPages, schemePages] =
       parsedSlot === "question" ? [[parsed.pageNumber], []] : [[], [parsed.pageNumber]];
 
+    // ---- indivisible commit to work -------------------------------------------------------
+    //
+    // The claim is still held, so no other preflight can be between its check and its mutation.
+    // Everything from here to `claim.begin` is SYNCHRONOUS: no await may be introduced, because
+    // an await would reopen the window this round closed.
+    if (!claim.isHeld) throw new Error("the analysis run slot was released during preflight");
+
+    // The selection is replaced ONLY now, once this retry is certain to own the run. A refused
+    // contender never reaches this line, so it cannot corrupt an active run's selection.
     session.selected = new Set([input.pageKey]);
 
     // A single-page retry reuses the CURRENT run so it repairs one page in place. Promoting
@@ -861,9 +919,11 @@ export class SessionAnalysisService {
     // The host and this run's selection now exist, so recovered work may be scheduled.
     // Until this point the handle was opened paused, which is what stops a read-only open from
     // settling or sending recovered pages (round 3, finding 2).
+    // Resumed work is scheduled only once this run's host and selection are installed, which are
+    // both in place at this point.
     this.#resumeIfPaused(input.subjectId, input.sessionId);
 
-    return session.runner.start(
+    const running = claim.begin(
       {
         subjectId: input.subjectId,
         sessionId: input.sessionId,
@@ -882,6 +942,8 @@ export class SessionAnalysisService {
       },
       session.deps,
     );
+    // Hand the run's promise back so the caller can end its reservation at admission.
+    return { running };
   }
 
   /**

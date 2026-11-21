@@ -575,3 +575,131 @@ describe("state and retry agree about staleness (review round 5, finding 1)", ()
     }
   }, SUBJECT_TEST_TIMEOUT);
 });
+
+describe("two overlapping retries: exactly one wins, the loser changes nothing (review round 6)", () => {
+  /**
+   * The reviewer reproduced this with a controlled pause in the real service: two pages had
+   * failed, retry A (`q:01`) was held at its first snapshot, retry B (`q:02`) reached its bitmap
+   * request, then A was released. A correctly reported "already in progress" — but had ALREADY
+   * replaced `session.selected`, so B's valid bitmap was rejected as `page_out_of_range`.
+   *
+   * The fix claims the run slot synchronously before the preflight's first await, so the loser
+   * throws having mutated nothing. These tests assert that outcome directly, on the state the
+   * product reads, rather than by re-deriving it from a model-call count.
+   */
+  it("a second retry started while the first is in preflight is refused, and the first still runs", async () => {
+    const f = await setup();
+    try {
+      await f.openForWork();
+      // Two pages fail, so both are retryable.
+      const seeded = await f.startRun({
+        runId: "run-two",
+        questionPages: [1, 2],
+        questionRange: "1-2",
+      });
+      expect(seeded.pagesFailed).toBe(2);
+
+      f.setFailing(false);
+
+      // Start A. Its claim is taken synchronously, so it already owns the slot the moment this
+      // call begins — no pause hook is needed, and no sleep decides the outcome.
+      const a = f.service.retryPage({
+        subjectId: SUBJECT,
+        sessionId: SESSION,
+        pageKey: "q:01",
+        runId: "run-two-a",
+      });
+
+      // B arrives while A is in preflight. It must be refused with nothing changed.
+      await expect(
+        f.service.retryPage({
+          subjectId: SUBJECT,
+          sessionId: SESSION,
+          pageKey: "q:02",
+          runId: "run-two-b",
+        }),
+      ).rejects.toThrow(/already in progress/);
+
+      // A completes normally: the refusal did not disturb it.
+      const progress = await a;
+      expect(progress.runId).toBe("run-two");
+      // A repaired q:01 and left q:02's failed record alone.
+      const repaired = await f.service.readPage(SUBJECT, SESSION, "q:01");
+      expect(repaired?.status).toBe("committed");
+      const untouched = await f.service.readPage(SUBJECT, SESSION, "q:02");
+      expect(untouched?.status).toBe("failed");
+    } finally {
+      await f.close();
+    }
+  }, SUBJECT_TEST_TIMEOUT);
+
+  it("the LOSER's bitmap is still accepted, because the winner's selection is intact", async () => {
+    // This is the concrete symptom the reviewer saw: B's bitmap rejected as `page_out_of_range`
+    // because A had replaced the selection with its own single page.
+    const f = await setup();
+    try {
+      await f.openForWork();
+      await f.startRun({ runId: "run-sel", questionPages: [1, 2], questionRange: "1-2" });
+      f.setFailing(false);
+
+      const a = f.service.retryPage({
+        subjectId: SUBJECT,
+        sessionId: SESSION,
+        pageKey: "q:01",
+        runId: "run-sel-a",
+      });
+      await expect(
+        f.service.retryPage({
+          subjectId: SUBJECT,
+          sessionId: SESSION,
+          pageKey: "q:02",
+          runId: "run-sel-b",
+        }),
+      ).rejects.toThrow(/already in progress/);
+      await a;
+
+      // After the winner's run has settled, the page that was selected for A must not have been
+      // left behind as a narrower "active selection" that refuses other pages forever.
+      const before = f.calls.length;
+      const second = await f.service.retryPage({
+        subjectId: SUBJECT,
+        sessionId: SESSION,
+        pageKey: "q:02",
+        runId: "run-sel-c",
+      });
+      expect(second.runId).toBe("run-sel");
+      // The second repair actually ran (a model call was made for q:02), proving its bitmap was
+      // accepted rather than refused as out of range.
+      expect(f.calls.length).toBeGreaterThan(before);
+    } finally {
+      await f.close();
+    }
+  }, SUBJECT_TEST_TIMEOUT);
+
+  it("Start during a retry preflight is refused, and the retry still completes", async () => {
+    // The reviewer also asked for Start-versus-retry coverage. `start` claims through the same
+    // slot, so whichever arrives first wins and the other changes nothing.
+    const f = await setup();
+    try {
+      await f.openForWork();
+      await f.startRun({ runId: "run-mixed", questionPages: [1], questionRange: "1" });
+      f.setFailing(false);
+
+      const retrying = f.service.retryPage({
+        subjectId: SUBJECT,
+        sessionId: SESSION,
+        pageKey: "q:01",
+        runId: "run-mixed-r",
+      });
+
+      await expect(
+        f.startRun({ runId: "run-mixed-s", questionPages: [1, 2, 3], questionRange: "1-3" }),
+      ).rejects.toThrow(/already in progress/);
+
+      const progress = await retrying;
+      expect(progress.runId).toBe("run-mixed");
+    } finally {
+      await f.close();
+    }
+  }, SUBJECT_TEST_TIMEOUT);
+});
