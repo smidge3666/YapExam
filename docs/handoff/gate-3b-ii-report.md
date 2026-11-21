@@ -15,6 +15,13 @@ pointer the reviewer sent.
 **Evidence classes:** **[V]** a deterministic test or repeatable command I ran; **[I]** by
 inspection only; **[N]** not done.
 
+> **Round 2 (this file, §12).** The review of `27334a5` raised five blocking areas — marks and
+> identity, routing's dependence on a bitmap, geometry/underline evidence, the product paths,
+> and a false claim in the report and spec. All five are fixed, with a reproduction first and a
+> test that fails if the fix is undone. **§12 is the current state where it overlaps §§1–11**;
+> sections above are left as written for round 1 so the reviewer can see what changed.
+> Numbers: **472/472** unit across 34 files (was 421/30). **0 paid calls** throughout.
+
 ---
 
 ## 0. The one-line answer to each thing the prompt asked me to report
@@ -27,8 +34,8 @@ inspection only; **[N]** not done.
 | Text & position fidelity | Text is the file's `str` values in the file's own order, with only `<b>`/`<u>` wrapping. Boxes are PDF points at scale 1 measured from item transforms; no coordinate is accepted from a model. §5 |
 | ID coverage / failure counterexamples | Each of unknown / duplicate / omitted / contradictory IDs is a refusal with its own test and its own counterexample. §6 |
 | No image for digital calls | The structure call's input type has **no image field**; a test asserts the recorded call had no image; the broker refuses a bitmap for a digital page; the payload capture shows no image data. §7 |
-| Local re-tag tests | 8 tests on one pure function; a committed page's tag re-derives with **zero** model calls and nothing but `sectionTag` changes. §8 |
-| Provenance & regression counts | **421/421** unit across **30** files (serial **and** default parallel, 8 consecutive runs), 22/22 smoke, 17/17 Phase 2, typecheck PASS, build PASS. §9 |
+| Local re-tag tests | 8 tests on one pure function; a committed page's tag re-derives with **zero** model calls and nothing but `sectionTag` changes. Round 2 wires it into `readPage` and proves a reopen makes **no** repeated structure call. §8, §12 C4 |
+| Provenance & regression counts | Round 1: **421/421** unit across **30** files. Round 2 (current): **472/472** across **34** files, serial **and** default parallel; 17/17 Phase 2; typecheck PASS; build PASS. §9, §12 |
 | Still needs real scans / a real provider / real underlined body | §10 says all of it plainly. |
 
 ---
@@ -41,7 +48,7 @@ contract with the reasoning:
 
 | Clause | Amendment |
 |---|---|
-| §4A.17 "both paths emit the same shape" | **Two wire shapes, one normaliser.** The digital producer reads the PDF itself; the structure call on **both** paths replies with **item IDs and roles only**, never transcript/box/mark value/figure text |
+| §4A.17 "both paths emit the same shape" | **Two wire shapes, one normaliser.** The digital producer reads the PDF itself and makes the **structure call** (item IDs and roles only, never transcript/box/mark value/figure text); the vision producer still makes the **§5 transcription call**. Both replies are converted to one `PageAnalysis` by `page-normaliser.ts`. The vision path does **not** make a structure call in this gate — see §10, correction C5 |
 | §2.1 `blocks[].box` | Stored boxes are **PDF points, scale 1, top-left origin, page-relative** for the digital path; the vision path stores its 0–1 boxes unchanged in that space, with the frame **named in the type** |
 | New `PageAnalysis.pageHeightPt` | A points box is unusable without the page height, and one document here uses **two** heights |
 | §6 `digitalTextRunMin` | **Unchanged (20)**; the run counter was fixed and re-measured on all 95 pages |
@@ -288,8 +295,8 @@ All commands run in `/home/psyop/Projects/SPM-harness`, on this host, this gate.
 
 | Command | Result | Notes |
 |---|---|---|
-| `npm test -- --fileParallelism=false` | **421/421**, 30 files, exit 0 | was 337/337, 24 files |
-| `npm test` (default parallel) | **421/421**, 30 files, exit 0 | run **8 consecutive times** after the fix in §9.1; all 8 green |
+| `npm test -- --fileParallelism=false` | **472/472**, 34 files, exit 0 | first round: 421/421, 30 files; baseline before this gate: 337/337, 24 files |
+| `npm test` (default parallel) | **472/472**, 34 files, exit 0 | the known `page-deadline`/loopback flake (§9.1) did not recur in this round's runs |
 | `npm run typecheck` | exit 0 | node + web, no errors |
 | `npm run build` | exit 0 | `pdf-assets copied`; main bundle carries the digital path and keeps PDF.js external (`import("pdfjs-dist/legacy/build/pdf.mjs")`, 2 dynamic imports) |
 | `node scripts/smoke.mjs` | **22/22**, exit 0 | first run, no retry needed this gate |
@@ -363,11 +370,13 @@ build step. `npm run build` in this run did print `pdf-assets copied to …`.
 4. **The one-cell-wide rule ambiguity** (§4) is real and unresolvable from the content stream.
 5. **Digital pages are not covered by Gate 5's scanned-paper requirement.** Those numbers
    remain NOT MEASURED until the owner asks for them.
-6. **`retag` is a function, not a wired command.** Nothing in the product calls it yet: no
-   channel re-tags a session, and the UI that would offer it is Gate 4. The staleness rule it
-   serves is implemented; the invocation is not.
-7. **A digital page is still rendered once** to learn its text-run count (§7). Deliberate and
-   explained; not optimal.
+6. **`retag` is wired into the read boundary, but no command exposes it.** Round 2 made
+   `readPage` re-tag a committed page under the session's current schema (§12 C4), so the
+   function now runs in the product. There is still no channel or UI that asks for a re-tag;
+   that is Gate 4.
+7. **A digital page is no longer rendered at all.** Round 2 replaced the render-and-count with
+   an operator-counting inspection pass that creates no canvas (§12 C2), so the "renders once"
+   cost recorded in round 1 is gone.
 8. **`boxFrame`** is expressed as `Box.unit` rather than a page-level field, so a page whose
    producers disagree would be visible per box rather than per page. No page can currently
    disagree.
@@ -390,7 +399,123 @@ build step. `npm run build` in this run did print `pdf-assets copied to …`.
 
 ---
 
-## 12. Recommendation
+## 12. Round 2 — the five blocking findings and what closed them **[V]**
+
+The review of `27334a5` found five blocking areas. Each is listed here with the reproduction
+I ran first, the fix, and the test that now fails if the fix is undone. **0 paid calls**: every
+PDF below is generated in-process, and every model reply is a local fixture.
+
+### C1. Marks and identity came from the model, not the file
+
+**Reproduced, not argued.** Two temporary tests written before any fix:
+
+* `REPRO1` — a reply assigning an invented `999(a)` with a mark of `2` **committed**, and the
+  page's real printed maximum `2` **vanished** (it lived in `totalItemIds`, which the
+  normaliser never read).
+* `REPRO2` — a source-backed total of `10` was **silently dropped** for the same reason.
+
+**Cause.** `normaliseDigitalPage` ignored `totalItemIds` entirely; it trusted the reply's
+free-text `number`; it wrote every observation with role `criterion`; a mark item whose text
+was not a bare number (e.g. `2 markah`, `[2]`) was skipped without a word; and the "derive the
+number from the body" fallback could pick up a question number as a criterion.
+
+**Fix, all in the file's favour.** `totalItemIds` is now a first-class list mapped to role
+`maximum`. A reply's `number` is accepted **only if the block's own body items print it**;
+otherwise the page settles `contradictory_assignment` quoting the invented value (§5's
+`validateStructure` gained a `sourceText` option for exactly this). Role follows the **slot**:
+a scheme's cells are `criterion`, a question paper's printed allocation is
+`question_allocation`. `readPrintedMark` recognises a mark by its **shape** (a bare number; a
+bracketed leading digit or `?`; digit plus unit) and explicitly excludes sub-part labels and
+prose; anything mark-shaped that cannot be read is returned in `unreadableMarks` and the page
+**retries, then fails visibly** — it is never dropped. The fallback applies only when a block
+has **no** mark list at all.
+
+**Pinned by:** `source-marks.test.ts` (17) — including `refuses the reviewer's invented
+999(a)`, `accepts a number the block's body actually prints`, `keeps both the criterion and the
+total, each with its own value and role`, `a scheme page's mark cell is a criterion, and its
+total stays a maximum`, `a short printed label with no bare number is unreadable, not absent`.
+
+### C2. Routing depended on a bitmap succeeding
+
+**Cause, three parts.** `approachEvidence.textRuns` was stored as **0** because the count lived
+on a bitmap that the digital path then discarded; the digital path's `pick` phase required a
+bitmap anyway, so an `image_too_large` rejection could block a text-only page; a reply with no
+blocks failed as `malformed_output` even when the page legitimately had nothing to organise;
+and `flags: []` from the model suppressed the zero-anchor guardrail.
+
+**Fix.** A new renderer **inspection** pass counts text operators for a page through PDF.js
+without creating a canvas (`inspectPage`), carried over new IPC (`analysis:requestInspection` /
+`analysis:submitInspection`) and fastened to the same queue as renders. `page-task` now
+**inspects first**, routes on that count, and the digital path never requests a bitmap at all —
+so `image_too_large` is structurally unable to affect it. Furniture-only replies commit in one
+call; the guardrail is computed by the host from the page's own observations, so the model's
+`flags` can no longer cancel it.
+
+**Pinned by:** `digital-routing.test.ts` (9) — `a digital page commits the MEASURED count, not
+0`, `a known digital page is not blocked by the image caps` (broker rejecting `too_large`, page
+still commits), `a scanned page still takes the vision path and still needs its image`,
+`commits with no blocks and no failure, in ONE call`, `still refuses a reply that NAMES blocks
+it cannot build`, `a scheme page with marks and no anchors commits WITH the flag and a log
+line`, `a scheme page WITH an anchor is not flagged`.
+
+### C3. Geometry proved the wrong frame; paint and colour were never read
+
+**The reviewer's counterexample was real.** Figure↔block linkage compared a print-space
+rectangle to a viewer-space box, so a figure at `x = 400 pt` was accepted as "inside" a block
+ending at `297.6 pt`. Rotation was ignored. `isRuleCandidate` treated every `constructPath` bbox
+as filled and never looked at the paint operator or the colour.
+
+**Fix.** One module, `page-frame.ts`, owns print→viewer (`toViewerBox`) and back
+(`fromViewerBox`), for rotations 0/90/180/270, with the table written down and round-trip
+tested. `RasterisedPage` and `NativePage` now carry `pageWidthPt`/`pageHeightPt`/`rotation`, so
+nothing converts blind. `RuleCandidate` carries `paint` (`fill`/`eoFill`/`stroke`) and
+`colour`, and `isTextColour` rejects a grey band. Figure anchoring now prefers an item whose
+band **overlaps the picture's own line**, with one item-height of tolerance for a diagram
+printed above its caption.
+
+**Two product defects found by the new proofs and fixed:** the old "nearest by top edge" rule
+anchored a diagram to a **block identifier** far above it rather than its own caption; and the
+first overlap test was too strict, leaving a diagram printed 8 pt above its caption
+anchorless.
+
+**Evidence with ground truth, not just positive detections.** `test-pdf-generator.ts` writes a
+PDF whose tagged `groundTruth` is what the writer draws, so a test cannot drift from its
+document. It carries **one file with three kinds of page**: a digital page (one genuine
+underline, a wide table-cell fill, a grey band over a run), a scanned page with no text layer,
+and a page rotated 90°. `native-pdf.test.ts` (17) asserts the mixed-file routing, the rotated
+page's displayed size, the round-trip for all four rotations, exactly one underlined run, and
+both near misses rejected. On the **real** paper, `native-page.test.ts` now pins **all 13**
+body underlines across 29 pages and asserts no other page carries a marked run — precision, so
+a future extractor change cannot inflate the count silently.
+
+### C4. Product paths: re-tag, and re-analysis on reopen
+
+**Re-tag** was a pure function nothing called. `readPage` now runs `#retagIfSchema` for a
+committed page under the session's current schema, reusing `retag` and `ParsedSchema`, with no
+model call. `retag-product.test.ts` exercises it through the reader (applies the current
+schema, leaves observations and boxes untouched, returns the stored tag when there is no
+schema, does not hide a committed page when the schema cannot be parsed, turns an unknown
+heading into `unspecified` rather than guessing).
+
+**No repeated structure call on reopen.** A committed page must not be re-analysed. The first
+version of this test was **weak** — it asserted the page's address and status, which would pass
+even if a second call happened — so it was replaced with a runner-level test using a **counting
+caller**: one digital page, `start()` → exactly **1** structure call; a second `start()` on the
+same run → still **1**, and `pagesDone` 1; a **new run id** → **2**, because new work is new
+work. That is the property the review asked to see proven, and it fails if the skip is broken.
+
+### C5. Report and spec claimed something false
+
+"The structure call is used on both paths" was **wrong today**: the digital path makes it, the
+vision path still makes the §5 transcription call. Corrected in `master-spec.md` §4A.21,
+`docs/phase3-contract.md` §16j and §1/§4 of this report. The documents now say: one wire shape,
+**one producer in this gate**, and whether the vision path gets a structure call is a Gate 4
+question (it is the prerequisite for re-tagging a scanned page's blocks without
+re-transcribing).
+
+---
+
+## 13. Recommendation
 
 **This gate is ready for review.** It is a build gate with **0 paid calls**, so nothing here
 depends on a provider being reachable or affordable. What the reviewer should check hardest:

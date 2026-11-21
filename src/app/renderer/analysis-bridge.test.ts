@@ -37,8 +37,15 @@ function fakeHarness(answers: Array<(input: { longEdgePx: number; reason: string
   const submissions: Array<{ longEdgePx: number; reason: string; bytes: number }> = [];
   const failures: string[] = [];
   let listener: ((request: unknown) => void) | null = null;
+  let inspectionListener: ((request: unknown) => void) | null = null;
 
   const harness = {
+    onAnalysisRequestInspection(callback: (request: unknown) => void) {
+      inspectionListener = callback;
+      return () => {
+        inspectionListener = null;
+      };
+    },
     onAnalysisRequestPage(callback: (request: unknown) => void) {
       listener = callback;
       return () => {
@@ -95,6 +102,9 @@ function fakeRasteriser(
   recordedEdges: number[],
 ): (input: { readonly slot: string }) => Promise<PdfPageSource> {
   return async () => ({
+    async inspectPage(pageKey: string) {
+      return { pageKey, textRuns: 95, widthPt: 595.32, heightPt: 953.92, rotation: 0 };
+    },
     async renderPage(_pageKey: string, _pageNumber: number, longEdgePx: number) {
       recordedEdges.push(longEdgePx);
       const script = renders[recordedEdges.length - 1];
@@ -255,6 +265,9 @@ describe("the bridge never shares a buffer", () => {
       harness: f.harness,
       longEdgePx: 1600,
       openRasteriser: async () => ({
+        async inspectPage(pageKey: string) {
+          return { pageKey, textRuns: 95, widthPt: 595.32, heightPt: 953.92, rotation: 0 };
+        },
         async renderPage() {
           return page(1600, 16);
         },

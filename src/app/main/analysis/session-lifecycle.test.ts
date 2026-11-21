@@ -38,6 +38,7 @@ function deps(): PartialPageTaskDeps {
       lowConfidenceThreshold: 0.8,
       digitalTextRunMin: 20,
       structureCallMaxItems: 400,
+      nativeMarkLabelMaxChars: 24,
     },
     producers: { vision: true, digital: false },
     extractNative: async () => {
@@ -630,6 +631,7 @@ async function liveSession(options?: { readonly blockBitmap?: boolean }): Promis
       lowConfidenceThreshold: 0.8,
       digitalTextRunMin: 20,
       structureCallMaxItems: 400,
+      nativeMarkLabelMaxChars: 24,
     },
     producers: { vision: true, digital: false },
     extractNative: async () => {
@@ -656,6 +658,13 @@ async function liveSession(options?: { readonly blockBitmap?: boolean }): Promis
       temperature: null,
     }),
     caller,
+    inspectPage: async ({ slot, pageNumber }) => ({
+      pageKey: `${slot === "question" ? "q" : "s"}:${String(pageNumber).padStart(2, "0")}`,
+      textRuns: 95,
+      widthPt: 595.32,
+      heightPt: 953.92,
+      rotation: 0,
+    }),
     requestBitmap: async (request: Parameters<PageTaskDeps["requestBitmap"]>[0]) => {
       state.entries += 1;
       return {

@@ -18,7 +18,7 @@
  *    viewer, so scrolling or releasing a viewer page cannot change what the model sees.
  */
 
-import { AnalysisRasteriser, type RasterisedPage } from "./analysis-rasteriser.js";
+import { AnalysisRasteriser, type PageInspection, type RasterisedPage } from "./analysis-rasteriser.js";
 import { RENDERER_ANALYSIS_CONFIG } from "./analysis-renderer-config.js";
 import { pdfUrl, type PdfDocumentSlot } from "@shared/pdf-viewer.js";
 
@@ -48,6 +48,8 @@ export interface AnalysisBridgeOptions {
 /** The slice of the rasteriser the bridge uses. */
 export interface PdfPageSource {
   renderPage(pageKey: string, pageNumber: number, longEdgePx: number): Promise<RasterisedPage>;
+  /** Measure without rendering (contract §4.1): the routing evidence, no pixels. */
+  inspectPage(pageKey: string, pageNumber: number): Promise<PageInspection>;
   dispose(): Promise<void> | void;
 }
 
@@ -58,6 +60,7 @@ export class AnalysisBridge {
   readonly #rasterisers = new Map<string, PdfPageSource>();
   readonly #openRasteriser: NonNullable<AnalysisBridgeOptions["openRasteriser"]>;
   #unsubscribe: (() => void) | null = null;
+  #unsubscribeInspection: (() => void) | null = null;
   /**
    * The tail of the render queue.
    *
@@ -69,7 +72,7 @@ export class AnalysisBridge {
    */
   #queue: Promise<void> = Promise.resolve();
   /** Renders attempted and failures reported, for the diagnostics in the report. */
-  #stats = { rendered: 0, submitted: 0, failed: 0 };
+  #stats = { rendered: 0, submitted: 0, failed: 0, inspected: 0 };
 
   constructor(options: AnalysisBridgeOptions) {
     this.#harness = options.harness;
@@ -84,12 +87,62 @@ export class AnalysisBridge {
     this.#unsubscribe = this.#harness.onAnalysisRequestPage((request) => {
       this.#queue = this.#queue.then(() => this.#handle(request)).catch(() => undefined);
     });
+    // Measurements ride the SAME queue as renders, so "one page at a time" also means one
+    // page's PDF.js work at a time and the memory premise holds.
+    this.#unsubscribeInspection = this.#harness.onAnalysisRequestInspection((request) => {
+      this.#queue = this.#queue.then(() => this.#handleInspection(request)).catch(() => undefined);
+    });
     return () => this.stop();
+  }
+
+  /**
+   * Answer a measurement request: read the page's operator count and size, send nothing else.
+   *
+   * A digital page therefore never produces a canvas, an encode or a byte of image data —
+   * the review found that routing used to require a successful render first (finding 2).
+   */
+  async #handleInspection(request: {
+    subjectId: string;
+    sessionId: string;
+    slot: "question" | "scheme";
+    pageNumber: number;
+  }): Promise<void> {
+    const rasteriser = await this.#rasteriserFor(
+      request.subjectId,
+      request.sessionId,
+      request.slot,
+      // Keyed by slot only for an inspection: no run exists yet, and an inspection must not
+      // create a per-run document that outlives it.
+      "inspect",
+    );
+    const pageKey = `${request.slot === "question" ? "q" : "s"}:${String(request.pageNumber).padStart(2, "0")}`;
+    let inspection: PageInspection;
+    try {
+      inspection = await rasteriser.inspectPage(pageKey, request.pageNumber);
+      this.#stats.inspected += 1;
+    } catch {
+      // A page that cannot be measured is reported so main settles it now, rather than
+      // waiting out its timer.
+      await this.#reportFailure({ ...request, runId: "inspect", pageKey, reason: "inspect" }, "page measurement failed");
+      return;
+    }
+
+    await this.#harness["analysis:submitInspection"]({
+      subjectId: request.subjectId,
+      sessionId: request.sessionId,
+      pageKey,
+      textRuns: inspection.textRuns,
+      widthPt: inspection.widthPt,
+      heightPt: inspection.heightPt,
+      rotation: inspection.rotation,
+    });
   }
 
   stop(): void {
     this.#unsubscribe?.();
     this.#unsubscribe = null;
+    this.#unsubscribeInspection?.();
+    this.#unsubscribeInspection = null;
     for (const rasteriser of this.#rasterisers.values()) void rasteriser.dispose();
     this.#rasterisers.clear();
   }
@@ -185,7 +238,12 @@ export class AnalysisBridge {
   }
 
   /** Diagnostics for the gate report: what the bridge actually did. */
-  get stats(): { readonly rendered: number; readonly submitted: number; readonly failed: number } {
+  get stats(): {
+    readonly rendered: number;
+    readonly submitted: number;
+    readonly failed: number;
+    readonly inspected: number;
+  } {
     return { ...this.#stats };
   }
 

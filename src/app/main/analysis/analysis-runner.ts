@@ -413,6 +413,7 @@ export class AnalysisRunner {
         attempt: (existing?.attempts ?? 0) + 1,
         approach: existing?.producer ?? null,
         pageHeightPt: existing?.pageHeightPt ?? 0,
+        textRuns: existing?.approachEvidence?.textRuns ?? 0,
       },
       {
         code: "page_failed",

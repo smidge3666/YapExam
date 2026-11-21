@@ -75,10 +75,14 @@ function schemePage(): NativePage {
       { index: 4, text: "dua", bold: true, x: 226, baselineY: 760, width: 19, height: 12 },
       { index: 5, text: "fungsi.", bold: false, x: 248, baselineY: 760, width: 40, height: 12 },
       { index: 6, text: "2", bold: false, x: 533, baselineY: 760, width: 6, height: 12 },
-      { index: 7, text: "Causes sickle cell anemia", bold: false, x: 174, baselineY: 700, width: 123.6, height: 12 },
-      { index: 8, text: "1", bold: false, x: 482, baselineY: 700, width: 6, height: 12 },
+      // `(b)` is printed on its own item, so a reply may name it.
+      { index: 7, text: "(b)", bold: false, x: 79, baselineY: 700, width: 13, height: 12 },
+      { index: 8, text: "Causes sickle cell anemia", bold: false, x: 174, baselineY: 700, width: 123.6, height: 12 },
+      { index: 9, text: "1", bold: false, x: 482, baselineY: 700, width: 6, height: 12 },
+      // The printed TOTAL for `(b)`: a `maximum`, distinct from the criterion `1` above.
+      { index: 10, text: "3", bold: false, x: 533, baselineY: 700, width: 6, height: 12 },
     ],
-    rules: [{ x: 167, y: 696.3, width: 139, height: 0.48, kind: "paint" }],
+    rules: [{ x: 167, y: 696.3, width: 139, height: 0.48, paint: "fill", colour: "#000000" }],
     pictures: [{ x: 400, y: 686, width: 60, height: 40 }],
     figureMinSidePt: ANALYSIS_CONFIG.nativeFigureMinSidePt,
     rules_: RULES,
@@ -97,9 +101,9 @@ const GOOD_REPLY = JSON.stringify({
     },
     {
       number: "(b)",
-      bodyItemIds: ["i:7"],
-      markItemIds: ["i:8"],
-      totalItemIds: [],
+      bodyItemIds: ["i:7", "i:8"],
+      markItemIds: ["i:9"],
+      totalItemIds: ["i:10"],
     },
   ],
   unassignedItemIds: ["i:1"],
@@ -202,12 +206,20 @@ async function openHarness(input: {
       lowConfidenceThreshold: ANALYSIS_CONFIG.lowConfidenceThreshold,
       digitalTextRunMin: ANALYSIS_CONFIG.digitalTextRunMin,
       structureCallMaxItems: ANALYSIS_CONFIG.structureCallMaxItems,
+        nativeMarkLabelMaxChars: ANALYSIS_CONFIG.nativeMarkLabelMaxChars,
     },
     producers: input.producers ?? { vision: true, digital: true },
     loadPrompt: async () => VISION_PROMPT,
     loadStructurePrompt: async () => STRUCTURE_PROMPT,
     // The renderer always invites a render (routing needs its text-run count); a digital
     // page's bytes are then dropped here and never travel to a model.
+    inspectPage: async ({ slot, pageNumber }) => ({
+      pageKey: `${slot === "question" ? "q" : "s"}:${String(pageNumber).padStart(2, "0")}`,
+      textRuns: input.textRuns ?? 95,
+      widthPt: 595.32,
+      heightPt: 953.92,
+      rotation: 0,
+    }),
     requestBitmap: async (request) => ({
       pageKey: request.pageKey,
       bytes: new Uint8Array([1, 2, 3]),
@@ -294,7 +306,7 @@ describe("a digital page is analysed from the file, and no image is sent", () =>
       expect(page?.sectionHeading).toBe("BAHAGIAN A");
       expect(page?.sectionTag).toBe("Bahagian A");
       // 9 non-empty items (the empty placement point is not one), 3 bold, 1 figure.
-      expect(page?.nativeEvidence).toMatchObject({ items: 9, boldItems: 3, figures: 1 });
+      expect(page?.nativeEvidence).toMatchObject({ items: 11, boldItems: 3, figures: 1 });
       // The figure was attached to `(b)`, whose anchor item sits beside the picture.
       expect(page?.blocks[1]?.figureRefs).toEqual(["fig-1"]);
       // Nothing was rendered, so the recorded render settings are empty rather than fake.
@@ -313,10 +325,15 @@ describe("a digital page is analysed from the file, and no image is sent", () =>
       await fixture.runPage("s:02", 2);
       const page = await fixture.harness.snapshot(PageAnalysisDoc, pageDocKey("run-1", "s:02"), ctx);
       const observations = page!.blocks.flatMap((block) => block.observations);
-      // Two printed mark cells (`2` beside `(a)`, `1` beside `(b)`), read from the file's
-      // own text rather than from anything the model said.
-      expect(observations.map((observation) => observation.label)).toEqual(["2", "1"]);
-      expect(observations.every((observation) => observation.role === "criterion")).toBe(true);
+      // Printed cells, read from the file's own text rather than from anything the model
+      // said: `(a)`'s criterion `2`, `(b)`'s criterion `1`, and `(b)`'s printed total `3`.
+      // Totals are recorded before criteria, so a reader sees the printed maximum first;
+      // within a list the page's own item order is kept.
+      expect(observations.map((observation) => [observation.role, observation.label, observation.value])).toEqual([
+        ["criterion", "2", 2],
+        ["maximum", "3", 3],
+        ["criterion", "1", 1],
+      ]);
       // Formatting evidence survives into the stored transcript as the anchors a grader needs.
       expect(countAnchors(page!.transcript)).toBeGreaterThanOrEqual(2);
     } finally {

@@ -74,6 +74,7 @@ type AnalysisChannels = Pick<
     | "analysis:page"
     | "analysis:submitBitmap"
     | "analysis:closeHarness"
+    | "analysis:submitInspection"
   >
 >;
 
@@ -104,6 +105,21 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
     window.webContents.send("analysis:requestPage", request);
     return window.webContents.id;
   };
+
+  /**
+   * Push one page MEASUREMENT request to the renderer (contract §4.1).
+   *
+   * Bound to one window for the same reason a page request is: a second window must not
+   * answer for a page it never measured.
+   */
+  sessionService.setPageInspector((request) => {
+    const window = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows().find((w) => !w.isDestroyed());
+    if (!window || window.isDestroyed()) return false;
+    window.webContents.send("analysis:requestInspection", {
+      ...request,
+    } satisfies IpcRequest<"analysis:requestInspection">);
+    return true;
+  });
 
   // The session service asks for bitmaps; it must not know about BrowserWindow.
   sessionService.setPageRequester(requestPage);
@@ -147,6 +163,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
         lowConfidenceThreshold: ANALYSIS_CONFIG.lowConfidenceThreshold,
         digitalTextRunMin: ANALYSIS_CONFIG.digitalTextRunMin,
         structureCallMaxItems: ANALYSIS_CONFIG.structureCallMaxItems,
+        nativeMarkLabelMaxChars: ANALYSIS_CONFIG.nativeMarkLabelMaxChars,
       },
       // Both producers are installed as of Gate 3b-ii. Routing decides per page (§4.1).
       producers: { vision: true, digital: true },
@@ -442,6 +459,26 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
     });
   }
 
+  handle("analysis:submitInspection", async (request) => {
+    // Runtime-validated like every other wire input: a measurement is small, but it decides
+    // which path a page takes, so a malformed one must be refused rather than trusted.
+    if (!isValidInspection(request)) {
+      log.warn("analysis.invalid_inspection", "A page measurement failed validation", {
+        subjectId: typeof request?.subjectId === "string" ? request.subjectId : "?",
+      });
+      return { accepted: false };
+    }
+    return {
+      accepted: sessionService.settleInspection(request.subjectId, request.sessionId, {
+        pageKey: request.pageKey,
+        textRuns: request.textRuns,
+        widthPt: request.widthPt,
+        heightPt: request.heightPt,
+        rotation: request.rotation,
+      }),
+    };
+  });
+
   handle("analysis:closeHarness", async ({ subjectId, sessionId }) => {
     await sessionService.close(subjectId, sessionId);
     return { closed: true };
@@ -548,6 +585,33 @@ function isBinaryPayload(value: unknown): boolean {
 
 function isId(value: unknown): value is string {
   return typeof value === "string" && /^[0-9a-f]{32}$/.test(value);
+}
+
+/** The permitted shape of a page measurement (contract §4.1). */
+export function isValidInspection(request: {
+  readonly subjectId?: unknown;
+  readonly sessionId?: unknown;
+  readonly pageKey?: unknown;
+  readonly textRuns?: unknown;
+  readonly widthPt?: unknown;
+  readonly heightPt?: unknown;
+  readonly rotation?: unknown;
+}): boolean {
+  return (
+    isId(request.subjectId) &&
+    isId(request.sessionId) &&
+    typeof request.pageKey === "string" &&
+    /^[qs]:\d{2,}$/.test(request.pageKey) &&
+    isPositiveInt(request.textRuns, 0, 100_000) &&
+    typeof request.widthPt === "number" &&
+    Number.isFinite(request.widthPt) &&
+    request.widthPt > 0 &&
+    typeof request.heightPt === "number" &&
+    Number.isFinite(request.heightPt) &&
+    request.heightPt > 0 &&
+    typeof request.rotation === "number" &&
+    [0, 90, 180, 270].includes(((request.rotation % 360) + 360) % 360)
+  );
 }
 
 function isRangeSpec(value: unknown): boolean {

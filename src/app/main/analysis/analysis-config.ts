@@ -41,6 +41,8 @@ export interface AnalysisConfig {
   readonly nativeFigureMinSidePt: number;
   /** Digital structure call: the most items one page may send. */
   readonly structureCallMaxItems: number;
+  /** Digital marks: the longest printed label that can still be a mark cell. */
+  readonly nativeMarkLabelMaxChars: number;
 }
 
 export const ANALYSIS_CONFIG: AnalysisConfig = Object.freeze({
@@ -180,4 +182,14 @@ export const ANALYSIS_CONFIG: AnalysisConfig = Object.freeze({
    * than truncated: a truncated item list would silently drop printed marks.
    */
   structureCallMaxItems: 400,
+
+  /**
+   * 24 — how long a printed mark label may be and still be treated as a mark cell rather
+   * than as prose. Measured on the digital scheme, mark cells are **1–3** characters (`1`,
+   * `2`, `10`) and the longest printed mark phrase is `[2 markah]` at 10; the shortest
+   * scheme answer line is 18. 24 is above every mark label observed and below every
+   * answer line, so a printed label whose number cannot be read is still a mark (and
+   * settles the page), while prose that happens to contain a digit is not.
+   */
+  nativeMarkLabelMaxChars: 24,
 });

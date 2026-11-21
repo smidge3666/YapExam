@@ -1332,8 +1332,16 @@ never a real 60 s wall-clock wait unless it is explicitly reported.
 
 ## 16j. The structure call: IDs in, IDs out, and no cross-material (Gate 3b-ii)
 
-**The wire shape.** Both paths use one structure call; the digital path is the one that
-needs it in this gate.
+**The wire shape.** The structure call has **one** wire shape, used by the producer that
+needs it. In this gate that is the **digital path only** — a scanned page's model call is
+still the §5 transcription call, whose reply already carries the transcript, boxes and mark
+observations in that shape. The two replies are converted into one `PageAnalysis` by the
+shared normaliser (Gate 3b-ii §3.3), but **the vision path does not make a structure call
+today**, and this document must not claim it does.
+
+Whether the vision path ever gets the structure call is a Gate 4 question (it is the
+prerequisite for re-tagging a scanned page's blocks without re-transcribing). Until then:
+one wire shape, one producer.
 
 ```ts
 // what the model is sent (text only, never an image)

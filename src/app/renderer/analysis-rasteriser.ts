@@ -29,6 +29,20 @@ import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.mjs?url";
 
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
+/**
+ * One page measured without being rendered.
+ *
+ * `widthPt`/`heightPt` are the page's own size at scale 1, which main uses to convert a
+ * print-space box into the viewer's top-left frame (review finding 3).
+ */
+export interface PageInspection {
+  readonly pageKey: string;
+  readonly textRuns: number;
+  readonly widthPt: number;
+  readonly heightPt: number;
+  readonly rotation: number;
+}
+
 export interface RasterisedPage {
   readonly pageKey: string;
   readonly bytes: Uint8Array;
@@ -37,6 +51,11 @@ export interface RasterisedPage {
   readonly pixelHeight: number;
   readonly longEdgePx: number;
   readonly textRuns: number;
+  /** The page's own size at scale 1, for the print-space → viewer-frame conversion. */
+  readonly pageWidthPt: number;
+  readonly pageHeightPt: number;
+  /** The page's rotation in degrees (0/90/180/270), which the frame conversion needs. */
+  readonly rotation: number;
   readonly sha256: string;
 }
 
@@ -85,6 +104,42 @@ export class AnalysisRasteriser {
   }
 
   /**
+   * Measure one page **without rendering it** (contract §4.1, review finding 2).
+   *
+   * Routing needs the page's `showText` count and nothing else. Rendering first made the
+   * digital path depend on a successful PNG: a digital page whose render was over the image
+   * cap failed as `image_too_large` before its text-only path was ever reached, and the
+   * measured count was lost when the bitmap was discarded.
+   *
+   * This reads the operator list and the viewport only — no canvas, no encode, no pixels —
+   * so a digital page is never rendered at all.
+   */
+  async inspectPage(pageKey: string, pageNumber: number): Promise<PageInspection> {
+    const run = this.#queue.then(() => this.#inspectOne(pageKey, pageNumber));
+    this.#queue = run.catch(() => undefined);
+    return run;
+  }
+
+  async #inspectOne(pageKey: string, pageNumber: number): Promise<PageInspection> {
+    const pdf = this.#document;
+    if (!pdf || this.#disposed) throw new Error("the analysis document is not open");
+
+    const page = await pdf.getPage(pageNumber);
+    try {
+      const viewport = page.getViewport({ scale: 1 });
+      return {
+        pageKey,
+        textRuns: await countTextRuns(page),
+        widthPt: viewport.width,
+        heightPt: viewport.height,
+        rotation: viewport.rotation ?? 0,
+      };
+    } finally {
+      page.cleanup();
+    }
+  }
+
+  /**
    * Render one page.
    *
    * Serialised through a promise chain: callers may issue requests whenever they like,
@@ -125,6 +180,9 @@ export class AnalysisRasteriser {
 
       // Measured routing evidence: the page's own text-operator count.
       const textRuns = await countTextRuns(page);
+      const pageWidthPt = base.width;
+      const pageHeightPt = base.height;
+      const rotation = viewport.rotation ?? 0;
 
       // Release everything this page allocated before the next one starts.
       canvas.width = 0;
@@ -141,6 +199,9 @@ export class AnalysisRasteriser {
         pixelHeight,
         longEdgePx,
         textRuns,
+        pageWidthPt,
+        pageHeightPt,
+        rotation,
         sha256: await sha256Hex(bytes),
       };
     } finally {

@@ -46,6 +46,11 @@ interface PdfjsOps {
   readonly stroke: number;
   readonly fill: number;
   readonly eoFill: number;
+  /** Fill-colour operators. The colour in force is part of a ruled line's evidence. */
+  readonly setFillRGBColor: number;
+  readonly setFillGray: number;
+  readonly setFillCMYKColor: number;
+  readonly setFillColorN: number;
 }
 
 interface PdfjsModule {
@@ -62,7 +67,14 @@ interface PdfDocument {
 
 interface PdfPage {
   readonly commonObjs: { get(id: string): unknown };
-  getViewport(input: { scale: number }): { width: number; height: number };
+  /** The page's own `/Rotate` value, which `getViewport` also applies. */
+  readonly rotate?: number;
+  getViewport(input: { scale: number }): {
+    readonly width: number;
+    readonly height: number;
+    readonly rotation?: number;
+    readonly viewBox?: readonly number[];
+  };
   getTextContent(input?: { disableNormalization?: boolean }): Promise<PdfTextContent>;
   getOperatorList(): Promise<PdfOperatorList>;
   cleanup(): Promise<void> | void;
@@ -147,7 +159,13 @@ async function readPage(
   config: NativeExtractionConfig,
 ): Promise<NativePage> {
   const ops = pdfjs.OPS;
+  const pageRotation = page.rotate ?? 0;
   const viewport = page.getViewport({ scale: 1 });
+  // The UNROTATED page size comes from the view box; `viewport.width/height` already have
+  // the rotation applied. `buildNativePage` applies the rotation exactly once.
+  const viewBox = viewport.viewBox ?? [0, 0, viewport.width, viewport.height];
+  const rawWidthPt = Math.abs((viewBox[2] ?? 0) - (viewBox[0] ?? 0));
+  const rawHeightPt = Math.abs((viewBox[3] ?? 0) - (viewBox[1] ?? 0));
   const text = await page.getTextContent({ disableNormalization: true });
   const operatorList = await page.getOperatorList();
 
@@ -187,6 +205,9 @@ async function readPage(
   const pictures: { x: number; y: number; width: number; height: number }[] = [];
   let ctm: [number, number, number, number, number, number] = [1, 0, 0, 1, 0, 0];
   const stack: [number, number, number, number, number, number][] = [];
+  // The fill colour in force, tracked through the stream. `null` means "the stream set
+  // none", which PDF treats as black — not "unknown, assume anything".
+  let fillColour: string | null = null;
 
   for (const [index, fn] of operatorList.fnArray.entries()) {
     const args = operatorList.argsArray[index] as unknown;
@@ -197,22 +218,39 @@ async function readPage(
     } else if (fn === ops.transform) {
       const [a, b, c, d, e, f] = args as number[];
       ctm = multiply(ctm, [a!, b!, c!, d!, e!, f!]);
+    } else if (fn === ops.setFillRGBColor) {
+      fillColour = normaliseColour(args);
+    } else if (fn === ops.setFillGray) {
+      fillColour = greyToHex(args);
+    } else if (fn === ops.setFillCMYKColor) {
+      fillColour = cmykToHex(args);
+    } else if (fn === ops.setFillColorN) {
+      // A colour space we do not model (Lab, an ICC profile). Recorded as null rather than
+      // guessed: an unparseable colour is not evidence either way, and the geometry rules
+      // still apply.
+      fillColour = normaliseColour(args);
     } else if (fn === ops.constructPath) {
-      const [, , bbox] = args as [number, unknown, number[] | null];
-      if (!bbox || bbox.length < 4) continue;
-      const [x0, y0, x1, y1] = bbox as [number, number, number, number];
+      // Each args entry is `[paintOp, args, bbox|null]`. The FIRST element is the operator
+      // that paints this path: that is the evidence the review found was being ignored.
+      const transition = args as [number, unknown, unknown];
+      const paintOp = transition[0];
+      const bboxRaw = transition[2] as number[] | null;
+      if (!bboxRaw || bboxRaw.length < 4) continue;
+      const [x0, y0, x1, y1] = bboxRaw as [number, number, number, number];
       const width = x1 - x0;
       const height = Math.abs(y1 - y0);
+      const paint: RuleCandidate["paint"] =
+        paintOp === ops.fill ? "fill" : paintOp === ops.eoFill ? "eoFill" : "stroke";
       if (
         isRuleCandidate({
           widthPt: width,
           heightPt: height,
-          fill: true,
-          stroke: false,
+          paint,
+          colour: fillColour,
           rules: config,
         })
       ) {
-        rules.push({ x: x0, y: y0, width, height, kind: "paint" });
+        rules.push({ x: x0, y: y0, width, height, paint, colour: fillColour });
       }
     } else if (fn === ops.paintImageXObject || fn === ops.paintInlineImageXObject) {
       // The unit square under the current CTM is the image's placement rectangle.
@@ -238,8 +276,9 @@ async function readPage(
 
   return buildNativePage({
     pageNumber,
-    widthPt: viewport.width,
-    heightPt: viewport.height,
+    widthPt: rawWidthPt > 0 ? rawWidthPt : viewport.width,
+    heightPt: rawHeightPt > 0 ? rawHeightPt : viewport.height,
+    rotation: viewport.rotation ?? pageRotation,
     items,
     rules,
     pictures,
@@ -282,4 +321,40 @@ export function nativeExtractionConfigFrom(config: {
     widthRatioMax: config.nativeUnderlineWidthRatioMax,
     figureMinSidePt: config.nativeFigureMinSidePt,
   };
+}
+
+/**
+ * Normalise a fill-colour operator argument to `#rrggbb`.
+ *
+ * PDF.js emits `setFillRGBColor` as a hex string and `setFillGray` as a number; anything
+ * else (a colour-space array) yields `null`, which the rule treats as "not evidence of
+ * shading" rather than as black by accident.
+ */
+function normaliseColour(value: unknown): string | null {
+  if (typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value)) return value.toLowerCase();
+  if (Array.isArray(value) && value.length === 3 && value.every((entry) => typeof entry === "number")) {
+    return rgbToHex(value as number[]);
+  }
+  return null;
+}
+
+function greyToHex(value: unknown): string | null {
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  const channel = Math.max(0, Math.min(1, value));
+  return rgbToHex([channel, channel, channel]);
+}
+
+function cmykToHex(value: unknown): string | null {
+  if (!Array.isArray(value) || value.length !== 4 || !value.every((entry) => typeof entry === "number")) {
+    return null;
+  }
+  const [c, m, y, k] = value as number[];
+  const toChannel = (ink: number, black: number): number => Math.round(255 * (1 - ink!) * (1 - black!));
+  return rgbToHex([toChannel(c!, k!), toChannel(m!, k!), toChannel(y!, k!)]);
+}
+
+function rgbToHex(channels: readonly number[]): string {
+  return `#${channels
+    .map((channel) => Math.round(Math.max(0, Math.min(1, channel)) * 255).toString(16).padStart(2, "0"))
+    .join("")}`;
 }

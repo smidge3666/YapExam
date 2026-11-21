@@ -311,6 +311,7 @@ describe("the page Task drives the real seam end to end", () => {
         lowConfidenceThreshold: ANALYSIS_CONFIG.lowConfidenceThreshold,
         digitalTextRunMin: ANALYSIS_CONFIG.digitalTextRunMin,
         structureCallMaxItems: ANALYSIS_CONFIG.structureCallMaxItems,
+        nativeMarkLabelMaxChars: ANALYSIS_CONFIG.nativeMarkLabelMaxChars,
       },
       producers: { vision: true, digital: false },
       extractNative: async () => {
@@ -341,7 +342,14 @@ describe("the page Task drives the real seam end to end", () => {
       }),
       // The real seam: the product's own caller, with a local key resolver.
       caller: createPageModelCaller(async () => "sk-synthetic-dummy-key"),
-      requestBitmap: async (request) => {
+      inspectPage: async ({ slot, pageNumber }) => ({
+      pageKey: `${slot === "question" ? "q" : "s"}:${String(pageNumber).padStart(2, "0")}`,
+      textRuns: 95,
+      widthPt: 595.32,
+      heightPt: 953.92,
+      rotation: 0,
+    }),
+    requestBitmap: async (request) => {
         void (async () => {
           await new Promise((resolve) => setTimeout(resolve, 0));
           await broker.accept({

@@ -84,6 +84,7 @@ async function openRun(options: { readonly failing: () => Set<string> }) {
       lowConfidenceThreshold: ANALYSIS_CONFIG.lowConfidenceThreshold,
       digitalTextRunMin: ANALYSIS_CONFIG.digitalTextRunMin,
       structureCallMaxItems: ANALYSIS_CONFIG.structureCallMaxItems,
+        nativeMarkLabelMaxChars: ANALYSIS_CONFIG.nativeMarkLabelMaxChars,
     },
     producers: { vision: true, digital: false },
     extractNative: async () => {
@@ -125,6 +126,13 @@ async function openRun(options: { readonly failing: () => Set<string> }) {
       calls.push(currentPage);
       if (options.failing().has(currentPage)) return { text: "" };
       return { text: reply() };
+    }),
+    inspectPage: async ({ slot, pageNumber }) => ({
+      pageKey: `${slot === "question" ? "q" : "s"}:${String(pageNumber).padStart(2, "0")}`,
+      textRuns: 95,
+      widthPt: 595.32,
+      heightPt: 953.92,
+      rotation: 0,
     }),
     requestBitmap: async (request) => {
       currentPage = request.pageKey;

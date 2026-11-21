@@ -56,6 +56,7 @@ import { parseStructureReply, validateStructure } from "./structure-reply.js";
 import { requestStructure } from "./structure-call.js";
 import type { PageCallResult, PageModelCaller, PageModelTarget } from "./page-model-caller.js";
 import { BitmapRejected, type PageBitmap } from "./bitmap-broker.js";
+import type { PageInspection } from "./renderer-inspection.js";
 import { attemptDocKey, pageDocKey } from "./run-manifest.js";
 import { pageTaskDeps } from "./analysis-host.js";
 import type { RolePrompt } from "./role-prompt.js";
@@ -85,6 +86,13 @@ interface PageTaskCommon {
    * to write its points-frame boxes without re-reading the page. `0` until `pick` learns it.
    */
   readonly pageHeightPt: number;
+  /**
+   * The `showText` count that chose the path, checkpointed.
+   *
+   * Kept in the checkpoint rather than read from the bitmap, because a digital page has no
+   * bitmap and its routing evidence must still be stored (review finding 2).
+   */
+  readonly textRuns: number;
 }
 
 /**
@@ -179,6 +187,8 @@ export interface PageTaskDeps {
     readonly digitalTextRunMin: number;
     /** Digital producer: the most items one structure call may describe (§16j). */
     readonly structureCallMaxItems: number;
+    /** A printed label longer than this is prose, not a mark cell (§16l). */
+    readonly nativeMarkLabelMaxChars: number;
   };
   readonly producers: ProducerCapabilities;
   /**
@@ -212,6 +222,18 @@ export interface PageTaskDeps {
     readonly pageKey: string;
     readonly digital: boolean;
   }) => Promise<void>;
+  /**
+   * Measure one page **without rendering it** (review finding 2).
+   *
+   * Routing needs only the page's `showText` count. Requiring a successful bitmap first made
+   * a known digital page fail as `image_too_large` before its text-only path could run, and
+   * threw the measured count away with the pixels. This is a cheap inspection: operators and
+   * the viewport, no canvas.
+   */
+  readonly inspectPage: (input: {
+    readonly slot: "question" | "scheme";
+    readonly pageNumber: number;
+  }) => Promise<PageInspection>;
   /** Obtain the page image; the host enforces the cap and the single fallback re-render. */
   readonly requestBitmap: (input: {
     readonly runId: string;
@@ -303,12 +325,87 @@ export const AnalyzePageTask = defineTask<PageTaskInput, PageTaskState, PageTask
     attempt: (typeof input.priorAttempts === "number" ? input.priorAttempts : 0) + 1,
     approach: null,
     pageHeightPt: 0,
+    textRuns: 0,
   }),
   phases: {
     // --- pick ---------------------------------------------------------------
     pick: async (task, runtime, context) => {
       const deps = depsOf(runtime);
       const checkpoint = task.state.checkpoint;
+
+      // Routing is decided from a MEASURED INSPECTION, not from a render (review finding 2):
+      // the count and the page size come from reading the page's own operators, so a digital
+      // page costs no pixels and cannot fail on the image cap before its text is read.
+      let inspection: PageInspection;
+      try {
+        inspection = await deps.inspectPage({ slot: checkpoint.slot, pageNumber: checkpoint.pageNumber });
+      } catch {
+        await settleFailure(runtime, context, checkpoint, classify("native_extraction_failed"), {
+          bitmap: null,
+          reply: null,
+          pageHeightPt: 0,
+        }, deps);
+        return;
+      }
+
+      const decision = decideApproach({
+        textRuns: inspection.textRuns,
+        digitalTextRunMin: deps.config.digitalTextRunMin,
+        producers: deps.producers,
+      });
+
+      // The measured count is checkpointed, so it survives the run even when no bitmap ever
+      // exists for this page — which is exactly the evidence the review found was stored as 0.
+      if (decision.approach === "digital") {
+        let native: import("./native-page.js").NativePage;
+        try {
+          native = await deps.extractNative({ slot: checkpoint.slot, pageNumber: checkpoint.pageNumber });
+        } catch {
+          await settleFailure(runtime, context, checkpoint, classify("native_extraction_failed"), {
+            bitmap: null,
+            reply: null,
+            pageHeightPt: inspection.heightPt,
+            textRuns: inspection.textRuns,
+          }, deps);
+          return;
+        }
+
+        if (native.items.length > deps.config.structureCallMaxItems) {
+          // Refused, never truncated: a truncated item list would drop printed marks
+          // silently, which is the one outcome the structure rules exist to prevent.
+          await settleFailure(runtime, context, checkpoint, classify("page_too_complex"), {
+            bitmap: null,
+            reply: null,
+            pageHeightPt: native.heightPt,
+            textRuns: inspection.textRuns,
+          }, deps);
+          return;
+        }
+
+        // No image was asked for and none will be accepted for this page.
+        await deps.releaseBitmap({ runId: checkpoint.runId, pageKey: checkpoint.pageKey, digital: true })
+          .catch(() => undefined);
+        invocationNative.set(task.id as unknown as number, native);
+
+        await runtime.commit(
+          (): NextTaskState<PageTaskState, PageTaskResultValue> => ({
+            status: "running",
+            checkpoint: {
+              ...checkpoint,
+              phase: "call",
+              approach: "digital",
+              pageHeightPt: native.heightPt,
+              textRuns: inspection.textRuns,
+            },
+          }),
+          context,
+        );
+        return;
+      }
+
+      // --- vision: only this path needs a page image -----------------------
+      await deps.releaseBitmap({ runId: checkpoint.runId, pageKey: checkpoint.pageKey, digital: false })
+        .catch(() => undefined);
 
       let bitmap: PageBitmap;
       try {
@@ -334,63 +431,9 @@ export const AnalyzePageTask = defineTask<PageTaskInput, PageTaskState, PageTask
               : "The page image could not be obtained.",
           retryable: false,
           status: null,
-        }, { bitmap: null, reply: null }, deps);
+        }, { bitmap: null, reply: null, textRuns: inspection.textRuns }, deps);
         return;
       }
-
-      // A page whose own text layer says "digital" never reaches the renderer for a model
-      // call: its content is read from the file and only the structure pass costs anything.
-      //
-      // The text-run count comes from the renderer because only the renderer's PDF.js can
-      // count operators without main re-parsing the document twice; the routing decision
-      // itself is the shared pure function (contract §6 `digitalTextRunMin`).
-      // Routing needs the page's `showText` count, and that count is measured in the
-      // renderer by the same pass that renders the page (contract §6 measured it on all 95
-      // pages this way). The render is therefore always invited; a digital page's bytes are
-      // then **dropped without ever being sent** — the model call for it carries no image,
-      // and the broker is told the page is digital so a late submission cannot land.
-      const isDigital = bitmap.textRuns >= deps.config.digitalTextRunMin && deps.producers.digital;
-      await deps.releaseBitmap({ runId: checkpoint.runId, pageKey: checkpoint.pageKey, digital: isDigital })
-        .catch(() => undefined);
-
-      if (isDigital) {
-        let native: import("./native-page.js").NativePage;
-        try {
-          native = await deps.extractNative({ slot: checkpoint.slot, pageNumber: checkpoint.pageNumber });
-        } catch {
-          await settleFailure(runtime, context, checkpoint, classify("native_extraction_failed"), { bitmap: null, reply: null, pageHeightPt: bitmap.pageHeightPt }, deps);
-          return;
-        }
-
-        if (native.items.length > deps.config.structureCallMaxItems) {
-          // Refused, never truncated: a truncated item list would drop printed marks
-          // silently, which is the one outcome the structure rules exist to prevent.
-          await settleFailure(runtime, context, checkpoint, classify("page_too_complex"), { bitmap: null, reply: null, pageHeightPt: native.heightPt }, deps);
-          return;
-        }
-
-        invocationNative.set(task.id as unknown as number, native);
-
-        await runtime.commit(
-          (): NextTaskState<PageTaskState, PageTaskResultValue> => ({
-            status: "running",
-            checkpoint: {
-              ...checkpoint,
-              phase: "call",
-              approach: "digital",
-              pageHeightPt: native.heightPt,
-            },
-          }),
-          context,
-        );
-        return;
-      }
-
-      const decision = decideApproach({
-        textRuns: bitmap.textRuns,
-        digitalTextRunMin: deps.config.digitalTextRunMin,
-        producers: deps.producers,
-      });
 
       invocationBitmaps.set(task.id as unknown as number, bitmap);
 
@@ -401,7 +444,8 @@ export const AnalyzePageTask = defineTask<PageTaskInput, PageTaskState, PageTask
             ...checkpoint,
             phase: "call",
             approach: decision.approach,
-            pageHeightPt: bitmap.pageHeightPt ?? 0,
+            pageHeightPt: (bitmap.pageHeightPt ?? 0) || inspection.heightPt,
+            textRuns: inspection.textRuns,
           },
         }),
         context,
@@ -672,6 +716,7 @@ export const AnalyzePageTask = defineTask<PageTaskInput, PageTaskState, PageTask
         reply: ready.held.reply,
         bitmap: ready.held.bitmap ?? null,
         native: ready.held.native ?? null,
+        textRuns: checkpoint.textRuns,
         pageHeightPt: checkpoint.pageHeightPt || (ready.held.native?.heightPt ?? 0),
         committedAt: now,
       });
@@ -793,19 +838,55 @@ async function validateDigital(
     return;
   }
 
-  const content = normaliseDigitalPage({ page: held.native, assignment: held.assignment });
+  const content = normaliseDigitalPage({
+    page: held.native,
+    assignment: held.assignment,
+    slot: checkpoint.slot,
+    markLabelMaxChars: deps.config.nativeMarkLabelMaxChars,
+  });
 
-  if (content.blocks.length === 0 && held.native.items.length > 0) {
-    // The structure call assigned nothing on a page that has text. That is not a page
-    // with no questions; it is a structure result that cannot be used, so it settles as a
+  if (content.unreadableMarks.length > 0) {
+    // A printed mark whose value cannot be read is a page error, never a guess and never a
+    // dropped cell (decisions §3). Retried to the cap like the vision path's
+    // `null_mark_value`, then committed as a visible failure.
+    await advanceOrSettle(task, runtime, context, classifyValidationFailure("null_mark_value"), {
+      bitmap: null,
+      reply: held.reply,
+      resolved: held.resolved,
+      prompt: held.prompt,
+      native: held.native,
+    }, deps);
+    return;
+  }
+
+  if (content.blocks.length === 0 && held.assignment.blocks.length > 0) {
+    // The structure call DID report blocks but none could be rebuilt: every one had no
+    // usable body. That is a structure result which cannot be used, so it settles as a
     // visible, retryable failure rather than being committed as an empty page.
+    //
+    // Deliberately NOT triggered by a reply that reports no blocks at all: a furniture-only
+    // page (a cover, a page number, a watermark) is a legitimate non-question page, and the
+    // structure prompt tells the model to return exactly that. Treating it as malformed made
+    // such a page fail after three paid calls (review finding 2).
     await advanceOrSettle(task, runtime, context, {
       code: "malformed_output",
-      message: "The structure reply put every item of this page outside any question block.",
+      message: "The structure reply named question blocks that could not be built from this page's items.",
       retryable: true,
       status: 200,
     }, { bitmap: null, reply: held.reply, resolved: held.resolved, prompt: held.prompt, native: held.native }, deps);
     return;
+  }
+
+  if (content.flags.includes("zero_anchor_scheme")) {
+    // Owner §19.2 warning, paired with its log line. Not a failure and not a retry.
+    deps.logEvent({
+      event: "analysis.page.zero_anchor",
+      pageKey: checkpoint.pageKey,
+      runId: checkpoint.runId,
+      attempt: checkpoint.attempt,
+      markCount: content.blocks.reduce((total, block) => total + block.observations.length, 0),
+      anchorCount: 0,
+    });
   }
 
   const sectionTag = await deps.resolveSectionTag(content.sectionHeading);
@@ -972,6 +1053,9 @@ async function runStructureCall(
   const validated = validateStructure(parsed.value, {
     pageKey: checkpoint.pageKey,
     existingIds: native.items.map((item) => item.itemId),
+    // A suggested block number must be printed by the block's own items; without the source
+    // text a reply could name a question the page never prints (review finding 1).
+    sourceText: Object.fromEntries(native.items.map((item) => [item.itemId, item.text])),
   });
   if (!validated.ok) {
     // Every one of these is retryable up to the cap: an unknown, duplicate or omitted
@@ -1120,6 +1204,8 @@ export async function recordPageFailure(
     reply: PageCallResult | null;
     /** The page's own height, when a producer read it. */
     pageHeightPt?: number;
+    /** The measured routing count, which a failed page still has. */
+    textRuns?: number;
     /** The page's own items, on a digital page. */
     native?: import("./native-page.js").NativePage | null;
   },
@@ -1150,6 +1236,8 @@ async function settleFailure(
     reply: PageCallResult | null;
     /** The page's own height, when a producer read it. */
     pageHeightPt?: number;
+    /** The measured routing count, which a failed page still has. */
+    textRuns?: number;
     /** The page's own items, on a digital page. */
     native?: import("./native-page.js").NativePage | null;
   },
@@ -1171,7 +1259,7 @@ async function settleFailure(
         pageNumber: checkpoint.pageNumber,
         producer: checkpoint.approach ?? "vision",
         status: "failed",
-        approachEvidence: { textRuns: held.bitmap?.textRuns ?? 0 },
+        approachEvidence: { textRuns: held.textRuns ?? held.bitmap?.textRuns ?? 0 },
         // A failure still records what the page measured, so a retry and an audit both know
         // which space its boxes would have been in and how tall the page is (§3.3).
         pageHeightPt: held.pageHeightPt ?? held.native?.heightPt ?? 0,
@@ -1270,6 +1358,8 @@ function buildPageDoc(input: {
   bitmap: PageBitmap | null;
   /** The page's own items, on a digital page. */
   native: import("./native-page.js").NativePage | null;
+  /** The measured routing count, from the inspection rather than the bitmap. */
+  textRuns: number;
   pageHeightPt: number;
   committedAt: number;
 }): PageDoc {
@@ -1280,7 +1370,7 @@ function buildPageDoc(input: {
     pageNumber: input.pageNumber,
     producer: input.approach,
     status: "committed",
-    approachEvidence: { textRuns: input.bitmap?.textRuns ?? 0 },
+    approachEvidence: { textRuns: input.textRuns },
     pageHeightPt: input.pageHeightPt,
     nativeEvidence: input.native ? toEvidenceDoc(input.native.evidence) : null,
     transcript: input.content.transcript,

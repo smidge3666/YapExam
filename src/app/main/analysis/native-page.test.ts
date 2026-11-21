@@ -40,7 +40,7 @@ const hasPapers = existsSync(SCHEME);
 
 describe("what counts as a ruled line (§4.1)", () => {
   const rule = (partial: Partial<Parameters<typeof isRuleCandidate>[0]>) =>
-    isRuleCandidate({ widthPt: 100, heightPt: 0.48, fill: true, stroke: false, rules: RULES, ...partial });
+    isRuleCandidate({ widthPt: 100, heightPt: 0.48, paint: "fill", colour: "#000000", rules: RULES, ...partial });
 
   it("a thin, wide fill is a rule", () => {
     expect(rule({})).toBe(true);
@@ -49,7 +49,7 @@ describe("what counts as a ruled line (§4.1)", () => {
   it("a stroked path is a border, not a rule", () => {
     // Measured: every drawn table border in the scheme is a 1 pt stroke, and the only
     // stroke-shaped candidate in the whole document is a header underline.
-    expect(rule({ stroke: true })).toBe(false);
+    expect(rule({ paint: "stroke" })).toBe(false);
   });
 
   it("a box is not a rule", () => {
@@ -58,6 +58,19 @@ describe("what counts as a ruled line (§4.1)", () => {
 
   it("something too narrow to hold text is not a rule", () => {
     expect(rule({ widthPt: 3 })).toBe(false);
+  });
+
+  it("a coloured band is shading, not a rule", () => {
+    // A painted band in a background colour is a zebra row or a highlight. The rule reads
+    // the colour the stream actually set (review finding 3: it used to assume one).
+    expect(rule({ colour: "#c0c0c0" })).toBe(false);
+    expect(rule({ colour: "#000000" })).toBe(true);
+  });
+
+  it("a stream that set no colour is treated as text-coloured, not as shading", () => {
+    // PDF's default fill colour is black; `null` means "never set", which is not evidence
+    // of anything else.
+    expect(rule({ colour: null })).toBe(true);
   });
 
   it("the configured limits are the ones the config module states", () => {
@@ -74,7 +87,7 @@ describe("what counts as an underline (§4.1)", () => {
     textWidth?: number;
   }) =>
     underlineFor({
-      rule: { x: 100, y: 500, width: input.ruleWidth ?? 140, height: 0.48, kind: "paint" },
+      rule: { x: 100, y: 500, width: input.ruleWidth ?? 140, height: 0.48, paint: "fill", colour: "#000000" },
       textLeft: input.textLeft ?? 103,
       baselineY: 500 + (input.offset ?? 3.7),
       textWidth: input.textWidth ?? 130,
@@ -101,7 +114,7 @@ describe("what counts as an underline (§4.1)", () => {
 
   it("the reported offset is the measured one, not a constant", () => {
     const { offsetPt } = underlineFor({
-      rule: { x: 100, y: 500, width: 140, height: 0.48, kind: "paint" },
+      rule: { x: 100, y: 500, width: 140, height: 0.48, paint: "fill", colour: "#000000" },
       textLeft: 103,
       baselineY: 503.16,
       textWidth: 130,
@@ -150,9 +163,9 @@ describe("a synthetic page, built by hand", () => {
     ],
     rules: [
       // Under `Causes sickle cell anemia`, 139 pt wide.
-      { x: 167, y: 596.3, width: 139, height: 0.48, kind: "paint" },
+      { x: 167, y: 596.3, width: 139, height: 0.48, paint: "fill", colour: "#000000" },
       // A cell fill that is far wider than the run beneath it.
-      { x: 160, y: 738, width: 400, height: 0.48, kind: "paint" },
+      { x: 160, y: 738, width: 400, height: 0.48, paint: "fill", colour: "#000000" },
     ],
     pictures: [{ x: 400, y: 300, width: 100, height: 100 }],
     figureMinSidePt: ANALYSIS_CONFIG.nativeFigureMinSidePt,
@@ -310,4 +323,4 @@ describe("a page that cannot be read is an error, not an empty page", () => {
 });
 
 /** A rule candidate fixture, exported for the normaliser suite. */
-export const SAMPLE_RULE: RuleCandidate = { x: 0, y: 0, width: 100, height: 0.48, kind: "paint" };
+export const SAMPLE_RULE: RuleCandidate = { x: 0, y: 0, width: 100, height: 0.48, paint: "fill", colour: "#000000" };

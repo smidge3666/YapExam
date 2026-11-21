@@ -78,6 +78,7 @@ async function openRun(options?: {
       lowConfidenceThreshold: ANALYSIS_CONFIG.lowConfidenceThreshold,
       digitalTextRunMin: ANALYSIS_CONFIG.digitalTextRunMin,
       structureCallMaxItems: ANALYSIS_CONFIG.structureCallMaxItems,
+        nativeMarkLabelMaxChars: ANALYSIS_CONFIG.nativeMarkLabelMaxChars,
     },
     producers: { vision: true, digital: false },
     // The digital producer is not exercised in this suite: a page that routed to it would
@@ -123,6 +124,13 @@ async function openRun(options?: {
         return { text: "" };
       }
       return { text: synthReply("1(a)") };
+    }),
+    inspectPage: async ({ slot, pageNumber }) => ({
+      pageKey: `${slot === "question" ? "q" : "s"}:${String(pageNumber).padStart(2, "0")}`,
+      textRuns: 95,
+      widthPt: 595.32,
+      heightPt: 953.92,
+      rotation: 0,
     }),
     requestBitmap: async (request) => {
       currentPage = request.pageKey;

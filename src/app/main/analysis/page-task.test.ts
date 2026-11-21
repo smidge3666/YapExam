@@ -126,6 +126,7 @@ export async function openFixture(options?: {
       lowConfidenceThreshold: ANALYSIS_CONFIG.lowConfidenceThreshold,
       digitalTextRunMin: ANALYSIS_CONFIG.digitalTextRunMin,
       structureCallMaxItems: ANALYSIS_CONFIG.structureCallMaxItems,
+        nativeMarkLabelMaxChars: ANALYSIS_CONFIG.nativeMarkLabelMaxChars,
       ...options?.configOverrides,
     },
     producers: options?.producers ?? { vision: true, digital: false },
@@ -164,6 +165,13 @@ export async function openFixture(options?: {
         };
       })(),
     ),
+    inspectPage: async ({ slot, pageNumber }) => ({
+      pageKey: `${slot === "question" ? "q" : "s"}:${String(pageNumber).padStart(2, "0")}`,
+      textRuns: options?.textRuns ?? 95,
+      widthPt: 595.32,
+      heightPt: 953.92,
+      rotation: 0,
+    }),
     requestBitmap: async (request) => {
       bitmapRequests.push(request);
       const override = options?.bitmapOverride?.(request) ?? null;

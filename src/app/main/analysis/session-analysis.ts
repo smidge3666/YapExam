@@ -22,6 +22,7 @@ import { createHash } from "node:crypto";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { ConversationId, Harness } from "@earendil-works/pi-durable";
 import type { AnalysisStatus, PageAnalysis, PaperSlot } from "@shared/analysis.js";
+import type { PageInspection } from "./renderer-inspection.js";
 import { ANALYSIS_CONFIG } from "./analysis-config.js";
 import { createRealHarness, SessionHarnessManager } from "./harness-manager.js";
 import { openSessionLog, type SessionLog } from "./session-log.js";
@@ -29,6 +30,8 @@ import { AnalysisManifestDoc, PageAnalysisDoc, RunStateDocToken, fromBlockDocs, 
 import { AnalysisRunner, type RunClaim, type RunProgress } from "./analysis-runner.js";
 import { BitmapBroker, type BitmapAcceptance, type PageBitmap } from "./bitmap-broker.js";
 import { computeStaleness, pageDocKey, pageKeyFor, parsePageKey } from "./run-manifest.js";
+import { retagPage } from "./retag.js";
+import type { ParsedSchema } from "./schema-parser.js";
 import { sha256File } from "../fs.js";
 import type { PageTaskDeps } from "./page-task.js";
 import { createPageModelCaller } from "./page-model-caller.js";
@@ -45,7 +48,18 @@ import { log } from "../logger.js";
  * caller (so the credential stays in its closure) and the bitmap broker (so a renderer
  * submission is paired with a waiting request). Everything else comes from the caller.
  */
-export type PartialPageTaskDeps = Omit<PageTaskDeps, "caller" | "requestBitmap" | "releaseBitmap"> & {
+export type PartialPageTaskDeps = Omit<
+  PageTaskDeps,
+  "caller" | "requestBitmap" | "releaseBitmap" | "inspectPage"
+> & {
+  /**
+   * A host-supplied page inspector, when the renderer is not the source of the count.
+   *
+   * The product uses the renderer's measurement (only its PDF.js has the page open). A test
+   * supplies one so the routing, digital and recovery rules can be exercised without a
+   * window — the same seam shape as `caller`.
+   */
+  readonly inspectPage?: PageTaskDeps["inspectPage"];
   /**
    * Optional caller override.
    *
@@ -237,6 +251,7 @@ export class SessionAnalysisService {
           lowConfidenceThreshold: ANALYSIS_CONFIG.lowConfidenceThreshold,
           digitalTextRunMin: ANALYSIS_CONFIG.digitalTextRunMin,
           structureCallMaxItems: ANALYSIS_CONFIG.structureCallMaxItems,
+          nativeMarkLabelMaxChars: ANALYSIS_CONFIG.nativeMarkLabelMaxChars,
         },
         // A read-only harness runs no pages at all, so both producers are absent: nothing
         // can be routed to a path that would need a model.
@@ -386,6 +401,14 @@ export class SessionAnalysisService {
           // broker refuses any later submission for it, so "no image is sent" is a property
           // of this pipeline rather than of the model call's good behaviour (§4.1).
           broker.markOutcome({ pageKey: outcome.pageKey, digital: outcome.digital });
+        },
+        inspectPage: (request) => {
+          // Routing evidence needs the page's operators and size, not its pixels. A host
+          // that supplied its own inspector wins (a test seam); otherwise the renderer is
+          // asked, so no image is produced for a page that turns out to be digital
+          // (review finding 2).
+          if (input.deps.inspectPage) return input.deps.inspectPage(request);
+          return this.#requestInspection(input.subjectId, input.sessionId, request);
         },
         requestBitmap: (request: Parameters<PageTaskDeps["requestBitmap"]>[0]) => {
           // Publish the request first so a renderer receiver can answer it, then wait for
@@ -619,6 +642,94 @@ export class SessionAnalysisService {
    */
   sessionLogForTest(subjectId: string, sessionId: string): SessionLog | null {
     return this.#sessions.get(this.#key(subjectId, sessionId))?.sessionLog ?? null;
+  }
+
+  /**
+   * Wire the inspection path: main asks the renderer to measure a page, without rendering it.
+   *
+   * The renderer answers through `analysis:submitInspection`, which calls
+   * `settleInspection`. One inspection per page at a time, exactly like a bitmap.
+   */
+  setPageInspector(
+    inspector: (request: {
+      readonly subjectId: string;
+      readonly sessionId: string;
+      readonly slot: "question" | "scheme";
+      readonly pageNumber: number;
+    }) => boolean,
+  ): void {
+    this.#onInspectPage = inspector;
+  }
+
+  #onInspectPage:
+    | ((request: {
+        readonly subjectId: string;
+        readonly sessionId: string;
+        readonly slot: "question" | "scheme";
+        readonly pageNumber: number;
+      }) => boolean)
+    | null = null;
+
+  /** Inspection waiters, keyed by `subjectId/sessionId/pageKey`. */
+  readonly #inspections = new Map<
+    string,
+    {
+      readonly resolve: (inspection: PageInspection) => void;
+      readonly reject: (error: Error) => void;
+      readonly timer: ReturnType<typeof setTimeout>;
+    }
+  >();
+
+  /**
+   * Ask the renderer to measure one page, and wait for the answer.
+   *
+   * The waiter is registered **before** the request is sent, so a fast renderer cannot reply
+   * into nothing. The wait is bounded by the same timer the bitmap broker uses, so a renderer
+   * that cannot answer becomes a typed page failure instead of a hang.
+   */
+  async #requestInspection(
+    subjectId: string,
+    sessionId: string,
+    request: { readonly slot: "question" | "scheme"; readonly pageNumber: number },
+  ): Promise<PageInspection> {
+    if (!this.#onInspectPage) throw new Error("no renderer is available to measure a page");
+
+    const pageKey = pageKeyFor(request.slot, request.pageNumber);
+    const key = `${this.#key(subjectId, sessionId)}/${pageKey}`;
+    if (this.#inspections.has(key)) throw new Error("this page is already being measured");
+
+    const promised = new Promise<PageInspection>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.#inspections.delete(key);
+        reject(new Error("the renderer did not measure this page in time"));
+      }, ANALYSIS_CONFIG.bitmapRequestTimeoutMs);
+      this.#inspections.set(key, { resolve, reject, timer });
+    });
+
+    // Same page, same session: the renderer is told which page to measure and nothing else.
+    if (!this.#onInspectPage({ subjectId, sessionId, slot: request.slot, pageNumber: request.pageNumber })) {
+      this.#settleInspectionError(key, new Error("no renderer received the measurement request"));
+    }
+    return promised;
+  }
+
+  /** Resolve a pending inspection from the renderer's reply. Returns false when none waits. */
+  settleInspection(subjectId: string, sessionId: string, inspection: PageInspection): boolean {
+    const key = `${this.#key(subjectId, sessionId)}/${inspection.pageKey}`;
+    const waiter = this.#inspections.get(key);
+    if (!waiter) return false;
+    clearTimeout(waiter.timer);
+    this.#inspections.delete(key);
+    waiter.resolve(inspection);
+    return true;
+  }
+
+  #settleInspectionError(key: string, error: Error): void {
+    const waiter = this.#inspections.get(key);
+    if (!waiter) return;
+    clearTimeout(waiter.timer);
+    this.#inspections.delete(key);
+    waiter.reject(error);
   }
 
   /** Wire the push that asks the renderer for a page (contract §9.1). */
@@ -1092,7 +1203,7 @@ export class SessionAnalysisService {
       context,
     );
     if (!page) return null;
-    return {
+    const mapped: PageAnalysis = {
       pageKey: page.pageKey,
       runId: page.runId,
       slot: page.slot,
@@ -1120,7 +1231,48 @@ export class SessionAnalysisService {
       error: page.error ? { ...page.error } : null,
       committedAt: page.committedAt,
     };
+
+    // A schema edit must re-derive the tag LOCALLY on the read path (owner §15b.7,
+    // contract §16k). Until this call existed, `retagPage` was tested but never invoked, so a
+    // user's schema change had no effect on a committed page (review finding 4).
+    //
+    // It re-derives from the page's own recorded heading — no PDF read, no model call, no
+    // rewrite of committed evidence — and is skipped entirely when the session has no schema.
+    return this.#retagIfSchema(mapped, subjectId);
   }
+
+  /**
+   * Re-derive one page's section tag against the session's current schema, if there is one.
+   *
+   * A page whose tag cannot change is returned by identity, so a caller can tell that nothing
+   * happened. A schema problem is not fatal here: a page that was committed can still be
+   * displayed, and blocking a read on a broken schema file would hide evidence the user
+   * already paid for.
+   */
+  async #retagIfSchema(page: PageAnalysis, subjectId: string): Promise<PageAnalysis> {
+    const loadSchema = this.#loadSchemaForSubject;
+    if (!loadSchema) return page;
+    try {
+      const schema = await loadSchema(subjectId);
+      return schema ? retagPage(page, schema) : page;
+    } catch {
+      // A schema that cannot be read leaves the stored tag in place; analysis is what blocks
+      // on it (§15), not the display of pages that are already committed.
+      return page;
+    }
+  }
+
+  /**
+   * How a read derives the session's schema.
+   *
+   * Injected because the schema store belongs to the IPC layer, and because a read must not
+   * depend on the file system being reachable to show a committed page.
+   */
+  setSchemaLoader(loader: (subjectId: string) => Promise<ParsedSchema | null>): void {
+    this.#loadSchemaForSubject = loader;
+  }
+
+  #loadSchemaForSubject: ((subjectId: string) => Promise<ParsedSchema | null>) | null = null;
 
   /** Every committed page for the session, newest last. Gate 4 reads this. */
   async readPageStates(

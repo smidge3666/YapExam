@@ -33,8 +33,17 @@ function deps(): PartialPageTaskDeps {
       lowConfidenceThreshold: 0.8,
       digitalTextRunMin: 20,
       structureCallMaxItems: 400,
+      nativeMarkLabelMaxChars: 24,
     },
     producers: { vision: true, digital: false },
+    // A measurement with no renderer: the count is the routing evidence, nothing renders.
+    inspectPage: async ({ slot, pageNumber }) => ({
+      pageKey: `${slot === "question" ? "q" : "s"}:${String(pageNumber).padStart(2, "0")}`,
+      textRuns: 95,
+      widthPt: 595.32,
+      heightPt: 953.92,
+      rotation: 0,
+    }),
     extractNative: async () => {
       throw new Error("this fixture answers vision pages only");
     },

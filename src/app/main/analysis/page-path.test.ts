@@ -158,6 +158,7 @@ async function fixture(options: {
       lowConfidenceThreshold: ANALYSIS_CONFIG.lowConfidenceThreshold,
       digitalTextRunMin: ANALYSIS_CONFIG.digitalTextRunMin,
       structureCallMaxItems: ANALYSIS_CONFIG.structureCallMaxItems,
+        nativeMarkLabelMaxChars: ANALYSIS_CONFIG.nativeMarkLabelMaxChars,
     },
     producers: options.producers ?? { vision: true, digital: false },
     loadPrompt: async () => PROMPT,
@@ -185,6 +186,13 @@ async function fixture(options: {
       temperature: null,
     }),
     caller,
+    inspectPage: async ({ slot, pageNumber }) => ({
+      pageKey: `${slot === "question" ? "q" : "s"}:${String(pageNumber).padStart(2, "0")}`,
+      textRuns: options.textRuns ?? 95,
+      widthPt: 595.32,
+      heightPt: 953.92,
+      rotation: 0,
+    }),
     requestBitmap: async (request) => {
       bitmapRequests.push(request);
       const failure = options.bitmapFailure?.(request) ?? null;
@@ -593,6 +601,7 @@ describe("crash recovery: finished pages are never re-sent (contract §3.2, rule
         lowConfidenceThreshold: 0.8,
         digitalTextRunMin: 20,
         structureCallMaxItems: 400,
+      nativeMarkLabelMaxChars: 24,
       },
       producers: { vision: true, digital: false },
       loadPrompt: async () => PROMPT,
@@ -622,7 +631,14 @@ describe("crash recovery: finished pages are never re-sent (contract §3.2, rule
         callCounter.calls += 1;
         return { text: reply() };
       }),
-      requestBitmap: async () => ({
+      inspectPage: async ({ slot, pageNumber }) => ({
+        pageKey: `${slot === "question" ? "q" : "s"}:${String(pageNumber).padStart(2, "0")}`,
+        textRuns: 95,
+        widthPt: 595.32,
+        heightPt: 953.92,
+        rotation: 0,
+      }),
+    requestBitmap: async () => ({
         pageKey: "q:01",
         bytes: PNG,
         mimeType: "image/png",

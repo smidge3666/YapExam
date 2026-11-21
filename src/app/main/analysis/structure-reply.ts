@@ -49,9 +49,17 @@ export interface StructureIssue {
 
 /** One block, as the reply described it, with its items resolved to real ones. */
 export interface StructureBlock {
+  /**
+   * The printed identifier, as printed on the block's own body item, or `null`.
+   *
+   * A reply may suggest one, but the value stored is the SOURCE item's text: an identifier
+   * with no printed origin is not accepted (review finding 1).
+   */
   readonly number: string | null;
   readonly bodyItemIds: readonly string[];
+  /** Per-criterion mark cells (`question_allocation` on a question paper). */
   readonly markItemIds: readonly string[];
+  /** Printed maximum/total cells (`maximum`). */
   readonly totalItemIds: readonly string[];
 }
 
@@ -121,6 +129,12 @@ export function validateStructure(
   options: {
     readonly pageKey: string;
     readonly existingIds: readonly string[];
+    /**
+     * Each item's printed text, so a suggested block number can be checked against what the
+     * page actually prints. When absent, no number is accepted at all — the caller then
+     * derives it from the block's first body item instead of trusting the reply.
+     */
+    readonly sourceText?: Readonly<Record<string, string>>;
   },
 ): StructureResult {
   const known = new Set(options.existingIds);
@@ -179,6 +193,26 @@ export function validateStructure(
       }
     }
 
+    // A suggested identifier must be printable from the block's own items. The reply is
+    // not trusted for identity: an identifier with no printed origin is exactly how an
+    // invented `999(a)` reached a committed page (review finding 1). The check runs here,
+    // where the source text is available, so a fabricated number is refused with the rest
+    // of the structural problems and never reaches the normaliser.
+    const suggested = typeof number === "string" ? number.trim() : null;
+    if (suggested !== null && options.sourceText !== undefined) {
+      const bodyText = readIds(block["bodyItemIds"], "body");
+      if (bodyText.error !== null) return fail("malformed_output", bodyText.error);
+      const printed = bodyText.list
+        .map((itemId) => options.sourceText?.[itemId] ?? "")
+        .some((text) => text.trim() === suggested);
+      if (!printed) {
+        return fail(
+          "contradictory_assignment",
+          `Block ${index} was given the number "${suggested}", which no item on ${options.pageKey} prints.`,
+        );
+      }
+    }
+
     const body = readIds(block["bodyItemIds"], `Block ${index} bodyItemIds`);
     if (body.error !== null) return fail("malformed_output", body.error);
     const marks = readIds(block["markItemIds"], `Block ${index} markItemIds`);
@@ -206,7 +240,7 @@ export function validateStructure(
     }
 
     blocks.push({
-      number: typeof number === "string" ? number.trim() : null,
+      number: suggested,
       bodyItemIds: orderByPage(body.list, options.existingIds),
       markItemIds: orderByPage(marks.list, options.existingIds),
       totalItemIds: orderByPage(totals.list, options.existingIds),

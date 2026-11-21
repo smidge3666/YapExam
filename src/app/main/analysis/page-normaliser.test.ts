@@ -37,7 +37,7 @@ function digitalPage(): NativePage {
       // A placement after the last character of the line, as a real document emits it.
       { index: 9, text: "", bold: false, x: 444, baselineY: 700, width: 0, height: 12 },
     ],
-    rules: [{ x: 167, y: 696.3, width: 139, height: 0.48, kind: "paint" }],
+    rules: [{ x: 167, y: 696.3, width: 139, height: 0.48, paint: "fill", colour: "#000000" }],
     // A diagram beside the `(b)` line: 40 pt tall, centred on that line's band, placed at
     // the same point in the stream where the line ends (index 9).
     pictures: [{ x: 400, y: 686, width: 60, height: 40 }],
@@ -86,7 +86,7 @@ function visionContent(): NormalisedPageContent {
 
 describe("both producers produce the same shape", () => {
   it("the digital page has every field the vision page has", () => {
-    const digital = normaliseDigitalPage({ page: digitalPage(), assignment: ASSIGNMENT });
+    const digital = normaliseDigitalPage({ page: digitalPage(), assignment: ASSIGNMENT, slot: "scheme", markLabelMaxChars: 24 });
     const vision = normaliseVisionPage(visionContent(), []);
 
     expect(Object.keys(digital).sort()).toEqual(Object.keys(vision).sort());
@@ -95,7 +95,7 @@ describe("both producers produce the same shape", () => {
   });
 
   it("each box names its own frame, and neither path inherits the other's", () => {
-    const digital = normaliseDigitalPage({ page: digitalPage(), assignment: ASSIGNMENT });
+    const digital = normaliseDigitalPage({ page: digitalPage(), assignment: ASSIGNMENT, slot: "scheme", markLabelMaxChars: 24 });
     const vision = normaliseVisionPage(visionContent(), []);
     for (const block of digital.blocks) expect(block.box.unit).toBe("pdf-points");
     for (const figure of digital.figures) expect(figure.box.unit).toBe("pdf-points");
@@ -105,7 +105,7 @@ describe("both producers produce the same shape", () => {
 });
 
 describe("the digital page is built from the file, not described", () => {
-  const page = normaliseDigitalPage({ page: digitalPage(), assignment: ASSIGNMENT });
+  const page = normaliseDigitalPage({ page: digitalPage(), assignment: ASSIGNMENT, slot: "scheme", markLabelMaxChars: 24 });
 
   it("keeps the file's text in order, with the file's own formatting markers", () => {
     expect(page.transcript.split("\n")).toEqual([
@@ -166,7 +166,7 @@ describe("the digital page is built from the file, not described", () => {
   });
 
   it("produces no blocks and no flags when the structure call gave none", () => {
-    const bare = normaliseDigitalPage({ page: digitalPage(), assignment: null });
+    const bare = normaliseDigitalPage({ page: digitalPage(), assignment: null, slot: "scheme", markLabelMaxChars: 24 });
     expect(bare.blocks).toHaveLength(0);
     // The transcript is still the file's own: nothing was invented and nothing was lost.
     expect(bare.transcript).toContain("Dapat menyatakan");
@@ -174,7 +174,7 @@ describe("the digital page is built from the file, not described", () => {
   });
 
   it("is deterministic: the same page and assignment give the same result", () => {
-    const again = normaliseDigitalPage({ page: digitalPage(), assignment: ASSIGNMENT });
+    const again = normaliseDigitalPage({ page: digitalPage(), assignment: ASSIGNMENT, slot: "scheme", markLabelMaxChars: 24 });
     expect(again).toEqual(page);
   });
 });
@@ -203,6 +203,8 @@ describe("a shared stimulus stays outside every block", () => {
         unassignedItemIds: [],
         confidence: 0.9,
       },
+      slot: "scheme",
+      markLabelMaxChars: 24,
     });
     expect(normalised.blocks[0]!.figureRefs).toEqual([]);
     expect(normalised.figures[0]!.shared).toBe(true);

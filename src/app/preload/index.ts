@@ -27,6 +27,13 @@ const api: HarnessApi = {
     ipcRenderer.on("notify:push", handler);
     return () => { ipcRenderer.removeListener("notify:push", handler); };
   },
+  onAnalysisRequestInspection(
+    listener: (request: IpcRequest<"analysis:requestInspection">) => void,
+  ) {
+    const handler = (_event: Electron.IpcRendererEvent, request: IpcRequest<"analysis:requestInspection">) => listener(request);
+    ipcRenderer.on("analysis:requestInspection", handler);
+    return () => { ipcRenderer.removeListener("analysis:requestInspection", handler); };
+  },
   onAnalysisRequestPage(listener: (request: IpcRequest<"analysis:requestPage">) => void) {
     const handler = (_event: Electron.IpcRendererEvent, request: IpcRequest<"analysis:requestPage">) => listener(request);
     ipcRenderer.on("analysis:requestPage", handler);

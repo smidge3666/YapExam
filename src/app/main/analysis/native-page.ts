@@ -14,12 +14,15 @@
  *
  * 1. **Formatting is an observation, not a fact** (§16l). `bold` and `underline` say what
  *    the file shows. They never say "this is a grading anchor" or "this is a maximum".
- * 2. **Coordinates are PDF points at scale 1, top-left origin, page-relative** — Phase 2's
- *    viewer frame — because they are measured here and converting them to a pixel space
- *    would require a render this path never does.
+ * 2. **Stored coordinates are PDF points at scale 1 in the *viewer* frame** — top-left
+ *    origin, page-relative, rotation applied (Phase 2's convention). Extracted items keep
+ *    their **print-space** rectangle too, because enclosure and ruled-line rules are defined
+ *    on what the content stream actually draws, and comparing the two frames is how a figure
+ *    at x = 400 pt came to be "inside" a block ending at x = 297.6 pt (review finding 3).
  */
 
 import type { Box, NativeEvidence } from "@shared/analysis.js";
+import { toViewerBox, type PageFrame } from "./page-frame.js";
 
 /** One text item, as the file prints it. */
 export interface NativeItem {
@@ -31,8 +34,10 @@ export interface NativeItem {
   readonly bold: boolean;
   /** A ruled line sits under this item (see `isUnderlined`). */
   readonly underline: boolean;
-  /** The item's rectangle, PDF points, top-left origin. */
+  /** The item's rectangle in the stored viewer frame (top-left, displayed). */
   readonly box: Box;
+  /** The same rectangle in print space (bottom-left origin, y up), for content-stream rules. */
+  readonly printRect: { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
   /** The item stream the text came from: page content or a form XObject. */
   readonly stream: string;
   /** Points below the baseline that a matching rule sat, when `underline` is true. */
@@ -50,8 +55,11 @@ export interface NativeFigure {
 /** Everything the digital producer read from one page. */
 export interface NativePage {
   readonly pageNumber: number;
+  /** The page's size as displayed (rotation applied). */
   readonly widthPt: number;
   readonly heightPt: number;
+  /** The frame the boxes were converted through, kept so a rule can convert back. */
+  readonly frame: PageFrame;
   readonly items: readonly NativeItem[];
   readonly figures: readonly NativeFigure[];
   /** Lines already recognised as section headings, in stream order. Unused by 3b-ii. */
@@ -69,15 +77,24 @@ export interface UnderlineRules {
   readonly widthRatioMax: number;
 }
 
-/** A ruled-line candidate: a very thin, reasonably wide painted path. */
+/**
+ * A ruled-line candidate: a very thin, reasonably wide **filled** path in the text colour.
+ *
+ * The paint operation and the colour are part of the candidate, not an assumption made by
+ * the caller: the review found the extractor treating every `constructPath` bbox as filled
+ * while the report claimed both were checked (finding 3). `paint` records which operator
+ * actually drew the path, and `colour` is the fill colour in force when it drew it.
+ */
 export interface RuleCandidate {
-  /** The rule's left edge and its baseline y, PDF points, top-left origin. */
+  /** The rule's left edge and its baseline y, **print space** (bottom-left origin, y up). */
   readonly x: number;
   readonly y: number;
   readonly width: number;
   readonly height: number;
-  /** `path` for a stroked path, `paint` for a filled rectangle. */
-  readonly kind: "path" | "paint";
+  /** The operator that drew it: a filled path is a rule, a stroked path is a border. */
+  readonly paint: "fill" | "eoFill" | "stroke";
+  /** The fill colour in force, as the content stream stated it (`#000000`, `#rrggbb`). */
+  readonly colour: string | null;
 }
 
 /**
@@ -92,14 +109,29 @@ export interface RuleCandidate {
 export function isRuleCandidate(input: {
   readonly widthPt: number;
   readonly heightPt: number;
-  readonly fill: boolean;
-  readonly stroke: boolean;
+  /** The operator that drew the path. Only a filled path can be a rule. */
+  readonly paint: "fill" | "eoFill" | "stroke";
+  /** The fill colour in force, or `null` when the stream set none. */
+  readonly colour: string | null;
   readonly rules: UnderlineRules;
 }): boolean {
-  // A rule is painted, not outlined: a stroke would be a border.
-  if (!input.fill || input.stroke) return false;
+  // A rule is painted, not outlined: a stroke would be a table border.
+  if (input.paint !== "fill" && input.paint !== "eoFill") return false;
+  // A coloured band is shading; a ruler in the text colour is a rule. Measured: every
+  // underline and every border in the digital scheme is `#000000`, while none of the
+  // audited underlines is anything else. A `null` colour (stream set none, i.e. black by
+  // PDF default) is treated as text-coloured rather than rejected.
+  if (input.colour !== null && !isTextColour(input.colour)) return false;
   if (input.widthPt < input.rules.ruleMinWidthPt) return false;
   return input.heightPt > 0 && input.heightPt <= input.rules.ruleMaxHeightPt;
+}
+
+/** Is this fill colour the colour text is printed in? Black or very near black. */
+export function isTextColour(colour: string): boolean {
+  const match = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(colour.trim());
+  if (!match) return true; // an unparseable colour is not evidence of shading either way
+  // Sum of channels under 30/255 is indistinguishable from black at print resolution.
+  return match.slice(1).every((channel) => Number.parseInt(channel, 16) <= 30);
 }
 
 /**
@@ -176,6 +208,8 @@ export function buildNativePage(input: {
   readonly pageNumber: number;
   readonly widthPt: number;
   readonly heightPt: number;
+  /** The page's `/Rotate` value. Boxes are converted through it (review finding 3). */
+  readonly rotation?: number;
   readonly items: readonly {
     readonly index: number;
     readonly text: string;
@@ -192,6 +226,15 @@ export function buildNativePage(input: {
   readonly rules_: UnderlineRules;
   readonly sectionHeadingLines?: readonly string[];
 }): NativePage {
+  const frame: PageFrame = {
+    widthPt: input.widthPt,
+    heightPt: input.heightPt,
+    rotation: input.rotation ?? 0,
+  };
+  // A rotated page is displayed at its swapped size, and that is what a stored box's frame
+  // is measured in.
+  const displayed = toViewerBox({ x: 0, y: 0, width: frame.widthPt, height: frame.heightPt }, frame);
+
   const items: NativeItem[] = [];
   let underlined = 0;
   let bold = 0;
@@ -220,18 +263,20 @@ export function buildNativePage(input: {
     if (item.bold) bold += 1;
     if (underline) underlined += 1;
 
+    // Print space is bottom-left origin and y-up: a text baseline is the glyph's bottom.
+    const printRect = {
+      x: item.x,
+      y: item.baselineY,
+      width: Math.max(item.width, 0),
+      height: item.height,
+    };
     items.push({
       itemId: `i:${item.index}`,
       text,
       bold: item.bold,
       underline,
-      box: {
-        unit: "pdf-points",
-        x: item.x,
-        y: input.heightPt - (item.baselineY + item.height),
-        width: Math.max(item.width, 0),
-        height: item.height,
-      },
+      box: toViewerBox(printRect, frame),
+      printRect,
       stream: item.stream ?? "page",
       underlineOffsetPt: offsetPt,
     });
@@ -240,15 +285,9 @@ export function buildNativePage(input: {
   const figures: NativeFigure[] = [];
   for (const [index, picture] of input.pictures.entries()) {
     if (picture.width < input.figureMinSidePt || picture.height < input.figureMinSidePt) continue;
-    const box: Box = {
-      unit: "pdf-points",
-      x: picture.x,
-      y: input.heightPt - (picture.y + picture.height),
-      width: picture.width,
-      height: picture.height,
-    };
-    // The picture's vertical centre, in the same frame as the items: a diagram sits beside
-    // the line it illustrates, and a tall one reaches above that line.
+    const box: Box = toViewerBox(picture, frame);
+    // The picture's vertical centre, in the same stored frame as the items: a diagram sits
+    // beside the line it illustrates, and a tall one reaches above that line.
     const centre: Box = { ...box, y: box.y + box.height / 2, height: 0 };
     figures.push({
       figureId: `fig-${index + 1}`,
@@ -259,8 +298,10 @@ export function buildNativePage(input: {
 
   return {
     pageNumber: input.pageNumber,
-    widthPt: input.widthPt,
-    heightPt: input.heightPt,
+    // The page's size AS DISPLAYED, so a reader dividing by it gets the stored frame.
+    widthPt: displayed.width,
+    heightPt: displayed.height,
+    frame,
     items,
     figures,
     sectionHeadingLines: [...(input.sectionHeadingLines ?? [])],
@@ -283,17 +324,37 @@ export function buildNativePage(input: {
  * question it has nothing to do with.
  */
 function nearestItem(items: readonly NativeItem[], picture: Box): string | null {
-  // Both boxes are already top-left page points, so the comparison is frame-consistent:
-  // `picture.y` is the picture's TOP edge, and an item's band is its own top and bottom.
-  let best: { itemId: string; distance: number; height: number } | null = null;
+  // Candidates are items whose band OVERLAPS the picture's vertical span; among those, the
+  // one nearest the picture's centre. Overlap-first is what stops a heading far above a
+  // diagram being chosen over the caption printed beside it (found while proving enclosure:
+  // the old top-edge distance picked the block's identifier instead of the diagram's own
+  // line). Both boxes are already top-left page points.
+  const pictureTop = picture.y;
+  const pictureBottom = picture.y + picture.height;
+  let best: { itemId: string; distance: number; height: number; overlaps: boolean } | null = null;
   for (const item of items) {
-    const insideBand = item.box.y <= picture.y && picture.y <= item.box.y + item.box.height;
-    const distance = insideBand ? 0 : Math.abs(item.box.y - picture.y);
+    const itemTop = item.box.y;
+    const itemBottom = item.box.y + item.box.height;
     const height = Math.max(item.box.height, 1);
-    if (!best || distance < best.distance) best = { itemId: item.itemId, distance, height };
+    // "Beside" is tolerant: a diagram is normally printed ABOVE its caption or below its
+    // line, so an item within one item-height of the picture's span counts as on its line.
+    // Without the tolerance a diagram above its caption attached to nothing (measured while
+    // proving enclosure: an 8 pt gap left the picture anchorless).
+    const overlaps = itemTop < pictureBottom + height && itemBottom > pictureTop - height;
+    const distance = Math.abs((itemTop + itemBottom) / 2 - (pictureTop + pictureBottom) / 2);
+    if (!best) {
+      best = { itemId: item.itemId, distance, height, overlaps };
+      continue;
+    }
+    // An overlapping item always beats a non-overlapping one; then the closer centre wins.
+    const better = overlaps !== best.overlaps ? overlaps : distance < best.distance;
+    if (better) best = { itemId: item.itemId, distance, height, overlaps };
   }
   if (!best) return null;
-  return best.distance <= best.height ? best.itemId : null;
+  // A picture nothing sits beside is not attached: it is a shared stimulus, and the caller
+  // reports it as such rather than pinning it to an arbitrary line.
+  if (!best.overlaps && best.distance > best.height) return null;
+  return best.itemId;
 }
 
 /** Union of several boxes, in the frame they already share. */

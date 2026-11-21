@@ -190,6 +190,36 @@ export interface IpcContract {
     response: void;
   };
 
+  /**
+   * Main asks the renderer to MEASURE one page without rendering it (contract §4.1, §9.4).
+   *
+   * Routing needs the page's `showText` count and its size. Asking for a bitmap first made a
+   * digital page's text-only path depend on a successful PNG (review finding 2), so the
+   * measurement has its own request and its own reply. No pixels travel either way.
+   */
+  "analysis:requestInspection": {
+    request: {
+      subjectId: string;
+      sessionId: string;
+      slot: PaperSlot;
+      pageNumber: number;
+    };
+    response: void;
+  };
+  /** The renderer's answer to `analysis:requestInspection`. */
+  "analysis:submitInspection": {
+    request: {
+      subjectId: string;
+      sessionId: string;
+      pageKey: string;
+      textRuns: number;
+      widthPt: number;
+      heightPt: number;
+      rotation: number;
+    };
+    response: { readonly accepted: boolean };
+  };
+
   /** Close the session harness (contract §16b). Used by delete and by switching sessions. */
   "analysis:closeHarness": {
     request: { subjectId: string; sessionId: string };
@@ -234,13 +264,18 @@ export const INVOKABLE_CHANNELS = [
   "analysis:page",
   "analysis:submitBitmap",
   "analysis:closeHarness",
+  "analysis:submitInspection",
   "window:minimize",
   "window:toggleFullScreen",
   "window:close",
 ] as const satisfies readonly IpcChannel[];
 
 /** Channels main pushes to the renderer. */
-export const PUSH_CHANNELS = ["notify:push", "analysis:requestPage"] as const satisfies readonly IpcChannel[];
+export const PUSH_CHANNELS = [
+  "notify:push",
+  "analysis:requestPage",
+  "analysis:requestInspection",
+] as const satisfies readonly IpcChannel[];
 
 export type InvokableChannel = (typeof INVOKABLE_CHANNELS)[number];
 export type PushChannel = (typeof PUSH_CHANNELS)[number];
@@ -261,4 +296,13 @@ export type HarnessApi = {
    * cannot leave a handler writing into a dead document.
    */
   onAnalysisRequestPage(listener: (request: IpcRequest<"analysis:requestPage">) => void): () => void;
+  /**
+   * Subscribe to page MEASUREMENT requests (contract §4.1).
+   *
+   * Returns an unsubscribe function, exactly like `onAnalysisRequestPage`, so a bridge that
+   * stops cannot leave a handler measuring into a dead document.
+   */
+  onAnalysisRequestInspection(
+    listener: (request: IpcRequest<"analysis:requestInspection">) => void,
+  ): () => void;
 };
