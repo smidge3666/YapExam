@@ -631,3 +631,79 @@ Both guardrails are normative and are reflected in:
 - Contract §5 (structured-output validation): empty/null check added to the validation table.
 - Contract §16 (error taxonomy): `zero_anchor_scheme` and `empty_model_result` codes added.
 - Spec §4A.19 (new) and changelog v4.7.
+
+---
+
+## 20. Gate 3a log design approved (owner decision, 2026-11-21)
+
+**Decision (owner).** The pre-code agent-log design for Gate 3a is **APPROVED as
+proposed**, and the clean-tree exception for the reviewer-only files is
+**CONFIRMED**. This is the approval the gate-3a prompt requires before any code or
+install; nothing in Gate 3a was written before it.
+
+### 20.1 Log path (verified against the real store, not assumed)
+
+```
+<userData>/subjects/<subjectId>/sessions/<sessionId>/agent-log.jsonl
+```
+
+`src/app/main/paths.ts` is the only module permitted to join `userData` paths and
+already derives exactly that session directory; `subjectId` and `sessionId` pass
+`assertId()` (32 lowercase hex) before the join, so the log path inherits the
+existing traversal guard. No new path helper is added outside `paths.ts`.
+
+### 20.2 Record shape
+
+One JSON object per line, one line per transition, using the existing
+`logger.ts` record envelope (`ts`, `level`, `scope`, `message`, `context`,
+optional `detail`). Permitted context fields are **identity, timings, sizes, counts,
+model id, thinking level, prompt hash/source, token usage and `cost` (null unless
+the endpoint reports pricing)**.
+
+**Forbidden in the file, absolutely:** the prompt text, the page image or its bytes,
+the model's raw response, any reasoning/thinking text, and credentials.
+
+### 20.3 Event list (10 events, as approved)
+
+| # | Scope | Key fields |
+|---|---|---|
+| 1 | `analysis.task.admit` | sessionId, runId, pageKey, attempt, taskId |
+| 2 | `analysis.task.start` | model, thinking, imageCount, imageBytes |
+| 3 | `analysis.task.checkpoint` | pageKey, checkpoint, deltasSinceBase |
+| 4 | `analysis.task.commit` | ms, usage, promptHash, promptSource, status |
+| 5 | `analysis.task.retry` | pageKey, attempt, code, backoffMs |
+| 6 | `analysis.page.zero_anchor` | pageKey, markCount, anchorCount |
+| 7 | `analysis.run.stop` / `analysis.run.resume` | runId, pagesDone, pagesTotal |
+| 8 | `analysis.harness.fault` | kind, redacted error name+message |
+| 9 | `analysis.harness.already_open` / `analysis.harness.close_failed` | sessionId, operation |
+| 10 | every contract §16 taxonomy code | code + structured context |
+
+### 20.4 Redaction
+
+The **existing** `redact()` / `redactString()` in `src/app/main/logger.ts` is used
+unchanged. **No key is added to or removed from `SECRET_KEYS`.** `key` stays in the
+deny-list; colliding payload fields are renamed (`boxId`, `unitId`, `sectionId`,
+`observationId`) per §6 rather than the redactor being weakened.
+
+### 20.5 Notifications and restart survival
+
+Toasts use the existing single main→renderer push `notify:push`
+(`src/app/main/ipc-handlers.ts:42`, `PUSH_CHANNELS` in `src/shared/ipc.ts`). **No new
+IPC channel is added in Gate 3a**, so the contract's 13 invoke + 1 push count is
+unchanged.
+
+The log is append-only and is **not** written into a Task checkpoint (contract §7).
+Each line is an async `appendFile`, so a SIGKILL loses at most the in-flight line,
+never a committed record.
+
+### 20.6 Clean-tree exception (confirmed)
+
+The four reviewer-only items may remain uncommitted and **must not be staged or
+committed** by the implementor:
+
+1. `docs/handoff/reviewer-brief.md` (modified — its §14 INTERCOM PROTOCOL block)
+2. `docs/handoff/prompts/` (untracked)
+3. `docs/handoff/review-intercom-log.md` (untracked)
+4. `docs/handoff/review-phase3-plan.md` (untracked)
+
+Anything else unexpected in the tree is a stop condition.

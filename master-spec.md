@@ -4,7 +4,7 @@ Here is the rewritten spec sheet. It switches the desktop shell to **Electron** 
 
 # SPM Harness — Master Spec Sheet
 
-**Version:** 4.7 · **Status:** Phase 3 in progress; Phase 2 awaiting owner manual gate · **Audience:** Coding agents + human owner
+**Version:** 4.8 · **Status:** Phase 3 in progress; Phase 2 awaiting owner manual gate · **Audience:** Coding agents + human owner
 **Changelog vs 2.0:** Desktop shell changed from Tauri to Electron; Pi Durable adopted as the durable execution base; orchestrator reframed as a Pi Durable Harness configuration; voice path aligned to `pi-listen` (Deepgram); grading aligned to Pi's native Judge API; explicit pinning policy for the experimental Pi Durable API.
 **Changelog vs 3.0:** §4A added — package facts verified against `@earendil-works/pi-durable@1.5.2` during the Phase 1 spike, with every spec/package conflict recorded and the spec amended to match. Affected: §4 (storage + grading rows), §8 (Electron import note), §14 (Judge API), §20 (secret storage), §22 (rules 6 and 18). Details and evidence in `docs/pi-durable-recovery.md`.
 **Changelog vs 3.1:** Phase 1 shell revised to a pure file explorer. Subjects/sessions are writable local folders without providers; Providers moved behind the sidebar Settings gear; product name changed to SPM Harness; decorative gradient removed in favor of editable appearance tokens. Settings now keeps one persistent navigation bar for Appearance, Providers, and Models; Team is not included. Thinking configuration is model-specific, with reported or custom modes.
@@ -21,6 +21,16 @@ visible non-blocking flag; (b) an **empty or null HTTP-200 model result** is a p
 failure, never a success. Both are normative and are reflected in contract §5
 (structured-output validation) and §16 (error taxonomy). Evidence:
 `docs/handoff/decisions.md` §§18–19, `docs/phase3-contract.md` §§5/16.
+
+**Changelog vs 4.7 (Gate 3a foundations):** Corrects §4A.4, which claimed every
+Document declares all four semantics fields. Installed `pi-durable@1.5.2`
+`DocumentSemantics` types `history`/`fork` as `never` for `session` and `task`
+scope, so of the app's four Documents only the conversation-scoped `RunState`
+declares them; `PageAnalysis`, `AnalysisManifest` and `QuestionUnit` are forbidden
+from doing so. `scope` and `checkpointWhen` remain mandatory everywhere. Owner
+decision approving the Gate 3a agent-log design is `docs/handoff/decisions.md` §20.
+No product behaviour changes in this entry; it corrects a false generalisation
+before the code that depends on it was written (rule 19).
 
 **Changelog vs 4.5 (Gate 2 contract decisions):** Owner decisions taken during the Gate 2
 contract, recorded here before any code relies on them (rule 19). **§7's Session-creation
@@ -249,7 +259,33 @@ requires four declarations with **no defaults**, and refuses to compile without 
 | `fork` | `initial` \| `current` \| `asOf` | What a forked conversation starts with. |
 | `checkpointWhen` | `(value, ops, info) => boolean` | **Mandatory policy.** Returning `true` stores the change as a complete base, bounding replay. |
 
-Every application Document in this app declares all four explicitly and documents why.
+**Correction (v4.8, Phase 3 Gate 3a).** An earlier version of this section said
+"Every application Document in this app declares all four explicitly." That is
+**false for two of the three scopes, and the type system forbids it**. In the
+installed `@earendil-works/pi-durable@1.5.2`, `DocumentSemantics`
+(`dist/types.d.ts:46–54`) is:
+
+```ts
+{ scope: "session"; history?: never; fork?: never }
+| LatestConversationSemantics      // history: "latest";  fork: "current" | "initial"
+| RewindableConversationSemantics  // history: "rewindable"; fork: "asOf" | "current" | "initial"
+| { scope: "task"; history?: never; fork?: never }
+```
+
+So the accurate rule is:
+
+| Scope | `history` / `fork` |
+|---|---|
+| `conversation` | **Required** — declared explicitly, with a reason. |
+| `session` | **Forbidden** by the types. Omitting them is a type constraint, not a preference or an omission. |
+| `task` | **Forbidden** by the types. Same. |
+
+`scope` and `checkpointWhen` are declared explicitly for **every** Document, with
+no defaults. Of this app's four Documents, therefore, **only the
+conversation-scoped `RunState` declares `history`/`fork`**; `PageAnalysis`,
+`AnalysisManifest` and `QuestionUnit` are session-scoped and those fields are
+forbidden. The compile proof is contract §19.1, which also reproduces the original
+`TS2769` failure that arose from trying to declare them anyway.
 
 ### 4A.5 The Electron import problem is CommonJS-only
 

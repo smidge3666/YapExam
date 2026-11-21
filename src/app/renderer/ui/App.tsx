@@ -244,7 +244,7 @@ function ExplorerContent({ subjects, selectedSubject, setSelectedSubject, select
 
 function SubjectDialog({ close, onCreated }: { close: () => void; onCreated: () => Promise<void> }) {
   const [name, setName] = useState(""); const [error, setError] = useState(""); const [busy, setBusy] = useState(false);
-  const create = async () => { setBusy(true); const result = await window.harness["subject:create"]({ name, settings: { medium: "BM", schemaId: null, customModels: [] } }); setBusy(false); if (result.ok) await onCreated(); else setError(result.error.message); };
+  const create = async () => { setBusy(true); const result = await window.harness["subject:create"]({ name, settings: { medium: "BM", schemaId: null, customModels: [], roleOverrides: {} } }); setBusy(false); if (result.ok) await onCreated(); else setError(result.error.message); };
   return <div className="modal-backdrop"><div className="modal small-modal"><div className="modal-header"><div><div className="eyebrow">NEW SUBJECT</div><h2>Create folder</h2></div><button className="close-button" onClick={close}>×</button></div><label className="field">Subject name<input autoFocus value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. Biology (SPM)" /></label>{error && <div className="inline-error">{error}</div>}<div className="modal-actions"><button className="secondary-button" onClick={close}>Cancel</button><button className="primary-button" disabled={busy || !name.trim()} onClick={() => void create()}>{busy ? "Creating…" : "Create subject"}</button></div></div></div>;
 }
 

@@ -200,6 +200,18 @@ export interface SubjectSettings {
   readonly schemaId: string | null;
   /** Subject-local model IDs added through the Models settings page. */
   readonly customModels: readonly CustomModel[];
+  /**
+   * Per-subject role overrides (decisions §7, contract §14).
+   *
+   * Effective model for a role = the subject's override if set, else the global
+   * assignment. `undefined`/absent means "use global (default)"; the UI's
+   * "Use global (default)" control **clears** the key — it never copies the
+   * global value into the override.
+   *
+   * There is no default model anywhere (spec §22.12): an unassigned role stays a
+   * visible gap rather than falling back to a built-in choice.
+   */
+  readonly roleOverrides: Partial<Record<Role, RoleRouting>>;
 }
 
 export interface Subject {

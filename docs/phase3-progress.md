@@ -2,8 +2,8 @@
 
 ## CURRENT STATE
 
-**Status:** Step 0 complete · **Gate 1 PASSED** · **Gate 2 contract approved (with caveats)** · doc-housekeeping pass done · Step 3 not started
-**Branch:** `main` · working tree was clean at the start of this housekeeping pass (`git status --short` empty except the untracked `docs/handoff/reviewer-brief.md`)
+**Status:** Step 0 complete · **Gate 1 PASSED** · **Gate 2 approved** · **Gate 3a built (foundations)** · Gate 3a awaiting owner review
+**Branch:** `main` · working tree holds the gate 3a changes plus the 4 reviewer-only items (preserved, unstaged)
 **Spec version read:** v4.7 (Gate 2 approval + vision-first Step 3b split + guardrails)
 **Owner decisions of record:** [`handoff/decisions.md`](handoff/decisions.md) — all chat decisions consolidated
 **Gate 1 report:** [`phase3-gate1-report.md`](phase3-gate1-report.md)
@@ -25,7 +25,8 @@
 | 0 | Pre-flight: spec/doc/localStorage hygiene | ✅ done | `d59e624` | — |
 | 1 | Probe: hybrid analysis go/no-go | ✅ **PASS** | `fea79a5` | Residual risks listed in report; 1024 null did not reproduce |
 | 2 | Spike + contract (Durable facts, IPC, config) | ✅ **contract approved** | `fdac9b1` · `c035058` · `a956281` · `5001acc` · `97f953f` (content) · `f0dfd51` (handoff consolidation) | 60 s cap medium-safety to be validated at Gate 5 (§7.1); image cap unverified against provider |
-| 3 | Build (harness, analysis, schema parser) | ⬜ not started | — | Vision-first split (§3b) per owner decision |
+| 3 | Build (harness, analysis, schema parser) | 🟡 in progress | — | Step 3 split by owner |
+| **3a** | **Foundations: config, schema parser, prompt loader, roleOverrides, Harness lifecycle, agent-log** | ✅ **built, awaiting review** | *(uncommitted)* | Owner approved log design (decisions §20) before code; see [`handoff/gate-3a-report.md`](handoff/gate-3a-report.md) |
 | 3b-i | Vision path end-to-end (Step 3, first half) | ⬜ not started | — | Owner order: vision first (decisions.md §19.1) |
 | 3b-ii | Native/digital path + shared normaliser (Step 3, second half) | ⬜ not started | — | Blocked on 3b-i |
 | 4 | UI (session screen, icon, overlay) | ⬜ not started | — | — |
@@ -41,6 +42,7 @@
 - **New owner decisions recorded** (this session): Step 3b split into vision-first then native; two guardrails: (a) scheme page with marks but zero bold/underline anchors → visible non-blocking flag; (b) empty/null HTTP-200 model result → page failure, never success.
 - **Step 3 (Build)** blocked only on source implementation; contract and decisions are complete.
 - **Doc housekeeping pass** (this session, no `src/`, no model calls): 6 stale items fixed — decisions.md header, spec §4A.14 marked superseded, session-model.md pairing section replaced, pi-durable-recovery.md §4/§7 updated, pdf-initialization.md status line, progress file's staged/unstaged note. Two deferred TODOs added (D1, D2 above). `docs/handoff/reviewer-brief.md` committed for the first time. Report: [`handoff/gate-3-doc-housekeeping-report.md`](handoff/gate-3-doc-housekeeping-report.md).
+- **Gate 3a (foundations)**: built. Owner approved the agent-log design before any code (decisions §20). One config module, generic schema parser with line-wise bilingual matching and user shadowing, role prompt loader with user shadowing and per-read hash, `roleOverrides` type/store/resolution, one-Harness-per-session with double-open guard and close-before-delete, redacted per-session `agent-log.jsonl`. All seven contract §19.2 assertions tested individually against real Durable. `yaml@2.8.1` exact-pinned. Suites: **104/104** unit (30 prior + 74 new), 22/22 smoke, 17/17 Phase 2, typecheck PASS, build PASS. **No model calls.** Report: [`handoff/gate-3a-report.md`](handoff/gate-3a-report.md).
 
 ---
 
