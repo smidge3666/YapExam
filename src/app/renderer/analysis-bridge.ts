@@ -115,15 +115,27 @@ export class AnalysisBridge {
       return;
     }
 
-    // Exactly one over-cap re-render (owner §15b.6), never a loop. Main has already settled
-    // the page as `image_too_large` when the second submission is still over the cap, so
-    // there is deliberately no third attempt.
-    if (accepted.code === "too_large" && request.reason !== "fallback_after_cap") {
-      const smaller = await rasteriser.renderPage(request.pageKey, request.pageNumber, this.#fallbackLongEdgePx);
-      const second = await this.#submit({ ...request, reason: "fallback_after_cap" }, smaller);
-      if (second?.accepted) this.#stats.submitted += 1;
-      else this.#stats.failed += 1;
-      if (second?.accepted) return;
+    // Exactly one over-cap re-render (owner §15b.6), never a loop.
+    //
+    // Round 3, finding 1: main now keeps the SAME outstanding request and tells us the size it
+    // expects (`retryLongEdgePx`). Rendering at a size main is not waiting for would be refused,
+    // so the request's own instruction is followed rather than a local guess. Main settles the
+    // page as `image_too_large` when the second submission is still over the cap.
+    if (accepted.code === "too_large" && typeof accepted.retryLongEdgePx === "number") {
+      const fallbackEdge = accepted.retryLongEdgePx;
+      const smaller = await rasteriser.renderPage(request.pageKey, request.pageNumber, fallbackEdge);
+      const second = await this.#submit(
+        { ...request, reason: "fallback_after_cap" },
+        smaller,
+      );
+      // `retryLongEdgePx` is what main expects next, so the submitted long edge must match it.
+      if (second?.accepted) {
+        this.#stats.submitted += 1;
+        return;
+      }
+      this.#stats.failed += 1;
+      await this.#reportFailure(request, `page image refused: ${second?.code ?? "unknown"}`);
+      return;
     }
 
     // The final refusal (usually `image_too_large`) is reported so main can settle it now
@@ -159,7 +171,7 @@ export class AnalysisBridge {
   async #submit(
     request: { subjectId: string; sessionId: string; runId: string; pageKey: string; reason: string },
     page: RasterisedPage,
-  ): Promise<{ accepted: boolean; code?: string } | null> {
+  ): Promise<{ accepted: boolean; code?: string; retryLongEdgePx?: number } | null> {
     const result = await this.#harness["analysis:submitBitmap"]({
       subjectId: request.subjectId,
       sessionId: request.sessionId,

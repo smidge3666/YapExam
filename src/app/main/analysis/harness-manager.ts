@@ -137,6 +137,20 @@ export class SessionHarnessManager<THarness extends HarnessLike = HarnessLike> {
     return this.#entries.size;
   }
 
+  /**
+   * Enable scheduling of recovered work for an already-open session.
+   *
+   * Only meaningful when `open()` was called with `resume: false`. A no-op for a session that
+   * is not open, so a caller racing a close cannot resurrect a closed handle.
+   */
+  resumeSession(subjectId: string, sessionId: string): boolean {
+    const entry = this.#entries.get(this.#key(subjectId, sessionId));
+    if (!entry || entry.state !== "open" || !entry.harness) return false;
+    entry.harness.resume();
+    log.info("analysis.harness.resumed", "session harness resumed", { sessionId });
+    return true;
+  }
+
   /** State of a session's handle, or `undefined` when there is none at all. */
   stateOf(subjectId: string, sessionId: string): HarnessState | undefined {
     return this.#entries.get(this.#key(subjectId, sessionId))?.state;
@@ -149,7 +163,21 @@ export class SessionHarnessManager<THarness extends HarnessLike = HarnessLike> {
    * rather than throwing. Concurrent callers all await the same `ready` promise,
    * so the factory runs exactly once per session.
    */
-  async open(subjectId: string, sessionId: string, context: Context): Promise<THarness> {
+  async open(
+    subjectId: string,
+    sessionId: string,
+    context: Context,
+    /**
+     * Resume recovered work as soon as the handle exists.
+     *
+     * Default `true` preserves the reviewed Gate 3a behaviour for every existing caller.
+     * The analysis service passes `false`, because it must install the page-task host and the
+     * run's page selection BEFORE a resumed task can start — round 3, finding 2 measured that
+     * resuming first let a resumed page begin with no host and no selection. It calls
+     * `resumeSession()` once those are in place.
+     */
+    options?: { readonly resume?: boolean },
+  ): Promise<THarness> {
     const key = this.#key(subjectId, sessionId);
     const existing = this.#entries.get(key);
 
@@ -183,8 +211,9 @@ export class SessionHarnessManager<THarness extends HarnessLike = HarnessLike> {
       entry.detachLog = detachLog;
       entry.drainLog = drainLog;
       entry.state = "open";
-      // `resume()` before work is expected to run (contract §19.2 assertion 2).
-      harness.resume();
+      // `resume()` before work is expected to run (contract §19.2 assertion 2), unless the
+      // caller has said it needs to install dependencies first.
+      if (options?.resume !== false) harness.resume();
       log.info("analysis.harness.open", "session harness opened", { sessionId });
       return harness;
     })();

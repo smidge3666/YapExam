@@ -723,6 +723,24 @@ async function advanceOrSettle(
  * A failure is data, not an exception: it is visible, addressable and individually
  * re-runnable without touching committed pages (decisions §3).
  */
+/**
+ * Record a page as failed, outside a task.
+ *
+ * Exported for the runner: when a joined task cannot settle (round 3, finding 2), the page must
+ * still get a truthful, retryable record. Reusing this function keeps the document shape in one
+ * place, so a runner-written failure cannot drift from a task-written one.
+ */
+export async function recordPageFailure(
+  runtime: PageRuntime,
+  context: Context,
+  checkpoint: PageTaskState,
+  failure: ClassifiedFailure,
+  held: { bitmap: PageBitmap | null; reply: PageCallResult | null },
+  deps: PageTaskDeps,
+): Promise<void> {
+  return settleFailure(runtime, context, checkpoint, failure, held, deps);
+}
+
 async function settleFailure(
   runtime: PageRuntime,
   context: Context,

@@ -1,32 +1,30 @@
 /**
- * Count a PDF's pages in main, without a new dependency (review round 2, finding 2).
+ * Count a PDF's pages in main, using the app's real parser (review round 3, finding 4).
  *
  * The renderer tells main how many pages a PDF has when it asks for a run. That number is a
- * *claim*, and the review's point is that validating a range against a claimed count only
- * proves the claim is self-consistent. This module reads the file and returns a count main can
- * trust, so an out-of-range selection cannot be made to look valid.
+ * *claim*, and validating a range against a claimed count only proves the claim is
+ * self-consistent. An earlier version of this module scanned the bytes for `/Count` or
+ * `/Type /Page` text, which the review correctly called out: a byte scan does not establish
+ * the page tree, so a valid document with compressed object streams, an out-of-date `/Count`
+ * or a different fixture layout could be miscounted or rejected.
  *
- * Strategy is deliberately conservative and ordered:
+ * This now parses the document with PDF.js — the same library the renderer uses — in the
+ * main process, and returns the page tree's own count. `pdfjs-dist` is already a production
+ * dependency (the viewer needs it), and the main bundle externalises dependencies, so this
+ * adds no package and no new runtime surface beyond a dynamic `import()`.
  *
- * 1. **`/Count` from the page tree** — the authoritative value a conforming PDF carries. The
- *    **largest** `/Count` seen is used, because leaf page-tree nodes also carry `/Count` and a
- *    leaf's count is tiny (`/Count 1`), while the root records the total.
- * 2. **`/Type /Page` object count** — a fallback for a linearised or unusual file.
- *
- * If neither yields a number the count is `null`, and the caller treats the claim as
- * unverified rather than silently trusting it. No new dependency is added: adding a PDF parser
- * to main to count pages would be a much larger change than this finding warrants, and the
- * app's real parser (PDF.js) cannot run in main under the current sandbox rules.
+ * The document is opened with scripting and font loading disabled: this call only needs the
+ * catalogue and page tree, and main must not evaluate anything a PDF contains.
  */
 
-import { readFile } from "node:fs/promises";
 import { log } from "../logger.js";
 
-/** Pages found in a PDF, or `null` when the file could not be counted. */
+/** Pages found in a PDF, or `null` when the file could not be read or parsed. */
 export async function countPdfPages(path: string): Promise<number | null> {
-  let bytes: Buffer;
+  let bytes: Uint8Array;
   try {
-    bytes = await readFile(path);
+    const { readFile } = await import("node:fs/promises");
+    bytes = new Uint8Array(await readFile(path));
   } catch (error) {
     log.warn("analysis.pdf.count_failed", "Could not read a PDF to count its pages", {
       reason: error instanceof Error ? error.name : "unknown",
@@ -34,24 +32,67 @@ export async function countPdfPages(path: string): Promise<number | null> {
     return null;
   }
 
-  // Latin-1 keeps every byte one char, so offsets and `/` markers survive intact.
-  const text = bytes.toString("latin1");
+  let document: PdfDocumentProxy | null = null;
+  try {
+    const pdfjs = await loadPdfjs();
+    // `data` is copied by PDF.js; `disableFontFace`, `isEvalSupported` and `isOffscreenCanvasSupported`
+    // keep this to structure-only parsing. No page content is rendered or executed.
+    document = await pdfjs.getDocument({
+      data: bytes,
+      isEvalSupported: false,
+      disableFontFace: true,
+      disableAutoFetch: true,
+      disableStream: true,
+    } as Parameters<typeof pdfjs.getDocument>[0]).promise;
 
-  // 1. The largest `/Count` in the file. The page tree root carries the total; leaves carry 1.
-  let largestCount = 0;
-  for (const match of text.matchAll(/\/Count\s+(\d+)/g)) {
-    const value = Number(match[1]);
-    if (Number.isInteger(value) && value > largestCount) largestCount = value;
+    const pages = document.numPages;
+    if (!Number.isInteger(pages) || pages < 1) {
+      log.warn("analysis.pdf.count_unavailable", "A PDF reported no pages", {});
+      return null;
+    }
+    return pages;
+  } catch (error) {
+    // A damaged or encrypted file is a real answer ("cannot verify"), not a crash: the caller
+    // refuses the run rather than analysing pages it cannot confirm exist.
+    log.warn("analysis.pdf.count_failed", "A PDF could not be parsed to count its pages", {
+      reason: error instanceof Error ? error.name : "unknown",
+    });
+    return null;
+  } finally {
+    // `cleanup()` releases the worker and its buffers. A failure to release must not mask the
+    // count that was already obtained, so it is swallowed deliberately.
+    if (document) await Promise.resolve(document.cleanup()).catch(() => undefined);
   }
+}
 
-  // 2. `/Type /Page` objects (not `/Pages`). Used only when no `/Count` was found.
-  const pageObjects = (text.match(/\/Type\s*\/Page(?![s\w])/g) ?? []).length;
+/** The slice of the PDF.js surface this module uses. */
+interface PdfDocumentProxy {
+  readonly numPages: number;
+  cleanup(): Promise<void> | void;
+}
 
-  const count = largestCount > 0 ? largestCount : pageObjects > 0 ? pageObjects : null;
-  if (count === null) {
-    log.warn("analysis.pdf.count_unavailable", "A PDF's page count could not be determined", {});
-  }
-  return count;
+interface PdfjsModule {
+  getDocument(source: unknown): { promise: Promise<PdfDocumentProxy> };
+}
+
+let loaded: Promise<PdfjsModule> | null = null;
+
+/**
+ * Load PDF.js once, lazily.
+ *
+ * Imported through a runtime specifier so the bundler keeps it external (the main build
+ * externalises dependencies). The legacy build is the one that runs without a DOM.
+ */
+function loadPdfjs(): Promise<PdfjsModule> {
+  loaded ??= import("pdfjs-dist/legacy/build/pdf.mjs" as string).then(
+    (module) => module as unknown as PdfjsModule,
+    (error: unknown) => {
+      // A missing PDF.js must not silently disable verification; it surfaces as "cannot count".
+      log.error("analysis.pdf.parser_unavailable", "PDF.js could not be loaded in main", error, {});
+      throw error;
+    },
+  );
+  return loaded;
 }
 
 /**

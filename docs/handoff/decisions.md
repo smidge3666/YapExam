@@ -953,3 +953,48 @@ The host is registered **before** `resume()`, so a resumed page cannot start wit
 dependencies. A harness fault now carries `subjectId`/`sessionId` and is paired with a toast
 through one notifier, instead of a log line that claimed a toast nobody sent. `stop()` is
 honoured even when it arrives before the run's first await.
+
+---
+
+## 24. Gate 3b-i round 3 (2026-11-21) — wiring corrections
+
+**Not new owner decisions.** These connect and correct machinery the owner already approved.
+0 paid model calls; the deferred diagnostic stays deferred.
+
+### 24.1 One outstanding bitmap request survives one fallback
+
+Round 3's decisive finding: the broker rejected **and removed** the pending request on the first
+over-cap submission, so the renderer's single permitted 1024 px re-render had nothing to land on.
+The fallback could never succeed in the product; earlier tests passed because they manually opened
+a second request the shipped path never creates.
+
+The request now stays outstanding and names the size main expects next (`retryLongEdgePx`). A
+submission at any other size is refused, so the one fallback cannot become a third render. Only a
+second over-cap render settles the page as `image_too_large`. Run, page, sender and render phase
+are all checked **before** the payload is judged.
+
+### 24.2 Recovered work stays paused until its host and selection exist
+
+`resume()` previously ran inside the lifecycle guard, before the analysis service could register
+its page-task host, and a read-only open also resumed. The guard now opens **paused** unless the
+caller says otherwise; the service resumes only in `start()`/`retryPage()`, after the host and the
+run's selection are installed. A read never settles or sends recovered work.
+
+### 24.3 A failed join is a visible failure, not a finished page
+
+`waitForTask` errors were swallowed and the run counted the page as processed. A join that does
+not settle — or settles without recording a page — now writes the same truthful, retryable failure
+record the task itself would, so the page can be retried and the run cannot claim work it did not do.
+
+### 24.4 Retry is confined to the current run and the current files
+
+`retryPage` accepted pages from historical runs and never rechecked the PDFs. It now reads only the
+current run's page and refuses when the files no longer match the run's fingerprint, rather than
+mixing two documents inside one run's evidence.
+
+### 24.5 The page count comes from a parser, not a byte scan
+
+Scanning for `/Count` or `/Type /Page` does not establish the page tree: a document whose root says
+`/Count 99` but holds 7 pages was reported as 99. Main now parses with PDF.js — already a production
+dependency — and a document it cannot parse is refused rather than trusted. Measured: the byte scan
+answered 99 where the parser answers 7.

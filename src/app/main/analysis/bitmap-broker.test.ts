@@ -11,11 +11,13 @@ import { BitmapBroker, type BitmapRequest } from "./bitmap-broker.js";
 
 function broker(options?: {
   readonly cap?: number;
+  readonly fallback?: number;
   readonly committed?: (runId: string, pageKey: string) => boolean;
   readonly selected?: (runId: string, pageKey: string) => boolean;
 }) {
   return new BitmapBroker({
     imageBytesCap: options?.cap ?? 1_000,
+    fallbackLongEdgePx: options?.fallback ?? 1024,
     requestTimeoutMs: 5_000,
     isCommitted: async (runId, pageKey) => options?.committed?.(runId, pageKey) ?? false,
     isSelected: async (runId, pageKey) => options?.selected?.(runId, pageKey) ?? true,
@@ -35,126 +37,118 @@ function bytes(size: number): Uint8Array {
   return new Uint8Array(size);
 }
 
-describe("the over-cap path settles the page immediately (review finding 2b)", () => {
-  it("an oversized FIRST render settles as too_large without waiting for a timeout", async () => {
-    const b = broker({ cap: 100 });
+/**
+ * The shipped fallback sequence (review round 3, finding 1).
+ *
+ * Round 3's finding was decisive: the broker rejected AND REMOVED the pending request on the
+ * first over-cap submission, so the renderer's one permitted re-render had no outstanding
+ * request to land on. The 1024 px fallback could never succeed in the product; the earlier
+ * tests passed only because they manually opened a second request that the shipped path does
+ * not create.
+ *
+ * These tests therefore drive ONE request through the whole sequence, exactly as the bridge and
+ * page Task do: `request()` once, then `accept()` at 1600 px, then at 1024 px.
+ */
+describe("the over-cap fallback keeps ONE outstanding request (review round 3, finding 1)", () => {
+  const over = (longEdgePx: number, size: number) => ({
+    runId: "run-1",
+    pageKey: "s:01",
+    bytes: bytes(size),
+    mimeType: "image/png",
+    pixelWidth: 1,
+    pixelHeight: 1,
+    longEdgePx,
+    textRuns: 0,
+  });
+
+  it("the FIRST over-cap render is refused but NOT terminal, and names the fallback size", async () => {
+    const b = broker({ cap: 100, fallback: 1024 });
     const pending = b.request(REQUEST);
-    // Give the async isCommitted/isSelected checks a turn so the request is registered.
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    const started = Date.now();
-    const refusal = await b.accept({
-      runId: "run-1",
-      pageKey: "s:01",
-      bytes: bytes(101),
-      mimeType: "image/png",
-      pixelWidth: 1,
-      pixelHeight: 1,
-      longEdgePx: 1600,
-      textRuns: 0,
-    });
+    const refusal = await b.accept(over(1600, 150));
 
-    // Main is told `too_large`, which is what makes the renderer re-render ONCE at 1024 px.
-    expect(refusal).toMatchObject({ accepted: false, code: "too_large" });
-    // And the waiting page is settled now, not in five seconds.
-    await expect(pending).rejects.toMatchObject({ code: "too_large" });
-    expect(Date.now() - started).toBeLessThan(1_000);
-    expect(b.pendingCount).toBe(0);
-    expect(b.inFlightCount).toBe(0);
+    expect(refusal).toMatchObject({ accepted: false, code: "too_large", retryLongEdgePx: 1024 });
+    // The crucial assertion: the SAME request is still waiting. Before the fix it was 0.
+    expect(b.pendingCount).toBe(1);
+    expect(b.inFlightCount).toBe(1);
+
+    // And the page task's promise has not settled: no failure, no model call, still in progress.
+    let settled = false;
+    void pending.then(
+      () => (settled = true),
+      () => (settled = true),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(settled).toBe(false);
+
+    b.abortAll("test over");
+    await expect(pending).rejects.toBeDefined();
   });
 
-  it("an oversized SECOND render is terminal: no third attempt and no model call", async () => {
-    const b = broker({ cap: 100 });
-
-    // First: 1600 px, over the cap -> refused, page settled.
-    const first = b.request(REQUEST);
+  it("a 1024 px fallback that FITS is accepted on that same request: one model call", async () => {
+    const b = broker({ cap: 100, fallback: 1024 });
+    const pending = b.request(REQUEST);
     await new Promise((resolve) => setTimeout(resolve, 0));
-    await b.accept({ runId: "run-1", pageKey: "s:01", bytes: bytes(150), mimeType: "image/png", pixelWidth: 1, pixelHeight: 1, longEdgePx: 1600, textRuns: 0 });
-    await expect(first).rejects.toMatchObject({ code: "too_large" });
 
-    // Then the single fallback render, still over the cap: also refused, and it is terminal.
-    const fallback = b.request({ ...REQUEST, reason: "fallback_after_cap", longEdgePx: 1024 });
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    const refusal = await b.accept({ runId: "run-1", pageKey: "s:01", bytes: bytes(120), mimeType: "image/png", pixelWidth: 1, pixelHeight: 1, longEdgePx: 1024, textRuns: 0 });
+    const refusal = await b.accept(over(1600, 150));
+    expect(refusal).toMatchObject({ accepted: false, retryLongEdgePx: 1024 });
 
-    expect(refusal).toMatchObject({ accepted: false, code: "too_large" });
-    await expect(fallback).rejects.toMatchObject({ code: "too_large" });
+    // The renderer renders once smaller and resubmits onto the still-pending request.
+    const accepted = await b.accept(over(1024, 80));
+    expect(accepted).toMatchObject({ accepted: true, pageKey: "s:01" });
 
-    // A THIRD attempt finds no outstanding request: the page is not waiting any more.
-    const third = await b.accept({ runId: "run-1", pageKey: "s:01", bytes: bytes(90), mimeType: "image/png", pixelWidth: 1, pixelHeight: 1, longEdgePx: 1024, textRuns: 0 });
-    expect(third.accepted).toBe(false);
-    expect(b.pendingCount).toBe(0);
-  });
-
-  it("a fallback render that fits is accepted", async () => {
-    const b = broker({ cap: 100 });
-    const pending = b.request({ ...REQUEST, reason: "fallback_after_cap", longEdgePx: 1024 });
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    const acceptance = await b.accept({
-      runId: "run-1",
-      pageKey: "s:01",
-      bytes: bytes(80),
-      mimeType: "image/png",
-      pixelWidth: 724,
-      pixelHeight: 1024,
-      longEdgePx: 1024,
-      textRuns: 0,
-    });
-    expect(acceptance).toMatchObject({ accepted: true });
+    // Resolves ONCE, at the fallback size. This is the shipped sequence that previously failed.
     await expect(pending).resolves.toMatchObject({ longEdgePx: 1024 });
-  });
-});
-
-describe("the PRODUCT routing: fallback accepted, second oversize terminal (review round 2, finding 2)", () => {
-  /**
-   * These drive the same sequence the shipped renderer and IPC now produce:
-   *   1600 px over cap -> `too_large` (page settled, renderer re-renders once)
-   *   -> 1024 px under cap -> accepted
-   *   1600 px over cap -> `too_large`; 1024 px ALSO over cap -> `too_large`, terminal.
-   *
-   * The previous IPC short-circuited `too_large` before the broker, so this sequence never
-   * happened in the product and the waiting page died on a timer.
-   */
-  it("accepts exactly one 1024 px fallback after an over-cap first render", async () => {
-    const b = broker({ cap: 100 });
-
-    const first = b.request(REQUEST);
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    const refused = await b.accept({
-      runId: "run-1", pageKey: "s:01", bytes: bytes(150), mimeType: "image/png",
-      pixelWidth: 1064, pixelHeight: 1600, longEdgePx: 1600, textRuns: 0,
-    });
-    expect(refused).toMatchObject({ accepted: false, code: "too_large" });
-    await expect(first).rejects.toMatchObject({ code: "too_large" });
-
-    // The renderer re-renders once at the fallback edge, and that one IS accepted.
-    const fallback = b.request({ ...REQUEST, reason: "fallback_after_cap", longEdgePx: 1024 });
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    const accepted = await b.accept({
-      runId: "run-1", pageKey: "s:01", bytes: bytes(80), mimeType: "image/png",
-      pixelWidth: 724, pixelHeight: 1024, longEdgePx: 1024, textRuns: 0,
-    });
-    expect(accepted).toMatchObject({ accepted: true });
-    await expect(fallback).resolves.toMatchObject({ longEdgePx: 1024 });
-  });
-
-  it("a second oversize render is terminal: the page settles and no third render is possible", async () => {
-    const b = broker({ cap: 100 });
-
-    const first = b.request(REQUEST);
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    await b.accept({ runId: "run-1", pageKey: "s:01", bytes: bytes(150), mimeType: "image/png", pixelWidth: 1, pixelHeight: 1, longEdgePx: 1600, textRuns: 0 });
-    await expect(first).rejects.toMatchObject({ code: "too_large" });
-
-    const fallback = b.request({ ...REQUEST, reason: "fallback_after_cap", longEdgePx: 1024 });
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    const refused = await b.accept({ runId: "run-1", pageKey: "s:01", bytes: bytes(120), mimeType: "image/png", pixelWidth: 1, pixelHeight: 1, longEdgePx: 1024, textRuns: 0 });
-    expect(refused).toMatchObject({ accepted: false, code: "too_large" });
-    await expect(fallback).rejects.toMatchObject({ code: "too_large" });
-
-    // Nothing is left waiting, so there is no third attempt to make.
     expect(b.pendingCount).toBe(0);
     expect(b.inFlightCount).toBe(0);
+  });
+
+  it("a 1024 px fallback that is STILL too large is terminal, with no third render", async () => {
+    const b = broker({ cap: 100, fallback: 1024 });
+    const pending = b.request(REQUEST);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    await b.accept(over(1600, 150));
+    const terminal = await b.accept(over(1024, 120));
+
+    expect(terminal).toMatchObject({ accepted: false, code: "too_large" });
+    expect(terminal.accepted === false && terminal.retryLongEdgePx).toBeUndefined();
+    // Settled now, as a typed failure, without waiting for the request timer.
+    await expect(pending).rejects.toMatchObject({ code: "too_large" });
+    expect(b.pendingCount).toBe(0);
+    expect(b.inFlightCount).toBe(0);
+
+    // A third submission finds nothing outstanding: the one permitted fallback is spent.
+    const third = await b.accept(over(1024, 50));
+    expect(third.accepted).toBe(false);
+  });
+
+  it("a submission at the wrong render size is refused, so a third render cannot be smuggled in", async () => {
+    const b = broker({ cap: 100, fallback: 1024 });
+    const pending = b.request(REQUEST);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    // Before any refusal, main expects 1600 px. Answering at 900 px is not the render asked for.
+    const wrong = await b.accept(over(900, 10));
+    expect(wrong).toMatchObject({ accepted: false, code: "too_large" });
+    expect(b.pendingCount).toBe(1);
+
+    b.abortAll("test over");
+    await expect(pending).rejects.toBeDefined();
+  });
+
+  it("a submission for a different run cannot settle this request", async () => {
+    const b = broker({ cap: 100, fallback: 1024 });
+    const pending = b.request(REQUEST);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const wrongRun = await b.accept({ ...over(1600, 10), runId: "run-2" });
+    expect(wrongRun).toMatchObject({ accepted: false, code: "unknown_run" });
+    expect(b.pendingCount).toBe(1);
+
+    b.abortAll("test over");
+    await expect(pending).rejects.toBeDefined();
   });
 });
 

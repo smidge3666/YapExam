@@ -100,6 +100,7 @@ async function fixture(options: {
 
   const broker = new BitmapBroker({
     imageBytesCap: ANALYSIS_CONFIG.imageBytesCap,
+        fallbackLongEdgePx: 1024,
     requestTimeoutMs: 1_000,
     isCommitted: async () => false,
     isSelected: async () => true,
@@ -499,6 +500,7 @@ describe("image cap and the single fallback re-render (owner §15b.6)", () => {
   it("a bitmap over the cap is refused by the broker before any model call", async () => {
     const broker = new BitmapBroker({
       imageBytesCap: 10,
+        fallbackLongEdgePx: 1024,
       requestTimeoutMs: 100,
       isCommitted: async () => false,
       isSelected: async () => true,
@@ -512,6 +514,8 @@ describe("image cap and the single fallback re-render (owner §15b.6)", () => {
       reason: "initial",
     };
     const pending = broker.request(request);
+    // Let the async committed/selected checks register the request before answering it.
+    await new Promise((resolve) => setTimeout(resolve, 0));
     const outcome = await broker.accept({
       runId: "r1",
       pageKey: "s:01",
@@ -529,6 +533,7 @@ describe("image cap and the single fallback re-render (owner §15b.6)", () => {
   it("a bitmap for an already-committed page is refused, so it cannot cause a second call", async () => {
     const broker = new BitmapBroker({
       imageBytesCap: 1000,
+        fallbackLongEdgePx: 1024,
       requestTimeoutMs: 100,
       isCommitted: async (_run, pageKey) => pageKey === "s:01",
       isSelected: async () => true,
@@ -541,6 +546,7 @@ describe("image cap and the single fallback re-render (owner §15b.6)", () => {
   it("only one bitmap may be in flight (concurrency 1)", async () => {
     const broker = new BitmapBroker({
       imageBytesCap: 1000,
+        fallbackLongEdgePx: 1024,
       requestTimeoutMs: 100,
       isCommitted: async () => false,
       isSelected: async () => true,

@@ -24,7 +24,12 @@ import type { Context } from "@earendil-works/chord/context";
 import { createRegistry, type Registry } from "@earendil-works/pi-durable";
 import type { ConversationId, Harness } from "@earendil-works/pi-durable";
 import { PageAnalysisDoc, RunStateDocToken, AnalysisManifestDoc } from "./analysis-docs.js";
-import { AnalyzePageTask, __resetInvocationCachesForTest, type PageTaskDeps } from "./page-task.js";
+import {
+  AnalyzePageTask,
+  __resetInvocationCachesForTest,
+  recordPageFailure,
+  type PageTaskDeps,
+} from "./page-task.js";
 
 /** The registered task kind, read from the definition so it cannot drift. */
 const PAGE_TASK_KIND = AnalyzePageTask.definition.name;
@@ -275,14 +280,111 @@ export class AnalysisRunner {
     // A live task for this page exists. Let Durable run it and wait for that same task
     // rather than admitting a duplicate.
     harness.resume();
-    await harness.waitForTask(live.record.id as never, context).catch(() => undefined);
+    try {
+      await harness.waitForTask(live.record.id as never, context);
+    } catch (error) {
+      // Round 3, finding 2: a failed join used to be swallowed and the run carried on as if the
+      // page had been handled, so a page could be reported finished without ever being
+      // processed. A join that does not settle is now a VISIBLE, recoverable failure: the page
+      // is marked failed (so it can be retried) and the run states it did not complete it.
+      await this.#settleJoinedFailure(harness, input, page, error);
+      return true;
+    }
+
+    // A join can "succeed" without producing a page: the task may terminate faulted or aborted.
+    // Check what it actually left behind before treating the page as done.
+    const settled = await harness.snapshot(
+      PageAnalysisDoc,
+      pageDocKey(input.runId, page.pageKey),
+      context,
+    );
+    if (settled?.status !== "committed" && settled?.status !== "failed") {
+      await this.#settleJoinedFailure(
+        harness,
+        input,
+        page,
+        new Error(`the joined task for ${page.pageKey} settled without recording a page`),
+      );
+      return true;
+    }
+
     log.info("analysis.task.joined", "Joined a live persisted page task", {
       subjectId: input.subjectId,
       sessionId: input.sessionId,
       runId: input.runId,
       pageKey: page.pageKey,
+      status: settled.status,
     });
     return true;
+  }
+
+  /**
+   * Record a visible, retryable failure for a page whose live task could not be joined or did
+   * not settle into a committed page.
+   *
+   * Counting such a page as processed is what round 3 flagged: the run reported completion for
+   * work it had not done. The failure record is written through the SAME settling path the task
+   * uses, so a runner-written failure cannot drift from a task-written one, and the page becomes
+   * retryable instead of silently absorbed.
+   */
+  async #settleJoinedFailure(
+    harness: Harness,
+    input: StartRunInput,
+    page: { pageKey: string; slot: PaperSlot; pageNumber: number },
+    error: unknown,
+  ): Promise<void> {
+    log.error("analysis.task.join_failed", "A joined page task did not settle", error, {
+      subjectId: input.subjectId,
+      sessionId: input.sessionId,
+      runId: input.runId,
+      pageKey: page.pageKey,
+    });
+
+    // Never overwrite a committed page: this path exists to stop an unfinished page being
+    // counted as done, not to discard work that did complete.
+    const existing = await harness.snapshot(
+      PageAnalysisDoc,
+      pageDocKey(input.runId, page.pageKey),
+      input.context,
+    );
+    if (existing?.status === "committed") return;
+
+    // `settleFailure` only needs `commit`, so a minimal runtime is passed rather than a fake
+    // task invocation. Nothing here can start, retry or signal a task.
+    const runtime = {
+      commit: (
+        update: Parameters<typeof harness.commit>[0],
+        commitContext: Context,
+      ) => harness.commit(update, commitContext),
+    } as unknown as Parameters<typeof recordPageFailure>[0];
+
+    await recordPageFailure(
+      runtime,
+      input.context,
+      {
+        phase: "call",
+        runId: input.runId,
+        pageKey: page.pageKey,
+        slot: page.slot,
+        pageNumber: page.pageNumber,
+        attempt: (existing?.attempts ?? 0) + 1,
+        approach: existing?.producer ?? null,
+      },
+      {
+        code: "page_failed",
+        // Fixed, safe summary: never an arbitrary exception or provider string.
+        message: "The page task did not settle; the page can be retried.",
+        retryable: true,
+        status: null,
+      },
+      { bitmap: null, reply: null },
+      { now: () => Date.now() } as unknown as Parameters<typeof recordPageFailure>[5],
+    ).catch((writeError: unknown) => {
+      log.error("analysis.task.join_failed_record", "Could not record the failed page", writeError, {
+        runId: input.runId,
+        pageKey: page.pageKey,
+      });
+    });
   }
 
   async #admitAndSettle(

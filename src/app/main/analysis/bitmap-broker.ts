@@ -29,7 +29,17 @@ export type BitmapRejectionCode =
 
 export type BitmapAcceptance =
   | { readonly accepted: true; readonly pageKey: string; readonly bytes: number }
-  | { readonly accepted: false; readonly code: BitmapRejectionCode; readonly message: string };
+  | {
+      readonly accepted: false;
+      readonly code: BitmapRejectionCode;
+      readonly message: string;
+      /**
+       * Set only when the request stays OUTSTANDING and the renderer must re-render at this
+       * long edge. The first over-cap submission is not terminal: the same pending request is
+       * kept alive for exactly one smaller render (owner §15b.6).
+       */
+      readonly retryLongEdgePx?: number;
+    };
 
 /** What main asks the renderer for: one page, one attempt, at one long edge. */
 export interface BitmapRequest {
@@ -57,6 +67,16 @@ export interface PageBitmap {
 interface PendingRequest {
   readonly request: BitmapRequest;
   /**
+   * The long edge main currently expects from the renderer.
+   *
+   * Starts at the requested size and becomes `fallbackLongEdgePx` once an over-cap submission
+   * has been refused non-terminally. Submissions at any other size are refused, so the one
+   * fallback cannot be used to smuggle a third render in.
+   */
+  expectedLongEdgePx: number;
+  /** Has the single permitted fallback re-render already been issued? */
+  fallbackIssued: boolean;
+  /**
    * The renderer that was asked, when main knows it.
    *
    * The review asked for replies to be bound to the requesting renderer: a bitmap from a
@@ -72,6 +92,8 @@ interface PendingRequest {
 export interface BitmapBrokerOptions {
   /** Hard cap per render (owner §15b.6: 3 000 000 B). */
   readonly imageBytesCap: number;
+  /** The one smaller long edge a page may be re-rendered at after an over-cap refusal. */
+  readonly fallbackLongEdgePx: number;
   /** How long a page request may wait for the renderer before it settles as a failure. */
   readonly requestTimeoutMs: number;
   /** Is this page already committed? Decided by the caller from committed Documents. */
@@ -124,7 +146,15 @@ export class BitmapBroker {
           reject(new BitmapRejected("unknown_page", "the renderer did not supply this page in time"));
         }, this.options.requestTimeoutMs);
 
-        this.#pending.set(request.pageKey, { request, resolve, reject, timer, senderId });
+        this.#pending.set(request.pageKey, {
+          request,
+          expectedLongEdgePx: request.longEdgePx,
+          fallbackIssued: false,
+          resolve,
+          reject,
+          timer,
+          senderId,
+        });
       });
     } catch (error) {
       this.#inFlight.delete(request.pageKey);
@@ -154,29 +184,12 @@ export class BitmapBroker {
       return this.#reject(input.pageKey, "already_committed", "page is already committed");
     }
 
-    if (input.bytes.byteLength > this.options.imageBytesCap) {
-      // Settle any waiting request NOW. The review found the over-cap path returning
-      // `too_large` twice and leaving the page to die on a generic request timeout, which
-      // made a correct, terminal condition look like a hung renderer.
-      const oversized = this.#pending.get(input.pageKey);
-      if (oversized) {
-        clearTimeout(oversized.timer);
-        this.#pending.delete(input.pageKey);
-        this.#inFlight.delete(input.pageKey);
-        oversized.reject(
-          new BitmapRejected(
-            "too_large",
-            `page image is ${input.bytes.byteLength} B, over the ${this.options.imageBytesCap} B cap`,
-          ),
-        );
-      }
-      return this.#reject(
-        input.pageKey,
-        "too_large",
-        `page image is ${input.bytes.byteLength} B, over the ${this.options.imageBytesCap} B cap`,
-      );
-    }
-
+    // Bind the submission to the outstanding request BEFORE the payload is judged.
+    //
+    // Round 3, finding 1: the previous order settled the page on the first over-cap render,
+    // so the renderer's one fallback had no outstanding request to land on and the shipped
+    // fallback could never succeed. Everything below — size included — now applies to a
+    // request that has already been established as this run/page/sender/render phase.
     const pending = this.#pending.get(input.pageKey);
     if (!pending) {
       const prior = this.#rejections.get(input.pageKey);
@@ -186,7 +199,13 @@ export class BitmapBroker {
         message: "no outstanding request for this page",
       };
     }
-
+    if (pending.request.runId !== input.runId) {
+      return {
+        accepted: false,
+        code: "unknown_run",
+        message: "this page was requested for a different run",
+      };
+    }
     // Bind the reply to the renderer that was asked. `null` on either side means the caller
     // is a local test with no renderer, which is not a product path.
     if (pending.senderId !== null && input.senderId != null && pending.senderId !== input.senderId) {
@@ -195,6 +214,41 @@ export class BitmapBroker {
         code: "unknown_page",
         message: "this page was requested from a different renderer",
       };
+    }
+    // The render phase must match what main is waiting for: the initial size, or the one
+    // smaller size after a non-terminal over-cap refusal. A third render cannot be smuggled in
+    // by naming a different long edge.
+    if (input.longEdgePx !== pending.expectedLongEdgePx) {
+      return {
+        accepted: false,
+        code: "too_large",
+        message: `this page is expected at ${pending.expectedLongEdgePx} px, not ${input.longEdgePx}`,
+      };
+    }
+
+    if (input.bytes.byteLength > this.options.imageBytesCap) {
+      // The FIRST over-cap submission is not terminal: keep the same request outstanding and ask
+      // for exactly one smaller render. The second is terminal.
+      if (!pending.fallbackIssued) {
+        pending.fallbackIssued = true;
+        pending.expectedLongEdgePx = this.options.fallbackLongEdgePx;
+        return {
+          accepted: false,
+          code: "too_large",
+          message: `page image is ${input.bytes.byteLength} B, over the ${this.options.imageBytesCap} B cap; re-rendering at ${this.options.fallbackLongEdgePx} px`,
+          retryLongEdgePx: this.options.fallbackLongEdgePx,
+        };
+      }
+
+      // Second over-cap render: settle the waiting page NOW as a typed, terminal failure.
+      // Round 2's review found the over-cap path leaving the page to die on a generic request
+      // timeout; round 3 found the opposite error, settling too early. This is the terminal case.
+      clearTimeout(pending.timer);
+      this.#pending.delete(input.pageKey);
+      this.#inFlight.delete(input.pageKey);
+      const message = `page image is ${input.bytes.byteLength} B, over the ${this.options.imageBytesCap} B cap after one re-render`;
+      pending.reject(new BitmapRejected("too_large", message));
+      return this.#reject(input.pageKey, "too_large", message);
     }
 
     clearTimeout(pending.timer);

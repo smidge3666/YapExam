@@ -69,6 +69,14 @@ const freePort = () =>
 let received = 0;
 let withhold = false;
 const held = [];
+/**
+ * Every model call the endpoint has ever seen, by page.
+ *
+ * Round 3, finding 3 asked for per-page IDs and a verified kill condition: a summary count
+ * cannot show whether an already-finished page was re-sent, and the previous driver printed a
+ * warm-up count as if it were the kill-point count.
+ */
+const callsByPage = [];
 
 const modelServer = createHttp((req, res) => {
   let body = "";
@@ -79,6 +87,46 @@ const modelServer = createHttp((req, res) => {
       return;
     }
     received += 1;
+    // The wire carries no page label, so the page is identified by its IMAGE: each rendered
+    // page has distinct bytes. Hashing them gives a real per-page audit (round 3, finding 3)
+    // without inventing a field the product does not send.
+    // `body` is the RAW request text, so it must be parsed before it can be inspected.
+    let parsed = {};
+    try {
+      parsed = body.length > 0 ? JSON.parse(body) : {};
+    } catch {
+      parsed = {};
+    }
+    // The OpenAI-compatible wire format wraps the bitmap as `image_url` with a data URI, so the
+    // bytes are inside that string. Both shapes are handled so a format change is visible.
+    const parts = Array.isArray(parsed?.messages)
+      ? parsed.messages.flatMap((message) => (Array.isArray(message?.content) ? message.content : []))
+      : [];
+    const imagePart = parts.find((part) => part?.type === "image" || part?.type === "image_url");
+    const base64 =
+      typeof imagePart?.data === "string"
+        ? imagePart.data
+        : typeof imagePart?.image_url?.url === "string"
+          ? imagePart.image_url.url.replace(/^data:[^,]*,/, "")
+          : typeof imagePart?.image_url === "string"
+            ? imagePart.image_url.replace(/^data:[^,]*,/, "")
+            : "";
+    // The bitmap alone is not a page identity when the fixture's pages differ only in TEXT and
+    // the render has no font data (all pages then rasterise identically). The prompt text is
+    // part of every request, so the digest covers both: this is a per-CALL identity, which is
+    // exactly what the audit needs ("was this same request sent twice?").
+    const textPart = parts.find((part) => part?.type === "text");
+    const promptText = typeof textPart?.text === "string" ? textPart.text : "";
+    const imageBytes = base64.length > 0 ? Buffer.from(base64, "base64") : Buffer.alloc(0);
+    const pageDigest = createHash("sha256")
+      .update(imageBytes)
+      .update(promptText)
+      .digest("hex")
+      .slice(0, 12);
+    callsByPage.push({ pageDigest, phase: withhold ? "held" : "answered" });
+    if (process.env.KILL_DRIVER_DEBUG) {
+      console.error(`DBG call ${received} digest=${pageDigest} b64len=${base64.length}`);
+    }
     const base = { id: "c", object: "chat.completion.chunk", created: 1, model: "fake-vision" };
     const respond = () => {
       res.writeHead(200, { "content-type": "text/event-stream" });
@@ -104,8 +152,18 @@ const userData = await mkdtemp(join(tmpdir(), "spm-3bi-killdriver-"));
 async function seed() {
   const dir = join(userData, "subjects", SUBJECT, "sessions", SESSION);
   await mkdir(dir, { recursive: true });
-  await copyFile("fixtures/40-text.pdf", join(dir, "question.pdf"));
-  await copyFile("fixtures/40-text.pdf", join(dir, "scheme.pdf"));
+  // A page-distinct PDF, generated here rather than copied from `fixtures/`.
+  //
+  // `fixtures/40-text.pdf` differs between pages only in its TEXT, and the analysis rasteriser
+  // renders without font data, so every page produced byte-identical bitmaps. That made a
+  // per-page audit impossible: the wire genuinely carried nothing that distinguished page 1
+  // from page 4, which is a property of the fixture, not of the product. Each page here carries
+  // a distinct filled rectangle, so the bitmap itself identifies the page.
+  // The two slots get DIFFERENT documents. If they shared one, a question page and a scheme
+  // page would carry the same bytes and the per-page audit could not tell them apart, which
+  // would show up as a false "already-done page re-sent".
+  await writeFile(join(dir, "question.pdf"), buildDistinctPdf(PAGE_COUNT, 0));
+  await writeFile(join(dir, "scheme.pdf"), buildDistinctPdf(PAGE_COUNT, 7));
   await writeFile(
     join(userData, "subjects", SUBJECT, "subject.json"),
     JSON.stringify({ version: 1, id: SUBJECT, name: "Kill driver", createdAt: new Date().toISOString(), settings: { medium: "BM", schemaId: null, customModels: [], roleOverrides: {} }, sessionCount: 1 }),
@@ -125,6 +183,53 @@ async function seed() {
     join(userData, "settings.json"),
     JSON.stringify({ version: 1, roleRouting: { vision: { model: { providerId: "c".repeat(32), modelId: "fake-vision" }, thinking: { kind: "preset", level: "medium" }, temperature: null, maxOutputTokens: 4096 } } }),
   );
+}
+
+/**
+ * A valid PDF whose every page renders differently.
+ *
+ * Each page gets one filled rectangle at a page-specific offset, plus a page-specific border
+ * width. Vector content rasterises without any font resources, so the rendered bitmap is a
+ * genuine page identity.
+ */
+function buildDistinctPdf(pageCount, seed = 0) {
+  const objects = ["<< /Type /Catalog /Pages 2 0 R >>"];
+  const firstPageObject = 3;
+  const leaves = Array.from({ length: pageCount }, (_v, i) => firstPageObject + i);
+  objects.push(`<< /Type /Pages /Kids [${leaves.map((n) => `${n} 0 R`).join(" ")}] /Count ${pageCount} >>`);
+
+  // Object numbering: catalog, pages root, then (page, contents) pairs.
+  const contentStart = firstPageObject + pageCount;
+  const pageObjects = [];
+  const contentObjects = [];
+  for (let index = 0; index < pageCount; index += 1) {
+    const pageObject = firstPageObject + index;
+    const contentObject = contentStart + index;
+    // A distinct bar height and horizontal offset per page.
+    const offsetX = 20 + (index % 10) * 30 + seed * 5;
+    const height = 40 + ((index + seed) % 7) * 25;
+    const stream = `0 0 1 rg\n${offsetX} 700 ${40 + index} ${height} re f\n0 0 0 RG\n${2 + ((index + seed) % 5)} w\n10 10 ${500 - index} 780 re S\n`;
+    pageObjects.push(
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents ${contentObject} 0 R >>`,
+    );
+    contentObjects.push(
+      `<< /Length ${stream.length} >>\nstream\n${stream}endstream`,
+    );
+  }
+  objects.push(...pageObjects, ...contentObjects);
+
+  const header = "%PDF-1.7\n";
+  let body = "";
+  const offsets = [];
+  for (const [index, object] of objects.entries()) {
+    offsets.push(Buffer.byteLength(header + body, "latin1"));
+    body += `${index + 1} 0 obj\n${object}\nendobj\n`;
+  }
+  const xrefOffset = Buffer.byteLength(header + body, "latin1");
+  let tail = `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const offset of offsets) tail += `${String(offset).padStart(10, "0")} 00000 n \n`;
+  tail += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
+  return Buffer.from(header + body + tail, "latin1");
 }
 
 async function launch() {
@@ -218,6 +323,19 @@ try {
 
   const atKill = await first.evaluate(stateExpr);
   const confirmedInFlight = mode === "mid-call" && received > baseline;
+  // The kill condition is ASSERTED, not inferred from the mode: these commands must fail loudly
+  // if the endpoint did not actually reach the intended state.
+  if (mode === "mid-call") {
+    const heldCount = callsByPage.filter((call) => call.phase === "held").length;
+    if (heldCount !== 1) {
+      throw new Error(`mid-call: expected exactly 1 request held in flight at the kill, saw ${heldCount}`);
+    }
+  } else {
+    const inFlight = callsByPage.filter((call) => call.phase === "held").length;
+    if (inFlight !== 0) {
+      throw new Error(`between-pages: expected nothing in flight at the kill, saw ${inFlight}`);
+    }
+  }
   // Count pages committed at the moment of the kill from the durable log, which cannot race
   // the in-memory projection the way a state read can.
   const committedAtKill = (await readFile(join(userData, "logs", "main.log"), "utf8"))
@@ -225,6 +343,9 @@ try {
     .split("\n")
     .map((line) => JSON.parse(line))
     .filter((entry) => entry.scope === "analysis.task.commit" && entry.level === "info").length;
+  // Mark the kill in the call log itself: segmentation by "the held call" only works in
+  // mid-call mode, and a mode-dependent slice is how the previous audit mixed the two phases.
+  callsByPage.push({ pageDigest: "--kill--", phase: "kill" });
   first.child.kill("SIGKILL");
   first.close();
   await sleep(1500);
@@ -262,6 +383,39 @@ try {
   console.log(`final               done=${after?.value?.pagesDone} total=${after?.value?.pagesTotal} failed=${after?.value?.pagesFailed} status=${after?.value?.status}`);
   console.log(`page commits logged ${commits.length}`);
   console.log(`endpoint calls      ${received}`);
+
+  // Per-page audit, segmented on the explicit kill marker.
+  const killIndex = callsByPage.findIndex((call) => call.phase === "kill");
+  const callsBefore = killIndex >= 0 ? callsByPage.slice(0, killIndex) : callsByPage;
+  const callsAfter = killIndex >= 0 ? callsByPage.slice(killIndex + 1) : [];
+  // Only calls the endpoint has ANSWERED count as "already finished". A held call was never
+  // completed, so re-sending that page is expected and correct; counting it as a re-send would
+  // make the in-flight case look like a defect.
+  // An ANSWERED pre-kill call means that page finished. A held call never finished, so
+  // re-sending it is expected and must not be reported as a defect.
+  const answeredBeforeKill = new Set(
+    callsBefore.filter((call) => call.phase === "answered").map((call) => call.pageDigest),
+  );
+  const pagesBeforeKill = answeredBeforeKill;
+  const resent = [...answeredBeforeKill].filter((digest) =>
+    callsAfter.some((call) => call.pageDigest === digest && call.phase === "answered"),
+  );
+  console.log(`distinct pages pre-kill ${pagesBeforeKill.size}`);
+  console.log(`distinct pages post-kill ${new Set(callsAfter.map((c) => c.pageDigest)).size}`);
+  console.log(`already-done pages re-sent ${resent.length === 0 ? "none" : resent.join(",")}`);
+
+  // Only a page that was IN FLIGHT at the kill may be re-sent; the caller decides the budget,
+  // and these assertions are what let the report state a real number.
+  const expectedNewCalls = TOTAL_PAGES - committedAtKill;
+  const ok = newCalls === expectedNewCalls || (confirmedInFlight && newCalls === expectedNewCalls + 1);
+  if (!ok) {
+    throw new Error(
+      `unexpected call budget: ${newCalls} new calls for ${TOTAL_PAGES} pages with ${committedAtKill} committed`,
+    );
+  }
+  if (mode === "between-pages" && resent.length > 0) {
+    throw new Error(`between-pages re-sent finished pages: ${resent.join(",")}`);
+  }
 } finally {
   modelServer.close();
   await rm(userData, { recursive: true, force: true });

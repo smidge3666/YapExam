@@ -1119,6 +1119,19 @@ Recorded because the first build and this document disagreed (review findings 1â
 
 ---
 
+## 16g-quater. Round-3 corrections that change the contract text
+
+| Was | Now | Why |
+|---|---|---|
+| The first over-cap render settled the page and removed the request | The request stays outstanding through exactly one 1024 px re-render; only the second over-cap render is terminal | The shipped fallback had nothing to land on, so it could never succeed |
+| Acceptance did not check the render phase | Main names the size it expects next; any other size is refused | Otherwise the single fallback could be used to obtain a third render |
+| `resume()` ran when the handle was created | The handle opens **paused**; the analysis service resumes after the host and selection exist | A resumed page could start with no host and no selection |
+| A failed task join was swallowed and the page counted | A join that does not settle writes a visible, retryable failure | The run could report completion for work it had not done |
+| Retry read any run that had the page | Retry is confined to the current run, with the run's fingerprints rechecked | A retry could mix two documents in one run |
+| Page count came from scanning bytes | Parse the document with PDF.js; refuse what cannot be parsed | A byte scan reported 99 pages for a 7-page file |
+
+---
+
 ## 16g-ter. Round-2 corrections that change the contract text
 
 | Was | Now | Why |

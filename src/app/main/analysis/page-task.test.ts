@@ -100,6 +100,7 @@ export async function openFixture(options?: {
 
   const broker = new BitmapBroker({
     imageBytesCap: ANALYSIS_CONFIG.imageBytesCap,
+    fallbackLongEdgePx: 1024,
     requestTimeoutMs: 2_000,
     isCommitted: async () => false,
     isSelected: async () => true,

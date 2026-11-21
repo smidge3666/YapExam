@@ -304,7 +304,12 @@ export class SessionAnalysisService {
 
       // The guard registers its entry before its own await, so concurrent opens share one
       // open operation and one handle.
-      const harness = await this.#guard.open(input.subjectId, input.sessionId, context);
+      // Opened PAUSED: recovered work must not start before this service has installed the
+      // page-task host and the run's page selection (round 3, finding 2). `resume()` is called
+      // below, once both exist.
+      const harness = await this.#guard.open(input.subjectId, input.sessionId, context, {
+        resume: false,
+      });
 
       // The private session log is attached per session and drained on close (contract §20).
       const sessionLog = await openSessionLog(this.paths, input.subjectId, input.sessionId);
@@ -313,6 +318,9 @@ export class SessionAnalysisService {
 
       const broker = new BitmapBroker({
         imageBytesCap: ANALYSIS_CONFIG.imageBytesCap,
+        // The one smaller size a page may be re-rendered at after an over-cap refusal. Read
+        // from config, never written here (spec §22 rule 2): the same value the renderer uses.
+        fallbackLongEdgePx: ANALYSIS_CONFIG.imageBytesFallbackLongEdgePx,
         requestTimeoutMs: ANALYSIS_CONFIG.bitmapRequestTimeoutMs,
         isCommitted: async (runId, pageKey) => {
           // Run-scoped address: "committed" is this run's page, not another run's.
@@ -357,13 +365,15 @@ export class SessionAnalysisService {
         sessionLog,
       });
 
-      // Register the host BEFORE scheduling anything (review round 2, finding 4).
+      // Order matters and is now enforced by the guard rather than by hope:
+      //   1. the handle exists but is PAUSED (no recovered task can start),
+      //   2. the page-task host is registered,
+      //   3. the run's page selection and inputs are installed by `run()`,
+      //   4. only then is scheduling enabled.
       //
-      // `resume()` enables task scheduling, so a resumed task could start its first phase
-      // before `registerPageTaskDeps` ran and fault with "no analysis host registered". The
-      // host is registered here, then resume, in that order.
+      // Round 3, finding 2's measurement: `resume()` ran inside the guard before any of this,
+      // so a resumed page could begin with no host and no selection and fault.
       registerPageTaskDeps(String(root.id), deps);
-      harness.resume();
 
       log.info("analysis.harness.open", "Session analysis harness opened", {
         subjectId: input.subjectId,
@@ -500,10 +510,16 @@ export class SessionAnalysisService {
     const session = await this.#requireOpen(input.subjectId, input.sessionId, input.context ?? this.#context);
     if (session.runner.isRunning) throw new Error("an analysis run is already in progress");
 
+    session.pageRanges = { question: input.pageRanges.question, scheme: input.pageRanges.scheme };
     session.selected = new Set([
       ...input.questionPages.map((pageNumber) => pageKeyFor("question", pageNumber)),
       ...input.schemePages.map((pageNumber) => pageKeyFor("scheme", pageNumber)),
     ]);
+
+    // The host and this run's selection now exist, so recovered work may be scheduled.
+    // Until this point the handle was opened paused, which is what stops a read-only open from
+    // settling or sending recovered pages (round 3, finding 2).
+    this.#resumeIfPaused(input.subjectId, input.sessionId);
 
     return session.runner.start(
       {
@@ -522,6 +538,24 @@ export class SessionAnalysisService {
       },
       session.deps,
     );
+  }
+
+  /**
+   * Enable scheduling for a session opened paused.
+   *
+   * Safe to call repeatedly: the guard ignores a session that is not open, so a caller racing a
+   * close cannot resurrect a closed handle.
+   */
+  #resumeIfPaused(subjectId: string, sessionId: string): void {
+    const resumed = this.#guard.resumeSession(subjectId, sessionId);
+    if (!resumed) {
+      // Not an error: a session can be open in a state the guard no longer owns if a close
+      // started. The run below will fail visibly rather than silently proceed unresumed.
+      log.warn("analysis.harness.resume_skipped", "Recovered work was not resumed", {
+        subjectId,
+        sessionId,
+      });
+    }
   }
 
   /**
@@ -570,9 +604,21 @@ export class SessionAnalysisService {
     const manifest = await session.harness.snapshot(AnalysisManifestDoc, context);
     const currentRunId = manifest?.runId ?? null;
 
-    const page = await this.#readPageDoc(session, currentRunId, input.pageKey, context);
-    if (!page) throw new Error("that page has never been analysed");
+    // Read the page at the CURRENT run's address ONLY (round 3, finding 3).
+    //
+    // `#readPageDoc` searches older runs so the overlay can still show earlier work, but a retry
+    // must repair a page of the run the user is looking at. Falling back to a historical run
+    // meant retrying a page against another run's inputs and fingerprint.
+    const page = currentRunId
+      ? await session.harness.snapshot(PageAnalysisDoc, pageDocKey(currentRunId, input.pageKey), context)
+      : undefined;
+    if (!page) throw new Error("that page has never been analysed in the current run");
     if (page.status === "committed") throw new Error("that page is already committed");
+
+    // The file the retry will re-read must be the file this run was made from. If the PDF was
+    // replaced, retrying with the old fingerprint would mix two documents in one run.
+    const stillMatches = await this.#inputsStillMatch(manifest, input.subjectId, input.sessionId, context);
+    if (!stillMatches.ok) throw new Error(stillMatches.reason);
 
     const parsedSlot = parsed.slot;
     const [questionPages, schemePages] =
@@ -584,6 +630,11 @@ export class SessionAnalysisService {
     // it to a new current run — the review's finding — reset the whole paper's counters to
     // one page and hid every other result behind `previous`. Only a session with no run at
     // all gets a fresh id.
+    // The host and this run's selection now exist, so recovered work may be scheduled.
+    // Until this point the handle was opened paused, which is what stops a read-only open from
+    // settling or sending recovered pages (round 3, finding 2).
+    this.#resumeIfPaused(input.subjectId, input.sessionId);
+
     return session.runner.start(
       {
         subjectId: input.subjectId,
@@ -629,6 +680,34 @@ export class SessionAnalysisService {
       if (older) return older;
     }
     return undefined;
+  }
+
+  /**
+   * Are the files and selection a run was made from still the ones on disk?
+   *
+   * Used by retry (round 3, finding 3): re-running a page of an old run against a replaced PDF
+   * would mix two documents inside one run's evidence.
+   */
+  async #inputsStillMatch(
+    manifest: { readonly questionSha256: string | null; readonly schemeSha256: string | null } | undefined,
+    subjectId: string,
+    sessionId: string,
+    context: Context,
+  ): Promise<{ ok: true } | { ok: false; reason: string }> {
+    if (!manifest) return { ok: true };
+    const dir = sessionDir(this.paths, subjectId, sessionId);
+    const [questionSha256, schemeSha256] = await Promise.all([
+      sha256File(join(dir, "question.pdf")).catch(() => null),
+      sha256File(join(dir, "scheme.pdf")).catch(() => null),
+    ]);
+    if (questionSha256 !== manifest.questionSha256 || schemeSha256 !== manifest.schemeSha256) {
+      return {
+        ok: false,
+        reason: "a PDF was replaced or removed since this run; start a new run instead of retrying",
+      };
+    }
+    void context;
+    return { ok: true };
   }
 
   /** The current run id for a session, or `null` when it has never run. */
