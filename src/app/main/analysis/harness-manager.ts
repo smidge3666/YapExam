@@ -89,7 +89,11 @@ export interface HarnessManagerOptions {
    * static Pi Durable reference and tests can substitute a fake that simulates
    * overlap, slow closes and failures.
    */
-  readonly createHarness: (storagePath: string) => Promise<{
+  readonly createHarness: (
+    storagePath: string,
+    /** Which session this handle belongs to, so a fault report can be attributed. */
+    identity: { readonly subjectId: string; readonly sessionId: string } | null,
+  ) => Promise<{
     harness: HarnessLike;
     detachLog: () => void;
     /** Drains queued log writes; awaited before a close reports success. */
@@ -170,7 +174,11 @@ export class SessionHarnessManager<THarness extends HarnessLike = HarnessLike> {
     };
 
     const ready = (async () => {
-      const { harness, detachLog, drainLog } = await this.options.createHarness(storagePath);
+      const [subjectId, sessionId] = key.split("/");
+      const { harness, detachLog, drainLog } = await this.options.createHarness(storagePath, {
+        subjectId: subjectId ?? "unknown",
+        sessionId: sessionId ?? "unknown",
+      });
       entry.harness = harness;
       entry.detachLog = detachLog;
       entry.drainLog = drainLog;

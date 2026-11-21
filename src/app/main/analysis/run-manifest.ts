@@ -88,6 +88,16 @@ export function pageDocKey(runId: string, pageKey: string): string {
   return `${runId}/${pageKey}`;
 }
 
+/**
+ * The address of one **attempt** at one page.
+ *
+ * `<runId>/<pageKey>#<attempt>` and never rewritten, so a repair adds evidence instead of
+ * replacing it (review round 2, finding 1).
+ */
+export function attemptDocKey(pageAddress: string, attempt: number): string {
+  return `${pageAddress}#${attempt}`;
+}
+
 /** Inverse of {@link pageKeyFor}; `null` when the key is not in the expected shape. */
 export function parsePageKey(pageKey: string): { slot: "question" | "scheme"; pageNumber: number } | null {
   const match = /^([qs]):(\d{2,})$/.exec(pageKey);

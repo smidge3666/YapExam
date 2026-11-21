@@ -1119,6 +1119,19 @@ Recorded because the first build and this document disagreed (review findings 1โ
 
 ---
 
+## 16g-ter. Round-2 corrections that change the contract text
+
+| Was | Now | Why |
+|---|---|---|
+| `RunStateDoc` counters were incremented per settlement | Counters are **derived** from the run's recorded `pageKeys`; `pagesTotal` never shrinks | A repaired page was counted twice and a one-page retry shrank the paper to 1 |
+| A page's failed record was overwritten by its repair | `PageAttemptDoc` family at `<runId>/<pageKey>#<attempt>` keeps every attempt | "Preserve both sources" cannot be true if the earlier attempt is erased |
+| The renderer's page count validated the range | Main reads the PDF's page tree and validates against **that** | A self-consistent claim is not evidence |
+| The IPC handler enforced `imageBytesCap` itself | The **broker** accepts or refuses, in one place | The handler's early return left the waiting page unsettled, so the fallback path never ran in the product |
+| Staleness compared the manifest to itself when no live range was supplied | The user's selection is persisted (`selectedRanges`) and compared | A tautology cannot detect a change |
+| `resume()` ran before the host was registered | Host registered, **then** `resume()` | A resumed page could start with no dependencies and fault |
+
+---
+
 ## 16h. Independent extraction of scheme marks (owner ยง21.2)
 
 **Normative for Phase 3.** Scheme analysis must be able to disagree with the question

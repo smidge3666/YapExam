@@ -223,9 +223,16 @@ export class BitmapBroker {
    * (`renderer:log` kind `page_render_failure`) and this converts them into an immediate,
    * typed page failure that the user can see and re-run.
    */
-  failPage(pageKey: string, code: BitmapRejectionCode, reason: string): boolean {
+  failPage(
+    pageKey: string,
+    code: BitmapRejectionCode,
+    reason: string,
+    senderId: number | null = null,
+  ): boolean {
     const pending = this.#pending.get(pageKey);
     if (!pending) return false;
+    // A failure report is bound to the asking renderer for the same reason a bitmap is.
+    if (pending.senderId !== null && senderId !== null && pending.senderId !== senderId) return false;
     clearTimeout(pending.timer);
     this.#pending.delete(pageKey);
     this.#inFlight.delete(pageKey);

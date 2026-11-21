@@ -151,6 +151,14 @@ describe("staleness is computed by the product, not just a helper", () => {
       expect(changed.stale).toBe(true);
       expect(changed.reasons).toContain("page_range_changed");
 
+      // And the SESSION's own record is enough: no caller-supplied range needed, which is the
+      // product path (review round 2, finding 3). Before this, omitting the argument compared
+      // the manifest to itself and never reported a change.
+      await service.setPageRanges(SUBJECT, SESSION, { question: "1-5", scheme: null });
+      const viaSession = await service.staleness(SUBJECT, SESSION);
+      expect(viaSession.stale).toBe(true);
+      expect(viaSession.reasons).toContain("page_range_changed");
+
       // Owner §15b.7: a schema edit re-tags locally with no model call. The reason union has
       // no such member, so it cannot be reported even by accident.
       expect(changed.reasons).not.toContain("schema_changed");

@@ -99,8 +99,20 @@ export class AnalysisRunner {
   async start(input: StartRunInput, deps: PageTaskDeps): Promise<RunProgress> {
     if (this.#active) throw new Error("an analysis run is already in progress for this session");
 
+    // Publish the live-run record BEFORE `#run()` executes a single statement.
+    //
+    // `#run` is async, so it yields at its first await, but a `stop()` arriving before that
+    // assignment was silently dropped: `stop()` saw no active run and the flag was never
+    // raised. Registering first means a stop is never lost (review round 2, finding 4).
+    const active = { runId: input.runId, stop: false, done: Promise.resolve() };
+    this.#active = active;
+
     const work = this.#run(input, deps);
-    this.#active = { runId: input.runId, stop: false, done: work.then(() => undefined) };
+    active.done = work.then(
+      () => undefined,
+      () => undefined,
+    );
+
     try {
       return await work;
     } finally {
@@ -146,14 +158,26 @@ export class AnalysisRunner {
       const run = await tx.doc(RunStateDocToken, input.conversationId);
       const manifest = await tx.doc(AnalysisManifestDoc);
 
-      // A **resume** of the same run keeps its counters: resetting them to zero made the
-      // progress line read "8 of 46" for a run that was really at 38, because the earlier
-      // pages were skipped as already committed. Counters only reset for a new run.
+      // The run's selection is recorded ONCE, when the run starts, and never shrinks. A resume
+      // and a single-page retry both keep it (review round 2, finding 1); only a genuinely new
+      // run replaces it.
       const isResume = run.runId === input.runId;
       run.runId = input.runId;
       run.status = "running";
-      if (!input.preserveRunTotals) run.pagesTotal = pages.length;
+      // The run's page set is recorded ONCE, at the start of a run. A resume or a one-page
+      // retry keeps it, so counters derived from it describe the whole paper.
       if (!isResume) {
+        run.pageKeys = pages.map((page) => page.pageKey);
+        run.pagesTotal = pages.length;
+      } else {
+        // A resume may legitimately cover MORE pages than the stored set (e.g. a wider range
+        // after the first run); never fewer.
+        run.pageKeys = [...new Set([...run.pageKeys, ...pages.map((page) => page.pageKey)])];
+        run.pagesTotal = Math.max(run.pagesTotal, run.pageKeys.length);
+      }
+      if (!isResume) {
+        // Counters are rederived from committed pages after every settlement, so zeroing them
+        // here is only the starting point of a new run.
         run.pagesDone = 0;
         run.pagesFailed = 0;
         run.modelCalls = 0;
@@ -200,12 +224,12 @@ export class AnalysisRunner {
       // re-creating it would re-pay for a reply the run already has.
       const joined = await this.#joinLiveTask(harness, input, page, context);
       if (joined) {
-        this.#publish(await this.#readProgress(harness, input));
+        await this.#persistProgress(harness, input);
         continue;
       }
 
       await this.#admitAndSettle(harness, input, page);
-      this.#publish(await this.#readProgress(harness, input));
+      await this.#persistProgress(harness, input);
     }
 
     const final = await this.#finish(harness, input, stopped, pages.length);
@@ -266,6 +290,15 @@ export class AnalysisRunner {
     input: StartRunInput,
     page: { pageKey: string; slot: PaperSlot; pageNumber: number },
   ): Promise<void> {
+    // How many attempts this page already has at this run's address. A repair therefore
+    // continues the attempt sequence instead of colliding with attempt 1.
+    const existing = await harness.snapshot(
+      PageAnalysisDoc,
+      pageDocKey(input.runId, page.pageKey),
+      input.context,
+    );
+    const priorAttempts = existing?.attempts ?? 0;
+
     const id = await harness.commit(
       async (tx) =>
         tx.createTask(
@@ -275,6 +308,7 @@ export class AnalysisRunner {
             pageKey: page.pageKey,
             slot: page.slot,
             pageNumber: page.pageNumber,
+            priorAttempts,
           },
           { ownership: { kind: "conversation" }, conversationId: input.conversationId },
         ),
@@ -285,42 +319,138 @@ export class AnalysisRunner {
     await harness.waitForTask(id as never, input.context);
   }
 
+  /**
+   * Persist the derived counters after each page, and publish them.
+   *
+   * Without this the projection stayed at zero until `#finish`, so `analysis:state` reported a
+   * running analysis as having done nothing (found by the kill driver: 6 pages committed, state
+   * read 0). Progress must be truthful DURING a run, not only at its end.
+   */
+  async #persistProgress(harness: Harness, input: StartRunInput): Promise<void> {
+    const progress = await this.#readProgress(harness, input);
+    await harness.commit(async (tx) => {
+      const run = await tx.doc(RunStateDocToken, input.conversationId);
+      run.pagesTotal = progress.pagesTotal;
+      run.pagesDone = progress.pagesDone;
+      run.pagesFailed = progress.pagesFailed;
+      run.modelCalls = progress.modelCalls;
+      run.status = "running";
+    }, input.context).catch(() => undefined);
+    this.#publish(progress);
+  }
+
+  /**
+   * Recompute the run's counters from the committed pages of **this run**.
+   *
+   * Review round 2, finding 1: counters were incremented by each page settlement, so repairing
+   * a failed page incremented `pagesDone` again and the run reported 4 done of 1 total. The
+   * projection is now **derived**, which makes it impossible to drift: one page contributes
+   * exactly one `pagesDone` no matter how many attempts it took, and `pagesFailed` counts the
+   * pages whose CURRENT record is failed.
+   *
+   * `modelCalls` sums the attempts, which is what the endpoint would have charged.
+   */
   async #readProgress(harness: Harness, input: StartRunInput): Promise<RunProgress> {
     const run = await harness.snapshot(RunStateDocToken, input.conversationId, input.context);
+    const totals = await this.#deriveTotals(harness, input);
     return {
       runId: input.runId,
-      pagesTotal: run?.pagesTotal ?? 0,
-      pagesDone: run?.pagesDone ?? 0,
-      pagesFailed: run?.pagesFailed ?? 0,
-      modelCalls: run?.modelCalls ?? 0,
+      pagesTotal: totals.pagesTotal,
+      pagesDone: totals.pagesDone,
+      pagesFailed: totals.pagesFailed,
+      modelCalls: totals.modelCalls,
       status: run?.status ?? "running",
     };
   }
 
+  /**
+   * Count this run's committed pages, from the documents rather than from a counter.
+   *
+   * Reads each selected page's current record. A page with no record at this run's address is
+   * not done; a record with `status: "failed"` is done AND failed.
+   */
+  async #deriveTotals(
+    harness: Harness,
+    input: StartRunInput,
+  ): Promise<{ pagesTotal: number; pagesDone: number; pagesFailed: number; modelCalls: number }> {
+    // The RUN's page set, not this call's selection: a one-page retry must still report the
+    // whole paper (review round 2, finding 1).
+    const runBefore = await harness.snapshot(RunStateDocToken, input.conversationId, input.context);
+    const pageKeys =
+      runBefore && runBefore.pageKeys.length > 0
+        ? runBefore.pageKeys
+        : [
+            ...input.questionPages.map((pageNumber) => pageKeyFor("question", pageNumber)),
+            ...input.schemePages.map((pageNumber) => pageKeyFor("scheme", pageNumber)),
+          ];
+
+    let pagesDone = 0;
+    let pagesFailed = 0;
+    let modelCalls = 0;
+
+    for (const pageKey of pageKeys) {
+      const page = await harness.snapshot(
+        PageAnalysisDoc,
+        pageDocKey(input.runId, pageKey),
+        input.context,
+      );
+      if (!page) continue;
+      pagesDone += 1;
+      modelCalls += page.attempts;
+      if (page.status === "failed") pagesFailed += 1;
+    }
+
+    // `pagesTotal` is the run's own recorded selection and never shrinks. A single-page retry
+    // must not replace it with the retry's one-page selection — that is how the run came to
+    // report "4 done / 1 total" (review round 2, finding 1).
+    const run = await harness.snapshot(RunStateDocToken, input.conversationId, input.context);
+    const pagesTotal = Math.max(run?.pagesTotal ?? 0, pagesDone);
+
+    return { pagesTotal, pagesDone, pagesFailed, modelCalls };
+  }
+
+  /**
+   * Finalise the run: status from the DERIVED totals, never from a stored counter.
+   */
   async #finish(
     harness: Harness,
     input: StartRunInput,
     stopped: boolean,
     pageCount: number,
   ): Promise<RunProgress> {
-    const progress = await this.#readProgress(harness, input);
+    const totals = await this.#deriveTotals(harness, input);
     const status: AnalysisStatus = stopped
       ? "stopped"
-      : progress.pagesFailed > 0
+      : totals.pagesFailed > 0
         ? "complete_with_failures"
-        : "complete";
+        : totals.pagesDone >= totals.pagesTotal
+          ? "complete"
+          : // A page that never settled is not a complete run, even when nothing failed.
+            "complete_with_failures";
 
     await harness.commit(async (tx) => {
       const run = await tx.doc(RunStateDocToken, input.conversationId);
+      run.runId = input.runId;
       run.status = status;
-      run.pagesTotal = pageCount;
+      // Never shrink the recorded total: it belongs to the run, not to this call's selection.
+      run.pagesTotal = Math.max(run.pagesTotal, totals.pagesTotal, pageCount);
+      run.pagesDone = totals.pagesDone;
+      run.pagesFailed = totals.pagesFailed;
+      run.modelCalls = totals.modelCalls;
       run.finishedAt = Date.now();
 
       const manifest = await tx.doc(AnalysisManifestDoc);
       manifest.status = status;
     }, input.context);
 
-    const final: RunProgress = { ...progress, pagesTotal: pageCount, status };
+    const final: RunProgress = {
+      runId: input.runId,
+      pagesTotal: Math.max(totals.pagesTotal, pageCount),
+      pagesDone: totals.pagesDone,
+      pagesFailed: totals.pagesFailed,
+      modelCalls: totals.modelCalls,
+      status,
+    };
     this.#publish(final);
     return final;
   }

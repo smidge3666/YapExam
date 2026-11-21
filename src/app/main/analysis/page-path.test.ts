@@ -747,7 +747,10 @@ describe("stop / resume and single-page retry keep committed pages", () => {
     }
   });
 
-  it("the run counters count a failed page once and its attempts honestly", async () => {
+  it("a failed page records every attempt, which is what makes modelCalls honest", async () => {
+    // Rewritten in the correction round (review round 2, finding 1): the projection is derived
+    // by the runner, so this test asserts the Task's evidence instead of a counter it no
+    // longer writes. Three attempts against a 500 must leave three attempt records.
     const f = await fixture({ script: [{ text: "", status: 500 }], retryCap: 2 });
     try {
       const root = await f.harness.root(ctx);
@@ -755,15 +758,36 @@ describe("stop / resume and single-page retry keep committed pages", () => {
         const run = await tx.doc(RunStateDocToken, root.id);
         run.runId = "r1";
         run.status = "running";
+        run.pageKeys = ["s:01"];
         run.pagesTotal = 1;
       }, ctx);
 
       await createPage(f, { runId: "r1", pageKey: "s:01", slot: "scheme", pageNumber: 1 });
 
-      const run = await f.harness.snapshot(RunStateDocToken, root.id, ctx);
-      expect(run?.pagesDone).toBe(1);
-      expect(run?.pagesFailed).toBe(1);
-      expect(run?.modelCalls).toBe(3);
+      const { PageAttemptDocFamily } = await import("./analysis-docs.js");
+      const { attemptDocKey } = await import("./run-manifest.js");
+      // Every attempt is evidence, not just the last one.
+      for (const attempt of [1, 2, 3]) {
+        const record = await f.harness.snapshot(
+          PageAttemptDocFamily,
+          attemptDocKey(pageDocKey("r1", "s:01"), attempt),
+          ctx,
+        );
+        expect(record?.status).toBe("failed");
+        expect(record?.errorCode).toBe("server_error");
+        expect(record?.attempt).toBe(attempt);
+      }
+      // And no fourth attempt exists.
+      const fourth = await f.harness.snapshot(
+        PageAttemptDocFamily,
+        attemptDocKey(pageDocKey("r1", "s:01"), 4),
+        ctx,
+      );
+      expect(fourth).toBeUndefined();
+
+      // The page's own attempt count is what the runner sums into `modelCalls`.
+      const page = await f.harness.snapshot(PageAnalysisDoc, pageDocKey("r1", "s:01"), ctx);
+      expect(page?.attempts).toBe(3);
     } finally {
       await f.close();
     }

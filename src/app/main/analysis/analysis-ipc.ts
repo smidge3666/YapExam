@@ -27,6 +27,7 @@ import { loadPagePrompt } from "./analysis-prompt.js";
 import { SessionAnalysisService, type PartialPageTaskDeps } from "./session-analysis.js";
 import { loadSchemaResult, resolveSectionTag } from "./schema-parser.js";
 import { parsePageRange } from "./page-range.js";
+import { trustedPageCount } from "./pdf-page-count.js";
 import { newRunId } from "./run-manifest.js";
 import type { PageLogEvent, PageTaskDeps } from "./page-task.js";
 import { log } from "../logger.js";
@@ -41,7 +42,7 @@ export interface AnalysisHandlerDeps {
   readonly clerk: Clerk;
   /** Effective vision model for the current subject, resolved from role settings. */
   readonly resolveVisionTarget: (subjectId?: string) => ReturnType<VisionTargetSource>;
-  readonly resolveVisionModelId: (subjectId?: string) => string | null;
+  readonly resolveVisionModelId: (subjectId?: string) => string | null | Promise<string | null>;
   readonly resolveApiKey: (providerId: string) => Promise<string | null>;
   readonly hasProvider: () => boolean;
   /** Which schema is active for this session's subject, if any. */
@@ -105,6 +106,8 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
 
   // The session service asks for bitmaps; it must not know about BrowserWindow.
   sessionService.setPageRequester(requestPage);
+  // A harness fault must reach the user, not only the log (rule 14).
+  sessionService.setNotifier((title, message, severity) => clerk.notify(title, message, severity));
 
   /** The schema for a session's subject, or a typed refusal. */
   const schemaFor = async (subjectId: string) => {
@@ -197,14 +200,39 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
     // Order is deliberate: cheapest and most specific refusal first, so the user is told
     // what is actually wrong rather than a downstream symptom. Range and provider checks
     // do no I/O, so they come before the file probe.
-    const questionRange = parsePageRange(request.questionPageRange, request.questionPageCount);
+    // The renderer's page counts are a CLAIM. Verify them against the files before a range is
+    // validated against them, or an out-of-range selection could be made to look valid
+    // (review round 2, finding 2).
+    const dirForCounts = sessionDir(paths, subjectId, sessionId);
+    const questionCount = await trustedPageCount(`${dirForCounts}/question.pdf`, request.questionPageCount);
+    if (!questionCount.ok) {
+      log.warn("analysis.pdf.count_mismatch", "Question PDF page count could not be verified", {
+        subjectId,
+        sessionId,
+        reason: questionCount.reason,
+      });
+      throw appError(E.INVALID, `Question paper: ${questionCount.reason}`);
+    }
+    const schemeCount = await trustedPageCount(`${dirForCounts}/scheme.pdf`, request.schemePageCount);
+    if (!schemeCount.ok) {
+      log.warn("analysis.pdf.count_mismatch", "Scheme PDF page count could not be verified", {
+        subjectId,
+        sessionId,
+        reason: schemeCount.reason,
+      });
+      throw appError(E.INVALID, `Answer scheme: ${schemeCount.reason}`);
+    }
+
+    const questionRange = parsePageRange(request.questionPageRange, questionCount.pages);
     if (!questionRange.ok) throw appError(E.INVALID, `Question pages: ${questionRange.message}`);
-    const schemeRange = parsePageRange(request.schemePageRange, request.schemePageCount);
+    const schemeRange = parsePageRange(request.schemePageRange, schemeCount.pages);
     if (!schemeRange.ok) throw appError(E.INVALID, `Scheme pages: ${schemeRange.message}`);
 
+    // Resolved once, for THIS subject, and reused for the block check and the run.
+    const visionModelKnown = (await resolveVisionModelId(subjectId)) !== null;
     const providerBlock = analysisBlockReason({
       hasProvider,
-      hasVisionModel: () => resolveVisionModelId(subjectId) !== null,
+      hasVisionModel: () => visionModelKnown,
       // PDF existence is checked below with a real stat; claiming it here would be a lie.
       questionPdfExists: () => true,
       schemePdfExists: () => true,
@@ -236,7 +264,9 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
       subjectId,
       sessionId,
       deps: taskDeps,
-      resolveTarget: resolveVisionTarget,
+      // BOUND to this subject: passing the bare resolver here discarded the subject and made
+      // every run global-only, which the review caught (round 2, finding 3).
+      resolveTarget: () => resolveVisionTarget(subjectId),
       resolveApiKey,
     });
 
@@ -258,6 +288,12 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
       manifest.pageRanges.question === request.questionPageRange &&
       manifest.pageRanges.scheme === request.schemePageRange &&
       (manifest.status === "stopped" || manifest.status === "running");
+
+    // Record the selection the user asked for, so a LATER change is detectable as staleness.
+    await sessionService.setPageRanges(subjectId, sessionId, {
+      question: request.questionPageRange,
+      scheme: request.schemePageRange,
+    });
 
     const runId = sameInputs && manifest?.runId
       ? manifest.runId
@@ -333,22 +369,18 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
       return { accepted: false, code: "duplicate", message: "the bitmap submission was malformed" };
     }
     const bytes = toBytes(request.bytes);
-    if (bytes.byteLength > ANALYSIS_CONFIG.imageBytesCap) {
-      // Owner §15b.6: enforced here as well as in the broker, so an oversized render
-      // cannot reach the model. The renderer may re-render once at the fallback edge.
-      log.warn("analysis.bitmap.too_large", "Page image over the size cap", {
-        subjectId: request.subjectId,
-        sessionId: request.sessionId,
-        imageBytes: bytes.byteLength,
-      });
-      return { accepted: false, code: "too_large", message: "the page image is over the size cap" };
-    }
 
+    // The cap is enforced by the BROKER, not here.
+    //
+    // Review round 2, finding 2: this handler returned `too_large` itself, so an oversized
+    // submission never reached the broker and the waiting page was never settled — it died on
+    // the request timer, and the broker tests were exercising a path the product skipped. One
+    // check, in one place, is also what lets the fallback render be recognised as the fallback.
     if (!sessionService.isOpen(request.subjectId, request.sessionId)) {
       return { accepted: false, code: "unknown_run", message: "no analysis is open for this session" };
     }
 
-    return sessionService.submitBitmap({
+    const outcome = await sessionService.submitBitmap({
       subjectId: request.subjectId,
       sessionId: request.sessionId,
       runId: request.runId,
@@ -362,6 +394,18 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
       // The reply must come from the renderer that was asked, not merely one that exists.
       senderId: window?.webContents.id ?? null,
     });
+
+    if (!outcome.accepted && outcome.code === "too_large") {
+      // Logged here because the broker's refusal is the product's terminal condition, and the
+      // page is already settled by it.
+      log.warn("analysis.bitmap.too_large", "Page image over the size cap", {
+        subjectId: request.subjectId,
+        sessionId: request.sessionId,
+        imageBytes: bytes.byteLength,
+      });
+    }
+
+    return outcome;
   });
 
   handle("analysis:closeHarness", async ({ subjectId, sessionId }) => {

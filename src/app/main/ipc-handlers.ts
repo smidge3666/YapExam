@@ -115,14 +115,15 @@ export function registerIpc(services: Services): void {
     window?.close();
   });
 
-  handle("renderer:log", async (entry) => {
+  handle("renderer:log", async (entry, window) => {
     // An analysis render failure settles that page immediately, so it becomes a visible,
-    // re-runnable page error rather than a silent wait for the broker's timer.
+    // re-runnable page error rather than a silent wait for the broker's timer. It is bound to
+    // the reporting renderer, like a bitmap reply.
     if (entry.kind === "page_render_failure") {
       const [subjectId, sessionId] = entry.documentKey.split("/");
       const pageKey = entry.message.match(/\b([qs]:\d+)\b/)?.[1] ?? null;
       if (subjectId && sessionId && pageKey) {
-        analysis.failPageRender(subjectId, sessionId, pageKey, entry.message);
+        analysis.failPageRender(subjectId, sessionId, pageKey, entry.message, window?.webContents.id ?? null);
       }
     }
     if (entry.kind === "cancelled") {
@@ -259,10 +260,12 @@ export function registerIpc(services: Services): void {
         temperature: resolved.temperature,
       };
     },
-    // The id check must agree with the resolver above, so it asks the same function.
-    resolveVisionModelId: (subjectId?: string) => {
-      const resolved = resolveRole("vision", settings.roleRouting, {});
-      void subjectId;
+    // The availability check must use the SAME subject-bound resolution as the model call,
+    // or "a vision model is assigned" would be answered for a different subject than the one
+    // about to run (review round 2, finding 3).
+    resolveVisionModelId: async (subjectId?: string) => {
+      const subject = subjectId ? await subjects.get(subjectId) : undefined;
+      const resolved = resolveRole("vision", settings.roleRouting, subject?.settings.roleOverrides ?? {});
       return resolved.model?.modelId ?? null;
     },
     resolveApiKey: (providerId) => providers.readKey(providerId),

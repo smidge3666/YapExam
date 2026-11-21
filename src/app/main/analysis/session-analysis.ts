@@ -32,6 +32,7 @@ import { computeStaleness, pageDocKey, pageKeyFor, parsePageKey } from "./run-ma
 import { sha256File } from "../fs.js";
 import type { PageTaskDeps } from "./page-task.js";
 import { createPageModelCaller } from "./page-model-caller.js";
+import { registerPageTaskDeps, unregisterPageTaskDeps } from "./analysis-host.js";
 import { join } from "node:path";
 import { assertId, sessionDir } from "../paths.js";
 import type { AppPaths } from "../paths.js";
@@ -44,7 +45,16 @@ import { log } from "../logger.js";
  * caller (so the credential stays in its closure) and the bitmap broker (so a renderer
  * submission is paired with a waiting request). Everything else comes from the caller.
  */
-export type PartialPageTaskDeps = Omit<PageTaskDeps, "caller" | "requestBitmap">;
+export type PartialPageTaskDeps = Omit<PageTaskDeps, "caller" | "requestBitmap"> & {
+  /**
+   * Optional caller override.
+   *
+   * The product passes none and gets the real pi-ai caller. Tests and local probes pass one so
+   * the same wiring can run with a fake, which is what makes the lifecycle tests exercise the
+   * real runner instead of a parallel harness.
+   */
+  readonly caller?: PageTaskDeps["caller"];
+};
 
 export interface OpenSessionInput {
   readonly subjectId: string;
@@ -78,6 +88,15 @@ interface SessionExtras {
   readonly broker: BitmapBroker;
   /** Pages the live run selected, so a bitmap outside them is refused. */
   selected: ReadonlySet<string>;
+  /**
+   * The page ranges the user CURRENTLY has selected, which may differ from the ones the
+   * stored analysis was made with.
+   *
+   * Staleness compares these against the manifest's recorded ranges (review round 2, finding
+   * 3). Comparing the manifest to itself was a tautology, so a range change was never
+   * detected.
+   */
+  pageRanges: { question: string | null; scheme: string | null };
   /** Replaced when a read-only open is upgraded to a real analysis host. */
   deps: PageTaskDeps;
   /** The private session log, attached per session (contract §20; decisions §20.7). */
@@ -111,21 +130,48 @@ export class SessionAnalysisService {
    */
   readonly #context: Context = BACKGROUND_CONTEXT;
 
+  /**
+   * Report a fault to BOTH surfaces (rule 14).
+   *
+   * Review round 2, finding 4: the previous handler logged without the session identity and
+   * claimed a toast the IPC layer never raised. The identity is passed in from `open()`, and
+   * the toast goes through the injected notifier so there is exactly one pairing.
+   */
+  #reportFault(input: {
+    readonly subjectId: string;
+    readonly sessionId: string;
+    readonly kind: string;
+    readonly error: unknown;
+  }): void {
+    log.error("analysis.harness.fault", "Analysis engine reported a fault", undefined, {
+      subjectId: input.subjectId,
+      sessionId: input.sessionId,
+      kind: input.kind,
+    });
+    this.#notify?.("Analysis engine error", "The analysis engine reported a fault. The run may be incomplete.", "error");
+  }
+
+  /** Set by the IPC layer so a fault reaches the user, not only the log. */
+  setNotifier(notify: (title: string, message: string, severity: "info" | "warning" | "error") => void): void {
+    this.#notify = notify;
+  }
+
+  #notify: ((title: string, message: string, severity: "info" | "warning" | "error") => void) | null = null;
+
   constructor(private readonly paths: AppPaths) {
     this.#guard = new SessionHarnessManager<Harness>(paths, {
-      createHarness: async (storagePath) => {
-        // The guard supplies the path; the log is attached by `open()` after the session is
-        // known, so `createRealHarness` only needs the standard wiring here.
+      createHarness: async (storagePath, identity) => {
         const created = await createRealHarness(
           storagePath,
           {
             models: () => ({}) as never,
             registry: AnalysisRunner.registry(),
             onReport: (report) => {
-              // A faulted task must reach BOTH a toast and a log line (rule 14). The log
-              // line is written here; the IPC layer raises the toast from the same event.
-              log.error("analysis.harness.fault", "Analysis engine reported a fault", undefined, {
+              this.#reportFault({
+                subjectId: identity?.subjectId ?? "unknown",
+                sessionId: identity?.sessionId ?? "unknown",
                 kind: report.kind,
+                error: report.error,
               });
             },
           },
@@ -279,7 +325,10 @@ export class SessionAnalysisService {
       const deps: PageTaskDeps = {
         ...input.deps,
         resolveTarget: input.resolveTarget,
-        caller: createPageModelCaller(input.resolveApiKey),
+        // A caller supplied by the host wins (a test seam, or a future local endpoint). The
+        // product supplies none, so the real pi-ai caller is built here with the key resolved
+        // inside its closure.
+        caller: input.deps.caller ?? createPageModelCaller(input.resolveApiKey),
         requestBitmap: (request: Parameters<PageTaskDeps["requestBitmap"]>[0]) => {
           // Publish the request first so a renderer receiver can answer it, then wait for
           // THAT renderer's reply.
@@ -303,11 +352,19 @@ export class SessionAnalysisService {
         runner: new AnalysisRunner({ harness }),
         broker,
         selected: new Set<string>(),
+        pageRanges: { question: null, scheme: null },
         deps,
         sessionLog,
       });
 
+      // Register the host BEFORE scheduling anything (review round 2, finding 4).
+      //
+      // `resume()` enables task scheduling, so a resumed task could start its first phase
+      // before `registerPageTaskDeps` ran and fault with "no analysis host registered". The
+      // host is registered here, then resume, in that order.
+      registerPageTaskDeps(String(root.id), deps);
       harness.resume();
+
       log.info("analysis.harness.open", "Session analysis harness opened", {
         subjectId: input.subjectId,
         sessionId: input.sessionId,
@@ -347,6 +404,8 @@ export class SessionAnalysisService {
 
     await this.#guard.close(subjectId, sessionId, context);
     await extras.sessionLog.close();
+    // Drop the host registration so a stale host cannot outlive its Harness.
+    unregisterPageTaskDeps(String(extras.conversationId));
 
     this.#sessions.delete(key);
     log.info("analysis.harness.close", "Session analysis harness closed", { subjectId, sessionId });
@@ -382,10 +441,18 @@ export class SessionAnalysisService {
    * broken render becomes an immediate typed page failure instead of a silent wait for the
    * broker's request timer.
    */
-  failPageRender(subjectId: string, sessionId: string, pageKey: string, message: string): boolean {
+  failPageRender(
+    subjectId: string,
+    sessionId: string,
+    pageKey: string,
+    message: string,
+    senderId?: number | null,
+  ): boolean {
     const extras = this.#sessions.get(this.#key(subjectId, sessionId));
     if (!extras) return false;
-    return extras.broker.failPage(pageKey, "unknown_page", message);
+    // The same binding applies to a failure report: it may only settle a page this renderer
+    // was asked for.
+    return extras.broker.failPage(pageKey, "unknown_page", message, senderId ?? null);
   }
 
   /** Wire the push that asks the renderer for a page (contract §9.1). */
@@ -455,6 +522,31 @@ export class SessionAnalysisService {
       },
       session.deps,
     );
+  }
+
+  /**
+   * Record the user's current page selection.
+   *
+   * Called when the session screen changes a range. The selection lives in the session
+   * manifest on disk (owner §15b.3) and is mirrored here so staleness can compare the stored
+   * analysis against what the user now wants.
+   */
+  async setPageRanges(
+    subjectId: string,
+    sessionId: string,
+    ranges: { readonly question: string | null; readonly scheme: string | null },
+  ): Promise<void> {
+    const session = await this.#requireOpen(subjectId, sessionId, this.#context);
+    session.pageRanges = { question: ranges.question, scheme: ranges.scheme };
+    // Persist the USER's selection separately from what the analysis was made with, so a
+    // restart does not lose it and report a spurious `stale`.
+    await session.harness.commit(async (tx) => {
+      const manifest = await tx.doc(AnalysisManifestDoc);
+      manifest.selectedRanges = {
+        question: ranges.question,
+        scheme: ranges.scheme,
+      };
+    }, this.#context);
   }
 
   /** Ask the live run to stop after the page in flight. Committed pages are kept. */
@@ -663,6 +755,9 @@ export class SessionAnalysisService {
       pixelHeight: input.pixelHeight,
       longEdgePx: input.longEdgePx,
       textRuns: input.textRuns,
+      // Review round 2, finding 2: the sender was accepted by this method and then dropped,
+      // so the broker's sender binding was never exercised by the product.
+      senderId: input.senderId ?? null,
     });
   }
 
@@ -767,9 +862,14 @@ export class SessionAnalysisService {
       {
         questionSha256,
         schemeSha256,
-        // The CURRENT selection, when the caller knows it. Without it the range comparison
-        // is a tautology and a range change would never be detected.
-        pageRanges: currentRanges ?? { ...manifest.pageRanges },
+        // The user's CURRENT selection. It comes from the caller when it knows it (the session
+        // screen holds it), else from what this session last recorded — never from the
+        // manifest, which would compare the manifest to itself.
+        pageRanges:
+          currentRanges ??
+          (manifest.selectedRanges
+            ? { ...manifest.selectedRanges }
+            : { ...session.pageRanges }),
       },
       { hasRun: true },
     );

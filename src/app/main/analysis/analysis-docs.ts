@@ -140,10 +140,65 @@ export const PageAnalysisDoc = defineDocFamily<PageDoc, string>({
   checkpointWhen: () => true,
 });
 
+/**
+ * Immutable evidence of **one attempt** at one page.
+ *
+ * Review round 2: a repair overwrote the failed record at the same run/page address, so the
+ * fact that the page had failed — and why — was lost. The current result stays at
+ * `<runId>/<pageKey>` (a repair replaces it, which is what "current" means) and every attempt
+ * is additionally recorded here, address-immutably, at `<runId>/<pageKey>#<attempt>`.
+ *
+ * This is the document that makes "preserve attempt evidence" true rather than claimed.
+ */
+export type PageAttemptDoc = {
+  readonly pageKey: string;
+  readonly runId: string;
+  readonly slot: PaperSlot;
+  readonly pageNumber: number;
+  /** 1-based attempt number within this run. Never rewritten. */
+  readonly attempt: number;
+  readonly status: PageStatus;
+  readonly errorCode: PageError["code"] | null;
+  readonly modelId: string;
+  readonly latencyMs: number;
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly committedAt: number;
+} & JsonObject;
+
+export const PageAttemptDocFamily = defineDocFamily<PageAttemptDoc, string>({
+  kind: "spm.analysis.pageAttempt",
+  version: 1,
+  scope: "session",
+  family: true,
+  initial: (seed: string): PageAttemptDoc => ({
+    pageKey: String(seed),
+    runId: "",
+    slot: "question",
+    pageNumber: 0,
+    attempt: 0,
+    status: "failed",
+    errorCode: null,
+    modelId: "",
+    latencyMs: 0,
+    inputTokens: 0,
+    outputTokens: 0,
+    committedAt: 0,
+  }),
+  checkpointWhen: () => true,
+});
+
 /** The run's status projection. Tiny and rewritten once per page. */
 export type RunStateDoc = {
   readonly runId: string;
   readonly status: AnalysisStatus;
+  /**
+   * Every page this RUN covers, recorded once at start.
+   *
+   * Counters are derived from the committed pages of these keys, so a single-page retry counts
+   * the whole run instead of only the page it re-ran (review round 2, finding 1).
+   */
+  readonly pageKeys: string[];
   readonly pagesTotal: number;
   readonly pagesDone: number;
   readonly pagesFailed: number;
@@ -161,6 +216,7 @@ export const RunStateDocToken = defineDoc<RunStateDoc>({
   initial: (): RunStateDoc => ({
     runId: "",
     status: "not_started",
+    pageKeys: [],
     pagesTotal: 0,
     pagesDone: 0,
     pagesFailed: 0,
@@ -179,7 +235,19 @@ export type ManifestDoc = {
   readonly status: AnalysisStatus;
   readonly questionSha256: string | null;
   readonly schemeSha256: string | null;
+  /**
+   * The page ranges the ANALYSIS was made with (owner §15b.3 stores the selection here).
+   */
   readonly pageRanges: { readonly question: string | null; readonly scheme: string | null };
+  /**
+   * The page ranges the USER currently has selected.
+   *
+   * Distinct from `pageRanges` on purpose: staleness is "the analysis was made with something
+   * other than what is selected now", and a single field cannot express both sides of that
+   * comparison (review round 2, finding 3). Persisted so a restart does not lose the user's
+   * choice and report a spurious `stale`.
+   */
+  readonly selectedRanges: { readonly question: string | null; readonly scheme: string | null };
   readonly previous: string[];
 } & JsonObject;
 
@@ -193,6 +261,7 @@ export const AnalysisManifestDoc = defineDoc<ManifestDoc>({
     questionSha256: null,
     schemeSha256: null,
     pageRanges: { question: null, scheme: null },
+    selectedRanges: { question: null, scheme: null },
     previous: [],
   }),
   // Rewritten rarely (start, finish, range change) and always whole.

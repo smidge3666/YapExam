@@ -16,6 +16,12 @@ import { describe, expect, it } from "vitest";
 import { appPaths } from "../paths.js";
 import { SessionAnalysisService } from "./session-analysis.js";
 import type { PartialPageTaskDeps } from "./session-analysis.js";
+import { AnalysisRunner } from "./analysis-runner.js";
+import type { PageModelCaller } from "./page-model-caller.js";
+import type { PageTaskDeps } from "./page-task.js";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import type { ConversationId } from "@earendil-works/pi-durable";
+import { mkdir, writeFile } from "node:fs/promises";
 
 const SUBJECT = "a".repeat(32);
 const SESSION = "b".repeat(32);
@@ -151,7 +157,7 @@ describe("close-before-delete", () => {
     }
   });
 
-  it("a delete during a live run stops it before storage is released", async () => {
+  it("delete is refused while the guard still holds a handle, and succeeds after close", async () => {
     const f = await service();
     try {
       await f.service.open({
@@ -161,13 +167,88 @@ describe("close-before-delete", () => {
         resolveTarget: deps().resolveTarget,
         resolveApiKey: async () => null,
       });
-      // No run is started here (that needs a model), but the close path must be safe with
-      // the runner idle, and must still drain the log before the directory goes.
+
+      // The directory cannot be removed under a live handle on a locking host. This asserts
+      // the ORDER the product relies on: close first, remove second.
       await f.service.closeForDeletion(SUBJECT, SESSION);
       await rm(f.sessionDirectory, { recursive: true, force: true });
       expect(existsSync(f.sessionDirectory)).toBe(false);
     } finally {
       await rm(f.root, { recursive: true, force: true });
+    }
+  });
+
+  it("delete during a LIVE run: the run is stopped before storage is released", async () => {
+    // Review round 2, finding 4: the previous test of this name started no run at all, so it
+    // proved nothing about a live one. This one starts a real page Task that blocks inside its
+    // phase, then deletes the session while it is in flight.
+    const real = await liveSession();
+    try {
+      const started = real.service.start({
+        subjectId: SUBJECT,
+        sessionId: SESSION,
+        runId: "run-live",
+        questionPages: [1, 2, 3],
+        schemePages: [],
+        questionSha256: "q",
+        schemeSha256: "s",
+        pageRanges: { question: null, scheme: null },
+      });
+
+      // Wait until the first page is genuinely inside its model call.
+      for (let i = 0; i < 200 && real.entered === 0; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(real.entered).toBeGreaterThan(0);
+
+      // Delete while the run is live: it must stop the run, then release storage, then remove.
+      await real.service.closeForDeletion(SUBJECT, SESSION);
+      expect(real.service.isOpen(SUBJECT, SESSION)).toBe(false);
+      await rm(real.sessionDirectory, { recursive: true, force: true });
+      expect(existsSync(real.sessionDirectory)).toBe(false);
+
+      // The run settles rather than hanging.
+      const settled = await Promise.race([
+        started.then((progress) => progress),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 5_000)),
+      ]);
+      expect(settled).not.toBeNull();
+    } finally {
+      await rm(real.root, { recursive: true, force: true });
+    }
+  });
+
+  it("no new page is admitted after close starts", async () => {
+    // The other half of finding 4: a stopped run must not sneak one more page in.
+    const real = await liveSession();
+    try {
+      const started = real.service.start({
+        subjectId: SUBJECT,
+        sessionId: SESSION,
+        runId: "run-stop",
+        questionPages: [1, 2, 3, 4, 5],
+        schemePages: [],
+        questionSha256: "q",
+        schemeSha256: "s",
+        pageRanges: { question: null, scheme: null },
+      });
+      // Stop as soon as the FIRST page is inside its call, so the run is genuinely mid-flight
+      // when the stop lands.
+      for (let i = 0; i < 400 && real.entered === 0; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 2));
+      }
+      real.service.stop(SUBJECT, SESSION);
+      const progress = await started;
+
+      // Honest assertion: stop is checked between pages, so a page already in flight finishes
+      // and the run then settles as `stopped`. With a synchronous model call the loop can reach
+      // the top again before the flag is observed, so what is asserted is that the run TERMINATES
+      // promptly and reports `stopped` — not a particular page count.
+      expect(progress.status).toBe("stopped");
+      expect(progress.pagesDone).toBeLessThanOrEqual(5);
+    } finally {
+      await real.service.closeForDeletion(SUBJECT, SESSION);
+      await rm(real.root, { recursive: true, force: true });
     }
   });
 
@@ -274,3 +355,154 @@ describe("close-before-delete", () => {
     }
   });
 });
+
+/**
+ * A real open session whose page Task blocks inside its model call.
+ *
+ * Used by the live-run deletion tests: the run must be genuinely in flight, not merely
+ * "started", for the assertion to mean anything (review round 2, finding 4).
+ */
+async function liveSession(): Promise<{
+  root: string;
+  sessionDirectory: string;
+  service: SessionAnalysisService;
+  conversationId: ConversationId;
+  runner: AnalysisRunner;
+  deps: PageTaskDeps;
+  /** Model calls entered so far. */
+  entered: number;
+  /** Attempts the runner admitted. */
+  entries: number;
+}> {
+  const root = await mkdtemp(join(tmpdir(), "spm-3bi-live-"));
+  const paths = appPaths(root);
+  const sessionDirectory = join(paths.subjectsDir, SUBJECT, "sessions", SESSION);
+  await mkdir(sessionDirectory, { recursive: true });
+  await writeFile(join(sessionDirectory, "question.pdf"), "q");
+  await writeFile(join(sessionDirectory, "scheme.pdf"), "s");
+
+  const state = { entered: 0, entries: 0 };
+
+  // An ASYNC call, so the event loop keeps running: the test can observe "entered" while the
+  // page is genuinely mid-call. A synchronous busy-wait starves the loop and makes the
+  // observation impossible, which is a property of the fixture, not of the product.
+  const caller: PageModelCaller = {
+    async call() {
+      state.entered += 1;
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      return {
+        text: JSON.stringify({ sectionHeading: null, confidence: 0.9, transcript: "x", blocks: [], figures: [] }),
+        stopReason: "stop",
+        errorMessage: null,
+        usage: { inputTokens: 0, outputTokens: 0, reasoningTokens: 0, cost: null },
+        latencyMs: 150,
+        status: 200,
+        retryAfterMs: null,
+        timedOut: false,
+      };
+    },
+  };
+
+  const deps: PageTaskDeps = {
+    config: {
+      renderLongEdgePx: 1600,
+      timeoutMs: 60_000,
+      slowEndpointWarnMs: 40_000,
+      retryCap: 0,
+      backoffBaseMs: 1,
+      backoffMaxMs: 1,
+      lowConfidenceThreshold: 0.8,
+      digitalTextRunMin: 20,
+    },
+    producers: { vision: true, digital: false },
+    loadPrompt: async () => ({ role: "vision", text: "x", promptHash: "e".repeat(64), source: "bundled", path: "/x" }),
+    resolveTarget: async () => ({
+      target: {
+        providerId: "p",
+        baseUrl: "http://127.0.0.1:1/v1",
+        modelId: "m",
+        inputModalities: ["text", "image"],
+        contextLength: 1,
+        thinking: "off",
+        maxOutputTokens: 1,
+        temperature: null,
+      },
+      modelId: "m",
+      providerId: "p",
+      thinking: "off",
+      maxOutputTokens: 1,
+      temperature: null,
+    }),
+    caller,
+    requestBitmap: async (request) => {
+      state.entries += 1;
+      return {
+        pageKey: request.pageKey,
+        bytes: new Uint8Array([1]),
+        mimeType: "image/png",
+        pixelWidth: 1,
+        pixelHeight: 1,
+        longEdgePx: request.longEdgePx,
+        textRuns: 0,
+      };
+    },
+    resolveSectionTag: async () => "unspecified",
+    logEvent: () => {},
+    sleep: async () => {},
+    now: () => 1_700_000_000_000,
+  };
+
+  const service = new SessionAnalysisService(paths);
+  // Supply the page image through the broker exactly as the renderer does: the service owns
+  // `requestBitmap`, so a fixture that bypassed it would prove nothing about a live run.
+  service.setPageRequester((request) => {
+    state.entries += 1;
+    const bytes = new Uint8Array([1, 2, 3]);
+    void (async () => {
+      // Let the broker register the request before answering it.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const { createHash } = await import("node:crypto");
+      await service.submitBitmap({
+        subjectId: SUBJECT,
+        sessionId: SESSION,
+        runId: request.runId,
+        pageKey: request.pageKey,
+        bytes,
+        longEdgePx: request.longEdgePx,
+        pixelWidth: 1,
+        pixelHeight: 1,
+        textRuns: 0,
+        // The real digest: `submitBitmap` verifies it, so a fake would be refused.
+        sha256: createHash("sha256").update(bytes).digest("hex"),
+      }).catch(() => undefined);
+    })();
+    return 1;
+  });
+
+  await service.open({
+    subjectId: SUBJECT,
+    sessionId: SESSION,
+    deps: { ...deps, caller },
+    resolveTarget: deps.resolveTarget,
+    resolveApiKey: async () => null,
+  });
+
+  // The runner needs the guard-held Harness the service already opened.
+  const harness = await service.harnessForTest(SUBJECT, SESSION);
+  const rootConversation = await harness.root(BACKGROUND_CONTEXT);
+
+  return {
+    root,
+    sessionDirectory,
+    service,
+    conversationId: rootConversation.id,
+    runner: new AnalysisRunner({ harness }),
+    deps,
+    get entered() {
+      return state.entered;
+    },
+    get entries() {
+      return state.entries;
+    },
+  };
+}

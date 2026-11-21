@@ -29,7 +29,14 @@ import type {
 } from "@earendil-works/pi-durable";
 import type { Context } from "@earendil-works/chord/context";
 import type { PageFlag, PageStatus } from "@shared/analysis.js";
-import { PageAnalysisDoc, RunStateDocToken, toBlockDocs, toFigureDocs, type PageDoc } from "./analysis-docs.js";
+import {
+  PageAnalysisDoc,
+  PageAttemptDocFamily,
+  toBlockDocs,
+  toFigureDocs,
+  type PageAttemptDoc,
+  type PageDoc,
+} from "./analysis-docs.js";
 import { decideApproach, type ProducerCapabilities } from "./page-routing.js";
 import {
   classifyModelFailure,
@@ -46,7 +53,7 @@ import {
 } from "./page-validation.js";
 import type { PageCallResult, PageModelCaller, PageModelTarget } from "./page-model-caller.js";
 import { BitmapRejected, type PageBitmap } from "./bitmap-broker.js";
-import { pageDocKey } from "./run-manifest.js";
+import { attemptDocKey, pageDocKey } from "./run-manifest.js";
 import { pageTaskDeps } from "./analysis-host.js";
 import type { RolePrompt } from "./role-prompt.js";
 
@@ -85,6 +92,14 @@ export type PageTaskState =
 export interface PageTaskInput {
   readonly runId: string;
   readonly pageKey: string;
+  /**
+   * How many attempts this page already has in this run, from earlier Tasks.
+   *
+   * `attempt` restarts at 1 in every Task, so without this a repair's first attempt would
+   * write to the same attempt address as the original's first attempt and erase it
+   * (review round 2, finding 1). The host supplies the count; the Task offsets from it.
+   */
+  readonly priorAttempts?: number;
   readonly slot: "question" | "scheme";
   readonly pageNumber: number;
 }
@@ -231,7 +246,8 @@ export const AnalyzePageTask = defineTask<PageTaskInput, PageTaskState, PageTask
     pageKey: input.pageKey,
     slot: input.slot,
     pageNumber: input.pageNumber,
-    attempt: 1,
+    // Offset by the attempts already recorded, so evidence accumulates and never collides.
+    attempt: (typeof input.priorAttempts === "number" ? input.priorAttempts : 0) + 1,
     approach: null,
   }),
   phases: {
@@ -547,10 +563,31 @@ export const AnalyzePageTask = defineTask<PageTaskInput, PageTaskState, PageTask
           );
           Object.assign(doc, page);
 
-          const run = await tx.doc(RunStateDocToken, runtime.conversationId);
-          run.pagesDone += 1;
-          run.modelCalls += checkpoint.attempt;
-          run.status = "running";
+          // Attempt evidence at an immutable address (review round 2, finding 1). A repair
+          // replaces the CURRENT page but can never erase the record that an earlier attempt
+          // failed, so both the outcome and its history survive.
+          const attemptDoc = await tx.doc(
+            PageAttemptDocFamily,
+            attemptDocKey(pageDocKey(checkpoint.runId, checkpoint.pageKey), checkpoint.attempt),
+            checkpoint.pageKey,
+          );
+          Object.assign(attemptDoc, {
+            pageKey: checkpoint.pageKey,
+            runId: checkpoint.runId,
+            slot: checkpoint.slot,
+            pageNumber: checkpoint.pageNumber,
+            attempt: checkpoint.attempt,
+            status: page.status,
+            errorCode: page.error?.code ?? null,
+            modelId: page.modelId,
+            latencyMs: page.latencyMs,
+            inputTokens: page.usage.inputTokens,
+            outputTokens: page.usage.outputTokens,
+            committedAt: page.committedAt,
+          } satisfies PageAttemptDoc);
+
+          // Counters are NOT incremented here. `RunStateDoc` is a projection recomputed from
+          // the committed pages by the runner, so a repaired page cannot be counted twice.
 
           return {
             status: "terminal" as const,
@@ -644,10 +681,35 @@ async function advanceOrSettle(
   });
 
   await runtime.commit(
-    (): NextTaskState<PageTaskState, PageTaskResultValue> => ({
-      status: "running",
-      checkpoint: { ...checkpoint, phase: "call", attempt: attemptsUsed + 1 },
-    }),
+    async (tx) => {
+      // Record the FAILED attempt before moving on. Without this only the final attempt left
+      // evidence, so "preserve every attempt" was true only for the last one
+      // (review round 2, finding 1).
+      const attemptDoc = await tx.doc(
+        PageAttemptDocFamily,
+        attemptDocKey(pageDocKey(checkpoint.runId, checkpoint.pageKey), attemptsUsed),
+        checkpoint.pageKey,
+      );
+      Object.assign(attemptDoc, {
+        pageKey: checkpoint.pageKey,
+        runId: checkpoint.runId,
+        slot: checkpoint.slot,
+        pageNumber: checkpoint.pageNumber,
+        attempt: attemptsUsed,
+        status: "failed" as const,
+        errorCode: failure.code,
+        modelId: "",
+        latencyMs: held?.reply?.latencyMs ?? 0,
+        inputTokens: held?.reply?.usage.inputTokens ?? 0,
+        outputTokens: held?.reply?.usage.outputTokens ?? 0,
+        committedAt: deps.now ? deps.now() : Date.now(),
+      } satisfies PageAttemptDoc);
+
+      return {
+        status: "running" as const,
+        checkpoint: { ...checkpoint, phase: "call", attempt: attemptsUsed + 1 },
+      };
+    },
     context,
   );
 
@@ -716,11 +778,27 @@ async function settleFailure(
         committedAt: now,
       } satisfies PageDoc);
 
-      const run = await tx.doc(RunStateDocToken, runtime.conversationId);
-      run.pagesFailed += 1;
-      run.pagesDone += 1;
-      run.modelCalls += checkpoint.attempt;
-      run.status = "running";
+      const attemptDoc = await tx.doc(
+        PageAttemptDocFamily,
+        attemptDocKey(pageDocKey(checkpoint.runId, checkpoint.pageKey), checkpoint.attempt),
+        checkpoint.pageKey,
+      );
+      Object.assign(attemptDoc, {
+        pageKey: checkpoint.pageKey,
+        runId: checkpoint.runId,
+        slot: checkpoint.slot,
+        pageNumber: checkpoint.pageNumber,
+        attempt: checkpoint.attempt,
+        status: "failed" as const,
+        errorCode: failure.code,
+        modelId: "",
+        latencyMs: held.reply?.latencyMs ?? 0,
+        inputTokens: held.reply?.usage.inputTokens ?? 0,
+        outputTokens: held.reply?.usage.outputTokens ?? 0,
+        committedAt: now,
+      } satisfies PageAttemptDoc);
+
+      // Counters are derived by the runner, not incremented here (see the success path).
 
       return {
         status: "terminal" as const,

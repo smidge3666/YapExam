@@ -259,7 +259,11 @@ describe("one Durable Task per page commits an immutable PageAnalysis", () => {
     }
   });
 
-  it("the run counters advance in the same commit as the page", async () => {
+  it("the page and its attempt record are written in one commit; counters are the runner's job", async () => {
+    // Changed in the correction round (review round 2, finding 1). The Task used to increment
+    // the run's counters, which double-counted a repaired page. Counters are now DERIVED by the
+    // runner from committed pages, so what this test proves is the Task's own contract: one
+    // commit writes the page and its attempt evidence, and it does not touch the projection.
     __resetInvocationCachesForTest();
     const fixture = await openFixture();
     try {
@@ -267,6 +271,7 @@ describe("one Durable Task per page commits an immutable PageAnalysis", () => {
       await root.commit(async (tx) => {
         const run = await tx.doc(RunStateDocToken, root.id);
         run.runId = "run-1";
+        run.pageKeys = ["q:01", "q:02"];
         run.pagesTotal = 2;
         run.status = "running";
         run.startedAt = 1;
@@ -274,10 +279,25 @@ describe("one Durable Task per page commits an immutable PageAnalysis", () => {
 
       await runPage(fixture, { runId: "run-1", pageKey: "q:01", slot: "question", pageNumber: 1 });
 
+      // The page exists…
+      const page = await fixture.harness.snapshot(PageAnalysisDoc, pageDocKey("run-1", "q:01"), ctx);
+      expect(page?.status).toBe("committed");
+      expect(page?.attempts).toBe(1);
+
+      // …and so does its attempt evidence at its own immutable address.
+      const { PageAttemptDocFamily } = await import("./analysis-docs.js");
+      const { attemptDocKey } = await import("./run-manifest.js");
+      const attempt = await fixture.harness.snapshot(
+        PageAttemptDocFamily,
+        attemptDocKey(pageDocKey("run-1", "q:01"), 1),
+        ctx,
+      );
+      expect(attempt?.status).toBe("committed");
+      expect(attempt?.attempt).toBe(1);
+
+      // The Task leaves the projection alone; only the runner recomputes it.
       const run = await fixture.harness.snapshot(RunStateDocToken, root.id, ctx);
-      expect(run?.pagesDone).toBe(1);
-      expect(run?.pagesFailed).toBe(0);
-      expect(run?.modelCalls).toBe(1);
+      expect(run?.pagesDone).toBe(0);
     } finally {
       await fixture.close();
     }

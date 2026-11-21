@@ -83,7 +83,10 @@ export class AnalysisBridge {
     reason: "initial" | "fallback_after_cap";
   }): Promise<void> {
     // Runs one page at a time because the caller chains every request on `#queue`.
-    const rasteriser = await this.#rasteriserFor(request.subjectId, request.sessionId, request.slot);
+    // Keyed by RUN as well as slot: a new run means a possibly replaced PDF, so the document is
+    // re-opened rather than reusing bytes cached under an earlier revision. The review's point
+    // (round 2, finding 3) was that a session/slot cache could analyse stale bytes.
+    const rasteriser = await this.#rasteriserFor(request.subjectId, request.sessionId, request.slot, request.runId);
     const longEdge = request.reason === "fallback_after_cap" ? this.#fallbackLongEdgePx : request.longEdgePx;
 
     let page: RasterisedPage;
@@ -180,12 +183,22 @@ export class AnalysisBridge {
     subjectId: string,
     sessionId: string,
     slot: PdfDocumentSlot,
+    runId: string,
   ): Promise<AnalysisRasteriser> {
-    // Keyed by slot as well: a question page and a scheme page must never be rendered from
-    // each other's document, which is exactly the mix-up a single key would allow.
-    const key = `${subjectId}/${sessionId}/${slot}`;
+    // Keyed by run + slot. Starting a new run must re-open the PDF, because a replaced file
+    // shares the session/slot address but not its bytes (review round 2, finding 3).
+    const key = `${subjectId}/${sessionId}/${slot}/${runId}`;
     const existing = this.#rasterisers.get(key);
     if (existing) return existing;
+
+    // Drop any older document for the same session/slot, so a replaced PDF's cached bytes
+    // cannot linger in memory for the lifetime of the window.
+    for (const [existingKey, rasteriser] of this.#rasterisers) {
+      if (existingKey.startsWith(`${subjectId}/${sessionId}/${slot}/`) && existingKey !== key) {
+        void rasteriser.dispose();
+        this.#rasterisers.delete(existingKey);
+      }
+    }
 
     const rasteriser = new AnalysisRasteriser({
       longEdgePx: this.#longEdgePx,

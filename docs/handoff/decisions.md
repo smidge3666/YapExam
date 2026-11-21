@@ -898,3 +898,58 @@ The renderer bridge previously returned early when a request arrived while anoth
 rendering, and swallowed render errors. Both are now fixed: requests are **queued**, and a
 render failure is reported to main through the existing `renderer:log` channel, which settles
 that page as an immediate typed failure instead of waiting out the broker's timer.
+
+---
+
+## 23. Gate 3b-i round 2 (2026-11-21) — integration corrections
+
+**Not new owner decisions.** These enforce rules the owner already approved; the round-2
+review ([`review-gate-3b-i.md`](review-gate-3b-i.md)) found the checks were on helpers rather
+than on the real wiring. 0 paid calls; the Sejarah diagnostic stays deferred.
+
+### 23.1 Run counters are derived, never incremented
+
+A 3-page run with 1 failure, then a successful repair, returned **4 done / 1 total** instead of
+3 / 3. Three causes: the finaliser overwrote `pagesTotal` with the current selection, settlement
+incremented `pagesDone` again, and the repair overwrote the failed record.
+
+`RunStateDoc` now records the run's own `pageKeys` once at start, and counters are **computed**
+from the committed pages of that set. One page contributes one `pagesDone` regardless of
+attempts; `pagesFailed` counts pages whose current record failed.
+
+### 23.2 Every attempt is immutable evidence
+
+`PageAttemptDoc` is a family keyed `<runId>/<pageKey>#<attempt>`, written for each failed
+attempt *and* for the final outcome. A repair replaces the current page but never erases the
+history of how it got there. `PageTaskInput.priorAttempts` continues the sequence, so a repair
+cannot collide with attempt 1.
+
+### 23.3 Page counts are verified against the file
+
+The renderer's page count was validated only for being a plausible number, then used to validate
+the range — a tautology. `pdf-page-count.ts` reads the PDF's page tree in main and the range is
+checked against that. A claim that disagrees with the file is refused; an uncountable file is
+refused rather than trusted.
+
+### 23.4 The bitmap is accepted by the broker, not the IPC handler
+
+The handler returned `too_large` itself, so the broker never saw an oversized page and never
+settled it: the page died on the request timer, and the broker's own tests exercised a path the
+product skipped. Acceptance now goes through the broker in one place, which is what makes the
+single 1024 px fallback and the terminal second refusal real. The reply is bound to the asking
+renderer, for both a bitmap and a failure report.
+
+### 23.5 Subject routing and staleness are bound to the subject
+
+`analysis-ipc.ts` passed the **unbound** model resolver on open, discarding the subject, and the
+availability check resolved without overrides. Both now use the subject. Staleness compares the
+manifest's recorded ranges against the user's **current** selection, which is persisted
+separately (`selectedRanges`) so a restart does not lose it — comparing the manifest to itself
+was a tautology.
+
+### 23.6 Resume waits for its host; faults reach the user
+
+The host is registered **before** `resume()`, so a resumed page cannot start without its
+dependencies. A harness fault now carries `subjectId`/`sessionId` and is paired with a toast
+through one notifier, instead of a log line that claimed a toast nobody sent. `stop()` is
+honoured even when it arrives before the run's first await.
