@@ -6,7 +6,7 @@ Here is the rewritten spec sheet. It switches the desktop shell to **Electron** 
 
 **Version:** 4.16 · **Status:** Phase 3 in progress; Phase 2 awaiting owner manual gate · **Audience:** Coding agents + human owner
 **Changelog vs 2.0:** Desktop shell changed from Tauri to Electron; Pi Durable adopted as the durable execution base; orchestrator reframed as a Pi Durable Harness configuration; voice path aligned to `pi-listen` (Deepgram); grading aligned to Pi's native Judge API; explicit pinning policy for the experimental Pi Durable API.
-**Changelog vs 3.0:** §4A added — package facts verified against `@earendil-works/pi-durable@1.5.2` during the Phase 1 spike, with every spec/package conflict recorded and the spec amended to match. Affected: §4 (storage + grading rows), §8 (Electron import note), §14 (Judge API), §20 (secret storage), §22 (rules 6 and 18). Details and evidence in `docs/pi-durable-recovery.md`.
+**Changelog vs 3.0:** §4A added — package facts verified against `@earendil-works/pi-durable@1.5.2` during the Phase 1 spike, with every spec/package conflict recorded and the spec amended to match. Affected: §4 (storage + grading rows), §8 (Electron import note), §14 (Judge API), §20 (secret storage), §22 (rules 6 and 18). Recovery evidence is now consolidated in [Phase 1–2 validation](docs/foundation-validation.md#pi-durable-recovery).
 **Changelog vs 3.1:** Phase 1 shell revised to a pure file explorer. Subjects/sessions are writable local folders without providers; Providers moved behind the sidebar Settings gear; product name changed to SPM Harness; decorative gradient removed in favor of editable appearance tokens. Settings now keeps one persistent navigation bar for Appearance, Providers, and Models; Team is not included. Thinking configuration is model-specific, with reported or custom modes.
 **Changelog vs 3.2:** Custom subject model selections use dropdowns (provider-discovered model ID plus thinking level), and universal roles now expose a separate thinking-level dropdown.
 **Changelog vs 3.3:** Phase 2 pins `pdfjs-dist@6.5.438` and records its core-API signatures in §4A.8; records the session-scoped `question://` HTTP Range transport and exact CSP additions in §4A.9; implements and measures the virtualized question-paper viewer. Automated gate passed except the documented software-rendering frame-p95 target; human hardware review remains.
@@ -277,8 +277,7 @@ Users are assumed to be on **budget laptops** — the app must remain responsive
 
 Everything below was measured against the installed packages during the Phase 1 spike, not inferred
 from documentation. **Where this section and any other part of the spec disagree, this section wins**
-— it describes what the packages actually do. Evidence and reproduction steps live in
-`docs/pi-durable-recovery.md`.
+— it describes what the packages actually do. See [Phase 1–2 validation](docs/foundation-validation.md#pi-durable-recovery) for the recovery evidence and reproduction steps.
 
 **Pinned versions:** `@earendil-works/pi-durable@1.5.2`, `@earendil-works/chord@1.5.2`,
 `@earendil-works/pi-ai@1.5.2` — all exact, no ranges.
@@ -450,7 +449,7 @@ pass that can release pages earlier than either observer.
 measurement; it is not a pass/fail threshold and must not be reintroduced as one. All numbers below
 are renderer RSS on this Linux host, with worker count reported separately, measured on
 `fixtures/40-scan.pdf` under synthetic 4× CDP CPU throttling. Full data and reproduction steps:
-`docs/phase2-viewer-measurements.md`.
+[Phase 1–2 validation](docs/foundation-validation.md#pdf-viewer-regression-baseline).
 
 **The two numbers are not interchangeable and are never merged into one "peak".**
 
@@ -943,11 +942,8 @@ or an unproven set of children.
     generic-keyword.md      ← fallback for any rubric-based exam
     /custom                 ← user-created schemas live here
   /docs
-    architecture.md
-    rubric-schema.md
-    session-model.md
-    model-providers.md
-    pi-durable-recovery.md  ← recovery rehearsal notes and pinned version
+    architecture.md           ← desktop, sessions, providers, schemas, viewer
+    foundation-validation.md  ← recovery rehearsal and viewer regression baseline
   /src
     /app                    ← Electron main + renderer
     /durable                ← Pi Durable Harness configuration
@@ -1484,7 +1480,7 @@ local UI preferences and do not affect grading or schema behavior.
 16. **API keys never appear in the agent log.** Redact at write time.
 17. **Do not infer exactly-once external effects from Pi Durable's durability guarantee.** Use idempotency keys where a write must not duplicate.
 18. **Verify a primitive exists before building on it.** The grading primitive exists as `classify()` in `pi-ai@1.5.2` (§4A.3); `pi-listen@1.0.3` exists on the registry but its API is unverified (§4A.3b). Confirm the package, its version, and its API — and pin it — before writing code that depends on it. Never stub a primitive to make a phase look complete.
-19. **Record spec/package conflicts in §4A, not in chat.** If measurement contradicts the spec, amend the spec first, then build. `docs/pi-durable-recovery.md` holds the evidence.
+19. **Record spec/package conflicts in §4A, not in chat.** If measurement contradicts the spec, amend the spec first, then build. [Phase 1–2 validation](docs/foundation-validation.md) links the original evidence.
 20. **The workspace shell is a file explorer.** Do not put Providers or other settings sections in the explorer navigation. Put them behind the sidebar gear icon.
 21. **Subjects are local folders.** Subject and session CRUD must not be blocked by missing providers. Providers are required only when a model-backed task is invoked.
 22. **Use the SPM Harness name.** Do not show "SPM Grader" or unnecessary product subtitles, phase labels, or workspace status copy in the primary shell.
@@ -1499,11 +1495,11 @@ Human review gates between phases.
 **Phase 1 — Electron shell + file explorer + provider setup.**
 Electron app skeleton (main + renderer), left panel (Subject → Session), subject settings, session creation with two PDFs. Provider configuration screen (base URL + API key + test connection + model discovery). Pi Durable dependency pinned and dynamically loaded in the main process.
 *Deliverable:* create a subject, add a provider, see its models listed.
-*Gate before Phase 2:* the spike in `docs/pi-durable-recovery.md` must pass (`node scripts/spike-gate.mjs`), and §4A must reflect the installed packages. Both are satisfied as of 3.1.
+*Gate before Phase 2:* the [Pi Durable recovery spike](docs/foundation-validation.md#pi-durable-recovery) must pass (`node scripts/spike-gate.mjs`), and §4A must reflect the installed packages. Both are satisfied as of 3.1.
 
 **Phase 2 — PDF viewer and question/scheme shell.**
 PDF.js 6.5.438 virtualized question-paper viewer, lazy independent marking-scheme viewer, fixed-slot `question://` Range protocol, IntersectionObserver, canvas release, cancellation, local worker/cMaps/fonts/wasm, persisted scheme width, persisted 0–300px viewer margin (default 48px), dynamic shell sizing, and independently scrolling PDFs.
-*Deliverable:* question and scheme PDFs open from explicit session slots with bounded canvas memory. **Phase 2 gate measured:** Gate 1 worker/assets/Range proof, 40-page measurements, deletion/error integration checks, and 10-pass memory evidence are documented in `docs/phase2-viewer-measurements.md`; software-rendering p95 remains open for owner hardware review. Status: awaiting owner manual gate.
+*Deliverable:* question and scheme PDFs open from explicit session slots with bounded canvas memory. **Phase 2 gate measured:** Gate 1 worker/assets/Range proof, 40-page measurements, deletion/error integration checks, and 10-pass memory evidence are documented in [Phase 1–2 validation](docs/foundation-validation.md#pdf-viewer-regression-baseline); software-rendering p95 remains open for owner hardware review. Status: awaiting owner manual gate.
 
 **Phase 3 — Pi Durable Harness + Vision Task + section tagging.**
 Open a Harness per session. Vision Task transcribes both PDFs, returns structured blocks with bounding boxes, mark allocations, section tags. Overlay renders boxes; roman numerals grouped. Schema is parsed and section policies are attached to boxes.
@@ -1554,4 +1550,4 @@ Crash recovery rehearsal (kill mid-grading, confirm resume), key encryption, ded
 
 ---
 
-**End of spec.** This document is the input to the build. If a decision turns out wrong mid-build, edit this file *first*, then re-run the affected phase — not the other way around. **Any rule that a user might reasonably want to change for STPM, A-Levels, or a university course belongs in a `.md` file, not in the spec and not in code.** The pinned Pi Durable version and recovery rehearsal notes belong in `docs/pi-durable-recovery.md` and must be updated before any upgrade.
+**End of spec.** This document is the input to the build. If a decision turns out wrong mid-build, edit this file *first*, then re-run the affected phase — not the other way around. **Any rule that a user might reasonably want to change for STPM, A-Levels, or a university course belongs in a `.md` file, not in the spec and not in code.** The pinned Pi Durable version and recovery rehearsal notes belong in [Phase 1–2 validation](docs/foundation-validation.md#pi-durable-recovery) and must be updated before any upgrade.

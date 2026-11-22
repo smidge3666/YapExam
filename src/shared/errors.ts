@@ -37,7 +37,7 @@ export const E = {
   INTERNAL: "E_INTERNAL",
 } as const;
 
-/** Map an HTTP status to a `ProviderErrorKind` (docs/model-providers.md). */
+/** Map an HTTP status to a `ProviderErrorKind` (docs/architecture.md). */
 export function providerErrorKindFromStatus(status: number): ProviderErrorKind {
   if (status === 401 || status === 403) return "unauthorized";
   if (status === 429) return "rate_limited";

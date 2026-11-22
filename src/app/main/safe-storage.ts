@@ -1,5 +1,5 @@
 /**
- * Key encryption via Electron `safeStorage` (spec §20, docs/pi-durable-recovery.md §5).
+ * Key encryption via Electron `safeStorage` (spec §20, docs/architecture.md, “Providers, schemas and shell”).
  *
  * Three rules this module exists to enforce:
  *   1. Use the **async** API. The sync one is deprecated in Electron 45.

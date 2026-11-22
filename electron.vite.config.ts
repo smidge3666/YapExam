@@ -10,8 +10,8 @@ import { defineConfig } from "electron-vite";
 export default defineConfig({
   main: {
     build: {
-      // Pi Durable is ESM-only and must load through a dynamic import() at
-      // runtime (spec §22.6, docs/pi-durable-recovery.md §3). Bundling it would
+      // Load Pi Durable through the main-process ESM import boundary
+      // (spec §22.6, docs/architecture.md). Bundling it would
       // defeat that boundary and pull node:sqlite into the bundle.
       externalizeDeps: true,
       rollupOptions: {

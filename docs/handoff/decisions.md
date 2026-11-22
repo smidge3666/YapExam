@@ -204,10 +204,10 @@ redaction list; `logger.ts` now documents this at the list itself.
 
 ## 7. Build `roleOverrides` as documented
 
-**Decision (owner).** Implement the per-subject override exactly as
-`docs/model-providers.md` already describes: `subject.roleOverrides[role]` if set,
-else the global assignment; **"Use global (default)" clears the override** and
-never copies the value.
+**Decision (owner).** Implement the per-subject override as described in the
+[provider guide](../architecture.md#providers-schemas-and-shell): use
+`subject.roleOverrides[role]` if set, else the global assignment.
+**"Use global (default)" clears the override** and never copies the value.
 
 **Consequences.** The field is documented but absent from every type and store —
 the code is behind the doc. Add it to `SubjectSettings`, normalise it defensively

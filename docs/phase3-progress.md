@@ -10,14 +10,15 @@
 **Gate 2 contract:** [`phase3-contract.md`](phase3-contract.md) · report [`handoff/gate-2-report.md`](handoff/gate-2-report.md) · audits round 1 [`handoff/audit-gate-2.md`](handoff/audit-gate-2.md), round 2 [`handoff/audit-gate-2-round2.md`](handoff/audit-gate-2-round2.md)
 **Doc-housekeeping report:** [`handoff/gate-3-doc-housekeeping-report.md`](handoff/gate-3-doc-housekeeping-report.md)
 **Prompt of record:** [`docs/phase3-prompt.md`](phase3-prompt.md)
-**Reviewer notification (every gate, every round):** after suites pass and the
-commit exists, send `intercom({action:"send", to:"review", message:"report written: <path>, tip <hash>"})`. Pointer only — never a decision, approval or prompt body. Recorded in `AGENTS.MD`.
+**Next gate:** [Gate 4 solo handoff and paste-ready prompt](handoff/gate-4-handoff.md). One agent builds, validates, and self-reviews, then reports directly to the owner. The old reviewer/Intercom handoffs are historical for this gate. Drafting the handoff does not authorize Gate 4.
+
+**Phase 1–2 references:** [Desktop foundations](architecture.md) and [validation and recovery](foundation-validation.md) replace the earlier separate guides. The validation guide points to the original evidence in Git. This was documentation only; no gate advanced.
 
 ### Deferred TODOs (do not lose these)
 
 | # | Where | TODO | When |
 | - | ----- | ---- | ---- |
-| D1 | `docs/architecture.md` | Line reads `schemas/ (list files, never parse)` and earlier prose says schemas are never parsed. **Schemas are now parsed (Step 6).** The line is still true for today's committed code — update it in the Step 6 spec/document housekeeping pass, not before. | Step 6 |
+| D1 | `docs/architecture.md` | The consolidated guide now distinguishes Phase 1 listing from Phase 3 analysis parsing. During Step 6, verify it against the final Phase 3 behavior and update supporting docs as planned. | Step 6 |
 | D2 | `master-spec.md` §14 (lines ~863, ~878, ~889), §20 (~line 1098), and the §23 Phase 5 row | These sections still say the grading primitive is `Judge::evaluate` with a `JudgmentRequest`. §4A.3 already records that no such export exists; the real primitive is **`classify()`** in `pi-ai@1.5.2`. **Replace `Judge::evaluate` with `classify()` in §14, §20 and §23 before Phase 5 starts** (rule 19: spec amended before the code that relies on it). §4A.3 line ~197 is *correct* — it is describing the old claim, not asserting it. | Before Phase 5 |
 
 ### Checklist
@@ -32,7 +33,7 @@ commit exists, send `intercom({action:"send", to:"review", message:"report writt
 | **3b-i** | **Vision path end to end** (renderer rasteriser, one Task per page, main-only call, validation, retries, ranges, staleness, guardrails, kill/resume) | ✅ **built + round-7 shutdown-latch corrections; awaiting re-review** | `git log -1` (see report) | **0 paid calls** (owner §21.1). Digital producer, stitching, pairing, `analysis:progress`, UI all deferred (§21.4) |
 | **3b-ii** | **Native/digital path + shared normaliser** (Step 3, second half) | ✅ **built + rounds 2–6 corrections; owner-approved at `3a1cb86`** | `fc7bfff` + `1942238` + `6641db4` + `379dbc5` + `c49dcb5` + `3a1cb86` | **0 paid calls.** Underline BUILT for the digital path only (§4A.21); real-body recall still NOT MEASURED |
 | **3c** | **Cross-page stitching, pairing/drift, totals, `analysis:unit` + `analysis:progress`** (Step 3, third part) | ✅ **Round 2 implemented and validated; awaiting owner approval to advance** | Round 1 `2ee5a9c`; Round 2 `76bc3c0` | 600/600 default + serial, typecheck/build, smoke 22/22, Phase 2 prepared 17/17, focused 137/137. Built-app kill/IPC tests passed both modes; 0 paid calls. Report: [`gate-3c-report.md`](handoff/gate-3c-report.md) |
-| 4 | UI (session screen, icon, overlay) | ⬜ not started | — | — |
+| 4 | UI (session screen, icon, overlay) | ⬜ not started; [solo handoff ready](handoff/gate-4-handoff.md) | — | Awaiting Gate 3c acceptance and authorization to start |
 | 5 | Measure (gate) | ⬜ not started | — | — |
 | 6 | Spec housekeeping | ⬜ not started | — | — |
 | 7 | Report-only: registry check | ⬜ not started | — | — |
