@@ -23,7 +23,8 @@ export interface UnitFragmentView {
   readonly pageKey: string;
   readonly slot: PaperSlot;
   readonly pageNumber: number;
-  readonly box: Box;
+  readonly box: Box | null;
+  readonly sources: readonly { blockIndex: number; printedNumber: string; box: Box }[];
   readonly pageHeightPt: number;
   readonly text: string | null;
 }
@@ -34,11 +35,22 @@ export interface UnitMarkView {
   readonly label: string;
   readonly value: number | null;
   readonly pageKey: string;
+  /**
+   * The page's own observation id for this printed cell.
+   *
+   * Carried on the wire because it is the only thing that distinguishes two equal-valued marks
+   * from different sub-parts (round 1 finding R3): without it a renderer showing "1" twice
+   * cannot tell a duplicate from two genuine one-mark children.
+   */
+  readonly observationId: string;
+  /** The printed question number this mark sits on, e.g. `1(c)(i)`. */
+  readonly printedNumber: string;
 }
 
 /** A stitched question unit as the renderer receives it. */
 export interface QuestionUnitView {
   readonly unitId: string;
+  readonly identity: "resolved" | "unresolved";
   readonly runId: string;
   readonly slot: PaperSlot;
   readonly fragments: readonly UnitFragmentView[];

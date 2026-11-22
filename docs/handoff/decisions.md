@@ -1264,3 +1264,22 @@ mark a correctly paired paper as suspicious for a local tagging difference.
 
 The status is a **derived** value: recomputed from committed pages, never incremented, so
 replaying or reordering the same input cannot change it.
+
+## 30. Gate 3c Round 2 owner decisions (2026-11-22) — ambiguous identity and totals
+
+### 30.1 Ambiguous printed question identity
+
+**Decision.** Preserve the verbatim printed identifier and its page/observation provenance. If the
+parent cannot be established — for example `1(i)` could be an alphabetic sub-part or a Roman child,
+or a bare `(a)` has no numeric parent — mark the identity as **unresolved**. Do not silently merge it
+with another unit, and do not use that unresolved identity to certify pairing. A unit may still be
+shown to the user and may still carry its printed mark; the uncertainty is attached to the unit and
+pairing remains unverified until resolved.
+
+### 30.2 Printed totals when choice scope is unknown
+
+**Decision.** Preserve every printed total with its source provenance. Compare it only when the
+covered question scope and choice rules are known and like-for-like. If choice rules are unknown,
+return `not_comparable` with an explicit `choice_rules_unknown` reason. Gate 3c does not infer or
+detect choice rules; the total must never be called verified or mismatch merely because a caller
+passed `false` for an unknown condition.

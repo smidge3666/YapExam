@@ -275,6 +275,7 @@ export const RunStateDocToken = defineDoc<RunStateDoc>({
  */
 export type UnitDoc = {
   readonly unitId: string;
+  readonly identity: "resolved" | "unresolved";
   readonly runId: string;
   readonly slot: PaperSlot;
   readonly fragments: {
@@ -282,8 +283,9 @@ export type UnitDoc = {
     readonly pageKey: string;
     readonly slot: PaperSlot;
     readonly pageNumber: number;
-    readonly box: BoxDoc;
-    readonly boxUnit: string;
+    readonly box: BoxDoc | null;
+    readonly boxUnit: string | null;
+    readonly sources: { blockIndex: number; printedNumber: string; box: BoxDoc }[];
     readonly pageHeightPt: number;
     readonly text: string | null;
   }[];
@@ -293,12 +295,16 @@ export type UnitDoc = {
     readonly label: string;
     readonly value: number | null;
     readonly pageKey: string;
+    readonly observationId: string;
+    readonly printedNumber: string;
   }[];
   readonly duplicateMarks: {
     readonly role: string;
     readonly label: string;
     readonly value: number | null;
     readonly pageKey: string;
+    readonly observationId: string;
+    readonly printedNumber: string;
   }[];
   readonly stimulusRefs: string[];
   readonly figureRefs: string[];
@@ -313,6 +319,7 @@ export const QuestionUnitDoc = defineDocFamily<UnitDoc, string>({
   family: true,
   initial: (seed: string): UnitDoc => ({
     unitId: String(seed),
+    identity: "unresolved",
     runId: "",
     slot: "question",
     fragments: [],
@@ -380,6 +387,18 @@ export type ManifestDoc = {
   readonly pairingCoverage: "complete" | "partial" | "none";
   /** Selected pages that did not commit, so the warning can name the missing evidence. */
   readonly pairingMissingPages: string[];
+  /**
+   * The printed-total comparison (contract §16c-bis, round 1 finding R4).
+   *
+   * Stored because it was previously computed only by tests: the helper existed, nothing called
+   * it, and a committed standalone total was dropped before it could be compared. `kind` carries
+   * `not_comparable` with its own reason, which is a real outcome and not a failure.
+   */
+  readonly totalsKind: "verified" | "mismatch" | "not_comparable" | "unknown";
+  readonly totalsReason: string | null;
+  readonly totalsDetected: number | null;
+  readonly printedTotals: { slot: PaperSlot; pageKey: string; observationId: string; label: string; value: number; sectionTag: string | null }[];
+  readonly unresolvedUnitIds: string[];
   readonly previous: string[];
 } & JsonObject;
 
@@ -399,6 +418,11 @@ export const AnalysisManifestDoc = defineDoc<ManifestDoc>({
     pairingReasons: [],
     pairingCoverage: "none",
     pairingMissingPages: [],
+    totalsKind: "unknown",
+    totalsReason: null,
+    totalsDetected: null,
+    printedTotals: [],
+    unresolvedUnitIds: [],
     previous: [],
   }),
   // Rewritten rarely (start, finish, range change) and always whole.

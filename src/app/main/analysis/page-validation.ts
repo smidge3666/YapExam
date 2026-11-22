@@ -157,7 +157,7 @@ export interface NormalisedPageContent {
 }
 
 /** Roman-numeral child marker at the end of a printed number: `1(c)(ii)`. */
-const ROMAN_CHILD = /\((?=[ivx])[ivx]+\)$/i;
+
 
 /**
  * Validate a parsed reply into normalised page content.
@@ -230,14 +230,8 @@ export function validateReply(
     const block = rawBlock as Record<string, unknown>;
 
     const number = block["number"];
-    if (typeof number !== "string" || number.trim().length === 0) {
-      return malformed(`Block ${index} had no printed question number.`);
-    }
-    // Romans group under their parent (spec §22 rule 9). A reply that emits a roman
-    // as an independent unit is structurally wrong, not merely unusual.
-    if (ROMAN_CHILD.test(number.trim())) {
-      return malformed(`Block ${number} was reported as an independent roman sub-part.`);
-    }
+    if (typeof number !== "string") return malformed(`Block ${index} had no printed number field.`);
+    // Preserve the printed label. The stitcher decides whether the identity and parent are known.
 
     const box = readBox(block["box"]);
     if (!box) return malformed(`Block ${number} had an unusable box.`);
@@ -312,7 +306,11 @@ export function validateReply(
       }
     }
 
-    normalisedBlocks.push({ number: number.trim(), box, children, observations, stimulusRefs, figureRefs });
+    if (!number.trim() && !observations.some(({ role }) => role === "maximum" ||
+      (options.slot === "question" && role === "question_allocation"))) {
+      return malformed(`Block ${index} had neither a printed identifier nor a standalone total observation.`);
+    }
+    normalisedBlocks.push({ number, box, children, observations, stimulusRefs, figureRefs });
   }
 
   const normalisedFigures: NormalisedFigure[] = [];

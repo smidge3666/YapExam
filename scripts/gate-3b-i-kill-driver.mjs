@@ -293,6 +293,7 @@ const stateExpr = `window.harness["analysis:state"]({ subjectId: "${SUBJECT}", s
 // pages this driver reports. `null` would mean "all 40", which is a different experiment.
 const startExpr = `window.harness["analysis:start"]({ subjectId: "${SUBJECT}", sessionId: "${SESSION}", questionPageRange: "${pageRange}", schemePageRange: "${pageRange}", questionPageCount: ${PAGE_COUNT}, schemePageCount: ${PAGE_COUNT} })`;
 const TOTAL_PAGES = pages.length * 2;
+const checkUnits = process.argv.includes("--check-units");
 
 try {
   await seed();
@@ -371,9 +372,33 @@ try {
   const second = await launch();
   const atReopen = received;
   const reopen = await second.evaluate(stateExpr);
+  if (checkUnits) await second.evaluate(`(() => {
+    window.gate3cEvents = [];
+    window.gate3cRemoved = 0;
+    window.harness.onAnalysisProgress((event) => window.gate3cEvents.push(event));
+    const unsubscribe = window.harness.onAnalysisProgress(() => window.gate3cRemoved++);
+    unsubscribe();
+  })()`);
   const resume = await second.evaluate(startExpr);
   await sleep(2000 + TOTAL_PAGES * 900);
   const after = await second.evaluate(stateExpr);
+  if (checkUnits) {
+    const ids = { subjectId: SUBJECT, sessionId: SESSION };
+    const unit = (unitId) => second.evaluate(`window.harness['analysis:unit'](${JSON.stringify({ ...ids, unitId })})`);
+    const found = await unit("1(a)");
+    const missing = await unit("99(a)");
+    const invalid = await unit("");
+    const { events, removed } = await second.evaluate(`({events: window.gate3cEvents, removed: window.gate3cRemoved})`);
+    if (!found?.ok || found.value?.unitId !== "1(a)" || found.value.runId !== resume?.value?.runId ||
+      found.value.fragments.length !== pages.length || found.value.marks.length !== 1 ||
+      missing?.ok !== true || missing.value !== null || invalid?.ok !== false || invalid.error?.code !== "E_INVALID") {
+      throw new Error("Gate 3c unit IPC did not return the expected current, absent and invalid results");
+    }
+    if (removed !== 0 || !events.some((event) => event.currentPageKey !== null) || events.at(-1)?.status !== "complete" ||
+      events.some((event, i) => event.runId !== resume?.value?.runId || event.sessionId !== SESSION || event.subjectId !== SUBJECT ||
+        (i > 0 && event.seq <= events[i - 1].seq))) throw new Error("Gate 3c progress or unsubscribe failed");
+    console.log(`Gate 3c: ${found.value.fragments.length} fragments, ${found.value.marks.length} mark, ${events.length} scoped progress events, ${removed} after unsubscribe; absent/invalid reads passed`);
+  }
   const newCalls = received - atReopen;
   second.child.kill("SIGKILL");
   second.close();

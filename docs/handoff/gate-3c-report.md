@@ -213,7 +213,52 @@ real-paper routing tests, not a footnote.
 
 ## 9. Recommendation
 
-**Implementation complete for Gate 3c; owner decides.** Two defects were found by this gate's own
-negative controls and fixed, the contract contradiction was resolved by the owner rather than by me,
-and every suite named in the prompt ran and passed. The honest gaps are §4's caller-supplied
-choice-flag, §8's unmeasured real-paper pairing, and the absence of UI by design.
+**Historical Round 1 recommendation (superseded).** The implementation reported completion at
+`2ee5a9c`. Independent review sent it back with five blockers; see
+[`review-gate-3c.md`](review-gate-3c.md). The counts above describe the Round 1 suite, not evidence
+that those five product paths worked.
+
+## 10. Round 2 handover checkpoint (not a gate pass)
+
+**State:** Uncommitted work on `2ee5a9c` (`main`); index clean. Reviewer files remain unstaged.
+**0 paid app-model calls.** No Gate 4 work, dependency changes, or CSP changes.
+
+The handover's standalone node typecheck reproduced **four** missing `currentPageKey` fields
+(exit 2). The runner now names the page it is about to join or admit, and publishes `null`
+between pages and at settlement. Start and Retry now share a finalizer that runs before the
+runner releases its claim; close drains both. Manifest ownership is checked inside the write
+commit. Unit reads do not update the progress verdict cache, and incomplete selected evidence
+cannot generate one-sided ID or unit drift claims.
+
+| Command | Interim observation |
+|---|---|
+| `npm run fixtures` in the disposable handover snapshot, then again in the working checkout | Exit 0; 133 KiB text and 73.9 MiB scan fixtures |
+| Focused tests (runner, pairing, product, unit, regressions, retry) in the handover snapshot | 81/81, 6 files, exit 0 before the finalizer and one-sided-drift refinements |
+| Focused pairing/product/unit/regressions after those refinements | 61/61, 4 files, exit 0 |
+| `npm test` and `npm test -- --fileParallelism=false` | 592/592 across 41 files in each mode, exit 0 |
+| `npm run typecheck` and `npm run build` | Both exit 0 |
+| `node scripts/smoke.mjs` | 22/22, exit 0 |
+| `npm run test:phase2` | 17/17, exit 0 with assets already present. The known first-clean-build failure was not retested in this checkpoint. |
+
+These are intermediate results, not the close-out matrix. The Round 2 focused regression suite
+now has **136/136** tests across six files. It proves: built handler registration/projection;
+selected-page filtering; unresolved IDs retained with provenance; source fragments retained when
+a safe union is rejected; conflicting mark scopes do not produce a mismatch; standalone totals are
+stored with provenance and are `choice_rules_unknown`; and repeated equal-valued criteria are not
+deduplicated. Full Start/Stop/Resume/Retry through close/reopen, actual preload unsubscribe, and
+built-app kill/resume remain outstanding and must be run before close-out.
+
+**Owner decisions pending before dependent changes:**
+
+1. When a printed ID is ambiguous (`1(i)` could be alphabetic or a Roman child; bare `(a)` has
+   no numeric parent), recommend preserving the verbatim ID and page/observation provenance,
+   grouping only where the parent is evidenced, and flagging unresolved evidence rather than
+   merging it or using it to certify pairing. This is not yet implemented.
+2. Choice rules are not available as structured source evidence. The WIP passes `false`, which
+   is not proof that all questions are compulsory. Recommend preserving printed totals and
+   returning `not_comparable` when the scope or choice rules are unknown, rather than building a
+   choice detector in this correction. This is not yet implemented.
+
+**Next after decisions:** record them in the decisions file, spec and contract before dependent
+code; close the remaining review cases with production-seam tests, rerun the matrix in a disposable
+snapshot, then commit only the Gate 3c changes. No close-out pointer was sent.

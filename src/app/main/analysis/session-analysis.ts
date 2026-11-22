@@ -32,7 +32,14 @@ import { BitmapBroker, type BitmapAcceptance, type PageBitmap } from "./bitmap-b
 import { computeStaleness, pageDocKey, pageKeyFor, parsePageKey } from "./run-manifest.js";
 import { isPageSelected } from "./page-range.js";
 import { stitchQuestionUnits, type QuestionUnit } from "./question-unit.js";
-import { driftForUnit, evaluatePairing, pairingEvidenceFrom, pairingNoteFor, slotEvidenceFrom } from "./pairing.js";
+import {
+  compareTotals,
+  detectedTotalFrom,
+  driftForUnit,
+  evaluatePairing,
+  pairingEvidenceFrom,
+  pairingNoteFor,
+} from "./pairing.js";
 import type { PairingCoverage, PairingReason, PairingResult, PairingStatus } from "@shared/pairing.js";
 import { retagPage } from "./retag.js";
 import type { ParsedSchema } from "./schema-parser.js";
@@ -270,9 +277,7 @@ export class SessionAnalysisService {
    * counter here, next to the run that owns it, is what makes a replayed push harmless rather
    * than a second state change.
    */
-  readonly #progressSeq = new Map<string, number>();
-  /** The last run id progress was published for, so a stale run cannot move the display. */
-  readonly #progressRun = new Map<string, string>();
+  readonly #progressSeq = new Map<string, { runId: string; seq: number }>();
 
   /**
    * The last pair verdict derived for each session, so a progress push can carry it.
@@ -282,7 +287,16 @@ export class SessionAnalysisService {
    * whose pair had already been compared would be actively misleading to a UI that only
    * listens to progress.
    */
-  readonly #pairingBySession = new Map<string, PairingResult>();
+  readonly #pairingByRun = new Map<string, { readonly runId: string; readonly pairing: PairingResult }>();
+
+  /**
+   * The run each session's runner was last started for.
+   *
+   * The runner's progress callback is synchronous, so it cannot await the manifest to ask which
+   * run is current. Recording the run at start gives the callback the same answer without an
+   * await, and `#publishProgress` still refuses anything that disagrees with it (round 1, R5).
+   */
+  readonly #liveRun = new Map<string, string>();
 
   /**
    * Publish one progress event, refusing a stale run and numbering the rest.
@@ -300,24 +314,46 @@ export class SessionAnalysisService {
     readonly subjectId: string;
     readonly sessionId: string;
     readonly progress: RunProgress;
-    readonly currentPageKey: string | null;
+    /** The run the session's manifest points at; an event for any other run is dropped. */
+    readonly currentRunId: string;
   }): void {
     const sink = this.#emitProgress;
     if (!sink) return;
 
-    const last = this.#progressRun.get(input.sessionKey);
-    if (last !== undefined && last !== input.progress.runId) {
-      // A NEW run legitimately starts its own sequence at 1; the stale case is a run that has
-      // already been superseded being published again, which the caller tells us apart by
-      // sending the run id it believes is current.
-      this.#progressSeq.delete(last);
-    }
-    this.#progressRun.set(input.sessionKey, input.progress.runId);
+    /**
+     * The run this session is currently on.
+     *
+     * **Round 1 finding R5.** Two defects were here, and they compounded:
+     *
+     * 1. `#pairingBySession` was keyed by session alone, so a verdict derived for run A was
+     *    still served after run B became current — a brand-new run with no committed evidence
+     *    inherited run A's `suspicious` in its very first progress event.
+     * 2. A superseded event was not dropped. Switching runs merely deleted the previous run's
+     *    sequence entry and adopted whatever run id arrived, so a late event from a finished run
+     *    could become "the current run" in the renderer.
+     *
+     * The current run is now recorded once, and anything else is refused outright. The pairing
+     * cache is keyed by session AND carries the run it describes, so a verdict can never be read
+     * against a different run.
+     */
+    /**
+     * The authority for "which run is current" is the **manifest**, not the last event seen.
+     *
+     * Comparing against the last announced run cannot distinguish a late event from a genuinely
+     * newer run — both differ from it — so that rule dropped a new run's first event and kept an
+     * old run's last one, which is the opposite of what a stale filter must do. The caller
+     * supplies the manifest's current run, so an event is published only when it belongs to the
+     * run the session is actually on (round 1 finding R5).
+     */
+    if (input.currentRunId !== input.progress.runId) return;
+    const last = this.#progressSeq.get(input.sessionKey);
+    const seq = (last?.runId === input.progress.runId ? last.seq : 0) + 1;
+    this.#progressSeq.set(input.sessionKey, { runId: input.progress.runId, seq });
 
-    const seq = (this.#progressSeq.get(input.progress.runId) ?? 0) + 1;
-    this.#progressSeq.set(input.progress.runId, seq);
-
-    const pairing = this.#pairingBySession.get(input.sessionKey);
+    // Only a verdict derived for THIS run is shown; anything else is `unknown`, which is the
+    // honest answer for a run with no committed evidence yet (owner §29.2).
+    const cached = this.#pairingByRun.get(input.sessionKey);
+    const pairing = cached && cached.runId === input.progress.runId ? cached.pairing : null;
     sink({
       subjectId: input.subjectId,
       sessionId: input.sessionId,
@@ -328,7 +364,7 @@ export class SessionAnalysisService {
       pagesTotal: input.progress.pagesTotal,
       pagesFailed: input.progress.pagesFailed,
       modelCalls: input.progress.modelCalls,
-      currentPageKey: input.currentPageKey,
+      currentPageKey: input.progress.currentPageKey,
       pairing: pairing?.status ?? "unknown",
       pairingReasons: pairing ? [...pairing.reasons] : [],
       pairingCoverage: pairing?.coverage ?? "none",
@@ -583,9 +619,11 @@ export class SessionAnalysisService {
               subjectId: input.subjectId,
               sessionId: input.sessionId,
               progress,
-              currentPageKey: null,
+              // The run this runner was started for; an event for anything else is superseded.
+              currentRunId: this.#liveRun.get(key) ?? "",
             });
           },
+          onSettled: (progress) => this.#derivePairingAfterRun(input.subjectId, input.sessionId, progress),
         }),
         broker,
         selected: new Set<string>(),
@@ -679,6 +717,8 @@ export class SessionAnalysisService {
       unregisterPageTaskDeps(String(extras.conversationId));
 
       this.#sessions.delete(key);
+      this.#liveRun.delete(key);
+      this.#pairingByRun.delete(key);
       log.info("analysis.harness.close", "Session analysis harness closed", { subjectId, sessionId });
     })();
 
@@ -724,6 +764,9 @@ export class SessionAnalysisService {
       // half-deleted analysed session from happening.
       await this.#guard.closeForDeletion(subjectId, sessionId, context);
       this.#sessions.delete(key);
+      this.#liveRun.delete(key);
+      this.#pairingByRun.delete(key);
+      this.#progressSeq.delete(key);
     })();
 
     if (extras) extras.shutdown = shutdown;
@@ -1080,57 +1123,29 @@ export class SessionAnalysisService {
     } finally {
       release();
     }
-    // `runner.start` has already mutated the session synchronously by the time it returns its
-    // promise, so the admission is safely released and the caller awaits the run itself.
-    //
-    // Pairing is derived when the run SETTLES, not when it starts: the verdict is a statement
-    // about committed evidence, so computing it earlier would publish a status for pages that
-    // had not run yet. The `.then` never rejects — a derivation fault must not turn a finished
-    // run into a failed one, and it is logged where it happens.
-    void started.then(
-      () => this.#derivePairingAfterRun(input.subjectId, input.sessionId),
-      () => this.#derivePairingAfterRun(input.subjectId, input.sessionId),
-    );
     return started;
   }
 
-  /**
-   * Derive and publish the pair verdict once a run has settled.
-   *
-   * Best-effort by design: the run has already produced its pages, and a comparison problem must
-   * not retroactively fail work that succeeded. A failure here is a log line plus the fault
-   * notification, never a throw into the runner.
-   */
-  async #derivePairingAfterRun(subjectId: string, sessionId: string): Promise<void> {
+  /** Finalize while the runner still owns its claim and shutdown still waits. */
+  async #derivePairingAfterRun(subjectId: string, sessionId: string, progress: RunProgress): Promise<void> {
+    const sessionKey = this.#key(subjectId, sessionId);
+    const { runId } = progress;
     try {
-      const { pairing } = await this.deriveUnitsAndPairing(subjectId, sessionId);
-      const session = this.#sessions.get(this.#key(subjectId, sessionId));
-      if (!session) return;
-      const run = await session.harness.snapshot(RunStateDocToken, session.conversationId, this.#context);
-      if (!run) return;
-      // Publish the verdict with the run's final counters, so a UI that only listens to
-      // progress still learns the result without a second round trip. The pairing fields are
-      // filled by the caller's projection, because `ProgressEvent` keeps them out of the
-      // service's own state.
-      this.#publishProgress({
-        sessionKey: this.#key(subjectId, sessionId),
-        subjectId,
-        sessionId,
-        progress: {
-          runId: run.runId,
-          pagesTotal: run.pagesTotal,
-          pagesDone: run.pagesDone,
-          pagesFailed: run.pagesFailed,
-          modelCalls: run.modelCalls,
-          status: run.status,
-        },
-        currentPageKey: null,
-      });
+      if (this.#liveRun.get(sessionKey) !== runId) return;
+      await this.deriveUnitsAndPairing(subjectId, sessionId, { expectedRunId: runId });
     } catch (error) {
+      // Rule 14: an error is BOTH a log line and a user notification. Round 1 noted this branch
+      // logged only, so a derivation fault was invisible to the user.
       log.error("analysis.pairing.derive", "Could not derive pairing after the run", error, {
         subjectId,
         sessionId,
+        runId,
       });
+      this.#notify?.(
+        "Analysis comparison incomplete",
+        "The pages were analysed, but the question paper and scheme could not be compared. The session is still usable.",
+        "warning",
+      );
     }
   }
 
@@ -1152,6 +1167,11 @@ export class SessionAnalysisService {
     readonly context?: Context;
   }, session: SessionExtras): Promise<RunProgress> {
     this.#assertStillAdmitting(input.subjectId, input.sessionId);
+    // Record which run this session is now on, so the runner's progress events can be filtered
+    // against it without the callback awaiting the manifest (round 1, R5).
+    const key = this.#key(input.subjectId, input.sessionId);
+    this.#liveRun.set(key, input.runId);
+    this.#pairingByRun.delete(key);
     session.pageRanges = { question: input.pageRanges.question, scheme: input.pageRanges.scheme };
     session.selected = new Set([
       ...input.questionPages.map((pageNumber) => pageKeyFor("question", pageNumber)),
@@ -1320,7 +1340,6 @@ export class SessionAnalysisService {
     } finally {
       release();
     }
-    // Now outside the reservation: the run's own lifetime is the runner's business.
     return running;
   }
 
@@ -1406,12 +1425,16 @@ export class SessionAnalysisService {
     // both in place at this point.
     this.#resumeIfPaused(input.subjectId, input.sessionId);
 
+    const runId = currentRunId ?? input.runId;
+    const key = this.#key(input.subjectId, input.sessionId);
+    this.#liveRun.set(key, runId);
+    this.#pairingByRun.delete(key);
     const running = claim.begin(
       {
         subjectId: input.subjectId,
         sessionId: input.sessionId,
         conversationId: session.conversationId,
-        runId: currentRunId ?? input.runId,
+        runId,
         questionPages: questionPages as number[],
         schemePages: schemePages as number[],
         fingerprint: {
@@ -1656,58 +1679,81 @@ export class SessionAnalysisService {
   async deriveUnitsAndPairing(
     subjectId: string,
     sessionId: string,
+    /**
+     * Suppress the user-facing side effects of a derivation.
+     *
+     * A **read** re-derives so it can never serve a stale unit, but a read must not repeat the
+     * notification and warning that finalising a run already emitted — round 1 noted `readUnit`
+     * wrote the whole derivation and re-raised the warning on every call, so opening one unit
+     * several times spammed the user. Reads pass `{ quiet: true }`.
+     */
+    options?: { readonly quiet?: boolean; readonly expectedRunId?: string },
     context: Context = this.#context,
-  ): Promise<{ units: readonly QuestionUnit[]; pairing: PairingResult }> {
+  ): Promise<{ units: readonly QuestionUnit[]; pairing: PairingResult; persisted: boolean }> {
     const session = await this.#requireOpen(subjectId, sessionId, context);
     const manifest = await session.harness.snapshot(AnalysisManifestDoc, context);
     const runId = manifest?.runId ?? null;
 
-    if (!runId) {
+    if (!runId || (options?.expectedRunId !== undefined && options.expectedRunId !== runId)) {
       // Nothing analysed: `unknown` is the contract's answer, and there are no units to stitch.
       const empty = evaluatePairing(
         pairingEvidenceFrom({ pages: [], selectedPageKeys: { question: [], scheme: [] } }),
       );
-      return { units: [], pairing: empty };
+      return { units: [], pairing: empty, persisted: false };
     }
 
     // Every committed page of THIS run. Prior runs are deliberately not mixed in: a unit is a
     // statement about one analysis, and combining runs would let an old page's mark survive a
     // new analysis that superseded it.
+    const runPageKeys = await this.#runPageKeys(session, runId, context);
+    const selected = this.#selectedPageKeysFrom(manifest, runPageKeys);
     const pages: PageAnalysis[] = [];
-    for (const pageKey of await this.#runPageKeys(session, runId, context)) {
+    for (const pageKey of new Set([...selected.question, ...selected.scheme])) {
       const page = await this.readPage(subjectId, sessionId, pageKey, context);
-      if (page && page.runId === runId) pages.push(page);
+      if (page?.runId === runId) pages.push(page);
     }
-
-    // The selection, from the manifest's recorded ranges. A page outside it is excluded before
-    // any comparison happens (owner §29.5), which is what stops an out-of-scope disagreement
-    // from appearing in a result the user cannot act on.
-    const selected = this.#selectedPageKeysFrom(manifest, pages);
 
     const units = stitchQuestionUnits({ runId, pages });
 
-    const evidence = pairingEvidenceFrom({ pages, selectedPageKeys: selected });
+    const evidence = pairingEvidenceFrom({ pages, selectedPageKeys: selected, questionRangeIsAll: manifest?.pageRanges.question === null });
     const pairing = evaluatePairing(evidence);
-    // Remember it, so a progress push carries the real verdict rather than a placeholder.
-    this.#pairingBySession.set(this.#key(subjectId, sessionId), pairing);
 
-    // Per-unit drift: computed here rather than in the stitcher, because the stitcher is
-    // deliberately not allowed to see the other slot (owner §21.2).
-    const question = slotEvidenceFrom(pages, "question");
-    const scheme = slotEvidenceFrom(pages, "scheme");
+    // Gate 3c has no structured proof of printed scope or choice rules (decisions §30.2).
+    const printedTotals = [...evidence.question.printedTotals, ...evidence.scheme.printedTotals];
+    const detectedTotal = detectedTotalFrom(evidence.scheme);
+    const totals = compareTotals({
+      detected: detectedTotal, printed: printedTotals[0] ?? null, printedSlot: printedTotals[0]?.slot ?? null,
+      coverage: pairing.coverage, choiceRules: "unknown",
+      detectedQuestionIds: evidence.scheme.questionIds, printedQuestionIds: null,
+    });
     const withDrift = units.map((unit) => ({
       ...unit,
-      drift: driftForUnit({ questionId: unit.unitId, question, scheme }),
+      drift: driftForUnit({ questionId: unit.unitId, question: evidence.question, scheme: evidence.scheme, coverage: pairing.coverage }),
     }));
+
+    /**
+     * A **quiet** derivation (a read) does not write at all.
+     *
+     * Round 1, R5: `readUnit` re-ran the whole derivation including the manifest write, so
+     * opening a unit rewrote state that the completed run owns, and a read racing a live run
+     * could overwrite the verdict the run had just finalised. Reads therefore compute and return
+     * without persisting; only finalisation writes.
+     */
+    if (options?.quiet === true) {
+      return { units: withDrift, pairing, persisted: false };
+    }
 
     // Persist the derived units (run-scoped, so a re-run cannot overwrite the previous run's
     // evidence) and the manifest projection, in one commit.
-    await session.harness.commit(async (tx) => {
+    const persisted = await session.harness.commit(async (tx) => {
+      const target = await tx.doc(AnalysisManifestDoc);
+      if (target.runId !== runId) return false;
       for (const unit of withDrift) {
         // The seed is the unit's own identity, exactly as the other family documents are
         // addressed (the page family is seeded with its `pageKey`).
         const doc = await tx.doc(QuestionUnitDoc, unitDocKey(runId, unit.slot, unit.unitId), unit.unitId);
         doc.unitId = unit.unitId;
+        doc.identity = unit.identity;
         doc.runId = runId;
         doc.slot = unit.slot;
         doc.fragments = unit.fragments.map((fragment) => ({
@@ -1715,7 +1761,8 @@ export class SessionAnalysisService {
           pageKey: fragment.pageKey,
           slot: fragment.slot,
           pageNumber: fragment.pageNumber,
-          box: { ...fragment.box },
+          box: fragment.box ? { ...fragment.box } : null,
+          sources: fragment.sources.map((source) => ({ ...source, box: { ...source.box } })),
           boxUnit: fragment.boxUnit,
           pageHeightPt: fragment.pageHeightPt,
           // `undefined` is not JSON. The stitcher's field is optional-shaped (`text?: string`
@@ -1732,12 +1779,19 @@ export class SessionAnalysisService {
         doc.drift = unit.drift.map((flag) => ({ kind: flag.kind, detail: flag.detail }));
       }
 
-      const target = await tx.doc(AnalysisManifestDoc);
+      target.totalsKind = totals.kind;
+      target.totalsReason = totals.kind === "not_comparable" ? totals.reason : null;
+      target.totalsDetected = totals.evidence.detected;
+      target.printedTotals = printedTotals.map((total) => ({ ...total }));
+      target.unresolvedUnitIds = [...pairing.unresolvedUnitIds];
       target.pairing = pairing.status;
       target.pairingReasons = [...pairing.reasons];
       target.pairingCoverage = pairing.coverage;
       target.pairingMissingPages = [...pairing.missingPageKeys];
+      return true;
     }, context);
+    if (!persisted) return { units: withDrift, pairing, persisted: false };
+    this.#pairingByRun.set(this.#key(subjectId, sessionId), { runId, pairing });
 
     // A mismatch is a **non-blocking notification** (contract §16c): the session stays usable.
     // A partial run says so, because the status alone would overstate the evidence (§29.3).
@@ -1751,6 +1805,7 @@ export class SessionAnalysisService {
           subjectId,
           sessionId,
         });
+        this.#notify?.("Pairing summary not updated", "The comparison was saved, but the session summary could not be updated.", "warning");
       });
     }
 
@@ -1781,7 +1836,11 @@ export class SessionAnalysisService {
       });
     }
 
-    return { units: withDrift, pairing };
+    if (pairing.unresolvedUnitIds.length) {
+      this.#notify?.("Unresolved question identifiers", `${pairing.unresolvedUnitIds.length} printed identifier(s) could not be linked to a question. Their marks and source pages were kept.`, "warning");
+      log.warn("analysis.pairing.unresolved", "Printed identifiers need review", { subjectId, sessionId, runId, count: pairing.unresolvedUnitIds.length });
+    }
+    return { units: withDrift, pairing, persisted: true };
   }
 
   /**
@@ -1800,23 +1859,26 @@ export class SessionAnalysisService {
   /**
    * The selected page keys for each slot.
    *
-   * Derived from the manifest's recorded ranges against the run's own pages, so a page the user
-   * removed from the selection is excluded even if it was committed by an earlier, wider run
-   * (owner §29.5). When no range was ever recorded the whole run is the selection, which is what
-   * "default: all pages" means (§16f).
+   * **The denominator is the RUN's recorded page set, never the pages that happen to be
+   * readable.** Round 1 finding R2: this derived it from the page documents it could load, so a
+   * selected page that was never attempted simply vanished — a stopped run with `q:01, s:01,
+   * s:02` recorded and only two pages committed reported `paired / complete` with nothing
+   * missing, and the never-analysed page was certified as agreeing. Coverage must be measured
+   * against what the run was ASKED to do (owner §29.2), which only `RunState.pageKeys` records.
+   *
+   * A narrower recorded range then removes the pages outside it, so a page the user dropped from
+   * the selection is excluded even if an earlier, wider run committed it (owner §29.5). When no
+   * range was ever recorded the whole run is the selection — "default: all pages" (§16f).
    */
   #selectedPageKeysFrom(
     manifest: { readonly pageRanges: { readonly question: string | null; readonly scheme: string | null } } | undefined,
-    pages: readonly PageAnalysis[],
+    runPageKeys: readonly string[],
   ): { question: readonly string[]; scheme: readonly string[] } {
     const inRun = (slot: PaperSlot): string[] =>
-      pages
-        .filter((page) => page.slot === slot)
-        .map((page) => page.pageKey)
+      runPageKeys
+        .filter((pageKey) => parsePageKey(pageKey)?.slot === slot)
         .sort();
 
-    // The run only holds committed pages here, so the baseline is every page it produced in
-    // that slot; a narrower recorded range then removes the ones outside it.
     const base = { question: inRun("question"), scheme: inRun("scheme") };
     const ranges = manifest?.pageRanges;
     if (!ranges) return base;
@@ -1848,7 +1910,9 @@ export class SessionAnalysisService {
     // Derived on read rather than served from the stored document, so a unit can never be
     // stale relative to the committed pages it describes. The stored document exists so the
     // pairing evidence survives a run; the read path recomputes for correctness.
-    const { units } = await this.deriveUnitsAndPairing(subjectId, sessionId, context);
+    // A read: re-derive for correctness, but quietly — no repeated toast, no repeated warning,
+    // and no rewrite of the manifest a completed run owns (round 1, R5).
+    const { units } = await this.deriveUnitsAndPairing(subjectId, sessionId, { quiet: true }, context);
     return units.find((unit) => unit.unitId === unitId) ?? null;
   }
 
@@ -1956,23 +2020,28 @@ export class SessionAnalysisService {
    * Deliberately drives the SAME `#publishProgress` the runner's `onProgress` uses, so a test
    * of sequencing, filtering or teardown exercises the shipped path rather than a copy of it.
    */
-  async publishProgressForTest(subjectId: string, sessionId: string): Promise<void> {
+  async publishProgressForTest(subjectId: string, sessionId: string, runId?: string): Promise<void> {
     const session = await this.#requireOpen(subjectId, sessionId, this.#context);
     const run = await session.harness.snapshot(RunStateDocToken, session.conversationId, this.#context);
     if (!run) return;
+    // The manifest decides which run is current, exactly as the shipped path does.
+    const manifest = await session.harness.snapshot(AnalysisManifestDoc, this.#context);
     this.#publishProgress({
       sessionKey: this.#key(subjectId, sessionId),
       subjectId,
       sessionId,
       progress: {
-        runId: run.runId,
+        // `runId` may name an OLDER run, which is how a superseded event is exercised: the
+        // publish path must refuse it rather than adopt it as the current run (R5).
+        runId: runId ?? run.runId,
         pagesTotal: run.pagesTotal,
         pagesDone: run.pagesDone,
         pagesFailed: run.pagesFailed,
         modelCalls: run.modelCalls,
         status: run.status,
+        currentPageKey: null,
       },
-      currentPageKey: null,
+      currentRunId: manifest?.runId ?? run.runId,
     });
   }
 

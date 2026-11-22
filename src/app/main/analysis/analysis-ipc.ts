@@ -30,6 +30,7 @@ import { loadSchemaResult, resolveSectionTag } from "./schema-parser.js";
 import { parsePageRange } from "./page-range.js";
 import { trustedPageCount } from "./pdf-page-count.js";
 import { newRunId } from "./run-manifest.js";
+import type { QuestionUnit } from "./question-unit.js";
 import type { PageLogEvent, PageTaskDeps } from "./page-task.js";
 import { log } from "../logger.js";
 import type { AppPaths } from "../paths.js";
@@ -425,6 +426,42 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
     return sessionService.readPage(subjectId, sessionId, pageKey);
   });
 
+  /**
+   * One stitched question unit (contract §2.4, §9.5).
+   *
+   * **Round 1 finding R1: this handler did not exist.** The channel was in the TypeScript union
+   * and in `INVOKABLE_CHANNELS`, and `MAX_UNIT_ID_CHARS` was declared and unused, but no runtime
+   * handler was registered — so the built renderer got "No handler registered for
+   * 'analysis:unit'". Nothing caught it because the test called `service.readUnit` directly and a
+   * type-level union proves nothing about a registration. The test now invokes the real channel.
+   */
+  handle("analysis:unit", async (request) => {
+    const { subjectId, sessionId, unitId } = request ?? {};
+    if (!isId(subjectId) || !isId(sessionId)) throw appError(E.INVALID, "Invalid session identity.");
+    // Runtime validation of the wire shape, before the id is used as a document key. The check
+    // deliberately does NOT try to parse a question identity: that is paper wording (spec §22
+    // rules 3–4). It only refuses a value that could not be a key at all.
+    if (typeof unitId !== "string" || unitId.length === 0 || unitId.length > MAX_UNIT_ID_CHARS) {
+      log.warn("analysis.invalid_request", "Unit request failed validation", {
+        subjectId: typeof subjectId === "string" ? subjectId : "?",
+        reason: "unitId",
+      });
+      throw appError(E.INVALID, "The question unit id is not valid.");
+    }
+    if (/[\u0000-\u001f\u007f]/u.test(unitId)) {
+      log.warn("analysis.invalid_request", "Unit request contained control characters", {
+        subjectId: typeof subjectId === "string" ? subjectId : "?",
+        reason: "unitId",
+      });
+      throw appError(E.INVALID, "The question unit id is not valid.");
+    }
+    await sessionService.ensureOpenForRead(subjectId, sessionId);
+    const unit = await sessionService.readUnit(subjectId, sessionId, unitId);
+    // Project onto the declared wire fields (contract §9.5). A `readonly` TypeScript type is not a
+    // runtime filter, so a field added to the service's unit cannot reach the sandbox by accident.
+    return unit === null ? null : projectUnitView(unit);
+  });
+
   handle("analysis:submitBitmap", async (request, window) => {
     // The submitted payload is re-checked here: a declared digest, a bounded size, a real
     // ArrayBuffer and a well-formed page key. The shared type is a contract, not a check.
@@ -678,4 +715,56 @@ function isPageCount(value: unknown): boolean {
 
 function isPositiveInt(value: unknown, min: number, max: number): boolean {
   return typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;
+}
+
+/**
+ * Project the service's unit onto exactly the wire fields `QuestionUnitView` declares.
+ *
+ * **Round 1 finding R1** also noted the response had no projection, so "the renderer receives
+ * these fields" was true only by structural coincidence. Naming every field here means a field
+ * added to the service's unit (an internal address, a future storage detail) cannot reach the
+ * sandbox just because the objects happen to be assignable.
+ */
+function projectBox({ unit, x, y, width, height }: import("@shared/analysis.js").Box) {
+  return { unit, x, y, width, height };
+}
+
+function projectUnitView(unit: QuestionUnit): import("@shared/question-unit.js").QuestionUnitView {
+  return {
+    unitId: unit.unitId,
+    identity: unit.identity,
+    runId: unit.runId,
+    slot: unit.slot,
+    fragments: unit.fragments.map((fragment) => ({
+      pageAddress: fragment.pageAddress,
+      pageKey: fragment.pageKey,
+      slot: fragment.slot,
+      pageNumber: fragment.pageNumber,
+      box: fragment.box ? projectBox(fragment.box) : null,
+      sources: fragment.sources.map(({ blockIndex, printedNumber, box }) => ({ blockIndex, printedNumber, box: projectBox(box) })),
+      pageHeightPt: fragment.pageHeightPt,
+      text: fragment.text,
+    })),
+    romanChildren: [...unit.romanChildren],
+    marks: unit.marks.map((mark) => ({
+      role: mark.role,
+      label: mark.label,
+      value: mark.value,
+      pageKey: mark.pageKey,
+      observationId: mark.observationId,
+      printedNumber: mark.printedNumber,
+    })),
+    duplicateMarks: unit.duplicateMarks.map((mark) => ({
+      role: mark.role,
+      label: mark.label,
+      value: mark.value,
+      pageKey: mark.pageKey,
+      observationId: mark.observationId,
+      printedNumber: mark.printedNumber,
+    })),
+    stimulusRefs: [...unit.stimulusRefs],
+    figureRefs: [...unit.figureRefs],
+    sectionTag: unit.sectionTag,
+    drift: unit.drift.map((flag) => ({ kind: flag.kind, detail: flag.detail })),
+  };
 }

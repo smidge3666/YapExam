@@ -37,8 +37,7 @@ A box encloses the sub-part's question text and its **own** diagrams. It exclude
 printed answer/writing lines. A marks label that appears below answer lines may
 remain **outside** the box; report it as mark metadata instead.
 
-Roman-numeral children (i), (ii) group under their parent (a)/(b)/(c); report them
-as children, not as independent questions.
+Group Roman-numeral children under their parent when the printed evidence establishes it. If only a child label is printed, report it verbatim; never supply a missing parent. If separate printed children carry distinct mark allocations, preserve each numbered fragment and its own observations so the app can group them without losing marks.
 
 ## Output
 
@@ -85,7 +84,7 @@ total, report the criteria and **do not invent** a maximum.
 
 ### Field rules
 
-- `number`, `box`, `transcript` and `confidence` are always required.
+- `number`, `box`, `transcript` and `confidence` are always required. For a standalone printed paper or section total, use `number: ""`, the total label's box, and its printed mark observation (`maximum`). Do not use an empty number for furniture.
 - `children`, `stimulusRefs`, `figureRefs` and `marks` may be omitted when empty;
   omit `marks` rather than sending an empty observation list.
 - A `label` is the printed text exactly as it appears, including brackets.

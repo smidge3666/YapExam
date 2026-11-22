@@ -29,7 +29,7 @@ const SUBJECT = "c".repeat(32);
 const SESSION = "d".repeat(32);
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
 
-function reply(): string {
+function reply(role: "question_allocation" | "maximum" = "maximum"): string {
   return JSON.stringify({
     sectionHeading: "BAHAGIAN A",
     confidence: 0.9,
@@ -41,7 +41,7 @@ function reply(): string {
         children: [],
         stimulusRefs: [],
         figureRefs: [],
-        observations: [{ role: "maximum", label: "[2 markah]", value: 2 }],
+        observations: [{ role, label: "[2 markah]", value: 2 }],
       },
     ],
     figures: [],
@@ -80,7 +80,7 @@ function sha256(bytes: Buffer): string {
  * `openedForRead` reproduces the reviewer's case: the session was opened through the READ path
  * first, which installs dependencies that throw if a page call is ever attempted.
  */
-async function setup(options?: { readonly openedForRead?: boolean }) {
+async function setup(options?: { readonly openedForRead?: boolean; readonly respond?: (slot: string, page: number) => string }) {
   const root = await mkdtemp(join(tmpdir(), "spm-3bi-retry-"));
   const paths = appPaths(root);
   const dir = join(paths.subjectsDir, SUBJECT, "sessions", SESSION);
@@ -157,8 +157,8 @@ async function setup(options?: { readonly openedForRead?: boolean }) {
     }),
     // The counters the assertions read.
     caller: createFakeModelCaller((input) => {
-      calls.push(String(input));
-      return { text: failing ? "" : reply() };
+      calls.push(`${input.slot}:${input.pageNumber}`);
+      return { text: options?.respond ? options.respond(input.slot, input.pageNumber) : failing ? "" : reply() };
     }),
     resolveSectionTag: async () => "A",
     logEvent: () => {},
@@ -194,6 +194,7 @@ async function setup(options?: { readonly openedForRead?: boolean }) {
   const startRun = async (input: {
     readonly runId: string;
     readonly questionPages: readonly number[];
+    readonly schemePages?: readonly number[];
     readonly questionRange: string | null;
     readonly schemeRange?: string | null;
   }) => {
@@ -206,7 +207,7 @@ async function setup(options?: { readonly openedForRead?: boolean }) {
       sessionId: SESSION,
       runId: input.runId,
       questionPages: input.questionPages,
-      schemePages: [],
+      schemePages: input.schemePages ?? [],
       questionSha256,
       schemeSha256,
       pageRanges: { question: input.questionRange, scheme: input.schemeRange ?? null },
@@ -245,6 +246,37 @@ async function setup(options?: { readonly openedForRead?: boolean }) {
 }
 
 const SUBJECT_TEST_TIMEOUT = 30_000;
+
+it("settles Stop, resumes only pending pages after reopen, and finalizes a repair in the same run", async () => {
+  let repair = false;
+  const f = await setup({ respond: (slot, page) => slot === "scheme" && page === 2 && !repair ? "" :
+    reply(slot === "question" ? "question_allocation" : "maximum") });
+  const input = { runId: "gate-3c-lifecycle", questionPages: [1, 2], schemePages: [1, 2], questionRange: "1-2", schemeRange: "1-2" };
+  try {
+    let stopOnce = true;
+    f.service.setProgressSink((event) => {
+      if (stopOnce && event.pagesDone === 1) { stopOnce = false; f.service.stop(SUBJECT, SESSION); }
+    });
+    await f.openForWork();
+    expect(await f.startRun(input)).toMatchObject({ status: "stopped", pagesDone: 1 });
+    expect(f.calls).toEqual(["question:1"]);
+    await f.service.close(SUBJECT, SESSION);
+    await f.service.ensureOpenForRead(SUBJECT, SESSION);
+    expect((await f.service.readUnit(SUBJECT, SESSION, "1(a)"))?.fragments).toHaveLength(1);
+    expect(f.calls).toHaveLength(1);
+    await f.openForWork();
+    expect(await f.startRun(input)).toMatchObject({ status: "complete_with_failures", pagesDone: 4, pagesFailed: 1 });
+    expect(f.calls).toEqual(["question:1", "question:2", "scheme:1", "scheme:2"]);
+    const harness = await f.service.harnessForTest(SUBJECT, SESSION);
+    expect(await harness.snapshot(AnalysisManifestDoc, ctx)).toMatchObject({ pairing: "unknown", pairingMissingPages: ["s:02"] });
+    repair = true;
+    expect(await f.service.retryPage({ subjectId: SUBJECT, sessionId: SESSION, pageKey: "s:02", runId: "unused-new-id" }))
+      .toMatchObject({ runId: input.runId, status: "complete", pagesFailed: 0 });
+    expect(f.calls).toEqual(["question:1", "question:2", "scheme:1", "scheme:2", "scheme:2"]);
+    expect(await harness.snapshot(AnalysisManifestDoc, ctx)).toMatchObject({ pairing: "paired", pairingMissingPages: [] });
+    expect((await f.service.readUnit(SUBJECT, SESSION, "1(a)"))?.fragments).toHaveLength(2);
+  } finally { await f.close(); }
+}, SUBJECT_TEST_TIMEOUT);
 
 describe("retry after a read-only reopen (review round 4, finding 2)", () => {
   it("repairs the failed page only, through the service the handler calls", async () => {

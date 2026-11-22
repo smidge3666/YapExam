@@ -66,6 +66,14 @@ export interface RunProgress {
   readonly pagesFailed: number;
   readonly modelCalls: number;
   readonly status: AnalysisStatus;
+  /**
+   * The page being worked on right now, or `null` between pages and at the end.
+   *
+   * Round 1 noted the shipped publishers always sent `null`, so the field could not tell a
+   * renderer which page was in flight. The runner knows the answer — it is the page it is
+   * admitting — so it reports it rather than leaving the consumer to guess.
+   */
+  readonly currentPageKey: string | null;
 }
 
 export interface AnalysisRunnerOptions {
@@ -73,6 +81,7 @@ export interface AnalysisRunnerOptions {
   readonly harness: Harness;
   /** Pushed to the renderer as `analysis:progress` (Gate 3c owns the channel). */
   readonly onProgress?: (progress: RunProgress) => void;
+  readonly onSettled?: (progress: RunProgress) => Promise<void>;
 }
 
 /**
@@ -155,7 +164,11 @@ export class AnalysisRunner {
     input: StartRunInput,
     deps: PageTaskDeps,
   ): Promise<RunProgress> {
-    const work = this.#run(input, deps);
+    const work = this.#run(input, deps).then(async (progress) => {
+      await this.options.onSettled?.(progress);
+      this.#publish(progress);
+      return progress;
+    });
     active.done = work.then(
       () => undefined,
       () => undefined,
@@ -270,6 +283,9 @@ export class AnalysisRunner {
 
       // A persisted task for this page that already settled must be joined, not re-created:
       // re-creating it would re-pay for a reply the run already has.
+      const progress = await this.#readProgress(harness, input, page.pageKey);
+      if (this.#active?.stop) { stopped = true; break; }
+      this.#publish(progress);
       const joined = await this.#joinLiveTask(harness, input, page, context);
       if (joined) {
         await this.#persistProgress(harness, input);
@@ -508,7 +524,7 @@ export class AnalysisRunner {
    *
    * `modelCalls` sums the attempts, which is what the endpoint would have charged.
    */
-  async #readProgress(harness: Harness, input: StartRunInput): Promise<RunProgress> {
+  async #readProgress(harness: Harness, input: StartRunInput, currentPageKey: string | null = null): Promise<RunProgress> {
     const run = await harness.snapshot(RunStateDocToken, input.conversationId, input.context);
     const totals = await this.#deriveTotals(harness, input);
     return {
@@ -518,6 +534,7 @@ export class AnalysisRunner {
       pagesFailed: totals.pagesFailed,
       modelCalls: totals.modelCalls,
       status: run?.status ?? "running",
+      currentPageKey,
     };
   }
 
@@ -613,8 +630,8 @@ export class AnalysisRunner {
       pagesFailed: totals.pagesFailed,
       modelCalls: totals.modelCalls,
       status,
+      currentPageKey: null,
     };
-    this.#publish(final);
     return final;
   }
 

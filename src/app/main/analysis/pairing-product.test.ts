@@ -365,9 +365,11 @@ describe("gate 3c — real SQLite close and reopen", () => {
     await seed(service, [
       pageDoc({ slot: "question", pageNumber: 2, blocks: [{ number: "1(c)(i)", role: "question_allocation", value: 1 }] }),
       pageDoc({ slot: "question", pageNumber: 3, blocks: [{ number: "1(c)(ii)", role: "question_allocation", value: 1 }] }),
-      // The scheme prints 1(c)'s own maximum; the two roman children allocate 1 each, so a
-      // disagreement here would be genuine. Printing 1 keeps the fixture about stitching.
-      pageDoc({ slot: "scheme", pageNumber: 2, blocks: [{ number: "1(c)", role: "maximum", value: 1 }] }),
+      // The two roman children allocate 1 each, so 1(c) is worth 2. The scheme prints that
+      // parent maximum, so the pair agrees — and the sum, not the first child, is what makes
+      // them agree (round 1 finding R3: this fixture previously gave the scheme 1 and masked
+      // the loss of a child's mark).
+      pageDoc({ slot: "scheme", pageNumber: 2, blocks: [{ number: "1(c)", role: "maximum", value: 2 }] }),
     ]);
 
     const before = await service.deriveUnitsAndPairing(SUBJECT, SESSION);

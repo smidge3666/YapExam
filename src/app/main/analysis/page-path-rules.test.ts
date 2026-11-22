@@ -240,13 +240,13 @@ describe("reply validation (contract §5)", () => {
     expect(result.ok).toBe(false);
   });
 
-  it("rejects an independent roman sub-part", () => {
+  it.each(["1(c)(ii)", "1(i)", "(a)", ""])("preserves printed identifier/total %j for local derivation", (number) => {
     const result = validateReply(
-      { ...valid, blocks: [{ ...valid.blocks[0], number: "1(c)(ii)" }] },
+      { ...valid, blocks: [{ ...valid.blocks[0], number }] },
       { pageKey: "s:01", slot: "scheme" },
     );
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.issue.message).toContain("roman");
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.value.blocks[0]?.number).toBe(number);
   });
 
   it("rejects an unknown mark role", () => {

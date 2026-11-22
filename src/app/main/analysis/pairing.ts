@@ -29,12 +29,13 @@ import type {
   PairingEvidence,
   PairingQuestionMismatch,
   PairingResult,
+  QuestionMarkScope,
   SlotEvidence,
   TotalsEvidence,
   TotalsNotComparableReason,
   TotalsVerdict,
 } from "@shared/pairing.js";
-import { canonicalQuestionId } from "./question-unit.js";
+import { canonicalQuestionId, normaliseRoman, unresolvedUnitId } from "./question-unit.js";
 
 /**
  * Build one slot's evidence from its committed pages.
@@ -43,10 +44,35 @@ import { canonicalQuestionId } from "./question-unit.js";
  * mechanism behind owner §29.2 — if failed pages contributed "0", a failed scheme page would
  * look like a maximum of zero and manufacture a mismatch against a real allocation.
  */
-export function slotEvidenceFrom(pages: readonly PageAnalysis[], slot: PaperSlot): SlotEvidence {
+export function slotEvidenceFrom(pages: readonly PageAnalysis[], slot: PaperSlot, allowChildSum = false): SlotEvidence {
   const marksByQuestion = new Map<string, number | null>();
   const sectionByQuestion = new Map<string, string>();
-  let printedTotal: SlotEvidence["printedTotal"] = null;
+  /**
+   * Every question id this slot PRINTS, whether or not a mark was read for it.
+   *
+   * **Round 1 finding R2:** presence was derived from `marksByQuestion`, which only gains an
+   * entry when a `question_allocation`/`maximum` observation is read. A scheme entry that prints
+   * criteria but no explicit maximum therefore did not exist at all, so the pair reported
+   * `unknown` with `question_only` drift for a question both papers plainly print. Identity and
+   * marks are separate facts: a block's printed number says the question is there; the absence of
+   * a printed maximum says only that no maximum was printed (owner §29.4), never that the entry
+   * is missing.
+   */
+  const printedQuestionIds = new Set<string>();
+  const markScope = new Map<string, QuestionMarkScope>();
+  /**
+   * Per-parent accumulation of its roman children's printed values.
+   *
+   * Round 1 finding R3: `1(c)(i) = 1` and `1(c)(ii) = 1` are two distinct one-mark children of
+   * `1(c)`, so the parent is worth 2. Keeping only the first value made the parent look worth 1
+   * and reported a false mismatch against the scheme's 2. Children are accumulated by their
+   * **printed identity** (so a repeated child is not counted twice) and only ever summed when no
+   * child is missing an unreadable number.
+   */
+  const childMarks = new Map<string, Map<string, number | null>>();
+  const printedTotals: SlotEvidence["printedTotals"][number][] = [];
+  const unresolvedUnitIds: string[] = [];
+  const conflicts = new Set<string>();
 
   const committed = pages
     .filter((page) => page.slot === slot && page.status === "committed")
@@ -54,9 +80,19 @@ export function slotEvidenceFrom(pages: readonly PageAnalysis[], slot: PaperSlot
     .slice()
     .sort((a, b) => a.pageNumber - b.pageNumber);
   for (const page of committed) {
-    for (const block of page.blocks) {
+    for (const [index, block] of page.blocks.entries()) {
       const questionId = canonicalQuestionId(block.number);
-      if (questionId.length === 0) continue;
+      if (!questionId) {
+        if (block.number.trim()) unresolvedUnitIds.push(unresolvedUnitId(page.pageKey, index));
+        else for (const mark of block.observations) {
+          if (mark.value !== null && (mark.role === "maximum" || (slot === "question" && mark.role === "question_allocation"))) {
+            printedTotals.push({ slot, value: mark.value, pageKey: page.pageKey, observationId: mark.observationId,
+              label: mark.label, sectionTag: page.sectionTag === "unspecified" ? null : page.sectionTag });
+          }
+        }
+        continue;
+      }
+      printedQuestionIds.add(questionId);
 
       // The slot's own role carries the mark that belongs to the question identity:
       // an allocation on a question paper, a maximum on a scheme. A criterion is a component
@@ -65,17 +101,45 @@ export function slotEvidenceFrom(pages: readonly PageAnalysis[], slot: PaperSlot
       const role = slot === "question" ? "question_allocation" : "maximum";
       const owned = block.observations.filter((observation) => observation.role === role);
 
+      /**
+       * A mark printed on the question's OWN block sets its value directly.
+       *
+       * A mark printed on a roman child (`1(c)(i)`) belongs to the child, not to the parent yet:
+       * it is accumulated under the parent so the parent's value can be their sum. Deciding this
+       * from the block's own printed number is what keeps like compared with like.
+       */
+      const printed = block.number.replace(/\s+/gu, "");
+      const isOwnBlock = printed === questionId;
+      const children = childMarks.get(questionId) ?? new Map<string, number | null>();
+      childMarks.set(questionId, children);
+      const childId = questionId + printed.slice(questionId.length).toLowerCase();
+      if (!isOwnBlock && !children.has(childId)) children.set(childId, null);
+      if (isOwnBlock) for (const label of block.children) {
+        const child = normaliseRoman(label);
+        if (child && !children.has(questionId + child)) children.set(questionId + child, null);
+      }
       for (const observation of owned) {
-        // `value: null` is absence of a readable number, not zero (owner §29.4). It is
-        // recorded as `null` so the comparison can tell "not printed" from "printed as 0",
-        // which a real paper can.
+        if (!isOwnBlock) {
+          const previousChild = children.get(childId);
+          if (previousChild != null && observation.value != null && previousChild !== observation.value) conflicts.add(questionId);
+          // A readable value beats an unreadable one for the same child; never sum `null`.
+          if (previousChild === undefined || (previousChild === null && observation.value !== null)) {
+            children.set(childId, observation.value);
+          }
+          childMarks.set(questionId, children);
+          continue;
+        }
+
         const existing = marksByQuestion.get(questionId);
+        if (existing != null && observation.value != null && existing !== observation.value) conflicts.add(questionId);
         if (existing === undefined) {
           marksByQuestion.set(questionId, observation.value);
+          markScope.set(questionId, observation.value === null ? "unreadable" : "own");
         } else if (existing === null && observation.value !== null) {
           // A continuation page may carry the same mark; a readable value beats an unreadable
           // one, and the unit keeps the duplicate as evidence (see `question-unit.ts`).
           marksByQuestion.set(questionId, observation.value);
+          markScope.set(questionId, "own");
         }
         // Nothing else is stored: two different readable values for one question on one slot
         // is a page-level contradiction the extraction already fails on, so it cannot reach
@@ -85,29 +149,41 @@ export function slotEvidenceFrom(pages: readonly PageAnalysis[], slot: PaperSlot
       if (!sectionByQuestion.has(questionId) && page.sectionTag !== "unspecified") {
         sectionByQuestion.set(questionId, page.sectionTag);
       }
-
-      // A paper-level total is a mark observation that is not attached to a question id.
-      // `printedTotal` keeps it whole with its provenance; it is never split into questions.
-      for (const observation of owned) {
-        if (observation.role !== "maximum" && observation.role !== "question_allocation") continue;
-        if (printedTotal !== null || observation.value === null) continue;
-        if (block.number.trim().length === 0) {
-          printedTotal = {
-            value: observation.value,
-            pageKey: page.pageKey,
-            sectionTag: page.sectionTag === "unspecified" ? null : page.sectionTag,
-          };
-        }
-      }
     }
+  }
+
+  /**
+   * A parent whose marks all live on its children takes their sum — but only when that sum is
+   * *complete*.
+   *
+   * Round 1 finding R3's rule: "where the parent allocation is the sum of explicitly distinct and
+   * fully covered printed child allocations, count each once; if that scope is ambiguous or
+   * incomplete, do not assert a parent mismatch." A child whose number was printed but unreadable
+   * makes the sum a lower bound, so the parent is marked `children_partial` and can never produce
+   * a `mark_mismatch`. Scheme criteria are never summed into a maximum: only the slot's own role
+   * reaches this map, so a criterion cannot become a total (decisions §9).
+   */
+  for (const [questionId, children] of childMarks) {
+    if (marksByQuestion.has(questionId)) continue;
+    const values = [...children.values()];
+    if (values.length === 0) continue;
+    if (slot !== "question" || !allowChildSum || unresolvedUnitIds.length || values.some((value) => value === null)) {
+      marksByQuestion.set(questionId, null);
+      markScope.set(questionId, "unreadable");
+      continue;
+    }
+    const sum = values.reduce<number>((total, value) => total + (value ?? 0), 0);
+    marksByQuestion.set(questionId, sum);
+    markScope.set(questionId, "children_complete");
   }
 
   return {
     marksByQuestion,
     sectionByQuestion,
-    questionIds: [...marksByQuestion.keys()].sort(),
+    questionIds: [...printedQuestionIds].sort(),
+    markScope,
     committedPageKeys: committed.map((page) => page.pageKey).sort(),
-    printedTotal,
+    printedTotals, unresolvedUnitIds, conflicts,
   };
 }
 
@@ -115,6 +191,7 @@ export function slotEvidenceFrom(pages: readonly PageAnalysis[], slot: PaperSlot
 export function pairingEvidenceFrom(input: {
   readonly pages: readonly PageAnalysis[];
   readonly selectedPageKeys: { readonly question: readonly string[]; readonly scheme: readonly string[] };
+  readonly questionRangeIsAll?: boolean;
 }): PairingEvidence {
   // **Out-of-range pages are excluded entirely** (owner §29.5). Filtering here rather than at
   // the comparison is deliberate: a committed page outside the selection is not evidence the
@@ -128,7 +205,8 @@ export function pairingEvidenceFrom(input: {
   });
 
   return {
-    question: slotEvidenceFrom(inScope, "question"),
+    question: slotEvidenceFrom(inScope, "question", input.questionRangeIsAll === true &&
+      input.selectedPageKeys.question.every((key) => inScope.some((page) => page.pageKey === key && page.status === "committed"))),
     scheme: slotEvidenceFrom(inScope, "scheme"),
     selectedPageKeys: {
       question: [...input.selectedPageKeys.question].sort(),
@@ -145,107 +223,28 @@ export function pairingEvidenceFrom(input: {
  */
 export function evaluatePairing(evidence: PairingEvidence): PairingResult {
   const { question, scheme } = evidence;
-
   const missingPageKeys = missingPages(evidence);
   const coverage = coverageOf(evidence);
-
-  const qIds = new Set(question.questionIds);
-  const sIds = new Set(scheme.questionIds);
-
-  const sharedQuestionIds = question.questionIds.filter((id) => sIds.has(id));
-  const questionOnlyIds = question.questionIds.filter((id) => !sIds.has(id));
-  const schemeOnlyIds = scheme.questionIds.filter((id) => !qIds.has(id));
-
-  // §29.1/§29.4: a mismatch needs BOTH values present. `null` is absence, never a disagreement.
-  const mismatches: PairingQuestionMismatch[] = [];
-  for (const questionId of sharedQuestionIds) {
-    const questionAllocation = question.marksByQuestion.get(questionId) ?? null;
-    const schemeMaximum = scheme.marksByQuestion.get(questionId) ?? null;
-    if (questionAllocation === null || schemeMaximum === null) continue;
-    if (questionAllocation !== schemeMaximum) {
-      mismatches.push({ questionId, questionAllocation, schemeMaximum });
-    }
-  }
-
-  // §29.2: a slot with no committed pages is `unknown`, before anything else is considered.
-  // There is nothing to compare, and a disagreement cannot have been "proven" from nothing.
-  if (question.questionIds.length === 0 || scheme.questionIds.length === 0) {
-    return {
-      status: "unknown",
-      reasons: [],
-      coverage,
-      sharedQuestionIds,
-      questionOnlyIds,
-      schemeOnlyIds,
-      mismatches,
-      missingPageKeys,
-    };
-  }
-
+  const unresolvedUnitIds = [...question.unresolvedUnitIds, ...scheme.unresolvedUnitIds];
+  const identityComplete = coverage === "complete" && unresolvedUnitIds.length === 0;
+  const sharedQuestionIds = question.questionIds.filter((id) => scheme.questionIds.includes(id));
+  const questionOnlyIds = identityComplete ? question.questionIds.filter((id) => !scheme.questionIds.includes(id)) : [];
+  const schemeOnlyIds = identityComplete ? scheme.questionIds.filter((id) => !question.questionIds.includes(id)) : [];
+  const mismatches: PairingQuestionMismatch[] = sharedQuestionIds.flatMap((questionId) => {
+    const questionAllocation = question.marksByQuestion.get(questionId);
+    const schemeMaximum = scheme.marksByQuestion.get(questionId);
+    return questionAllocation == null || schemeMaximum == null || questionAllocation === schemeMaximum ||
+      !isComparable(question, questionId) || !isComparable(scheme, questionId)
+      ? [] : [{ questionId, questionAllocation, schemeMaximum }];
+  });
   const reasons: PairingResult["reasons"][number][] = [];
-  if (mismatches.length > 0) reasons.push("mark_mismatch");
-  // §29.7: `suspicious` requires "unexplained one-sided IDs **after coverage**". A question that
-  // appears only in the question slot may simply sit on the scheme page that failed, so a
-  // one-sided ID is only evidence when both slots' evidence is complete. Reporting it on a
-  // partial run would be exactly the inference §29.2 forbids — and it was: this test failed on
-  // the first version, which raised `id_mismatch` from a failed scheme page.
-  if (coverage === "complete" && (questionOnlyIds.length > 0 || schemeOnlyIds.length > 0)) {
-    reasons.push("id_mismatch");
-  }
-
-  // §29.3: partial coverage with a PROVEN disagreement reports suspicious plus a flag.
-  // §29.2: partial coverage with nothing proven is `unknown` — never an inference.
-  if (coverage !== "complete") {
-    if (reasons.length > 0) {
-      // §29.3: the proven part is real evidence, so it is reported; the coverage flag keeps
-      // the status from claiming more than was examined.
-      return {
-        status: "suspicious",
-        reasons: [...reasons, "partial_coverage"],
-        coverage,
-        sharedQuestionIds,
-        questionOnlyIds,
-        schemeOnlyIds,
-        mismatches,
-        missingPageKeys,
-      };
-    }
-    return {
-      status: "unknown",
-      reasons: [],
-      coverage,
-      sharedQuestionIds,
-      questionOnlyIds,
-      schemeOnlyIds,
-      mismatches,
-      missingPageKeys,
-    };
-  }
-
-  // §29.1: `paired` requires equal ids AND no comparable disagreement. Both directions of the
-  // id comparison count, so a one-sided question cannot pass as paired.
-  if (reasons.length > 0) {
-    return {
-      status: "suspicious",
-      reasons,
-      coverage,
-      sharedQuestionIds,
-      questionOnlyIds,
-      schemeOnlyIds,
-      mismatches,
-      missingPageKeys,
-    };
-  }
-
+  if (mismatches.length) reasons.push("mark_mismatch");
+  if (questionOnlyIds.length || schemeOnlyIds.length) reasons.push("id_mismatch");
+  if (reasons.length && coverage === "partial") reasons.push("partial_coverage");
   return {
-    status: "paired",
-    reasons: [],
-    coverage,
-    sharedQuestionIds,
-    questionOnlyIds,
-    schemeOnlyIds,
-    mismatches,
-    missingPageKeys,
+    status: reasons.length ? "suspicious" : identityComplete && sharedQuestionIds.length &&
+      !question.conflicts.size && !scheme.conflicts.size ? "paired" : "unknown",
+    reasons, coverage, sharedQuestionIds, questionOnlyIds, schemeOnlyIds, mismatches, missingPageKeys, unresolvedUnitIds,
   };
 }
 
@@ -301,23 +300,39 @@ export function driftForUnit(input: {
   readonly questionId: string;
   readonly question: SlotEvidence;
   readonly scheme: SlotEvidence;
+  readonly coverage?: PairingCoverage;
 }): readonly DriftFlag[] {
   const { questionId, question, scheme } = input;
   const flags: DriftFlag[] = [];
 
+  /**
+   * Presence is asked of the IDENTITY map, not the mark map (round 1 finding R2).
+   *
+   * `marksByQuestion.get(id) === undefined` conflates "this slot does not print the question" with
+   * "it prints the question but no readable value", which is exactly what made a scheme entry with
+   * criteria and no explicit maximum look absent and raised a false `question_only`.
+   */
+  const questionPrintsIt = question.questionIds.includes(questionId);
+  const schemePrintsIt = scheme.questionIds.includes(questionId);
   const inQuestion = question.marksByQuestion.get(questionId);
   const inScheme = scheme.marksByQuestion.get(questionId);
 
   // `scheme_only`: the scheme has criteria for a question the question paper never printed an
   // allocation for. Distinguished from a failed page by the caller: this slot's evidence is
   // committed, so the question genuinely is absent from that slot's covered range.
-  if (inQuestion === undefined && inScheme !== undefined) {
+  //
+  // Round 1 finding R2: a question whose counterpart has no readable value is NOT an absence.
+  // The identity maps now record presence independently of marks, so `undefined` here means the
+  // question id truly is absent from that slot's covered pages — never merely "no maximum was
+  // printed for it".
+  const canAssertAbsence = (input.coverage ?? "complete") === "complete" && !question.unresolvedUnitIds.length && !scheme.unresolvedUnitIds.length;
+  if (canAssertAbsence && !questionPrintsIt && schemePrintsIt) {
     flags.push({
       kind: "scheme_only",
       detail: `scheme prints question ${questionId}; the question paper's covered pages do not`,
     });
   }
-  if (inScheme === undefined && inQuestion !== undefined) {
+  if (canAssertAbsence && !schemePrintsIt && questionPrintsIt) {
     flags.push({
       kind: "question_only",
       detail: `question paper prints question ${questionId}; the scheme's covered pages do not`,
@@ -326,7 +341,16 @@ export function driftForUnit(input: {
 
   // §29.4: BOTH values must be present. `null` is absence of a printed maximum, not a
   // disagreement — Sejarah 1(b) prints 15 criteria and no cap, and that is correct behaviour.
-  if (inQuestion !== undefined && inScheme !== undefined && inQuestion !== null && inScheme !== null && inQuestion !== inScheme) {
+  if (
+    inQuestion !== undefined &&
+    inScheme !== undefined &&
+    inQuestion !== null &&
+    inScheme !== null &&
+    inQuestion !== inScheme &&
+    // Same rule as pairing: an incomparable value never produces a mismatch flag (R3).
+    isComparable(question, questionId) &&
+    isComparable(scheme, questionId)
+  ) {
     flags.push({
       kind: "mark_mismatch",
       detail: `question ${questionId}: question paper ${inQuestion}, scheme ${inScheme}`,
@@ -343,7 +367,29 @@ export function driftForUnit(input: {
     });
   }
 
+  if (question.conflicts.has(questionId) || scheme.conflicts.has(questionId)) flags.push({ kind: "mark_scope_conflict", detail: "Different values were printed for the same mark scope." });
   return flags;
+}
+
+/**
+ * Sum the per-question values a slot establishes, for comparison with its printed total.
+ *
+ * Only comparably established questions contribute (round 1 finding R3's rule reused here): a
+ * value summed from partially covered children, or an unreadable cell, is a lower bound and
+ * including it would make a detected total that cannot legitimately be compared. A slot with
+ * nothing comparable has no detected total at all, which is its own `not_comparable` reason.
+ */
+export function detectedTotalFrom(evidence: SlotEvidence): number | null {
+  let total = 0;
+  let counted = 0;
+  for (const questionId of evidence.questionIds) {
+    if (!isComparable(evidence, questionId)) return null;
+    const value = evidence.marksByQuestion.get(questionId);
+    if (value === null || value === undefined) return null;
+    total += value;
+    counted += 1;
+  }
+  return counted === 0 || evidence.unresolvedUnitIds.length || !Number.isSafeInteger(total) ? null : total;
 }
 
 /**
@@ -358,15 +404,12 @@ export function driftForUnit(input: {
  */
 export function compareTotals(input: {
   readonly detected: number | null;
-  readonly printed: SlotEvidence["printedTotal"];
+  readonly printed: SlotEvidence["printedTotals"][number] | null;
   readonly printedSlot: PaperSlot | null;
   readonly coverage: PairingCoverage;
-  /** True when the paper makes any question optional, so the covered set need not be the printed set. */
-  readonly hasChoiceRules: boolean;
-  /** Questions with a committed record in both slots. */
-  readonly coveredQuestionCount: number;
-  /** The number of questions the analysed scope was meant to cover. */
-  readonly selectedQuestionCount: number;
+  readonly choiceRules: "unknown" | "optional" | "compulsory";
+  readonly detectedQuestionIds: readonly string[];
+  readonly printedQuestionIds: readonly string[] | null;
 }): TotalsVerdict {
   const evidence: TotalsEvidence = {
     detected: input.detected,
@@ -382,14 +425,14 @@ export function compareTotals(input: {
   });
 
   if (input.printed === null) return skip("no_printed_total");
-  if (input.detected === null) return skip("no_detected_total");
-  // An unstated printed scope cannot be assumed to equal the analysed one.
-  if (input.printed.sectionTag === null) return skip("printed_scope_unknown");
   if (input.coverage !== "complete") return skip("partial_coverage");
-  // An optional-question paper means the covered set need not equal the printed scope.
-  if (input.hasChoiceRules) return skip("choice_rules");
-  // A narrowed selection covering fewer questions than the scope is not the same scope.
-  if (input.coveredQuestionCount < input.selectedQuestionCount) return skip("partial_coverage");
+  if (input.choiceRules === "unknown") return skip("choice_rules_unknown");
+  if (input.choiceRules === "optional") return skip("choice_rules");
+  if (input.printedQuestionIds === null) return skip("printed_scope_unknown");
+  const printedIds = new Set(input.printedQuestionIds);
+  const detectedIds = new Set(input.detectedQuestionIds);
+  if (!printedIds.size || printedIds.size !== detectedIds.size || [...printedIds].some((id) => !detectedIds.has(id))) return skip("scope_mismatch");
+  if (input.detected === null) return skip("no_detected_total");
 
   if (input.detected === input.printed.value) {
     return { kind: "verified", evidence, detected: input.detected, printed: input.printed.value };
@@ -425,4 +468,16 @@ export function pairingNoteFor(pairing: PairingResult): string | null {
     );
   }
   return parts.length > 0 ? parts.join("; ") : null;
+}
+
+/**
+ * Is this question's value established well enough to compare?
+ *
+ * `own` and a fully covered child sum are measured facts; a partial child sum and an unreadable
+ * cell are not (round 1 finding R3, owner §29.4). A question with no recorded scope has no value
+ * to compare in the first place, so it is not comparable rather than assumed sound.
+ */
+function isComparable(evidence: SlotEvidence, questionId: string): boolean {
+  const scope = evidence.markScope.get(questionId);
+  return !evidence.conflicts.has(questionId) && (scope === "own" || scope === "children_complete");
 }

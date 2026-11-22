@@ -387,12 +387,12 @@ describe("gate 3c truth table — per-unit drift (contract §16d)", () => {
 describe("gate 3c truth table — printed totals (contract §16c-bis, §29.4)", () => {
   const base = {
     detected: 12,
-    printed: { value: 12, pageKey: "s:09" as const, sectionTag: "Bahagian A" },
+    printed: { value: 12, pageKey: "s:09", slot: "scheme" as const, sectionTag: "Part I", label: "12 marks", observationId: "obs:total" },
     printedSlot: "scheme" as const,
     coverage: "complete" as const,
-    hasChoiceRules: false,
-    coveredQuestionCount: 5,
-    selectedQuestionCount: 5,
+    choiceRules: "compulsory" as const,
+    detectedQuestionIds: ["1(a)", "2(a)"],
+    printedQuestionIds: ["1(a)", "2(a)"],
   };
 
   it("compares like-for-like and reports verified", () => {
@@ -410,7 +410,7 @@ describe("gate 3c truth table — printed totals (contract §16c-bis, §29.4)", 
   });
 
   it("is not comparable when the paper makes questions optional", () => {
-    const verdict = compareTotals({ ...base, hasChoiceRules: true });
+    const verdict = compareTotals({ ...base, choiceRules: "optional" });
     expect(verdict.kind).toBe("not_comparable");
     if (verdict.kind === "not_comparable") expect(verdict.reason).toBe("choice_rules");
   });
@@ -422,9 +422,15 @@ describe("gate 3c truth table — printed totals (contract §16c-bis, §29.4)", 
   });
 
   it("is not comparable when the printed total's scope is unstated", () => {
-    const verdict = compareTotals({ ...base, printed: { value: 12, pageKey: "s:09", sectionTag: null } });
+    const verdict = compareTotals({ ...base, printedQuestionIds: null });
     expect(verdict.kind).toBe("not_comparable");
     if (verdict.kind === "not_comparable") expect(verdict.reason).toBe("printed_scope_unknown");
+  });
+
+  it("does not equate different question sets of equal size", () => {
+    expect(compareTotals({ ...base, printedQuestionIds: ["1(a)", "3(a)"] })).toMatchObject({
+      kind: "not_comparable", reason: "scope_mismatch",
+    });
   });
 
   it("is not comparable when nothing printed a paper-level total", () => {
@@ -434,7 +440,8 @@ describe("gate 3c truth table — printed totals (contract §16c-bis, §29.4)", 
   });
 
   it("preserves both sides even when the comparison is skipped", () => {
-    const verdict = compareTotals({ ...base, hasChoiceRules: true, detected: 99 });
+    const verdict = compareTotals({ ...base, choiceRules: "unknown", detected: 99 });
+    expect(verdict).toMatchObject({ kind: "not_comparable", reason: "choice_rules_unknown" });
     expect(verdict.evidence.detected).toBe(99);
     expect(verdict.evidence.printed).toBe(12);
     expect(verdict.evidence.printedPageKey).toBe("s:09");

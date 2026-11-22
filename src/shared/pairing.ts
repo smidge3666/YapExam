@@ -93,6 +93,7 @@ export interface PairingResult {
    * reader can tell "one scheme page failed" from "the whole slot failed".
    */
   readonly missingPageKeys: readonly string[];
+  readonly unresolvedUnitIds: readonly string[];
 }
 
 /**
@@ -118,6 +119,23 @@ export interface SlotEvidence {
   /** Question ids in this slot, ascending. Derived from `marksByQuestion`'s keys. */
   readonly questionIds: readonly string[];
   /**
+   * How each question's value was obtained, which decides whether it can be COMPARED.
+   *
+   * Round 1 finding R3: a cross-page question whose marks live on its roman children
+   * (`1(c)(i) = 1`, `1(c)(ii) = 1`) has a parent value of 2, and the old code kept only the
+   * first child's 1 — manufacturing a mismatch against the scheme's 2. Summing the children is
+   * only legitimate when every printed child is covered; otherwise the sum is a lower bound
+   * and asserting a mismatch would invent one. So the provenance of the value travels with it:
+   *
+   * | Value | Comparable? |
+   * |---|---|
+   * | `"own"` — the parent block itself printed the mark | yes |
+   * | `"children_complete"` — summed from children, all covered | yes |
+   * | `"children_partial"` — summed from children, some may be uncovered | **no** |
+   * | `"unreadable"` — printed but its number could not be read | **no** (absence, §29.4) |
+   */
+  readonly markScope: ReadonlyMap<string, QuestionMarkScope>;
+  /**
    * Pages of this slot that actually committed, as `q:07`/`s:03`.
    *
    * Kept because coverage is about **pages**, not questions: a committed page that printed no
@@ -131,12 +149,33 @@ export interface SlotEvidence {
    * Kept as a whole-paper figure with its own provenance; it is **never** decomposed into
    * per-question marks and never inferred from them.
    */
-  readonly printedTotal: PairingPrintedTotal | null;
+  readonly printedTotals: readonly PairingPrintedTotal[];
+  readonly conflicts: ReadonlySet<string>;
+  readonly unresolvedUnitIds: readonly string[];
 }
+
+/**
+ * Where a question's mark value came from, which decides whether a disagreement may be asserted.
+ *
+ * A value that is not comparably established must never produce a `mark_mismatch`: reporting one
+ * would accuse the paper of disagreeing when the truth is that this gate could not measure it.
+ */
+export type QuestionMarkScope =
+  /** The question's own block printed the mark. Authoritative. */
+  | "own"
+  /** Summed from its printed roman children, all of which were found. Comparable. */
+  | "children_complete"
+  /** Summed from children, but coverage could not be proven. NOT comparable. */
+  | "children_partial"
+  /** Printed, but its number could not be read (decisions §3, owner §29.4). NOT comparable. */
+  | "unreadable";
 
 /** A total a paper prints for the paper (or a section) as a whole. */
 export interface PairingPrintedTotal {
   readonly value: number;
+  readonly slot: PaperSlot;
+  readonly label: string;
+  readonly observationId: string;
   /** The slot page that printed it, e.g. `s:29`. */
   readonly pageKey: string;
   /**
@@ -180,6 +219,8 @@ export type TotalsNotComparableReason =
   | "partial_coverage"
   /** The paper makes questions optional, so the covered set need not equal the printed scope. */
   | "choice_rules"
+  | "choice_rules_unknown"
+  | "scope_mismatch"
   /** The slot produced no detected total at all. */
   | "no_detected_total";
 
@@ -193,7 +234,7 @@ export interface TotalsEvidence {
 }
 
 /** One question's drift, stored per unit and never per fragment (contract §16d). */
-export type DriftKind = "scheme_only" | "question_only" | "mark_mismatch" | "section_mismatch";
+export type DriftKind = "scheme_only" | "question_only" | "mark_mismatch" | "section_mismatch" | "mark_scope_conflict";
 
 /** A per-unit drift flag with the evidence that produced it. */
 export interface DriftFlag {

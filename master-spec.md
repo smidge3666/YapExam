@@ -4,7 +4,7 @@ Here is the rewritten spec sheet. It switches the desktop shell to **Electron** 
 
 # SPM Harness — Master Spec Sheet
 
-**Version:** 4.15 · **Status:** Phase 3 in progress; Phase 2 awaiting owner manual gate · **Audience:** Coding agents + human owner
+**Version:** 4.16 · **Status:** Phase 3 in progress; Phase 2 awaiting owner manual gate · **Audience:** Coding agents + human owner
 **Changelog vs 2.0:** Desktop shell changed from Tauri to Electron; Pi Durable adopted as the durable execution base; orchestrator reframed as a Pi Durable Harness configuration; voice path aligned to `pi-listen` (Deepgram); grading aligned to Pi's native Judge API; explicit pinning policy for the experimental Pi Durable API.
 **Changelog vs 3.0:** §4A added — package facts verified against `@earendil-works/pi-durable@1.5.2` during the Phase 1 spike, with every spec/package conflict recorded and the spec amended to match. Affected: §4 (storage + grading rows), §8 (Electron import note), §14 (Judge API), §20 (secret storage), §22 (rules 6 and 18). Details and evidence in `docs/pi-durable-recovery.md`.
 **Changelog vs 3.1:** Phase 1 shell revised to a pure file explorer. Subjects/sessions are writable local folders without providers; Providers moved behind the sidebar Settings gear; product name changed to SPM Harness; decorative gradient removed in favor of editable appearance tokens. Settings now keeps one persistent navigation bar for Appearance, Providers, and Models; Team is not included. Thinking configuration is model-specific, with reported or custom modes.
@@ -34,6 +34,8 @@ the paid Sejarah diagnostic is deferred, so the vision build gate runs at **0 pa
 model calls** against a local fake endpoint. No product behaviour outside Phase 3
 changes; the timeout, provider image-cap and real-paper accuracy claims remain
 **unvalidated** and are not asserted here.
+
+**Changelog vs 4.15 (Gate 3c Round 2):** §4A.27 records the approved conservative defaults for ambiguous printed identities and totals with unknown scope or choices. No paid calls or Gate 4 changes.
 
 **Changelog vs 4.14 (Gate 3c owner decisions — pairing):** Records §4A.26 before the code that
 depends on it. Contract §16c was **self-contradictory**: `paired` (equal ID sets) and
@@ -863,6 +865,21 @@ whole-paper pairing on the owner's four papers remains unmeasured until Gate 5; 
 evidence is deterministic fixtures plus the committed page records.
 
 ---
+
+### 4A.27 Gate 3c Round 2: preserve evidence without certifying ambiguity
+
+Owner decisions of record: `docs/handoff/decisions.md` §30. A question block whose parent cannot
+be established stays individually addressable with its verbatim identifier, page and mark
+provenance. It is flagged as unresolved and cannot certify pairing or imply an absent counterpart.
+An independently established mismatch between resolved question identities is still reportable.
+Page coverage remains a separate dimension. Group evidenced Roman children under their parent;
+combine same-page boxes only where a union does not include known unrelated material. Otherwise
+flag the geometry and retain the source boxes as evidence, not as an accepted overlay box.
+
+Preserve printed totals from both slots. Unknown printed scope or choice rules mean
+`not_comparable`, even if the observed sums agree. A section tag or equal question counts do not
+prove scope. Choice-rule detection is out of Gate 3c. Never derive a scheme maximum from criteria
+or an unproven set of children.
 
 ## 5. High-Level Architecture
 
