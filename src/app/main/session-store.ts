@@ -4,6 +4,7 @@ import { dialog } from "electron";
 import type { BrowserWindow } from "electron";
 import type {
   CreateSessionInput,
+  PdfPairingStatus,
   PdfSlot,
   SessionSummary,
 } from "@shared/types.js";
@@ -116,8 +117,30 @@ export class SessionStore {
     }
   }
 
-  async remove(subjectId: string, sessionId: string): Promise<void> {
-    assertId(subjectId, "subjectId"); assertId(sessionId, "sessionId");
+  /**
+   * Mirror a derived pair verdict onto the session summary.
+   *
+   * The manifest is the source of truth (contract §16c: "stored in the manifest and mirrored to
+   * `SessionSummary.pairing`"). This writes the mirror, so the explorer's session list can show
+   * a suspicious pair without opening a Harness per row.
+   *
+   * Deliberately best-effort: a summary that cannot be written must not fail the analysis that
+   * produced the verdict. The caller logs, and the manifest still holds the truth.
+   */
+  async setPairing(
+    subjectId: string,
+    sessionId: string,
+    pairing: { readonly status: PdfPairingStatus; readonly note: string | null },
+  ): Promise<void> {
+    assertId(subjectId, "subjectId");
+    assertId(sessionId, "sessionId");
+    const path = sessionFile(this.paths, subjectId, sessionId);
+    const session = await readJson<StoredSession | null>(path, null);
+    if (!session) return;
+    await writeJsonAtomic(path, { ...session, pairing: pairing.status, pairingNote: pairing.note });
+  }
+
+  async remove(subjectId: string, sessionId: string): Promise<void> {    assertId(subjectId, "subjectId"); assertId(sessionId, "sessionId");
     const old = await readJson<StoredSession | null>(sessionFile(this.paths, subjectId, sessionId), null);
     await import("node:fs/promises").then(({ rm }) => rm(sessionDir(this.paths, subjectId, sessionId), { recursive: true, force: true }));
     const subject = await this.subjects.get(subjectId);

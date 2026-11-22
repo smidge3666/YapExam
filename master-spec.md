@@ -4,7 +4,7 @@ Here is the rewritten spec sheet. It switches the desktop shell to **Electron** 
 
 # SPM Harness — Master Spec Sheet
 
-**Version:** 4.14 · **Status:** Phase 3 in progress; Phase 2 awaiting owner manual gate · **Audience:** Coding agents + human owner
+**Version:** 4.15 · **Status:** Phase 3 in progress; Phase 2 awaiting owner manual gate · **Audience:** Coding agents + human owner
 **Changelog vs 2.0:** Desktop shell changed from Tauri to Electron; Pi Durable adopted as the durable execution base; orchestrator reframed as a Pi Durable Harness configuration; voice path aligned to `pi-listen` (Deepgram); grading aligned to Pi's native Judge API; explicit pinning policy for the experimental Pi Durable API.
 **Changelog vs 3.0:** §4A added — package facts verified against `@earendil-works/pi-durable@1.5.2` during the Phase 1 spike, with every spec/package conflict recorded and the spec amended to match. Affected: §4 (storage + grading rows), §8 (Electron import note), §14 (Judge API), §20 (secret storage), §22 (rules 6 and 18). Details and evidence in `docs/pi-durable-recovery.md`.
 **Changelog vs 3.1:** Phase 1 shell revised to a pure file explorer. Subjects/sessions are writable local folders without providers; Providers moved behind the sidebar Settings gear; product name changed to SPM Harness; decorative gradient removed in favor of editable appearance tokens. Settings now keeps one persistent navigation bar for Appearance, Providers, and Models; Team is not included. Thinking configuration is model-specific, with reported or custom modes.
@@ -34,6 +34,20 @@ the paid Sejarah diagnostic is deferred, so the vision build gate runs at **0 pa
 model calls** against a local fake endpoint. No product behaviour outside Phase 3
 changes; the timeout, provider image-cap and real-paper accuracy claims remain
 **unvalidated** and are not asserted here.
+
+**Changelog vs 4.14 (Gate 3c owner decisions — pairing):** Records §4A.26 before the code that
+depends on it. Contract §16c was **self-contradictory**: `paired` (equal ID sets) and
+`suspicious` (a mark disagreement) could both hold for equal IDs with unequal marks, and
+`unknown` covered only a zero-page slot, so **a partial run had no defined outcome**. The gate
+stopped on exactly that, and the owner decided: a proven **comparable** disagreement beats equal
+ID sets (suspicious, ID match still reported); incomplete coverage with nothing proven is
+**unknown**, never an inference from a failed page or a mark of zero; partial coverage **with** a
+proven mismatch is **suspicious plus an explicit partial-coverage flag and warning**; printed
+totals compare **only like-for-like** scopes and choice rules, otherwise **not comparable**;
+`maximum: null` is **absence, not a mismatch**; section-tag disagreement is **per-unit drift** and
+never changes pairing; out-of-range pages are excluded entirely. Contract §16c/§16c-bis/§16d and
+`decisions.md` §29 amended in the same commit. No limit, dependency, IPC, CSP or model change.
+**0 paid model calls.**
 
 **Changelog vs 4.13 (Gate 3b-ii round 6):** Records §4A.25 before the code that depends on
 it. The mark reader gains an **invariant** rather than another format rule: an item the
@@ -809,6 +823,44 @@ dependency, IPC, preload or CSP change.
 **What this entry does NOT claim.** No paid call, no provider contact, no built-app rerun.
 Real-body recall, live-provider behaviour, Windows, packaging and the first-clean-build asset
 gap remain **unverified**, exactly as §4A.23 recorded them.
+
+---
+
+### 4A.26 Gate 3c: pairing precedence, partial coverage, and totals that are not comparable
+
+Recorded **before** the code that depends on it (rule 19). Owner decisions of record:
+`decisions.md` §29, given directly in answer to the Gate 3c truth table. Contract sections
+amended in the same commit: §16c (pairing), §16c-bis (new: printed-total comparison), §16d
+(drift).
+
+**The conflict this settles.** Contract §16c defined `paired ⟺ equal ID sets`, `suspicious ⟺
+ID difference ∨ mark disagreement`, `unknown ⟺ either slot has zero committed pages`. Equal ID
+sets with one unequal mark therefore satisfied `paired` **and** `suspicious` at once, and a
+**partial run had no defined outcome at all**. The Gate 3c prompt requires stopping when "both
+paired and suspicious can be true under unresolved wording" — which was the case, so the gate
+stopped rather than choosing silently.
+
+| Clause | Was | Now | Why |
+|---|---|---|---|
+| Pairing status (contract §16c) | Three conditions, two of which could hold together; no partial-run case | **Precedence, decided:** a proven **comparable** per-question disagreement beats equal ID sets, so that case is `suspicious` and **never** `paired`, while the ID match is still reported | "Same question numbers, disagreeing marks" is a stronger and more actionable finding than "numbers differ". Making `paired` win would hide a real disagreement behind a set comparison |
+| Partial coverage (contract §16c) | `unknown` meant only "a slot has zero committed pages" | **`unknown` if the selected evidence is incomplete and no disagreement has been independently proven**; a failed page is never read as an absent question or a mark of zero | Absence of evidence is not evidence of absence. Treating a failed scheme page as a maximum of 0 would invent a mismatch, and treating it as an absent question would invent an ID difference |
+| Partial coverage **with** a proven mismatch | no defined outcome | **`suspicious` + an explicit partial-coverage flag + a warning** | A user should not have to wait for unrelated pages to learn about a disagreement already proven; the flag keeps the status from overstating the evidence |
+| Printed totals (new contract §16c-bis) | "check detected marks against any total the paper prints" (Phase 3 prompt Step 3), with no scope rule | **Compared only like-for-like** — same covered question set and same choice rules — otherwise **not comparable**, with its own label | A narrowed range or an optional-question paper cannot be compared with a whole-paper total. Reporting that as "mismatch" accuses the user's scope choice; reporting "verified" asserts a check that never happened |
+| `maximum: null` (contract §16d) | `mark_mismatch` flagged whenever allocation and maximum differed | **`mark_mismatch` requires both values present.** `null` is **absence** of a printed maximum, never a disagreement | Sejarah 1(b) prints 15 criteria and no cap; its `null` maximum is correct behaviour (decisions §9), not a pairing problem |
+| Section-tag disagreement (contract §16d) | listed beside mark drift with no statement of its effect on pairing | **Per-unit drift only**; it never changes the overall pairing status | Pairing asks "is this the right pair of documents?"; a tag asks "did both extractions label this one question the same way?" Reporting the second as the first would condemn a correctly paired paper |
+| Out-of-range pages (contract §16c, owner §15b.3) | "only the selected range is compared" | **Excluded entirely** — cannot create an ID difference, mark mismatch, coverage gap or total difference | An unselected page is outside the user's scope by their own choice; letting it affect a result they cannot act on invents work |
+
+**Status vocabulary, restated so it cannot be read two ways.** `paired` = equal ID sets **and**
+no comparable mark disagreement **and** fully covered. `suspicious` = a comparable mark
+disagreement, or unexplained one-sided IDs after coverage, or a mismatch proven on a partial run
+(always with per-question evidence). `unknown` = a slot has no committed pages, or coverage is
+incomplete with nothing proven. The status is **derived** from committed pages on every
+evaluation, never incremented, so replay and reordering cannot change it.
+
+**What this entry does NOT claim.** No paid model call in this gate. Pairing and drift are
+computed from committed pages only, with **no** feedback into extraction (owner §21.2). Real
+whole-paper pairing on the owner's four papers remains unmeasured until Gate 5; the Gate 3c
+evidence is deterministic fixtures plus the committed page records.
 
 ---
 

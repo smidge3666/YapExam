@@ -246,6 +246,21 @@ export function registerIpc(services: Services): void {
   handle("schema:list", async () => listSchemas(paths, resourcesDir));
 
   // --- analysis (contract §9, §9.1) ---------------------------------------
+  /**
+   * Mirror the derived pair verdict onto the session summary (contract §16c).
+   *
+   * Installed here, not inside the analysis service, because the session summary lives in the
+   * session store and the service deliberately does not depend on it. It carries the subject
+   * and session ids from the call site rather than closing over one, so a single installation
+   * serves every session.
+   */
+  analysis.setPairingMirror(async ({ subjectId, sessionId, status, note }) => {
+    await sessions.setPairing(subjectId, sessionId, {
+      status: status,
+      note,
+    });
+  });
+
   registerAnalysisIpc(handle as never, {
     paths,
     resourcesDir,

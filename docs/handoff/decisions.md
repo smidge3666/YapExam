@@ -1163,3 +1163,104 @@ the test does not depend on machine speed. Without the latch the test **fails af
 the request timer itself, which is precisely the symptom the reviewer described. Two further
 tests pin that a request started after shutdown is refused immediately, and that no bitmap can
 be accepted afterwards (so no model call can follow).
+
+---
+
+## 29. Gate 3c owner decisions (2026-11-22) — pairing precedence and partial coverage
+
+**Owner decisions of record**, given directly in answer to the Gate 3c truth table before any
+dependent code was written (rule 19). These resolve a real contradiction in contract §16c, which
+defined:
+
+```
+paired     ⟺ qNumbers == sNumbers
+suspicious ⟺ symmetric difference non-empty, OR a shared question's marks disagree
+unknown    ⟺ either slot has zero committed pages
+```
+
+Equal ID sets with one unequal mark satisfied **`paired` and `suspicious` at the same time**, and
+`unknown` was defined only for a *zero-page* slot, so a **partial run had no defined outcome**.
+The gate prompt requires stopping when "both paired and suspicious can be true under unresolved
+wording", which was exactly the case. The owner's answers below are the resolution.
+
+### 29.1 A proven comparable disagreement beats equal ID sets
+
+**Decision.** With both slots fully covered, equal ID sets and at least one **comparable**
+per-question mark disagreement, the status is **`suspicious`, never `paired`**.
+
+**Consequences.**
+- The ID match is still **preserved and reported** — "same question numbers, disagreeing marks" is
+  a more useful finding than "IDs differ", and discarding it would hide that the pair is the right
+  paper with a mark extraction problem.
+- Per-question mismatch evidence is preserved for each disagreeing question: both values, both
+  provenances, the question id. Nothing is averaged, reconciled or overwritten (decisions §9).
+- `paired` therefore means: equal ID sets **and** no comparable disagreement.
+
+### 29.2 Incomplete coverage is `unknown`, never an inference
+
+**Decision.** If a selected page failed or never committed and no mismatch has been
+**independently proven**, the status is **`unknown`**.
+
+**Consequences.**
+- A missing question is never inferred from a failed page. Absence of evidence is not evidence
+  of absence.
+- An absent mark is never treated as **zero**. A question whose scheme page failed has an
+  *unknown* maximum, not a maximum of 0.
+- This is the contract's `unknown` extended from "zero committed pages" to "the selected evidence
+  is incomplete". The extension is deliberate and is why §29.3 exists.
+
+### 29.3 A proven mismatch may surface on a partial run — with an explicit coverage flag
+
+**Decision.** Partial coverage **plus** a mismatch proven on the fully covered questions reports
+**`suspicious` together with an explicit partial/incomplete-coverage flag and a warning**.
+
+**Consequences.**
+- The proven disagreement is not withheld until the whole selection completes; a user should not
+  have to wait for unrelated pages to see a real problem.
+- The flag is **not** optional and not cosmetic: the status alone would overstate the evidence, so
+  the pair carries both "a disagreement was proven" and "not all selected pages were covered".
+- This is the only case where a partial run reports anything other than `unknown`. A partial run
+  with no proven disagreement stays `unknown` (§29.2).
+
+### 29.4 Totals are compared only like-for-like; `maximum: null` is absence
+
+**Decision.** Printed totals are compared **only** when the covered scope and the choice rules
+match (same questions counted, same "answer one of two" rules in force). Otherwise the result is
+**not comparable** — never a mismatch, never "verified".
+
+**Consequences.**
+- A narrowed page range or optional questions make a total comparison **not comparable**.
+- Totals are **never inferred**: not from criterion sums, not from a printed grand total, not by
+  scaling. (Decisions §9 already forbids deriving a missing maximum from criterion sums; this
+  extends the same rule to the comparison stage.)
+- `maximum: null` is **absence of a printed maximum**, not a disagreement. Sejarah 1(b) prints 15
+  criteria and no cap, so its maximum is `null` and that is correct behaviour — pairing does not
+  become `suspicious` because of it, and no `mark_mismatch` drift is raised.
+
+### 29.5 Out-of-range pages are excluded entirely
+
+**Decision.** A page outside the owner's selected range never enters any comparison.
+
+**Consequences.** It cannot create an ID difference, a mark mismatch, a coverage gap, or a total
+difference. Owner-selected excerpts are a valid scope (§15b.3) but are **not** proof about the
+whole paper, which is why §29.4 requires like-for-like before a total comparison.
+
+### 29.6 Section-tag disagreement is per-unit drift, not pairing
+
+**Decision.** A section-tag disagreement flags the **affected unit** as drift (§16d
+`section_mismatch`) and does **not** change the overall pairing status by itself.
+
+**Consequences.** Pairing asks "is this the right pair of documents?"; a section tag asks "did the
+two extractions label this one question the same way?". Reporting the second as the first would
+mark a correctly paired paper as suspicious for a local tagging difference.
+
+### 29.7 Status vocabulary, restated so it cannot be read two ways
+
+| Overall status | Conditions (all required) |
+|---|---|
+| `paired` | equal ID sets; no comparable per-question mark disagreement; selection fully covered; no unexplained one-sided IDs |
+| `suspicious` | **either** a comparable per-question mark disagreement **or** unexplained one-sided IDs after coverage **or** §29.3's partial-with-proof case — always with per-question evidence |
+| `unknown` | either slot has no committed pages, **or** the selected evidence is incomplete with no proven disagreement |
+
+The status is a **derived** value: recomputed from committed pages, never incremented, so
+replaying or reordering the same input cannot change it.

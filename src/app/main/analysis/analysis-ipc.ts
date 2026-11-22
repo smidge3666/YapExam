@@ -72,11 +72,15 @@ type AnalysisChannels = Pick<
     | "analysis:stop"
     | "analysis:retryPage"
     | "analysis:page"
+    | "analysis:unit"
     | "analysis:submitBitmap"
     | "analysis:closeHarness"
     | "analysis:submitInspection"
   >
 >;
+
+/** The longest question-unit key a request may name. Generous: a real id is under 10 chars. */
+const MAX_UNIT_ID_CHARS = 64;
 
 export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): void {
   const {
@@ -127,6 +131,35 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
   sessionService.setPageRequester(requestPage);
   // A harness fault must reach the user, not only the log (rule 14).
   sessionService.setNotifier((title, message, severity) => clerk.notify(title, message, severity));
+
+  /**
+   * Run progress -> `analysis:progress` (contract §9).
+   *
+   * Sent to every live window rather than only the focused one, unlike a page request: progress
+   * is read-only state that any window showing this session is entitled to, and a window that
+   * is not focused can still be displaying the run. Nothing can be *submitted* through a push,
+   * so broadcasting carries no authority.
+   */
+  sessionService.setProgressSink((progress) => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (window.isDestroyed()) continue;
+      window.webContents.send("analysis:progress", {
+        subjectId: progress.subjectId,
+        sessionId: progress.sessionId,
+        runId: progress.runId,
+        seq: progress.seq,
+        status: progress.status,
+        pagesDone: progress.pagesDone,
+        pagesTotal: progress.pagesTotal,
+        pagesFailed: progress.pagesFailed,
+        modelCalls: progress.modelCalls,
+        currentPageKey: progress.currentPageKey,
+        pairing: progress.pairing,
+        pairingReasons: progress.pairingReasons,
+        pairingCoverage: progress.pairingCoverage,
+      } satisfies IpcRequest<"analysis:progress">);
+    }
+  });
 
   /** The schema for a session's subject, or a typed refusal. */
   const schemaFor = async (subjectId: string) => {

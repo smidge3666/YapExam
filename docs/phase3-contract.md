@@ -782,6 +782,39 @@ gate: `estimate` and `rerun` (Step 4), `unit` (3c), `progress` (3c). `removePdf`
 (Step 4) are a different domain. The earlier "7 invoke + 1 push is unchanged" line was true for
 3b-i only and stale for 3b-ii.
 
+### 9.5 Gate 3c: `analysis:unit` and `analysis:progress`, and the count recounted again
+
+**Recounted from the code, not adjusted to the plan.** Gate 3c adds exactly the two channels
+§9.4 named as its own:
+
+| Channel | Direction | Payload | Notes |
+|---|---|---|---|
+| **`analysis:unit`** | **invoke** | `{ subjectId, sessionId, unitId }` → `QuestionUnitView \| null` | One stitched question (§2.4). `null` when the question is not in the current run — an ordinary outcome, not an error |
+| **`analysis:progress`** | **push (main → renderer)** | `{ subjectId, sessionId, runId, seq, status, pagesDone, pagesTotal, pagesFailed, modelCalls, currentPageKey, pairing, pairingReasons, pairingCoverage }` | Sequence-numbered per run; a renderer drops a non-advancing `seq` |
+
+**Totals after Gate 3c: 9 analysis invokes + 3 analysis pushes = 12.** Against the §9 table's
+planned 13 + 1, the difference is real and is not papered over: `estimate` and `rerun` remain
+unbuilt (Step 4), and `progress` is a **second** push rather than the single one the table
+assumed. A push is the right shape for progress — the renderer never asks for it and cannot
+answer it — so the plan's "13 invoke + 1 push" is superseded by "11 invoke + 3 push" once Step 4
+adds its two, and the earlier total should not be quoted as current.
+
+**Validation and teardown, both on the real seam.**
+
+* `unitId` is runtime-checked in the handler before it reaches storage: non-empty, at most 64
+  characters, no control characters. The check deliberately does **not** attempt to parse a
+  question identity — that is paper wording (spec §22 rules 3–4) — it only refuses a key that
+  could not be a document key.
+* Progress events carry the **run id** and a **per-run `seq`**, so a superseded run cannot move
+  the display and a duplicated delivery is distinguishable from a real advance.
+* A push sends to **every live window**, unlike a page request. Progress is read-only and any
+  window showing the session may display it; a page request can be answered with bytes, so it
+  stays bound to the one window that was asked.
+* `onAnalysisProgress` returns an unsubscribe, like every other listener, so a component that
+  unmounts cannot leave a handler writing into a dead tree.
+* Pairing is derived when the run **settles** and never mid-run, because a verdict is a
+  statement about committed evidence.
+
 ---
 
 ## 10. Status states and staleness
@@ -1126,26 +1159,63 @@ undeleted one.
 Phase 2 left `SessionSummary.pairing` as `"unknown"`. Phase 3 resolves it
 deterministically from committed analysis, with **no model call**.
 
-```
-after both slots have committed pages (selected range only):
-  qNumbers = question ids found in question-slot pages
-  sNumbers = question ids found in scheme-slot pages
-  qMarks   = per-question question_allocation totals
-  sMarks   = per-question scheme maximum totals
+**Amended at Gate 3c (owner §29, recorded before the code).** The earlier definition below
+was self-contradictory and is kept visible so the change is auditable rather than silent:
 
+```
+OLD (contradictory):
   paired     ⟺ qNumbers == sNumbers (set equality)
-  suspicious ⟺ symmetric difference non-empty, OR a shared question's
-               question_allocation and scheme maximum disagree
+  suspicious ⟺ symmetric difference non-empty, OR a shared question's marks disagree
   unknown    ⟺ either slot has zero committed pages
 ```
 
+Equal ID sets with one unequal mark satisfied `paired` **and** `suspicious` simultaneously,
+and `unknown` was defined only for a zero-page slot, so **a partial run had no defined
+outcome**. The gate prompt requires stopping if "both paired and suspicious can be true
+under unresolved wording", which was exactly the case. Owner decision §29 resolves it:
+
+```
+NEW (normative):
+  covered      = the selected pages of BOTH slots all committed
+  comparable   = both values present (neither null) and same question id
+
+  paired     ⟺ covered
+               ∧ qNumbers == sNumbers
+               ∧ no comparable question where allocation ≠ scheme maximum
+
+  suspicious ⟺ (a comparable question where allocation ≠ scheme maximum)   -- beats ``paired``
+               ∨ (symmetric difference non-empty after coverage)
+               ∨ (NOT covered ∧ a comparable disagreement proven on covered questions)
+                          -- carries an explicit partial-coverage flag (§29.3)
+
+  unknown    ⟺ either slot has zero committed pages
+               ∨ (NOT covered ∧ no proven disagreement)                     -- §29.2
+```
+
+* **A proven comparable disagreement beats equal ID sets** (owner §29.1): the ID match is
+  still reported, because "same numbers, disagreeing marks" is a stronger finding than
+  "numbers differ".
+* **Coverage is part of the definition.** A failed or uncommitted selected page is never
+  read as an absent question and never as a mark of zero (owner §29.2).
+* **A proven mismatch on a partial run is `suspicious` + a partial-coverage flag + a
+  warning** (owner §29.3) — it is neither withheld until the selection completes nor shown
+  as a clean status.
+* **`maximum: null` is absence, not a mismatch** (owner §29.4). Sejarah 1(b) prints 15
+  criteria and no cap; that is correct behaviour and raises neither `suspicious` nor
+  `mark_mismatch`.
+* **Section-tag disagreement never changes pairing** (owner §29.6): it is per-unit drift
+  (§16d), because pairing asks "right pair of documents?" and a tag asks "did both
+  extractions label this question the same way?".
 * Result stored in the **manifest** and mirrored to `SessionSummary.pairing`.
 * A mismatch raises a **non-blocking notification** naming the differing question ids;
   the session stays usable.
-* **Only the owner's selected page range is compared** (owner §15b.3); comparing
-  unselected pages would invent a mismatch the user cannot act on.
+* **Only the owner's selected page range is compared** (owner §15b.3); a page outside it
+  is excluded entirely — it cannot create an ID difference, a mark mismatch, a coverage
+  gap or a total difference (owner §29.5).
 * No filename, header or heuristic is used — the Phase 2 "pairing heuristic" was
   removed at Gate 0 and is not reintroduced.
+* The status is **derived** from committed pages on every evaluation, never incremented,
+  so a replay or a reordering of the same input cannot change it.
 
 ---
 
@@ -1158,8 +1228,17 @@ disagree about **this** question?".
 |---|---|
 | Scheme criteria exist, no question text | `scheme_only` |
 | Question text exists, no scheme entry | `question_only` |
-| `question_allocation` ≠ scheme `maximum` for the same question | `mark_mismatch` |
+| `question_allocation` ≠ scheme `maximum` for the same question, **both values present** | `mark_mismatch` |
 | Section tags differ between the two slots for the same question | `section_mismatch` |
+
+Gate 3c clarifications (owner §29.4, §29.6):
+
+* `mark_mismatch` requires **both** values to be present. A `maximum: null` is **absence of a
+  printed maximum**, not a disagreement, so it never raises `mark_mismatch` and never makes
+  pairing `suspicious` on its own.
+* `section_mismatch` is a **per-unit** flag and never changes the overall pairing status.
+* A flagged unit keeps **both** values and their provenance; nothing is reconciled, averaged
+  or overwritten (decisions §9).
 
 * Stored per **unit** (`QuestionUnit.drift: readonly { kind, detail }[]`), never per
   fragment.
@@ -1168,6 +1247,29 @@ disagree about **this** question?".
 * The app **never** reconciles by guessing: both values are kept and both are shown
   (owner §9, "preserve both and flag the mismatch").
 * No drift is computed for K1 multiple-choice content — K1 is out of scope (§15b.3).
+
+---
+
+## 16c-bis. Printed-total comparison (Gate 3c)
+
+Pairing (§16c) asks whether the two documents are the same paper. A **printed total** check is
+a narrower question — "do the totals each source prints agree for the scope I actually
+analysed?" — and it is **not comparable** by default.
+
+| Condition | Result |
+|---|---|
+| The covered question set equals the printed paper's scope **and** the same choice rules apply | **comparable** → compare detected total with the printed total |
+| The selected range is a subset, or optional/choice questions are in play | **not comparable** — never mismatch, never "verified" |
+| The paper prints no grand total | **not comparable** (nothing to compare against) |
+
+Rules (owner §29.4):
+
+* A total is **never inferred** — not from criterion sums, not from a printed grand total, not
+  by scaling a partial range to the whole paper.
+* `not comparable` is a first-class outcome with its own label, because reporting a narrowed
+  selection as "mismatch" would accuse the user's own scope choice, and reporting it as
+  "verified" would assert something never checked.
+* Both source values are preserved with provenance even when the comparison is skipped.
 
 ---
 

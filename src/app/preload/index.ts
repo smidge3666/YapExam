@@ -39,6 +39,18 @@ const api: HarnessApi = {
     ipcRenderer.on("analysis:requestPage", handler);
     return () => { ipcRenderer.removeListener("analysis:requestPage", handler); };
   },
+  /**
+   * Run progress (contract §9, Gate 3c).
+   *
+   * Same shape as every other listener: one named handler, one unsubscribe. The renderer, not
+   * this file, decides whether a given `seq` is fresh — the preload must not hold run state,
+   * because it is shared by every component and would outlive any of them.
+   */
+  onAnalysisProgress(listener: (progress: IpcRequest<"analysis:progress">) => void) {
+    const handler = (_event: Electron.IpcRendererEvent, progress: IpcRequest<"analysis:progress">) => listener(progress);
+    ipcRenderer.on("analysis:progress", handler);
+    return () => { ipcRenderer.removeListener("analysis:progress", handler); };
+  },
 } as unknown as HarnessApi;
 
 contextBridge.exposeInMainWorld("harness", api);

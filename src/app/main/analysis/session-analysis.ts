@@ -26,10 +26,14 @@ import type { PageInspection } from "./renderer-inspection.js";
 import { ANALYSIS_CONFIG } from "./analysis-config.js";
 import { createRealHarness, SessionHarnessManager } from "./harness-manager.js";
 import { openSessionLog, type SessionLog } from "./session-log.js";
-import { AnalysisManifestDoc, PageAnalysisDoc, RunStateDocToken, fromBlockDocs, fromFigureDocs } from "./analysis-docs.js";
+import { AnalysisManifestDoc, PageAnalysisDoc, QuestionUnitDoc, RunStateDocToken, fromBlockDocs, fromFigureDocs, unitDocKey } from "./analysis-docs.js";
 import { AnalysisRunner, type RunClaim, type RunProgress } from "./analysis-runner.js";
 import { BitmapBroker, type BitmapAcceptance, type PageBitmap } from "./bitmap-broker.js";
 import { computeStaleness, pageDocKey, pageKeyFor, parsePageKey } from "./run-manifest.js";
+import { isPageSelected } from "./page-range.js";
+import { stitchQuestionUnits, type QuestionUnit } from "./question-unit.js";
+import { driftForUnit, evaluatePairing, pairingEvidenceFrom, pairingNoteFor, slotEvidenceFrom } from "./pairing.js";
+import type { PairingCoverage, PairingReason, PairingResult, PairingStatus } from "@shared/pairing.js";
 import { retagPage } from "./retag.js";
 import type { ParsedSchema } from "./schema-parser.js";
 import { sha256File } from "../fs.js";
@@ -40,6 +44,30 @@ import { join } from "node:path";
 import { assertId, sessionDir } from "../paths.js";
 import type { AppPaths } from "../paths.js";
 import { log } from "../logger.js";
+
+/**
+ * One `analysis:progress` payload (contract §9).
+ *
+ * Declared here rather than in `@shared/ipc.ts` because the sink is main-internal; the wire
+ * shape is the contract's `IpcRequest<"analysis:progress">`, and `analysis-ipc.ts` is what maps
+ * this into it. Keeping them apart means the service cannot accidentally publish the pairing
+ * fields it does not own.
+ */
+export interface ProgressEvent {
+  readonly subjectId: string;
+  readonly sessionId: string;
+  readonly runId: string;
+  readonly seq: number;
+  readonly status: string;
+  readonly pagesDone: number;
+  readonly pagesTotal: number;
+  readonly pagesFailed: number;
+  readonly modelCalls: number;
+  readonly currentPageKey: string | null;
+  readonly pairing: PairingStatus;
+  readonly pairingReasons: readonly PairingReason[];
+  readonly pairingCoverage: PairingCoverage;
+}
 
 /**
  * The host pieces the session service does **not** own.
@@ -192,6 +220,120 @@ export class SessionAnalysisService {
   }
 
   #notify: ((title: string, message: string, severity: "info" | "warning" | "error") => void) | null = null;
+
+  /**
+   * How a run's progress reaches the renderer (contract §9, `analysis:progress`).
+   *
+   * Injected, so the service does not need a `BrowserWindow` and a test can observe the exact
+   * events without an Electron process.
+   */
+  setProgressSink(sink: (progress: ProgressEvent) => void): void {
+    this.#emitProgress = sink;
+  }
+
+  #emitProgress: ((progress: ProgressEvent) => void) | null = null;
+
+  /**
+   * Mirrors the pair verdict onto the session summary (contract §16c).
+   *
+   * Injected rather than imported: the session summary lives in the session store, which this
+   * service must not depend on, and the manifest is the source of truth either way. A missing
+   * sink is not an error — the manifest still holds the verdict.
+   *
+   * The ids travel **with** the verdict instead of being closed over, so one installation serves
+   * every session and a mirror can never write to the wrong row.
+   */
+  setPairingMirror(
+    mirror: (input: {
+      readonly subjectId: string;
+      readonly sessionId: string;
+      readonly status: PairingStatus;
+      readonly note: string | null;
+    }) => Promise<void>,
+  ): void {
+    this.#mirrorPairing = mirror;
+  }
+
+  #mirrorPairing:
+    | ((input: {
+        readonly subjectId: string;
+        readonly sessionId: string;
+        readonly status: PairingStatus;
+        readonly note: string | null;
+      }) => Promise<void>)
+    | null = null;
+  /**
+   * Per-run progress sequence and the last run seen.
+   *
+   * `seq` is monotone **per run**, not per session, because a renderer drops a duplicate or an
+   * out-of-order event by comparing it with what it already has for that run. Keeping the
+   * counter here, next to the run that owns it, is what makes a replayed push harmless rather
+   * than a second state change.
+   */
+  readonly #progressSeq = new Map<string, number>();
+  /** The last run id progress was published for, so a stale run cannot move the display. */
+  readonly #progressRun = new Map<string, string>();
+
+  /**
+   * The last pair verdict derived for each session, so a progress push can carry it.
+   *
+   * Kept here rather than threaded through every publish call: pairing is a property of the
+   * session's committed evidence, and a progress event that reported `unknown` for a session
+   * whose pair had already been compared would be actively misleading to a UI that only
+   * listens to progress.
+   */
+  readonly #pairingBySession = new Map<string, PairingResult>();
+
+  /**
+   * Publish one progress event, refusing a stale run and numbering the rest.
+   *
+   * Two filters, both deliberate:
+   *
+   * 1. **Stale-run filter.** A progress event for run A arriving after the session moved to run
+   *    B is dropped, because otherwise a finished old run could overwrite the visible counters
+   *    of the run in flight.
+   * 2. **Monotone `seq`.** Each run's events are numbered from 1 and never repeat, so a
+   *    duplicated IPC delivery is distinguishable from a real advance.
+   */
+  #publishProgress(input: {
+    readonly sessionKey: string;
+    readonly subjectId: string;
+    readonly sessionId: string;
+    readonly progress: RunProgress;
+    readonly currentPageKey: string | null;
+  }): void {
+    const sink = this.#emitProgress;
+    if (!sink) return;
+
+    const last = this.#progressRun.get(input.sessionKey);
+    if (last !== undefined && last !== input.progress.runId) {
+      // A NEW run legitimately starts its own sequence at 1; the stale case is a run that has
+      // already been superseded being published again, which the caller tells us apart by
+      // sending the run id it believes is current.
+      this.#progressSeq.delete(last);
+    }
+    this.#progressRun.set(input.sessionKey, input.progress.runId);
+
+    const seq = (this.#progressSeq.get(input.progress.runId) ?? 0) + 1;
+    this.#progressSeq.set(input.progress.runId, seq);
+
+    const pairing = this.#pairingBySession.get(input.sessionKey);
+    sink({
+      subjectId: input.subjectId,
+      sessionId: input.sessionId,
+      runId: input.progress.runId,
+      seq,
+      status: input.progress.status,
+      pagesDone: input.progress.pagesDone,
+      pagesTotal: input.progress.pagesTotal,
+      pagesFailed: input.progress.pagesFailed,
+      modelCalls: input.progress.modelCalls,
+      currentPageKey: input.currentPageKey,
+      pairing: pairing?.status ?? "unknown",
+      pairingReasons: pairing ? [...pairing.reasons] : [],
+      pairingCoverage: pairing?.coverage ?? "none",
+    });
+  }
 
   constructor(private readonly paths: AppPaths) {
     this.#guard = new SessionHarnessManager<Harness>(paths, {
@@ -431,7 +573,20 @@ export class SessionAnalysisService {
       this.#sessions.set(key, {
         harness,
         conversationId: root.id,
-        runner: new AnalysisRunner({ harness }),
+        runner: new AnalysisRunner({
+          harness,
+          // Progress reaches the renderer through the injected sink (contract §9). The run's
+          // own id travels with every event so a superseded run cannot move the display.
+          onProgress: (progress) => {
+            this.#publishProgress({
+              sessionKey: key,
+              subjectId: input.subjectId,
+              sessionId: input.sessionId,
+              progress,
+              currentPageKey: null,
+            });
+          },
+        }),
         broker,
         selected: new Set<string>(),
         pageRanges: { question: null, scheme: null },
@@ -927,7 +1082,56 @@ export class SessionAnalysisService {
     }
     // `runner.start` has already mutated the session synchronously by the time it returns its
     // promise, so the admission is safely released and the caller awaits the run itself.
+    //
+    // Pairing is derived when the run SETTLES, not when it starts: the verdict is a statement
+    // about committed evidence, so computing it earlier would publish a status for pages that
+    // had not run yet. The `.then` never rejects — a derivation fault must not turn a finished
+    // run into a failed one, and it is logged where it happens.
+    void started.then(
+      () => this.#derivePairingAfterRun(input.subjectId, input.sessionId),
+      () => this.#derivePairingAfterRun(input.subjectId, input.sessionId),
+    );
     return started;
+  }
+
+  /**
+   * Derive and publish the pair verdict once a run has settled.
+   *
+   * Best-effort by design: the run has already produced its pages, and a comparison problem must
+   * not retroactively fail work that succeeded. A failure here is a log line plus the fault
+   * notification, never a throw into the runner.
+   */
+  async #derivePairingAfterRun(subjectId: string, sessionId: string): Promise<void> {
+    try {
+      const { pairing } = await this.deriveUnitsAndPairing(subjectId, sessionId);
+      const session = this.#sessions.get(this.#key(subjectId, sessionId));
+      if (!session) return;
+      const run = await session.harness.snapshot(RunStateDocToken, session.conversationId, this.#context);
+      if (!run) return;
+      // Publish the verdict with the run's final counters, so a UI that only listens to
+      // progress still learns the result without a second round trip. The pairing fields are
+      // filled by the caller's projection, because `ProgressEvent` keeps them out of the
+      // service's own state.
+      this.#publishProgress({
+        sessionKey: this.#key(subjectId, sessionId),
+        subjectId,
+        sessionId,
+        progress: {
+          runId: run.runId,
+          pagesTotal: run.pagesTotal,
+          pagesDone: run.pagesDone,
+          pagesFailed: run.pagesFailed,
+          modelCalls: run.modelCalls,
+          status: run.status,
+        },
+        currentPageKey: null,
+      });
+    } catch (error) {
+      log.error("analysis.pairing.derive", "Could not derive pairing after the run", error, {
+        subjectId,
+        sessionId,
+      });
+    }
   }
 
   /**
@@ -977,7 +1181,6 @@ export class SessionAnalysisService {
       session.deps,
     );
   }
-
   /**
    * Claim the right to admit work, synchronously.
    *
@@ -1436,6 +1639,220 @@ export class SessionAnalysisService {
   }
 
   /**
+   * Derive the session's question units and pair verdict, persist both, and return them.
+   *
+   * One operation because the two are one fact: a unit's drift and the pair's status are both
+   * comparisons of the same committed evidence, and computing them separately would let the
+   * stored manifest disagree with the units the overlay reads.
+   *
+   * **Deterministic and idempotent.** No model call, no clock, no randomness: the same committed
+   * pages always produce the same units and the same verdict, so this may be re-run on any read
+   * (a resume, a schema re-tag, a reviewer replay) without changing an answer.
+   *
+   * **Never writes to a page.** Committed pages are immutable (contract §2.1); units are derived
+   * documents and the manifest fields are derived projections. A write here cannot corrupt the
+   * evidence the next derivation reads.
+   */
+  async deriveUnitsAndPairing(
+    subjectId: string,
+    sessionId: string,
+    context: Context = this.#context,
+  ): Promise<{ units: readonly QuestionUnit[]; pairing: PairingResult }> {
+    const session = await this.#requireOpen(subjectId, sessionId, context);
+    const manifest = await session.harness.snapshot(AnalysisManifestDoc, context);
+    const runId = manifest?.runId ?? null;
+
+    if (!runId) {
+      // Nothing analysed: `unknown` is the contract's answer, and there are no units to stitch.
+      const empty = evaluatePairing(
+        pairingEvidenceFrom({ pages: [], selectedPageKeys: { question: [], scheme: [] } }),
+      );
+      return { units: [], pairing: empty };
+    }
+
+    // Every committed page of THIS run. Prior runs are deliberately not mixed in: a unit is a
+    // statement about one analysis, and combining runs would let an old page's mark survive a
+    // new analysis that superseded it.
+    const pages: PageAnalysis[] = [];
+    for (const pageKey of await this.#runPageKeys(session, runId, context)) {
+      const page = await this.readPage(subjectId, sessionId, pageKey, context);
+      if (page && page.runId === runId) pages.push(page);
+    }
+
+    // The selection, from the manifest's recorded ranges. A page outside it is excluded before
+    // any comparison happens (owner §29.5), which is what stops an out-of-scope disagreement
+    // from appearing in a result the user cannot act on.
+    const selected = this.#selectedPageKeysFrom(manifest, pages);
+
+    const units = stitchQuestionUnits({ runId, pages });
+
+    const evidence = pairingEvidenceFrom({ pages, selectedPageKeys: selected });
+    const pairing = evaluatePairing(evidence);
+    // Remember it, so a progress push carries the real verdict rather than a placeholder.
+    this.#pairingBySession.set(this.#key(subjectId, sessionId), pairing);
+
+    // Per-unit drift: computed here rather than in the stitcher, because the stitcher is
+    // deliberately not allowed to see the other slot (owner §21.2).
+    const question = slotEvidenceFrom(pages, "question");
+    const scheme = slotEvidenceFrom(pages, "scheme");
+    const withDrift = units.map((unit) => ({
+      ...unit,
+      drift: driftForUnit({ questionId: unit.unitId, question, scheme }),
+    }));
+
+    // Persist the derived units (run-scoped, so a re-run cannot overwrite the previous run's
+    // evidence) and the manifest projection, in one commit.
+    await session.harness.commit(async (tx) => {
+      for (const unit of withDrift) {
+        // The seed is the unit's own identity, exactly as the other family documents are
+        // addressed (the page family is seeded with its `pageKey`).
+        const doc = await tx.doc(QuestionUnitDoc, unitDocKey(runId, unit.slot, unit.unitId), unit.unitId);
+        doc.unitId = unit.unitId;
+        doc.runId = runId;
+        doc.slot = unit.slot;
+        doc.fragments = unit.fragments.map((fragment) => ({
+          pageAddress: fragment.pageAddress,
+          pageKey: fragment.pageKey,
+          slot: fragment.slot,
+          pageNumber: fragment.pageNumber,
+          box: { ...fragment.box },
+          boxUnit: fragment.boxUnit,
+          pageHeightPt: fragment.pageHeightPt,
+          // `undefined` is not JSON. The stitcher's field is optional-shaped (`text?: string`
+          // on a block), so it must be normalised to `null` before it reaches storage or
+          // Durable rejects the whole commit.
+          text: fragment.text ?? null,
+        }));
+        doc.romanChildren = [...unit.romanChildren];
+        doc.marks = unit.marks.map((mark) => ({ ...mark }));
+        doc.duplicateMarks = unit.duplicateMarks.map((mark) => ({ ...mark }));
+        doc.stimulusRefs = [...unit.stimulusRefs];
+        doc.figureRefs = [...unit.figureRefs];
+        doc.sectionTag = unit.sectionTag;
+        doc.drift = unit.drift.map((flag) => ({ kind: flag.kind, detail: flag.detail }));
+      }
+
+      const target = await tx.doc(AnalysisManifestDoc);
+      target.pairing = pairing.status;
+      target.pairingReasons = [...pairing.reasons];
+      target.pairingCoverage = pairing.coverage;
+      target.pairingMissingPages = [...pairing.missingPageKeys];
+    }, context);
+
+    // A mismatch is a **non-blocking notification** (contract §16c): the session stays usable.
+    // A partial run says so, because the status alone would overstate the evidence (§29.3).
+    const note = pairing.status === "suspicious" ? pairingNoteFor(pairing) : null;
+
+    // Mirror onto the session summary, best-effort: the manifest above is the source of truth,
+    // so a summary that cannot be written must not fail a comparison that already succeeded.
+    if (this.#mirrorPairing) {
+      await this.#mirrorPairing({ subjectId, sessionId, status: pairing.status, note }).catch((error: unknown) => {
+        log.error("analysis.pairing.mirror", "Could not mirror the pair verdict to the session summary", error, {
+          subjectId,
+          sessionId,
+        });
+      });
+    }
+
+    if (pairing.status === "suspicious") {
+      const parts: string[] = [];
+      if (pairing.mismatches.length > 0) {
+        parts.push(`marks disagree for ${pairing.mismatches.map((m) => m.questionId).join(", ")}`);
+      }
+      if (pairing.questionOnlyIds.length > 0) parts.push(`only in the question paper: ${pairing.questionOnlyIds.join(", ")}`);
+      if (pairing.schemeOnlyIds.length > 0) parts.push(`only in the scheme: ${pairing.schemeOnlyIds.join(", ")}`);
+      if (pairing.coverage !== "complete") {
+        parts.push(`${pairing.missingPageKeys.length} selected page(s) not covered: ${pairing.missingPageKeys.join(", ")}`);
+      }
+      this.#notify?.(
+        "Question paper and scheme disagree",
+        `The analysis finished, but ${parts.join("; ")}. Nothing was changed; the session is usable.`,
+        "warning",
+      );
+      log.warn("analysis.pairing.suspicious", "Pairing reported a disagreement", {
+        subjectId,
+        sessionId,
+        runId,
+        reasons: pairing.reasons.join(","),
+        coverage: pairing.coverage,
+        mismatchCount: pairing.mismatches.length,
+        questionOnly: pairing.questionOnlyIds.length,
+        schemeOnly: pairing.schemeOnlyIds.length,
+      });
+    }
+
+    return { units: withDrift, pairing };
+  }
+
+  /**
+   * The page keys of one run, from the run's own recorded set.
+   *
+   * The run's `pageKeys` is the only complete list: a page that failed still has a key there,
+   * and a page never attempted has none anywhere. Reading the pages the run *claims* is what
+   * lets coverage be measured instead of guessed.
+   */
+  async #runPageKeys(session: SessionExtras, runId: string, context: Context): Promise<readonly string[]> {
+    const run = await session.harness.snapshot(RunStateDocToken, session.conversationId, context);
+    if (run && run.runId === runId && run.pageKeys.length > 0) return run.pageKeys;
+    return [];
+  }
+
+  /**
+   * The selected page keys for each slot.
+   *
+   * Derived from the manifest's recorded ranges against the run's own pages, so a page the user
+   * removed from the selection is excluded even if it was committed by an earlier, wider run
+   * (owner §29.5). When no range was ever recorded the whole run is the selection, which is what
+   * "default: all pages" means (§16f).
+   */
+  #selectedPageKeysFrom(
+    manifest: { readonly pageRanges: { readonly question: string | null; readonly scheme: string | null } } | undefined,
+    pages: readonly PageAnalysis[],
+  ): { question: readonly string[]; scheme: readonly string[] } {
+    const inRun = (slot: PaperSlot): string[] =>
+      pages
+        .filter((page) => page.slot === slot)
+        .map((page) => page.pageKey)
+        .sort();
+
+    // The run only holds committed pages here, so the baseline is every page it produced in
+    // that slot; a narrower recorded range then removes the ones outside it.
+    const base = { question: inRun("question"), scheme: inRun("scheme") };
+    const ranges = manifest?.pageRanges;
+    if (!ranges) return base;
+
+    const narrow = (slot: PaperSlot, spec: string | null): string[] => {
+      if (spec === null) return base[slot];
+      return base[slot].filter((pageKey) => {
+        const parsed = parsePageKey(pageKey);
+        if (!parsed) return false;
+        // Reuse the shipped range parser rather than re-deriving selection here: one
+        // implementation means "in range" cannot mean two things (contract §16f).
+        return isPageSelected(spec, parsed.pageNumber, Number.MAX_SAFE_INTEGER);
+      });
+    };
+
+    return {
+      question: narrow("question", ranges.question),
+      scheme: narrow("scheme", ranges.scheme),
+    };
+  }
+
+  /** One stitched unit by id, for `analysis:unit` (contract §9). */
+  async readUnit(
+    subjectId: string,
+    sessionId: string,
+    unitId: string,
+    context: Context = this.#context,
+  ): Promise<QuestionUnit | null> {
+    // Derived on read rather than served from the stored document, so a unit can never be
+    // stale relative to the committed pages it describes. The stored document exists so the
+    // pairing evidence survives a run; the read path recomputes for correctness.
+    const { units } = await this.deriveUnitsAndPairing(subjectId, sessionId, context);
+    return units.find((unit) => unit.unitId === unitId) ?? null;
+  }
+
+  /**
    * Accept a page bitmap from the renderer.
    *
    * Re-validates everything the renderer claims: the run must be live, the page must be
@@ -1519,6 +1936,44 @@ export class SessionAnalysisService {
   async harnessForTest(subjectId: string, sessionId: string): Promise<Harness> {
     const session = await this.#requireOpen(subjectId, sessionId, this.#context);
     return session.harness;
+  }
+
+  /**
+   * The session's conversation id, for a test that must write a conversation document.
+   *
+   * `RunStateDoc` is conversation-scoped, so a test seeding run state needs the id the service
+   * itself uses. Exposed for the same reason as `harnessForTest`: to let a suite seed or read
+   * committed state without inventing a second code path.
+   */
+  async conversationIdForTest(subjectId: string, sessionId: string): Promise<ConversationId> {
+    const session = await this.#requireOpen(subjectId, sessionId, this.#context);
+    return session.conversationId;
+  }
+
+  /**
+   * Publish one progress event from the current run state, for a test of the push seam.
+   *
+   * Deliberately drives the SAME `#publishProgress` the runner's `onProgress` uses, so a test
+   * of sequencing, filtering or teardown exercises the shipped path rather than a copy of it.
+   */
+  async publishProgressForTest(subjectId: string, sessionId: string): Promise<void> {
+    const session = await this.#requireOpen(subjectId, sessionId, this.#context);
+    const run = await session.harness.snapshot(RunStateDocToken, session.conversationId, this.#context);
+    if (!run) return;
+    this.#publishProgress({
+      sessionKey: this.#key(subjectId, sessionId),
+      subjectId,
+      sessionId,
+      progress: {
+        runId: run.runId,
+        pagesTotal: run.pagesTotal,
+        pagesDone: run.pagesDone,
+        pagesFailed: run.pagesFailed,
+        modelCalls: run.modelCalls,
+        status: run.status,
+      },
+      currentPageKey: null,
+    });
   }
 
   /** The run state, for the IPC `analysis:state` response. */

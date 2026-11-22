@@ -10,6 +10,7 @@
  */
 
 import type { PageRangeSpec, PaperSlot, PageAnalysis } from "./analysis.js";
+import type { PairingCoverage, PairingReason, PairingStatus } from "./pairing.js";
 import type {
   AppNotification,
   PdfRendererLog,
@@ -147,6 +148,16 @@ export interface IpcContract {
     response: PageAnalysis | null;
   };
   /**
+   * One stitched question unit (contract §2.4, §9).
+   *
+   * Returns `null` when the question does not exist in the current run, rather than throwing:
+   * asking for a unit that is not there is an ordinary outcome, not a failure.
+   */
+  "analysis:unit": {
+    request: { subjectId: string; sessionId: string; unitId: string };
+    response: import("@shared/question-unit.js").QuestionUnitView | null;
+  };
+  /**
    * The renderer hands one page's PNG to main (contract §8).
    *
    * `bytes` travels as an `ArrayBuffer`: structured-cloned, not a view of a shared
@@ -238,6 +249,34 @@ export interface IpcContract {
   /** Main -> renderer push. Not request/response. */
   "notify:push": { request: AppNotification; response: void };
   "notify:dismiss": { request: { id: string }; response: void };
+
+  /**
+   * Main -> renderer run progress (contract §9, Gate 3c).
+   *
+   * Small, monotone and sequence-numbered so the renderer can drop a duplicate or a stale
+   * event without guessing: a `seq` that does not advance is ignored, which is what makes a
+   * replayed or out-of-order push harmless.
+   */
+  "analysis:progress": {
+    request: {
+      readonly subjectId: string;
+      readonly sessionId: string;
+      readonly runId: string;
+      /** Monotone within one run; a renderer ignores a value that does not advance. */
+      readonly seq: number;
+      readonly status: string;
+      readonly pagesDone: number;
+      readonly pagesTotal: number;
+      readonly pagesFailed: number;
+      readonly modelCalls: number;
+      readonly currentPageKey: string | null;
+      /** The pair verdict, so a UI can show it without a second round trip. */
+      readonly pairing: PairingStatus;
+      readonly pairingReasons: readonly PairingReason[];
+      readonly pairingCoverage: PairingCoverage;
+    };
+    response: void;
+  };
 }
 
 export type IpcChannel = keyof IpcContract;
@@ -270,6 +309,7 @@ export const INVOKABLE_CHANNELS = [
   "analysis:stop",
   "analysis:retryPage",
   "analysis:page",
+  "analysis:unit",
   "analysis:submitBitmap",
   "analysis:closeHarness",
   "analysis:submitInspection",
@@ -283,6 +323,7 @@ export const PUSH_CHANNELS = [
   "notify:push",
   "analysis:requestPage",
   "analysis:requestInspection",
+  "analysis:progress",
 ] as const satisfies readonly IpcChannel[];
 
 export type InvokableChannel = (typeof INVOKABLE_CHANNELS)[number];
@@ -313,4 +354,11 @@ export type HarnessApi = {
   onAnalysisRequestInspection(
     listener: (request: IpcRequest<"analysis:requestInspection">) => void,
   ): () => void;
+  /**
+   * Subscribe to run progress (contract §9, Gate 3c).
+   *
+   * Returns an unsubscribe function like every other listener, so a component that unmounts
+   * cannot leave a handler writing into a dead tree.
+   */
+  onAnalysisProgress(listener: (progress: IpcRequest<"analysis:progress">) => void): () => void;
 };

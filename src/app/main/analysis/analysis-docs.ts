@@ -254,6 +254,84 @@ export const RunStateDocToken = defineDoc<RunStateDoc>({
   checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 64,
 });
 
+/**
+ * One stitched question unit per question id (contract §2.4).
+ *
+ * Declared here because Gate 3c writes it. The declarations are the ones contract §2.4
+ * recorded, and they are the ones the installed package permits:
+ *
+ * | Declaration | Value | Reason |
+ * |---|---|---|
+ * | `scope` | `session` | A unit spans pages, so it cannot be page- or task-scoped. |
+ * | `history` / `fork` | *(not declarable)* | `never` for session scope — the same compile constraint as the other session docs (spec §4A.4). |
+ * | `checkpointWhen` | `() => true` | Stitching is **idempotent**, so the unit is recomputed from committed pages and replaced whole: a base every time is correct and cheap. |
+ * | family key | `unitId` (`1(c)`, `2(a)`) | One document per question, so a stale unit can be recomputed alone. |
+ *
+ * The family key is `<runId>/<slot>/<unitId>` rather than a bare `unitId`, for the same reason a
+ * page is stored at a run-scoped address: a re-run must not overwrite the units the previous
+ * analysis produced, or the pairing evidence for the earlier run would be destroyed. The
+ * document's own `unitId` field stays the question identity a reader asks for, so a caller never
+ * has to encode it.
+ */
+export type UnitDoc = {
+  readonly unitId: string;
+  readonly runId: string;
+  readonly slot: PaperSlot;
+  readonly fragments: {
+    readonly pageAddress: string;
+    readonly pageKey: string;
+    readonly slot: PaperSlot;
+    readonly pageNumber: number;
+    readonly box: BoxDoc;
+    readonly boxUnit: string;
+    readonly pageHeightPt: number;
+    readonly text: string | null;
+  }[];
+  readonly romanChildren: string[];
+  readonly marks: {
+    readonly role: string;
+    readonly label: string;
+    readonly value: number | null;
+    readonly pageKey: string;
+  }[];
+  readonly duplicateMarks: {
+    readonly role: string;
+    readonly label: string;
+    readonly value: number | null;
+    readonly pageKey: string;
+  }[];
+  readonly stimulusRefs: string[];
+  readonly figureRefs: string[];
+  readonly sectionTag: string;
+  readonly drift: { readonly kind: string; readonly detail: string }[];
+} & JsonObject;
+
+export const QuestionUnitDoc = defineDocFamily<UnitDoc, string>({
+  kind: "spm.analysis.questionUnit",
+  version: 1,
+  scope: "session",
+  family: true,
+  initial: (seed: string): UnitDoc => ({
+    unitId: String(seed),
+    runId: "",
+    slot: "question",
+    fragments: [],
+    romanChildren: [],
+    marks: [],
+    duplicateMarks: [],
+    stimulusRefs: [],
+    figureRefs: [],
+    sectionTag: "unspecified",
+    drift: [],
+  }),
+  checkpointWhen: () => true,
+});
+
+/** The document key for one unit: run-scoped, slot-scoped, then the question identity. */
+export function unitDocKey(runId: string, slot: PaperSlot, unitId: string): string {
+  return `${runId}/${slot}/${unitId}`;
+}
+
 /** Which analysis is current, and what it was computed from (contract §2.3). */
 export type ManifestDoc = {
   readonly runId: string | null;
@@ -282,6 +360,26 @@ export type ManifestDoc = {
    * retry was allowed to run (review round 5, finding 1).
    */
   readonly selectedRangesSaved: boolean;
+  /**
+   * The pair verdict, derived from committed pages (contract §16c).
+   *
+   * Stored on the manifest because contract §2.3 declares it there and because the session
+   * summary mirrors it: a reader must be able to tell a suspicious pair from a paired one
+   * without replaying the comparison. It is a **derived** value — recomputed on every
+   * evaluation, never incremented (owner §29.7).
+   */
+  readonly pairing: "paired" | "suspicious" | "unknown";
+  /** Why the pair is suspicious. Empty for `paired` and `unknown` (owner §29.1/§29.7). */
+  readonly pairingReasons: string[];
+  /**
+   * How complete the evidence behind `pairing` was (owner §29.2/§29.3).
+   *
+   * A separate field on purpose: `suspicious` on one committed page and `suspicious` over the
+   * whole paper are different claims, and folding coverage into the status would erase that.
+   */
+  readonly pairingCoverage: "complete" | "partial" | "none";
+  /** Selected pages that did not commit, so the warning can name the missing evidence. */
+  readonly pairingMissingPages: string[];
   readonly previous: string[];
 } & JsonObject;
 
@@ -297,6 +395,10 @@ export const AnalysisManifestDoc = defineDoc<ManifestDoc>({
     pageRanges: { question: null, scheme: null },
     selectedRanges: { question: null, scheme: null },
     selectedRangesSaved: false,
+    pairing: "unknown",
+    pairingReasons: [],
+    pairingCoverage: "none",
+    pairingMissingPages: [],
     previous: [],
   }),
   // Rewritten rarely (start, finish, range change) and always whole.
