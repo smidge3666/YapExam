@@ -172,32 +172,38 @@ HTTP-200 model result is a failure (`empty_model_result`), never a success.
 These are normative in contract §5 and §16 and in spec §4A.19.
 
 7. CURRENT STATE (verify; update at the end of every gate)
-- **Gate just finished: doc housekeeping (no Phase 3 step advanced).**
-  Gate 0 and Gate 1 passed. **Gate 2 approved with 3 caveats**
-  (decisions.md §18). Step 3 NOT started; it is split into 3b-vision then
-  3b-native (decisions.md §19.1).
-- Master spec **v4.7**. HEAD before this commit: `ed0279f`. This
-  housekeeping commit: see `git log -1` (recorded in
-  docs/handoff/gate-3-doc-housekeeping-report.md).
-- Repo: /home/psyop/Projects/SPM-harness on branch `main`; `git cat-file`
-  confirmed `f76f15b`, `ed0279f`, `f0dfd51`, `702c4d2`, `97f953f` exist.
-- Test baselines: 30/30 unit, 22/22 smoke, 17/17 Phase 2, typecheck pass,
-  build pass.
-- Fixed in this housekeeping pass: decisions.md header (Gate 2 approved,
-  spec v4.7); spec §4A.14 marked superseded by §4A.18; session-model.md
-  "pairing heuristic" replaced by the content-based rule (contract §16c);
-  pi-durable-recovery.md (classify() exists, pi-listen 1.0.3 exists,
-  exports unverified); pdf-initialization.md status line; progress file's
-  staged/unstaged claim.
-- Deferred, tracked in docs/phase3-progress.md "Deferred TODOs":
-  architecture.md "schemas never parsed" (fix at Step 6); the spec's
-  Phase 5 sections still say `Judge::evaluate` — replace with `classify()`
-  before Phase 5.
-- Open owner questions: do the marking schemes use underlines in the body
-  or only bold; Windows testing on real hardware; whether the 3,000,000 B
-  image cap suits the owner's provider.
-- **Next:** Step 3b-vision (owner-approved order). Awaiting the owner's
-  go-ahead to start it; no code has been written for Step 3.
+- **Gate just finished: 3b-i ROUND-7 CORRECTIONS** (Round 7 verdict: *send back for a
+  focused shutdown fix*; the one blocking finding fixed). Overlapping retries passed
+  independent review in round 6. Builds: `febdcb6`, `5b50739`, `143951c`, `8f18a54`,
+  `c35b23e`, `c2429e2`, `94957b7`, this round is the child commit (`git log -1`).
+  **Awaiting re-review.** 3b-ii, 3c and Step 4 are NOT started.
+- Master spec **v4.9**. `git cat-file` confirms `f76f15b`, `ed0279f`, `f0dfd51`,
+  `702c4d2`, `97f953f`, `9e08d64`, `febdcb6`, `5b50739`, `143951c`, `8f18a54`,
+  `c35b23e`, `c2429e2`, `94957b7` exist.
+- Repo: /home/psyop/Projects/SPM-harness, branch `main`. Tree holds this round's
+  changes plus **six** reviewer-only items, preserved and unstaged.
+- Test baselines: **337/337** unit across **24** files, **17/17** Phase 2,
+  typecheck pass, build pass, smoke 22/22 checks (your cleanup `ENOTEMPTY` race
+  persists; script unmodified).
+- **Still 0 paid model calls.** Fixed: shutdown is now a **latched state**, not a
+  single call, so a bitmap held in `isCommitted`/`isSelected` cannot register
+  after `abortAll()` — your controlled-pause reproduction. The barrier test
+  **fails after 5 004 ms without the latch**, i.e. the request timer itself. A
+  service-level test confirms 0 pending / 0 in flight after a close with a page
+  genuinely waiting. `reset()` re-opens the broker; the latch is scoped to
+  teardown, so Stop-then-resume is unaffected.
+- **Kill runs unchanged** (`mid-call|between-pages --pages 1-5`): mid-call 1
+  committed / 9 new / 11 total; between-pages 3 / 7 / 10; same run id, 10/10, no
+  re-sends. Between-pages remains POLLED, not externally held.
+- **Evidence limits you listed, all still true:** retry is service-boundary, not a
+  full Electron IPC trip; fallback evidence uses an injected rasteriser, not real
+  PDF.js canvas; a throwing Durable join is untested; a true blocked-preflight/close
+  interleaving is only indirectly covered; terminal faulted tasks are a documented
+  recovery limitation, not exactly-once; channel count provisional (7 invoke + 1
+  push of 13).
+- **Release blockers unchanged:** packaged `resources/agents/vision.md` + schemas,
+  and first-build PDF viewer assets (clean first build scores Phase 2 **14/17**).
+- **Next:** re-review of gate 3b-i, then 3b-ii on the owner's go-ahead.
 
 8. PLAN AHEAD
 Phase 3 step 3 in sub-steps: 3a foundations (config module, schema
@@ -379,3 +385,35 @@ d) Tell the owner in plain language: which repo and gate we are on;
    between files, including which of the stale items in section 4 are
    already fixed; anything in section 7 or 9 that is out of date.
 Then wait for the owner's next message (usually a gate report to review).
+
+14. INTERCOM PROTOCOL (pi-intercom)
+Intercom is a transport only. Files are the source of truth.
+14.1 Setup check. The owner installs the package. Before use, read its
+  own docs and list its tools and settings; do not assume names or
+  commands. Confirm it changed no file in the repo (git status, package.json,
+  package-lock.json). If it did, stop and tell the owner.
+14.2 Target. List sessions. The target must be the session the owner
+  names as the implementor. Handshake first: send "Reply with pwd,
+  git rev-parse --show-toplevel, git log --oneline -1." Compare with
+  your own repo and tip. If different or no reply, stop and tell the
+  owner. Never guess a target.
+14.3 You may send only: (a) the handshake; (b) a pointer message: "Owner-
+  approved start of gate <id>. Read docs/handoff/prompts/gate-<id>-
+  implementor.md (sha256 <hash>) and follow it exactly. That gate only.";
+  (c) short status questions ("is the report written? tip hash?").
+14.4 Owner gate. Send a gate-start message ONLY after the owner writes
+  "go gate <id>" in this chat, and only after you have shown the prompt
+  file, listed any cost (paid model calls) and listed open owner
+  decisions. A paid step (such as the 3-call medium test) needs its own
+  explicit "go".
+14.5 Never send by intercom: approvals, owner decisions, "continue to
+  the next gate", any command to delete, move, commit or push, doc
+  edits, or secrets. Owner decisions go from the owner to the
+  implementor directly; you list them for the owner.
+14.6 Replies are evidence, not truth. Verify with git and the report file.
+14.7 Log every message sent or received (time, target, summary) to
+  docs/handoff/review-intercom-log.md (untracked).
+14.8 Failure. If intercom is unavailable, ambiguous or the target
+  changed, stop and give the owner the prompt to paste manually.
+14.9 One gate in flight at a time. No new gate message until the owner
+  has seen your review of the previous one.
