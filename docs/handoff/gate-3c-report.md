@@ -218,9 +218,9 @@ real-paper routing tests, not a footnote.
 [`review-gate-3c.md`](review-gate-3c.md). The counts above describe the Round 1 suite, not evidence
 that those five product paths worked.
 
-## 10. Round 2 handover checkpoint (not a gate pass)
+## 10. Round 2 — corrections and validation
 
-**State:** Uncommitted work on `2ee5a9c` (`main`); index clean. Reviewer files remain unstaged.
+Round 2 started from `2ee5a9c` (`main`). The handover checkpoint below is historical.
 **0 paid app-model calls.** No Gate 4 work, dependency changes, or CSP changes.
 
 The handover's standalone node typecheck reproduced **four** missing `currentPageKey` fields
@@ -240,25 +240,52 @@ cannot generate one-sided ID or unit drift claims.
 | `node scripts/smoke.mjs` | 22/22, exit 0 |
 | `npm run test:phase2` | 17/17, exit 0 with assets already present. The known first-clean-build failure was not retested in this checkpoint. |
 
-These are intermediate results, not the close-out matrix. The Round 2 focused regression suite
-now has **136/136** tests across six files. It proves: built handler registration/projection;
-selected-page filtering; unresolved IDs retained with provenance; source fragments retained when
-a safe union is rejected; conflicting mark scopes do not produce a mismatch; standalone totals are
-stored with provenance and are `choice_rules_unknown`; and repeated equal-valued criteria are not
-deduplicated. Full Start/Stop/Resume/Retry through close/reopen, actual preload unsubscribe, and
-built-app kill/resume remain outstanding and must be run before close-out.
+**Round 2 close-out.** The owner approved both defaults, recorded in `decisions.md` §30 and
+spec §4A.27 before the dependent changes. Ambiguous IDs stay individually addressable with
+printed labels, pages and marks attached; they do not establish pairing. Standalone total
+observations from both slots are retained, but the shipped path does not claim comparable totals
+without proven choice rules or printed scope. The disposable validation snapshot was
+`/tmp/spm-3c-final.eYLPin/repo`; logs are under `/tmp/spm-3c-final.eYLPin/`.
 
-**Owner decisions pending before dependent changes:**
+| Command | Result |
+|---|---|
+| `npm run fixtures` | PASS; 133 KiB text and 73.9 MiB scan fixtures |
+| Focused Gate 3c suite | **137/137**, 6 files |
+| `npm test` | **600/600**, 41 files |
+| `npm test -- --fileParallelism=false` | **600/600**, 41 files |
+| `npm run typecheck` | PASS |
+| `npm run build` | PASS |
+| `node scripts/smoke.mjs` | **22/22** |
+| First clean `npm run test:phase2` | Exit 1, **14/17**: known missing local cMap/fonts/WASM in the first bundle |
+| Rebuild then `npm run test:phase2` | **17/17** |
 
-1. When a printed ID is ambiguous (`1(i)` could be alphabetic or a Roman child; bare `(a)` has
-   no numeric parent), recommend preserving the verbatim ID and page/observation provenance,
-   grouping only where the parent is evidenced, and flagging unresolved evidence rather than
-   merging it or using it to certify pairing. This is not yet implemented.
-2. Choice rules are not available as structured source evidence. The WIP passes `false`, which
-   is not proof that all questions are compulsory. Recommend preserving printed totals and
-   returning `not_comparable` when the scope or choice rules are unknown, rather than building a
-   choice detector in this correction. This is not yet implemented.
+The focused suite adds production-seam coverage for unresolved identifiers, safe/unsafe same-page
+box unions, conflicting mark scopes, printed-total provenance and unknown choice scope, and Stop →
+close/reopen → resume → single-page repair. The retry test confirms the repaired page stays in the
+same run and pairing is finalized after repair.
 
-**Next after decisions:** record them in the decisions file, spec and contract before dependent
-code; close the remaining review cases with production-seam tests, rerun the matrix in a disposable
-snapshot, then commit only the Gate 3c changes. No close-out pointer was sent.
+The built app passed both loopback runs (10 selected pages across the two slots):
+
+```sh
+node scripts/gate-3b-i-kill-driver.mjs mid-call --pages 1-5 --check-units
+node scripts/gate-3b-i-kill-driver.mjs between-pages --pages 1-5 --check-units
+```
+
+Both returned one stitched unit with five fragments and one allocation, `null` for a missing
+unit, and `E_INVALID` for a malformed ID. There are **9 registered analysis invokes and 3 pushes**;
+Round 1 had 9 allowlisted invokes but only 8 registered.
+
+- **mid-call:** 1 durable commit at kill, 9 new calls on resume, 11 total endpoint calls (one
+  in-flight request repeated; no payment on loopback), same run ID, final 10/10 complete, no completed page resent;
+  `analysis:unit` current/absent/invalid checks passed; 19 scoped progress events and 0 after
+  unsubscribe.
+- **between-pages:** 3 durable commits at kill, 7 new calls, 10 total endpoint calls, same run ID,
+  final 10/10 complete, no completed page resent; 15 scoped progress events and 0 after
+  unsubscribe.
+
+No paid model calls were made. Windows, real-provider behavior, whole-paper accuracy, and geometry
+on real pages have not been validated. Unknown choice rules are an intentional limit, not a totals
+pass. The app fixture proves local recovery, not exactly-once external billing. Gate 4 has not
+started. Owner approval is still required before advancing.
+
+**Round 2 implementation tip:** `76bc3c0`. The commit intentionally excludes reviewer-only files.

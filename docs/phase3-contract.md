@@ -178,6 +178,8 @@ defineDocFamily({
 | `checkpointWhen` | `() => true` | Stitching is **idempotent** (proven in Gate 1), so the unit is recomputed deterministically from committed pages and replaced whole. A base per write is correct and cheap. |
 | family vs singleton | family keyed by `unitId` (`1`, `1(c)`, `2(a)`) | One document per question, so a stale unit can be recomputed alone. |
 
+**Round 2 (decisions §30):** unresolved identifiers have individual run/page/block addresses, their original spelling and mark provenance; they cannot certify pairing. Same-page child regions form one parent box if the union is safe; if it encloses known unrelated content or cannot be composed safely, retain source regions and flag the geometry. Do not draw a guessed union.
+
 **Marks are stored once, on the unit — never on a fragment.** That is the brief's
 "never per fragment, so totals cannot double count" rule expressed as a schema
 constraint: `fragments: Array<{pageKey, box}>` has no marks field at all.
@@ -792,12 +794,10 @@ gate: `estimate` and `rerun` (Step 4), `unit` (3c), `progress` (3c). `removePdf`
 | **`analysis:unit`** | **invoke** | `{ subjectId, sessionId, unitId }` → `QuestionUnitView \| null` | One stitched question (§2.4). `null` when the question is not in the current run — an ordinary outcome, not an error |
 | **`analysis:progress`** | **push (main → renderer)** | `{ subjectId, sessionId, runId, seq, status, pagesDone, pagesTotal, pagesFailed, modelCalls, currentPageKey, pairing, pairingReasons, pairingCoverage }` | Sequence-numbered per run; a renderer drops a non-advancing `seq` |
 
-**Totals after Gate 3c: 9 analysis invokes + 3 analysis pushes = 12.** Against the §9 table's
-planned 13 + 1, the difference is real and is not papered over: `estimate` and `rerun` remain
-unbuilt (Step 4), and `progress` is a **second** push rather than the single one the table
-assumed. A push is the right shape for progress — the renderer never asks for it and cannot
-answer it — so the plan's "13 invoke + 1 push" is superseded by "11 invoke + 3 push" once Step 4
-adds its two, and the earlier total should not be quoted as current.
+**Totals after Gate 3c Round 2: 9 registered analysis invokes + 3 pushes = 12.** Round 1
+allowlisted `analysis:unit` but did not register it. The three pushes are the page request,
+inspection request and run progress. `estimate` and `rerun` remain unbuilt (Step 4); the earlier
+planning count is not the shipped count.
 
 **Validation and teardown, both on the real seam.**
 
@@ -1269,7 +1269,7 @@ Rules (owner §29.4):
 * `not comparable` is a first-class outcome with its own label, because reporting a narrowed
   selection as "mismatch" would accuse the user's own scope choice, and reporting it as
   "verified" would assert something never checked.
-* Both source values are preserved with provenance even when the comparison is skipped.
+* Both slots' printed observations are preserved with provenance even when comparison is skipped. An unnumbered mark is a candidate observation, not proof of the total's scope; a page tag alone does not establish membership. Without proven scope or choice rules return `not_comparable`; automatic choice-rule detection is out of scope (decisions §30.2).
 
 ---
 
