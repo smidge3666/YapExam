@@ -14,14 +14,14 @@
  * used as synchronisation.
  */
 
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { appPaths } from "../paths.js";
 import { SessionAnalysisService, type PartialPageTaskDeps } from "./session-analysis.js";
 import type { PageInspection } from "./renderer-inspection.js";
+import { trackTempDir } from "../test-support/temp-dirs.js";
 
 const SUBJECT = "a".repeat(32);
 const SESSION = "b".repeat(32);
@@ -73,7 +73,7 @@ function inspection(pageKey: string): PageInspection {
 
 /** A service with one page selected, ready for a measurement. */
 async function openSession() {
-  const root = await mkdtemp(join(tmpdir(), "spm-3bii-inspect-"));
+  const root = await trackTempDir("spm-3bii-inspect-");
   const paths = appPaths(root);
   await mkdir(join(paths.subjectsDir, SUBJECT, "sessions", SESSION), { recursive: true });
   const service = new SessionAnalysisService(paths);

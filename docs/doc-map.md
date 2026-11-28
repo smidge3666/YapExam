@@ -57,6 +57,23 @@ Not documentation, listed here so a new session does not have to search:
 
 ## 4. Conventions worth knowing before editing a doc
 
+### Test temp directories: use the tracked helper, never bare `mkdtemp`
+
+Every suite that needs a disposable `userData` or fixture directory must use
+`src/app/main/test-support/temp-dirs.ts`:
+
+| Need | Use | Cleaned by |
+|---|---|---|
+| A directory for one test | `trackTempDir(prefix)` | global `afterEach` |
+| A fixture shared by a whole file | `trackTempDirForSuite(prefix)` or `trackTempDirSync(prefix)` | global `afterAll` |
+
+A bare `mkdtemp` leaks. Twenty-six suites did it, one `npm test` run left ~200
+directories and 40+ MB behind, and 413 had accumulated before it was noticed.
+`AGENTS.MD`'s "remove temp files" rule is unenforceable while a suite can forget, so
+tracking is central and `temp-dirs.test.ts` fails if the sweep is disabled.
+
+### Documentation conventions
+
 - **Never silently rewrite history.** A gate report stays as written; corrections go in a new
   report or a decision entry.
 - **Status lines say what is true now.** If a document's header claims a status that has moved on,
@@ -68,3 +85,7 @@ Not documentation, listed here so a new session does not have to search:
 - **Keep this map true.** It is the first thing a new session reads, so a document added, split,
   retired or moved must be reflected here **in the same change** — including a new file in
   `docs/handoff/`, and including a file that moves between the active and record sections.
+- **Temp-directory snapshots in reports are history.** A gate report may cite a disposable
+  snapshot like `/tmp/spm-3c-final.*`. `AGENTS.MD` requires temp files to be removed when a phase
+  finishes, so the path is gone while the measurement it records stands. Do not re-check such a
+  path or treat its absence as a discrepancy.

@@ -10,8 +10,7 @@
 import { describe, expect, it } from "vitest";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import { createRegistry, Harness } from "@earendil-works/pi-durable";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
+
 import { join } from "node:path";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { ANALYSIS_CONFIG } from "./analysis-config.js";
@@ -28,6 +27,7 @@ import {
 import { __clearPageTaskDepsForTest, registerPageTaskDeps } from "./analysis-host.js";
 import { createFakeModelCaller, type PageCallInput, type PageCallResult } from "./page-model-caller.js";
 import type { RolePrompt } from "./role-prompt.js";
+import { trackTempDir } from "../test-support/temp-dirs.js";
 
 const ctx: Context = BACKGROUND_CONTEXT;
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
@@ -87,7 +87,7 @@ async function fixture(options: {
   readonly bitmapFailure?: (request: BitmapRequest) => Error | null;
   readonly producers?: { vision: boolean; digital: boolean };
 }): Promise<Fixture> {
-  const dir = await mkdtemp(join(tmpdir(), "spm-3bi-behaviour-"));
+  const dir = await trackTempDir("spm-3bi-behaviour-");
   const storagePath = join(dir, "session.sqlite");
 
   __resetInvocationCachesForTest();
@@ -581,7 +581,7 @@ describe("image cap and the single fallback re-render (owner §15b.6)", () => {
 
 describe("crash recovery: finished pages are never re-sent (contract §3.2, rule 17)", () => {
   it("after a simulated process kill, only the in-flight page is re-paid", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "spm-3bi-kill-"));
+    const dir = await trackTempDir("spm-3bi-kill-");
     const storagePath = join(dir, "session.sqlite");
 
     __resetInvocationCachesForTest();
@@ -939,7 +939,7 @@ describe("independent scheme extraction (owner §21.2, contract §16h)", () => {
 
 describe("§19.2 re-check against the page Task", () => {
   it("the page task is installed before creation and refuses admission otherwise", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "spm-3bi-admit-"));
+    const dir = await trackTempDir("spm-3bi-admit-");
     const registry = createRegistry(); // AnalysePageTask deliberately NOT installed
     const storage = await openNodeSqliteStorage(join(dir, "s.sqlite"));
     const harness = await Harness.open(storage, { models: () => ({}) as never, registry, onReport: () => {} }, ctx);
@@ -1001,7 +1001,7 @@ describe("§19.2 re-check against the page Task", () => {
   });
 
   it("faulted tasks reach onReport, and the product maps that to a toast plus a log line", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "spm-3bi-report-"));
+    const dir = await trackTempDir("spm-3bi-report-");
     const reports: { kind: string }[] = [];
     const registry = createRegistry();
     registry.install({ name: "spm.analysis", tasks: [AnalyzePageTask] as never });

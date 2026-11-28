@@ -16,8 +16,6 @@
  * Synthetic pages and local replies only: no provider, no renderer, no pixels.
  */
 
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
@@ -33,6 +31,7 @@ import type { RolePrompt } from "./role-prompt.js";
 import { buildNativePage, type NativePage } from "./native-page.js";
 import { nativeExtractionConfigFrom } from "./native-extract.js";
 import { BitmapRejected } from "./bitmap-broker.js";
+import { trackTempDir } from "../test-support/temp-dirs.js";
 
 const ctx: Context = BACKGROUND_CONTEXT;
 const RULES = nativeExtractionConfigFrom(ANALYSIS_CONFIG);
@@ -126,7 +125,7 @@ async function openHarness(input: {
   snapshot(): Promise<PageDoc | undefined>;
   close(): Promise<void>;
 }> {
-  const dir = await mkdtemp(join(tmpdir(), "spm-3bii-route-"));
+  const dir = await trackTempDir("spm-3bii-route-");
   __resetInvocationCachesForTest();
   __clearPageTaskDepsForTest();
 

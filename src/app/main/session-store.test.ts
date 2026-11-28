@@ -1,7 +1,7 @@
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { trackTempDir } from "./test-support/temp-dirs.js";
 
 // The native file dialog is the only Electron surface this module touches.
 // Everything else — validation, copy, pairing, manifest — is exercised for real.
@@ -26,7 +26,7 @@ let subjectId: string;
 const window = {} as never;
 
 beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), "spm-session-"));
+  root = await trackTempDir("spm-session-");
   const paths = appPaths(root);
   subjects = new SubjectStore(paths);
   store = new SessionStore(paths, subjects);

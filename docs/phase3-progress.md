@@ -30,6 +30,31 @@ Frozen evidence is **annotated, not rewritten**: `docs/phase3-gpt-high-retest.md
 no edit: it renders `ROLES`, so the Checker row disappeared with the vocabulary. Same for `i18n.ts`,
 which had no role strings to remove.
 
+### Temp files: `/tmp/spm-*` is cleared, and suites no longer litter (2026-11-23)
+
+`AGENTS.MD` requires temp files to be removed once a phase is finished. Doing that check
+found **413** `/tmp/spm-*` directories totalling **47 MB**, and the cause was not a
+forgotten manual step: **26 test suites called bare `mkdtemp` and never removed the
+result**, so every `npm test` run left ~200 more. One run was measured recreating **199**
+directories.
+
+All 413 are removed, and the suites now cannot forget:
+
+| Need | Use | Cleaned by |
+| ---- | --- | ---------- |
+| A directory for one test | `trackTempDir(prefix)` in `src/app/main/test-support/temp-dirs.ts` | global `afterEach` |
+| A fixture shared by a whole file | `trackTempDirForSuite` / `trackTempDirSync` | global `afterAll` |
+
+The two scopes are load-bearing, not tidiness. A single per-test sweep deleted the
+module-scope fixture PDF that `native-pdf.test.ts` shares across its tests, failing 10 of
+them — the first wiring of this helper did exactly that. `temp-dirs.test.ts` pins both
+scopes, and its **negative control** (disabling the `afterEach` sweep) fails and leaves a
+directory behind, so a broken sweep cannot look like a clean run.
+
+Measured: **639/639 across 45 files** in both the default and serial run, **0 directories
+left** after each, typecheck and build PASS, smoke 22/22. Test-only change; no product
+behaviour, dependency or CSP change.
+
 **Status:** Step 0 complete · **Gate 1 PASSED** · **Gate 2 approved** · **Gate 3a passed review** · **Gate 3b-i reviewed at `105f9d9` (approve with conditions)** · **Gate 3b-ii owner-approved at `3a1cb86`** · **Gate 3c Round 2 OWNER-APPROVED** · Gate 4 not started
 **Branch:** `main`. Gate 3c implementation `76bc3c0`, close-out `1401176`. The owner approved Gate 3c and explicitly held Gate 4 from starting.
 **Spec version read:** **v4.18**, including §4A.27, decisions §§29–31 and the **v4.18 checker removal** (decisions §32).
@@ -101,12 +126,13 @@ Contract: §15.1–§15.2. Shell/schema doc: [`architecture.md`](architecture.md
 | 0 | Pre-flight: spec/doc/localStorage hygiene | ✅ done | `d59e624` | — |
 | 1 | Probe: hybrid analysis go/no-go | ✅ **PASS** | `fea79a5` | Residual risks listed in report; 1024 null did not reproduce |
 | 2 | Spike + contract (Durable facts, IPC, config) | ✅ **contract approved** | `fdac9b1` · `c035058` · `a956281` · `5001acc` · `97f953f` (content) · `f0dfd51` (handoff consolidation) | 60 s cap medium-safety to be validated at Gate 5 (§7.1); image cap unverified against provider |
-| 3 | Build (harness, analysis, schema parser) | 🟡 in progress | — | Step 3 split by owner |
-| **3a** | **Foundations: config, schema parser, prompt loader, roleOverrides, Harness lifecycle, agent-log** | ✅ **built + corrections; awaiting independent review** | `dd41073` (first round) + corrections commit (`git log -1`) | Review: `handoff/review-gate-3a.md` (untracked). Report: [`handoff/gate-3a-report.md`](handoff/gate-3a-report.md) |
-| **3b-i** | **Vision path end to end** (renderer rasteriser, one Task per page, main-only call, validation, retries, ranges, staleness, guardrails, kill/resume) | ✅ **built + round-7 shutdown-latch corrections; awaiting re-review** | `git log -1` (see report) | **0 paid calls** (owner §21.1). Digital producer, stitching, pairing, `analysis:progress`, UI all deferred (§21.4) |
+| 3 | Build (harness, analysis, schema parser) | ✅ **complete — 3a, 3b-i, 3b-ii and 3c all closed** | — | Split into 3a/3b-i/3b-ii/3c by the owner |
+| **3a** | **Foundations: config, schema parser, prompt loader, roleOverrides, Harness lifecycle, agent-log** | ✅ **passed review** | `dd41073` (first round) + corrections commit | Review: `handoff/review-gate-3a.md`. Report: [`handoff/gate-3a-report.md`](handoff/gate-3a-report.md) |
+| **3b-i** | **Vision path end to end** (renderer rasteriser, one Task per page, main-only call, validation, retries, ranges, staleness, guardrails, kill/resume) | ✅ **built + 7 correction rounds; reviewed at `105f9d9` (approve with conditions)** | see report | **0 paid calls** (owner §21.1). Digital producer, stitching, pairing, `analysis:progress`, UI all deferred (§21.4) |
 | **3b-ii** | **Native/digital path + shared normaliser** (Step 3, second half) | ✅ **built + rounds 2–6 corrections; owner-approved at `3a1cb86`** | `fc7bfff` + `1942238` + `6641db4` + `379dbc5` + `c49dcb5` + `3a1cb86` | **0 paid calls.** Underline BUILT for the digital path only (§4A.21); real-body recall still NOT MEASURED |
 | **3c** | **Cross-page stitching, pairing/drift, totals, `analysis:unit` + `analysis:progress`** (Step 3, third part) | ✅ **owner-approved** | Round 1 `2ee5a9c`; Round 2 `76bc3c0` | 600/600 default + serial, typecheck/build, smoke 22/22, Phase 2 prepared 17/17, focused 137/137. Built-app kill/IPC tests passed both modes; 0 paid calls. Report: [`gate-3c-report.md`](handoff/gate-3c-report.md) |
-| 4 | UI (session screen, icon, overlay) | ⬜ **not started — owner has not authorized it** | — | Gate 3c is approved. Wait for an explicit go. Rebase the plan on the v4.17 shell rather than the pre-restyle UI. || 5 | Measure (gate) | ⬜ not started | — | — |
+| 4 | UI (session screen, icon, overlay) | ⬜ **not started — owner has not authorized it** | — | Gate 3c is approved. Wait for an explicit go. Rebase the plan on the v4.17 shell rather than the pre-restyle UI. |
+| 5 | Measure (gate) | ⬜ not started | — | — |
 | 6 | Spec housekeeping | ⬜ not started | — | — |
 | 7 | Report-only: registry check | ⬜ not started | — | — |
 

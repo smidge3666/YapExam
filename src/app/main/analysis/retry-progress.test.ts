@@ -15,8 +15,6 @@
  * immutable address.
  */
 
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
@@ -30,6 +28,7 @@ import { createFakeModelCaller } from "./page-model-caller.js";
 import { __clearPageTaskDepsForTest } from "./analysis-host.js";
 import { __resetInvocationCachesForTest, type PageTaskDeps } from "./page-task.js";
 import { attemptDocKey, pageDocKey } from "./run-manifest.js";
+import { trackTempDir } from "../test-support/temp-dirs.js";
 
 const ctx: Context = BACKGROUND_CONTEXT;
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 7, 7, 7, 7]);
@@ -54,7 +53,7 @@ function reply(): string {
 }
 
 async function openRun(options: { readonly failing: () => Set<string> }) {
-  const dir = await mkdtemp(join(tmpdir(), "spm-3bi-retry-"));
+  const dir = await trackTempDir("spm-3bi-retry-");
   __resetInvocationCachesForTest();
   __clearPageTaskDepsForTest();
 

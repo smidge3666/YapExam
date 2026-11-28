@@ -1,5 +1,4 @@
-import { mkdtemp, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { appPaths } from "../paths.js";
@@ -11,6 +10,7 @@ import {
   openSessionLog,
   projectLogContext,
 } from "./session-log.js";
+import { trackTempDir } from "../test-support/temp-dirs.js";
 
 const SUBJECT = "0123456789abcdef0123456789abcdef";
 const SESSION_A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -25,7 +25,7 @@ async function readLines(path: string): Promise<Record<string, unknown>[]> {
 }
 
 async function freshPaths() {
-  return appPaths(join(await mkdtemp(join(tmpdir(), "spm-log-")), "ud"));
+  return appPaths(join(await trackTempDir("spm-log-"), "ud"));
 }
 
 describe("path — derived through paths.ts so assertId covers it (§20.1)", () => {

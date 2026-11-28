@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { appPaths } from "../paths.js";
 import { loadSchemaResult, parseSchema } from "./schema-parser.js";
@@ -9,6 +8,7 @@ import { countAnchors, parseReplyText, shouldFlagZeroAnchor, validateReply } fro
 import { classifyModelFailure, classifyStatus, isRetryableCode } from "./page-errors.js";
 import { parseRetryAfter } from "./page-model-caller.js";
 import { parsePageRange } from "./page-range.js";
+import { trackTempDir } from "../test-support/temp-dirs.js";
 
 // ---------------------------------------------------------------------------
 describe("public schema parser boundary (owner §21.3, contract §15)", () => {
@@ -56,14 +56,14 @@ describe("public schema parser boundary (owner §21.3, contract §15)", () => {
   });
 
   it("loadSchemaResult reports a missing file as a result, not a throw", async () => {
-    const root = await mkdtemp(join(tmpdir(), "spm-schema-result-"));
+    const root = await trackTempDir("spm-schema-result-");
     const paths = appPaths(root);
     const result = await loadSchemaResult(paths, join(root, "resources"), "does-not-exist");
     expect(result.ok).toBe(false);
   });
 
   it("a user copy that is invalid does NOT silently fall back to the bundled copy", async () => {
-    const root = await mkdtemp(join(tmpdir(), "spm-schema-shadow-"));
+    const root = await trackTempDir("spm-schema-shadow-");
     const paths = appPaths(root);
     const resourcesDir = join(root, "resources");
     await mkdir(paths.userSchemasDir, { recursive: true });

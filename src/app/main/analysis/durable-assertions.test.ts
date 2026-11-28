@@ -1,5 +1,4 @@
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
+
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -31,6 +30,7 @@ import {
   type Registry,
 } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import { trackTempDir } from "../test-support/temp-dirs.js";
 
 const ctx: Context = BACKGROUND_CONTEXT;
 
@@ -46,7 +46,7 @@ const ProbeDoc = defineDoc({
 });
 
 async function freshStoragePath(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "spm-durable-assert-"));
+  const dir = await trackTempDir("spm-durable-assert-");
   return join(dir, "session.sqlite");
 }
 

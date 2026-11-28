@@ -8,8 +8,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -17,6 +16,7 @@ import { appPaths } from "../paths.js";
 import { SessionAnalysisService } from "./session-analysis.js";
 import type { PartialPageTaskDeps } from "./session-analysis.js";
 import { AnalysisManifestDoc } from "./analysis-docs.js";
+import { trackTempDir } from "../test-support/temp-dirs.js";
 
 const SUBJECT = "a".repeat(32);
 const SESSION = "b".repeat(32);
@@ -71,7 +71,7 @@ function deps(): PartialPageTaskDeps {
 }
 
 async function openSession() {
-  const root = await mkdtemp(join(tmpdir(), "spm-3bi-stale-"));
+  const root = await trackTempDir("spm-3bi-stale-");
   const paths = appPaths(root);
   const sessionDirectory = join(paths.subjectsDir, SUBJECT, "sessions", SESSION);
   await mkdir(sessionDirectory, { recursive: true });

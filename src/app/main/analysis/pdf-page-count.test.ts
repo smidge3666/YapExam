@@ -9,11 +9,11 @@
  * "wrong `/Count`" document below: a byte scan reports 99, the parser reports 7.
  */
 
-import { mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { countPdfPages, trustedPageCount } from "./pdf-page-count.js";
+import { trackTempDir } from "../test-support/temp-dirs.js";
 
 describe("countPdfPages", () => {
   it("counts the 40-page text fixture", async () => {
@@ -29,7 +29,7 @@ describe("countPdfPages", () => {
     // The regression this replaces: a document whose root says `/Count 99` but which really has
     // 7 pages. A byte scan takes the largest `/Count` and returns 99, so a caller could claim 99
     // pages and pass validation for a 7-page file.
-    const dir = await mkdtemp(join(tmpdir(), "spm-pdfcount-"));
+    const dir = await trackTempDir("spm-pdfcount-");
     const path = join(dir, "wrong-count.pdf");
     await writeFile(path, buildPdf({ pages: 7, declaredCount: 99 }));
     expect(await countPdfPages(path)).toBe(7);
@@ -38,14 +38,14 @@ describe("countPdfPages", () => {
   it("counts a document whose page tree is not the fixture layout", async () => {
     // A three-level tree (root -> two intermediates -> leaves), which is a legal shape the two
     // generated fixtures do not use.
-    const dir = await mkdtemp(join(tmpdir(), "spm-pdfcount-"));
+    const dir = await trackTempDir("spm-pdfcount-");
     const path = join(dir, "nested-tree.pdf");
     await writeFile(path, buildPdf({ pages: 5, declaredCount: 5, nested: true }));
     expect(await countPdfPages(path)).toBe(5);
   });
 
   it("returns null for a file that is not a PDF, rather than guessing", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "spm-pdfcount-"));
+    const dir = await trackTempDir("spm-pdfcount-");
     const path = join(dir, "not-a.pdf");
     await writeFile(path, "this is not a pdf at all");
     expect(await countPdfPages(path)).toBeNull();
@@ -59,7 +59,7 @@ describe("countPdfPages", () => {
     // Round 3: this file has a root claiming `/Count 3` but no page objects at all. The byte
     // scan used to answer 3 here, which was the bug — it trusted a number that described no
     // pages. A parser answers "cannot count", and the caller then refuses the run.
-    const dir = await mkdtemp(join(tmpdir(), "spm-pdfcount-tree-"));
+    const dir = await trackTempDir("spm-pdfcount-tree-");
     const path = join(dir, "tree.pdf");
     await writeFile(
       path,
@@ -91,7 +91,7 @@ describe("countPdfPages", () => {
   });
 
   it("refuses when the file cannot be counted, rather than trusting the claim", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "spm-pdfcount-bad-"));
+    const dir = await trackTempDir("spm-pdfcount-bad-");
     const path = join(dir, "bad.pdf");
     await writeFile(path, "junk");
     expect((await trustedPageCount(path, 5)).ok).toBe(false);

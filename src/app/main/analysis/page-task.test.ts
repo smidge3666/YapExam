@@ -1,5 +1,4 @@
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
+
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
@@ -19,6 +18,7 @@ import { createFakeModelCaller, type PageCallInput } from "./page-model-caller.j
 import { __clearPageTaskDepsForTest, registerPageTaskDeps } from "./analysis-host.js";
 import type { RolePrompt } from "./role-prompt.js";
 import { parsePageRange } from "./page-range.js";
+import { trackTempDir } from "../test-support/temp-dirs.js";
 
 const ctx: Context = BACKGROUND_CONTEXT;
 
@@ -100,7 +100,7 @@ export async function openFixture(options?: {
   readonly configOverrides?: Partial<PageTaskDeps["config"]>;
   readonly sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
 }): Promise<HarnessFixture> {
-  const dir = await mkdtemp(join(tmpdir(), "spm-3bi-"));
+  const dir = await trackTempDir("spm-3bi-");
   const storagePath = join(dir, "session.sqlite");
 
   const logEvents: PageLogEvent[] = [];

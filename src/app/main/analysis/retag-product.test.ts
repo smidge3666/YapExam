@@ -13,8 +13,7 @@
  *    as it skips a committed vision page.
  */
 
-import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { appPaths } from "../paths.js";
@@ -33,6 +32,7 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import { AnalysisRunner } from "./analysis-runner.js";
 import { __clearPageTaskDepsForTest, registerPageTaskDeps } from "./analysis-host.js";
 import { __resetInvocationCachesForTest, type PageTaskDeps } from "./page-task.js";
+import { trackTempDir } from "../test-support/temp-dirs.js";
 
 const SUBJECT = "c".repeat(32);
 const SESSION = "d".repeat(32);
@@ -142,7 +142,7 @@ function deps(): PartialPageTaskDeps {
 }
 
 async function openSession() {
-  const root = await mkdtemp(join(tmpdir(), "spm-3bii-read-"));
+  const root = await trackTempDir("spm-3bii-read-");
   const paths = appPaths(root);
   const sessionDirectory = join(paths.subjectsDir, SUBJECT, "sessions", SESSION);
   await mkdir(sessionDirectory, { recursive: true });
@@ -285,7 +285,7 @@ describe("a committed digital page is never re-analysed, so its structure call i
    * page, at the address the runner checks, through the real runner and real Durable storage.
    */
   it("re-running the same run makes zero further structure calls for a committed digital page", async () => {
-    const root = await mkdtemp(join(tmpdir(), "spm-3bii-recover-"));
+    const root = await trackTempDir("spm-3bii-recover-");
     const storagePath = join(root, "session.sqlite");
 
     __resetInvocationCachesForTest();

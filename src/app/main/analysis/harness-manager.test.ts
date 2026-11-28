@@ -1,5 +1,4 @@
-import { mkdtemp, rm, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
@@ -10,6 +9,7 @@ import {
   SessionHarnessManager,
   type HarnessLike,
 } from "./harness-manager.js";
+import { trackTempDir } from "../test-support/temp-dirs.js";
 
 const SUBJECT = "0123456789abcdef0123456789abcdef";
 const SESSION_A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -51,7 +51,7 @@ function controllable(log: FakeLog, opts: {
 }
 
 async function manager(createHarness: (p: string) => Promise<{ harness: HarnessLike; detachLog: () => void }>) {
-  const paths = appPaths(join(await mkdtemp(join(tmpdir(), "spm-hm-")), "ud"));
+  const paths = appPaths(join(await trackTempDir("spm-hm-"), "ud"));
   return new SessionHarnessManager(paths, { createHarness });
 }
 
@@ -419,7 +419,7 @@ describe("Round 2: one shared close operation (finding: later callers awaited op
 
 describe("real SQLite — open and close through a real Durable Harness", () => {
   it("opens a real session.sqlite, then closes it and removes the folder", async () => {
-    const root = await mkdtemp(join(tmpdir(), "spm-hm-real-"));
+    const root = await trackTempDir("spm-hm-real-");
     const paths = appPaths(join(root, "ud"));
     const { createRealHarness } = await import("./harness-manager.js");
     const { createRegistry } = await import("@earendil-works/pi-durable");
@@ -455,7 +455,7 @@ describe("real SQLite — open and close through a real Durable Harness", () => 
   }, 30_000);
 
   it("two real handles for different sessions coexist and both close", async () => {
-    const root = await mkdtemp(join(tmpdir(), "spm-hm-real2-"));
+    const root = await trackTempDir("spm-hm-real2-");
     const paths = appPaths(join(root, "ud"));
     const { createRealHarness } = await import("./harness-manager.js");
     const { createRegistry } = await import("@earendil-works/pi-durable");

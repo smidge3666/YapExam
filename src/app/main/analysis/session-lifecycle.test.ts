@@ -8,9 +8,8 @@
  * Windows is **not** tested here and cannot be from this host (§16b says so explicitly).
  */
 
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { readdir, readFile, rm } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { appPaths } from "../paths.js";
@@ -22,6 +21,7 @@ import type { PageTaskDeps } from "./page-task.js";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ConversationId } from "@earendil-works/pi-durable";
 import { mkdir, writeFile } from "node:fs/promises";
+import { trackTempDir } from "../test-support/temp-dirs.js";
 
 const SUBJECT = "a".repeat(32);
 const SESSION = "b".repeat(32);
@@ -68,7 +68,7 @@ function deps(): PartialPageTaskDeps {
 }
 
 async function service() {
-  const root = await mkdtemp(join(tmpdir(), "spm-3bi-lifecycle-"));
+  const root = await trackTempDir("spm-3bi-lifecycle-");
   const paths = appPaths(root);
   const sessionDirectory = join(paths.subjectsDir, SUBJECT, "sessions", SESSION);
   await (await import("node:fs/promises")).mkdir(sessionDirectory, { recursive: true });
@@ -578,7 +578,7 @@ async function liveSession(options?: { readonly blockBitmap?: boolean }): Promis
   /** Attempts the runner admitted. */
   entries: number;
 }> {
-  const root = await mkdtemp(join(tmpdir(), "spm-3bi-live-"));
+  const root = await trackTempDir("spm-3bi-live-");
   const paths = appPaths(root);
   const sessionDirectory = join(paths.subjectsDir, SUBJECT, "sessions", SESSION);
   await mkdir(sessionDirectory, { recursive: true });

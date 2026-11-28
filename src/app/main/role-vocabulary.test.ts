@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ROLES } from "@shared/types.js";
 import { SettingsStore } from "./settings-store.js";
 import { SubjectStore } from "./subject-store.js";
 import type { AppPaths } from "./paths.js";
 import { appPaths } from "./paths.js";
+import { trackTempDir } from "./test-support/temp-dirs.js";
 
 /**
  * The role vocabulary is three, and a file written under the old four-role
@@ -52,7 +52,7 @@ describe("role vocabulary after the checker removal (v4.18, owner decision §32)
   });
 
   it("loads a settings file that still carries a checker entry, without throwing", async () => {
-    const userData = await mkdtemp(join(tmpdir(), "spm-roles-"));
+    const userData = await trackTempDir("spm-roles-");
     await writeFile(join(userData, "settings.json"), JSON.stringify(legacyRouting));
 
     const store = new SettingsStore(pathsFor(userData));
@@ -67,7 +67,7 @@ describe("role vocabulary after the checker removal (v4.18, owner decision §32)
   });
 
   it("leaves the user's file alone on load: an ignored key is not deleted from disk", async () => {
-    const userData = await mkdtemp(join(tmpdir(), "spm-roles-"));
+    const userData = await trackTempDir("spm-roles-");
     const file = join(userData, "settings.json");
     await writeFile(file, JSON.stringify(legacyRouting));
 
@@ -80,7 +80,7 @@ describe("role vocabulary after the checker removal (v4.18, owner decision §32)
   });
 
   it("drops the checker key on the next save, because only ROLES are sent", async () => {
-    const userData = await mkdtemp(join(tmpdir(), "spm-roles-"));
+    const userData = await trackTempDir("spm-roles-");
     await writeFile(join(userData, "settings.json"), JSON.stringify(legacyRouting));
 
     const store = new SettingsStore(pathsFor(userData));
@@ -97,7 +97,7 @@ describe("role vocabulary after the checker removal (v4.18, owner decision §32)
   });
 
   it("loads a subject whose roleOverrides still carry a checker entry", async () => {
-    const userData = await mkdtemp(join(tmpdir(), "spm-roles-"));
+    const userData = await trackTempDir("spm-roles-");
     const subjectId = "a".repeat(32);
     const subjectDir = join(userData, "subjects", subjectId);
     await mkdir(subjectDir, { recursive: true });

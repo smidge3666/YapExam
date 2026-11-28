@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { deleteSchema, listSchemas, readSchema, writeSchema } from "./schema-service.js";
 import { appPaths } from "./paths.js";
+import { trackTempDir } from "./test-support/temp-dirs.js";
 
 const SCHEMA = (title: string) => `---\nschema_id: demo\ndisplay_name: "${title}"\n---\n\nbody\n`;
 
@@ -11,7 +11,7 @@ let paths = appPaths("/tmp/unused");
 let resources = "";
 
 beforeEach(async () => {
-  const root = await mkdtemp(join(tmpdir(), "spm-schema-"));
+  const root = await trackTempDir("spm-schema-");
   const userData = join(root, "user-data");
   resources = join(root, "resources");
   await mkdir(join(resources, "schemas"), { recursive: true });

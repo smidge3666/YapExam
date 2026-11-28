@@ -17,8 +17,6 @@
  * produces, which is what lets this run in the default suite.
  */
 
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
@@ -41,6 +39,7 @@ import { nativeExtractionConfigFrom } from "./native-extract.js";
 import { countAnchors } from "./page-validation.js";
 import { parseSchema } from "./schema-parser.js";
 import { retagPage } from "./retag.js";
+import { trackTempDir } from "../test-support/temp-dirs.js";
 
 const ctx: Context = BACKGROUND_CONTEXT;
 const RULES = nativeExtractionConfigFrom(ANALYSIS_CONFIG);
@@ -134,7 +133,7 @@ async function openHarness(input: {
   readonly runPage: (pageKey: string, pageNumber: number) => Promise<unknown>;
   close(): Promise<void>;
 }> {
-  const dir = await mkdtemp(join(tmpdir(), "spm-3bii-"));
+  const dir = await trackTempDir("spm-3bii-");
   const storagePath = join(dir, "session.sqlite");
   __resetInvocationCachesForTest();
   __clearPageTaskDepsForTest();

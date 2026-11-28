@@ -1,5 +1,4 @@
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { appPaths } from "../paths.js";
@@ -12,9 +11,10 @@ import {
   SchemaParseError,
   UNSPECIFIED_SECTION,
 } from "./schema-parser.js";
+import { trackTempDir } from "../test-support/temp-dirs.js";
 
 async function tmpRoot(): Promise<string> {
-  return mkdtemp(join(tmpdir(), "spm-schema-"));
+  return trackTempDir("spm-schema-");
 }
 
 describe("headingMatches — line-wise bilingual matching (decisions §2)", () => {

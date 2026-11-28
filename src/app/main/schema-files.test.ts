@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { mkdtemp, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseSchemaText } from "./analysis/schema-parser.js";
+import { trackTempDir } from "./test-support/temp-dirs.js";
 
 /**
  * The bundled schema files are user-editable documentation, so the parts a
@@ -107,7 +107,7 @@ describe("bundled schema files", () => {
 
   it("round-trips through a user copy unchanged", async () => {
     // What the editor does: read the bundled text, save it as a user copy.
-    const dir = await mkdtemp(join(tmpdir(), "spm-bundled-"));
+    const dir = await trackTempDir("spm-bundled-");
     await mkdir(join(dir, "schemas"), { recursive: true });
     const file = (await bundled()).find((entry) => entry.id === "spm-science")!;
     await writeFile(join(dir, "schemas", "spm-science.md"), file.text);

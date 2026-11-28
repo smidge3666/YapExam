@@ -1,12 +1,12 @@
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { appPaths } from "../paths.js";
 import { loadRolePrompt, MissingRolePromptError, sha256 } from "./role-prompt.js";
+import { trackTempDir } from "../test-support/temp-dirs.js";
 
 async function tmpRoot(): Promise<string> {
-  return mkdtemp(join(tmpdir(), "spm-prompt-"));
+  return trackTempDir("spm-prompt-");
 }
 
 describe("loadRolePrompt — bundled default, user copy shadows", () => {

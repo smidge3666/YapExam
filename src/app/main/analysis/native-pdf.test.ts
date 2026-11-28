@@ -17,9 +17,6 @@
  * drift: `MIXED_DOCUMENT.groundTruth` is what the writer draws.
  */
 
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { readFile } from "node:fs/promises";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
@@ -31,13 +28,14 @@ import { normaliseDigitalPage } from "./page-normaliser.js";
 import { validateStructure } from "./structure-reply.js";
 import { toViewerBox, fromViewerBox, displayedSize } from "./page-frame.js";
 import { buildNativePage, type NativePage } from "./native-page.js";
+import { trackTempDirSync } from "../test-support/temp-dirs.js";
 
 const RULES = nativeExtractionConfigFrom(ANALYSIS_CONFIG);
 const TRUTH = MIXED_DOCUMENT.groundTruth;
 
 /** One generated document for the whole suite: deterministic bytes, one temp directory. */
 const documentPath = (() => {
-  const dir = mkdtempSync(join(tmpdir(), "spm-3bii-pdf-"));
+  const dir = trackTempDirSync("spm-3bii-pdf-");
   return writeMixedPdf(dir);
 })();
 

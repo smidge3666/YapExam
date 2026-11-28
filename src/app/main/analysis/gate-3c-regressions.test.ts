@@ -10,8 +10,7 @@
  * R4 printed totals in the product · R5 run-owned progress.
  */
 
-import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -26,6 +25,7 @@ import {
 import { pageDocKey } from "./run-manifest.js";
 import { registerAnalysisIpc } from "./analysis-ipc.js";
 import { INVOKABLE_CHANNELS, PUSH_CHANNELS } from "@shared/ipc.js";
+import { trackTempDir } from "../test-support/temp-dirs.js";
 
 const SUBJECT = "e".repeat(32);
 const SESSION = "f".repeat(32);
@@ -73,7 +73,7 @@ function deps(): PartialPageTaskDeps {
 }
 
 async function openSession() {
-  const root = await mkdtemp(join(tmpdir(), "spm-3c-r2-"));
+  const root = await trackTempDir("spm-3c-r2-");
   const paths = appPaths(root);
   const dir = join(paths.subjectsDir, SUBJECT, "sessions", SESSION);
   await mkdir(dir, { recursive: true });

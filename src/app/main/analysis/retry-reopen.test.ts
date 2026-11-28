@@ -11,8 +11,7 @@
  * disk — the same boundary the IPC handler now calls after opening for work. 0 paid calls.
  */
 
-import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
@@ -22,7 +21,7 @@ import { AnalysisManifestDoc, PageAnalysisDoc } from "./analysis-docs.js";
 import { SessionAnalysisService, type PartialPageTaskDeps } from "./session-analysis.js";
 import { createFakeModelCaller } from "./page-model-caller.js";
 import { pageDocKey } from "./run-manifest.js";
-
+import { trackTempDir } from "../test-support/temp-dirs.js";
 
 const ctx: Context = BACKGROUND_CONTEXT;
 const SUBJECT = "c".repeat(32);
@@ -81,7 +80,7 @@ function sha256(bytes: Buffer): string {
  * first, which installs dependencies that throw if a page call is ever attempted.
  */
 async function setup(options?: { readonly openedForRead?: boolean; readonly respond?: (slot: string, page: number) => string }) {
-  const root = await mkdtemp(join(tmpdir(), "spm-3bi-retry-"));
+  const root = await trackTempDir("spm-3bi-retry-");
   const paths = appPaths(root);
   const dir = join(paths.subjectsDir, SUBJECT, "sessions", SESSION);
   await mkdir(dir, { recursive: true });

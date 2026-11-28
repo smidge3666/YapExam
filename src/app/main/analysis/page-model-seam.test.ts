@@ -13,8 +13,7 @@
  */
 
 import { createServer, type Server } from "node:http";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
+
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
@@ -24,6 +23,7 @@ import { ANALYSIS_CONFIG } from "./analysis-config.js";
 import { PageAnalysisDoc } from "./analysis-docs.js";
 import { pageDocKey } from "./run-manifest.js";
 import { createPageModelCaller, type PageModelTarget } from "./page-model-caller.js";
+import { trackTempDir } from "../test-support/temp-dirs.js";
 
 const ctx: Context = BACKGROUND_CONTEXT;
 
@@ -278,7 +278,7 @@ describe("the page Task drives the real seam end to end", () => {
     const endpoint = await startFakeEndpoint(() => ({ status: 200, text: goodReply }));
     targets.push(endpoint);
 
-    const dir = await mkdtemp(join(tmpdir(), "spm-3bi-seam-"));
+    const dir = await trackTempDir("spm-3bi-seam-");
     const registry = createRegistry();
     const { AnalyzePageTask, __resetInvocationCachesForTest } = await import("./page-task.js");
     const { __clearPageTaskDepsForTest, registerPageTaskDeps } = await import("./analysis-host.js");
