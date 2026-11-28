@@ -2,8 +2,8 @@
 
 ## CURRENT STATE
 
-**Status:** Step 0 complete · **Gate 1 PASSED** · **Gate 2 approved** · **Gate 3a passed review** · **Gate 3b-i reviewed at `105f9d9` (approve with conditions)** · **Gate 3b-ii owner-approved at `3a1cb86`** · **Gate 3c Round 2 implemented and validated at `76bc3c0`; awaiting owner approval to advance**
-**Branch:** `main`, Round 2 implementation `76bc3c0` plus close-out documentation. Reviewer files are preserved, unstaged.
+**Status:** Step 0 complete · **Gate 1 PASSED** · **Gate 2 approved** · **Gate 3a passed review** · **Gate 3b-i reviewed at `105f9d9` (approve with conditions)** · **Gate 3b-ii owner-approved at `3a1cb86`** · **Gate 3c Round 2 OWNER-APPROVED** · Gate 4 not started
+**Branch:** `main`. Gate 3c implementation `76bc3c0`, close-out `1401176`. The owner approved Gate 3c and explicitly held Gate 4 from starting.
 **Spec version read:** **v4.17**, including §4A.27 and decisions §§29–31.
 **Owner decisions of record:** [`handoff/decisions.md`](handoff/decisions.md) — all chat decisions consolidated
 **Gate 1 report:** [`phase3-gate1-report.md`](phase3-gate1-report.md)
@@ -13,6 +13,32 @@
 **Next gate:** [Gate 4 solo handoff and paste-ready prompt](handoff/gate-4-handoff.md). One agent builds, validates, and self-reviews, then reports directly to the owner. The old reviewer/Intercom handoffs are historical for this gate. Drafting the handoff does not authorize Gate 4.
 
 **Phase 1–2 references:** [Desktop foundations](architecture.md) and [validation and recovery](foundation-validation.md) replace the earlier separate guides. The validation guide points to the original evidence in Git. This was documentation only; no gate advanced.
+
+### Viewer regression fixed after Gate 3c approval (not a gate)
+
+The v4.17 shell restyle left the question paper at **zero width**: opening a session
+auto-collapses the sidebar, and the grid was `0 minmax(0, 1fr)` while the sidebar was
+`display: none`, so the main column took the 0px first track. The restyle also dropped
+the `.question-paper` / `.pdf-pane` / `.scheme-pane` geometry, collapsing the height
+chain. Both are fixed at `bdf4f7b`, verified in the built app: page 1 paints 618×875,
+the scheme pane opens, and 20 open/close cycles leave 0 viewers, 0 canvases and
+0 workers.
+
+**The measurement tools had the same problem as the app.** `test:phase2` and
+`measure-viewer` still drove selectors the restyle removed, so they measured nothing —
+the Phase 2 suite had fallen to **9/17** and the measurement harness hung without
+printing a report. A broken harness hid a broken viewer. Both are ported and bounded
+at `f9543ca`; `npm run test:phase2` is now **18/18** (three consecutive runs) and the
+20-cycle leak test reports per-cycle data.
+
+**Launch baseline now:** `npm test` **630/630** across 43 files, `test:phase2` **18/18**,
+smoke **22/22**, typecheck and build pass. Phase 2's check count is 18, not the
+historical 17, because the shell-reachability check was added.
+
+**Cleanup note:** the repeated ad-hoc Electron runs left ~21 stray processes and 1,025
+`/tmp/spm-*` directories behind. They were leaking into later runs and made the suite
+look flaky; they are removed. Kill stray Electron processes before believing a
+built-app failure.
 
 ### Shell, sidebar and schema-file work (owner directive, 2026-11-23)
 
@@ -51,8 +77,8 @@ Contract: §15.1–§15.2. Shell/schema doc: [`architecture.md`](architecture.md
 | **3a** | **Foundations: config, schema parser, prompt loader, roleOverrides, Harness lifecycle, agent-log** | ✅ **built + corrections; awaiting independent review** | `dd41073` (first round) + corrections commit (`git log -1`) | Review: `handoff/review-gate-3a.md` (untracked). Report: [`handoff/gate-3a-report.md`](handoff/gate-3a-report.md) |
 | **3b-i** | **Vision path end to end** (renderer rasteriser, one Task per page, main-only call, validation, retries, ranges, staleness, guardrails, kill/resume) | ✅ **built + round-7 shutdown-latch corrections; awaiting re-review** | `git log -1` (see report) | **0 paid calls** (owner §21.1). Digital producer, stitching, pairing, `analysis:progress`, UI all deferred (§21.4) |
 | **3b-ii** | **Native/digital path + shared normaliser** (Step 3, second half) | ✅ **built + rounds 2–6 corrections; owner-approved at `3a1cb86`** | `fc7bfff` + `1942238` + `6641db4` + `379dbc5` + `c49dcb5` + `3a1cb86` | **0 paid calls.** Underline BUILT for the digital path only (§4A.21); real-body recall still NOT MEASURED |
-| **3c** | **Cross-page stitching, pairing/drift, totals, `analysis:unit` + `analysis:progress`** (Step 3, third part) | ✅ **Round 2 implemented and validated; awaiting owner approval to advance** | Round 1 `2ee5a9c`; Round 2 `76bc3c0` | 600/600 default + serial, typecheck/build, smoke 22/22, Phase 2 prepared 17/17, focused 137/137. Built-app kill/IPC tests passed both modes; 0 paid calls. Report: [`gate-3c-report.md`](handoff/gate-3c-report.md) |
-| 4 | UI (session screen, icon, overlay) | ⬜ not started; [solo handoff ready](handoff/gate-4-handoff.md) | — | Awaiting Gate 3c acceptance and authorization to start |
+| **3c** | **Cross-page stitching, pairing/drift, totals, `analysis:unit` + `analysis:progress`** (Step 3, third part) | ✅ **owner-approved** | Round 1 `2ee5a9c`; Round 2 `76bc3c0` | 600/600 default + serial, typecheck/build, smoke 22/22, Phase 2 prepared 17/17, focused 137/137. Built-app kill/IPC tests passed both modes; 0 paid calls. Report: [`gate-3c-report.md`](handoff/gate-3c-report.md) |
+| 4 | UI (session screen, icon, overlay) | ⬜ **not started — owner has not authorized it** | — | Gate 3c is approved. Wait for an explicit go. Rebase the plan on the v4.17 shell rather than the pre-restyle UI. |
 | 5 | Measure (gate) | ⬜ not started | — | — |
 | 6 | Spec housekeeping | ⬜ not started | — | — |
 | 7 | Report-only: registry check | ⬜ not started | — | — |
