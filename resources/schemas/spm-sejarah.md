@@ -1,56 +1,97 @@
 ---
 schema_id: spm-sejarah
 display_name: "SPM Sejarah (Paper 2)"
-regions: ["MY"]
-levels: ["SPM"]
-mediums: ["BM", "DLP"]
 sections:
   - id: A
     heading_pattern: ["Bahagian A", "Section A"]
-    length_limit: "per_scheme"
-    matching: "keyword_exact_or_near"
+    # length_limit: "per_scheme"
+    # matching: "keyword_exact_or_near"
   - id: B
     heading_pattern: ["Bahagian B", "Section B"]
-    length_limit: none
-    matching: "keyword_exact_or_near"
-language:
-  bm_always_allowed: true
-  technical_terms_exempt: true
-  dlp_accepts_bm_and_en: true
-matching_policy:
-  bold_underline: required_near_exact
-  synonyms: no_mark
-  alternatives: as_listed_in_scheme
-diagram_policy:
-  placeholder_behaviour: grader_requests_image
-judge:
-  state_is_formatted_answer: true
-  question_type_per_criterion: "score"
+    # length_limit: none
+    # matching: "keyword_exact_or_near"
+
+# Grading rules are authored here and switch on with the code that reads them.
+# Commented keys are NOT read yet: phase 4/5 builds the grader and checker
+# roles, and each key is uncommented in the commit that adds its reader.
+# (spec §16 "Implemented today vs specified", docs/phase3-contract.md §15)
+# language:
+#   bm_always_allowed: true
+#   technical_terms_exempt: true
+#   dlp_accepts_bm_and_en: true
+# matching_policy:
+#   bold_underline: required_near_exact
+#   synonyms: no_mark
+#   alternatives: as_listed_in_scheme
+# diagram_policy:
+#   placeholder_behaviour: grader_requests_image
+# judge:
+#   state_is_formatted_answer: true
+#   question_type_per_criterion: "score"
+# regions: ["MY"]
+# levels: ["SPM"]
+# mediums: ["BM", "DLP"]
 ---
-# SPM Sejarah Grading Rules
 
-Prose body. Phase 3 reads only the frontmatter fields above.
 
-## Section headings — A and B only
+# SPM Sejarah (Paper 2)
 
-**This schema deliberately declares no `C` section.** The supplied Sejarah K2
-paper has `Bahagian A` and `Bahagian B` and no `C` (owner decision, decisions.md
-§13). Section names and counts are paper-specific: Biologi's A/B/C is not a
-universal contract and is not copied here.
+The schema for Malaysian SPM Sejarah Paper 2. Plain Markdown: everything below the
+`---` line at the top is documentation, and the only part the analyser reads is the
+header block between the `---` markers.
 
-A page whose heading matches neither declared pattern is tagged `unspecified` —
-including a `BAHAGIAN C` if such a paper were ever supplied, because this schema
-declares no pattern for it. That is the correct behaviour: the schema states what
-this subject's paper contains, and the interpreter never invents a section.
+## Sections
 
-## K1 is out of scope
+**This schema declares A and B only, on purpose.** Sejarah Paper 2 papers print
+`BAHAGIAN A` and `BAHAGIAN B` and no `C`. Section counts belong to a paper, not to a
+subject family: Science Paper 2's A/B/C is not a universal shape and is deliberately
+not copied here.
 
-The combined scheme file (`K1 & K2`) contains Paper 1 multiple-choice answers.
-K1 is unsupported (decisions §15b.3) and is skipped through the owner's per-slot
-page range, not by guessing at labels in code.
+If some of your Sejarah papers do print a third section, add it:
 
-## Verified against
+```yaml
+  - id: C
+    heading_pattern: ["Bahagian C", "Section C"]
+```
 
-`paper-pdfs/2026 Johor Muar Sejarah K2.pdf` and the PG-labelled combined scheme.
-Both are scanned, so the headings were confirmed by the owner (decisions §13)
-rather than by text extraction.
+## How headings are matched
+
+- **Case-insensitive**, whitespace-collapsed: `BAHAGIAN A`, `Bahagian  A` and
+  `bahagian a` all match `Bahagian A`.
+- **Line by line**: a heading printed as `Bahagian A` / `Section A` on two lines
+  matches if any single line matches any pattern.
+- The pattern must be the **whole line**. `Bahagian A: Jawab semua soalan` does not
+  match the pattern `Bahagian A`.
+
+A page that prints no recognisable heading is tagged `unspecified`. Nothing is ever
+guessed into a section.
+
+## Grading rules parked in the header
+
+The header above carries this schema's grading rules with a `#` in front of them:
+per-section `length_limit` and `matching`, plus `language`, `matching_policy`,
+`diagram_policy` and `judge`. **A commented key is authored, not active** — only
+`schema_id`, `display_name` and `sections[].id` / `sections[].heading_pattern` are read
+today. Each parked key switches on in the commit that adds the code reading it (the
+grader and checker roles). Correct the values for your own papers while you are here;
+they take effect when their reader lands.
+
+## What this file does not decide
+
+- Answer medium (Bahasa Melayu or DLP English) — that is a subject setting.
+- Grading and marking policy — that lives in the role prompts in
+  `resources/agents/`, not here.
+- Question numbering or counts — read from the paper as printed.
+
+## Editing
+
+The header block is the contract:
+
+- `schema_id` identifies the file to subjects — leave it alone.
+- `display_name` is the name shown in the app.
+- `sections` is the list of recognised headings.
+
+Editing is picked up by the next page analysed. Pages already analysed keep their
+tag until retagged. Saving an edit to this bundled file writes your own copy to
+`schemas/spm-sejarah.md` in your data folder, which shadows it; delete your copy to
+return to the shipped version.
