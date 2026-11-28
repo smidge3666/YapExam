@@ -39,3 +39,29 @@
 
 .pdf-error-summary{margin:6px 2px 0;padding:7px 9px;border:1px solid #5a3a3a;border-radius:6px;background:#332121;color:#f0a5a5;font-size:11px}
 .pdf-error-summary button{margin-left:8px;background:transparent;border:0;color:inherit;text-decoration:underline;font-size:11px}
+
+/*
+ * Question overlay (Gate 4, contract §12).
+ *
+ * The layer is a SIBLING of .pdf-page-inner, not a child: both the render path and the release
+ * path call canvasHost.replaceChildren(), and release also zeroes the canvas backing store, so
+ * anything inside the host is destroyed on every scroll release and re-render. The layer sits
+ * above the canvas and takes no pointer events itself — each box is its own focusable control,
+ * so a click on the paper between boxes still reaches the document.
+ *
+ * Geometry is set by the controller from `placeBox`, which is the only code that converts a
+ * stored box frame into pixels (owner §33.1). No size is inferred here.
+ */
+.pdf-overlay-layer{position:absolute;inset:0;pointer-events:none;z-index:2}
+.pdf-overlay-boxes{position:absolute;inset:0;margin:0;padding:0;list-style:none}
+.pdf-overlay-box{
+  position:absolute;box-sizing:border-box;margin:0;padding:0;
+  border:1px solid #7f7f7f;border-radius:2px;background:#ffffff08;
+  pointer-events:auto;cursor:pointer;
+}
+.pdf-overlay-box:hover{border-color:#b9b9b9;background:#ffffff14}
+.pdf-overlay-box:focus-visible{outline:2px solid var(--accent,#9a9a9a);outline-offset:1px}
+/* A box with a recorded drift or an unresolved identity is marked, never recoloured as a grade. */
+.pdf-overlay-box[data-flags~="mark_mismatch"],.pdf-overlay-box[data-flags~="section_mismatch"]{border-style:dashed}
+.pdf-overlay-box[data-flags~="unresolved"]{border-style:dotted}
+.pdf-overlay-box[aria-pressed="true"]{border-color:var(--accent,#d0d0d0);background:#ffffff1f}

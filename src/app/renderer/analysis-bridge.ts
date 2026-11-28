@@ -107,6 +107,8 @@ export class AnalysisBridge {
     runId: string;
     slot: "question" | "scheme";
     pageNumber: number;
+    /** An ESTIMATE measurement: release its document once answered (contract §9.6). */
+    ephemeral?: boolean;
   }): Promise<void> {
     const pageKey = `${request.slot === "question" ? "q" : "s"}:${String(request.pageNumber).padStart(2, "0")}`;
     // Opening the document belongs INSIDE the guarded region (review round 3). It used to be
@@ -152,6 +154,23 @@ export class AnalysisBridge {
       heightPt: inspection.heightPt,
       rotation: inspection.rotation,
     });
+
+    // An ESTIMATE's document is released as soon as its answer is sent (Gate 4, contract §9.6):
+    // there is no run to tie it to, the user may edit a page range many times, and a cached
+    // estimate document per cycle is a PDF.js worker that outlives the session it measured
+    // (measured: two survivors after 20 open/close cycles).
+    if (request.ephemeral) await this.#releaseRasteriser(request.subjectId, request.sessionId, request.slot, request.runId);
+  }
+
+  /** Dispose one cached document and forget it, so its worker terminates. */
+  async #releaseRasteriser(subjectId: string, sessionId: string, slot: PdfDocumentSlot, runId: string): Promise<void> {
+    const key = `${subjectId}/${sessionId}/${slot}/${runId}`;
+    const rasteriser = this.#rasterisers.get(key);
+    if (!rasteriser) return;
+    this.#rasterisers.delete(key);
+    // `dispose` is awaited in the caller's flow: it drains the queue and destroys the loading task,
+    // which is what actually terminates the worker.
+    await rasteriser.dispose();
   }
 
   stop(): void {

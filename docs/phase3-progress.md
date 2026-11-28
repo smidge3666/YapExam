@@ -55,15 +55,32 @@ Measured: **639/639 across 45 files** in both the default and serial run, **0 di
 left** after each, typecheck and build PASS, smoke 22/22. Test-only change; no product
 behaviour, dependency or CSP change.
 
-**Status:** Step 0 complete · **Gate 1 PASSED** · **Gate 2 approved** · **Gate 3a passed review** · **Gate 3b-i reviewed at `105f9d9` (approve with conditions)** · **Gate 3b-ii owner-approved at `3a1cb86`** · **Gate 3c Round 2 OWNER-APPROVED** · Gate 4 not started
-**Branch:** `main`. Gate 3c implementation `76bc3c0`, close-out `1401176`. The owner approved Gate 3c and explicitly held Gate 4 from starting.
+**Status:** Step 0 complete · **Gate 1 PASSED** · **Gate 2 approved** · **Gate 3a passed review** · **Gate 3b-i reviewed at `105f9d9` (approve with conditions)** · **Gate 3b-ii owner-approved at `3a1cb86`** · **Gate 3c Round 2 OWNER-APPROVED** · **Gate 4 OWNER-APPROVED (PASS with one recorded limitation)** · Gate 5 not started
+**Branch:** `main`. Gate 3c implementation `76bc3c0`, close-out `1401176`. Gate 4 start `b187f2d`, implementation and close-out `5e82fa7`. The owner approved Gate 4 with one recorded limitation (an in-flight `analysis:estimate` walk is not cancellable; report §9).
 **Spec version read:** **v4.18**, including §4A.27, decisions §§29–31 and the **v4.18 checker removal** (decisions §32).
 **Owner decisions of record:** [`handoff/decisions.md`](handoff/decisions.md) — all chat decisions consolidated
 **Gate 1 report:** [`phase3-gate1-report.md`](phase3-gate1-report.md)
 **Gate 2 contract:** [`phase3-contract.md`](phase3-contract.md) · report [`handoff/gate-2-report.md`](handoff/gate-2-report.md) · audits round 1 [`handoff/audit-gate-2.md`](handoff/audit-gate-2.md), round 2 [`handoff/audit-gate-2-round2.md`](handoff/audit-gate-2-round2.md)
 **Doc-housekeeping report:** [`handoff/gate-3-doc-housekeeping-report.md`](handoff/gate-3-doc-housekeeping-report.md)
 **Prompt of record:** [`docs/phase3-prompt.md`](phase3-prompt.md)
-**Next gate:** [Gate 4 solo handoff and paste-ready prompt](handoff/gate-4-handoff.md). One agent builds, validates, and self-reviews, then reports directly to the owner. The old reviewer/Intercom handoffs are historical for this gate. Drafting the handoff does not authorize Gate 4.
+**Next gate:** **Gate 5 (Measure)** — **not started, and not authorized.** It needs owner approval *and* a separate paid-test authorization naming datasets, settings and an attempt cap that includes retries. Gate 4's report is [`handoff/gate-4-report.md`](handoff/gate-4-report.md); the Gate 4 handoff is historical evidence of the brief it was built to.
+
+### Gate 4 — session screen, explorer status, question overlay (owner-approved)
+
+Built solo, **0 paid app-model calls**, implementation and close-out at `5e82fa7` from `b187f2d`.
+
+| Item | Result |
+|---|---|
+| Channels added | `analysis:estimate`, `analysis:units`, `session:setPdf`, `session:removePdf`, `session:setPageRanges` — **11 analysis invokes + 3 pushes** (was 9 + 3). `analysis:rerun` deliberately **not** added: `analysis:start` already owns run identity |
+| Contract §12 reconciled | Its "stored boxes are already points" was **false** and is retracted; the reader converts, per `Box.unit` (spec v4.19 §4A.28, decisions §33.1) |
+| Confirmation | One dialog per Analyse press; \[Not now] never suppresses; Resume does not re-confirm; **nothing runs before an explicit Start** (decisions §33.4) |
+| Overlay | Sibling of `canvasHost`; both frames exact; `null` safe box draws **nothing**; evidence bound to subject+session+**run**; stale hides without deleting |
+| Defects fixed | 5, all found by this gate's own harness (missing-PDF toast spam, estimate loop, stale subject snapshot disabling Analyze, 2 leaked PDF.js workers, uncancellable estimate walk) |
+| Validation | **683/683** across 50 files (default **and** serial), typecheck, build, smoke **22/22**, Phase 2 **18/18** prepared, built-app **40/40** |
+| Overlay placement | worst **0.01 px** across GPU × software × forced-cleanup × real-use, through zoom/resize/scroll release |
+| 20 open/close cycles | **20/20** with boxes actually mounted; 0 layers/boxes/pages/viewers/workers leaked in every configuration |
+| Known limitation | An in-flight `analysis:estimate` walk is not cancelled on close — bounded to one document, never accumulates, clears itself (report §9, owner-approved) |
+| NOT claimed | Windows, packaging, real-paper accuracy, live providers; software p95 still exceeds 33 ms in one configuration; Gate 5 measurements not started |
 
 **Phase 1–2 references:** [Desktop foundations](architecture.md) and [validation and recovery](foundation-validation.md) replace the earlier separate guides. The validation guide points to the original evidence in Git. This was documentation only; no gate advanced.
 
@@ -131,7 +148,7 @@ Contract: §15.1–§15.2. Shell/schema doc: [`architecture.md`](architecture.md
 | **3b-i** | **Vision path end to end** (renderer rasteriser, one Task per page, main-only call, validation, retries, ranges, staleness, guardrails, kill/resume) | ✅ **built + 7 correction rounds; reviewed at `105f9d9` (approve with conditions)** | see report | **0 paid calls** (owner §21.1). Digital producer, stitching, pairing, `analysis:progress`, UI all deferred (§21.4) |
 | **3b-ii** | **Native/digital path + shared normaliser** (Step 3, second half) | ✅ **built + rounds 2–6 corrections; owner-approved at `3a1cb86`** | `fc7bfff` + `1942238` + `6641db4` + `379dbc5` + `c49dcb5` + `3a1cb86` | **0 paid calls.** Underline BUILT for the digital path only (§4A.21); real-body recall still NOT MEASURED |
 | **3c** | **Cross-page stitching, pairing/drift, totals, `analysis:unit` + `analysis:progress`** (Step 3, third part) | ✅ **owner-approved** | Round 1 `2ee5a9c`; Round 2 `76bc3c0` | 600/600 default + serial, typecheck/build, smoke 22/22, Phase 2 prepared 17/17, focused 137/137. Built-app kill/IPC tests passed both modes; 0 paid calls. Report: [`gate-3c-report.md`](handoff/gate-3c-report.md) |
-| 4 | UI (session screen, icon, overlay) | ⬜ **not started — owner has not authorized it** | — | Gate 3c is approved. Wait for an explicit go. Rebase the plan on the v4.17 shell rather than the pre-restyle UI. |
+| 4 | UI (session screen, explorer status, overlay) | ✅ **owner-approved (PASS, one recorded limitation)** | `5e82fa7` | 683/683 unit across 50 files (default and serial), typecheck, build, smoke 22/22, Phase 2 18/18 prepared, built-app gate 40/40, overlay placement 0.01 px across GPU/software × cleanup/real-use, 20/20 cycles with mounted boxes and 0 leaks. **0 paid calls.** Report: [`handoff/gate-4-report.md`](handoff/gate-4-report.md) |
 | 5 | Measure (gate) | ⬜ not started | — | — |
 | 6 | Spec housekeeping | ⬜ not started | — | — |
 | 7 | Report-only: registry check | ⬜ not started | — | — |

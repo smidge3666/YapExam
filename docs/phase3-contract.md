@@ -675,6 +675,14 @@ Channels added to `IpcContract`:
 lifecycle); they are listed here as well so this table is the single place a reader
 counts channels from.
 
+> **This table is the PLANNED surface, not the shipped one — read §9.4, §9.5 and §9.6 for the
+> count the code actually implements.** Three plan rows were never built and two are not needed:
+> `analysis:rerun` (Gate 4: §9.6 and owner §33.3 show `analysis:start` already gives it the
+> semantics — no channel added), `session:removePdf` and `session:sha256` (Gate 4 ships slot and
+> range mutation on the existing `session:*` surface with hashing kept in main — see §17 below),
+> and `analysis:harnessState` (never built; `analysis:state` opens for read instead). The shipped
+> surface after Gate 4 is **10 analysis invokes + 3 pushes** (§9.6), against this table's 13 + 1.
+
 ### 9.1 Gate 3b-i transport clarification: the page request must be pushed
 
 **Found while building, recorded before the channel was added** (gate prompt: clarify an
@@ -817,6 +825,62 @@ planning count is not the shipped count.
 
 ---
 
+### 9.6 Gate 4: `analysis:estimate` — a read that starts nothing
+
+**Recounted from the code after Gate 4: 10 analysis invokes + 3 pushes.** Gate 3c shipped 9 + 3;
+Gate 4 adds exactly one channel and no push.
+
+`analysis:rerun` is deliberately **not** added — see owner decision §33.3 and §10.1's reconciled row.
+"Analyze again" is `analysis:start`, whose run identity is already decided in main from the file
+hashes plus the recorded selection.
+
+| Channel | Direction | Payload | Notes |
+|---|---|---|---|
+| **`analysis:estimate`** | **invoke** | `{ subjectId, sessionId, questionPageRange, schemePageRange }` → `AnalysisEstimate` | Contract §11's pre-Start figures. A **read**: no model call, no render, no Harness opened for work |
+
+```ts
+interface AnalysisEstimate {
+  readonly question: SlotEstimate;
+  readonly scheme: SlotEstimate;
+  readonly modelCalls: number;
+  readonly timeMs: { readonly p50: number; readonly p95: number } | null;
+  readonly tokens: { readonly input: number; readonly output: number } | null;
+  /** `null` because no measured call reported pricing (spec §15b.4: "cost unknown"). */
+  readonly cost: null;
+  /** Calibration source: measured routing, or the static §11 sample. */
+  readonly basis: "measured" | "pages_only";
+}
+
+interface SlotEstimate {
+  readonly pagesTotal: number;
+  readonly pagesSelected: number;
+  readonly digital: number | null;   // null when no page of the slot was measured yet
+  readonly scanned: number | null;
+}
+```
+
+Rules, all enforced in main:
+
+* **Nothing is sent anywhere.** Routing evidence comes from the already-shipped measurement path
+  (§4.1: `analysis:requestInspection` → `analysis:submitInspection`) or from pages a current run
+  already committed. Measuring a page is not analysing it.
+* **The renderer's page count is a claim.** The estimate reads the PDF's real page count with the
+  same `trustedPageCount` the start path uses, and validates both ranges against it with
+  `parsePageRange`. An empty or out-of-range selection is refused, never clamped (§16f).
+* **The routing decision is the shipped one.** `decideApproach` with `ANALYSIS_CONFIG.digitalTextRunMin`
+  decides the split; neither the threshold nor its justification is duplicated in the renderer.
+* **`basis`** says whether the digital/scanned split was measured for every selected page
+  (`"measured"`) or whether the split is unknown and only page counts are real (`"pages_only"`, in
+  which case `digital`/`scanned` are `null` and the call/token figures fall back to the §11 static
+  sample). A narrowed estimate is never presented as a measured one.
+* **Estimates are estimates.** `timeMs`/`tokens` are the §11 measured sample multiplied by
+  `modelCalls`; the renderer labels them as estimates (owner §15b.2) and replaces the static range
+  with the run's observed pace once enough of the current run has committed.
+* **No cost figure is invented.** `cost` is `null` unless a measured call reported pricing, and no
+  Gate 1 call did.
+
+---
+
 ## 10. Status states and staleness
 
 ### 10.1 State machine
@@ -843,6 +907,15 @@ stale ──new analysis commits──▶ complete          (old run kept in `pr
 | `stopped` | red (with "stopped at N") | shown for committed pages | "Resume" |
 | `stale` | red | **hidden** | "Analyze again" |
 | `blocked` | red | hidden | disabled, reason shown |
+
+**"Analyze again" needs no channel of its own.** *(Gate 4 reconciliation, owner decision §33.3.)*
+Contract §9's planned row listed an `analysis:rerun` that was never shipped and is not needed:
+`analysis:start` already mints a **new** run id for `complete`, `complete_with_failures` and `stale`,
+and reuses the existing run only for `stopped` or `running`. Run identity is decided in main from
+the file hashes plus the recorded selection, never from which button was pressed, so "Analyze again"
+invokes `analysis:start` and **cannot** be routed through Resume by accident. `complete` and
+`complete_with_failures` re-confirm through the §16g dialog because they are a second spend;
+`stopped` resumes without a dialog because it is the same run continuing.
 
 **Schema and prompt edits are deliberately absent from this diagram.** They do **not**
 make an analysis stale (owner decision, [`decisions.md`](handoff/decisions.md) §15b.7):
@@ -933,11 +1006,25 @@ Contract:
   instance. The question viewer's overlay never writes to the scheme viewer's DOM.
   It is created in `#createPage` and removed with the wrapper, so it cannot leak
   past page teardown or document destroy.
-* **Coordinates.** Phase 2 convention: top-left origin, PDF points at scale 1,
-  page-relative. `left: box.x * scale`, `top: box.y * scale`, `width: box.w * scale`,
-  `height: box.h * scale`, where `scale` is the controller's current scale. Model
-  boxes arrive normalised 0–1 and are converted **once**, in the shared host
-  normaliser, before storage — the stored value is already points.
+* **Coordinates — the reader converts, the producer never does.** *(Reconciled at Gate 4;
+  owner decision §33.1. The earlier sentence here — "model boxes arrive normalised 0–1 and
+  are converted once, in the shared host normaliser, before storage, so the stored value is
+  already points" — was **false** and is retracted. It contradicted §3.3, spec §4A.21 and the
+  typed `Box.unit`, and it never matched the code.)*
+
+  A stored box names its own frame in `box.unit`, and that frame decides the arithmetic:
+
+  | `box.unit` | Frame | Overlay arithmetic |
+  |---|---|---|
+  | `pdf-points` | PDF points at scale 1, top-left origin, page-relative, **displayed** (rotation applied) — Phase 2's page frame | `left: box.x * scale`, `top: box.y * scale`, `width: box.width * scale`, `height: box.height * scale` |
+  | `normalised` | 0–1 of the page's **displayed** width/height, top-left origin | multiply by the page's own displayed point size first, then by `scale` |
+
+  `scale` is the controller's current scale, and the page's displayed size is the same
+  `PageGeometry.width/height` the controller already holds per page (`getViewport({ scale: 1 })`,
+  rotation applied). **A reader with no page geometry draws nothing and refuses**; it must never
+  fall back to a page size, because a vision box scaled by a wrong height looks plausible at the
+  wrong zoom (owner §33.1). No producer gains a conversion: the vision path keeps the 0–1 space it
+  reported, because converting it needs a page measurement that path does not make.
 * **Survives** scroll (the layer is inside the page wrapper, so it scrolls with it),
   zoom (positions recomputed in `#measure()`, which `setZoom()` and the resize
   observer both call — the first draft named a `#applyScale` method that does not
@@ -946,6 +1033,20 @@ Contract:
 * **Question viewer only.** The scheme viewer is constructed without an overlay
   layer.
 * **Click = select/highlight only** (Phase 3 scope). No answer input.
+* **What a layer may contain.** Only the **current run's** committed question fragments, taken
+  from the stitched unit's own accepted `fragments[].box` (§2.4). A `null` safe box means "this
+  unit has no box on this page" and draws **nothing**: the renderer never unions the fragment's
+  `sources` to recover one, and never falls back to a larger region. Source boxes inside a unit
+  that failed the overlap/enclosure test depict exactly what the test rejected — answer lines,
+  unrelated shared stimuli, or a distant mark label.
+* **Evidence that gates it.** Overlay data is bound to subject + session + **run** + the recorded
+  page selection. `analysis:page` may return a page from an **older** run when the current run has
+  no record for that page key (contract §16g-quater), so a reply whose `runId` is not the run the
+  viewport is displaying is **discarded, not painted**. A PDF or range change makes the evidence
+  stale, which hides the overlay without deleting it (§10.2).
+* **Teardown.** Removed with the wrapper, so the layer cannot outlive the page; the listener that
+  feeds it unsubscribes on unmount and on viewer switch, so a late reply from a prior run, range
+  or viewer cannot write into a dead tree.
 
 ---
 

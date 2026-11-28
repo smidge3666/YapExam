@@ -243,6 +243,38 @@ export function registerIpc(services: Services): void {
     log.info("session.delete", "Session deleted", { subjectId, sessionId });
   });
 
+  /**
+   * Slot mutation for an existing session (Gate 4).
+   *
+   * Import, replace and remove are three deliberate acts on one explicit slot. The picker
+   * token is the only path input, and it is resolved in the store; the renderer never receives
+   * a filesystem path. None of these starts analysis: they only change the files and make a
+   * stored analysis stale through the one rule in contract §10.2.
+   */
+  handle("session:setPdf", async ({ subjectId, sessionId, slot, selectionId }) => {
+    const updated = await sessions.setPdf({ subjectId, sessionId, slot, selectionId });
+    log.info("session.set_pdf", "Session slot updated", { subjectId, sessionId, slot });
+    return updated;
+  });
+
+  handle("session:removePdf", async ({ subjectId, sessionId, slot }) => {
+    const updated = await sessions.removePdf({ subjectId, sessionId, slot });
+    log.info("session.remove_pdf", "Session slot cleared", { subjectId, sessionId, slot });
+    return updated;
+  });
+
+  handle("session:setPageRanges", async ({ subjectId, sessionId, question, scheme }) => {
+    const updated = await sessions.setPageRanges({ subjectId, sessionId, question, scheme });
+    log.info("session.set_page_ranges", "Page selection saved", {
+      subjectId,
+      sessionId,
+      // Counts and shapes only: the specs themselves can be long, and a log line never needs them.
+      questionSet: question !== null,
+      schemeSet: scheme !== null,
+    });
+    return updated;
+  });
+
   handle("schema:list", async () => listSchemas(paths, resourcesDir));
   handle("schema:read", async ({ id }) => readSchema(paths, resourcesDir, id));
   handle("schema:write", async ({ id, text }) => writeSchema(paths, resourcesDir, id, text));

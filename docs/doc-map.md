@@ -19,7 +19,7 @@ one is a bug (spec §22 rule 19: amend the spec before the code that depends on 
 | [`phase3-contract.md`](phase3-contract.md) | The implemented Phase 3 interfaces: schema parser (§15), error taxonomy (§16), durability, pairing, staleness, re-tagging. | When an implemented interface changes. |
 | [`architecture.md`](architecture.md) | Short tour of the current build: process boundary, storage layout, providers, schema files, PDF viewer. | When the shipped structure changes. |
 | [`phase3-prompt.md`](phase3-prompt.md) | The standing Phase 3 brief and its rules block. | When the owner changes the brief. |
-| [`handoff/gate-4-handoff.md`](handoff/gate-4-handoff.md) | Paste-ready prompt for the **next** gate (solo build, validate, self-review). | Once, when a gate is handed over. |
+| [`handoff/gate-4-handoff.md`](handoff/gate-4-handoff.md) | The brief Gate 4 was built to (solo build, validate, self-review). **Spent** — Gate 4 is done; keep for provenance, not as an instruction. | Once, when a gate is handed over. |
 | [`learnharness-reference.md`](learnharness-reference.md) | The approved reference checkout and exactly which parts were taken, which were deliberately not. | When a new part of the reference is consulted. |
 
 Runtime files that *look* like docs but are read by the model, not by a person: [`../resources/agents/vision.md`](../resources/agents/vision.md), [`../resources/agents/structure.md`](../resources/agents/structure.md) and [`../resources/schemas/*.md`](../resources/schemas). Editing them changes behaviour (or, for parked keys, deliberately does not).
@@ -42,6 +42,7 @@ negative controls are the project's proof that a gate actually passed.
 | [`handoff/gate-3b-ii-report.md`](handoff/gate-3b-ii-report.md) + [`review-gate-3b-ii.md`](handoff/review-gate-3b-ii.md) | Digital/native path, rounds 1–6 (marks, geometry, routing). |
 | [`handoff/gate-3c-report.md`](handoff/gate-3c-report.md) + [`review-gate-3c.md`](handoff/review-gate-3c.md) | Cross-page stitching, pairing, totals, unit/progress channels. |
 | [`handoff/gate-3-doc-housekeeping-report.md`](handoff/gate-3-doc-housekeeping-report.md) | A documentation-only pass: which stale items were fixed. |
+| [`handoff/gate-4-report.md`](handoff/gate-4-report.md) | Gate 4 (PASS, owner-approved): session screen, explorer status, question overlay. The box-frame retraction, the estimate channel, 5 self-found defects, and the full GPU/software × forced-cleanup/real-use overlay measurement matrix. |
 | [`foundation-validation.md`](foundation-validation.md) | Phase 1–2 recovery rehearsal and the PDF viewer regression baseline (measurements). |
 | [`pdf-initialization.md`](pdf-initialization.md) | The Phase 3 initialization *design* note. Superseded in places by the contract; read it for rationale, not for current rules. |
 

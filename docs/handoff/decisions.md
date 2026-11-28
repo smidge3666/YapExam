@@ -1461,3 +1461,154 @@ renderer only ever sends the roles in `ROLES`.
 `master-spec.md` v4.18 (changelog + §13, §15, §17, §18, §19, §20, §22.15, §23, §24),
 `docs/phase3-contract.md` §15, `docs/phase3-progress.md` (current state), `docs/architecture.md`
 (if it names a worker), and the bundled schema preambles.
+
+---
+
+## 33. Gate 4 — the box frame, the estimate payload and the overlay's evidence rule (2026-11-23)
+
+Recorded **before** the dependent code, as rule 19 requires. Three items had to be settled
+before the session screen, the explorer status and the question overlay could be wired. Two are
+**reconciliations of documents that contradict each other**, not new product decisions; one is a
+gap the spec left open that Gate 4 could not implement without choosing.
+
+### 33.1 Stored boxes are **not** all points — the contract's §12 claim is retracted
+
+**What was wrong.** Contract §12 ("Overlay: sibling of `canvasHost`") said:
+
+> Model boxes arrive normalised 0–1 and are converted **once**, in the shared host normaliser,
+> before storage — the stored value is already points.
+
+That sentence is **false**, and it contradicted three other places that are correct:
+
+| Document | What it says | Status |
+|---|---|---|
+| `master-spec.md` §4A.21 (`PageAnalysis.blocks[].box`) | Stored boxes are PDF points **for the digital producer**; **vision (0–1) boxes stay in the 0–1 space they were reported in** until the overlay converts them against the page size it rendered | **Correct** |
+| `docs/phase3-contract.md` §3.3 | `boxFrame` is `"normalised"` **or** `"pdf-points"`; vision keeps the 0–1 space untouched, digital boxes are already points | **Correct** |
+| `src/shared/analysis.ts` (`Box.unit`) | `BoxUnit = "normalised" \| "pdf-points"`, "the unit is part of the type because a mix-up here is invisible until a box is drawn in the wrong place" | **Correct, and enforced by the type** |
+| `docs/phase3-contract.md` §12 | "the stored value is already points" | **RETRACTED** |
+
+The code agrees with the three correct documents: `page-normaliser.ts` sets `unit: "normalised"`
+on a vision page and `unit: "pdf-points"` on a digital page, and `native-page.ts` stores points
+produced through `toViewerBox`. There is no conversion into points anywhere on the vision path,
+and adding one there would be a **new measurement** (it needs a page size the vision path never
+reads), not a correction of a typo.
+
+**The decision.** The stored box's own `unit` names its frame, and **a reader converts, never the
+producer**. Concretely:
+
+1. `pdf-points` is already in the viewer's page frame: PDF points at scale 1, top-left origin,
+   page-relative, **displayed** (rotation applied), which is exactly what
+   `PdfViewerController`'s `PageGeometry.width/height` are (`getViewport({ scale: 1 })`, rotation
+   applied). The overlay multiplies by the controller's current `scale` and nothing else.
+2. `normalised` is 0–1 of the page's **displayed** width/height. The overlay multiplies by the
+   page's own displayed point size (which the viewer already has per page) and then by `scale`.
+3. No producer gains a conversion and no stored document is rewritten. A reader that does not
+   know the page size **must refuse to draw** rather than assume one; the overlay therefore
+   requires a page geometry for the page it draws on and draws nothing when it has none.
+
+**Rejected.** (a) Converting vision boxes to points at commit time: it needs a page measurement
+the vision path does not make, so it would be a new I/O dependency on the commit path for a
+conversion the reader can do exactly; it would also rewrite the meaning of already-committed
+evidence. (b) Treating every stored box as points and scaling blind: that is the failure this
+entry exists to prevent — a vision box multiplied by 595 pt is off the page, and the plot would
+still look plausible at the wrong zoom.
+
+**Consequence for the "one normaliser" claim.** §3.3's "one normaliser" was always about *one
+`PageAnalysis` shape*, not one coordinate space. It stays one normaliser with two named frames.
+
+### 33.2 `analysis:estimate` is a **read**, computed in main, and it starts nothing
+
+**The gap.** Contract §11 requires a pre-Start estimate (selected counts per slot, digital vs
+scanned split, model calls, tokens, p50–p95), and the handoff records that `analysis:estimate`
+was **never shipped** at Gate 3c. Gate 4 cannot show an estimate it cannot obtain, and the
+handoff forbids putting the routing criterion or the measured distributions in the renderer.
+
+**The decision.** One new invokable channel, `analysis:estimate`, whose request is
+`{ subjectId, sessionId, questionPageRange, schemePageRange }` and whose response is a **pure
+projection of committed knowledge**:
+
+| Field | Source | Why it may not be computed in the renderer |
+|---|---|---|
+| `pages` per slot (total + selected) | the PDF's real page count, read in main | the renderer's count is a claim; Gate 3b-i round 2 already refused to trust it |
+| `digital` / `scanned` per slot | `decideApproach` over the measured `textRuns` of each selected page, using `ANALYSIS_CONFIG.digitalTextRunMin` | the threshold and its justification are config, and duplicating the comparison in the renderer would let the two disagree |
+| `modelCalls` | selected scanned pages **+** selected digital pages (a digital page still makes one structure call, contract §11) | it is the routing rule's consequence, not arithmetic the UI should own |
+| `tokens` (low/high) | `modelCalls × {6898 in, 1410 out}` from the n=31 distribution | measured constants live in main |
+| `timeMs` p50/p95 | `modelCalls × {43.754 s, 83.630 s}` | same |
+| `cost` | `null` — no Gate 1 call reported pricing | spec §15b.4: "cost unknown", never invented |
+
+**It performs no model call and no render**, and it does not open a Harness for work: routing
+evidence is measured through the **already-shipped** inspection path
+(`analysis:requestInspection` → `analysis:submitInspection`), or read from pages already
+committed by a current run. Measuring is not analysing; nothing is sent anywhere.
+
+**Rejected.** (a) A renderer-side estimate: it would need the threshold, the distributions and a
+page-size read in the sandbox — three copies of main's rules. (b) Reusing `analysis:start` with a
+"dry run" flag: a channel named *start* that sometimes starts nothing is a trap, and a bug in it
+spends money. (c) Estimating from total page count instead of the selection: contract §11 says the
+estimate is from the **selected** pages, and the selection is the thing the user is deciding about.
+
+### 33.3 `analysis:rerun` is not added; "Analyze again" is `analysis:start` with a new run
+
+**The gap.** Contract §10.1's table gives `complete` the action "Analyze again (new run,
+re-confirms)" and contract §9's table lists `analysis:rerun`, but **no such channel was shipped**
+and none is needed. `analysis:start` already decides run identity: it reuses the manifest's run
+only when the file hashes and the page selection match **and** the stored status is `stopped` or
+`running`; every other case mints a new `runId` and keeps the old one in `previous`.
+
+**The decision.** No `analysis:rerun` channel. "Analyze again" invokes `analysis:start`.
+
+| Current status | What `analysis:start` does | Is that the required semantics? |
+|---|---|---|
+| `stopped` (same files, same selection) | resumes the same run, skipping committed pages | **Yes** — this is what "Continue analysis" means |
+| `complete` / `complete_with_failures` | new run id; old pages stay at their run-scoped addresses | **Yes** — "a new run; old evidence retained" |
+| `stale` (PDF replaced or range changed) | new run id, because the hashes or ranges no longer match | **Yes** |
+| `running` / `stopping` | refused by the runner ("a run is already in progress") | **Yes** — the button is disabled in that state anyway |
+
+The one thing this must **not** do is route "Analyze again" through Resume by accident. Because
+run identity is decided in main from hashes plus selection and **not** from which button was
+pressed, a `complete` run cannot be resumed: the only statuses that resume are the two that were
+interrupted. The UI adds no parameter that could force either behaviour, so the button pair is
+described by state and the state is the single source of truth.
+
+**Rejected.** (a) A separate `analysis:rerun` that forces a fresh run id: it duplicates the
+identity rule in a second place, and the two would eventually disagree about a `stopped` run
+(where "again" and "continue" are the same operation). (b) A renderer-supplied `forceNewRun`
+boolean: the renderer would then decide run identity, which contract §2.3 puts in main because it
+is derived from the manifest.
+
+### 33.4 Repeated confirmation: one dialog per session-screen interaction, never per click
+
+**The ambiguity the handoff names.** Owner §15b.4 requires "**one** dialog, before the first
+analysis of a session", and the handoff asks what happens after **[Not now]** and on
+**Analyze again**.
+
+**The proposed flow, adopted.** The dialog is shown by the session screen, not by the app:
+
+1. A session with `not_started` status and no recorded analysis shows **Analyze** / no dialog.
+   Pressing **Analyze** opens the dialog (§16g) with the current selection, model, time and cost.
+2. **[Not now]** closes the dialog, changes nothing, emits no error and no toast, and leaves the
+   session and the **red** explorer mark. **Analyze stays available.** The dialog does not
+   reappear until the user presses Analyze again — it is never re-raised by a re-render, a status
+   read, a session reopen or a selection change.
+3. **[Start analysis]** starts the run. Leads to `running`, dialog never shown again for that
+   interaction.
+4. **Analyze again** (from `complete`, `complete_with_failures` or `stale`) opens the **same
+   dialog again with the same content**. Re-confirmation is required because the user is about to
+   spend money a second time; the counts may also have changed.
+5. Leaving the session screen unmounts the dialog. Re-entering shows no dialog until Analyze is
+   pressed. `[Not now]` is therefore **not** remembered as a suppression flag — remembering it
+   would make the next press of Analyze silently spend money.
+
+**Nothing calls a model before an explicit Start.** The dialog's own estimate is a read
+(§33.2); **Resume** and **Retry** are explicit repair actions that re-use an existing run's
+committed evidence; neither is ever entered automatically, on mount, or from a status poll.
+
+**Rejected.** (a) "Don't ask me again for this session": it converts a spend guard into a hidden
+preference and would make the second start silent. (b) Not re-confirming on Analyze again: it is
+the one path that is unambiguously a new spend.
+
+### 33.5 Where this is recorded
+
+`master-spec.md` v4.19 (changelog + §4A.28), `docs/phase3-contract.md` §12 (the retracted
+sentence replaced by the reader-converts rule), §9.6 (`analysis:estimate`), §10.1's Analyze-again
+row reconciled with §33.3, and `docs/phase3-progress.md`.

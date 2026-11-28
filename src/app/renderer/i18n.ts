@@ -60,10 +60,15 @@ export interface AppStrings {
   readonly "analysis.status.complete": string;
   readonly "analysis.status.stale": string;
   readonly "analysis.status.failed": string;
+  /** Partially done: committed pages exist and some failed. Its own string, never "failed". */
+  readonly "analysis.status.completeWithFailures": (failed: number) => string;
+  readonly "analysis.status.stopped": (done: number) => string;
+  readonly "analysis.status.notStarted": string;
   readonly "analysis.openSessionScreen": string;
 
   // ── session screen ────────────────────────────────────────────────────────
   readonly "session.screen.title": string;
+  readonly "session.screen.explorerStatus": string;
   readonly "session.slot.question": string;
   readonly "session.slot.scheme": string;
   readonly "session.slot.empty": string;
@@ -71,31 +76,59 @@ export interface AppStrings {
   readonly "session.slot.removeHint": string;
   readonly "session.slot.import": string;
   readonly "session.slot.replace": string;
-  readonly "analysis.estimate.pages": (pages: number) => string;
+  readonly "session.pages.label": (slot: string) => string;
+  readonly "session.pages.hint": string;
+  readonly "session.pages.invalid": (message: string) => string;
+  readonly "session.pages.save": string;
+  readonly "session.pages.saved": string;
+  readonly "analysis.estimate.title": string;
+  readonly "analysis.estimate.pages": (selected: number, total: number) => string;
   readonly "analysis.estimate.digital": (pages: number) => string;
   readonly "analysis.estimate.scanned": (pages: number) => string;
+  readonly "analysis.estimate.unknownSplit": string;
   readonly "analysis.estimate.modelCalls": (calls: number) => string;
+  readonly "analysis.estimate.time": (p50: string, p95: string) => string;
   readonly "analysis.estimate.tokens": (low: number, high: number) => string;
   readonly "analysis.estimate.cost": (amount: string) => string;
   readonly "analysis.estimate.costUnknown": string;
+  readonly "analysis.estimate.livePace": (p50: string) => string;
   readonly "analysis.start": string;
   readonly "analysis.stop": string;
+  readonly "analysis.stopping": string;
   readonly "analysis.rerun": string;
+  readonly "analysis.retryFailed": (failed: number) => string;
   readonly "analysis.progress": (done: number, total: number) => string;
   readonly "analysis.resume": string;
+  readonly "analysis.confirm.title": string;
+  readonly "analysis.confirm.body": string;
+  readonly "analysis.confirm.notNow": string;
+  readonly "analysis.confirm.model": (model: string) => string;
   readonly "analysis.disabled.noProvider": string;
   readonly "analysis.disabled.noVisionModel": string;
   readonly "analysis.disabled.missingPdf": (slot: string) => string;
   readonly "analysis.disabled.invalidSchema": string;
+  readonly "analysis.disabled.running": string;
   readonly "analysis.page.tooComplex": string;
   readonly "analysis.page.unreadable": string;
   readonly "analysis.unreliableEstimates": string;
+  readonly "analysis.pairing.paired": string;
+  readonly "analysis.pairing.suspicious": string;
+  readonly "analysis.pairing.unknown": string;
+  readonly "analysis.failures": (failed: number, total: number) => string;
+  readonly "analysis.driftFlags": (units: number) => string;
+  readonly "analysis.promptChanged": string;
 
   // ── overlay ───────────────────────────────────────────────────────────────
   readonly "overlay.questionBox": (number: string, marks: string) => string;
+  readonly "overlay.questionBoxNoMarks": (number: string) => string;
   readonly "overlay.select": string;
   readonly "overlay.selected": string;
   readonly "overlay.unspecifiedSection": string;
+  readonly "overlay.unresolvedIdentity": string;
+  readonly "overlay.markMismatch": string;
+  readonly "overlay.sectionMismatch": string;
+  readonly "overlay.hiddenStale": string;
+  readonly "overlay.hiddenNotAnalysed": string;
 }
 
 const EN: AppStrings = {
@@ -124,9 +157,13 @@ const EN: AppStrings = {
   "analysis.status.complete": "Analysis complete",
   "analysis.status.stale": "Analysis out of date",
   "analysis.status.failed": "Analysis failed",
+  "analysis.status.completeWithFailures": (failed) => `Analysis complete with ${failed} failed page${failed === 1 ? "" : "s"}`,
+  "analysis.status.stopped": (done) => `Stopped at page ${done}`,
+  "analysis.status.notStarted": "Not started",
   "analysis.openSessionScreen": "Open session screen",
 
   "session.screen.title": "Session",
+  "session.screen.explorerStatus": "Analysis status",
   "session.slot.question": "Question paper",
   "session.slot.scheme": "Marking scheme",
   "session.slot.empty": "No file in this slot",
@@ -134,32 +171,59 @@ const EN: AppStrings = {
   "session.slot.removeHint": "Removes this session's copy only. Your original file is untouched. Analysis will need re-running.",
   "session.slot.import": "Choose file",
   "session.slot.replace": "Replace file",
+  "session.pages.label": (slot) => `${slot} pages`,
+  "session.pages.hint": "All pages by default. Use 5-12 or 3, 7, 9-11. Pages outside the selection are never analysed.",
+  "session.pages.invalid": (message) => message,
+  "session.pages.save": "Save selection",
+  "session.pages.saved": "Selection saved",
 
-  "analysis.estimate.pages": (pages) => `${pages} page${pages === 1 ? "" : "s"}`,
+  "analysis.estimate.title": "What this will do",
+  "analysis.estimate.pages": (selected, total) => `${selected} of ${total} pages`,
   "analysis.estimate.digital": (pages) => `${pages} digital`,
   "analysis.estimate.scanned": (pages) => `${pages} scanned — model vision required`,
+  "analysis.estimate.unknownSplit": "Digital/scanned split not measured yet",
   "analysis.estimate.modelCalls": (calls) => `${calls} model call${calls === 1 ? "" : "s"}`,
-  "analysis.estimate.tokens": (low, high) =>
-    `≈${low.toLocaleString()}–${high.toLocaleString()} tokens`,
+  "analysis.estimate.time": (p50, p95) => `${p50} (p50) to ${p95} (p95)`,
+  "analysis.estimate.tokens": (low, high) => `≈${low.toLocaleString()}–${high.toLocaleString()} tokens`,
   "analysis.estimate.cost": (amount) => `≈${amount}`,
   "analysis.estimate.costUnknown": "Cost unknown — this endpoint reports no pricing.",
+  "analysis.estimate.livePace": (p50) => `This run is pacing at about ${p50}`,
   "analysis.start": "Start analysis",
   "analysis.stop": "Stop",
-  "analysis.rerun": "Run new analysis",
+  "analysis.stopping": "Stopping after this page…",
+  "analysis.rerun": "Analyze again",
+  "analysis.retryFailed": (failed) => `Retry ${failed} failed page${failed === 1 ? "" : "s"}`,
   "analysis.progress": (done, total) => `${done} of ${total} pages done`,
   "analysis.resume": "Continue analysis",
+  "analysis.confirm.title": "Analyse this paper now?",
+  "analysis.confirm.body": "Analysis sends page images to the configured model and may cost money. Nothing is sent until you start.",
+  "analysis.confirm.notNow": "Not now",
+  "analysis.confirm.model": (model) => `Model: ${model}`,
   "analysis.disabled.noProvider": "Add a provider in Settings first.",
   "analysis.disabled.noVisionModel": "Assign a vision model for this subject.",
   "analysis.disabled.missingPdf": (slot) => `Import the ${slot} first.`,
   "analysis.disabled.invalidSchema": "The active schema could not be read.",
+  "analysis.disabled.running": "This session is already analysing.",
   "analysis.page.tooComplex": "This page has too much text for one structure pass; it can be retried later.",
   "analysis.page.unreadable": "This page's own text could not be read.",
   "analysis.unreliableEstimates": "Estimate only — token counts are refined after the first page.",
+  "analysis.pairing.paired": "Question paper and scheme agree",
+  "analysis.pairing.suspicious": "Question paper and scheme do not fully agree",
+  "analysis.pairing.unknown": "Pairing not verified",
+  "analysis.failures": (failed, total) => `${failed} of ${total} pages failed`,
+  "analysis.driftFlags": (units) => `${units} question${units === 1 ? "" : "s"} flagged for review`,
+  "analysis.promptChanged": "A role prompt changed since these pages were analysed. Re-run to apply it.",
 
   "overlay.questionBox": (number, marks) => `Question ${number}, ${marks}`,
+  "overlay.questionBoxNoMarks": (number) => `Question ${number}`,
   "overlay.select": "Select question",
   "overlay.selected": "Selected",
   "overlay.unspecifiedSection": "Unspecified section",
+  "overlay.unresolvedIdentity": "Question number unresolved",
+  "overlay.markMismatch": "Marks differ between paper and scheme",
+  "overlay.sectionMismatch": "Section tags differ between the two papers",
+  "overlay.hiddenStale": "The analysis no longer matches these files. The overlay is hidden until a new analysis completes.",
+  "overlay.hiddenNotAnalysed": "No analysis yet, so there are no boxes to show.",
 };
 
 const MS: AppStrings = {
@@ -188,9 +252,13 @@ const MS: AppStrings = {
   "analysis.status.complete": "Analisis selesai",
   "analysis.status.stale": "Analisis sudah lapuk",
   "analysis.status.failed": "Analisis gagal",
+  "analysis.status.completeWithFailures": (failed) => `Analisis selesai dengan ${failed} halaman gagal`,
+  "analysis.status.stopped": (done) => `Berhenti pada halaman ${done}`,
+  "analysis.status.notStarted": "Belum bermula",
   "analysis.openSessionScreen": "Buka skrin sesi",
 
   "session.screen.title": "Sesi",
+  "session.screen.explorerStatus": "Status analisis",
   "session.slot.question": "Kertas soalan",
   "session.slot.scheme": "Skema pemarkahan",
   "session.slot.empty": "Tiada fail dalam slot ini",
@@ -198,32 +266,60 @@ const MS: AppStrings = {
   "session.slot.removeHint": "Membuang salinan sesi ini sahaja. Fail asal anda tidak diusik. Analisis perlu dijalankan semula.",
   "session.slot.import": "Pilih fail",
   "session.slot.replace": "Ganti fail",
+  "session.pages.label": (slot) => `Halaman ${slot}`,
+  "session.pages.hint": "Semua halaman secara lalai. Guna 5-12 atau 3, 7, 9-11. Halaman di luar pilihan tidak akan dianalisis.",
+  "session.pages.invalid": (message) => message,
+  "session.pages.save": "Simpan pilihan",
+  "session.pages.saved": "Pilihan disimpan",
 
-  "analysis.estimate.pages": (pages) => `${pages} halaman`,
+  "analysis.estimate.title": "Apa yang akan berlaku",
+  "analysis.estimate.pages": (selected, total) => `${selected} daripada ${total} halaman`,
   "analysis.estimate.digital": (pages) => `${pages} digital`,
   "analysis.estimate.scanned": (pages) => `${pages} imbasan — memerlukan model visual`,
+  "analysis.estimate.unknownSplit": "Pecahan digital/imbasan belum diukur",
   "analysis.estimate.modelCalls": (calls) => `${calls} panggilan model`,
+  "analysis.estimate.time": (p50, p95) => `${p50} (p50) hingga ${p95} (p95)`,
   "analysis.estimate.tokens": (low, high) =>
     `≈${low.toLocaleString()}–${high.toLocaleString()} token`,
   "analysis.estimate.cost": (amount) => `≈${amount}`,
   "analysis.estimate.costUnknown": "Kos tidak diketahui — titik akhir ini tidak melaporkan harga.",
+  "analysis.estimate.livePace": (p50) => `Larian ini mengambil masa kira-kira ${p50}`,
   "analysis.start": "Mulakan analisis",
   "analysis.stop": "Henti",
-  "analysis.rerun": "Jalankan analisis baharu",
+  "analysis.stopping": "Berhenti selepas halaman ini…",
+  "analysis.rerun": "Analisis semula",
+  "analysis.retryFailed": (failed) => `Cuba semula ${failed} halaman gagal`,
   "analysis.progress": (done, total) => `${done} daripada ${total} halaman selesai`,
   "analysis.resume": "Teruskan analisis",
+  "analysis.confirm.title": "Analisis kertas ini sekarang?",
+  "analysis.confirm.body": "Analisis menghantar imej halaman kepada model yang dikonfigurasikan dan mungkin mengenakan kos. Tiada apa dihantar sehingga anda mulakan.",
+  "analysis.confirm.notNow": "Bukan sekarang",
+  "analysis.confirm.model": (model) => `Model: ${model}`,
   "analysis.disabled.noProvider": "Tambah pembekal dalam Tetapan dahulu.",
   "analysis.disabled.noVisionModel": "Tetapkan model visual untuk subjek ini.",
   "analysis.disabled.missingPdf": (slot) => `Import ${slot} dahulu.`,
   "analysis.disabled.invalidSchema": "Skema aktif tidak dapat dibaca.",
+  "analysis.disabled.running": "Sesi ini sedang dianalisis.",
   "analysis.page.tooComplex": "Halaman ini mempunyai teks terlalu banyak untuk satu proses struktur; ia boleh dicuba semula kemudian.",
   "analysis.page.unreadable": "Teks halaman ini tidak dapat dibaca.",
   "analysis.unreliableEstimates": "Anggaran sahaja — kiraan token diperhalusi selepas halaman pertama.",
+  "analysis.pairing.paired": "Kertas soalan dan skema sepadan",
+  "analysis.pairing.suspicious": "Kertas soalan dan skema tidak sepenuhnya sepadan",
+  "analysis.pairing.unknown": "Pasangan belum disahkan",
+  "analysis.failures": (failed, total) => `${failed} daripada ${total} halaman gagal`,
+  "analysis.driftFlags": (units) => `${units} soalan ditandakan untuk semakan`,
+  "analysis.promptChanged": "Prompt peranan berubah sejak halaman ini dianalisis. Jalankan semula untuk menerapkannya.",
 
   "overlay.questionBox": (number, marks) => `Soalan ${number}, ${marks}`,
+  "overlay.questionBoxNoMarks": (number) => `Soalan ${number}`,
   "overlay.select": "Pilih soalan",
   "overlay.selected": "Dipilih",
   "overlay.unspecifiedSection": "Bahagian tidak dinyatakan",
+  "overlay.unresolvedIdentity": "Nombor soalan tidak dapat dipastikan",
+  "overlay.markMismatch": "Markah berbeza antara kertas dan skema",
+  "overlay.sectionMismatch": "Tag bahagian berbeza antara kedua kertas",
+  "overlay.hiddenStale": "Analisis tidak lagi sepadan dengan fail ini. Lapisan disembunyikan sehingga analisis baharu selesai.",
+  "overlay.hiddenNotAnalysed": "Belum ada analisis, jadi tiada kotak untuk dipaparkan.",
 };
 
 export const APP_STRINGS: Readonly<Record<AppLanguage, AppStrings>> = { en: EN, ms: MS };

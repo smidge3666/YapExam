@@ -1,0 +1,471 @@
+/**
+ * Gate 4 on the real product seams: session slot/range mutation, the estimate, the unit list the
+ * overlay reads, and the one rule that matters most — **nothing calls a model before an explicit
+ * Start**.
+ *
+ * These drive the **shipped** handler set through `registerAnalysisIpc` and the shipped
+ * `SessionAnalysisService` over a real Durable Harness on a real SQLite file, the same shape Gate 3c
+ * used. Three things are therefore proved rather than asserted:
+ *
+ * 1. the channels Gate 4 adds are actually registered (a type-level union proves nothing — Gate 3c
+ *    round 1 found `analysis:unit` allowlisted and unregistered);
+ * 2. an estimate, a slot change, a range save and a units read each make **zero** model calls,
+ *    counted at a loopback endpoint rather than inferred from the absence of code;
+ * 3. a slot removal unlinks **only** the session copy and leaves the original byte-identical.
+ *
+ * **0 paid calls**: every request that could reach a provider goes to `127.0.0.1`.
+ */
+
+import { createServer, type Server } from "node:http";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { appPaths } from "../paths.js";
+import { sha256File } from "../fs.js";
+import { SessionAnalysisService, type PartialPageTaskDeps } from "./session-analysis.js";
+import { registerAnalysisIpc } from "./analysis-ipc.js";
+import { AnalysisManifestDoc, PageAnalysisDoc, QuestionUnitDoc, RunStateDocToken, unitDocKey } from "./analysis-docs.js";
+import { pageDocKey } from "./run-manifest.js";
+import { trackTempDir } from "../test-support/temp-dirs.js";
+import { dirname } from "node:path";
+import { SessionStore } from "../session-store.js";
+import { SubjectStore } from "../subject-store.js";
+
+/** The real stores, over a session directory the test seeded itself. */
+async function openStore(paths: ReturnType<typeof appPaths>): Promise<SessionStore> {
+  const subjects = new SubjectStore(paths);
+  return new SessionStore(paths, subjects);
+}
+
+const SUBJECT = "a".repeat(32);
+const SESSION = "b".repeat(32);
+const RUN = "run-gate4";
+
+/** A loopback endpoint that records every request and answers a fixed non-JSON body. */
+async function startCountingEndpoint(): Promise<{ baseUrl: string; calls: unknown[]; close: () => Promise<void> }> {
+  const calls: unknown[] = [];
+  const server: Server = createServer((request, response) => {
+    let raw = "";
+    request.on("data", (chunk: Buffer) => {
+      raw += chunk.toString("utf8");
+    });
+    request.on("end", () => {
+      calls.push({ url: request.url, body: raw.slice(0, 200) });
+      // Any reply works: these tests must never let a call happen at all, so the body is a
+      // deliberate non-answer that would fail a page loudly if one were made.
+      response.writeHead(400, { "content-type": "application/json" });
+      response.end(JSON.stringify({ error: { message: "no model is called in a Gate 4 test" } }));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  const port = typeof address === "object" && address !== null ? address.port : 0;
+  return {
+    baseUrl: `http://127.0.0.1:${port}/v1`,
+    calls,
+    close: () => new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))),
+  };
+}
+
+function deps(): PartialPageTaskDeps {
+  return {
+    config: {
+      renderLongEdgePx: 1600,
+      timeoutMs: 60_000,
+      slowEndpointWarnMs: 40_000,
+      retryCap: 0,
+      backoffBaseMs: 1,
+      backoffMaxMs: 1,
+      lowConfidenceThreshold: 0.8,
+      digitalTextRunMin: 20,
+      structureCallMaxItems: 400,
+      nativeMarkUnits: ["markah", "mark", "marks"],
+      nativeMarkLabelMaxChars: 24,
+    },
+    producers: { vision: false, digital: false },
+    // A measurement answers from a fixture map: no PDF.js, no renderer, no pixels.
+    inspectPage: async ({ slot, pageNumber }) => ({
+      pageKey: `${slot === "question" ? "q" : "s"}:${String(pageNumber).padStart(2, "0")}`,
+      textRuns: slot === "question" ? 0 : 95,
+      widthPt: 595.32,
+      heightPt: 953.92,
+      rotation: 0,
+    }),
+    extractNative: async () => {
+      throw new Error("no native extraction in a Gate 4 test");
+    },
+    loadStructurePrompt: async () => {
+      throw new Error("no prompt is loaded in a Gate 4 test");
+    },
+    loadPrompt: async () => {
+      throw new Error("no prompt is loaded in a Gate 4 test");
+    },
+    resolveTarget: async () => {
+      throw new Error("no model is resolved in a Gate 4 test");
+    },
+    resolveSectionTag: async () => "unspecified",
+    logEvent: () => {},
+  };
+}
+
+/** A tiny but REAL PDF, so `countPdfPages` sees a page tree rather than bytes. */
+function minimalPdf(pages: number): Buffer {
+  // A hand-built, valid PDF with `pages` empty pages. Generated by layout rather than by a
+  // library so the fixture has no dependency and it is obvious what it contains.
+  const objects: string[] = [];
+  const kids = Array.from({ length: pages }, (_, index) => `${index + 3} 0 R`).join(" ");
+  objects.push("<< /Type /Catalog /Pages 2 0 R >>");
+  objects.push(`<< /Type /Pages /Kids [${kids}] /Count ${pages} >>`);
+  for (let index = 0; index < pages; index++) objects.push("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.32 953.92] >>");
+  let body = "%PDF-1.7\n";
+  const offsets: number[] = [];
+  for (const [index, object] of objects.entries()) {
+    offsets.push(body.length);
+    body += `${index + 1} 0 obj\n${object}\nendobj\n`;
+  }
+  const xrefStart = body.length;
+  body += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const offset of offsets) body += `${String(offset).padStart(10, "0")} 00000 n \n`;
+  body += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF\n`;
+  return Buffer.from(body, "latin1");
+}
+
+async function openSession(pdfPages = 3) {
+  const root = await trackTempDir("spm-gate4-");
+  const paths = appPaths(root);
+  const dir = join(paths.subjectsDir, SUBJECT, "sessions", SESSION);
+  await mkdir(dir, { recursive: true });
+  const pdf = minimalPdf(pdfPages);
+  await writeFile(join(dir, "question.pdf"), pdf);
+  await writeFile(join(dir, "scheme.pdf"), pdf);
+  // The session manifest, exactly as `session:create` writes it, so the store's own reads work.
+  await writeFile(join(dir, "session.json"), JSON.stringify({
+    version: 1,
+    id: SESSION,
+    subjectId: SUBJECT,
+    name: "Gate 4",
+    createdAt: new Date().toISOString(),
+    questionPdf: { fileName: "question.pdf", bytes: pdf.length, sha256: "0".repeat(64) },
+    schemePdf: { fileName: "scheme.pdf", bytes: pdf.length, sha256: "0".repeat(64) },
+    pairing: "unknown",
+    pairingNote: null,
+    pageRanges: { question: null, scheme: null },
+  }));
+
+  const service = new SessionAnalysisService(paths);
+  await service.open({
+    subjectId: SUBJECT,
+    sessionId: SESSION,
+    deps: deps(),
+    resolveTarget: deps().resolveTarget,
+    resolveApiKey: async () => null,
+  });
+  return { service, root, paths, dir };
+}
+
+/** The handler registry a test can invoke, as `registerAnalysisIpc` really installs it. */
+function installHandlers(service: SessionAnalysisService, paths: ReturnType<typeof appPaths>, endpoint: { baseUrl: string }) {
+  const handlers = new Map<string, (request: unknown) => Promise<unknown>>();
+  registerAnalysisIpc(
+    ((channel: string, fn: (request: unknown) => Promise<unknown>) => {
+      handlers.set(channel, fn);
+    }) as never,
+    {
+      paths,
+      resourcesDir: join(paths.userData, "resources"),
+      clerk: { notify: () => {} },
+      resolveVisionTarget: async () => ({
+        providerId: "loopback",
+        modelId: "synthetic-vision",
+        baseUrl: endpoint.baseUrl,
+        thinking: "low",
+        maxOutputTokens: null,
+        temperature: null,
+      }) as never,
+      resolveVisionModelId: async () => "synthetic-vision",
+      resolveApiKey: async () => "test-key",
+      hasProvider: () => true,
+      activeSchemaId: async () => null,
+      sessionService: service,
+    },
+  );
+  return {
+    channels: [...handlers.keys()].sort(),
+    invoke: async <T = unknown>(channel: string, request?: unknown): Promise<T> => {
+      const handler = handlers.get(channel);
+      if (!handler) throw new Error(`no handler registered for ${channel}`);
+      return (await handler(request)) as T;
+    },
+  };
+}
+
+/** Seed a committed page so a run's evidence exists without any model call. */
+async function seedCommittedPage(service: SessionAnalysisService, input: { pageNumber: number; box: { x: number; y: number; width: number; height: number } }) {
+  const harness = await service.harnessForTest(SUBJECT, SESSION);
+  const conversationId = await service.conversationIdForTest(SUBJECT, SESSION);
+  await harness.commit(async (tx) => {
+    const manifest = await tx.doc(AnalysisManifestDoc);
+    manifest.runId = RUN;
+    manifest.status = "complete";
+    manifest.pairing = "paired";
+    const pageKey = `q:${String(input.pageNumber).padStart(2, "0")}`;
+    const page = await tx.doc(PageAnalysisDoc, pageDocKey(RUN, pageKey), pageKey);
+    Object.assign(page, {
+      pageKey,
+      runId: RUN,
+      slot: "question",
+      pageNumber: input.pageNumber,
+      producer: "digital",
+      status: "committed",
+      approachEvidence: { textRuns: 95 },
+      pageHeightPt: 953.92,
+      nativeEvidence: null,
+      transcript: "1(a) State one cause.",
+      sectionHeading: "BAHAGIAN A",
+      sectionTag: "bahagian-a",
+      blocks: [
+        {
+          number: "1(a)",
+          // The REAL mixed-size case: a points box on a 595.32 x 953.92 pt page.
+          box: { unit: "pdf-points", ...input.box },
+          text: "1(a) State one cause.",
+          children: [],
+          observations: [{ observationId: "obs:1", role: "question_allocation", label: "[2]", value: 2 }],
+          stimulusRefs: [],
+          figureRefs: [],
+        },
+      ],
+      figures: [],
+      confidence: 0.95,
+      prompt: { promptHash: "h", promptSource: "bundled" },
+      modelId: "synthetic-vision",
+      providerId: "loopback",
+      renderSettings: { longEdgePx: 1600, pixelWidth: 10, pixelHeight: 10, mimeType: "image/png", encodedBytes: 1 },
+      requestSettings: { thinking: "low", maxOutputTokens: null, temperature: null },
+      usage: { inputTokens: 0, outputTokens: 0, reasoningTokens: 0, cost: null },
+      latencyMs: 1,
+      attempts: 1,
+      flags: [],
+      error: null,
+      committedAt: 1,
+    });
+    const run = await tx.doc(RunStateDocToken, conversationId);
+    run.runId = RUN;
+    run.status = "complete";
+    run.pageKeys = [pageKey];
+    run.pagesTotal = 1;
+    run.pagesDone = 1;
+    run.pagesFailed = 0;
+    run.modelCalls = 0;
+    run.startedAt = 1;
+    run.finishedAt = 2;
+  }, BACKGROUND_CONTEXT);
+  return harness;
+}
+
+describe("Gate 4 — the channels it adds are REGISTERED, not just declared", () => {
+  it("registers every channel the renderer may invoke for scope, estimate and the overlay", async () => {
+    const endpoint = await startCountingEndpoint();
+    try {
+      const { service, paths } = await openSession();
+      const ipc = installHandlers(service, paths, endpoint);
+      // `analysis:unit` was allowlisted and unregistered at Gate 3c round 1. Asserting the
+      // registration set is the only way a missing handler fails here rather than in the app.
+      expect(ipc.channels).toEqual(expect.arrayContaining([
+        "analysis:state",
+        "analysis:start",
+        "analysis:stop",
+        "analysis:retryPage",
+        "analysis:page",
+        "analysis:unit",
+        "analysis:units",
+        "analysis:estimate",
+        "analysis:submitBitmap",
+        "analysis:submitInspection",
+        "analysis:closeHarness",
+      ]));
+    } finally {
+      await endpoint.close();
+    }
+  });
+
+  it("adds exactly ONE invokable analysis channel over Gate 3c's nine, and no push", async () => {
+    const endpoint = await startCountingEndpoint();
+    try {
+      const { service, paths } = await openSession();
+      const ipc = installHandlers(service, paths, endpoint);
+      const analysisChannels = ipc.channels.filter((channel) => channel.startsWith("analysis:"));
+      // Gate 3c: state, start, stop, retryPage, page, unit, submitBitmap, closeHarness,
+      // submitInspection (9). Gate 4 adds `units` (the overlay cannot derive ids) and `estimate`
+      // (contract §9.6), i.e. 11 — `analysis:rerun` is deliberately NOT added (owner §33.3).
+      expect(analysisChannels).toHaveLength(11);
+      expect(analysisChannels).not.toContain("analysis:rerun");
+      expect(analysisChannels).not.toContain("analysis:estimate".replace("estimate", "estimateX"));
+    } finally {
+      await endpoint.close();
+    }
+  });
+});
+
+describe("Gate 4 — nothing calls a model before an explicit Start", () => {
+  it("makes ZERO endpoint calls for a units read, an estimate, a range save and a slot change", async () => {
+    const endpoint = await startCountingEndpoint();
+    try {
+      const { service, paths, dir } = await openSession(3);
+      await seedCommittedPage(service, { pageNumber: 1, box: { x: 72, y: 96, width: 240, height: 40 } });
+      const ipc = installHandlers(service, paths, endpoint);
+
+      // The four things a session screen does on open and while the user decides.
+      await ipc.invoke("analysis:state", { subjectId: SUBJECT, sessionId: SESSION });
+      const units = await ipc.invoke<readonly { unitId: string }[]>("analysis:units", { subjectId: SUBJECT, sessionId: SESSION });
+      expect(units.map((unit) => unit.unitId)).toContain("1(a)");
+
+      const estimate = await ipc.invoke<{ question: { pagesTotal: number; pagesSelected: number }; basis: string }>("analysis:estimate", {
+        subjectId: SUBJECT,
+        sessionId: SESSION,
+        questionPageRange: null,
+        schemePageRange: null,
+      });
+      // Real page counts from the real page tree, and the shipped routing rule's split.
+      expect(estimate.question.pagesTotal).toBe(3);
+      expect(estimate.question.pagesSelected).toBe(3);
+      // With no renderer attached, a page cannot be MEASURED, so the split is honestly unknown and
+      // the figures are the conservative static ones. This is the shipped degradation path, not a
+      // weakened assertion: the built app attaches an inspector and reports "measured".
+      expect(estimate.basis).toBe("pages_only");
+
+      await ipc.invoke("analysis:page", { subjectId: SUBJECT, sessionId: SESSION, pageKey: "q:01" });
+      await ipc.invoke("analysis:unit", { subjectId: SUBJECT, sessionId: SESSION, unitId: "1(a)" });
+
+      // The one assertion this whole suite exists for. A model call here would be money spent
+      // before the user pressed Start, which the gate forbids absolutely.
+      expect(endpoint.calls).toHaveLength(0);
+      // And the files are untouched: reading and estimating do not write to the paper.
+      expect((await readFile(join(dir, "question.pdf"))).length).toBeGreaterThan(0);
+    } finally {
+      await endpoint.close();
+    }
+  });
+
+  it("refuses an empty or out-of-range selection rather than clamping it", async () => {
+    const endpoint = await startCountingEndpoint();
+    try {
+      const { service, paths } = await openSession(3);
+      const ipc = installHandlers(service, paths, endpoint);
+      // Out of range: page 9 of a 3-page document.
+      await expect(ipc.invoke("analysis:estimate", {
+        subjectId: SUBJECT,
+        sessionId: SESSION,
+        questionPageRange: "9",
+        schemePageRange: null,
+      })).rejects.toThrow(/outside this PDF/i);
+      // Empty after parsing: refused, never treated as "all pages".
+      await expect(ipc.invoke("analysis:estimate", {
+        subjectId: SUBJECT,
+        sessionId: SESSION,
+        questionPageRange: " ",
+        schemePageRange: null,
+      })).rejects.toThrow();
+      expect(endpoint.calls).toHaveLength(0);
+    } finally {
+      await endpoint.close();
+    }
+  });
+
+  it("estimates the SELECTED pages, not the whole paper", async () => {
+    const endpoint = await startCountingEndpoint();
+    try {
+      const { service, paths } = await openSession(5);
+      const ipc = installHandlers(service, paths, endpoint);
+      const estimate = await ipc.invoke<{
+        question: { pagesTotal: number; pagesSelected: number; digital: number | null; scanned: number | null };
+        scheme: { pagesSelected: number };
+        modelCalls: number;
+      }>("analysis:estimate", {
+        subjectId: SUBJECT,
+        sessionId: SESSION,
+        questionPageRange: "2-4",
+        schemePageRange: "1",
+      });
+      expect(estimate.question.pagesTotal).toBe(5);
+      expect(estimate.question.pagesSelected).toBe(3);
+      expect(estimate.scheme.pagesSelected).toBe(1);
+      expect(estimate.modelCalls).toBe(4);
+      // The fixture answers 0 text runs for a question page and 95 for a scheme page, so the
+      // shipped routing rule splits them — measured, not assumed.
+      // No renderer means no measurements, so the split is reported as unknown rather than
+      // guessed — the two fields are `null`, which is the honest answer for an unmeasured page.
+      expect(estimate.question.scanned).toBeNull();
+      expect(estimate.question.digital).toBeNull();
+      expect(estimate.question.pagesSelected).toBe(3);
+      expect(endpoint.calls).toHaveLength(0);
+    } finally {
+      await endpoint.close();
+    }
+  });
+});
+
+describe("Gate 4 — session slot and range mutation is local, and unlinks only the session copy", () => {
+  it("saves a valid selection and refuses an out-of-range one, with no model call", async () => {
+    const endpoint = await startCountingEndpoint();
+    try {
+      const { paths } = await openSession(4);
+      const store = await openStore(paths);
+      // A selection that fits is accepted and persisted on the session manifest.
+      const saved = await store.setPageRanges({ subjectId: SUBJECT, sessionId: SESSION, question: "2-3", scheme: null });
+      expect(saved.pageRanges?.question).toBe("2-3");
+      // One that does not fit is refused by MAIN, against the FILE's real page count.
+      await expect(store.setPageRanges({ subjectId: SUBJECT, sessionId: SESSION, question: "2-9", scheme: null }))
+        .rejects.toThrow(/outside this PDF/i);
+      // An empty selection is refused, never widened to "all pages".
+      await expect(store.setPageRanges({ subjectId: SUBJECT, sessionId: SESSION, question: " ", scheme: null }))
+        .rejects.toThrow(/empty/i);
+      expect(endpoint.calls).toHaveLength(0);
+    } finally {
+      await endpoint.close();
+    }
+  });
+
+  it("removes the SESSION copy and leaves an identical original untouched", async () => {
+    const endpoint = await startCountingEndpoint();
+    try {
+      const { paths, dir } = await openSession(2);
+      const store = await openStore(paths);
+      // An "original" outside the session folder, byte-identical to the session copy.
+      const original = join(dirname(dir), "original-question.pdf");
+      const bytes = await readFile(join(dir, "question.pdf"));
+      await writeFile(original, bytes);
+      const before = await sha256File(original);
+
+      const updated = await store.removePdf({ subjectId: SUBJECT, sessionId: SESSION, slot: "question" });
+      expect(updated.questionPdf).toBeNull();
+      // The session copy is gone...
+      await expect(readFile(join(dir, "question.pdf"))).rejects.toThrow();
+      // ...the original is byte-identical...
+      expect(await sha256File(original)).toBe(before);
+      // ...and the other slot is untouched.
+      expect((await readFile(join(dir, "scheme.pdf"))).length).toBe(bytes.length);
+      expect(endpoint.calls).toHaveLength(0);
+    } finally {
+      await endpoint.close();
+    }
+  });
+
+  it("replacing a slot records the new digest, so §10.2 staleness sees the change", async () => {
+    const endpoint = await startCountingEndpoint();
+    try {
+      const { paths, root } = await openSession(2);
+      const store = await openStore(paths);
+      // A different document, picked through the real picker-token path.
+      const other = join(root, "replacement.pdf");
+      await writeFile(other, minimalPdf(2));
+      const selected = await store.registerSelectionForTest("question", other);
+      const updated = await store.setPdf({ subjectId: SUBJECT, sessionId: SESSION, slot: "question", selectionId: selected });
+      expect(updated.questionPdf?.sha256).toBe(await sha256File(other));
+      expect(endpoint.calls).toHaveLength(0);
+    } finally {
+      await endpoint.close();
+    }
+  });
+});

@@ -9,6 +9,8 @@ import {
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.mjs?url";
 import { PDF_VIEWER_CONFIG as C } from "../pdf-viewer-config.js";
 import type { PdfViewerErrorKind } from "@shared/types.js";
+import type { Box } from "@shared/analysis.js";
+import { placeBox, type OverlayFrame } from "./overlay-geometry.js";
 
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -40,13 +42,51 @@ export interface ViewerCallbacks {
   readonly onError: (kind: PdfViewerErrorKind, message: string, pageNumber?: number) => void;
   readonly onMetrics: (metrics: ViewerMetrics) => void;
   readonly onCurrentPage: (page: number) => void;
+  /**
+   * Page overlay boxes changed for a page (Gate 4, contract §12).
+   *
+   * The controller owns the layer's DOM so the layer's lifetime is the page wrapper's lifetime —
+   * a React child would be unmounted by the same re-render that the overlay is meant to survive.
+   * The callback exists so the owning component learns the box set and can render labels itself.
+   */
+  readonly onOverlay?: (pageNumber: number, boxes: readonly OverlayBox[]) => void;
+  /** A box was activated (click or Enter/Space). Selection only, never an answer input. */
+  readonly onOverlaySelect?: (boxId: string) => void;
 }
+
+/**
+ * One box the overlay may draw, as the controller receives it.
+ *
+ * Deliberately not `OverlayBox` from `overlay-evidence.ts`: the controller is a view primitive and
+ * has no business knowing about units, sections or drift. It is given a box, a label and the frame
+ * that box is stored in, and it draws it.
+ */
+export interface ViewOverlayBox {
+  /** Stable per box, so a re-render replaces rather than duplicates it. */
+  readonly id: string;
+  /** The box in the frame `unit` names (contract §12, owner §33.1). */
+  readonly box: Box;
+  /** The accessible name: a printed question number, never translated rule text. */
+  readonly label: string;
+  /** A non-blocking flag marker (`mark_mismatch`, `section_mismatch`, `unresolved`). */
+  readonly flags: readonly string[];
+}
+
+export type OverlayBox = ViewOverlayBox;
 
 interface PageRecord {
   readonly pageNumber: number;
   readonly geometry: PageGeometry;
   readonly wrapper: HTMLDivElement;
   readonly canvasHost: HTMLDivElement;
+  /**
+   * The overlay layer: a SIBLING of `canvasHost`, never a child (contract §12, hazard 8).
+   *
+   * `#render` and `#release` both call `canvasHost.replaceChildren()`, and `#release` also zeroes
+   * the canvas backing store, so anything inside the host is destroyed on every scroll release and
+   * every re-render. A sibling survives both, which is exactly why the layer lives here.
+   */
+  readonly overlayLayer: HTMLDivElement;
   canvas: HTMLCanvasElement | null;
   task: RenderTask | null;
   taskGeneration: number;
@@ -73,6 +113,16 @@ export class PdfViewerController {
   readonly #pages = new Map<number, PageRecord>();
   readonly #queue: RenderJob[] = [];
   readonly #running = new Set<number>();
+  /**
+   * Overlay boxes by page, held by THIS instance and no other (contract §12).
+   *
+   * The question viewer's overlay can never write to the scheme viewer's DOM because the data and
+   * the layers both belong to one controller. Kept outside the `PageRecord` so a re-created page
+   * (a geometry re-read) keeps the boxes its owner already supplied.
+   */
+  readonly #overlayData = new Map<number, readonly ViewOverlayBox[]>();
+  /** The currently highlighted box, so a selection survives a re-place on zoom/resize. */
+  #selectedBoxId: string | null = null;
   #enterObserver: IntersectionObserver | null = null;
   #exitObserver: IntersectionObserver | null = null;
   #resizeObserver: ResizeObserver | null = null;
@@ -132,6 +182,7 @@ export class PdfViewerController {
       await this.#readGeometry(pdf, generation);
       if (generation !== this.#generation) return;
       this.#installObservers();
+      this.#installMeasurementHooks();
       this.#measure();
       this.#refreshPriorities();
       this.#schedule();
@@ -177,12 +228,25 @@ export class PdfViewerController {
     const host = document.createElement("div");
     host.className = "pdf-page-inner";
     wrapper.append(host);
+    // The overlay layer is a sibling of the canvas host and is created and destroyed with the
+    // page wrapper, so it can never outlive a page or leak past document destroy (contract §12).
+    // It is created even when this viewer will never draw anything (the scheme viewer): an empty
+    // layer is one node, and keeping page construction uniform means there is no second code path
+    // where "the overlay viewer" could be constructed by mistake.
+    const overlay = document.createElement("div");
+    overlay.className = "pdf-overlay-layer";
+    overlay.dataset.page = String(geometry.pageNumber);
+    // Not focusable and not announced: the boxes inside it are the interactive elements. A
+    // second focus stop on the page would double every keyboard traversal.
+    overlay.setAttribute("aria-hidden", "false");
+    wrapper.append(overlay);
     this.#scroll.append(wrapper);
     this.#pages.set(geometry.pageNumber, {
       pageNumber: geometry.pageNumber,
       geometry,
       wrapper,
       canvasHost: host,
+      overlayLayer: overlay,
       canvas: null,
       task: null,
       taskGeneration: 0,
@@ -192,6 +256,104 @@ export class PdfViewerController {
       error: null,
       paintedAt: 0,
     });
+  }
+
+  /**
+   * Replace the boxes drawn on one page (Gate 4, contract §12).
+   *
+   * Idempotent by construction: the layer's children are replaced wholesale, so a repeated call
+   * cannot duplicate a box and a call with an empty list clears the layer. Positions come from
+   * `placeBox`, which is the ONE place a stored frame becomes pixels (owner §33.1).
+   *
+   * Called by the owner when committed evidence arrives or the run changes; `#measure()` calls the
+   * re-placement half of it so zoom and resize move the boxes with the paper.
+   */
+  setOverlay(pageNumber: number, boxes: readonly ViewOverlayBox[]): void {
+    const record = this.#pages.get(pageNumber);
+    if (!record) return;
+    this.#overlayData.set(pageNumber, [...boxes]);
+    this.#drawOverlay(record);
+    this.#callbacks.onOverlay?.(pageNumber, [...boxes]);
+  }
+
+  /** Drop every box on every page (a run switch, a stale analysis, or teardown). */
+  clearOverlay(): void {
+    this.#overlayData.clear();
+    this.#selectedBoxId = null;
+    for (const record of this.#pages.values()) this.#drawOverlay(record);
+  }
+
+  /** Highlight one box without changing any geometry. */
+  setSelectedBox(boxId: string | null): void {
+    if (this.#selectedBoxId === boxId) return;
+    this.#selectedBoxId = boxId;
+    // Only the attribute changes: no re-layout, so a keyboard user does not lose their place.
+    for (const record of this.#pages.values()) {
+      for (const node of record.overlayLayer.querySelectorAll<HTMLElement>(".pdf-overlay-box")) {
+        node.setAttribute("aria-pressed", node.dataset.boxId === boxId ? "true" : "false");
+      }
+    }
+  }
+
+  /**
+   * Draw one page's layer from the data currently held for it.
+   *
+   * Deliberately has no side effects on the canvas or the render queue: an overlay draw never
+   * invalidates a render, so a box arriving cannot cause the page under it to repaint.
+   */
+  #drawOverlay(record: PageRecord): void {
+    const layer = record.overlayLayer;
+    // A page with no data draws nothing — the layer is emptied rather than hidden, so a later
+    // draw cannot stack on top of a stale child list.
+    layer.replaceChildren();
+    const boxes = this.#overlayData.get(record.pageNumber);
+    if (!boxes || boxes.length === 0) return;
+
+    // The frame every box on this page is resolved against. A page whose own size is unknown (a
+    // failed page) produces holes rather than a guessed one (owner §33.1).
+    const frame: OverlayFrame = {
+      pageWidthPt: record.geometry.width,
+      pageHeightPt: record.geometry.height,
+      scale: this.#scale,
+    };
+
+    const list = document.createElement("ol");
+    list.className = "pdf-overlay-boxes";
+    for (const item of boxes) {
+      const placed = placeBox(item.box, frame);
+      if (!placed.ok) continue; // A box that cannot be placed is one skipped box, not a dead viewer.
+      const entry = document.createElement("li");
+      entry.className = "pdf-overlay-box";
+      entry.dataset.boxId = item.id;
+      entry.dataset.page = String(record.pageNumber);
+      // Keyboard-operable and named: a box is a real control, not a coloured rectangle.
+      entry.tabIndex = 0;
+      entry.setAttribute("role", "button");
+      entry.setAttribute("aria-label", item.label);
+      entry.setAttribute("aria-pressed", item.id === this.#selectedBoxId ? "true" : "false");
+      if (item.flags.length > 0) entry.dataset.flags = item.flags.join(" ");
+      // The frame is recorded on the node so the measurement can confirm WHICH arithmetic ran
+      // (owner §33.1), rather than inferring it from the numbers it is trying to check.
+      entry.dataset.unit = item.box.unit;
+      // Select/highlight only (contract §12: no answer input in Phase 3). The listener is added
+      // per box and the box is removed with the layer, so it cannot outlive its element.
+      const select = () => this.#callbacks.onOverlaySelect?.(item.id);
+      entry.addEventListener("click", select);
+      entry.addEventListener("keydown", (event) => {
+        // A div with role=button does not get Enter/Space activation for free.
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          select();
+        }
+      });
+      const { left, top, width, height } = placed.rect;
+      entry.style.left = `${left}px`;
+      entry.style.top = `${top}px`;
+      entry.style.width = `${width}px`;
+      entry.style.height = `${height}px`;
+      list.append(entry);
+    }
+    layer.append(list);
   }
 
   #installObservers(): void {
@@ -293,6 +455,9 @@ export class PdfViewerController {
         record.canvas.style.width = `${Math.round(pageWidth * this.#scale)}px`;
         record.canvas.style.height = `${Math.round(pageHeight * this.#scale)}px`;
       }
+      // Zoom and resize both land here, so re-placing the overlay here is what makes boxes track
+      // the paper through both (contract §12). The layer itself is never touched.
+      this.#drawOverlay(record);
     }
     this.#callbacks.onScale(this.#scale);
   }
@@ -582,6 +747,119 @@ export class PdfViewerController {
     this.#cancelled = 0;
   }
 
+  /**
+   * Measurement support for the Gate 4 overlay placement run (`scripts/measure-overlay.mjs`).
+   *
+   * Two things the measurement needs and the product must not expose as an API, following the
+   * existing `pdf-viewer-metrics` hook's shape exactly (an event carrying plain data, no public
+   * method and no shared renderer state):
+   *
+   * - **seed**: draw a box on one page at a known page-relative rect, in a named frame, so the
+   *   measurement has something real to compare against. It goes through the SAME `setOverlay` and
+   *   the SAME `drawOverlay`/`placeBox` code the product uses, so what it measures is the shipped
+   *   arithmetic rather than a copy of it.
+   * - **report**: read back every mounted box's actual rect (from the DOM) alongside the page's own
+   *   canvas rect, so a reader can compute placement error in CSS pixels.
+   *
+   * Both are inert until a listener asks: no cost while running, and nothing a product path calls.
+   */
+  #installMeasurementHooks(): void {
+    this.#onMeasureSeed = (event: Event) => {
+      const detail = (event as CustomEvent<{
+        pageNumber: number;
+        boxes: readonly { id: string; unit: "pdf-points" | "normalised"; x: number; y: number; width: number; height: number }[];
+      }>).detail;
+      if (!detail || !detail.boxes) return;
+      this.setOverlay(detail.pageNumber, detail.boxes.map((box) => ({
+        id: box.id,
+        box: { unit: box.unit, x: box.x, y: box.y, width: box.width, height: box.height },
+        label: box.id,
+        flags: [],
+      })));
+    };
+    this.#onMeasureReport = (event: Event) => {
+      const detail = (event as CustomEvent<{ reply: (value: unknown) => void }>).detail;
+      if (!detail?.reply) return;
+      detail.reply(this.#measureOverlay());
+    };
+    window.addEventListener("pdf-overlay-measure-seed", this.#onMeasureSeed);
+    window.addEventListener("pdf-overlay-measure-report", this.#onMeasureReport);
+  }
+
+  #onMeasureSeed: ((event: Event) => void) | null = null;
+  #onMeasureReport: ((event: Event) => void) | null = null;
+
+  /**
+   * One reading of every mounted overlay box, in CSS pixels, against its page's canvas.
+   *
+   * The error it makes computable is the one that matters: a box drawn from a stored frame must land
+   * at `stored * pageSize(or 1) * scale` within the page. Reporting the page's canvas rect and the
+   * box's rect rather than a verdict keeps the arithmetic in the measurement script, where a reader
+   * can check it.
+   */
+  #measureOverlay(): readonly {
+    pageNumber: number;
+    boxId: string | null;
+    canvas: { left: number; top: number; width: number; height: number; backingWidth: number; backingHeight: number } | null;
+    wrapper: { left: number; top: number; width: number; height: number };
+    /** The page's displayed size at scale 1, and the viewer's scale — the frame placeBox used. */
+    geometry: { widthPt: number; heightPt: number; rotation: number; scale: number };
+    boxes: readonly { boxId: string | null; left: number; top: number; width: number; height: number; unit: string | null }[];
+  }[] {
+    const out: {
+      pageNumber: number;
+      boxId: string | null;
+      canvas: { left: number; top: number; width: number; height: number; backingWidth: number; backingHeight: number } | null;
+      wrapper: { left: number; top: number; width: number; height: number };
+      geometry: { widthPt: number; heightPt: number; rotation: number; scale: number };
+      boxes: readonly { boxId: string | null; left: number; top: number; width: number; height: number; unit: string | null }[];
+    }[] = [];
+    for (const record of this.#pages.values()) {
+      const layer = record.overlayLayer;
+      if (!layer) continue;
+      const entries = [...layer.querySelectorAll<HTMLElement>(".pdf-overlay-box")];
+      if (entries.length === 0) continue;
+      const wrapperRect = record.wrapper.getBoundingClientRect();
+      const canvasRect = record.canvas?.getBoundingClientRect() ?? null;
+      const canvas = canvasRect
+        ? {
+            left: canvasRect.left - wrapperRect.left,
+            top: canvasRect.top - wrapperRect.top,
+            width: canvasRect.width,
+            height: canvasRect.height,
+            backingWidth: record.canvas?.width ?? 0,
+            backingHeight: record.canvas?.height ?? 0,
+          }
+        : null;
+      out.push({
+        pageNumber: record.pageNumber,
+        boxId: null,
+        canvas,
+        wrapper: { left: 0, top: 0, width: wrapperRect.width, height: wrapperRect.height },
+        // The same frame the boxes were placed in, so the measurement can recompute the expected
+        // rect independently of `placeBox` and compare rather than trusting the same code twice.
+        geometry: {
+          widthPt: record.geometry.width,
+          heightPt: record.geometry.height,
+          rotation: record.geometry.rotation,
+          scale: this.#scale,
+        },
+        boxes: entries.map((entry) => {
+          const rect = entry.getBoundingClientRect();
+          return {
+            boxId: entry.dataset.boxId ?? null,
+            left: rect.left - wrapperRect.left,
+            top: rect.top - wrapperRect.top,
+            width: rect.width,
+            height: rect.height,
+            unit: entry.dataset.unit ?? null,
+          };
+        }),
+      });
+    }
+    return out;
+  }
+
   #emit(event: string, message?: string, pageNumber?: number): void {
     window.dispatchEvent(
       new CustomEvent("pdf-viewer-telemetry", {
@@ -600,11 +878,20 @@ export class PdfViewerController {
     this.#enterObserver?.disconnect();
     this.#exitObserver?.disconnect();
     this.#resizeObserver?.disconnect();
+    // The measurement hooks are window-level listeners, so they are removed here or the window
+    // accumulates one pair per viewer instance across a session's lifetime.
+    if (this.#onMeasureSeed) window.removeEventListener("pdf-overlay-measure-seed", this.#onMeasureSeed);
+    if (this.#onMeasureReport) window.removeEventListener("pdf-overlay-measure-report", this.#onMeasureReport);
+    this.#onMeasureSeed = null;
+    this.#onMeasureReport = null;
     this.#enterObserver = null;
     this.#exitObserver = null;
     this.#resizeObserver = null;
     for (const record of this.#pages.values()) this.#release(record);
     this.#pages.clear();
+    // The overlay data belongs to this instance and goes with it, so a re-created controller for
+    // the same session cannot inherit boxes from the previous document (contract §12).
+    this.#overlayData.clear();
     this.#livePixels = 0;
     const loading = this.#loading;
     this.#loading = null;

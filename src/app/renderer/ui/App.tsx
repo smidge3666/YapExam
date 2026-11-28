@@ -16,6 +16,14 @@ import { useBootstrap, useNotifications } from "./hooks.js";
 import { readStored, readStoredNumber, STORAGE_KEYS, writeStored } from "../storage.js";
 import { AnalysisBridge } from "../analysis-bridge.js";
 import { DEFAULT_THEME, resolveTheme, THEME_PRESETS, type Theme } from "./palette.js";
+import type { AnalysisStatus } from "@shared/analysis.js";
+import type { RoleRoutingTable } from "@shared/types.js";
+import { APP_STRINGS, currentAppLanguage } from "../i18n.js";
+import { presentStatus } from "./session-status.js";
+import { overlayHiddenReason } from "../pdf/overlay-evidence.js";
+import type { ViewerOverlayInput } from "./PdfViewer.js";
+import { SessionAnalysisPanel } from "./SessionAnalysisPanel.js";
+import { useSessionAnalysis } from "./use-session-analysis.js";
 
 type View = "welcome" | "explorer" | "settings";
 type SettingsTab = "appearance" | "providers" | "models" | "schemas";
@@ -168,7 +176,7 @@ function Shell({ bootstrap, view, setView, settingsTab, setSettingsTab, theme, s
         <div className="main-column">
           <main className="main-content">
             {view === "welcome" && <RecentSessions rows={sessions} subjects={subjects} query={query} onOpenSubject={openSubject} onOpenSession={openSession} onBrowse={() => setView("explorer")} />}
-            {view === "explorer" && <ExplorerContent subjects={subjects} selectedSubject={selectedSubject} setSelectedSubject={setSelectedSubject} selectedSession={selectedSession} setSelectedSession={setSelectedSession} onSubjects={refresh} reportPdfError={reportPdfError} />}
+            {view === "explorer" && <ExplorerContent subjects={subjects} selectedSubject={selectedSubject} setSelectedSubject={setSelectedSubject} selectedSession={selectedSession} setSelectedSession={setSelectedSession} onSubjects={refresh} reportPdfError={reportPdfError} roleRouting={roleRouting} />}
             {view === "settings" && <Settings tab={settingsTab} setTab={setSettingsTab} theme={theme} setTheme={setTheme} viewerMargin={viewerMargin} setViewerMargin={setViewerMargin} providers={providers} models={models} onModels={onModels} onSaved={refresh} onDeleted={refresh} subjects={subjects} onSubjects={refresh} roleRouting={roleRouting} onRoleRouting={setRoleRouting} resourcesDir={bootstrap.schemasDir} onClose={() => { setSettingsTab("appearance"); setView("explorer"); }} />}
           </main>
         </div>
@@ -216,7 +224,21 @@ function SessionList({ rows, subjects, query, selectedSession, onSelectSession, 
   return <div className="session-list">
     {visible.length === 0
       ? <div className="session-list-empty">{query.trim() ? "No sessions match." : subjects.length === 0 ? "No sessions yet." : <button type="button" className="link-button" onClick={() => subjects[0] && onOpenSubject(subjects[0].id)}>Open a subject to start a session.</button>}</div>
-      : visible.map((row) => <button type="button" key={row.session.id} className={`session-entry ${selectedSession?.id === row.session.id ? "selected" : ""}`} onClick={() => onSelectSession(row.session)}><span className="session-entry-name">{row.session.name}</span><span className="session-entry-meta">{formatDate(row.session.createdAt)} · {row.subjectName}</span></button>)}
+      : visible.map((row) => <div key={row.session.id} className={`session-row ${selectedSession?.id === row.session.id ? "selected" : ""}`}>
+        <button type="button" className="session-entry" onClick={() => onSelectSession(row.session)}>
+          <span className="session-entry-name">{row.session.name}</span>
+          <span className="session-entry-meta">{formatDate(row.session.createdAt)} · {row.subjectName}</span>
+        </button>
+        {/*
+         * The status is a real CONTROL, not a coloured span (Gate 4, contract §10.1).
+         *
+         * It carries an accessible name and a tooltip in the user's language, and pressing it
+         * opens the session screen — which is where scope and the Start button live. A row action
+         * that started a run would be a second, unconfirmed path to spending money, so this one
+         * navigates instead.
+         */}
+        <ExplorerStatusAction session={row.session} onOpen={() => onSelectSession(row.session)} />
+      </div>)}
   </div>;
 }
 
@@ -225,6 +247,46 @@ function formatDate(iso: string): string {
   if (Number.isNaN(date.getTime())) return iso;
   const pad = (value: number) => String(value).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+/**
+ * The explorer's per-session analysis status (Gate 4, contract §10.1).
+ *
+ * A real button with an accessible name in both languages, carrying the state as text and as a
+ * tooltip; the colour is decoration on top. The state is read once per row rather than opening a
+ * Harness per row (contract §16b's "do not open a Harness for every explorer row"): a single
+ * `analysis:state` read per visible session, cancelled when the row disappears.
+ */
+function ExplorerStatusAction({ session, onOpen }: { session: SessionSummary; onOpen: () => void }) {
+  const t = APP_STRINGS[currentAppLanguage()];
+  const [status, setStatus] = useState<{ status: AnalysisStatus | null; pagesDone: number; pagesFailed: number }>({
+    status: null,
+    pagesDone: 0,
+    pagesFailed: 0,
+  });
+
+  useEffect(() => {
+    let alive = true;
+    void window.harness["analysis:state"]({ subjectId: session.subjectId, sessionId: session.id }).then((result) => {
+      if (!alive || !result.ok) return;
+      setStatus({ status: result.value.status as AnalysisStatus, pagesDone: result.value.pagesDone, pagesFailed: result.value.pagesFailed });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [session.subjectId, session.id]);
+
+  const presented = presentStatus({ status: status.status, pagesDone: status.pagesDone, pagesFailed: status.pagesFailed, strings: t });
+  return <button
+    type="button"
+    className={`session-status-action ${presented.tone}`}
+    onClick={onOpen}
+    title={`${t["analysis.openSessionScreen"]} — ${presented.tooltip}`}
+    aria-label={`${t["analysis.openSessionScreen"]} — ${presented.label}`}
+  >
+    <span className={`status-dot ${presented.tone}`} aria-hidden="true" />
+    <span className="sr-only">{presented.label}</span>
+  </button>;
 }
 
 /* ------------------------------------------------------------------- welcome */
@@ -257,7 +319,7 @@ function RecentSessions({ rows, subjects, query, onOpenSubject, onOpenSession, o
 
 /* ------------------------------------------------------------------ explorer */
 
-function ExplorerContent({ subjects, selectedSubject, setSelectedSubject, selectedSession, setSelectedSession, onSubjects, reportPdfError }: { subjects: readonly Subject[]; selectedSubject: string | null; setSelectedSubject: (id: string) => void; selectedSession: SessionSummary | null; setSelectedSession: (session: SessionSummary | null) => void; onSubjects: () => Promise<void>; reportPdfError: (kind: import("@shared/types.js").PdfViewerErrorKind, message: string, page?: number) => void }) {
+function ExplorerContent({ subjects, selectedSubject, setSelectedSubject, selectedSession, setSelectedSession, onSubjects, reportPdfError, roleRouting }: { subjects: readonly Subject[]; selectedSubject: string | null; setSelectedSubject: (id: string) => void; selectedSession: SessionSummary | null; setSelectedSession: (session: SessionSummary | null) => void; onSubjects: () => Promise<void>; reportPdfError: (kind: import("@shared/types.js").PdfViewerErrorKind, message: string, page?: number) => void; roleRouting: RoleRoutingTable }) {
   const [sessions, setSessions] = useState<readonly SessionSummary[]>([]);
   const [showSubject, setShowSubject] = useState(false);
   const [showSession, setShowSession] = useState(false);
@@ -267,6 +329,28 @@ function ExplorerContent({ subjects, selectedSubject, setSelectedSubject, select
     if (!selectedSubject) return;
     void window.harness["session:list"]({ subjectId: selectedSubject }).then((result) => { if (result.ok) setSessions(result.value); });
   }, [selectedSubject, subjects]);
+
+  /**
+   * Re-read the open session's summary from main.
+   *
+   * A slot change or a saved selection changes what the session screen must show, and the summary
+   * is main's own record of those files. Refreshing it also replaces the `selectedSession` object
+   * the screen renders from, so the slot list, the range drafts and the viewer keys all follow one
+   * value rather than three copies.
+   */
+  const refreshOpenSession = async () => {
+    if (!selectedSession) return;
+    const [list, ...rest] = await Promise.all([
+      window.harness["session:list"]({ subjectId: selectedSession.subjectId }),
+      onSubjects(),
+    ]);
+    void rest;
+    if (!list.ok) return;
+    setSessions(list.value);
+    const updated = list.value.find((value) => value.id === selectedSession.id);
+    // A removed session leaves the screen rather than rendering a stale summary.
+    setSelectedSession(updated ?? null);
+  };
 
   const afterViewerUnmount = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
   const deleteOpenSession = async () => {
@@ -285,13 +369,7 @@ function ExplorerContent({ subjects, selectedSubject, setSelectedSubject, select
   };
 
   if (selectedSession && subject && selectedSession.subjectId === subject.id) {
-    return <div className="question-paper-page">
-      <header className="page-bar">
-        <div className="page-bar-heading"><span className="section-label">QUESTION PAPER</span><h1>{selectedSession.name}</h1></div>
-        <div className="page-bar-actions"><button type="button" className="danger-link" onClick={() => void deleteOpenSession()}>Delete session</button><button type="button" className="secondary-button" onClick={() => setSelectedSession(null)}>Close</button></div>
-      </header>
-      <div className="question-paper-host"><QuestionPaper subjectId={subject.id} session={selectedSession} onError={reportPdfError} /></div>
-    </div>;
+    return <SessionScreen session={selectedSession} subject={subject} roleRouting={roleRouting} onClose={() => setSelectedSession(null)} onDelete={() => void deleteOpenSession()} onSessionChanged={refreshOpenSession} reportPdfError={reportPdfError} />;
   }
 
   if (subjects.length === 0) {
@@ -811,3 +889,142 @@ function Toasts({ notifications, dismiss }: { notifications: ReturnType<typeof u
   return <div className="toasts" role="status" aria-live="polite">{notifications.map((notification) => <div className={`toast ${notification.severity}`} key={notification.id}><span className="toast-mark" aria-hidden="true">{notification.severity === "error" ? "!" : "i"}</span><div className="toast-text"><strong>{notification.title}</strong><p>{notification.message}</p></div><button type="button" onClick={() => dismiss(notification.id)} aria-label="Dismiss notification">×</button></div>)}</div>;
 }
 
+
+/* ------------------------------------------------------------ session screen */
+
+/**
+ * The session screen: the open paper, its analysis panel, and the question overlay.
+ *
+ * Assembly only. Every rule it depends on lives in a tested module:
+ *
+ * - **status and buttons** — `presentStatus` (contract §10.1) and the state machine's own button
+ *   per state;
+ * - **scope** — `SessionAnalysisPanel`, which validates nothing itself but reports main's refusal;
+ * - **the overlay** — `boxesByPage` decides what may be drawn, `placeBox` decides where, and this
+ *   component only supplies the current run's units and the session's status;
+ * - **the run binding** — `useSessionAnalysis`, which drops a reply or a push from a superseded run.
+ *
+ * It holds no analysis state of its own, so there is exactly one place that can be wrong about
+ * "which run is on screen".
+ */
+function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRoutingSnapshot, onClose, onDelete, onSessionChanged, reportPdfError }: {
+  session: SessionSummary;
+  subject: Subject;
+  roleRouting: RoleRoutingTable;
+  onClose: () => void;
+  onDelete: () => void;
+  onSessionChanged: () => Promise<void>;
+  reportPdfError: (kind: import("@shared/types.js").PdfViewerErrorKind, message: string, page?: number) => void;
+}) {
+  const t = APP_STRINGS[currentAppLanguage()];
+  const analysis = useSessionAnalysis(session.subjectId, session.id, true);
+  const [selectedUnit, setSelectedUnit] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  /**
+   * The subject's CURRENT settings, re-read when the screen opens.
+   *
+   * The shell's subject list is a snapshot taken at start-up. Settings → Models can change a role,
+   * and Settings is reachable from this same window, so a session screen that trusted the snapshot
+   * would show the pre-edit model — and, worse, would DISABLE Analyze for a model that had just been
+   * assigned (measured: the button stayed disabled with "Assign a vision model" after the role was
+   * set). Main is the authority for routing, so the screen asks main.
+   */
+  const [subject, setSubject] = useState(subjectSnapshot);
+  const [roleRouting, setRoleRouting] = useState(roleRoutingSnapshot);
+  useEffect(() => {
+    let alive = true;
+    void window.harness["subject:list"](undefined).then((result) => {
+      if (!alive || !result.ok) return;
+      const current = result.value.find((value) => value.id === session.subjectId);
+      if (current) setSubject(current);
+    });
+    return () => { alive = false; };
+  }, [session.subjectId]);
+
+  const status = analysis.state?.status ?? null;
+  // The overlay is hidden for a stale analysis (contract §10.2) and for a session with no run yet.
+  // The reason is stated rather than left to the user to infer from a blank page.
+  const hidden = overlayHiddenReason({
+    slot: "question",
+    status: status ?? "not_started",
+    hasRun: analysis.state?.runId !== null && analysis.state?.runId !== undefined,
+  });
+
+  // The effective vision model, resolved the same way main resolves it (contract §14): the subject
+  // override's model, else the global routing's, else nothing. **Never a default** (spec §22 rule 12).
+  //
+  // Kept as a display projection only: main still resolves the real target at call time, so a wrong
+  // label here cannot change which model runs — it can only be wrong on screen, which is why the
+  // rule is written once and tested rather than guessed from one of the two sources.
+  const modelLabel = useMemo(() => {
+    const override = subject.settings.roleOverrides?.vision;
+    const global = roleRouting.vision;
+    return override?.model?.modelId ?? global?.model?.modelId ?? null;
+  }, [subject.settings.roleOverrides, roleRouting]);
+
+  const blockReason = useMemo(() => {
+    if (!session.questionPdf || !session.schemePdf) {
+      return t["analysis.disabled.missingPdf"](!session.questionPdf ? t["session.slot.question"] : t["session.slot.scheme"]);
+    }
+    if (!modelLabel) return t["analysis.disabled.noVisionModel"];
+    return null;
+  }, [session.questionPdf, session.schemePdf, modelLabel, t]);
+
+  const overlay: ViewerOverlayInput | undefined = useMemo(() => {
+    if (hidden !== null) return undefined;
+    return {
+      units: analysis.units,
+      runId: analysis.state?.runId ?? null,
+      status,
+      selectedUnitId: selectedUnit,
+      // Selection only. The box id is `unitId@page`, and the unit id is what the screen shows.
+      onSelect: (boxId) => setSelectedUnit(boxId.split("@")[0] ?? null),
+    };
+  }, [hidden, analysis.units, analysis.state?.runId, status, selectedUnit]);
+
+  return <div className="question-paper-page">
+    <header className="page-bar">
+      <div className="page-bar-heading">
+        <span className="section-label">{t["session.screen.title"]}</span>
+        <h1>{session.name}</h1>
+      </div>
+      <div className="page-bar-actions">
+        <button type="button" className="danger-link" onClick={onDelete}>Delete session</button>
+        <button type="button" className="secondary-button" onClick={onClose}>Close</button>
+      </div>
+    </header>
+
+    {/* The reason a hidden overlay is hidden, stated once, above the paper. */}
+    {hidden === "stale" ? <div className="banner" role="status">{t["overlay.hiddenStale"]}</div> : null}
+    {hidden === "not_analysed" ? <div className="banner quiet" role="status">{t["overlay.hiddenNotAnalysed"]}</div> : null}
+    {actionError ? <div className="banner error" role="alert">{actionError}</div> : null}
+
+    <div className="session-screen-body">
+      <div className="question-paper-host">
+        <QuestionPaper
+          subjectId={subject.id}
+          session={session}
+          onError={reportPdfError}
+          overlay={overlay}
+        />
+      </div>
+      <SessionAnalysisPanel
+        session={session}
+        analysis={analysis}
+        modelLabel={modelLabel}
+        blockReason={blockReason}
+        hasProvider={true}
+        onError={setActionError}
+        onSessionChanged={async () => { setActionError(null); await onSessionChanged(); }}
+      />
+    </div>
+
+    {/* Selection is a separate, quieter statement: Phase 3 scope is select/highlight only, with no
+        answer input, so selecting a box reveals nothing but which unit is chosen. */}
+    {selectedUnit ? <div className="overlay-selection" role="status">
+      {t["overlay.selected"]}: <strong>{selectedUnit}</strong>
+      <button type="button" className="link-button" onClick={() => setSelectedUnit(null)}>×</button>
+    </div> : null}
+  </div>;
+}

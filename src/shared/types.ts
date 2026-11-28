@@ -319,6 +319,17 @@ export interface SessionSummary {
   readonly pairing: PdfPairingStatus;
   /** Human-readable reason when `pairing` is not `paired`. */
   readonly pairingNote: string | null;
+  /**
+   * The persisted per-slot page selection (Gate 4; owner §15b.3).
+   *
+   * `null` means **all pages**, which is the default and a real selection — not "never saved".
+   * The app never widens or clamps it: an empty or out-of-range selection is refused when it is
+   * saved, and the analysis excludes every page outside it (§16f).
+   *
+   * Absent from a session created before Gate 4, so a reader must treat `undefined` as
+   * `{ question: null, scheme: null }`.
+   */
+  readonly pageRanges?: { readonly question: string | null; readonly scheme: string | null };
 }
 
 export interface CreateSessionInput {

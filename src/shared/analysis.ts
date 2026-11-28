@@ -295,3 +295,40 @@ export interface StalenessVerdict {
 
 /** Inclusive 1-based page selection. `null` means every page. */
 export type PageRangeSpec = string | null;
+
+/**
+ * One slot's pre-Start figures (contract §9.6, §11).
+ *
+ * `digital`/`scanned` are `null` when no page of the slot has been measured yet: an unknown
+ * split is reported as unknown, never as zero and never as "all scanned".
+ */
+export interface SlotEstimate {
+  readonly pagesTotal: number;
+  readonly pagesSelected: number;
+  readonly digital: number | null;
+  readonly scanned: number | null;
+}
+
+/**
+ * What the confirm dialog shows before Start (contract §11, §16g; owner §15b.2/§15b.4).
+ *
+ * Every figure is a projection computed in main from committed knowledge: the real page
+ * counts, the shipped routing rule and the §11 measured sample. `cost` is `null` because no
+ * measured call reported pricing — a cost is never invented (owner §15b.4).
+ *
+ * `basis` is the honesty field: `"measured"` means the digital/scanned split was measured for
+ * every selected page of both slots; `"pages_only"` means at least one selected page has no
+ * routing evidence yet, so `digital`/`scanned` are `null` and the call/token/time figures are
+ * the static worst case (every selected page is a model call). A narrowed estimate is never
+ * presented as a measured one.
+ */
+export interface AnalysisEstimate {
+  readonly question: SlotEstimate;
+  readonly scheme: SlotEstimate;
+  /** Scanned pages + one structure pass per digital page (§11). */
+  readonly modelCalls: number;
+  readonly timeMs: { readonly p50: number; readonly p95: number } | null;
+  readonly tokens: { readonly input: number; readonly output: number } | null;
+  readonly cost: null;
+  readonly basis: "measured" | "pages_only";
+}

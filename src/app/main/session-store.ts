@@ -5,6 +5,7 @@ import type { BrowserWindow } from "electron";
 import type {
   CreateSessionInput,
   PdfPairingStatus,
+  PdfRef,
   PdfSlot,
   SessionSummary,
 } from "@shared/types.js";
@@ -12,6 +13,8 @@ import type { AppPaths } from "./paths.js";
 import { assertId, sessionDir, sessionFile, sessionsDir } from "./paths.js";
 import { copyAtomic, ensureDir, newId, pdfInfo, readJson, writeJsonAtomic } from "./fs.js";
 import { SubjectStore } from "./subject-store.js";
+import { parsePageRange } from "./analysis/page-range.js";
+import { countPdfPages } from "./analysis/pdf-page-count.js";
 
 interface StoredSession extends SessionSummary { version: 1; }
 
@@ -44,8 +47,7 @@ export class SessionStore {
     return { selectionId, fileName: info.fileName, bytes: info.bytes };
   }
 
-  async list(subjectId: string): Promise<readonly SessionSummary[]> {
-    assertId(subjectId, "subjectId");
+  async list(subjectId: string): Promise<readonly SessionSummary[]> {    assertId(subjectId, "subjectId");
     const dir = sessionsDir(this.paths, subjectId);
     await ensureDir(dir);
     const { readdir } = await import("node:fs/promises");
@@ -105,6 +107,10 @@ export class SessionStore {
         schemePdf: { fileName: "scheme.pdf", bytes: schemeInfo.bytes, sha256: schemeInfo.sha256 },
         pairing: pairing.status,
         pairingNote: pairing.note,
+        // Default selection is All pages, which is a real selection and the value the analysis
+        // path compares against (owner §15b.3). Storing it explicitly means a later change is
+        // detectable as staleness without inferring anything from an absent field.
+        pageRanges: { question: null, scheme: null },
       };
       await writeJsonAtomic(sessionFile(this.paths, input.subjectId, id), session);
       await this.subjects.update(input.subjectId, { sessionCount: subject.sessionCount + 1 });
@@ -145,6 +151,142 @@ export class SessionStore {
     await import("node:fs/promises").then(({ rm }) => rm(sessionDir(this.paths, subjectId, sessionId), { recursive: true, force: true }));
     const subject = await this.subjects.get(subjectId);
     if (subject && old) await this.subjects.update(subjectId, { sessionCount: Math.max(0, subject.sessionCount - 1) });
+  }
+
+  /**
+   * Register a picked file without the OS dialog, for tests that drive the real import path.
+   *
+   * The dialog is the only untestable part of `pickPdf` (it needs a window and a person). This
+   * registers the SAME pending-selection token, through the SAME validation, so a test exercises
+   * the copy, the digest, the size cap and the PDF-header check rather than a second copy of them.
+   * Named `ForTest` and deliberately not used by any product path.
+   */
+  async registerSelectionForTest(slot: PdfSlot, path: string): Promise<string> {
+    const info = await pdfInfoChecked(path);
+    const selectionId = randomBytes(18).toString("hex");
+    this.#pending.set(selectionId, { slot, path, fileName: info.fileName, createdAt: Date.now() });
+    this.prune();
+    return selectionId;
+  }
+
+  /**
+   * Put a chosen PDF into one slot of an existing session (Gate 4, contract §7/§10.2).
+   *
+   * The renderer only ever holds a picker token, so the path never crosses to the sandbox. The
+   * file is copied **atomically** onto the slot's fixed name, the manifest records the new byte
+   * count and digest, and nothing else happens: no analysis, no staleness check, no model call.
+   * Staleness is derived on the next `analysis:state` read from the recorded hash versus the file
+   * on disk (contract §10.2, one rule).
+   *
+   * The OLD file is not deleted before the new one is in place. A failed copy therefore leaves a
+   * working session rather than a session with no paper in it.
+   */
+  async setPdf(input: { subjectId: string; sessionId: string; slot: PdfSlot; selectionId: string }): Promise<SessionSummary> {
+    assertId(input.subjectId, "subjectId");
+    assertId(input.sessionId, "sessionId");
+    const path = sessionFile(this.paths, input.subjectId, input.sessionId);
+    const session = await readJson<StoredSession | null>(path, null);
+    if (!session) throw Object.assign(new Error("Session not found"), { code: "E_NOT_FOUND" });
+
+    const selection = this.#pending.get(input.selectionId);
+    if (!selection || selection.slot !== input.slot || Date.now() - selection.createdAt > SELECTION_TTL_MS) {
+      throw Object.assign(new Error("PDF selection expired; choose the file again"), { code: "E_INVALID" });
+    }
+    // Re-validated at the moment of use, not just when the dialog closed: a file can be replaced
+    // between the pick and the copy, and an over-size or non-PDF file must be refused either way.
+    const info = await pdfInfoChecked(selection.path);
+
+    const destination = sessionDir(this.paths, input.subjectId, input.sessionId);
+    await ensureDir(destination);
+    const target = `${destination}/${input.slot}.pdf`;
+    // Atomic replace: the reader either sees the previous complete file or the new complete one.
+    await copyAtomic(selection.path, target);
+
+    const ref: PdfRef = { fileName: `${input.slot}.pdf`, bytes: info.bytes, sha256: info.sha256 };
+    const updated: StoredSession = input.slot === "question"
+      ? { ...session, questionPdf: ref }
+      : { ...session, schemePdf: ref };
+    await writeJsonAtomic(path, updated);
+    this.#pending.delete(input.selectionId);
+    return updated;
+  }
+
+  /**
+   * Remove one slot's PDF from a session (Gate 4).
+   *
+   * **The session copy only.** The path is derived here from validated ids and the slot name, so
+   * there is no caller-supplied path to get wrong, and the original the user imported is outside
+   * this folder by construction.
+   *
+   * The manifest's recorded digest for that slot is **left in place**. `analysis:state` derives
+   * staleness by comparing the recorded digest with the file on disk (contract §10.2), so a
+   * missing file is reported as `stale` — the honest answer, and the one that keeps the old
+   * evidence readable while hiding an overlay that no longer describes the session.
+   *
+   * The caller must have torn the viewer down first (the renderer unmounts it and waits a frame).
+   * This method cannot do that, and unlinking a file a PDF.js worker still holds is the EBUSY
+   * class of failure Phase 2 paid for.
+   */
+  async removePdf(input: { subjectId: string; sessionId: string; slot: PdfSlot }): Promise<SessionSummary> {
+    assertId(input.subjectId, "subjectId");
+    assertId(input.sessionId, "sessionId");
+    const path = sessionFile(this.paths, input.subjectId, input.sessionId);
+    const session = await readJson<StoredSession | null>(path, null);
+    if (!session) throw Object.assign(new Error("Session not found"), { code: "E_NOT_FOUND" });
+
+    const target = `${sessionDir(this.paths, input.subjectId, input.sessionId)}/${input.slot}.pdf`;
+    await import("node:fs/promises").then(({ rm }) => rm(target, { force: true }));
+
+    const updated: StoredSession = input.slot === "question"
+      ? { ...session, questionPdf: null }
+      : { ...session, schemePdf: null };
+    await writeJsonAtomic(path, updated);
+    return updated;
+  }
+
+  /**
+   * Persist the per-slot page selection (Gate 4; owner §15b.3, contract §16f).
+   *
+   * Two validations, both here because both need the real document: every selection index must
+   * be inside that PDF's page count, and no selection may be empty. An out-of-range index is
+   * **refused**, never clamped, and an empty selection is refused rather than silently widened to
+   * "all pages" — both are the contract's rules, and both are the kind of quiet repair that makes
+   * a user's scope disagree with what they asked for.
+   *
+   * The page count comes from parsing the PDF, not from the renderer's claim and not from a byte
+   * scan (contract §16g-ter): a self-consistent claim is not evidence.
+   */
+  async setPageRanges(input: {
+    subjectId: string;
+    sessionId: string;
+    question: string | null;
+    scheme: string | null;
+  }): Promise<SessionSummary> {
+    assertId(input.subjectId, "subjectId");
+    assertId(input.sessionId, "sessionId");
+    const path = sessionFile(this.paths, input.subjectId, input.sessionId);
+    const session = await readJson<StoredSession | null>(path, null);
+    if (!session) throw Object.assign(new Error("Session not found"), { code: "E_NOT_FOUND" });
+
+    const dir = sessionDir(this.paths, input.subjectId, input.sessionId);
+    for (const slot of ["question", "scheme"] as const) {
+      const spec = slot === "question" ? input.question : input.scheme;
+      // `null` means "all pages" here, so there is no claim to verify — only the file's own count
+      // matters. Passing the claim would compare a caller's number against itself.
+      const count = await countPdfPages(`${dir}/${slot}.pdf`);
+      if (count === null) {
+        throw Object.assign(new Error(`${slot}: the PDF's page count could not be verified`), { code: "E_INVALID" });
+      }
+      const parsed = parsePageRange(spec, count);
+      if (!parsed.ok) throw Object.assign(new Error(`${slot} pages: ${parsed.message}`), { code: "E_INVALID" });
+    }
+
+    const updated: StoredSession = {
+      ...session,
+      pageRanges: { question: input.question, scheme: input.scheme },
+    };
+    await writeJsonAtomic(path, updated);
+    return updated;
   }
 
   prune(): void {

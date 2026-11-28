@@ -1,0 +1,92 @@
+/**
+ * The explorer's per-session analysis status (Gate 4, contract §10.1).
+ *
+ * Contract §10.1's matrix decides the state; the rule that shapes this file is the one that
+ * sentence keeps half-saying: **never colour alone**. A coloured dot with a `title` is mouse-only
+ * and invisible to a screen reader, so every row renders a real control with an accessible name in
+ * the user's own language, and the colour is decoration on top of it.
+ *
+ * The action is deliberately "open the session screen" rather than a menu of analysis commands:
+ * the session screen is where scope, confirmation and the Start button live, so a row action that
+ * started a run would be a second, unconfirmed path to spending money.
+ */
+
+import type { AnalysisStatus } from "@shared/analysis.js";
+import type { AppStrings } from "../i18n.js";
+import { APP_STRINGS, currentAppLanguage } from "../i18n.js";
+
+/**
+ * How one status is presented.
+ *
+ * `tone` is the icon family from contract §10.1: `red` for anything the user should look at, `grey`
+ * for a current complete analysis, `busy` for a run in flight (which gets an animated indicator
+ * rather than a third colour).
+ */
+export type StatusTone = "red" | "grey" | "busy";
+
+export interface StatusPresentation {
+  readonly tone: StatusTone;
+  /** The visible label. Also the accessible name, so they cannot drift apart. */
+  readonly label: string;
+  /** A tooltip with the same information in more words, never the only source of it. */
+  readonly tooltip: string;
+}
+
+/**
+ * Present one status.
+ *
+ * `failed` and `done` are passed separately from `status` because `complete_with_failures` and
+ * `stopped` are states whose meaning includes a count. Reading them off the run progress rather
+ * than inventing a second status vocabulary keeps one ladder (contract §10.1).
+ */
+export function presentStatus(input: {
+  readonly status: AnalysisStatus | null;
+  readonly pagesFailed: number;
+  readonly pagesDone: number;
+  readonly strings?: AppStrings;
+}): StatusPresentation {
+  // `AppStrings` is a plain object of values; `AppStrings[key]` is the string itself.
+  const s: AppStrings = input.strings ?? APP_STRINGS[currentAppLanguage()];
+  switch (input.status) {
+    case null:
+    case "not_started":
+      return { tone: "red", label: s["analysis.status.notStarted"], tooltip: s["analysis.status.notAnalyzed"] };
+    case "running":
+    case "stopping":
+      return { tone: "busy", label: s["analysis.status.inProgress"], tooltip: s["analysis.status.inProgress"] };
+    case "complete":
+      return { tone: "grey", label: s["analysis.status.complete"], tooltip: s["analysis.status.complete"] };
+    case "complete_with_failures":
+      return {
+        tone: "red",
+        label: s["analysis.status.completeWithFailures"](input.pagesFailed),
+        tooltip: s["analysis.failures"](input.pagesFailed, input.pagesDone + input.pagesFailed),
+      };
+    case "stopped":
+      return { tone: "red", label: s["analysis.status.stopped"](input.pagesDone), tooltip: s["analysis.status.stopped"](input.pagesDone) };
+    case "stale":
+      return { tone: "red", label: s["analysis.status.stale"], tooltip: s["overlay.hiddenStale"] };
+    default:
+      // An unknown status (a newer main, a corrupted manifest) is shown honestly as not analysed
+      // rather than guessed into one of the known states.
+      return { tone: "red", label: s["analysis.status.notStarted"], tooltip: s["analysis.status.notAnalyzed"] };
+  }
+}
+
+/**
+ * The label for a boxed unit's accessible name.
+ *
+ * Kept separate from the visual chrome so the overlay's names are composed in one place: a box
+ * announced as "Question 1(a), 2 marks" is usable with a screen reader, while one announced as
+ * "box" is not.
+ */
+export function overlayBoxLabel(input: {
+  readonly unitId: string;
+  readonly marks: number | null;
+  readonly unresolved: boolean;
+  readonly strings?: AppStrings;
+}): string {
+  const s: AppStrings = input.strings ?? APP_STRINGS[currentAppLanguage()];
+  const number = input.unresolved ? `${input.unitId} (${s["overlay.unresolvedIdentity"]})` : input.unitId;
+  return input.marks === null ? s["overlay.questionBoxNoMarks"](number) : s["overlay.questionBox"](number, String(input.marks));
+}

@@ -4,7 +4,21 @@ Here is the rewritten spec sheet. It switches the desktop shell to **Electron** 
 
 # SPM Harness — Master Spec Sheet
 
-**Version:** 4.18 · **Status:** Phase 3 in progress; Phase 2 awaiting owner manual gate · **Audience:** Coding agents + human owner
+**Version:** 4.19 · **Status:** Phase 3 in progress (Gate 4 built); Phase 2 awaiting owner manual gate · **Audience:** Coding agents + human owner
+**Changelog vs 4.18 (Gate 4 — session screen, explorer status, question overlay):** Records §4A.28
+before the code that depends on it. The session screen, the explorer's status action and the question
+overlay are built from **committed evidence only**, with **zero paid app-model calls**. Three seams
+had to be settled first, and this entry is the record: (1) **stored boxes are not all PDF points** —
+contract §12's "the stored value is already points" is **retracted**, because it contradicted §4A.21,
+contract §3.3 and the typed `Box.unit`; a stored box names its own frame and the **reader** converts
+(owner decision §33.1). (2) **`analysis:estimate`** is added as one invokable channel whose whole job
+is to project committed knowledge — routing, counts, calls, tokens, time — with no model call and no
+render (§4A.28.2, contract §9.6). (3) **`analysis:rerun` is not added**: `analysis:start` already
+mints a new run for `complete`/`complete_with_failures`/`stale` and resumes only `stopped`/`running`,
+so "Analyze again" needs no channel and cannot be routed through Resume by accident (§4A.28.3,
+contract §10.1). §4A.28.4 records the confirmation flow after **[Not now]** and on **Analyze again**.
+`session:removePdf` and `session:sha256` remain unbuilt and are not needed: slot/range mutation uses
+the existing `session:*` surface and hashing stays in main.
 **Changelog vs 4.17 (owner decision: single-model grading):** The dual-model cross-checking
 architecture is **removed**. Grading rests on the **grader role alone**: no checker role, no
 second-provider audit, no `CHECK` task phase, no `REOPEN_GRADE` pass, no checker flags in the
@@ -905,6 +919,35 @@ Preserve printed totals from both slots. Unknown printed scope or choice rules m
 `not_comparable`, even if the observed sums agree. A section tag or equal question counts do not
 prove scope. Choice-rule detection is out of Gate 3c. Never derive a scheme maximum from criteria
 or an unproven set of children.
+
+### 4A.28 Gate 4: committed evidence on screen, one frame per box, and a read that starts nothing
+
+Recorded **before** the code that depends on it (rule 19). Contract sections amended in the same
+commit: §9.6 (the estimate channel and the recounted surface), §10.1 ("Analyze again" reconciled
+with `analysis:start`'s own run identity), §12 (the retracted "already points" sentence, and what an
+overlay layer may contain). Owner decisions of record: [`decisions.md`](docs/handoff/decisions.md)
+§33. Sub-rules: **4A.28.1** the frame, **4A.28.2** the estimate, **4A.28.3** "Analyze again",
+**4A.28.4** confirmation flow.
+
+| Clause | Was | Now | Why |
+|---|---|---|---|
+| §4A.21 / contract §3.3 / contract §12 on a stored box's frame | §4A.21 and §3.3 say a vision box stays normalised 0–1 and only a digital box is points; contract §12 said the normaliser converts everything "once" so **the stored value is already points** | **§12 is retracted; §4A.21 and §3.3 stand.** A stored `Box` names its own frame in `Box.unit`, and the **reader** converts. `pdf-points` is multiplied by the viewer's `scale`; `normalised` is multiplied by that page's own displayed point size first, then by `scale`. A reader with no page geometry draws nothing | Three documents disagreed and one of them matched nothing in the code. `page-normaliser.ts` stores `unit: "normalised"` on a vision page; there is no conversion into points on that path anywhere. Converting at commit time would need a page measurement the vision path does not make, and would rewrite already-committed evidence — a new measurement disguised as a typo fix |
+| Overlay contents | "render committed question boxes" | **Only the current run's committed fragments, from the stitched unit's accepted `fragments[].box`.** A `null` safe box draws nothing: the renderer never unions `sources` to recover one, never widens the region to "cover" the unit | §4A.27 already made the source boxes *evidence*, not an accepted box. A union in the renderer would repaint exactly the overlap the stitcher rejected — answer lines, a shared stimulus, a distant mark label — and would do it in the one place no test can see the rejection |
+| Overlay evidence binding | `analysis:page` returns "a page's committed analysis" | Bound to subject + session + **run** + the recorded selection. A reply whose `runId` is not the run on display is discarded, not painted | `analysis:page` deliberately falls back to an **older** run when the current run has no record for that page key (contract §16g-quater). Painting that fallback would show a previous document's geometry on a replaced PDF |
+| New channel: `analysis:estimate` | Listed in contract §9's plan; **never shipped** | **Added** — one invoke, projecting committed knowledge only (contract §9.6). No model call, no render, no Harness opened for work. Page counts come from the same `trustedPageCount` the start path uses; the digital/scanned split from `decideApproach` with the config threshold; tokens and time from the §11 measured sample; `cost: null` | The estimate is the spend guard §15b.4 requires, and every input to it is a rule this spec puts in main (§22 rules 3–4, 12). A renderer-side estimate would be a second copy of the routing threshold and the measured distributions |
+| `analysis:rerun` | Planned row in contract §9 | **Not added.** "Analyze again" is `analysis:start` | `analysis:start` already decides run identity from the file hashes plus the recorded selection, and resumes only `stopped`/`running`. A second channel would duplicate that rule in a second place, and the two would eventually disagree about a stopped run, where "again" and "continue" are the same operation |
+| `session:removePdf` / `session:sha256` | Planned rows in contract §9 | **Not added and not needed.** Slot replacement and removal use the existing session surface; PDF hashing stays in main and is already what §10.2's staleness rule reads | The handoff's own requirement is that file paths, credentials and authority stay in main. A channel that returned a hash would hand the sandbox a comparison it must not be trusted to make, and staleness is already computed in main on every `analysis:state` read |
+| Confirmation after **[Not now]** and on **Analyze again** | §15b.4 specifies one dialog before the first analysis; it does not say what happens next | **One dialog per Analyse press, never a remembered suppression.** [Not now] closes the dialog, changes nothing, emits no error, keeps the session and leaves Analyze available. Analyze again re-opens the same dialog with the current counts, because it is a second spend. Resume from `stopped` does not re-confirm — it is the same run continuing | Owner §15b.4 requires the dialog to guard spending, not to teach the user to dismiss it. Remembering [Not now] would make the *next* Analyse press silent, which is the exact failure the dialog exists to prevent. Contract §10.1's row describes what each state's button does; §4A.28 describes when the dialog appears |
+| Explorer status action | A colour per state in the session list | Each row carries a **keyboard-accessible action** that opens its session screen, and the state is carried by an i18n tooltip **and** an accessible name in English **and** Bahasa Melayu, never by colour alone. `running`/`stopping` get a distinct in-progress indicator rather than a third colour | Contract §10.1 already says "never colour alone"; the missing half was an action. Colour plus a tooltip is still mouse-only, so the row needs a real control with a name |
+| What the explorer shows about analysis quality | — | Page failures, pairing, per-unit drift and printed-total uncertainty are **shown without blocking local work**: the session stays openable and analysable, and a partial or ambiguous comparison is never displayed as verified | §4A.26/§4A.27 and owner §29 already require "preserve and flag" over "certify". Gate 4 is where those flags first have a surface, so it is where "flag, never certify" has to hold in the UI too |
+
+**What this entry does NOT claim.** No paid app-model call was made in Gate 4. Gate 4 adds no answer
+input, no voice path, no formatter or grader, no grading colours, no scroll synchronisation, no log
+panel and no Recent-sessions tracking. Real-body recall, live-provider behaviour, Windows and
+packaging remain **unverified**; the viewer measurements in the Gate 4 report are fixture results on
+this host, split into GPU and software and into forced-cleanup and real-use, with no memory target.
+
+---
 
 ## 5. High-Level Architecture
 

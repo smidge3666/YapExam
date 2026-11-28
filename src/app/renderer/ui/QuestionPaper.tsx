@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import type { PdfViewerErrorKind, SessionSummary } from "@shared/types.js";
 import { questionPdfUrl, schemePdfUrl } from "@shared/pdf-viewer.js";
-import type { PdfViewerHandle } from "./PdfViewer.js";
+import type { PdfViewerHandle, ViewerOverlayInput } from "./PdfViewer.js";
 import { PdfViewer } from "./PdfViewer.js";
 import { currentPdfViewerLanguage, PDF_VIEWER_STRINGS } from "./pdf-viewer-strings.js";
 import { readStoredNumber, STORAGE_KEYS, writeStored } from "../storage.js";
@@ -21,7 +21,7 @@ function storedSchemeWidth(): number {
  * Centre question viewer plus an optional, lazily mounted scheme viewer.
  * The two viewers are independent instances and can be scrolled separately.
  */
-export function QuestionPaper({ subjectId, session, onError, headerEnd, footerStart }: { subjectId: string; session: SessionSummary; onError: (kind: PdfViewerErrorKind, message: string, page?: number) => void; headerEnd?: React.ReactNode; footerStart?: React.ReactNode }) {
+export function QuestionPaper({ subjectId, session, onError, headerEnd, footerStart, overlay }: { subjectId: string; session: SessionSummary; onError: (kind: PdfViewerErrorKind, message: string, page?: number) => void; headerEnd?: React.ReactNode; footerStart?: React.ReactNode; overlay?: ViewerOverlayInput }) {
   const S = PDF_VIEWER_STRINGS[currentPdfViewerLanguage()];
   const questionRef = useRef<PdfViewerHandle>(null);
   const schemeRef = useRef<PdfViewerHandle>(null);
@@ -64,14 +64,20 @@ export function QuestionPaper({ subjectId, session, onError, headerEnd, footerSt
   </div> : null;
 
   const address = { subjectId, sessionId: session.id };
+  // The question viewer is mounted whenever the session claims a question PDF — including one that
+  // is missing or corrupt on disk. That is deliberate: the viewer is what detects and reports the
+  // failure (one toast and one log line per cause, contract §16), and a "no file in this slot"
+  // placeholder in its place would swallow the failure the user most needs to see. The session
+  // screen's own slot list states the file's presence; this pane states whether it can be opened.
   return <div className={`question-paper ${schemeOpen ? "with-scheme" : ""}`} ref={hostRef}>
     <div className="pdf-pane">
-      <PdfViewer ref={questionRef} documentKey={`${subjectId}/${session.id}/question`} url={questionPdfUrl(address)} label={S.questionPaper} session={session} onError={onError} actions={actions} endActions={headerEnd} />
+      <PdfViewer key="question" ref={questionRef} documentKey={`${subjectId}/${session.id}/question`} url={questionPdfUrl(address)} label={S.questionPaper} session={session} onError={onError} actions={actions} endActions={headerEnd} overlay={overlay} />
       {footerStart && <div className="pdf-pane-footer">{footerStart}</div>}
     </div>
     {schemeOpen && hasScheme && <div className="pdf-pane scheme-pane" style={{ ["--scheme-width" as string]: `${schemeWidth}px` } as React.CSSProperties}>
       <div className="scheme-resize-handle" role="separator" aria-orientation="vertical" aria-label={S.resizeScheme} onPointerDown={startResize} />
-      <PdfViewer ref={schemeRef} documentKey={`${subjectId}/${session.id}/scheme`} url={schemePdfUrl(address)} label={S.markingScheme} session={session} onError={onError} />
+      {/* No overlay prop: contract §12 says the scheme viewer is constructed without a layer. */}
+      <PdfViewer key="scheme" ref={schemeRef} documentKey={`${subjectId}/${session.id}/scheme`} url={schemePdfUrl(address)} label={S.markingScheme} session={session} onError={onError} />
     </div>}
   </div>;
 }

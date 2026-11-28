@@ -93,6 +93,43 @@ export interface IpcContract {
     request: { subjectId: string; sessionId: string };
     response: void;
   };
+  /**
+   * Put a chosen PDF into one slot of an EXISTING session (Gate 4).
+   *
+   * The picker token is the only way a path enters: main resolves it, stamps the session copy,
+   * and records the new sha256 and byte count in the session manifest. The renderer never sees a
+   * filesystem path and never sees a hash it could compare itself — staleness is main's answer
+   * (`analysis:state`). Replacing a slot makes the stored analysis stale (contract §10.2), it
+   * does not run anything.
+   */
+  "session:setPdf": {
+    request: { subjectId: string; sessionId: string; slot: PdfSlot; selectionId: string };
+    response: SessionSummary;
+  };
+  /**
+   * Remove one slot's PDF from a session (Gate 4).
+   *
+   * Unlinks the **session copy** only, after the viewer holding it has been torn down by the
+   * renderer. The original the user chose is outside this folder and is never touched; the
+   * session manifest keeps its recorded hash so §10.2 reports the removal as staleness rather
+   * than silently forgetting what was analysed.
+   */
+  "session:removePdf": {
+    request: { subjectId: string; sessionId: string; slot: PdfSlot };
+    response: SessionSummary;
+  };
+  /**
+   * Persist the per-slot page selection for a session (Gate 4).
+   *
+   * Validation against the real page count happens in main, so an out-of-range or empty
+   * selection is refused rather than clamped or silently widened (owner §15b.3, contract §16f).
+   * Saving a changed selection does not start anything; it makes the stored analysis stale via
+   * the one rule in §10.2.
+   */
+  "session:setPageRanges": {
+    request: { subjectId: string; sessionId: string; question: PageRangeSpec; scheme: PageRangeSpec };
+    response: SessionSummary;
+  };
 
   // --- schemas (spec §16) -----------------------------------------------
   "schema:list": { request: void; response: readonly SchemaRef[] };
@@ -114,6 +151,17 @@ export interface IpcContract {
       readonly pagesDone: number;
       readonly pagesFailed: number;
       readonly modelCalls: number;
+      /**
+       * The failed pages of the current run, so a Retry control can name them (Gate 4).
+       *
+       * Part of the state read rather than its own channel: it is the same durable read, it is
+       * bounded by the run's own page set (at most a few hundred small keys), and a separate
+       * channel would be a second place that could disagree about which run is current.
+       */
+      readonly failedPages: readonly { readonly pageKey: string; readonly pageNumber: number; readonly slot: PaperSlot; readonly error: string | null }[];
+      /** Staleness as main derives it on this read (§10.2). A renderer must not compute it. */
+      readonly stale: boolean;
+      readonly staleReasons: readonly string[];
     };
   };
   /**
@@ -162,6 +210,37 @@ export interface IpcContract {
   "analysis:unit": {
     request: { subjectId: string; sessionId: string; unitId: string };
     response: import("@shared/question-unit.js").QuestionUnitView | null;
+  };
+  /**
+   * Every stitched unit of the current run, for the overlay (Gate 4).
+   *
+   * `analysis:unit` takes a **known** unit id, and the renderer cannot know the ids without
+   * guessing them from the paper's wording (spec §22 rules 3–4) or re-implementing stitching. A
+   * bounded, main-side projection is the alternative the handoff names: main already derives the
+   * units, so this returns the derivation it would have served one-at-a-time. Same read path, same
+   * quiet re-derivation, no model call. Bounded by the run's own question count.
+   */
+  "analysis:units": {
+    request: { subjectId: string; sessionId: string };
+    response: readonly import("@shared/question-unit.js").QuestionUnitView[];
+  };
+  /**
+   * Pre-Start figures for the confirm dialog (contract §9.6, §11; owner §15b.2/§15b.4).
+   *
+   * A **read**: it projects committed knowledge — real page counts, the shipped routing rule and
+   * the §11 measured sample — and starts nothing. No model call, no render, no Harness opened
+   * for work. The digital/scanned split requires measuring the selected pages' operator counts, which
+   * is local PDF.js work in the renderer; a page with no evidence yet is reported as unknown
+   * (`basis: "pages_only"`) rather than guessed.
+   */
+  "analysis:estimate": {
+    request: {
+      subjectId: string;
+      sessionId: string;
+      questionPageRange: PageRangeSpec;
+      schemePageRange: PageRangeSpec;
+    };
+    response: import("@shared/analysis.js").AnalysisEstimate;
   };
   /**
    * The renderer hands one page's PNG to main (contract §8).
@@ -222,6 +301,16 @@ export interface IpcContract {
       runId: string;
       slot: PaperSlot;
       pageNumber: number;
+      /**
+       * Optional. `true` for a measurement taken for the pre-Start ESTIMATE (contract §9.6), whose
+       * document is opened for one answer and released at once.
+       *
+       * A run's document is deliberately held for the whole run; an estimate's is not, because an
+       * estimate may be issued many times while the user edits a page range and there is no run to
+       * tie the document's lifetime to. Without this flag the bridge cached one document per
+       * estimate, and 20 explorer cycles left two PDF.js workers alive for the window (measured).
+       */
+      ephemeral?: boolean;
     };
     response: void;
   };
@@ -307,6 +396,9 @@ export const INVOKABLE_CHANNELS = [
   "session:pickPdf",
   "session:create",
   "session:delete",
+  "session:setPdf",
+  "session:removePdf",
+  "session:setPageRanges",
   "schema:list",
   "schema:read",
   "schema:write",
@@ -319,6 +411,8 @@ export const INVOKABLE_CHANNELS = [
   "analysis:retryPage",
   "analysis:page",
   "analysis:unit",
+  "analysis:units",
+  "analysis:estimate",
   "analysis:submitBitmap",
   "analysis:closeHarness",
   "analysis:submitInspection",

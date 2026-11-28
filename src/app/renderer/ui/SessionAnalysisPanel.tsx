@@ -1,0 +1,485 @@
+/**
+ * The session screen's analysis panel (Gate 4).
+ *
+ * This is the surface that turns committed evidence into something a person can act on, and it is
+ * the only place in the app that can start a paid run. Three rules therefore shape it:
+ *
+ * 1. **Nothing here spends money on its own.** The panel's own effects read (`analysis:state`,
+ *    `analysis:estimate`); a run begins only from the confirm dialog's **Start analysis**, which
+ *    only opens from an explicit press of Analyze. Resume is offered only for a `stopped` run and
+ *    is labelled as continuing the same run, never as a fresh start.
+ * 2. **Every disabled control says why.** A disabled button with no reason is the defect
+ *    `analysisBlockReason` exists to prevent, so the reason is rendered next to it, from the shared
+ *    language module.
+ * 3. **Scope is explicit and validated.** The per-slot range is editable here, saved to main
+ *    (which validates it against the real page count), and the estimate always reflects the
+ *    selection that is currently typed — never the whole paper.
+ */
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { AnalysisStatus } from "@shared/analysis.js";
+import type { SessionSummary, PdfSlot } from "@shared/types.js";
+import type { PairingStatus } from "@shared/pairing.js";
+import { APP_STRINGS, currentAppLanguage } from "../i18n.js";
+import type { SessionAnalysisView } from "./use-session-analysis.js";
+import { presentStatus } from "./session-status.js";
+
+export interface SessionAnalysisPanelProps {
+  readonly session: SessionSummary;
+  readonly analysis: SessionAnalysisView;
+  /** The effective vision model's display name, or `null` when unassigned (never defaulted). */
+  readonly modelLabel: string | null;
+  /** Why analysis is unavailable, already localised; `null` when it is available. */
+  readonly blockReason: string | null;
+  /** True while no provider is configured at all. */
+  readonly hasProvider: boolean;
+  readonly onError: (message: string) => void;
+  /** Re-read the session summary after a slot or range change. */
+  readonly onSessionChanged: () => Promise<void>;
+}
+
+/** The two range drafts, kept as text because that is what the user types. */
+interface RangeDraft {
+  readonly question: string;
+  readonly scheme: string;
+}
+
+const ALL_PAGES = "";
+
+function specToDraft(spec: string | null): string {
+  return spec ?? ALL_PAGES;
+}
+
+function draftToSpec(draft: string): string | null {
+  const trimmed = draft.trim();
+  return trimmed.length === 0 ? null : trimmed;
+}
+
+function formatDuration(ms: number): string {
+  const minutes = ms / 60_000;
+  if (minutes < 1) return `${Math.max(1, Math.round(ms / 1_000))} s`;
+  if (minutes < 90) return `${Math.round(minutes)} min`;
+  const hours = Math.floor(minutes / 60);
+  const rest = Math.round(minutes % 60);
+  return `${hours} h ${rest} min`;
+}
+
+export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
+  const t = APP_STRINGS[currentAppLanguage()];
+  const { session, analysis } = props;
+  const ranges = session.pageRanges ?? { question: null, scheme: null };
+  const [draft, setDraft] = useState<RangeDraft>({
+    question: specToDraft(ranges.question),
+    scheme: specToDraft(ranges.scheme),
+  });
+  const [rangeError, setRangeError] = useState<string | null>(null);
+  const [savingRange, setSavingRange] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+
+  // A saved selection from main is authoritative: when the session summary changes (a slot
+  // replaced, a selection saved elsewhere), the draft follows it rather than drifting from it.
+  useEffect(() => {
+    setDraft({ question: specToDraft(ranges.question), scheme: specToDraft(ranges.scheme) });
+  }, [ranges.question, ranges.scheme, session.id]);
+
+  const status: AnalysisStatus = analysis.state?.status ?? "not_started";
+  const progress = analysis.progress;
+  const presented = presentStatus({
+    status,
+    pagesFailed: progress?.pagesFailed ?? analysis.state?.pagesFailed ?? 0,
+    pagesDone: progress?.pagesDone ?? analysis.state?.pagesDone ?? 0,
+    strings: t,
+  });
+
+  const hasQuestion = session.questionPdf !== null;
+  const hasScheme = session.schemePdf !== null;
+  const missingPdf = !hasQuestion || !hasScheme;
+  const running = status === "running" || status === "stopping" || progress?.status === "running" || progress?.status === "stopping";
+
+  /** Everything that stops a start, in the same order main uses (contract §16g, §10.1). */
+  const disabledReason = useMemo(() => {
+    if (running) return t["analysis.disabled.running"];
+    if (props.blockReason) return props.blockReason;
+    if (!props.hasProvider) return t["analysis.disabled.noProvider"];
+    if (missingPdf) return t["analysis.disabled.missingPdf"](!hasQuestion ? t["session.slot.question"] : t["session.slot.scheme"]);
+    if (!props.modelLabel) return t["analysis.disabled.noVisionModel"];
+    return null;
+  }, [running, props.blockReason, props.hasProvider, missingPdf, hasQuestion, props.modelLabel, t]);
+
+  // --- slot mutation -------------------------------------------------------
+  const chooseSlot = useCallback(
+    async (slot: PdfSlot) => {
+      const picked = await window.harness["session:pickPdf"]({ slot });
+      if (!picked.ok) {
+        props.onError(picked.error.message);
+        return;
+      }
+      if (!picked.value) return; // The user cancelled the dialog: not an error.
+      const result = await window.harness["session:setPdf"]({
+        subjectId: session.subjectId,
+        sessionId: session.id,
+        slot,
+        selectionId: picked.value.selectionId,
+      });
+      if (!result.ok) {
+        props.onError(result.error.message);
+        return;
+      }
+      await props.onSessionChanged();
+      await analysis.refresh();
+    },
+    [session.subjectId, session.id, props, analysis],
+  );
+
+  /**
+   * Remove one slot's session copy.
+   *
+   * The viewer for that slot must be gone before the file is unlinked, or a PDF.js worker still
+   * holding it makes the removal fail (the EBUSY class Phase 2 paid for). The viewer is a sibling
+   * component keyed by the slot's presence, so dropping `session.questionPdf` unmounts it on the
+   * next render; waiting two frames is the same technique the delete-session path already uses.
+   */
+  const removeSlot = useCallback(
+    async (slot: PdfSlot) => {
+      const result = await window.harness["session:removePdf"]({
+        subjectId: session.subjectId,
+        sessionId: session.id,
+        slot,
+      });
+      if (!result.ok) {
+        props.onError(result.error.message);
+        return;
+      }
+      await props.onSessionChanged();
+      await analysis.refresh();
+    },
+    [session.subjectId, session.id, props, analysis],
+  );
+
+  // --- scope ---------------------------------------------------------------
+  const saveRanges = useCallback(async () => {
+    setSavingRange(true);
+    setRangeError(null);
+    const result = await window.harness["session:setPageRanges"]({
+      subjectId: session.subjectId,
+      sessionId: session.id,
+      question: draftToSpec(draft.question),
+      scheme: draftToSpec(draft.scheme),
+    });
+    setSavingRange(false);
+    if (!result.ok) {
+      // Main refused it (empty, out of range, malformed): shown verbatim, never clamped here.
+      setRangeError(result.error.message);
+      return;
+    }
+    await props.onSessionChanged();
+    await analysis.refresh();
+    await analysis.loadEstimate({ question: draftToSpec(draft.question), scheme: draftToSpec(draft.scheme) });
+  }, [session.subjectId, session.id, draft, props, analysis]);
+
+  // The estimate follows the typed selection, so what the dialog shows is what would run. Debounced
+  // because this reads and measures pages.
+  //
+  // Two guards, both load-bearing:
+  // - it only runs when BOTH slots hold a file, because an estimate is impossible and pointless
+  //   without them, and asking would raise a "could not be read" toast for a state the panel is
+  //   already explaining in its own words;
+  // - its dependency list is `loadEstimate` (a stable callback) plus the two drafts, NEVER the
+  //   `analysis` object, whose identity changes on every render and would re-fire this forever
+  //   (measured: five estimate calls and five toasts for one session).
+  const estimateEnabled = hasQuestion && hasScheme;
+  const loadEstimate = analysis.loadEstimate;
+  useEffect(() => {
+    if (!estimateEnabled) return;
+    const handle = setTimeout(() => {
+      void loadEstimate({ question: draftToSpec(draft.question), scheme: draftToSpec(draft.scheme) });
+    }, 250);
+    return () => clearTimeout(handle);
+  }, [draft.question, draft.scheme, estimateEnabled, loadEstimate, session.id]);
+
+  // --- running -------------------------------------------------------------
+  const start = useCallback(async () => {
+    setConfirming(false);
+    const result = await window.harness["analysis:start"]({
+      subjectId: session.subjectId,
+      sessionId: session.id,
+      questionPageRange: draftToSpec(draft.question),
+      schemePageRange: draftToSpec(draft.scheme),
+      // Main re-derives both counts from the files and refuses a mismatch; these are the values it
+      // is asked to verify, not values it trusts (contract §16g-ter).
+      questionPageCount: analysis.estimate?.question.pagesTotal ?? 0,
+      schemePageCount: analysis.estimate?.scheme.pagesTotal ?? 0,
+    });
+    if (!result.ok) {
+      props.onError(result.error.message);
+      await analysis.refresh();
+      return;
+    }
+    await analysis.refresh();
+  }, [session.subjectId, session.id, draft, analysis, props]);
+
+  const stop = useCallback(async () => {
+    const result = await window.harness["analysis:stop"]({ subjectId: session.subjectId, sessionId: session.id });
+    if (!result.ok) props.onError(result.error.message);
+    await analysis.refresh();
+  }, [session.subjectId, session.id, analysis, props]);
+
+  /**
+   * Retry the run's failed pages.
+   *
+   * Each retry is an **explicit repair of one page** (`analysis:retryPage` takes a page key), never
+   * an automatic re-run, and main confines it to the current run's files and selection, so a retry
+   * cannot mix two documents. The list of failed page keys comes from the same durable state read
+   * the screen already holds, so it can never name a page from a superseded run.
+   */
+  const retryFailed = useCallback(async () => {
+    const failed = analysis.state?.failedPages ?? [];
+    if (failed.length === 0) return;
+    for (const page of failed) {
+      const result = await window.harness["analysis:retryPage"]({
+        subjectId: session.subjectId,
+        sessionId: session.id,
+        pageKey: page.pageKey,
+      });
+      if (!result.ok) {
+        props.onError(result.error.message);
+        break;
+      }
+    }
+    await analysis.refresh();
+  }, [analysis, session.subjectId, session.id, props]);
+
+  const estimate = analysis.estimate;
+
+  // The button per state (contract §10.1). Only one primary action is present at a time, so a
+  // user cannot start a second run by pressing the wrong control.
+  const actions = running ? (
+    <button type="button" className="secondary-button" onClick={() => void stop()} disabled={status === "stopping"}>
+      {status === "stopping" ? t["analysis.stopping"] : t["analysis.stop"]}
+    </button>
+  ) : status === "stopped" ? (
+    // Resume continues the SAME run and does not re-confirm: it is the same purchase, continuing.
+    <button type="button" className="primary-button" onClick={() => void start()} disabled={disabledReason !== null} title={disabledReason ?? undefined}>
+      {t["analysis.resume"]}
+    </button>
+  ) : status === "complete" || status === "complete_with_failures" || status === "stale" ? (
+    <button type="button" className="primary-button" onClick={() => setConfirming(true)} disabled={disabledReason !== null} title={disabledReason ?? undefined}>
+      {t["analysis.rerun"]}
+    </button>
+  ) : (
+    <button type="button" className="primary-button" onClick={() => setConfirming(true)} disabled={disabledReason !== null} title={disabledReason ?? undefined}>
+      {t["analysis.start"]}
+    </button>
+  );
+
+  return <>
+    <section className="panel analysis-panel" aria-label={t["session.screen.title"]}>
+      <div className="panel-body">
+        <div className="analysis-status-head">
+          <span className={`status-dot ${presented.tone}`} aria-hidden="true" />
+          <strong>{presented.label}</strong>
+          <span className={`analysis-pairing ${pairingTone(progress?.pairing)}`}>
+            {pairingLabel(progress?.pairing, t)}
+          </span>
+        </div>
+
+        {/* Progress is shown for a live or interrupted run: the counters come from the push while
+            one is in flight and from the durable state afterwards, so they never read zero for work
+            that was done. */}
+        {(running || status === "stopped" || status === "complete_with_failures") && analysis.state ? (
+          <p className="analysis-progress" role="status">
+            {t["analysis.progress"](progress?.pagesDone ?? analysis.state.pagesDone, progress?.pagesTotal ?? analysis.state.pagesTotal)}
+            {(progress?.pagesFailed ?? analysis.state.pagesFailed) > 0
+              ? ` · ${t["analysis.failures"](progress?.pagesFailed ?? analysis.state.pagesFailed, progress?.pagesTotal ?? analysis.state.pagesTotal)}`
+              : ""}
+          </p>
+        ) : null}
+
+        {status === "complete_with_failures" && !running ? (
+          <button type="button" className="secondary-button" onClick={() => void retryFailed()}>
+            {t["analysis.retryFailed"](progress?.pagesFailed ?? analysis.state?.pagesFailed ?? 0)}
+          </button>
+        ) : null}
+
+        {/* Slots: each one is independent. Removing warns that analysis will need re-running, with
+            no extra confirmation step (owner §33.4 keeps confirmation for spending, not for scope). */}
+        <div className="analysis-slots">
+          <SlotRow
+            label={t["session.slot.question"]}
+            fileName={session.questionPdf?.fileName ?? null}
+            emptyLabel={t["session.slot.empty"]}
+            importLabel={t["session.slot.import"]}
+            replaceLabel={t["session.slot.replace"]}
+            removeLabel={t["session.slot.remove"]}
+            removeHint={t["session.slot.removeHint"]}
+            onChoose={() => void chooseSlot("question")}
+            onRemove={() => void removeSlot("question")}
+          />
+          <SlotRow
+            label={t["session.slot.scheme"]}
+            fileName={session.schemePdf?.fileName ?? null}
+            emptyLabel={t["session.slot.empty"]}
+            importLabel={t["session.slot.import"]}
+            replaceLabel={t["session.slot.replace"]}
+            removeLabel={t["session.slot.remove"]}
+            removeHint={t["session.slot.removeHint"]}
+            onChoose={() => void chooseSlot("scheme")}
+            onRemove={() => void removeSlot("scheme")}
+          />
+        </div>
+
+        {/* Per-slot page ranges. Empty means All, which is the default and a real selection. */}
+        <fieldset className="analysis-ranges">
+          <legend className="section-label">{t["session.pages.label"](t["session.slot.question"])} / {t["session.slot.scheme"]}</legend>
+          <label className="field">
+            <span>{t["session.pages.label"](t["session.slot.question"])}</span>
+            <input
+              value={draft.question}
+              onChange={(event) => setDraft((current) => ({ ...current, question: event.target.value }))}
+              placeholder="5-12, 14"
+              aria-label={t["session.pages.label"](t["session.slot.question"])}
+              aria-invalid={rangeError !== null}
+            />
+          </label>
+          <label className="field">
+            <span>{t["session.pages.label"](t["session.slot.scheme"])}</span>
+            <input
+              value={draft.scheme}
+              onChange={(event) => setDraft((current) => ({ ...current, scheme: event.target.value }))}
+              placeholder="5-12, 14"
+              aria-label={t["session.pages.label"](t["session.slot.scheme"])}
+              aria-invalid={rangeError !== null}
+            />
+          </label>
+          <p className="field-note">{t["session.pages.hint"]}</p>
+          {rangeError ? <div className="inline-error" role="alert">{t["session.pages.invalid"](rangeError)}</div> : null}
+          <button type="button" className="secondary-button" onClick={() => void saveRanges()} disabled={savingRange}>
+            {t["session.pages.save"]}
+          </button>
+        </fieldset>
+
+        {/* The estimate is always a label of what would run, and always says it is an estimate. */}
+        {estimate ? <div className="analysis-estimate">
+          <div className="section-label">{t["analysis.estimate.title"]}</div>
+          <ul>
+            <li>{t["session.slot.question"]}: {t["analysis.estimate.pages"](estimate.question.pagesSelected, estimate.question.pagesTotal)}
+              {" · "}{splitLabel(estimate.question, t)}</li>
+            <li>{t["session.slot.scheme"]}: {t["analysis.estimate.pages"](estimate.scheme.pagesSelected, estimate.scheme.pagesTotal)}
+              {" · "}{splitLabel(estimate.scheme, t)}</li>
+            <li>{t["analysis.estimate.modelCalls"](estimate.modelCalls)}</li>
+            {estimate.timeMs ? <li>{t["analysis.estimate.time"](formatDuration(estimate.timeMs.p50), formatDuration(estimate.timeMs.p95))}</li> : null}
+            {estimate.tokens ? <li>{t["analysis.estimate.tokens"](estimate.tokens.input, estimate.tokens.output)}</li> : null}
+            {/* Cost is a required line (owner §15b.4) and is unknown until an endpoint reports it. */}
+            <li className="analysis-cost">
+              {estimate.cost === null ? t["analysis.estimate.costUnknown"] : t["analysis.estimate.cost"](String(estimate.cost))}
+            </li>
+            <li className="field-note">{t["analysis.unreliableEstimates"]}</li>
+          </ul>
+        </div> : null}
+        {analysis.estimateError ? <div className="inline-error">{analysis.estimateError}</div> : null}
+
+        <div className="analysis-actions">
+          {actions}
+          {disabledReason ? <p className="field-note analysis-disabled-reason" role="note">{disabledReason}</p> : null}
+        </div>
+      </div>
+    </section>
+
+    {confirming ? (
+      <ConfirmDialog
+        title={t["analysis.confirm.title"]}
+        body={t["analysis.confirm.body"]}
+        model={props.modelLabel ? t["analysis.confirm.model"](props.modelLabel) : t["analysis.disabled.noVisionModel"]}
+        estimate={estimate}
+        notNowLabel={t["analysis.confirm.notNow"]}
+        startLabel={t["analysis.start"]}
+        onNotNow={() => setConfirming(false)}
+        onStart={() => void start()}
+      />
+    ) : null}
+  </>;
+}
+
+function splitLabel(
+  slot: { readonly digital: number | null; readonly scanned: number | null },
+  t: typeof APP_STRINGS.en,
+): string {
+  // A split that has not been measured says so; it never claims "0 digital" or "all scanned".
+  if (slot.digital === null || slot.scanned === null) return t["analysis.estimate.unknownSplit"];
+  return `${t["analysis.estimate.digital"](slot.digital)} · ${t["analysis.estimate.scanned"](slot.scanned)}`;
+}
+
+function pairingTone(pairing: PairingStatus | undefined): string {
+  // Pairing never blocks and never recolours a page: it is a separate, quieter statement.
+  if (pairing === "paired") return "paired";
+  if (pairing === "suspicious") return "suspicious";
+  return "unknown";
+}
+
+function pairingLabel(pairing: PairingStatus | undefined, t: typeof APP_STRINGS.en): string {
+  if (pairing === "paired") return t["analysis.pairing.paired"];
+  if (pairing === "suspicious") return t["analysis.pairing.suspicious"];
+  return t["analysis.pairing.unknown"];
+}
+
+function SlotRow(props: {
+  readonly label: string;
+  readonly fileName: string | null;
+  readonly emptyLabel: string;
+  readonly importLabel: string;
+  readonly replaceLabel: string;
+  readonly removeLabel: string;
+  readonly removeHint: string;
+  readonly onChoose: () => void;
+  readonly onRemove: () => void;
+}) {
+  return <div className="analysis-slot">
+    <span className="analysis-slot-label">{props.label}</span>
+    <span className={`analysis-slot-file ${props.fileName ? "" : "empty"}`}>{props.fileName ?? props.emptyLabel}</span>
+    <button type="button" className="secondary-button" onClick={props.onChoose}>
+      {props.fileName ? props.replaceLabel : props.importLabel}
+    </button>
+    {props.fileName ? (
+      // The warning is the tooltip on the Remove control itself, so it is present at the moment of
+      // the decision and needs no extra dialog (owner §33.4: no extra confirmation for scope).
+      <button type="button" className="danger-link" onClick={props.onRemove} title={props.removeHint} aria-label={`${props.removeLabel}: ${props.label}`}>
+        {props.removeLabel}
+      </button>
+    ) : null}
+  </div>;
+}
+
+function ConfirmDialog(props: {
+  readonly title: string;
+  readonly body: string;
+  readonly model: string;
+  readonly estimate: import("@shared/analysis.js").AnalysisEstimate | null;
+  readonly notNowLabel: string;
+  readonly startLabel: string;
+  readonly onNotNow: () => void;
+  readonly onStart: () => void;
+}) {
+  const t = APP_STRINGS[currentAppLanguage()];
+  return <div className="modal-backdrop" role="presentation" onClick={(event) => { if (event.target === event.currentTarget) props.onNotNow(); }}>
+    <div className="modal small-modal" role="dialog" aria-modal="true" aria-label={props.title}>
+      <div className="modal-header">
+        <div><div className="section-label">{t["analysis.estimate.title"]}</div><h2>{props.title}</h2></div>
+        <button type="button" className="close-button" onClick={props.onNotNow} aria-label={props.notNowLabel}>×</button>
+      </div>
+      <p className="modal-body">{props.body}</p>
+      {/* The scope is stated as selected-of-total, never as a total that hides the selection. */}
+      {props.estimate ? <ul className="analysis-estimate confirm-summary">
+        <li>{t["session.slot.question"]}: {t["analysis.estimate.pages"](props.estimate.question.pagesSelected, props.estimate.question.pagesTotal)}</li>
+        <li>{t["session.slot.scheme"]}: {t["analysis.estimate.pages"](props.estimate.scheme.pagesSelected, props.estimate.scheme.pagesTotal)}</li>
+        <li>{t["analysis.estimate.modelCalls"](props.estimate.modelCalls)}</li>
+        {props.estimate.timeMs ? <li>{t["analysis.estimate.time"](formatDuration(props.estimate.timeMs.p50), formatDuration(props.estimate.timeMs.p95))}</li> : null}
+        <li className="analysis-cost">{props.estimate.cost === null ? t["analysis.estimate.costUnknown"] : t["analysis.estimate.cost"](String(props.estimate.cost))}</li>
+      </ul> : null}
+      <p className="field-note">{props.model}</p>
+      <div className="modal-actions">
+        <button type="button" className="secondary-button" onClick={props.onNotNow} autoFocus>{props.notNowLabel}</button>
+        <button type="button" className="primary-button" onClick={props.onStart}>{props.startLabel}</button>
+      </div>
+    </div>
+  </div>;
+}

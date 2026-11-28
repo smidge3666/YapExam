@@ -53,6 +53,16 @@ import type { AppPaths } from "../paths.js";
 import { log } from "../logger.js";
 
 /**
+ * The synthetic run id an ESTIMATE's page measurements are bound to.
+ *
+ * A measurement waiter is keyed by page and bound to a run (round 3 of Gate 3b-ii), so the
+ * estimate needs an identity that no analysis can own. This value is not a run id shape any
+ * product path mints, and the estimate never commits anything under it — it exists only so a
+ * measurement answer is addressed rather than anonymous.
+ */
+const ESTIMATE_RUN_ID = "estimate";
+
+/**
  * One `analysis:progress` payload (contract §9).
  *
  * Declared here rather than in `@shared/ipc.ts` because the sink is main-internal; the wire
@@ -879,9 +889,43 @@ export class SessionAnalysisService {
       readonly runId: string;
       readonly slot: "question" | "scheme";
       readonly pageNumber: number;
+      readonly ephemeral?: boolean;
     }) => number | null,
   ): void {
     this.#onInspectPage = inspector;
+  }
+
+  /**
+   * Measure one page's routing evidence without analysing it (Gate 4, contract §9.6).
+   *
+   * This is the same measurement the page pipeline uses to choose a path (contract §4.1): the
+   * renderer counts the page's text operators and reports its size and rotation, no pixels are
+   * produced and nothing is sent anywhere. It exists as its own entry point because the
+   * **estimate** needs the same evidence *before* a run starts, and reusing the pipeline's
+   * private path would mean starting one.
+   *
+   * The run id is a synthetic estimation id: a measurement waiter is keyed by page and bound to
+   * a run, and using a run id no analysis owns guarantees an estimate can never be mistaken for
+   * (or settle a waiter belonging to) a real page of a real run.
+   */
+  async inspectPageForEstimate(
+    subjectId: string,
+    sessionId: string,
+    slot: "question" | "scheme",
+    pageNumber: number,
+  ): Promise<PageInspection> {
+    // A read, so it needs a readable session but no work host; `ensureOpenForRead` installs
+    // dependencies that throw if any analysis work is attempted, which is the guard that keeps
+    // "estimate" from becoming "analyse" by accident.
+    await this.ensureOpenForRead(subjectId, sessionId);
+    return this.#requestInspection(subjectId, sessionId, {
+      runId: ESTIMATE_RUN_ID,
+      slot,
+      pageNumber,
+      // Released by the renderer as soon as it answers: an estimate has no run to tie a document
+      // to, and caching one per estimate is a worker that outlives the session (Gate 4, §9.6).
+      ephemeral: true,
+    });
   }
 
   #onInspectPage:
@@ -891,6 +935,7 @@ export class SessionAnalysisService {
         readonly runId: string;
         readonly slot: "question" | "scheme";
         readonly pageNumber: number;
+        readonly ephemeral?: boolean;
       }) => number | null)
     | null = null;
 
@@ -930,6 +975,8 @@ export class SessionAnalysisService {
       readonly runId: string;
       readonly slot: "question" | "scheme";
       readonly pageNumber: number;
+      /** An ESTIMATE measurement: the renderer releases its document once answered. */
+      readonly ephemeral?: boolean;
     },
   ): Promise<PageInspection> {
     if (!this.#onInspectPage) throw new Error("no renderer is available to measure a page");
@@ -967,6 +1014,7 @@ export class SessionAnalysisService {
       runId: request.runId,
       slot: request.slot,
       pageNumber: request.pageNumber,
+      ...(request.ephemeral ? { ephemeral: true } : {}),
     });
     if (senderId === null) {
       this.#settleInspectionError(key, new Error("no renderer received the measurement request"));
@@ -1917,6 +1965,23 @@ export class SessionAnalysisService {
   }
 
   /**
+   * Every unit of the current run, for the overlay (Gate 4).
+   *
+   * The same read path as `readUnit`: one quiet re-derivation, no model call, no manifest rewrite.
+   * It exists because a renderer holding only `analysis:unit` would have to guess unit ids from the
+   * paper's own wording, which spec §22 rules 3–4 forbid putting in code. The list is bounded by
+   * the run's committed questions, not by the paper's length.
+   */
+  async readUnits(
+    subjectId: string,
+    sessionId: string,
+    context: Context = this.#context,
+  ): Promise<readonly QuestionUnit[]> {
+    const { units } = await this.deriveUnitsAndPairing(subjectId, sessionId, { quiet: true }, context);
+    return units;
+  }
+
+  /**
    * Accept a page bitmap from the renderer.
    *
    * Re-validates everything the renderer claims: the run must be live, the page must be
@@ -2059,6 +2124,13 @@ export class SessionAnalysisService {
     modelCalls: number;
     stale: boolean;
     staleReasons: readonly string[];
+    /** The current run's failed pages, so a Retry control can name them (Gate 4, contract §10.1). */
+    failedPages: readonly {
+      readonly pageKey: string;
+      readonly pageNumber: number;
+      readonly slot: PaperSlot;
+      readonly error: string | null;
+    }[];
   }> {
     const session = await this.#requireOpen(subjectId, sessionId, this.#context);
     const manifest = await session.harness.snapshot(AnalysisManifestDoc, context);
@@ -2068,6 +2140,27 @@ export class SessionAnalysisService {
     // found `computeStaleness` existed only as a unit-tested helper with no product caller,
     // so `analysis:state` reported a stale analysis as current forever.
     const staleness = await this.staleness(subjectId, sessionId);
+
+    // The failed pages of the CURRENT run only. Read from the run's own recorded page set, so a
+    // failure from a superseded run cannot appear as a page to retry: retry is confined to this
+    // run (contract §16g-quater), and a list built from another run would name pages it refuses.
+    const failedPages: { pageKey: string; pageNumber: number; slot: PaperSlot; error: string | null }[] = [];
+    if (run && run.pageKeys.length > 0) {
+      for (const pageKey of run.pageKeys) {
+        const parsed = parsePageKey(pageKey);
+        if (!parsed) continue;
+        const page = await this.#readPageDoc(session, run.runId, pageKey, context);
+        if (!page || page.status !== "failed") continue;
+        failedPages.push({
+          pageKey,
+          pageNumber: parsed.pageNumber,
+          slot: parsed.slot,
+          // The taxonomy code only: a message is already a fixed safe summary, and this list is
+          // read, not logged.
+          error: page.error?.code ?? null,
+        });
+      }
+    }
 
     const stored = manifest?.status ?? "not_started";
     return {
@@ -2081,6 +2174,7 @@ export class SessionAnalysisService {
       modelCalls: run?.modelCalls ?? 0,
       stale: staleness.stale,
       staleReasons: staleness.reasons,
+      failedPages,
     };
   }
 

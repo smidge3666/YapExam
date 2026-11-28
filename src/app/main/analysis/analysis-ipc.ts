@@ -28,7 +28,8 @@ import { extractNativePage, nativeExtractionConfigFrom } from "./native-extract.
 import { SessionAnalysisService, type PartialPageTaskDeps } from "./session-analysis.js";
 import { loadSchemaResult, resolveSectionTag } from "./schema-parser.js";
 import { parsePageRange } from "./page-range.js";
-import { trustedPageCount } from "./pdf-page-count.js";
+import { countPdfPages, trustedPageCount } from "./pdf-page-count.js";
+import { buildEstimate } from "./estimate.js";
 import { newRunId } from "./run-manifest.js";
 import type { QuestionUnit } from "./question-unit.js";
 import type { PageLogEvent, PageTaskDeps } from "./page-task.js";
@@ -74,6 +75,8 @@ type AnalysisChannels = Pick<
     | "analysis:retryPage"
     | "analysis:page"
     | "analysis:unit"
+    | "analysis:units"
+    | "analysis:estimate"
     | "analysis:submitBitmap"
     | "analysis:closeHarness"
     | "analysis:submitInspection"
@@ -460,6 +463,103 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
     // Project onto the declared wire fields (contract §9.5). A `readonly` TypeScript type is not a
     // runtime filter, so a field added to the service's unit cannot reach the sandbox by accident.
     return unit === null ? null : projectUnitView(unit);
+  });
+
+  /**
+   * Every stitched unit of the current run, for the overlay (Gate 4, contract §12).
+   *
+   * A **read**: one quiet re-derivation from committed pages, no model call, no report. It exists
+   * because `analysis:unit` needs a known id and the renderer cannot know one without guessing the
+   * paper's own wording, which spec §22 rules 3–4 forbids in code.
+   *
+   * Projected through the SAME wire projection as `analysis:unit`, so a field added to the service's
+   * unit cannot reach the sandbox just because the objects happen to be assignable.
+   */
+  handle("analysis:units", async (request) => {
+    const { subjectId, sessionId } = request ?? {};
+    if (!isId(subjectId) || !isId(sessionId)) throw appError(E.INVALID, "Invalid session identity.");
+    await sessionService.ensureOpenForRead(subjectId, sessionId);
+    const units = await sessionService.readUnits(subjectId, sessionId);
+    return units.map(projectUnitView);
+  });
+
+  /**
+   * Pre-Start figures for the confirm dialog (contract §9.6, §11; owner §15b.2/§15b.4).
+   *
+   * A **read that starts nothing**: no model call, no render, no Harness opened for work. The
+   * only side effect is a local page measurement in the renderer, which produces no pixels and
+   * sends nothing beyond a `showText` count and a size.
+   *
+   * Every input is established here rather than taken from the caller: the page counts come from
+   * parsing the PDF (a renderer's count is a claim — contract §16g-ter), both selections are
+   * validated by the pure range parser against those counts (refused, never clamped — §16f), and
+   * the digital/scanned split is the shipped routing rule, not a second copy of its threshold.
+   *
+   * Failure to measure a page is **not** an error: it downgrades `basis` to `"pages_only"`, so
+   * the dialog shows a conservative estimate rather than blocking a user whose PDF cannot be
+   * measured. That is the honest direction to fail in, because the figure can only overstate the
+   * number of calls, never understate it.
+   */
+  handle("analysis:estimate", async (request) => {
+    const { subjectId, sessionId, questionPageRange, schemePageRange } = request ?? {};
+    if (!isId(subjectId) || !isId(sessionId)) throw appError(E.INVALID, "Invalid session identity.");
+    if (!isRangeSpec(questionPageRange) || !isRangeSpec(schemePageRange)) {
+      log.warn("analysis.invalid_request", "Estimate request failed validation", {
+        subjectId,
+        reason: "pageRange",
+      });
+      throw appError(E.INVALID, "The page selection is not valid.");
+    }
+
+    const dir = sessionDir(paths, subjectId, sessionId);
+    const selected: Record<"question" | "scheme", readonly number[]> = { question: [], scheme: [] };
+    const pageCounts: Record<"question" | "scheme", number> = { question: 0, scheme: 0 };
+
+    for (const slot of ["question", "scheme"] as const) {
+      const count = await countPdfPages(`${dir}/${slot}.pdf`);
+      if (count === null) {
+        log.warn("analysis.estimate.unavailable", "Estimate needs a readable PDF", { subjectId, sessionId, slot });
+        throw appError(E.INVALID, `The ${slot} PDF could not be read.`);
+      }
+      const spec = slot === "question" ? questionPageRange : schemePageRange;
+      const parsed = parsePageRange(spec, count);
+      if (!parsed.ok) throw appError(E.INVALID, `${slot} pages: ${parsed.message}`);
+      pageCounts[slot] = count;
+      selected[slot] = parsed.pages;
+    }
+
+    // Measure only what routing needs, and only in the renderer, one page at a time (contract
+    // §4.1's "one page at a time" premise). A page that cannot be measured is simply absent from
+    // the map, which the estimator reports as an unknown split.
+    const textRuns = new Map<string, Map<number, number>>([
+      ["question", new Map<number, number>()],
+      ["scheme", new Map<number, number>()],
+    ]);
+    for (const slot of ["question", "scheme"] as const) {
+      for (const pageNumber of selected[slot]) {
+        try {
+          const inspection = await sessionService.inspectPageForEstimate(subjectId, sessionId, slot, pageNumber);
+          textRuns.get(slot)!.set(pageNumber, inspection.textRuns);
+        } catch (error) {
+          log.warn("analysis.estimate.measure_failed", "A page could not be measured for the estimate", {
+            subjectId,
+            sessionId,
+            slot,
+            pageNumber,
+            reason: error instanceof Error ? error.message : "unknown",
+          });
+        }
+      }
+    }
+
+    return buildEstimate({
+      question: { pageCount: pageCounts.question, pages: selected.question, textRuns: textRuns.get("question")! },
+      scheme: { pageCount: pageCounts.scheme, pages: selected.scheme, textRuns: textRuns.get("scheme")! },
+      config: ANALYSIS_CONFIG,
+      // Both producers are installed in the shipped build (Gate 3b-ii). Naming them here rather
+      // than hardcoding a boolean means the estimate follows the same routing rule a run would.
+      producers: { vision: true, digital: true },
+    });
   });
 
   handle("analysis:submitBitmap", async (request, window) => {
