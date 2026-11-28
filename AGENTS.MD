@@ -3,7 +3,7 @@
 
    ## Current task: Phase 3
 
-   Start with `docs/README.md` — it says which documents are active and which are
+   Start with `docs/doc-map.md` — it says which documents are active and which are
    frozen evidence, and in what order they outrank each other.
 
    A new session MUST, before doing anything else, read:
@@ -14,6 +14,10 @@
       stopped. Update it BEFORE every report.
    3. The latest `master-spec.md`.
    4. `git log -10` — to see which gate was committed last.
+
+   Keep `docs/doc-map.md` true: whenever you add, retire, split or move a
+   document under `docs/`, update the map in the same commit. Never silently
+   rewrite history — corrections go in a new report or a decision entry.
 
    ## Authority
 

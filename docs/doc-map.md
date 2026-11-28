@@ -1,4 +1,4 @@
-# Documentation index
+# Documentation map
 
 Two kinds of file live in this folder, and confusing them costs a session: some documents
 describe **what the code does now**, and some are **frozen evidence** of a past gate. Read the
@@ -65,3 +65,6 @@ Not documentation, listed here so a new session does not have to search:
   bump the version) before writing the code.
 - **Record the rejection.** A decision entry that lists only what was chosen loses the argument
   that was had; record the alternative that was rejected and why.
+- **Keep this map true.** It is the first thing a new session reads, so a document added, split,
+  retired or moved must be reflected here **in the same change** — including a new file in
+  `docs/handoff/`, and including a file that moves between the active and record sections.
