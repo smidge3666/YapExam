@@ -325,10 +325,10 @@ export interface CreateSessionInput {
 // ---------------------------------------------------------------------------
 
 export interface SchemaRef {
-  /** File stem, e.g. `spm-science`. Stable key for `SubjectSettings.schemaId`. */
+  /** File stem, e.g. `spm-science`. Validated as a file stem; stable key for `SubjectSettings.schemaId`. */
   readonly id: string;
   readonly fileName: string;
-  /** Derived from the filename. Phase 3 parses frontmatter for a real title. */
+  /** The frontmatter `display_name` when it has one, else a title-cased stem. */
   readonly displayName: string;
   readonly source: "bundled" | "user";
 }

@@ -96,6 +96,12 @@ export interface IpcContract {
 
   // --- schemas (spec §16) -----------------------------------------------
   "schema:list": { request: void; response: readonly SchemaRef[] };
+  /** One schema file's Markdown, exactly as it is on disk. */
+  "schema:read": { request: { id: string }; response: string };
+  /** Create or replace a user schema. Bundled files are never written. */
+  "schema:write": { request: { id: string; text: string }; response: SchemaRef };
+  /** Remove a user schema. Refused for a bundled one. */
+  "schema:delete": { request: { id: string }; response: void };
 
   // --- analysis (contract §9) -------------------------------------------
   /** Current run status for a session. Opens the session harness on first use. */
@@ -302,6 +308,9 @@ export const INVOKABLE_CHANNELS = [
   "session:create",
   "session:delete",
   "schema:list",
+  "schema:read",
+  "schema:write",
+  "schema:delete",
   "notify:dismiss",
   "renderer:log",
   "analysis:state",

@@ -10,7 +10,7 @@ import { testProvider } from "./provider-service.js";
 import { SubjectStore } from "./subject-store.js";
 import { SessionStore } from "./session-store.js";
 import { SettingsStore } from "./settings-store.js";
-import { listSchemas } from "./schema-service.js";
+import { deleteSchema, listSchemas, readSchema, writeSchema } from "./schema-service.js";
 import { describeSafeStorage } from "./safe-storage.js";
 import { loadDurable } from "./durable.js";
 import { newId } from "./fs.js";
@@ -244,6 +244,9 @@ export function registerIpc(services: Services): void {
   });
 
   handle("schema:list", async () => listSchemas(paths, resourcesDir));
+  handle("schema:read", async ({ id }) => readSchema(paths, resourcesDir, id));
+  handle("schema:write", async ({ id, text }) => writeSchema(paths, resourcesDir, id, text));
+  handle("schema:delete", async ({ id }) => deleteSchema(paths, resourcesDir, id));
 
   // --- analysis (contract §9, §9.1) ---------------------------------------
   /**
