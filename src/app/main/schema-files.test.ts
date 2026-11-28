@@ -93,6 +93,18 @@ describe("bundled schema files", () => {
     }
   });
 
+  it("names no checker role anywhere, in the frontmatter or the prose", async () => {
+    // The dual-model cross-checking architecture was removed at v4.18 (owner
+    // decision §32). No parked key has a second reader, so no shipped schema may
+    // describe one: a rule with two readers is a rule that can be read two ways.
+    // `grader` is legitimate — `diagram_policy.placeholder_behaviour` is
+    // `grader_requests_image` — so this pins the *role*, not the word.
+    for (const file of await bundled()) {
+      expect(file.text).not.toMatch(/checker/i);
+      expect(file.text).not.toMatch(/grader\s+and\s+(role|roles)/i);
+    }
+  });
+
   it("round-trips through a user copy unchanged", async () => {
     // What the editor does: read the bundled text, save it as a user copy.
     const dir = await mkdtemp(join(tmpdir(), "spm-bundled-"));

@@ -34,7 +34,7 @@ negative controls are the project's proof that a gate actually passed.
 |---|---|
 | [`phase3-gate1-report.md`](phase3-gate1-report.md) | Gate 1 result (PASS) on the probe. |
 | [`phase3-probe-report.md`](phase3-probe-report.md) · [`phase3-closure-probe.md`](phase3-closure-probe.md) · [`phase3-closure-prompt.md`](phase3-closure-prompt.md) | Gate 1 probe history, the NO-GO findings and the closure run. |
-| [`phase3-deepseek-retest.md`](phase3-deepseek-retest.md) · [`phase3-gpt-high-retest.md`](phase3-gpt-high-retest.md) | Model re-tests during the Gate 1 investigation. |
+| [`phase3-deepseek-retest.md`](phase3-deepseek-retest.md) · [`phase3-gpt-high-retest.md`](phase3-gpt-high-retest.md) | Model re-tests during the Gate 1 investigation. Both are annotated where they name the `checker` role as in-force configuration: that role was removed at spec v4.18 (decisions §32), and the annotation is how a frozen record stays honest without being rewritten. |
 | [`handoff/gate-2-report.md`](handoff/gate-2-report.md) + [`audit-gate-2.md`](handoff/audit-gate-2.md), [`audit-gate-2-round2.md`](handoff/audit-gate-2-round2.md) | Gate 2 contract, its two audit rounds and the fix. |
 | [`handoff/review-phase3-plan.md`](handoff/review-phase3-plan.md) | The independent review of the original gate plan. |
 | [`handoff/gate-3a-report.md`](handoff/gate-3a-report.md) + [`review-gate-3a.md`](handoff/review-gate-3a.md) | Foundations: config, schema parser, prompt loader, Harness lifecycle, agent log. |

@@ -2,9 +2,37 @@
 
 ## CURRENT STATE
 
+### v4.18 — dual-model grading removed (owner decision, 2026-11-23)
+
+Not a gate, and **not a change to shipped behaviour**: nothing was ever built for the checker.
+Grading now rests on the **grader role alone**. Spec **v4.17 → v4.18**; decisions §32 records the
+decision, the four reasons dual-provider checking was rejected (it re-grades under a second
+prompt, cross-provider disagreement has no resolver, it doubles cost on the 60 s-cap path for an
+unmeasured benefit, and it is the wrong failure mode for a practice tool), what replaces its
+safety function, and the two rejected alternatives.
+
+| Item | Change | Where |
+| ---- | ------ | ----- |
+| Spec §15 Checker | Retired to a stub; **sections not renumbered** because 45+ references cite §15–§24 | `master-spec.md` |
+| §22 rule 15 | "different provider family from grader" → "one grader, no cross-check" | `master-spec.md` |
+| §20 routing | Three roles; Checker row removed, ranks renumbered 1–3 | `master-spec.md` |
+| §13 / §6 / §9 / §17 / §18 / §19 / §24 | `CHECK`+`REOPEN_GRADE` phases, `checker.md`, the fifth architecture box, checker flags in the panel, the "Worker name" list, the checker notification trigger, two recovery rows, the acceptance criterion | `master-spec.md` |
+| Phase 5 row | "Grading Task + Checker Task + agent log" → "Grading Task + agent log" | `master-spec.md` §23 |
+| Parked-vocabulary notes | One future reader (the grader), not "grader and checker" | `docs/phase3-contract.md` §15 |
+| Schema preambles | Same correction in all five bundled files | `resources/schemas/*.md` |
+| `ROLES` | `["vision","grader","formatter"]` | `src/shared/types.ts` |
+| Stale on-disk entries | Dropped **on load** (settings + subject overrides), never thrown, never rewritten on read | `settings-store.ts`, `subject-store.ts` (already role-driven) |
+| Tests | New `role-vocabulary.test.ts` (5) + a no-checker rule in `schema-files.test.ts` | — |
+
+Frozen evidence is **annotated, not rewritten**: `docs/phase3-gpt-high-retest.md` and
+`docs/phase3-deepseek-retest.md` record which model was tried for the checker at a past commit, and
+`docs/doc-map.md` §2 forbids editing a finished gate's measurements. The Settings → Models UI needed
+no edit: it renders `ROLES`, so the Checker row disappeared with the vocabulary. Same for `i18n.ts`,
+which had no role strings to remove.
+
 **Status:** Step 0 complete · **Gate 1 PASSED** · **Gate 2 approved** · **Gate 3a passed review** · **Gate 3b-i reviewed at `105f9d9` (approve with conditions)** · **Gate 3b-ii owner-approved at `3a1cb86`** · **Gate 3c Round 2 OWNER-APPROVED** · Gate 4 not started
 **Branch:** `main`. Gate 3c implementation `76bc3c0`, close-out `1401176`. The owner approved Gate 3c and explicitly held Gate 4 from starting.
-**Spec version read:** **v4.17**, including §4A.27 and decisions §§29–31.
+**Spec version read:** **v4.18**, including §4A.27, decisions §§29–31 and the **v4.18 checker removal** (decisions §32).
 **Owner decisions of record:** [`handoff/decisions.md`](handoff/decisions.md) — all chat decisions consolidated
 **Gate 1 report:** [`phase3-gate1-report.md`](phase3-gate1-report.md)
 **Gate 2 contract:** [`phase3-contract.md`](phase3-contract.md) · report [`handoff/gate-2-report.md`](handoff/gate-2-report.md) · audits round 1 [`handoff/audit-gate-2.md`](handoff/audit-gate-2.md), round 2 [`handoff/audit-gate-2-round2.md`](handoff/audit-gate-2-round2.md)
@@ -64,7 +92,7 @@ Contract: §15.1–§15.2. Shell/schema doc: [`architecture.md`](architecture.md
 | - | ----- | ---- | ---- |
 | D1 | `docs/architecture.md` | The consolidated guide now distinguishes Phase 1 listing from Phase 3 analysis parsing. During Step 6, verify it against the final Phase 3 behavior and update supporting docs as planned. | Step 6 |
 | D2 | `master-spec.md` §14 (lines ~863, ~878, ~889), §20 (~line 1098), and the §23 Phase 5 row | These sections still say the grading primitive is `Judge::evaluate` with a `JudgmentRequest`. §4A.3 already records that no such export exists; the real primitive is **`classify()`** in `pi-ai@1.5.2`. **Replace `Judge::evaluate` with `classify()` in §14, §20 and §23 before Phase 5 starts** (rule 19: spec amended before the code that relies on it). §4A.3 line ~197 is *correct* — it is describing the old claim, not asserting it. | Before Phase 5 |
-| D3 | `resources/schemas/*.md` | The prose body is documentation today; nothing quotes it into a prompt, and the parked grading-rule keys have no reader. Phase 4/5 uncomments `length_limit`/`matching`, `language`, `matching_policy`, `diagram_policy`, `judge` **in the commit that adds each reader**, and wires `ParsedSchema.body` into the grader/checker prompts (spec §16). | Phase 4/5 |
+| D3 | `resources/schemas/*.md` | The prose body is documentation today; nothing quotes it into a prompt, and the parked grading-rule keys have no reader. Phase 4/5 uncomments `length_limit`/`matching`, `language`, `matching_policy`, `diagram_policy`, `judge` **in the commit that adds each reader**, and wires `ParsedSchema.body` into the grader prompt (spec §16). Each key has **one** reader, the grader role — the checker was removed at v4.18 (decisions §32). | Phase 4/5 |
 
 ### Checklist
 
@@ -78,8 +106,7 @@ Contract: §15.1–§15.2. Shell/schema doc: [`architecture.md`](architecture.md
 | **3b-i** | **Vision path end to end** (renderer rasteriser, one Task per page, main-only call, validation, retries, ranges, staleness, guardrails, kill/resume) | ✅ **built + round-7 shutdown-latch corrections; awaiting re-review** | `git log -1` (see report) | **0 paid calls** (owner §21.1). Digital producer, stitching, pairing, `analysis:progress`, UI all deferred (§21.4) |
 | **3b-ii** | **Native/digital path + shared normaliser** (Step 3, second half) | ✅ **built + rounds 2–6 corrections; owner-approved at `3a1cb86`** | `fc7bfff` + `1942238` + `6641db4` + `379dbc5` + `c49dcb5` + `3a1cb86` | **0 paid calls.** Underline BUILT for the digital path only (§4A.21); real-body recall still NOT MEASURED |
 | **3c** | **Cross-page stitching, pairing/drift, totals, `analysis:unit` + `analysis:progress`** (Step 3, third part) | ✅ **owner-approved** | Round 1 `2ee5a9c`; Round 2 `76bc3c0` | 600/600 default + serial, typecheck/build, smoke 22/22, Phase 2 prepared 17/17, focused 137/137. Built-app kill/IPC tests passed both modes; 0 paid calls. Report: [`gate-3c-report.md`](handoff/gate-3c-report.md) |
-| 4 | UI (session screen, icon, overlay) | ⬜ **not started — owner has not authorized it** | — | Gate 3c is approved. Wait for an explicit go. Rebase the plan on the v4.17 shell rather than the pre-restyle UI. |
-| 5 | Measure (gate) | ⬜ not started | — | — |
+| 4 | UI (session screen, icon, overlay) | ⬜ **not started — owner has not authorized it** | — | Gate 3c is approved. Wait for an explicit go. Rebase the plan on the v4.17 shell rather than the pre-restyle UI. || 5 | Measure (gate) | ⬜ not started | — | — |
 | 6 | Spec housekeeping | ⬜ not started | — | — |
 | 7 | Report-only: registry check | ⬜ not started | — | — |
 

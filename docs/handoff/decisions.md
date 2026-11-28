@@ -1347,3 +1347,117 @@ now carry a usable starting schema (`generic-keyword` declares `sections: []` on
 holds the shipped files to this contract (`src/app/main/schema-files.test.ts`): the whole vocabulary
 is parked in every file, and no parked key may appear uncommented. Recorded in
 `docs/phase3-contract.md` §15 and spec §16 "One position on the schema format".
+
+---
+
+## 32. Dual-model grading removed; the grader role stands alone (owner decision, v4.18)
+
+**Status:** decided by the owner **before** any code existed for the checker. Nothing was built
+for it in Phase 3, so this is a **specification and vocabulary change**, not a removal of shipped
+behaviour. Spec bumped **v4.17 → v4.18** in the same change (rule 19).
+
+### 32.1 The decision
+
+Grading relies on the **grader role alone**. There is no checker role, no second-model audit pass,
+no `CHECK` task phase, no `REOPEN_GRADE` loop, and no mandatory different-provider-family rule.
+
+**Amended in the same change:**
+
+| Document | Change |
+|---|---|
+| `master-spec.md` §15 | Retired to a stub (section numbers were *not* renumbered, because 45+ existing references cite `§15`–`§24` by number). |
+| `master-spec.md` §22.15 | Was "Checker is a different provider family from grader by default." Replaced with "one grader, no cross-check" plus the controls that replace it. |
+| `master-spec.md` §20 | Per-role routing is three roles; the default routing table lost its Checker row and the remaining ranks were renumbered 1–3. |
+| `master-spec.md` §23 (Phase 5) | "Grading Task + Checker Task + agent log" → "Grading Task + agent log". The Phase 6 phase never mentioned the checker; nothing to change there. |
+| `master-spec.md` §13, §6, §9, §17, §18, §19, §24 | The `CHECK`/`REOPEN_GRADE` phases, the `checker.md` worker, the fifth architecture box, the checker-flags line in the post-grading panel, the "Worker name" list, the "checker flagged a grading error" notification trigger, the two checker recovery rows, and the acceptance criterion are all removed. |
+| `docs/phase3-contract.md` §15 | The parked-vocabulary notes no longer name a checker reader. |
+| `resources/schemas/*.md` | The parked-key preamble no longer says "grader and checker roles" — only the grader reads them. |
+| `src/shared/types.ts` | `ROLES` is `["vision", "grader", "formatter"]`. |
+
+**Not changed, deliberately:** `docs/phase3-gpt-high-retest.md` and `docs/phase3-deepseek-retest.md`
+are **frozen evidence** under `docs/doc-map.md` §2 — they record which model was tried for the
+checker role at a past commit. Rewriting them would falsify a measurement. They are annotated
+instead, pointing at this decision.
+
+### 32.2 Why dual-provider checking was rejected
+
+The architecture (§15 as it stood, §20's Checker row, rule 15) had a frontier reasoning model on a
+**different provider family from the grader**, auditing every grade and able to send a sub-part
+back for a new Grading Task. It was rejected on four grounds, in the order they weighed:
+
+1. **It cannot be specified without inventing grading rules.** The checker's own section said
+   "do not re-grade", but its six checks ("semantic-only match where near-exact was required",
+   "length penalty on an unlimited section", "explicit alternative ignored") are **rubric
+   judgements**. A second model performing them re-decides the grade under a different prompt,
+   which is re-grading by another name. Making it *correct* means encoding the criteria twice —
+   and §22 rule 3 forbids grading rules in code, while §16 gives them exactly one home, the schema
+   file. A second, differently-worded consumer of the same rules is a second place for them to
+   disagree.
+2. **Cross-provider disagreement has no resolver.** When two models from different families
+   disagree, neither is privileged by construction. The spec's answer was escalation
+   (`REOPEN_GRADE` → a new Grader Task), which is a **loop with no documented termination**: the
+   grader can re-emit, the checker can re-flag, and nothing in the spec bounded the rounds. A
+   "high-confidence flag reopens the grader" rule that never says what happens on the second
+   disagreement is not a control, it is a coin flip with extra model calls.
+3. **It doubles cost and latency per sub-part for an unmeasured benefit.** Every graded sub-part
+   would pay two model calls on a *budget laptop* (§3) with a 60 s per-call cap (§15b.1) that is
+   itself unvalidated. The checker was specified to use the **smartest** model in the pipeline —
+   the most expensive call in the system, spent on auditing rather than on the student's answer.
+   No measurement existed, or was planned before Phase 5, showing how many real grades the checker
+   would change.
+4. **The wrong failure mode for a practice tool.** For a student practising past papers, the cost
+   of a slightly generous keyword match is small and visible; the cost of a second model
+   silently flipping a defensible grade — with no human in the loop and no appeal path in v1 — is
+   worse, and it is *the* failure the two-model design produces most often.
+
+*Rejected alternative — keep the checker but make it advisory only* (flags recorded, never
+reopening the grader): still doubles spend, still stores a second model's opinion on a grade next
+to the grade, and in the agent-log panel it would read to a student as a second verdict. If a
+student-visible "second opinion" is ever wanted, it belongs in a later phase as an explicit
+user-initiated action, not as an always-on tax.
+
+*Rejected alternative — keep the role in `ROLES` but unbuilt*: the Phase 1 routing table would keep
+offering a Checker row that no code path resolves, which is a promise the app cannot keep. That is
+the same trap §16 names for parked schema keys, applied to a role.
+
+### 32.3 What replaces the checker's safety function
+
+Not "nothing". The checklist the checker was supposed to run is now carried by three deterministic
+mechanisms, each cheaper and each already the design in the spec:
+
+1. **The grader's own structured output** (§14) — per sub-part: marks awarded/total, keyword hits,
+   keyword misses, evidence spans, confidence and **which section policy was applied**. The
+   evidence is committed next to the score, so a generous match is inspectable rather than
+   invisible.
+2. **Schema-driven rules with one home** (§16, §22 rule 3) — the near-exact matching requirement,
+   the alternative-answer list and the length policy are authored in the schema file and read by
+   the grader. One reader, one rule file: there is no second consumer to disagree with.
+3. **Host validation before commit or display** — the same discipline Phase 3 applies to a page
+   reply (§4A.25, §16j/§16l): a value that the file assigns must be readable or it fails visibly;
+   a reply that contradicts its own source is refused, not repaired. A grade that claims a penalty
+   on a section whose schema policy states no limit is a validation failure, not a matter of
+   opinion.
+4. **The existing visible channels** — `agent-log.jsonl` (§18) keeps every grader call's input
+   summary, output and token counts; notifications (§19) still raise API/STT/task errors.
+
+**What is genuinely lost, stated plainly:** an independent second model catching a grader's
+systematic blind spot. There is no substitute for that, and this decision accepts the loss. The
+compensation is that grading corrections stay **human**: the student sees marks, evidence and the
+applied policy, and a wrong grade is a visible, inspectable, re-runnable grader call rather than a
+silent second-model override. If Phase 5's measurements ever show systematic grader error that a
+deterministic check cannot catch, this decision is the one to reopen — with numbers.
+
+### 32.4 Consequences for existing on-disk data
+
+A settings file (`<userData>/settings.json`) or subject file written before v4.18 may contain a
+`roleRouting.checker` / `roleOverrides.checker` entry. It is **read and ignored gracefully**: never
+a validation error, never a load failure, never surfaced as an unassigned role to fix. It is also
+**not deleted on read** — the app does not rewrite a file to drop a key it happens to dislike. The
+next save from Settings → Models writes the routing table without the stale key, because the
+renderer only ever sends the roles in `ROLES`.
+
+### 32.5 Where this is recorded
+
+`master-spec.md` v4.18 (changelog + §13, §15, §17, §18, §19, §20, §22.15, §23, §24),
+`docs/phase3-contract.md` §15, `docs/phase3-progress.md` (current state), `docs/architecture.md`
+(if it names a worker), and the bundled schema preambles.

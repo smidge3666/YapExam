@@ -97,6 +97,13 @@ in the spec before building.
 
 ## Role intelligence recommendation
 
+> **Annotated 2026-11-23 (docs/doc-map.md §2).** The ranking below and the "Checker" bullet are
+> the recommendation as of this commit. The checker role was **removed** at spec **v4.18** (owner
+> decision [`handoff/decisions.md`](handoff/decisions.md) §32), with the reasons for rejecting
+> dual-provider checking recorded there. Read the bullet as a record of what was considered, not
+> as current routing; the Vision and Grader bullets still describe the live two-role model choice.
+
+
 For this application's current design: **Checker → Vision → Grader → Formatter**
 (spec §20), but they need different capabilities:
 

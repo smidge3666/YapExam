@@ -4,7 +4,18 @@ Here is the rewritten spec sheet. It switches the desktop shell to **Electron** 
 
 # SPM Harness — Master Spec Sheet
 
-**Version:** 4.17 · **Status:** Phase 3 in progress; Phase 2 awaiting owner manual gate · **Audience:** Coding agents + human owner
+**Version:** 4.18 · **Status:** Phase 3 in progress; Phase 2 awaiting owner manual gate · **Audience:** Coding agents + human owner
+**Changelog vs 4.17 (owner decision: single-model grading):** The dual-model cross-checking
+architecture is **removed**. Grading rests on the **grader role alone**: no checker role, no
+second-provider audit, no `CHECK` task phase, no `REOPEN_GRADE` pass, no checker flags in the
+agent log, the post-grading panel or the acceptance criteria. §15 (Checker) is retired; §22 rule 15
+is replaced by a one-grader rule; §20's routing table drops to three roles and the four-role
+vocabulary becomes three; §23 Phase 5 loses the Checker Task. Rationale, the rejected
+alternatives and what replaces the checker's safety function are recorded in owner decision
+§32 of `docs/handoff/decisions.md`. The role vocabulary (`checker` in `ROLES`) and the parked
+`diagram_policy.placeholder_behaviour` wording are updated in the same change so no document
+still describes a worker that will never exist. Historical gate reports and past model-retest
+records keep their original wording (§4A is evidence, not current behaviour).
 **Changelog vs 4.16 (owner shell/schema directive):** The desktop shell is restyled to the
 **Learn Harness** sidebar and panel reference (surfaces, type ramp, hairlines, control shapes,
 palette sampled from the reference images): greyscale by default, the palette in one module
@@ -921,12 +932,12 @@ or an unproven set of children.
 │  │  - recovery resumes from last committed checkpoint        │ │
 │  └──────────────────────────────────────────────────────────┘ │
 │           │              │             │            │          │
-│      ┌────▼──┐      ┌────▼────┐   ┌────▼───┐   ┌───▼────┐   │
-│      │Vision │      │Formatter│   │Grader  │   │Checker │   │
-│      │ Task  │      │ Task    │   │ Task   │   │ Task   │   │
-│      └───────┘      └─────────┘   └────────┘   └────────┘   │
-│       reads          reads          reads        reads       │
-│       vision.md      formatter.md   grader.md    checker.md  │
+│      ┌────▼──┐      ┌────▼────┐   ┌────▼───┐                 │
+│      │Vision │      │Formatter│   │Grader  │                 │
+│      │ Task  │      │ Task    │   │ Task   │                 │
+│      └───────┘      └─────────┘   └────────┘                 │
+│       reads          reads          reads                    │
+│       vision.md      formatter.md   grader.md                │
 │                                                                │
 │  ┌──────────────────────────────────────────────────────────┐ │
 │  │  Notifications (toasts) — errors, warnings, agent flags   │ │
@@ -934,7 +945,7 @@ or an unproven set of children.
 └───────────────────────────────────────────────────────────────┘
 ```
 
-**Architectural shift from 2.0:** The deterministic orchestrator state machine is **replaced by Pi Durable's Harness**. The Harness opens one Session over one storage backend, serializes commits, and schedules Tasks. Each worker (Vision, Formatter, Grader, Checker) is a **Task phase** inside Pi Durable, not a separate process the orchestrator drives. Recovery is automatic: if the process dies mid-turn, reopening the storage picks the work up where it stopped. No custom checkpoint mechanism is built.
+**Architectural shift from 2.0:** The deterministic orchestrator state machine is **replaced by Pi Durable's Harness**. The Harness opens one Session over one storage backend, serializes commits, and schedules Tasks. Each worker (Vision, Formatter, Grader) is a **Task phase** inside Pi Durable, not a separate process the orchestrator drives. Recovery is automatic: if the process dies mid-turn, reopening the storage picks the work up where it stopped. No custom checkpoint mechanism is built.
 
 **Important boundary:** Pi Durable does **not** replace a model-selection layer or provider adapter. The Harness needs models, execution environments, external idempotency, and client policy supplied by the host. Those are the responsibility of the Electron app and the model-provider configuration layer (§20).
 
@@ -948,7 +959,6 @@ or an unproven set of children.
     vision.md
     formatter.md
     grader.md
-    checker.md
   /schemas
     spm-science.md
     spm-sejarah.md
@@ -1067,8 +1077,8 @@ analysis — selected page counts, p50–p95 time range, model name, cost line
 **[Not now]**. [Not now] keeps the session with a red status icon and Analyze available.
 Analysis still never starts on every open, and Stop/resume, immutable committed pages and
 explicit re-run are unchanged. The dialog shows scope before money is spent; it is not an
-extra click for its own sake. This is initialization only, not Formatter/Grader/
-Checker execution. Keep progress, Stop/resume, immutable committed pages and explicit re-run
+extra click for its own sake. This is initialization only, not Formatter/Grader
+execution. Keep progress, Stop/resume, immutable committed pages and explicit re-run
 controls. Session creation/import still succeeds without model prerequisites; show a pending/
 blocked initialization reason instead of silently skipping work or choosing a model. Replacing
 PDFs, automatic retries after configuration changes and handling existing uninitialized sessions
@@ -1219,15 +1229,18 @@ READY       → student picks a box (client state)
 ANSWER      → audio recorded → transcript (client state, committed)
 FORMAT      → formatter runs (Formatter Task)
 GRADE       → grader produces judgment (Grader Task)
-CHECK       → checker audits grader (Checker Task)
 OVERLAY     → result surfaced to student (client reads committed Document)
-REOPEN_GRADE ←── (if checker flags an exact-match violation; new Grader Task)
 ERROR       ←── (any Task can settle as error; notification raised)
 ```
 
-**How Pi Durable handles each of these:**
+**One grading pass, no second model.** Grading relies on the **grader role alone** (v4.18, owner
+decision [`decisions.md`](docs/handoff/decisions.md) §32). There is no `CHECK` phase, no audit pass
+over the grader's output, and no `REOPEN_GRADE` loop in which a second model sends work back. The
+safety function a checker would have served — catching an invented rubric clause, a penalty on an
+unlimited section, or a semantic-only match graded as exact — is carried by the grader's own
+structured output and by deterministic host validation of it, not by a second opinion.
 
-- **Conversation Entries are immutable.** The student's transcript, the formatter's output, the grader's judgment, and the checker's flags are all Entries in the conversation. They are never mutated.
+- **Conversation Entries are immutable.** The student's transcript, the formatter's output and the grader's judgment are all Entries in the conversation. They are never mutated.
 - **Documents hold the scheme, answers, and grades.** Documents are typed JSON records with revision history. The original rubric and the original answer are never mutated.
 - **Tasks are checkpointed.** If the process dies mid-grading, reopening the storage picks the work up where it stopped.
 - **Replay safety is explicit.** Each tool call's replay policy is committed before execution. External side effects must supply idempotency keys where exactly-once behaviour matters. For grading, writes to the grading Document should be marked safe to replay only if the write is idempotent; otherwise an interrupted grader Task settles as an error result the model reads on its next turn.
@@ -1274,21 +1287,24 @@ The model returns **probabilities**, not a hard verdict. Score answers contain t
 
 ---
 
-## 15. Checker — `agents/checker.md`
+## 15. Checker — retired in v4.18
 
-**Job:** audit the grader; do not re-grade.
+**There is no checker.** This section is kept as a stub rather than renumbered so that every
+existing `§15`/`§16` reference and every historical gate report still points where it did; the
+slots below §15 were not renumbered either. The section numbers in this document are therefore not
+contiguous by design.
 
-**Checks:**
-- Mark awarded for semantic-only match where rubric required near-exact?
-- Mark awarded for blank/off-topic answer?
-- Explicit alternative answer ignored?
-- Length penalty applied to an unlimited section?
-- Rubric clauses skipped?
-- Judge confidence suspiciously high or low relative to evidence?
+The checker was a second model that audited the grader and could send a sub-part back for a new
+Grading Task. It is **removed from the architecture**: grading rests on the grader role alone
+(v4.18, owner decision [`decisions.md`](docs/handoff/decisions.md) §32). Rejected alternatives,
+including the mandatory different-provider-family rule that used to sit in §22.15, and what
+replaces the checker's safety function are recorded in that decision entry. No `agents/checker.md`
+file exists, no `checker` role exists in the routing vocabulary, and no `CHECK` task phase runs
+(spec §13, §20, §23; `src/shared/types.ts` `ROLES`).
 
-**Output:** list of flagged discrepancies with confidence per flag. The Harness escalates high-confidence flags back to the Grader as a new Task with evidence attached.
-
-**Model note:** **smartest model in the pipeline, different provider family from the grader.** Weak checkers produce noisy scores; the whole value of this agent is catching what the grader cannot see.
+A settings file or subject file written before v4.18 may still contain a `checker` routing entry.
+It is **read and ignored gracefully** — never a validation error, never a block, never silently
+surfaced as an unassigned role the user must fix.
 
 ---
 
@@ -1343,7 +1359,7 @@ Why this schema exists, what each field means, how heading matching works
 or remove a section, what is parked and what the file does not decide.
 ```
 
-The prose body is documentation today; phase 4/5 quotes it into the grader/checker prompts.
+The prose body is documentation today; phase 4/5 quotes it into the grader prompt.
 `ParsedSchema.body` is already carried for that (deferred TODO D3).
 
 **Editing.** Settings → Schemas lists the `.md` files on disk and edits them in place, one editor
@@ -1360,7 +1376,7 @@ are validated file stems, so an edit can never escape the schema directory.
 - `generic-keyword.md` — fallback; declares no sections, so every page is `unspecified`.
 
 **Rules for coding agents:**
-- Code **reads** the frontmatter keys above. The prose body is documentation today; phase 4 quotes it into the grader/checker prompts.
+- Code **reads** the frontmatter keys above. The prose body is documentation today; phase 4 quotes it into the grader prompt.
 - Code **never** hardcodes the word "Bahagian A", never hardcodes a length policy, never hardcodes "SPM" behaviour. If the active schema has no such concept, the app simply does not apply it.
 - Editing a schema `.md` changes grading behaviour on the next invocation — no rebuild required. A schema that fails to parse blocks analysis visibly; it never silently falls back.
 
@@ -1375,7 +1391,6 @@ are validated file stems, so an edit can never escape the schema directory.
   - Marks awarded / total.
   - Student's normalized answer.
   - Keyword hits (green) and misses (red), with scheme's exact expected term.
-  - Checker flags (if any).
   - Judge confidence.
   - Model answer derived from the scheme.
   - The section policy that was applied (e.g., "no length limit — Bahagian B").
@@ -1389,7 +1404,7 @@ are validated file stems, so an edit can never escape the schema directory.
 **Located in the right side panel, next to the answers button.** Toggleable, collapsible, always available (not just post-grading).
 
 **Shows, per Task phase:**
-- Worker name (Vision / Formatter / Grader / Checker).
+- Worker name (Vision / Formatter / Grader).
 - Timestamp, duration, model used, thinking level.
 - **Input summary** (what the worker received — truncated, expandable).
 - **Thinking / reasoning trace** (if the model returns one; rendered as collapsible block).
@@ -1399,7 +1414,7 @@ are validated file stems, so an edit can never escape the schema directory.
 - Task phase status (running / committed / settled-as-error / reopened).
 - Errors and retries with stack trace if available.
 
-**Purpose:** if the grader or checker behaves unexpectedly, the student can inspect exactly what each worker saw and produced — without needing developer tools. Pi Durable's Task phase telemetry (submission and task-phase spans, including tool identity and committed-entry events) is bridged to this panel.
+**Purpose:** if the grader behaves unexpectedly, the student can inspect exactly what each worker saw and produced — without needing developer tools. Pi Durable's Task phase telemetry (submission and task-phase spans, including tool identity and committed-entry events) is bridged to this panel.
 
 **Storage:** append-only `agent-log.jsonl` per session. Survives crash. Exportable as JSON for debugging. The panel reads from this file; the file is the source of truth.
 
@@ -1416,7 +1431,6 @@ are validated file stems, so an edit can never escape the schema directory.
 - Vision low-confidence transcript (with "review" action).
 - Question/scheme alignment drift (yellow flag).
 - Schema parse errors (invalid YAML).
-- Checker flagged a probable grading error (info-level).
 - **Pi Durable Task settled as error after a crash** (with "inspect log" action).
 - File write failures, disk-full.
 
@@ -1465,7 +1479,7 @@ matches pi-ai's `Model.thinkingLevelMap` (`Partial<Record<level, string | null>>
 can be handed to the model catalog unchanged. A level mapped to `null` is rejected at save time
 with a message naming the provider, rather than failing later at request time.
 
-**Per-role routing** (vision / formatter / grader / checker):
+**Per-role routing** (vision / formatter / grader):
 
 | Field | Options |
 |---|---|
@@ -1479,10 +1493,13 @@ with a message naming the provider, rather than failing later at request time.
 
 | Role | Intelligence rank | Default character | Notes |
 |---|---|---|---|
-| **Checker** | 1 (smartest) | Frontier **reasoning** model, **different provider family from grader** | Catches grader blind spots. |
-| **Vision** | 2 | Best document-vision model on the selected provider | Benchmark on scanned exam papers. |
-| **Grader** | 3 | Strong instruction-follower, mid-to-upper tier | Rubric discipline beats raw intelligence. |
-| **Formatter** | 4 (least) | Efficient model | Normalisation is lower-cognitive-load. |
+| **Vision** | 1 (highest) | Best document-vision model on the selected provider | Benchmark on scanned exam papers. |
+| **Grader** | 2 | Strong instruction-follower, mid-to-upper tier | Rubric discipline beats raw intelligence. |
+| **Formatter** | 3 (least) | Efficient model | Normalisation is lower-cognitive-load. |
+
+There are three roles. Grading is **one** grader with no audit pass or second opinion (v4.18,
+owner decision §32); the ranking above expresses which role deserves the better model, not a
+cross-check between models.
 
 **Judge API note:** The Judge does **not** select a model or add ambient credentials; the host must bind a Provider and StreamOptions before calling `Judge::evaluate`. The routing layer in this section is that binding.
 
@@ -1505,8 +1522,8 @@ local UI preferences and do not affect grading or schema behavior.
 | STT quality low | Optional confirmation step; re-record |
 | Student mixes languages | Orange warning; continue |
 | Student uses wrong language entirely | Red warning; student chooses re-record or proceed |
-| Grader awards semantic-only match | Checker flags → Harness reopens Grader with evidence |
-| Grader applies length penalty to unlimited section | Checker flags; Grader reopened; notification raised |
+| Grader awards semantic-only match | Host validation of the grader's structured output rejects it (no second model) |
+| Grader applies length penalty to unlimited section | Host validation against the section's schema policy rejects it; notification raised |
 | Process killed mid-grading | Pi Durable reopens storage and resumes at the last committed Task checkpoint |
 | Pi Durable Task settles as error after crash | Notification with "inspect log"; student can re-run the Task or accept partial result |
 | User edits a role or schema `.md` mid-session | Takes effect on next Task invocation (fresh read) |
@@ -1532,7 +1549,7 @@ local UI preferences and do not affect grading or schema behavior.
 12. **No default model hardcoded.** User must configure at least one provider before sessions can run.
 13. **Every Task phase and output is logged to `agent-log.jsonl`.** No silent worker invocations.
 14. **Every error surfaces as a notification AND is logged.** No swallowed exceptions.
-15. **Checker is a different provider family from grader by default.** Enforce at routing level, overridable by user.
+15. **One grader, no cross-check.** Grading is performed by the grader role alone. Do not add a second model that audits, re-grades, or vetoes a grade, and do not hardcode a provider-family rule for one. The controls that replace it are deterministic: schema-driven rules, the grader's own structured evidence output, and host validation of that output before it is committed or shown.
 16. **API keys never appear in the agent log.** Redact at write time.
 17. **Do not infer exactly-once external effects from Pi Durable's durability guarantee.** Use idempotency keys where a write must not duplicate.
 18. **Verify a primitive exists before building on it.** The grading primitive exists as `classify()` in `pi-ai@1.5.2` (§4A.3); `pi-listen@1.0.3` exists on the registry but its API is unverified (§4A.3b). Confirm the package, its version, and its API — and pin it — before writing code that depends on it. Never stub a primitive to make a phase look complete.
@@ -1566,9 +1583,9 @@ Open a Harness per session. Vision Task transcribes both PDFs, returns structure
 Mic capture via `pi-listen` → Deepgram → transcript in box → optional Normalize → Send. Language warning bar (orange / red) driven by schema policy. Notification system wired in for STT and API errors.
 *Deliverable:* answer five sub-parts by voice; transcripts appear; warnings fire per schema.
 
-**Phase 5 — Grading Task + Checker Task + agent log.**
-Formatter Task, Grader Task using Pi's Judge API, Checker Task. Judge `JudgmentRequest` built per sub-part from the schema's rubric mapping. Model routing table. Agent log panel + `agent-log.jsonl` written for every Task.
-*Deliverable:* a fully answered paper produces per-sub-part scores with Judge probabilities, keyword evidence, and checker flags — inspectable in the log.
+**Phase 5 — Grading Task + agent log.**
+Formatter Task, Grader Task using Pi's Judge API. Judge `JudgmentRequest` built per sub-part from the schema's rubric mapping. Model routing table. Agent log panel + `agent-log.jsonl` written for every Task.
+*Deliverable:* a fully answered paper produces per-sub-part scores with Judge probabilities, keyword evidence and section-policy evidence — inspectable in the log.
 
 **Phase 6 — Post-grading overlay.**
 The scheme side viewer moved to Phase 2 in v3.5. Phase 6 adds only the post-grading green/yellow/red box overlays and expandable detail; it does not rebuild the viewer.
@@ -1593,7 +1610,6 @@ Crash recovery rehearsal (kill mid-grading, confirm resume), key encryption, ded
 - Formatting normalizes filler and preserves content.
 - Grading uses Pi's Judge API and awards marks only for exact/near-exact keyword matches and explicit alternatives.
 - **Length penalty is applied only to sections whose schema policy specifies a limit. Bahagian B, C, and other unlimited sections in the SPM schema never receive a length penalty.**
-- Checker flags semantic-only matches; flagged cases reopen the Grader Task.
 - Post-grading overlay shows green/yellow/red per box, clickable for detail.
 - Every role's behaviour changes when its MD file is edited.
 - Every schema change (including length policy) changes grading behaviour without rebuild.

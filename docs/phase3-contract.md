@@ -1019,6 +1019,13 @@ the spec says it lives, with a `#` that keeps them inert. Uncommenting one befor
 exists changes nothing — it is carried and ignored. `schema-files.test.ts` pins the rule: every
 bundled schema parks the whole vocabulary, and no parked key may appear uncommented.
 
+**Vocabulary note (v4.18, owner decision [`decisions.md`](handoff/decisions.md) §32):** every key
+above has **exactly one** future reader, the **grader** role (`language` and per-section
+`length_limit` are also read by the formatter's language warning). There is no checker role: the
+dual-model cross-checking architecture was removed at v4.18, so no parked key is described as
+"grader and checker" and none is written for a second consumer of the same rule. A rule with two
+readers would be a rule that can be read two ways.
+
 Zero hardcoded section names. `heading_pattern` is `string | string[]`, matched
 **line-wise**, case-insensitive, whitespace-collapsed (owner §2).
 **Owner decision §21.3 (this gate): the public boundary is this result union.** A typed
@@ -1079,7 +1086,8 @@ Section names and structure above are unchanged. Two things about the *files* ch
    `language`, `matching_policy`, `diagram_policy`, `judge`) stays in each file **with a
    `#` in front of it** (v4.17, option 1): the authored rule is kept where the spec says
    it lives, and nothing claims it is applied. `SchemaSection.raw` carries whatever a
-   section declares, so a policy reader needs no interface change.
+   section declares, so a policy reader needs no interface change. Each key has exactly
+   one planned reader, the grader role (owner §32 removed the checker).
 2. **The body is written for a person.** Each bundled schema is a short English
    document — what the file is, what each header key means, how line-wise heading
    matching actually behaves, how to add or remove a section, what the file does not

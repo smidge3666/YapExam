@@ -4,8 +4,8 @@ display_name: "Generic (no sections)"
 sections: []
 
 # Grading rules are authored here and switch on with the code that reads them.
-# Commented keys are NOT read yet: phase 4/5 builds the grader and checker
-# roles, and each key is uncommented in the commit that adds its reader.
+# Commented keys are NOT read yet: phase 4/5 builds the grader role, and
+# each key is uncommented in the commit that adds its reader.
 # (spec §16 "Implemented today vs specified", docs/phase3-contract.md §15)
 # language:
 #   bm_always_allowed: true
@@ -63,7 +63,7 @@ The header above carries the general grading rules with a `#` in front of them:
 `mediums`. **A commented key is authored, not active** — only `schema_id`,
 `display_name` and `sections[].id` / `sections[].heading_pattern` are read today, and
 the parked keys switch on in the commit that adds the code reading them (the grader
-and checker roles). This file declares `sections: []`, so every page is tagged
+role). This file declares `sections: []`, so every page is tagged
 `unspecified` — the honest answer when a schema states no headings, not a failure.
 
 ## Editing

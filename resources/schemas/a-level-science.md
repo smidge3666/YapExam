@@ -16,8 +16,8 @@ sections:
     # matching: "keyword_exact_or_near"
 
 # Grading rules are authored here and switch on with the code that reads them.
-# Commented keys are NOT read yet: phase 4/5 builds the grader and checker
-# roles, and each key is uncommented in the commit that adds its reader.
+# Commented keys are NOT read yet: phase 4/5 builds the grader role, and
+# each key is uncommented in the commit that adds its reader.
 # (spec §16 "Implemented today vs specified", docs/phase3-contract.md §15)
 # language:
 #   bm_always_allowed: true
@@ -75,8 +75,8 @@ The header above carries this schema's grading rules with a `#` in front of them
 per-section `length_limit` and `matching`, plus `language`, `matching_policy`,
 `diagram_policy` and `judge`. **A commented key is authored, not active** — only
 `schema_id`, `display_name` and `sections[].id` / `sections[].heading_pattern` are read
-today. Each parked key switches on in the commit that adds the code reading it (the
-grader and checker roles). Correct the values for your own papers while you are here;
+today. Each parked key switches on in the commit that adds the code reading it (the grader
+role). Correct the values for your own papers while you are here;
 they take effect when their reader lands.
 
 ## Editing

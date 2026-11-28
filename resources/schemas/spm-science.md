@@ -16,8 +16,8 @@ sections:
     # matching: "keyword_exact_or_near"
 
 # Grading rules are authored here and switch on with the code that reads them.
-# Commented keys are NOT read yet: phase 4/5 builds the grader and checker
-# roles, and each key is uncommented in the commit that adds its reader.
+# Commented keys are NOT read yet: phase 4/5 builds the grader role, and
+# each key is uncommented in the commit that adds its reader.
 # (spec §16 "Implemented today vs specified", docs/phase3-contract.md §15)
 # language:
 #   bm_always_allowed: true
@@ -97,8 +97,8 @@ them: per-section `length_limit` and `matching`, plus `language`, `matching_poli
 
 **A commented key is authored, not active.** Only `schema_id`, `display_name` and
 `sections[].id` / `sections[].heading_pattern` are read today. The paused keys switch
-on one at a time, in the commit that adds the code reading them (the grader and
-checker roles). Until then no part of the app applies them, so do not expect a change
+on one at a time, in the commit that adds the code reading them (the grader role).
+Until then no part of the app applies them, so do not expect a change
 here to change grading behaviour:
 
 - **Length limits** — Section A is the only limited section; nothing enforces it yet.

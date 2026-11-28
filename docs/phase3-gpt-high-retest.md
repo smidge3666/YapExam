@@ -3,6 +3,14 @@
 **Overall: still NO-GO. Audited scheme bold anchors now pass on these samples.**
 Gate 2 has not started. No application feature or dependency changes.
 
+> **Annotated 2026-11-23 (docs/doc-map.md §2 — evidence is annotated, not rewritten).** This
+> report records the **four-role** configuration in force at this commit, including a `checker`
+> role. The dual-model cross-checking architecture was **removed** at spec **v4.18** (owner
+> decision [`handoff/decisions.md`](handoff/decisions.md) §32): grading rests on the grader role
+> alone and the role vocabulary is now three. The measurements below are unaffected — they are
+> about the **vision** model's high-thinking behaviour — but the `Checker` row is history, not a
+> current setting, and re-reading it as today's routing would mislead.
+
 ## Configuration and method
 
 Read current saved roles (all high):

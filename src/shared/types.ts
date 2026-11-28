@@ -15,8 +15,16 @@
 // Roles
 // ---------------------------------------------------------------------------
 
-/** The four worker roles (spec §20). Order is the routing table's display order. */
-export const ROLES = ["checker", "vision", "grader", "formatter"] as const;
+/**
+ * The three worker roles (spec §20). Order is the routing table's display order.
+ *
+ * `checker` was removed at v4.18 (owner decision `docs/handoff/decisions.md` §32):
+ * grading rests on the grader role alone, with no second-model audit pass. A
+ * settings or subject file written before that change may still carry a
+ * `checker` entry; both stores drop unknown role keys on load rather than
+ * failing, so a stale key is ignored rather than repaired or reported.
+ */
+export const ROLES = ["vision", "grader", "formatter"] as const;
 export type Role = (typeof ROLES)[number];
 
 /** Subject answer medium (spec §7). */
