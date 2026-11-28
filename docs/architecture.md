@@ -33,11 +33,55 @@ The slot choice is authoritative. Phase 2 left pairing `unknown`; Phase 3 derive
 
 ## Providers, schemas and shell
 
-The explorer and PDF imports work with zero providers. The Settings gear opens Appearance, Providers and Models; Recent sessions is a placeholder, not a history store. App language is separate from the subject's BM/DLP medium.
+The explorer and PDF imports work with zero providers. The Settings gear opens Appearance,
+Providers, Models and Schemas. The sidebar lists sessions directly (search filters them); it is
+the only session navigation, because a second subject tree under the same list read as a
+duplicate. App language is separate from the subject's BM/DLP medium.
+
+The shell's visual reference is the Learn Harness sidebar: flat `#141414` surfaces, hairline
+dividers, mono small-caps labels and a single raised row for the selection. The palette lives in
+`src/app/renderer/ui/palette.ts` (mirrored by the `:root` custom properties in `styles.css`); the
+default is greyscale, and the `Neutral`/`Sage`/`Clay` presets keep the geometry and change the hue.
 
 Providers and models have no hardcoded defaults. Main discovers OpenAI-compatible models via `/models` (15 s timeout, no redirects); manual IDs can be configured without discovery. Treat missing metadata as unknown and do not log raw provider bodies. Provider summaries expose `hasKey`, not stored secrets. A blank update (`apiKey: null`) keeps the existing key. Electron's async `safeStorage` is used; Linux `basic_text` is flagged as weak. Model and thinking settings are separate; runtime routing uses the **subject override → global assignment → unassigned** rule. **Use global** clears the override. For Vision, warn if discovery reports no image input; unknown capability is allowed. See spec §20 and contract §14 for current routing and thinking details.
 
 Schemas are Markdown with YAML frontmatter and a prose body. User files under `userData/schemas/` take precedence over bundled `resources/schemas/`. Phase 1 merely listed names; Phase 3 parses the analysis fields and matches heading patterns line by line, without hardcoded sections. Schema errors block Analyze, not local CRUD. For the implemented subset and re-tagging, see contract §§15 and 16k; for the future full rubric format, see spec §16.
+
+### Schema files: read, edit, save
+
+The Settings → Schemas tab is a file list, not a form. It lists every `*.md` directly inside the
+two schema directories (never a subdirectory, never a non-`.md` file) and shows, per row, the file
+name, the `display_name` from its frontmatter, and whether it is **bundled** or **yours**. `Show
+text` / `Hide text` expands an inline editor over the raw file. It is the Learn Harness
+prompt-segment pattern: one editor open at a time, `Save` enabled only when the draft differs from
+the copy on disk, a quiet inline confirmation next to the action, no file paths in the status.
+
+- `schema:list` returns `SchemaRef[]` (**read from disk, not from the bootstrap snapshot**, so a save
+  shows up immediately). `schema:read` returns the file's exact text. `schema:write` creates or
+  replaces. `schema:delete` removes.
+- **Bundled files are never written.** Saving a bundled schema writes your copy to
+  `userData/schemas/<stem>.md`, which then shadows the bundled file of the same stem; the row
+  flips to *yours* and `Delete` becomes available, which returns the bundled file.
+- An id is a file stem, validated against `^[a-z0-9][a-z0-9._-]*$i` on read, write and delete, so a
+  request can never walk out of the schema directory. Files are capped at 512 KiB.
+- Reads and writes are atomic (temporary file then rename). A change reaches the **next page
+  analysed**, because `loadSchema` re-reads the file per call (contract §16e/§16k); pages already
+  analysed keep their tag until retagged.
+
+The five bundled schemas (`spm-science`, `spm-sejarah`, `stpm-science`, `a-level-science`,
+`generic-keyword`) are written to be read and edited by a person: an English title, the frontmatter,
+then prose that explains the fields, how heading matching works, what is parked, and what the file
+deliberately does not decide.
+
+**Two states in the header.** *Active* keys are read by the parser today — `schema_id`,
+`display_name`, `sections[].id`, `sections[].heading_pattern`. *Parked* keys are the grading rules
+the spec puts in this file (per-section `length_limit`/`matching`, `language`,
+`matching_policy`, `diagram_policy`, `judge`, `regions`, `levels`, `mediums`) written with a `#` in
+front: authored, carried by nothing, applied by nothing, uncommented in the commit that adds its
+reader. They are never deleted, and no UI may claim a parked rule is in force.
+
+`generic-keyword` declares `sections: []` on purpose: with no headings, every page is tagged
+`unspecified` — the honest tag, not a failure.
 
 ## PDF viewer
 

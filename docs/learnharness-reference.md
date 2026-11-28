@@ -26,6 +26,18 @@ Inspected revision: `af2e5437f20691019f97d63686d83762f5e13d00`.
   deliverable is a teaching brief, **not** exact formatting-anchor transcription;
   its selective reading strategy cannot substitute for full per-page scheme
   initialization in SPM. Native canvas is not automatically approved for SPM.
+- `components/sidebar.tsx` (shell, not agent): the sidebar the SPM shell was restyled
+  from — session rows (title over a mono meta line), a `SESSIONS` heading with a
+  search field, and a three-segment kind filter. SPM adopted the layout, type ramp
+  and palette but **dropped the kind filter** (decisions §31.2) because only one kind
+  of session exists, and **reserved** the Practice row instead of building it.
+- `components/settings/agent-section.tsx` (`segmentRow`, `saveSegment`,
+  `deleteSegment`): the prompt-segment editor pattern SPM's Settings → Schemas copies
+  — one editor open at a time, a read-only source view opposite the editable text, a
+  `Save` that is inert until the draft differs from disk, `Delete` only where a file
+  can be deleted, and a quiet inline confirmation (never a file path in the status).
+  Its source files under `src/agent/prompts/` (a title, then plain English prose per
+  fragment) are the model for how SPM's bundled schema `.md` files are written.
 
 These are design references. Installed SPM package types and measured behavior
 remain authoritative; Learn's dependencies and security model may differ.

@@ -213,7 +213,14 @@ WORK IN THIS ORDER, STOPPING AT EACH GATE TO REPORT:
 
 RULES: no default models; no role prompts or schema rules in TypeScript; no
 magic numbers outside the config module; no weakening of security defaults;
-every CSP change documented; commit at each gate. If the spec is ambiguous,
+every CSP change documented; commit at each gate. **Owner additions
+(2026-11-23):** the shell follows the Learn Harness sidebar (sidebar with
+`SESSIONS` and a reserved `PRACTICE` row, search over the session list, no
+kind filter); Settings → Schemas is a **list of the schema `.md` files on disk
+with an inline editor**, never a dropdown; and those `.md` files are
+**human-readable English documents** — only the frontmatter keys code actually
+reads may appear in them, and the prose must explain each key, the matching
+rule and what the file does not decide. See decisions §31. If the spec is ambiguous,
 list the ambiguity and your assumption instead of guessing silently. Known
 items to report: shared-stimulus handling; in-progress icon; staleness
 behaviour; cost estimate availability; where pages are rasterised;

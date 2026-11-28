@@ -4,7 +4,7 @@
 
 **Status:** Step 0 complete · **Gate 1 PASSED** · **Gate 2 approved** · **Gate 3a passed review** · **Gate 3b-i reviewed at `105f9d9` (approve with conditions)** · **Gate 3b-ii owner-approved at `3a1cb86`** · **Gate 3c Round 2 implemented and validated at `76bc3c0`; awaiting owner approval to advance**
 **Branch:** `main`, Round 2 implementation `76bc3c0` plus close-out documentation. Reviewer files are preserved, unstaged.
-**Spec version read:** **v4.16**, including §4A.27 and decisions §§29–30.
+**Spec version read:** **v4.17**, including §4A.27 and decisions §§29–31.
 **Owner decisions of record:** [`handoff/decisions.md`](handoff/decisions.md) — all chat decisions consolidated
 **Gate 1 report:** [`phase3-gate1-report.md`](phase3-gate1-report.md)
 **Gate 2 contract:** [`phase3-contract.md`](phase3-contract.md) · report [`handoff/gate-2-report.md`](handoff/gate-2-report.md) · audits round 1 [`handoff/audit-gate-2.md`](handoff/audit-gate-2.md), round 2 [`handoff/audit-gate-2-round2.md`](handoff/audit-gate-2-round2.md)
@@ -14,12 +14,31 @@
 
 **Phase 1–2 references:** [Desktop foundations](architecture.md) and [validation and recovery](foundation-validation.md) replace the earlier separate guides. The validation guide points to the original evidence in Git. This was documentation only; no gate advanced.
 
+### Shell, sidebar and schema-file work (owner directive, 2026-11-23)
+
+Not a gate. No `src/` behaviour of the analysis pipeline changed, **0 paid model calls**.
+
+| Item | Status | Where |
+| ---- | ------ | ----- |
+| Learn Harness restyle: palette, type ramp, hairlines, control shapes (greyscale default) | ✅ built | `src/app/renderer/ui/palette.ts`, `styles.css`, `pdf-viewer.css`, `WindowChrome.tsx`, `App.tsx` |
+| Sidebar: `SESSIONS` + reserved `PRACTICE` rows, search, session list, `SETTINGS` pinned | ✅ built | `App.tsx` |
+| `TEACHING / PRACTICE / ALL` filter removed; welcome screen shows real recent sessions and subjects | ✅ built | `App.tsx` |
+| Settings → Schemas = file list + inline editor (bundled read-only, user copy shadows) | ✅ built | `App.tsx`, `schema-service.ts` |
+| `schema:read` / `schema:write` / `schema:delete` (validated ids, atomic writes, 512 KiB cap) | ✅ built | `src/shared/ipc.ts`, `ipc-handlers.ts`, `schema-service.ts` |
+| Bundled schemas rewritten as human-readable English; grading-rule keys **parked as comments**, not deleted (option 1) | ✅ built | `resources/schemas/*.md` |
+| Tests | ✅ 15 new (`schema-service.test.ts`), 15 new (`schema-files.test.ts`, incl. the parked-keys rule) | — |
+| Validation | ✅ typecheck, `npm run build` | — |
+
+Owner decisions: [`handoff/decisions.md`](handoff/decisions.md) §31. Spec: §6, §7, §16 (v4.17).
+Contract: §15.1–§15.2. Shell/schema doc: [`architecture.md`](architecture.md).
+
 ### Deferred TODOs (do not lose these)
 
 | # | Where | TODO | When |
 | - | ----- | ---- | ---- |
 | D1 | `docs/architecture.md` | The consolidated guide now distinguishes Phase 1 listing from Phase 3 analysis parsing. During Step 6, verify it against the final Phase 3 behavior and update supporting docs as planned. | Step 6 |
 | D2 | `master-spec.md` §14 (lines ~863, ~878, ~889), §20 (~line 1098), and the §23 Phase 5 row | These sections still say the grading primitive is `Judge::evaluate` with a `JudgmentRequest`. §4A.3 already records that no such export exists; the real primitive is **`classify()`** in `pi-ai@1.5.2`. **Replace `Judge::evaluate` with `classify()` in §14, §20 and §23 before Phase 5 starts** (rule 19: spec amended before the code that relies on it). §4A.3 line ~197 is *correct* — it is describing the old claim, not asserting it. | Before Phase 5 |
+| D3 | `resources/schemas/*.md` | The prose body is documentation today; nothing quotes it into a prompt, and the parked grading-rule keys have no reader. Phase 4/5 uncomments `length_limit`/`matching`, `language`, `matching_policy`, `diagram_policy`, `judge` **in the commit that adds each reader**, and wires `ParsedSchema.body` into the grader/checker prompts (spec §16). | Phase 4/5 |
 
 ### Checklist
 

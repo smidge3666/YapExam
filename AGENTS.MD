@@ -3,6 +3,9 @@
 
    ## Current task: Phase 3
 
+   Start with `docs/README.md` — it says which documents are active and which are
+   frozen evidence, and in what order they outrank each other.
+
    A new session MUST, before doing anything else, read:
 
    1. `docs/phase3-prompt.md` — the verbatim Phase 3 brief (scope, gates, rules).
