@@ -4,7 +4,22 @@ Here is the rewritten spec sheet. It switches the desktop shell to **Electron** 
 
 # SPM Harness — Master Spec Sheet
 
-**Version:** 4.16 · **Status:** Phase 3 in progress; Phase 2 awaiting owner manual gate · **Audience:** Coding agents + human owner
+**Version:** 4.17 · **Status:** Phase 3 in progress; Phase 2 awaiting owner manual gate · **Audience:** Coding agents + human owner
+**Changelog vs 4.16 (owner shell/schema directive):** The desktop shell is restyled to the
+**Learn Harness** sidebar and panel reference (surfaces, type ramp, hairlines, control shapes,
+palette sampled from the reference images): greyscale by default, the palette in one module
+(`src/app/renderer/ui/palette.ts`) mirrored by `:root` tokens, the old purple kept only as a
+preset. §7 is amended: the sidebar lists **sessions directly** under a search field, the two menu
+rows are `SESSIONS` (active) and `PRACTICE` (**reserved — a place in the menu, no action**), the
+`TEACHING / PRACTICE / ALL` filter is **removed**, and the welcome screen's placeholder skeleton is
+replaced by real recent sessions and subjects. Settings gains a **Schemas** tab that is a list of the
+`.md` files on disk with an inline editor (the Learn Harness prompt-segment pattern), replacing the
+per-subject schema dropdown; `schema:read`/`schema:write`/`schema:delete` are added. §16's schema
+format is narrowed to what code reads: only `schema_id`, `display_name` and
+`sections[].id`/`heading_pattern` remain in frontmatter, and the bundled schemas are rewritten as
+**human-readable English documentation** (§6). Unread schema keys are removed rather than left
+misleading. Owner decisions: `docs/handoff/decisions.md` §31.
+
 **Changelog vs 2.0:** Desktop shell changed from Tauri to Electron; Pi Durable adopted as the durable execution base; orchestrator reframed as a Pi Durable Harness configuration; voice path aligned to `pi-listen` (Deepgram); grading aligned to Pi's native Judge API; explicit pinning policy for the experimental Pi Durable API.
 **Changelog vs 3.0:** §4A added — package facts verified against `@earendil-works/pi-durable@1.5.2` during the Phase 1 spike, with every spec/package conflict recorded and the spec amended to match. Affected: §4 (storage + grading rows), §8 (Electron import note), §14 (Judge API), §20 (secret storage), §22 (rules 6 and 18). Recovery evidence is now consolidated in [Phase 1–2 validation](docs/foundation-validation.md#pi-durable-recovery).
 **Changelog vs 3.1:** Phase 1 shell revised to a pure file explorer. Subjects/sessions are writable local folders without providers; Providers moved behind the sidebar Settings gear; product name changed to SPM Harness; decorative gradient removed in favor of editable appearance tokens. Settings now keeps one persistent navigation bar for Appearance, Providers, and Models; Team is not included. Thinking configuration is model-specific, with reported or custom modes.
@@ -236,7 +251,7 @@ The app is bilingual (Malay / English UI). **All grading rules, schemas, section
 **Explicitly out of scope (v1)**
 - Paper 1 (objective), Paper 3 (practical).
 - Roman-numeral sub-parts (i, ii, iii) as separate answer units — grouped under their parent (a/b/c).
-- **Hardcoded length penalties anywhere in code.** Length policy is read from the schema `.md` file. Default SPM schema states that only Bahagian A carries limits; Bahagian B, C, and other sections do not.
+- **Hardcoded length penalties anywhere in code.** Length policy is read from the schema `.md` file. Default SPM schema states that only Bahagian A carries limits; Bahagian B, C, and other sections do not. **(v4.17: the length-policy key is authored in each schema but parked as a comment until the grader exists — see §16 "One position on the schema format".)**
 - Synchronisation between the scheme side panel and the current question (removed in 3.6; the two viewers remain independent).
 - Disagreement logging backend / analytics.
 - Retention policy (trial papers only; local storage).
@@ -955,6 +970,16 @@ or an unproven set of children.
 
 Every rule that could vary by exam board, subject, or level lives in a `.md` file under `/schemas/`. Code that reads these files is a **generic interpreter** — it does not know what "Bahagian A" is, only that the schema defines a section named `A` with certain policies.
 
+**The bundled schemas are documents for a person.** Each one opens with a title, then the YAML
+frontmatter, then plain English prose explaining every field, how heading matching works, and what
+the file deliberately does not decide. They are edited by hand in Settings → Schemas (a file list
+with an inline editor, not a form), so a key that no code reads must not be left in them: the
+frontmatter carries only `schema_id`, `display_name`, `sections[].id` and
+`sections[].heading_pattern`. Policies that phase 4+ will read are added back when they gain a
+reader. A schema that declares no sections (`generic-keyword`) is legitimate: every page is then
+tagged `unspecified`. User copies live in `<userData>/schemas/` and shadow a bundled file of the
+same stem; bundled files are never written.
+
 ---
 
 ## 7. File Explorer & Session Model
@@ -973,11 +998,11 @@ the drag region (`-webkit-app-region: drag`); every interactive control inside i
 `no-drag` so buttons remain clickable. macOS control ordering and glyphs are used on every platform
 for now; per-platform chrome is a later refinement, not an unimplemented stub.
 
-**Welcome screen (v3.8):** the launch view is a welcome home screen, not the explorer. It carries an
-eyebrow, a short purpose line, a **Recent sessions** section, and a Subjects list that opens the
-explorer for that subject. The recent-sessions list is an explicit placeholder: no recent-session
-data is recorded in Phase 2, so the section renders three dimmed slots and the note "Sessions you
-open will be listed here." Nothing is fabricated and no new IPC or storage is added for it. The
+**Welcome screen (v4.17):** the launch view is a welcome home screen, not the explorer. It carries an
+eyebrow, a short purpose line, a **Recent sessions** section listing the newest five real sessions
+(title over `date · subject`, opening the paper) and a **Subjects** list with each subject's session
+count. Empty states say what to do next and offer the action. The v3.8 dimmed-slot placeholder is
+gone: real session data has been stored since Phase 3, so fabricated slots would be a lie. The
 product name in the window chrome returns to this screen from anywhere in the shell.
 
 **Tree interaction (v3.9):** each subject folder row carries three distinct affordances: the
@@ -987,24 +1012,38 @@ folder. Session rows select a session. Clicking a folder name therefore leaves t
 when a different subject is chosen, which is the owner's stated preference (v3.8 reversed the v3.7
 inert-name rule).
 
-**Left panel (persistent):** the application is a file explorer, not a workspace navigation menu.
-It shows only the Subjects tree. Providers, appearance, team, and future administrative sections
-live behind the gear icon at the bottom of the sidebar, outside the file explorer.
+**Left panel (persistent, v4.17):** the sidebar is the app's single navigation surface. From the
+top: the `SESSIONS` menu row (opens the explorer), the reserved `PRACTICE` row, a `SESSIONS` label
+with the search field, then the session list itself, and `SETTINGS` pinned at the bottom above a
+hairline. Sessions read as a title over a quiet `date · subject` line and are listed newest first;
+search filters them by session or subject name. Subjects are chosen from the welcome screen or by
+opening one of their sessions — there is no second subject tree, because two navigation surfaces
+over the same data read as a duplicate.
+
+`PRACTICE` keeps a place in the menu and does nothing: it is reserved for a later phase, and an
+inert row is the honest form of "not built yet". The former `TEACHING / PRACTICE / ALL` filter is
+**removed** — it only distinguished two kinds of session when one kind exists. The subjects tree
+shown below is the on-disk layout, not a second sidebar widget.
 
 ```
-Subjects/                         ← sidebar heading + tree
-  Biology (SPM)/                  ← subject folder
-    Sessions/                      ← child folder
-      2023 Trial Paper 2/          ← session folder
+[SESSIONS]                        ← menu row, opens the explorer
+[PRACTICE]                        ← reserved, inert
+SESSIONS          [search…]       ← list heading + filter
+  2024 SPM Paper 2                ← session row (newest first)
+  2026-11-04 · Biology
+  2023 Trial Paper 2
+  2026-10-30 · Biology
+...
+[⚙ SETTINGS]                      ← bottom of sidebar
+
+Subjects/                         ← on disk
+  Biology (SPM)/
+    Sessions/
+      2023 Trial Paper 2/
         question.pdf
         scheme.pdf
         responses/   ← per-question transcripts + grades (Pi Durable Documents)
         agent-log.jsonl
-  Chemistry (STPM)/
-    Sessions/
-      ...
-
-[⚙ Settings]                     ← bottom of sidebar
 ```
 
 The product name shown in the shell is **SPM Harness**. Do not show the old
@@ -1013,7 +1052,8 @@ The product name shown in the shell is **SPM Harness**. Do not show the old
 
 **Subject-level settings:**
 - Medium: **BM** or **DLP (English)**.
-- Active schema selection (any `.md` file in `/schemas/`).
+- Active schema selection (any `.md` file in `/schemas/`), made on the subject itself. The
+  chooseable list is the same set of files Settings → Schemas lists and edits.
 - Per-role model + thinking level. Thinking levels are **mapped per provider**: each provider carries a `thinkingLevelMap` from the app's level names to that provider's own values, and a role's level resolves through the map of the provider its model belongs to (§20).
 
 **Session creation:** the user creates a session from the selected subject folder and imports **two PDFs through two separate, explicit slots** — one for the question paper, one for the answer scheme. The user chooses which file goes in which slot; the app never infers the assignment from filenames. The main process copies each chosen file into the session folder. A single "choose both" picker is not offered, because a user who picks the scheme first would silently get the wrong file in the wrong slot.
@@ -1254,59 +1294,75 @@ The model returns **probabilities**, not a hard verdict. Score answers contain t
 
 ## 16. Grading Schemas — Fully Modular
 
-Schemas are **plain Markdown files** in `/harness/schemas/`. The user selects one per subject, and can create/edit their own in `/schemas/custom/`.
+Schemas are **plain Markdown files** in `/harness/schemas/`. The user selects one per subject, and can create, edit and delete their own in Settings → Schemas.
 
-**A schema `.md` file must define (machine-readable YAML frontmatter + prose body):**
+**One position on the schema format (v4.17).** The schema file **is** the grading-rule file —
+that is this spec's design in §1, §2, §18 (length and language policy), §19 (keyword-exact) and
+§22 rule 11, and it has not changed. What Phase 3 implements is a subset: today the code reads
+only the **section mapping**. The remaining rules are **authored in the same file, commented
+out**, and switch on one at a time in the commit that adds the code reading them.
 
-```yaml
+| State | Keys | Meaning |
+|---|---|---|
+| **Active** | `schema_id`, `display_name`, `sections[].id`, `sections[].heading_pattern` | Read by the app now. |
+| **Parked** (`#`-prefixed) | per-section `length_limit`, `matching`; `language`, `matching_policy`, `diagram_policy`, `judge`; `regions`, `levels`, `mediums` | Written down, carried by nobody, applied by nothing. Uncommented when their reader lands. |
+
+A parked key is not a lie and not a promise: it is the rule kept in the place the spec says it
+belongs, with a `#` that keeps it inert until something reads it. It is never deleted, because
+deleting it would lose the authored policy and leave the format undocumented in its own file.
+
+```markdown
 ---
 schema_id: spm-science
 display_name: "SPM Science (Paper 2)"
-regions: ["MY"]
-levels: ["SPM"]
-mediums: ["BM", "DLP"]
 sections:
   - id: A
-    heading_pattern: "Bahagian A"
-    length_limit: "per_scheme"
-    matching: "keyword_exact_or_near"
+    heading_pattern: ["Bahagian A", "Section A"]
+    # length_limit: "per_scheme"        ← parked: no reader yet
+    # matching: "keyword_exact_or_near" ← parked: no reader yet
   - id: B
-    heading_pattern: "Bahagian B"
-    length_limit: none
-    matching: "keyword_exact_or_near"
-  - id: C
-    heading_pattern: "Bahagian C"
-    length_limit: none
-    matching: "keyword_exact_or_near"
-language:
-  bm_always_allowed: true
-  technical_terms_exempt: true
-  dlp_accepts_bm_and_en: true
-matching_policy:
-  bold_underline: required_near_exact
-  synonyms: no_mark
-  alternatives: as_listed_in_scheme
-diagram_policy:
-  placeholder_behaviour: grader_requests_image
-judge:
-  state_is_formatted_answer: true
-  question_type_per_criterion: "score"  # or "bool" / "choice"
+    heading_pattern: ["Bahagian B", "Section B"]
+    # length_limit: none
+    # matching: "keyword_exact_or_near"
+
+# Grading rules are authored here and switch on with the code that reads them.
+# language:
+#   bm_always_allowed: true
+#   technical_terms_exempt: true
+#   dlp_accepts_bm_and_en: true
+# matching_policy:
+#   bold_underline: required_near_exact
+#   synonyms: no_mark
+#   alternatives: as_listed_in_scheme
 ---
-# SPM Science Grading Rules
-(prose describing nuance, examples, edge cases — quoted into the grader/checker prompts)
+
+# SPM Science (Paper 2)
+
+Why this schema exists, what each field means, how heading matching works
+(case-insensitive, whitespace-collapsed, line by line, whole line only), how to add
+or remove a section, what is parked and what the file does not decide.
 ```
 
+The prose body is documentation today; phase 4/5 quotes it into the grader/checker prompts.
+`ParsedSchema.body` is already carried for that (deferred TODO D3).
+
+**Editing.** Settings → Schemas lists the `.md` files on disk and edits them in place, one editor
+open at a time, with `Save` enabled only when the draft differs from the file (the Learn Harness
+prompt-segment pattern). Bundled files are read-only: saving one writes the user's copy to
+`<userData>/schemas/<stem>.md`, which shadows the bundled file; deleting the copy restores it. Ids
+are validated file stems, so an edit can never escape the schema directory.
+
 **Provided schemas (editable by user):**
-- `spm-science.md` — SPM science stream, BM or DLP.
-- `spm-sejarah.md` — SPM Sejarah.
+- `spm-science.md` — SPM science stream (Bahagian A/B/C), BM or DLP.
+- `spm-sejarah.md` — SPM Sejarah, Bahagian A/B only (papers print no C).
 - `stpm-science.md` — example for STPM.
 - `a-level-science.md` — example for A-Levels.
-- `generic-keyword.md` — fallback; user-supplied rubric is the only source of truth.
+- `generic-keyword.md` — fallback; declares no sections, so every page is `unspecified`.
 
 **Rules for coding agents:**
-- Code **reads** the YAML frontmatter and **quotes** the prose body into the grader/checker prompts.
+- Code **reads** the frontmatter keys above. The prose body is documentation today; phase 4 quotes it into the grader/checker prompts.
 - Code **never** hardcodes the word "Bahagian A", never hardcodes a length policy, never hardcodes "SPM" behaviour. If the active schema has no such concept, the app simply does not apply it.
-- Editing a schema `.md` changes grading behaviour on the next invocation — no rebuild required.
+- Editing a schema `.md` changes grading behaviour on the next invocation — no rebuild required. A schema that fails to parse blocks analysis visibly; it never silently falls back.
 
 ---
 

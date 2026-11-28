@@ -1283,3 +1283,67 @@ covered question scope and choice rules are known and like-for-like. If choice r
 return `not_comparable` with an explicit `choice_rules_unknown` reason. Gate 3c does not infer or
 detect choice rules; the total must never be called verified or mismatch merely because a caller
 passed `false` for an unknown condition.
+
+## 31. Shell restyle, sidebar model and schema-file editing (owner, 2026-11-23)
+
+### 31.1 The Learn Harness sidebar is the visual reference
+
+**Decision.** Match the Learn Harness desktop sidebar and panel geometry — surfaces, type ramp,
+dividers, control shapes, sampling the reference images pixel by pixel — and copy its palette. No
+accent hue ships by default; the reference is greyscale. The palette lives in one module
+(`src/app/renderer/ui/palette.ts`) with `styles.css` mirroring the same hex values; the old purple
+theme survives only as the `Neutral` preset, and `Sage`/`Clay` change hue without changing geometry.
+
+### 31.2 `Practice` is reserved, and the session-kind filter is gone
+
+**Decision.** The Practice menu row keeps its place in the sidebar but is inert — there is no
+practice feature to open, and inventing one would be scaffolding a later phase. The three-way
+`TEACHING / PRACTICE / ALL` filter is **removed**: it existed only to separate two kinds of session
+when only one kind exists, so the "All" segment and the slider were noise. Sessions are listed
+directly under `SESSIONS` with the search field, because one navigation surface is clearer than a
+session list plus a duplicate subject tree.
+
+**Correction to an earlier instruction.** The owner first asked for the menu button to read
+`TEACHING`; on seeing it, asked for `SESSIONS` instead. `SESSIONS` is the label shipped.
+
+### 31.3 Schema files are read and edited as files, not configured through a form
+
+**Decision.** Settings → Schemas is a **list of the `.md` files on disk**, each expandable into a
+raw text editor, following the Learn Harness prompt-segment editor (`agent-section.tsx`,
+`segmentRow`): one editor open at a time, `Save` only when the draft differs from disk, a quiet
+inline confirmation, `Delete` only where a file can be deleted.
+
+**Rejected.** A per-subject dropdown of schema names. It hid the files, forced a subject row even
+when no subject was relevant, and could not express "edit this file".
+
+**Consequences.** `schema:read`, `schema:write`, `schema:delete` join `schema:list` (main-owned,
+validated ids, atomic writes, 512 KiB cap). Bundled files are never written — saving writes the
+user's copy under `userData/schemas/`, which shadows the bundled file of the same stem, and
+`Delete` returns the bundled one. The list is re-read from disk after every write rather than
+taken from the bootstrap snapshot.
+
+### 31.4 Schema files are human-readable English
+
+**Decision.** The bundled schemas must read like the Learn Harness prompt fragments: an English
+title, the frontmatter, then prose explaining what each field means, how heading matching works,
+and what the file deliberately does not decide. They are edited by hand; a machine-only block with
+explanatory keys that nothing reads is a trap.
+
+**Position on the grading rules (owner, chosen after this round's first attempt was rejected).**
+The schema file **is** the grading-rule file — spec §§1, 2, 16, 18, 19, 22 (rule 11) and 24 (rule 3)
+say so and that stands. Phase 3 implements only the section mapping, so the remaining rules are
+**authored in the same header, commented out** (option 1): kept in the file the spec puts them in,
+inert because nothing reads them, and uncommented one at a time in the commit that adds its reader.
+
+*Rejected:* deleting the unread keys (this round's first attempt) — it lost the authored policy and
+made the files claim the schema is only a heading table. *Rejected:* leaving them live but inert —
+that reads to a person editing the file as a rule the app applies.
+
+**Consequences.** Active keys: `schema_id`, `display_name`, `sections[].id`,
+`sections[].heading_pattern`. Parked with `#`: per-section `length_limit`/`matching`, `language`,
+`matching_policy`, `diagram_policy`, `judge`, `regions`, `levels`, `mediums`. No UI may present a
+parked rule as applied. `a-level-science`, `stpm-science` and `generic-keyword` were empty files and
+now carry a usable starting schema (`generic-keyword` declares `sections: []` on purpose). A test
+holds the shipped files to this contract (`src/app/main/schema-files.test.ts`): the whole vocabulary
+is parked in every file, and no parked key may appear uncommented. Recorded in
+`docs/phase3-contract.md` §15 and spec §16 "One position on the schema format".

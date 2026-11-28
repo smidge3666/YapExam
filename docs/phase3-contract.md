@@ -1004,9 +1004,23 @@ export type RoleOverride =
 
 ## 15. Schema parser interface
 
+**Scope: what the files carry vs what Phase 3 reads.** The schema file is the app's grading-rule
+file (spec §1, §2, §16, §18, §19, §22 rule 11). Phase 3 implements the **section mapping** and
+nothing else; the remaining rules are authored in the same header, **commented out**, and each is
+uncommented in the commit that adds the code reading it.
+
+| State | Keys | Reader today |
+|---|---|---|
+| **Active** | `schema_id`, `display_name`, `sections[].id`, `sections[].heading_pattern` | `schema-parser.ts` |
+| **Parked** (`#`) | per-section `length_limit`, `matching`; `language`, `matching_policy`, `diagram_policy`, `judge`; `regions`, `levels`, `mediums` | none |
+
+Parked keys are **not** dead text and are never deleted: they are the authored policy, kept where
+the spec says it lives, with a `#` that keeps them inert. Uncommenting one before its reader
+exists changes nothing — it is carried and ignored. `schema-files.test.ts` pins the rule: every
+bundled schema parks the whole vocabulary, and no parked key may appear uncommented.
+
 Zero hardcoded section names. `heading_pattern` is `string | string[]`, matched
 **line-wise**, case-insensitive, whitespace-collapsed (owner §2).
-
 **Owner decision §21.3 (this gate): the public boundary is this result union.** A typed
 throw may exist inside the module; it must not be the way a caller learns that a user's
 schema file is broken.
@@ -1054,6 +1068,58 @@ export function matchSectionHeading(heading: string, schema: ParsedSchema): Sect
 **Non-SPM proof (Step 3):** a `part-i-ii.md` test fixture with
 `heading_pattern: ["Part I", "Part II"]` and no SPM concepts, asserted to parse and
 to tag pages correctly.
+
+### 15.1 Schema files are editable documents (v4.17 amendment)
+
+Section names and structure above are unchanged. Two things about the *files* changed:
+
+1. **Live keys are the read ones; the rest are parked, not deleted.** `schema_id`,
+   `display_name`, `sections[].id`, `sections[].heading_pattern` are active. The policy
+   vocabulary (`regions`, `levels`, `mediums`, per-section `length_limit`/`matching`,
+   `language`, `matching_policy`, `diagram_policy`, `judge`) stays in each file **with a
+   `#` in front of it** (v4.17, option 1): the authored rule is kept where the spec says
+   it lives, and nothing claims it is applied. `SchemaSection.raw` carries whatever a
+   section declares, so a policy reader needs no interface change.
+2. **The body is written for a person.** Each bundled schema is a short English
+   document — what the file is, what each header key means, how line-wise heading
+   matching actually behaves, how to add or remove a section, what the file does not
+   decide — following the Learn Harness prompt fragments. `generic-keyword.md`
+   declares `sections: []` on purpose, which is also the honest shape for a paper with
+   no printed headings: every page tags `unspecified`.
+
+`schema-files.test.ts` holds the shipped files to that contract (non-empty, English
+prose, frontmatter keys limited to the three above, ids match file names, the declared
+section lists unchanged for `spm-science` A/B/C and `spm-sejarah` A/B).
+
+### 15.2 Editing schemas in the app
+
+Settings → Schemas is a **file list with an inline editor**, not a form (the Learn
+Harness prompt-segment pattern: one editor open at a time, `Save` only when the draft
+differs from disk, inline confirmation, `Delete` only where it is legal).
+
+```
+schema:list   → readonly SchemaRef[]   (read from disk, not from the bootstrap snapshot)
+schema:read   → string                 (exact file text)
+schema:write  → SchemaRef              (create or replace; always a user file)
+schema:delete → void                   (user file only; bundled is refused)
+```
+
+Main-side rules, in `schema-service.ts`:
+
+* Ids are file stems matching `^[a-z0-9][a-z0-9._-]*$i`, validated on read, write and
+  delete — a request cannot walk out of the schema directory.
+* Only direct `*.md` children of either directory are listed; a subdirectory or a
+  non-`.md` file can never become a schema.
+* Bundled files are never written. `schema:write` always lands in
+  `<userData>/schemas/<stem>.md`, which shadows the bundled file of the same stem
+  (`loadSchema` already prefers the user copy — contract §16e).
+* `schema:delete` refuses a bundled schema (`E_INVALID`): there would be nothing left
+  to fall back to, and "restore the shipped file" is what deleting the user copy does.
+* 512 KiB cap on both read and write; writes are temp-file + rename.
+* Errors surface as toasts and log lines like every other channel (rule 14).
+
+A saved edit reaches the **next page analysed**: `loadSchema` re-reads the file per
+call. Pages already analysed keep their tag until retagged (§16k).
 
 ---
 
