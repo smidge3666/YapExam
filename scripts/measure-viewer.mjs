@@ -138,7 +138,13 @@ try {
     socket.send(JSON.stringify({ id: messageId, method, params }));
   });
   const evaluate = async (expression) => {
-    const result = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+    // A hung renderer must fail the run with a number, not hang the harness.
+    // Before this bound, one unanswered Runtime.evaluate left the script at an
+    // unsettled top-level await and printed no report at all.
+    const result = await Promise.race([
+      send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }),
+      new Promise((_, reject) => setTimeout(() => reject(new Error("Runtime.evaluate timed out after 180 s")), 180_000)),
+    ]);
     if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? "evaluation failed");
     return result.result?.value;
   };
@@ -152,11 +158,9 @@ try {
   const opened = await evaluate(`(async () => {
     const started = performance.now();
     const click = (text, filter) => [...document.querySelectorAll("button")].find((button) => (button.textContent?.includes(text) || button.getAttribute("aria-label")?.includes(text)) && (!filter || filter(button)));
-    click("Measure", (button) => button.className.includes("tree-toggle"))?.click();
-    await new Promise((resolve) => setTimeout(resolve, 250));
-    click("Sessions")?.click();
-    await new Promise((resolve) => setTimeout(resolve, 250));
-    click("Measure", (button) => button.className.includes("session-row"))?.click();
+    const entry = document.querySelector(".session-entry");
+    if (!entry) return { error: "no .session-entry in the shell", buttons: document.querySelectorAll("button").length };
+    entry.click();
     const deadline = started + 20000;
     let firstPageMs = null;
     while (performance.now() < deadline) {
@@ -328,18 +332,43 @@ try {
   // --- leak test: open/close 20 times ----------------------------------
   const baselineTargets = (await send("Target.getTargets")).targetInfos.filter((target) => target.type === "worker").length;
   const baselineMemory = await rendererWorkingSet();
-  const leak = await evaluate(`(async () => {
-    const click = (text, filter) => [...document.querySelectorAll("button")].find((button) => (button.textContent?.includes(text) || button.getAttribute("aria-label")?.includes(text)) && (!filter || filter(button)));
-    const settle = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-    for (let index = 0; index < 20; index++) {
-      click("Measure", (button) => button.className.includes("session-row"))?.click();
-      await settle(180);
-      click("Close")?.click();
-      await settle(120);
-    }
-    await settle(600);
-    return { cycles: 20 };
-  })()`);
+  // The leak loop is driven from Node in small bounded steps, not one long
+  // in-page script. A single 20-cycle evaluate left the whole harness at an
+  // unsettled top-level await when the renderer was busy (the script then
+  // printed NO report at all), and it reported only one aggregate cycle count.
+  // Separate steps give per-cycle data and let one slow cycle fail visibly.
+  const leakCycles = [];
+  for (let cycle = 1; cycle <= 20; cycle++) {
+    const opened = await evaluate(`(async () => {
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const entry = document.querySelector(".session-entry");
+      if (!entry) return { error: "no session entry" };
+      entry.click();
+      await sleep(1200);
+      const scroll = document.querySelector(".pdf-scroll");
+      return {
+        pages: document.querySelectorAll(".pdf-page").length,
+        canvases: document.querySelectorAll(".pdf-page canvas").length,
+        scrollWidth: scroll ? Math.round(scroll.getBoundingClientRect().width) : 0,
+        scrollHeight: scroll ? Math.round(scroll.getBoundingClientRect().height) : 0,
+      };
+    })()`).catch((error) => ({ error: String(error) }));
+    const closed = await evaluate(`(async () => {
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const button = [...document.querySelectorAll("button")].find((item) => (item.textContent || "").includes("Close"));
+      if (!button) return { error: "no Close control" };
+      button.click();
+      await sleep(400);
+      return {
+        viewers: document.querySelectorAll(".pdf-viewer").length,
+        pages: document.querySelectorAll(".pdf-page").length,
+        canvases: document.querySelectorAll("canvas").length,
+      };
+    })()`).catch((error) => ({ error: String(error) }));
+    leakCycles.push({ cycle, opened, closed });
+  }
+  const leak = { cycles: leakCycles.length };
+  report.leakCycles = leakCycles;
   await sleep(800);
   report.leak = {
     ...leak,

@@ -73,6 +73,50 @@ let processLog = "";
 electron.stdout.on("data", (data) => { processLog += data; });
 electron.stderr.on("data", (data) => { processLog += data; });
 
+/**
+ * Open one session through the CURRENT shell (v4.17 sidebar).
+ *
+ * The old tree toggle and `.session-row` no longer exist: sessions now render as
+ * `.session-entry` in one sidebar list, so a session is opened by its visible
+ * name. Returning a reason instead of silently doing nothing keeps a missing
+ * entry visible as a failed check rather than a mysterious timeout.
+ */
+const openSessionByName = (name) => `(async () => {
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const find = () => [...document.querySelectorAll(".session-entry")].find((node) => node.textContent?.includes(${JSON.stringify(name)}));
+  // The list loads asynchronously from the subject list, so WAIT for the entry
+  // instead of assuming it is present on the first frame. Clicking too early
+  // silently did nothing and the failure then looked like a render timeout.
+  const deadline = performance.now() + 15000;
+  let entry = find();
+  while (!entry && performance.now() < deadline) { await sleep(100); entry = find(); }
+  if (!entry) {
+    return { error: "session entry not found after 15 s: " + ${JSON.stringify(name)}, entries: [...document.querySelectorAll(".session-entry")].map((node) => node.textContent?.trim()) };
+  }
+  entry.click();
+  await sleep(300);
+  return { clicked: true };
+})()`;
+
+/**
+ * Poll until a path is gone, with a bound.
+ *
+ * A fixed sleep made this check flaky in the wrong direction: deletion is
+ * correct but involves closing the session Harness and refreshing the subject
+ * list, which can exceed any single guessed delay. Polling asserts the outcome
+ * ("the folder is removed") instead of asserting that it happens within one
+ * arbitrary number of milliseconds.
+ */
+async function waitForRemoval(path, timeoutMs = 10_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const present = await access(path).then(() => true).catch(() => false);
+    if (!present) return true;
+    await sleep(150);
+  }
+  return false;
+}
+
 const results = [];
 const check = (name, pass, detail = "") => {
   results.push({ name, pass: Boolean(pass) });
@@ -131,12 +175,9 @@ try {
 
   // --- Gate 1: real worker, local assets, page render ---------------------
   const workersBefore = await workerCount();
+  const openerResult = await evaluate(openSessionByName("Set 1"));
   const opened = await evaluate(`(async () => {
     const started = performance.now();
-    const click = (text, filter) => [...document.querySelectorAll("button")].find((button) => (button.textContent?.includes(text) || button.getAttribute("aria-label")?.includes(text)) && (!filter || filter(button)));
-    click("Paper", (button) => button.className.includes("tree-toggle"))?.click();
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    click("Set 1", (button) => button.className.includes("session-row"))?.click();
     const deadline = started + 20000;
     let painted = 0;
     let canvas = null;
@@ -150,6 +191,7 @@ try {
       }
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
+    const scroll = document.querySelector(".pdf-scroll");
     return {
       firstPageMs: Math.round(performance.now() - started),
       canvas: Boolean(canvas),
@@ -157,12 +199,22 @@ try {
       height: canvas?.height ?? 0,
       painted,
       pages: document.querySelectorAll(".pdf-page").length,
+      diag: {
+        viewer: Boolean(document.querySelector(".pdf-viewer")),
+        scrollW: scroll ? Math.round(scroll.getBoundingClientRect().width) : null,
+        scrollH: scroll ? Math.round(scroll.getBoundingClientRect().height) : null,
+        canvasCount: document.querySelectorAll(".pdf-scroll canvas").length,
+        mainW: Math.round(document.querySelector(".main-content")?.getBoundingClientRect().width ?? -1),
+        shellCols: getComputedStyle(document.querySelector(".app-shell")).gridTemplateColumns,
+        innerW: window.innerWidth,
+      },
     };
   })()`);
   const workersAfter = await workerCount();
 
+  check("session entry is reachable in the shell", !openerResult?.error, openerResult?.error ?? "clicked");
   check("session click mounts the viewer", opened.canvas);
-  check("page 1 renders real ink", opened.painted > 5, `${opened.width}x${opened.height}, first page ${opened.firstPageMs} ms, ${opened.pages} pages`);
+  check("page 1 renders real ink", opened.painted > 5, `${opened.width}x${opened.height}, first page ${opened.firstPageMs} ms, ${opened.pages} pages, diag ${JSON.stringify(opened.diag)}`);
   check("PDF.js worker is a real worker target", workersBefore === 0 && workersAfter === 1, `${workersBefore} before, ${workersAfter} after`);
 
   const assets = await evaluate(`(async () => {
@@ -194,19 +246,21 @@ try {
   check("question:// answers HTTP Range", range.status === 206 && range.acceptRanges === "bytes", `${range.contentRange}`);
 
   // --- Gate 4: deletion order and error taxonomy -------------------------
-  const clickSession = (subject, session) => evaluate(`(async () => {
-    const click = (text, filter) => [...document.querySelectorAll("button")].find((button) => (button.textContent?.includes(text) || button.getAttribute("aria-label")?.includes(text)) && (!filter || filter(button)));
-    click(${JSON.stringify(subject)}, (button) => button.className.includes("tree-toggle"))?.click();
-    await new Promise((resolve) => setTimeout(resolve, 250));
-    click(${JSON.stringify(session)}, (button) => button.className.includes("session-row"))?.click();
-    await new Promise((resolve) => setTimeout(resolve, 1600));
-    return { viewer: Boolean(document.querySelector(".pdf-viewer")), toasts: [...document.querySelectorAll(".toast")].map((item) => item.textContent) };
-  })()`);
+  const clickSession = async (subject, session) => {
+    const opened = await evaluate(openSessionByName(session));
+    await sleep(1600);
+    const state = await evaluate(`({ viewer: Boolean(document.querySelector(".pdf-viewer")), toasts: [...document.querySelectorAll(".toast")].map((item) => item.textContent) })`);
+    return { ...opened, ...state };
+  };
 
   await clickSession("Deletable", "Delete me");
   await evaluate(`(async () => { [...document.querySelectorAll("button")].find((button) => button.textContent?.includes("Delete session"))?.click(); await new Promise((resolve) => setTimeout(resolve, 700)); })()`);
   check("deleting the open session closes the viewer", !(await evaluate("Boolean(document.querySelector('.pdf-viewer'))")));
-  check("deleting the open session removes the folder", await access(join(userData, "subjects", ids.deletable, "sessions", ids.deletableSession)).then(() => false).catch(() => true));
+  check(
+    "deleting the open session removes the folder",
+    await waitForRemoval(join(userData, "subjects", ids.deletable, "sessions", ids.deletableSession)),
+    "folder removal polled after the button click",
+  );
 
   await seedSubject(ids.deletable, "Deletable", ids.deletableSession, "Delete me", "fixtures/40-text.pdf");
   await clickSession("Deletable", "Delete me");
