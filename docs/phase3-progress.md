@@ -56,7 +56,7 @@ left** after each, typecheck and build PASS, smoke 22/22. Test-only change; no p
 behaviour, dependency or CSP change.
 
 **Status:** Step 0 complete · **Gate 1 PASSED** · **Gate 2 approved** · **Gate 3a passed review** · **Gate 3b-i reviewed at `105f9d9` (approve with conditions)** · **Gate 3b-ii owner-approved at `3a1cb86`** · **Gate 3c Round 2 OWNER-APPROVED** · **Gate 4 OWNER-APPROVED (PASS with one recorded limitation)** · Gate 5 not started
-**Branch:** `main`. Gate 3c implementation `76bc3c0`, close-out `1401176`. Gate 4 start `b187f2d`, implementation and close-out `5e82fa7`. The owner approved Gate 4 with one recorded limitation (an in-flight `analysis:estimate` walk is not cancellable; report §9).
+**Branch:** `main`. Gate 3c implementation `76bc3c0`, close-out `1401176`. Gate 4 start `b187f2d`, implementation and close-out `4c79222`. The owner approved Gate 4 with one recorded limitation (an in-flight `analysis:estimate` walk is not cancellable; report §9).
 **Spec version read:** **v4.18**, including §4A.27, decisions §§29–31 and the **v4.18 checker removal** (decisions §32).
 **Owner decisions of record:** [`handoff/decisions.md`](handoff/decisions.md) — all chat decisions consolidated
 **Gate 1 report:** [`phase3-gate1-report.md`](phase3-gate1-report.md)
@@ -67,7 +67,7 @@ behaviour, dependency or CSP change.
 
 ### Gate 4 — session screen, explorer status, question overlay (owner-approved)
 
-Built solo, **0 paid app-model calls**, implementation and close-out at `5e82fa7` from `b187f2d`.
+Built solo, **0 paid app-model calls**, implementation and close-out at `4c79222` from `b187f2d`.
 
 | Item | Result |
 |---|---|
@@ -148,7 +148,7 @@ Contract: §15.1–§15.2. Shell/schema doc: [`architecture.md`](architecture.md
 | **3b-i** | **Vision path end to end** (renderer rasteriser, one Task per page, main-only call, validation, retries, ranges, staleness, guardrails, kill/resume) | ✅ **built + 7 correction rounds; reviewed at `105f9d9` (approve with conditions)** | see report | **0 paid calls** (owner §21.1). Digital producer, stitching, pairing, `analysis:progress`, UI all deferred (§21.4) |
 | **3b-ii** | **Native/digital path + shared normaliser** (Step 3, second half) | ✅ **built + rounds 2–6 corrections; owner-approved at `3a1cb86`** | `fc7bfff` + `1942238` + `6641db4` + `379dbc5` + `c49dcb5` + `3a1cb86` | **0 paid calls.** Underline BUILT for the digital path only (§4A.21); real-body recall still NOT MEASURED |
 | **3c** | **Cross-page stitching, pairing/drift, totals, `analysis:unit` + `analysis:progress`** (Step 3, third part) | ✅ **owner-approved** | Round 1 `2ee5a9c`; Round 2 `76bc3c0` | 600/600 default + serial, typecheck/build, smoke 22/22, Phase 2 prepared 17/17, focused 137/137. Built-app kill/IPC tests passed both modes; 0 paid calls. Report: [`gate-3c-report.md`](handoff/gate-3c-report.md) |
-| 4 | UI (session screen, explorer status, overlay) | ✅ **owner-approved (PASS, one recorded limitation)** | `5e82fa7` | 683/683 unit across 50 files (default and serial), typecheck, build, smoke 22/22, Phase 2 18/18 prepared, built-app gate 40/40, overlay placement 0.01 px across GPU/software × cleanup/real-use, 20/20 cycles with mounted boxes and 0 leaks. **0 paid calls.** Report: [`handoff/gate-4-report.md`](handoff/gate-4-report.md) |
+| 4 | UI (session screen, explorer status, overlay) | ✅ **owner-approved (PASS, one recorded limitation)** | `4c79222` | 683/683 unit across 50 files (default and serial), typecheck, build, smoke 22/22, Phase 2 18/18 prepared, built-app gate 40/40, overlay placement 0.01 px across GPU/software × cleanup/real-use, 20/20 cycles with mounted boxes and 0 leaks. **0 paid calls.** Report: [`handoff/gate-4-report.md`](handoff/gate-4-report.md) |
 | 5 | Measure (gate) | ⬜ not started | — | — |
 | 6 | Spec housekeeping | ⬜ not started | — | — |
 | 7 | Report-only: registry check | ⬜ not started | — | — |

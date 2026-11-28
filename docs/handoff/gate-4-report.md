@@ -3,7 +3,7 @@
 **Gate:** 4 — session screen, explorer status, question overlay
 **Mode:** solo (build, validate, self-review; no separate reviewer, per `AGENTS.MD`)
 **Start commit:** `b187f2d` (owner-approved Gate 3c tip `76bc3c0`, close-out `1401176`)
-**Final commit:** `5e82fa7`
+**Final commit:** `4c79222`
 **Spec:** v4.18 read → **v4.19** written (§4A.28, before the dependent code)
 **Paid app-model calls:** **0**
 
