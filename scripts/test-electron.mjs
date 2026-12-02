@@ -13,9 +13,9 @@ export async function withTestElectron(prefix, test) {
   const detached = process.platform !== "win32";
   try {
     await mkdir(chromiumTemp);
-    return await test(userData, (port, stdio = "ignore") => {
+    return await test(userData, (port, stdio = "ignore", entry = "out/main/index.mjs") => {
       electron = spawn("node_modules/electron/dist/electron", [
-        "out/main/index.mjs", `--remote-debugging-port=${port}`, `--user-data-dir=${userData}`,
+        entry, `--remote-debugging-port=${port}`, `--user-data-dir=${userData}`,
       ], {
         env: { ...process.env, NODE_ENV: "production", TMPDIR: chromiumTemp, TMP: chromiumTemp, TEMP: chromiumTemp },
         stdio,

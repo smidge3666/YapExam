@@ -21,8 +21,8 @@
  */
 
 import type { Context } from "@earendil-works/chord/context";
-import { createRegistry, type Registry } from "@earendil-works/pi-durable";
-import type { ConversationId, Harness } from "@earendil-works/pi-durable";
+import type { ConversationId, Harness, Registry } from "@earendil-works/pi-durable";
+import { loadDefinitionHelpers } from "../durable.js";
 import { PageAnalysisDoc, RunStateDocToken, AnalysisManifestDoc } from "./analysis-docs.js";
 import {
   AnalyzePageTask, createAnalyzePageTask,
@@ -37,6 +37,8 @@ import { pageDocKey, pageKeyFor, type RecordedFingerprint } from "./run-manifest
 
 import type { AnalysisStatus, PaperSlot } from "@shared/analysis.js";
 import { log } from "../logger.js";
+
+const { createRegistry } = await loadDefinitionHelpers();
 
 /** What to analyse. Ranges are already validated by `page-range.ts`. */
 export interface StartRunInput {

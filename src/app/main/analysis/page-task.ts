@@ -1,5 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { defineTask, type Tx } from "@earendil-works/pi-durable";
+import type { Tx } from "@earendil-works/pi-durable";
+import { loadDefinitionHelpers } from "../durable.js";
 import type { PageFlag, PageStatus, PaperSlot } from "@shared/analysis.js";
 import { AnalysisManifestDoc, PageAnalysisDoc, PageAttemptDocFamily, type PageDoc } from "./analysis-docs.js";
 import { pageTaskDeps } from "./analysis-host.js";
@@ -107,6 +108,8 @@ export async function writePage(tx: Tx, page: PageDoc) {
 
 /** Bytes, prompts and raw replies exist only on this invocation's stack. Only the next attempt
  * number survives a crash. The page result and terminal task state share one transaction. */
+const { defineTask } = await loadDefinitionHelpers();
+
 export function createAnalyzePageTask(host: (conversationId: string) => PageTaskDeps) {
   return defineTask<PageTaskInput, PageTaskState, PageTaskResultValue>({
     name: "spm.analysis.page",

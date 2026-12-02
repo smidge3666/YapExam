@@ -11,6 +11,12 @@ import { SubjectStore } from "./subject-store.js";
 import { SessionStore } from "./session-store.js";
 import { SettingsStore } from "./settings-store.js";
 import { deleteSchema, listSchemas, readSchema, writeSchema } from "./schema-service.js";
+import { parseSchema } from "./analysis/schema-parser.js";
+import { sha256 } from "./analysis/role-prompt.js";
+import { createFormatterCaller } from "./voice/formatter-caller.js";
+import { createVoiceIpc, VOICE_INVOKES } from "./voice/voice-ipc.js";
+import { VoiceFault } from "./voice/voice-config.js";
+import type { VoicePeer } from "./voice/answer-service.js";
 import { DeepgramCredentials } from "./voice/deepgram-credentials.js";
 import * as credentialStorage from "./safe-storage.js";
 import { describeSafeStorage } from "./safe-storage.js";
@@ -27,9 +33,10 @@ interface Services {
   readonly sessions: SessionStore;
   readonly settings: SettingsStore;
   readonly resourcesDir: string;
+  readonly trustedWindow: (window: BrowserWindow, frameUrl: string) => boolean;
 }
 
-export function registerIpc(services: Services): void {
+export function registerIpc(services: Services): SessionAnalysisService {
   const { paths, providers, subjects, sessions, settings, resourcesDir } = services;
 
   /**
@@ -37,8 +44,6 @@ export function registerIpc(services: Services): void {
    * bitmap brokers (contract §16b), and is the only thing that opens a session's SQLite
    * file for analysis.
    */
-  const analysis = new SessionAnalysisService(paths);
-
   const pdfToastCauses = new Set<string>();
   const notify = (title: string, message: string, severity: "info" | "warning" | "error" = "error"): void => {
     const notification = {
@@ -51,9 +56,55 @@ export function registerIpc(services: Services): void {
       count: 1,
     } as const;
     for (const window of BrowserWindow.getAllWindows()) {
-      if (!window.isDestroyed()) window.webContents.send("notify:push", notification);
+      if (!window.isDestroyed() && !window.webContents.isDestroyed()) {
+        try { window.webContents.send("notify:push", notification); } catch { /* document was replaced */ }
+      }
     }
   };
+
+  let voiceLease: "capture" | "format" | undefined;
+  const acquire = (kind: "capture" | "format") => {
+    if (voiceLease) throw new VoiceFault(E.ANSWER_BUSY);
+    voiceLease = kind;
+    return () => { voiceLease = undefined; };
+  };
+  const deepgram = new DeepgramCredentials(paths, credentialStorage, fetch, () => voiceLease === "capture");
+  const notifyVoice = (fault: VoiceFault) => notify("Voice answer", fault.message, "warning");
+  const analysis = new SessionAnalysisService(paths, {
+    acquireCapture: () => acquire("capture"),
+    acquireFormat: () => acquire("format"),
+    credential: () => deepgram.forStream(),
+    policy: async subjectId => {
+      try {
+        const subject = await subjects.get(subjectId);
+        if (!subject?.settings.schemaId) throw new Error();
+        const raw = await readSchema(paths, resourcesDir, subject.settings.schemaId);
+        const parsed = parseSchema(raw);
+        if (!parsed.ok || parsed.schema.language && !parsed.schema.language.byMedium.has(subject.settings.medium)) throw new Error();
+        return { schema: parsed.schema, digest: sha256(raw), medium: subject.settings.medium };
+      } catch { throw new VoiceFault(E.ANSWER_SCHEMA); }
+    },
+    format: createFormatterCaller({ paths, resourcesDir, global: () => settings.roleRouting,
+      subject: async id => (await subjects.get(id))?.settings, provider: id => providers.get(id), credential: id => providers.readKey(id) }),
+    notify: notifyVoice,
+  });
+  const invokeVoice = createVoiceIpc((subjectId, sessionId) => analysis.voice(subjectId, sessionId), notifyVoice);
+  for (const channel of VOICE_INVOKES) {
+    ipcMain.handle(channel, (event, request: unknown) => {
+      const sender = event.sender;
+      const window = BrowserWindow.fromWebContents(sender);
+      const frame = event.senderFrame;
+      const live = () => {
+        try { return !!window && !!frame && !sender.isDestroyed() && !window.isDestroyed() && frame === sender.mainFrame && services.trustedWindow(window, frame.url); }
+        catch { return false; }
+      };
+      const peer: VoicePeer | null = frame && live() ? {
+        identity: frame, live,
+        send: (name, payload) => { if (live()) { try { frame.send(name, payload); } catch { /* frame went away */ } } },
+      } : null;
+      return invokeVoice(channel, peer, request);
+    });
+  }
 
   // Every mutating handler checks this in main. The renderer's disabled buttons
   // are a courtesy, not the control (docs/architecture.md, gate 5).
@@ -144,7 +195,6 @@ export function registerIpc(services: Services): void {
     }
   });
 
-  const deepgram = new DeepgramCredentials(paths, credentialStorage);
   handle("deepgram:status", () => deepgram.status());
   handle("deepgram:setCredential", req => deepgram.save(req?.credential));
   handle("deepgram:deleteCredential", () => deepgram.remove());
@@ -203,10 +253,7 @@ export function registerIpc(services: Services): void {
   handle("subject:delete", async ({ subjectId }) => {
     // Every session Harness under the subject must close first (§16b).
     const subjectSessions = await sessions.list(subjectId);
-    for (const session of subjectSessions) {
-      await analysis.closeForDeletion(subjectId, session.id);
-    }
-    await subjects.remove(subjectId);
+    await analysis.withSubjectDeletion(subjectId, subjectSessions.map(row => row.id), () => subjects.remove(subjectId));
     log.info("subject.delete", "Subject deleted", { subjectId });
   });
 
@@ -228,7 +275,7 @@ export function registerIpc(services: Services): void {
     // Contract §16b: close the Harness BEFORE the directory is removed, or the SQLite
     // handle makes the rm fail on a host that locks (the EBUSY class Phase 2 paid for).
     // A failed close refuses the delete rather than half-removing an analysed session.
-    await analysis.withLifecycle(subjectId, sessionId, async () => {
+    await analysis.withDeparture(subjectId, sessionId, async () => {
       await analysis.closeForDeletion(subjectId, sessionId);
       await sessions.remove(subjectId, sessionId);
     });
@@ -244,7 +291,9 @@ export function registerIpc(services: Services): void {
    * stored analysis stale through the one rule in contract §10.2.
    */
   handle("session:setPdf", async ({ subjectId, sessionId, slot, selectionId }) => {
-    const updated = await sessions.setPdf({ subjectId, sessionId, slot, selectionId });
+    const updated = await analysis.withLifecycle(subjectId, sessionId, () =>
+      analysis.withIdlePdfMutation(subjectId, sessionId, () => sessions.setPdf({ subjectId, sessionId, slot, selectionId })),
+    );
     log.info("session.set_pdf", "Session slot updated", { subjectId, sessionId, slot });
     return updated;
   });
@@ -262,7 +311,9 @@ export function registerIpc(services: Services): void {
   });
 
   handle("session:setPageRanges", async ({ subjectId, sessionId, question, scheme }) => {
-    const updated = await sessions.setPageRanges({ subjectId, sessionId, question, scheme });
+    const updated = await analysis.withLifecycle(subjectId, sessionId, () =>
+      analysis.withIdlePdfMutation(subjectId, sessionId, () => sessions.setPageRanges({ subjectId, sessionId, question, scheme })),
+    );
     log.info("session.set_page_ranges", "Page selection saved", {
       subjectId,
       sessionId,
@@ -349,6 +400,7 @@ export function registerIpc(services: Services): void {
   handle("notify:dismiss", async () => undefined);
 
   log.info("ipc.register", "IPC handlers registered", { channels: INVOKABLE_CHANNELS.length });
+  return analysis;
 }
 
 function parseCount(message: string): number {

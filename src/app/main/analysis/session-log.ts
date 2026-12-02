@@ -286,6 +286,7 @@ export async function openSessionLog(
   paths: AppPaths,
   subjectId: string,
   sessionId: string,
+  onVoiceWriteFailure?: () => void,
 ): Promise<SessionLog> {
   const path = agentLogPath(paths, subjectId, sessionId);
   await mkdir(dirname(path), { recursive: true });
@@ -321,14 +322,17 @@ export async function openSessionLog(
       // `message` and `detail` are caller-supplied too, so they are reduced to
       // bounded safe summaries rather than copied. A multi-kilobyte `detail` is
       // exactly where a raw model output would end up if a caller passed one.
-      const projected = projectLogContext(context);
+      const voice = typeof record.scope === "string" && record.scope.startsWith("voice.");
+      const voiceFields = ["sessionId", "subjectId", "runId", "taskId", "operation", "status", "kind", "code", "ms",
+        "attempt", "model", "providerId", "thinking", "promptHash", "promptSource", "usage"] as const;
+      const projected = projectLogContext(voice ? Object.fromEntries(voiceFields.map(name => [name, context[name]])) : context);
       const projectedRecord: Record<string, unknown> = {
         ts: safeString(record["ts"]),
         level: safeString(record["level"]),
         scope: safeString(record["scope"]),
         message: safeString(record["message"]) ?? "",
         ...(projected ? { context: projected } : {}),
-        ...(safeString(record["detail"]) !== undefined
+        ...(!voice && safeString(record["detail"]) !== undefined
           ? { detail: safeString(record["detail"]) }
           : {}),
         // The filesystem/Harness key, written explicitly so every line is
@@ -339,9 +343,12 @@ export async function openSessionLog(
 
       const lineOut = `${JSON.stringify(projectedRecord)}\n`;
       pending = pending
-        .then(() => appendFile(path, lineOut, "utf8"))
-        .catch((error: unknown) => {
-          console.error("[agent-log] failed to write line:", error);
+        .then(() => appendFile(voice ? join(dirname(path), "session-log.jsonl") : path, lineOut, { encoding: "utf8", mode: 0o600 }))
+        .catch(() => {
+          if (voice) {
+            log.warn("logging.failure", "Could not write session voice log");
+            onVoiceWriteFailure?.();
+          } else console.error("[agent-log] failed to write line");
         });
     },
   });

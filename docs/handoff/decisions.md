@@ -1837,3 +1837,7 @@ Use a write-only password input cleared immediately on Save, not a native clipbo
 ## 48. Use the simplified plan for the remaining Phase 4 gates
 
 The owner selected the [simplified plan](../phase4-plan.md). Assess the recording, not every edit; derive answered state from the saved record; extend the existing pop-ups instead of adding a second system or separate inspection screen. Aim for six new working files plus two or three tests for 4b–4d. Preserve the 4a decisions, close/recovery safeguards and prior gate boundaries. This is a documentation decision, not authorization to implement 4b or spend.
+
+## 49. 4a sign-off and offline 4b authorization
+
+The owner approved 4a (`5429d7e`) and authorized only the main-process 4b implementation: streaming, one SQLite answer store, Formatter, Rule 6 cleanup, and session teardown. Verify against local loopback or test doubles only. Do not add dependencies or change package files. Live Deepgram/LLM, renderer capture and all 4c work remain out of scope; stop after 4b for review.

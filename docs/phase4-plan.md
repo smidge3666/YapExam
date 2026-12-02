@@ -1,6 +1,6 @@
 # Phase 4 — Answer a question by voice
 
-**Active plan.** Only setup (4a) is built, at `5429d7e`. Clicking a question today still only highlights it. This plan replaces the remaining work breakdown in the [original plan](../PHASE4-PLAN.md); it does not authorize 4b, microphone testing or paid calls. See [progress](phase4-progress.md) and [the master spec](../master-spec.md) for gate status and binding rules.
+**Active plan.** 4a (`5429d7e`) is approved; 4b is implemented offline and awaiting review. Clicking a question still only highlights it. This plan replaces the remaining work breakdown in the [original plan](../PHASE4-PLAN.md); it does not authorize renderer capture, microphone testing or paid calls. See [progress](phase4-progress.md) and [the master spec](../master-spec.md) for gate status and binding rules.
 
 ## What the student will do
 

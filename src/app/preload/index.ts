@@ -44,6 +44,16 @@ const api: HarnessApi = {
     ipcRenderer.on("analysis:progress", handler);
     return () => { ipcRenderer.removeListener("analysis:progress", handler); };
   },
+  onVoiceTranscript(listener: (event: IpcRequest<"voice:transcript">) => void) {
+    const handler = (_event: Electron.IpcRendererEvent, payload: IpcRequest<"voice:transcript">) => listener(payload);
+    ipcRenderer.on("voice:transcript", handler);
+    return () => { ipcRenderer.removeListener("voice:transcript", handler); };
+  },
+  onVoiceState(listener: (event: IpcRequest<"voice:state">) => void) {
+    const handler = (_event: Electron.IpcRendererEvent, payload: IpcRequest<"voice:state">) => listener(payload);
+    ipcRenderer.on("voice:state", handler);
+    return () => { ipcRenderer.removeListener("voice:state", handler); };
+  },
 } as unknown as HarnessApi;
 
 contextBridge.exposeInMainWorld("harness", api);

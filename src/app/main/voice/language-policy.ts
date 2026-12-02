@@ -100,7 +100,15 @@ export function assessSpeech(
   medium: string,
   words: readonly { text: string; language: string | null }[],
 ) {
-  if (!policy) return "unassessed";
+  return speechEvidence(policy, medium, words).status;
+}
+
+export function speechEvidence(
+  policy: LanguagePolicy | null,
+  medium: string,
+  words: readonly { text: string; language: string | null }[],
+): Pick<import("@shared/voice.js").Assessment, "status" | "totalWords" | "taggedWords" | "foreignWords" | "exemptWords"> {
+  if (!policy) return { status: "unassessed", totalWords: words.length, taggedWords: 0, foreignWords: 0, exemptWords: 0 };
   const rule = policy.byMedium.get(medium);
   if (!rule) throw new InvalidPolicy(["language", "by_medium"]);
   const data = words.map((w) => ({ text: word(w.text), lang: primary(tag(w.language) ?? "") }));
@@ -126,9 +134,11 @@ export function assessSpeech(
       counts.set(lang, (counts.get(lang) ?? 0) + 1);
     }
   }
-  if (!remaining && words.length) return "match";
-  if (!tagged || tagged / remaining < policy.minTaggedFraction) return "unassessed";
   const allowed = rule.allowed.map((s) => counts.get(primary(s)) ?? 0);
-  if ((tagged - allowed.reduce((a, b) => a + b, 0)) / tagged >= policy.wrongAtOrAbove) return "wrong";
-  return (tagged - Math.max(...allowed)) / tagged > policy.mixedAbove ? "minor_mix" : "match";
+  const foreignWords = tagged - allowed.reduce((a, b) => a + b, 0);
+  const status = !remaining && words.length ? "match" :
+    !tagged || tagged / remaining < policy.minTaggedFraction ? "unassessed" :
+    foreignWords / tagged >= policy.wrongAtOrAbove ? "wrong" :
+    (tagged - Math.max(...allowed)) / tagged > policy.mixedAbove ? "minor_mix" : "match";
+  return { status, totalWords: words.length, taggedWords: tagged, foreignWords, exemptWords: words.length - remaining };
 }

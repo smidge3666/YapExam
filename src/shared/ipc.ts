@@ -11,6 +11,7 @@
 
 import type { PageRangeSpec, PaperSlot, PageAnalysis } from "./analysis.js";
 import type { PairingCoverage, PairingReason, PairingStatus } from "./pairing.js";
+import type * as V from "./voice.js";
 import type {
   AppNotification,
   PdfRendererLog,
@@ -298,6 +299,16 @@ export interface IpcContract {
 
   // --- notifications (spec §19) -----------------------------------------
   /** Main -> renderer push. Not request/response. */
+  "voice:start": { request: V.AnswerAddress; response: V.VoiceStart };
+  "voice:chunk": { request: V.VoiceChunk; response: { ackSeq: number } };
+  "voice:stop": { request: V.VoiceStop; response: V.VoiceStopped };
+  "voice:transcript": { request: V.VoiceTranscript; response: void };
+  "voice:state": { request: V.VoiceState; response: void };
+  "answer:get": { request: V.AnswerAddress; response: { answer: V.StoredAnswer | null } };
+  "answer:listAnswered": { request: V.AnswerRun; response: { unitId: string; revision: number }[] };
+  "answer:review": { request: V.ReviewAnswer; response: V.ReviewedAnswer };
+  "answer:normalize": { request: V.NormalizeAnswer; response: V.NormalizedAnswer };
+  "answer:send": { request: V.SendAnswer; response: V.AnswerReceipt };
   "notify:push": { request: AppNotification; response: void };
   "notify:dismiss": { request: { id: string }; response: void };
 
@@ -360,6 +371,8 @@ export const INVOKABLE_CHANNELS = [
   "schema:read",
   "schema:write",
   "schema:delete",
+  "voice:start", "voice:chunk", "voice:stop",
+  "answer:get", "answer:listAnswered", "answer:review", "answer:normalize", "answer:send",
   "notify:dismiss",
   "renderer:log",
   "analysis:state",
@@ -380,6 +393,7 @@ export const INVOKABLE_CHANNELS = [
 /** Channels main pushes to the renderer. */
 export const PUSH_CHANNELS = [
   "notify:push",
+  "voice:transcript", "voice:state",
   "analysis:requestPage",
   "analysis:progress",
 ] as const satisfies readonly IpcChannel[];
@@ -410,4 +424,6 @@ export type HarnessApi = {
    * cannot leave a handler writing into a dead tree.
    */
   onAnalysisProgress(listener: (progress: IpcRequest<"analysis:progress">) => void): () => void;
+  onVoiceTranscript(listener: (event: V.VoiceTranscript) => void): () => void;
+  onVoiceState(listener: (event: V.VoiceState) => void): () => void;
 };

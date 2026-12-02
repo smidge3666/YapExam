@@ -1,4 +1,4 @@
-# Desktop architecture — through Phase 4a
+# Desktop architecture — through Phase 4b
 
 Phase 1 built the Electron shell, local explorer and provider configuration; Phase 2 added the PDF viewer; Phase 3 shipped Unified Vision analysis. The [master spec](../master-spec.md) is authoritative. See the [Phase 3 contract](phase3-contract.md) for interfaces and [foundation validation](foundation-validation.md) for Phase 1–2 reproduction and upgrade checks.
 
@@ -6,7 +6,7 @@ Phase 1 built the Electron shell, local explorer and provider configuration; Pha
 
 - **Main** owns filesystem access, credentials, provider requests, SQLite, the PDF protocol and validated IPC handlers. The React **renderer** is sandboxed, context-isolated and has no Node or filesystem access. **Preload** exposes only the typed allowlist in [`src/shared/ipc.ts`](../src/shared/ipc.ts), not raw `ipcRenderer`. Failed operations return a structured result and surface a safe notification and log entry.
 - Keep web security on; no Node integration, insecure content, arbitrary navigation or new windows. The production PDF.js allowances are local `question:` connections, `blob:` workers and `wasm-unsafe-eval` for WebAssembly, **not** general `unsafe-eval`. See spec §4A.9 for the exact boundary.
-- Pi Durable loads through [`src/app/main/durable.ts`](../src/app/main/durable.ts), a lazy ESM boundary. ESM static imports worked in the spike, but CommonJS could not load the Chord `context` subpath. The SQLite adapter uses experimental `node:sqlite` (Node ≥ 22.19). The verified versions and recovery procedure are in [validation](foundation-validation.md#pi-durable-recovery).
+- Pi Durable loads through [`src/app/main/durable.ts`](../src/app/main/durable.ts), the sole lazy ESM runtime boundary for the Harness, SQLite, and typed document/task/registry helpers. Existing Vision kinds, addresses and phases are unchanged. ESM static imports worked in the spike, but CommonJS could not load the Chord `context` subpath. The SQLite adapter uses experimental `node:sqlite` (Node ≥ 22.19). The verified versions and recovery procedure are in [validation](foundation-validation.md#pi-durable-recovery).
 
 ## Local storage and sessions
 
@@ -18,7 +18,7 @@ userData/
   keys/deepgram-stt.bin           async safeStorage ciphertext; never returned
   keys/<providerId>.bin           safeStorage blobs
   schemas/*.md                    user schemas shadow bundled files by stem
-  agents/vision.md                optional user override of the bundled Vision prompt
+  agents/{vision,formatter}.md    optional user overrides of bundled role prompts
   logs/main.log                   redacted JSONL
   subjects/<subjectId>/
     subject.json                  medium, schema, model selections and overrides
@@ -26,9 +26,10 @@ userData/
       session.json                copied file metadata and pairing summary
       question.pdf
       scheme.pdf
-      analysis-v5.sqlite          Unified Vision state, opened on demand
+      analysis-v5.sqlite          Unified Vision and committed answers, opened on demand
       session.sqlite              If present: historical hybrid evidence; never resumed by v5
       agent-log.jsonl             Phase 3 task lifecycle log
+      session-log.jsonl           allowlisted voice/Formatter metadata only
 ```
 
 One main process owns a `userData` directory. IDs are validated 32-character lowercase hex before path construction. JSON writes use a temporary file and rename. The OS picker keeps source paths in main and returns slot-bound selection tokens. On creation the store checks both explicit slots, extension, PDF signature, size (non-empty, at most 200 MiB) and that the selections are different files. It copies them to fixed names, then writes the session manifest with file sizes and SHA-256 hashes. Originals are never modified or removed. Session and subject deletion is immediate, with the consequence shown before the click; tear down viewers and the open Harness before removing local copies. Windows file locking is not yet verified.
@@ -45,7 +46,7 @@ Pairing comes from committed evidence, never filenames. Incomplete coverage (inc
 
 ## Providers, schemas and shell
 
-Settings → Providers also exposes a dedicated write-only Deepgram input. Save clears it before IPC. Only explicit Test uses the fixed auth endpoint; opening the tab never makes a network request. Weak Linux basic_text storage is allowed with a warning; encryption unavailable is not a plaintext fallback. Transcription is not part of 4a. Bootstrap no longer exposes data or schema directory paths.
+Settings → Providers also exposes a dedicated write-only Deepgram input. Save clears it before IPC. Only explicit Test uses the fixed auth endpoint; opening the tab never makes a network request. Weak Linux basic_text storage is allowed with a warning; encryption unavailable is not a plaintext fallback. Phase 4b uses the selected profile and encrypted credential only in main. Bootstrap does not expose data or schema directory paths.
 
 The explorer and PDF imports work with zero providers. The Settings gear opens Appearance,
 Providers, Models and Schemas. The sidebar lists sessions directly (search filters them); it is
@@ -97,6 +98,14 @@ reader. They are never deleted, and no UI may claim a parked rule is in force.
 
 `generic-keyword` declares `sections: []` on purpose: with no headings, every page is tagged
 `unspecified` — the honest tag, not a failure.
+
+## Voice answers (4b main-process boundary)
+
+- Voice invocations require the app's trusted top-level frame and a live session. Capture and draft IDs are tied to that frame and the current non-stale question/run. Both continuation fragments use the same answer address. Preload exposes named invokes and transcript/state listeners; there is no mic capture UI or media permission in 4b.
+- [Deepgram streaming](../src/app/main/voice/deepgram-stream.ts) uses pinned Electron's native WebSocket, the fixed TLS listen endpoint, and header authentication. Main accepts mono linear16 PCM at 16 kHz (~100 ms nominal; 32 KiB absolute per-chunk ceiling and one second of queued audio), caps the hold at 120 seconds, and bounds connect and final drain at 10 and 3 seconds. A clean CloseStream drain with final evidence is required; interim words are never promoted. Node's built-in Undici diagnostic events supply the missing handshake status and a scoped socket shutdown fallback; no request headers or provider bodies are read by that tap.
+- [AnswerService](../src/app/main/voice/answer-service.ts) stores answers in session-scoped Durable Documents in the existing SQLite file. Send commits the original transcript and spoken evidence, optional normalized wording, and exact edited wording together. A submission receipt and expected revision make resends safe. Audio and unsent text never go to disk. Schema and medium changes invalidate an old review but do not invalidate previously saved wording. Numeric hints only use explicit schema word limits; count Unicode word-like segments independent of UI locale.
+- Normalize is a separate, optional Durable Formatter Task. Its checkpoint holds identity only; it resolves the configured role and reads fresh Markdown instructions (user copy shadows bundled). Scheduler admission is refused while Vision needs Continue. Reopening in the foreground reports and clears stale operation markers without starting any task; background status reads leave markers alone. A stale Formatter checkpoint cannot call a provider even if later scheduled.
+- Close, Switch and Delete share the departure barrier: invalidate capture, close its WebSocket, abort and drain the Formatter and wait for admitted writes, then close SQLite and drain the log. Delete cannot unlink until the barrier succeeds. Existing PDF.js reader teardown is unchanged. Renderer exit and app quit use the same main-process barrier.
 
 ## PDF viewer
 

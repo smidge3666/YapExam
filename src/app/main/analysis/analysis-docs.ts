@@ -1,9 +1,11 @@
-import { defineDoc, defineDocFamily } from "@earendil-works/pi-durable";
+import { loadDefinitionHelpers } from "../durable.js";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import type { AnalysisStatus, PageError, PageStatus, PaperSlot } from "@shared/analysis.js";
 
 import type { PageAnalysis } from "@shared/analysis.js";
 import { emptyUnit, type GradableUnit } from "@shared/gradable-unit.js";
+const { defineDoc, defineDocFamily } = await loadDefinitionHelpers();
+
 export type PageDoc = PageAnalysis;
 
 export const PageAnalysisDoc = defineDocFamily<PageDoc, string>({

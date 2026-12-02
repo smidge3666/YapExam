@@ -9,7 +9,7 @@
 
 import { app, BrowserWindow, protocol, session, shell } from "electron";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { mkdir } from "node:fs/promises";
 
 import { appPaths } from "./paths.js";
@@ -18,7 +18,7 @@ import { ProviderStore } from "./provider-store.js";
 import { SubjectStore } from "./subject-store.js";
 import { SessionStore } from "./session-store.js";
 import { SettingsStore } from "./settings-store.js";
-import { registerIpc } from "./ipc-handlers.js";
+import type { SessionAnalysisService } from "./analysis/session-analysis.js";
 import { loadDurable } from "./durable.js";
 import { registerQuestionProtocol } from "./question-protocol.js";
 
@@ -37,6 +37,12 @@ const resourcesDir = app.isPackaged
   : join(here, "..", "..", "resources");
 
 let mainWindow: BrowserWindow | null = null;
+let analysis: SessionAnalysisService | undefined;
+let quitting: Promise<void> | undefined;
+let quitDrained = false;
+const rendererFile = join(here, "..", "renderer", "index.html");
+const devUrl = isDev ? process.env.ELECTRON_RENDERER_URL : undefined;
+const rendererUrl = devUrl ? new URL(devUrl).href : pathToFileURL(rendererFile).href;
 
 // One writer per userData directory (§4A.7).
 if (!app.requestSingleInstanceLock()) {
@@ -75,7 +81,9 @@ async function start(): Promise<void> {
   const subjects = new SubjectStore(paths);
   const sessions = new SessionStore(paths, subjects);
 
-  registerIpc({ paths, providers, subjects, sessions, settings, resourcesDir });
+  const { registerIpc } = await import("./ipc-handlers.js");
+  analysis = registerIpc({ paths, providers, subjects, sessions, settings, resourcesDir,
+    trustedWindow: (window, url) => window === mainWindow && url === rendererUrl });
   registerQuestionProtocol(paths);
 
   installSecurityPolicy();
@@ -94,6 +102,9 @@ function installSecurityPolicy(): void {
     ? "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data:; connect-src 'self' question: http://localhost:5173 ws://localhost:5173; font-src 'self' https://fonts.gstatic.com; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     : "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' question:; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
+  // Main transport exists in 4b; no renderer media permission until the capture gate.
+  session.defaultSession.setPermissionCheckHandler(() => false);
+  session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
     callback({
       responseHeaders: {
@@ -143,16 +154,42 @@ async function createWindow(): Promise<void> {
     return { action: "deny" };
   });
 
-  mainWindow.on("closed", () => {
-    mainWindow = null;
+  const window = mainWindow;
+  let drained = false;
+  let closing: Promise<void> | undefined;
+  window.on("close", event => {
+    if (drained || quitDrained || !analysis) return;
+    event.preventDefault();
+    closing ??= analysis.closeAll().then(() => {
+      drained = true;
+      if (!window.isDestroyed()) window.close();
+    }, () => { log.warn("voice.teardown", "Window close refused: session work could not be released"); })
+      .finally(() => { closing = undefined; });
   });
+  const invalidateRenderer = () => {
+    void analysis?.closeAll().catch(() => log.warn("voice.teardown", "Could not release session after renderer departure"));
+  };
+  window.webContents.on("render-process-gone", invalidateRenderer);
+  let loaded = false;
+  window.webContents.on("did-finish-load", () => { loaded = true; });
+  window.webContents.on("did-start-navigation", details => {
+    if (loaded && details.isMainFrame && !details.isSameDocument) invalidateRenderer();
+  });
+  window.on("closed", () => { if (mainWindow === window) mainWindow = null; });
 
-  if (isDev && process.env.ELECTRON_RENDERER_URL) {
-    await mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL);
-  } else {
-    await mainWindow.loadFile(join(here, "..", "renderer", "index.html"));
-  }
+  if (devUrl) await window.loadURL(devUrl);
+  else await window.loadFile(rendererFile);
 }
+
+app.on("before-quit", event => {
+  if (!analysis || quitDrained) return;
+  event.preventDefault();
+  quitting ??= analysis.closeAll(true).then(() => {
+    quitDrained = true;
+    app.quit();
+  }, () => { log.warn("voice.teardown", "Quit refused: session work could not be released"); })
+    .finally(() => { quitting = undefined; });
+});
 
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();

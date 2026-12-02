@@ -1,6 +1,8 @@
 # SPM Harness — Master Spec Sheet
 
-**Version:** 5.8 · **Status:** Phase 3 closed (Gate 5 owner-approved; Steps 6–7 complete). Phase 4a authorized; 4b–4d gated. Gate 4 remains approved at its original commit; Phase 2 awaits its owner manual gate. · **Audience:** Coding agents + human owner
+**Version:** 5.9 · **Status:** Phase 3 closed (Gate 5 owner-approved; Steps 6–7 complete). Phase 4a owner-approved; 4b authorized offline only; 4c–4d gated. Gate 4 remains approved at its original commit; Phase 2 awaits its owner manual gate. · **Audience:** Coding agents + human owner
+
+**Changelog vs 5.8:** Authorize Phase 4b only. Answers use session-scoped Documents, not duplicate conversation Entries. Keep speech and unsent formatting in memory, reuse the same SQLite Harness and separate safe voice events into `session-log.jsonl` through the existing session sink. No live service or renderer capture approval.
 
 **Changelog vs 5.7:** Adopt the [simplified Phase 4 plan](docs/phase4-plan.md) for the remaining gates. Documentation only; no change to 4a results or authorization.
 
@@ -434,7 +436,7 @@ Settings → Providers has a separate write-only Deepgram password input. Clear 
 
 ### 4A.4 Documents require explicit semantics
 
-**Tracked for 4b:** analysis-docs.ts, page-task.ts and analysis-runner.ts still import runtime definition/registry helpers directly. Route these through durable.ts per rule 6 before adding Formatter; keep the exact 1.5.2 pins and document semantics.
+Rule 6 applies to document, task and registry definitions too: use the typed helpers from `durable.ts`'s dynamic import boundary. Keep the exact 1.5.2 pins and existing document semantics and addresses.
 
 `defineDoc` and `defineDocFamily` require explicit `scope`, `initial()` (or `initial(seed)`
 for a family) and `checkpointWhen(value, ops, info)`. Returning `true` from `checkpointWhen`
@@ -1527,7 +1529,7 @@ reconstruct parent identity.
 **Normalization is an optional explicit Formatter Task after transcription.** Formatter:
 - Removes filler words and repeated tokens.
 - Restores punctuation and sentence boundaries.
-- **Normalizes the answer to the subject's medium** (BM subject → BM output; DLP subject → EN output).
+- **Normalizes the answer to the current schema's target for the subject's medium.**
 - Preserves substantive content — never paraphrases content, only cleans structure.
 
 **Language warning — three tiers, driven exclusively by thresholds in schema Markdown:**
@@ -1565,7 +1567,7 @@ safety function a checker would have served — catching an invented rubric clau
 unlimited section, or a semantic-only match graded as exact — is carried by the grader's own
 structured output and by deterministic host validation of it, not by a second opinion.
 
-- **Conversation Entries are immutable.** The student's transcript, the formatter's output and the grader's judgment are all Entries in the conversation. They are never mutated.
+- **Conversation Entries are immutable.** Phase 4 stores transcript and formatted/final wording together in the committed answer Document, not in separate Entries. Unsent drafts and Formatter text stay in main memory; durable operation markers and task inputs carry identity only.
 - **Documents hold the scheme, answers, and grades.** Typed JSON Documents declare scope and checkpoint semantics as in §4A.4; only conversation-scoped Documents declare history and fork. Original rubric and answer evidence is immutable.
 - **Tasks are checkpointed.** If the process dies mid-grading, reopening the storage picks the work up where it stopped.
 - **Replay safety is explicit.** Each tool call's replay policy is committed before execution. External side effects must supply idempotency keys where exactly-once behaviour matters. For grading, writes to the grading Document should be marked safe to replay only if the write is idempotent; otherwise an interrupted grader Task settles as an error result the model reads on its next turn.

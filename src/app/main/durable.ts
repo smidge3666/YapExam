@@ -2,13 +2,20 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Context } from "@earendil-works/chord/context";
 
+type Core = typeof import("@earendil-works/pi-durable");
+export type DefinitionHelpers = Pick<Core, "defineDoc" | "defineDocFamily" | "defineTask" | "createRegistry">;
+
+/** Definition modules share one lazy core import; only the storage owner loads SQLite. */
+let core: Promise<Core> | undefined;
+export function loadDefinitionHelpers(): Promise<DefinitionHelpers> {
+  return core ??= import("@earendil-works/pi-durable");
+}
+
 /** Runtime surface returned by the pinned Pi Durable package. */
-export interface DurableRuntime {
+export interface DurableRuntime extends DefinitionHelpers {
   readonly version: string;
-  readonly Harness: unknown;
-  readonly defineDoc: unknown;
-  readonly createRegistry: unknown;
-  readonly openNodeSqliteStorage: unknown;
+  readonly Harness: Core["Harness"];
+  readonly openNodeSqliteStorage: typeof import("@earendil-works/pi-durable/storage/sqlite/node").openNodeSqliteStorage;
 }
 
 let cached: Promise<DurableRuntime> | undefined;
@@ -22,7 +29,7 @@ let cached: Promise<DurableRuntime> | undefined;
  */
 export function loadDurable(): Promise<DurableRuntime> {
   cached ??= (async () => {
-    const durable = await import("@earendil-works/pi-durable");
+    const durable = await (core ??= import("@earendil-works/pi-durable"));
     const sqlite = await import("@earendil-works/pi-durable/storage/sqlite/node");
     const packageJsonPath = join(process.cwd(), "node_modules", "@earendil-works", "pi-durable", "package.json");
     let version = "unknown";
@@ -36,6 +43,8 @@ export function loadDurable(): Promise<DurableRuntime> {
       version,
       Harness: durable.Harness,
       defineDoc: durable.defineDoc,
+      defineDocFamily: durable.defineDocFamily,
+      defineTask: durable.defineTask,
       createRegistry: durable.createRegistry,
       openNodeSqliteStorage: sqlite.openNodeSqliteStorage,
     };

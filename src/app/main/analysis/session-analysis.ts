@@ -43,6 +43,10 @@ import { join } from "node:path";
 import { assertId, sessionDir } from "../paths.js";
 import type { AppPaths } from "../paths.js";
 import { log } from "../logger.js";
+import { E } from "@shared/errors.js";
+import { AnswerService, type VoiceHost } from "../voice/answer-service.js";
+import { createFormatterTask } from "../voice/formatter-task.js";
+import { VoiceFault } from "../voice/voice-config.js";
 
 /**
  * One `analysis:progress` payload (contract §9).
@@ -98,6 +102,7 @@ export interface OpenSessionInput {
   readonly resolveApiKey: (providerId: string) => Promise<string | null>;
   /** Main owns scheduling; the renderer never supplies a Context. */
   readonly context?: Context;
+  readonly background?: boolean;
 }
 
 /**
@@ -157,6 +162,9 @@ interface SessionExtras {
   deps: PageTaskDeps;
   /** The private session log, attached per session (contract §20; decisions §20.7). */
   sessionLog: SessionLog;
+  voice?: AnswerService;
+  voiceRecovered?: Promise<void>;
+  voiceReady?: boolean;
 }
 
 export class SessionAnalysisService {
@@ -172,10 +180,70 @@ export class SessionAnalysisService {
   readonly #opening = new Map<string, Promise<void>>();
   readonly #estimates = new Map<string, string>();
   readonly #lifecycle = new Map<string, Promise<void>>();
+  readonly #departures = new Map<string, number>();
+  #closeAllWork?: Promise<void>;
+  #permanentShutdown = false;
+  get #shuttingDown() { return this.#permanentShutdown || !!this.#closeAllWork; }
+
+  /** Latch at IPC arrival, before a serialized close/delete can start draining. */
+  async withDeparture<T>(subjectId: string, sessionId: string, operation: () => Promise<T>): Promise<T> {
+    const release = this.#latchDeparture(subjectId, sessionId);
+    try { return await this.withLifecycle(subjectId, sessionId, operation, true); }
+    finally { release(); }
+  }
+
+  #latchDeparture(subjectId: string, sessionId: string): () => void {
+    const key = this.#key(assertId(subjectId, "subjectId"), assertId(sessionId, "sessionId"));
+    this.#departures.set(key, (this.#departures.get(key) ?? 0) + 1);
+    this.#sessions.get(key)?.voice?.latchDeparture();
+    return () => {
+      const remaining = (this.#departures.get(key) ?? 1) - 1;
+      if (remaining) this.#departures.set(key, remaining);
+      else this.#departures.delete(key);
+    };
+  }
+
+  /** Hold every session latch across subject unlink without nesting per-session queues. */
+  async withSubjectDeletion<T>(subjectId: string, sessionIds: readonly string[], remove: () => Promise<T>): Promise<T> {
+    const release = [...new Set(sessionIds)].map(id => this.#latchDeparture(subjectId, id));
+    try {
+      const settled = await Promise.allSettled(sessionIds.map(id =>
+        this.withLifecycle(subjectId, id, () => this.closeForDeletion(subjectId, id), true)));
+      const failure = settled.find(r => r.status === "rejected");
+      if (failure) throw failure.reason;
+      return await remove();
+    } finally { for (const done of release) done(); }
+  }
+
+  voice(subjectId: string, sessionId: string): AnswerService {
+    const key = this.#key(subjectId, sessionId);
+    const session = this.#sessions.get(key);
+    if (this.#shuttingDown || this.#departures.has(key) || this.#pdfMutations.has(key) || session?.closing || !session?.voice || !session.voiceReady || this.#opening.has(key) || session.admissions > 0)
+      throw new VoiceFault(E.ANSWER_STALE);
+    return session.voice;
+  }
+
+  closeAll(permanent = false): Promise<void> {
+    this.#permanentShutdown ||= permanent;
+    if (this.#closeAllWork) return this.#closeAllWork;
+    this.#closeAllWork = (async () => {
+      const results = await Promise.allSettled([...new Set([...this.#sessions.keys(), ...this.#opening.keys(), ...this.#lifecycle.keys()])].map(key => {
+        const [subjectId, sessionId] = key.split("/") as [string, string];
+        return this.withDeparture(subjectId, sessionId, () => this.close(subjectId, sessionId));
+      }));
+      if (results.some(result => result.status === "rejected")) {
+        log.warn("voice.teardown", "Session shutdown did not release all resources", { code: E.ANSWER_WRITE });
+        this.#notify?.("Could not close the session", "Some session work could not be released. Try closing again.", "error");
+        throw new VoiceFault(E.ANSWER_WRITE);
+      }
+    })().finally(() => { this.#closeAllWork = undefined; });
+    return this.#closeAllWork;
+  }
 
   /** Serialize IPC storage access with opening, close and deletion for this session. */
-  async withLifecycle<T>(subjectId: string, sessionId: string, operation: () => Promise<T>): Promise<T> {
+  async withLifecycle<T>(subjectId: string, sessionId: string, operation: () => Promise<T>, departing = false): Promise<T> {
     const key = this.#key(assertId(subjectId, "subjectId"), assertId(sessionId, "sessionId"));
+    if (!departing && (this.#shuttingDown || this.#departures.has(key))) throw new VoiceFault(E.ANSWER_STALE);
     const operationResult = (this.#lifecycle.get(key) ?? Promise.resolve()).then(operation);
     const done = operationResult.then(() => {}, () => {});
     this.#lifecycle.set(key, done);
@@ -394,18 +462,25 @@ export class SessionAnalysisService {
     });
   }
 
-  constructor(private readonly paths: AppPaths) {
+  constructor(private readonly paths: AppPaths, private readonly voiceHost?: VoiceHost) {
     this.#guard = new SessionHarnessManager<Harness>(paths, {
       createHarness: async (storagePath, identity) => {
+        const session = () => identity && this.#sessions.get(this.#key(identity.subjectId, identity.sessionId));
+        const registry = AnalysisRunner.registry(() => {
+          const current = session();
+          if (!current) throw new Error("No active analysis host");
+          return current.deps;
+        });
+        registry.install({ name: "spm.voice", tasks: [createFormatterTask((input, signal) => {
+          const voice = session()?.voice;
+          if (!voice) throw new VoiceFault(E.VOICE_INTERRUPTED);
+          return voice.runFormatter(input, signal);
+        })] as never });
         const created = await createRealHarness(
           storagePath,
           {
             models: () => ({}) as never,
-            registry: AnalysisRunner.registry(() => {
-              const session = identity && this.#sessions.get(this.#key(identity.subjectId, identity.sessionId));
-              if (!session) throw new Error("No active analysis host");
-              return session.deps;
-            }),
+            registry,
             onReport: (report) => {
               this.#reportFault({
                 subjectId: identity?.subjectId ?? "unknown",
@@ -438,13 +513,18 @@ export class SessionAnalysisService {
    * The read-only path installs host dependencies that fail loudly if a page call is ever
    * attempted, so "open for read" cannot silently become "run with no model".
    */
-  async ensureOpenForRead(subjectId: string, sessionId: string): Promise<void> {
+  async ensureOpenForRead(subjectId: string, sessionId: string, background = false): Promise<void> {
     assertId(subjectId, "subjectId");
     assertId(sessionId, "sessionId");
-    if (this.#sessions.has(this.#key(subjectId, sessionId))) return;
+    const existing = this.#sessions.get(this.#key(subjectId, sessionId));
+    if (existing) {
+      if (!background && !existing.closing) await this.#recoverVoice(existing);
+      return;
+    }
     await this.open({
       subjectId,
       sessionId,
+      background,
       deps: {
         config: ANALYSIS_CONFIG,
         loadPrompt: async () => {
@@ -518,13 +598,16 @@ export class SessionAnalysisService {
         // reviewer's finding, reproduced here before the fix.
         registerPageTaskDeps(String(existing.conversationId), existing.deps);
       }
+      if (!input.background) await this.#recoverVoice(existing);
       return { opened: false };
     }
 
     // Another caller is already opening this session: join it and report "not newly opened".
     const inFlight = this.#opening.get(key);
     if (inFlight) {
-      await inFlight.catch(() => undefined);
+      await inFlight;
+      const joined = this.#sessions.get(key);
+      if (!input.background && joined && !joined.closing) await this.#recoverVoice(joined);
       return { opened: false };
     }
 
@@ -543,8 +626,11 @@ export class SessionAnalysisService {
       }),
     );
 
+    let openingLog: SessionLog | undefined;
     try {
       const context = input.context ?? this.#context;
+      // SQLite creates its parent directory. Never let a stale read recreate a deleted paper.
+      if (!await exists(sessionDir(this.paths, input.subjectId, input.sessionId))) throw new VoiceFault(E.ANSWER_STALE);
 
       // The guard registers its entry before its own await, so concurrent opens share one
       // open operation and one handle.
@@ -556,7 +642,9 @@ export class SessionAnalysisService {
       });
 
       // The private session log is attached per session and drained on close (contract §20).
-      const sessionLog = await openSessionLog(this.paths, input.subjectId, input.sessionId);
+      const sessionLog = openingLog = await openSessionLog(this.paths, input.subjectId, input.sessionId, () => {
+        this.#notify?.("Voice log unavailable", "The session voice log could not be written.", "warning");
+      });
 
       const root = await harness.root(context);
 
@@ -627,6 +715,24 @@ export class SessionAnalysisService {
         sessionLog,
       });
 
+      if (this.voiceHost) {
+        const extras = this.#sessions.get(key)!;
+        extras.voice = new AnswerService({
+          ids: { subjectId: input.subjectId, sessionId: input.sessionId }, harness, conversationId: root.id, host: this.voiceHost,
+          units: async runId => {
+            if (extras.closing || this.#pdfMutations.has(key) ||
+                await this.#currentRunId(extras, context) !== runId ||
+                (await this.#staleVerdict(input.subjectId, input.sessionId)).stale) throw new VoiceFault(E.ANSWER_STALE);
+            const units = await this.readUnits(input.subjectId, input.sessionId, context);
+            if (await this.#currentRunId(extras, context) !== runId) throw new VoiceFault(E.ANSWER_STALE);
+            return units.filter(u => u.runId === runId && u.fragments.length > 0);
+          },
+          visionBusy: () => extras.closing || extras.runner.isRunning || extras.admissions > 0 || this.#pdfMutations.has(key),
+        });
+        if (this.#departures.has(key)) extras.voice.latchDeparture();
+        if (!input.background) await this.#recoverVoice(extras);
+      }
+
       // Order matters and is now enforced by the guard rather than by hope:
       //   1. the handle exists but is PAUSED (no recovered task can start),
       //   2. the page-task host is registered,
@@ -643,14 +749,19 @@ export class SessionAnalysisService {
       });
       return { opened: true };
     } catch (error) {
-      // A failed open must not leave the claim behind, or the session could never be
-      // opened again.
-      this.#sessions.delete(key);
+      // A failed bootstrap must not strand the SQLite handle or its sink.
+      try { await this.#guard.close(input.subjectId, input.sessionId, input.context ?? this.#context); }
+      finally { await openingLog?.close(); this.#sessions.delete(key); }
       throw error;
     } finally {
       this.#opening.delete(key);
       claim.release();
     }
+  }
+
+  async #recoverVoice(extras: SessionExtras): Promise<void> {
+    if (extras.voice) await (extras.voiceRecovered ??= extras.voice.recover().then(() => { extras.voiceReady = true; }));
+    // Recovery reads/commits markers, never enables scheduling.
   }
 
   /**
@@ -691,11 +802,14 @@ export class SessionAnalysisService {
     // `waitForIdle` — is inside this promise, so a caller that arrives while the run is
     // draining joins it instead of mutating live state.
     const shutdown = (async () => {
+      await extras.voice?.invalidate(true);
+      await extras.voiceRecovered;
       // Wait for admissions that were already authorised when closing began. Bounded, because
       // every admission re-checks the flag after each await and releases in `finally`.
       for (let i = 0; i < 2_000 && extras.admissions > 0; i += 1) {
         await new Promise((resolve) => setTimeout(resolve, 2));
       }
+      if (extras.admissions > 0) throw new VoiceFault(E.ANSWER_BUSY);
       // Stop the live run, then CANCEL any page image it is waiting for, and only then drain.
       //
       // Round 6, finding 2: the old order waited for idle before aborting the broker, so a close
@@ -722,57 +836,19 @@ export class SessionAnalysisService {
       log.info("analysis.harness.close", "Session analysis harness closed", { subjectId, sessionId });
     })();
 
-    extras.shutdown = shutdown;
-    return shutdown;
+    extras.shutdown = shutdown.catch(error => {
+      if (error instanceof VoiceFault) extras.voice?.report(error, "close");
+      throw error;
+    });
+    return extras.shutdown;
   }
 
   /** Close before a delete, refusing to continue when the handle may still be live. */
   async closeForDeletion(subjectId: string, sessionId: string, context: Context = this.#context): Promise<void> {
-    assertId(subjectId, "subjectId");
-    assertId(sessionId, "sessionId");
-    const key = this.#key(subjectId, sessionId);
-    this.cancelEstimate(subjectId, sessionId);
-    const opening = this.#opening.get(key);
-    if (opening) await opening;
-    const extras = this.#sessions.get(key);
-
-    if (extras) extras.closing = true;
-
-    if (extras?.shutdown) {
-      // A close already owns this session's teardown; deleting waits for it, then releases
-      // storage. Re-running the drain would race the log the close is still writing.
-      await extras.shutdown.catch(() => undefined);
-    }
-
-    const shutdown = (async () => {
-      if (extras) {
-        for (let i = 0; i < 2_000 && extras.admissions > 0; i += 1) {
-          await new Promise((resolve) => setTimeout(resolve, 2));
-        }
-      }
-      // Stop and drain BEFORE the guard releases storage: the session log is append-only and
-      // a delete must not race a queued write (the test caught a pending write keeping the
-      // directory non-empty).
-      if (extras) {
-        // Same order as `close`: cancel the pending bitmap, THEN drain (round 6, finding 2).
-        extras.runner.stop();
-        extras.broker.abortAll("session deleted");
-        // And the pending measurement, for the same reason (round 3, blocker 1).
-        await extras.runner.waitForIdle();
-        await extras.sessionLog.close();
-      }
-
-      // The guard refuses again for a session whose close failed, which is what keeps a
-      // half-deleted analysed session from happening.
-      await this.#guard.closeForDeletion(subjectId, sessionId, context);
-      this.#sessions.delete(key);
-      this.#liveRun.delete(key);
-      this.#pairingByRun.delete(key);
-      this.#progressSeq.delete(key);
-    })();
-
-    if (extras) extras.shutdown = shutdown;
-    return shutdown;
+    await this.close(subjectId, sessionId, context);
+    // Do not proceed to the storage guard if the common voice/analysis barrier failed.
+    await this.#guard.closeForDeletion(subjectId, sessionId, context);
+    this.#progressSeq.delete(this.#key(subjectId, sessionId));
   }
 
   /**
@@ -1002,6 +1078,8 @@ export class SessionAnalysisService {
     const extras = this.#sessions.get(key);
     if (!extras) throw new Error("the analysis harness is not open for this session");
     if (extras.closing) throw new Error("the analysis harness is closing for this session");
+    if (extras.voice?.busy) throw new VoiceFault(E.ANSWER_BUSY);
+    extras.voice?.discardIdleDraft();
     extras.admissions += 1;
     extras.admissionRevision += 1;
     let released = false;
@@ -1059,6 +1137,7 @@ export class SessionAnalysisService {
     ranges: { readonly question: string | null; readonly scheme: string | null },
   ): Promise<void> {
     const session = await this.#requireOpen(subjectId, sessionId, this.#context, { forWork: true });
+    if (session.pageRanges.question !== ranges.question || session.pageRanges.scheme !== ranges.scheme) await session.voice?.invalidate();
     session.pageRanges = { question: ranges.question, scheme: ranges.scheme };
     // Persist the USER's selection separately from what the analysis was made with, so a
     // restart does not lose it and report a spurious `stale`.
@@ -1085,6 +1164,7 @@ export class SessionAnalysisService {
     }
     this.#pdfMutations.add(key);
     try {
+      await extras?.voice?.invalidate();
       return await mutate();
     } finally {
       this.#pdfMutations.delete(key);

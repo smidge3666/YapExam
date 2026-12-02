@@ -1,0 +1,417 @@
+import { createHash, randomUUID } from "node:crypto";
+import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
+import type { ConversationId, Harness, TaskId } from "@earendil-works/pi-durable";
+import { E } from "@shared/errors.js";
+import type { GradableUnit } from "@shared/gradable-unit.js";
+import type { DeepgramProfile } from "@shared/types.js";
+import type * as V from "@shared/voice.js";
+import { AnalysisManifestDoc } from "../analysis/analysis-docs.js";
+import { AnalyzePageTask } from "../analysis/page-task.js";
+import type { ParsedSchema } from "../analysis/schema-parser.js";
+import { log } from "../logger.js";
+import { AnswerDoc, OperationDoc, answerKey } from "./answer-docs.js";
+import { DeepgramStream, type OpenSpeechSocket } from "./deepgram-stream.js";
+import { type FormatInput, FormatterTask, clearOperation } from "./formatter-task.js";
+import type { Formatter } from "./formatter-caller.js";
+import { speechEvidence } from "./language-policy.js";
+import { VOICE_CONFIG as C, VoiceFault, asVoiceFault } from "./voice-config.js";
+
+export type VoicePeer = {
+  identity: object;
+  live(): boolean;
+  send(...event: ["voice:transcript", V.VoiceTranscript] | ["voice:state", V.VoiceState]): void;
+};
+export type VoiceHost = {
+  policy(subjectId: string): Promise<{ schema: ParsedSchema; digest: string; medium: string }>;
+  credential(): Promise<{ credential: string; profile: DeepgramProfile }>;
+  acquireCapture(): () => void;
+  acquireFormat(): () => void;
+  format: Formatter;
+  notify(fault: VoiceFault): void;
+  socket?: OpenSpeechSocket;
+};
+type Session = Pick<V.AnswerAddress, "subjectId" | "sessionId">;
+type Draft = {
+  addr: V.AnswerAddress; owner: object; draftId: string; segments: V.SpokenSegment[]; raw: string;
+  assessment?: V.Assessment; review?: { id: string; text: string; assessment: V.Assessment };
+  normalized?: V.NormalizedAnswer; formatRequest?: { id: string; text: string; reviewId: string };
+};
+type Capture = {
+  addr: V.AnswerAddress; peer: VoicePeer; captureId: string; draftId: string; seq: number;
+  cancelled: boolean; stream?: DeepgramStream; done: Promise<V.VoiceStopped>; ready: Promise<V.VoiceStart>;
+  finishSeq?: number | null;
+};
+type Formatting = {
+  controller: AbortController; input: FormatInput; text: string; target: string; result?: V.NormalizedAnswer;
+  done: Promise<V.NormalizedAnswer>; abortTask?: () => Promise<unknown>; peer: VoicePeer; admitted: boolean; settled: boolean;
+};
+const same = (a: V.AnswerAddress, b: V.AnswerAddress) => a.subjectId === b.subjectId && a.sessionId === b.sessionId && a.runId === b.runId && a.unitId === b.unitId;
+const address = ({ subjectId, sessionId, runId, unitId }: V.AnswerAddress): V.AnswerAddress => ({ subjectId, sessionId, runId, unitId });
+const hashPayload = (r: V.SendAnswer) => createHash("sha256").update(JSON.stringify([
+  r.draftId, r.expectedRevision, r.reviewId, r.finalText, r.formatId, r.proceedWrong,
+])).digest("hex");
+const stale = () => new VoiceFault(E.ANSWER_STALE);
+const busy = () => new VoiceFault(E.ANSWER_BUSY);
+const interrupted = () => new VoiceFault(E.VOICE_INTERRUPTED);
+// A fixed segmentation locale (not the UI locale); ignore punctuation-only segments.
+const segmenter = new Intl.Segmenter("und", { granularity: "word" });
+const textRequired = (text: string) => {
+  if (typeof text !== "string" || text.length > C.maxText || !text.trim()) throw new VoiceFault(E.ANSWER_REVIEW);
+};
+
+/** Per live Harness; includes unsent draft and the teardown barrier, not just storage. */
+export class AnswerService {
+  readonly #epoch = randomUUID();
+  readonly #short = new Set<Promise<unknown>>();
+  readonly #reported = new WeakSet<VoiceFault>();
+  #draft?: Draft;
+  #capture?: Capture;
+  #last?: Capture;
+  #format?: Formatting;
+  #invalidating?: Promise<void>;
+  #closing = false;
+  #socketUnsafe = false;
+  #formatUnsafe = false;
+
+  constructor(private readonly deps: {
+    ids: Session; harness: Harness; conversationId: ConversationId; host: VoiceHost;
+    units(runId: string): Promise<readonly GradableUnit[]>;
+    visionBusy(): boolean;
+  }) {}
+
+  get busy() { return !!(this.#invalidating || this.#capture || this.#format || this.#short.size); }
+  get capturing() { return !!this.#capture; }
+  latchDeparture() { this.#closing = true; }
+  discardIdleDraft() { this.#draft = this.#last = undefined; }
+  private get harness() { return this.deps.harness; }
+  private get host() { return this.deps.host; }
+
+  report(fault: VoiceFault, operation: string, runId?: string) {
+    if (this.#reported.has(fault)) return;
+    this.#reported.add(fault);
+    log.warn("voice.failure", "Voice operation failed", { ...this.deps.ids, ...(runId ? { runId } : {}), operation, code: fault.code });
+    this.host.notify(fault);
+  }
+
+  async recover() {
+    const saved = (await this.harness.snapshot(OperationDoc, ctx))?.current;
+    if (!saved || saved.ownerEpoch === this.#epoch) return;
+    await this.harness.commit(async tx => {
+      const op = await tx.doc(OperationDoc);
+      if (op.current?.id === saved.id) op.current.state = "interrupted";
+    }, ctx);
+    this.report(interrupted(), saved.kind, saved.runId);
+    await this.harness.commit(tx => clearOperation(tx, saved.ownerEpoch, saved.id), ctx);
+  }
+
+  #available(peer: VoicePeer) {
+    if (this.#invalidating || this.#closing || this.#socketUnsafe || this.#formatUnsafe || !peer.live()) throw stale();
+  }
+  async #unit(addr: V.AnswerAddress) {
+    const unit = (await this.deps.units(addr.runId)).find(u => u.unitId === addr.unitId);
+    if (!unit) throw stale();
+    return unit;
+  }
+  #read<T>(peer: VoicePeer, fn: () => Promise<T>): Promise<T> {
+    this.#available(peer);
+    const work = Promise.resolve().then(fn);
+    this.#short.add(work);
+    return work.finally(() => this.#short.delete(work));
+  }
+  get(peer: VoicePeer, addr: V.AnswerAddress) {
+    return this.#read(peer, async () => {
+      await this.#unit(addr);
+      const saved = await this.harness.snapshot(AnswerDoc, answerKey(addr), ctx);
+      this.#available(peer);
+      return { answer: saved?.current ?? null };
+    });
+  }
+  list(peer: VoicePeer, addr: V.AnswerRun) {
+    return this.#read(peer, async () => {
+      const units = await this.deps.units(addr.runId);
+      const answered: { unitId: string; revision: number }[] = [];
+      for (const { unitId } of units) {
+        const saved = await this.harness.snapshot(AnswerDoc, answerKey({ ...addr, unitId }), ctx);
+        if (saved?.current) answered.push({ unitId, revision: saved.current.revision });
+      }
+      this.#available(peer);
+      return answered;
+    });
+  }
+
+  #event(c: Capture) { return { ...c.addr, captureId: c.captureId, draftId: c.draftId, eventSeq: ++c.seq }; }
+  #pushState(c: Capture, state: V.VoiceState["state"], code: V.VoiceCode | null = null) {
+    if (this.#capture === c && !this.#invalidating && !this.#closing && c.peer.live()) c.peer.send("voice:state", { ...this.#event(c), state, code });
+  }
+  start(peer: VoicePeer, addr: V.AnswerAddress): Promise<V.VoiceStart> {
+    this.#available(peer);
+    if (this.busy) throw busy();
+    const release = this.host.acquireCapture();
+    let ready!: (v: V.VoiceStart) => void, reject!: (error: VoiceFault) => void;
+    const c = {
+      peer, addr: address(addr), captureId: randomUUID(), draftId: randomUUID(), seq: 0, cancelled: false,
+      ready: new Promise<V.VoiceStart>((res, rej) => { ready = res; reject = rej; }),
+    } as Capture;
+    this.#last = this.#draft = undefined;
+    this.#capture = c;
+    c.done = this.#record(c, ready).catch(error => {
+      const fault = asVoiceFault(error, E.ANSWER_WRITE);
+      this.#pushState(c, "failed", fault.code);
+      this.report(fault, "capture", addr.runId);
+      reject(fault);
+      throw fault;
+    }).finally(() => {
+      if (!this.#socketUnsafe) release();
+      this.#capture = undefined;
+      this.#last = c;
+    });
+    void c.done.catch(() => {}); // failure may arrive before a Stop invoke
+    return c.ready;
+  }
+  async #record(c: Capture, ready: (v: V.VoiceStart) => void): Promise<V.VoiceStopped> {
+    let marked = false;
+    const cancelled = () => { if (c.cancelled || !c.peer.live()) throw interrupted(); this.#available(c.peer); };
+    try {
+      await this.#unit(c.addr);
+      await this.host.policy(c.addr.subjectId);
+      cancelled();
+      const { credential, profile } = await this.host.credential();
+      cancelled();
+      await this.harness.commit(async tx => {
+        cancelled();
+        const op = await tx.doc(OperationDoc);
+        op.current = { runId: c.addr.runId, unitId: c.addr.unitId, id: c.captureId, kind: "capture", ownerEpoch: this.#epoch, state: "active", startedAt: Date.now() };
+      }, ctx);
+      marked = true;
+      cancelled();
+      const stream = c.stream = new DeepgramStream(profile, credential, {
+        transcript: (segment, isFinal) => {
+          if (!c.cancelled && this.#capture === c && !this.#closing && !this.#invalidating && c.peer.live())
+            c.peer.send("voice:transcript", { ...this.#event(c), ...segment, isFinal });
+        },
+        state: state => this.#pushState(c, state),
+      }, this.host.socket);
+      const opened = await stream.ready;
+      const usable = opened && !c.cancelled && !this.#closing && !this.#invalidating && c.peer.live();
+      if (usable) ready({ captureId: c.captureId, draftId: c.draftId, sampleRateHz: C.sampleRateHz, channels: C.channels });
+      else stream.cancel();
+      const result = await stream.result;
+      if (!await stream.closed) { this.#socketUnsafe = true; throw new VoiceFault(E.VOICE_TIMEOUT); }
+      await this.harness.commit(tx => clearOperation(tx, this.#epoch, c.captureId), ctx);
+      marked = false;
+      if (result.state === "failed") throw result.fault;
+      if (!c.cancelled && result.state === "finished") {
+        this.#draft = { addr: c.addr, owner: c.peer.identity, draftId: c.draftId, segments: result.segments,
+          raw: result.segments.map(s => s.text).join(" ") };
+        this.#pushState(c, "finished");
+        return { state: "finished", draftId: c.draftId };
+      }
+      if (!usable) throw interrupted(); // no usable lease to acknowledge
+      this.#pushState(c, "cancelled");
+      return { state: "cancelled", draftId: c.draftId };
+    } finally {
+      if (marked && !this.#socketUnsafe) await this.harness.commit(tx => clearOperation(tx, this.#epoch, c.captureId), ctx);
+    }
+  }
+  #owned(c: Capture | undefined, peer: VoicePeer, addr: V.CaptureAddress): c is Capture {
+    return !!c && c.peer.identity === peer.identity && c.captureId === addr.captureId && same(c.addr, addr);
+  }
+  chunk(peer: VoicePeer, req: V.VoiceChunk) {
+    this.#available(peer);
+    const c = this.#capture;
+    if (!this.#owned(c, peer, req) || !c.stream) throw stale();
+    try { c.stream.push(req.seq, req.pcm); }
+    catch (error) { const fault = asVoiceFault(error, E.VOICE_PCM); this.report(fault, "capture", req.runId); throw fault; }
+    return { ackSeq: req.seq };
+  }
+  stop(peer: VoicePeer, req: V.VoiceStop) {
+    this.#available(peer);
+    const c = this.#capture ?? this.#last;
+    if (!this.#owned(c, peer, req)) throw stale();
+    if (c !== this.#capture) return c.done;
+    if (req.mode === "finish") {
+      if (c.finishSeq !== undefined && req.lastSeq !== c.finishSeq) throw new VoiceFault(E.VOICE_PCM);
+      c.finishSeq = req.lastSeq;
+      c.stream?.finish(req.lastSeq);
+    } else {
+      c.cancelled = true;
+      if (req.reason === "mic_denied" || req.reason === "device_lost" || req.reason === "error") {
+        c.stream?.fail(new VoiceFault(req.reason === "mic_denied" ? E.VOICE_PERMISSION : req.reason === "device_lost" ? E.VOICE_DEVICE : E.VOICE_PCM));
+      } else c.stream?.cancel();
+    }
+    return c.done;
+  }
+
+  #draftFor(peer: VoicePeer, addr: V.DraftAddress) {
+    this.#available(peer);
+    const d = this.#draft;
+    if (!d || !same(d.addr, addr) || d.owner !== peer.identity || d.draftId !== addr.draftId) throw stale();
+    return d;
+  }
+  async #policy(d: Draft) {
+    const { schema, digest, medium } = await this.host.policy(d.addr.subjectId);
+    const rule = schema.language?.byMedium.get(medium);
+    if (schema.language && !rule) throw new VoiceFault(E.ANSWER_SCHEMA);
+    if (d.assessment?.policyDigest !== digest || d.assessment.medium !== medium) {
+      d.assessment = { ...speechEvidence(schema.language, medium, d.segments.flatMap(s => s.words)), basis: "spoken_final", policyDigest: digest, medium, proceeded: false };
+      d.review = undefined;
+    }
+    return { schema, assessment: d.assessment, target: rule?.normalizeTo };
+  }
+  review(peer: VoicePeer, req: V.ReviewAnswer): Promise<V.ReviewedAnswer> {
+    return this.#read(peer, async () => {
+      textRequired(req.text);
+      const d = this.#draftFor(peer, req);
+      const unit = await this.#unit(req);
+      const { schema, assessment } = await this.#policy(d);
+      if (this.#draftFor(peer, req) !== d) throw stale();
+      const limit = schema.sections.find(s => s.id === unit.sectionTag)?.lengthLimit;
+      d.review = { id: randomUUID(), text: req.text, assessment };
+      return { assessment, policyDigest: assessment.policyDigest, reviewId: d.review.id,
+        lengthHint: typeof limit === "object" ? {
+          wordCount: [...segmenter.segment(req.text)].filter(word => word.isWordLike).length, maxWords: limit.maxWords,
+        } : null };
+    });
+  }
+  #review(d: Draft, id: string, text: string, assessment: V.Assessment) {
+    if (d.review?.id !== id || d.review.text !== text || d.review.assessment !== assessment) throw new VoiceFault(E.ANSWER_REVIEW);
+  }
+  send(peer: VoicePeer, req: V.SendAnswer): Promise<V.AnswerReceipt> {
+    return this.#read(peer, async () => {
+      textRequired(req.finalText);
+      await this.#unit(req);
+      const key = answerKey(req), digest = hashPayload(req);
+      const receipt = (cell: { receipts: { submissionId: string; digest: string; revision: number }[] } | undefined): V.AnswerReceipt | undefined => {
+        const row = cell?.receipts.find(r => r.submissionId === req.submissionId);
+        if (!row) return;
+        if (row.digest !== digest) throw new VoiceFault(E.ANSWER_CONFLICT);
+        return { unitId: req.unitId, revision: row.revision, answered: true };
+      };
+      const duplicate = receipt(await this.harness.snapshot(AnswerDoc, key, ctx));
+      this.#available(peer);
+      if (duplicate) return duplicate;
+      if (this.#format || this.#capture) throw busy();
+      const d = this.#draftFor(peer, req);
+      const { assessment } = await this.#policy(d);
+      return this.harness.commit(async tx => {
+        const manifest = await tx.doc(AnalysisManifestDoc);
+        if (manifest.runId !== req.runId) throw stale();
+        const cell = await tx.doc(AnswerDoc, key, { runId: req.runId, unitId: req.unitId });
+        const retry = receipt(cell);
+        if (retry) return retry;
+        if ((cell.current?.revision ?? 0) !== req.expectedRevision) throw new VoiceFault(E.ANSWER_CONFLICT);
+        if (this.#draftFor(peer, req) !== d) throw stale();
+        this.#review(d, req.reviewId, req.finalText, assessment);
+        if (req.formatId !== (d.normalized?.formatId ?? null) || (assessment.status === "wrong" && !req.proceedWrong)) throw new VoiceFault(E.ANSWER_REVIEW);
+        const revision = req.expectedRevision + 1;
+        cell.current = { runId: req.runId, unitId: req.unitId, revision, submissionId: req.submissionId,
+          rawTranscript: d.raw, segments: d.segments, normalizedText: d.normalized?.normalizedText ?? null, finalText: req.finalText,
+          formatId: req.formatId, language: { ...assessment, proceeded: assessment.status === "wrong" && req.proceedWrong }, answered: true, committedAt: Date.now() };
+        cell.receipts.push({ submissionId: req.submissionId, digest, revision });
+        return { unitId: req.unitId, revision, answered: true };
+      }, ctx);
+    });
+  }
+
+  normalize(peer: VoicePeer, req: V.NormalizeAnswer): Promise<V.NormalizedAnswer> {
+    const d = this.#draftFor(peer, req);
+    if (this.busy || this.deps.visionBusy()) throw busy();
+    if (d.formatRequest?.id === req.requestId) {
+      if (d.formatRequest.text !== req.text || d.formatRequest.reviewId !== req.reviewId) throw new VoiceFault(E.ANSWER_CONFLICT);
+      return Promise.resolve(d.normalized!);
+    }
+    const release = this.host.acquireFormat();
+    const f = { controller: new AbortController(), peer, admitted: false, settled: false } as Formatting;
+    this.#format = f;
+    f.done = this.#normalize(f, d, req).finally(() => {
+      if (f.admitted && !f.settled) {
+        this.#formatUnsafe = true;
+        this.report(new VoiceFault(E.ANSWER_WRITE), "format", req.runId);
+      }
+      this.#format = undefined;
+      if (!this.#formatUnsafe) release();
+    });
+    return f.done;
+  }
+  async #normalize(f: Formatting, d: Draft, req: V.NormalizeAnswer) {
+    textRequired(req.text);
+    await this.#unit(req);
+    const { assessment, target } = await this.#policy(d);
+    if (!target) throw new VoiceFault(E.ANSWER_SCHEMA);
+    this.#review(d, req.reviewId, req.text, assessment);
+    const inspection = await this.harness.inspect(ctx);
+    const manifest = await this.harness.snapshot(AnalysisManifestDoc, ctx);
+    if (manifest?.runId !== req.runId) throw stale();
+    if (this.deps.visionBusy() || manifest.status === "running" || manifest.status === "stopping" ||
+        inspection.tasks.some(t => t.record.kind === AnalyzePageTask.definition.name)) throw busy();
+    this.#draftFor(f.peer, req);
+    f.input = { runId: req.runId, unitId: req.unitId, draftId: req.draftId, requestId: req.requestId, ownerEpoch: this.#epoch, policyDigest: assessment.policyDigest };
+    f.text = req.text;
+    f.target = target;
+    const id = await this.harness.commit(async tx => {
+      this.#draftFor(f.peer, req);
+      const current = await tx.doc(AnalysisManifestDoc);
+      if (current.runId !== req.runId) throw stale();
+      const op = await tx.doc(OperationDoc);
+      if (this.deps.visionBusy() || f.controller.signal.aborted || op.current) throw busy();
+      op.current = { runId: req.runId, unitId: req.unitId, ownerEpoch: this.#epoch, id: req.requestId, kind: "format", startedAt: Date.now(), state: "active" };
+      return tx.createTask(FormatterTask, f.input, { conversationId: this.deps.conversationId, ownership: { kind: "conversation" }, abandonOnRestart: true });
+    }, ctx);
+    f.admitted = true;
+    const meta = { ...this.deps.ids, runId: req.runId, taskId: String(id), operation: "format" };
+    log.info("voice.format.admit", "Formatter task admitted", meta);
+    let abort: Promise<unknown> | undefined;
+    f.abortTask = () => abort ??= this.harness.abortTask(id as TaskId, ctx);
+    if (f.controller.signal.aborted) await f.abortTask();
+    const receipt = await this.harness.waitForTask(id, ctx);
+    f.settled = true;
+    const outcome = receipt.state.outcome;
+    log.info("voice.format.settle", "Formatter task settled", { ...meta, status: outcome.status });
+    if (outcome.status !== "completed" || outcome.result.status !== "ok" || !f.result || outcome.result.formatId !== f.result.formatId) {
+      throw new VoiceFault(outcome.status === "completed" && outcome.result.status === "failed" ? outcome.result.code : E.VOICE_INTERRUPTED);
+    }
+    await this.#policy(d);
+    this.#draftFor(f.peer, req);
+    if (d.review?.id !== req.reviewId) throw new VoiceFault(E.ANSWER_REVIEW);
+    d.normalized = f.result;
+    d.formatRequest = { id: req.requestId, text: req.text, reviewId: req.reviewId };
+    return f.result;
+  }
+  async runFormatter(input: FormatInput, signal: AbortSignal): Promise<string> {
+    const f = this.#format;
+    if (!f || f.input?.ownerEpoch !== input.ownerEpoch || f.input.requestId !== input.requestId ||
+        f.input.runId !== input.runId || f.input.unitId !== input.unitId || f.input.draftId !== input.draftId ||
+        f.input.policyDigest !== input.policyDigest || this.#closing || this.#invalidating || !f.peer.live()) throw interrupted();
+    const abort = AbortSignal.any([signal, f.controller.signal]);
+    abort.throwIfAborted();
+    const normalizedText = await this.host.format(this.deps.ids.subjectId, f.text, f.target, abort,
+      (phase, metadata) => log.info(`voice.format.${phase}`, "Formatter request metadata", { ...metadata, ...this.deps.ids, runId: input.runId, operation: "format" }));
+    if (abort.aborted) throw interrupted();
+    if (!normalizedText.trim() || normalizedText.length > C.maxText) throw new VoiceFault(E.ANSWER_FORMAT);
+    f.result = { normalizedText, formatId: randomUUID() };
+    return f.result.formatId;
+  }
+
+  /** Disable new work immediately; close socket first, then abort/drain format and commits. */
+  invalidate(closing = false): Promise<void> {
+    this.#closing ||= closing;
+    if (this.#invalidating) return this.#invalidating;
+    const c = this.#capture, f = this.#format;
+    if (c) c.cancelled = true; // stop capture lease synchronously before touching transport
+    const work = Promise.resolve().then(async () => {
+      c?.stream?.cancel();
+      await c?.done.catch(() => {});
+      if (this.#socketUnsafe) throw new VoiceFault(E.VOICE_TIMEOUT);
+      if (f) {
+        f.controller.abort();
+        try { await f.abortTask?.(); }
+        finally { await f.done.catch(() => {}); }
+      }
+      await Promise.allSettled([...this.#short]);
+      if (this.#formatUnsafe) throw new VoiceFault(E.ANSWER_WRITE);
+      this.#draft = this.#last = undefined;
+    });
+    this.#invalidating = work;
+    return work.finally(() => { this.#invalidating = undefined; });
+  }
+}

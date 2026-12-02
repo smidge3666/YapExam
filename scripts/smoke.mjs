@@ -2,9 +2,11 @@
 //
 // Drives the real Electron app over CDP: creates a subject, adds a provider,
 // discovers its models, and verifies the read-only gate. No mocks.
-import { writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { pathToFileURL } from "node:url";
 import { withTestElectron } from "./test-electron.mjs";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { createServer } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -53,12 +55,87 @@ async function startFakeProvider() {
   return { server, port: server.address().port };
 }
 
+// Only the smoke wrapper can rewrite the fixed production speech URL, and only to loopback.
+async function startFakeSpeech(userData) {
+  const { WebSocketServer } = await import("ws");
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await new Promise((res, rej) => { server.once("listening", res); server.once("error", rej); });
+  const stats = { auth: null, url: null, pcm: null, finish: false };
+  server.on("connection", (socket, req) => {
+    stats.auth = req.headers.authorization;
+    stats.url = req.url;
+    socket.on("message", (data, binary) => {
+      if (binary) { stats.pcm = [...data]; return; }
+      if (data.toString() !== '{"type":"CloseStream"}') return;
+      stats.finish = true;
+      socket.send(JSON.stringify({ type: "Results", start: 0, is_final: true, channel: { alternatives: [{
+        transcript: "offline spoken sample", words: [{ word: "offline", start: 0, end: 0.2, language: "en" }],
+      }] } }));
+      socket.close(1000);
+    });
+  });
+  const entry = join(dirname(userData), "smoke-main.mjs");
+  await writeFile(entry, `
+    const nativeFetch = globalThis.fetch;
+    globalThis.fetch = (input, init) => {
+      if (new URL(typeof input === 'string' || input instanceof URL ? input : input.url).hostname !== '127.0.0.1') {
+        throw Error('Only loopback network is allowed in smoke main');
+      }
+      return nativeFetch(input, init);
+    };
+    globalThis.WebSocket = new Proxy(globalThis.WebSocket, { construct(target, [source, options]) {
+      const url = new URL(source);
+      if (url.protocol !== 'wss:' || url.hostname !== 'api.deepgram.com' || url.pathname !== '/v1/listen') {
+        throw Error('Unexpected smoke speech route');
+      }
+      return Reflect.construct(target, [new URL(url.pathname + url.search, 'ws://127.0.0.1:${server.address().port}'), options]);
+    } });
+    await import(${JSON.stringify(pathToFileURL(resolve("out/main/index.mjs")).href)});
+  `);
+  return { entry, stats, close: () => new Promise(res => {
+    for (const client of server.clients) client.terminate();
+    server.close(() => res());
+  }) };
+}
+
+async function seedVoicePaper(userData, address, pdfBytes) {
+  const { Harness, createRegistry, defineDoc, defineDocFamily } = await import("@earendil-works/pi-durable");
+  const { openNodeSqliteStorage } = await import("@earendil-works/pi-durable/storage/sqlite/node");
+  const { BACKGROUND_CONTEXT: context } = await import("@earendil-works/chord/context");
+  const { subjectId, sessionId, runId, unitId } = address;
+  const dir = join(userData, "subjects", subjectId, "sessions", sessionId);
+  const sha = createHash("sha256").update(pdfBytes).digest("hex");
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, "question.pdf"), pdfBytes);
+  const manifest = defineDoc({ kind: "spm.analysis.manifest", version: 1, scope: "session", initial: () => ({
+    runId, status: "complete", questionSha256: sha, schemeSha256: null, pageRanges: { question: null, scheme: null },
+    selectedRanges: { question: null, scheme: null }, selectedRangesSaved: true, pageKeys: ["q:01"], previous: [],
+    pairing: "unknown", pairingReasons: [], pairingCoverage: "none", pairingMissingPages: [], parentTotalMarks: {},
+  }), checkpointWhen: () => true });
+  const page = defineDocFamily({ kind: "spm.analysis.page", version: 1, scope: "session", family: true, initial: () => ({
+    runId, status: "committed", slot: "question", pageNumber: 1, pageKey: "q:01", sectionTag: "unspecified", sectionHeading: null,
+    units: [{ unitId, questionText: "Synthetic Question", isContinuation: false, box: { x: 0.1, y: 0.1, width: 0.4, height: 0.2 },
+      questionMarks: null, schemeMaxMarks: null, trailingParentTotal: null, scoringRule: "unknown", selectionInstruction: null, criteria: [], figureRefs: [] }],
+  }), checkpointWhen: () => true });
+  const harness = await Harness.open(await openNodeSqliteStorage(join(dir, "analysis-v5.sqlite")), { registry: createRegistry(), models: () => ({}) }, context);
+  try {
+    await harness.commit(async tx => {
+      await tx.doc(manifest);
+      await tx.doc(page, `${runId}/q:01`, "q:01");
+    }, context);
+  } finally { await harness.close(context); }
+  return dir;
+}
+
 async function run(userData, launch) {
   const cdpPort = await freePort();
   const { server: fake, port: fakePort } = await startFakeProvider();
   let socket;
   try {
-    await exercise(userData, cdpPort, fakePort, launch(cdpPort), (ws) => { socket = ws; });
+    const speech = await startFakeSpeech(userData);
+    try {
+      await exercise(userData, cdpPort, fakePort, launch(cdpPort, "ignore", speech.entry), (ws) => { socket = ws; }, speech.stats);
+    } finally { await speech.close(); }
   } finally {
     socket?.terminate();
     const providerClosed = new Promise((resolve) => fake.close(resolve));
@@ -67,7 +144,7 @@ async function run(userData, launch) {
   }
 }
 
-async function exercise(userData, cdpPort, fakePort, electron, trackSocket) {
+async function exercise(userData, cdpPort, fakePort, electron, trackSocket, speech) {
   let exited = false;
   electron.once("close", () => { exited = true; });
   // Wait for the CDP endpoint.
@@ -280,6 +357,46 @@ async function exercise(userData, cdpPort, fakePort, electron, trackSocket) {
     sessionCreated?.error?.code ?? "",
   );
 
+  // Phase 4b: actual built main + sandbox/preload, synthetic PCM and closed loopback socket.
+  const address = { subjectId: subject.value.id, sessionId: "4".repeat(32), runId: "run-smoke", unitId: "1(a)" };
+  const dir = await seedVoicePaper(userData, address, pdfBytes);
+  const voice = await evaluate(`(async () => {
+    const invoke = async (channel, args) => {
+      const result = await window.harness[channel](args);
+      if (!result.ok) throw Error(channel + ': ' + result.error.code);
+      return result.value;
+    };
+    const address = ${JSON.stringify(address)};
+    await invoke('deepgram:setCredential', { credential: ${JSON.stringify(canary)} });
+    await invoke('deepgram:setProfile', { sttProfile: 'nova-3-multilingual' });
+    await invoke('analysis:state', address);
+    const events = [];
+    const unsubscribe = window.harness.onVoiceTranscript(e => events.push(e));
+    try {
+      const started = await invoke('voice:start', address);
+      const capture = { ...address, captureId: started.captureId };
+      const draft = { ...address, draftId: started.draftId };
+      const ack = await invoke('voice:chunk', { ...capture, seq: 0, pcm: new Uint8Array([1, 2, 3, 4]).buffer });
+      await invoke('voice:stop', { ...capture, mode: 'finish', reason: 'release', lastSeq: 0 });
+      const finalText = 'offline edited sample';
+      const reviewed = await invoke('answer:review', { ...draft, text: finalText });
+      const sent = await invoke('answer:send', { ...draft, reviewId: reviewed.reviewId, submissionId: 'smoke-submit',
+        expectedRevision: 0, finalText, formatId: null, proceedWrong: false });
+      await invoke('analysis:closeHarness', address);
+      const late = await window.harness['voice:chunk']({ ...capture, seq: 1, pcm: new ArrayBuffer(4) });
+      await invoke('analysis:state', address);
+      const saved = await invoke('answer:get', address);
+      await invoke('analysis:closeHarness', address);
+      return { ack, sent, late, saved, events };
+    } finally { unsubscribe(); }
+  })()`);
+  check("built Electron sends header auth, PCM and CloseStream only to loopback",
+    speech.auth === `Token ${canary}` && !speech.url?.includes(canary) && speech.pcm?.join(',') === '1,2,3,4' && speech.finish && voice.ack.ackSeq === 0);
+  check("built preload receives final words and reloads exact committed answer after Close",
+    voice.events.length === 1 && voice.events[0].isFinal && voice.sent.revision === 1 && voice.saved.answer?.rawTranscript === 'offline spoken sample' &&
+    voice.saved.answer?.finalText === 'offline edited sample' && voice.late.error?.code === 'E_ANSWER_STALE');
+  const voiceLogs = await Promise.all([join(userData, 'logs/main.log'), join(dir, 'agent-log.jsonl')].map(path => readFile(path, 'utf8')));
+  check("built-main logs omit answer text and credential", voiceLogs.every(log => !log.includes(canary) && !log.includes('offline spoken sample') && !log.includes('offline edited sample')));
 }
 
 try {

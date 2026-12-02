@@ -238,7 +238,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
       }
       // A background row only borrows an existing database. Do not retain a temporary open.
       try {
-        await sessionService.ensureOpenForRead(subjectId, sessionId);
+        await sessionService.ensureOpenForRead(subjectId, sessionId, background === true);
         return await sessionService.state(subjectId, sessionId);
       } finally {
         if (background === true && !alreadyOpen) await sessionService.close(subjectId, sessionId, undefined, { preserveEstimate: true });
@@ -605,7 +605,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
 
 
   handle("analysis:closeHarness", async ({ subjectId, sessionId }) => {
-    return sessionService.withLifecycle(subjectId, sessionId, async () => {
+    return sessionService.withDeparture(subjectId, sessionId, async () => {
       await sessionService.close(subjectId, sessionId);
       return { closed: true };
     });
