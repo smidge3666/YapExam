@@ -2,6 +2,15 @@
 
 ## CURRENT STATE
 
+### Step 6 — spec housekeeping complete
+
+Reconciled the master spec (v5.5), architecture, Phase 3 contract and doc map with the
+shipped Unified Vision code. D1 is resolved: main parses the active schema at analysis admission
+and re-tags committed evidence on read; the prose and parked grading policy do not drive Vision.
+No runtime code, package files, prompts, schemas or frozen gate evidence changed. No paid model
+calls. Both before and after validation, `/tmp` had zero top-level `spm-*` paths; nothing to remove.
+`npm test`: **405/405** (35 files); `npm run typecheck` and `npm run build`: pass.
+
 ### Gate 5 v5.0 on v5.3 — OWNER-APPROVED
 
 [Owner sign-off](handoff/gate-5-v5-report.md#owner-sign-off) and [raw results table](handoff/gate-5-v5-report.md#follow-up--v53-working-tree-owner-requested-rerun).
@@ -277,7 +286,7 @@ Contract: §15.1–§15.2. Shell/schema doc: [`architecture.md`](architecture.md
 
 | # | Where | TODO | When |
 | - | ----- | ---- | ---- |
-| D1 | `docs/architecture.md` | The consolidated guide now distinguishes Phase 1 listing from Phase 3 analysis parsing. During Step 6, verify it against the final Phase 3 behavior and update supporting docs as planned. | Step 6 |
+| D1 | `docs/architecture.md` | **Resolved in Step 6.** The guide distinguishes Phase 1 listing from shipped Phase 3 analysis admission parsing and read-time re-tagging. | Complete |
 | D2 | `master-spec.md` §14 (lines ~863, ~878, ~889), §20 (~line 1098), and the §23 Phase 5 row | These sections still say the grading primitive is `Judge::evaluate` with a `JudgmentRequest`. §4A.3 already records that no such export exists; the real primitive is **`classify()`** in `pi-ai@1.5.2`. **Replace `Judge::evaluate` with `classify()` in §14, §20 and §23 before Phase 5 starts** (rule 19: spec amended before the code that relies on it). §4A.3 line ~197 is *correct* — it is describing the old claim, not asserting it. | Before Phase 5 |
 | D3 | `resources/schemas/*.md` | The prose body is documentation today; nothing quotes it into a prompt, and the parked grading-rule keys have no reader. Phase 4/5 uncomments `length_limit`/`matching`, `language`, `matching_policy`, `diagram_policy`, `judge` **in the commit that adds each reader**, and wires `ParsedSchema.body` into the grader prompt (spec §16). Each key has **one** reader, the grader role — the checker was removed at v4.18 (decisions §32). | Phase 4/5 |
 
@@ -294,8 +303,8 @@ Contract: §15.1–§15.2. Shell/schema doc: [`architecture.md`](architecture.md
 | **3b-ii** | **Native/digital path + shared normaliser** (Step 3, second half) | ✅ **built + rounds 2–6 corrections; owner-approved at `3a1cb86`** | `fc7bfff` + `1942238` + `6641db4` + `379dbc5` + `c49dcb5` + `3a1cb86` | **0 paid calls.** Underline BUILT for the digital path only (§4A.21); real-body recall still NOT MEASURED |
 | **3c** | **Cross-page stitching, pairing/drift, totals, `analysis:unit` + `analysis:progress`** (Step 3, third part) | ✅ **owner-approved** | Round 1 `2ee5a9c`; Round 2 `76bc3c0` | 600/600 default + serial, typecheck/build, smoke 22/22, Phase 2 prepared 17/17, focused 137/137. Built-app kill/IPC tests passed both modes; 0 paid calls. Report: [`gate-3c-report.md`](handoff/gate-3c-report.md) |
 | 4 | UI (session screen, explorer status, overlay) | ✅ **owner-approved (PASS, one recorded limitation)** | `4c79222` | 683/683 unit across 50 files (default and serial), typecheck, build, smoke 22/22, Phase 2 18/18 prepared, built-app gate 40/40, overlay placement 0.01 px across GPU/software × cleanup/real-use, 20/20 cycles with mounted boxes and 0 leaks. **0 paid calls.** Report: [`handoff/gate-4-report.md`](handoff/gate-4-report.md) |
-| 5 | Measure (gate) | ✅ **OWNER-APPROVED** — [sign-off](handoff/gate-5-v5-report.md#owner-sign-off) | `210a5dc` (build and prompt hashes in report) | All automated checks, zero-orphan cleanup, 7/7 live commits with the target marks/joins, same-run UI Continue and Linux teardown verified. Positive live scheme-body anchor recall was not demonstrated; historical error lacks a field diagnostic. The [v4.x full result](handoff/gate-5-full-collection-report.md) is historical. |
-| 6 | Spec housekeeping | ⬜ not started | — | — |
+| 5 | Measure (gate) | ✅ **OWNER-APPROVED** — [sign-off](handoff/gate-5-v5-report.md#owner-sign-off) | `210a5dc` (shipped build; hashes in report) · `f13306f` (recorded approval) | All automated checks, zero-orphan cleanup, 7/7 live commits with the target marks/joins, same-run UI Continue and Linux teardown verified. Positive live scheme-body anchor recall was not demonstrated; historical error lacks a field diagnostic. The [v4.x full result](handoff/gate-5-full-collection-report.md) is historical. |
+| 6 | Spec housekeeping | ✅ complete | Step 6 housekeeping commit (hash recorded in Step 7) | D1 resolved; D2/D3 remain deferred |
 | 7 | Report-only: registry check | ⬜ not started | — | — |
 
 ### Summary

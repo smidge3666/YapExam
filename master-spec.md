@@ -1,6 +1,8 @@
 # SPM Harness — Master Spec Sheet
 
-**Version:** 5.4 · **Status:** Phase 3 / Gate 5 owner-approved on the v5.3 verification record. Gate 4 remains approved at its original commit; Phase 2 awaits its owner manual gate. · **Audience:** Coding agents + human owner
+**Version:** 5.5 · **Status:** Phase 3 / Gate 5 owner-approved; Step 6 spec housekeeping complete. Gate 4 remains approved at its original commit; Phase 2 awaits its owner manual gate. · **Audience:** Coding agents + human owner
+
+**Changelog vs 5.4:** Reconcile Phase 3 documentation with shipped Unified Vision, including the active Markdown schema fields, analysis admission and read-time re-tagging. No runtime changes.
 
 **Changelog vs 5.3:** Record the owner's Gate 5 sign-off. Positive live scheme-body anchor recall was not demonstrated by the verified slices. This decision adds no runtime changes or Phase 4 implementation.
 
@@ -1252,11 +1254,10 @@ Every rule that could vary by exam board, subject, or level lives in a `.md` fil
 **The bundled schemas are documents for a person.** Each one opens with a title, then the YAML
 frontmatter, then plain English prose explaining every field, how heading matching works, and what
 the file deliberately does not decide. They are edited by hand in Settings → Schemas (a file list
-with an inline editor, not a form), so a key that no code reads must not be left in them: the
-frontmatter carries only `schema_id`, `display_name`, `sections[].id` and
-`sections[].heading_pattern`. Policies that phase 4+ will read are added back when they gain a
-reader. A schema that declares no sections (`generic-keyword`) is legitimate: every page is then
-tagged `unspecified`. User copies live in `<userData>/schemas/` and shadow a bundled file of the
+with an inline editor, not a form). The active frontmatter keys are `schema_id`, `display_name`,
+`sections[].id` and `sections[].heading_pattern`. Future policies are parked as comments until
+there is a reader (§16); the prose body is not sent to Vision. A schema that declares no sections
+(`generic-keyword`) is legitimate: its headings resolve to `unspecified`. User copies live in `<userData>/schemas/` and shadow a bundled file of the
 same stem; bundled files are never written.
 
 ---
@@ -1681,7 +1682,7 @@ are validated file stems, so an edit can never escape the schema directory.
 **Rules for coding agents:**
 - Code **reads** the frontmatter keys above. The prose body is documentation today; phase 4 quotes it into the grader prompt.
 - Code **never** hardcodes the word "Bahagian A", never hardcodes a length policy, never hardcodes "SPM" behaviour. If the active schema has no such concept, the app simply does not apply it.
-- Editing a schema `.md` changes grading behaviour on the next invocation — no rebuild required. A schema that fails to parse blocks analysis visibly; it never silently falls back.
+- Phase 3 reads the schema at Start (including Continue) and Retry admission. `heading_pattern` accepts a string or list of strings and matches whole printed lines after trimming, collapsing whitespace and ignoring case. On page and unit reads, main re-tags committed evidence against the current valid schema without modifying stored pages or calling a model. An invalid schema blocks new analysis work visibly (notification and log); existing evidence remains readable with stored tags. Grading and its use of schema policy are still future work.
 
 ---
 
@@ -1828,7 +1829,7 @@ local UI preferences and do not affect grading or schema behavior.
 | Process killed mid-extraction | Reopen and click Continue; reuse the SQLite run and skip committed pages. Only the in-flight uncommitted page may be sent again |
 | Process killed mid-grading | Pi Durable reopens storage and resumes at the last committed Task checkpoint |
 | Pi Durable Task settles as error after crash | Notification with "inspect log"; student can re-run the Task or accept partial result |
-| User edits a role or schema `.md` mid-session | Takes effect on next Task invocation (fresh read) |
+| User edits a role or schema `.md` mid-session | Vision prompt: read fresh for each page Task; schema: read on analysis admission and when re-tagging committed page/unit evidence (§16) |
 | Provider/API error | Notification with retry; error logged to agent log |
 | Invalid schema YAML | Notification and log; analysis blocked until fixed, but CRUD and existing session state are preserved |
 | Pi Durable upgrade changes storage format | Roll forward only — rolling back may leave conversations unreadable |

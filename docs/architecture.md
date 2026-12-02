@@ -1,6 +1,6 @@
-# Desktop foundations
+# Desktop architecture — Phases 1–3
 
-Phase 1 built the Electron shell, local explorer and provider configuration; Phase 2 added the PDF viewer. This is the short guide to those foundations. The [master spec](../master-spec.md) is authoritative. For analysis and pairing, see the [Phase 3 contract](phase3-contract.md); for reproduction and upgrade checks, see [validation](foundation-validation.md).
+Phase 1 built the Electron shell, local explorer and provider configuration; Phase 2 added the PDF viewer; Phase 3 shipped Unified Vision analysis. The [master spec](../master-spec.md) is authoritative. See the [Phase 3 contract](phase3-contract.md) for interfaces and [foundation validation](foundation-validation.md) for Phase 1–2 reproduction and upgrade checks.
 
 ## Process boundary
 
@@ -16,6 +16,7 @@ userData/
   settings.json                  global role routing
   keys/<providerId>.bin           safeStorage blobs
   schemas/*.md                    user schemas shadow bundled files by stem
+  agents/vision.md                optional user override of the bundled Vision prompt
   logs/main.log                   redacted JSONL
   subjects/<subjectId>/
     subject.json                  medium, schema, model selections and overrides
@@ -34,7 +35,11 @@ Recovered idle work is presented as stopped/continuable without rewriting its du
 
 The selected session releases its Harness and PDF readers on Close or switch before another session opens. The explorer can read stored status without keeping an idle SQLite handle; estimates count selected pages locally and cancel when the screen closes. The build stages PDF.js cMaps, standard fonts and WASM before bundling, so the first clean build includes them.
 
-The slot choice is authoritative. Phase 2 left pairing `unknown`; Phase 3 derives it from committed content in the selected range, never from filenames. The analysis manifest is authoritative, and `session.json` carries a summary mirror. See contract §§10 and 16 for staleness, partial coverage and mismatch rules.
+## Unified Vision analysis
+
+Both slots use the same path. A separate renderer-side PDF.js reader rasterizes one selected page at a time; main loads the Vision prompt fresh, supplies context only from the immediately preceding committed page in the same slot and run, invokes the configured model, and validates and commits the result. No native/digital extraction path. Main joins the selected committed evidence by `unitId` into flat `GradableUnit`s. The question pane draws one normalized click region per current-run fragment; selecting a region selects the unit, not a separate answer or mark allocation. Replacing/removing a PDF or changing the range makes the run stale and hides its overlay without deleting its evidence.
+
+Pairing comes from committed evidence, never filenames. Incomplete coverage (including an empty slot) is `unknown`; complete coverage is `suspicious` if any unit drifts and otherwise `paired`. The analysis manifest is authoritative, and `session.json` carries a summary mirror. See contract §§3, 10, 12 and 16.
 
 ## Providers, schemas and shell
 
@@ -48,9 +53,9 @@ dividers, mono small-caps labels and a single raised row for the selection. The 
 `src/app/renderer/ui/palette.ts` (mirrored by the `:root` custom properties in `styles.css`); the
 default is greyscale, and the `Neutral`/`Sage`/`Clay` presets keep the geometry and change the hue.
 
-Providers and models have no hardcoded defaults. Main discovers OpenAI-compatible models via `/models` (15 s timeout, no redirects); manual IDs can be configured without discovery. Treat missing metadata as unknown and do not log raw provider bodies. Provider summaries expose `hasKey`, not stored secrets. A blank update (`apiKey: null`) keeps the existing key. Electron's async `safeStorage` is used; Linux `basic_text` is flagged as weak. Model and thinking settings are separate; runtime routing uses the **subject override → global assignment → unassigned** rule. **Use global** clears the override. For Vision, warn if discovery reports no image input; unknown capability is allowed. **Three roles only** (`vision`, `grader`, `formatter`): the `checker` role and the dual-model cross-checking architecture were removed at spec v4.18 (owner decision [`decisions.md`](handoff/decisions.md) §32), and a stale `checker` entry in an older `settings.json` or subject file is dropped on load rather than reported. See spec §20 and contract §14 for current routing and thinking details.
+Providers and models have no hardcoded defaults. Main discovers OpenAI-compatible models via `/models` (15 s timeout, no redirects); manual IDs can be configured without discovery. Treat missing metadata as unknown and do not log raw provider bodies. Provider summaries expose `hasKey`, not stored secrets. A blank update (`apiKey: null`) keeps the existing key. Electron's async `safeStorage` is used; Linux `basic_text` is flagged as weak. Model and thinking settings are separate; runtime routing uses the **subject override → global assignment → unassigned** rule. **Use global** clears the override. For Vision, warn if discovery reports no image input; unknown capability is allowed. **Three roles only** (`vision`, `grader`, `formatter`): the `checker` role and the dual-model cross-checking architecture were removed at spec v4.18 (owner decision [`decisions.md`](handoff/decisions.md) §32), and a stale `checker` entry in an older `settings.json` or subject file is dropped on load rather than reported. See spec §20 for current routing and thinking details.
 
-Schemas are Markdown with YAML frontmatter and a prose body. User files under `userData/schemas/` take precedence over bundled `resources/schemas/`. Phase 1 merely listed names; Phase 3 parses the analysis fields and matches heading patterns line by line, without hardcoded sections. Schema errors block Analyze, not local CRUD. For the implemented subset and re-tagging, see contract §§15 and 16k; for the future full rubric format, see spec §16.
+Schemas are Markdown with YAML frontmatter and a prose body. User files under `userData/schemas/` take precedence over bundled `resources/schemas/`. Phase 1 merely listed names; Phase 3 parses the analysis fields and matches heading patterns line by line, without hardcoded sections. Schema errors block Analyze, not local CRUD. For the implemented subset and re-tagging, see [contract §15](phase3-contract.md#15-markdown-prompts-and-schemas); for the future full rubric format, see [spec §16](../master-spec.md#16-grading-schemas--fully-modular).
 
 ### Schema files: read, edit, save
 
@@ -69,9 +74,10 @@ the copy on disk, a quiet inline confirmation next to the action, no file paths 
   flips to *yours* and `Delete` becomes available, which returns the bundled file.
 - An id is a file stem, validated against `^[a-z0-9][a-z0-9._-]*$i` on read, write and delete, so a
   request can never walk out of the schema directory. Files are capped at 512 KiB.
-- Reads and writes are atomic (temporary file then rename). A change reaches the **next page
-  analysed**, because `loadSchema` re-reads the file per call (contract §16e/§16k); pages already
-  analysed keep their tag until retagged.
+- Writes use a temporary file and rename. Main loads the active schema at analysis admission
+  (Start/Continue/Retry). Reads of committed pages and units re-tag from stored headings against
+  the current valid schema, without rewriting evidence or calling Vision. If loading fails,
+  existing evidence remains readable with its stored tags.
 
 The five bundled schemas (`spm-science`, `spm-sejarah`, `stpm-science`, `a-level-science`,
 `generic-keyword`) are written to be read and edited by a person: an English title, the frontmatter,

@@ -1,6 +1,7 @@
 # Phase 3 contract — v5.3
 
 **Status: implemented at `210a5dc`; Gate 5 [owner-approved](handoff/gate-5-v5-report.md#owner-sign-off).**
+This is the shipped Phase 3 runtime contract; see [progress](phase3-progress.md) for close-out.
 [Master spec](../master-spec.md) governs. This contract replaces the hybrid analysis and campaign
 instructions in the v4.x Phase 3 brief and decisions. The [documentation map](doc-map.md#2-record--evidence-from-a-finished-gate)
 links the frozen reports, including the Gate 2 spike and the blocked v4.x Gate 5. Their results
@@ -20,8 +21,8 @@ SQLite storage. Keep the single-writer guard (§16b) and the dynamic import boun
 | `conversation` | Both required: `latest` allows `current` or `initial`; `rewindable` also allows `asOf`. |
 
 `RunState` is conversation-scoped with `history: "latest"` and `fork: "initial"`. Page results,
-`AnalysisManifest`, and a gradable-unit projection if persisted are session-scoped and omit both
-fields. A document family's absence (`snapshot` returns `undefined`) is not a committed page.
+immutable page attempts, `AnalysisManifest`, and the persisted gradable-unit projection are
+session-scoped and omit both fields. A document family's absence (`snapshot` returns `undefined`) is not a committed page.
 Register the Task and its host before calling `harness.resume()`; read task state from its
 checkpoint where applicable and wire `onReport` to toast and log faults. For the original compile
 proof, see the [Gate 2 report](handoff/gate-2-report.md) and its [round-two audit](handoff/audit-gate-2-round2.md).
@@ -36,6 +37,8 @@ source of truth for skipping successful work. Keep the selected page keys and bo
 the run manifest. Derive progress from page outcomes for that selection (`pagesDone` includes
 settled failures; `pagesFailed` counts those failures). Keep committed evidence immutable; Retry
 may repair a failed page without altering other committed pages or minting a new run.
+The current page result is keyed by `<runId>/<pageKey>`; individual attempts remain immutable
+at `<runId>/<pageKey>#<attempt>`.
 
 A successful page retains its own transcript, raw heading evidence, unit contributions keyed by
 `unitId`, and its trailing open parent ID and heading (each nullable). Keep per-page prompt hash
@@ -244,12 +247,15 @@ override if set, otherwise the global assignment; **Use global (default)** clear
 
 `resources/schemas/*.md` and their user-data overrides are the only source of exam policy. The
 Phase 3 reader uses `schema_id`, `display_name` and `sections[].id`/`heading_pattern`, with
-`yaml@2.8.1` exact-pinned. `parseSchema` returns a success/error union; invalid YAML blocks
-analysis with toast and log, preserving state. The heading pattern is a string or list of strings.
-Split the verbatim heading by newline, trim and collapse whitespace, and compare case-insensitively
-against whole lines; any matching line yields the schema's section ID, otherwise `unspecified`.
-A schema may declare no sections. Keep the inline schema editor and user shadowing; grading
-rules remain parked until their readers ship. No SPM-specific heading or exam policy in TypeScript.
+`yaml@2.8.1` exact-pinned. Main uses `loadSchemaResult` at analysis admission (Start, Continue,
+Retry); an invalid schema blocks work with toast and log, preserving state and local CRUD.
+The heading pattern is a string or list of strings. Split the verbatim heading by newline,
+trim and collapse whitespace, and compare case-insensitively against whole lines; any matching
+line yields the schema's section ID, otherwise `unspecified`. A schema may declare no sections.
+Page and unit reads use the current valid schema to re-tag committed headings locally. If the
+schema cannot be loaded, existing evidence retains its stored tags. The prose body is not sent
+to Vision; grading rules remain parked until their readers ship. No SPM-specific heading or exam
+policy in TypeScript.
 
 ## 16. Pairing, drift and errors
 
