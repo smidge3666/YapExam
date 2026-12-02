@@ -27,6 +27,11 @@
 export const ROLES = ["vision", "grader", "formatter"] as const;
 export type Role = (typeof ROLES)[number];
 
+/** Verified transcription capability; never an implicit selection. */
+export const DEEPGRAM_PROFILES = ["nova-3-multilingual"] as const;
+export type DeepgramProfile = typeof DEEPGRAM_PROFILES[number];
+export type DeepgramStatus = {configured:boolean; storageAvailable:boolean; weakStorage:boolean; sttProfile:DeepgramProfile|null};
+
 /** Subject answer medium (spec §7). */
 export const MEDIUMS = ["BM", "DLP"] as const;
 export type Medium = (typeof MEDIUMS)[number];
@@ -389,8 +394,6 @@ export interface Bootstrap {
   readonly appVersion: string;
   /** The pinned @earendil-works/pi-durable version, read from the loaded module. */
   readonly durableVersion: string;
-  readonly userDataPath: string;
-  readonly schemasDir: string;
   readonly safeStorage: SafeStorageInfo;
   readonly workspace: WorkspaceState;
   readonly providers: readonly ProviderSummary[];

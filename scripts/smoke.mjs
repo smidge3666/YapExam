@@ -239,6 +239,23 @@ async function exercise(userData, cdpPort, fakePort, electron, trackSocket) {
     logText.includes("sk-test-key") ? "KEY LEAKED" : "clean",
   );
 
+  // 4a: exercise the write-only field in the real sandboxed renderer. No service probe.
+  const canary = 'deepgram-plain-canary-smoke';
+  const cleared = await evaluate(`(async()=>{
+    const wait=async(fn)=>{for(let i=0;i<100;i++){const v=fn();if(v)return v;await new Promise(r=>setTimeout(r,30));}throw Error('Settings control unavailable');};
+    (await wait(()=>document.querySelector('button[title="Settings"]'))).click();
+    (await wait(()=>[...document.querySelectorAll('[role="tab"]')].find(t=>t.textContent.toLowerCase().startsWith('providers')))).click();
+    const input=await wait(()=>document.querySelector('fieldset:not(:disabled) input[type=password]'));
+    input.value=${JSON.stringify(canary)}; input.form.requestSubmit(); return input.value==='';
+  })()`);
+  check('Deepgram password field clears synchronously on Save',cleared);
+  const stt=await evaluate(`window.harness['deepgram:status']()`);
+  check('Deepgram status contains presence, no saved credential or default profile', stt.ok && stt.value.configured && stt.value.sttProfile===null && Object.keys(stt.value).sort().join(',')==='configured,storageAvailable,sttProfile,weakStorage');
+  check('bootstrap no longer exposes local directory paths', !('schemasDir' in bootstrap.value) && !('userDataPath' in bootstrap.value));
+  const fs=await import('node:fs/promises');
+  check('Deepgram secret absent from logs, metadata and encrypted blob', (await Promise.all(['logs/main.log','providers.json','keys/deepgram-stt.bin'].map(p=>fs.readFile(join(userData,p))))).every(bytes=>!bytes.includes(canary)));
+  check('Deepgram removal leaves model providers alone',(await evaluate(`window.harness['deepgram:deleteCredential']()`)).ok && (await evaluate(`window.harness['provider:list']()`)).value.length===1);
+
   // --- session creation via explicit slots ------------------------------
   const pdfBytes = Buffer.from(
     "%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n",

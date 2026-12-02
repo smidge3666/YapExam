@@ -14,6 +14,7 @@ import type {
   ThinkingLevelMap,
 } from "@shared/types.js";
 import { ROLES, THINKING_LEVELS } from "@shared/types.js";
+import { DeepgramSettings } from "./DeepgramSettings.js";
 import { useBootstrap, useNotifications } from "./hooks.js";
 import { readStored, readStoredNumber, STORAGE_KEYS, writeStored } from "../storage.js";
 import { AnalysisBridge } from "../analysis-bridge.js";
@@ -212,7 +213,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
           <main className="main-content">
             {view === "welcome" && <RecentSessions rows={sessions} subjects={subjects} query={query} onOpenSubject={openSubject} onOpenSession={openSession} onBrowse={() => setView("explorer")} />}
             {view === "explorer" && <ExplorerContent subjects={subjects} selectedSubject={selectedSubject} setSelectedSubject={setSelectedSubject} selectedSession={selectedSession} setSelectedSession={setSelectedSession} onSubjects={refresh} reportPdfError={reportPdfError} roleRouting={roleRouting} leaving={leaving} readerRevision={readerRevision} onOpenSession={openSession} refreshStatus={refreshStatus} onClose={() => void leaveSession(() => setSelectedSession(null))} onDelete={() => void leaveSession(() => { setSelectedSession(null); void refresh(); }, true)} />}
-            {view === "settings" && <Settings tab={settingsTab} setTab={setSettingsTab} theme={theme} setTheme={setTheme} viewerMargin={viewerMargin} setViewerMargin={setViewerMargin} providers={providers} models={models} onModels={onModels} onSaved={refresh} onDeleted={refresh} subjects={subjects} onSubjects={refresh} roleRouting={roleRouting} onRoleRouting={setRoleRouting} resourcesDir={bootstrap.schemasDir} onClose={() => { setSettingsTab("appearance"); setView("explorer"); }} />}
+            {view === "settings" && <Settings tab={settingsTab} setTab={setSettingsTab} theme={theme} setTheme={setTheme} viewerMargin={viewerMargin} setViewerMargin={setViewerMargin} providers={providers} models={models} onModels={onModels} onSaved={refresh} onDeleted={refresh} subjects={subjects} onSubjects={refresh} roleRouting={roleRouting} onRoleRouting={setRoleRouting} onClose={() => { setSettingsTab("appearance"); setView("explorer"); }} />}
           </main>
         </div>
       </div>
@@ -515,7 +516,7 @@ function PdfSlotButton({ label, value, onClick }: { label: string; value?: strin
 
 /* ------------------------------------------------------------------- settings */
 
-function Settings({ tab, setTab, theme, setTheme, viewerMargin, setViewerMargin, providers, models, onModels, onSaved, onDeleted, subjects, onSubjects, roleRouting, onRoleRouting, resourcesDir, onClose }: { tab: SettingsTab; setTab: (tab: SettingsTab) => void; theme: Theme; setTheme: (theme: Theme) => void; viewerMargin: number; setViewerMargin: (value: number) => void; providers: readonly ProviderSummary[]; models: Record<string, readonly DiscoveredModel[]>; onModels: (id: string, values: readonly DiscoveredModel[]) => void; onSaved: () => Promise<void>; onDeleted: () => Promise<void>; subjects: readonly Subject[]; onSubjects: () => Promise<void>; roleRouting: import("@shared/types.js").RoleRoutingTable; onRoleRouting: (routing: import("@shared/types.js").RoleRoutingTable) => void; resourcesDir: string; onClose: () => void }) {
+function Settings({ tab, setTab, theme, setTheme, viewerMargin, setViewerMargin, providers, models, onModels, onSaved, onDeleted, subjects, onSubjects, roleRouting, onRoleRouting, onClose }: { tab: SettingsTab; setTab: (tab: SettingsTab) => void; theme: Theme; setTheme: (theme: Theme) => void; viewerMargin: number; setViewerMargin: (value: number) => void; providers: readonly ProviderSummary[]; models: Record<string, readonly DiscoveredModel[]>; onModels: (id: string, values: readonly DiscoveredModel[]) => void; onSaved: () => Promise<void>; onDeleted: () => Promise<void>; subjects: readonly Subject[]; onSubjects: () => Promise<void>; roleRouting: import("@shared/types.js").RoleRoutingTable; onRoleRouting: (routing: import("@shared/types.js").RoleRoutingTable) => void; onClose: () => void }) {
   const update = (key: keyof Theme, value: string) => setTheme({ ...theme, name: "Custom", [key]: value });
   return <div className="page">
     <header className="page-bar">
@@ -547,9 +548,9 @@ function Settings({ tab, setTab, theme, setTheme, viewerMargin, setViewerMargin,
       </div>
     </section>}
 
-    {tab === "providers" && <Providers providers={providers} models={models} onModels={onModels} onSaved={onSaved} onDeleted={onDeleted} />}
+    {tab === "providers" && <><DeepgramSettings /><Providers providers={providers} models={models} onModels={onModels} onSaved={onSaved} onDeleted={onDeleted} /></>}
     {tab === "models" && <ModelSelection subjects={subjects} providers={providers} roleRouting={roleRouting} onRoleRouting={onRoleRouting} onSubjects={onSubjects} />}
-    {tab === "schemas" && <SchemaFiles resourcesDir={resourcesDir} />}
+    {tab === "schemas" && <SchemaFiles />}
   </div>;
 }
 
@@ -568,7 +569,7 @@ function ColorControl({ label, value, onChange }: { label: string; value: string
  * Editing a file's text does not change which schema a subject uses; that is
  * the subject's own `schemaId`.
  */
-function SchemaFiles({ resourcesDir }: { resourcesDir: string }) {
+function SchemaFiles() {
   const [files, setFiles] = useState<readonly SchemaRef[]>([]);
   const editorRef = useRef<HTMLTextAreaElement | null>(null);
   const [open, setOpen] = useState<string | null>(null);
@@ -642,7 +643,7 @@ function SchemaFiles({ resourcesDir }: { resourcesDir: string }) {
       <button type="button" className="icon-button" onClick={() => { setCreating({ id: "", text: `---\nschema_id: my-schema\ndisplay_name: "My schema"\n---\n\n` }); setStatus(null); }} title="New schema" aria-label="New schema">＋</button>
     </div>
     <div className="panel-body tight">
-      <p className="panel-note">Markdown files the analyser reads. Files you save live in <code>schemas/</code> inside your data folder ({resourcesDir}) and shadow a bundled file of the same name. Bundled files are never edited in place.</p>
+      <p className="panel-note">Markdown files the analyser reads. Files you save live in <code>schemas/</code> inside your data folder and shadow a bundled file of the same name. Bundled files are never edited in place.</p>
 
       {files.length === 0
         ? <div className="empty-block"><span className="empty-icon" aria-hidden="true">▤</span><strong>No schema files</strong><span>Schemas are <code>.md</code> files in the schemas folder.</span></div>

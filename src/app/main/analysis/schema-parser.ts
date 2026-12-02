@@ -17,7 +17,14 @@
 
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { parse as parseYaml, YAMLParseError } from "yaml";
+import { parseDocument, LineCounter, isNode } from "yaml";
+import {
+  parseLanguage,
+  parseLengthLimit,
+  InvalidPolicy,
+  type LanguagePolicy,
+  type LengthLimit,
+} from "../voice/language-policy.js";
 import type { AppPaths } from "../paths.js";
 
 /** One declared section from a schema's frontmatter. */
@@ -25,14 +32,16 @@ export interface SchemaSection {
   readonly id: string;
   /** Raw pattern(s) from the file; a string is normalised to a one-item list. */
   readonly headingPatterns: readonly string[];
-  /** Section policy as authored. Never interpreted here — passed through. */
+  readonly lengthLimit: LengthLimit;
+  /** Original section mapping retained alongside interpreted fields. */
   readonly raw: Readonly<Record<string, unknown>>;
 }
 
-/** A parsed schema. Only the fields Phase 3 actually reads are typed. */
+/** Analysis heading metadata and the optional answer-language policy. */
 export interface ParsedSchema {
   readonly schemaId: string;
   readonly displayName: string;
+  readonly language: LanguagePolicy | null;
   readonly sections: readonly SchemaSection[];
   /** The Markdown body after the frontmatter, for prompt quoting. */
   readonly body: string;
@@ -51,7 +60,7 @@ export type SchemaParseResult =
   | { readonly ok: true; readonly schema: ParsedSchema }
   | {
       readonly ok: false;
-      readonly code: "invalid_yaml" | "missing_field" | "no_sections";
+      readonly code: "invalid_yaml" | "invalid_policy" | "missing_field" | "no_sections";
       readonly message: string;
     };
 
@@ -75,7 +84,7 @@ export class SchemaParseError extends Error {
 
 // --- frontmatter splitting -------------------------------------------------
 
-const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/;
+const FRONTMATTER = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
 
 interface Split {
   readonly frontmatter: string;
@@ -161,10 +170,7 @@ export function headingMatches(rawHeading: string, patterns: readonly string[]):
  */
 export const UNSPECIFIED_SECTION = "unspecified";
 
-export function resolveSectionTag(
-  rawHeading: string | null,
-  sections: readonly SchemaSection[],
-): string {
+export function resolveSectionTag(rawHeading: string | null, sections: readonly SchemaSection[]): string {
   if (rawHeading !== null) {
     for (const section of sections) {
       if (headingMatches(rawHeading, section.headingPatterns)) return section.id;
@@ -181,30 +187,61 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 }
 
 /** Parse frontmatter text into a `ParsedSchema`. Throws `SchemaParseError`. */
-export function parseSchemaText(
-  text: string,
-  schemaId: string,
-  source: "bundled" | "user",
-): ParsedSchema {
+export function parseSchemaText(text: string, schemaId: string, source: "bundled" | "user"): ParsedSchema {
   const split = splitFrontmatter(text);
 
   if (!split) {
     // Prose-only schema: legal, contributes no sections and no overrides.
-    return { schemaId, displayName: schemaId, sections: [], body: text, source };
+    if (/^---[ \t]*(?:\r?\n|$)/.test(text))
+      throw new SchemaParseError(
+        schemaId,
+        "invalid YAML frontmatter at line 1, column 1 (missing closing delimiter)",
+      );
+    return { schemaId, displayName: schemaId, language: null, sections: [], body: text, source };
   }
 
+  const counter = new LineCounter();
+  const doc = parseDocument(split.frontmatter, { lineCounter: counter, prettyErrors: false });
+  const location = (offset: number) => {
+    const pos = counter.linePos(offset);
+    return `line ${pos.line + 1}, column ${pos.col}`;
+  };
+  const problem = doc.errors[0] ?? doc.warnings[0];
+  if (problem)
+    throw new SchemaParseError(schemaId, "invalid YAML frontmatter at " + location(problem.pos[0]));
   let data: unknown;
   try {
-    data = parseYaml(split.frontmatter);
-  } catch (error) {
-    const detail = error instanceof YAMLParseError ? error.message : String(error);
-    throw new SchemaParseError(schemaId, `invalid YAML frontmatter: ${detail}`, error);
+    data = doc.toJS({ maxAliasCount: 100 });
+  } catch {
+    throw new SchemaParseError(schemaId, "invalid YAML frontmatter at " + location(0));
   }
-
-  const root = asRecord(data) ?? {};
-
+  const root = asRecord(data);
+  if (!root) throw new SchemaParseError(schemaId, "frontmatter must be a mapping at " + location(0));
+  function checked<T>(read: () => T): T {
+    try {
+      return read();
+    } catch (error) {
+      if (!(error instanceof InvalidPolicy)) throw error;
+      const path = [...error.field];
+      let node: unknown;
+      while (path.length && !isNode(node)) {
+        node = doc.getIn(path, true);
+        path.pop();
+      }
+      // Only schema vocabulary, never a user-supplied medium or source line.
+      const label = error.field
+        .map((x, i) => (error.field[i - 1] === "by_medium" ? "[medium]" : String(x)))
+        .join(".");
+      throw new SchemaParseError(
+        schemaId,
+        "invalid policy: " + label + " at " + location(isNode(node) ? (node.range?.[0] ?? 0) : 0),
+      );
+    }
+  }
+  const language = checked(() => parseLanguage(root.language));
   const rawSections = root["sections"];
   const sections: SchemaSection[] = [];
+  const sectionIds = new Set<string>();
   if (rawSections !== undefined && rawSections !== null) {
     if (!Array.isArray(rawSections)) {
       throw new SchemaParseError(schemaId, `"sections" must be a list`);
@@ -218,11 +255,16 @@ export function parseSchemaText(
       if (typeof id !== "string" || id.length === 0) {
         throw new SchemaParseError(schemaId, `sections[${index}].id must be a non-empty string`);
       }
-      const patterns = normaliseHeadingPatterns(
-        record["heading_pattern"],
-        `${schemaId}.sections[${index}]`,
+      const patterns = normaliseHeadingPatterns(record["heading_pattern"], `${schemaId}.sections[${index}]`);
+      const lengthLimit = checked(() =>
+        parseLengthLimit(record.length_limit, ["sections", index, "length_limit"]),
       );
-      sections.push({ id, headingPatterns: patterns, raw: record });
+      if (sectionIds.has(id))
+        checked(() => {
+          throw new InvalidPolicy(["sections", index, "id"]);
+        });
+      sectionIds.add(id);
+      sections.push({ id, headingPatterns: patterns, lengthLimit, raw: record });
     }
   }
 
@@ -238,6 +280,7 @@ export function parseSchemaText(
 
   return {
     schemaId: schemaIdFromFile,
+    language,
     displayName,
     sections,
     body: split.body,
@@ -289,22 +332,22 @@ async function tryRead(path: string): Promise<string | null> {
  * a schema may declare no patterns at all.
  */
 export function parseSchema(text: string): SchemaParseResult {
-  let parsed: ParsedSchema;
   try {
-    parsed = parseSchemaText(text, "inline", "bundled");
+    return { ok: true, schema: parseSchemaText(text, "inline", "bundled") };
   } catch (error) {
-    if (error instanceof SchemaParseError) {
-      // Only a YAML failure is `invalid_yaml`; everything else the helpers reject is a
-      // structural problem with the file's fields.
-      const code = error.message.startsWith("invalid YAML frontmatter")
-        ? "invalid_yaml"
-        : "missing_field";
-      return { ok: false, code, message: error.message };
-    }
-    const detail = error instanceof Error ? error.message : String(error);
-    return { ok: false, code: "invalid_yaml", message: detail };
+    return safeParseFailure(error);
   }
-  return { ok: true, schema: parsed };
+}
+
+function safeParseFailure(error: unknown): SchemaParseResult {
+  if (!(error instanceof SchemaParseError))
+    return { ok: false, code: "invalid_yaml", message: "Schema could not be read." };
+  const code = error.message.startsWith("invalid YAML")
+    ? "invalid_yaml"
+    : error.message.startsWith("invalid policy:")
+      ? "invalid_policy"
+      : "missing_field";
+  return { ok: false, code, message: error.message };
 }
 
 /**
@@ -324,13 +367,6 @@ export async function loadSchemaResult(
     const schema = await loadSchema(paths, resourcesDir, schemaId);
     return { ok: true, schema };
   } catch (error) {
-    if (error instanceof SchemaParseError) {
-      const code = error.message.startsWith("invalid YAML frontmatter")
-        ? "invalid_yaml"
-        : "missing_field";
-      return { ok: false, code, message: error.message };
-    }
-    const detail = error instanceof Error ? error.message : String(error);
-    return { ok: false, code: "invalid_yaml", message: detail };
+    return safeParseFailure(error);
   }
 }

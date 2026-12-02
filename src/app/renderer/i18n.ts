@@ -31,6 +31,19 @@ export const APP_LANGUAGE_FALLBACK: AppLanguage = "en";
 
 /** Every user-visible string in the app, per language. */
 export interface AppStrings {
+  readonly "providers.deepgram.label": string;
+  readonly "providers.deepgram.set": string;
+  readonly "providers.deepgram.replace": string;
+  readonly "providers.deepgram.delete": string;
+  readonly "providers.deepgram.test": string;
+  readonly "providers.deepgram.tested": string;
+  readonly "providers.deepgram.configured": string;
+  readonly "providers.deepgram.missing": string;
+  readonly "providers.deepgram.weak": string;
+  readonly "providers.deepgram.unavailable": string;
+  readonly "providers.deepgram.profile": string;
+  readonly "providers.deepgram.select": string;
+  readonly "providers.deepgram.password": string;
   // ── window chrome ─────────────────────────────────────────────────────────
   readonly "chrome.home": string;
   readonly "chrome.minimise": string;
@@ -136,6 +149,19 @@ export interface AppStrings {
 }
 
 const EN: AppStrings = {
+  "providers.deepgram.label": "Deepgram speech-to-text",
+  "providers.deepgram.set": "Save credential",
+  "providers.deepgram.replace": "Replace credential",
+  "providers.deepgram.delete": "Remove credential",
+  "providers.deepgram.test": "Test saved credential",
+  "providers.deepgram.tested": "Credential authenticated",
+  "providers.deepgram.configured": "Credential configured",
+  "providers.deepgram.missing": "No credential saved",
+  "providers.deepgram.weak": "OS key storage is weak (basic_text); this is not secure encryption.",
+  "providers.deepgram.unavailable": "OS encryption is unavailable.",
+  "providers.deepgram.profile": "Transcription profile",
+  "providers.deepgram.select": "Select a profile",
+  "providers.deepgram.password": "New API credential",
   "chrome.home": "Home",
   "chrome.minimise": "Minimise window",
   "chrome.fullScreen": "Toggle full screen",
@@ -235,6 +261,19 @@ const EN: AppStrings = {
 };
 
 const MS: AppStrings = {
+  "providers.deepgram.label": "Pertuturan kepada teks Deepgram",
+  "providers.deepgram.set": "Simpan kelayakan",
+  "providers.deepgram.replace": "Ganti kelayakan",
+  "providers.deepgram.delete": "Buang kelayakan",
+  "providers.deepgram.test": "Uji kelayakan tersimpan",
+  "providers.deepgram.tested": "Kelayakan disahkan",
+  "providers.deepgram.configured": "Kelayakan ditetapkan",
+  "providers.deepgram.missing": "Tiada kelayakan tersimpan",
+  "providers.deepgram.weak": "Storan kunci OS lemah (basic_text); ini bukan penyulitan selamat.",
+  "providers.deepgram.unavailable": "Penyulitan OS tidak tersedia.",
+  "providers.deepgram.profile": "Profil transkripsi",
+  "providers.deepgram.select": "Pilih profil",
+  "providers.deepgram.password": "Kelayakan API baharu",
   "chrome.home": "Utama",
   "chrome.minimise": "Kecilkan tetingkap",
   "chrome.fullScreen": "Tukar skrin penuh",

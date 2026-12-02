@@ -1,6 +1,8 @@
 # SPM Harness — Master Spec Sheet
 
-**Version:** 5.6 · **Status:** Phase 3 closed (Gate 5 owner-approved; Steps 6–7 complete). Phase 4 not started. Gate 4 remains approved at its original commit; Phase 2 awaits its owner manual gate. · **Audience:** Coding agents + human owner
+**Version:** 5.7 · **Status:** Phase 3 closed (Gate 5 owner-approved; Steps 6–7 complete). Phase 4a authorized; 4b–4d gated. Gate 4 remains approved at its original commit; Phase 2 awaits its owner manual gate. · **Audience:** Coding agents + human owner
+
+**Changelog vs 5.6:** Approve the Phase 4 answer-loop contract and implement its schema and credential foundations only. See §4A.3c and the [bounded plan](PHASE4-PLAN.md).
 
 **Changelog vs 5.5:** Close Phase 3 with the read-only package registry and published export check (§4A.3b). Deepgram remains planned for Phase 4, but neither `pi-listen` package offers a standalone streaming API. No dependency selection, upgrade or implementation.
 
@@ -334,7 +336,7 @@ Users are assumed to be on **budget laptops** — the app must remain responsive
 | Desktop shell | **Electron** | Guaranteed PDF rendering consistency across Windows / macOS / Linux; no system-WebView variance. Trades ~200 MB idle footprint for predictable viewer behaviour on heterogeneous school hardware. Pi Durable has demonstrated desktop integration in Electron-based apps (Cherry Studio). |
 | UI framework | React + TypeScript | Portable and well-supported in Electron. |
 | PDF rendering | **PDF.js 6.5.438** with virtualized lazy rendering | IntersectionObserver + prefetch margin; canvases released off-viewport; render jobs cancelled on scroll. Exact pin verified in §4A.8. |
-| STT (Phase 4) | **Deepgram** via a main-owned adapter | The scoped Pi CLI extension streams to Deepgram internally, but neither `pi-listen` package exposes a standalone streaming API (§4A.3b). |
+| STT (Phase 4) | **Deepgram** via a main-owned adapter | The scoped Pi CLI extension streams to Deepgram internally, but neither `pi-listen` package exposes a standalone streaming API (§4A.3b–c). |
 | Durable substrate | **Pi Durable** (`@earendil-works/pi-durable`) **+ `@earendil-works/chord`** | Provides Harness, Conversation, immutable Entries, Task checkpoints, Document store, and crash recovery in one commit stream. `chord` is a required host dependency: every Harness call takes a Chord `Context` (§4A.2). |
 | Grading primitive | **`classify()` in `pi-ai@1.5.2`** (the "Judge API" equivalent) | No `Judge`/`JudgmentRequest` export exists, but `classify()` takes typed bool/choice/score questions over `{state, questions}` and returns probabilities and confidence (§4A.3). It is a separate classifier-model surface, so Phase 5 must bind classifier-capable models or drive grading with structured chat output. |
 | Local storage | SQLite via `openNodeSqliteStorage()` from `@earendil-works/pi-durable/storage/sqlite/node` | The Harness opens one Session over one storage backend and serializes commits. Built on Node's `node:sqlite`; requires **Node ≥ 22.19** and still emits an experimental warning (§4A.4). |
@@ -422,7 +424,15 @@ to drive grading with structured chat output.
 
 **Grading:** the `pi-ai@1.7.0` public root re-exports its Models declarations, which still expose `Models.classify()` and `ClassifierContext`. No named `Judge` or `JudgmentRequest` was found in the inspected Pi AI and Pi Durable root declarations or the Pi AI Models/types declarations. The shipped `1.5.2` API evidence and open Phase 5 binding decision remain in §4A.3; Pi Durable, Pi AI and Chord remain pinned at `1.5.2`.
 
+### 4A.3c Phase 4 Deepgram main transport and language evidence
+
+Neither Pi voice extension exposes a standalone streaming interface. Electron 45.3.2 (Node 24.22.2) sent a header-authenticated WebSocket binary frame in a loopback probe. Phase 4b will use this built-in transport in main for the fixed Deepgram TLS endpoint, with bounded PCM IPC (~100 ms nominal frames) and finalization deadlines; verify again in built main. No CLI extension, SDK install, stored audio, credential in URL, or renderer network permission. Multilingual recognition may omit language tags: never infer them from subject medium. Verify live accuracy separately; no spending authorized here.
+
+Settings → Providers has a separate write-only Deepgram password input. Clear it immediately on Save; send the new value only renderer → main, never return it. Store using async safeStorage; allow Linux basic_text with an explicit weak-storage warning, never substitute plaintext if unavailable. No clipboard flow. Require explicit STT profile selection, independent of formatter routing. Only explicit Test makes the main-only GET /v1/auth/token call; discard the body. Opening Settings and Save make no network requests.
+
 ### 4A.4 Documents require explicit semantics
+
+**Tracked for 4b:** analysis-docs.ts, page-task.ts and analysis-runner.ts still import runtime definition/registry helpers directly. Route these through durable.ts per rule 6 before adding Formatter; keep the exact 1.5.2 pins and document semantics.
 
 `defineDoc` and `defineDocFamily` require explicit `scope`, `initial()` (or `initial(seed)`
 for a family) and `checkpointWhen(value, ops, info)`. Returning `true` from `checkpointWhen`
@@ -1225,6 +1235,8 @@ as such, not represented as fresh provider accuracy.
 
 **Architectural shift from 2.0:** The deterministic orchestrator state machine is **replaced by Pi Durable's Harness**. The Harness opens one Session over one storage backend, serializes commits, and schedules Tasks. Each worker (Vision, Formatter, Grader) is a **Task phase** inside Pi Durable, not a separate process the orchestrator drives. Pi Durable restores committed state after a crash. In Phase 3, opening a session schedules nothing; the user clicks **Continue** to resume the same extraction run at the first unfinished selected page. No custom checkpoint mechanism is built.
 
+Phase 4 uses the same session Harness for an optional Formatter Task and an explicit Send commit; merely recording or formatting never marks a unit answered.
+
 **Important boundary:** Pi Durable does **not** replace a model-selection layer or provider adapter. The Harness needs models, execution environments, external idempotency, and client policy supplied by the host. Those are the responsibility of the Electron app and the model-provider configuration layer (§20).
 
 ---
@@ -1497,10 +1509,10 @@ reconstruct parent identity.
 
 **One question at a time.**
 
-1. Student taps a boxed sub-part → recording starts.
+1. Selecting a boxed sub-part opens its answer panel; recording starts only on an intentional hold.
 2. **Deepgram** via a main-owned streaming adapter returns the transcript. Verify per-segment language metadata in Phase 4 rather than assuming it is available (§4A.3b).
 3. Transcript appears in the answer box. Student can:
-   - **Send** → proceeds to normalization + grading.
+   - **Send** → durably commit raw transcript, optional normalized text, final edited text and spoken-language assessment to the current unit; mark answered only after commit. No normalization or grading on Send.
    - **Normalize** → formatter runs, filler words removed, sentence boundaries restored.
 4. Optional confirmation step: student reviews the transcript before grading.
 
@@ -1510,21 +1522,21 @@ reconstruct parent identity.
 
 ## 12. Language Handling — `agents/formatter.md`
 
-**Normalization runs after transcription, before grading.** Formatter:
+**Normalization is an optional explicit Formatter Task after transcription.** Formatter:
 - Removes filler words and repeated tokens.
 - Restores punctuation and sentence boundaries.
 - **Normalizes the answer to the subject's medium** (BM subject → BM output; DLP subject → EN output).
 - Preserves substantive content — never paraphrases content, only cleans structure.
 
-**Language warning — three tiers, driven by thresholds in code:**
+**Language warning — three tiers, driven exclusively by thresholds in schema Markdown:**
 
 | Condition | UI signal | Behaviour |
 |---|---|---|
 | Answer medium matches subject medium | No indicator | Continue |
-| A few words of the other language mixed in | **Orange bar:** "Don't mix languages" | Continue, format, grade |
-| Answer is entirely in the wrong language | **Red warning** with re-record prompt | Warn loudly; student chooses re-record or proceed |
+| Mix exceeds the schema threshold | **Orange bar:** "Don't mix languages" | Continue; Normalize is optional |
+| Foreign fraction reaches the schema threshold | **Red warning** with re-record prompt | Warn loudly; student chooses re-record or proceed |
 
-**Language-policy specifics live in the schema `.md`** — including whether BM is always allowed (true for SPM), whether English technical terms in BM subjects count as mixing (false for SPM science), and whether DLP accepts both BM and EN (true). Changing exam board = editing the schema.
+**Language-policy specifics live in the schema `.md`** — including whether BM is always allowed (true for SPM), which tagged scientific terms are exempt (explicit vocabulary), and whether DLP accepts both BM and EN (true). Changing exam board = editing the schema.
 
 ---
 
@@ -1536,8 +1548,9 @@ reconstruct parent identity.
 INGEST      → vision transcribes paper + scheme (Vision Task)
 SEGMENT     → per-page unit evidence + normalized question boxes (Vision Task, same commit)
 READY       → student picks a box (client state)
-ANSWER      → audio recorded → transcript (client state, committed)
-FORMAT      → formatter runs (Formatter Task)
+ANSWER      → explicit mic hold → transcript and reviewed edits (draft)
+FORMAT      → optional Formatter Task; does not mark answered
+SEND        → atomic committed answer; Phase 4 stops here
 GRADE       → grader produces judgment (Grader Task)
 OVERLAY     → result surfaced to student (client reads committed Document)
 ERROR       ←── (any Task can settle as error; notification raised)
@@ -1623,55 +1636,9 @@ surfaced as an unassigned role the user must fix.
 
 Schemas are **plain Markdown files** in `resources/schemas/` or its user-data override. The user selects one per subject, and can create, edit and delete their own in Settings → Schemas.
 
-**One position on the schema format (v4.17).** The schema file **is** the grading-rule file —
-that is this spec's design in §1, §2, §18 (length and language policy), §19 (keyword-exact) and
-§22 rule 11, and it has not changed. What Phase 3 implements is a subset: today the code reads
-only the **section mapping**. The remaining rules are **authored in the same file, commented
-out**, and switch on one at a time in the commit that adds the code reading them.
+**Active schema contract (4a).** Section ids and whole-line heading patterns remain unchanged. Optional `sections[].length_limit` is `none`, `per_scheme`, or `{max_words: positive integer}`. Missing means no hint. No numeric hint for per_scheme without an explicit printed word bound; marks are not word limits. No penalty in Phase 4.
 
-| State | Keys | Meaning |
-|---|---|---|
-| **Active** | `schema_id`, `display_name`, `sections[].id`, `sections[].heading_pattern` | Read by the app now. |
-| **Parked** (`#`-prefixed) | per-section `length_limit`, `matching`; `language`, `matching_policy`, `diagram_policy`, `judge`; `regions`, `levels`, `mediums` | Written down, carried by nobody, applied by nothing. Uncommented when their reader lands. |
-
-A parked key is not a lie and not a promise: it is the rule kept in the place the spec says it
-belongs, with a `#` that keeps it inert until something reads it. It is never deleted, because
-deleting it would lose the authored policy and leave the format undocumented in its own file.
-
-```markdown
----
-schema_id: spm-science
-display_name: "SPM Science (Paper 2)"
-sections:
-  - id: A
-    heading_pattern: ["Bahagian A", "Section A"]
-    # length_limit: "per_scheme"        ← parked: no reader yet
-    # matching: "keyword_exact_or_near" ← parked: no reader yet
-  - id: B
-    heading_pattern: ["Bahagian B", "Section B"]
-    # length_limit: none
-    # matching: "keyword_exact_or_near"
-
-# Grading rules are authored here and switch on with the code that reads them.
-# language:
-#   bm_always_allowed: true
-#   technical_terms_exempt: true
-#   dlp_accepts_bm_and_en: true
-# matching_policy:
-#   bold_underline: required_near_exact
-#   synonyms: no_mark
-#   alternatives: as_listed_in_scheme
----
-
-# SPM Science (Paper 2)
-
-Why this schema exists, what each field means, how heading matching works
-(case-insensitive, whitespace-collapsed, line by line, whole line only), how to add
-or remove a section, what is parked and what the file does not decide.
-```
-
-The prose body is documentation today; phase 4/5 quotes it into the grader prompt.
-`ParsedSchema.body` is already carried for that (deferred TODO D3).
+Optional `language` has three required fields: `by_medium` maps subject medium ids to `{allowed: [language tags], normalize_to: tag}`; `code_switch` declares mixed_above, wrong_at_or_above and min_tagged_fraction; `exempt_terms` is a list of `{for_medium, language, terms: [literal words or phrases]}`. See the editable bundled files and the approved plan for exact examples. Seed ratios respectively **0.05, 0.80, 0.8** are file data only. Interpret final spoken word evidence, not normalized or edited text. Exclude longest whole tagged exempt phrases. With insufficient coverage report unassessed. Otherwise red if foreign/tagged ≥ wrong threshold; else orange if (tagged − largest single allowed-language count)/tagged > mix threshold; otherwise no bar. Red requires explicit override on the reviewed draft. A declared policy lacking the subject medium is a configuration error; old files without a language block are valid and unassessed. A-Level maps BM to Malay and DLP to English only. Matching, diagram and judging rules stay parked until Phase 5. No Grader in Phase 4.
 
 **Editing.** Settings → Schemas lists the `.md` files on disk and edits them in place, one editor
 open at a time, with `Save` enabled only when the draft differs from the file (the Learn Harness
@@ -1687,7 +1654,7 @@ are validated file stems, so an edit can never escape the schema directory.
 - `generic-keyword.md` — fallback; declares no sections, so every page is `unspecified`.
 
 **Rules for coding agents:**
-- Code **reads** the frontmatter keys above. The prose body is documentation today; phase 4 quotes it into the grader prompt.
+- Code **reads** the frontmatter keys above. The prose body is documentation; quoting it to the Grader belongs to Phase 5.
 - Code **never** hardcodes the word "Bahagian A", never hardcodes a length policy, never hardcodes "SPM" behaviour. If the active schema has no such concept, the app simply does not apply it.
 - Phase 3 reads the schema at Start (including Continue) and Retry admission. `heading_pattern` accepts a string or list of strings and matches whole printed lines after trimming, collapsing whitespace and ignoring case. On page and unit reads, main re-tags committed evidence against the current valid schema without modifying stored pages or calling a model. An invalid schema blocks new analysis work visibly (notification and log); existing evidence remains readable with stored tags. Grading and its use of schema policy are still future work.
 
@@ -1731,6 +1698,8 @@ are validated file stems, so an edit can never escape the schema directory.
 
 ## 19. Notifications
 
+In 4a Settings and schema errors use the existing notification/log path. Session-scoped deduplication and retry UI are gated in 4c.
+
 **Toast-style notifications, top-right, dismissible.** Non-modal so they never block the student's flow.
 
 **Triggers:**
@@ -1766,6 +1735,8 @@ Models. Team is not part of Phase 1. Navigating between these tabs must not remo
 The policy is either `reported` (use the model/provider-reported capabilities) or `custom`. Custom
 expands to every app thinking level and lets the user mark each level enabled/disabled and enter the
 provider-specific value. These are configuration values only in Phase 1; they do not invoke models.
+
+**Deepgram credential** is separate from model discovery. See §4A.3c for the write-only Save, weak storage warning, explicit STT profile and auth Test.
 
 **Provider setup screen:**
 - **Base URL** (OpenAI-compatible endpoint; e.g., `https://api.openai.com/v1`, `https://openrouter.ai/api/v1`, local `http://localhost:11434/v1`, custom corporate endpoint).
@@ -1862,7 +1833,7 @@ local UI preferences and do not affect grading or schema behavior.
 15. **One grader, no cross-check.** Grading is performed by the grader role alone. Do not add a second model that audits, re-grades, or vetoes a grade, and do not hardcode a provider-family rule for one. The controls that replace it are deterministic: schema-driven rules, the grader's own structured evidence output, and host validation of that output before it is committed or shown.
 16. **Keep the Electron boundary intact.** `sandbox: true`, `contextIsolation: true`, `nodeIntegration: false`. Filesystem paths and secrets never reach the renderer or `agent-log.jsonl`. Use validated IDs and the fixed-slot PDF protocol; redact at write time.
 17. **Do not infer exactly-once external effects from Pi Durable's durability guarantee.** Use idempotency keys where a write must not duplicate.
-18. **Verify a primitive exists before building on it.** The grading primitive exists as `classify()` in `pi-ai@1.5.2` (§4A.3); `pi-listen@1.0.3` exists on the registry but its API is unverified (§4A.3b). Confirm the package, its version, and its API — and pin it — before writing code that depends on it. Never stub a primitive to make a phase look complete.
+18. **Verify a primitive exists before building on it.** The grading primitive exists as `classify()` in `pi-ai@1.5.2` (§4A.3); neither verified Pi voice extension offers a standalone streaming API (§4A.3b–c). Confirm the package, its version, and its API — and pin it — before writing code that depends on it. Never stub a primitive to make a phase look complete.
 19. **Record spec/package conflicts in §4A, not in chat.** If measurement contradicts the spec, amend the spec first, then build. [Phase 1–2 validation](docs/foundation-validation.md) links the original evidence.
 20. **The workspace shell is a file explorer.** Do not put Providers or other settings sections in the explorer navigation. Put them behind the sidebar gear icon.
 21. **Subjects are local folders.** Subject and session CRUD must not be blocked by missing providers. Providers are required only when a model-backed task is invoked.
@@ -1914,10 +1885,11 @@ on that record; approval is not a claim that the open measurement passed. See th
 
 **Phase 4 — Answer loop + notifications.**
 Mic capture → main-owned Deepgram streaming adapter (§4A.3b) → transcript in box → optional Normalize → Send. Language warning bar (orange / red) driven by schema policy. Notification system wired in for STT and API errors.
+4a implements only schema and Settings foundations. 4b–4d require separate gate approvals.
 *Deliverable:* answer five sub-parts by voice; transcripts appear; warnings fire per schema.
 
 **Phase 5 — Grading Task + agent log.**
-Formatter and Grader Tasks consume `GradableUnit` with the active schema. Resolve the grading binding before implementing it (§4A.3). The host validates uncapped awards and applies the printed scheme cap (§14). Model routing and an agent log panel over safe `agent-log.jsonl` metadata.
+The Grader consumes the committed, optionally formatted student answer and `GradableUnit` with the active schema. Resolve the grading binding before implementing it (§4A.3). The host validates uncapped awards and applies the printed scheme cap (§14). Model routing and an agent log panel over safe `agent-log.jsonl` metadata.
 *Deliverable:* a fully answered paper produces per-sub-part scores with Judge probabilities, keyword evidence and section-policy evidence — inspectable in the log.
 
 **Phase 6 — Post-grading overlay.**

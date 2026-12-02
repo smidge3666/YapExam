@@ -48,6 +48,9 @@ describe("bundled schema files", () => {
       const parsed = parseSchemaText(file.text, id, "bundled");
       expect(parsed.schemaId).toBe(id);
       expect(parsed.displayName).not.toBe(id);
+      expect(parsed.language).toMatchObject({mixedAbove:0.05,wrongAtOrAbove:0.8,minTaggedFraction:0.8});
+      expect(parsed.language?.byMedium.get("DLP")?.allowed).toEqual(id==="a-level-science"?["en"]:["en","ms"]);
+      for (const section of parsed.sections) expect(section.lengthLimit).toBe(section.id==="A"?"per_scheme":"none");
       expect(parsed.body.length).toBeGreaterThan(200);
     },
   );
@@ -70,7 +73,7 @@ describe("bundled schema files", () => {
       const keys = [...header.matchAll(/^([a-z_]+):/gm)].map((match) => match[1]);
       // Live top-level keys must be one of the three the parser understands. A
       // stray key would be silently ignored and mislead a human editor.
-      for (const key of keys) expect(["schema_id", "display_name", "sections"]).toContain(key);
+      for (const key of keys) expect(["schema_id", "display_name", "sections", "language"]).toContain(key);
     }
   });
 
@@ -78,8 +81,8 @@ describe("bundled schema files", () => {
     // Every bundled schema carries the whole policy vocabulary, parked. One
     // shape everywhere means a reader learns the format once; `sections: []`
     // legitimately has no per-section keys.
-    const always = ["language:", "matching_policy:", "diagram_policy:", "judge:"];
-    const perSection = ["length_limit:", "matching:"];
+    const always = [ "matching_policy:", "diagram_policy:", "judge:"];
+    const perSection = ["matching:"];
     for (const file of await bundled()) {
       const header = /^---\r?\n([\s\S]*?)\r?\n---/.exec(file.text)?.[1] ?? "";
       const hasSections = !/^sections:\s*\[\]\s*$/m.test(header);

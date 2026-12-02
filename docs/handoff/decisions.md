@@ -1829,3 +1829,7 @@ committed checkpoint before moving to Phase 4. See the [sign-off](gate-5-v5-repo
 The reviewed live slices did not demonstrate positive scheme-body `<b>`/`<u>` recall. Record
 that limitation as measured; do not treat approval as a positive anchor result or rewrite the
 prior blocked records. This checkpoint starts neither Phase 3 Steps 6–7 nor Phase 4.
+
+## 47. Phase 4 plan approval — 4a only
+
+Use a write-only password input cleared immediately on Save, not a native clipboard flow. Allow basic_text with the existing weak-storage warning rather than blocking Linux users. Test saved credentials only by explicit action in main. Select the multilingual STT profile explicitly. Seed mixed_above 0.05, wrong_at_or_above 0.80, min_tagged_fraction 0.8 in each shipped policy; reject 0/1 thresholds that overreact to isolated tags. Prefer ~100 ms frames in 4b to reduce IPC chatter. Preserve spoken provenance, unassessed missing evidence, A-Level medium mapping and commit-only Send. Fix rule 6 in 4b, not 4a. No further gate or paid call authorized.

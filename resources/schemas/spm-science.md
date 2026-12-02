@@ -4,25 +4,29 @@ display_name: "SPM Science (Paper 2)"
 sections:
   - id: A
     heading_pattern: ["Bahagian A", "Section A"]
-    # length_limit: "per_scheme"
+    length_limit: "per_scheme"
     # matching: "keyword_exact_or_near"
   - id: B
     heading_pattern: ["Bahagian B", "Section B"]
-    # length_limit: none
+    length_limit: none
     # matching: "keyword_exact_or_near"
   - id: C
     heading_pattern: ["Bahagian C", "Section C"]
-    # length_limit: none
+    length_limit: none
     # matching: "keyword_exact_or_near"
 
-# Grading rules are authored here and switch on with the code that reads them.
-# Commented keys are NOT read yet: phase 4/5 builds the grader role, and
-# each key is uncommented in the commit that adds its reader.
-# (spec §16 "Implemented today vs specified", docs/phase3-contract.md §15)
-# language:
-#   bm_always_allowed: true
-#   technical_terms_exempt: true
-#   dlp_accepts_bm_and_en: true
+language:
+  by_medium:
+    BM: { allowed: [ms], normalize_to: ms }
+    DLP: { allowed: [en, ms], normalize_to: en }
+  code_switch:
+    mixed_above: 0.05
+    wrong_at_or_above: 0.80
+    min_tagged_fraction: 0.8
+  exempt_terms:
+    - { for_medium: BM, language: en, terms: [osmosis, mitochondria, diffusion] }
+
+# Grading policy is parked until it has a reader.
 # matching_policy:
 #   bold_underline: required_near_exact
 #   synonyms: no_mark
@@ -48,7 +52,7 @@ reader; the only part the analyser reads is the small block between the `---` ma
 
 Two parts, in this order:
 
-1. **The header block** between the `---` lines at the very top. Three fields:
+1. **The header block** between the `---` lines at the very top. Identity, section and voice policy fields:
    - `schema_id` — the file's id. Leave it alone; subjects refer to the schema by it.
    - `display_name` — the name shown in the app. Change it if you like.
    - `sections` — the section headings a paper of this type can print, each with the
@@ -89,32 +93,18 @@ paper prints different labels (`Bahagian I` / `Bahagian II`, or English-only
 `id` is what the page gets tagged with; the patterns are how a printed heading is
 recognised. Keep ids short — they are the tag.
 
-## Grading rules parked in the header
+## Language and length policy
 
-The header above carries the grading rules for this schema with a `#` in front of
-them: per-section `length_limit` and `matching`, plus `language`, `matching_policy`,
-`diagram_policy`, `judge`, `regions`, `levels` and `mediums`.
+The subject selects a medium. Its entry in `by_medium` lists allowed spoken languages and the target for optional normalization. These are independent of the app's display language. Only listed whole terms or phrases with the matching language tag and medium are exempt. Edit `exempt_terms` to change that vocabulary.
 
-**A commented key is authored, not active.** Only `schema_id`, `display_name` and
-`sections[].id` / `sections[].heading_pattern` are read today. The paused keys switch
-on one at a time, in the commit that adds the code reading them (the grader role).
-Until then no part of the app applies them, so do not expect a change
-here to change grading behaviour:
+Of the remaining spoken words, at least the `min_tagged_fraction` must have language evidence. Otherwise the answer is unassessed. A foreign-language fraction at or above `wrong_at_or_above` calls for re-recording or explicit override; otherwise a fraction outside the most-used allowed language above `mixed_above` is a nonblocking mixing warning. This describes speech, not subsequent edits or correctness.
 
-- **Length limits** — Section A is the only limited section; nothing enforces it yet.
-- **Language policy** — BM always allowed, English technical terms not counted as
-  mixing in a BM answer, DLP accepting both; not enforced yet.
-- **Matching policy** — keyword-exact, bold and underline as anchors; described in the
-  role prompts, not applied from this file yet.
-
-Parking a key this way keeps the rule written down where it belongs — in the file —
-without claiming the app applies it. Uncommenting one before its reader exists does
-nothing either: it is carried and ignored.
+Per-section `length_limit` may be omitted, `none`, `per_scheme` (no numeric hint without a printed word limit), or a mapping such as `{max_words: 40}`. A mark allocation is not a word limit. Commented grading rules do not award or deduct marks.
 
 ## What this schema does not decide
 
 - **Answer medium.** Whether answers are normalised to Bahasa Melayu or to English is
-  a subject setting, not a schema field.
+  determined by the subject-selected entry in this schema.
 - **Grading behaviour.** Matching, diagram handling and mark interpretation are role
   prompts (`resources/agents/`), not this file.
 - **Question numbering.** Blocks are numbered as printed; the schema says nothing

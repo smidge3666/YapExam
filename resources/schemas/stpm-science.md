@@ -4,25 +4,29 @@ display_name: "STPM Science"
 sections:
   - id: A
     heading_pattern: ["Bahagian A", "Section A"]
-    # length_limit: "per_scheme"
+    length_limit: "per_scheme"
     # matching: "keyword_exact_or_near"
   - id: B
     heading_pattern: ["Bahagian B", "Section B"]
-    # length_limit: none
+    length_limit: none
     # matching: "keyword_exact_or_near"
   - id: C
     heading_pattern: ["Bahagian C", "Section C"]
-    # length_limit: none
+    length_limit: none
     # matching: "keyword_exact_or_near"
 
-# Grading rules are authored here and switch on with the code that reads them.
-# Commented keys are NOT read yet: phase 4/5 builds the grader role, and
-# each key is uncommented in the commit that adds its reader.
-# (spec §16 "Implemented today vs specified", docs/phase3-contract.md §15)
-# language:
-#   bm_always_allowed: true
-#   technical_terms_exempt: true
-#   dlp_accepts_bm_and_en: true
+language:
+  by_medium:
+    BM: { allowed: [ms], normalize_to: ms }
+    DLP: { allowed: [en, ms], normalize_to: en }
+  code_switch:
+    mixed_above: 0.05
+    wrong_at_or_above: 0.80
+    min_tagged_fraction: 0.8
+  exempt_terms:
+    - { for_medium: BM, language: en, terms: [osmosis, mitochondria, diffusion] }
+
+# Grading policy is parked until it has a reader.
 # matching_policy:
 #   bold_underline: required_near_exact
 #   synonyms: no_mark
@@ -64,15 +68,13 @@ your own papers and adjust:
 - A page with no recognised heading is tagged `unspecified`. The analyser never guesses
   a section.
 
-## Grading rules parked in the header
+## Language and length policy
 
-The header above carries this schema's grading rules with a `#` in front of them:
-per-section `length_limit` and `matching`, plus `language`, `matching_policy`,
-`diagram_policy` and `judge`. **A commented key is authored, not active** — only
-`schema_id`, `display_name` and `sections[].id` / `sections[].heading_pattern` are read
-today. Each parked key switches on in the commit that adds the code reading it (the grader
-role). Correct the values for your own papers while you are here;
-they take effect when their reader lands.
+The subject selects a medium. Its entry in `by_medium` lists allowed spoken languages and the target for optional normalization. These are independent of the app's display language. Only listed whole terms or phrases with the matching language tag and medium are exempt. Edit `exempt_terms` to change that vocabulary.
+
+Of the remaining spoken words, at least the `min_tagged_fraction` must have language evidence. Otherwise the answer is unassessed. A foreign-language fraction at or above `wrong_at_or_above` calls for re-recording or explicit override; otherwise a fraction outside the most-used allowed language above `mixed_above` is a nonblocking mixing warning. This describes speech, not subsequent edits or correctness.
+
+Per-section `length_limit` may be omitted, `none`, `per_scheme` (no numeric hint without a printed word limit), or a mapping such as `{max_words: 40}`. A mark allocation is not a word limit. Commented grading rules do not award or deduct marks.
 
 ## Editing
 

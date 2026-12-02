@@ -11,6 +11,8 @@ import { SubjectStore } from "./subject-store.js";
 import { SessionStore } from "./session-store.js";
 import { SettingsStore } from "./settings-store.js";
 import { deleteSchema, listSchemas, readSchema, writeSchema } from "./schema-service.js";
+import { DeepgramCredentials } from "./voice/deepgram-credentials.js";
+import * as credentialStorage from "./safe-storage.js";
 import { describeSafeStorage } from "./safe-storage.js";
 import { loadDurable } from "./durable.js";
 import { newId } from "./fs.js";
@@ -64,6 +66,7 @@ export function registerIpc(services: Services): void {
     ipcMain.handle(channel, async (event, request: unknown) => {
       const window = BrowserWindow.fromWebContents(event.sender);
       try {
+        if (channel.startsWith("deepgram:") && (!window || event.senderFrame !== event.sender.mainFrame)) throw appError(E.INVALID,"Request denied.");
         const value = await fn(request as IpcRequest<C>, window);
         return { ok: true, value };
       } catch (error) {
@@ -80,8 +83,6 @@ export function registerIpc(services: Services): void {
     return {
       appVersion: app.getVersion(),
       durableVersion: durable.version,
-      userDataPath: paths.userData,
-      schemasDir: paths.userSchemasDir,
       safeStorage: await describeSafeStorage(),
       // Subjects and sessions are local filesystem objects. They remain
       // available while providers are configured in Settings.
@@ -142,6 +143,13 @@ export function registerIpc(services: Services): void {
       notify("Question paper error", entry.message, "error");
     }
   });
+
+  const deepgram = new DeepgramCredentials(paths, credentialStorage);
+  handle("deepgram:status", () => deepgram.status());
+  handle("deepgram:setCredential", req => deepgram.save(req?.credential));
+  handle("deepgram:deleteCredential", () => deepgram.remove());
+  handle("deepgram:setProfile", req => deepgram.setProfile(req?.sttProfile));
+  handle("deepgram:test", () => deepgram.test());
 
   handle("provider:list", async () => providers.list());
 

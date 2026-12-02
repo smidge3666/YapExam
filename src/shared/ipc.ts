@@ -50,6 +50,11 @@ export interface IpcContract {
   "window:close": { request: void; response: void };
 
   // --- providers (spec §20) ---------------------------------------------
+  "deepgram:status": {request:void; response:import("./types.js").DeepgramStatus};
+  "deepgram:setCredential": {request:{credential:string}; response:{configured:boolean}};
+  "deepgram:deleteCredential": {request:void; response:{configured:boolean}};
+  "deepgram:setProfile": {request:{sttProfile:import("./types.js").DeepgramProfile}; response:{sttProfile:import("./types.js").DeepgramProfile}};
+  "deepgram:test": {request:void; response:{authenticated:true}};
   "provider:list": { request: void; response: readonly ProviderSummary[] };
   "provider:save": { request: ProviderInput; response: ProviderSummary };
   "provider:delete": { request: { providerId: string }; response: void };
@@ -333,6 +338,7 @@ export type IpcResponse<C extends IpcChannel> = IpcContract[C]["response"];
 export const INVOKABLE_CHANNELS = [
   "app:bootstrap",
   "settings:updateRoleRouting",
+  "deepgram:status", "deepgram:setCredential", "deepgram:deleteCredential", "deepgram:setProfile", "deepgram:test",
   "provider:list",
   "provider:save",
   "provider:delete",

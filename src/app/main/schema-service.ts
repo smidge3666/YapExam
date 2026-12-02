@@ -22,6 +22,7 @@ import { basename, extname, join } from "node:path";
 import { appError, E } from "@shared/errors.js";
 import type { SchemaRef } from "@shared/types.js";
 import type { AppPaths } from "./paths.js";
+import { parseSchema } from "./analysis/schema-parser.js";
 import { ensureDir } from "./fs.js";
 
 /** File stems, not paths: letters, digits, dash, underscore, dot inside. */
@@ -107,6 +108,8 @@ export async function readSchema(paths: AppPaths, resourcesDir: string, id: stri
 export async function writeSchema(paths: AppPaths, resourcesDir: string, id: string, text: string): Promise<SchemaRef> {
   assertSchemaId(id);
   if (Buffer.byteLength(text, "utf8") > MAX_SCHEMA_BYTES) throw appError(E.INVALID, "That schema is too large to save.");
+  const checked = parseSchema(text);
+  if (!checked.ok) throw appError(E.INVALID, checked.message);
   await ensureDir(paths.userSchemasDir);
   const destination = join(paths.userSchemasDir, `${id}.md`);
   const temp = `${destination}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;

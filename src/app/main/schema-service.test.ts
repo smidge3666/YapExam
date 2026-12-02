@@ -94,6 +94,13 @@ describe("read / write / delete", () => {
     await expect(readSchema(paths, resources, "huge")).rejects.toMatchObject({ code: "E_INVALID" });
   });
 
+  it("rejects bad policy on Save without clobbering a good user shadow", async () => {
+    const good=SCHEMA("Good");
+    await writeSchema(paths,resources,"bundled-one",good);
+    await expect(writeSchema(paths,resources,"bundled-one","---\nlanguage: /private/canary\n---\n".replaceAll("\n","\n"))).rejects.toMatchObject({code:"E_INVALID"});
+    expect(await readSchema(paths,resources,"bundled-one")).toBe(good);
+  });
+
   it("reports a missing schema as not found", async () => {
     await expect(readSchema(paths, resources, "nope")).rejects.toMatchObject({ code: "E_NOT_FOUND" });
     await expect(deleteSchema(paths, resources, "nope")).rejects.toMatchObject({ code: "E_NOT_FOUND" });

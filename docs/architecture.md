@@ -1,4 +1,4 @@
-# Desktop architecture — Phases 1–3
+# Desktop architecture — through Phase 4a
 
 Phase 1 built the Electron shell, local explorer and provider configuration; Phase 2 added the PDF viewer; Phase 3 shipped Unified Vision analysis. The [master spec](../master-spec.md) is authoritative. See the [Phase 3 contract](phase3-contract.md) for interfaces and [foundation validation](foundation-validation.md) for Phase 1–2 reproduction and upgrade checks.
 
@@ -14,6 +14,8 @@ Phase 1 built the Electron shell, local explorer and provider configuration; Pha
 userData/
   providers.json                 provider metadata; no plaintext secrets
   settings.json                  global role routing
+  deepgram-settings.json           explicitly selected STT profile only
+  keys/deepgram-stt.bin           async safeStorage ciphertext; never returned
   keys/<providerId>.bin           safeStorage blobs
   schemas/*.md                    user schemas shadow bundled files by stem
   agents/vision.md                optional user override of the bundled Vision prompt
@@ -42,6 +44,8 @@ Both slots use the same path. A separate renderer-side PDF.js reader rasterizes 
 Pairing comes from committed evidence, never filenames. Incomplete coverage (including an empty slot) is `unknown`; complete coverage is `suspicious` if any unit drifts and otherwise `paired`. The analysis manifest is authoritative, and `session.json` carries a summary mirror. See contract §§3, 10, 12 and 16.
 
 ## Providers, schemas and shell
+
+Settings → Providers also exposes a dedicated write-only Deepgram input. Save clears it before IPC. Only explicit Test uses the fixed auth endpoint; opening the tab never makes a network request. Weak Linux basic_text storage is allowed with a warning; encryption unavailable is not a plaintext fallback. Transcription is not part of 4a. Bootstrap no longer exposes data or schema directory paths.
 
 The explorer and PDF imports work with zero providers. The Settings gear opens Appearance,
 Providers, Models and Schemas. The sidebar lists sessions directly (search filters them); it is
@@ -85,8 +89,8 @@ then prose that explains the fields, how heading matching works, what is parked,
 deliberately does not decide.
 
 **Two states in the header.** *Active* keys are read by the parser today — `schema_id`,
-`display_name`, `sections[].id`, `sections[].heading_pattern`. *Parked* keys are the grading rules
-the spec puts in this file (per-section `length_limit`/`matching`, `language`,
+`display_name`, `sections[].id`, `sections[].heading_pattern`, optional `sections[].length_limit` and `language` (medium mappings, thresholds, literal exemptions). Invalid policy or YAML blocks editor Save before replacing a good copy. *Parked* keys are the grading rules
+the spec puts in this file (per-section `matching`,
 `matching_policy`, `diagram_policy`, `judge`, `regions`, `levels`, `mediums`) written with a `#` in
 front: authored, carried by nothing, applied by nothing, uncommented in the commit that adds its
 reader. They are never deleted, and no UI may claim a parked rule is in force.

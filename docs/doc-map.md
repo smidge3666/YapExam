@@ -15,7 +15,7 @@ Amend the spec before code that depends on it (spec §22 rule 19).
 |---|---|---|
 | [`../AGENTS.MD`](../AGENTS.MD) | Process rules: session start-up, gates, reporting, security, ambiguity. | When the working agreement changes. |
 | [`../master-spec.md`](../master-spec.md) | **The authority.** Product, scope, stack (§4/§4A), shell (§6–§7), analysis (§9–§11), schemas (§16), grading (§18–§19), providers (§20), rules (§22), phases (§23). | Every time behaviour or a decision changes; version + changelog at the top. |
-| [`phase3-progress.md`](phase3-progress.md) | Where work stopped: current state, step 0–7 checklist with commit hashes, open questions, and the deferred TODO ledger (D1 resolved; D2–D3 remain). | Before every report. |
+| [`phase3-progress.md`](phase3-progress.md) | Where Phase 3 stopped: close-out, step 0–7 checklist with commit hashes, open questions, and the deferred TODO ledger (D1 resolved; D2–D3 handed off). | Closed Phase 3 record. |
 | [`handoff/decisions.md`](handoff/decisions.md) | Binding owner decisions, in order, each with what was rejected and why. | When the owner decides something; recorded **before** the code that relies on it. |
 | [`phase3-contract.md`](phase3-contract.md) | **Unified Vision (v5.3 implementation); Gate 5 owner-approved:** unified extraction, previous-page context, page-local continuation marks, `GradableUnit`, normalized overlay and the three [Gate 5 checks](phase3-contract.md#71-gate-5-plan--the-measurements-this-contract-defers). See the [fresh verification table](handoff/gate-5-v5-report.md#follow-up--v53-working-tree-owner-requested-rerun). | With spec-approved Phase 3 interface changes. |
 | [`architecture.md`](architecture.md) | Short tour of the shipped Phases 1–3 build: process boundary, storage, Unified Vision, providers, parsed Markdown schemas and the PDF viewer. | When the shipped structure changes. |
@@ -27,6 +27,8 @@ Runtime Markdown is not just documentation: [`../resources/agents/vision.md`](..
 contains the Vision role prompt; [`../resources/schemas/*.md`](../resources/schemas) contain exam
 policy (parked keys are inert). The unified Vision prompt replaces the old prompt, and the
 bundled v4.x `resources/agents/structure.md` has been removed. The corresponding parser and page task live in `src/app/main/analysis/`.
+
+Phase 4: [approved plan](../PHASE4-PLAN.md) and [progress / gate results](phase4-progress.md). The five schema files now carry active language and section length policies; unrelated grading fields remain parked. Phase 3 progress records the closed phase.
 
 ## 2. Record — evidence from a finished gate
 
