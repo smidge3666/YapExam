@@ -2,6 +2,31 @@
 
 ## CURRENT STATE
 
+**Phase 3 closed.** Gate 5 is owner-approved, Steps 6–7 are complete, and Phase 4 has not started.
+
+### Step 7 — registry and published exports checked (2026-12-02)
+
+Read-only `npm view <package>@latest version license repository exports main types dist.tarball --json`
+against `https://registry.npmjs.org/`, plus static inspection of published tarballs. Full findings:
+[master spec §4A.3b](../master-spec.md#4a3b-phase-3-close-out-registry-and-export-check).
+
+| Package | Latest | License | Registry repository URL / directory |
+|---|---|---|---|
+| `pi-listen` | `1.0.3` | MIT | `git+https://github.com/codexstar69/pi-listen.git` |
+| `@codexstar/pi-listen` | `7.2.2` | MIT | `https://github.com/codexstar69/pi-listen.git` |
+| `@earendil-works/pi-durable` | `1.7.0` | MIT | `git+https://github.com/earendil-works/pi.git` · `packages/durable` |
+| `@earendil-works/pi-ai` | `1.7.0` | MIT | `git+https://github.com/earendil-works/pi.git` · `packages/ai` |
+| `@earendil-works/chord` | `1.7.0` | MIT | `git+https://github.com/earendil-works/pi.git` · `packages/chord` |
+
+Neither voice package exposes a standalone Electron streaming API: unscoped `pi-listen` submits
+recorded files over HTTP; the scoped version's WebSocket lifecycle is internal to the Pi CLI
+extension. Phase 4 needs a main-process Deepgram adapter, not a direct renderer import. No live
+STT was tested. `pi-ai@1.7.0` still exposes `Models.classify()`; no named `Judge` or `JudgmentRequest`
+was found in the inspected declarations. The three shipped Earendil pins stay at `1.5.2`.
+
+Validation: **405/405** unit tests (35 files), typecheck and build passed again; no `/tmp/spm-*`
+leftovers. No package installs, runtime changes or paid model calls in Steps 6–7.
+
 ### Step 6 — spec housekeeping complete
 
 Reconciled the master spec (v5.5), architecture, Phase 3 contract and doc map with the
@@ -304,8 +329,8 @@ Contract: §15.1–§15.2. Shell/schema doc: [`architecture.md`](architecture.md
 | **3c** | **Cross-page stitching, pairing/drift, totals, `analysis:unit` + `analysis:progress`** (Step 3, third part) | ✅ **owner-approved** | Round 1 `2ee5a9c`; Round 2 `76bc3c0` | 600/600 default + serial, typecheck/build, smoke 22/22, Phase 2 prepared 17/17, focused 137/137. Built-app kill/IPC tests passed both modes; 0 paid calls. Report: [`gate-3c-report.md`](handoff/gate-3c-report.md) |
 | 4 | UI (session screen, explorer status, overlay) | ✅ **owner-approved (PASS, one recorded limitation)** | `4c79222` | 683/683 unit across 50 files (default and serial), typecheck, build, smoke 22/22, Phase 2 18/18 prepared, built-app gate 40/40, overlay placement 0.01 px across GPU/software × cleanup/real-use, 20/20 cycles with mounted boxes and 0 leaks. **0 paid calls.** Report: [`handoff/gate-4-report.md`](handoff/gate-4-report.md) |
 | 5 | Measure (gate) | ✅ **OWNER-APPROVED** — [sign-off](handoff/gate-5-v5-report.md#owner-sign-off) | `210a5dc` (shipped build; hashes in report) · `f13306f` (recorded approval) | All automated checks, zero-orphan cleanup, 7/7 live commits with the target marks/joins, same-run UI Continue and Linux teardown verified. Positive live scheme-body anchor recall was not demonstrated; historical error lacks a field diagnostic. The [v4.x full result](handoff/gate-5-full-collection-report.md) is historical. |
-| 6 | Spec housekeeping | ✅ complete | Step 6 housekeeping commit (hash recorded in Step 7) | D1 resolved; D2/D3 remain deferred |
-| 7 | Report-only: registry check | ⬜ not started | — | — |
+| 6 | Spec housekeeping | ✅ complete | `6be425d` | D1 resolved; D2/D3 remain deferred |
+| 7 | Report-only: registry check | ✅ complete | v5.6 registry report (this revision) | Phase 4 must verify its main-process Deepgram adapter; no live STT validation |
 
 ### Summary
 

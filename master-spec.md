@@ -1,6 +1,8 @@
 # SPM Harness — Master Spec Sheet
 
-**Version:** 5.5 · **Status:** Phase 3 / Gate 5 owner-approved; Step 6 spec housekeeping complete. Gate 4 remains approved at its original commit; Phase 2 awaits its owner manual gate. · **Audience:** Coding agents + human owner
+**Version:** 5.6 · **Status:** Phase 3 closed (Gate 5 owner-approved; Steps 6–7 complete). Phase 4 not started. Gate 4 remains approved at its original commit; Phase 2 awaits its owner manual gate. · **Audience:** Coding agents + human owner
+
+**Changelog vs 5.5:** Close Phase 3 with the read-only package registry and published export check (§4A.3b). Deepgram remains planned for Phase 4, but neither `pi-listen` package offers a standalone streaming API. No dependency selection, upgrade or implementation.
 
 **Changelog vs 5.4:** Reconcile Phase 3 documentation with shipped Unified Vision, including the active Markdown schema fields, analysis admission and read-time re-tagging. No runtime changes.
 
@@ -279,7 +281,7 @@ starts a new session, so the three affordances stay distinct. Documented in §7.
 SPM Harness is a desktop application for Malaysian SPM students to practise Paper 2 (science stream + Sejarah) by:
 1. Loading a real past-paper PDF and its answer-scheme PDF.
 2. Presenting the paper as an infinite-scroll view with each mark-bearing sub-part boxed.
-3. Letting the student answer **verbally** in BM or English (Deepgram via `pi-listen`).
+3. Letting the student answer **verbally** in BM or English (planned Deepgram streaming; see §4A.3b for the Phase 4 integration constraint).
 4. Formatting the spoken answer into a written answer in the subject's medium.
 5. Grading it against the scheme using **keyword-exact** logic (bolded/underlined scheme terms are mandatory near-exact matches) via Pi's native **Judge API**.
 6. Displaying a green/yellow/red overlay per sub-part with marks, keyword hits, and misses.
@@ -332,7 +334,7 @@ Users are assumed to be on **budget laptops** — the app must remain responsive
 | Desktop shell | **Electron** | Guaranteed PDF rendering consistency across Windows / macOS / Linux; no system-WebView variance. Trades ~200 MB idle footprint for predictable viewer behaviour on heterogeneous school hardware. Pi Durable has demonstrated desktop integration in Electron-based apps (Cherry Studio). |
 | UI framework | React + TypeScript | Portable and well-supported in Electron. |
 | PDF rendering | **PDF.js 6.5.438** with virtualized lazy rendering | IntersectionObserver + prefetch margin; canvases released off-viewport; render jobs cancelled on scroll. Exact pin verified in §4A.8. |
-| STT | **Deepgram** via `pi-listen` | Pi's voice package supports Deepgram streaming for hold-to-talk STT, with Deepgram recommended for live streaming. |
+| STT (Phase 4) | **Deepgram** via a main-owned adapter | The scoped Pi CLI extension streams to Deepgram internally, but neither `pi-listen` package exposes a standalone streaming API (§4A.3b). |
 | Durable substrate | **Pi Durable** (`@earendil-works/pi-durable`) **+ `@earendil-works/chord`** | Provides Harness, Conversation, immutable Entries, Task checkpoints, Document store, and crash recovery in one commit stream. `chord` is a required host dependency: every Harness call takes a Chord `Context` (§4A.2). |
 | Grading primitive | **`classify()` in `pi-ai@1.5.2`** (the "Judge API" equivalent) | No `Judge`/`JudgmentRequest` export exists, but `classify()` takes typed bool/choice/score questions over `{state, questions}` and returns probabilities and confidence (§4A.3). It is a separate classifier-model surface, so Phase 5 must bind classifier-capable models or drive grading with structured chat output. |
 | Local storage | SQLite via `openNodeSqliteStorage()` from `@earendil-works/pi-durable/storage/sqlite/node` | The Harness opens one Session over one storage backend and serializes commits. Built on Node's `node:sqlite`; requires **Node ≥ 22.19** and still emits an experimental warning (§4A.4). |
@@ -402,18 +404,23 @@ mismatch must be designed before Grading is built. (c) Nothing is built on this 
 Recorded, not resolved: Phase 5 decides whether to bind `classify()` to classifier-capable models, or
 to drive grading with structured chat output.
 
-### 4A.3b `pi-listen` exists on the registry
+### 4A.3b Phase 3 close-out: registry and export check
 
-Spec §4 and §11 name `pi-listen` without a verified package. Registry evidence (Gate 1 handoff):
-`pi-listen@1.0.3`, published 2026-03-12, maintainer `engaze`, repository
-`github.com/codexstar69/pi-listen`, described as "Voice input, first-run onboarding, and side-channel
-BTW conversations for Pi".
+**2026-12-02**, public npm registry: `npm view <package>@latest version license repository exports main types dist.tarball --json`. These are `latest` dist-tag results, not recommendations or changes to the app's pins.
 
-**Still unverified:** its exported API surface, whether it wraps Deepgram, its license, and whether
-it is suitable for an Electron renderer or must run in main. A single publication in 2026-03 is a
-maintenance-risk signal, not proof of abandonment. Phase 4 must read its real exports and pin the
-exact version before building; rule 18 is therefore **partially** satisfied — the package exists,
-the API does not yet have evidence.
+| Package | Latest | License | Registry repository URL / directory |
+|---|---|---|---|
+| `pi-listen` | `1.0.3` | MIT | `git+https://github.com/codexstar69/pi-listen.git` |
+| `@codexstar/pi-listen` | `7.2.2` | MIT | `https://github.com/codexstar69/pi-listen.git` |
+| `@earendil-works/pi-durable` | `1.7.0` | MIT | `git+https://github.com/earendil-works/pi.git` · `packages/durable` |
+| `@earendil-works/pi-ai` | `1.7.0` | MIT | `git+https://github.com/earendil-works/pi.git` · `packages/ai` |
+| `@earendil-works/chord` | `1.7.0` | MIT | `git+https://github.com/earendil-works/pi.git` · `packages/chord` |
+
+**No clean Electron streaming export.** Read the published tarballs without installing or executing them. Neither voice manifest declares `exports`, `main` or `types`; both register `extensions/voice.ts` under `pi.extensions`. The unscoped `1.0.3` uses Python `transcribe.py` to POST a recorded audio file to Deepgram, not stream it. The scoped `7.2.2` does stream over WebSocket, but the session lifecycle lives inside the Pi CLI extension alongside terminal UI and child-process audio capture (SoX). Its internal `extensions/voice/deepgram.ts` exposes URL/key helpers and audio constants, not a standalone streaming session API. Deep-importing that file is not a supported integration.
+
+**Phase 4 implication:** use an Electron-specific adapter in main for the Deepgram connection and credentials, not a renderer import or a wrapper that starts the whole CLI extension. Keep microphone audio and sanitized transcript/status events on a narrow IPC boundary. Select and verify the actual client/transport before implementation; this was static inspection, not a microphone, Electron or live Deepgram test.
+
+**Grading:** the `pi-ai@1.7.0` public root re-exports its Models declarations, which still expose `Models.classify()` and `ClassifierContext`. No named `Judge` or `JudgmentRequest` was found in the inspected Pi AI and Pi Durable root declarations or the Pi AI Models/types declarations. The shipped `1.5.2` API evidence and open Phase 5 binding decision remain in §4A.3; Pi Durable, Pi AI and Chord remain pinned at `1.5.2`.
 
 ### 4A.4 Documents require explicit semantics
 
@@ -1491,7 +1498,7 @@ reconstruct parent identity.
 **One question at a time.**
 
 1. Student taps a boxed sub-part → recording starts.
-2. **Deepgram** via `pi-listen` returns transcript with language tags per segment. Pi's voice package supports Deepgram streaming for hold-to-talk STT and is the recommended backend for live streaming.
+2. **Deepgram** via a main-owned streaming adapter returns the transcript. Verify per-segment language metadata in Phase 4 rather than assuming it is available (§4A.3b).
 3. Transcript appears in the answer box. Student can:
    - **Send** → proceeds to normalization + grading.
    - **Normalize** → formatter runs, filler words removed, sentence boundaries restored.
@@ -1906,7 +1913,7 @@ on that record; approval is not a claim that the open measurement passed. See th
 [sign-off](docs/handoff/gate-5-v5-report.md#owner-sign-off) and [progress](docs/phase3-progress.md).
 
 **Phase 4 — Answer loop + notifications.**
-Mic capture via `pi-listen` → Deepgram → transcript in box → optional Normalize → Send. Language warning bar (orange / red) driven by schema policy. Notification system wired in for STT and API errors.
+Mic capture → main-owned Deepgram streaming adapter (§4A.3b) → transcript in box → optional Normalize → Send. Language warning bar (orange / red) driven by schema policy. Notification system wired in for STT and API errors.
 *Deliverable:* answer five sub-parts by voice; transcripts appear; warnings fire per schema.
 
 **Phase 5 — Grading Task + agent log.**
