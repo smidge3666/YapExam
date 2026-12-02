@@ -1,10 +1,11 @@
 import { useCallback, useRef, useState } from "react";
-import type { PdfViewerErrorKind, SessionSummary } from "@shared/types.js";
+import type { PdfSlot, PdfViewerErrorKind, SessionSummary } from "@shared/types.js";
 import { questionPdfUrl, schemePdfUrl } from "@shared/pdf-viewer.js";
 import type { PdfViewerHandle, ViewerOverlayInput } from "./PdfViewer.js";
 import { PdfViewer } from "./PdfViewer.js";
 import { currentPdfViewerLanguage, PDF_VIEWER_STRINGS } from "./pdf-viewer-strings.js";
 import { readStoredNumber, STORAGE_KEYS, writeStored } from "../storage.js";
+import { APP_STRINGS, currentAppLanguage } from "../i18n.js";
 import "./pdf-viewer.css";
 
 /** Persisted scheme-panel width; user preference, not session data. */
@@ -21,7 +22,7 @@ function storedSchemeWidth(): number {
  * Centre question viewer plus an optional, lazily mounted scheme viewer.
  * The two viewers are independent instances and can be scrolled separately.
  */
-export function QuestionPaper({ subjectId, session, onError, headerEnd, footerStart, overlay }: { subjectId: string; session: SessionSummary; onError: (kind: PdfViewerErrorKind, message: string, page?: number) => void; headerEnd?: React.ReactNode; footerStart?: React.ReactNode; overlay?: ViewerOverlayInput }) {
+export function QuestionPaper({ subjectId, session, suspendedSlot, onError, headerEnd, footerStart, overlay }: { subjectId: string; session: SessionSummary; suspendedSlot?: PdfSlot | null; onError: (kind: PdfViewerErrorKind, message: string, page?: number) => void; headerEnd?: React.ReactNode; footerStart?: React.ReactNode; overlay?: ViewerOverlayInput }) {
   const S = PDF_VIEWER_STRINGS[currentPdfViewerLanguage()];
   const questionRef = useRef<PdfViewerHandle>(null);
   const schemeRef = useRef<PdfViewerHandle>(null);
@@ -29,7 +30,8 @@ export function QuestionPaper({ subjectId, session, onError, headerEnd, footerSt
   const draggingRef = useRef(false);
   const [schemeOpen, setSchemeOpen] = useState(false);
   const [schemeWidth, setSchemeWidth] = useState<number>(storedSchemeWidth);
-  const hasScheme = Boolean(session.schemePdf);
+  const hasQuestion = Boolean(session.questionPdf) && suspendedSlot !== "question";
+  const hasScheme = Boolean(session.schemePdf) && suspendedSlot !== "scheme";
 
   /** Drag the scheme panel's left edge; the width persists across sessions. */
   const startResize = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -69,15 +71,16 @@ export function QuestionPaper({ subjectId, session, onError, headerEnd, footerSt
   // failure (one toast and one log line per cause, contract §16), and a "no file in this slot"
   // placeholder in its place would swallow the failure the user most needs to see. The session
   // screen's own slot list states the file's presence; this pane states whether it can be opened.
-  return <div className={`question-paper ${schemeOpen ? "with-scheme" : ""}`} ref={hostRef}>
+  return <div className={`question-paper ${schemeOpen && hasScheme ? "with-scheme" : ""}`} ref={hostRef} style={{ "--scheme-width": `${schemeWidth}px` } as React.CSSProperties}>
     <div className="pdf-pane">
-      <PdfViewer key="question" ref={questionRef} documentKey={`${subjectId}/${session.id}/question`} url={questionPdfUrl(address)} label={S.questionPaper} session={session} onError={onError} actions={actions} endActions={headerEnd} overlay={overlay} />
+      {hasQuestion ? <PdfViewer key={`question:${session.questionPdf?.sha256}`} ref={questionRef} documentKey={`${subjectId}/${session.id}/question`} url={questionPdfUrl(address)} label={S.questionPaper} session={session} onError={onError} actions={actions} endActions={headerEnd} overlay={overlay} />
+        : <div className="pdf-toolbar">{APP_STRINGS[currentAppLanguage()]["session.slot.empty"]}{actions}{headerEnd}</div>}
       {footerStart && <div className="pdf-pane-footer">{footerStart}</div>}
     </div>
-    {schemeOpen && hasScheme && <div className="pdf-pane scheme-pane" style={{ ["--scheme-width" as string]: `${schemeWidth}px` } as React.CSSProperties}>
+    {schemeOpen && hasScheme && <div className="pdf-pane scheme-pane">
       <div className="scheme-resize-handle" role="separator" aria-orientation="vertical" aria-label={S.resizeScheme} onPointerDown={startResize} />
       {/* No overlay prop: contract §12 says the scheme viewer is constructed without a layer. */}
-      <PdfViewer key="scheme" ref={schemeRef} documentKey={`${subjectId}/${session.id}/scheme`} url={schemePdfUrl(address)} label={S.markingScheme} session={session} onError={onError} />
+      <PdfViewer key={`scheme:${session.schemePdf?.sha256}`} ref={schemeRef} documentKey={`${subjectId}/${session.id}/scheme`} url={schemePdfUrl(address)} label={S.markingScheme} session={session} onError={onError} />
     </div>}
   </div>;
 }

@@ -8,13 +8,17 @@
  */
 
 import { createServer, type Server } from "node:http";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createPageModelCaller, type PageModelTarget } from "./page-model-caller.js";
 
 const servers: Server[] = [];
 
 afterEach(async () => {
+  vi.useRealTimers();
   for (const server of servers.splice(0)) {
+    // The deliberately stalled fixture can retain an undici keep-alive connection
+    // after fake timers are restored; close only this test's owned connections.
+    server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
@@ -53,17 +57,23 @@ function sse(res: import("node:http").ServerResponse): void {
 describe("the configured deadline ends a stalled call (review finding 2)", () => {
   it("a response that never arrives is ended at the configured limit, and marked timedOut", async () => {
     let received = false;
+    let observed!: () => void;
+    const requestObserved = new Promise<void>(resolve => { observed = resolve; });
     const server = createServer((req) => {
       req.resume();
       req.on("end", () => {
         received = true; // confirmed received, deliberately never answered
+        observed();
       });
     });
     const baseUrl = await listen(server);
 
     const caller = createPageModelCaller(async () => "sk-synthetic");
+    // Keep network receipt real but advance the caller's short unit-test clock only
+    // after the request is observed. CPU/import contention is not a stalled response.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     const started = performance.now();
-    const result = await caller.call(targetFor(baseUrl), {
+    const pending = caller.call(targetFor(baseUrl), {
       promptText: "p",
       image,
       slot: "scheme",
@@ -72,15 +82,21 @@ describe("the configured deadline ends a stalled call (review finding 2)", () =>
       timeoutMs: 400,
       slowWarnMs: 150,
     });
+    await requestObserved;
+    let settled = false;
+    void pending.then(() => { settled = true; });
+    await vi.advanceTimersByTimeAsync(399);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    const result = await pending;
     const elapsed = performance.now() - started;
 
     expect(received).toBe(true);
     // The call ended because of the DEADLINE, not because the task was cancelled.
     expect(result.timedOut).toBe(true);
     expect(result.stopReason).not.toBe("stop");
-    // It did not run to some other timeout: it ended near the configured 400 ms.
-    expect(elapsed).toBeGreaterThanOrEqual(300);
-    expect(elapsed).toBeLessThan(5_000);
+    // Controlled-clock proof only; the Gate5 wall-clock probe separately uses60s.
+    expect(elapsed).toBe(400);
   }, 20_000);
 
   it("a task cancellation is NOT reported as a timeout", async () => {

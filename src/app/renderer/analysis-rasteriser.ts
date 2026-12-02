@@ -15,8 +15,6 @@
  *    backing store is zeroed and the element is dropped, so a 29-page paper is not a
  *    29-canvas leak.
  *
- * The text-run count comes from the same pass: it is the routing evidence (`showText`
- * operators per page), and it is measured, not inferred from characters.
  */
 
 import {
@@ -29,20 +27,6 @@ import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.mjs?url";
 
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
-/**
- * One page measured without being rendered.
- *
- * `widthPt`/`heightPt` are the page's own size at scale 1, which main uses to convert a
- * print-space box into the viewer's top-left frame (review finding 3).
- */
-export interface PageInspection {
-  readonly pageKey: string;
-  readonly textRuns: number;
-  readonly widthPt: number;
-  readonly heightPt: number;
-  readonly rotation: number;
-}
-
 export interface RasterisedPage {
   readonly pageKey: string;
   readonly bytes: Uint8Array;
@@ -50,18 +34,10 @@ export interface RasterisedPage {
   readonly pixelWidth: number;
   readonly pixelHeight: number;
   readonly longEdgePx: number;
-  readonly textRuns: number;
-  /** The page's own size at scale 1, for the print-space → viewer-frame conversion. */
-  readonly pageWidthPt: number;
-  readonly pageHeightPt: number;
-  /** The page's rotation in degrees (0/90/180/270), which the frame conversion needs. */
-  readonly rotation: number;
   readonly sha256: string;
 }
 
 export interface AnalysisRasteriserOptions {
-  /** Long edge in CSS pixels (contract §6: 1600, fallback 1024). */
-  readonly longEdgePx: number;
   readonly maxImagePixels: number;
   readonly canvasAreaBytes: number;
 }
@@ -104,48 +80,12 @@ export class AnalysisRasteriser {
   }
 
   /**
-   * Measure one page **without rendering it** (contract §4.1, review finding 2).
-   *
-   * Routing needs the page's `showText` count and nothing else. Rendering first made the
-   * digital path depend on a successful PNG: a digital page whose render was over the image
-   * cap failed as `image_too_large` before its text-only path was ever reached, and the
-   * measured count was lost when the bitmap was discarded.
-   *
-   * This reads the operator list and the viewport only — no canvas, no encode, no pixels —
-   * so a digital page is never rendered at all.
-   */
-  async inspectPage(pageKey: string, pageNumber: number): Promise<PageInspection> {
-    const run = this.#queue.then(() => this.#inspectOne(pageKey, pageNumber));
-    this.#queue = run.catch(() => undefined);
-    return run;
-  }
-
-  async #inspectOne(pageKey: string, pageNumber: number): Promise<PageInspection> {
-    const pdf = this.#document;
-    if (!pdf || this.#disposed) throw new Error("the analysis document is not open");
-
-    const page = await pdf.getPage(pageNumber);
-    try {
-      const viewport = page.getViewport({ scale: 1 });
-      return {
-        pageKey,
-        textRuns: await countTextRuns(page),
-        widthPt: viewport.width,
-        heightPt: viewport.height,
-        rotation: viewport.rotation ?? 0,
-      };
-    } finally {
-      page.cleanup();
-    }
-  }
-
-  /**
    * Render one page.
    *
    * Serialised through a promise chain: callers may issue requests whenever they like,
    * but only one render is ever in flight, which is what the memory measurement assumes.
    */
-  async renderPage(pageKey: string, pageNumber: number, longEdgePx = this.options.longEdgePx): Promise<RasterisedPage> {
+  async renderPage(pageKey: string, pageNumber: number, longEdgePx: number): Promise<RasterisedPage> {
     const run = this.#queue.then(() => this.#renderOne(pageKey, pageNumber, longEdgePx));
     // Keep the chain alive even when a render rejects, so one failure does not wedge the
     // rasteriser for the rest of the run.
@@ -178,12 +118,6 @@ export class AnalysisRasteriser {
       });
       const bytes = new Uint8Array(await blob.arrayBuffer());
 
-      // Measured routing evidence: the page's own text-operator count.
-      const textRuns = await countTextRuns(page);
-      const pageWidthPt = base.width;
-      const pageHeightPt = base.height;
-      const rotation = viewport.rotation ?? 0;
-
       // Release everything this page allocated before the next one starts.
       canvas.width = 0;
       canvas.height = 0;
@@ -198,10 +132,6 @@ export class AnalysisRasteriser {
         pixelWidth,
         pixelHeight,
         longEdgePx,
-        textRuns,
-        pageWidthPt,
-        pageHeightPt,
-        rotation,
         sha256: await sha256Hex(bytes),
       };
     } finally {
@@ -213,31 +143,13 @@ export class AnalysisRasteriser {
     const loading = this.#loading;
     this.#loading = null;
     this.#document = null;
-    if (loading) await loading.destroy().catch(() => undefined);
+    if (loading) await loading.destroy();
   }
 
   async dispose(): Promise<void> {
     this.#disposed = true;
     await this.#queue.catch(() => undefined);
     await this.#close();
-  }
-}
-
-/**
- * Count `showText`-class operators on a page.
- *
- * The contract's `digitalTextRunMin` test is defined on these runs, measured 0–2 on
- * scanned pages and 72–290 on digital ones. A character count is *not* a substitute: it
- * misclassifies four pages whose only text is a watermark (contract §6).
- */
-async function countTextRuns(page: { getOperatorList: () => Promise<{ fnArray: number[] }> }): Promise<number> {
-  try {
-    const list = await page.getOperatorList();
-    // OPS.showText = 44, OPS.showSpacedText = 45 in PDF.js 6.x. Counting the pair is
-    // deliberate: a spaced-text run is still a text run on the page.
-    return list.fnArray.filter((fn) => fn === 44 || fn === 45).length;
-  } catch {
-    return 0;
   }
 }
 

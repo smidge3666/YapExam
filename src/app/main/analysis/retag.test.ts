@@ -1,3 +1,4 @@
+import { visionPage } from "../test-support/vision-page.js";
 /**
  * Re-tagging without a model call (owner §15b.7, contract §16k).
  *
@@ -32,27 +33,10 @@ function page(heading: string | null, tag: string): PageAnalysis {
     runId: "run-1",
     slot: "scheme",
     pageNumber: 2,
-    producer: "digital",
-    status: "committed",
-    approachEvidence: { textRuns: 95 },
-    pageHeightPt: 953.92,
-    nativeEvidence: { items: 71, boldItems: 13, underlinedItems: 0, figures: 0, ruleCandidates: 24 },
+    ...visionPage("scheme"), producer: "vision", status: "committed",
     transcript: "<b>BAHAGIAN A</b>\n(a)\n<b>dua</b>",
     sectionHeading: heading,
     sectionTag: tag,
-    blocks: [
-      {
-        number: "(a)",
-        box: { unit: "pdf-points", x: 79, y: 181.92, width: 209, height: 12 },
-        children: [],
-        observations: [{ observationId: "obs:i:5", role: "criterion", label: "2", value: 2 }],
-        stimulusRefs: [],
-        figureRefs: [],
-        text: "Dapat menyatakan dua fungsi.",
-      },
-    ],
-    figures: [],
-    confidence: 1,
     prompt: { promptHash: "b".repeat(64), promptSource: "bundled" },
     modelId: "fixture-model",
     providerId: "fixture",
@@ -94,11 +78,9 @@ describe("re-tagging a committed page is local and deterministic", () => {
   it("keeps the observations, boxes and provenance byte-identical", () => {
     const before = page("Bahagian A", "unspecified");
     const after = retagPage(before, schema());
-    expect(after.blocks).toBe(before.blocks);
+    expect(after.units).toBe(before.units);
     expect(after.figures).toBe(before.figures);
     expect(after.prompt).toBe(before.prompt);
-    expect(after.nativeEvidence).toBe(before.nativeEvidence);
-    expect(after.pageHeightPt).toBe(before.pageHeightPt);
   });
 
   it("is idempotent: re-tagging a re-tagged page changes nothing", () => {

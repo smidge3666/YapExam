@@ -25,9 +25,8 @@ import { createRegistry, type Registry } from "@earendil-works/pi-durable";
 import type { ConversationId, Harness } from "@earendil-works/pi-durable";
 import { PageAnalysisDoc, RunStateDocToken, AnalysisManifestDoc } from "./analysis-docs.js";
 import {
-  AnalyzePageTask,
-  __resetInvocationCachesForTest,
-  recordPageFailure,
+  AnalyzePageTask, createAnalyzePageTask,
+  initialPage, writePage,
   type PageTaskDeps,
 } from "./page-task.js";
 
@@ -92,6 +91,10 @@ export interface AnalysisRunnerOptions {
  */
 export class AnalysisRunner {
   #active: { runId: string; stop: boolean; done: Promise<void> } | null = null;
+  #activityRevision = 0;
+
+  /** Monotone across every claim/release, including a complete cycle during a read. */
+  get activityRevision(): number { return this.#activityRevision; }
 
   constructor(private readonly options: AnalysisRunnerOptions) {}
 
@@ -115,6 +118,7 @@ export class AnalysisRunner {
     if (this.#active) throw new Error("an analysis run is already in progress for this session");
     const active = { runId, stop: false, done: Promise.resolve() };
     this.#active = active;
+    this.#activityRevision += 1;
     return new RunClaim(this, active);
   }
 
@@ -130,13 +134,16 @@ export class AnalysisRunner {
 
   /** @internal Called by `RunClaim`; keeps the active record in one place. */
   _release(active: { runId: string; stop: boolean; done: Promise<void> }): void {
-    if (this.#active === active) this.#active = null;
+    if (this.#active === active) {
+      this.#active = null;
+      this.#activityRevision += 1;
+    }
   }
 
   /** The registry a Harness must be opened with, so the page task can be admitted. */
-  static registry(): Registry {
+  static registry(host?: () => PageTaskDeps): Registry {
     const registry = createRegistry();
-    registry.install({ name: "spm.analysis", tasks: [AnalyzePageTask] as never });
+    registry.install({ name: "spm.analysis", tasks: [host ? createAnalyzePageTask(host) : AnalyzePageTask] as never });
     return registry;
   }
 
@@ -177,7 +184,7 @@ export class AnalysisRunner {
     try {
       return await work;
     } finally {
-      this.#active = null;
+      this._release(active);
       unregisterPageTaskDeps(String(input.conversationId));
     }
   }
@@ -197,18 +204,9 @@ export class AnalysisRunner {
 
     registerPageTaskDeps(String(input.conversationId), deps);
 
-    const pages: { pageKey: string; slot: PaperSlot; pageNumber: number }[] = [
-      ...input.questionPages.map((pageNumber) => ({
-        pageKey: pageKeyFor("question", pageNumber),
-        slot: "question" as const,
-        pageNumber,
-      })),
-      ...input.schemePages.map((pageNumber) => ({
-        pageKey: pageKeyFor("scheme", pageNumber),
-        slot: "scheme" as const,
-        pageNumber,
-      })),
-    ];
+    const pages = (["question", "scheme"] as const).flatMap(slot =>
+      [...new Set(slot === "question" ? input.questionPages : input.schemePages)]
+        .sort((a,b) => a-b).map(pageNumber => ({ slot, pageNumber, pageKey: pageKeyFor(slot,pageNumber) })));
 
     const root = await harness.conversation(input.conversationId, context);
     if (!root) throw new Error("the session conversation is not open");
@@ -252,6 +250,8 @@ export class AnalysisRunner {
           : manifest.previous;
       manifest.runId = input.runId;
       manifest.previous = previous;
+      manifest.pageKeys = [...run.pageKeys];
+      manifest.pairing = "unknown"; manifest.pairingReasons = []; manifest.pairingCoverage = "partial";
       manifest.status = "running";
       manifest.questionSha256 = input.fingerprint.questionSha256;
       manifest.schemeSha256 = input.fingerprint.schemeSha256;
@@ -408,55 +408,9 @@ export class AnalysisRunner {
     );
     if (existing?.status === "committed") return;
 
-    // `settleFailure` only needs `commit`, so a minimal runtime is passed rather than a fake
-    // task invocation. Nothing here can start, retry or signal a task.
-    const runtime = {
-      commit: (
-        update: Parameters<typeof harness.commit>[0],
-        commitContext: Context,
-      ) => harness.commit(update, commitContext),
-    } as unknown as Parameters<typeof recordPageFailure>[0];
-
-    await recordPageFailure(
-      runtime,
-      input.context,
-      {
-        phase: "call",
-        runId: input.runId,
-        pageKey: page.pageKey,
-        slot: page.slot,
-        pageNumber: page.pageNumber,
-        attempt: (existing?.attempts ?? 0) + 1,
-        approach: existing?.producer ?? null,
-        pageHeightPt: existing?.pageHeightPt ?? 0,
-        textRuns: existing?.approachEvidence?.textRuns ?? 0,
-      },
-      {
-        code: "page_failed",
-        // Fixed, safe summary: never an arbitrary exception or provider string.
-        message: "The page task did not settle; the page can be retried.",
-        retryable: true,
-        status: null,
-      },
-      { bitmap: null, reply: null },
-      {
-        // A real log sink, so the failure is reported instead of throwing into the catch below.
-        logEvent: (event) => {
-          log.info(event.event, "Page task event", {
-            runId: input.runId,
-            pageKey: event.pageKey,
-            attempt: event.attempt,
-            code: event.code,
-          });
-        },
-        now: () => Date.now(),
-      },
-    ).catch((writeError: unknown) => {
-      log.error("analysis.task.join_failed_record", "Could not record the failed page", writeError, {
-        runId: input.runId,
-        pageKey: page.pageKey,
-      });
-    });
+    const failed = initialPage({ ...page, runId: input.runId }, (existing?.attempts ?? 0)+1);
+    await harness.commit(tx => writePage(tx, { ...failed, committedAt: Date.now(),
+      error: { code: "page_failed", message: "The task did not settle; retry this page." } }), input.context);
   }
 
   async #admitAndSettle(
@@ -472,7 +426,6 @@ export class AnalysisRunner {
       input.context,
     );
     const priorAttempts = existing?.attempts ?? 0;
-
     const id = await harness.commit(
       async (tx) =>
         tx.createTask(
@@ -555,8 +508,8 @@ export class AnalysisRunner {
       runBefore && runBefore.pageKeys.length > 0
         ? runBefore.pageKeys
         : [
-            ...input.questionPages.map((pageNumber) => pageKeyFor("question", pageNumber)),
-            ...input.schemePages.map((pageNumber) => pageKeyFor("scheme", pageNumber)),
+            ...[...new Set(input.questionPages)].sort((a,b) => a-b).map((pageNumber) => pageKeyFor("question", pageNumber)),
+            ...[...new Set(input.schemePages)].sort((a,b) => a-b).map((pageNumber) => pageKeyFor("scheme", pageNumber)),
           ];
 
     let pagesDone = 0;
@@ -640,8 +593,6 @@ export class AnalysisRunner {
   }
 }
 
-/** Test-only: clear the per-invocation caches so a suite can simulate a restart. */
-export const __resetRunnerCachesForTest = __resetInvocationCachesForTest;
 
 /**
  * A synchronously held run slot.

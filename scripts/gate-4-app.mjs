@@ -89,7 +89,9 @@ async function seedSession(subjectDir, session, name, withScheme) {
     schemePdf: withScheme ? { fileName: "scheme.pdf", bytes, sha256: "0".repeat(64) } : null,
     pairing: "unknown",
     pairingNote: null,
-    pageRanges: { question: null, scheme: null },
+    // The confirmation interaction verifies a bounded two-page selection. A
+    // separate assertion still measures every page in both 40-page fixtures.
+    pageRanges: withScheme ? { question: "1", scheme: "1" } : { question: null, scheme: null },
   }));
   return dir;
 }
@@ -195,16 +197,29 @@ try {
     return updated.ok ? { ok: true } : { error: updated.error.message };
   })()`);
   check("a provider and an explicit vision model can be configured", configured.ok === true, String(configured.error ?? "ok"));
-  await sleep(400);
+  await send("Page.reload");
+  for (let i = 0; i < 80; ++i) {
+    await sleep(40);
+    if (await evaluate("Boolean(document.querySelector('.session-entry'))").catch(() => false)) break;
+  }
 
   // --- 2. open the session; ZERO model calls so far -----------------------
-  await evaluate(`(async () => {
+  const pendingStart = await evaluate(`(async () => {
     const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     const entry = [...document.querySelectorAll(".session-entry")].find((node) => node.textContent?.includes("Gate 4 session"));
     entry?.click();
-    await sleep(2600);
-    return true;
+    let button;
+    for (let i = 0; i < 20 && !button; ++i) {
+      button = document.querySelector('.analysis-actions button');
+      if (!button) await sleep(8);
+    }
+    const state = { ready: Boolean(document.querySelector('.analysis-estimate')), disabled: button?.disabled, reason: button?.title };
+    button?.click();
+    return {...state, dialog: Boolean(document.querySelector('[role="dialog"]'))};
   })()`);
+  check("Start is disabled and explains why before the first estimate", !pendingStart.ready && pendingStart.disabled && /Checking page counts/.test(pendingStart.reason), JSON.stringify(pendingStart));
+  check("clicking pending Start cannot open confirmation", pendingStart.dialog === false, String(pendingStart.dialog));
+  await sleep(2600);
   const screen = await evaluate(`(() => ({
     panel: Boolean(document.querySelector(".analysis-panel")),
     viewer: Boolean(document.querySelector(".pdf-viewer")),
@@ -278,6 +293,38 @@ try {
   check("Analyze is available after [Not now]", again.available === true, String(again.error ?? ""));
   check("Analyze re-opens the dialog after [Not now] (not suppressed)", again.opened === true, String(again.opened));
   check("ZERO model calls after a second [Not now]", modelCalls.length === 0, `${modelCalls.length} call(s)`);
+
+  const changedScope = await evaluate(`(async () => {
+    const sleep = (ms) => new Promise(resolve => setTimeout(resolve,ms));
+    const wait = async (predicate) => {
+      for (let i=0;i<150;i++) { if (predicate()) return true; await sleep(40); }
+      return false;
+    };
+    const action = () => document.querySelector('.analysis-actions button');
+    const dialog = () => document.querySelector('[role="dialog"]');
+    const input = document.querySelector('.analysis-ranges input');
+    const original = input.value;
+    const edit = value => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,value);
+      input.dispatchEvent(new Event('input',{bubbles:true}));
+    };
+    action().click();
+    const opened = await wait(dialog);
+    edit('2-3');
+    await sleep(40);
+    const pending = action().disabled && !dialog() && !document.querySelector('.analysis-estimate');
+    const ready = await wait(() => !action().disabled && document.querySelector('.analysis-estimate')?.textContent.includes('2 of '));
+    const automaticallyReopened = Boolean(dialog());
+    if (ready) action().click();
+    const correct = await wait(() => dialog()?.querySelector('.confirm-summary')?.textContent.includes('2 of '));
+    const dismiss = [...(dialog()?.querySelectorAll('button') ?? [])].find(node => node.textContent.trim()==='Not now');
+    dismiss?.click();
+    edit(original);
+    const restored = await wait(() => !action().disabled);
+    return { opened,pending,ready,automaticallyReopened,correct,restored };
+  })()`);
+  check("a changed draft disables Start and discards open confirmation", changedScope.opened && changedScope.pending, JSON.stringify(changedScope));
+  check("the verified new scope requires a fresh click and shows its own count", changedScope.ready && !changedScope.automaticallyReopened && changedScope.correct && changedScope.restored, JSON.stringify(changedScope));
 
   // --- 4. seed committed evidence so the overlay has something to draw -----
   // Written through the app's own IPC would need a run; instead the pages are committed directly
@@ -383,32 +430,9 @@ try {
   // than sampling one instant. 20 cycles of open/close legitimately leaves a warm worker briefly,
   // so this waits for the count to reach its baseline (0 at start-up) instead of asserting a single
   // sample taken a frame after the last close.
-  // Quiesce first, then assert. The session screen fires `analysis:estimate` on mount, and the
-  // estimate WALKS THE SELECTED PAGES ONE AT A TIME in main (contract §9.6). Closing the screen does
-  // not cancel a walk already in flight, so a sample taken the instant the last close settles can
-  // observe the estimate's rasteriser for one document. That residue is bounded to ONE worker, is
-  // released when the walk finishes, and never accumulates — measured: 1 at 20 cycles, never 2+, and
-  // 0 in standalone probes that let the estimate finish.
-  //
-  // Recorded as a known limitation rather than hidden (Gate 4 report §"Known limitations"; contract
-  // §9.6). The wait is bounded and reported, so a real leak — which WOULD accumulate — still fails.
-  // Drain the estimator before sampling. The session screen fires `analysis:estimate` on mount and
-  // the estimate walks 80 selected pages one at a time in main (contract §9.6); closing the screen
-  // does not cancel a walk already in flight. Measured: a probe estimate issued here took 225 s
-  // because it queued behind the screen's own walk, and the worker then dropped to 0 in 761 ms. So
-  // the residue is an IN-FLIGHT estimate, not a leak: bounded to one document, never accumulating.
-  // Running one estimate to completion drains the queue, which is the honest way to reach a
-  // quiescent state rather than sleeping and hoping.
-  const drained = await evaluate(`(async () => {
-    const result = await window.harness["analysis:estimate"]({
-      subjectId: ${JSON.stringify(subjectId)},
-      sessionId: ${JSON.stringify(sessionId)},
-      questionPageRange: null,
-      schemePageRange: null,
-    });
-    return result.ok ? "ok" : result.error.message;
-  })()`).catch((error) => String(error));
-  check("an estimate completes (draining any in-flight walk)", drained === "ok", String(drained).slice(0, 80));
+  // Close cancels the local walk; do not issue another estimate to drain abandoned work.
+  const closedWithWorkers = cycles.filter((entry) => entry.workers !== 0).length;
+  check("no estimate worker survives a settled Close (20 cycles)", closedWithWorkers === 0, `${closedWithWorkers} cycle(s) retained a worker`);
 
   let workersAfter = await workerTargets();
   const started = Date.now();

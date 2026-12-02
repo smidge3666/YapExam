@@ -31,30 +31,7 @@ function deps(): PartialPageTaskDeps {
       backoffBaseMs: 1,
       backoffMaxMs: 1,
       lowConfidenceThreshold: 0.8,
-      digitalTextRunMin: 20,
-      structureCallMaxItems: 400,
-      nativeMarkUnits: ["markah", "mark", "marks"],
-      nativeMarkLabelMaxChars: 24,
     },
-    producers: { vision: true, digital: false },
-    // A measurement with no renderer: the count is the routing evidence, nothing renders.
-    inspectPage: async ({ slot, pageNumber }) => ({
-      pageKey: `${slot === "question" ? "q" : "s"}:${String(pageNumber).padStart(2, "0")}`,
-      textRuns: 95,
-      widthPt: 595.32,
-      heightPt: 953.92,
-      rotation: 0,
-    }),
-    extractNative: async () => {
-      throw new Error("this fixture answers vision pages only");
-    },
-    loadStructurePrompt: async () => ({
-      role: "structure",
-      text: "synthetic",
-      promptHash: "f".repeat(64),
-      source: "bundled",
-      path: "/synthetic/structure.md",
-    }),
     loadPrompt: async () => ({
       role: "vision",
       text: "x",

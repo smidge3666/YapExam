@@ -5,8 +5,9 @@
 // Nothing is fetched from a CDN; school hardware may be offline.
 import { cp, mkdir, rm, access } from "node:fs/promises";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const root = new URL("..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("..", import.meta.url));
 const destination = join(root, "src", "app", "renderer", "public", "pdf-assets");
 const source = join(root, "node_modules", "pdfjs-dist");
 

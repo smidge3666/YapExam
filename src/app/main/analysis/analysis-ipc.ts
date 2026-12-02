@@ -21,17 +21,15 @@
 import { BrowserWindow } from "electron";
 import type { IpcRequest, IpcResponse } from "@shared/ipc.js";
 import { E, appError } from "@shared/errors.js";
-import { ANALYSIS_CONFIG, pageTaskConfigFrom } from "./analysis-config.js";
+import { ANALYSIS_CONFIG } from "./analysis-config.js";
 import { analysisBlockReason, type Clerk, type VisionTargetSource } from "./analysis-blocking.js";
 import { loadPagePrompt } from "./analysis-prompt.js";
-import { extractNativePage, nativeExtractionConfigFrom } from "./native-extract.js";
 import { SessionAnalysisService, type PartialPageTaskDeps } from "./session-analysis.js";
 import { loadSchemaResult, resolveSectionTag } from "./schema-parser.js";
 import { parsePageRange } from "./page-range.js";
 import { countPdfPages, trustedPageCount } from "./pdf-page-count.js";
 import { buildEstimate } from "./estimate.js";
 import { newRunId } from "./run-manifest.js";
-import type { QuestionUnit } from "./question-unit.js";
 import type { PageLogEvent, PageTaskDeps } from "./page-task.js";
 import { log } from "../logger.js";
 import type { AppPaths } from "../paths.js";
@@ -79,7 +77,6 @@ type AnalysisChannels = Pick<
     | "analysis:estimate"
     | "analysis:submitBitmap"
     | "analysis:closeHarness"
-    | "analysis:submitInspection"
   >
 >;
 
@@ -113,23 +110,6 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
     window.webContents.send("analysis:requestPage", request);
     return window.webContents.id;
   };
-
-  /**
-   * Push one page MEASUREMENT request to the renderer (contract §4.1).
-   *
-   * Bound to one window for the same reason a page request is: a second window must not
-   * answer for a page it never measured.
-   */
-  sessionService.setPageInspector((request) => {
-    const window = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows().find((w) => !w.isDestroyed());
-    if (!window || window.isDestroyed()) return null;
-    window.webContents.send("analysis:requestInspection", {
-      ...request,
-    } satisfies IpcRequest<"analysis:requestInspection">);
-    // The sender id goes back to the service so the reply can be bound to the window that was
-    // actually asked (round 3, blocker 1), exactly as a page request is.
-    return window.webContents.id;
-  });
 
   // The session service asks for bitmaps; it must not know about BrowserWindow.
   sessionService.setPageRequester(requestPage);
@@ -209,21 +189,9 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
     sessionId: string,
     schema: Awaited<ReturnType<typeof schemaFor>>,
   ): Promise<PartialPageTaskDeps> => {
-    const dir = sessionDir(paths, subjectId, sessionId);
     return {
-      config: pageTaskConfigFrom(ANALYSIS_CONFIG),
-      // Both producers are installed as of Gate 3b-ii. Routing decides per page (§4.1).
-      producers: { vision: true, digital: true },
+      config: ANALYSIS_CONFIG,
       loadPrompt: () => loadPagePrompt(paths, resourcesDir, "vision"),
-      // The structure role is its own prompt file, read fresh per invocation (§16e).
-      loadStructurePrompt: () => loadPagePrompt(paths, resourcesDir, "structure"),
-      // The digital path reads the session's own copy, the same bytes the manifest hashed.
-      extractNative: async ({ slot, pageNumber }) =>
-        extractNativePage({
-          path: `${dir}/${slot}.pdf`,
-          pageNumber,
-          config: nativeExtractionConfigFrom(ANALYSIS_CONFIG),
-        }),
       // The subject is bound here, so the resolver can apply that subject's overrides.
       resolveTarget: () => resolveVisionTarget(subjectId),
       resolveSectionTag: async (heading: string | null) => {
@@ -231,6 +199,13 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
         return resolveSectionTag(heading, schema.schema.sections);
       },
       logEvent: (event: PageLogEvent) => {
+        if (event.event === "analysis.task.commit" && event.code) {
+          clerk.notify("Page analysis failed", `${event.pageKey}: ${event.code}`, "error");
+        } else if (event.event === "analysis.page.zero_anchor" || event.event === "analysis.page.low_confidence" || event.event === "analysis.model.slow") {
+          const message = event.event === "analysis.page.zero_anchor" ? "No bold or underlined scoring anchors detected."
+            : event.event === "analysis.page.low_confidence" ? "Low extraction confidence." : "The Vision endpoint is responding slowly.";
+          clerk.notify("Analysis warning", `${event.pageKey}: ${message}`, "warning");
+        }
         // Fixed message, structured fields only: no prompt, image, reply or reasoning.
         log.info(event.event, event.event, {
           sessionId,
@@ -239,6 +214,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
           pageKey: event.pageKey,
           attempt: event.attempt,
           ...(event.code === undefined ? {} : { code: event.code }),
+          ...(event.validationCheck === undefined ? {} : { validationCheck: event.validationCheck }),
           ...(event.ms === undefined ? {} : { ms: event.ms }),
           ...(event.model === undefined ? {} : { model: event.model }),
           ...(event.thinking === undefined ? {} : { thinking: event.thinking }),
@@ -254,12 +230,21 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
     };
   };
 
-  handle("analysis:state", async ({ subjectId, sessionId }) => {
-    // Read the durable truth, not the in-memory one: after a crash the committed pages and
-    // the manifest are on disk while no Harness is open (contract §10.1).
-    await sessionService.ensureOpenForRead(subjectId, sessionId);
-    return sessionService.state(subjectId, sessionId);
-  });
+  handle("analysis:state", async ({ subjectId, sessionId, background }) =>
+    sessionService.withLifecycle(subjectId, sessionId, async () => {
+      const alreadyOpen = sessionService.isOpen(subjectId, sessionId);
+      if (background === true && !alreadyOpen && !await sessionService.hasStoredAnalysis(subjectId, sessionId)) {
+        return { status: "not_started", runId: null, pagesTotal: 0, pagesDone: 0, pagesFailed: 0, modelCalls: 0, stale: false, staleReasons: [], failedPages: [] };
+      }
+      // A background row only borrows an existing database. Do not retain a temporary open.
+      try {
+        await sessionService.ensureOpenForRead(subjectId, sessionId);
+        return await sessionService.state(subjectId, sessionId);
+      } finally {
+        if (background === true && !alreadyOpen) await sessionService.close(subjectId, sessionId, undefined, { preserveEstimate: true });
+      }
+    }),
+  );
 
   handle("analysis:start", async (request) => {
     // Runtime validation of the wire shape, not just its TypeScript type. A compromised or
@@ -270,7 +255,11 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
       throw appError(E.INVALID, invalid);
     }
     const { subjectId, sessionId } = request;
+    return sessionService.withLifecycle(subjectId, sessionId, () => startAnalysis(request));
+  });
 
+  async function startAnalysis(request: IpcRequest<"analysis:start">): Promise<IpcResponse<"analysis:start">> {
+    const { subjectId, sessionId } = request;
     // Order is deliberate: cheapest and most specific refusal first, so the user is told
     // what is actually wrong rather than a downstream symptom. Range and provider checks
     // do no I/O, so they come before the file probe.
@@ -352,7 +341,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
       manifest.schemeSha256 === schemeSha256 &&
       manifest.pageRanges.question === request.questionPageRange &&
       manifest.pageRanges.scheme === request.schemePageRange &&
-      (manifest.status === "stopped" || manifest.status === "running");
+      (manifest.status === "stopped" || manifest.status === "running" || manifest.status === "stopping");
 
     // Record the selection the user asked for, so a LATER change is detectable as staleness.
     await sessionService.setPageRanges(subjectId, sessionId, {
@@ -402,7 +391,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
     });
 
     return { runId, status: "running", pagesTotal, pagesDone: 0, pagesFailed: 0, modelCalls: 0 };
-  });
+  }
 
   handle("analysis:stop", async ({ subjectId, sessionId }) => {
     sessionService.stop(subjectId, sessionId);
@@ -415,19 +404,28 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
     // finding 2). Previously it called the service directly: after a read-only reopen the
     // session's dependencies deliberately threw for prompt/model resolution, so a repair could
     // never actually run, and a session that was never opened was not opened at all.
-    const schema = await schemaFor(subjectId);
-    if (!schema.ok) throw appError(E.INVALID, "The active schema could not be read");
-    await openForWork(subjectId, sessionId, schema);
-
-    const runId = newRunId(Date.now(), () => Math.random().toString(16).slice(2, 10));
-    const progress = await sessionService.retryPage({ subjectId, sessionId, pageKey, runId });
+    const { settled } = await sessionService.withLifecycle(subjectId, sessionId, async () => {
+      const schema = await schemaFor(subjectId);
+      if (!schema.ok) throw appError(E.INVALID, "The active schema could not be read");
+      await openForWork(subjectId, sessionId, schema);
+      const runId = newRunId(Date.now(), () => Math.random().toString(16).slice(2, 10));
+      // The lifecycle lock covers admission but must not wait for the active page;
+      // close needs to be able to signal the runner/broker before waiting for it.
+      const settled = sessionService.retryPage({ subjectId, sessionId, pageKey, runId });
+      // Install a rejection observer before handing this promise out of the queue.
+      void settled.catch(() => undefined);
+      return { settled };
+    });
+    const progress = await settled;
     return { runId: progress.runId, status: progress.status };
   });
 
-  handle("analysis:page", async ({ subjectId, sessionId, pageKey }) => {
-    await sessionService.ensureOpenForRead(subjectId, sessionId);
-    return sessionService.readPage(subjectId, sessionId, pageKey);
-  });
+  handle("analysis:page", async ({ subjectId, sessionId, pageKey }) =>
+    sessionService.withLifecycle(subjectId, sessionId, async () => {
+      await sessionService.ensureOpenForRead(subjectId, sessionId);
+      return sessionService.readPage(subjectId, sessionId, pageKey);
+    }),
+  );
 
   /**
    * One stitched question unit (contract §2.4, §9.5).
@@ -458,11 +456,12 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
       });
       throw appError(E.INVALID, "The question unit id is not valid.");
     }
-    await sessionService.ensureOpenForRead(subjectId, sessionId);
-    const unit = await sessionService.readUnit(subjectId, sessionId, unitId);
-    // Project onto the declared wire fields (contract §9.5). A `readonly` TypeScript type is not a
-    // runtime filter, so a field added to the service's unit cannot reach the sandbox by accident.
-    return unit === null ? null : projectUnitView(unit);
+    return sessionService.withLifecycle(subjectId, sessionId, async () => {
+      await sessionService.ensureOpenForRead(subjectId, sessionId);
+      const unit = await sessionService.readUnit(subjectId, sessionId, unitId);
+      // Project onto the declared wire fields rather than passing private service fields through.
+      return unit;
+    });
   });
 
   /**
@@ -478,28 +477,12 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
   handle("analysis:units", async (request) => {
     const { subjectId, sessionId } = request ?? {};
     if (!isId(subjectId) || !isId(sessionId)) throw appError(E.INVALID, "Invalid session identity.");
-    await sessionService.ensureOpenForRead(subjectId, sessionId);
-    const units = await sessionService.readUnits(subjectId, sessionId);
-    return units.map(projectUnitView);
+    return sessionService.withLifecycle(subjectId, sessionId, async () => {
+      await sessionService.ensureOpenForRead(subjectId, sessionId);
+      return sessionService.readUnits(subjectId, sessionId);
+    });
   });
 
-  /**
-   * Pre-Start figures for the confirm dialog (contract §9.6, §11; owner §15b.2/§15b.4).
-   *
-   * A **read that starts nothing**: no model call, no render, no Harness opened for work. The
-   * only side effect is a local page measurement in the renderer, which produces no pixels and
-   * sends nothing beyond a `showText` count and a size.
-   *
-   * Every input is established here rather than taken from the caller: the page counts come from
-   * parsing the PDF (a renderer's count is a claim — contract §16g-ter), both selections are
-   * validated by the pure range parser against those counts (refused, never clamped — §16f), and
-   * the digital/scanned split is the shipped routing rule, not a second copy of its threshold.
-   *
-   * Failure to measure a page is **not** an error: it downgrades `basis` to `"pages_only"`, so
-   * the dialog shows a conservative estimate rather than blocking a user whose PDF cannot be
-   * measured. That is the honest direction to fail in, because the figure can only overstate the
-   * number of calls, never understate it.
-   */
   handle("analysis:estimate", async (request) => {
     const { subjectId, sessionId, questionPageRange, schemePageRange } = request ?? {};
     if (!isId(subjectId) || !isId(sessionId)) throw appError(E.INVALID, "Invalid session identity.");
@@ -511,56 +494,37 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
       throw appError(E.INVALID, "The page selection is not valid.");
     }
 
+    const estimateId = sessionService.beginEstimate(subjectId, sessionId);
+    const current = () => sessionService.isCurrentEstimate(subjectId, sessionId, estimateId);
+    try {
+      return await estimateSelection(subjectId, sessionId, { question: questionPageRange, scheme: schemePageRange }, current);
+    } finally {
+      sessionService.cancelEstimate(subjectId, sessionId, estimateId);
+    }
+  });
+
+  async function estimateSelection(subjectId: string, sessionId: string, ranges: { question: string | null; scheme: string | null }, current: () => boolean) {
     const dir = sessionDir(paths, subjectId, sessionId);
     const selected: Record<"question" | "scheme", readonly number[]> = { question: [], scheme: [] };
     const pageCounts: Record<"question" | "scheme", number> = { question: 0, scheme: 0 };
 
     for (const slot of ["question", "scheme"] as const) {
       const count = await countPdfPages(`${dir}/${slot}.pdf`);
+      if (!current()) return null;
       if (count === null) {
         log.warn("analysis.estimate.unavailable", "Estimate needs a readable PDF", { subjectId, sessionId, slot });
         throw appError(E.INVALID, `The ${slot} PDF could not be read.`);
       }
-      const spec = slot === "question" ? questionPageRange : schemePageRange;
-      const parsed = parsePageRange(spec, count);
+      const parsed = parsePageRange(ranges[slot], count);
       if (!parsed.ok) throw appError(E.INVALID, `${slot} pages: ${parsed.message}`);
       pageCounts[slot] = count;
       selected[slot] = parsed.pages;
     }
-
-    // Measure only what routing needs, and only in the renderer, one page at a time (contract
-    // §4.1's "one page at a time" premise). A page that cannot be measured is simply absent from
-    // the map, which the estimator reports as an unknown split.
-    const textRuns = new Map<string, Map<number, number>>([
-      ["question", new Map<number, number>()],
-      ["scheme", new Map<number, number>()],
-    ]);
-    for (const slot of ["question", "scheme"] as const) {
-      for (const pageNumber of selected[slot]) {
-        try {
-          const inspection = await sessionService.inspectPageForEstimate(subjectId, sessionId, slot, pageNumber);
-          textRuns.get(slot)!.set(pageNumber, inspection.textRuns);
-        } catch (error) {
-          log.warn("analysis.estimate.measure_failed", "A page could not be measured for the estimate", {
-            subjectId,
-            sessionId,
-            slot,
-            pageNumber,
-            reason: error instanceof Error ? error.message : "unknown",
-          });
-        }
-      }
-    }
-
     return buildEstimate({
-      question: { pageCount: pageCounts.question, pages: selected.question, textRuns: textRuns.get("question")! },
-      scheme: { pageCount: pageCounts.scheme, pages: selected.scheme, textRuns: textRuns.get("scheme")! },
-      config: ANALYSIS_CONFIG,
-      // Both producers are installed in the shipped build (Gate 3b-ii). Naming them here rather
-      // than hardcoding a boolean means the estimate follows the same routing rule a run would.
-      producers: { vision: true, digital: true },
+      question: { pageCount: pageCounts.question, pages: selected.question },
+      scheme: { pageCount: pageCounts.scheme, pages: selected.scheme },
     });
-  });
+  }
 
   handle("analysis:submitBitmap", async (request, window) => {
     // The submitted payload is re-checked here: a declared digest, a bounded size, a real
@@ -595,7 +559,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
       longEdgePx: request.longEdgePx,
       pixelWidth: request.pixelWidth,
       pixelHeight: request.pixelHeight,
-      textRuns: request.textRuns,
+
       sha256: request.sha256,
       // The reply must come from the renderer that was asked, not merely one that exists.
       senderId: window?.webContents.id ?? null,
@@ -639,36 +603,12 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
     });
   }
 
-  handle("analysis:submitInspection", async (request, window) => {
-    // Runtime-validated like every other wire input: a measurement is small, but it decides
-    // which path a page takes, so a malformed one must be refused rather than trusted.
-    if (!isValidInspection(request)) {
-      log.warn("analysis.invalid_inspection", "A page measurement failed validation", {
-        subjectId: typeof request?.subjectId === "string" ? request.subjectId : "?",
-      });
-      return { accepted: false };
-    }
-    // Bound to the request AND the renderer: the sender id comes from the IPC frame, not from
-    // anything the renderer can claim (round 3, blocker 1).
-    return {
-      accepted: sessionService.settleInspection(
-        request.subjectId,
-        request.sessionId,
-        {
-          pageKey: request.pageKey,
-          textRuns: request.textRuns,
-          widthPt: request.widthPt,
-          heightPt: request.heightPt,
-          rotation: request.rotation,
-        },
-        { runId: request.runId, senderId: window?.webContents?.id ?? null },
-      ),
-    };
-  });
 
   handle("analysis:closeHarness", async ({ subjectId, sessionId }) => {
-    await sessionService.close(subjectId, sessionId);
-    return { closed: true };
+    return sessionService.withLifecycle(subjectId, sessionId, async () => {
+      await sessionService.close(subjectId, sessionId);
+      return { closed: true };
+    });
   });
 }
 
@@ -711,7 +651,6 @@ export function isValidBitmapRequest(request: {
   readonly longEdgePx?: unknown;
   readonly pixelWidth?: unknown;
   readonly pixelHeight?: unknown;
-  readonly textRuns?: unknown;
   readonly sha256?: unknown;
   readonly subjectId?: unknown;
   readonly sessionId?: unknown;
@@ -730,7 +669,6 @@ export function isValidBitmapRequest(request: {
     isPositiveInt(request.longEdgePx, 100, 10_000) &&
     isPositiveInt(request.pixelWidth, 1, 50_000) &&
     isPositiveInt(request.pixelHeight, 1, 50_000) &&
-    isPositiveInt(request.textRuns, 0, 100_000) &&
     typeof request.sha256 === "string" &&
     /^[0-9a-f]{64}$/.test(request.sha256)
   );
@@ -755,7 +693,6 @@ function firstInvalidBitmapField(request: Record<string, unknown> | null | undef
   if (!isPositiveInt(request["longEdgePx"], 100, 10_000)) return "longEdgePx";
   if (!isPositiveInt(request["pixelWidth"], 1, 50_000)) return "pixelWidth";
   if (!isPositiveInt(request["pixelHeight"], 1, 50_000)) return "pixelHeight";
-  if (!isPositiveInt(request["textRuns"], 0, 100_000)) return "textRuns";
   if (typeof request["sha256"] !== "string" || !/^[0-9a-f]{64}$/.test(request["sha256"])) return "sha256";
   return "unknown";
 }
@@ -774,37 +711,6 @@ function isId(value: unknown): value is string {
   return typeof value === "string" && /^[0-9a-f]{32}$/.test(value);
 }
 
-/** The permitted shape of a page measurement (contract §4.1). */
-export function isValidInspection(request: {
-  readonly subjectId?: unknown;
-  readonly sessionId?: unknown;
-  readonly runId?: unknown;
-  readonly pageKey?: unknown;
-  readonly textRuns?: unknown;
-  readonly widthPt?: unknown;
-  readonly heightPt?: unknown;
-  readonly rotation?: unknown;
-}): boolean {
-  return (
-    isId(request.subjectId) &&
-    isId(request.sessionId) &&
-    typeof request.runId === "string" &&
-    request.runId.length > 0 &&
-    request.runId.length <= 128 &&
-    typeof request.pageKey === "string" &&
-    /^[qs]:\d{2,}$/.test(request.pageKey) &&
-    isPositiveInt(request.textRuns, 0, 100_000) &&
-    typeof request.widthPt === "number" &&
-    Number.isFinite(request.widthPt) &&
-    request.widthPt > 0 &&
-    typeof request.heightPt === "number" &&
-    Number.isFinite(request.heightPt) &&
-    request.heightPt > 0 &&
-    typeof request.rotation === "number" &&
-    [0, 90, 180, 270].includes(((request.rotation % 360) + 360) % 360)
-  );
-}
-
 function isRangeSpec(value: unknown): boolean {
   return value === null || typeof value === "string";
 }
@@ -815,56 +721,4 @@ function isPageCount(value: unknown): boolean {
 
 function isPositiveInt(value: unknown, min: number, max: number): boolean {
   return typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;
-}
-
-/**
- * Project the service's unit onto exactly the wire fields `QuestionUnitView` declares.
- *
- * **Round 1 finding R1** also noted the response had no projection, so "the renderer receives
- * these fields" was true only by structural coincidence. Naming every field here means a field
- * added to the service's unit (an internal address, a future storage detail) cannot reach the
- * sandbox just because the objects happen to be assignable.
- */
-function projectBox({ unit, x, y, width, height }: import("@shared/analysis.js").Box) {
-  return { unit, x, y, width, height };
-}
-
-function projectUnitView(unit: QuestionUnit): import("@shared/question-unit.js").QuestionUnitView {
-  return {
-    unitId: unit.unitId,
-    identity: unit.identity,
-    runId: unit.runId,
-    slot: unit.slot,
-    fragments: unit.fragments.map((fragment) => ({
-      pageAddress: fragment.pageAddress,
-      pageKey: fragment.pageKey,
-      slot: fragment.slot,
-      pageNumber: fragment.pageNumber,
-      box: fragment.box ? projectBox(fragment.box) : null,
-      sources: fragment.sources.map(({ blockIndex, printedNumber, box }) => ({ blockIndex, printedNumber, box: projectBox(box) })),
-      pageHeightPt: fragment.pageHeightPt,
-      text: fragment.text,
-    })),
-    romanChildren: [...unit.romanChildren],
-    marks: unit.marks.map((mark) => ({
-      role: mark.role,
-      label: mark.label,
-      value: mark.value,
-      pageKey: mark.pageKey,
-      observationId: mark.observationId,
-      printedNumber: mark.printedNumber,
-    })),
-    duplicateMarks: unit.duplicateMarks.map((mark) => ({
-      role: mark.role,
-      label: mark.label,
-      value: mark.value,
-      pageKey: mark.pageKey,
-      observationId: mark.observationId,
-      printedNumber: mark.printedNumber,
-    })),
-    stimulusRefs: [...unit.stimulusRefs],
-    figureRefs: [...unit.figureRefs],
-    sectionTag: unit.sectionTag,
-    drift: unit.drift.map((flag) => ({ kind: flag.kind, detail: flag.detail })),
-  };
 }

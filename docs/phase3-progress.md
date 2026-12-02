@@ -2,6 +2,145 @@
 
 ## CURRENT STATE
 
+**Phase 3 closed.** Gate 5 is owner-approved, Steps 6–7 are complete, and Phase 4 has not started.
+
+### Step 7 — registry and published exports checked (2026-12-02)
+
+Read-only `npm view <package>@latest version license repository exports main types dist.tarball --json`
+against `https://registry.npmjs.org/`, plus static inspection of published tarballs. Full findings:
+[master spec §4A.3b](../master-spec.md#4a3b-phase-3-close-out-registry-and-export-check).
+
+| Package | Latest | License | Registry repository URL / directory |
+|---|---|---|---|
+| `pi-listen` | `1.0.3` | MIT | `git+https://github.com/codexstar69/pi-listen.git` |
+| `@codexstar/pi-listen` | `7.2.2` | MIT | `https://github.com/codexstar69/pi-listen.git` |
+| `@earendil-works/pi-durable` | `1.7.0` | MIT | `git+https://github.com/earendil-works/pi.git` · `packages/durable` |
+| `@earendil-works/pi-ai` | `1.7.0` | MIT | `git+https://github.com/earendil-works/pi.git` · `packages/ai` |
+| `@earendil-works/chord` | `1.7.0` | MIT | `git+https://github.com/earendil-works/pi.git` · `packages/chord` |
+
+Neither voice package exposes a standalone Electron streaming API: unscoped `pi-listen` submits
+recorded files over HTTP; the scoped version's WebSocket lifecycle is internal to the Pi CLI
+extension. Phase 4 needs a main-process Deepgram adapter, not a direct renderer import. No live
+STT was tested. `pi-ai@1.7.0` still exposes `Models.classify()`; no named `Judge` or `JudgmentRequest`
+was found in the inspected declarations. The three shipped Earendil pins stay at `1.5.2`.
+
+Validation: **405/405** unit tests (35 files), typecheck and build passed again; no `/tmp/spm-*`
+leftovers. No package installs, runtime changes or paid model calls in Steps 6–7.
+
+### Step 6 — spec housekeeping complete
+
+Reconciled the master spec (v5.5), architecture, Phase 3 contract and doc map with the
+shipped Unified Vision code. D1 is resolved: main parses the active schema at analysis admission
+and re-tags committed evidence on read; the prose and parked grading policy do not drive Vision.
+No runtime code, package files, prompts, schemas or frozen gate evidence changed. No paid model
+calls. Both before and after validation, `/tmp` had zero top-level `spm-*` paths; nothing to remove.
+`npm test`: **405/405** (35 files); `npm run typecheck` and `npm run build`: pass.
+
+### Gate 5 v5.0 on v5.3 — OWNER-APPROVED
+
+[Owner sign-off](handoff/gate-5-v5-report.md#owner-sign-off) and [raw results table](handoff/gate-5-v5-report.md#follow-up--v53-working-tree-owner-requested-rerun).
+Accepted implementation: `210a5dc`. All required automated commands pass:
+**405/405** unit (35 files), typecheck, PDF assets, build, **22/22** smoke, **18/18** Phase 2.
+At sign-off, fixed the Phase 2 subject-delete re-seed that had written outside the isolated
+root. Final isolated commands left **zero** paths and no repo-local test fixture.
+
+- **Live marks/joins verified:** `asai/gpt-6.1-terra` / `medium`, **7/7** committed in seven
+  attempts. Biologi `s:02` validates on attempt 1 and passes `1(c)` to `s:03`; `1(a)`, `1(b)`
+  and stitched `1(c)` are 2 question marks each, and SQLite has `parentTotalMarks: {"1": 6}`.
+  The old `malformed_output` field cannot be recovered; new failures would log a redacted check name.
+  Sejarah question p.9 and scheme printed p.14 join `6(a)` 4/4 and `6(b)` 8/8, both `any_k_of_n`
+  with 9 and 13 criteria. The unified architecture is unchanged.
+- **Live anchor recall open:** all three scheme commits had zero literal `<b>` / `<u>` in criteria.
+  The parser/projection preserve both tags offline; sampled bold stems/descriptors/labels were not
+  tagged answer points, and no clear underlined answer keyword was present. No synthetic fills.
+- **Recovery and teardown reverified on Linux:** same-run UI Continue after SIGKILL, **4/4**
+  loopback commits, no committed resend. Both 40-page panes painted pp.20 and 40 before both
+  Close and Delete; workers **4→0** and **2→0**, SQLite descriptors **3→0** both times, no
+  `EBUSY`/`EPERM`. Originals unchanged; verification profiles cleaned. Windows untested.
+- Owner signed off on the recorded results. Positive live anchor recall remains unverified;
+  approval is not a claim otherwise. No Steps 6–7 or Phase 4 work started in this sign-off.
+
+### Gate 5 v5.0 verification on v5.2 — prior blocked result
+
+[Test report and source comparison](handoff/gate-5-v5-report.md). Tested the current working tree
+based on `83093b6`; no new product changes or commit. All seven commands exited 0:
+**403/403** unit, **22/22** smoke, **18/18** Phase 2, zero TypeScript errors. Smoke and Phase 2
+left a Chromium `scoped_dir*` each on isolated reruns; zero verification temp directories remain
+**after manual cleanup**, not on automatic cleanup alone.
+
+- **Live accuracy failed** at the configured `asai/gpt-6.1-terra` / `medium`. Biologi’s question
+  text and boxes for `1(c)(i)` and `(ii)` stitched, but the parent retained 1 instead of 2 question
+  marks. Printed scheme p.1 failed validation; p.2 put the one-mark continuation on a spurious
+  unit `1`. `JUMLAH: 6` was extracted separately, but the scheme join was not correct. Sejarah
+  scheme printed p.14 correctly produced 9 and 13 one-mark criteria, both `any_k_of_n`, capped
+  at 4 and 8. No `<b>` markers were emitted; the requested question pp.1–2 do not contain Q6
+  (it is on p.9), so the Q6 question-to-scheme join was not tested.
+- **Recovery and teardown passed on Linux.** After actual SIGKILL, UI Continue resumed the same
+  run, skipped committed `q:01`, and re-sent only the held, uncommitted `q:02`; 4/4 committed.
+  Both 40-page fixtures painted after scrolling to pp.20 and 40; Close drained 4→0 workers,
+  Delete drained 2→0 (one per pane) and 3→0 SQLite descriptors, with 0 `EBUSY`/`EPERM`.
+- Stopped for owner disposition. No Steps 6–7 or Phase 4/5 work; no Gate 5 acceptance.
+
+### v5.2 — current-run renderer fragments and drift warnings validated offline
+
+Working tree; no new commit. Every current-run question fragment uses its own normalized box
+and selects its parent unit. The viewer multiplies by the current CSS viewport dimensions;
+canvas release leaves the sibling overlay intact. Drift badges explain the discrepancy in English
+or Bahasa Melayu. Stale runs and late reads cannot supply boxes to the active document.
+
+- `npm test`: **403/403** across 35 files. `npm run typecheck`: pass. The standalone
+  `node scripts/copy-pdf-assets.mjs` completed before `npm run build`, which also copies the assets
+  before bundling. Build passed. Smoke **22/22**; Phase 2 **18/18**.
+- Built-app `node scripts/gate-3b-i-kill-driver.mjs --offline-lifecycle`: pass. Two fragments
+  from the same unit, the mark-mismatch tooltip, shared selection, sibling survival on canvas
+  release, and placement within 0.05 CSS px after zoom/re-render were asserted. Session switch
+  removed old overlays and closed old SQLite handles; 20/20 dual-viewer Close cycles released
+  workers, SQLite handles and overlays. Analysed-session Delete and Phase 2 subject deletion passed.
+- The retired `scripts/measure-overlay.mjs` injection seam no longer writes synthetic boxes into the
+  shipped viewer. The loopback lifecycle test exercises real committed fragments instead.
+- No live provider calls or real-paper accuracy verdict. Windows teardown is untested. Gate 5
+  acceptance remains pending; no Steps 6–7 work.
+
+### v5.1 — Unified Vision refactor implemented; Gate 5 acceptance pending
+
+Working tree, not a new commit. Both slots now use the same sequential Vision task. Continue reads
+context from the adjacent same-slot SQLite commit; the projection joins by unitId, retains
+per-page boxes, and reports drift only after full coverage. Owner clarifications: decisions §45.
+
+- `npm test`: 399/399 across 35 files; `npm run typecheck` and `npm run build`: pass.
+- Built-app loopback SIGKILL: eight selected pages; one committed and one in flight at kill.
+  Same run resumed, seven new calls, eight successful commits, no committed-page resend.
+- Built-app offline lifecycle: UI Stop/Continue, schema re-tag without new calls, both viewers
+  through 20 Close cycles, slot removal and session Delete passed on this host.
+- No paid calls. No real Biologi/Sejarah source-accuracy verdict, no Gate 5 acceptance, no
+  advancement to Steps 6–7. [Implementation report](handoff/unified-vision-report.md).
+
+### Earlier checkpoints
+
+### v5.0 — Unified Vision prompt resource updated
+
+Replaced `resources/agents/vision.md` with the supplied cross-exam prompt and removed
+`resources/agents/structure.md`. Updated the doc map. This resource-only checkpoint does not
+verify runtime compatibility or advance Gate 5. No live provider calls or runtime suites run.
+
+### v5.0 — Gate 5 architecture specified; implementation and verification pending
+
+Documentation only: [master spec](../master-spec.md) v5.0 and the [Phase 3 contract](phase3-contract.md)
+now specify one Vision path for both slots, same-slot previous-page context, normalized question
+regions and a flat `GradableUnit`. The [doc map](doc-map.md) retires the v4.x campaign plan to
+provenance. The v4.x blocked result below is historical, not a result on v5.0. No app source,
+runtime prompts, schemas, dependencies or frozen reports were changed by this revision.
+
+- **Commit:** documentation changes in the working tree; no new commit.
+- **Validation:** `git diff --check`, schema parity and Markdown reference checks passed. No
+  runtime suite, live provider call or Gate 5 verification run for this documentation update.
+- **Next:** implement the v5.0 refactor before running the three checks (Biologi and Sejarah K2
+  source accuracy; SIGKILL/Continue with zero committed-page resends; dual-viewer Close/Delete
+  with zero `EBUSY`). New paid validation is not authorized by this document. No gate advanced
+  and Steps 6–7 remain unstarted.
+
+### v4.x checkpoints (historical)
+
 ### v4.18 — dual-model grading removed (owner decision, 2026-11-23)
 
 Not a gate, and **not a change to shipped behaviour**: nothing was ever built for the checker.
@@ -55,15 +194,55 @@ Measured: **639/639 across 45 files** in both the default and serial run, **0 di
 left** after each, typecheck and build PASS, smoke 22/22. Test-only change; no product
 behaviour, dependency or CSP change.
 
-**Status:** Step 0 complete · **Gate 1 PASSED** · **Gate 2 approved** · **Gate 3a passed review** · **Gate 3b-i reviewed at `105f9d9` (approve with conditions)** · **Gate 3b-ii owner-approved at `3a1cb86`** · **Gate 3c Round 2 OWNER-APPROVED** · **Gate 4 OWNER-APPROVED (PASS with one recorded limitation)** · Gate 5 not started
-**Branch:** `main`. Gate 3c implementation `76bc3c0`, close-out `1401176`. Gate 4 start `b187f2d`, implementation and close-out `4c79222`. The owner approved Gate 4 with one recorded limitation (an in-flight `analysis:estimate` walk is not cancellable; report §9).
-**Spec version read:** **v4.18**, including §4A.27, decisions §§29–31 and the **v4.18 checker removal** (decisions §32).
+**Status:** Step 0 complete · **Gate 1 PASSED** · **Gate 2 approved** · **Gate 3a passed review** · **Gate 3b-i reviewed at `105f9d9` (approve with conditions)** · **Gate 3b-ii owner-approved at `3a1cb86`** · **Gate 3c Round 2 OWNER-APPROVED** · **Gate 4 OWNER-APPROVED (PASS with one recorded limitation)** · **Gate 5 BLOCKED / incomplete: full collection settled at85/94 successful commits, nine failed; independent final evidence audit confirms source/viewer/heap acceptance unmet**
+**Branch:** `main`. Gate 3c implementation `76bc3c0`, close-out `1401176`. Gate 4 start `b187f2d`, implementation and close-out `4c79222`. The owner approved Gate 4 with one recorded estimate-drain limitation (report §9), addressed in the blocker-fix checkpoint.
+**Current spec:** **v4.33** — owner §43 authorizes continuing through Gate5 with necessary fixes and bounded medium-only paid validation/full94-page run. Preserve prior10 attempts, source truth, security and unchanged40s/60s/two-retry criteria; no default hardcoding or owner-profile damage. Current v4.33b campaign closed at **119/294** attempts (four check +115 full), **133 aggregate** including14 preserved historical sends; no remaining allowance authorizes manual Retry or resetting the closed stages. Steps6–7 remain excluded.
 **Owner decisions of record:** [`handoff/decisions.md`](handoff/decisions.md) — all chat decisions consolidated
 **Gate 1 report:** [`phase3-gate1-report.md`](phase3-gate1-report.md)
 **Gate 2 contract:** [`phase3-contract.md`](phase3-contract.md) · report [`handoff/gate-2-report.md`](handoff/gate-2-report.md) · audits round 1 [`handoff/audit-gate-2.md`](handoff/audit-gate-2.md), round 2 [`handoff/audit-gate-2-round2.md`](handoff/audit-gate-2-round2.md)
 **Doc-housekeeping report:** [`handoff/gate-3-doc-housekeeping-report.md`](handoff/gate-3-doc-housekeeping-report.md)
-**Prompt of record:** [`docs/phase3-prompt.md`](phase3-prompt.md)
-**Next gate:** **Gate 5 (Measure)** — **not started, and not authorized.** It needs owner approval *and* a separate paid-test authorization naming datasets, settings and an attempt cap that includes retries. Gate 4's report is [`handoff/gate-4-report.md`](handoff/gate-4-report.md); the Gate 4 handoff is historical evidence of the brief it was built to.
+**Prompt of record:** [`phase3-prompt.md`](phase3-prompt.md)
+**Authorized continuation (§40):** narrow correction validated: `analysis:state` projects coherent recovered idle work as stopped, raw `stopping` resumes the same run, and runner/admission revisions prevent a completion/read race found by independent review. **696/696** unit (51 files), typecheck/build PASS, smoke **22/22**, Phase 2 **18/18**, Gate 4 **40/40**, meter **8/8**. All **three** strict GPU real-PDF crash cases pass through UI Continue with the same run/first unfinished keys and no committed resends, without diagnostic IPC bypass. Two recovered-state and two completion/admission-race negative controls fail old code by assertion. Reviewer round 2 closes the code-race P1 with no residual finding in the narrow fix. Earlier raster-stall/driver-test failures are retained, not counted as passes. See [correction report](handoff/gate-5-recovery-report.md).
+
+**Latest §43 checkpoint:** the owner authorizes bounded medium-only paid work through Gate 5, not an acceptance waiver. The persistent isolated checkout is `tmp/gate-5/source-corrections/execution`, based on `gate5-pilot-collected`; `main` and the owner lockfile remain unchanged. Source corrections passed independent round 2 and reproduced **711/711** unit, typecheck/build PASS, smoke **22/22**, Phase 2 **18/18**, Gate 4 **40/40**, three real-PDF UI recoveries and both offline Remove probes. Source baselines (94 renders, 3 ledgers, 4 original PDFs) and prior 10-attempt journal were rehashed; no source truth edited. See [continuation report](handoff/gate-5-campaign-continuation-report.md).
+
+**Earlier campaign preflight (before collection):** first independent guard review **BLOCKED** paid execution (journal rollback, movable admission, aliased evidence, mutable boot config, audit independence). The next candidate anchors admission and the per-reservation witness outside the campaign tree, refuses path aliases, uses immutable launch configs, and binds the separately managed reviewer result. Offline **20/20** component tests, loopback controller SIGKILL **2 before / 3 after** with no committed-page resend, moved-stage/old-bootstrap controls, **4/4** exact medium payload replay, and main-only no-transport credential availability. [Guard review round 2](handoff/review-gate-5-campaign-preflight-round2.md) closed four findings but flagged early signal writes through a potential alias. The correction arms the exclusive halt marker only after lease/path validation. [Round 3](handoff/review-gate-5-campaign-preflight-round3.md) closed that finding; fresh **21/21** components and **4/4** offline medium replay with no transport to the provider. No paid attempt had been made at that checkpoint. Details and the retained GTK chooser failure/successful retry are in the [addendum](handoff/gate-5-campaign-signal-report.md). The independent reviews were received and published as managed artifacts. The owner clarified that no separate reviewer session ever existed. Use the on-disk review artifacts and report directly to the owner; no Intercom handoff is required (decisions §44). First too-early Continue rehearsal preserved as a failure. Prior pilot attempts **10** unchanged; at that preflight checkpoint the new campaign was **0/294**. Full run still needs a source-accepted check and its own 94-page offline preflight; Steps 6–7 not started.
+
+**Resource controls:** matched viewer-off-scroll vs active scrolling (both PDF panes open), same two loopback payloads and timing, 2/2 commits each, no aborts (frame p95 17.7 / 18.0 ms on this GPU-enabled host). Both 20-cycle series returned viewers, boxes, canvases, PDF workers and SQLite descriptors to zero after Close. Heap criterion remains open: GC-controlled renderer **+45,388 B** and main **+95,360 B**, versus **0 B** in the matched idle series; the real-use matched series and RSS are in the report. Reproduced residual growth is not proof of a leak or a pass. No real-provider timeout or full-source acceptance, no final human verdict.
+
+**Offline readiness follow-up (before live collection):** [report](handoff/gate-5-offline-readiness-report.md). Start, Analyze again, and Continue require verified counts bound to the current PDFs and range drafts (§4A.35); scope changes discard stale confirmation. **711/711** unit, typecheck/build PASS, smoke **22/22**, Phase 2 **18/18**, built-app Gate 4 **44/44**, same-run UI recovery **3/3**, guards **21/21**, and whole-session Delete PASS on Linux (Harness Close acknowledgement before Delete admission, no retained handles, other session/originals unchanged). Old build **40/44** expected failure; first test-driver failure retained. Rebuilt offline preflight **4/4** against loopback. Repeated 20-cycle controlled blocks on this build drained all handles after Close and passed Delete; renderer idle deltas were **0 / 0 B** versus work **+183,440 / +45,368 B**; main idle **−242,052 / +1,984 B** versus work **+266,704 / +68,288 B**. The preceding build reproduced the work-associated deltas and timed out setting up its last scheme viewer; the failure and the separate successful Delete control are both retained. No leak diagnosis or heap pass. The new campaign was **0/294** before live collection; the original ten remain unchanged.
+
+**Latest live check:** the provider account holder ran the preflight-bound medium check on candidate `4e0fda2` (execution tip `b1f79f7`). **4/4 pages** committed on the first attempt; **4/12** check attempts (**4/294** new), **0/4** reached the 40 s warning or 60 s cutoff, and 26,472 input / 3,832 output tokens reported, no price reported. Prior pilot **10** unchanged. The [live check report](handoff/gate-5-live-check-report.md) and [independent source audit](handoff/audit-gate-5-live-check.md) record **BLOCK-FULL**: Biologi `(c)` only boxes the Roman line, excluding its own intro/figure; the Biologi scheme assigns the printed `(i)` maximum to `1(c)` as a whole. Three of four accepted question boxes meet the frozen source check. Correct transport does not establish source acceptance. No acceptance receipt; **do not start full or rerun the one-shot check**.
+
+**Offline source fix (`fa65507`):** owner requested continuation; [report](handoff/gate-5-offline-source-fix-report.md). Same-page printed parent/Roman-only intro ownership now contributes its own figure to a safely accepted union. Source-referenced native `markScopes` preserve child maxima and explicitly unresolved scope instead of inventing a parent maximum. Initially **717/717**, focused **21/21**; independent review found three scope P1s (alphabetic legacy fallback, fabricated sibling nesting, unnumbered mapping exception). Final corrected candidate **721/721**, focused **25/25**, typecheck/build PASS, Gate 4 **44/44**, smoke **22/22**, Phase 2 **18/18**. Old-code negative **5 failed / 1 passed**; private replay **1/1**, original evidence unchanged. Independent [round 3](handoff/review-gate-5-live-corrections-round3.md) closes the residual source-identity mismatch with **OK with notes**; both earlier blocked reviews preserved. Scoped code fixes only, not live-source acceptance. No fresh provider output or source acceptance; campaign stays **4/294**, prior10 preserved, full locked.
+
+**Fresh campaign checkpoint (`c65f395`, `557540e`):** [report](handoff/gate-5-fresh-campaign-report.md). Spec v4.33 binds the closed four-attempt check alongside the prior ten; **14 historical actual**, **0/294 fresh**, **308 aggregate ceiling**. The new `campaign-source-v433b` preflight learned/replayed 4/4 medium inputs; its independent source acceptance/full stage remains locked. Final **721/721**, typecheck/build PASS, components **22/22**; unchanged-product GUI regressions **22/22**, **18/18**, **44/44**. Independent [preflight](handoff/review-gate-5-fresh-campaign-preflight.md) supports only the exact check and flags active viewer overlap; `557540e` corrects it, refreshed loopback rehearsal records active overlap with both panes. Follow-up managed review `c5d56cbf-2bc6-4172-b66c-e5e5b4077e18` status returned subscription-sharing usage-limit error; no final artifact verified. Do not launch paid work on an assumed review verdict. Repeated controlled heap work blocks still grow (renderer **+175,996 / +49,472 B**, main **+259,640 / +64,356 B**) despite zero handles and successful Delete. Separate diagnostic sampling finds main generated-code metadata contributes but does not close retention acceptance. No new paid request or owner lockfile/source-truth change.
+
+**Resume attempt:** querying retained managed review `c5d56cbf-2bc6-4172-b66c-e5e5b4077e18` again returned the subscription-sharing usage-limit error. No final review artifact was found in the local Gate 5 evidence tree, and the fresh check has no live stage. Stopped without switching reviewer tools or sending paid requests. Accounting is unchanged: **14 historical, 0/294 fresh**. The fresh managed redo (`4996ffb4-c2ff-462b-afcc-363fba323e39`) cleared only the exact four-page check; both preflight digests were verified. The redo closed the prior pre-Start timing defect but found a remaining full-only P1: samples can count off-screen or same-pane canvases and attempted rather than actual scrolls. The exact check then collected **4/4 commits on 4/12 attempts**, taking v4.33b to **4/294 fresh, 18 actual aggregate**. Independent source audit `33637c96-3b96-4dbe-9a38-f5c592f4d60c` reported preliminary closure of both Biologi issues, then failed with HTTP 402 `insufficient_credits` before producing a managed verdict. Parent rehashed all three collection artifacts; they match `finished`. No managed report or audit reference was present. Preliminary findings do not unlock full. At the owner's request, resumed the same managed source audit as run `40314fa5-da12-474e-bd3b-19689f95f9c6` against the existing evidence. The retry also failed with HTTP 402 `insufficient_credits`; no managed output or audit reference was produced. Stopped after the retry without treating preliminary findings as acceptance. The owner then explicitly requested retry with the newly configured `viewer` agent/current inherited model. Fresh independent managed source audit `59a28a2d-84c5-4519-9e6c-023ef395e582` is running read-only on the existing four-page evidence; no app rerun or additional upstream inference request. No further paid app requests or full-stage launch.
+
+**Earlier source acceptance/full readiness and first-launch interruption:** [checkpoint](handoff/gate-5-v433b-source-acceptance-report.md). Fresh managed `viewer` audit `59a28a2d-84c5-4519-9e6c-023ef395e582` independently accepts the exact check with **zero unresolved substantive source issues**, all **4/4** accepted question overlays and **5/5** listed scheme body-bold anchors; underlines unexercised. Report and machine-readable reviewer judgment are linked through the external managed artifact. Unchanged sealed candidate full preflight passes **94/94 learn + 94/94 replay**, no upstream traffic. Accounting **4/294 fresh, 18 actual aggregate**. Full not launched. Separate supplemental viewer workload leaves all sealed bindings unchanged, stops the defective legacy sampler, and qualifies actual small-scroll painted-pane overlap; **10/10** unit and fresh loopback `-6` **4/4** commits, Biologi **260 frames /16.8 ms /14 actual scrolls**, Sejarah **245 /16.7 ms /13**. Earlier failed tests/rehearsals retained. Independent supplemental review `2fa453e2-3a08-4edb-ad51-9727f44cb739` verifies identical sealed/full bindings but blocks CDP-loss workload containment. Corrected with renderer-local 60 s deadline, 1.5 s heartbeat expiry and same-run state guards; **15/15** tests, heartbeat-disabled negative **14 pass /1 fail**, fresh loopback `-7` passes both pair receipts. Independent follow-up `c872a145-549e-49a5-a11d-341f78a76f76` closes the P1 and conditionally clears collection of the unchanged full stage only; [round 2](handoff/review-gate-5-full-readiness-round2.md). Fresh **721/721**, typecheck/build PASS; all **220/220** bindings still match after rebuild. The one-shot full stage collected **78 attempts**, Biologi **49 committed /9 native-scheme failures** across58terminalpages, then exited1 on Sejarah viewer paint timeout before any Sejarah send. Fresh **82/294**, aggregate **96** at interruption. Error cases: seven independent-Roman-block rejections and two missing validated parent mark-scope rejections; first journal/export frozen in `v433b-full-interruption`. Supplemental Biologi-only receipt has~59s valid small-scroll frames but later observer error/no Sejarah receipt; no full viewer acceptance. Copied-profile no-egress offline probe paints Sejarah within1s; cause of original timeout unestablished. The existing stage was then resumed via sealed `resume` for still-unsent Sejarah36; the final independent audit verifies no Biologi resend and deep equality of its entire case/export. Independent interruption audit `ae45ec39-9eaf-49c9-ab90-4efadcd0327e` completed on the frozen checkpoint and is preserved separately from the final addendum. No new acceptance claim. [Correction report](handoff/gate-5-viewer-correction-report.md). Extended eight-work-block (160 cycles) controlled heap series drains handles and passes Delete but remains work-linked: last work block renderer **+9,128 B**, main **+26,644 B**; final idle **0/0 B**. No bounded plateau or heap acceptance.
+
+**Latest full checkpoint commit:** `23f81b2` in the persistent isolated execution checkout; main and the owner's lockfile remain untouched. This records evidence and supplemental tooling, not a new product candidate or acceptance.
+
+**Latest full result:** [report](handoff/gate-5-full-collection-report.md), [all collected/expected tables](handoff/gate-5-full-collected-tables.md), [interruption audit](handoff/audit-gate-5-full-interruption.md), [final evidence addendum](handoff/audit-gate-5-full-final.md). **94 terminal =85 committed +9 failed**, full **115/282**, current campaign **119/294**, historical14 +119 = **133 actual aggregate**. Sejarah **36/36 committed**, oneof36 pages hit cutoff then succeeded: narrow timeout criterion passes. Bio49/58 committed, nine native orphan-continuation failures; source-first independent review finds accepted invented IDs, missing/unsafe own/shared geometry, criterion role/loss and native underline errors. Sejarah sample adds promotional QR figure and transcript glyph defects. Direct visual coverage31/94 sources (including9failed), not exhaustive source acceptance. Two isolated live small-scroll receipts are reproducible but both global observer summaries error; no whole viewer PASS. Snapshot summaries independently verified: code dominates JS deltas, but no complete retaining-path/plateau or heap acceptance. Fresh regressions **721/721**, typecheck/build PASS, smoke **22/22**, Phase2 **18/18**, Gate4 **44/44**, observer **15/15**; owner lock digest unchanged. Manual checklist published. Managed final audit `01b19d75-43f5-47fa-be09-0d4385160f1b` confirms **BLOCKED / acceptance incomplete**, not an owner verdict. No new paid campaign, Retry, Steps6–7, original truth or owner-profile changes.
+
+**Remaining Gate 5 / open decision:** establish a safe source-referenced representation for unparented Roman/criterion continuation fragments spec-first—do not invent/borrow a parent or weaken current guards. Correct the independently measured identity/box/criterion/underline/transcription defects offline, finish source reconciliation, resolve whole-viewer and heap acceptance, then independently review any newly declared finite campaign before more paid validation. This closed stage cannot be reused. Stop at this incomplete evidence report for owner disposition; no Intercom handoff/reviewer session required. Planning clarification requested: proposed order is orphan-continuation contract first, offline source corrections and remaining source review, viewer/heap closure, independent readiness review, then explicitly bounded same-candidate live revalidation and final owner verdict. This explanation is not an accepted contract or authorization to reset the closed campaign; no new implementation or paid request.
+
+**Earlier §42 continuation (superseded paid restriction):** owner approved the no-paid-request source-quality correction pass and chose medium for future Gate5 analysis. Implementation is in progress; native source-referenced composite IDs, same-page unresolved Roman families/accepted geometry and explicit linked text-stimulus blocks are specified before code. No new paid request or credential staging; accounting stays **10/24**. Source replay/contract tests will remain offline evidence, not new model-quality acceptance. Premature Start, credential-message, heap, confusable-glyph fix and Steps6–7 remain outside scope.
+
+**Latest measured §41 pilot collection (unchanged evidence):** the single authorized restart ran at `6fc037c`: **10/24 upstream attempts used** (8 initial + 2 automatic retries), **7/8 page/effort trials committed**. Sejarah scheme page2/high exhausted three 60 s timeouts; all requests returned HTTP200 headers, which are not completed-response proof. No more requests/restarts/full run are authorized; unused14 is not permission to continue. Preliminary source review finds Bio scheme missing printed parent1, duplicated/split Roman structure and **accepted medium Bio `(c)` box null**, so its introduction/own diagram are not overlaid. Medium Sejarah raw child suggestions mislabel answer entries, but those suggestions do not materialize as stitched Roman children. Unlinked stimulus unit1 causes `question_only` drift; this is not detection of the genuine stem mismatch. All **7 committed outputs** have the expected page-local tag; per-group mark roles/counts are listed in the report, but terminal complete is not source acceptance. Real-provider cost and timed-out usage remain unknown. The [pilot result](handoff/gate-5-pilot-restart-report.md) records per-input/subpart tables, 42,546 reported input + 6,251 output tokens for seven commits (not all billed usage), and unknown cost. The [independent source-first audit](handoff/audit-gate-5-pilot-restart.md) supports publication only: four P1 findings (native parent loss, Roman grouping/null accepted diagram box, unlinked stimulus/drift, high-scheme noncompletion) plus one P2 confusable glyph. It credits the valid printed40-total projection; raw medium Sejarah false children are not accepted stitched children. All disposable credential profiles removed; no plaintext exported; owner source PDFs/lockfile preserved. Gate5 remains incomplete, heap open and premature Start unchanged.
+
+**Earlier pilot preflight / zero-send failure (§39), historical:** four page-2 source ledgers frozen locally before live output. Offline production-flow learning produced **8 unique bound wire fingerprints** with distinct medium/high efforts and expected vision/native routes; integrated synthetic 503 retries used **24 local attempts**, then the extra request was refused before transport. Source/build/tooling/prompt/schema/gold hashes are bound. The [preflight review](handoff/review-gate-5-pilot-preflight.md) confirms source/settings binding and the integrated cap, with no findings. The authorized live driver then ran once: all **8 page tasks failed locally as `unauthorized` before transport**, with **0/24 upstream attempts** (ledger has only its approval record, no attempt/header event). Normal product-main resolution did not establish usable authentication from the isolated ciphertext-only setup; exact cause is unestablished. The generic page message says the provider rejected the credential, but no HTTP response occurred. The opaque encrypted blob was copied only into the private disposable profile, never decrypted by a script or exported; that profile is removed. Collection exit 0 is **not** an extraction pass. No manual rerun, credential workaround or product-message fix has been made. The [independent blocked-result audit](handoff/audit-gate-5-pilot.md) supports this disposition with no findings, not Gate 5 acceptance. See [blocked pilot report](handoff/gate-5-pilot-report.md); owner §41 has now approved correcting only the isolated credential bootstrap and one restart, conditional on offline synthetic-key proof and fresh source/settings/budget binding. The failed run/sentinel remain preserved; further manual reruns are forbidden. **§41 preflight update:** synthetic missing-key/wrong-application-name controls fail, correct package identity with blob-only succeeds. Real-credential availability becomes true only inside product main, through a synthetic no-transport discovery response that checks header presence, never its value. No real discovery/inference sent. Instrument now uses the package-derived application name before storage initialization and explicitly private userData/sessionData; live needs no Local State copy. Fresh preflight reproduces exactly the original eight fingerprints, binds old zero-send receipts/proof hashes, and repeats the 24-local-attempt cap proof. Final 696 unit, typecheck/build, 12 meter/staging component tests, smoke22/Phase2-18/Gate4-40 and all3 UI recovery cases pass. Initial missing-fixture/source-link failures, 687-passed/9-skipped run and intervening 695-passed/1-deadline-failure run are retained. The [restart report](handoff/gate-5-credential-restart-report.md), [independent review](handoff/review-gate-5-restart-preflight.md) and [addendum](handoff/review-gate-5-restart-preflight-addendum.md) support technical readiness; count P2 closed by latest 696/696 receipt. At that pre-restart checkpoint no §41 request had been sent; actual collection is recorded in the latest update above. The original named endpoint/model/input/effort/budget permission is not being re-requested. Controlled heap and premature-Start findings remain open; no full run or Steps 6–7 work.
+
+**Interruption/resume:** the independent correction reviewer failed at the subscription usage limit without a verdict. Its retained run and disposable worktree were removed by runtime cleanup; the attempted resume returned `Async run not found`. A fresh read-only retry found the completion/read race, round 2 closed it after correction, and recreated-checkout final validation/preflight review passed. The working code and private evidence survived in this repository. No paid app requests or credential staging occurred during the interruption; the later one-shot live collection staged only opaque ciphertext and failed before transport as recorded above.
+
+**Previous checkpoint:** **Gate 5 (Measure), BLOCKED before paid pilot** — see [pre-pilot report](handoff/gate-5-prepilot-report.md). Explicit pilot permission is recorded in decisions §39 and is not being requested again. Native GTK import of the real Biologi pair, malformed-YAML toast/log, actual 3 MB fallback branches and matched viewer/lifecycle controls are measured offline. All **three** new real-PDF SIGKILL cases (mid-vision, between-pages, mid-native) reopen as `running` with **Stop only**, no Continue; Stop leaves the run unchanged. Diagnostic `analysis:start` IPC resumes the same run at the correct physical page without resending committed keys, but this is **not a UI recovery pass**. The recovery command exits **1**. No product fix was made; the plan requires owner authorization before fixing a blocking finding. **0/24 approved paid attempts used**; full run unapproved. Controlled heap acceptance remains open (+44,280 B renderer post-GC across 20 cycles versus flat idle endpoint). Source ledgers, integrated meter/mapping/credential preflight and live measurements are not complete. Fresh closeout: **690/690** unit, typecheck/build PASS, smoke **22/22**, Phase 2 **18/18**, Gate 4 **40/40**, meter **8/8**; dedicated three-case recovery **FAIL (exit 1)**. Fresh [independent pre-pilot audit](handoff/audit-gate-5-prepilot.md) confirms BLOCK progression; no new product fix was authorized or made.
+
+**Prior current-candidate checkpoint (before this continuation):** owner accepted interview round 1 and authorized continuation. Frozen candidate **`924c341`** includes blocker fixes and viewer polish, excluding the owner's lockfile diff; `main` remains at `83093b6`. Fresh results: **690/690** unit, typecheck/build PASS, smoke **22/22**, Phase 2 **18/18**, Gate 4 **40/40**, both slot Remove probes PASS, both SIGKILL modes **10/10** with no previously answered request digest observed resent; full physical-page attribution remains open. All 20 analysed-session Close cycles release SQLite descriptors, workers, viewers and boxes. Shipped caller wall-clock proof: vision warning **40,002 ms**, cutoff **60,015 ms**; structure warning **40,000 ms**, cutoff **60,015 ms**, one local request per route. This is not the live timeout-rate test or full heap acceptance. See [prior checkpoint](handoff/gate-5-report.md) and the completed [independent partial offline audit](handoff/audit-gate-5-offline.md). The reviewer accepts only an explicitly incomplete checkpoint, not Gate 5 acceptance. **0 live/paid requests**; no dependencies or lockfile changes by this work. That checkpoint predates §39 pilot permission and the newly measured safeguards/controls/recovery finding; its unmeasured items are historical, not a claim that pilot authorization is still missing.
+
+**Viewer polish (owner request, not a gate):** the question viewer fills its pane; opening the scheme gives each viewer its own column. Zoom changes page and overlay geometry once, preserving the reading position and using already-painted canvases as previews while replacement renders finish. No tests or app validation ran at the time of that change, as requested. The later frozen-candidate checkpoint and this continuation include that polish; the earlier blocker-fix results predate it.
+
+**Gate 5 interview round 1 accepted:** owner answered yes to all four recommendations and requested completion. Decisions §38 records the v4.23 candidate (viewer polish included), at most 1/36 Sejarah pages with any cutoff and all completing, matched loopback viewer comparison with live causal attribution unverified, and heap-series versus matched idle control. **Superseded authorization status:** decisions §39 now explicitly authorizes the named four-page medium/high pilot at asai, 24 attempts maximum, after remaining offline safeguards. Full-run approval is still pending. No provider requests made as this continuation starts. Earlier blocker-fix validation predates viewer polish; the `924c341` checkpoint above includes polish.
 
 ### Gate 4 — session screen, explorer status, question overlay (owner-approved)
 
@@ -132,7 +311,7 @@ Contract: §15.1–§15.2. Shell/schema doc: [`architecture.md`](architecture.md
 
 | # | Where | TODO | When |
 | - | ----- | ---- | ---- |
-| D1 | `docs/architecture.md` | The consolidated guide now distinguishes Phase 1 listing from Phase 3 analysis parsing. During Step 6, verify it against the final Phase 3 behavior and update supporting docs as planned. | Step 6 |
+| D1 | `docs/architecture.md` | **Resolved in Step 6.** The guide distinguishes Phase 1 listing from shipped Phase 3 analysis admission parsing and read-time re-tagging. | Complete |
 | D2 | `master-spec.md` §14 (lines ~863, ~878, ~889), §20 (~line 1098), and the §23 Phase 5 row | These sections still say the grading primitive is `Judge::evaluate` with a `JudgmentRequest`. §4A.3 already records that no such export exists; the real primitive is **`classify()`** in `pi-ai@1.5.2`. **Replace `Judge::evaluate` with `classify()` in §14, §20 and §23 before Phase 5 starts** (rule 19: spec amended before the code that relies on it). §4A.3 line ~197 is *correct* — it is describing the old claim, not asserting it. | Before Phase 5 |
 | D3 | `resources/schemas/*.md` | The prose body is documentation today; nothing quotes it into a prompt, and the parked grading-rule keys have no reader. Phase 4/5 uncomments `length_limit`/`matching`, `language`, `matching_policy`, `diagram_policy`, `judge` **in the commit that adds each reader**, and wires `ParsedSchema.body` into the grader prompt (spec §16). Each key has **one** reader, the grader role — the checker was removed at v4.18 (decisions §32). | Phase 4/5 |
 
@@ -149,9 +328,9 @@ Contract: §15.1–§15.2. Shell/schema doc: [`architecture.md`](architecture.md
 | **3b-ii** | **Native/digital path + shared normaliser** (Step 3, second half) | ✅ **built + rounds 2–6 corrections; owner-approved at `3a1cb86`** | `fc7bfff` + `1942238` + `6641db4` + `379dbc5` + `c49dcb5` + `3a1cb86` | **0 paid calls.** Underline BUILT for the digital path only (§4A.21); real-body recall still NOT MEASURED |
 | **3c** | **Cross-page stitching, pairing/drift, totals, `analysis:unit` + `analysis:progress`** (Step 3, third part) | ✅ **owner-approved** | Round 1 `2ee5a9c`; Round 2 `76bc3c0` | 600/600 default + serial, typecheck/build, smoke 22/22, Phase 2 prepared 17/17, focused 137/137. Built-app kill/IPC tests passed both modes; 0 paid calls. Report: [`gate-3c-report.md`](handoff/gate-3c-report.md) |
 | 4 | UI (session screen, explorer status, overlay) | ✅ **owner-approved (PASS, one recorded limitation)** | `4c79222` | 683/683 unit across 50 files (default and serial), typecheck, build, smoke 22/22, Phase 2 18/18 prepared, built-app gate 40/40, overlay placement 0.01 px across GPU/software × cleanup/real-use, 20/20 cycles with mounted boxes and 0 leaks. **0 paid calls.** Report: [`handoff/gate-4-report.md`](handoff/gate-4-report.md) |
-| 5 | Measure (gate) | ⬜ not started | — | — |
-| 6 | Spec housekeeping | ⬜ not started | — | — |
-| 7 | Report-only: registry check | ⬜ not started | — | — |
+| 5 | Measure (gate) | ✅ **OWNER-APPROVED** — [sign-off](handoff/gate-5-v5-report.md#owner-sign-off) | `210a5dc` (shipped build; hashes in report) · `f13306f` (recorded approval) | All automated checks, zero-orphan cleanup, 7/7 live commits with the target marks/joins, same-run UI Continue and Linux teardown verified. Positive live scheme-body anchor recall was not demonstrated; historical error lacks a field diagnostic. The [v4.x full result](handoff/gate-5-full-collection-report.md) is historical. |
+| 6 | Spec housekeeping | ✅ complete | `6be425d` | D1 resolved; D2/D3 remain deferred |
+| 7 | Report-only: registry check | ✅ complete | v5.6 registry report (this revision) | Phase 4 must verify its main-process Deepgram adapter; no live STT validation |
 
 ### Summary
 

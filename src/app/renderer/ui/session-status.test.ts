@@ -9,7 +9,7 @@
 
 import { describe, expect, it } from "vitest";
 import { APP_STRINGS, type AppStrings } from "../i18n.js";
-import { overlayBoxLabel, presentStatus } from "./session-status.js";
+import { overlayBoxLabel, overlayDriftTooltip, presentStatus } from "./session-status.js";
 
 const EN = APP_STRINGS.en;
 const MS = APP_STRINGS.ms;
@@ -89,20 +89,30 @@ describe("explorer status — never colour alone", () => {
   });
 });
 
+describe("overlay drift tooltip", () => {
+  const marks = { questionMarks: 2, schemeMaxMarks: 3 };
+  it("shows both independent mark values in each language", () => {
+    expect(overlayDriftTooltip({ ...marks, drift: ["mark_mismatch"] }, EN)).toBe("Question: 2 marks · Scheme: 3 marks");
+    expect(overlayDriftTooltip({ ...marks, drift: ["mark_mismatch"] }, MS)).toBe("Soalan: 2 markah · Skema: 3 markah");
+  });
+  it.each(BOTH)("explains all drift flags without warning on clean units (%s)", (_, strings) => {
+    expect(overlayDriftTooltip({ ...marks, drift: [] }, strings)).toBeNull();
+    expect(overlayDriftTooltip({ ...marks, drift: ["question_only", "scheme_only", "section_mismatch"] }, strings))
+      .toBe([strings["overlay.questionOnly"], strings["overlay.schemeOnly"], strings["overlay.sectionMismatch"]].join("; "));
+  });
+});
+
 describe("overlay box names", () => {
-  it("composes a usable accessible name, including marks and an unresolved identity", () => {
-    expect(overlayBoxLabel({ unitId: "1(a)", marks: 2, unresolved: false, strings: EN })).toBe("Question 1(a), 2");
-    expect(overlayBoxLabel({ unitId: "1(a)", marks: null, unresolved: false, strings: EN })).toBe("Question 1(a)");
-    // An unresolved identity says so in the name: a screen-reader user must not be told a
-    // fabricated certainty.
-    expect(overlayBoxLabel({ unitId: "(a)", marks: 1, unresolved: true, strings: EN })).toContain("unresolved");
+  it("composes a usable accessible name, with or without marks", () => {
+    expect(overlayBoxLabel({ unitId: "1(a)", marks: 2, strings: EN })).toBe("Question 1(a), 2");
+    expect(overlayBoxLabel({ unitId: "1(a)", marks: null, strings: EN })).toBe("Question 1(a)");
     // And in Bahasa Melayu.
-    expect(overlayBoxLabel({ unitId: "1(a)", marks: 2, unresolved: false, strings: MS })).toContain("Soalan");
+    expect(overlayBoxLabel({ unitId: "1(a)", marks: 2, strings: MS })).toContain("Soalan");
   });
 
   it("never returns the same name for two different questions", () => {
-    const one = overlayBoxLabel({ unitId: "1(a)", marks: 2, unresolved: false, strings: EN });
-    const two = overlayBoxLabel({ unitId: "1(b)", marks: 2, unresolved: false, strings: EN });
+    const one = overlayBoxLabel({ unitId: "1(a)", marks: 2, strings: EN });
+    const two = overlayBoxLabel({ unitId: "1(b)", marks: 2, strings: EN });
     expect(one).not.toBe(two);
   });
 });

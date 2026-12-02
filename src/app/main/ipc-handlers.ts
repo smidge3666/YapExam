@@ -127,25 +127,7 @@ export function registerIpc(services: Services): void {
       const runId = entry.message.match(/\brun=(\S+)/)?.[1];
       const reason = entry.message.match(/\bphase=(\S+?):/)?.[1];
       if (subjectId && sessionId && pageKey) {
-        // A failure report belongs either to a bitmap request or to a page MEASUREMENT. Round 3
-        // found a measurement failure going only to the bitmap handler, where it could never
-        // find a matching request, so the page waited out its timer instead of failing now.
-        // Both are offered the report; each accepts only the request whose identity matches, and
-        // a session can have both outstanding for a page only if they are different requests.
-        const settledInspection = analysis.failInspection(subjectId, sessionId, pageKey, entry.message, {
-          runId,
-          senderId: window?.webContents.id ?? null,
-        });
-        if (!settledInspection) {
-          analysis.failPageRender(
-            subjectId,
-            sessionId,
-            pageKey,
-            entry.message,
-            window?.webContents.id ?? null,
-            { runId, reason },
-          );
-        }
+        analysis.failPageRender(subjectId, sessionId, pageKey, entry.message, window?.webContents.id ?? null, { runId, reason });
       }
     }
     if (entry.kind === "cancelled") {
@@ -238,8 +220,10 @@ export function registerIpc(services: Services): void {
     // Contract §16b: close the Harness BEFORE the directory is removed, or the SQLite
     // handle makes the rm fail on a host that locks (the EBUSY class Phase 2 paid for).
     // A failed close refuses the delete rather than half-removing an analysed session.
-    await analysis.closeForDeletion(subjectId, sessionId);
-    await sessions.remove(subjectId, sessionId);
+    await analysis.withLifecycle(subjectId, sessionId, async () => {
+      await analysis.closeForDeletion(subjectId, sessionId);
+      await sessions.remove(subjectId, sessionId);
+    });
     log.info("session.delete", "Session deleted", { subjectId, sessionId });
   });
 
@@ -258,7 +242,13 @@ export function registerIpc(services: Services): void {
   });
 
   handle("session:removePdf", async ({ subjectId, sessionId, slot }) => {
-    const updated = await sessions.removePdf({ subjectId, sessionId, slot });
+    if (slot !== "question" && slot !== "scheme") throw appError(E.INVALID, "Invalid PDF slot.");
+    // The shipped renderer invokes this after draining the slot's PDF.js readers.
+    // Do not close SQLite underneath an ordinary status read; reserve the idle/write
+    // boundary against new analysis work while the copy and manifest change.
+    const updated = await analysis.withLifecycle(subjectId, sessionId, () =>
+      analysis.withIdlePdfMutation(subjectId, sessionId, () => sessions.removePdf({ subjectId, sessionId, slot })),
+    );
     log.info("session.remove_pdf", "Session slot cleared", { subjectId, sessionId, slot });
     return updated;
   });

@@ -1612,3 +1612,220 @@ the one path that is unambiguously a new spend.
 `master-spec.md` v4.19 (changelog + §4A.28), `docs/phase3-contract.md` §12 (the retracted
 sentence replaced by the reader-converts rule), §9.6 (`analysis:estimate`), §10.1's Analyze-again
 row reconciled with §33.3, and `docs/phase3-progress.md`.
+
+## 34. Gate 5 measurement scope — planning round 1
+
+The owner answered **yes to all** five Gate 5 planning questions. This settles the
+scope below, not permission to begin execution or send provider requests.
+
+| Decision | Alternative rejected and why |
+|---|---|
+| Use the **36-page real scanned Sejarah K2 pair** for the former single 30+ page timeout and end-to-end requirements. Select all 12 question pages and physical scheme pages 2–25; exclude the K1 grid on page 1. Report per PDF and as a pair. | No supplied file qualifies as a single 30+ page scan. Combining counts is useful for whole-run evidence but cannot certify single-document stress; leave that unverified. |
+| Kill the built app **mid-request and between pages** against a local counting endpoint. No committed page may resend; only the interrupted page may be retried because of a crash. | A live-provider crash would add spend without improving proof of what the app resends. The local test does not measure provider billing. |
+| Missing/invented sub-parts or wrong/missing printed marks, tags or boxes prevent an unqualified pass. Separately report genuinely differing source evidence; flagging it correctly is not an extraction failure. | Neither a terminal `complete` state nor different wording between the two PDFs establishes correctness or failure on its own. Compare against the sources. |
+| Prove the **60 s deadline** locally; measure live suitability separately. Set the acceptable timeout rate **before the full run**; the four-page pilot cannot estimate it. | Do not change the deadline now, infer suitability from the timer test or pick the acceptable rate after seeing the results. The numeric criterion is still open. |
+| Require a fresh independent evidence audit, with **no new paid requests**, before the owner verdict. | The implementor's self-review alone does not provide independent verification of the source tables, request ledger and recovery evidence. |
+
+Recorded in master spec v4.20 §23 and contract §7.1. No code, paid scope, test result or
+permission to proceed to another gate is implied.
+
+## 35. Gate 5 — slot-removal correction only
+
+The owner authorized fixing the viewer/document release ordering for PDF slot Remove, then
+continuing Gate 5 offline. The correction is specified in master spec v4.21 §4A.29. This is
+not approval for live requests, a separate product fix, or work on Steps 6–7.
+
+## 36. Fix known blockers before Gate 5 measurement
+
+The owner asked to fix the blockers before moving straight into Gate 5. This covers the
+retained SQLite handles on leaving an analysed session, the clean-build PDF assets gap, and
+flaky smoke-profile teardown. The separate estimate drain is addressed as a lifecycle issue:
+keeping one walk per abandoned screen can delay verification even though each worker is bounded.
+Do not accept partial test exits as clean passes or use another prepared-only build as proof.
+Validate the fixes against the built app offline. Gate 5 measurement, live requests and Steps
+6–7 stay paused. See master spec v4.22 §4A.30.
+
+## 37. Center the PDF viewer and snap zoom presets
+
+The owner requested that the paper fill and center in the available viewer pane, and that a
+zoom preset apply immediately rather than resize in steps. Keep the current page position and
+scale any already-painted canvas until the new render is ready; do not blank the page or wait
+for each sharper raster to change its size. The owner requested no test runs for this change.
+Gate 5 remains paused. See master spec v4.23 §8.
+
+## 38. Gate 5 interview round 1 — candidate and measurement criteria
+
+The owner answered **yes to all** four questions, then requested continuation and completion
+of Gate 5. This authorizes offline execution; it does not supply the still-missing live
+provider/model/destination, thinking settings or paid-attempt budget.
+
+| Decision | Alternative rejected and why |
+|---|---|
+| Freeze and validate the v4.23 candidate, including viewer centering and zoom, in a disposable checkout; preserve the pre-existing lockfile diff and working tree. | Reusing earlier pass counts would certify a different build: viewer polish was explicitly not tested. |
+| At most **1/36 selected Sejarah K2 pages** may hit a 60 s cutoff on any attempt, including a later-successful retry. All 36 must finish successfully; report Biologi and attempt-level rates separately. | Counting only exhausted retries hides the operational timeout burden; an incomplete run or the four-page pilot cannot establish the rate. The 40 s warning and 60 s deadline do not change. |
+| Accept a matched same-payload/same-timing loopback control, same renderer, viewer idle versus scrolling, with no extra deadline aborts in the scrolling arm. Report live combined-workload measurements separately; causal real-provider timeout attribution remains unverified. | A single combined live run has no counterfactual. A matched live comparison would need separate authorization and spend. |
+| After a bounded drain, Harness/SQLite/worker/viewer/box counts return to baseline. Assess the full 20-cycle heap series against a matched idle control, reporting normal-use and forced-GC observations separately. Unexplained persistent growth leaves the criterion open. | Byte-for-byte heap equality confuses runtime noise/caches with leaks; a single before/after sample proves neither. No memory ceiling is reinstated. |
+
+Record agreed decisions before implementation. Freeze source ground truth before scoring,
+keep offline/live authorization separate, obtain the independent audit, and stop for the
+owner verdict. Steps 6–7 remain outside this request.
+
+## 39. Explicit Gate 5 pilot authorization
+
+The owner answered **yes, you have my explicit permission; continue Gate 5** to the
+named pilot request. This supersedes the previous missing-pilot-authorization status,
+not the safety prerequisites or the separate full-run approval.
+
+- Destination **`https://serveras.click/v1`**, provider **asai**, model **`asai/gpt-6.1-sol`**.
+- Physical page **2** of each of the four planned files/slots: Biologi question and
+  scheme; Sejarah question and K2 scheme. Originals remain unchanged.
+- One invocation per input at each of **medium** and **high**, with distinct mappings
+  verified locally before live execution. **8 initial requests; at most 24 upstream
+  inference attempts total**, including every automatic retry, timeout and HTTP error.
+- No temperature/output-token override. Shipped 1600 px raster, native scheme route,
+  40 s warning, 60 s cutoff and two-retry cap are unchanged.
+- Remaining offline safeguards, source-ledger freeze and enforceable send-boundary
+  cap/destination/settings binding are prerequisites, not optional follow-up work.
+- Use the normal app-main credential mechanism in a disposable profile. Never show,
+  log, put in source/config manifests or send an API key to the renderer. Do not alter
+  the owner's profile or export plaintext credentials.
+- Review pilot evidence before authorizing the 94-page full run. No full run, manual
+  Retry/Analyze again, new dataset or live-provider crash replay is authorized.
+
+Rejected: interpreting authorization as unlimited spend or full Gate 5 acceptance.
+The pilot is diagnostic and cannot establish the 36-page timeout rate or whole-paper
+accuracy. The final audit and owner verdict, and no Steps 6–7 work, still apply.
+
+## 40. Authorize the narrow recovered-run correction
+
+The owner answered **yes you may, continue Gate 5** to the proposed correction: expose
+Continue for recovered idle work, retain the same run and saved pages, and never start
+it automatically. Revalidate all three real-PDF crash cases through UI without the
+previous diagnostic `analysis:start` bypass before proceeding under §39's pilot approval.
+
+Main owns the activity decision. On `analysis:state`, durable `running`/`stopping` with
+neither a runner claim nor a work admission is presented as `stopped`; staleness still
+wins. This read projection does not rewrite the raw manifest or page documents, reset
+counters, change file/range fingerprints or create a new run. The existing Continue
+control and normal preflight resume the original run explicitly. Live/admitted work
+remains in progress. No new status/channel, model default or configuration policy.
+
+Rejected: automatic resume on open (spends without a gesture), keeping an inert Stop
+button (the measured failure), or minting a new analysis (loses replay protection).
+The separate premature-Start defect is not included in this narrow permission. Heap
+acceptance remains open. Pilot permission/cap are unchanged; no full run or Steps 6–7.
+
+## 41. Permit isolated credential bootstrap correction and one pilot restart
+
+The owner answered **“yes you may.”** to correcting only the disposable-profile credential
+setup through normal app-main storage, then restarting the **unsent** pilot under the same
+24-attempt ceiling. The first one-shot collection failed all eight tasks before fetch;
+its audited ledger records **zero upstream attempts**, not eight consumed requests.
+
+- One corrected bootstrap/restart is authorized for the original §39 eight-input matrix,
+  endpoint, model, medium/high efforts and unchanged production settings. This is a narrow
+  exception to the no-manual-rerun restriction, not unrestricted Retry/Analyze again.
+- Prove the revised bootstrap offline with a synthetic credential before staging the real
+  encrypted credential. If additional opaque safeStorage profile context is necessary,
+  copy only the required context into the disposable profile before startup; normal product
+  main remains the only place that resolves plaintext credentials. Never inspect/export a
+  plaintext key or put it in renderer, scripts, manifests, logs or chat. No owner-profile writes
+  or security-backend downgrade is permitted.
+- Preserve the failed run and sentinel. Bind the old zero-send receipt and original source/
+  effort matrix to fresh offline preflight and enforce **24 total upstream attempts across
+  the original execution plus this restart**, including all retries, timeouts and errors.
+  No additional restart is authorized if this one fails.
+- No fix to the misleading credential message, premature Start, heap finding or other product
+  issue is included. Full run, new files/models/settings and Steps 6–7 remain unapproved.
+
+Rejected: treating unused budget as automatic restart permission, bypassing safeStorage,
+copying/exporting plaintext credentials, resetting paid-attempt accounting, or expanding the
+pilot. Actual credential usability and real-provider quality remain unverified until measured.
+
+## 42. Offline source-quality corrections; medium for subsequent Gate 5 analysis
+
+The owner approved a **no-paid-request correction pass** for printed parent numbering,
+Roman grouping/accepted boxes and shared-stimulus linkage, with offline validation. After
+asking which model the trials used, the owner said **“only use medium from now on, continue
+and you have my permission.”**
+
+- Continue only those source-quality corrections in Phase 3 Gate 5. Retain printed parent
+  evidence from the same page/slot; never invent a missing Arabic parent or borrow it from
+  another PDF. Keep Roman fragments/marks together without dropping provenance, excluding
+  unrelated/shared material from accepted boxes. Represent shared text as linked stimulus,
+  not an extra answerable question identity.
+- Future Gate 5 page-analysis calls, **if separately authorized**, use **medium** through the
+  existing model/role configuration. Do not hardcode a product model/effort default, change
+  other roles or overwrite the owner's profile. Medium completion is not source acceptance.
+- This permission supplies **no new paid request**, full run, manual retry/restart or use of
+  the remaining14 attempts. Current paid accounting stays **10/24**. The 60 s deadline and
+  other production request settings do not change.
+- No separate premature-Start, credential-message, heap or confusable-glyph correction is
+  included; do not silently widen the pass. Steps 6–7 and Gate 5 acceptance remain pending.
+
+Implementation constraints are recorded before code in spec v4.28/§4A.33 and the contract:
+source-referenced native composite identifiers, page-scoped unresolved Roman families and
+explicit shared-text blocks. These implement the existing source/grouping/linkage requirements,
+not permission for fresh model evidence. Rejected: selecting high again for further Gate 5
+experiments, copying numbers across slots, relaxing rejected-box safety, or declaring offline
+replay to be new real-provider accuracy evidence.
+
+## 43. Continue through Gate 5, including bounded paid validation
+
+The owner then explicitly authorized **“anything, either using paid calls, modifying files,
+docs etcetera, only stop until gate 5 is finished.”** This supersedes §42's no-new-paid-work
+restriction and the earlier pending full-run authorization, **only within Gate 5**.
+
+- Complete the Gate5 corrections, necessary offline validation, bounded medium-only real-paper
+  validation and the planned **94-page** Biologi/Sejarah run; investigate/fix other measured
+  blockers needed for Gate5. Do not pause merely for another intermediate Gate5 approval.
+- Keep the selected provider/model/destination and original PDFs; preserve frozen failures,
+  source truth and request accounting. Use medium via configuration, never a shipped default.
+  The 40s/60s/two-retry policy and source/heap acceptance criteria are not waived or weakened.
+- The original pilot closes at **10 actual upstream attempts**. Keep it immutable, not reset.
+  Declare and enforce each new run's page/payload allowlist and attempt ceiling before sending;
+  charge every HTTP attempt/timeout/retry. No open-ended retry loop. An initial conservative
+  campaign is a four-input medium check (up to12 attempts) plus the planned94-page run
+  (up to282 attempts), **294 new attempts maximum for that campaign**, separate from prior10.
+  This arithmetic is an implementation limit, not a price quoted or numeric budget selected
+  by the owner; the endpoint has not supplied pricing. Any later necessary campaign must have
+  its own documented finite scope/ceiling and retain aggregate accounting.
+- Credentials remain normal app-main only, in disposable profiles; no plaintext export,
+  renderer/key/log exposure, owner-profile damage, security-default downgrade or dependency
+  added solely for a later phase. Keep the owner's existing dirty tree and lockfile intact.
+- Independent source/evidence review is still required, with no additional app/provider
+  requests by auditors. Record failed checks honestly. Do not manufacture a pass by changing
+  expected truth or treating complete as correct. If acceptance cannot be established, report
+  the precise blocker instead of declaring Gate5 finished.
+- Stop at Gate5's evidence/acceptance report. This does not authorize Steps6–7, later product
+  phases or silently supplying the final human-owner verdict.
+
+Rejected: retaining the previous no-paid-work veto after this explicit permission, treating
+permission as an unlimited unmetered loop, rerunning already committed pages without cause,
+using high again, expanding the dataset/provider, or lowering criteria to force completion.
+
+## 44. Gate 5 review artifacts, not a reviewer session
+
+The owner clarified that there was never a separate reviewer session. Gate 5's independent
+technical reviews arrived as managed artifacts, not through a live `review` peer. Use the
+same artifact-based process for the outstanding independent source and evidence reviews;
+link the published reports on disk and report directly to the owner. No Intercom handoff,
+retry, or reviewer-session setup is required. Earlier Intercom attempts remain historical
+records of attempted delivery, not evidence of a reviewer session or a gate blocker.
+
+This is a reporting correction only. It does not waive independent review, change the
+managed-artifact requirement in spec §4A.34, change the request limits, or replace the owner's
+final verdict. Rejected: treating a managed review artifact as a live session, or dropping
+independent review just because there is no live session.
+
+## 45. Unified Vision clarifications (spec v5.1)
+
+The owner approved three clarifications before implementation. Incomplete coverage always means unknown, never an early suspicious verdict. With complete coverage any drift matters, including section-only drift. Continue restores only the immediately adjacent, committed same-slot predecessor, not the most recent page across a gap. Keep a whole-family printed total in parent metadata, not as a child cap or a fabricated gradable unit; an explicit unit-specific total can supply that unit’s cap.
+
+## 46. Gate 5 owner sign-off (spec v5.4)
+
+The owner approved Gate 5 on the v5.3 verification record at `210a5dc` and requested a
+committed checkpoint before moving to Phase 4. See the [sign-off](gate-5-v5-report.md#owner-sign-off).
+The reviewed live slices did not demonstrate positive scheme-body `<b>`/`<u>` recall. Record
+that limitation as measured; do not treat approval as a positive anchor result or rewrite the
+prior blocked records. This checkpoint starts neither Phase 3 Steps 6–7 nor Phase 4.
