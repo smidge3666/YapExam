@@ -1,3 +1,4 @@
+import { visionPage } from "../test-support/vision-page.js";
 /**
  * Behaviour suite for the scanned-page path inside a REAL Durable Harness over real
  * SQLite (contract §3, §5, §16, §19.2).
@@ -19,7 +20,6 @@ import { pageDocKey } from "./run-manifest.js";
 import { BitmapBroker, type BitmapRequest } from "./bitmap-broker.js";
 import {
   AnalyzePageTask,
-  __resetInvocationCachesForTest,
   type PageLogEvent,
   type PageTaskDeps,
   type PageTaskState,
@@ -40,25 +40,7 @@ const PROMPT: RolePrompt = {
   path: "/synthetic/vision.md",
 };
 
-function reply(overrides: Record<string, unknown> = {}): string {
-  return JSON.stringify({
-    sectionHeading: "BAHAGIAN A",
-    confidence: 0.9,
-    transcript: "SOALAN 1 <b>dua</b>",
-    blocks: [
-      {
-        number: "1(a)",
-        box: { x: 0.1, y: 0.1, width: 0.5, height: 0.1 },
-        children: [],
-        observations: [{ role: "maximum", label: "[2 markah]", value: 2 }],
-        stimulusRefs: [],
-        figureRefs: [],
-      },
-    ],
-    figures: [],
-    ...overrides,
-  });
-}
+const reply = (overrides = {}) => JSON.stringify({ ...visionPage("scheme"), ...overrides });
 
 /** A reply-producing script: one entry per model call, with per-call failure options. */
 interface ScriptedCall {
@@ -90,7 +72,6 @@ async function fixture(options: {
   const dir = await trackTempDir("spm-3bi-behaviour-");
   const storagePath = join(dir, "session.sqlite");
 
-  __resetInvocationCachesForTest();
   __clearPageTaskDepsForTest();
 
   const logEvents: PageLogEvent[] = [];
@@ -156,18 +137,8 @@ async function fixture(options: {
       backoffMaxMs: ANALYSIS_CONFIG.backoffMaxMs,
       slowEndpointWarnMs: ANALYSIS_CONFIG.slowEndpointWarnMs,
       lowConfidenceThreshold: ANALYSIS_CONFIG.lowConfidenceThreshold,
-      digitalTextRunMin: ANALYSIS_CONFIG.digitalTextRunMin,
-      structureCallMaxItems: ANALYSIS_CONFIG.structureCallMaxItems,
-        nativeMarkLabelMaxChars: ANALYSIS_CONFIG.nativeMarkLabelMaxChars,
     },
-    producers: options.producers ?? { vision: true, digital: false },
     loadPrompt: async () => PROMPT,
-    // A vision fixture: a page that routed to the digital path fails here visibly.
-    extractNative: async () => {
-      throw new Error("this fixture answers vision pages only");
-    },
-    loadStructurePrompt: async () => PROMPT,
-    releaseBitmap: async () => {},
     resolveTarget: async () => ({
       target: {
         providerId: "fake-provider",
@@ -186,13 +157,6 @@ async function fixture(options: {
       temperature: null,
     }),
     caller,
-    inspectPage: async ({ slot, pageNumber }) => ({
-      pageKey: `${slot === "question" ? "q" : "s"}:${String(pageNumber).padStart(2, "0")}`,
-      textRuns: options.textRuns ?? 95,
-      widthPt: 595.32,
-      heightPt: 953.92,
-      rotation: 0,
-    }),
     requestBitmap: async (request) => {
       bitmapRequests.push(request);
       const failure = options.bitmapFailure?.(request) ?? null;
@@ -207,7 +171,6 @@ async function fixture(options: {
           pixelWidth: 1064,
           pixelHeight: 1600,
           longEdgePx: request.longEdgePx,
-          textRuns: options.textRuns ?? 0,
         });
       })();
       return broker.request(request);
@@ -303,22 +266,7 @@ describe("structured-output retries (contract §5)", () => {
   });
 
   it("a printed mark with an unreadable value retries, then fails — never guesses", async () => {
-    const nullMark = JSON.stringify({
-      sectionHeading: null,
-      confidence: 0.9,
-      transcript: "x",
-      blocks: [
-        {
-          number: "1(a)",
-          box: { x: 0.1, y: 0.1, width: 0.2, height: 0.1 },
-          children: [],
-          observations: [{ role: "maximum", label: "[2 markah]", value: null }],
-          stimulusRefs: [],
-          figureRefs: [],
-        },
-      ],
-      figures: [],
-    });
+    const nullMark = reply({ units: [{ ...visionPage("scheme").units[0], schemeMaxMarks: "unreadable" }] });
     const f = await fixture({ script: [{ text: nullMark }], retryCap: 2 });
     try {
       await createPage(f, { runId: "r1", pageKey: "s:01", slot: "scheme", pageNumber: 1 });
@@ -328,29 +276,14 @@ describe("structured-output retries (contract §5)", () => {
       // 1 + 2 retries = the cap, all three attempts spent on the same unreadable label.
       expect(page!.attempts).toBe(3);
       expect(f.calls).toBe(3);
-      expect(page!.blocks).toHaveLength(0);
+      expect(page!.units).toHaveLength(0);
     } finally {
       await f.close();
     }
   });
 
   it("the same null rule applies to the QUESTION slot (decisions §3 scope)", async () => {
-    const nullMark = JSON.stringify({
-      sectionHeading: null,
-      confidence: 0.9,
-      transcript: "x",
-      blocks: [
-        {
-          number: "1(a)",
-          box: { x: 0.1, y: 0.1, width: 0.2, height: 0.1 },
-          children: [],
-          observations: [{ role: "question_allocation", label: "[2 marks]", value: null }],
-          stimulusRefs: [],
-          figureRefs: [],
-        },
-      ],
-      figures: [],
-    });
+    const nullMark = JSON.stringify({ ...visionPage("question"), units: [{ ...visionPage("question").units[0], questionMarks: "unreadable" }] });
     const f = await fixture({ script: [{ text: nullMark }], retryCap: 1 });
     try {
       await createPage(f, { runId: "r1", pageKey: "q:01", slot: "question", pageNumber: 1 });
@@ -378,29 +311,14 @@ describe("structured-output retries (contract §5)", () => {
 
 describe("two guardrails (owner §19.2/§19.3)", () => {
   it("a scheme page with marks and zero anchors commits with zero_anchor_scheme", async () => {
-    const noAnchors = JSON.stringify({
-      sectionHeading: "BAHAGIAN A",
-      confidence: 0.95,
-      transcript: "1(a) Nyatakan dua jenis sel.",
-      blocks: [
-        {
-          number: "1(a)",
-          box: { x: 0.1, y: 0.1, width: 0.5, height: 0.1 },
-          children: [],
-          observations: [{ role: "maximum", label: "[2 markah]", value: 2 }],
-          stimulusRefs: [],
-          figureRefs: [],
-        },
-      ],
-      figures: [],
-    });
+    const noAnchors = JSON.stringify(visionPage("scheme", { criteria: [] }));
     const f = await fixture({ script: [{ text: noAnchors }] });
     try {
       await createPage(f, { runId: "r1", pageKey: "s:01", slot: "scheme", pageNumber: 1 });
       const page = await f.harness.snapshot(PageAnalysisDoc, pageDocKey("r1", "s:01"), ctx);
       expect(page!.status).toBe("committed");
       expect(page!.flags).toContain("zero_anchor_scheme");
-      expect(page!.blocks[0]!.observations[0]!.value).toBe(2);
+      expect(page!.units[0]!.schemeMaxMarks).toBe(2);
       expect(f.logEvents.map((e) => e.event)).toContain("analysis.page.zero_anchor");
     } finally {
       await f.close();
@@ -408,22 +326,7 @@ describe("two guardrails (owner §19.2/§19.3)", () => {
   });
 
   it("the same page in the QUESTION slot is not flagged (scheme-only guardrail)", async () => {
-    const noAnchors = JSON.stringify({
-      sectionHeading: "Section A",
-      confidence: 0.95,
-      transcript: "1(a) State two types of cell.",
-      blocks: [
-        {
-          number: "1(a)",
-          box: { x: 0.1, y: 0.1, width: 0.5, height: 0.1 },
-          children: [],
-          observations: [{ role: "question_allocation", label: "[2 marks]", value: 2 }],
-          stimulusRefs: [],
-          figureRefs: [],
-        },
-      ],
-      figures: [],
-    });
+    const noAnchors = JSON.stringify(visionPage("question"));
     const f = await fixture({ script: [{ text: noAnchors }] });
     try {
       await createPage(f, { runId: "r1", pageKey: "q:01", slot: "question", pageNumber: 1 });
@@ -539,7 +442,6 @@ describe("image cap and the single fallback re-render (owner §15b.6)", () => {
       pixelWidth: 10,
       pixelHeight: 10,
       longEdgePx: 1600,
-      textRuns: 0,
     });
     expect(outcome).toMatchObject({ accepted: false, code: "too_large" });
     await expect(pending).rejects.toBeDefined();
@@ -584,7 +486,6 @@ describe("crash recovery: finished pages are never re-sent (contract §3.2, rule
     const dir = await trackTempDir("spm-3bi-kill-");
     const storagePath = join(dir, "session.sqlite");
 
-    __resetInvocationCachesForTest();
     __clearPageTaskDepsForTest();
 
     const logEvents: PageLogEvent[] = [];
@@ -599,18 +500,8 @@ describe("crash recovery: finished pages are never re-sent (contract §3.2, rule
         backoffMaxMs: 1,
         slowEndpointWarnMs: 40_000,
         lowConfidenceThreshold: 0.8,
-        digitalTextRunMin: 20,
-        structureCallMaxItems: 400,
-        nativeMarkUnits: ["markah", "mark", "marks"],
-      nativeMarkLabelMaxChars: 24,
       },
-      producers: { vision: true, digital: false },
       loadPrompt: async () => PROMPT,
-      extractNative: async () => {
-        throw new Error("this fixture answers vision pages only");
-      },
-      loadStructurePrompt: async () => PROMPT,
-      releaseBitmap: async () => {},
       resolveTarget: async () => ({
         target: {
           providerId: "p",
@@ -630,14 +521,7 @@ describe("crash recovery: finished pages are never re-sent (contract §3.2, rule
       }),
       caller: createFakeModelCaller(() => {
         callCounter.calls += 1;
-        return { text: reply() };
-      }),
-      inspectPage: async ({ slot, pageNumber }) => ({
-        pageKey: `${slot === "question" ? "q" : "s"}:${String(pageNumber).padStart(2, "0")}`,
-        textRuns: 95,
-        widthPt: 595.32,
-        heightPt: 953.92,
-        rotation: 0,
+        return { text: JSON.stringify(visionPage("question")) };
       }),
     requestBitmap: async () => ({
         pageKey: "q:01",
@@ -646,7 +530,6 @@ describe("crash recovery: finished pages are never re-sent (contract §3.2, rule
         pixelWidth: 1,
         pixelHeight: 1,
         longEdgePx: 1600,
-        textRuns: 0,
       }),
       resolveSectionTag: async () => "A",
       logEvent: (event) => logEvents.push(event),
@@ -687,7 +570,6 @@ describe("crash recovery: finished pages are never re-sent (contract §3.2, rule
     // Close without aborting: the in-memory invocation caches are dropped, exactly as a
     // SIGKILL would drop them. The committed pages are on disk in SQLite.
     await harness1.close(ctx);
-    __resetInvocationCachesForTest();
 
     // --- second "process": reopen and finish the paper -----------------------
     const storage2 = await openNodeSqliteStorage(storagePath);
@@ -739,7 +621,6 @@ describe("crash recovery: finished pages are never re-sent (contract §3.2, rule
       const before = await f.harness.snapshot(PageAnalysisDoc, pageDocKey("r1", "s:01"), ctx);
       expect(before!.status).toBe("committed");
 
-      __resetInvocationCachesForTest();
 
       const after = await f.harness.snapshot(PageAnalysisDoc, pageDocKey("r1", "s:01"), ctx);
       expect(after!.status).toBe("committed");
@@ -859,6 +740,8 @@ describe("independent scheme extraction (owner §21.2, contract §16h)", () => {
         "image",
         "onSlow",
         "pageNumber",
+        "previousOpenUnitId",
+        "previousSectionHeading",
         "promptText",
         "signal",
         "slot",
@@ -872,42 +755,7 @@ describe("independent scheme extraction (owner §21.2, contract §16h)", () => {
   });
 
   it("both slots store their own mark roles, never merged", async () => {
-    const questionMarks = JSON.stringify({
-      sectionHeading: "Section A",
-      confidence: 0.9,
-      transcript: "1(a) State two types.",
-      blocks: [
-        {
-          number: "1(a)",
-          box: { x: 0.1, y: 0.1, width: 0.3, height: 0.1 },
-          children: [],
-          observations: [{ role: "question_allocation", label: "[2 marks]", value: 2 }],
-          stimulusRefs: [],
-          figureRefs: [],
-        },
-      ],
-      figures: [],
-    });
-    const schemeMarks = JSON.stringify({
-      sectionHeading: "BAHAGIAN A",
-      confidence: 0.9,
-      transcript: "1(a) <b>dua</b> jenis.",
-      blocks: [
-        {
-          number: "1(a)",
-          box: { x: 0.1, y: 0.2, width: 0.4, height: 0.1 },
-          children: [],
-          observations: [
-            { role: "criterion", label: "1", value: 1 },
-            { role: "criterion", label: "1", value: 1 },
-            { role: "maximum", label: "[2 markah]", value: 2 },
-          ],
-          stimulusRefs: [],
-          figureRefs: [],
-        },
-      ],
-      figures: [],
-    });
+    const questionMarks = JSON.stringify(visionPage("question")), schemeMarks = reply();
 
     const f = await fixture({ script: [{ text: questionMarks }, { text: schemeMarks }] });
     try {
@@ -917,20 +765,8 @@ describe("independent scheme extraction (owner §21.2, contract §16h)", () => {
       const questionPage = await f.harness.snapshot(PageAnalysisDoc, pageDocKey("r1", "q:01"), ctx);
       const schemePage = await f.harness.snapshot(PageAnalysisDoc, pageDocKey("r1", "s:01"), ctx);
 
-      const questionRoles = questionPage!.blocks.flatMap((b) => b.observations.map((o) => o.role));
-      const schemeRoles = schemePage!.blocks.flatMap((b) => b.observations.map((o) => o.role));
-
-      // Each source keeps its own vocabulary: allocation on the question paper, criteria
-      // plus the printed maximum on the scheme. Nothing is copied across.
-      expect(questionRoles).toEqual(["question_allocation"]);
-      expect(schemeRoles).toEqual(["criterion", "criterion", "maximum"]);
-
-      // Observation ids are page-scoped, so the two sources can never collide.
-      const questionIds = questionPage!.blocks.flatMap((b) => b.observations.map((o) => o.observationId));
-      const schemeIds = schemePage!.blocks.flatMap((b) => b.observations.map((o) => o.observationId));
-      expect(questionIds.every((id) => id.includes("q:01"))).toBe(true);
-      expect(schemeIds.every((id) => id.includes("s:01"))).toBe(true);
-      expect(questionIds.filter((id) => schemeIds.includes(id))).toHaveLength(0);
+      expect(questionPage?.units[0]?.questionMarks).toBe(2);
+      expect(schemePage?.units[0]?.schemeMaxMarks).toBe(2);
     } finally {
       await f.close();
     }
@@ -991,7 +827,7 @@ describe("§19.2 re-check against the page Task", () => {
       // A checkpoint is identity + progress only. Assert no field could carry bytes or
       // model output by checking the declared shape in code.
       const checkpointKeys = ["phase", "runId", "pageKey", "slot", "pageNumber", "attempt", "approach"];
-      const sampleState: keyof PageTaskState = "runId";
+      const sampleState: keyof PageTaskState = "attempt";
       expect(checkpointKeys).toContain(sampleState);
       expect(checkpointKeys).not.toContain("bitmap");
       expect(checkpointKeys).not.toContain("reply");

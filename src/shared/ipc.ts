@@ -141,9 +141,9 @@ export interface IpcContract {
   "schema:delete": { request: { id: string }; response: void };
 
   // --- analysis (contract §9) -------------------------------------------
-  /** Current run status for a session. Opens the session harness on first use. */
+  /** Current run status. A background row read never retains or creates an idle database. */
   "analysis:state": {
-    request: { subjectId: string; sessionId: string };
+    request: { subjectId: string; sessionId: string; background?: boolean };
     response: {
       readonly status: string;
       readonly runId: string | null;
@@ -209,7 +209,7 @@ export interface IpcContract {
    */
   "analysis:unit": {
     request: { subjectId: string; sessionId: string; unitId: string };
-    response: import("@shared/question-unit.js").QuestionUnitView | null;
+    response: import("@shared/gradable-unit.js").GradableUnit | null;
   };
   /**
    * Every stitched unit of the current run, for the overlay (Gate 4).
@@ -222,16 +222,14 @@ export interface IpcContract {
    */
   "analysis:units": {
     request: { subjectId: string; sessionId: string };
-    response: readonly import("@shared/question-unit.js").QuestionUnitView[];
+    response: readonly import("@shared/gradable-unit.js").GradableUnit[];
   };
   /**
    * Pre-Start figures for the confirm dialog (contract §9.6, §11; owner §15b.2/§15b.4).
    *
    * A **read**: it projects committed knowledge — real page counts, the shipped routing rule and
    * the §11 measured sample — and starts nothing. No model call, no render, no Harness opened
-   * for work. The digital/scanned split requires measuring the selected pages' operator counts, which
-   * is local PDF.js work in the renderer; a page with no evidence yet is reported as unknown
-   * (`basis: "pages_only"`) rather than guessed.
+   * for work. Only the local page counts and selected ranges are needed.
    */
   "analysis:estimate": {
     request: {
@@ -240,7 +238,8 @@ export interface IpcContract {
       questionPageRange: PageRangeSpec;
       schemePageRange: PageRangeSpec;
     };
-    response: import("@shared/analysis.js").AnalysisEstimate;
+    /** null means the local walk was superseded or canceled on Close. */
+    response: import("@shared/analysis.js").AnalysisEstimate | null;
   };
   /**
    * The renderer hands one page's PNG to main (contract §8).
@@ -258,7 +257,7 @@ export interface IpcContract {
       longEdgePx: number;
       pixelWidth: number;
       pixelHeight: number;
-      textRuns: number;
+
       sha256: string;
     };
     response:
@@ -284,54 +283,6 @@ export interface IpcContract {
       reason: "initial" | "fallback_after_cap";
     };
     response: void;
-  };
-
-  /**
-   * Main asks the renderer to MEASURE one page without rendering it (contract §4.1, §9.4).
-   *
-   * Routing needs the page's `showText` count and its size. Asking for a bitmap first made a
-   * digital page's text-only path depend on a successful PNG (review finding 2), so the
-   * measurement has its own request and its own reply. No pixels travel either way.
-   */
-  "analysis:requestInspection": {
-    request: {
-      subjectId: string;
-      sessionId: string;
-      /** The run this measurement serves: main binds the reply to it (round 3). */
-      runId: string;
-      slot: PaperSlot;
-      pageNumber: number;
-      /**
-       * Optional. `true` for a measurement taken for the pre-Start ESTIMATE (contract §9.6), whose
-       * document is opened for one answer and released at once.
-       *
-       * A run's document is deliberately held for the whole run; an estimate's is not, because an
-       * estimate may be issued many times while the user edits a page range and there is no run to
-       * tie the document's lifetime to. Without this flag the bridge cached one document per
-       * estimate, and 20 explorer cycles left two PDF.js workers alive for the window (measured).
-       */
-      ephemeral?: boolean;
-    };
-    response: void;
-  };
-  /**
-   * The renderer's answer to `analysis:requestInspection`.
-   *
-   * `runId` and `pageKey` together are the request identity: main refuses an answer that
-   * belongs to a different run or an older measurement of the same page.
-   */
-  "analysis:submitInspection": {
-    request: {
-      subjectId: string;
-      sessionId: string;
-      runId: string;
-      pageKey: string;
-      textRuns: number;
-      widthPt: number;
-      heightPt: number;
-      rotation: number;
-    };
-    response: { readonly accepted: boolean };
   };
 
   /** Close the session harness (contract §16b). Used by delete and by switching sessions. */
@@ -415,7 +366,6 @@ export const INVOKABLE_CHANNELS = [
   "analysis:estimate",
   "analysis:submitBitmap",
   "analysis:closeHarness",
-  "analysis:submitInspection",
   "window:minimize",
   "window:toggleFullScreen",
   "window:close",
@@ -425,7 +375,6 @@ export const INVOKABLE_CHANNELS = [
 export const PUSH_CHANNELS = [
   "notify:push",
   "analysis:requestPage",
-  "analysis:requestInspection",
   "analysis:progress",
 ] as const satisfies readonly IpcChannel[];
 
@@ -448,15 +397,6 @@ export type HarnessApi = {
    * cannot leave a handler writing into a dead document.
    */
   onAnalysisRequestPage(listener: (request: IpcRequest<"analysis:requestPage">) => void): () => void;
-  /**
-   * Subscribe to page MEASUREMENT requests (contract §4.1).
-   *
-   * Returns an unsubscribe function, exactly like `onAnalysisRequestPage`, so a bridge that
-   * stops cannot leave a handler measuring into a dead document.
-   */
-  onAnalysisRequestInspection(
-    listener: (request: IpcRequest<"analysis:requestInspection">) => void,
-  ): () => void;
   /**
    * Subscribe to run progress (contract §9, Gate 3c).
    *

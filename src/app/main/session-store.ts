@@ -223,9 +223,9 @@ export class SessionStore {
    * missing file is reported as `stale` — the honest answer, and the one that keeps the old
    * evidence readable while hiding an overlay that no longer describes the session.
    *
-   * The caller must have torn the viewer down first (the renderer unmounts it and waits a frame).
-   * This method cannot do that, and unlinking a file a PDF.js worker still holds is the EBUSY
-   * class of failure Phase 2 paid for.
+   * The shipped caller awaits release of visible and analysis PDF.js readers before IPC;
+   * main reserves the idle analysis boundary before calling this method. Unmount alone does not
+   * establish release (Gate 5).
    */
   async removePdf(input: { subjectId: string; sessionId: string; slot: PdfSlot }): Promise<SessionSummary> {
     assertId(input.subjectId, "subjectId");
@@ -234,7 +234,11 @@ export class SessionStore {
     const session = await readJson<StoredSession | null>(path, null);
     if (!session) throw Object.assign(new Error("Session not found"), { code: "E_NOT_FOUND" });
 
-    const target = `${sessionDir(this.paths, input.subjectId, input.sessionId)}/${input.slot}.pdf`;
+    if (input.slot !== "question" && input.slot !== "scheme") {
+      throw Object.assign(new Error("Invalid PDF slot"), { code: "E_INVALID" });
+    }
+    const fileName = input.slot === "question" ? "question.pdf" : "scheme.pdf";
+    const target = `${sessionDir(this.paths, input.subjectId, input.sessionId)}/${fileName}`;
     await import("node:fs/promises").then(({ rm }) => rm(target, { force: true }));
 
     const updated: StoredSession = input.slot === "question"

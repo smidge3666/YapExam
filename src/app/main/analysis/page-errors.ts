@@ -50,8 +50,6 @@ const FIXED_MESSAGES: Readonly<Record<AnalysisErrorCode, string>> = {
   invalid_schema: "The active schema could not be read.",
   missing_role_prompt: "The vision role prompt could not be found.",
   harness_fault: "The analysis engine reported a fault.",
-  page_too_complex: "This page carries more items than one structure call may describe.",
-  native_extraction_failed: "This page's own text could not be read.",
 };
 
 /** Codes that never benefit from another attempt on the same page. */
@@ -66,8 +64,6 @@ const TERMINAL: ReadonlySet<AnalysisErrorCode> = new Set<AnalysisErrorCode>([
   "missing_role_prompt",
   // A page with 400+ items will have 400+ items on the retry too, and a damaged page does
   // not repair itself. Neither is worth a second payment.
-  "page_too_complex",
-  "native_extraction_failed",
 ]);
 
 export function fixedMessage(code: AnalysisErrorCode): string {

@@ -36,22 +36,7 @@ function deps(): PartialPageTaskDeps {
       backoffBaseMs: 1,
       backoffMaxMs: 1,
       lowConfidenceThreshold: 0.8,
-      digitalTextRunMin: 20,
-      structureCallMaxItems: 400,
-      nativeMarkUnits: ["markah", "mark", "marks"],
-      nativeMarkLabelMaxChars: 24,
     },
-    producers: { vision: true, digital: false },
-    extractNative: async () => {
-      throw new Error("this fixture answers vision pages only");
-    },
-    loadStructurePrompt: async () => ({
-      role: "structure",
-      text: "synthetic",
-      promptHash: "d".repeat(64),
-      source: "bundled",
-      path: "/synthetic/structure.md",
-    }),
     loadPrompt: async () => ({
       role: "vision",
       text: "synthetic",
@@ -79,6 +64,33 @@ async function service() {
     service: new SessionAnalysisService(paths),
   };
 }
+
+describe("idle slot mutation", () => {
+  it("excludes analysis admission and another mutation without closing the read handle", async () => {
+    const f = await service();
+    await f.service.open({ subjectId: SUBJECT, sessionId: SESSION, deps: deps(), resolveTarget: deps().resolveTarget, resolveApiKey: async () => null });
+    let entered!: () => void;
+    let release!: () => void;
+    const ready = new Promise<void>((resolve) => { entered = resolve; });
+    const finish = new Promise<void>((resolve) => { release = resolve; });
+    const mutation = f.service.withIdlePdfMutation(SUBJECT, SESSION, async () => {
+      entered();
+      await finish;
+    });
+    await ready;
+    try {
+      await expect(f.service.start({ subjectId: SUBJECT, sessionId: SESSION, runId: "blocked", questionPages: [1], schemePages: [], questionSha256: null, schemeSha256: null, pageRanges: { question: null, scheme: null } })).rejects.toThrow(/PDF is being removed/i);
+      await expect(f.service.withIdlePdfMutation(SUBJECT, SESSION, async () => { throw new Error("should not run"); })).rejects.toThrow(/cannot be removed/i);
+      await expect(f.service.state(SUBJECT, SESSION)).resolves.toMatchObject({ status: "not_started" });
+      expect(f.service.isOpen(SUBJECT, SESSION)).toBe(true);
+    } finally {
+      release();
+      await mutation;
+      await f.service.close(SUBJECT, SESSION);
+    }
+    await expect(f.service.withIdlePdfMutation(SUBJECT, SESSION, async () => "ready")).resolves.toBe("ready");
+  });
+});
 
 describe("close-before-delete", () => {
   it("open, close, then remove the directory without a lock error", async () => {
@@ -551,7 +563,7 @@ describe("close-before-delete", () => {
       const entries = await readdir(f.sessionDirectory);
       // Storage plus the session log remain — the log must outlive a close. No lock or
       // journal directory may be left behind, which is what a leaked handle produces.
-      expect([...entries].sort()).toEqual(["agent-log.jsonl", "session.sqlite"]);
+      expect([...entries].sort()).toEqual(["agent-log.jsonl", "analysis-v5.sqlite"]);
     } finally {
       await rm(f.root, { recursive: true, force: true });
     }
@@ -591,25 +603,11 @@ async function liveSession(options?: { readonly blockBitmap?: boolean }): Promis
   // page is genuinely mid-call. A synchronous busy-wait starves the loop and makes the
   // observation impossible, which is a property of the fixture, not of the product.
   const caller: PageModelCaller = {
-    async callText() {
-      // This suite's subject is teardown, not the digital path: a text-only call is a
-      // delivery failure so a page that somehow routed there fails visibly.
-      return {
-        text: "",
-        stopReason: "stop",
-        errorMessage: null,
-        usage: { inputTokens: 0, outputTokens: 0, reasoningTokens: 0, cost: null },
-        latencyMs: 1,
-        status: 200,
-        retryAfterMs: null,
-        timedOut: false,
-      };
-    },
     async call() {
       state.entered += 1;
       await new Promise((resolve) => setTimeout(resolve, 150));
       return {
-        text: JSON.stringify({ sectionHeading: null, confidence: 0.9, transcript: "x", blocks: [], figures: [] }),
+        text: JSON.stringify({ pageKind: "cover_or_blank", openUnitAtPageEnd: null, sectionHeading: null, confidence: 0.9, units: [], figures: [] }),
         stopReason: "stop",
         errorMessage: null,
         usage: { inputTokens: 0, outputTokens: 0, reasoningTokens: 0, cost: null },
@@ -630,17 +628,7 @@ async function liveSession(options?: { readonly blockBitmap?: boolean }): Promis
       backoffBaseMs: 1,
       backoffMaxMs: 1,
       lowConfidenceThreshold: 0.8,
-      digitalTextRunMin: 20,
-      structureCallMaxItems: 400,
-      nativeMarkUnits: ["markah", "mark", "marks"],
-      nativeMarkLabelMaxChars: 24,
     },
-    producers: { vision: true, digital: false },
-    extractNative: async () => {
-      throw new Error("this fixture answers vision pages only");
-    },
-    loadStructurePrompt: async () => ({ role: "structure", text: "x", promptHash: "e".repeat(64), source: "bundled", path: "/x" }),
-    releaseBitmap: async () => {},
     loadPrompt: async () => ({ role: "vision", text: "x", promptHash: "e".repeat(64), source: "bundled", path: "/x" }),
     resolveTarget: async () => ({
       target: {
@@ -660,13 +648,6 @@ async function liveSession(options?: { readonly blockBitmap?: boolean }): Promis
       temperature: null,
     }),
     caller,
-    inspectPage: async ({ slot, pageNumber }) => ({
-      pageKey: `${slot === "question" ? "q" : "s"}:${String(pageNumber).padStart(2, "0")}`,
-      textRuns: 95,
-      widthPt: 595.32,
-      heightPt: 953.92,
-      rotation: 0,
-    }),
     requestBitmap: async (request: Parameters<PageTaskDeps["requestBitmap"]>[0]) => {
       state.entries += 1;
       return {
@@ -676,7 +657,6 @@ async function liveSession(options?: { readonly blockBitmap?: boolean }): Promis
         pixelWidth: 1,
         pixelHeight: 1,
         longEdgePx: request.longEdgePx,
-        textRuns: 0,
       };
     },
     resolveSectionTag: async () => "unspecified",
@@ -703,6 +683,7 @@ async function liveSession(options?: { readonly blockBitmap?: boolean }): Promis
       await new Promise((resolve) => setTimeout(resolve, 0));
       const { createHash } = await import("node:crypto");
       await service.submitBitmap({
+        senderId: 1,
         subjectId: SUBJECT,
         sessionId: SESSION,
         runId: request.runId,
@@ -711,7 +692,6 @@ async function liveSession(options?: { readonly blockBitmap?: boolean }): Promis
         longEdgePx: request.longEdgePx,
         pixelWidth: 1,
         pixelHeight: 1,
-        textRuns: 0,
         // The real digest: `submitBitmap` verifies it, so a fake would be refused.
         sha256: createHash("sha256").update(bytes).digest("hex"),
       }).catch(() => undefined);

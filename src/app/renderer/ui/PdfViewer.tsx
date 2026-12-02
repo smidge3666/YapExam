@@ -1,12 +1,13 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { forwardRef, useLayoutEffect, useImperativeHandle, useRef, useState } from "react";
 import type { PdfViewerErrorKind } from "@shared/types.js";
 import type { SessionSummary } from "@shared/types.js";
-import type { AnalysisStatus } from "@shared/analysis.js";
-import type { QuestionUnitView } from "@shared/question-unit.js";
+import type { GradableUnit } from "@shared/gradable-unit.js";
 import { PDF_VIEWER_CONFIG as C } from "../pdf-viewer-config.js";
 import { PdfViewerController, type PageGeometry, type ViewerMetrics, type ViewOverlayBox } from "../pdf/controller.js";
 import { boxesByPage, overlayHiddenReason } from "../pdf/overlay-evidence.js";
-import { overlayBoxLabel } from "./session-status.js";
+import { pdfSlotReaders } from "../pdf/slot-readers.js";
+import { APP_STRINGS, currentAppLanguage } from "../i18n.js";
+import { overlayBoxLabel, overlayDriftTooltip } from "./session-status.js";
 import { currentPdfViewerLanguage, PDF_VIEWER_STRINGS } from "./pdf-viewer-strings.js";
 import "./pdf-viewer.css";
 
@@ -21,13 +22,13 @@ export interface PdfViewerHandle {}
  */
 export interface ViewerOverlayInput {
   /** The current run's stitched units, as read from `analysis:unit`/the unit list. */
-  readonly units: readonly QuestionUnitView[];
+  readonly units: readonly GradableUnit[];
   /** The run these units belong to; a unit from another run is dropped. */
   readonly runId: string | null;
   /** The session's analysis status, which decides whether the layer may draw at all. */
-  readonly status: AnalysisStatus | null;
+  readonly status: string | null;
   /** Called when a box is selected; Phase 3 scope is select/highlight only. */
-  readonly onSelect?: (boxId: string) => void;
+  readonly onSelect?: (unitId: string) => void;
   readonly selectedUnitId?: string | null;
 }
 
@@ -52,6 +53,7 @@ interface PdfViewerProps {
 export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function PdfViewer({ documentKey, url, label, session, onError, actions, overlay, endActions }, ref) {
   const hostRef = useRef<HTMLDivElement>(null);
   const controllerRef = useRef<PdfViewerController | null>(null);
+  const onSelectRef = useRef<ViewerOverlayInput["onSelect"]>(undefined);
   const [pages, setPages] = useState<readonly PageGeometry[]>([]);
   const [scale, setScale] = useState(1);
   const [zoom, setZoom] = useState<number>(C.defaultZoom);
@@ -63,7 +65,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
 
   useImperativeHandle(ref, () => ({}), []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const host = hostRef.current;
     if (!host) return;
     const controller = new PdfViewerController(host, documentKey, {
@@ -73,23 +75,30 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
       onMetrics: setMetrics,
       // A box activation is select/highlight only (contract §12): nothing here can start a model
       // call or write an answer.
-      onOverlaySelect: (boxId) => overlay?.onSelect?.(boxId),
+      onOverlaySelect: (unitId) => onSelectRef.current?.(unitId),
       onError: (kind, message, page) => {
         if (kind === "cancelled") setCancellationCount(Number(message.match(/^(\d+)/)?.[1] ?? 0));
         else if (page) setErrors((previous) => ({ ...previous, [page]: message }));
         onError?.(kind, message, page);
       },
     });
+    const close = pdfSlotReaders.register(documentKey, () => controller.dispose());
+    if (!close) return;
     controllerRef.current = controller;
     const forceCleanup = () => { void controller.forceCleanup(); };
     window.addEventListener("pdf-viewer-force-cleanup", forceCleanup);
     void controller.open(url);
     return () => {
       window.removeEventListener("pdf-viewer-force-cleanup", forceCleanup);
-      controller.dispose();
+      void close().catch(() => onError?.("worker_failure", APP_STRINGS[currentAppLanguage()]["session.slot.teardownError"]));
       controllerRef.current = null;
     };
   }, [documentKey, url, session.id, onError]);
+
+  const { units, runId, status, onSelect, selectedUnitId } = overlay ?? {};
+  useLayoutEffect(() => {
+    onSelectRef.current = onSelect;
+  }, [onSelect]);
 
   /**
    * Push the overlay for every mounted page whenever the evidence, status or run changes.
@@ -99,34 +108,33 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
    * produced it being replaced by a stale one. Idempotent, because `setOverlay` replaces the page's
    * children wholesale.
    */
-  useEffect(() => {
+  useLayoutEffect(() => {
     const controller = controllerRef.current;
     if (!controller) return;
-    if (!overlay) {
+    const hidden = overlayHiddenReason({ slot: "question", status: status ?? null, hasRun: Boolean(runId) });
+    if (!units || !runId || hidden !== null) {
       controller.clearOverlay();
       return;
     }
-    // The scheme viewer never draws, whatever data it was handed.
-    const hidden = overlayHiddenReason({ slot: "question", status: overlay.status ?? "not_started", hasRun: overlay.runId !== null });
-    if (hidden !== null) {
-      controller.clearOverlay();
-      return;
-    }
-    const index = boxesByPage(overlay.units, { runId: overlay.runId, hidden: null });
+    const index = boxesByPage(units, { runId, hidden });
+    const strings = APP_STRINGS[currentAppLanguage()];
     for (const page of pages) {
       const boxes = index.get(page.pageNumber) ?? [];
-      const viewBoxes: ViewOverlayBox[] = boxes.map((box) => ({
-        id: `${box.unitId}@${page.pageNumber}`,
+      const viewBoxes: ViewOverlayBox[] = boxes.map((box, indexInPage) => ({
+        id: `${box.unitId}@${page.pageNumber}:${indexInPage}`,
+        unitId: box.unitId,
         box: box.box,
-        label: overlayBoxLabel({ unitId: box.unitId, marks: null, unresolved: box.identity === "unresolved" }),
-        flags: [...box.drift, ...(box.identity === "unresolved" ? ["unresolved"] : [])],
+        label: overlayBoxLabel({ unitId: box.unitId, marks: box.questionMarks, strings }),
+        section: box.sectionTag === "unspecified" ? strings["overlay.unspecifiedSection"] : box.sectionTag,
+        warning: overlayDriftTooltip(box, strings),
       }));
       controller.setOverlay(page.pageNumber, viewBoxes);
     }
-    // The selection is applied after the boxes exist, and after a re-place, so a zoom or resize
-    // cannot silently clear a keyboard user's chosen box.
-    controller.setSelectedBox(overlay.selectedUnitId ?? null);
-  }, [overlay, pages]);
+  }, [documentKey, url, session.id, onError, units, runId, status, pages]);
+
+  useLayoutEffect(() => {
+    controllerRef.current?.setSelectedUnit(selectedUnitId ?? null);
+  }, [documentKey, url, session.id, onError, runId, selectedUnitId]);
 
   const changeZoom = (next: number) => { setZoom(next); controllerRef.current?.setZoom(next); };
   const onScroll = () => controllerRef.current?.onScroll();
@@ -135,7 +143,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
 
   return <div className="pdf-viewer" ref={hostRef}>
     {controls}
-    <div className="pdf-scroll" onScroll={onScroll} role="document" aria-label={label} />
+    <div className="pdf-scroll" onScroll={onScroll} role="document" aria-label={label}><div className="pdf-page-stack" /></div>
     {Object.entries(errors).map(([page, message]) => <div className="pdf-error-summary" key={page}>Page {page}: {message} <button type="button" onClick={() => { setErrors((previous) => { const next = { ...previous }; delete next[Number(page)]; return next; }); controllerRef.current?.retry(Number(page)); }}>{S.retryPage(Number(page))}</button></div>)}
     <span className="sr-only">Scale {scale.toFixed(3)}; cancelled renders {cancellationCount}</span>
   </div>;

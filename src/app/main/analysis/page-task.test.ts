@@ -1,3 +1,4 @@
+import { visionPage } from "../test-support/vision-page.js";
 
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -12,8 +13,7 @@ import { ANALYSIS_CONFIG } from "./analysis-config.js";
 import { AnalysisManifestDoc, PageAnalysisDoc, RunStateDocToken } from "./analysis-docs.js";
 import { pageDocKey } from "./run-manifest.js";
 import { BitmapBroker, type BitmapRequest } from "./bitmap-broker.js";
-import { AnalyzePageTask, __resetInvocationCachesForTest, type PageTaskDeps, type PageLogEvent } from "./page-task.js";
-import { decideApproach } from "./page-routing.js";
+import { AnalyzePageTask, type PageTaskDeps, type PageLogEvent } from "./page-task.js";
 import { createFakeModelCaller, type PageCallInput } from "./page-model-caller.js";
 import { __clearPageTaskDepsForTest, registerPageTaskDeps } from "./analysis-host.js";
 import type { RolePrompt } from "./role-prompt.js";
@@ -33,53 +33,8 @@ const PROMPT: RolePrompt = {
 };
 
 /** The structure role prompt, as this fixture supplies it. */
-const STRUCTURE_PROMPT: RolePrompt = {
-  role: "structure",
-  text: "synthetic structure prompt",
-  promptHash: "1".repeat(64),
-  source: "bundled",
-  path: "/synthetic/structure.md",
-};
-
-/** A valid reply for a scheme page with one block, one mark and one bold anchor. */
-export function schemeReply(): string {
-  return JSON.stringify({
-    sectionHeading: "BAHAGIAN A",
-    confidence: 0.93,
-    transcript: "SOALAN 1 <b>dua</b>",
-    blocks: [
-      {
-        number: "1(a)",
-        box: { x: 0.1, y: 0.2, width: 0.5, height: 0.1 },
-        children: [],
-        observations: [{ role: "maximum", label: "[2 markah]", value: 2 }],
-        stimulusRefs: [],
-        figureRefs: [],
-      },
-    ],
-    figures: [],
-  });
-}
-
-/** A valid reply for a question page with sub-parts and a figure placeholder. */
-export function questionReply(): string {
-  return JSON.stringify({
-    sectionHeading: "Section A",
-    confidence: 0.95,
-    transcript: "1(a) State the type of cell. <figure id=\"fig-1\"/>",
-    blocks: [
-      {
-        number: "1(a)",
-        box: { x: 0.05, y: 0.1, width: 0.9, height: 0.2 },
-        children: [],
-        observations: [{ role: "question_allocation", label: "[2 marks]", value: 2 }],
-        stimulusRefs: ["stim-1"],
-        figureRefs: ["fig-1"],
-      },
-    ],
-    figures: [{ figureId: "fig-1", box: { x: 0.2, y: 0.3, width: 0.4, height: 0.3 }, caption: null, shared: false }],
-  });
-}
+export const schemeReply = () => JSON.stringify(visionPage("scheme"));
+export const questionReply = () => JSON.stringify(visionPage("question"));
 
 export interface HarnessFixture {
   readonly harness: Harness;
@@ -105,7 +60,7 @@ export async function openFixture(options?: {
 
   const logEvents: PageLogEvent[] = [];
   const bitmapRequests: BitmapRequest[] = [];
-  const replies = [...(options?.replies ?? [schemeReply()])];
+  const replies = options?.replies;
 
   const broker = new BitmapBroker({
     imageBytesCap: ANALYSIS_CONFIG.imageBytesCap,
@@ -124,20 +79,9 @@ export async function openFixture(options?: {
       backoffMaxMs: ANALYSIS_CONFIG.backoffMaxMs,
       slowEndpointWarnMs: ANALYSIS_CONFIG.slowEndpointWarnMs,
       lowConfidenceThreshold: ANALYSIS_CONFIG.lowConfidenceThreshold,
-      digitalTextRunMin: ANALYSIS_CONFIG.digitalTextRunMin,
-      structureCallMaxItems: ANALYSIS_CONFIG.structureCallMaxItems,
-        nativeMarkLabelMaxChars: ANALYSIS_CONFIG.nativeMarkLabelMaxChars,
       ...options?.configOverrides,
     },
-    producers: options?.producers ?? { vision: true, digital: false },
     loadPrompt: async () => PROMPT,
-    // A vision-only fixture: a task that somehow routed to the digital path fails here
-    // rather than silently analysing a page nobody set up.
-    extractNative: async () => {
-      throw new Error("this fixture answers vision pages only");
-    },
-    loadStructurePrompt: async () => STRUCTURE_PROMPT,
-    releaseBitmap: async () => {},
     resolveTarget: async () => ({
       target: {
         providerId: "fake-provider",
@@ -158,20 +102,13 @@ export async function openFixture(options?: {
     caller: createFakeModelCaller(
       (() => {
         let call = 0;
-        return (_input: PageCallInput) => {
-          const text = replies[Math.min(call, replies.length - 1)]!;
+        return (input: PageCallInput) => {
+          const text = replies?.[Math.min(call, replies.length - 1)] ?? JSON.stringify(visionPage(input.slot));
           call += 1;
           return { text };
         };
       })(),
     ),
-    inspectPage: async ({ slot, pageNumber }) => ({
-      pageKey: `${slot === "question" ? "q" : "s"}:${String(pageNumber).padStart(2, "0")}`,
-      textRuns: options?.textRuns ?? 95,
-      widthPt: 595.32,
-      heightPt: 953.92,
-      rotation: 0,
-    }),
     requestBitmap: async (request) => {
       bitmapRequests.push(request);
       const override = options?.bitmapOverride?.(request) ?? null;
@@ -187,7 +124,6 @@ export async function openFixture(options?: {
           pixelWidth: 1064,
           pixelHeight: 1600,
           longEdgePx: request.longEdgePx,
-          textRuns: options?.textRuns ?? 0,
         });
       })();
       return broker.request(request);
@@ -256,7 +192,6 @@ export async function runPage(
 
 describe("one Durable Task per page commits an immutable PageAnalysis", () => {
   it("commits a vision page with transcript, blocks, marks and provenance", async () => {
-    __resetInvocationCachesForTest();
     const fixture = await openFixture();
     try {
       await runPage(fixture, { runId: "run-1", pageKey: "s:01", slot: "scheme", pageNumber: 1 });
@@ -270,8 +205,8 @@ describe("one Durable Task per page commits an immutable PageAnalysis", () => {
       expect(page!.sectionHeading).toBe("BAHAGIAN A");
       expect(page!.sectionTag).toBe("A");
       expect(page!.transcript).toContain("<b>dua</b>");
-      expect(page!.blocks).toHaveLength(1);
-      expect(page!.blocks[0]!.observations[0]).toMatchObject({ role: "maximum", value: 2 });
+      expect(page!.units).toHaveLength(1);
+      expect(page!.units[0]!.schemeMaxMarks).toBe(2);
       expect(page!.prompt.promptHash).toBe(PROMPT.promptHash);
       expect(page!.prompt.promptSource).toBe("bundled");
       expect(page!.modelId).toBe("fake-vision");
@@ -290,7 +225,6 @@ describe("one Durable Task per page commits an immutable PageAnalysis", () => {
     // the run's counters, which double-counted a repaired page. Counters are now DERIVED by the
     // runner from committed pages, so what this test proves is the Task's own contract: one
     // commit writes the page and its attempt evidence, and it does not touch the projection.
-    __resetInvocationCachesForTest();
     const fixture = await openFixture();
     try {
       const root = await fixture.harness.root(ctx);
@@ -330,7 +264,6 @@ describe("one Durable Task per page commits an immutable PageAnalysis", () => {
   });
 
   it("a second run writes its own address and cannot erase the first run's page", async () => {
-    __resetInvocationCachesForTest();
     const fixture = await openFixture({ replies: [schemeReply(), questionReply()] });
     try {
       await runPage(fixture, { runId: "run-1", pageKey: "s:01", slot: "scheme", pageNumber: 1 });
@@ -372,38 +305,6 @@ describe("one Durable Task per page commits an immutable PageAnalysis", () => {
         pageRanges: { question: null, scheme: null },
         previous: [],
       });
-    } finally {
-      await fixture.close();
-    }
-  });
-});
-
-describe("shared page shape: the digital producer feeds the same document", () => {
-  it("routing prefers digital only when a digital producer is installed", async () => {
-    expect(
-      decideApproach({ textRuns: 0, digitalTextRunMin: 20, producers: { vision: true, digital: true } }),
-    ).toEqual({ approach: "vision", reason: "no_text_layer" });
-
-    expect(
-      decideApproach({ textRuns: 120, digitalTextRunMin: 20, producers: { vision: true, digital: true } }),
-    ).toEqual({ approach: "digital", reason: "digital_text_layer" });
-
-    // Gate 3b-i has no digital producer; the fallback is recorded, not silent.
-    expect(
-      decideApproach({ textRuns: 120, digitalTextRunMin: 20, producers: { vision: true, digital: false } }),
-    ).toEqual({ approach: "vision", reason: "digital_path_not_built" });
-  });
-
-  it("a digital-looking page still commits through the same shape in this gate", async () => {
-    __resetInvocationCachesForTest();
-    const fixture = await openFixture({ textRuns: 120 });
-    try {
-      await runPage(fixture, { runId: "run-1", pageKey: "s:02", slot: "scheme", pageNumber: 2 });
-      const page = await fixture.harness.snapshot(PageAnalysisDoc, pageDocKey("run-1", "s:02"), ctx);
-      // Vision produced it because no digital producer exists yet, and the evidence
-      // records the real text-run count so the report can show it.
-      expect(page!.producer).toBe("vision");
-      expect(page!.approachEvidence.textRuns).toBe(120);
     } finally {
       await fixture.close();
     }

@@ -1,10 +1,35 @@
-Here is the rewritten spec sheet. It switches the desktop shell to **Electron** and grounds the architecture in **Pi Durable** as the durable execution substrate, replacing the custom orchestrator state machine with Pi Durable's native Harness/Conversation/Task primitives.
-
----
-
 # SPM Harness — Master Spec Sheet
 
-**Version:** 4.19 · **Status:** Phase 3 in progress (Gate 4 built); Phase 2 awaiting owner manual gate · **Audience:** Coding agents + human owner
+**Version:** 5.3 · **Status:** Phase 3 / unified Vision implemented; Gate 5 acceptance pending. Gate 4 remains approved at its original commit; Phase 2 awaits its owner manual gate. · **Audience:** Coding agents + human owner
+
+**Changelog vs 5.2:** Question continuations contribute only newly printed page-local allocations, which main adds by unit ID. Clarify the strict scheme reply shape and source-only keyword anchors. Validation diagnostics identify the failed check without logging reply content. No alternate extraction path, scheme-cap inference, or recovery state change.
+
+**Changelog vs 5.1:** The renderer draws every current-run question fragment, including continuations, using the rendered viewport dimensions. A unit still has one scoring identity. Drift is a non-blocking, localized warning on its question regions.
+
+**Changelog vs 5.0:** Owner clarification: incomplete coverage is always unknown; complete coverage with any unit drift is suspicious. Restore context only from the adjacent committed physical page. Keep printed root aggregates separate from alphabetic caps.
+
+**Changelog vs 4.33 (Phase 3 / Gate 5 simplification):** Replace PDF-native analysis with one renderer-to-Vision path for both slots, one normalized box per gradable parent, and same-slot previous-page context in place of an orphan stitcher. Join independently extracted question and scheme fields into `GradableUnit`; Phase 5 host code, not the model, applies the printed scheme cap. Replace the v4.x campaign and acceptance matrix with three checks (§23); retain its plans, reports, and results as historical evidence, not as v5.0 authorization or acceptance. No app code or runtime resource changes in this revision. Earlier changelog entries describe their own versions.
+
+**Changelog vs 4.32 (fresh Gate 5 campaign):** §4A.34 binds the closed four-attempt medium check as historical evidence before the corrected candidate can send. New campaign only, with its own 12-attempt check and 282-attempt conditional full stage. No app behavior, deadline, model, retry or acceptance changes.
+**Changelog vs 4.31 (offline live-check corrections):** §4A.36 defines page-local own-introduction recovery and source-referenced mark scope. No new live request or acceptance waiver.
+**Changelog vs 4.30 (Gate 5 readiness correction):** §4A.35 requires a verified estimate bound to the current PDFs and selection before Start, Analyze again, or Continue. No request, deadline, retry or acceptance-policy change.
+**Changelog vs 4.29 (Gate 5 measurement controls):** Clarifies the controller/writer leases, frozen source and prior-attempt provenance, and same-candidate audit binding of §4A.34. No new spending authorization, product defaults, timeout changes or relaxed criteria.
+**Changelog vs 4.28 (complete Gate5 authorization):** Owner §43 explicitly permits necessary fixes/docs and bounded paid work through Gate5, including the planned94-page real-paper run. Medium only; unchanged deadlines/retries/security/acceptance criteria. Preserve prior pilot10 attempts, freeze source truth and enforce finite per-campaign send limits before execution (initial4-input check plus94-page run, up to294 new attempts). No unmetered loop, truth rewriting, later Steps6–7 or invented owner verdict. This supersedes earlier pending/no-paid/full-run statuses, not their frozen evidence.
+**Changelog vs 4.27 (offline source-quality correction):** Owner §42 authorizes offline corrections for printed parent identity, local Roman grouping/accepted geometry and shared-stimulus linkage. Subsequent separately authorized Gate 5 page-analysis calls use medium through existing configuration, never a hardcoded default or owner-profile rewrite. No new paid call/restart/full run/deadline change. §4A.33 records source-referenced native identity, page-local unresolved families and explicit text-stimulus blocks before implementation. Cached evidence stays immutable and offline tests are not new provider-accuracy certification.
+**Changelog vs 4.26 (isolated credential correction/restart):** Owner §41 permits correcting only the disposable normal-main credential bootstrap and one restart of the unsent §39 pilot. First prove the bootstrap offline with a synthetic credential; copy only necessary opaque safeStorage context if required, never export/inspect plaintext or weaken storage/security defaults. Preserve the first failure/sentinel and bind its zero-send receipt and original eight-input matrix into fresh preflight. Keep the aggregate 24-attempt ceiling including all failures/retries; no further restart, product-message/premature-Start fix, full run or Steps 6–7 is authorized.
+**Changelog vs 4.25 (authorized recovered-run correction):** Owner authorized the narrow recovery fix (§40): main projects a durable `running`/`stopping` run with no current runner claim or work admission as `stopped` on `analysis:state`, after the existing staleness precedence. Opening/reading does not mutate the manifest, schedule work, reset counters or mint a run. The existing Continue action explicitly resumes the same run after normal preflight. Live/admitted work remains in progress. No new status/channel, prompt, model default, dependency or automatic resume. Revalidate three real-PDF crash cases through UI without diagnostic IPC bypass before the approved pilot. See §4A.31 and contract §10.1.
+**Changelog vs 4.24 (Gate 5 pilot authorization):** Owner explicitly authorized the four physical page-2 pilot inputs at medium and high on `asai/gpt-6.1-sol` via `https://serveras.click/v1`, eight initial requests, **24 attempts maximum including retries**, no temperature/output-token overrides. Complete the remaining offline prerequisites, freeze pilot ground truth and prove the send-boundary cap/settings before sending. Credentials remain inside the app's normal main-owned safeStorage mechanism in an isolated profile, never in chat, renderer, scripts or evidence. Stop after the pilot for evidence review; full 94-page run, manual retries and new paid datasets remain unapproved. See decisions §39.
+**Changelog vs 4.23 (Gate 5 interview decisions):** Freeze and validate the v4.23 candidate including viewer centering/zoom, preserving the owner's lockfile diff. Accept at most 1 of 36 selected Sejarah K2 pages hitting the 60 s cutoff on any attempt, with all 36 completing successfully. Use a matched same-payload/same-timing loopback comparison to assess viewer interference; real-provider causal attribution remains unverified. Require post-drain resource counts to return to baseline and compare the 20-cycle heap series with a matched idle control, normal-use and forced-GC observations separate; unresolved growth leaves the criterion open. Owner authorized continuing Gate 5 offline; no provider/model/destination or attempt budget has yet been approved. See decisions §38 and contract §7.1. No Steps 6–7 work.
+**Changelog vs 4.22 (viewer polish):** Center the paper in its full pane, and apply zoom presets in one layout change while sharper page renders replace the scaled previews. See §8.
+**Changelog vs 4.21 (pre-measurement blockers):** Close the selected session’s Harness on leaving the screen, before activating another. Explorer status reads must not retain a Harness, and estimates need no Harness and must stop on leaving the screen. Build PDF.js assets before Vite packages the renderer. Wait for the smoke app to exit before removing its test profile. See §4A.30.
+**Changelog vs 4.20 (Gate 5 slot removal correction):** Before the existing Remove IPC can unlink a session copy, block new PDF readers for that slot and await PDF.js loading-task destruction for the active viewer and renderer analysis readers, including ones already closing. Teardown failure refuses the removal with a notification and log. Main permits unlink only with analysis idle, reserves that boundary against new work, and keeps file authority, paths and slot validation. Removal remains immediate and unconfirmed, does not reopen the other slot, and does not change historical analysis or the owner’s source PDF. See §4A.29.
+**Changelog vs 4.19 (Gate 5 measurement scope):** For this gate, the owner approved the real
+36-page scanned Sejarah K2 pair in place of a single 30+ page scanned PDF. This covers two PDFs,
+not single-document stress; real-paper accuracy still has to be measured on both selected pairs.
+Recovery uses the built app with a local counting endpoint, and a fresh independent reviewer audits
+before the owner decides. Also corrects the Gate 4 record: `session:removePdf` **did** ship
+(see §4A.28 note); `session:sha256` did not. No app behavior, time limits or paid-test
+authorization changed. See §23, `docs/handoff/decisions.md` §34 and `docs/phase3-contract.md` §7.1.
 **Changelog vs 4.18 (Gate 4 — session screen, explorer status, question overlay):** Records §4A.28
 before the code that depends on it. The session screen, the explorer's status action and the question
 overlay are built from **committed evidence only**, with **zero paid app-model calls**. Three seams
@@ -315,9 +340,15 @@ Users are assumed to be on **budget laptops** — the app must remain responsive
 
 ## 4A. Verified Package Facts & Spec Conflicts
 
-Everything below was measured against the installed packages during the Phase 1 spike, not inferred
-from documentation. **Where this section and any other part of the spec disagree, this section wins**
-— it describes what the packages actually do. See [Phase 1–2 validation](docs/foundation-validation.md#pi-durable-recovery) for the recovery evidence and reproduction steps.
+Verified package facts in this section take precedence over assumptions about a package API. See
+[Phase 1–2 validation](docs/foundation-validation.md#pi-durable-recovery) for the recovery evidence.
+
+The v4.x Phase 3 gate entries below record their original decisions and measurements. Where they
+describe native/routed extraction, mixed coordinate frames, orphan/geometry machinery, or the
+v4.x Gate 5 campaign and acceptance rules, those portions are **historical only**. The active v5.0
+contract is §§7, 9–10 and 23 and [the Phase 3 contract](docs/phase3-contract.md). The lifecycle and
+recovery safeguards in §§4A.29–31 and verified-estimate gating in §4A.35 still apply; any
+campaign-specific references in those entries remain historical.
 
 **Pinned versions:** `@earendil-works/pi-durable@1.5.2`, `@earendil-works/chord@1.5.2`,
 `@earendil-works/pi-ai@1.5.2` — all exact, no ranges.
@@ -382,21 +413,11 @@ the API does not yet have evidence.
 
 ### 4A.4 Documents require explicit semantics
 
-Spec §13 says Documents are "typed JSON records with revision history". In practice `defineDoc()`
-requires four declarations with **no defaults**, and refuses to compile without them:
-
-| Field | Values | Consequence |
-|---|---|---|
-| `scope` | `session` \| `conversation` \| `task` | Who owns the document's lifetime. |
-| `history` | `latest` \| `rewindable` | `rewindable` enables `snapshotAsOf()`; `latest` is cheaper. |
-| `fork` | `initial` \| `current` \| `asOf` | What a forked conversation starts with. |
-| `checkpointWhen` | `(value, ops, info) => boolean` | **Mandatory policy.** Returning `true` stores the change as a complete base, bounding replay. |
-
-**Correction (v4.8, Phase 3 Gate 3a).** An earlier version of this section said
-"Every application Document in this app declares all four explicitly." That is
-**false for two of the three scopes, and the type system forbids it**. In the
-installed `@earendil-works/pi-durable@1.5.2`, `DocumentSemantics`
-(`dist/types.d.ts:46–54`) is:
+`defineDoc` and `defineDocFamily` require explicit `scope`, `initial()` (or `initial(seed)`
+for a family) and `checkpointWhen(value, ops, info)`. Returning `true` from `checkpointWhen`
+stores a complete base. Only conversation-scoped Documents declare `history` and `fork`.
+This corrects the original Phase 3 spike wording that required those fields on every scope.
+In installed `@earendil-works/pi-durable@1.5.2`, `DocumentSemantics` (`dist/types.d.ts`) is:
 
 ```ts
 { scope: "session"; history?: never; fork?: never }
@@ -413,12 +434,10 @@ So the accurate rule is:
 | `session` | **Forbidden** by the types. Omitting them is a type constraint, not a preference or an omission. |
 | `task` | **Forbidden** by the types. Same. |
 
-`scope` and `checkpointWhen` are declared explicitly for **every** Document, with
-no defaults. Of this app's four Documents, therefore, **only the
-conversation-scoped `RunState` declares `history`/`fork`**; `PageAnalysis`,
-`AnalysisManifest` and `QuestionUnit` are session-scoped and those fields are
-forbidden. The compile proof is contract §19.1, which also reproduces the original
-`TS2769` failure that arose from trying to declare them anyway.
+`RunState` is conversation-scoped (`history: "latest"`, `fork: "initial"`). Page results,
+the analysis manifest and any persisted gradable-unit projection are session-scoped; they
+must never declare those fields. The historical compile proof (including `TS2769` for the
+invalid session declaration) is linked from [Phase 3 contract §1](docs/phase3-contract.md#1-pi-durable-152).
 
 ### 4A.5 The Electron import problem is CommonJS-only
 
@@ -545,9 +564,9 @@ the two cannot drift.
 
 Step‑0 pre-flight used the system `pdftotext`/`pdfinfo` (poppler-utils) to inspect the owner's real
 papers ahead of the probe. It is a command-line tool on the developer's machine: it is **not** added
-to `package.json`, is **not** shipped, and no application code path calls it. The shipped text-extraction
-path is PDF.js's `getTextContent()`, which is already pinned (§4A.8). Recorded so a later reader does
-not mistake a measurement artefact for a product dependency.
+to `package.json`, is **not** shipped, and no application code path calls it. The previous PDF.js
+text-extraction path is historical (§4A.21); v5.0 uses PDF.js to display and rasterize PDFs, not to
+extract text or formatting for analysis.
 
 ---
 
@@ -929,6 +948,11 @@ overlay layer may contain). Owner decisions of record: [`decisions.md`](docs/han
 §33. Sub-rules: **4A.28.1** the frame, **4A.28.2** the estimate, **4A.28.3** "Analyze again",
 **4A.28.4** confirmation flow.
 
+**Gate 5 preflight correction (v4.20):** the `session:removePdf` row below was wrong: Gate 4
+registered the channel in `src/app/main/ipc-handlers.ts`, exposed it in `src/shared/ipc.ts`,
+and wired the session screen's Remove action. The registered channel is not itself proof of
+viewer-close-before-unlink. `session:sha256` remains unbuilt; file hashing stays in main.
+
 | Clause | Was | Now | Why |
 |---|---|---|---|
 | §4A.21 / contract §3.3 / contract §12 on a stored box's frame | §4A.21 and §3.3 say a vision box stays normalised 0–1 and only a digital box is points; contract §12 said the normaliser converts everything "once" so **the stored value is already points** | **§12 is retracted; §4A.21 and §3.3 stand.** A stored `Box` names its own frame in `Box.unit`, and the **reader** converts. `pdf-points` is multiplied by the viewer's `scale`; `normalised` is multiplied by that page's own displayed point size first, then by `scale`. A reader with no page geometry draws nothing | Three documents disagreed and one of them matched nothing in the code. `page-normaliser.ts` stores `unit: "normalised"` on a vision page; there is no conversion into points on that path anywhere. Converting at commit time would need a page measurement the vision path does not make, and would rewrite already-committed evidence — a new measurement disguised as a typo fix |
@@ -948,6 +972,206 @@ packaging remain **unverified**; the viewer measurements in the Gate 4 report ar
 this host, split into GPU and software and into forced-cleanup and real-use, with no memory target.
 
 ---
+
+### 4A.29 Gate 5 corrective requirement: await slot release before unlink
+
+The [offline checkpoint](docs/handoff/gate-5-offline-report.md) observed the copied question and
+scheme files disappearing while their worker targets were still live. Owner authorized the
+focused correction and continuation of offline Gate 5, not live-provider requests. A frame/DOM
+unmount is not a teardown acknowledgement. With the installed PDF.js 6.5.438,
+`PDFDocumentLoadingTask.destroy(): Promise<void>` waits for setup/transport teardown and destroys
+its owned workers; `PDFDocumentProxy.cleanup()` is not a substitute. The single-window renderer
+holds a per-slot exclusion during the existing Remove action, joins outstanding closes and awaits
+this promise (visible and analysis readers) before invoking main. Main refuses active analysis and
+blocks new work during the fixed-slot mutation. It does not close the unrelated SQLite handle just
+to unlink a PDF: an initial correction that closed it caused a concurrent status read to fail.
+A closed or absent viewer needs no new reader; a failed close must leave the session copy in
+place and report a safe error. The other slot is
+not unmounted to remove this one. No new IPC, dependency, provider setting or CSP change.
+
+---
+
+### 4A.30 Gate 5 preparation: session lifecycle and reproducible builds
+
+The owner asked to fix the known blockers before resuming measurement. Ordinary Close and switching
+must save settled work, drain the active page and release the old Harness; selecting the next session
+never implicitly starts or resumes a run. Browsing status can read existing durable state but must
+release any temporary handle and never create a database just for a row. Status, read and work
+admission must not race a close. Estimates are local, need no SQLite handle, and cancel on Close
+or supersession; a canceled estimate is not a user-facing analysis error. Main's page-count parser
+also awaits loading-task destruction rather than page-cache cleanup. On session deletion, main drains
+the run and releases SQLite, then the renderer drains queued PDF work and releases its readers;
+both acknowledgments precede unlink. A failed release refuses deletion and is surfaced.
+
+The production build stages offline PDF.js runtime assets **before** renderer bundling; smoke
+checks wait for Electron shutdown before removing the disposable profile. No new dependencies,
+model settings, paid/live authorization or Gate 5 acceptance is implied.
+
+---
+
+### 4A.31 Gate 5 correction: recovered idle work is presented as resumable
+
+Owner decision §40 authorizes this correction after the measured UI failure. The durable
+manifest records the last committed execution state, not whether this process currently
+owns a runner claim. A read-only reopened Harness intentionally schedules nothing, so a
+durable `running`/`stopping` label alone cannot select a live-only Stop action.
+
+`analysis:state` projects those two persisted states as `stopped` **only when main has no
+current runner claim and no work admission for the session**. Staleness still wins. This
+is a read projection, like staleness: the raw manifest, run ID, page evidence, counters and
+fingerprints remain unchanged. A live/admitted run is never projected as idle. State reads compare monotone runner and
+admission revisions across all awaited snapshots; any activity change restarts the read,
+so an old active-run snapshot cannot become a false Continue action after completion (or
+a whole admission/execution cycle during the read). The existing
+localized Continue control invokes `analysis:start`, whose normal PDF/range/config checks
+reuse the original run for matching durable `running`, `stopping` or `stopped` states and
+skip committed pages. No work is implicitly resumed by opening,
+status/units/page reads or estimates. No new IPC field/channel or stored status is needed.
+
+The correction does not fix the separate premature-Start finding or certify heap return
+to baseline. The named pilot approval and its 24-attempt ceiling remain unchanged; the
+full run is unapproved.
+
+### 4A.32 Gate 5 developer bootstrap: preserve the normal application identity
+
+Under owner §41, the wrapper's credential bootstrap was tested offline before any restart.
+With a public synthetic credential saved/read through the shipped ProviderStore/ProviderService,
+a missing blob and a deliberately wrong Electron application name both fail the local auth
+check; the same blob under the project's normal application name succeeds. Copying `Local State`
+is not necessary in the successful blob-only case on this gnome_libsecret host.
+
+A no-transport real-credential availability probe confirms the difference: the old wrapper
+identity fails; the package-derived normal identity resolves authorization inside main. Its
+synthetic discovery response checks only header presence in Electron main, never reads/exports
+its value, and makes no transport call. This proves local credential availability, not provider
+key validity or successful inference. The underlying keyring internals are not independently
+inspected.
+
+Developer wrappers using existing encrypted credentials must set the package-derived normal
+application name **before** storage initialization and explicitly retain their disposable
+`userData` and `sessionData` paths, so changing identity cannot select the owner's profile.
+Stage only the selected opaque `.bin` when sufficient. No password-store flag, plaintext
+fallback, product credential-code change or extra renderer channel is introduced. Preserve
+synthetic negative controls, old failed execution/sentinel and the zero-send receipt; perform
+fresh wire/cap verification before the single §41 restart. No further restart or full run.
+
+### 4A.33 Gate 5 offline source correction — local identity and shared text
+
+Owner §42 permits only the offline correction pass. Paid accounting stays **10/24**; high
+is not selected for future Gate 5 analysis. Medium remains a role/subject configuration
+choice for any separately authorized run, not a shipped default or a TypeScript policy.
+
+**Native parent identity:** the current validator accepts only a number literally present
+in one body item, and the normaliser independently re-derives the bare local label. This
+cannot retain a printed parent from a separate heading shared by several blocks. Extend
+native assignments with optional `numberItemIds`: identity references, not item ownership.
+A local part/body item plus a same-page printed numeric parent may support a composite
+identifier. All referenced items must exist; a referenced local part must belong to that
+block; marks/another question's body cannot be used as parent evidence. No guessed parent,
+filename/other-slot lookup or language/section-heading rule in TypeScript. Legacy literal
+identifiers remain accepted. The host records source item/text provenance on a composite
+block and uses only validated source-backed numbers, never an arbitrary model suggestion.
+
+**Unresolved local families:** `(c)` and `(c)(i)` may group under the unique explicit `(c)`
+on the same page/slot, retaining an unresolved page/block address and every original
+printed-number/mark source. This never supplies an absent Arabic parent or merges partial
+labels across pages. Figures referenced by fragments of that same family are not thereby
+shared between unrelated questions. Compose only same-frame source/own-figure regions;
+shared figures, shared-text blocks and unrelated content remain exclusion blockers. A
+rejected/unsafe union stays null; the renderer does not draw rejected raw rectangles.
+
+**Shared text:** add optional `kind: "stimulus"` and `stimulusId` to page blocks, with exact
+text/box evidence and question `stimulusRefs` linking to it. Omitted kind means question for
+legacy pages. Stimulus blocks carry no marks/answerable child identity; validation rejects
+contradictions, duplicate/missing targets and unknown references. Native stimulus bodies
+still obey one-time item ownership; references do not consume text twice. Stimulus blocks
+are excluded from question-unit identity, marks and pairing evidence, but remain in page
+transcripts/evidence and block unsafe question-box unions. No new renderer channel/panel,
+model role, dependency or later-phase feature is introduced.
+
+**Test-clock correction (§43):** the 400 ms deadline regression repeatedly aborted before
+its local server observed the request under full-suite load. Make that unit assertion use
+a controlled timer clock advanced only after real loopback request receipt; do not increase
+or bypass the product60s deadline. Preserve failed receipts and retain real-wall-clock caller
+probes separately. Fake-clock unit proof is never reported as wall-clock suitability evidence.
+
+Prompts document these contracts in Markdown. Old committed pages are not rewritten;
+producer-contract tests with real local pages and deterministic captured-result replay
+are offline implementation evidence, not proof that a provider follows the revised prompt.
+Owner §43 subsequently permits necessary bounded medium-only paid validation and the full94-page run, with separate finite send accounting and independent evidence review. This does not validate a revised prompt without new evidence or authorize Steps6–7.
+
+### 4A.34 Gate 5 campaign execution safeguards (§43)
+
+The initial medium-only campaign has a four-input check (cap12) and a94-page full run
+(cap282), at most294 new transport attempts plus the preserved prior10. Each stage learns
+its exact production payloads locally first, binds source/build/prompt/schema/gold hashes,
+and uses one persistent fsynced send ledger with max3 attempts per page fingerprint. An
+unexpected duplicate payload or changed binding fails preflight rather than weakening it.
+Only a source-reviewed successful check may unlock full execution.
+
+Use private persistent disposable profiles/execution assets under ignored measurement data
+for long runs, not a transient `/tmp` location already observed disappearing on interruption.
+Controller identity/halt guards deny new fetches and exit the measurement app if its owner
+process disappears. On the Linux measurement host, a process-held controller lease serializes
+stage commands and a separate app writer lease protects the ledger and isolated profile through
+cleanup. Never unlink the lease files. The offline approval, one-shot admission and durable
+reservation-prefix witness are anchored outside the movable evidence tree. Refuse aliased
+measurement paths and use a write-once boot configuration for each collector launch. A resumed
+stage must use the same profile/run/ledger and normal Continue, skip committed pages, and
+prove the old writer exited before releasing its stale meter lock. Missing/corrupt continuation
+evidence or disagreement with the anchored witness stops instead of resetting accounting. Remove staged ciphertext after the app exits; retained analysed data may
+be used offline with all external egress disabled.
+
+The frozen originals, every selected source render and ledger, and the ten-attempt §41 journal
+must verify against the recorded provenance. The corrected candidate's new campaign binds the
+closed §43 check (four sends, independent BLOCK-FULL) to its original approval, journal,
+committed evidence, finished receipt and anchored admission. Those 14 earlier sends are immutable
+and separate from the fresh 12 + 282 ceiling (308 aggregate maximum through this campaign).
+Do not reuse either historical allowance. Full-stage admission requires a successful check
+on these exact same candidate bindings, including the built assets, prompts, schemas, model,
+and source truth. Bind the independent source audit to the exact check approval, journal and
+committed evidence using the separately managed reviewer artifacts, outside campaign output;
+a terminal app status or campaign-local verdict is not acceptance.
+These are developer measurement controls, not new product IPC/defaults or a claim of
+exactly-once external billing.
+
+### 4A.35 Gate 5 correction — Start/Continue waits for verified counts
+
+The session panel previously enabled Start or Continue before the estimate was ready and
+substituted zero for missing counts; main rejected the resulting request. Enable Start,
+Analyze again, and Continue only after a valid estimate for the current session, both PDF
+hashes, and the current two range drafts. Ignore out-of-order estimate replies, and show a
+localized reason while pending or unavailable. Never reuse a previous range's estimate or
+submit zero fallback counts. If a selection changes while confirmation is open, dismiss
+it; a ready estimate must not reopen it or start analysis. Continue still uses the same
+run and requires no new spending confirmation. Main still re-derives and validates the
+counts; no IPC contract or model settings change.
+
+### 4A.36 Offline corrections after the four-input source audit
+
+A text block reported as stimulus may contribute to a question's accepted fragment only
+when its explicit printed number exactly names that same-page parent, and every consumer
+is a Roman child of that parent. Never infer an Arabic parent, borrow across pages, or
+absorb an introductory paragraph for several alphabetic families. Preserve raw page evidence;
+derive the own-introduction relationship in stitching. Its exclusively attached figure can
+be included even when raw `shared` reflected sharing within that one family. All unrelated
+figures/text, genuinely shared references and mixed frames remain exclusion blockers; unsafe
+unions stay null. No renderer-side recovery of rejected boxes.
+
+Native structure assignments may carry `markScopes`: each entry names an owned mark item
+and `childItemIds` referencing one of the block's own printed Roman labels. Multi-label
+paths are refused: this input cannot establish nesting rather than sibling order. Empty
+`childItemIds` explicitly assigns the mark to the parent. Explicit scoped blocks require `numberItemIds` so validation and normalization resolve
+the identical source-backed parent, not a suggestion found elsewhere in the body. The host
+composes the observation's `printedNumber` from that parent and the source label, retaining
+the item references.
+Unknown/duplicate/foreign/non-Roman references are refused. On newly normalized blocks with
+Roman children, an omitted mapping yields `printedNumber: null` (unresolved scope), not a
+parent maximum. Blocks without children retain legacy parent scope. Durable conversion,
+stitching, duplicate detection and pairing preserve child/unresolved scope; neither scheme
+criteria nor child maxima are summed into an invented parent maximum. Old committed page
+evidence is never rewritten. Source-corrected assignments in an offline replay must be labeled
+as such, not represented as fresh provider accuracy.
 
 ## 5. High-Level Architecture
 
@@ -988,7 +1212,7 @@ this host, split into GPU and software and into forced-cleanup and real-use, wit
 └───────────────────────────────────────────────────────────────┘
 ```
 
-**Architectural shift from 2.0:** The deterministic orchestrator state machine is **replaced by Pi Durable's Harness**. The Harness opens one Session over one storage backend, serializes commits, and schedules Tasks. Each worker (Vision, Formatter, Grader) is a **Task phase** inside Pi Durable, not a separate process the orchestrator drives. Recovery is automatic: if the process dies mid-turn, reopening the storage picks the work up where it stopped. No custom checkpoint mechanism is built.
+**Architectural shift from 2.0:** The deterministic orchestrator state machine is **replaced by Pi Durable's Harness**. The Harness opens one Session over one storage backend, serializes commits, and schedules Tasks. Each worker (Vision, Formatter, Grader) is a **Task phase** inside Pi Durable, not a separate process the orchestrator drives. Pi Durable restores committed state after a crash. In Phase 3, opening a session schedules nothing; the user clicks **Continue** to resume the same extraction run at the first unfinished selected page. No custom checkpoint mechanism is built.
 
 **Important boundary:** Pi Durable does **not** replace a model-selection layer or provider adapter. The Harness needs models, execution environments, external idempotency, and client policy supplied by the host. Those are the responsibility of the Electron app and the model-provider configuration layer (§20).
 
@@ -998,17 +1222,17 @@ this host, split into GPU and software and into forced-cleanup and real-use, wit
 
 ```
 /harness
-  /agents
-    vision.md
-    formatter.md
-    grader.md
-  /schemas
-    spm-science.md
-    spm-sejarah.md
-    stpm-science.md         ← example, user-editable
-    a-level-science.md      ← example, user-editable
-    generic-keyword.md      ← fallback for any rubric-based exam
-    /custom                 ← user-created schemas live here
+  /resources
+    /agents
+      vision.md
+      formatter.md
+      grader.md
+    /schemas
+      spm-science.md
+      spm-sejarah.md
+      stpm-science.md       ← example, user-editable
+      a-level-science.md    ← example, user-editable
+      generic-keyword.md    ← fallback for any rubric-based exam
   /docs
     architecture.md           ← desktop, sessions, providers, schemas, viewer
     foundation-validation.md  ← recovery rehearsal and viewer regression baseline
@@ -1021,7 +1245,7 @@ this host, split into GPU and software and into forced-cleanup and real-use, wit
     /notifications          ← toast system
 ```
 
-Every rule that could vary by exam board, subject, or level lives in a `.md` file under `/schemas/`. Code that reads these files is a **generic interpreter** — it does not know what "Bahagian A" is, only that the schema defines a section named `A` with certain policies.
+Every rule that could vary by exam board, subject, or level lives in a `.md` file under `resources/schemas/` (or its user-data override). Code that reads these files is a **generic interpreter** — it does not know what "Bahagian A" is, only that the schema defines a section named `A` with certain policies.
 
 **The bundled schemas are documents for a person.** Each one opens with a title, then the YAML
 frontmatter, then plain English prose explaining every field, how heading matching works, and what
@@ -1111,21 +1335,15 @@ The product name shown in the shell is **SPM Harness**. Do not show the old
 
 **Session creation:** the user creates a session from the selected subject folder and imports **two PDFs through two separate, explicit slots** — one for the question paper, one for the answer scheme. The user chooses which file goes in which slot; the app never infers the assignment from filenames. The main process copies each chosen file into the session folder. A single "choose both" picker is not offered, because a user who picks the scheme first would silently get the wrong file in the wrong slot.
 
-**Initial PDF analysis (owner amendment, v4.2; start gate amended in v4.6, §4A.19):**
-After both session copies and the manifest have been committed during new-session creation,
-initialize/read both the question and scheme PDFs using the configured vision role and
-hybrid per-page path. **v4.6 amendment:** a **confirm dialog** now precedes the first
-analysis — selected page counts, p50–p95 time range, model name, cost line
-(`cost unknown` when the provider reports no pricing), with **[Start analysis]** and
-**[Not now]**. [Not now] keeps the session with a red status icon and Analyze available.
-Analysis still never starts on every open, and Stop/resume, immutable committed pages and
-explicit re-run are unchanged. The dialog shows scope before money is spent; it is not an
-extra click for its own sake. This is initialization only, not Formatter/Grader
-execution. Keep progress, Stop/resume, immutable committed pages and explicit re-run
-controls. Session creation/import still succeeds without model prerequisites; show a pending/
-blocked initialization reason instead of silently skipping work or choosing a model. Replacing
-PDFs, automatic retries after configuration changes and handling existing uninitialized sessions
-remain lifecycle details to settle at Gate 2; do not infer paid re-runs on every open.
+**PDF analysis:** After import, both slots use the same Vision Task (§10). Open/import does not
+start model work. Confirm each new run with the selected counts (one initial call per page,
+excluding retries), estimated time, effective model and cost (`cost unknown` if unreported),
+with **[Start analysis]** and **[Not now]**. No inspection is needed to estimate. A stopped or
+recovered run uses explicit **Continue** without a new-run confirmation. Preserve progress,
+immutable committed pages and the explicit **Analyze again** action. Missing prerequisites block
+analysis with a visible reason, not session CRUD; no model is chosen automatically. File removal,
+replacement and range changes invalidate the current overlay; prompt and schema changes do not
+make a run stale (contract §10).
 
 If the two PDFs cannot be paired, surface a **notification** (non-blocking); allow the session to proceed with known limitations. Pairing is a *verification* of the user's explicit choice, never a substitute for it.
 
@@ -1167,62 +1385,101 @@ viewer keeps no floating control bar over the document text.
 
 **Independent scrolling:** The question and marking-scheme viewers scroll independently. Proportional scroll synchronization was removed in v3.6; the scheme panel remains lazy-mounted and its width is user-resizable/persisted.
 
+**Centering and discrete zoom (v4.23):** Each viewer fills its pane and centers the paper; when the scheme is open, each paper has its own column. Presets are multipliers of the widest page’s fit-to-width scale. Set the final geometry for the pages and overlay together, keep the vertical reading position, and center the horizontal view when it overflows. Scale already-painted canvases immediately, then replace them with final-resolution renders without resizing the page again. Preview and replacement buffers count toward the same existing memory limits.
+
 **Electron-specific note:** Load Pi Durable with `dynamic import()` in the Electron main process, as the Pi adapter in Cherry Studio does. The original rationale — "a static import fails during Electron startup" — was measured in Phase 1 and is only true for CommonJS entry points, and only for `chord` subpath exports (`ERR_PACKAGE_PATH_NOT_EXPORTED`); a static ESM import works (§4A.5). The dynamic-import boundary is retained anyway, and is the single module in main that references the package.
 
 ---
 
-## 9. Question Segmentation & Boxes
+## 9. Gradable Units & Question Boxes
 
-**Vision Task** returns structured question blocks with:
-- Bounding box coordinates (for overlay rendering): enclose question text and its own
-  diagrams, not printed answer lines. Distant marks labels may stay outside the rectangle
-  (owner option 2, v4.3). Duplicated response-only labels beside writing lines are
-  excluded from box geometry when already present in the diagram (v4.4); retain
-  the full diagram and its internal labels. Shared stimuli are referenced, not
-  duplicated inside each box.
-- Question number (e.g., `1(a)`, `2(b)(i)`) — display sub-parts a, b, c as separate boxes. **Roman numerals (i, ii, iii) group under their parent, not separate answer units.**
-- Mark allocation as question metadata, stored once per question, not duplicated across
-  page fragments. A distant printed marks label need not lie within the box.
-- Associated stimulus reference (diagram / passage).
-- **Section tag** (see below).
+The shared, grading-ready record is flat: one `GradableUnit` per `unitId` in the
+selected question/scheme pair. A printed alphabetic part such as `1(a)`, `1(b)`,
+or `1(c)` is a unit; use top-level `1` only when it has no alphabetic subparts.
+Roman children stay inside their parent, never as separate units.
 
-**Section tagging.** Every question block must be tagged with its paper section identifier (the heading text as printed: "Bahagian A", "Bahagian B", "Section A", "Paper 2 Part I", etc.). The vision agent extracts the raw heading; the **meaning** of each section is defined in the active schema `.md` file, not in code.
+```ts
+interface GradableUnit {
+  unitId: string;
+  sectionTag: string;
+  questionText: string;
+  runId: string;
+  box: [number, number, number, number] | null; // first fragment summary; not used for overlays
+  fragments: Array<{ pageKey: string; box: [number, number, number, number] }>;
+  questionMarks: number | null;
+  schemeMaxMarks: number | null;
+  scoringRule: "any_k_of_n" | "sum_all" | "alternative_branches" | "banded_rubric" | "unknown";
+  selectionInstruction: string | null;
+  criteria: Array<{ id: string; text: string; marks: number }>;
+  driftFlags: Array<"question_only" | "scheme_only" | "mark_mismatch" | "section_mismatch">;
+}
+```
 
-- Section headings and counts vary by paper, subject and exam board. Never assume an A/B/C
-  structure, require headings to exist, or hardcode heading text in application code. Schema
-  heading patterns are editable data, not a fixed inventory of allowed headings.
-- If section headers are absent or cannot be reliably identified, tag as `unspecified`.
-- The supplied Sejarah K2 has Bahagian A/B only (owner confirmed); Biologi's A/B/C is not a
-  universal contract. This is a fixture observation, not an application rule.
-- The section tag is carried through to the grader and overlay.
-- Section-derived policies (length limits, matching strictness, mark ceilings) are **looked up from the schema at grading time** — never hardcoded.
-
-**Pre-grading overlay:** a subtle box drawn around each mark-bearing sub-part. Clicking a box focuses the answer input.
-
-**Failure modes:**
-- Vision cannot confidently transcribe a diagram → emits placeholder (§10).
-- Question/scheme alignment drifts → best-effort alignment + visible **notification flag** near the affected box; accept alternative answers where listed.
+- **Question evidence:** preserve `questionText` with literal `<figure id="…"/>`
+  placeholders and the independently printed `questionMarks`. On each question fragment record only
+  that page's newly printed allocations, counting bilingual labels once and leaving an absent
+  allocation `null`. When projecting the unit, add non-null allocations from its continuation
+  pages to the initial allocation; do not add a repeated cumulative total. Tag the unit with
+  the matching section ID from the active schema Markdown file. Match the verbatim
+  heading one whole line at a time, case-insensitively after collapsing whitespace.
+  No match means `"unspecified"`; never assume section names or counts.
+- **Scheme evidence:** preserve the printed parent maximum as `schemeMaxMarks`;
+  absence is `null`, not zero, a question allocation, a child sum or a sum of
+  criteria. A trailing total explicitly for the gradable unit can supply its cap. A total for a numbered family with alphabetic children is separate `parentTotalMarks` metadata, never a child's cap or a new gradable unit.
+  Classify the scoring rule from the scheme, keep the printed selection instruction
+  verbatim (e.g. `"Mana-mana 4 x 1"`), and merge parallel BM/EN lines for the same
+  criterion into one entry with one mark value. Preserve literal `<b>` and `<u>`
+  spans in criterion text as mandatory keyword anchors.
+- **Alignment:** main joins committed question and scheme evidence locally by
+  `unitId`; neither slot sees the other's evidence during extraction. Keep both
+  marks on a disagreement, never overwrite one with the other, and surface drift
+  non-blockingly. Do not infer a missing counterpart from incomplete coverage.
+  Incomplete selected coverage (including an empty slot) always yields `unknown`. With complete coverage any unit drift, including section drift, yields `suspicious`; otherwise `paired`. Details: [Phase 3 contract §16](docs/phase3-contract.md#16-pairing-drift-and-errors).
+- **One click region per question fragment:** draw each fragment on its `pageKey`,
+  including continuations. They all select the same unit and do not duplicate its
+  marks. Scheme-only units have no question regions. Indicate any unit drift with
+  a non-blocking yellow badge and localized explanation on its regions.
+- **One coordinate frame:** store all boxes as `[x, y, width, height]` in normalized
+  `0..1` relative to the displayed page, top-left origin. Render only the active
+  run's non-stale fragments, multiplying by the current rendered page viewport
+  width and height, with no PDF-point conversions. These are click targets,
+  not pixel masks: no unsafe-union rejection, dotted-line clipping or special
+  `J:`/`K:` exclusion checks. Phase 3 clicks only select/highlight; Phase 4 uses the
+  same region for voice input and Phase 6 for grading colours.
 
 ---
 
-## 10. Vision Agent — `agents/vision.md`
+## 10. Unified Vision Extraction — `resources/agents/vision.md`
 
-**Job:** transcribe the question PDF and scheme PDF faithfully. Do **not** interpret content.
+Every selected physical page in **both** slots (`question` and `scheme`) goes through
+the same checkpointed Vision Task. The renderer uses a separate PDF.js analysis reader
+to make a **1600 px long-edge PNG**, never borrowing the visible viewer's canvas.
+`imageBytesCap: 3_000_000` applies to the encoded PNG. If it is over cap, re-render once
+at **1024 px**; if still over, report `image_too_large` and send nothing. Main calls the
+configured Vision model using the Markdown prompt, one image per call, with
+`concurrency: 1`. No page outside the selected ranges is rasterized or sent.
 
-**Required output contract:**
-- Markdown with `<u>…</u>` for underlined answer-scheme-body spans and `<b>…</b>`
-  for bolded answer-scheme-body spans. **These body markers are the grading anchors;
-  bold preservation is the primary acceptance criterion.** Cover/header styling is
-  not a grading anchor and its missing underlines do not block analysis acceptance.
-  Preserve heading text independently of decorative styling.
-- For diagrams that cannot be structurally transcribed: emit a `<figure id="…">` placeholder rather than guessing.
-- Preserve numbering exactly as printed.
-- Preserve mark allocations inline, e.g., `[3]`.
-- Preserve **section headings verbatim** so downstream code can tag sections and look up policies from the schema.
+**Sliding context:** main reads the immediately preceding committed physical page
+in the same slot and run and passes only its trailing open parent ID and verbatim
+section heading as read-only `previousOpenUnitId` and `previousSectionHeading`.
+For example, `"1(c)"` and `"Bahagian A"` can ground a continuation `(ii)`
+or a trailing `JUMLAH: 6` / `Total: 6` on the next page. The model assigns
+that evidence directly to its parent `unitId`. A new printed ID or heading takes
+precedence. No context crosses slots, selection gaps or uncommitted pages; do not
+invent a parent when the image and allowed context cannot establish one.
 
-**Model quality note:** "smart" here means **best document-vision model available**, not the strongest reasoning model.
+**Extract, do not grade.** Preserve source wording, printed headings, figures, mark
+values, scoring instructions and scheme-body anchors. The model classifies only what
+the scheme prints; it does not infer a cap or evaluate an answer. Main validates the
+structured output before committing a page.
 
-**Boundary of responsibility:** transcribe, don't interpret. Interpretation belongs to the grader.
+**Delete the alternate path:** no PDF-native text extraction or operator-list
+inspection, font-name bold parsing, vector-stroke underline subtraction,
+`structure.md` or ID-only calls, `analysis:requestInspection` /
+`analysis:submitInspection`, or `pdf-points` conversions. No `MarkObservation`
+arrays, `unresolved_orphan` taxonomy, `numberItemIds`, `markScopes` or multi-page
+orphan state machines. Main combines already assigned data by ID; it does not
+reconstruct parent identity.
 
 ---
 
@@ -1267,7 +1524,7 @@ viewer keeps no floating control bar over the document text.
 
 ```
 INGEST      → vision transcribes paper + scheme (Vision Task)
-SEGMENT     → question blocks + boxes + section tags (Vision Task, same commit)
+SEGMENT     → per-page unit evidence + normalized question boxes (Vision Task, same commit)
 READY       → student picks a box (client state)
 ANSWER      → audio recorded → transcript (client state, committed)
 FORMAT      → formatter runs (Formatter Task)
@@ -1284,13 +1541,13 @@ unlimited section, or a semantic-only match graded as exact — is carried by th
 structured output and by deterministic host validation of it, not by a second opinion.
 
 - **Conversation Entries are immutable.** The student's transcript, the formatter's output and the grader's judgment are all Entries in the conversation. They are never mutated.
-- **Documents hold the scheme, answers, and grades.** Documents are typed JSON records with revision history. The original rubric and the original answer are never mutated.
+- **Documents hold the scheme, answers, and grades.** Typed JSON Documents declare scope and checkpoint semantics as in §4A.4; only conversation-scoped Documents declare history and fork. Original rubric and answer evidence is immutable.
 - **Tasks are checkpointed.** If the process dies mid-grading, reopening the storage picks the work up where it stopped.
 - **Replay safety is explicit.** Each tool call's replay policy is committed before execution. External side effects must supply idempotency keys where exactly-once behaviour matters. For grading, writes to the grading Document should be marked safe to replay only if the write is idempotent; otherwise an interrupted grader Task settles as an error result the model reads on its next turn.
 
 **What the Harness does *not* do:** It does not select models, add ambient credentials, retry, or fail over. The host (Electron app + model-provider layer) supplies the model binding, execution environment, and client policy.
 
-**Every Task transition and output is logged to `agent-log.jsonl`** (§18) — no exceptions.
+**Every Task transition and outcome is logged to `agent-log.jsonl` as safe metadata** (§18), not raw inputs, reasoning, or outputs.
 
 ---
 
@@ -1311,13 +1568,14 @@ catalog entries are not the chat models role routing selects.
 
 The model returns **probabilities**, not a hard verdict. Score answers contain the weighted zero-based level index and confidence (one minus normalized entropy). This gives you a probabilistically grounded grade, not just "3/5".
 
-**For each mark-bearing sub-part:**
-1. Read the section tag; look up the section's policy from the active schema.
-2. Extract keyword anchors from the rubric — underlined/bolded spans are **mandatory near-exact** matches.
+**For each `GradableUnit` (Phase 5):**
+1. Read `sectionTag` and look up the section's policy from the active schema.
+2. Use the unit's `scoringRule`, verbatim selection instruction and scheme criteria. Underlined/bolded spans are **mandatory near-exact** matches.
 3. Build a Judge `JudgmentRequest` per sub-part, with one question per mark-bearing criterion (or one score question per sub-part, depending on rubric granularity).
 4. Call `Judge::evaluate`. Do **not** select the model inside the Judge — the Judge does not select a model, add ambient credentials, retry, or fail over. Model selection is handled by the host routing layer (§20).
 5. Apply alternative answers verbatim from the scheme.
 6. Apply length penalty **only if the active schema's policy for this section specifies one and the scheme states a limit**. Never invent one.
+7. After validating the uncapped `awardedMarks`, deterministic host code applies `Math.min(awardedMarks, schemeMaxMarks)` when `schemeMaxMarks` is not `null`, before committing or showing a grade. A missing printed cap is not zero or a derived maximum. The LLM never performs cap arithmetic.
 
 **Hard rules in `grader.md`:**
 - Do **not** invent rubric clauses.
@@ -1353,7 +1611,7 @@ surfaced as an unassigned role the user must fix.
 
 ## 16. Grading Schemas — Fully Modular
 
-Schemas are **plain Markdown files** in `/harness/schemas/`. The user selects one per subject, and can create, edit and delete their own in Settings → Schemas.
+Schemas are **plain Markdown files** in `resources/schemas/` or its user-data override. The user selects one per subject, and can create, edit and delete their own in Settings → Schemas.
 
 **One position on the schema format (v4.17).** The schema file **is** the grading-rule file —
 that is this spec's design in §1, §2, §18 (length and language policy), §19 (keyword-exact) and
@@ -1449,15 +1707,13 @@ are validated file stems, so an edit can never escape the schema directory.
 **Shows, per Task phase:**
 - Worker name (Vision / Formatter / Grader).
 - Timestamp, duration, model used, thinking level.
-- **Input summary** (what the worker received — truncated, expandable).
-- **Thinking / reasoning trace** (if the model returns one; rendered as collapsible block).
-- **Output** (full structured output, expandable).
+- Allowlisted input and output summaries (sizes, counts and outcome, not raw content).
 - Judge probabilities and confidence (for Grader Task).
 - Token counts (in / out / thinking).
 - Task phase status (running / committed / settled-as-error / reopened).
-- Errors and retries with stack trace if available.
+- Sanitized errors and retry metadata.
 
-**Purpose:** if the grader behaves unexpectedly, the student can inspect exactly what each worker saw and produced — without needing developer tools. Pi Durable's Task phase telemetry (submission and task-phase spans, including tool identity and committed-entry events) is bridged to this panel.
+**Purpose:** if the grader behaves unexpectedly, the student can inspect the task outcome without developer tools. The panel projects safe metadata only. Never log prompts, page images, raw model responses or reasoning, filesystem paths or secrets.
 
 **Storage:** append-only `agent-log.jsonl` per session. Survives crash. Exportable as JSON for debugging. The panel reads from this file; the file is the source of truth.
 
@@ -1567,11 +1823,12 @@ local UI preferences and do not affect grading or schema behavior.
 | Student uses wrong language entirely | Red warning; student chooses re-record or proceed |
 | Grader awards semantic-only match | Host validation of the grader's structured output rejects it (no second model) |
 | Grader applies length penalty to unlimited section | Host validation against the section's schema policy rejects it; notification raised |
+| Process killed mid-extraction | Reopen and click Continue; reuse the SQLite run and skip committed pages. Only the in-flight uncommitted page may be sent again |
 | Process killed mid-grading | Pi Durable reopens storage and resumes at the last committed Task checkpoint |
 | Pi Durable Task settles as error after crash | Notification with "inspect log"; student can re-run the Task or accept partial result |
 | User edits a role or schema `.md` mid-session | Takes effect on next Task invocation (fresh read) |
 | Provider/API error | Notification with retry; error logged to agent log |
-| Invalid schema YAML | Notification; session blocked until fixed; existing session state preserved |
+| Invalid schema YAML | Notification and log; analysis blocked until fixed, but CRUD and existing session state are preserved |
 | Pi Durable upgrade changes storage format | Roll forward only — rolling back may leave conversations unreadable |
 
 ---
@@ -1590,10 +1847,10 @@ local UI preferences and do not affect grading or schema behavior.
 10. **`<b>` and `<u>` markers survive vision transcription.** They are the keyword anchors.
 11. **Length policy is read from the active schema per section.** The default SPM schema states only Bahagian A carries limits; other schemas may differ. The code has no opinion.
 12. **No default model hardcoded.** User must configure at least one provider before sessions can run.
-13. **Every Task phase and output is logged to `agent-log.jsonl`.** No silent worker invocations.
+13. **Every Task phase and outcome is logged to `agent-log.jsonl` as allowlisted metadata.** No silent worker invocations, raw prompts, images, model output or reasoning.
 14. **Every error surfaces as a notification AND is logged.** No swallowed exceptions.
 15. **One grader, no cross-check.** Grading is performed by the grader role alone. Do not add a second model that audits, re-grades, or vetoes a grade, and do not hardcode a provider-family rule for one. The controls that replace it are deterministic: schema-driven rules, the grader's own structured evidence output, and host validation of that output before it is committed or shown.
-16. **API keys never appear in the agent log.** Redact at write time.
+16. **Keep the Electron boundary intact.** `sandbox: true`, `contextIsolation: true`, `nodeIntegration: false`. Filesystem paths and secrets never reach the renderer or `agent-log.jsonl`. Use validated IDs and the fixed-slot PDF protocol; redact at write time.
 17. **Do not infer exactly-once external effects from Pi Durable's durability guarantee.** Use idempotency keys where a write must not duplicate.
 18. **Verify a primitive exists before building on it.** The grading primitive exists as `classify()` in `pi-ai@1.5.2` (§4A.3); `pi-listen@1.0.3` exists on the registry but its API is unverified (§4A.3b). Confirm the package, its version, and its API — and pin it — before writing code that depends on it. Never stub a primitive to make a phase look complete.
 19. **Record spec/package conflicts in §4A, not in chat.** If measurement contradicts the spec, amend the spec first, then build. [Phase 1–2 validation](docs/foundation-validation.md) links the original evidence.
@@ -1618,16 +1875,37 @@ PDF.js 6.5.438 virtualized question-paper viewer, lazy independent marking-schem
 *Deliverable:* question and scheme PDFs open from explicit session slots with bounded canvas memory. **Phase 2 gate measured:** Gate 1 worker/assets/Range proof, 40-page measurements, deletion/error integration checks, and 10-pass memory evidence are documented in [Phase 1–2 validation](docs/foundation-validation.md#pdf-viewer-regression-baseline); software-rendering p95 remains open for owner hardware review. Status: awaiting owner manual gate.
 
 **Phase 3 — Pi Durable Harness + Vision Task + section tagging.**
-Open a Harness per session. Vision Task transcribes both PDFs, returns structured blocks with bounding boxes, mark allocations, section tags. Overlay renders boxes; roman numerals grouped. Schema is parsed and section policies are attached to boxes.
-*Deliverable:* every mark-bearing sub-part boxed; section tags correct on a real SPM paper; session survives a process kill mid-vision.
-**Phase 3 Gate 1 (probe) passed** — see §4A.18 and `docs/phase3-progress.md`. Steps 2–5 have not started; the Phase 3 deliverable above is not yet met.
+Open one main-owned Harness per session. Sequential Vision Tasks analyze the selected pages of
+both PDFs and commit page evidence in SQLite. Main joins that evidence into `GradableUnit`s and
+serves the current question-only overlay (§§9–10). Voice, grading and grading colours are later
+phases and are not implemented by this gate.
+
+**Gate 5 acceptance (v5.0): all three checks must pass on the refactored build.**
+
+1. **End-to-end extraction accuracy:** analyze one real Biologi pair and one real Sejarah K2
+   pair. Verify the extracted `unitId`, `schemeMaxMarks`, `scoringRule` and scheme-body `<b>`/`<u>`
+   anchors against the printed schemes. For a combined K1/K2 scheme, select the K2 pages only.
+2. **Crash recovery:** `SIGKILL` mid-extraction, reopen, and click **Continue**. Confirm the
+   same run resumes and no page already committed in SQLite is re-sent. The one in-flight
+   uncommitted page may be re-sent; this is not exactly-once billing.
+3. **Viewer and lifecycle stability:** open two 30–40 page PDFs in the two panes, scroll both,
+   then exercise session Close and Delete. Confirm worker teardown, release of the Harness/SQLite
+   handles, and zero `EBUSY` errors on the tested host.
+
+Use a short record of the result of each check; no campaign leases, halt sentinels, attempt
+ledgers, 94-page manual visual audit, or separate v4.x timing/heap acceptance matrix is required.
+Normal timeouts, retries, notifications, and deletion safeguards still apply. The new criteria
+neither reopen the v4.x campaign nor authorize new paid requests. The previous Gate 5 result
+remains blocked at its original build. Gates 1–4 and earlier reports remain historical evidence.
+The v5.0 architecture is implemented; the v5.3 slice verifies the target marks/joins, recovery
+and teardown, but not positive live anchor recall or Gate 5 acceptance. See [progress](docs/phase3-progress.md).
 
 **Phase 4 — Answer loop + notifications.**
 Mic capture via `pi-listen` → Deepgram → transcript in box → optional Normalize → Send. Language warning bar (orange / red) driven by schema policy. Notification system wired in for STT and API errors.
 *Deliverable:* answer five sub-parts by voice; transcripts appear; warnings fire per schema.
 
 **Phase 5 — Grading Task + agent log.**
-Formatter Task, Grader Task using Pi's Judge API. Judge `JudgmentRequest` built per sub-part from the schema's rubric mapping. Model routing table. Agent log panel + `agent-log.jsonl` written for every Task.
+Formatter and Grader Tasks consume `GradableUnit` with the active schema. Resolve the grading binding before implementing it (§4A.3). The host validates uncapped awards and applies the printed scheme cap (§14). Model routing and an agent log panel over safe `agent-log.jsonl` metadata.
 *Deliverable:* a fully answered paper produces per-sub-part scores with Judge probabilities, keyword evidence and section-policy evidence — inspectable in the log.
 
 **Phase 6 — Post-grading overlay.**
@@ -1647,7 +1925,7 @@ Crash recovery rehearsal (kill mid-grading, confirm resume), key encryption, ded
 ## 24. Acceptance Criteria (v1)
 
 - A trial SPM Paper 2 (science + Sejarah) can be loaded end-to-end from two PDFs.
-- Every mark-bearing sub-part (a/b/c) has a box; roman-numeral sub-parts are grouped.
+- Every gradable parent has a normalized box for each question fragment; Roman-numeral subparts are grouped.
 - The student can answer each box by voice in BM, EN, or mixed.
 - Language warnings fire correctly per the active schema (orange mixed / red wrong-language / no warning for BM).
 - Formatting normalizes filler and preserves content.
@@ -1658,7 +1936,7 @@ Crash recovery rehearsal (kill mid-grading, confirm resume), key encryption, ded
 - Every schema change (including length policy) changes grading behaviour without rebuild.
 - User can add a provider with base URL + API key, discover models, and assign models + thinking levels per role.
 - Errors surface as notifications and are logged in `agent-log.jsonl`.
-- Agent log panel shows input, thinking, output, Judge probabilities, tokens, and errors per Task.
+- Agent log panel shows safe input/output summaries, grading confidence, token counts, and sanitized errors per Task.
 - The app remains responsive on a modest laptop with a 40-page paper loaded.
 - The session survives a process kill mid-grading and resumes at the last committed Task checkpoint.
 - Swapping to `generic-keyword.md` lets the app grade a non-SPM rubric-based paper.

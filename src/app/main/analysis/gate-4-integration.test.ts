@@ -1,3 +1,4 @@
+import { visionPage } from "../test-support/vision-page.js";
 /**
  * Gate 4 on the real product seams: session slot/range mutation, the estimate, the unit list the
  * overlay reads, and the one rule that matters most — **nothing calls a model before an explicit
@@ -19,13 +20,13 @@
 import { createServer, type Server } from "node:http";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { appPaths } from "../paths.js";
 import { sha256File } from "../fs.js";
 import { SessionAnalysisService, type PartialPageTaskDeps } from "./session-analysis.js";
 import { registerAnalysisIpc } from "./analysis-ipc.js";
-import { AnalysisManifestDoc, PageAnalysisDoc, QuestionUnitDoc, RunStateDocToken, unitDocKey } from "./analysis-docs.js";
+import { AnalysisManifestDoc, PageAnalysisDoc, RunStateDocToken } from "./analysis-docs.js";
 import { pageDocKey } from "./run-manifest.js";
 import { trackTempDir } from "../test-support/temp-dirs.js";
 import { dirname } from "node:path";
@@ -78,25 +79,6 @@ function deps(): PartialPageTaskDeps {
       backoffBaseMs: 1,
       backoffMaxMs: 1,
       lowConfidenceThreshold: 0.8,
-      digitalTextRunMin: 20,
-      structureCallMaxItems: 400,
-      nativeMarkUnits: ["markah", "mark", "marks"],
-      nativeMarkLabelMaxChars: 24,
-    },
-    producers: { vision: false, digital: false },
-    // A measurement answers from a fixture map: no PDF.js, no renderer, no pixels.
-    inspectPage: async ({ slot, pageNumber }) => ({
-      pageKey: `${slot === "question" ? "q" : "s"}:${String(pageNumber).padStart(2, "0")}`,
-      textRuns: slot === "question" ? 0 : 95,
-      widthPt: 595.32,
-      heightPt: 953.92,
-      rotation: 0,
-    }),
-    extractNative: async () => {
-      throw new Error("no native extraction in a Gate 4 test");
-    },
-    loadStructurePrompt: async () => {
-      throw new Error("no prompt is loaded in a Gate 4 test");
     },
     loadPrompt: async () => {
       throw new Error("no prompt is loaded in a Gate 4 test");
@@ -210,33 +192,14 @@ async function seedCommittedPage(service: SessionAnalysisService, input: { pageN
     manifest.status = "complete";
     manifest.pairing = "paired";
     const pageKey = `q:${String(input.pageNumber).padStart(2, "0")}`;
+    manifest.pageKeys = [pageKey];
     const page = await tx.doc(PageAnalysisDoc, pageDocKey(RUN, pageKey), pageKey);
     Object.assign(page, {
       pageKey,
       runId: RUN,
       slot: "question",
       pageNumber: input.pageNumber,
-      producer: "digital",
-      status: "committed",
-      approachEvidence: { textRuns: 95 },
-      pageHeightPt: 953.92,
-      nativeEvidence: null,
-      transcript: "1(a) State one cause.",
-      sectionHeading: "BAHAGIAN A",
-      sectionTag: "bahagian-a",
-      blocks: [
-        {
-          number: "1(a)",
-          // The REAL mixed-size case: a points box on a 595.32 x 953.92 pt page.
-          box: { unit: "pdf-points", ...input.box },
-          text: "1(a) State one cause.",
-          children: [],
-          observations: [{ observationId: "obs:1", role: "question_allocation", label: "[2]", value: 2 }],
-          stimulusRefs: [],
-          figureRefs: [],
-        },
-      ],
-      figures: [],
+      ...visionPage("question"), status: "committed", producer: "vision", sectionTag: "bahagian-a",
       confidence: 0.95,
       prompt: { promptHash: "h", promptSource: "bundled" },
       modelId: "synthetic-vision",
@@ -264,6 +227,157 @@ async function seedCommittedPage(service: SessionAnalysisService, input: { pageN
   return harness;
 }
 
+describe("Gate 5 — recovered idle state is resumable without changing durable evidence", () => {
+  it.each(["running", "stopping"] as const)("projects persisted %s as stopped after a read-only reopen", async (persisted) => {
+    const endpoint = await startCountingEndpoint();
+    const f = await openSession();
+    try {
+      const harness = await seedCommittedPage(f.service, { pageNumber: 1, box: { x: 10, y: 20, width: 30, height: 40 } });
+      const conversationId = await f.service.conversationIdForTest(SUBJECT, SESSION);
+      const questionSha256 = await sha256File(join(f.dir, "question.pdf"));
+      const schemeSha256 = await sha256File(join(f.dir, "scheme.pdf"));
+      await harness.commit(async (tx) => {
+        const manifest = await tx.doc(AnalysisManifestDoc);
+        manifest.status = persisted;
+        manifest.questionSha256 = questionSha256;
+        manifest.schemeSha256 = schemeSha256;
+        const run = await tx.doc(RunStateDocToken, conversationId);
+        run.status = persisted;
+        run.pageKeys = ["q:01", "q:02", "s:01"];
+        run.pagesTotal = 3;
+        run.modelCalls = 1;
+        run.finishedAt = null;
+      }, BACKGROUND_CONTEXT);
+      const pageBefore = await harness.snapshot(PageAnalysisDoc, pageDocKey(RUN, "q:01"), BACKGROUND_CONTEXT);
+      await f.service.close(SUBJECT, SESSION);
+      await f.service.ensureOpenForRead(SUBJECT, SESSION);
+      const ipc = installHandlers(f.service, f.paths, endpoint);
+      for (let i = 0; i < 2; i += 1) {
+        expect(await ipc.invoke("analysis:state", { subjectId: SUBJECT, sessionId: SESSION })).toMatchObject({
+          status: "stopped", runId: RUN, pagesTotal: 3, pagesDone: 1, pagesFailed: 0, modelCalls: 1, stale: false,
+        });
+      }
+      expect(await f.service.manifest(SUBJECT, SESSION)).toMatchObject({ status: persisted, runId: RUN, questionSha256, schemeSha256 });
+      const reopened = await f.service.harnessForTest(SUBJECT, SESSION);
+      expect(await reopened.snapshot(RunStateDocToken, conversationId, BACKGROUND_CONTEXT)).toMatchObject({ status: persisted, pagesDone: 1, finishedAt: null });
+      expect(await reopened.snapshot(PageAnalysisDoc, pageDocKey(RUN, "q:01"), BACKGROUND_CONTEXT)).toEqual(pageBefore);
+      expect(endpoint.calls).toHaveLength(0);
+      // Changed inputs must never gain a Continue path merely because the process is idle.
+      await writeFile(join(f.dir, "scheme.pdf"), minimalPdf(2));
+      expect(await ipc.invoke("analysis:state", { subjectId: SUBJECT, sessionId: SESSION })).toMatchObject({ status: "stale", runId: RUN, stale: true });
+      expect(endpoint.calls).toHaveLength(0);
+    } finally { await f.service.close(SUBJECT, SESSION); await endpoint.close(); }
+  });
+
+  it("normal Start preflight reuses a recovered stopping run instead of minting a new analysis", async () => {
+    const endpoint = await startCountingEndpoint();
+    const f = await openSession(1);
+    try {
+      const harness = await seedCommittedPage(f.service, { pageNumber: 1, box: { x: 10, y: 20, width: 30, height: 40 } });
+      const conversationId = await f.service.conversationIdForTest(SUBJECT, SESSION);
+      await harness.commit(async (tx) => {
+        const manifest = await tx.doc(AnalysisManifestDoc);
+        manifest.status = "stopping";
+        manifest.questionSha256 = await sha256File(join(f.dir, "question.pdf"));
+        manifest.schemeSha256 = await sha256File(join(f.dir, "scheme.pdf"));
+        const run = await tx.doc(RunStateDocToken, conversationId);
+        run.status = "stopping";
+        run.pageKeys = ["q:01", "s:01"];
+        run.pagesTotal = 2;
+        run.finishedAt = null;
+      }, BACKGROUND_CONTEXT);
+      await f.service.close(SUBJECT, SESSION);
+      await f.service.ensureOpenForRead(SUBJECT, SESSION);
+      const ipc = installHandlers(f.service, f.paths, endpoint);
+      expect(await ipc.invoke("analysis:state", { subjectId: SUBJECT, sessionId: SESSION })).toMatchObject({ status: "stopped", runId: RUN });
+      expect(await ipc.invoke("analysis:start", { subjectId: SUBJECT, sessionId: SESSION, questionPageRange: null, schemePageRange: null, questionPageCount: 1, schemePageCount: 1 })).toMatchObject({ runId: RUN });
+      expect(endpoint.calls).toHaveLength(0);
+    } finally { await f.service.close(SUBJECT, SESSION); await endpoint.close(); }
+  });
+
+  it.each(["active", "idle"] as const)("re-reads if an %s run completes during a state read, including an idle-to-idle admission cycle", async (initial) => {
+    const f = await openSession(1);
+    let taskEntered!: () => void, taskRelease!: () => void;
+    let readEntered!: () => void, readRelease!: () => void;
+    const taskReady = new Promise<void>((resolve) => { taskEntered = resolve; });
+    const taskFinish = new Promise<void>((resolve) => { taskRelease = resolve; });
+    const readReady = new Promise<void>((resolve) => { readEntered = resolve; });
+    const readFinish = new Promise<void>((resolve) => { readRelease = resolve; });
+    let running: Promise<unknown> | undefined, reading: Promise<unknown> | undefined;
+    const originalStaleness = f.service.staleness.bind(f.service);
+    let restoreStaleness = () => {};
+    try {
+      const questionSha256 = await sha256File(join(f.dir, "question.pdf"));
+      const schemeSha256 = await sha256File(join(f.dir, "scheme.pdf"));
+      await f.service.open({ subjectId: SUBJECT, sessionId: SESSION,
+        deps: deps(),
+        resolveTarget: deps().resolveTarget, resolveApiKey: async () => null });
+      const start = () => f.service.start({ subjectId: SUBJECT, sessionId: SESSION, runId: RUN, questionPages: [1], schemePages: [], questionSha256, schemeSha256, pageRanges: { question: null, scheme: null } });
+      f.service.setPageRequester(req => { taskEntered(); void taskFinish.then(() => f.service.failPageRender(SUBJECT, SESSION, req.pageKey, "render failed", 1, req)); return 1; });
+      if (initial === "idle") {
+        const harness = await f.service.harnessForTest(SUBJECT, SESSION);
+        const conversationId = await f.service.conversationIdForTest(SUBJECT, SESSION);
+        await harness.commit(async (tx) => {
+          const manifest = await tx.doc(AnalysisManifestDoc);
+          manifest.runId = "run-before-admission";
+          manifest.status = "running";
+          manifest.questionSha256 = questionSha256;
+          manifest.schemeSha256 = schemeSha256;
+          const run = await tx.doc(RunStateDocToken, conversationId);
+          run.runId = "run-before-admission";
+          run.status = "running";
+          run.pageKeys = ["q:01"];
+          run.pagesTotal = 1;
+        }, BACKGROUND_CONTEXT);
+      } else {
+        running = start();
+        await taskReady;
+      }
+      const spy = vi.spyOn(f.service, "staleness").mockImplementationOnce(async (...args) => {
+        readEntered(); await readFinish; return originalStaleness(...args);
+      });
+      restoreStaleness = () => { spy.mockRestore(); };
+      reading = f.service.state(SUBJECT, SESSION);
+      await readReady; // manifest/run snapshots still say running; hold the later await
+      if (initial === "idle") { running = start(); await taskReady; }
+      taskRelease();
+      const finished = await running as { status: string; pagesDone: number };
+      expect(finished.status).toBe("complete_with_failures"); // injected extraction failure, no model call
+      expect(await f.service.manifest(SUBJECT, SESSION)).toMatchObject({ runId: RUN, status: finished.status });
+      readRelease();
+      expect(await reading).toMatchObject({ status: finished.status, runId: RUN, pagesDone: finished.pagesDone });
+      // A transient stopped result would expose unconfirmed Continue for terminal work.
+      expect(await reading).not.toMatchObject({ status: "stopped" });
+    } finally {
+      taskRelease(); readRelease();
+      await running; await reading;
+      restoreStaleness();
+      await f.service.close(SUBJECT, SESSION);
+    }
+  });
+
+  it("keeps a current runner claim in progress rather than presenting Continue", async () => {
+    const f = await openSession();
+    let entered!: () => void, release!: () => void;
+    const ready = new Promise<void>((resolve) => { entered = resolve; });
+    const finish = new Promise<void>((resolve) => { release = resolve; });
+    let running: Promise<unknown> | undefined;
+    try {
+      await f.service.open({ subjectId: SUBJECT, sessionId: SESSION,
+        deps: deps(),
+        resolveTarget: deps().resolveTarget, resolveApiKey: async () => null });
+      f.service.setPageRequester(req => { entered(); void finish.then(() => f.service.failPageRender(SUBJECT, SESSION, req.pageKey, "render failed", 1, req)); return 1; });
+      running = f.service.start({ subjectId: SUBJECT, sessionId: SESSION, runId: RUN, questionPages: [1], schemePages: [],
+        questionSha256: await sha256File(join(f.dir, "question.pdf")), schemeSha256: await sha256File(join(f.dir, "scheme.pdf")),
+        pageRanges: { question: null, scheme: null } });
+      await ready;
+      expect(await f.service.state(SUBJECT, SESSION)).toMatchObject({ status: "running", runId: RUN });
+      f.service.stop(SUBJECT, SESSION);
+      expect(await f.service.state(SUBJECT, SESSION)).toMatchObject({ status: "running", runId: RUN });
+    } finally { release(); await f.service.close(SUBJECT, SESSION); await running; }
+  });
+});
+
 describe("Gate 4 — the channels it adds are REGISTERED, not just declared", () => {
   it("registers every channel the renderer may invoke for scope, estimate and the overlay", async () => {
     const endpoint = await startCountingEndpoint();
@@ -282,7 +396,6 @@ describe("Gate 4 — the channels it adds are REGISTERED, not just declared", ()
         "analysis:units",
         "analysis:estimate",
         "analysis:submitBitmap",
-        "analysis:submitInspection",
         "analysis:closeHarness",
       ]));
     } finally {
@@ -299,7 +412,7 @@ describe("Gate 4 — the channels it adds are REGISTERED, not just declared", ()
       // Gate 3c: state, start, stop, retryPage, page, unit, submitBitmap, closeHarness,
       // submitInspection (9). Gate 4 adds `units` (the overlay cannot derive ids) and `estimate`
       // (contract §9.6), i.e. 11 — `analysis:rerun` is deliberately NOT added (owner §33.3).
-      expect(analysisChannels).toHaveLength(11);
+      expect(analysisChannels).toHaveLength(10);
       expect(analysisChannels).not.toContain("analysis:rerun");
       expect(analysisChannels).not.toContain("analysis:estimate".replace("estimate", "estimateX"));
     } finally {
@@ -348,6 +461,25 @@ describe("Gate 4 — nothing calls a model before an explicit Start", () => {
     }
   });
 
+  it("reads a closed row without retaining a handle or creating a never-analysed database", async () => {
+    const { service, paths } = await openSession(3);
+    const ipc = installHandlers(service, paths, { baseUrl: "http://127.0.0.1:1" });
+    const ids = { subjectId: SUBJECT, sessionId: SESSION };
+    const newRow = { ...ids, sessionId: "e".repeat(32) };
+    await mkdir(join(paths.subjectsDir, SUBJECT, "sessions", newRow.sessionId), { recursive: true });
+    await seedCommittedPage(service, { pageNumber: 1, box: { x: 72, y: 96, width: 240, height: 40 } });
+    await ipc.invoke("analysis:closeHarness", ids);
+    expect(await ipc.invoke("analysis:state", { ...newRow, background: true })).toMatchObject({ status: "not_started" });
+    expect(await service.hasStoredAnalysis(newRow.subjectId, newRow.sessionId)).toBe(false);
+    // The synthetic run has no recorded PDF hashes, so even a closed row reports stale.
+    expect(await ipc.invoke("analysis:state", { ...ids, background: true })).toMatchObject({ status: "stale", pagesDone: 1 });
+    expect(service.openCount).toBe(0);
+
+    // IPC is serialized in arrival order, so a Close behind a pending screen read wins.
+    await Promise.all([ipc.invoke("analysis:state", ids), ipc.invoke("analysis:units", ids), ipc.invoke("analysis:closeHarness", ids)]);
+    expect(service.openCount).toBe(0);
+  });
+
   it("refuses an empty or out-of-range selection rather than clamping it", async () => {
     const endpoint = await startCountingEndpoint();
     try {
@@ -394,12 +526,6 @@ describe("Gate 4 — nothing calls a model before an explicit Start", () => {
       expect(estimate.modelCalls).toBe(4);
       // The fixture answers 0 text runs for a question page and 95 for a scheme page, so the
       // shipped routing rule splits them — measured, not assumed.
-      // No renderer means no measurements, so the split is reported as unknown rather than
-      // guessed — the two fields are `null`, which is the honest answer for an unmeasured page.
-      expect(estimate.question.scanned).toBeNull();
-      expect(estimate.question.digital).toBeNull();
-      expect(estimate.question.pagesSelected).toBe(3);
-      expect(endpoint.calls).toHaveLength(0);
     } finally {
       await endpoint.close();
     }

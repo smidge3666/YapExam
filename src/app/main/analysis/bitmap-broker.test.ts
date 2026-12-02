@@ -58,7 +58,6 @@ describe("the over-cap fallback keeps ONE outstanding request (review round 3, f
     pixelWidth: 1,
     pixelHeight: 1,
     longEdgePx,
-    textRuns: 0,
   });
 
   it("the FIRST over-cap render is refused but NOT terminal, and names the fallback size", async () => {
@@ -166,7 +165,6 @@ describe("a reply is bound to the renderer that was asked (review finding 5)", (
       pixelWidth: 1,
       pixelHeight: 1,
       longEdgePx: 1600,
-      textRuns: 0,
       senderId: 99, // a different webContents
     });
     expect(wrong).toMatchObject({ accepted: false });
@@ -181,7 +179,6 @@ describe("a reply is bound to the renderer that was asked (review finding 5)", (
       pixelWidth: 1,
       pixelHeight: 1,
       longEdgePx: 1600,
-      textRuns: 0,
       senderId: 42,
     });
     expect(right).toMatchObject({ accepted: true });
@@ -294,7 +291,6 @@ describe("shutdown cannot be slipped past by an in-flight validation (review rou
       pixelWidth: 1,
       pixelHeight: 1,
       longEdgePx: 1600,
-      textRuns: 0,
     });
     expect(late.accepted).toBe(false);
   });
@@ -319,7 +315,6 @@ describe("shutdown cannot be slipped past by an in-flight validation (review rou
       pixelWidth: 1,
       pixelHeight: 1,
       longEdgePx: 1600,
-      textRuns: 0,
     });
     expect(accepted.accepted).toBe(true);
     await expect(pending).resolves.toMatchObject({ pageKey: "s:01" });
@@ -340,7 +335,6 @@ describe("shutdown cannot be slipped past by an in-flight validation (review rou
       pixelWidth: 1,
       pixelHeight: 1,
       longEdgePx: 1600,
-      textRuns: 0,
     });
     expect(accepted.accepted).toBe(true);
     await pending;

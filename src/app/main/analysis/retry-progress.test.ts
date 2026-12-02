@@ -1,3 +1,4 @@
+import { visionPage } from "../test-support/vision-page.js";
 /**
  * Whole-run progress across a single-page repair (review round 2, finding 1).
  *
@@ -26,35 +27,16 @@ import { AnalysisRunner } from "./analysis-runner.js";
 import { BitmapBroker } from "./bitmap-broker.js";
 import { createFakeModelCaller } from "./page-model-caller.js";
 import { __clearPageTaskDepsForTest } from "./analysis-host.js";
-import { __resetInvocationCachesForTest, type PageTaskDeps } from "./page-task.js";
+import { type PageTaskDeps } from "./page-task.js";
 import { attemptDocKey, pageDocKey } from "./run-manifest.js";
 import { trackTempDir } from "../test-support/temp-dirs.js";
 
 const ctx: Context = BACKGROUND_CONTEXT;
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 7, 7, 7, 7]);
 
-function reply(): string {
-  return JSON.stringify({
-    sectionHeading: "BAHAGIAN A",
-    confidence: 0.9,
-    transcript: "1(a) <b>term</b>",
-    blocks: [
-      {
-        number: "1(a)",
-        box: { x: 0.1, y: 0.1, width: 0.4, height: 0.1 },
-        children: [],
-        stimulusRefs: [],
-        figureRefs: [],
-        marks: { observations: [{ role: "maximum", label: "[2 markah]", value: 2 }] },
-      },
-    ],
-    figures: [],
-  });
-}
 
 async function openRun(options: { readonly failing: () => Set<string> }) {
   const dir = await trackTempDir("spm-3bi-retry-");
-  __resetInvocationCachesForTest();
   __clearPageTaskDepsForTest();
 
   const registry = AnalysisRunner.registry();
@@ -81,22 +63,7 @@ async function openRun(options: { readonly failing: () => Set<string> }) {
       backoffBaseMs: 1,
       backoffMaxMs: 2,
       lowConfidenceThreshold: ANALYSIS_CONFIG.lowConfidenceThreshold,
-      digitalTextRunMin: ANALYSIS_CONFIG.digitalTextRunMin,
-      structureCallMaxItems: ANALYSIS_CONFIG.structureCallMaxItems,
-        nativeMarkLabelMaxChars: ANALYSIS_CONFIG.nativeMarkLabelMaxChars,
     },
-    producers: { vision: true, digital: false },
-    extractNative: async () => {
-      throw new Error("this fixture answers vision pages only");
-    },
-    loadStructurePrompt: async () => ({
-      role: "structure",
-      text: "synthetic",
-      promptHash: "e".repeat(64),
-      source: "bundled",
-      path: "/synthetic/structure.md",
-    }),
-    releaseBitmap: async () => {},
     loadPrompt: async () => ({
       role: "vision",
       text: "synthetic",
@@ -121,17 +88,10 @@ async function openRun(options: { readonly failing: () => Set<string> }) {
       maxOutputTokens: 1,
       temperature: null,
     }),
-    caller: createFakeModelCaller(() => {
+    caller: createFakeModelCaller((input) => {
       calls.push(currentPage);
       if (options.failing().has(currentPage)) return { text: "" };
-      return { text: reply() };
-    }),
-    inspectPage: async ({ slot, pageNumber }) => ({
-      pageKey: `${slot === "question" ? "q" : "s"}:${String(pageNumber).padStart(2, "0")}`,
-      textRuns: 95,
-      widthPt: 595.32,
-      heightPt: 953.92,
-      rotation: 0,
+      return { text: JSON.stringify(visionPage(input.slot)) };
     }),
     requestBitmap: async (request) => {
       currentPage = request.pageKey;
@@ -145,7 +105,6 @@ async function openRun(options: { readonly failing: () => Set<string> }) {
           pixelWidth: 10,
           pixelHeight: 10,
           longEdgePx: request.longEdgePx,
-          textRuns: 0,
         });
       })();
       return broker.request(request);

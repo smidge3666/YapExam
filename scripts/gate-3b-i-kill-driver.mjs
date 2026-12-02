@@ -10,6 +10,7 @@
 // Usage:
 //   node scripts/gate-3b-i-kill-driver.mjs mid-call --pages 1-10
 //   node scripts/gate-3b-i-kill-driver.mjs between-pages --pages 1-10
+//   node scripts/gate-3b-i-kill-driver.mjs --offline-lifecycle  # includes UI Stop/Resume and teardown
 //
 // `mid-call`       the server CONFIRMS receipt of the next request and withholds the reply, so
 //                  the kill lands inside a real model call; that page may be re-paid once.
@@ -19,8 +20,10 @@
 // Requires `npm run build` first (it loads out/main/index.mjs) and `npm run fixtures` for the
 // synthetic PDFs.
 
+import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtemp, mkdir, writeFile, copyFile, readFile, rm } from "node:fs/promises";
+import { once } from "node:events";
+import { access, mkdtemp, mkdir, writeFile, copyFile, readFile, readdir, readlink, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer as createNet } from "node:net";
@@ -29,7 +32,9 @@ import { createHash } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const mode = process.argv[2] === "between-pages" ? "between-pages" : "mid-call";
-const rangeArg = process.argv[process.argv.indexOf("--pages") + 1] ?? "1-8";
+const offlineLifecycle = process.argv.includes("--offline-lifecycle");
+const rangeIndex = process.argv.indexOf("--pages");
+const rangeArg = rangeIndex === -1 ? "1-8" : process.argv[rangeIndex + 1] ?? "1-8";
 const pageRange = rangeArg;
 // "1-8" selects 8 pages; a single number selects one.
 const pages = (() => {
@@ -39,23 +44,6 @@ const pages = (() => {
   return Array.from({ length: end - start + 1 }, (_v, i) => start + i);
 })();
 const PAGE_COUNT = 40;
-
-const REPLY = JSON.stringify({
-  sectionHeading: "BAHAGIAN A",
-  confidence: 0.93,
-  transcript: "1(a) <b>dua</b> jenis sel.",
-  blocks: [
-    {
-      number: "1(a)",
-      box: { x: 0.1, y: 0.1, width: 0.5, height: 0.1 },
-      children: [],
-      stimulusRefs: [],
-      figureRefs: [],
-      marks: { observations: [{ role: "maximum", label: "[2 markah]", value: 2 }] },
-    },
-  ],
-  figures: [],
-});
 
 const freePort = () =>
   new Promise((resolve) => {
@@ -128,13 +116,23 @@ const modelServer = createHttp((req, res) => {
       console.error(`DBG call ${received} digest=${pageDigest} b64len=${base64.length}`);
     }
     const base = { id: "c", object: "chat.completion.chunk", created: 1, model: "fake-vision" };
+    const { slot } = JSON.parse(promptText);
+    const question = slot === "question";
+    const answer = JSON.stringify({
+      pageKind: slot, confidence: 0.93, openUnitAtPageEnd: "1(a)", figures: [],
+      sectionHeading: offlineLifecycle ? ["Part I", "Part II", null][received-1] ?? null : "Section A",
+      units: [{ unitId: "1(a)", isContinuation: false, questionText: question ? "State two." : null,
+        box: question ? [0.1,0.1,0.5,0.1] : null, questionMarks: question ? 2 : null,
+        schemeMaxMarks: question ? null : offlineLifecycle ? 3 : 2, trailingParentTotal: null, scoringRule: question ? "unknown" : "sum_all",
+        selectionInstruction: null, criteria: question ? [] : [{id:"C1",text:"<b>two</b>",marks:2}],figureRefs:[] }]
+    });
     const respond = () => {
       res.writeHead(200, { "content-type": "text/event-stream" });
-      res.write(`data: ${JSON.stringify({ ...base, choices: [{ index: 0, delta: { role: "assistant", content: REPLY }, finish_reason: null }] })}\n\n`);
+      res.write(`data: ${JSON.stringify({ ...base, choices: [{ index: 0, delta: { role: "assistant", content: answer }, finish_reason: null }] })}\n\n`);
       res.write(`data: ${JSON.stringify({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 900, completion_tokens: 60, total_tokens: 960 } })}\n\n`);
       res.end("data: [DONE]\n\n");
     };
-    if (withhold && mode === "mid-call") {
+    if (withhold && (mode === "mid-call" || offlineLifecycle)) {
       // CONFIRMED received, reply withheld: the kill genuinely lands inside the call.
       held.push(respond);
       return;
@@ -147,6 +145,7 @@ const modelPort = modelServer.address().port;
 
 const SUBJECT = "a".repeat(32);
 const SESSION = "b".repeat(32);
+const OTHER_SESSION = "d".repeat(32);
 const userData = await mkdtemp(join(tmpdir(), "spm-3bi-killdriver-"));
 
 async function seed() {
@@ -173,8 +172,16 @@ async function seed() {
   const hashOf = async (name) => createHash("sha256").update(await readFile(join(dir, name))).digest("hex");
   await writeFile(
     join(dir, "session.json"),
-    JSON.stringify({ version: 1, id: SESSION, subjectId: SUBJECT, name: "Kill driver", createdAt: new Date().toISOString(), questionPdf: { fileName: "question.pdf", bytes: 1, sha256: await hashOf("question.pdf") }, schemePdf: { fileName: "scheme.pdf", bytes: 1, sha256: await hashOf("scheme.pdf") }, pairing: "unknown", pairingNote: null }),
+    JSON.stringify({ version: 1, id: SESSION, subjectId: SUBJECT, name: offlineLifecycle ? "Gate 5 lifecycle" : "Kill driver", createdAt: new Date().toISOString(), questionPdf: { fileName: "question.pdf", bytes: 1, sha256: await hashOf("question.pdf") }, schemePdf: { fileName: "scheme.pdf", bytes: 1, sha256: await hashOf("scheme.pdf") }, pairing: "unknown", pairingNote: null, ...(offlineLifecycle ? { pageRanges: { question: "2-3", scheme: "2" } } : {}) }),
   );
+  if (offlineLifecycle) {
+    const other = join(dir, "..", OTHER_SESSION);
+    await mkdir(other, { recursive: true });
+    for (const slot of ["question", "scheme"]) await writeFile(join(other, `${slot}.pdf`), await readFile(join(dir, `${slot}.pdf`)));
+    const data = JSON.parse(await readFile(join(dir, "session.json"), "utf8"));
+    await writeFile(join(other, "session.json"), JSON.stringify({ ...data, id: OTHER_SESSION, name: "Switch target" }));
+    return; // Assert the real app starts with no provider first.
+  }
   await writeFile(
     join(userData, "providers.json"),
     JSON.stringify({ version: 1, providers: [{ id: "c".repeat(32), label: "loopback", baseUrl: `http://127.0.0.1:${modelPort}/v1`, hasKey: true, manualModelIds: [], thinkingLevelMap: {}, models: [{ id: "fake-vision", ownedBy: null, contextLength: 128000, inputModalities: ["text", "image"], reportedThinkingLevelMap: null }], modelConfigs: [], createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), lastDiscovery: null }] }),
@@ -285,7 +292,8 @@ async function launch() {
   };
   await send("Runtime.enable");
   await sleep(1500);
-  return { child, evaluate, close: () => ws.close() };
+  const workers = async () => (await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json()).filter((target) => target.type === "worker").length;
+  return { child, evaluate, send, workers, close: () => ws.close() };
 }
 
 const stateExpr = `window.harness["analysis:state"]({ subjectId: "${SUBJECT}", sessionId: "${SESSION}" })`;
@@ -295,8 +303,239 @@ const startExpr = `window.harness["analysis:start"]({ subjectId: "${SUBJECT}", s
 const TOTAL_PAGES = pages.length * 2;
 const checkUnits = process.argv.includes("--check-units");
 
+async function checkOfflineLifecycle(app) {
+  const ids = { subjectId: SUBJECT, sessionId: SESSION };
+  const invoke = (channel, input) => app.evaluate(`window.harness[${JSON.stringify(channel)}](${JSON.stringify(input)})`);
+  const expectOk = async (channel, input) => {
+    const result = await invoke(channel, input);
+    assert.equal(result?.ok, true, `${channel}: ${result?.error?.message ?? "no result"}`);
+    return result.value;
+  };
+  const until = async (test, name, ms = 15_000) => {
+    const timeout = performance.now() + ms;
+    do {
+      const value = await test();
+      if (value) return value;
+      await sleep(30);
+    } while (performance.now() < timeout);
+    throw new Error(`Timed out waiting for ${name}`);
+  };
+  const click = (selector, label) => app.evaluate(`(() => {
+    const button = [...document.querySelectorAll(${JSON.stringify(selector)})].find(b => !b.disabled && b.textContent.trim() === ${JSON.stringify(label)});
+    if (!button) return false;
+    button.click();
+    return true;
+  })()`);
+  // Session-entry text includes date/subject; scope by the seeded title instead.
+  const openSession = (title = "Gate 5 lifecycle") => app.evaluate(`(() => {
+    const entry = [...document.querySelectorAll('.session-entry')].find(b => b.querySelector('.session-entry-name')?.textContent === ${JSON.stringify(title)});
+    if (!entry) return false;
+    entry.click();
+    return true;
+  })()`);
+  const runInput = { ...ids, questionPageRange: "2-3", schemePageRange: "2", questionPageCount: PAGE_COUNT, schemePageCount: PAGE_COUNT };
+  const state = () => expectOk("analysis:state", ids);
+  const pageValue = async (pageKey) => expectOk("analysis:page", { ...ids, pageKey });
+  const folder = join(userData, "subjects", SUBJECT, "sessions", SESSION);
+  const fileExists = (path) => access(path).then(() => true, () => false);
+  const sqliteHandles = async () => {
+    const dir = `/proc/${app.child.pid}/fd`;
+    const links = await Promise.all((await readdir(dir)).map((fd) => readlink(join(dir, fd)).catch(() => "")));
+    return links.filter((target) => target.startsWith(`${folder}/analysis-v5.sqlite`)).length;
+  };
+  const rendererSnapshot = async () => ({
+    ...(await app.evaluate(`({ viewers: document.querySelectorAll('.pdf-viewer').length, boxes: document.querySelectorAll('.pdf-overlay-box').length })`)),
+    heap: (await app.send("Runtime.getHeapUsage")).usedSize,
+    workers: await app.workers(),
+    sqliteHandles: await sqliteHandles(),
+  });
+  const bootstrap = await expectOk("app:bootstrap");
+  assert.equal(bootstrap.providers.length, 0);
+  await until(() => app.evaluate(`document.querySelectorAll('.session-status-action.red').length === 2`), "background rows loaded");
+  assert.equal(await fileExists(join(folder, "analysis-v5.sqlite")), false, "explorer rows don't create a database");
+  const subject = await expectOk("subject:create", { name: "No-provider CRUD", settings: { medium: "BM", schemaId: null } });
+  await expectOk("subject:rename", { subjectId: subject.id, name: "Renamed offline" });
+  await expectOk("subject:delete", { subjectId: subject.id });
+  await until(openSession, "seeded session");
+  await until(() => app.evaluate(`Boolean(document.querySelector('.pdf-page canvas'))`), "local viewer");
+  const noProvider = await invoke("analysis:start", runInput);
+  assert.equal(noProvider.ok, false);
+  assert.match(noProvider.error.message, /provider/i);
+  assert.equal(received, 0);
+  await until(() => click(".page-bar button", "Close"), "close no-provider session");
+  await until(() => app.evaluate(`!document.querySelector('.question-paper-page')`), "no-provider session closed");
+  console.log("PASS no-provider subject create/rename/delete, seeded PDF viewer, and Start refusal; zero calls");
+
+  const provider = await expectOk("provider:save", { id: null, label: "Gate 5 loopback", baseUrl: `http://127.0.0.1:${modelPort}/v1`, apiKey: "sk-offline-test-only", thinkingLevelMap: {}, manualModelIds: [], modelConfigs: [] });
+  const schemaId = "gate-five-nonspm";
+  const schemaText = (first) => `---\nschema_id: ${schemaId}\ndisplay_name: Parts test\nsections:\n  - id: ${first}\n    heading_pattern: Part I\n  - id: second\n    heading_pattern: Part II\n---\n# Parts test\n`;
+  await expectOk("schema:write", { id: schemaId, text: schemaText("first") });
+  await expectOk("subject:updateSettings", { subjectId: SUBJECT, settings: { medium: "BM", schemaId, customModels: [], roleOverrides: { vision: { model: { providerId: provider.id, modelId: "fake-vision" }, thinking: { kind: "preset", level: "off" }, temperature: null, maxOutputTokens: null } } } });
+  await until(openSession, "reopen with explicit loopback provider");
+  await until(() => app.evaluate(`Boolean(document.querySelector('.analysis-panel .analysis-estimate'))`), "local estimate");
+  await until(() => click(".analysis-actions button", "Start analysis"), "Analyze control");
+  withhold = true;
+  await until(() => click('[role="dialog"] button', "Start analysis"), "confirmation Start");
+  try {
+    await until(() => held.length === 1, "held first request");
+  } catch (error) {
+    console.log("test start alert: " + await app.evaluate(`document.querySelector('.banner.error')?.textContent ?? ''`));
+    throw error;
+  }
+  await until(() => click(".analysis-actions button", "Stop"), "Stop control");
+  await until(async () => (await readFile(join(userData, "logs", "main.log"), "utf8")).includes('"scope":"analysis.run.stop"'), "Stop reached main");
+  withhold = false;
+  held.shift()();
+  const stopped = await until(async () => { const s = await state(); return s.status === "stopped" && s; }, "stopped run");
+  assert.equal(stopped.pagesDone, 1);
+  assert.equal(received, 1);
+  await until(() => click(".analysis-actions button", "Continue analysis"), "Resume control");
+  const done = await until(async () => { const s = await state(); return s.status === "complete" && s; }, "completed run");
+  assert.equal(done.runId, stopped.runId);
+  assert.equal(done.pagesDone, 3);
+  assert.equal(received, 3);
+  assert.equal(new Set(callsByPage.map((entry) => entry.pageDigest)).size, 3);
+  console.log("PASS UI Stop during first call, resumed same run, 1 + 2 distinct sends for 3 selected pages");
+  const fragments = await until(() => app.evaluate(`(() => {
+    const boxes = [...document.querySelectorAll('.pdf-overlay-box')];
+    if (boxes.length !== 2 || !boxes.every(box => box.querySelector('.pdf-overlay-warning'))) return null;
+    return boxes.map(box => ({page: box.dataset.page, unitId: box.dataset.unitId, title: box.title}));
+  })()`), "both committed fragments with warnings");
+  assert.deepEqual(fragments.map(box => [box.page, box.unitId]), [["2", "1(a)"], ["3", "1(a)"]]);
+  assert.ok(fragments.every(box => box.title.includes("Question: 2 marks · Scheme: 3 marks")));
+  await app.evaluate(`document.querySelector('.pdf-overlay-box').click()`);
+  await until(() => app.evaluate(`document.querySelectorAll('.pdf-overlay-box[aria-pressed="true"]').length === 2`), "all fragments highlight as one unit");
+  const page2 = '.pdf-pane:not(.scheme-pane) .pdf-page[data-page="2"]';
+  await app.evaluate(`document.querySelector(${JSON.stringify(page2)}).scrollIntoView()`);
+  await until(() => app.evaluate(`Boolean(document.querySelector(${JSON.stringify(`${page2} canvas`)}))`), "page 2 canvas before release");
+  const widthBeforeZoom = await app.evaluate(`document.querySelector(${JSON.stringify(page2)}).getBoundingClientRect().width`);
+  await app.evaluate(`(() => {
+    const page = document.querySelector(${JSON.stringify(page2)});
+    page.querySelector('.pdf-overlay-box').dataset.releaseCheck = 'same-node';
+    document.querySelector('.pdf-pane:not(.scheme-pane) .pdf-page[data-page="40"]').scrollIntoView();
+  })()`);
+  await until(() => app.evaluate(`!document.querySelector(${JSON.stringify(`${page2} canvas`)})`), "page 2 canvas released");
+  assert.equal(await app.evaluate(`(() => {
+    const page = document.querySelector(${JSON.stringify(page2)});
+    return Boolean(page.querySelector('.pdf-page-inner + .pdf-overlay-layer [data-release-check="same-node"]'));
+  })()`), true, "releasing the canvas must keep the overlay sibling and its existing child");
+  await app.evaluate(`(() => {
+    const zoom = document.querySelector('.pdf-pane:not(.scheme-pane) .pdf-toolbar select');
+    zoom.value = '1.5';
+    zoom.dispatchEvent(new Event('change', { bubbles: true }));
+    document.querySelector(${JSON.stringify(page2)}).scrollIntoView();
+  })()`);
+  await until(() => app.evaluate(`(() => {
+    const canvas = document.querySelector(${JSON.stringify(`${page2} canvas`)});
+    return canvas && canvas.getBoundingClientRect().width > ${widthBeforeZoom};
+  })()`), "page 2 canvas rendered again at larger zoom");
+  const geometry = await app.evaluate(`(() => {
+    const page = document.querySelector(${JSON.stringify(page2)});
+    const c = page.querySelector('canvas').getBoundingClientRect();
+    const b = page.querySelector('.pdf-overlay-box').getBoundingClientRect();
+    return [b.left - c.left - c.width * .1, b.top - c.top - c.height * .1, b.width - c.width * .5, b.height - c.height * .1];
+  })()`);
+  assert.ok(geometry.every(error => Math.abs(error) < 0.05), JSON.stringify(geometry));
+  console.log("PASS two question fragments, mark drift tooltip, shared selection, sibling survives release and placement matches rendered canvas");
+  const pageKeys = ["q:02", "q:03", "s:02"];
+  const tags = async () => Promise.all(pageKeys.map(async (key) => (await pageValue(key))?.sectionTag));
+  assert.deepEqual(await tags(), ["first", "second", "unspecified"]);
+  assert.equal(await pageValue("q:01"), null);
+  assert.equal(await pageValue("s:01"), null);
+  await expectOk("schema:write", { id: schemaId, text: schemaText("retagged") });
+  assert.deepEqual(await tags(), ["retagged", "second", "unspecified"]);
+  assert.equal(received, 3);
+  console.log("PASS independent Part I / Part II / absent tags, selection excludes q:01 and s:01, re-tag without new calls");
+
+  await until(() => app.evaluate(`(() => { const toggle = document.querySelector('[aria-label="Show sidebar"]'); if (!toggle) return false; toggle.click(); return true; })()`), "expand sidebar");
+  await until(() => openSession("Switch target"), "switch to other session");
+  await until(() => app.evaluate(`document.querySelector('.page-bar h1')?.textContent === 'Switch target'`), "second session shown");
+  await until(async () => (await sqliteHandles()) === 0, "old SQLite handle released on switch");
+  assert.equal(await app.evaluate(`document.querySelectorAll('.pdf-overlay-box').length`), 0, "old run must not paint on switched document");
+  await until(openSession, "switch back to analysed session");
+  await until(() => app.evaluate(`Boolean(document.querySelector('.pdf-overlay-box'))`), "durable overlay after switch back");
+  await until(() => app.evaluate(`(() => { const toggle = document.querySelector('[aria-label="Show sidebar"]'); if (!toggle) return false; toggle.click(); return true; })()`), "expand sidebar before Settings");
+  await until(() => app.evaluate(`(() => { const settings = document.querySelector('.sidebar-footer button[title="Settings"]'); if (!settings) return false; settings.click(); return true; })()`), "leave to Settings");
+  await until(() => app.evaluate(`document.querySelector('.page-bar h1')?.textContent === 'Settings'`), "settings shown");
+  await until(async () => (await sqliteHandles()) === 0, "old SQLite handle released in Settings");
+  assert.equal(received, 3, "switching never resumes or starts a run");
+  console.log("PASS switching and leaving for Settings close old handles and preserve analysis, with no sends");
+
+  await until(openSession, "reopen analysed session");
+  await until(() => app.evaluate(`Boolean(document.querySelector('.pdf-overlay-box'))`), "durable overlay before ordinary Close");
+  await until(() => click(".page-bar button", "Close"), "close analysed session");
+  await until(() => app.evaluate(`!document.querySelector('.question-paper-page')`), "analysed session closed");
+  await until(async () => (await sqliteHandles()) === 0, "explorer status read released its borrowed handle");
+  await until(async () => (await app.workers()) === 0, "worker quiescence after Close");
+  await app.send("HeapProfiler.collectGarbage");
+  const baseline = await rendererSnapshot();
+  const cycles = [];
+  for (let index = 1; index <= 20; index += 1) {
+    await until(openSession, `cycle ${index} open`);
+    await until(() => app.evaluate(`Boolean(document.querySelector('.pdf-overlay-box'))`), "real committed overlay box");
+    await until(() => click(".pdf-toolbar button", "Open marking scheme"), "marking scheme toggle");
+    await until(() => app.evaluate(`Boolean(document.querySelector('.scheme-pane canvas'))`), "scheme canvas");
+    const opened = await rendererSnapshot();
+    await until(() => click(".page-bar button", "Close"), `cycle ${index} close`);
+    await until(() => app.evaluate(`!document.querySelector('.pdf-viewer')`), "viewer unmounted");
+    await until(async () => (await sqliteHandles()) === 0 && (await app.workers()) === 0, "handles released after Close");
+    cycles.push({ index, opened, closed: await rendererSnapshot() });
+  }
+  const workerWaitStarted = performance.now();
+  // Report a residual even if the estimate worker exceeds the bounded drain;
+  // still run the independent remove and analysed-session deletion checks.
+  await until(async () => (await app.workers()) === 0, "worker quiescence", 2_000).catch(() => {});
+  const workerWaitMs = Math.round(performance.now() - workerWaitStarted);
+  await app.send("HeapProfiler.collectGarbage");
+  const final = await rendererSnapshot();
+  console.log("LIFECYCLE " + JSON.stringify({ baseline, cycles, final, workerWaitMs }));
+  assert.ok(cycles.every(({ opened, closed }) => opened.boxes > 0 && opened.viewers === 2 && opened.sqliteHandles > 0 && closed.boxes === 0 && closed.viewers === 0 && closed.sqliteHandles === 0 && closed.workers === 0));
+  console.log("PASS 20/20 analysed-session Close cycles release SQLite, PDF workers and overlay DOM");
+  assert.equal(received, 3);
+
+  await until(openSession, "reopen before removal");
+  await until(() => app.evaluate(`Boolean(document.querySelector('.pdf-overlay-box'))`), "overlay before removal");
+  assert.equal(await app.evaluate(`[...document.querySelectorAll('.analysis-slot button')].find(b => /^Remove:.*scheme/i.test(b.getAttribute('aria-label') ?? '')).click(); true`), true);
+  const stale = await until(async () => { const s = await state(); return s.status === "stale" && s; }, "stale status after slot removal");
+  assert.equal(stale.runId, done.runId);
+  assert.equal(await fileExists(join(folder, "scheme.pdf")), false);
+  assert.equal((await pageValue("q:02"))?.runId, done.runId);
+  await until(() => app.evaluate(`!document.querySelector('.pdf-overlay-box')`), "stale overlay hidden");
+  await until(() => app.evaluate(`document.querySelector('.session-row.selected .session-status-action.red')?.getAttribute('aria-label')?.includes('Analysis out of date')`), "stale explorer action");
+  await until(() => click(".page-bar button", "Delete session"), "Delete analysed session");
+  await until(async () => !await fileExists(folder), "session folder removed");
+  assert.equal(await sqliteHandles(), 0);
+  assert.equal(received, 3);
+  console.log("PASS scheme removal makes session stale, preserves committed evidence, hides overlay; analysed-session delete releases SQLite handles");
+
+  // An active provider response must settle before Close completes; the next page must not send.
+  await until(() => openSession("Switch target"), "open active-close fixture");
+  await until(() => app.evaluate(`Boolean(document.querySelector('.analysis-estimate'))`), "estimate for active-close fixture");
+  await until(() => click(".analysis-actions button", "Start analysis"), "active-close Analyze");
+  withhold = true;
+  await until(() => click('[role="dialog"] button', "Start analysis"), "active-close confirmation");
+  await until(() => held.length === 1, "first live request held for Close");
+  const mainLog = join(userData, "logs", "main.log");
+  const beforeClose = (await readFile(mainLog, "utf8")).length;
+  await until(() => click(".page-bar button", "Close"), "Close during held request");
+  await until(async () => (await readFile(mainLog, "utf8")).slice(beforeClose).includes('"scope":"analysis.harness.stopping"'), "main began Close and asked the runner to stop");
+  assert.equal(await app.evaluate(`Array.from(document.querySelectorAll('.page-bar button')).some(b => b.textContent.trim() === 'Close' && b.disabled)`), true);
+  withhold = false;
+  held.shift()();
+  await until(() => app.evaluate(`!document.querySelector('.question-paper-page')`), "closed after response settles");
+  const activeState = await expectOk("analysis:state", { subjectId: SUBJECT, sessionId: OTHER_SESSION, background: true });
+  assert.deepEqual([activeState.status, activeState.pagesDone, received], ["stopped", 1, 4]);
+  console.log("PASS Close during a held call waits for its commit, stops the run, and sends no next page");
+  assert.deepEqual({ workers: final.workers, sqliteHandles: final.sqliteHandles }, { workers: 0, sqliteHandles: 0 }, "live handles after normal Close");
+}
+
+let lifecycleApp;
 try {
   await seed();
+  if (offlineLifecycle) {
+    lifecycleApp = await launch();
+    await checkOfflineLifecycle(lifecycleApp);
+  } else {
 
   // ---- process 1: run, then kill at the chosen point ----------------------
   const first = await launch();
@@ -390,14 +629,14 @@ try {
     const invalid = await unit("");
     const { events, removed } = await second.evaluate(`({events: window.gate3cEvents, removed: window.gate3cRemoved})`);
     if (!found?.ok || found.value?.unitId !== "1(a)" || found.value.runId !== resume?.value?.runId ||
-      found.value.fragments.length !== pages.length || found.value.marks.length !== 1 ||
+      found.value.fragments.length !== pages.length || found.value.schemeMaxMarks !== 2 ||
       missing?.ok !== true || missing.value !== null || invalid?.ok !== false || invalid.error?.code !== "E_INVALID") {
       throw new Error("Gate 3c unit IPC did not return the expected current, absent and invalid results");
     }
     if (removed !== 0 || !events.some((event) => event.currentPageKey !== null) || events.at(-1)?.status !== "complete" ||
       events.some((event, i) => event.runId !== resume?.value?.runId || event.sessionId !== SESSION || event.subjectId !== SUBJECT ||
         (i > 0 && event.seq <= events[i - 1].seq))) throw new Error("Gate 3c progress or unsubscribe failed");
-    console.log(`Gate 3c: ${found.value.fragments.length} fragments, ${found.value.marks.length} mark, ${events.length} scoped progress events, ${removed} after unsubscribe; absent/invalid reads passed`);
+    console.log(`Gate 3c: ${found.value.fragments.length} fragments, cap ${found.value.schemeMaxMarks}, ${events.length} scoped progress events, ${removed} after unsubscribe; absent/invalid reads passed`);
   }
   const newCalls = received - atReopen;
   second.child.kill("SIGKILL");
@@ -493,7 +732,14 @@ try {
   if (failures.length > 0) {
     throw new Error(`kill driver expectations failed:\n  - ${failures.join("\n  - ")}`);
   }
+  }
 } finally {
+  if (lifecycleApp) {
+    const exited = once(lifecycleApp.child, "exit");
+    lifecycleApp.child.kill("SIGKILL");
+    lifecycleApp.close();
+    await exited;
+  }
   modelServer.close();
-  await rm(userData, { recursive: true, force: true });
+  await rm(userData, { recursive: true, force: true, maxRetries: 8, retryDelay: 120 });
 }

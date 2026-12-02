@@ -11,7 +11,7 @@
  * started a run would be a second, unconfirmed path to spending money.
  */
 
-import type { AnalysisStatus } from "@shared/analysis.js";
+import type { DriftFlag } from "@shared/pairing.js";
 import type { AppStrings } from "../i18n.js";
 import { APP_STRINGS, currentAppLanguage } from "../i18n.js";
 
@@ -40,7 +40,7 @@ export interface StatusPresentation {
  * than inventing a second status vocabulary keeps one ladder (contract §10.1).
  */
 export function presentStatus(input: {
-  readonly status: AnalysisStatus | null;
+  readonly status: string | null;
   readonly pagesFailed: number;
   readonly pagesDone: number;
   readonly strings?: AppStrings;
@@ -83,10 +83,26 @@ export function presentStatus(input: {
 export function overlayBoxLabel(input: {
   readonly unitId: string;
   readonly marks: number | null;
-  readonly unresolved: boolean;
   readonly strings?: AppStrings;
 }): string {
   const s: AppStrings = input.strings ?? APP_STRINGS[currentAppLanguage()];
-  const number = input.unresolved ? `${input.unitId} (${s["overlay.unresolvedIdentity"]})` : input.unitId;
+  const number = input.unitId;
   return input.marks === null ? s["overlay.questionBoxNoMarks"](number) : s["overlay.questionBox"](number, String(input.marks));
+}
+
+/** One accessible tooltip, even when more than one discrepancy was recorded. */
+export function overlayDriftTooltip({ drift, questionMarks, schemeMaxMarks }: {
+  readonly drift: readonly DriftFlag[];
+  readonly questionMarks: number | null;
+  readonly schemeMaxMarks: number | null;
+}, s: AppStrings): string | null {
+  const messages: Record<DriftFlag, string> = {
+    mark_mismatch: questionMarks !== null && schemeMaxMarks !== null
+      ? s["overlay.markMismatch"](questionMarks, schemeMaxMarks)
+      : s["overlay.markMismatchUnknown"],
+    question_only: s["overlay.questionOnly"],
+    scheme_only: s["overlay.schemeOnly"],
+    section_mismatch: s["overlay.sectionMismatch"],
+  };
+  return drift.length ? drift.map((flag) => messages[flag]).join("; ") : null;
 }

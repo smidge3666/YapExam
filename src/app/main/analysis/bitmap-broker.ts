@@ -25,9 +25,7 @@ export type BitmapRejectionCode =
   | "unknown_page"
   | "page_out_of_range"
   | "busy"
-  | "duplicate"
-  /** The page was routed to the digital path; its image is not used (§4.1). */
-  | "digital_page";
+  | "duplicate";
 
 export type BitmapAcceptance =
   | { readonly accepted: true; readonly pageKey: string; readonly bytes: number }
@@ -61,16 +59,6 @@ export interface PageBitmap {
   readonly pixelWidth: number;
   readonly pixelHeight: number;
   readonly longEdgePx: number;
-  /** `showText` operators on this page, supplied by the same renderer pass. */
-  readonly textRuns: number;
-  /**
-   * The page's own height in PDF points.
-   *
-   * Supplied by the same renderer pass and used only to record the page's frame (§3.3);
-   * the digital path re-reads it in main, because that is where the page's content is
-   * read and two sources for one number would be one too many.
-   */
-  readonly pageHeightPt?: number;
 }
 
 /** A pending request main is waiting on. */
@@ -128,7 +116,6 @@ export class BitmapBroker {
   /** Rejections recorded for a page so a retried render cannot loop on the same fault. */
   readonly #rejections = new Map<string, BitmapRejectionCode>();
   /** Pages analysed from their own text layer: no image may be accepted for them (§4.1). */
-  readonly #digital = new Set<string>();
 
   constructor(private readonly options: BitmapBrokerOptions) {}
 
@@ -148,10 +135,9 @@ export class BitmapBroker {
    * Refuses rather than queues when another page is already in flight: a queue would
    * hide the fact that concurrency is 1 by design.
    */
-  async request(request: BitmapRequest, senderId: number | null = null): Promise<PageBitmap> {
+  async request(request: BitmapRequest, recipient: number | null | (() => number | null) = null): Promise<PageBitmap> {
     // A fresh request re-opens routing for this page: the previous attempt's verdict must
     // not decide what happens to a retry's image.
-    this.#digital.delete(request.pageKey);
     // Refuse immediately if shutdown has already happened. This is the cheap check; the
     // authoritative one is repeated after the awaits below, because shutdown can begin while
     // this request is still being validated.
@@ -184,6 +170,8 @@ export class BitmapBroker {
           return;
         }
 
+        const senderId = typeof recipient === "function" ? recipient() : recipient;
+        if (typeof recipient === "function" && senderId === null) throw new BitmapRejected("unknown_page", "no renderer is available");
         const timer = setTimeout(() => {
           this.#pending.delete(request.pageKey);
           this.#inFlight.delete(request.pageKey);
@@ -225,21 +213,9 @@ export class BitmapBroker {
     readonly pixelWidth: number;
     readonly pixelHeight: number;
     readonly longEdgePx: number;
-    readonly textRuns: number;
     /** The renderer that supplied these bytes, when main knows it. */
     readonly senderId?: number | null;
   }): Promise<BitmapAcceptance> {
-    // A digital page's image is never wanted: its content is the file's own text, and
-    // accepting a bitmap for it would mean a model could be asked to read a page it was
-    // never supposed to see (contract §4.1, §16j).
-    if (this.#digital.has(input.pageKey)) {
-      return {
-        accepted: false,
-        code: "digital_page",
-        message: "this page is analysed from its own text layer, not from an image",
-      };
-    }
-
     if (await this.options.isCommitted(input.runId, input.pageKey)) {
       return this.#reject(input.pageKey, "already_committed", "page is already committed");
     }
@@ -268,7 +244,7 @@ export class BitmapBroker {
     }
     // Bind the reply to the renderer that was asked. `null` on either side means the caller
     // is a local test with no renderer, which is not a product path.
-    if (pending.senderId !== null && input.senderId != null && pending.senderId !== input.senderId) {
+    if (pending.senderId !== (input.senderId ?? null)) {
       return {
         accepted: false,
         code: "unknown_page",
@@ -323,7 +299,6 @@ export class BitmapBroker {
       pixelWidth: input.pixelWidth,
       pixelHeight: input.pixelHeight,
       longEdgePx: input.longEdgePx,
-      textRuns: input.textRuns,
     });
 
     return { accepted: true, pageKey: input.pageKey, bytes: input.bytes.byteLength };
@@ -355,7 +330,7 @@ export class BitmapBroker {
     const pending = this.#pending.get(pageKey);
     if (!pending) return false;
     // A failure report is bound to the asking renderer for the same reason a bitmap is.
-    if (pending.senderId !== null && senderId !== null && pending.senderId !== senderId) return false;
+    if (pending.senderId !== senderId) return false;
 
     // Identity is REQUIRED (review round 5, finding 3). Missing fields used to be accepted, so a
     // report that named neither run nor phase could settle whatever request happened to be
@@ -374,35 +349,6 @@ export class BitmapBroker {
     this.#rejections.set(pageKey, code);
     pending.reject(new BitmapRejected(code, reason));
     return true;
-  }
-
-  /**
-   * Let the host tell the broker what happened to one page's image (Gate 3b-ii).
-   *
-   * Two outcomes, one call:
-   *
-   * - `digital: true` — the page's own text layer was used, so its bitmap is **dropped**
-   *   here and never sent anywhere. Nothing was outstanding for it (`pick` resolves the
-   *   bitmap before routing), so there is nothing to cancel; the page is recorded as
-   *   digital and a late submission for it is refused.
-   * - `digital: false` — the vision path will use the bitmap it already holds.
-   *
-   * The record is per page and cleared when the page is (re)requested, so a retried page
-   * is never pre-judged by an earlier attempt's routing.
-   */
-  markOutcome(input: { readonly pageKey: string; readonly digital: boolean }): void {
-    if (input.digital) this.#digital.add(input.pageKey);
-    else this.#digital.delete(input.pageKey);
-  }
-
-  /** Was this page analysed from its own text layer (so no image may be accepted)? */
-  isDigital(pageKey: string): boolean {
-    return this.#digital.has(pageKey);
-  }
-
-  /** Pages routed to the digital path in this broker's lifetime, for the report/tests. */
-  get digitalPages(): readonly string[] {
-    return [...this.#digital];
   }
 
   /** Abandon every pending request; used when a run stops. */

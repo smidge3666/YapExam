@@ -73,6 +73,9 @@ export interface AppStrings {
   readonly "session.slot.scheme": string;
   readonly "session.slot.empty": string;
   readonly "session.slot.remove": string;
+  readonly "session.slot.removing": string;
+  readonly "session.slot.teardownError": string;
+  readonly "session.close.teardownError": string;
   readonly "session.slot.removeHint": string;
   readonly "session.slot.import": string;
   readonly "session.slot.replace": string;
@@ -83,9 +86,6 @@ export interface AppStrings {
   readonly "session.pages.saved": string;
   readonly "analysis.estimate.title": string;
   readonly "analysis.estimate.pages": (selected: number, total: number) => string;
-  readonly "analysis.estimate.digital": (pages: number) => string;
-  readonly "analysis.estimate.scanned": (pages: number) => string;
-  readonly "analysis.estimate.unknownSplit": string;
   readonly "analysis.estimate.modelCalls": (calls: number) => string;
   readonly "analysis.estimate.time": (p50: string, p95: string) => string;
   readonly "analysis.estimate.tokens": (low: number, high: number) => string;
@@ -108,6 +108,8 @@ export interface AppStrings {
   readonly "analysis.disabled.missingPdf": (slot: string) => string;
   readonly "analysis.disabled.invalidSchema": string;
   readonly "analysis.disabled.running": string;
+  readonly "analysis.disabled.estimatePending": string;
+  readonly "analysis.disabled.estimateUnavailable": string;
   readonly "analysis.page.tooComplex": string;
   readonly "analysis.page.unreadable": string;
   readonly "analysis.unreliableEstimates": string;
@@ -124,8 +126,10 @@ export interface AppStrings {
   readonly "overlay.select": string;
   readonly "overlay.selected": string;
   readonly "overlay.unspecifiedSection": string;
-  readonly "overlay.unresolvedIdentity": string;
-  readonly "overlay.markMismatch": string;
+  readonly "overlay.markMismatch": (question: number, scheme: number) => string;
+  readonly "overlay.markMismatchUnknown": string;
+  readonly "overlay.questionOnly": string;
+  readonly "overlay.schemeOnly": string;
   readonly "overlay.sectionMismatch": string;
   readonly "overlay.hiddenStale": string;
   readonly "overlay.hiddenNotAnalysed": string;
@@ -168,6 +172,9 @@ const EN: AppStrings = {
   "session.slot.scheme": "Marking scheme",
   "session.slot.empty": "No file in this slot",
   "session.slot.remove": "Remove",
+  "session.slot.removing": "Removing PDF…",
+  "session.slot.teardownError": "The PDF did not close. The session copy was not removed.",
+  "session.close.teardownError": "The PDF did not close. The session was not closed or deleted.",
   "session.slot.removeHint": "Removes this session's copy only. Your original file is untouched. Analysis will need re-running.",
   "session.slot.import": "Choose file",
   "session.slot.replace": "Replace file",
@@ -179,9 +186,6 @@ const EN: AppStrings = {
 
   "analysis.estimate.title": "What this will do",
   "analysis.estimate.pages": (selected, total) => `${selected} of ${total} pages`,
-  "analysis.estimate.digital": (pages) => `${pages} digital`,
-  "analysis.estimate.scanned": (pages) => `${pages} scanned — model vision required`,
-  "analysis.estimate.unknownSplit": "Digital/scanned split not measured yet",
   "analysis.estimate.modelCalls": (calls) => `${calls} model call${calls === 1 ? "" : "s"}`,
   "analysis.estimate.time": (p50, p95) => `${p50} (p50) to ${p95} (p95)`,
   "analysis.estimate.tokens": (low, high) => `≈${low.toLocaleString()}–${high.toLocaleString()} tokens`,
@@ -204,6 +208,8 @@ const EN: AppStrings = {
   "analysis.disabled.missingPdf": (slot) => `Import the ${slot} first.`,
   "analysis.disabled.invalidSchema": "The active schema could not be read.",
   "analysis.disabled.running": "This session is already analysing.",
+  "analysis.disabled.estimatePending": "Checking page counts for this selection…",
+  "analysis.disabled.estimateUnavailable": "Page counts could not be verified for this selection.",
   "analysis.page.tooComplex": "This page has too much text for one structure pass; it can be retried later.",
   "analysis.page.unreadable": "This page's own text could not be read.",
   "analysis.unreliableEstimates": "Estimate only — token counts are refined after the first page.",
@@ -219,8 +225,10 @@ const EN: AppStrings = {
   "overlay.select": "Select question",
   "overlay.selected": "Selected",
   "overlay.unspecifiedSection": "Unspecified section",
-  "overlay.unresolvedIdentity": "Question number unresolved",
-  "overlay.markMismatch": "Marks differ between paper and scheme",
+  "overlay.markMismatch": (question, scheme) => `Question: ${question} ${question === 1 ? "mark" : "marks"} · Scheme: ${scheme} ${scheme === 1 ? "mark" : "marks"}`,
+  "overlay.markMismatchUnknown": "Marks differ between question paper and scheme",
+  "overlay.questionOnly": "This question has no matching entry in the marking scheme",
+  "overlay.schemeOnly": "This marking scheme entry has no matching question",
   "overlay.sectionMismatch": "Section tags differ between the two papers",
   "overlay.hiddenStale": "The analysis no longer matches these files. The overlay is hidden until a new analysis completes.",
   "overlay.hiddenNotAnalysed": "No analysis yet, so there are no boxes to show.",
@@ -263,6 +271,9 @@ const MS: AppStrings = {
   "session.slot.scheme": "Skema pemarkahan",
   "session.slot.empty": "Tiada fail dalam slot ini",
   "session.slot.remove": "Buang",
+  "session.slot.removing": "Membuang PDF…",
+  "session.slot.teardownError": "PDF tidak dapat ditutup. Salinan sesi tidak dibuang.",
+  "session.close.teardownError": "PDF tidak dapat ditutup. Sesi tidak ditutup atau dipadamkan.",
   "session.slot.removeHint": "Membuang salinan sesi ini sahaja. Fail asal anda tidak diusik. Analisis perlu dijalankan semula.",
   "session.slot.import": "Pilih fail",
   "session.slot.replace": "Ganti fail",
@@ -274,9 +285,6 @@ const MS: AppStrings = {
 
   "analysis.estimate.title": "Apa yang akan berlaku",
   "analysis.estimate.pages": (selected, total) => `${selected} daripada ${total} halaman`,
-  "analysis.estimate.digital": (pages) => `${pages} digital`,
-  "analysis.estimate.scanned": (pages) => `${pages} imbasan — memerlukan model visual`,
-  "analysis.estimate.unknownSplit": "Pecahan digital/imbasan belum diukur",
   "analysis.estimate.modelCalls": (calls) => `${calls} panggilan model`,
   "analysis.estimate.time": (p50, p95) => `${p50} (p50) hingga ${p95} (p95)`,
   "analysis.estimate.tokens": (low, high) =>
@@ -300,6 +308,8 @@ const MS: AppStrings = {
   "analysis.disabled.missingPdf": (slot) => `Import ${slot} dahulu.`,
   "analysis.disabled.invalidSchema": "Skema aktif tidak dapat dibaca.",
   "analysis.disabled.running": "Sesi ini sedang dianalisis.",
+  "analysis.disabled.estimatePending": "Menyemak bilangan halaman bagi pilihan ini…",
+  "analysis.disabled.estimateUnavailable": "Bilangan halaman bagi pilihan ini tidak dapat disahkan.",
   "analysis.page.tooComplex": "Halaman ini mempunyai teks terlalu banyak untuk satu proses struktur; ia boleh dicuba semula kemudian.",
   "analysis.page.unreadable": "Teks halaman ini tidak dapat dibaca.",
   "analysis.unreliableEstimates": "Anggaran sahaja — kiraan token diperhalusi selepas halaman pertama.",
@@ -315,8 +325,10 @@ const MS: AppStrings = {
   "overlay.select": "Pilih soalan",
   "overlay.selected": "Dipilih",
   "overlay.unspecifiedSection": "Bahagian tidak dinyatakan",
-  "overlay.unresolvedIdentity": "Nombor soalan tidak dapat dipastikan",
-  "overlay.markMismatch": "Markah berbeza antara kertas dan skema",
+  "overlay.markMismatch": (question, scheme) => `Soalan: ${question} markah · Skema: ${scheme} markah`,
+  "overlay.markMismatchUnknown": "Markah berbeza antara kertas soalan dan skema",
+  "overlay.questionOnly": "Soalan ini tiada padanan dalam skema pemarkahan",
+  "overlay.schemeOnly": "Entri skema pemarkahan ini tiada soalan yang sepadan",
   "overlay.sectionMismatch": "Tag bahagian berbeza antara kedua kertas",
   "overlay.hiddenStale": "Analisis tidak lagi sepadan dengan fail ini. Lapisan disembunyikan sehingga analisis baharu selesai.",
   "overlay.hiddenNotAnalysed": "Belum ada analisis, jadi tiada kotak untuk dipaparkan.",

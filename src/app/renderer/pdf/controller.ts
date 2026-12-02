@@ -10,13 +10,11 @@ import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.mjs?url";
 import { PDF_VIEWER_CONFIG as C } from "../pdf-viewer-config.js";
 import type { PdfViewerErrorKind } from "@shared/types.js";
 import type { Box } from "@shared/analysis.js";
-import { placeBox, type OverlayFrame } from "./overlay-geometry.js";
 
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 /**
- * Page geometry in PDF units (CSS points at scale 1, origin top-left of the
- * unrotated page). The overlay layer in Phase 3 works in page-relative units.
+ * Displayed PDF.js viewport dimensions at scale 1 (including page rotation).
  */
 export interface PageGeometry {
   readonly pageNumber: number;
@@ -42,37 +40,22 @@ export interface ViewerCallbacks {
   readonly onError: (kind: PdfViewerErrorKind, message: string, pageNumber?: number) => void;
   readonly onMetrics: (metrics: ViewerMetrics) => void;
   readonly onCurrentPage: (page: number) => void;
-  /**
-   * Page overlay boxes changed for a page (Gate 4, contract §12).
-   *
-   * The controller owns the layer's DOM so the layer's lifetime is the page wrapper's lifetime —
-   * a React child would be unmounted by the same re-render that the overlay is meant to survive.
-   * The callback exists so the owning component learns the box set and can render labels itself.
-   */
-  readonly onOverlay?: (pageNumber: number, boxes: readonly OverlayBox[]) => void;
-  /** A box was activated (click or Enter/Space). Selection only, never an answer input. */
-  readonly onOverlaySelect?: (boxId: string) => void;
+  /** A fragment was activated (click or Enter/Space). Select its unit, never an answer input. */
+  readonly onOverlaySelect?: (unitId: string) => void;
 }
 
 /**
- * One box the overlay may draw, as the controller receives it.
- *
- * Deliberately not `OverlayBox` from `overlay-evidence.ts`: the controller is a view primitive and
- * has no business knowing about units, sections or drift. It is given a box, a label and the frame
- * that box is stored in, and it draws it.
+ * A normalized question fragment and its display text.
  */
 export interface ViewOverlayBox {
-  /** Stable per box, so a re-render replaces rather than duplicates it. */
   readonly id: string;
-  /** The box in the frame `unit` names (contract §12, owner §33.1). */
+  readonly unitId: string;
+  /** Top-left origin, relative to the rendered viewport (`0..1`). */
   readonly box: Box;
-  /** The accessible name: a printed question number, never translated rule text. */
   readonly label: string;
-  /** A non-blocking flag marker (`mark_mismatch`, `section_mismatch`, `unresolved`). */
-  readonly flags: readonly string[];
+  readonly section: string;
+  readonly warning: string | null;
 }
-
-export type OverlayBox = ViewOverlayBox;
 
 interface PageRecord {
   readonly pageNumber: number;
@@ -87,7 +70,10 @@ interface PageRecord {
    * every re-render. A sibling survives both, which is exactly why the layer lives here.
    */
   readonly overlayLayer: HTMLDivElement;
+  viewportWidth: number;
+  viewportHeight: number;
   canvas: HTMLCanvasElement | null;
+  pendingCanvas: HTMLCanvasElement | null;
   task: RenderTask | null;
   taskGeneration: number;
   renderedGeneration: number;
@@ -103,11 +89,10 @@ interface RenderJob {
   readonly generation: number;
 }
 
-const PADDING = 16;
-
 export class PdfViewerController {
   readonly #container: HTMLDivElement;
   readonly #scroll: HTMLDivElement;
+  readonly #stack: HTMLDivElement;
   readonly #callbacks: ViewerCallbacks;
   readonly #documentKey: string;
   readonly #pages = new Map<number, PageRecord>();
@@ -121,8 +106,8 @@ export class PdfViewerController {
    * (a geometry re-read) keeps the boxes its owner already supplied.
    */
   readonly #overlayData = new Map<number, readonly ViewOverlayBox[]>();
-  /** The currently highlighted box, so a selection survives a re-place on zoom/resize. */
-  #selectedBoxId: string | null = null;
+  /** All fragments of the selected unit highlight together. */
+  #selectedUnitId: string | null = null;
   #enterObserver: IntersectionObserver | null = null;
   #exitObserver: IntersectionObserver | null = null;
   #resizeObserver: ResizeObserver | null = null;
@@ -130,8 +115,8 @@ export class PdfViewerController {
   #document: PDFDocumentProxy | null = null;
   #generation = 0;
   #zoom: number = C.defaultZoom;
-  #fitScale: number = 1;
   #scale: number = C.defaultZoom;
+  #measuredWidth = 0;
   #livePixels = 0;
   #cancelled = 0;
   #cancellationReported = false;
@@ -139,6 +124,7 @@ export class PdfViewerController {
   #rendered = 0;
   #pageErrors = 0;
   #disposed = false;
+  #disposePromise: Promise<void> | null = null;
   #pumpScheduled = false;
   #resizeTimer: ReturnType<typeof setTimeout> | null = null;
   #idleCleanupTimer: ReturnType<typeof setTimeout> | null = null;
@@ -150,6 +136,7 @@ export class PdfViewerController {
     this.#documentKey = documentKey;
     this.#callbacks = callbacks;
     this.#scroll = container.querySelector<HTMLDivElement>(".pdf-scroll")!;
+    this.#stack = this.#scroll.querySelector<HTMLDivElement>(".pdf-page-stack")!;
   }
 
   async open(url: string): Promise<void> {
@@ -174,16 +161,14 @@ export class PdfViewerController {
       });
       this.#loading = task;
       const pdf = await task.promise;
-      if (generation !== this.#generation || this.#disposed) {
-        void task.destroy();
-        return;
-      }
+      // A concurrent dispose owns the loading task, including a task not yet open.
+      if (generation !== this.#generation || this.#disposed) return;
       this.#document = pdf;
       await this.#readGeometry(pdf, generation);
       if (generation !== this.#generation) return;
       this.#installObservers();
-      this.#installMeasurementHooks();
       this.#measure();
+      this.#centerHorizontally();
       this.#refreshPriorities();
       this.#schedule();
     } catch (error) {
@@ -192,8 +177,9 @@ export class PdfViewerController {
     }
   }
 
-  /** Read every page's size up front, in batches, releasing each proxy. */
+  /** Read sizes in batches, but commit layout once so late wide pages cannot change the zoom. */
   async #readGeometry(pdf: PDFDocumentProxy, generation: number): Promise<void> {
+    const geometries: PageGeometry[] = [];
     const batchSize = 4;
     for (let start = 1; start <= pdf.numPages; start += batchSize) {
       const numbers = Array.from({ length: Math.min(batchSize, pdf.numPages - start + 1) }, (_, index) => start + index);
@@ -204,7 +190,7 @@ export class PdfViewerController {
       }
       for (const proxy of proxies) {
         const viewport = proxy.getViewport({ scale: 1 });
-        this.#createPage({
+        geometries.push({
           pageNumber: proxy.pageNumber,
           width: viewport.width,
           height: viewport.height,
@@ -212,11 +198,9 @@ export class PdfViewerController {
         });
         proxy.cleanup();
       }
-      this.#callbacks.onPages([...this.#pages.values()].map((record) => record.geometry));
-      this.#measure();
-      this.#refreshPriorities();
-      this.#schedule();
     }
+    for (const geometry of geometries) this.#createPage(geometry);
+    this.#callbacks.onPages(geometries);
   }
 
   #createPage(geometry: PageGeometry): void {
@@ -240,14 +224,17 @@ export class PdfViewerController {
     // second focus stop on the page would double every keyboard traversal.
     overlay.setAttribute("aria-hidden", "false");
     wrapper.append(overlay);
-    this.#scroll.append(wrapper);
+    this.#stack.append(wrapper);
     this.#pages.set(geometry.pageNumber, {
       pageNumber: geometry.pageNumber,
       geometry,
       wrapper,
       canvasHost: host,
       overlayLayer: overlay,
+      viewportWidth: 0,
+      viewportHeight: 0,
       canvas: null,
+      pendingCanvas: null,
       task: null,
       taskGeneration: 0,
       renderedGeneration: -1,
@@ -262,8 +249,7 @@ export class PdfViewerController {
    * Replace the boxes drawn on one page (Gate 4, contract §12).
    *
    * Idempotent by construction: the layer's children are replaced wholesale, so a repeated call
-   * cannot duplicate a box and a call with an empty list clears the layer. Positions come from
-   * `placeBox`, which is the ONE place a stored frame becomes pixels (owner §33.1).
+   * cannot duplicate a box and a call with an empty list clears the layer.
    *
    * Called by the owner when committed evidence arrives or the run changes; `#measure()` calls the
    * re-placement half of it so zoom and resize move the boxes with the paper.
@@ -271,26 +257,26 @@ export class PdfViewerController {
   setOverlay(pageNumber: number, boxes: readonly ViewOverlayBox[]): void {
     const record = this.#pages.get(pageNumber);
     if (!record) return;
-    this.#overlayData.set(pageNumber, [...boxes]);
+    if (boxes.length) this.#overlayData.set(pageNumber, boxes);
+    else this.#overlayData.delete(pageNumber);
     this.#drawOverlay(record);
-    this.#callbacks.onOverlay?.(pageNumber, [...boxes]);
   }
 
   /** Drop every box on every page (a run switch, a stale analysis, or teardown). */
   clearOverlay(): void {
     this.#overlayData.clear();
-    this.#selectedBoxId = null;
+    this.#selectedUnitId = null;
     for (const record of this.#pages.values()) this.#drawOverlay(record);
   }
 
-  /** Highlight one box without changing any geometry. */
-  setSelectedBox(boxId: string | null): void {
-    if (this.#selectedBoxId === boxId) return;
-    this.#selectedBoxId = boxId;
+  /** Highlight all fragments of a unit without changing geometry. */
+  setSelectedUnit(unitId: string | null): void {
+    if (this.#selectedUnitId === unitId) return;
+    this.#selectedUnitId = unitId;
     // Only the attribute changes: no re-layout, so a keyboard user does not lose their place.
     for (const record of this.#pages.values()) {
       for (const node of record.overlayLayer.querySelectorAll<HTMLElement>(".pdf-overlay-box")) {
-        node.setAttribute("aria-pressed", node.dataset.boxId === boxId ? "true" : "false");
+        node.setAttribute("aria-pressed", node.dataset.unitId === unitId ? "true" : "false");
       }
     }
   }
@@ -309,35 +295,31 @@ export class PdfViewerController {
     const boxes = this.#overlayData.get(record.pageNumber);
     if (!boxes || boxes.length === 0) return;
 
-    // The frame every box on this page is resolved against. A page whose own size is unknown (a
-    // failed page) produces holes rather than a guessed one (owner §33.1).
-    const frame: OverlayFrame = {
-      pageWidthPt: record.geometry.width,
-      pageHeightPt: record.geometry.height,
-      scale: this.#scale,
-    };
-
     const list = document.createElement("ol");
     list.className = "pdf-overlay-boxes";
     for (const item of boxes) {
-      const placed = placeBox(item.box, frame);
-      if (!placed.ok) continue; // A box that cannot be placed is one skipped box, not a dead viewer.
       const entry = document.createElement("li");
       entry.className = "pdf-overlay-box";
       entry.dataset.boxId = item.id;
+      entry.dataset.unitId = item.unitId;
       entry.dataset.page = String(record.pageNumber);
       // Keyboard-operable and named: a box is a real control, not a coloured rectangle.
       entry.tabIndex = 0;
       entry.setAttribute("role", "button");
       entry.setAttribute("aria-label", item.label);
-      entry.setAttribute("aria-pressed", item.id === this.#selectedBoxId ? "true" : "false");
-      if (item.flags.length > 0) entry.dataset.flags = item.flags.join(" ");
-      // The frame is recorded on the node so the measurement can confirm WHICH arithmetic ran
-      // (owner §33.1), rather than inferring it from the numbers it is trying to check.
-      entry.dataset.unit = item.box.unit;
+      entry.setAttribute("aria-pressed", item.unitId === this.#selectedUnitId ? "true" : "false");
+      entry.title = item.warning ?? item.section;
+      entry.setAttribute("aria-description", item.warning ? `${item.section}. ${item.warning}` : item.section);
+      if (item.warning) {
+        const badge = document.createElement("span");
+        badge.className = "pdf-overlay-warning";
+        badge.textContent = "!";
+        badge.setAttribute("aria-hidden", "true");
+        entry.append(badge);
+      }
       // Select/highlight only (contract §12: no answer input in Phase 3). The listener is added
       // per box and the box is removed with the layer, so it cannot outlive its element.
-      const select = () => this.#callbacks.onOverlaySelect?.(item.id);
+      const select = () => this.#callbacks.onOverlaySelect?.(item.unitId);
       entry.addEventListener("click", select);
       entry.addEventListener("keydown", (event) => {
         // A div with role=button does not get Enter/Space activation for free.
@@ -346,11 +328,11 @@ export class PdfViewerController {
           select();
         }
       });
-      const { left, top, width, height } = placed.rect;
-      entry.style.left = `${left}px`;
-      entry.style.top = `${top}px`;
-      entry.style.width = `${width}px`;
-      entry.style.height = `${height}px`;
+      const [x, y, width, height] = item.box;
+      entry.style.left = `${x * record.viewportWidth}px`;
+      entry.style.top = `${y * record.viewportHeight}px`;
+      entry.style.width = `${width * record.viewportWidth}px`;
+      entry.style.height = `${height * record.viewportHeight}px`;
       list.append(entry);
     }
     layer.append(list);
@@ -417,10 +399,13 @@ export class PdfViewerController {
     if (this.#resizeTimer) clearTimeout(this.#resizeTimer);
     this.#resizeTimer = setTimeout(() => {
       this.#resizeTimer = null;
+      // Horizontal overflow changes viewport height, not fit width. No second zoom pass.
+      if (this.#scroll.clientWidth === this.#measuredWidth) return;
       const anchor = this.#captureAnchor();
       this.#invalidateRenders();
       this.#measure();
       this.#restoreAnchor(anchor);
+      this.#centerHorizontally();
       this.#refreshPriorities();
       this.#schedule();
     }, C.resizeDebounceMs);
@@ -428,33 +413,34 @@ export class PdfViewerController {
 
   setZoom(zoom: number): void {
     if (zoom === this.#zoom) return;
+    this.#zoom = zoom;
+    // Remember a selection made while PDF.js is still reading the document geometry.
+    if (this.#pages.size === 0) return;
     const anchor = this.#captureAnchor();
     this.#invalidateRenders();
-    this.#zoom = zoom;
     this.#measure();
     this.#restoreAnchor(anchor);
-    this.#callbacks.onScale(this.#scale);
+    this.#centerHorizontally();
     this.#refreshPriorities();
     this.#schedule();
   }
 
   /** Fit-to-width, multiplied by the discrete zoom step. */
   #measure(): void {
-    const width = this.#scroll.clientWidth - PADDING * 2;
+    this.#measuredWidth = this.#scroll.clientWidth;
+    const { paddingLeft, paddingRight } = getComputedStyle(this.#stack);
+    const width = Math.max(1, this.#measuredWidth - parseFloat(paddingLeft) - parseFloat(paddingRight));
     let widest = 0;
     for (const record of this.#pages.values()) widest = Math.max(widest, record.geometry.width);
-    this.#fitScale = widest > 0 && width > 0 ? width / widest : 1;
-    this.#scale = this.#fitScale * this.#zoom;
+    this.#scale = (widest > 0 ? width / widest : 1) * this.#zoom;
     for (const record of this.#pages.values()) {
       const { width: pageWidth, height: pageHeight } = record.geometry;
-      record.wrapper.style.width = `${Math.round(pageWidth * this.#scale)}px`;
-      record.wrapper.style.height = `${Math.round(pageHeight * this.#scale)}px`;
-      record.canvasHost.style.width = `${Math.round(pageWidth * this.#scale)}px`;
-      record.canvasHost.style.height = `${Math.round(pageHeight * this.#scale)}px`;
-      if (record.canvas) {
-        record.canvas.style.width = `${Math.round(pageWidth * this.#scale)}px`;
-        record.canvas.style.height = `${Math.round(pageHeight * this.#scale)}px`;
-      }
+      // The canvas fills this CSS viewport, including during a scaled preview. Do not use
+      // backing-store dimensions (affected by DPR and canvas pixel budgets) for the overlay.
+      record.viewportWidth = Math.round(pageWidth * this.#scale);
+      record.viewportHeight = Math.round(pageHeight * this.#scale);
+      record.wrapper.style.width = `${record.viewportWidth}px`;
+      record.wrapper.style.height = `${record.viewportHeight}px`;
       // Zoom and resize both land here, so re-placing the overlay here is what makes boxes track
       // the paper through both (contract §12). The layer itself is never touched.
       this.#drawOverlay(record);
@@ -462,13 +448,17 @@ export class PdfViewerController {
     this.#callbacks.onScale(this.#scale);
   }
 
+  #centerHorizontally(): void {
+    this.#scroll.scrollLeft = (this.#scroll.scrollWidth - this.#scroll.clientWidth) / 2;
+  }
+
   #captureAnchor(): { page: number; fraction: number } | null {
     const top = this.#scroll.scrollTop;
     for (const record of this.#pages.values()) {
       const start = record.wrapper.offsetTop;
       const end = start + record.wrapper.offsetHeight;
-      if (top >= start && top < end) {
-        return { page: record.pageNumber, fraction: (top - start) / Math.max(1, record.wrapper.offsetHeight) };
+      if (top < end) {
+        return { page: record.pageNumber, fraction: Math.max(0, top - start) / Math.max(1, record.wrapper.offsetHeight) };
       }
     }
     return null;
@@ -482,13 +472,12 @@ export class PdfViewerController {
   }
 
   #invalidateRenders(): void {
-    // Scale changes invalidate every bitmap. Generation invalidation makes an
-    // in-flight completion unable to paint the old viewport.
+    // Cancel unfinished work, but keep painted canvases as CSS-scaled previews.
+    // Generation invalidation stops a superseded render swapping in its bitmap.
     this.#generation += 1;
     this.#queue.length = 0;
     for (const record of this.#pages.values()) {
-      this.#release(record);
-      record.renderedGeneration = -1;
+      this.#cancelPending(record);
     }
   }
 
@@ -496,7 +485,7 @@ export class PdfViewerController {
     const center = this.#scroll.scrollTop + this.#scroll.clientHeight / 2;
     this.#queue.length = 0;
     for (const record of this.#pages.values()) {
-      if (!record.active || record.canvas || record.error) continue;
+      if (!record.active || record.renderedGeneration === this.#generation || record.error) continue;
       const middle = record.wrapper.offsetTop + record.wrapper.offsetHeight / 2;
       this.#queue.push({
         pageNumber: record.pageNumber,
@@ -519,11 +508,14 @@ export class PdfViewerController {
   async #pump(): Promise<void> {
     if (this.#disposed) return;
     while (this.#running.size < C.renderConcurrency && this.#queue.length > 0) {
-      const job = this.#queue.shift()!;
+      // A canceled render still owns its page until its task settles. Leave its replacement queued.
+      const next = this.#queue.findIndex((job) => !this.#running.has(job.pageNumber));
+      if (next < 0) break;
+      const job = this.#queue.splice(next, 1)[0]!;
       const record = this.#pages.get(job.pageNumber);
       // A fast drag can move 30 pages in one frame. A job whose page left the
       // active zone is dropped here and never started.
-      if (!record || !record.active || record.canvas || record.error) continue;
+      if (!record || !record.active || record.renderedGeneration === this.#generation || record.error) continue;
       if (job.generation !== this.#generation) continue;
       this.#running.add(job.pageNumber);
       void this.#render(record, job.generation).finally(() => {
@@ -539,9 +531,9 @@ export class PdfViewerController {
     const pdf = this.#document;
     if (!pdf) return;
     const taskGeneration = ++record.taskGeneration;
-    let pageProxy: PDFPageProxy | null = null;
+    let pending: HTMLCanvasElement | null = null;
     try {
-      pageProxy = await pdf.getPage(record.pageNumber);
+      const pageProxy = await pdf.getPage(record.pageNumber);
       if (this.#isStale(record, generation, taskGeneration)) {
         pageProxy.cleanup();
         return;
@@ -554,19 +546,14 @@ export class PdfViewerController {
       const canvas = document.createElement("canvas");
       canvas.width = Math.max(1, Math.floor(viewport.width * backingScale));
       canvas.height = Math.max(1, Math.floor(viewport.height * backingScale));
-      canvas.style.width = `${Math.round(viewport.width)}px`;
-      canvas.style.height = `${Math.round(viewport.height)}px`;
       canvas.dataset.page = String(record.pageNumber);
-      record.canvasHost.replaceChildren(canvas);
-      record.canvas = canvas;
+      // Do not replace the preview until the new pixels are ready. Both backing stores count.
+      pending = record.pendingCanvas = canvas;
       this.#livePixels += canvas.width * canvas.height;
       // Enforce the hard bound immediately after allocation, before rendering
       // can complete. Observer timing is never trusted for memory safety.
       this.#enforceMemoryBound();
-      if (!record.canvas || this.#isStale(record, generation, taskGeneration)) {
-        pageProxy.cleanup();
-        return;
-      }
+      if (record.pendingCanvas !== canvas || this.#isStale(record, generation, taskGeneration)) return;
       record.task = pageProxy.render({
         canvas,
         canvasContext: canvas.getContext("2d")!,
@@ -574,14 +561,11 @@ export class PdfViewerController {
         transform: backingScale === 1 ? undefined : [backingScale, 0, 0, backingScale, 0, 0],
       });
       await record.task.promise;
-      // RenderTask can settle after cancellation. It is only a stale paint if
-      // this task's canvas is still attached to the DOM, i.e. something could
-      // actually have been shown from a released or superseded render.
-      if (this.#isStale(record, generation, taskGeneration)) {
-        if (record.canvas === canvas && canvas.isConnected) this.#stalePaints += 1;
-        this.#release(record);
-        return;
-      }
+      if (record.pendingCanvas !== canvas || this.#isStale(record, generation, taskGeneration)) return;
+      record.pendingCanvas = null;
+      this.#freeCanvas(record.canvas);
+      record.canvasHost.replaceChildren(canvas);
+      record.canvas = canvas;
       record.renderedGeneration = generation;
       record.paintedAt = performance.now();
       record.error = null;
@@ -599,8 +583,11 @@ export class PdfViewerController {
       this.#pageErrors += 1;
       record.error = { kind: "page_render_failure", message: messageOf(error), attempts };
       this.#callbacks.onError("page_render_failure", messageOf(error), record.pageNumber);
-      this.#release(record);
     } finally {
+      if (pending && record.pendingCanvas === pending) {
+        this.#freeCanvas(pending);
+        record.pendingCanvas = null;
+      }
       record.task = null;
       if (record.pageProxy) {
         record.pageProxy.cleanup();
@@ -635,12 +622,22 @@ export class PdfViewerController {
    */
   #enforceMemoryBound(): void {
     const center = this.#scroll.scrollTop + this.#scroll.clientHeight / 2;
-    const live = [...this.#pages.values()].filter((record) => record.canvas !== null);
+    const live = [...this.#pages.values()].filter((record) => record.canvas || record.pendingCanvas);
     live.sort((a, b) => Math.abs(this.#middle(b) - center) - Math.abs(this.#middle(a) - center));
-    while (live.length > C.hardCanvasCap || this.#livePixels > C.totalCanvasPixels) {
-      const record = live.shift();
+    let count = live.reduce((sum, record) => sum + this.#canvasCount(record), 0);
+    while (count > C.hardCanvasCap || this.#livePixels > C.totalCanvasPixels) {
+      const record = live[0];
       if (!record) break;
-      this.#release(record);
+      if (record.canvas && record.pendingCanvas) {
+        // Under pressure, the preview is expendable; let the sharper replacement finish.
+        this.#freeCanvas(record.canvas);
+        record.canvas = null;
+        count--;
+      } else {
+        count -= this.#canvasCount(record);
+        this.#release(record);
+        live.shift();
+      }
     }
     this.#emitMetrics();
   }
@@ -649,27 +646,34 @@ export class PdfViewerController {
     return record.wrapper.offsetTop + record.wrapper.offsetHeight / 2;
   }
 
-  /** Cancel, zero the backing store, drop the element, release the page proxy. */
+  #canvasCount(record: PageRecord): number {
+    return Number(record.canvas !== null) + Number(record.pendingCanvas !== null);
+  }
+
+  #freeCanvas(canvas: HTMLCanvasElement | null): void {
+    if (!canvas) return;
+    this.#livePixels -= canvas.width * canvas.height;
+    // Removing the element alone does not free its backing store.
+    canvas.width = 0;
+    canvas.height = 0;
+    canvas.remove();
+  }
+
+  #cancelPending(record: PageRecord): void {
+    record.taskGeneration += 1;
+    record.task?.cancel();
+    record.task = null;
+    record.pageProxy?.cleanup();
+    record.pageProxy = null;
+    this.#freeCanvas(record.pendingCanvas);
+    record.pendingCanvas = null;
+  }
+
   #release(record: PageRecord): void {
-    if (record.task) {
-      record.task.cancel();
-      record.task = null;
-      record.taskGeneration += 1;
-    }
-    if (record.pageProxy) {
-      record.pageProxy.cleanup();
-      record.pageProxy = null;
-    }
-    const canvas = record.canvas;
-    if (canvas) {
-      this.#livePixels -= canvas.width * canvas.height;
-      // Removing the element is not enough: zeroing the attributes frees the
-      // backing store, which is where the memory actually lives.
-      canvas.width = 0;
-      canvas.height = 0;
-      canvas.remove();
-      record.canvas = null;
-    }
+    this.#cancelPending(record);
+    this.#freeCanvas(record.canvas);
+    record.canvas = null;
+    record.renderedGeneration = -1;
     record.canvasHost.replaceChildren();
   }
 
@@ -721,7 +725,7 @@ export class PdfViewerController {
 
   metrics(): ViewerMetrics {
     return {
-      liveCanvases: [...this.#pages.values()].filter((record) => record.canvas !== null).length,
+      liveCanvases: [...this.#pages.values()].reduce((sum, record) => sum + this.#canvasCount(record), 0),
       livePixels: this.#livePixels,
       cancelledRenders: this.#cancelled,
       stalePaints: this.#stalePaints,
@@ -747,119 +751,6 @@ export class PdfViewerController {
     this.#cancelled = 0;
   }
 
-  /**
-   * Measurement support for the Gate 4 overlay placement run (`scripts/measure-overlay.mjs`).
-   *
-   * Two things the measurement needs and the product must not expose as an API, following the
-   * existing `pdf-viewer-metrics` hook's shape exactly (an event carrying plain data, no public
-   * method and no shared renderer state):
-   *
-   * - **seed**: draw a box on one page at a known page-relative rect, in a named frame, so the
-   *   measurement has something real to compare against. It goes through the SAME `setOverlay` and
-   *   the SAME `drawOverlay`/`placeBox` code the product uses, so what it measures is the shipped
-   *   arithmetic rather than a copy of it.
-   * - **report**: read back every mounted box's actual rect (from the DOM) alongside the page's own
-   *   canvas rect, so a reader can compute placement error in CSS pixels.
-   *
-   * Both are inert until a listener asks: no cost while running, and nothing a product path calls.
-   */
-  #installMeasurementHooks(): void {
-    this.#onMeasureSeed = (event: Event) => {
-      const detail = (event as CustomEvent<{
-        pageNumber: number;
-        boxes: readonly { id: string; unit: "pdf-points" | "normalised"; x: number; y: number; width: number; height: number }[];
-      }>).detail;
-      if (!detail || !detail.boxes) return;
-      this.setOverlay(detail.pageNumber, detail.boxes.map((box) => ({
-        id: box.id,
-        box: { unit: box.unit, x: box.x, y: box.y, width: box.width, height: box.height },
-        label: box.id,
-        flags: [],
-      })));
-    };
-    this.#onMeasureReport = (event: Event) => {
-      const detail = (event as CustomEvent<{ reply: (value: unknown) => void }>).detail;
-      if (!detail?.reply) return;
-      detail.reply(this.#measureOverlay());
-    };
-    window.addEventListener("pdf-overlay-measure-seed", this.#onMeasureSeed);
-    window.addEventListener("pdf-overlay-measure-report", this.#onMeasureReport);
-  }
-
-  #onMeasureSeed: ((event: Event) => void) | null = null;
-  #onMeasureReport: ((event: Event) => void) | null = null;
-
-  /**
-   * One reading of every mounted overlay box, in CSS pixels, against its page's canvas.
-   *
-   * The error it makes computable is the one that matters: a box drawn from a stored frame must land
-   * at `stored * pageSize(or 1) * scale` within the page. Reporting the page's canvas rect and the
-   * box's rect rather than a verdict keeps the arithmetic in the measurement script, where a reader
-   * can check it.
-   */
-  #measureOverlay(): readonly {
-    pageNumber: number;
-    boxId: string | null;
-    canvas: { left: number; top: number; width: number; height: number; backingWidth: number; backingHeight: number } | null;
-    wrapper: { left: number; top: number; width: number; height: number };
-    /** The page's displayed size at scale 1, and the viewer's scale — the frame placeBox used. */
-    geometry: { widthPt: number; heightPt: number; rotation: number; scale: number };
-    boxes: readonly { boxId: string | null; left: number; top: number; width: number; height: number; unit: string | null }[];
-  }[] {
-    const out: {
-      pageNumber: number;
-      boxId: string | null;
-      canvas: { left: number; top: number; width: number; height: number; backingWidth: number; backingHeight: number } | null;
-      wrapper: { left: number; top: number; width: number; height: number };
-      geometry: { widthPt: number; heightPt: number; rotation: number; scale: number };
-      boxes: readonly { boxId: string | null; left: number; top: number; width: number; height: number; unit: string | null }[];
-    }[] = [];
-    for (const record of this.#pages.values()) {
-      const layer = record.overlayLayer;
-      if (!layer) continue;
-      const entries = [...layer.querySelectorAll<HTMLElement>(".pdf-overlay-box")];
-      if (entries.length === 0) continue;
-      const wrapperRect = record.wrapper.getBoundingClientRect();
-      const canvasRect = record.canvas?.getBoundingClientRect() ?? null;
-      const canvas = canvasRect
-        ? {
-            left: canvasRect.left - wrapperRect.left,
-            top: canvasRect.top - wrapperRect.top,
-            width: canvasRect.width,
-            height: canvasRect.height,
-            backingWidth: record.canvas?.width ?? 0,
-            backingHeight: record.canvas?.height ?? 0,
-          }
-        : null;
-      out.push({
-        pageNumber: record.pageNumber,
-        boxId: null,
-        canvas,
-        wrapper: { left: 0, top: 0, width: wrapperRect.width, height: wrapperRect.height },
-        // The same frame the boxes were placed in, so the measurement can recompute the expected
-        // rect independently of `placeBox` and compare rather than trusting the same code twice.
-        geometry: {
-          widthPt: record.geometry.width,
-          heightPt: record.geometry.height,
-          rotation: record.geometry.rotation,
-          scale: this.#scale,
-        },
-        boxes: entries.map((entry) => {
-          const rect = entry.getBoundingClientRect();
-          return {
-            boxId: entry.dataset.boxId ?? null,
-            left: rect.left - wrapperRect.left,
-            top: rect.top - wrapperRect.top,
-            width: rect.width,
-            height: rect.height,
-            unit: entry.dataset.unit ?? null,
-          };
-        }),
-      });
-    }
-    return out;
-  }
-
   #emit(event: string, message?: string, pageNumber?: number): void {
     window.dispatchEvent(
       new CustomEvent("pdf-viewer-telemetry", {
@@ -868,8 +759,8 @@ export class PdfViewerController {
     );
   }
 
-  dispose(): void {
-    if (this.#disposed) return;
+  dispose(): Promise<void> {
+    if (this.#disposePromise) return this.#disposePromise;
     this.#disposed = true;
     this.#generation += 1;
     this.#queue.length = 0;
@@ -878,30 +769,27 @@ export class PdfViewerController {
     this.#enterObserver?.disconnect();
     this.#exitObserver?.disconnect();
     this.#resizeObserver?.disconnect();
-    // The measurement hooks are window-level listeners, so they are removed here or the window
-    // accumulates one pair per viewer instance across a session's lifetime.
-    if (this.#onMeasureSeed) window.removeEventListener("pdf-overlay-measure-seed", this.#onMeasureSeed);
-    if (this.#onMeasureReport) window.removeEventListener("pdf-overlay-measure-report", this.#onMeasureReport);
-    this.#onMeasureSeed = null;
-    this.#onMeasureReport = null;
     this.#enterObserver = null;
     this.#exitObserver = null;
     this.#resizeObserver = null;
     for (const record of this.#pages.values()) this.#release(record);
     this.#pages.clear();
+    this.#stack.replaceChildren();
     // The overlay data belongs to this instance and goes with it, so a re-created controller for
     // the same session cannot inherit boxes from the previous document (contract §12).
     this.#overlayData.clear();
     this.#livePixels = 0;
     const loading = this.#loading;
     this.#loading = null;
-    const document = this.#document;
     this.#document = null;
-    // Cleanup releases loaded fonts and transport resources before destroying
-    // the loading task, which is what terminates the worker.
-    void document?.cleanup().catch(() => undefined).finally(() => { void loading?.destroy(); });
+    // destroy(), unlike cleanup(), waits for PDF.js transport teardown and terminates
+    // the worker. It owns the pending-open case too (there may be no proxy yet).
+    this.#disposePromise = Promise.resolve().then(async () => {
+      await loading?.destroy();
+      this.#emit("document-closed");
+    });
     this.#maybeReportCancellation();
-    this.#emit("document-closed");
+    return this.#disposePromise;
   }
 }
 

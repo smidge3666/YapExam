@@ -77,15 +77,12 @@
 
    Gate 4 is a solo-agent gate: build, validate, and self-review without delegation.
    Update the progress file, write the gate report, and report directly to the owner.
-   No reviewer session or Intercom handoff is needed for Gate 4.
 
-   For gates explicitly using a separate reviewer, after running validation and
-   committing, send the reviewer a short Intercom message before reporting to the owner:
+   Gate 5 has no separate reviewer session. Its required independent reviews use
+   managed reviewer artifacts, as recorded in `docs/handoff/decisions.md` §44.
+   Link the reports on disk; do not send or retry an Intercom pointer to `review`.
+   Preserve the distinction between independent review and the owner's final verdict.
 
-       intercom({ action: "send", to: "review",
-                 message: "report written: <report path>, tip <commit hash>" })
-
-   One line is the minimum. If the send fails, retry it and say so in the owner
-   report; do not silently skip it.
-   Never put a prompt body, an approval or a decision in that message — the report
-   on disk is the source of truth, the message is only a pointer.
+   Do not assume or create a reviewer session for another gate. If the owner explicitly
+   designates a live reviewer session and asks for an Intercom handoff, send only the
+   report path and verified commit tip, not the prompt, an approval, or a decision.

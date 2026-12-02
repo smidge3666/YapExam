@@ -129,7 +129,7 @@ export class SessionHarnessManager<THarness extends HarnessLike = HarnessLike> {
 
   /** Storage file for a session, inside its folder so deletion takes it. */
   storagePath(subjectId: string, sessionId: string): string {
-    return join(sessionDir(this.paths, subjectId, sessionId), "session.sqlite");
+    return join(sessionDir(this.paths, subjectId, sessionId), "analysis-v5.sqlite");
   }
 
   /** Live-or-opening handle count. Used by leak/cycle checks. */

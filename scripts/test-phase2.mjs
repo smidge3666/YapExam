@@ -13,24 +13,13 @@
 //            PDF produces exactly one toast and one error log line per cause.
 //
 // Usage: npm run fixtures && node scripts/test-phase2.mjs ["path/to/real-paper.pdf"]
-import { spawn } from "node:child_process";
-import { mkdtemp, mkdir, copyFile, writeFile, rm, readFile, access, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, copyFile, writeFile, readFile, access, stat } from "node:fs/promises";
+import { withTestElectron } from "./test-electron.mjs";
 import { join } from "node:path";
 import { createServer } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const realPaper = process.argv[2] ?? "fixtures/40-text.pdf";
-const userData = await mkdtemp(join(tmpdir(), "spm-phase2-"));
-const port = await new Promise((resolve, reject) => {
-  const server = createServer();
-  server.once("error", reject);
-  server.listen(0, "127.0.0.1", () => {
-    const address = server.address();
-    server.close(() => resolve(address.port));
-  });
-});
-
 const ids = {
   paper: "1".repeat(32),
   paperSession: "2".repeat(32),
@@ -40,9 +29,11 @@ const ids = {
   corruptSession: "6".repeat(32),
   deletable: "7".repeat(32),
   deletableSession: "8".repeat(32),
+  deletableSubject: "9".repeat(32),
+  deletableSubjectSession: "a".repeat(32),
 };
 
-async function seedSubject(subjectId, subjectName, sessionId, sessionName, pdf) {
+async function seedSubject(userData, subjectId, subjectName, sessionId, sessionName, pdf) {
   const dir = join(userData, "subjects", subjectId, "sessions", sessionId);
   await mkdir(dir, { recursive: true });
   await writeFile(join(userData, "subjects", subjectId, "subject.json"), JSON.stringify({
@@ -58,20 +49,6 @@ async function seedSubject(subjectId, subjectName, sessionId, sessionName, pdf) 
   else if (pdf) await copyFile(pdf, join(dir, "question.pdf"));
   return dir;
 }
-
-await seedSubject(ids.paper, "Paper", ids.paperSession, "Set 1", realPaper);
-await seedSubject(ids.missing, "Missing", ids.missingSession, "Missing PDF", null);
-await seedSubject(ids.corrupt, "Corrupt", ids.corruptSession, "Corrupt PDF", "corrupt");
-await seedSubject(ids.deletable, "Deletable", ids.deletableSession, "Delete me", "fixtures/40-text.pdf");
-
-const electron = spawn("node_modules/electron/dist/electron", [
-  "out/main/index.mjs",
-  `--remote-debugging-port=${port}`,
-  `--user-data-dir=${userData}`,
-], { env: { ...process.env, NODE_ENV: "production" }, stdio: ["ignore", "pipe", "pipe"], detached: true });
-let processLog = "";
-electron.stdout.on("data", (data) => { processLog += data; });
-electron.stderr.on("data", (data) => { processLog += data; });
 
 /**
  * Open one session through the CURRENT shell (v4.17 sidebar).
@@ -123,15 +100,28 @@ const check = (name, pass, detail = "") => {
   console.log(`${pass ? "PASS" : "FAIL"}  ${name}${detail ? ` — ${detail}` : ""}`);
 };
 
-const cleanup = async () => {
-  try { process.kill(-electron.pid, "SIGKILL"); } catch { electron.kill("SIGKILL"); }
-  await sleep(200);
-  await rm(userData, { recursive: true, force: true });
-};
-
-try {
+async function run(userData, launch) {
+  await seedSubject(userData, ids.paper, "Paper", ids.paperSession, "Set 1", realPaper);
+  await seedSubject(userData, ids.missing, "Missing", ids.missingSession, "Missing PDF", null);
+  await seedSubject(userData, ids.corrupt, "Corrupt", ids.corruptSession, "Corrupt PDF", "corrupt");
+  await seedSubject(userData, ids.deletable, "Deletable session", ids.deletableSession, "Delete session fixture", "fixtures/40-text.pdf");
+  await seedSubject(userData, ids.deletableSubject, "Deletable subject", ids.deletableSubjectSession, "Delete subject fixture", "fixtures/40-text.pdf");
+  const port = await new Promise((resolve, reject) => {
+    const server = createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address();
+      server.close(() => resolve(port));
+    });
+  });
+  const electron = launch(port, ["ignore", "pipe", "pipe"]);
+  let exited = false;
+  let processLog = "";
+  electron.once("close", () => { exited = true; });
+  electron.stdout.on("data", (data) => { processLog += data; });
+  electron.stderr.on("data", (data) => { processLog += data; });
   let page = null;
-  for (let attempt = 0; attempt < 200; attempt++) {
+  for (let attempt = 0; attempt < 200 && !exited; attempt++) {
     try {
       const targets = await fetch(`http://127.0.0.1:${port}/json/list`).then((response) => response.json());
       page = targets.find((target) => target.type === "page" && target.webSocketDebuggerUrl);
@@ -253,20 +243,19 @@ try {
     return { ...opened, ...state };
   };
 
-  await clickSession("Deletable", "Delete me");
-  await evaluate(`(async () => { [...document.querySelectorAll("button")].find((button) => button.textContent?.includes("Delete session"))?.click(); await new Promise((resolve) => setTimeout(resolve, 700)); })()`);
-  check("deleting the open session closes the viewer", !(await evaluate("Boolean(document.querySelector('.pdf-viewer'))")));
+  const beforeSessionDelete = await clickSession("Deletable session", "Delete session fixture");
+  await evaluate(`(async () => { [...document.querySelectorAll("button")].find((button) => button.textContent?.trim() === "Delete session")?.click(); await new Promise((resolve) => setTimeout(resolve, 700)); })()`);
+  check("deleting the open session closes the viewer", !beforeSessionDelete.error && beforeSessionDelete.viewer && !(await evaluate("Boolean(document.querySelector('.pdf-viewer'))")));
   check(
     "deleting the open session removes the folder",
     await waitForRemoval(join(userData, "subjects", ids.deletable, "sessions", ids.deletableSession)),
     "folder removal polled after the button click",
   );
 
-  await seedSubject(ids.deletable, "Deletable", ids.deletableSession, "Delete me", "fixtures/40-text.pdf");
-  await clickSession("Deletable", "Delete me");
-  await evaluate(`(async () => { [...document.querySelectorAll("button")].find((button) => button.textContent?.trim() === "Close")?.click(); await new Promise((resolve) => setTimeout(resolve, 300)); await window.harness["subject:delete"]({ subjectId: ${JSON.stringify(ids.deletable)} }); await new Promise((resolve) => setTimeout(resolve, 500)); })()`);
-  check("deleting the open subject closes the viewer", !(await evaluate("Boolean(document.querySelector('.pdf-viewer'))")));
-  check("deleting the subject removes the folder", await access(join(userData, "subjects", ids.deletable)).then(() => false).catch(() => true), "filesystem removal checked after main IPC");
+  const beforeSubjectDelete = await clickSession("Deletable subject", "Delete subject fixture");
+  const deletedSubject = await evaluate(`(async () => { [...document.querySelectorAll("button")].find((button) => button.textContent?.trim() === "Close")?.click(); await new Promise((resolve) => setTimeout(resolve, 300)); return window.harness["subject:delete"]({ subjectId: ${JSON.stringify(ids.deletableSubject)} }); })()`);
+  check("closing the subject session before deletion releases the viewer", !beforeSubjectDelete.error && beforeSubjectDelete.viewer && !(await evaluate("Boolean(document.querySelector('.pdf-viewer'))")));
+  check("deleting the subject removes the folder", deletedSubject?.ok && await waitForRemoval(join(userData, "subjects", ids.deletableSubject)), "filesystem removal checked after main IPC");
 
   await clickSession("Missing", "Missing PDF");
   await sleep(1200);
@@ -286,10 +275,12 @@ try {
   check("no unexpected renderer console errors", unexpectedConsoleErrors.length === 0, unexpectedConsoleErrors.slice(0, 2).join(" | "));
 
   socket.close();
+}
+
+try {
+  await withTestElectron("spm-phase2-", run);
 } catch (error) {
-  check("phase 2 verification completed", false, String(error));
-} finally {
-  await cleanup();
+  check("phase 2 verification and cleanup completed", false, String(error));
 }
 
 const failed = results.filter((result) => !result.pass);

@@ -1,3 +1,4 @@
+import { visionPage } from "../test-support/vision-page.js";
 /**
  * The real call seam against a **local** OpenAI-compatible endpoint (owner §21.1).
  *
@@ -129,22 +130,7 @@ function targetFor(baseUrl: string): PageModelTarget {
   };
 }
 
-const goodReply = JSON.stringify({
-  sectionHeading: "BAHAGIAN A",
-  confidence: 0.92,
-  transcript: "SOALAN 1 <b>dua</b>",
-  blocks: [
-    {
-      number: "1(a)",
-      box: { x: 0.1, y: 0.1, width: 0.5, height: 0.1 },
-      children: [],
-      observations: [{ role: "maximum", label: "[2 markah]", value: 2 }],
-      stimulusRefs: [],
-      figureRefs: [],
-    },
-  ],
-  figures: [],
-});
+const goodReply = JSON.stringify(visionPage("scheme"));
 
 const image = {
   bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
@@ -177,7 +163,7 @@ describe("the real pi-ai call seam against 127.0.0.1", () => {
     expect(sent.authorization).toBe("Bearer sk-synthetic-dummy-key");
     // The images arrive as an OpenAI `image_url` content part carrying a data URL.
     const messages = sent.body.messages as { content: { type: string; image_url?: { url: string } }[] }[];
-    const parts = messages[0]!.content;
+    const parts = messages.at(-1)!.content;
     expect(parts.map((part) => part.type)).toEqual(["text", "image_url"]);
     expect(parts[1]!.image_url!.url.startsWith("data:image/png;base64,")).toBe(true);
 
@@ -280,11 +266,10 @@ describe("the page Task drives the real seam end to end", () => {
 
     const dir = await trackTempDir("spm-3bi-seam-");
     const registry = createRegistry();
-    const { AnalyzePageTask, __resetInvocationCachesForTest } = await import("./page-task.js");
+    const { AnalyzePageTask } = await import("./page-task.js");
     const { __clearPageTaskDepsForTest, registerPageTaskDeps } = await import("./analysis-host.js");
     const { BitmapBroker } = await import("./bitmap-broker.js");
 
-    __resetInvocationCachesForTest();
     __clearPageTaskDepsForTest();
 
     registry.install({ name: "spm.analysis", tasks: [AnalyzePageTask] as never });
@@ -309,22 +294,7 @@ describe("the page Task drives the real seam end to end", () => {
         backoffMaxMs: 2,
         slowEndpointWarnMs: ANALYSIS_CONFIG.slowEndpointWarnMs,
         lowConfidenceThreshold: ANALYSIS_CONFIG.lowConfidenceThreshold,
-        digitalTextRunMin: ANALYSIS_CONFIG.digitalTextRunMin,
-        structureCallMaxItems: ANALYSIS_CONFIG.structureCallMaxItems,
-        nativeMarkLabelMaxChars: ANALYSIS_CONFIG.nativeMarkLabelMaxChars,
       },
-      producers: { vision: true, digital: false },
-      extractNative: async () => {
-        throw new Error("this fixture answers vision pages only");
-      },
-      loadStructurePrompt: async () => ({
-        role: "structure",
-        text: "synthetic prompt",
-        promptHash: "0".repeat(64),
-        source: "bundled",
-        path: "/synthetic/structure.md",
-      }),
-      releaseBitmap: async () => {},
       loadPrompt: async () => ({
         role: "vision",
         text: "synthetic prompt",
@@ -342,13 +312,6 @@ describe("the page Task drives the real seam end to end", () => {
       }),
       // The real seam: the product's own caller, with a local key resolver.
       caller: createPageModelCaller(async () => "sk-synthetic-dummy-key"),
-      inspectPage: async ({ slot, pageNumber }) => ({
-      pageKey: `${slot === "question" ? "q" : "s"}:${String(pageNumber).padStart(2, "0")}`,
-      textRuns: 95,
-      widthPt: 595.32,
-      heightPt: 953.92,
-      rotation: 0,
-    }),
     requestBitmap: async (request) => {
         void (async () => {
           await new Promise((resolve) => setTimeout(resolve, 0));
@@ -360,7 +323,6 @@ describe("the page Task drives the real seam end to end", () => {
             pixelWidth: image.pixelWidth,
             pixelHeight: image.pixelHeight,
             longEdgePx: request.longEdgePx,
-            textRuns: 0,
           });
         })();
         return broker.request(request);
@@ -386,8 +348,8 @@ describe("the page Task drives the real seam end to end", () => {
 
       const page = await harness.snapshot(PageAnalysisDoc, pageDocKey("seam-run", "s:01"), ctx);
       expect(page?.status).toBe("committed");
-      expect(page?.transcript).toBe("SOALAN 1 <b>dua</b>");
-      expect(page?.blocks[0]?.observations[0]).toMatchObject({ role: "maximum", value: 2 });
+      expect(page?.transcript).toBe("<b>dua</b>");
+      expect(page?.units[0]?.schemeMaxMarks).toBe(2);
       expect(page?.usage.inputTokens).toBe(1234);
       expect(page?.usage.cost).toBeNull();
       expect(page?.modelId).toBe("synthetic-vision");

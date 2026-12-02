@@ -32,47 +32,49 @@ export async function countPdfPages(path: string): Promise<number | null> {
     return null;
   }
 
-  let document: PdfDocumentProxy | null = null;
+  let task: ReturnType<PdfjsModule["getDocument"]> | undefined;
+  let count: number | null = null;
   try {
     const pdfjs = await loadPdfjs();
     // `data` is copied by PDF.js; `disableFontFace`, `isEvalSupported` and `isOffscreenCanvasSupported`
     // keep this to structure-only parsing. No page content is rendered or executed.
-    document = await pdfjs.getDocument({
+    task = pdfjs.getDocument({
       data: bytes,
       isEvalSupported: false,
       disableFontFace: true,
       disableAutoFetch: true,
       disableStream: true,
-    } as Parameters<typeof pdfjs.getDocument>[0]).promise;
+    } as Parameters<typeof pdfjs.getDocument>[0]);
 
-    const pages = document.numPages;
+    const pages = (await task.promise).numPages;
     if (!Number.isInteger(pages) || pages < 1) {
       log.warn("analysis.pdf.count_unavailable", "A PDF reported no pages", {});
-      return null;
+    } else {
+      count = pages;
     }
-    return pages;
   } catch (error) {
     // A damaged or encrypted file is a real answer ("cannot verify"), not a crash: the caller
     // refuses the run rather than analysing pages it cannot confirm exist.
     log.warn("analysis.pdf.count_failed", "A PDF could not be parsed to count its pages", {
       reason: error instanceof Error ? error.name : "unknown",
     });
-    return null;
   } finally {
-    // `cleanup()` releases the worker and its buffers. A failure to release must not mask the
-    // count that was already obtained, so it is swallowed deliberately.
-    if (document) await Promise.resolve(document.cleanup()).catch(() => undefined);
+    // Cleanup is page-cache eviction, not document/worker destruction. Even a failed load
+    // owns a task that must be released. Refuse verification if release itself fails.
+    if (task) {
+      try { await task.destroy(); }
+      catch (error) {
+        log.error("analysis.pdf.count_release_failed", "Could not release the PDF after counting its pages", error, {});
+        count = null;
+      }
+    }
   }
+  return count;
 }
 
-/** The slice of the PDF.js surface this module uses. */
-interface PdfDocumentProxy {
-  readonly numPages: number;
-  cleanup(): Promise<void> | void;
-}
-
+/** The slice of the installed PDF.js surface this module uses. */
 interface PdfjsModule {
-  getDocument(source: unknown): { promise: Promise<PdfDocumentProxy> };
+  getDocument(source: unknown): { promise: Promise<{ readonly numPages: number }>; destroy(): Promise<void> };
 }
 
 let loaded: Promise<PdfjsModule> | null = null;

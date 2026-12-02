@@ -2,9 +2,8 @@
 //
 // Drives the real Electron app over CDP: creates a subject, adds a provider,
 // discovers its models, and verifies the read-only gate. No mocks.
-import { spawn } from "node:child_process";
-import { mkdtemp, rm, writeFile, mkdir } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
+import { withTestElectron } from "./test-electron.mjs";
 import { join } from "node:path";
 import { createServer } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -54,35 +53,26 @@ async function startFakeProvider() {
   return { server, port: server.address().port };
 }
 
-const userData = await mkdtemp(join(tmpdir(), "spm-smoke-"));
-const { server: fake, port: fakePort } = await startFakeProvider();
-const cdpPort = await freePort();
+async function run(userData, launch) {
+  const cdpPort = await freePort();
+  const { server: fake, port: fakePort } = await startFakeProvider();
+  let socket;
+  try {
+    await exercise(userData, cdpPort, fakePort, launch(cdpPort), (ws) => { socket = ws; });
+  } finally {
+    socket?.terminate();
+    const providerClosed = new Promise((resolve) => fake.close(resolve));
+    fake.closeAllConnections();
+    await providerClosed;
+  }
+}
 
-const electron = spawn(
-  process.execPath.includes("node") && process.env.npm_lifecycle_event !== "smoke"
-    ? "node_modules/electron/dist/electron"
-    : "node_modules/electron/dist/electron",
-  ["out/main/index.mjs", `--remote-debugging-port=${cdpPort}`, `--user-data-dir=${userData}`],
-  {
-    env: { ...process.env, NODE_ENV: "production" },
-    stdio: ["ignore", "pipe", "pipe"],
-  },
-);
-
-let electronLog = "";
-electron.stdout.on("data", (d) => (electronLog += d));
-electron.stderr.on("data", (d) => (electronLog += d));
-
-const cleanup = async () => {
-  electron.kill("SIGKILL");
-  fake.close();
-  await rm(userData, { recursive: true, force: true });
-};
-
-try {
+async function exercise(userData, cdpPort, fakePort, electron, trackSocket) {
+  let exited = false;
+  electron.once("close", () => { exited = true; });
   // Wait for the CDP endpoint.
   let target = null;
-  for (let i = 0; i < 100; i++) {
+  for (let i = 0; i < 100 && !exited; i++) {
     try {
       const res = await fetch(`http://127.0.0.1:${cdpPort}/json/list`);
       const list = await res.json();
@@ -99,6 +89,7 @@ try {
   if (!WebSocket) throw new Error("ws module unavailable");
 
   const ws = new WebSocket(target.webSocketDebuggerUrl);
+  trackSocket(ws);
   await new Promise((resolve, reject) => {
     ws.once("open", resolve);
     ws.once("error", reject);
@@ -272,11 +263,12 @@ try {
     sessionCreated?.error?.code ?? "",
   );
 
-  ws.close();
+}
+
+try {
+  await withTestElectron("spm-smoke-", run);
 } catch (error) {
-  check("smoke run completed without throwing", false, String(error));
-} finally {
-  await cleanup();
+  check("smoke run and cleanup completed without throwing", false, String(error));
 }
 
 const failed = results.filter((r) => !r.pass);

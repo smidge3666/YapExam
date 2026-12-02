@@ -1,3 +1,4 @@
+import { visionPage } from "../test-support/vision-page.js";
 /**
  * Retry after a reopen, through the service the product actually uses (review round 4, finding 2).
  *
@@ -28,24 +29,6 @@ const SUBJECT = "c".repeat(32);
 const SESSION = "d".repeat(32);
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
 
-function reply(role: "question_allocation" | "maximum" = "maximum"): string {
-  return JSON.stringify({
-    sectionHeading: "BAHAGIAN A",
-    confidence: 0.9,
-    transcript: "1(a) dua jenis sel.",
-    blocks: [
-      {
-        number: "1(a)",
-        box: { x: 0.1, y: 0.1, width: 0.5, height: 0.1 },
-        children: [],
-        stimulusRefs: [],
-        figureRefs: [],
-        observations: [{ role, label: "[2 markah]", value: 2 }],
-      },
-    ],
-    figures: [],
-  });
-}
 
 /** A minimal valid PDF; only its bytes matter here (the count check is a separate unit). */
 function buildPdf(pageCount: number): Buffer {
@@ -93,6 +76,7 @@ async function setup(options?: { readonly openedForRead?: boolean; readonly resp
   const questionSha256 = sha256(question);
   const schemeSha256 = sha256(scheme);
   const calls: string[] = [];
+  const contexts: (string | null | undefined)[][] = [];
   let failing = true;
   const service = new SessionAnalysisService(paths);
 
@@ -106,30 +90,7 @@ async function setup(options?: { readonly openedForRead?: boolean; readonly resp
       backoffBaseMs: 1,
       backoffMaxMs: 2,
       lowConfidenceThreshold: 0.8,
-      digitalTextRunMin: 20,
-      structureCallMaxItems: 400,
-      nativeMarkUnits: ["markah", "mark", "marks"],
-      nativeMarkLabelMaxChars: 24,
     },
-    producers: { vision: true, digital: false },
-    // A measurement with no renderer: the count is the routing evidence, nothing renders.
-    inspectPage: async ({ slot, pageNumber }) => ({
-      pageKey: `${slot === "question" ? "q" : "s"}:${String(pageNumber).padStart(2, "0")}`,
-      textRuns: 95,
-      widthPt: 595.32,
-      heightPt: 953.92,
-      rotation: 0,
-    }),
-    extractNative: async () => {
-      throw new Error("this fixture answers vision pages only");
-    },
-    loadStructurePrompt: async () => ({
-      role: "structure",
-      text: "synthetic",
-      promptHash: "f".repeat(64),
-      source: "bundled",
-      path: "/synthetic/structure.md",
-    }),
     loadPrompt: async () => ({
       role: "vision",
       text: "synthetic prompt",
@@ -156,8 +117,9 @@ async function setup(options?: { readonly openedForRead?: boolean; readonly resp
     }),
     // The counters the assertions read.
     caller: createFakeModelCaller((input) => {
+      contexts.push([input.previousOpenUnitId, input.previousSectionHeading]);
       calls.push(`${input.slot}:${input.pageNumber}`);
-      return { text: options?.respond ? options.respond(input.slot, input.pageNumber) : failing ? "" : reply() };
+      return { text: options?.respond ? options.respond(input.slot, input.pageNumber) : failing ? "" : JSON.stringify(visionPage(input.slot)) };
     }),
     resolveSectionTag: async () => "A",
     logEvent: () => {},
@@ -173,6 +135,7 @@ async function setup(options?: { readonly openedForRead?: boolean; readonly resp
       await new Promise((resolve) => setTimeout(resolve, 0));
       await service
         .submitBitmap({
+          senderId: 1,
           subjectId: SUBJECT,
           sessionId: SESSION,
           runId: request.runId,
@@ -181,7 +144,6 @@ async function setup(options?: { readonly openedForRead?: boolean; readonly resp
           longEdgePx: request.longEdgePx,
           pixelWidth: 10,
           pixelHeight: 10,
-          textRuns: 0,
           sha256: sha256(Buffer.from(PNG)),
         })
         .catch(() => undefined);
@@ -231,7 +193,7 @@ async function setup(options?: { readonly openedForRead?: boolean; readonly resp
     root,
     paths,
     service,
-    calls,
+    calls, contexts,
     openForWork,
     setFailing: (value: boolean) => {
       failing = value;
@@ -249,8 +211,8 @@ const SUBJECT_TEST_TIMEOUT = 30_000;
 it("settles Stop, resumes only pending pages after reopen, and finalizes a repair in the same run", async () => {
   let repair = false;
   const f = await setup({ respond: (slot, page) => slot === "scheme" && page === 2 && !repair ? "" :
-    reply(slot === "question" ? "question_allocation" : "maximum") });
-  const input = { runId: "gate-3c-lifecycle", questionPages: [1, 2], schemePages: [1, 2], questionRange: "1-2", schemeRange: "1-2" };
+    JSON.stringify(visionPage(slot === "question" ? slot : "scheme")) });
+  const input = { runId: "gate-3c-lifecycle", questionPages: [2, 1], schemePages: [2, 1], questionRange: "1-2", schemeRange: "1-2" };
   try {
     let stopOnce = true;
     f.service.setProgressSink((event) => {
@@ -266,6 +228,7 @@ it("settles Stop, resumes only pending pages after reopen, and finalizes a repai
     await f.openForWork();
     expect(await f.startRun(input)).toMatchObject({ status: "complete_with_failures", pagesDone: 4, pagesFailed: 1 });
     expect(f.calls).toEqual(["question:1", "question:2", "scheme:1", "scheme:2"]);
+    expect(f.contexts).toEqual([[null,null], ["1(a)","BAHAGIAN A"], [null,null], ["1(a)","BAHAGIAN A"]]);
     const harness = await f.service.harnessForTest(SUBJECT, SESSION);
     expect(await harness.snapshot(AnalysisManifestDoc, ctx)).toMatchObject({ pairing: "unknown", pairingMissingPages: ["s:02"] });
     repair = true;
@@ -754,4 +717,14 @@ describe("two overlapping retries: exactly one wins, the loser changes nothing (
       await f.close();
     }
   }, SUBJECT_TEST_TIMEOUT);
+});
+
+it("never jumps selection gaps or failed physical predecessors for context", async () => {
+  const f = await setup({ respond:(slot,n) => slot === "scheme" && n === 2 ? "" : JSON.stringify(visionPage(slot === "question" ? slot : "scheme")) });
+  try {
+    await f.openForWork();
+    await f.startRun({runId:"gap",questionPages:[1,3],schemePages:[1,2,3],questionRange:"1,3",schemeRange:"1-3"});
+    expect(f.calls).toEqual(["question:1","question:3","scheme:1","scheme:2","scheme:3"]);
+    expect(f.contexts).toEqual([[null,null],[null,null],[null,null],["1(a)","BAHAGIAN A"],[null,null]]);
+  } finally { await f.close(); }
 });

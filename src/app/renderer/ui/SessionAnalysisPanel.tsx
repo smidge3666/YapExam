@@ -17,7 +17,6 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { AnalysisStatus } from "@shared/analysis.js";
 import type { SessionSummary, PdfSlot } from "@shared/types.js";
 import type { PairingStatus } from "@shared/pairing.js";
 import { APP_STRINGS, currentAppLanguage } from "../i18n.js";
@@ -31,8 +30,10 @@ export interface SessionAnalysisPanelProps {
   readonly modelLabel: string | null;
   /** Why analysis is unavailable, already localised; `null` when it is available. */
   readonly blockReason: string | null;
-  /** True while no provider is configured at all. */
+  /** True if a provider is configured. */
   readonly hasProvider: boolean;
+  readonly removingSlot: PdfSlot | null;
+  readonly onRemoveSlot: (slot: PdfSlot) => Promise<void>;
   readonly onError: (message: string) => void;
   /** Re-read the session summary after a slot or range change. */
   readonly onSessionChanged: () => Promise<void>;
@@ -74,7 +75,7 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
   });
   const [rangeError, setRangeError] = useState<string | null>(null);
   const [savingRange, setSavingRange] = useState(false);
-  const [confirming, setConfirming] = useState(false);
+  const [confirming, setConfirming] = useState<string | null>(null);
 
   // A saved selection from main is authoritative: when the session summary changes (a slot
   // replaced, a selection saved elsewhere), the draft follows it rather than drifting from it.
@@ -82,7 +83,7 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
     setDraft({ question: specToDraft(ranges.question), scheme: specToDraft(ranges.scheme) });
   }, [ranges.question, ranges.scheme, session.id]);
 
-  const status: AnalysisStatus = analysis.state?.status ?? "not_started";
+  const status = analysis.state?.status ?? "not_started";
   const progress = analysis.progress;
   const presented = presentStatus({
     status,
@@ -96,15 +97,27 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
   const missingPdf = !hasQuestion || !hasScheme;
   const running = status === "running" || status === "stopping" || progress?.status === "running" || progress?.status === "stopping";
 
+  const questionRange = draftToSpec(draft.question);
+  const schemeRange = draftToSpec(draft.scheme);
+  const estimateKey = JSON.stringify([
+    session.subjectId, session.id, session.questionPdf?.sha256, session.schemePdf?.sha256, questionRange, schemeRange,
+  ]);
+  const currentEstimate = analysis.estimate?.key === estimateKey ? analysis.estimate : null;
+  const estimate = currentEstimate?.value ?? null;
+  const estimateError = currentEstimate?.error ?? null;
+  useEffect(() => setConfirming(null), [estimateKey]);
+
   /** Everything that stops a start, in the same order main uses (contract §16g, §10.1). */
   const disabledReason = useMemo(() => {
     if (running) return t["analysis.disabled.running"];
+    if (props.removingSlot) return t["session.slot.removing"];
     if (props.blockReason) return props.blockReason;
     if (!props.hasProvider) return t["analysis.disabled.noProvider"];
     if (missingPdf) return t["analysis.disabled.missingPdf"](!hasQuestion ? t["session.slot.question"] : t["session.slot.scheme"]);
     if (!props.modelLabel) return t["analysis.disabled.noVisionModel"];
+    if (!estimate || savingRange) return t[estimateError ? "analysis.disabled.estimateUnavailable" : "analysis.disabled.estimatePending"];
     return null;
-  }, [running, props.blockReason, props.hasProvider, missingPdf, hasQuestion, props.modelLabel, t]);
+  }, [running, props.removingSlot, props.blockReason, props.hasProvider, missingPdf, hasQuestion, props.modelLabel, estimate, estimateError, savingRange, t]);
 
   // --- slot mutation -------------------------------------------------------
   const chooseSlot = useCallback(
@@ -125,33 +138,8 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
         props.onError(result.error.message);
         return;
       }
-      await props.onSessionChanged();
       await analysis.refresh();
-    },
-    [session.subjectId, session.id, props, analysis],
-  );
-
-  /**
-   * Remove one slot's session copy.
-   *
-   * The viewer for that slot must be gone before the file is unlinked, or a PDF.js worker still
-   * holding it makes the removal fail (the EBUSY class Phase 2 paid for). The viewer is a sibling
-   * component keyed by the slot's presence, so dropping `session.questionPdf` unmounts it on the
-   * next render; waiting two frames is the same technique the delete-session path already uses.
-   */
-  const removeSlot = useCallback(
-    async (slot: PdfSlot) => {
-      const result = await window.harness["session:removePdf"]({
-        subjectId: session.subjectId,
-        sessionId: session.id,
-        slot,
-      });
-      if (!result.ok) {
-        props.onError(result.error.message);
-        return;
-      }
       await props.onSessionChanged();
-      await analysis.refresh();
     },
     [session.subjectId, session.id, props, analysis],
   );
@@ -166,15 +154,14 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
       question: draftToSpec(draft.question),
       scheme: draftToSpec(draft.scheme),
     });
-    setSavingRange(false);
     if (!result.ok) {
       // Main refused it (empty, out of range, malformed): shown verbatim, never clamped here.
       setRangeError(result.error.message);
-      return;
+    } else {
+      await analysis.refresh();
+      await props.onSessionChanged();
     }
-    await props.onSessionChanged();
-    await analysis.refresh();
-    await analysis.loadEstimate({ question: draftToSpec(draft.question), scheme: draftToSpec(draft.scheme) });
+    setSavingRange(false);
   }, [session.subjectId, session.id, draft, props, analysis]);
 
   // The estimate follows the typed selection, so what the dialog shows is what would run. Debounced
@@ -184,39 +171,35 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
   // - it only runs when BOTH slots hold a file, because an estimate is impossible and pointless
   //   without them, and asking would raise a "could not be read" toast for a state the panel is
   //   already explaining in its own words;
-  // - its dependency list is `loadEstimate` (a stable callback) plus the two drafts, NEVER the
-  //   `analysis` object, whose identity changes on every render and would re-fire this forever
-  //   (measured: five estimate calls and five toasts for one session).
-  const estimateEnabled = hasQuestion && hasScheme;
+  // - depend on stable `loadEstimate` and the PDF/selection key, NEVER the `analysis`
+  //   object (it changes every render). A replacement with the same ranges still re-verifies.
+  const estimateEnabled = hasQuestion && hasScheme && props.removingSlot === null;
   const loadEstimate = analysis.loadEstimate;
   useEffect(() => {
     if (!estimateEnabled) return;
     const handle = setTimeout(() => {
-      void loadEstimate({ question: draftToSpec(draft.question), scheme: draftToSpec(draft.scheme) });
+      void loadEstimate({ question: questionRange, scheme: schemeRange }, estimateKey);
     }, 250);
     return () => clearTimeout(handle);
-  }, [draft.question, draft.scheme, estimateEnabled, loadEstimate, session.id]);
+  }, [questionRange, schemeRange, estimateEnabled, loadEstimate, estimateKey]);
 
   // --- running -------------------------------------------------------------
   const start = useCallback(async () => {
-    setConfirming(false);
+    if (disabledReason !== null || !estimate) return;
+    setConfirming(null);
     const result = await window.harness["analysis:start"]({
       subjectId: session.subjectId,
       sessionId: session.id,
-      questionPageRange: draftToSpec(draft.question),
-      schemePageRange: draftToSpec(draft.scheme),
+      questionPageRange: questionRange,
+      schemePageRange: schemeRange,
       // Main re-derives both counts from the files and refuses a mismatch; these are the values it
       // is asked to verify, not values it trusts (contract §16g-ter).
-      questionPageCount: analysis.estimate?.question.pagesTotal ?? 0,
-      schemePageCount: analysis.estimate?.scheme.pagesTotal ?? 0,
+      questionPageCount: estimate.question.pagesTotal,
+      schemePageCount: estimate.scheme.pagesTotal,
     });
-    if (!result.ok) {
-      props.onError(result.error.message);
-      await analysis.refresh();
-      return;
-    }
+    if (!result.ok) props.onError(result.error.message);
     await analysis.refresh();
-  }, [session.subjectId, session.id, draft, analysis, props]);
+  }, [session.subjectId, session.id, questionRange, schemeRange, disabledReason, estimate, analysis, props]);
 
   const stop = useCallback(async () => {
     const result = await window.harness["analysis:stop"]({ subjectId: session.subjectId, sessionId: session.id });
@@ -236,6 +219,8 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
     const failed = analysis.state?.failedPages ?? [];
     if (failed.length === 0) return;
     for (const page of failed) {
+      // A Close may finish the active retry; it must not launch the rest of this batch.
+      if (!analysis.isActive()) break;
       const result = await window.harness["analysis:retryPage"]({
         subjectId: session.subjectId,
         sessionId: session.id,
@@ -249,8 +234,6 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
     await analysis.refresh();
   }, [analysis, session.subjectId, session.id, props]);
 
-  const estimate = analysis.estimate;
-
   // The button per state (contract §10.1). Only one primary action is present at a time, so a
   // user cannot start a second run by pressing the wrong control.
   const actions = running ? (
@@ -263,11 +246,11 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
       {t["analysis.resume"]}
     </button>
   ) : status === "complete" || status === "complete_with_failures" || status === "stale" ? (
-    <button type="button" className="primary-button" onClick={() => setConfirming(true)} disabled={disabledReason !== null} title={disabledReason ?? undefined}>
+    <button type="button" className="primary-button" onClick={() => setConfirming(estimateKey)} disabled={disabledReason !== null} title={disabledReason ?? undefined}>
       {t["analysis.rerun"]}
     </button>
   ) : (
-    <button type="button" className="primary-button" onClick={() => setConfirming(true)} disabled={disabledReason !== null} title={disabledReason ?? undefined}>
+    <button type="button" className="primary-button" onClick={() => setConfirming(estimateKey)} disabled={disabledReason !== null} title={disabledReason ?? undefined}>
       {t["analysis.start"]}
     </button>
   );
@@ -313,7 +296,8 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
             removeLabel={t["session.slot.remove"]}
             removeHint={t["session.slot.removeHint"]}
             onChoose={() => void chooseSlot("question")}
-            onRemove={() => void removeSlot("question")}
+            onRemove={() => void props.onRemoveSlot("question")}
+            disabled={running || props.removingSlot !== null}
           />
           <SlotRow
             label={t["session.slot.scheme"]}
@@ -324,12 +308,13 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
             removeLabel={t["session.slot.remove"]}
             removeHint={t["session.slot.removeHint"]}
             onChoose={() => void chooseSlot("scheme")}
-            onRemove={() => void removeSlot("scheme")}
+            onRemove={() => void props.onRemoveSlot("scheme")}
+            disabled={running || props.removingSlot !== null}
           />
         </div>
 
         {/* Per-slot page ranges. Empty means All, which is the default and a real selection. */}
-        <fieldset className="analysis-ranges">
+        <fieldset className="analysis-ranges" disabled={props.removingSlot !== null}>
           <legend className="section-label">{t["session.pages.label"](t["session.slot.question"])} / {t["session.slot.scheme"]}</legend>
           <label className="field">
             <span>{t["session.pages.label"](t["session.slot.question"])}</span>
@@ -363,9 +348,9 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
           <div className="section-label">{t["analysis.estimate.title"]}</div>
           <ul>
             <li>{t["session.slot.question"]}: {t["analysis.estimate.pages"](estimate.question.pagesSelected, estimate.question.pagesTotal)}
-              {" · "}{splitLabel(estimate.question, t)}</li>
+              </li>
             <li>{t["session.slot.scheme"]}: {t["analysis.estimate.pages"](estimate.scheme.pagesSelected, estimate.scheme.pagesTotal)}
-              {" · "}{splitLabel(estimate.scheme, t)}</li>
+              </li>
             <li>{t["analysis.estimate.modelCalls"](estimate.modelCalls)}</li>
             {estimate.timeMs ? <li>{t["analysis.estimate.time"](formatDuration(estimate.timeMs.p50), formatDuration(estimate.timeMs.p95))}</li> : null}
             {estimate.tokens ? <li>{t["analysis.estimate.tokens"](estimate.tokens.input, estimate.tokens.output)}</li> : null}
@@ -376,7 +361,7 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
             <li className="field-note">{t["analysis.unreliableEstimates"]}</li>
           </ul>
         </div> : null}
-        {analysis.estimateError ? <div className="inline-error">{analysis.estimateError}</div> : null}
+        {estimateError ? <div className="inline-error">{estimateError}</div> : null}
 
         <div className="analysis-actions">
           {actions}
@@ -385,7 +370,7 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
       </div>
     </section>
 
-    {confirming ? (
+    {confirming === estimateKey && estimate && disabledReason === null ? (
       <ConfirmDialog
         title={t["analysis.confirm.title"]}
         body={t["analysis.confirm.body"]}
@@ -393,21 +378,13 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
         estimate={estimate}
         notNowLabel={t["analysis.confirm.notNow"]}
         startLabel={t["analysis.start"]}
-        onNotNow={() => setConfirming(false)}
+        onNotNow={() => setConfirming(null)}
         onStart={() => void start()}
       />
     ) : null}
   </>;
 }
 
-function splitLabel(
-  slot: { readonly digital: number | null; readonly scanned: number | null },
-  t: typeof APP_STRINGS.en,
-): string {
-  // A split that has not been measured says so; it never claims "0 digital" or "all scanned".
-  if (slot.digital === null || slot.scanned === null) return t["analysis.estimate.unknownSplit"];
-  return `${t["analysis.estimate.digital"](slot.digital)} · ${t["analysis.estimate.scanned"](slot.scanned)}`;
-}
 
 function pairingTone(pairing: PairingStatus | undefined): string {
   // Pairing never blocks and never recolours a page: it is a separate, quieter statement.
@@ -430,19 +407,20 @@ function SlotRow(props: {
   readonly replaceLabel: string;
   readonly removeLabel: string;
   readonly removeHint: string;
+  readonly disabled: boolean;
   readonly onChoose: () => void;
   readonly onRemove: () => void;
 }) {
   return <div className="analysis-slot">
     <span className="analysis-slot-label">{props.label}</span>
     <span className={`analysis-slot-file ${props.fileName ? "" : "empty"}`}>{props.fileName ?? props.emptyLabel}</span>
-    <button type="button" className="secondary-button" onClick={props.onChoose}>
+    <button type="button" className="secondary-button" disabled={props.disabled} onClick={props.onChoose}>
       {props.fileName ? props.replaceLabel : props.importLabel}
     </button>
     {props.fileName ? (
       // The warning is the tooltip on the Remove control itself, so it is present at the moment of
       // the decision and needs no extra dialog (owner §33.4: no extra confirmation for scope).
-      <button type="button" className="danger-link" onClick={props.onRemove} title={props.removeHint} aria-label={`${props.removeLabel}: ${props.label}`}>
+      <button type="button" className="danger-link" disabled={props.disabled} onClick={props.onRemove} title={props.removeHint} aria-label={`${props.removeLabel}: ${props.label}`}>
         {props.removeLabel}
       </button>
     ) : null}
@@ -453,7 +431,7 @@ function ConfirmDialog(props: {
   readonly title: string;
   readonly body: string;
   readonly model: string;
-  readonly estimate: import("@shared/analysis.js").AnalysisEstimate | null;
+  readonly estimate: import("@shared/analysis.js").AnalysisEstimate;
   readonly notNowLabel: string;
   readonly startLabel: string;
   readonly onNotNow: () => void;
@@ -468,13 +446,13 @@ function ConfirmDialog(props: {
       </div>
       <p className="modal-body">{props.body}</p>
       {/* The scope is stated as selected-of-total, never as a total that hides the selection. */}
-      {props.estimate ? <ul className="analysis-estimate confirm-summary">
+      <ul className="analysis-estimate confirm-summary">
         <li>{t["session.slot.question"]}: {t["analysis.estimate.pages"](props.estimate.question.pagesSelected, props.estimate.question.pagesTotal)}</li>
         <li>{t["session.slot.scheme"]}: {t["analysis.estimate.pages"](props.estimate.scheme.pagesSelected, props.estimate.scheme.pagesTotal)}</li>
         <li>{t["analysis.estimate.modelCalls"](props.estimate.modelCalls)}</li>
         {props.estimate.timeMs ? <li>{t["analysis.estimate.time"](formatDuration(props.estimate.timeMs.p50), formatDuration(props.estimate.timeMs.p95))}</li> : null}
         <li className="analysis-cost">{props.estimate.cost === null ? t["analysis.estimate.costUnknown"] : t["analysis.estimate.cost"](String(props.estimate.cost))}</li>
-      </ul> : null}
+      </ul>
       <p className="field-note">{props.model}</p>
       <div className="modal-actions">
         <button type="button" className="secondary-button" onClick={props.onNotNow} autoFocus>{props.notNowLabel}</button>

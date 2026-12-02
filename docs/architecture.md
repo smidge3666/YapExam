@@ -23,13 +23,18 @@ userData/
       session.json                copied file metadata and pairing summary
       question.pdf
       scheme.pdf
-      session.sqlite              Phase 3 Durable state, opened on demand
+      analysis-v5.sqlite          Unified Vision state, opened on demand
+      session.sqlite              If present: historical hybrid evidence; never resumed by v5
       agent-log.jsonl             Phase 3 task lifecycle log
 ```
 
 One main process owns a `userData` directory. IDs are validated 32-character lowercase hex before path construction. JSON writes use a temporary file and rename. The OS picker keeps source paths in main and returns slot-bound selection tokens. On creation the store checks both explicit slots, extension, PDF signature, size (non-empty, at most 200 MiB) and that the selections are different files. It copies them to fixed names, then writes the session manifest with file sizes and SHA-256 hashes. Originals are never modified or removed. Session and subject deletion is immediate, with the consequence shown before the click; tear down viewers and the open Harness before removing local copies. Windows file locking is not yet verified.
 
-The slot choice is authoritative. Phase 2 left pairing `unknown`; Phase 3 derives it from committed content in the selected range, never from filenames. The analysis manifest is authoritative, and `session.json` carries a summary mirror. See contract §§10 and 16c–16d for staleness, partial coverage and mismatch rules.
+Recovered idle work is presented as stopped/continuable without rewriting its durable running/stopping label. Main retries status reads if runner/admission revisions change, so a completed run cannot acquire a false Continue action from an older snapshot. Only explicit Continue schedules recovery of the same run.
+
+The selected session releases its Harness and PDF readers on Close or switch before another session opens. The explorer can read stored status without keeping an idle SQLite handle; estimates count selected pages locally and cancel when the screen closes. The build stages PDF.js cMaps, standard fonts and WASM before bundling, so the first clean build includes them.
+
+The slot choice is authoritative. Phase 2 left pairing `unknown`; Phase 3 derives it from committed content in the selected range, never from filenames. The analysis manifest is authoritative, and `session.json` carries a summary mirror. See contract §§10 and 16 for staleness, partial coverage and mismatch rules.
 
 ## Providers, schemas and shell
 
@@ -87,4 +92,4 @@ reader. They are never deleted, and no UI may claim a parked rule is in force.
 
 Main streams `question://id-<subjectId>/<sessionId>?slot=question|scheme` with HTTP Range. The renderer supplies no file path, and whole PDFs do not cross IPC. The viewer uses PDF.js core (`pdfjs-dist@6.5.438`) and a local worker, cMaps, standard fonts and WASM. The question viewer mounts when the paper is open; the scheme viewer mounts lazily, has its own worker and canvases, and scrolls independently. Its width is persisted. Switching or closing a session tears down each document, loading task, render jobs, observers and canvases. Errors use safe logs and toasts.
 
-[`pdf-viewer-config.ts`](../src/app/renderer/pdf-viewer-config.ts) is the source for tunables, including a 700 px prefetch margin, 180 px release hysteresis, eight live canvases, 32 million aggregate canvas pixels, two concurrent renders and 75–200% zoom. A page is **released** only after it leaves prefetch plus hysteresis, not when it exits the viewport. Viewer margin is a separate preference (0–300 px, default 48 px). See the [viewer baseline](foundation-validation.md#pdf-viewer-regression-baseline) for measurements and open limitations.
+[`pdf-viewer-config.ts`](../src/app/renderer/pdf-viewer-config.ts) is the source for tunables, including a 700 px prefetch margin, 180 px release hysteresis, eight live canvases, 32 million aggregate canvas pixels, two concurrent renders and 75–200% zoom. A page is **released** only after it leaves prefetch plus hysteresis, not when it exits the viewport. The page stack fills and centers within its pane. Zoom snaps the page and overlay geometry together at the current reading position; bounded, already-painted canvases scale immediately and are replaced when sharper renders finish. Viewer margin is a separate preference (0–300 px, default 48 px). See the [viewer baseline](foundation-validation.md#pdf-viewer-regression-baseline) for measurements and open limitations.

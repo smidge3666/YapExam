@@ -18,32 +18,24 @@
  * - a bitmap is refused when its size is over `imageBytesCap` (owner §15b.6).
  */
 
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { ConversationId, Harness } from "@earendil-works/pi-durable";
 import type { AnalysisStatus, PageAnalysis, PaperSlot } from "@shared/analysis.js";
-import type { PageInspection } from "./renderer-inspection.js";
+
 import { ANALYSIS_CONFIG } from "./analysis-config.js";
 import { createRealHarness, SessionHarnessManager } from "./harness-manager.js";
 import { openSessionLog, type SessionLog } from "./session-log.js";
-import { AnalysisManifestDoc, PageAnalysisDoc, QuestionUnitDoc, RunStateDocToken, fromBlockDocs, fromFigureDocs, unitDocKey } from "./analysis-docs.js";
+import { AnalysisManifestDoc, PageAnalysisDoc, GradableUnitDoc, RunStateDocToken } from "./analysis-docs.js";
 import { AnalysisRunner, type RunClaim, type RunProgress } from "./analysis-runner.js";
 import { BitmapBroker, type BitmapAcceptance, type PageBitmap } from "./bitmap-broker.js";
 import { computeStaleness, pageDocKey, pageKeyFor, parsePageKey } from "./run-manifest.js";
-import { isPageSelected } from "./page-range.js";
-import { stitchQuestionUnits, type QuestionUnit } from "./question-unit.js";
-import {
-  compareTotals,
-  detectedTotalFrom,
-  driftForUnit,
-  evaluatePairing,
-  pairingEvidenceFrom,
-  pairingNoteFor,
-} from "./pairing.js";
+import { deriveAnalysis } from "./pairing.js";
+import type { GradableUnit } from "@shared/gradable-unit.js";
 import type { PairingCoverage, PairingReason, PairingResult, PairingStatus } from "@shared/pairing.js";
 import { retagPage } from "./retag.js";
 import type { ParsedSchema } from "./schema-parser.js";
-import { sha256File } from "../fs.js";
+import { exists, sha256File } from "../fs.js";
 import type { PageTaskDeps } from "./page-task.js";
 import { createPageModelCaller } from "./page-model-caller.js";
 import { registerPageTaskDeps, unregisterPageTaskDeps } from "./analysis-host.js";
@@ -51,16 +43,6 @@ import { join } from "node:path";
 import { assertId, sessionDir } from "../paths.js";
 import type { AppPaths } from "../paths.js";
 import { log } from "../logger.js";
-
-/**
- * The synthetic run id an ESTIMATE's page measurements are bound to.
- *
- * A measurement waiter is keyed by page and bound to a run (round 3 of Gate 3b-ii), so the
- * estimate needs an identity that no analysis can own. This value is not a run id shape any
- * product path mints, and the estimate never commits anything under it — it exists only so a
- * measurement answer is addressed rather than anonymous.
- */
-const ESTIMATE_RUN_ID = "estimate";
 
 /**
  * One `analysis:progress` payload (contract §9).
@@ -95,16 +77,8 @@ export interface ProgressEvent {
  */
 export type PartialPageTaskDeps = Omit<
   PageTaskDeps,
-  "caller" | "requestBitmap" | "releaseBitmap" | "inspectPage"
+  "caller" | "requestBitmap"
 > & {
-  /**
-   * A host-supplied page inspector, when the renderer is not the source of the count.
-   *
-   * The product uses the renderer's measurement (only its PDF.js has the page open). A test
-   * supplies one so the routing, digital and recovery rules can be exercised without a
-   * window — the same seam shape as `caller`.
-   */
-  readonly inspectPage?: PageTaskDeps["inspectPage"];
   /**
    * Optional caller override.
    *
@@ -167,6 +141,8 @@ interface SessionExtras {
    * `finally`. Closing refuses to begin while a reservation is held, so the two cannot overlap.
    */
   admissions: number;
+  /** Detects admission entry/release even when the count returns to zero during a read. */
+  admissionRevision: number;
   /** Set the moment a close/delete begins, BEFORE any wait.
    *
    * Round 4, finding 3: `close` awaited runner idle before anything marked the session as
@@ -194,6 +170,43 @@ export class SessionAnalysisService {
    * opens both saw an empty map and both reported `opened: true` (review finding 4).
    */
   readonly #opening = new Map<string, Promise<void>>();
+  readonly #estimates = new Map<string, string>();
+  readonly #lifecycle = new Map<string, Promise<void>>();
+
+  /** Serialize IPC storage access with opening, close and deletion for this session. */
+  async withLifecycle<T>(subjectId: string, sessionId: string, operation: () => Promise<T>): Promise<T> {
+    const key = this.#key(assertId(subjectId, "subjectId"), assertId(sessionId, "sessionId"));
+    const operationResult = (this.#lifecycle.get(key) ?? Promise.resolve()).then(operation);
+    const done = operationResult.then(() => {}, () => {});
+    this.#lifecycle.set(key, done);
+    try {
+      return await operationResult;
+    } finally {
+      if (this.#lifecycle.get(key) === done) this.#lifecycle.delete(key);
+    }
+  }
+
+  hasStoredAnalysis(subjectId: string, sessionId: string): Promise<boolean> {
+    return exists(this.#guard.storagePathFor(subjectId, sessionId));
+  }
+
+  beginEstimate(subjectId: string, sessionId: string): string {
+    this.cancelEstimate(subjectId, sessionId);
+    const id = `estimate-${randomUUID()}`;
+    this.#estimates.set(this.#key(subjectId, sessionId), id);
+    return id;
+  }
+
+  isCurrentEstimate(subjectId: string, sessionId: string, id: string): boolean {
+    return this.#estimates.get(this.#key(subjectId, sessionId)) === id;
+  }
+
+  cancelEstimate(subjectId: string, sessionId: string, onlyId?: string): void {
+    const key = this.#key(subjectId, sessionId);
+    const id = this.#estimates.get(key);
+    if (!id || (onlyId !== undefined && id !== onlyId)) return;
+    this.#estimates.delete(key);
+  }
 
   /**
    * The reviewed Gate 3a lifecycle guard. `open` joins one open operation, `close` publishes
@@ -388,7 +401,11 @@ export class SessionAnalysisService {
           storagePath,
           {
             models: () => ({}) as never,
-            registry: AnalysisRunner.registry(),
+            registry: AnalysisRunner.registry(() => {
+              const session = identity && this.#sessions.get(this.#key(identity.subjectId, identity.sessionId));
+              if (!session) throw new Error("No active analysis host");
+              return session.deps;
+            }),
             onReport: (report) => {
               this.#reportFault({
                 subjectId: identity?.subjectId ?? "unknown",
@@ -429,29 +446,8 @@ export class SessionAnalysisService {
       subjectId,
       sessionId,
       deps: {
-        config: {
-          renderLongEdgePx: ANALYSIS_CONFIG.renderLongEdgePx,
-          timeoutMs: ANALYSIS_CONFIG.timeoutMs,
-          slowEndpointWarnMs: ANALYSIS_CONFIG.slowEndpointWarnMs,
-          retryCap: ANALYSIS_CONFIG.retryCap,
-          backoffBaseMs: ANALYSIS_CONFIG.backoffBaseMs,
-          backoffMaxMs: ANALYSIS_CONFIG.backoffMaxMs,
-          lowConfidenceThreshold: ANALYSIS_CONFIG.lowConfidenceThreshold,
-          digitalTextRunMin: ANALYSIS_CONFIG.digitalTextRunMin,
-          structureCallMaxItems: ANALYSIS_CONFIG.structureCallMaxItems,
-          nativeMarkLabelMaxChars: ANALYSIS_CONFIG.nativeMarkLabelMaxChars,
-          nativeMarkUnits: ANALYSIS_CONFIG.nativeMarkUnits,
-        },
-        // A read-only harness runs no pages at all, so both producers are absent: nothing
-        // can be routed to a path that would need a model.
-        producers: { vision: false, digital: false },
+        config: ANALYSIS_CONFIG,
         loadPrompt: async () => {
-          throw new Error("this harness is open for reading; analysis has not been started");
-        },
-        loadStructurePrompt: async () => {
-          throw new Error("this harness is open for reading; analysis has not been started");
-        },
-        extractNative: async () => {
           throw new Error("this harness is open for reading; analysis has not been started");
         },
         resolveTarget: async () => {
@@ -575,7 +571,7 @@ export class SessionAnalysisService {
           const page = await harness.snapshot(PageAnalysisDoc, pageDocKey(runId, pageKey), context);
           return page !== undefined && page.status === "committed";
         },
-        isSelected: async (_runId, pageKey) => this.#sessions.get(key)?.selected.has(pageKey) ?? false,
+        isSelected: async (runId, pageKey) => this.#liveRun.get(key) === runId && this.#sessions.get(key)?.selected.has(pageKey) === true,
       });
 
       const deps: PageTaskDeps = {
@@ -585,24 +581,10 @@ export class SessionAnalysisService {
         // product supplies none, so the real pi-ai caller is built here with the key resolved
         // inside its closure.
         caller: input.deps.caller ?? createPageModelCaller(input.resolveApiKey),
-        releaseBitmap: async (outcome) => {
-          // The page has been routed. A digital page's image is discarded here and the
-          // broker refuses any later submission for it, so "no image is sent" is a property
-          // of this pipeline rather than of the model call's good behaviour (§4.1).
-          broker.markOutcome({ pageKey: outcome.pageKey, digital: outcome.digital });
-        },
-        inspectPage: (request) => {
-          // Routing evidence needs the page's operators and size, not its pixels. A host
-          // that supplied its own inspector wins (a test seam); otherwise the renderer is
-          // asked, so no image is produced for a page that turns out to be digital
-          // (review finding 2).
-          if (input.deps.inspectPage) return input.deps.inspectPage(request);
-          return this.#requestInspection(input.subjectId, input.sessionId, request);
-        },
         requestBitmap: (request: Parameters<PageTaskDeps["requestBitmap"]>[0]) => {
           // Publish the request first so a renderer receiver can answer it, then wait for
           // THAT renderer's reply.
-          const senderId = this.#onRequestPage?.({
+          return broker.request(request, () => this.#onRequestPage?.({
             subjectId: input.subjectId,
             sessionId: input.sessionId,
             runId: request.runId,
@@ -611,8 +593,7 @@ export class SessionAnalysisService {
             pageNumber: request.pageNumber,
             longEdgePx: request.longEdgePx,
             reason: request.reason,
-          }) ?? null;
-          return broker.request(request, senderId);
+          }) ?? null);
         },
       };
 
@@ -640,6 +621,7 @@ export class SessionAnalysisService {
         pageRanges: { question: null, scheme: null },
         // Written and read synchronously, so no await can slip between the check and the set.
         admissions: 0,
+        admissionRevision: 0,
         closing: false,
         deps,
         sessionLog,
@@ -678,12 +660,20 @@ export class SessionAnalysisService {
    * drains the session log it was given, so a delete that follows cannot race a pending
    * append.
    */
-  async close(subjectId: string, sessionId: string, context: Context = this.#context): Promise<void> {
+  async close(
+    subjectId: string,
+    sessionId: string,
+    context: Context = this.#context,
+    { preserveEstimate = false }: { preserveEstimate?: boolean } = {},
+  ): Promise<void> {
     // Validated even though nothing is open: an early return must not become a way to
     // probe whether an arbitrary path exists (the IDs are the traversal guard).
     assertId(subjectId, "subjectId");
     assertId(sessionId, "sessionId");
     const key = this.#key(subjectId, sessionId);
+    if (!preserveEstimate) this.cancelEstimate(subjectId, sessionId);
+    const opening = this.#opening.get(key);
+    if (opening) await opening;
     const extras = this.#sessions.get(key);
     if (!extras) return;
 
@@ -718,7 +708,7 @@ export class SessionAnalysisService {
       // The same applies to a pending MEASUREMENT: it has its own timer and no broker entry, so
       // closing used to wait it out (round 3, blocker 1). Cancel before draining, and make the
       // latch refuse any late reply.
-      this.#abortInspections(subjectId, sessionId, "session closed");
+      if (extras.runner.isRunning) log.info("analysis.harness.stopping", "Waiting for the active page to settle before Close", { subjectId, sessionId });
       await extras.runner.waitForIdle();
 
       await this.#guard.close(subjectId, sessionId, context);
@@ -741,6 +731,9 @@ export class SessionAnalysisService {
     assertId(subjectId, "subjectId");
     assertId(sessionId, "sessionId");
     const key = this.#key(subjectId, sessionId);
+    this.cancelEstimate(subjectId, sessionId);
+    const opening = this.#opening.get(key);
+    if (opening) await opening;
     const extras = this.#sessions.get(key);
 
     if (extras) extras.closing = true;
@@ -765,7 +758,6 @@ export class SessionAnalysisService {
         extras.runner.stop();
         extras.broker.abortAll("session deleted");
         // And the pending measurement, for the same reason (round 3, blocker 1).
-        this.#abortInspections(subjectId, sessionId, "session deleted");
         await extras.runner.waitForIdle();
         await extras.sessionLog.close();
       }
@@ -849,23 +841,6 @@ export class SessionAnalysisService {
   }
 
   /**
-   * How many page measurements are outstanding for this session, for the teardown proofs.
-   *
-   * Exposed because the property under test is "teardown CANCELLED the measurement", and the
-   * only load-independent way to observe that is the count itself. A wall-clock assertion
-   * ("close settled inside 500 ms") is a race: it is green on an idle host and red when the
-   * suite runs in parallel, which says nothing about the product (review round 3).
-   */
-  pendingInspectionsForTest(subjectId: string, sessionId: string): number {
-    let count = 0;
-    const prefix = `${this.#key(subjectId, sessionId)}/`;
-    for (const key of this.#inspections.keys()) {
-      if (key.startsWith(prefix)) count += 1;
-    }
-    return count;
-  }
-
-  /**
    * The session's private log, for a caller that must read what has been written so far.
    *
    * `flush()` is the documented way to see the file as of this moment (contract §20.8).
@@ -874,241 +849,6 @@ export class SessionAnalysisService {
    */
   sessionLogForTest(subjectId: string, sessionId: string): SessionLog | null {
     return this.#sessions.get(this.#key(subjectId, sessionId))?.sessionLog ?? null;
-  }
-
-  /**
-   * Wire the inspection path: main asks the renderer to measure a page, without rendering it.
-   *
-   * The renderer answers through `analysis:submitInspection`, which calls
-   * `settleInspection`. One inspection per page at a time, exactly like a bitmap.
-   */
-  setPageInspector(
-    inspector: (request: {
-      readonly subjectId: string;
-      readonly sessionId: string;
-      readonly runId: string;
-      readonly slot: "question" | "scheme";
-      readonly pageNumber: number;
-      readonly ephemeral?: boolean;
-    }) => number | null,
-  ): void {
-    this.#onInspectPage = inspector;
-  }
-
-  /**
-   * Measure one page's routing evidence without analysing it (Gate 4, contract §9.6).
-   *
-   * This is the same measurement the page pipeline uses to choose a path (contract §4.1): the
-   * renderer counts the page's text operators and reports its size and rotation, no pixels are
-   * produced and nothing is sent anywhere. It exists as its own entry point because the
-   * **estimate** needs the same evidence *before* a run starts, and reusing the pipeline's
-   * private path would mean starting one.
-   *
-   * The run id is a synthetic estimation id: a measurement waiter is keyed by page and bound to
-   * a run, and using a run id no analysis owns guarantees an estimate can never be mistaken for
-   * (or settle a waiter belonging to) a real page of a real run.
-   */
-  async inspectPageForEstimate(
-    subjectId: string,
-    sessionId: string,
-    slot: "question" | "scheme",
-    pageNumber: number,
-  ): Promise<PageInspection> {
-    // A read, so it needs a readable session but no work host; `ensureOpenForRead` installs
-    // dependencies that throw if any analysis work is attempted, which is the guard that keeps
-    // "estimate" from becoming "analyse" by accident.
-    await this.ensureOpenForRead(subjectId, sessionId);
-    return this.#requestInspection(subjectId, sessionId, {
-      runId: ESTIMATE_RUN_ID,
-      slot,
-      pageNumber,
-      // Released by the renderer as soon as it answers: an estimate has no run to tie a document
-      // to, and caching one per estimate is a worker that outlives the session (Gate 4, §9.6).
-      ephemeral: true,
-    });
-  }
-
-  #onInspectPage:
-    | ((request: {
-        readonly subjectId: string;
-        readonly sessionId: string;
-        readonly runId: string;
-        readonly slot: "question" | "scheme";
-        readonly pageNumber: number;
-        readonly ephemeral?: boolean;
-      }) => number | null)
-    | null = null;
-
-  /**
-   * Inspection waiters, keyed by `subjectId/sessionId/pageKey`.
-   *
-   * Round 3: each waiter carries the **request identity** it was created for. A reply, a
-   * failure report or a cleanup therefore settles only the request it is actually about; a
-   * late answer for an older measurement of the same page cannot resolve a newer one.
-   */
-  readonly #inspections = new Map<
-    string,
-    {
-      readonly resolve: (inspection: PageInspection) => void;
-      readonly reject: (error: Error) => void;
-      readonly timer: ReturnType<typeof setTimeout>;
-      /** The run this measurement belongs to. */
-      readonly runId: string;
-      readonly slot: "question" | "scheme";
-      readonly pageNumber: number;
-      /** The renderer the request was delivered to, when one was identified. */
-      readonly senderId: number | null;
-    }
-  >();
-
-  /**
-   * Ask the renderer to measure one page, and wait for the answer.
-   *
-   * The waiter is registered **before** the request is sent, so a fast renderer cannot reply
-   * into nothing. The wait is bounded by the same timer the bitmap broker uses, so a renderer
-   * that cannot answer becomes a typed page failure instead of a hang.
-   */
-  async #requestInspection(
-    subjectId: string,
-    sessionId: string,
-    request: {
-      readonly runId: string;
-      readonly slot: "question" | "scheme";
-      readonly pageNumber: number;
-      /** An ESTIMATE measurement: the renderer releases its document once answered. */
-      readonly ephemeral?: boolean;
-    },
-  ): Promise<PageInspection> {
-    if (!this.#onInspectPage) throw new Error("no renderer is available to measure a page");
-    // A session that is tearing down takes no new measurement, exactly like a bitmap request
-    // (round 3, blocker 1: closing used to wait out the inspection's own 120 s timer).
-    const extras = this.#sessions.get(this.#key(subjectId, sessionId));
-    if (extras?.closing) throw new Error("the session is closing");
-
-    const pageKey = pageKeyFor(request.slot, request.pageNumber);
-    const key = `${this.#key(subjectId, sessionId)}/${pageKey}`;
-    if (this.#inspections.has(key)) throw new Error("this page is already being measured");
-
-    let senderId: number | null = null;
-    const promised = new Promise<PageInspection>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.#inspections.delete(key);
-        reject(new Error("the renderer did not measure this page in time"));
-      }, ANALYSIS_CONFIG.bitmapRequestTimeoutMs);
-      this.#inspections.set(key, {
-        resolve,
-        reject,
-        timer,
-        runId: request.runId,
-        slot: request.slot,
-        pageNumber: request.pageNumber,
-        senderId: null,
-      });
-    });
-
-    // Same page, same session, and now the run: the renderer is told which measurement this is
-    // so a reply can be bound to it.
-    senderId = this.#onInspectPage({
-      subjectId,
-      sessionId,
-      runId: request.runId,
-      slot: request.slot,
-      pageNumber: request.pageNumber,
-      ...(request.ephemeral ? { ephemeral: true } : {}),
-    });
-    if (senderId === null) {
-      this.#settleInspectionError(key, new Error("no renderer received the measurement request"));
-    } else {
-      // Record who was asked, so a reply from a different window is refused rather than
-      // allowed to answer for a page it never measured.
-      const waiter = this.#inspections.get(key);
-      if (waiter) {
-        this.#inspections.set(key, { ...waiter, senderId });
-      }
-    }
-    return promised;
-  }
-
-  /**
-   * Resolve a pending inspection from the renderer's reply. Returns false when none waits.
-   *
-   * A reply is accepted only when it matches the waiter's identity: same page, and — when both
-   * sides name one — the same run and the same renderer. Round 3 found that a withheld
-   * measurement could be delivered after `close()` had already torn the session down, and that
-   * an answer carried no run at all.
-   */
-  settleInspection(
-    subjectId: string,
-    sessionId: string,
-    inspection: PageInspection,
-    identity?: { readonly runId?: string; readonly senderId?: number | null },
-  ): boolean {
-    const key = `${this.#key(subjectId, sessionId)}/${inspection.pageKey}`;
-    const waiter = this.#inspections.get(key);
-    if (!waiter) return false;
-    // A session that is shutting down accepts no measurement, even one that was in flight.
-    if (this.#sessions.get(this.#key(subjectId, sessionId))?.closing) return false;
-    if (identity?.runId !== undefined && identity.runId !== waiter.runId) return false;
-    if (identity?.senderId != null && waiter.senderId != null && identity.senderId !== waiter.senderId) {
-      return false;
-    }
-    clearTimeout(waiter.timer);
-    this.#inspections.delete(key);
-    waiter.resolve(inspection);
-    return true;
-  }
-
-  /**
-   * Fail a pending measurement, from the renderer's own report.
-   *
-   * Symmetric with `settleInspection`, and bound to the same identity for the same reason: a
-   * late "measurement failed" for an older request must not fail a newer one.
-   */
-  failInspection(
-    subjectId: string,
-    sessionId: string,
-    pageKey: string,
-    message: string,
-    identity?: { readonly runId?: string; readonly senderId?: number | null },
-  ): boolean {
-    const key = `${this.#key(subjectId, sessionId)}/${pageKey}`;
-    const waiter = this.#inspections.get(key);
-    if (!waiter) return false;
-    if (this.#sessions.get(this.#key(subjectId, sessionId))?.closing) return false;
-    if (identity?.runId !== undefined && identity.runId !== waiter.runId) return false;
-    if (identity?.senderId != null && waiter.senderId != null && identity.senderId !== waiter.senderId) {
-      return false;
-    }
-    this.#settleInspectionError(key, new Error(message));
-    return true;
-  }
-
-  /**
-   * Cancel every pending measurement for this session.
-   *
-   * Called from both teardown paths *before* draining, exactly like `broker.abortAll`. A page
-   * blocked on a renderer that has gone away would otherwise sit on the inspection's own
-   * timer for up to 120 s and hold the close open (round 3, blocker 1).
-   */
-  #abortInspections(subjectId: string, sessionId: string, reason: string): number {
-    let aborted = 0;
-    const prefix = `${this.#key(subjectId, sessionId)}/`;
-    for (const [key, waiter] of this.#inspections) {
-      if (!key.startsWith(prefix)) continue;
-      clearTimeout(waiter.timer);
-      this.#inspections.delete(key);
-      waiter.reject(new Error(reason));
-      aborted += 1;
-    }
-    return aborted;
-  }
-
-  #settleInspectionError(key: string, error: Error): void {
-    const waiter = this.#inspections.get(key);
-    if (!waiter) return;
-    clearTimeout(waiter.timer);
-    this.#inspections.delete(key);
-    waiter.reject(error);
   }
 
   /** Wire the push that asks the renderer for a page (contract §9.1). */
@@ -1257,16 +997,20 @@ export class SessionAnalysisService {
    * so admission and shutdown cannot interleave (review round 5, finding 2).
    */
   #reserveAdmission(subjectId: string, sessionId: string): () => void {
-    const extras = this.#sessions.get(this.#key(subjectId, sessionId));
+    const key = this.#key(subjectId, sessionId);
+    if (this.#pdfMutations.has(key)) throw new Error("A session PDF is being removed.");
+    const extras = this.#sessions.get(key);
     if (!extras) throw new Error("the analysis harness is not open for this session");
     if (extras.closing) throw new Error("the analysis harness is closing for this session");
     extras.admissions += 1;
+    extras.admissionRevision += 1;
     let released = false;
     return () => {
       // Idempotent: a double release would let a later close start early.
       if (released) return;
       released = true;
       extras.admissions -= 1;
+      extras.admissionRevision += 1;
     };
   }
 
@@ -1277,7 +1021,9 @@ export class SessionAnalysisService {
    * after every await, so a shutdown that started mid-preflight is observed rather than ignored.
    */
   #assertStillAdmitting(subjectId: string, sessionId: string): void {
-    const extras = this.#sessions.get(this.#key(subjectId, sessionId));
+    const key = this.#key(subjectId, sessionId);
+    if (this.#pdfMutations.has(key)) throw new Error("A session PDF is being removed.");
+    const extras = this.#sessions.get(key);
     if (!extras) throw new Error("the analysis harness is not open for this session");
     if (extras.closing) throw new Error("the analysis harness is closing for this session");
   }
@@ -1326,6 +1072,23 @@ export class SessionAnalysisService {
       // "never saved" (review round 5, finding 1).
       manifest.selectedRangesSaved = true;
     }, this.#context);
+  }
+
+  readonly #pdfMutations = new Set<string>();
+
+  /** Reserve the idle/write boundary without closing the separately readable SQLite store. */
+  async withIdlePdfMutation<T>(subjectId: string, sessionId: string, mutate: () => Promise<T>): Promise<T> {
+    const key = this.#key(assertId(subjectId, "subjectId"), assertId(sessionId, "sessionId"));
+    const extras = this.#sessions.get(key);
+    if (this.#pdfMutations.has(key) || extras?.closing || extras?.runner.isRunning || (extras?.admissions ?? 0) !== 0) {
+      throw new Error("The PDF cannot be removed while analysis is active.");
+    }
+    this.#pdfMutations.add(key);
+    try {
+      return await mutate();
+    } finally {
+      this.#pdfMutations.delete(key);
+    }
   }
 
   /** Ask the live run to stop after the page in flight. Committed pages are kept. */
@@ -1514,16 +1277,7 @@ export class SessionAnalysisService {
     pageKey: string,
     context: Context,
   ) {
-    if (runId) {
-      const current = await session.harness.snapshot(PageAnalysisDoc, pageDocKey(runId, pageKey), context);
-      if (current) return current;
-    }
-    const manifest = await session.harness.snapshot(AnalysisManifestDoc, context);
-    for (const candidate of manifest?.previous ?? []) {
-      const older = await session.harness.snapshot(PageAnalysisDoc, pageDocKey(candidate, pageKey), context);
-      if (older) return older;
-    }
-    return undefined;
+    return runId ? session.harness.snapshot(PageAnalysisDoc, pageDocKey(runId, pageKey), context) : undefined;
   }
 
   /**
@@ -1610,35 +1364,7 @@ export class SessionAnalysisService {
       context,
     );
     if (!page) return null;
-    const mapped: PageAnalysis = {
-      pageKey: page.pageKey,
-      runId: page.runId,
-      slot: page.slot,
-      pageNumber: page.pageNumber,
-      producer: page.producer,
-      status: page.status,
-      approachEvidence: { ...page.approachEvidence },
-      pageHeightPt: page.pageHeightPt,
-      nativeEvidence: page.nativeEvidence ? { ...page.nativeEvidence } : null,
-      transcript: page.transcript,
-      sectionHeading: page.sectionHeading,
-      sectionTag: page.sectionTag,
-      blocks: fromBlockDocs(page.blocks) as PageAnalysis["blocks"],
-      figures: fromFigureDocs(page.figures) as PageAnalysis["figures"],
-      confidence: page.confidence,
-      prompt: { ...page.prompt },
-      modelId: page.modelId,
-      providerId: page.providerId,
-      renderSettings: { ...page.renderSettings },
-      requestSettings: { ...page.requestSettings },
-      usage: { ...page.usage },
-      latencyMs: page.latencyMs,
-      attempts: page.attempts,
-      flags: page.flags as PageAnalysis["flags"],
-      error: page.error ? { ...page.error } : null,
-      committedAt: page.committedAt,
-    };
-
+    const mapped: PageAnalysis = page;
     // A schema edit must re-derive the tag LOCALLY on the read path (owner §15b.7,
     // contract §16k). Until this call existed, `retagPage` was tested but never invoked, so a
     // user's schema change had no effect on a committed page (review finding 4).
@@ -1737,48 +1463,30 @@ export class SessionAnalysisService {
      */
     options?: { readonly quiet?: boolean; readonly expectedRunId?: string },
     context: Context = this.#context,
-  ): Promise<{ units: readonly QuestionUnit[]; pairing: PairingResult; persisted: boolean }> {
+  ): Promise<{ units: readonly GradableUnit[]; pairing: PairingResult; persisted: boolean }> {
     const session = await this.#requireOpen(subjectId, sessionId, context);
     const manifest = await session.harness.snapshot(AnalysisManifestDoc, context);
     const runId = manifest?.runId ?? null;
 
     if (!runId || (options?.expectedRunId !== undefined && options.expectedRunId !== runId)) {
       // Nothing analysed: `unknown` is the contract's answer, and there are no units to stitch.
-      const empty = evaluatePairing(
-        pairingEvidenceFrom({ pages: [], selectedPageKeys: { question: [], scheme: [] } }),
-      );
+      const { pairing: empty } = deriveAnalysis("", { question: [], scheme: [] }, []);
       return { units: [], pairing: empty, persisted: false };
     }
 
     // Every committed page of THIS run. Prior runs are deliberately not mixed in: a unit is a
     // statement about one analysis, and combining runs would let an old page's mark survive a
     // new analysis that superseded it.
-    const runPageKeys = await this.#runPageKeys(session, runId, context);
-    const selected = this.#selectedPageKeysFrom(manifest, runPageKeys);
+    const keys = manifest!.pageKeys;
+    const selected = { question: keys.filter(k => k.startsWith("q:")), scheme: keys.filter(k => k.startsWith("s:")) };
+    const schema = await this.#loadSchemaForSubject?.(subjectId);
     const pages: PageAnalysis[] = [];
-    for (const pageKey of new Set([...selected.question, ...selected.scheme])) {
-      const page = await this.readPage(subjectId, sessionId, pageKey, context);
-      if (page?.runId === runId) pages.push(page);
+    for (const pageKey of keys) {
+      const page = await session.harness.snapshot(PageAnalysisDoc, pageDocKey(runId,pageKey), context);
+      if (page?.status === "committed") pages.push(schema ? retagPage(page,schema) : page);
     }
 
-    const units = stitchQuestionUnits({ runId, pages });
-
-    const evidence = pairingEvidenceFrom({ pages, selectedPageKeys: selected, questionRangeIsAll: manifest?.pageRanges.question === null });
-    const pairing = evaluatePairing(evidence);
-
-    // Gate 3c has no structured proof of printed scope or choice rules (decisions §30.2).
-    const printedTotals = [...evidence.question.printedTotals, ...evidence.scheme.printedTotals];
-    const detectedTotal = detectedTotalFrom(evidence.scheme);
-    const totals = compareTotals({
-      detected: detectedTotal, printed: printedTotals[0] ?? null, printedSlot: printedTotals[0]?.slot ?? null,
-      coverage: pairing.coverage, choiceRules: "unknown",
-      detectedQuestionIds: evidence.scheme.questionIds, printedQuestionIds: null,
-    });
-    const withDrift = units.map((unit) => ({
-      ...unit,
-      drift: driftForUnit({ questionId: unit.unitId, question: evidence.question, scheme: evidence.scheme, coverage: pairing.coverage }),
-    }));
-
+    const { units, pairing, parentTotalMarks } = deriveAnalysis(runId, selected, pages);
     /**
      * A **quiet** derivation (a read) does not write at all.
      *
@@ -1788,7 +1496,7 @@ export class SessionAnalysisService {
      * without persisting; only finalisation writes.
      */
     if (options?.quiet === true) {
-      return { units: withDrift, pairing, persisted: false };
+      return { units, pairing, persisted: false };
     }
 
     // Persist the derived units (run-scoped, so a re-run cannot overwrite the previous run's
@@ -1796,54 +1504,23 @@ export class SessionAnalysisService {
     const persisted = await session.harness.commit(async (tx) => {
       const target = await tx.doc(AnalysisManifestDoc);
       if (target.runId !== runId) return false;
-      for (const unit of withDrift) {
-        // The seed is the unit's own identity, exactly as the other family documents are
-        // addressed (the page family is seeded with its `pageKey`).
-        const doc = await tx.doc(QuestionUnitDoc, unitDocKey(runId, unit.slot, unit.unitId), unit.unitId);
-        doc.unitId = unit.unitId;
-        doc.identity = unit.identity;
-        doc.runId = runId;
-        doc.slot = unit.slot;
-        doc.fragments = unit.fragments.map((fragment) => ({
-          pageAddress: fragment.pageAddress,
-          pageKey: fragment.pageKey,
-          slot: fragment.slot,
-          pageNumber: fragment.pageNumber,
-          box: fragment.box ? { ...fragment.box } : null,
-          sources: fragment.sources.map((source) => ({ ...source, box: { ...source.box } })),
-          boxUnit: fragment.boxUnit,
-          pageHeightPt: fragment.pageHeightPt,
-          // `undefined` is not JSON. The stitcher's field is optional-shaped (`text?: string`
-          // on a block), so it must be normalised to `null` before it reaches storage or
-          // Durable rejects the whole commit.
-          text: fragment.text ?? null,
-        }));
-        doc.romanChildren = [...unit.romanChildren];
-        doc.marks = unit.marks.map((mark) => ({ ...mark }));
-        doc.duplicateMarks = unit.duplicateMarks.map((mark) => ({ ...mark }));
-        doc.stimulusRefs = [...unit.stimulusRefs];
-        doc.figureRefs = [...unit.figureRefs];
-        doc.sectionTag = unit.sectionTag;
-        doc.drift = unit.drift.map((flag) => ({ kind: flag.kind, detail: flag.detail }));
+      for (const unit of units) {
+        const doc = await tx.doc(GradableUnitDoc, `${runId}/${unit.unitId}`, unit.unitId);
+        Object.assign(doc, unit);
       }
-
-      target.totalsKind = totals.kind;
-      target.totalsReason = totals.kind === "not_comparable" ? totals.reason : null;
-      target.totalsDetected = totals.evidence.detected;
-      target.printedTotals = printedTotals.map((total) => ({ ...total }));
-      target.unresolvedUnitIds = [...pairing.unresolvedUnitIds];
+      target.parentTotalMarks = parentTotalMarks;
       target.pairing = pairing.status;
       target.pairingReasons = [...pairing.reasons];
       target.pairingCoverage = pairing.coverage;
       target.pairingMissingPages = [...pairing.missingPageKeys];
       return true;
     }, context);
-    if (!persisted) return { units: withDrift, pairing, persisted: false };
+    if (!persisted) return { units, pairing, persisted: false };
     this.#pairingByRun.set(this.#key(subjectId, sessionId), { runId, pairing });
 
     // A mismatch is a **non-blocking notification** (contract §16c): the session stays usable.
     // A partial run says so, because the status alone would overstate the evidence (§29.3).
-    const note = pairing.status === "suspicious" ? pairingNoteFor(pairing) : null;
+    const note = pairing.status === "suspicious" ? pairing.reasons.join(", ") : null;
 
     // Mirror onto the session summary, best-effort: the manifest above is the source of truth,
     // so a summary that cannot be written must not fail a comparison that already succeeded.
@@ -1858,94 +1535,10 @@ export class SessionAnalysisService {
     }
 
     if (pairing.status === "suspicious") {
-      const parts: string[] = [];
-      if (pairing.mismatches.length > 0) {
-        parts.push(`marks disagree for ${pairing.mismatches.map((m) => m.questionId).join(", ")}`);
-      }
-      if (pairing.questionOnlyIds.length > 0) parts.push(`only in the question paper: ${pairing.questionOnlyIds.join(", ")}`);
-      if (pairing.schemeOnlyIds.length > 0) parts.push(`only in the scheme: ${pairing.schemeOnlyIds.join(", ")}`);
-      if (pairing.coverage !== "complete") {
-        parts.push(`${pairing.missingPageKeys.length} selected page(s) not covered: ${pairing.missingPageKeys.join(", ")}`);
-      }
-      this.#notify?.(
-        "Question paper and scheme disagree",
-        `The analysis finished, but ${parts.join("; ")}. Nothing was changed; the session is usable.`,
-        "warning",
-      );
-      log.warn("analysis.pairing.suspicious", "Pairing reported a disagreement", {
-        subjectId,
-        sessionId,
-        runId,
-        reasons: pairing.reasons.join(","),
-        coverage: pairing.coverage,
-        mismatchCount: pairing.mismatches.length,
-        questionOnly: pairing.questionOnlyIds.length,
-        schemeOnly: pairing.schemeOnlyIds.length,
-      });
+      this.#notify?.("Question paper and scheme disagree", note!, "warning");
+      log.warn("analysis.pairing.suspicious", "Unit drift detected", { subjectId, sessionId, runId, reasons: note });
     }
-
-    if (pairing.unresolvedUnitIds.length) {
-      this.#notify?.("Unresolved question identifiers", `${pairing.unresolvedUnitIds.length} printed identifier(s) could not be linked to a question. Their marks and source pages were kept.`, "warning");
-      log.warn("analysis.pairing.unresolved", "Printed identifiers need review", { subjectId, sessionId, runId, count: pairing.unresolvedUnitIds.length });
-    }
-    return { units: withDrift, pairing, persisted: true };
-  }
-
-  /**
-   * The page keys of one run, from the run's own recorded set.
-   *
-   * The run's `pageKeys` is the only complete list: a page that failed still has a key there,
-   * and a page never attempted has none anywhere. Reading the pages the run *claims* is what
-   * lets coverage be measured instead of guessed.
-   */
-  async #runPageKeys(session: SessionExtras, runId: string, context: Context): Promise<readonly string[]> {
-    const run = await session.harness.snapshot(RunStateDocToken, session.conversationId, context);
-    if (run && run.runId === runId && run.pageKeys.length > 0) return run.pageKeys;
-    return [];
-  }
-
-  /**
-   * The selected page keys for each slot.
-   *
-   * **The denominator is the RUN's recorded page set, never the pages that happen to be
-   * readable.** Round 1 finding R2: this derived it from the page documents it could load, so a
-   * selected page that was never attempted simply vanished — a stopped run with `q:01, s:01,
-   * s:02` recorded and only two pages committed reported `paired / complete` with nothing
-   * missing, and the never-analysed page was certified as agreeing. Coverage must be measured
-   * against what the run was ASKED to do (owner §29.2), which only `RunState.pageKeys` records.
-   *
-   * A narrower recorded range then removes the pages outside it, so a page the user dropped from
-   * the selection is excluded even if an earlier, wider run committed it (owner §29.5). When no
-   * range was ever recorded the whole run is the selection — "default: all pages" (§16f).
-   */
-  #selectedPageKeysFrom(
-    manifest: { readonly pageRanges: { readonly question: string | null; readonly scheme: string | null } } | undefined,
-    runPageKeys: readonly string[],
-  ): { question: readonly string[]; scheme: readonly string[] } {
-    const inRun = (slot: PaperSlot): string[] =>
-      runPageKeys
-        .filter((pageKey) => parsePageKey(pageKey)?.slot === slot)
-        .sort();
-
-    const base = { question: inRun("question"), scheme: inRun("scheme") };
-    const ranges = manifest?.pageRanges;
-    if (!ranges) return base;
-
-    const narrow = (slot: PaperSlot, spec: string | null): string[] => {
-      if (spec === null) return base[slot];
-      return base[slot].filter((pageKey) => {
-        const parsed = parsePageKey(pageKey);
-        if (!parsed) return false;
-        // Reuse the shipped range parser rather than re-deriving selection here: one
-        // implementation means "in range" cannot mean two things (contract §16f).
-        return isPageSelected(spec, parsed.pageNumber, Number.MAX_SAFE_INTEGER);
-      });
-    };
-
-    return {
-      question: narrow("question", ranges.question),
-      scheme: narrow("scheme", ranges.scheme),
-    };
+    return { units, pairing, persisted: true };
   }
 
   /** One stitched unit by id, for `analysis:unit` (contract §9). */
@@ -1954,7 +1547,7 @@ export class SessionAnalysisService {
     sessionId: string,
     unitId: string,
     context: Context = this.#context,
-  ): Promise<QuestionUnit | null> {
+  ): Promise<GradableUnit | null> {
     // Derived on read rather than served from the stored document, so a unit can never be
     // stale relative to the committed pages it describes. The stored document exists so the
     // pairing evidence survives a run; the read path recomputes for correctness.
@@ -1976,7 +1569,7 @@ export class SessionAnalysisService {
     subjectId: string,
     sessionId: string,
     context: Context = this.#context,
-  ): Promise<readonly QuestionUnit[]> {
+  ): Promise<readonly GradableUnit[]> {
     const { units } = await this.deriveUnitsAndPairing(subjectId, sessionId, { quiet: true }, context);
     return units;
   }
@@ -1997,7 +1590,6 @@ export class SessionAnalysisService {
     readonly longEdgePx: number;
     readonly pixelWidth: number;
     readonly pixelHeight: number;
-    readonly textRuns: number;
     readonly sha256: string;
     /** The renderer that submitted the bytes, when main knows it. */
     readonly senderId?: number | null;
@@ -2029,7 +1621,6 @@ export class SessionAnalysisService {
       pixelWidth: input.pixelWidth,
       pixelHeight: input.pixelHeight,
       longEdgePx: input.longEdgePx,
-      textRuns: input.textRuns,
       // Review round 2, finding 2: the sender was accepted by this method and then dropped,
       // so the broker's sender binding was never exercised by the product.
       senderId: input.senderId ?? null,
@@ -2133,6 +1724,8 @@ export class SessionAnalysisService {
     }[];
   }> {
     const session = await this.#requireOpen(subjectId, sessionId, this.#context);
+    const activityRevision = session.runner.activityRevision;
+    const admissionRevision = session.admissionRevision;
     const manifest = await session.harness.snapshot(AnalysisManifestDoc, context);
     const run = await session.harness.snapshot(RunStateDocToken, session.conversationId, context);
 
@@ -2162,11 +1755,23 @@ export class SessionAnalysisService {
       }
     }
 
+    // Never combine an earlier active-run snapshot with a later released claim: that
+    // could expose Continue for a completed run and cause an unconfirmed new analysis.
+    // Revisions also detect a full admission/start/finish cycle (idle -> idle) here.
+    if (activityRevision !== session.runner.activityRevision || admissionRevision !== session.admissionRevision) {
+      return this.state(subjectId, sessionId, context);
+    }
     const stored = manifest?.status ?? "not_started";
+    // A durable execution label is not proof that THIS process owns live work. A Harness
+    // reopened for reading is paused; projecting idle recovery as stopped exposes the
+    // existing explicit Continue action without mutating evidence or scheduling anything.
+    // Check the live claim/admission after the awaited reads, not before them (owner §40).
+    const recoveredIdle = Boolean(manifest?.runId) &&
+      (stored === "running" || stored === "stopping") &&
+      !session.runner.isRunning && session.admissions === 0;
     return {
-      // A stale analysis reports `stale`, not its stored terminal status: the icon, the
-      // overlay and the button all key off this one value.
-      status: staleness.stale ? "stale" : stored,
+      // Staleness still wins; only current evidence may resume under the existing run.
+      status: staleness.stale ? "stale" : recoveredIdle ? "stopped" : stored,
       runId: manifest?.runId ?? null,
       pagesTotal: run?.pagesTotal ?? 0,
       pagesDone: run?.pagesDone ?? 0,

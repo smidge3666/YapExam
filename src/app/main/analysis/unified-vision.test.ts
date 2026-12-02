@@ -1,0 +1,187 @@
+import { describe, expect, it } from "vitest";
+import type { PageAnalysis, PageUnit, PaperSlot } from "@shared/analysis.js";
+import { visionPage } from "../test-support/vision-page.js";
+import { initialPage } from "./page-task.js";
+import { parseVisionPage } from "./page-validation.js";
+import { deriveAnalysis } from "./pairing.js";
+import { retagPage } from "./retag.js";
+import { parseSchema } from "./schema-parser.js";
+
+const runId = "test-run";
+const parse = (value: unknown, slot: PaperSlot) => parseVisionPage(JSON.stringify(value), slot);
+function page(slot: PaperSlot, n: number, unit: Partial<PageUnit>, sectionTag = "A"): PageAnalysis {
+  const pageKey = `${slot === "question" ? "q" : "s"}:${String(n).padStart(2, "0")}`;
+  return {
+    ...initialPage({ slot, pageNumber: n, pageKey, runId }, 1),
+    ...visionPage(slot, unit),
+    sectionTag,
+    status: "committed",
+  };
+}
+const selected = { question: ["q:01", "q:02"], scheme: ["s:01", "s:02"] };
+const criteria = [1, 2, 3].map((i) => ({
+  id: `C${i}`,
+  text: `<b>Point</b> ${i}\n<u>Translation</u> ${i}`,
+  marks: 1,
+}));
+const choice: Partial<PageUnit> = {
+  scoringRule: "any_k_of_n",
+  schemeMaxMarks: 2,
+  selectionInstruction: "Any two",
+  criteria,
+};
+
+describe("unified reply validation", () => {
+  it("accepts a printed selection cap independently of candidate marks and preserves anchors", () => {
+    const reply = visionPage("scheme", choice);
+    expect(parse(reply, "scheme")).toEqual({ ok: true, value: reply });
+    expect(parse(visionPage("scheme", { ...choice, schemeMaxMarks: null }), "scheme").ok).toBe(true);
+    for (const invalid of [{ selectionInstruction: null }, { schemeMaxMarks: -1 }, { schemeMaxMarks: "2" }])
+      expect(parse(visionPage("scheme", { ...choice, ...invalid } as Partial<PageUnit>), "scheme").ok).toBe(
+        false,
+      );
+  });
+  it("refuses a non-normalized, zero-area or missing question box, child IDs and dangling figures", () => {
+    for (const box of [
+      null,
+      [0, 0, 0, 1],
+      [0.9, 0, 0.2, 1],
+      [-1, 0, 1, 1],
+      { x: 0, y: 0, width: 1, height: 1 },
+    ]) {
+      const p = visionPage("question");
+      Object.assign(p.units[0]!, { box });
+      expect(parse(p, "question").ok).toBe(false);
+    }
+    for (const fields of [
+      { unitId: "1(c)(ii)" },
+      { figureRefs: ["missing"] },
+      { questionText: 'See <figure id="X"/>' },
+    ])
+      expect(parse(visionPage("question", fields), "question").ok).toBe(false);
+    expect(parse(visionPage("question"), "scheme").ok).toBe(false);
+  });
+  it("distinguishes blank, empty, unreadable, and absent", () => {
+    const blank = { ...visionPage("scheme"), pageKind: "cover_or_blank", openUnitAtPageEnd: null, units: [] };
+    expect(parse(blank, "scheme").ok).toBe(true);
+    for (const text of ["", "null", "{}"])
+      expect(parseVisionPage(text, "scheme")).toEqual({ ok: false, code: "empty_model_result", checkName: "empty reply" });
+    expect(parse({ ...blank, pageKind: "scheme" }, "scheme").ok).toBe(false);
+    expect(parse(visionPage("scheme", { schemeMaxMarks: null }), "scheme").ok).toBe(true);
+    const p = visionPage("scheme");
+    Object.assign(p.units[0]!, { schemeMaxMarks: "unreadable" });
+    expect(parse(p, "scheme")).toEqual({ ok: false, code: "null_mark_value", checkName: "unit.schemeMaxMarks" });
+  });
+  it("accepts a bilingual scheme table with parent IDs, open context and a separate family total", () => {
+    const first = visionPage("scheme", { schemeMaxMarks: 2, criteria: [criteria[0]!] });
+    first.units.push(
+      ...visionPage("scheme", { unitId: "1(b)", schemeMaxMarks: 2, criteria: [criteria[1]!] }).units,
+      ...visionPage("scheme", { unitId: "1(c)", schemeMaxMarks: null, criteria: [criteria[2]!] }).units,
+    );
+    first.openUnitAtPageEnd = "1(c)";
+    const next = visionPage("scheme", { unitId: "1(c)", isContinuation: true, trailingParentTotal: 6 });
+    expect(parse(first, "scheme")).toEqual({ ok: true, value: first });
+    expect(parse(next, "scheme")).toEqual({ ok: true, value: next });
+    Object.assign(first.units[2]!, { questionMarks: 1 });
+    expect(parse(first, "scheme")).toEqual({ ok: false, code: "malformed_output", checkName: "scheme questionMarks must be null" });
+    expect(parseVisionPage("not JSON (private reply)", "scheme")).toEqual({ ok: false, code: "malformed_output", checkName: "JSON syntax" });
+  });
+});
+
+describe("grouping and pairing", () => {
+  const pages = [
+    page("question", 1, { questionText: "start", questionMarks: null }),
+    page("question", 2, { questionText: "continued", isContinuation: true }),
+    page("scheme", 1, { ...choice, criteria: criteria.slice(0, 1) }),
+    page("scheme", 2, {
+      isContinuation: true,
+      criteria: criteria.slice(1),
+      trailingParentTotal: 9,
+      schemeMaxMarks: null,
+    }),
+  ];
+  it("stitches in physical order; a whole-family total never becomes a child cap or a graded root", () => {
+    const result = deriveAnalysis(runId, selected, [...pages].reverse());
+    expect(result.pairing.status).toBe("paired");
+    expect(result.parentTotalMarks).toEqual({ "1": 9 });
+    expect(result.units).toMatchObject([
+      {
+        unitId: "1(a)",
+        questionText: "start\ncontinued",
+        questionMarks: 2,
+        schemeMaxMarks: 2,
+        criteria,
+        scoringRule: "any_k_of_n",
+        selectionInstruction: "Any two",
+        driftFlags: [],
+        fragments: [{ pageKey: "q:01" }, { pageKey: "q:02" }],
+      },
+    ]);
+  });
+  it("adds split (i) and (ii) question allocations to 1(c) and ignores an unmarked continuation", () => {
+    const fragments = [
+      page("question", 1, { unitId: "1(c)", questionText: "(i) First part [1 mark]", questionMarks: 1 }),
+      page("question", 2, { unitId: "1(c)", questionText: "(ii) Second part [1 mark]", questionMarks: 1, isContinuation: true }),
+      page("question", 3, { unitId: "1(c)", questionText: "Finish second part", questionMarks: null, isContinuation: true }),
+    ];
+    const result = deriveAnalysis(runId, { question: ["q:01", "q:02", "q:03"], scheme: [] }, fragments.reverse());
+    expect(result.units).toMatchObject([{
+      unitId: "1(c)",
+      questionMarks: 2,
+      questionText: "(i) First part [1 mark]\n(ii) Second part [1 mark]\nFinish second part",
+      fragments: [{ pageKey: "q:01" }, { pageKey: "q:02" }, { pageKey: "q:03" }],
+    }]);
+  });
+  it("keeps a separate numbered summary row as parent metadata", () => {
+    const summary = page("scheme", 2, {
+      unitId: "1",
+      criteria: [],
+      schemeMaxMarks: null,
+      trailingParentTotal: 9,
+    });
+    const result = deriveAnalysis(runId, selected, [...pages.slice(0, 3), summary]);
+    expect(result.units.map((u) => u.unitId)).toEqual(["1(a)"]);
+    expect(result.parentTotalMarks).toEqual({ "1": 9 });
+  });
+  it("flags only complete evidence; missing slots and partial disagreement stay unknown", () => {
+    const changed = [pages[0]!, pages[1]!, page("scheme", 1, { schemeMaxMarks: 7 }, "B"), pages[3]!];
+    const full = deriveAnalysis(runId, selected, changed);
+    expect(full.pairing.status).toBe("suspicious");
+    expect(full.units[0]?.driftFlags).toEqual(["mark_mismatch", "section_mismatch"]);
+    for (const partial of [
+      changed.slice(0, 3),
+      changed.slice(2),
+      [],
+      [...changed.slice(0, 3), { ...changed[3]!, status: "failed" as const }],
+    ]) {
+      const result = deriveAnalysis(runId, selected, partial);
+      expect(result.pairing.status).toBe("unknown");
+      expect(result.units.flatMap((u) => u.driftFlags)).toEqual([]);
+    }
+  });
+  it("distinguishes missing counterparts from missing values", () => {
+    const result = deriveAnalysis(runId, { question: ["q:01"], scheme: ["s:01"] }, [
+      pages[0]!,
+      page("scheme", 1, { unitId: "2", trailingParentTotal: 4, schemeMaxMarks: null }),
+    ]);
+    expect(result.units).toMatchObject([
+      { driftFlags: ["question_only"], schemeMaxMarks: null, criteria: [] },
+      { driftFlags: ["scheme_only"], questionMarks: null, box: null, schemeMaxMarks: 4 },
+    ]);
+  });
+  it("re-tags from raw heading lines with no mutation; section-only drift makes pairing suspicious", () => {
+    const schema = parseSchema(
+      "---\nschema_id: test\ndisplay_name: Test\nsections:\n  - id: B\n    heading_pattern: Section B\n---",
+    );
+    if (!schema.ok) throw Error(schema.message);
+    const scheme = { ...pages[2]!, sectionHeading: "Other\n SECTION   B " };
+    const result = deriveAnalysis(runId, selected, [
+      pages[0]!,
+      pages[1]!,
+      retagPage(scheme, schema.schema),
+      pages[3]!,
+    ]);
+    expect(result.pairing).toMatchObject({ status: "suspicious", reasons: ["section_mismatch"] });
+    expect(scheme.sectionTag).toBe("A");
+  });
+});

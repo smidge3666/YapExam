@@ -18,17 +18,16 @@
  *    viewer, so scrolling or releasing a viewer page cannot change what the model sees.
  */
 
-import { AnalysisRasteriser, type PageInspection, type RasterisedPage } from "./analysis-rasteriser.js";
+import { AnalysisRasteriser, type RasterisedPage } from "./analysis-rasteriser.js";
 import { RENDERER_ANALYSIS_CONFIG } from "./analysis-renderer-config.js";
 import { pdfUrl, type PdfDocumentSlot } from "@shared/pdf-viewer.js";
+import { pdfSlotReaders } from "./pdf/slot-readers.js";
+
+class UnreleasedRasteriserError extends Error {}
 
 export interface AnalysisBridgeOptions {
   /** The window's harness API (the preload bridge). */
   readonly harness: Window["harness"];
-  /** Long edge for a first render; defaults to the shared config (1600 px). */
-  readonly longEdgePx?: number;
-  /** Long edge for the single over-cap re-render (1024 px). */
-  readonly fallbackLongEdgePx?: number;
   /**
    * Opens a document for a slot. Defaults to the real `AnalysisRasteriser`.
    *
@@ -48,19 +47,14 @@ export interface AnalysisBridgeOptions {
 /** The slice of the rasteriser the bridge uses. */
 export interface PdfPageSource {
   renderPage(pageKey: string, pageNumber: number, longEdgePx: number): Promise<RasterisedPage>;
-  /** Measure without rendering (contract §4.1): the routing evidence, no pixels. */
-  inspectPage(pageKey: string, pageNumber: number): Promise<PageInspection>;
   dispose(): Promise<void> | void;
 }
 
 export class AnalysisBridge {
   readonly #harness: Window["harness"];
-  readonly #longEdgePx: number;
-  readonly #fallbackLongEdgePx: number;
-  readonly #rasterisers = new Map<string, PdfPageSource>();
+  readonly #rasterisers = new Map<string, { source: Promise<PdfPageSource>; close: () => Promise<void> }>();
   readonly #openRasteriser: NonNullable<AnalysisBridgeOptions["openRasteriser"]>;
   #unsubscribe: (() => void) | null = null;
-  #unsubscribeInspection: (() => void) | null = null;
   /**
    * The tail of the render queue.
    *
@@ -72,12 +66,10 @@ export class AnalysisBridge {
    */
   #queue: Promise<void> = Promise.resolve();
   /** Renders attempted and failures reported, for the diagnostics in the report. */
-  #stats = { rendered: 0, submitted: 0, failed: 0, inspected: 0 };
+  #stats = { rendered: 0, submitted: 0, failed: 0 };
 
   constructor(options: AnalysisBridgeOptions) {
     this.#harness = options.harness;
-    this.#longEdgePx = options.longEdgePx ?? RENDERER_ANALYSIS_CONFIG.renderLongEdgePx;
-    this.#fallbackLongEdgePx = options.fallbackLongEdgePx ?? RENDERER_ANALYSIS_CONFIG.imageBytesFallbackLongEdgePx;
     this.#openRasteriser = options.openRasteriser ?? defaultOpenRasteriser;
   }
 
@@ -87,99 +79,18 @@ export class AnalysisBridge {
     this.#unsubscribe = this.#harness.onAnalysisRequestPage((request) => {
       this.#queue = this.#queue.then(() => this.#handle(request)).catch(() => undefined);
     });
-    // Measurements ride the SAME queue as renders, so "one page at a time" also means one
-    // page's PDF.js work at a time and the memory premise holds.
-    this.#unsubscribeInspection = this.#harness.onAnalysisRequestInspection((request) => {
-      this.#queue = this.#queue.then(() => this.#handleInspection(request)).catch(() => undefined);
-    });
     return () => this.stop();
   }
 
-  /**
-   * Answer a measurement request: read the page's operator count and size, send nothing else.
-   *
-   * A digital page therefore never produces a canvas, an encode or a byte of image data —
-   * the review found that routing used to require a successful render first (finding 2).
-   */
-  async #handleInspection(request: {
-    subjectId: string;
-    sessionId: string;
-    runId: string;
-    slot: "question" | "scheme";
-    pageNumber: number;
-    /** An ESTIMATE measurement: release its document once answered (contract §9.6). */
-    ephemeral?: boolean;
-  }): Promise<void> {
-    const pageKey = `${request.slot === "question" ? "q" : "s"}:${String(request.pageNumber).padStart(2, "0")}`;
-    // Opening the document belongs INSIDE the guarded region (review round 3). It used to be
-    // awaited before anything was reported, and the queue swallows a rejected handler, so a
-    // PDF that would not open produced an attempted open and **zero** failure reports: main
-    // then waited out its 120 s inspection timer on a failure the renderer already knew about.
-    // A failure to open is a failure to measure, so it now settles the SAME waiter, under the
-    // same run/page identity, and no bitmap or model call is involved either way.
-    let rasteriser: PdfPageSource;
-    try {
-      rasteriser = await this.#rasteriserFor(request.subjectId, request.sessionId, request.slot, request.runId);
-    } catch {
-      // A failure to OPEN is a failure to measure, so it settles this waiter now instead of
-      // letting main sit on its 120 s timer. Bound to the same run/page identity.
-      this.#stats.failed += 1;
-      await this.#reportFailure(
-        { ...request, pageKey, reason: "inspect" },
-        "the page document could not be opened",
-      );
-      return;
-    }
-    let inspection: PageInspection;
-    try {
-      inspection = await rasteriser.inspectPage(pageKey, request.pageNumber);
-      this.#stats.inspected += 1;
-    } catch {
-      // A page that cannot be measured is reported so main settles it now, rather than
-      // waiting out its timer. Round 3: it is reported as a MEASUREMENT failure under the
-      // real run, so it settles the inspection that asked for it instead of going through
-      // the bitmap-only page-failure handler with a fabricated `runId`.
-      await this.#reportFailure({ ...request, pageKey, reason: "inspect" }, "page measurement failed");
-      return;
-    }
-
-    await this.#harness["analysis:submitInspection"]({
-      subjectId: request.subjectId,
-      sessionId: request.sessionId,
-      // The run this measurement serves: main binds the reply to it (round 3).
-      runId: request.runId,
-      pageKey,
-      textRuns: inspection.textRuns,
-      widthPt: inspection.widthPt,
-      heightPt: inspection.heightPt,
-      rotation: inspection.rotation,
-    });
-
-    // An ESTIMATE's document is released as soon as its answer is sent (Gate 4, contract §9.6):
-    // there is no run to tie it to, the user may edit a page range many times, and a cached
-    // estimate document per cycle is a PDF.js worker that outlives the session it measured
-    // (measured: two survivors after 20 open/close cycles).
-    if (request.ephemeral) await this.#releaseRasteriser(request.subjectId, request.sessionId, request.slot, request.runId);
-  }
-
-  /** Dispose one cached document and forget it, so its worker terminates. */
-  async #releaseRasteriser(subjectId: string, sessionId: string, slot: PdfDocumentSlot, runId: string): Promise<void> {
-    const key = `${subjectId}/${sessionId}/${slot}/${runId}`;
-    const rasteriser = this.#rasterisers.get(key);
-    if (!rasteriser) return;
-    this.#rasterisers.delete(key);
-    // `dispose` is awaited in the caller's flow: it drains the queue and destroys the loading task,
-    // which is what actually terminates the worker.
-    await rasteriser.dispose();
+  /** Drain requests already delivered by main before releasing the old session's readers. */
+  drain(): Promise<void> {
+    return this.#queue;
   }
 
   stop(): void {
     this.#unsubscribe?.();
     this.#unsubscribe = null;
-    this.#unsubscribeInspection?.();
-    this.#unsubscribeInspection = null;
-    for (const rasteriser of this.#rasterisers.values()) void rasteriser.dispose();
-    this.#rasterisers.clear();
+    for (const reader of this.#rasterisers.values()) void reader.close().catch(() => undefined);
   }
 
   async #handle(request: {
@@ -196,7 +107,7 @@ export class AnalysisBridge {
     // Keyed by RUN as well as slot: a new run means a possibly replaced PDF, so the document is
     // re-opened rather than reusing bytes cached under an earlier revision. The review's point
     // (round 2, finding 3) was that a session/slot cache could analyse stale bytes.
-    const longEdge = request.reason === "fallback_after_cap" ? this.#fallbackLongEdgePx : request.longEdgePx;
+    const longEdge = request.longEdgePx;
 
     let page: RasterisedPage;
     // Held outside the `try` because the fallback below renders through the SAME document.
@@ -205,7 +116,7 @@ export class AnalysisBridge {
       // Opening the document is INSIDE the guarded region for the same reason as the
       // measurement above: a rejected open used to escape the handler, and the queue swallows
       // that rejection, so a PDF that would not open left main on the broker's 120 s timer with
-      // no report at all (review round 3 found this on the inspection path; the render path had
+      // no report at all (a prior review found this in the request bridge; it had
       // the identical defect).
       rasteriser = await this.#rasteriserFor(request.subjectId, request.sessionId, request.slot, request.runId);
       page = await rasteriser.renderPage(request.pageKey, request.pageNumber, longEdge);
@@ -284,7 +195,6 @@ export class AnalysisBridge {
     readonly rendered: number;
     readonly submitted: number;
     readonly failed: number;
-    readonly inspected: number;
   } {
     return { ...this.#stats };
   }
@@ -333,7 +243,6 @@ export class AnalysisBridge {
       longEdgePx: page.longEdgePx,
       pixelWidth: page.pixelWidth,
       pixelHeight: page.pixelHeight,
-      textRuns: page.textRuns,
       sha256: page.sha256,
     });
 
@@ -349,22 +258,38 @@ export class AnalysisBridge {
   ): Promise<PdfPageSource> {
     // Keyed by run + slot. Starting a new run must re-open the PDF, because a replaced file
     // shares the session/slot address but not its bytes (review round 2, finding 3).
-    const key = `${subjectId}/${sessionId}/${slot}/${runId}`;
+    const slotKey = `${subjectId}/${sessionId}/${slot}`;
+    if (pdfSlotReaders.isBlocked(slotKey)) throw new Error("PDF slot is closing");
+    const key = `${slotKey}/${runId}`;
     const existing = this.#rasterisers.get(key);
-    if (existing) return existing;
+    if (existing) return existing.source;
 
-    // Drop any older document for the same session/slot, so a replaced PDF's cached bytes
-    // cannot linger in memory for the lifetime of the window.
-    for (const [existingKey, rasteriser] of this.#rasterisers) {
-      if (existingKey.startsWith(`${subjectId}/${sessionId}/${slot}/`) && existingKey !== key) {
-        void rasteriser.dispose();
-        this.#rasterisers.delete(existingKey);
-      }
+    for (const [existingKey, reader] of this.#rasterisers) {
+      if (existingKey.startsWith(`${slotKey}/`)) await reader.close();
     }
 
-    const rasteriser = await this.#openRasteriser({ subjectId, sessionId, slot, runId });
-    this.#rasterisers.set(key, rasteriser);
-    return rasteriser;
+    // Register before opening, so Remove must join an in-flight open as well as
+    // cached documents. A failed PDF.js teardown stays registered and refuses unlink.
+    const close = pdfSlotReaders.register(slotKey, async () => {
+      try {
+        const reader = await source.catch((error: unknown) => {
+          if (error instanceof UnreleasedRasteriserError) throw error;
+          return null;
+        });
+        await reader?.dispose();
+      } finally {
+        this.#rasterisers.delete(key);
+      }
+    });
+    if (!close) throw new Error("PDF slot is closing");
+    const source = Promise.resolve().then(() => this.#openRasteriser({ subjectId, sessionId, slot, runId }));
+    this.#rasterisers.set(key, { source, close });
+    try {
+      return await source;
+    } catch (error) {
+      await close();
+      throw error;
+    }
   }
 }
 
@@ -374,17 +299,24 @@ async function defaultOpenRasteriser(input: {
   readonly sessionId: string;
   readonly slot: PdfDocumentSlot;
   readonly runId: string;
-  readonly longEdgePx?: number;
 }): Promise<PdfPageSource> {
   const rasteriser = new AnalysisRasteriser({
-    longEdgePx: input.longEdgePx ?? RENDERER_ANALYSIS_CONFIG.renderLongEdgePx,
     // The same PDF.js knobs the viewer uses; the rasteriser is a separate instance, so
     // these are its limits, not a shared budget.
     maxImagePixels: RENDERER_ANALYSIS_CONFIG.pdfJsMaxImagePixels,
     canvasAreaBytes: RENDERER_ANALYSIS_CONFIG.pdfJsCanvasAreaBytes,
   });
-  await rasteriser.open(pdfUrl(input.slot, { subjectId: input.subjectId, sessionId: input.sessionId }));
-  return rasteriser;
+  try {
+    await rasteriser.open(pdfUrl(input.slot, { subjectId: input.subjectId, sessionId: input.sessionId }));
+    return rasteriser;
+  } catch (error) {
+    try {
+      await rasteriser.dispose();
+    } catch {
+      throw new UnreleasedRasteriserError("analysis PDF did not close after open failed");
+    }
+    throw error;
+  }
 }
 
 /** A fresh `ArrayBuffer` holding exactly these bytes (never a shared-buffer view). */

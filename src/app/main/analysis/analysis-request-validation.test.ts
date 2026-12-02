@@ -63,7 +63,6 @@ describe("analysis:submitBitmap validation", () => {
     longEdgePx: 1600,
     pixelWidth: 1064,
     pixelHeight: 1600,
-    textRuns: 0,
     sha256: DIGEST,
   };
 
@@ -100,7 +99,6 @@ describe("analysis:submitBitmap validation", () => {
     expect(isValidBitmapRequest({ ...validBitmap, longEdgePx: 0 })).toBe(false);
     expect(isValidBitmapRequest({ ...validBitmap, pixelWidth: -1 })).toBe(false);
     expect(isValidBitmapRequest({ ...validBitmap, pixelHeight: 1.5 })).toBe(false);
-    expect(isValidBitmapRequest({ ...validBitmap, textRuns: -2 })).toBe(false);
   });
 
   it("rejects a missing run or identity", () => {
