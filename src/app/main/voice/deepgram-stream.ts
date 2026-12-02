@@ -96,7 +96,7 @@ export class DeepgramStream {
   #words = 0;
   #started = 0;
   #finals = new Map<string, SpokenSegment>();
-  #interim: number | undefined;
+  #interim?: { start: number; end: number | null };
 
   constructor(profile: DeepgramProfile, credential: string,
     private readonly events: { transcript(segment: SpokenSegment, isFinal: boolean): void; state(state: "listening" | "finalizing"): void },
@@ -211,7 +211,17 @@ export class DeepgramStream {
       const a = record(alternatives[0]);
       if (typeof a.transcript !== "string" || a.transcript.length > C.maxText || !Array.isArray(a.words) || a.words.length > C.maxWords) throw protocol();
       const text = a.transcript.trim();
-      if (!text) return;
+      if (!text) {
+        const start = Number(segmentId);
+        // An empty final can retract a tentative result without contributing text.
+        if (frame.is_final && this.#interim && typeof frame.duration === "number" && frame.duration >= 0 &&
+            this.#interim.end !== null && start <= this.#interim.start &&
+            time((frame.start as number) + frame.duration) >= this.#interim.end) {
+          this.#interim = undefined;
+          this.events.transcript({ segmentId, text: "", words: [], languages: [], language: null }, true);
+        }
+        return;
+      }
       const languages = Array.isArray(a.languages) ? [...new Set(a.languages.slice(0, 16).map(languageTag).filter((x): x is string => x !== null))] : [];
       const words = a.words.map(value => {
         const w = record(value);
@@ -231,8 +241,10 @@ export class DeepgramStream {
         this.#text += text.length + 1; this.#words += words.length;
         if (this.#text > C.maxText || this.#words > C.maxWords || this.#finals.size >= C.maxSegments) throw protocol();
         this.#finals.set(segmentId, segment);
-        if (this.#interim !== undefined && this.#interim <= Number(segmentId)) this.#interim = undefined;
-      } else this.#interim = Math.max(this.#interim ?? 0, Number(segmentId));
+        if (this.#interim && this.#interim.start <= Number(segmentId)) this.#interim = undefined;
+      } else if (!this.#interim || this.#interim.start <= Number(segmentId)) {
+        this.#interim = { start: Number(segmentId), end: typeof frame.duration === "number" && frame.duration >= 0 ? time((frame.start as number) + frame.duration) : null };
+      }
       this.events.transcript(segment, frame.is_final);
     } catch { this.fail(protocol()); }
   };

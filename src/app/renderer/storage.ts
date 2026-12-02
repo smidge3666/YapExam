@@ -18,6 +18,8 @@ export const STORAGE_KEYS = {
   schemePaneWidth: "spm-harness-scheme-pane-width",
   /** Application UI language (`en` | `ms`). See `i18n.ts`. */
   appLanguage: "spm-harness-language",
+  holdShortcut: "spm-harness-hold-shortcut",
+  debugMode: "spm-harness-debug-mode",
 } as const;
 
 export type StorageKey = (typeof STORAGE_KEYS)[keyof typeof STORAGE_KEYS];

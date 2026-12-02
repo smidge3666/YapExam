@@ -48,6 +48,10 @@ const messages: Record<VoiceCode, string> = {
 export class VoiceFault extends Error {
   constructor(readonly code: VoiceCode) { super(messages[code]); }
 }
+/** A user-aborted start is control flow, not a provider fault. */
+export class CancelledStart extends VoiceFault {
+  constructor() { super(E.VOICE_INTERRUPTED); }
+}
 export function asVoiceFault(error: unknown, fallback: VoiceCode): VoiceFault {
   return error instanceof VoiceFault ? error : new VoiceFault(fallback);
 }

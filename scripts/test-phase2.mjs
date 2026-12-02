@@ -14,7 +14,7 @@
 //
 // Usage: npm run fixtures && node scripts/test-phase2.mjs ["path/to/real-paper.pdf"]
 import { mkdir, copyFile, writeFile, readFile, access, stat } from "node:fs/promises";
-import { withTestElectron } from "./test-electron.mjs";
+import { withTestElectron, openSessionByName } from "./test-electron.mjs";
 import { join } from "node:path";
 import { createServer } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -49,31 +49,6 @@ async function seedSubject(userData, subjectId, subjectName, sessionId, sessionN
   else if (pdf) await copyFile(pdf, join(dir, "question.pdf"));
   return dir;
 }
-
-/**
- * Open one session through the CURRENT shell (v4.17 sidebar).
- *
- * The old tree toggle and `.session-row` no longer exist: sessions now render as
- * `.session-entry` in one sidebar list, so a session is opened by its visible
- * name. Returning a reason instead of silently doing nothing keeps a missing
- * entry visible as a failed check rather than a mysterious timeout.
- */
-const openSessionByName = (name) => `(async () => {
-  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  const find = () => [...document.querySelectorAll(".session-entry")].find((node) => node.textContent?.includes(${JSON.stringify(name)}));
-  // The list loads asynchronously from the subject list, so WAIT for the entry
-  // instead of assuming it is present on the first frame. Clicking too early
-  // silently did nothing and the failure then looked like a render timeout.
-  const deadline = performance.now() + 15000;
-  let entry = find();
-  while (!entry && performance.now() < deadline) { await sleep(100); entry = find(); }
-  if (!entry) {
-    return { error: "session entry not found after 15 s: " + ${JSON.stringify(name)}, entries: [...document.querySelectorAll(".session-entry")].map((node) => node.textContent?.trim()) };
-  }
-  entry.click();
-  await sleep(300);
-  return { clicked: true };
-})()`;
 
 /**
  * Poll until a path is gone, with a bound.

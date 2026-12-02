@@ -1841,3 +1841,15 @@ The owner selected the [simplified plan](../phase4-plan.md). Assess the recordin
 ## 49. 4a sign-off and offline 4b authorization
 
 The owner approved 4a (`5429d7e`) and authorized only the main-process 4b implementation: streaming, one SQLite answer store, Formatter, Rule 6 cleanup, and session teardown. Verify against local loopback or test doubles only. Do not add dependencies or change package files. Live Deepgram/LLM, renderer capture and all 4c work remain out of scope; stop after 4b for review.
+
+## 50. Correct the two 4b preflight findings, then build 4c offline
+
+The owner approved cancellable pending starts and resolving an interim with a covering empty final, with regression tests and the three standard checks before starting 4c. Then implement the active Stage 4c plan with mocked mic and provider boundaries: no live Deepgram/LLM, no real mic, no package changes, and no 4d work. Stop after the 4c report for review. Preserve the trusted-frame boundary and existing SQLite answer semantics.
+
+## 51. Add a bounded offline 4c.5 UX gate before 4d
+
+The owner confirmed 4c passed offline and requested typed Send (and optional Normalize), a local hold-to-talk binding, and an opt-in view of existing marking-scheme criteria. Reject a voice-only composer, a shortcut that steals normal text entry, and a rubric view on by default or using raw HTML. Keep existing SQLite receipts, spoken evidence, discard guard, and trusted mic boundary. No live service, hardware, or dependency changes; 4d and its acceptance artifacts remain unauthorized.
+
+## 52. Approve 4c / 4c.5 and run only the offline 4d gate
+
+The owner approved the existing mic-optional UX and authorized the built-app offline regression, four SIGKILL boundaries, local fault injection, privacy canary scan, viewer teardown and verification handoff. Reject treating simulated recognition or Linux file deletion as evidence for real speech or another OS. Use isolated profiles, fake input and loopback services only; do not change the package files. Stop for review before any live mic, Deepgram or LLM check.

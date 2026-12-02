@@ -60,22 +60,29 @@ async function startFakeSpeech(userData) {
   const { WebSocketServer } = await import("ws");
   const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
   await new Promise((res, rej) => { server.once("listening", res); server.once("error", rej); });
-  const stats = { auth: null, url: null, pcm: null, finish: false };
+  const stats = { auth: null, url: null, pcm: null, finish: false, takes: 0, frameSizes: [] };
   server.on("connection", (socket, req) => {
+    stats.takes++;
     stats.auth = req.headers.authorization;
     stats.url = req.url;
     socket.on("message", (data, binary) => {
-      if (binary) { stats.pcm = [...data]; return; }
+      if (binary) { stats.pcm = [...data]; stats.frameSizes.push(data.length); return; }
       if (data.toString() !== '{"type":"CloseStream"}') return;
       stats.finish = true;
+      const tags = stats.tags ?? ["en"];
       socket.send(JSON.stringify({ type: "Results", start: 0, is_final: true, channel: { alternatives: [{
-        transcript: "offline spoken sample", words: [{ word: "offline", start: 0, end: 0.2, language: "en" }],
+        transcript: "offline spoken sample", words: tags.map((language, index) => ({
+          word: "offline", start: index * 0.1, end: (index + 1) * 0.1, language: language ?? undefined,
+        })),
       }] } }));
       socket.close(1000);
     });
   });
   const entry = join(dirname(userData), "smoke-main.mjs");
   await writeFile(entry, `
+    const { app } = await import('electron');
+    // Fake Chromium input devices only; do NOT bypass either permission handler.
+    app.commandLine.appendSwitch('use-fake-device-for-media-stream');
     const nativeFetch = globalThis.fetch;
     globalThis.fetch = (input, init) => {
       if (new URL(typeof input === 'string' || input instanceof URL ? input : input.url).hostname !== '127.0.0.1') {
@@ -98,7 +105,27 @@ async function startFakeSpeech(userData) {
   }) };
 }
 
-async function seedVoicePaper(userData, address, pdfBytes) {
+function voiceFixturePdf() {
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 480 200] /Resources << >> >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 480 200] /Resources << >> >>",
+  ];
+  let pdf = "%PDF-1.4\n";
+  const offsets = objects.map((object, index) => {
+    const offset = pdf.length;
+    pdf += `${index + 1} 0 obj\n${object}\nendobj\n`;
+    return offset;
+  });
+  const xref = pdf.length;
+  pdf += `xref\n0 ${offsets.length + 1}\n0000000000 65535 f \n`;
+  for (const offset of offsets) pdf += `${String(offset).padStart(10, "0")} 00000 n \n`;
+  return Buffer.from(pdf + `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+}
+
+export async function seedVoicePaper(userData, address, pdfBytes, name = "Offline Voice Paper", linked = true,
+  { schemeBytes = pdfBytes, status = "complete" } = {}) {
   const { Harness, createRegistry, defineDoc, defineDocFamily } = await import("@earendil-works/pi-durable");
   const { openNodeSqliteStorage } = await import("@earendil-works/pi-durable/storage/sqlite/node");
   const { BACKGROUND_CONTEXT: context } = await import("@earendil-works/chord/context");
@@ -107,21 +134,45 @@ async function seedVoicePaper(userData, address, pdfBytes) {
   const sha = createHash("sha256").update(pdfBytes).digest("hex");
   await mkdir(dir, { recursive: true });
   await writeFile(join(dir, "question.pdf"), pdfBytes);
+  const schemeSha = linked ? createHash("sha256").update(schemeBytes).digest("hex") : null;
+  if (linked) await writeFile(join(dir, "scheme.pdf"), schemeBytes);
+  await writeFile(join(dir, "session.json"), JSON.stringify({ version: 1, id: sessionId, subjectId, name,
+    createdAt: new Date().toISOString(), questionPdf: { fileName: "question.pdf", sha256: sha, bytes: pdfBytes.length },
+    schemePdf: linked ? { fileName: "scheme.pdf", sha256: schemeSha, bytes: schemeBytes.length } : null,
+    pairing: "unknown", pairingNote: null, pageRanges: { question: null, scheme: null },
+  }));
+  const pageKeys = linked ? ["q:01", "q:02", "s:01"] : ["q:01", "q:02"];
   const manifest = defineDoc({ kind: "spm.analysis.manifest", version: 1, scope: "session", initial: () => ({
-    runId, status: "complete", questionSha256: sha, schemeSha256: null, pageRanges: { question: null, scheme: null },
-    selectedRanges: { question: null, scheme: null }, selectedRangesSaved: true, pageKeys: ["q:01"], previous: [],
+    runId, status, questionSha256: sha, schemeSha256: schemeSha, pageRanges: { question: null, scheme: null },
+    selectedRanges: { question: null, scheme: null }, selectedRangesSaved: true,
+    pageKeys: status === "running" ? [...pageKeys, "q:03"] : pageKeys, previous: [],
     pairing: "unknown", pairingReasons: [], pairingCoverage: "none", pairingMissingPages: [], parentTotalMarks: {},
   }), checkpointWhen: () => true });
-  const page = defineDocFamily({ kind: "spm.analysis.page", version: 1, scope: "session", family: true, initial: () => ({
-    runId, status: "committed", slot: "question", pageNumber: 1, pageKey: "q:01", sectionTag: "unspecified", sectionHeading: null,
-    units: [{ unitId, questionText: "Synthetic Question", isContinuation: false, box: { x: 0.1, y: 0.1, width: 0.4, height: 0.2 },
-      questionMarks: null, schemeMaxMarks: null, trailingParentTotal: null, scoringRule: "unknown", selectionInstruction: null, criteria: [], figureRefs: [] }],
-  }), checkpointWhen: () => true });
+  const page = defineDocFamily({ kind: "spm.analysis.page", version: 1, scope: "session", family: true, initial: key => {
+    const scheme = key.startsWith("s:");
+    return {
+      runId, status: "committed", slot: scheme ? "scheme" : "question", pageNumber: Number(key.slice(2)),
+      pageKey: key, sectionTag: "unspecified", sectionHeading: null,
+      units: [{ unitId, questionText: scheme ? "" : "Synthetic Question", isContinuation: key === "q:02", box: scheme ? null : [0.1, 0.1, 0.5, 0.3],
+        questionMarks: key === "q:01" ? 2 : null, schemeMaxMarks: scheme ? 3 : null, trailingParentTotal: null,
+        scoringRule: scheme ? "any_k_of_n" : "unknown", selectionInstruction: scheme ? "Any two points" : null,
+        criteria: scheme ? [{ id: "p2", marks: 2, text: '<b>keyword</b> and <u>anchor</u> <img src="test">' },
+          { id: "p1", marks: 1, text: "<u><b>both</b></u>" }] : [], figureRefs: [] }],
+    };
+  }, checkpointWhen: () => true });
   const harness = await Harness.open(await openNodeSqliteStorage(join(dir, "analysis-v5.sqlite")), { registry: createRegistry(), models: () => ({}) }, context);
   try {
+    const root = status === "running" ? await harness.root(context) : null;
     await harness.commit(async tx => {
       await tx.doc(manifest);
-      await tx.doc(page, `${runId}/q:01`, "q:01");
+      for (const key of pageKeys) await tx.doc(page, `${runId}/${key}`, key);
+      if (root) {
+        const run = defineDoc({ kind: "spm.analysis.runState", version: 1, scope: "conversation", history: "latest", fork: "initial",
+          initial: () => ({ runId, status, pageKeys: [...pageKeys, "q:03"], pagesTotal: pageKeys.length + 1,
+            pagesDone: pageKeys.length, pagesFailed: 0, modelCalls: pageKeys.length, startedAt: Date.now(), finishedAt: null }),
+        });
+        await tx.doc(run, root.id);
+      }
     }, context);
   } finally { await harness.close(context); }
   return dir;
@@ -173,9 +224,11 @@ async function exercise(userData, cdpPort, fakePort, electron, trackSocket, spee
   });
 
   let id = 0;
+  const runtimeErrors = [];
   const pending = new Map();
   ws.on("message", (raw) => {
     const msg = JSON.parse(raw.toString());
+    if (msg.method === "Runtime.exceptionThrown") runtimeErrors.push(msg.params.exceptionDetails.exception?.description ?? msg.params.exceptionDetails.text);
     if (msg.id && pending.has(msg.id)) {
       const { resolve, reject } = pending.get(msg.id);
       pending.delete(msg.id);
@@ -334,9 +387,7 @@ async function exercise(userData, cdpPort, fakePort, electron, trackSocket, spee
   check('Deepgram removal leaves model providers alone',(await evaluate(`window.harness['deepgram:deleteCredential']()`)).ok && (await evaluate(`window.harness['provider:list']()`)).value.length===1);
 
   // --- session creation via explicit slots ------------------------------
-  const pdfBytes = Buffer.from(
-    "%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n",
-  );
+  const pdfBytes = voiceFixturePdf();
   const questionPath = join(userData, "question-paper.pdf");
   const schemePath = join(userData, "answer-scheme.pdf");
   await writeFile(questionPath, pdfBytes);
@@ -395,19 +446,308 @@ async function exercise(userData, cdpPort, fakePort, electron, trackSocket, spee
   check("built preload receives final words and reloads exact committed answer after Close",
     voice.events.length === 1 && voice.events[0].isFinal && voice.sent.revision === 1 && voice.saved.answer?.rawTranscript === 'offline spoken sample' &&
     voice.saved.answer?.finalText === 'offline edited sample' && voice.late.error?.code === 'E_ANSWER_STALE');
+  // 4c: real built renderer with Chromium fake devices, real permissions, and only loopback speech.
+  const otherAddress = { ...address, sessionId: "5".repeat(32) };
+  const other = await seedVoicePaper(userData, otherAddress, pdfBytes, "Offline Second Paper", false);
+  await send("Page.reload");
+  const poll = async (expression, label) => {
+    for (let i = 0; i < 120; i++) {
+      const value = await evaluate(expression);
+      if (value) return value;
+      await sleep(35);
+    }
+    throw Error("Timed out: " + label);
+  };
+  const before = speech.takes;
+  await poll(`Boolean(document.querySelector(".question-paper-page")) || (() => {
+    const name = [...document.querySelectorAll(".session-entry-name")].find(el => el.textContent === "Offline Voice Paper");
+    name?.closest("button")?.click();
+    return Boolean(name);
+  })()`, "open seeded answer paper");
+  await poll(`document.querySelectorAll(".pdf-overlay-box").length >= 2`, "continuation boxes").catch(async error => {
+    const diag = await evaluate(`({ pages: document.querySelectorAll('.pdf-page').length, boxes: document.querySelectorAll('.pdf-overlay-box').length,
+      banner: document.body?.innerText.slice(0, 800), toasts: document.querySelector('.toasts')?.innerText })`);
+    throw Error(error.message + ': ' + JSON.stringify(diag) + ' ' + runtimeErrors.slice(-2).join('\n'));
+  });
+  const noLease = await evaluate(`navigator.mediaDevices.getUserMedia({audio:true}).then(s => {s.getTracks().forEach(t=>t.stop());return "allowed";}, e=>e.name)`);
+  check("built app denies a microphone request without a live lease", noLease === "NotAllowedError", noLease);
+  await evaluate(`document.querySelectorAll(".pdf-overlay-box")[0].click()`);
+  await poll(`document.querySelector(".answered-badge")?.textContent === "Answered" && !document.querySelector(".hold-to-talk")?.disabled`, "saved panel");
+  const samePanel = await evaluate(`(() => {
+    const panel = document.querySelector(".answer-panel");
+    document.querySelectorAll(".pdf-overlay-box")[1].click();
+    return document.querySelector(".answer-panel") === panel && panel.textContent.includes("offline edited sample");
+  })()`);
+  check("continuation fragments share the same built answer panel and saved answer", samePanel && speech.takes === before);
+  await send("Page.bringToFront");
+  await evaluate(`document.querySelector(".hold-to-talk").focus()`);
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: " ", code: "Space", windowsVirtualKeyCode: 32 });
+  await poll(`document.querySelector(".answer-panel")?.textContent.includes("Listening") ||
+    [...document.querySelectorAll(".toast")].find(el => /denied|disconnected|intact/.test(el.textContent))?.textContent`, "fake mic and worklet ready");
+  const recording = await evaluate(`document.querySelector(".answer-panel")?.textContent.includes("Listening")`);
+  if (!recording) throw Error("Fake capture could not start: " + await evaluate(`document.querySelector(".toasts")?.textContent`));
+  const videoDenied = await evaluate(`navigator.mediaDevices.getUserMedia({video:true}).then(s=>{s.getTracks().forEach(t=>t.stop());return false;}, e=>e.name==="NotAllowedError")`);
+  check("built app denies video even while an audio capture lease is eligible", videoDenied);
+  await sleep(240);
+  await send("Input.dispatchKeyEvent", { type: "keyUp", key: " ", code: "Space", windowsVirtualKeyCode: 32 });
+  await poll(`document.querySelector(".answer-editor textarea")?.value === "offline spoken sample" &&
+    !document.querySelector(".answer-editor textarea")?.readOnly`, "finished worklet take").catch(async error => {
+    const state = await evaluate(`({ status: document.querySelector('.answer-status')?.textContent,
+      focused: document.hasFocus(), active: document.activeElement?.className, toasts: document.querySelector('.toasts')?.textContent })`);
+    throw Error(error.message + ': ' + JSON.stringify(state) + ` (${speech.frameSizes.length} frames, finished=${speech.finish})`);
+  });
+  check("local worklet sends nominal and trailing PCM frames to loopback", speech.takes === before + 1 &&
+    speech.frameSizes.slice(1).includes(3200) && speech.frameSizes.at(-1) > 0 && speech.frameSizes.at(-1) < 3200);
+  await evaluate(`[...document.querySelectorAll(".answer-panel button")].find(b => b.textContent === "Send").click()`);
+  await poll(`document.querySelector(".answer-saved")?.textContent.includes("offline spoken sample")`, "SQLite ACK visible");
+  const afterRelease = await evaluate(`navigator.mediaDevices.getUserMedia({audio:true}).then(s=>{s.getTracks().forEach(t=>t.stop());return false;}, e=>e.name==="NotAllowedError")`);
+  check("Send shows committed answer and release revokes audio permission", afterRelease);
+
   const voiceLogs = await Promise.all([join(userData, 'logs/main.log'), join(dir, 'agent-log.jsonl')].map(path => readFile(path, 'utf8')));
   check("built-main logs omit answer text and credential", voiceLogs.every(log => !log.includes(canary) && !log.includes('offline spoken sample') && !log.includes('offline edited sample')));
+
+  const watchTracks = () => evaluate(`(() => {
+    // Observe the actual fake-device tracks. Do not intercept permissions or replace the worklet.
+    window.__fakeAudioTracks = [];
+    window.confirm = () => true;
+    const getMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async constraints => {
+      const stream = await getMedia(constraints);
+      window.__fakeAudioTracks.push(...stream.getAudioTracks());
+      return stream;
+    };
+  })()`);
+  await watchTracks();
+  const space = type => send("Input.dispatchKeyEvent", { type, key: " ", code: "Space", windowsVirtualKeyCode: 32 });
+  const openPaper = async name => {
+    await poll(`[...document.querySelectorAll(".session-entry-name")].some(el=>el.textContent===${JSON.stringify(name)})`, name);
+    await evaluate(`[...document.querySelectorAll(".session-entry-name")].find(el=>el.textContent===${JSON.stringify(name)}).closest("button").click()`);
+    await poll(`document.querySelector(".page-bar h1")?.textContent === ${JSON.stringify(name)}`, "active paper");
+  };
+  const openAnswer = async () => {
+    await poll(`Boolean(document.querySelector(".pdf-overlay-box"))`, "box");
+    await evaluate(`document.querySelector(".pdf-overlay-box").click()`);
+    await poll(`document.querySelector(".hold-to-talk")?.disabled === false`, "answer ready");
+  };
+  const startHeld = async () => {
+    await send("Page.bringToFront");
+    await evaluate(`document.querySelector(".hold-to-talk").focus()`);
+    await space("keyDown");
+    await poll(`document.querySelector(".answer-panel")?.textContent.includes("Listening")`, "fake mic live");
+  };
+
+  for (const [tone, tags] of [["orange", ["ms", "ms", "ms", "ms", "fr"]], ["red", ["fr"]], ["neutral", [null]]]) {
+    speech.tags = tags;
+    await startHeld();
+    await sleep(130);
+    await space("keyUp");
+    await poll(`Boolean(document.querySelector(".answer-warning.${tone}"))`, `${tone} warning`);
+    const sendEnabled = () => evaluate(`[...document.querySelectorAll(".answer-panel button")].find(b=>b.textContent==="Send")?.disabled === false`);
+    if (tone !== "red") {
+      check(`built answer panel shows ${tone} without blocking Send`, await sendEnabled());
+    } else {
+      const blocked = !await sendEnabled();
+      await evaluate(`[...document.querySelectorAll(".answer-warning button")].find(b=>b.textContent==="Proceed anyway").click()`);
+      const permitted = await sendEnabled();
+      await evaluate(`document.querySelector(".answer-editor textarea").focus()`);
+      await send("Input.insertText", { text: "Edited" });
+      await poll(`document.querySelector(".answer-editor textarea")?.value.includes("Edited")`, "manual edit");
+      check("built red override allows Send but resets on edit", blocked && permitted && !await sendEnabled());
+      await evaluate(`window.confirm = () => false; document.querySelector(".hold-to-talk").focus()`);
+      const beforeRetake = speech.takes;
+      await space("keyDown");
+      await space("keyUp");
+      check("declining a retake preserves edited and saved wording without connecting", speech.takes === beforeRetake &&
+        await evaluate(`document.querySelector(".answer-editor textarea")?.value.includes("Edited") &&
+          document.querySelector(".answer-saved")?.textContent.includes("offline spoken sample")`));
+      await evaluate(`window.confirm = () => true`);
+    }
+  }
+  speech.tags = undefined;
+
+  const pointer = await evaluate(`(() => {
+    const button = document.querySelector('.hold-to-talk');
+    button.scrollIntoView({ block: 'nearest' });
+    const box = button.getBoundingClientRect();
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  })()`);
+  await send("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", clickCount: 1, ...pointer });
+  await poll(`document.querySelector(".answer-panel")?.textContent.includes("Listening")`, "pointer hold");
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await send("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", clickCount: 1, ...pointer });
+  await poll(`document.querySelector(".answer-panel")?.textContent.includes("Type an answer or hold to talk.")`, "Escape cancellation");
+  check("pointer hold starts capture and Escape cancels without producing a draft",
+    await evaluate(`window.__fakeAudioTracks.at(-1)?.readyState === "ended" && document.querySelector(".answer-editor textarea")?.value === ""`));
+
+  // 4c.5: type with no STT configuration, use persisted shortcuts, inspect existing scheme evidence.
+  const dispatch = (type, key, code, windowsVirtualKeyCode, modifiers = 0, text) =>
+    send("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode, modifiers, text });
+  const focusComposer = () => evaluate(`document.querySelector('.answer-editor textarea').focus()`);
+  const byText = (selector, text) => `[...document.querySelectorAll(${JSON.stringify(selector)})].find(el=>el.textContent===${JSON.stringify(text)})`;
+  const clickText = (selector, text) => evaluate(`${byText(selector, text)}.click()`);
+  const typedStatus = () => evaluate(`window.harness['answer:get'](${JSON.stringify(otherAddress)})`);
+  check("debug mode starts OFF and does not render linked criteria", await evaluate(`!document.querySelector('.answer-debug') && !document.querySelector('.answer-panel').textContent.includes('keyword')`));
+  await openPaper("Offline Second Paper");
+  await openAnswer();
+  const blankBadge = await evaluate(`!document.querySelector('.answered-badge')`);
+  const typedTakes = speech.takes;
+  await focusComposer();
+  await send("Input.insertText", { text: "typed" });
+  await dispatch("keyDown", " ", "Space", 32, 0, " ");
+  await space("keyUp");
+  await send("Input.insertText", { text: "without a microphone" });
+  await poll(`document.querySelector('.answer-editor textarea')?.value === 'typed without a microphone'`, "Space types inside composer");
+  const sttCleared = await evaluate(`window.harness['deepgram:deleteCredential']().then(r => r.ok)`);
+  check("bare Space types in the focused composer without starting capture", speech.takes === typedTakes &&
+    await evaluate(`window.__fakeAudioTracks.length > 0 && window.__fakeAudioTracks.every(track=>track.readyState==='ended') && !document.querySelector('.answer-preview')`));
+  await evaluate(`window.confirm = () => false; document.querySelector('.answer-close').click()`);
+  check("declining discard preserves unsent typed wording and does not mark it Answered", blankBadge &&
+    await evaluate(`document.querySelector('.answer-editor textarea')?.value === 'typed without a microphone' && !document.querySelector('.answered-badge')`));
+  const noNormalize = await evaluate(`${byText(".answer-panel button", "Normalize")}.disabled`);
+  await clickText(".answer-panel button", "Send");
+  await poll(`document.querySelector('.answered-badge')?.textContent === 'Answered'`, "typed SQLite ACK");
+  check("Send works without a Deepgram credential or Formatter and shows no language warning", sttCleared && noNormalize && speech.takes === typedTakes &&
+    await evaluate(`document.querySelector('.answer-saved')?.textContent.includes('typed without a microphone') && !document.querySelector('.answer-warning')`));
+  for (const [index, mods] of [[2, 2], [3, 4]]) { // Ctrl and Cmd respectively.
+    await focusComposer();
+    await send("Input.insertText", { text: `typed revision ${index}` });
+    await dispatch("keyDown", "Enter", "Enter", 13, mods);
+    await dispatch("keyUp", "Enter", "Enter", 13, mods);
+    await poll(`document.querySelector('.answer-saved')?.textContent.includes('typed revision ${index}')`, "composer keyboard Send");
+  }
+
+  const openAnswerSettings = async () => {
+    await evaluate(`document.querySelector('button[title="Settings"]').click()`);
+    await poll(`!!document.querySelector('.answer-preferences')`, "answer preferences");
+  };
+  const armBinding = () => evaluate(`(() => { const b = ${byText(".answer-preferences button", "Change shortcut")}; b.focus(); b.click(); })()`);
+  const closeSettings = async () => {
+    await evaluate(`document.querySelector('button[title="Close settings"]').click()`);
+    await poll(`!document.querySelector('.answer-preferences')`, "close settings");
+  };
+  await openAnswerSettings();
+  check("Settings shows Space and Debug mode defaults to unchecked", await evaluate(`document.querySelector('.answer-preferences').textContent.includes('Current shortcut: Space') && !document.querySelector('.answer-preferences input[type=checkbox]').checked`));
+  await armBinding();
+  let reserved = true;
+  for (const [key, code] of [["Escape", 27], ["Enter", 13], ["Backspace", 8], ["Tab", 9]]) {
+    await dispatch("keyDown", key, key, code);
+    await dispatch("keyUp", key, key, code);
+    reserved &&= await evaluate(`document.querySelector('.answer-preferences [role=status]').textContent.includes('are reserved') && document.querySelector('.answer-preferences').textContent.includes('Current shortcut: Space')`);
+  }
+  check("shortcut capture rejects Escape, Enter, Backspace and Tab with inline feedback", reserved);
+  await armBinding();
+  await dispatch("keyDown", "F2", "F2", 113);
+  await dispatch("keyUp", "F2", "F2", 113);
+  await poll(`document.querySelector('.answer-preferences').textContent.includes('Current shortcut: F2')`, "F2 binding");
+  await evaluate(`document.querySelector('.answer-preferences input[type=checkbox]').click()`);
+  await send("Page.reload");
+  await poll(`!!document.querySelector('button[title="Settings"]')`, "reload preferences");
+  await send("Page.bringToFront");
+  await watchTracks();
+  await openAnswerSettings();
+  check("custom shortcut and debug toggle persist across renderer reload", await evaluate(`document.querySelector('.answer-preferences').textContent.includes('Current shortcut: F2') && document.querySelector('.answer-preferences input[type=checkbox]').checked`));
+  await closeSettings();
+  await openPaper("Offline Second Paper");
+  await openAnswer();
+  const typed = (await typedStatus()).value?.answer;
+  check("Ctrl+Enter and Cmd+Enter show the final revision after reopening; typed evidence is unassessed", typed?.revision === 3 &&
+    typed.finalText === "typed revision 3" && typed.rawTranscript === "" && typed.segments.length === 0 &&
+    typed.language.status === "unassessed" && typed.language.basis === "typed_only" && !typed.language.proceeded);
+  await evaluate(`document.querySelector('.answer-debug summary').click()`);
+  check("debug mode handles a unit without linked criteria", await evaluate(`document.querySelector('.answer-debug').open && document.querySelector('.answer-debug').textContent.includes('No marking scheme criteria linked') && !document.querySelector('.answer-debug ol')`));
+  await openPaper("Offline Voice Paper");
+  await openAnswer();
+  check("debug mode renders the ordered scheme projection and only allowlisted keyword markup", await evaluate(`(() => {
+    const details = document.querySelector('.answer-debug');
+    if (!details || details.open) return false;
+    details.querySelector('summary').click();
+    const dd = [...details.querySelectorAll('dd')].map(el=>el.textContent);
+    const ids = [...details.querySelectorAll('li code')].map(el=>el.textContent);
+    return details.open && details.querySelector('summary').textContent === 'Debug — Marking Scheme' &&
+      JSON.stringify(dd) === JSON.stringify(['1(a)', 'unspecified', '2', '3', 'any_k_of_n', 'Any two points', 'mark_mismatch']) &&
+      ids.join() === 'p2,p1' && details.querySelector('li').textContent.includes('2 marks') &&
+      details.querySelector('b')?.textContent === 'keyword' && details.querySelector('u')?.textContent === 'anchor' &&
+      details.querySelector('u b')?.textContent === 'both' && !details.querySelector('img') && details.textContent.includes('<img src="test">');
+  })()`));
+  const sttRestored = await evaluate(`window.harness['deepgram:setCredential']({credential:${JSON.stringify(canary)}}).then(r=>r.ok)`);
+  if (!sttRestored) throw Error("could not restore the synthetic STT credential");
+  check("Hold to talk shows F2 in both its visible badge and accessible label and tooltip", await evaluate(`(() => {
+    const button = document.querySelector('.hold-to-talk');
+    return button.querySelector('kbd')?.textContent === 'F2' && button.title.includes('F2') && button.getAttribute('aria-label').includes('F2');
+  })()`));
+  const waitForListening = label => poll(`document.querySelector('.answer-status')?.textContent.includes('Listening')`, label).catch(async error => {
+    const state = await evaluate(`({ status: document.querySelector('.answer-status')?.textContent,
+      focused: document.hasFocus(), active: document.activeElement?.tagName, toasts: document.querySelector('.toasts')?.textContent })`);
+    throw Error(error.message + ': ' + JSON.stringify(state));
+  });
+  await send("Page.bringToFront");
+  await focusComposer();
+  await dispatch("keyDown", "F2", "F2", 113);
+  await waitForListening("custom F2 starts while composer is focused");
+  await sleep(150);
+  await dispatch("keyUp", "F2", "F2", 113);
+  await poll(`document.querySelector('.answer-editor textarea')?.value === 'offline spoken sample'`, "custom F2 release");
+  check("custom F2 records and releases from the focused composer using the fake device", await evaluate(`window.__fakeAudioTracks.at(-1)?.readyState === 'ended'`));
+
+  await openAnswerSettings();
+  await armBinding();
+  await dispatch("keyDown", "Control", "ControlLeft", 17, 2);
+  await dispatch("keyDown", " ", "Space", 32, 2);
+  await dispatch("keyUp", " ", "Space", 32, 2);
+  await dispatch("keyUp", "Control", "ControlLeft", 17);
+  await poll(`document.querySelector('.answer-preferences').textContent.includes('Current shortcut: Ctrl+Space')`, "modified binding");
+  await closeSettings();
+  await openPaper("Offline Voice Paper");
+  await openAnswer();
+  await send("Page.bringToFront");
+  await focusComposer();
+  await dispatch("keyDown", "Control", "ControlLeft", 17, 2);
+  await dispatch("keyDown", " ", "Space", 32, 2);
+  await waitForListening("Ctrl+Space in composer");
+  await sleep(150);
+  await dispatch("keyUp", "Control", "ControlLeft", 17);
+  await poll(`document.querySelector('.answer-editor textarea')?.value === 'offline spoken sample'`, "modifier releases before primary key");
+  await space("keyUp");
+  check("Ctrl+Space binds and releases cleanly even when Ctrl lifts first", await evaluate(`window.__fakeAudioTracks.at(-1)?.readyState === 'ended'`));
+  await openAnswerSettings();
+  await clickText(".answer-preferences button", "Reset to default");
+  await evaluate(`document.querySelector('.answer-preferences input[type=checkbox]').click()`);
+  await closeSettings();
+  await openPaper("Offline Voice Paper");
+  await openAnswer();
+  check("reset restores Space and turning OFF removes the debug block", await evaluate(`document.querySelector('.hold-to-talk kbd')?.textContent === 'Space' && !document.querySelector('.answer-debug')`));
+
+  // Three real session exit controls must stop local tracks before awaiting the main barrier.
+  const noMic = () => evaluate(`navigator.mediaDevices.getUserMedia({audio:true}).then(s=>{s.getTracks().forEach(t=>t.stop());return false;}, e=>e.name==="NotAllowedError")`);
+  for (const action of ["Close", "Switch", "Delete session"]) {
+    await startHeld();
+    const live = await evaluate(`window.__fakeAudioTracks.at(-1)?.readyState === "live"`);
+    if (action === "Switch") {
+      await evaluate(`document.querySelector('.window-control[title="Show sidebar"]')?.click()`);
+      await openPaper("Offline Second Paper");
+    } else {
+      await evaluate(`[...document.querySelectorAll(".page-bar button")].find(b=>b.textContent===${JSON.stringify(action)}).click()`);
+      await poll(`!document.querySelector(".question-paper-page")`, "departed paper");
+    }
+    await space("keyUp");
+    check(`${action} leaves no active fake audio tracks or permission`, live &&
+      await evaluate(`window.__fakeAudioTracks.every(track=>track.readyState==="ended")`) && await noMic());
+    if (action !== "Delete session") { await openPaper("Offline Voice Paper"); await openAnswer(); }
+  }
+  check("Delete removed only the selected session after capture teardown",
+    await fs.access(dir).then(() => false, error => error.code === "ENOENT") && await fs.access(other).then(() => true, () => false));
 }
 
-try {
-  await withTestElectron("spm-smoke-", run);
-} catch (error) {
-  check("smoke run and cleanup completed without throwing", false, String(error));
-}
-
-const failed = results.filter((r) => !r.pass);
-console.log(`\n${results.length - failed.length}/${results.length} checks passed`);
-if (failed.length > 0) {
-  console.log("FAILED:", failed.map((f) => f.name).join(", "));
-  process.exitCode = 1;
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  try {
+    await withTestElectron("spm-smoke-", run);
+  } catch (error) {
+    check("smoke run and cleanup completed without throwing", false, String(error));
+  }
+  const failed = results.filter((r) => !r.pass);
+  console.log(`\n${results.length - failed.length}/${results.length} checks passed`);
+  if (failed.length > 0) {
+    console.log("FAILED:", failed.map((f) => f.name).join(", "));
+    process.exitCode = 1;
+  }
 }

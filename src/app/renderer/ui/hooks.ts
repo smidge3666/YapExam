@@ -2,13 +2,29 @@ import { useCallback, useEffect, useState } from "react";
 import type { AppNotification, Bootstrap, Result } from "@shared/types.js";
 import type { IpcChannel, IpcRequest, IpcResponse, InvokableChannel } from "@shared/ipc.js";
 
+type ToastEntry = { toast: AppNotification; firstAt: number; key: string; visible: boolean };
+const DEDUP_MS = 5_000;
+export function addNotification(current: readonly ToastEntry[], toast: AppNotification, now: number): ToastEntry[] {
+  const key = toast.faultKey ?? JSON.stringify([toast.code, toast.severity, toast.title, toast.message]);
+  const prior = current.find(entry => entry.key === key && now - entry.firstAt < DEDUP_MS);
+  const entry = prior ? { ...prior, toast: { ...toast, id: prior.toast.id, count: prior.toast.count + toast.count } } :
+    { toast, firstAt: now, key, visible: true };
+  let visible = 0;
+  // Keep a dismissed/evicted context until the fixed window expires so it cannot pop back immediately.
+  return [entry, ...current.filter(item => item !== prior)].flatMap(item => {
+    if (item.visible && visible++ < 5) return [item];
+    return now - item.firstAt < DEDUP_MS ? [{ ...item, visible: false }] : [];
+  });
+}
 export function useNotifications(): [readonly AppNotification[], (id: string) => void] {
-  const [notifications, setNotifications] = useState<readonly AppNotification[]>([]);
-  useEffect(() => window.harness.onNotification((notification) => {
-    setNotifications((current) => [notification, ...current].slice(0, 5));
+  const [entries, setEntries] = useState<readonly ToastEntry[]>([]);
+  useEffect(() => window.harness.onNotification(notification => {
+    const now = performance.now();
+    setEntries(current => addNotification(current, notification, now));
   }), []);
-  const dismiss = useCallback((id: string) => setNotifications((current) => current.filter((n) => n.id !== id)), []);
-  return [notifications, dismiss];
+  const dismiss = useCallback((id: string) => setEntries(current =>
+    current.map(entry => entry.toast.id === id ? { ...entry, visible: false } : entry)), []);
+  return [entries.filter(entry => entry.visible).map(({ toast }) => toast), dismiss];
 }
 
 export function useIpc<C extends InvokableChannel>(channel: C) {

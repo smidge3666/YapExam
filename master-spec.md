@@ -1,6 +1,12 @@
 # SPM Harness — Master Spec Sheet
 
-**Version:** 5.9 · **Status:** Phase 3 closed (Gate 5 owner-approved; Steps 6–7 complete). Phase 4a owner-approved; 4b authorized offline only; 4c–4d gated. Gate 4 remains approved at its original commit; Phase 2 awaits its owner manual gate. · **Audience:** Coding agents + human owner
+**Version:** 5.12 · **Status:** Phase 3 closed (Gate 5 owner-approved; Steps 6–7 complete). Phase 4c and 4c.5 approved; 4d offline passed on Linux Mint 22.3 x86_64, awaiting owner review. Live check not authorized. Gate 4 remains approved at its original commit; Phase 2 awaits its owner manual gate. · **Audience:** Coding agents + human owner
+
+**Changelog vs 5.11:** Authorize only the Phase 4d offline gate. Verify the built app with fake audio, loopback services and isolated profiles; prove the SQLite commit/ACK boundary and zero replay. Keep absolute profile paths out of startup logs. No live services, hardware microphone access or later-phase work.
+
+**Changelog vs 5.10:** Authorize only the offline 4c.5 UX pass (decision §51): optional typed answers with no speech evidence, configurable hold-to-talk, and opt-in marking-scheme diagnostics. Preserve the existing commit and speech-provenance contracts. Stop before 4d.
+
+**Changelog vs 5.9:** Authorize the two 4b preflight corrections and then the 4c renderer gate only (decision §50). A hold can cancel its pending connection by exact capture identity. A covering empty final resolves a tentative hypothesis without adding text. Mic access is audio-only for the trusted active top-level capture owner, never a persistent grant. No live services or real microphone testing.
 
 **Changelog vs 5.8:** Authorize Phase 4b only. Answers use session-scoped Documents, not duplicate conversation Entries. Keep speech and unsent formatting in memory, reuse the same SQLite Harness and separate safe voice events into `session-log.jsonl` through the existing session sink. No live service or renderer capture approval.
 
@@ -287,7 +293,7 @@ starts a new session, so the three affordances stay distinct. Documented in §7.
 SPM Harness is a desktop application for Malaysian SPM students to practise Paper 2 (science stream + Sejarah) by:
 1. Loading a real past-paper PDF and its answer-scheme PDF.
 2. Presenting the paper as an infinite-scroll view with each mark-bearing sub-part boxed.
-3. Letting the student answer **verbally** in BM or English (planned Deepgram streaming; see §4A.3b for the Phase 4 integration constraint).
+3. Letting the student answer in BM or English by talking or typing (see §4A.3b for the voice integration constraint).
 4. Formatting the spoken answer into a written answer in the subject's medium.
 5. Grading it against the scheme using **keyword-exact** logic (bolded/underlined scheme terms are mandatory near-exact matches) via Pi's native **Judge API**.
 6. Displaying a green/yellow/red overlay per sub-part with marks, keyword hits, and misses.
@@ -301,7 +307,7 @@ The app is bilingual (Malay / English UI). **All grading rules, schemas, section
 **In scope**
 - Paper 2 only (structured + essay). Science stream subjects + Sejarah.
 - Two PDFs per session (question paper + answer scheme).
-- Voice-only answer input (transcription → written form).
+- Typed or voice answer input (optional transcription → written form).
 - Per-sub-part grading with rubric keyword anchoring.
 - Post-grading review overlay.
 - Subject-level settings including BM / DLP (English-medium) toggle.
@@ -1515,10 +1521,11 @@ reconstruct parent identity.
 
 1. Selecting a boxed sub-part opens its answer panel; recording starts only on an intentional hold.
 2. **Deepgram** via a main-owned streaming adapter returns the transcript. Verify per-segment language metadata in Phase 4 rather than assuming it is available (§4A.3b).
-3. Transcript appears in the answer box. Student can:
-   - **Send** → durably commit raw transcript, optional normalized text, final edited text and spoken-language assessment to the current unit; mark answered only after commit. No normalization or grading on Send.
-   - **Normalize** → formatter runs, filler words removed, sentence boundaries restored.
-4. Optional confirmation step: student reviews the transcript before grading.
+3. The composer accepts typing without a mic, a Deepgram key, or a previous take. During a take the replaceable interim preview is separate from the editor. On completion the transcript becomes editable wording; changes do not change speech evidence.
+   - **Send** (also Ctrl+Enter or Cmd+Enter in the composer) → durably commit raw transcript, optional normalized text, final edited text and language provenance to the current unit; mark answered only after commit. Typed-only drafts use the same revision and submission-receipt checks, with empty transcript/segments and `unassessed` language (`typed_only` basis, no speech warning). No normalization or grading on Send. Confirm before discarding unsent work.
+   - **Normalize** → optional configured Formatter, when Vision does not hold the scheduler or need Continue; this works for either input source.
+4. Hold-to-talk defaults to Space and can be rebound or reset in local Settings. The active shortcut is shown at the button. Printable keys without a non-Shift modifier never intercept text entry. Escape is cancel only; Escape, Tab, Enter and Backspace cannot be bound.
+5. Local Debug mode defaults off. When on, a collapsible Answer Panel section shows the selected unit's existing Phase 3 scheme projection. Only exact, balanced `<b>` and `<u>` anchor tags can become markup; all other content is React text. It does not request a new extraction or grade.
 
 **Length limits are schema-driven.** In the default SPM schemas, only Bahagian A carries limits; Bahagian B, C, and other sections have none. In other schemas (STPM, A-Levels, generic), the user defines which sections have limits — or none at all. The app never warns about rambling unless the active schema's policy for that section says a limit applies.
 
@@ -1526,7 +1533,7 @@ reconstruct parent identity.
 
 ## 12. Language Handling — `agents/formatter.md`
 
-**Normalization is an optional explicit Formatter Task after transcription.** Formatter:
+**Normalization is an optional explicit Formatter Task for a typed or transcribed draft.** Formatter:
 - Removes filler words and repeated tokens.
 - Restores punctuation and sentence boundaries.
 - **Normalizes the answer to the current schema's target for the subject's medium.**
@@ -1552,7 +1559,7 @@ reconstruct parent identity.
 INGEST      → vision transcribes paper + scheme (Vision Task)
 SEGMENT     → per-page unit evidence + normalized question boxes (Vision Task, same commit)
 READY       → student picks a box (client state)
-ANSWER      → explicit mic hold → transcript and reviewed edits (draft)
+ANSWER      → typed wording or explicit mic hold → transcript and reviewed edits (draft)
 FORMAT      → optional Formatter Task; does not mark answered
 SEND        → atomic committed answer; Phase 4 stops here
 GRADE       → grader produces judgment (Grader Task)
@@ -1888,8 +1895,8 @@ on that record; approval is not a claim that the open measurement passed. See th
 [sign-off](docs/handoff/gate-5-v5-report.md#owner-sign-off) and [progress](docs/phase3-progress.md).
 
 **Phase 4 — Answer loop + notifications.**
-Mic capture → main-owned Deepgram streaming adapter (§4A.3b) → transcript in box → optional Normalize → Send. Language warning bar (orange / red) driven by schema policy. Notification system wired in for STT and API errors.
-4a implements only schema and Settings foundations. Follow the [simplified plan](docs/phase4-plan.md) for 4b–4d: assess the finished recording, not each text edit; derive answered state from the saved answer; reuse existing notifications without a separate inspection screen. The gates require separate approvals.
+Typing, or mic capture → main-owned Deepgram streaming adapter (§4A.3b) → transcript, then optional Normalize → Send. Spoken language warning bar (orange / red) driven by schema policy. Notification system wired in for STT and API errors.
+4a implements only schema and Settings foundations. Follow the [simplified plan](docs/phase4-plan.md) for 4b–4d, including the offline 4c.5 UX gate: assess the finished recording, not each text edit; derive answered state from the saved answer; reuse existing notifications without a separate inspection screen. The gates require separate approvals. Phase 4d offline verified four SIGKILL boundaries, zero reopen replay, fault handling, privacy and dual-viewer teardown on Linux Mint 22.3 x86_64: 473 unit, 58 smoke, 18 Phase 2 and 43 offline runner checks passed. This does not authorize the separate five-subpart live check or establish Windows/macOS coverage.
 *Deliverable:* answer five sub-parts by voice; transcripts appear; warnings fire per schema.
 
 **Phase 5 — Grading Task + agent log.**

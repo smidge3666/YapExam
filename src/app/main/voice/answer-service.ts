@@ -14,7 +14,7 @@ import { DeepgramStream, type OpenSpeechSocket } from "./deepgram-stream.js";
 import { type FormatInput, FormatterTask, clearOperation } from "./formatter-task.js";
 import type { Formatter } from "./formatter-caller.js";
 import { speechEvidence } from "./language-policy.js";
-import { VOICE_CONFIG as C, VoiceFault, asVoiceFault } from "./voice-config.js";
+import { VOICE_CONFIG as C, CancelledStart, VoiceFault, asVoiceFault } from "./voice-config.js";
 
 export type VoicePeer = {
   identity: object;
@@ -24,21 +24,21 @@ export type VoicePeer = {
 export type VoiceHost = {
   policy(subjectId: string): Promise<{ schema: ParsedSchema; digest: string; medium: string }>;
   credential(): Promise<{ credential: string; profile: DeepgramProfile }>;
-  acquireCapture(): () => void;
+  acquireCapture(peer: VoicePeer, eligible: () => boolean): () => void;
   acquireFormat(): () => void;
   format: Formatter;
-  notify(fault: VoiceFault): void;
+  notify(fault: VoiceFault, context: V.VoiceFaultContext): void;
   socket?: OpenSpeechSocket;
 };
 type Session = Pick<V.AnswerAddress, "subjectId" | "sessionId">;
 type Draft = {
   addr: V.AnswerAddress; owner: object; draftId: string; segments: V.SpokenSegment[]; raw: string;
-  assessment?: V.Assessment; review?: { id: string; text: string; assessment: V.Assessment };
+  basis: V.Assessment["basis"]; assessment?: V.Assessment; review?: { id: string; text: string; assessment: V.Assessment };
   normalized?: V.NormalizedAnswer; formatRequest?: { id: string; text: string; reviewId: string };
 };
 type Capture = {
   addr: V.AnswerAddress; peer: VoicePeer; captureId: string; draftId: string; seq: number;
-  cancelled: boolean; stream?: DeepgramStream; done: Promise<V.VoiceStopped>; ready: Promise<V.VoiceStart>;
+  cancelled: boolean; userCancelled?: boolean; stream?: DeepgramStream; done: Promise<V.VoiceStopped>; ready: Promise<V.VoiceStart>;
   finishSeq?: number | null;
 };
 type Formatting = {
@@ -86,11 +86,11 @@ export class AnswerService {
   private get harness() { return this.deps.harness; }
   private get host() { return this.deps.host; }
 
-  report(fault: VoiceFault, operation: string, runId?: string) {
+  report(fault: VoiceFault, operation: string, runId?: string, scope?: Partial<V.CaptureAddress & V.DraftAddress>) {
     if (this.#reported.has(fault)) return;
     this.#reported.add(fault);
     log.warn("voice.failure", "Voice operation failed", { ...this.deps.ids, ...(runId ? { runId } : {}), operation, code: fault.code });
-    this.host.notify(fault);
+    this.host.notify(fault, { ...this.deps.ids, ...scope, runId, operation });
   }
 
   async recover() {
@@ -100,7 +100,7 @@ export class AnswerService {
       const op = await tx.doc(OperationDoc);
       if (op.current?.id === saved.id) op.current.state = "interrupted";
     }, ctx);
-    this.report(interrupted(), saved.kind, saved.runId);
+    this.report(interrupted(), saved.kind, saved.runId, { unitId: saved.unitId });
     await this.harness.commit(tx => clearOperation(tx, saved.ownerEpoch, saved.id), ctx);
   }
 
@@ -143,21 +143,28 @@ export class AnswerService {
   #pushState(c: Capture, state: V.VoiceState["state"], code: V.VoiceCode | null = null) {
     if (this.#capture === c && !this.#invalidating && !this.#closing && c.peer.live()) c.peer.send("voice:state", { ...this.#event(c), state, code });
   }
-  start(peer: VoicePeer, addr: V.AnswerAddress): Promise<V.VoiceStart> {
+  start(peer: VoicePeer, addr: V.VoiceStartRequest): Promise<V.VoiceStart> {
     this.#available(peer);
     if (this.busy) throw busy();
-    const release = this.host.acquireCapture();
+    if (this.#last && addr.captureId === this.#last.captureId) throw stale();
     let ready!: (v: V.VoiceStart) => void, reject!: (error: VoiceFault) => void;
     const c = {
-      peer, addr: address(addr), captureId: randomUUID(), draftId: randomUUID(), seq: 0, cancelled: false,
+      peer, addr: address(addr), captureId: addr.captureId ?? randomUUID(), draftId: randomUUID(), seq: 0, cancelled: false,
       ready: new Promise<V.VoiceStart>((res, rej) => { ready = res; reject = rej; }),
     } as Capture;
+    const release = this.host.acquireCapture(peer, () =>
+      this.#capture === c && !c.cancelled && !this.#closing && !this.#invalidating && c.stream?.active === true);
     this.#last = this.#draft = undefined;
     this.#capture = c;
     c.done = this.#record(c, ready).catch(error => {
+      if (error instanceof CancelledStart) {
+        reject(error);
+        this.#pushState(c, "cancelled");
+        return { state: "cancelled", draftId: c.draftId } as const;
+      }
       const fault = asVoiceFault(error, E.ANSWER_WRITE);
       this.#pushState(c, "failed", fault.code);
-      this.report(fault, "capture", addr.runId);
+      this.report(fault, "capture", addr.runId, { ...c.addr, captureId: c.captureId, draftId: c.draftId });
       reject(fault);
       throw fault;
     }).finally(() => {
@@ -170,7 +177,11 @@ export class AnswerService {
   }
   async #record(c: Capture, ready: (v: V.VoiceStart) => void): Promise<V.VoiceStopped> {
     let marked = false;
-    const cancelled = () => { if (c.cancelled || !c.peer.live()) throw interrupted(); this.#available(c.peer); };
+    const cancelled = () => {
+      if (c.userCancelled) throw new CancelledStart();
+      if (c.cancelled || !c.peer.live()) throw interrupted();
+      this.#available(c.peer);
+    }
     try {
       await this.#unit(c.addr);
       await this.host.policy(c.addr.subjectId);
@@ -201,12 +212,12 @@ export class AnswerService {
       marked = false;
       if (result.state === "failed") throw result.fault;
       if (!c.cancelled && result.state === "finished") {
-        this.#draft = { addr: c.addr, owner: c.peer.identity, draftId: c.draftId, segments: result.segments,
+        this.#draft = { addr: c.addr, owner: c.peer.identity, draftId: c.draftId, segments: result.segments, basis: "spoken_final",
           raw: result.segments.map(s => s.text).join(" ") };
         this.#pushState(c, "finished");
         return { state: "finished", draftId: c.draftId };
       }
-      if (!usable) throw interrupted(); // no usable lease to acknowledge
+      if (!usable) { cancelled(); throw interrupted(); } // no usable lease to acknowledge
       this.#pushState(c, "cancelled");
       return { state: "cancelled", draftId: c.draftId };
     } finally {
@@ -221,7 +232,7 @@ export class AnswerService {
     const c = this.#capture;
     if (!this.#owned(c, peer, req) || !c.stream) throw stale();
     try { c.stream.push(req.seq, req.pcm); }
-    catch (error) { const fault = asVoiceFault(error, E.VOICE_PCM); this.report(fault, "capture", req.runId); throw fault; }
+    catch (error) { const fault = asVoiceFault(error, E.VOICE_PCM); this.report(fault, "capture", req.runId, { ...c.addr, captureId: c.captureId, draftId: c.draftId }); throw fault; }
     return { ackSeq: req.seq };
   }
   stop(peer: VoicePeer, req: V.VoiceStop) {
@@ -237,7 +248,10 @@ export class AnswerService {
       c.cancelled = true;
       if (req.reason === "mic_denied" || req.reason === "device_lost" || req.reason === "error") {
         c.stream?.fail(new VoiceFault(req.reason === "mic_denied" ? E.VOICE_PERMISSION : req.reason === "device_lost" ? E.VOICE_DEVICE : E.VOICE_PCM));
-      } else c.stream?.cancel();
+      } else {
+        c.userCancelled = true;
+        c.stream?.cancel();
+      }
     }
     return c.done;
   }
@@ -253,21 +267,32 @@ export class AnswerService {
     const rule = schema.language?.byMedium.get(medium);
     if (schema.language && !rule) throw new VoiceFault(E.ANSWER_SCHEMA);
     if (d.assessment?.policyDigest !== digest || d.assessment.medium !== medium) {
-      d.assessment = { ...speechEvidence(schema.language, medium, d.segments.flatMap(s => s.words)), basis: "spoken_final", policyDigest: digest, medium, proceeded: false };
+      const evidence = d.basis === "spoken_final"
+        ? speechEvidence(schema.language, medium, d.segments.flatMap(s => s.words))
+        : { status: "unassessed" as const, totalWords: 0, taggedWords: 0, exemptWords: 0, foreignWords: 0 };
+      d.assessment = { ...evidence, basis: d.basis, policyDigest: digest, medium, proceeded: false };
       d.review = undefined;
     }
     return { schema, assessment: d.assessment, target: rule?.normalizeTo };
   }
   review(peer: VoicePeer, req: V.ReviewAnswer): Promise<V.ReviewedAnswer> {
+    const existing = req.draftId === null ? null : { ...req, draftId: req.draftId };
+    this.#available(peer);
+    if (!existing && this.busy) throw busy();
     return this.#read(peer, async () => {
       textRequired(req.text);
-      const d = this.#draftFor(peer, req);
+      const d: Draft = existing ? this.#draftFor(peer, existing) : {
+        addr: address(req), owner: peer.identity, draftId: randomUUID(), segments: [], raw: "", basis: "typed_only",
+      };
       const unit = await this.#unit(req);
       const { schema, assessment } = await this.#policy(d);
-      if (this.#draftFor(peer, req) !== d) throw stale();
+      this.#available(peer);
+      if (existing) {
+        if (this.#draftFor(peer, existing) !== d) throw stale();
+      } else this.#draft = d;
       const limit = schema.sections.find(s => s.id === unit.sectionTag)?.lengthLimit;
       d.review = { id: randomUUID(), text: req.text, assessment };
-      return { assessment, policyDigest: assessment.policyDigest, reviewId: d.review.id,
+      return { draftId: d.draftId, assessment, policyDigest: assessment.policyDigest, reviewId: d.review.id,
         lengthHint: typeof limit === "object" ? {
           wordCount: [...segmenter.segment(req.text)].filter(word => word.isWordLike).length, maxWords: limit.maxWords,
         } : null };

@@ -416,6 +416,30 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
  */
 .session-screen-body{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:12px;flex:1;min-height:0;padding:0 12px 12px}
 .session-screen-body .question-paper-host{min-width:0;min-height:0;display:flex}
+.answer-panel{display:grid;gap:8px;width:100%;max-height:min(44vh,360px);overflow:auto;padding:4px 2px;color:var(--text);font-size:12px}
+.answer-panel header,.answer-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.answer-panel .answer-close{margin-inline-start:auto}
+.answered-badge{border:1px solid var(--line);border-radius:4px;padding:2px 6px;color:var(--muted)}
+.answer-saved,.answer-warning,.answer-preview{border:1px solid var(--line);border-radius:5px;padding:6px 8px;overflow-wrap:anywhere}
+.answer-saved span,.answer-length,.answer-actions span,.answer-preview em,.answer-policy,.answer-status{color:var(--muted)}
+.answer-saved p,.answer-preview,.answer-length,.answer-policy{margin:0;white-space:pre-wrap}
+.answer-saved p{max-height:5em;overflow:auto}
+.answer-composer,.answer-preferences{display:grid;gap:8px;border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--panel)}
+.answer-preferences{margin-top:16px;padding:12px}
+.answer-editor{display:grid;gap:4px}.answer-editor textarea{width:100%;resize:vertical;min-height:54px;font:inherit;color:var(--text);background:var(--app-bg);border:1px solid var(--line);border-radius:5px;padding:6px}
+.composer-actions .answer-send{margin-inline-start:auto}
+.hold-to-talk kbd{border:1px solid var(--line);border-radius:4px;padding:1px 4px;margin-inline-start:3px}
+.answer-debug{border:1px dashed var(--line);border-radius:5px;padding:6px 8px;overflow-wrap:anywhere}
+.answer-debug summary{cursor:pointer;font-weight:600}
+.answer-debug dl{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:4px 8px}
+.answer-debug dt{color:var(--muted)}.answer-debug dd{margin:0}
+.answer-debug ol{padding-inline-start:24px}.answer-debug li + li{margin-top:6px}
+.answer-debug .criterion-text{white-space:pre-wrap}
+.answer-warning.orange{border-inline-start:4px solid #e8a040;background:#3d2c1b;color:#ffdcad}
+.answer-warning.red{border-inline-start:4px solid #de6c67;background:#462624;color:#ffd9d6}
+.answer-warning.neutral{color:var(--muted)}.answer-warning .answer-actions{margin-top:6px}
+.hold-to-talk{touch-action:none;user-select:none}.hold-to-talk[aria-pressed="true"]{outline:2px solid var(--accent)}
+.answer-warning button[aria-pressed="true"]{outline:1px solid currentColor}
 @media (max-width:1100px){.session-screen-body{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto}}
 
 /* The explorer row: the session button and its status action are siblings, so the status is a

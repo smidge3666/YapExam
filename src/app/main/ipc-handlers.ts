@@ -1,7 +1,7 @@
-import { app, BrowserWindow, ipcMain } from "electron";
+import { app, BrowserWindow, ipcMain, session as electronSession, type WebContents } from "electron";
 import type { IpcChannel, IpcRequest, IpcResponse, InvokableChannel } from "@shared/ipc.js";
 import { INVOKABLE_CHANNELS } from "@shared/ipc.js";
-import type { AppError, Bootstrap, ProviderInput, ProviderProbe, RoleRoutingTable, SubjectSettings, CreateSessionInput, PdfSlot } from "@shared/types.js";
+import type { AppNotification, AppError, Bootstrap, ProviderInput, ProviderProbe, RoleRoutingTable, SubjectSettings, CreateSessionInput, PdfSlot } from "@shared/types.js";
 import { E, appError } from "@shared/errors.js";
 import { log } from "./logger.js";
 import type { AppPaths } from "./paths.js";
@@ -14,7 +14,8 @@ import { deleteSchema, listSchemas, readSchema, writeSchema } from "./schema-ser
 import { parseSchema } from "./analysis/schema-parser.js";
 import { sha256 } from "./analysis/role-prompt.js";
 import { createFormatterCaller } from "./voice/formatter-caller.js";
-import { createVoiceIpc, VOICE_INVOKES } from "./voice/voice-ipc.js";
+import type { VoiceFaultContext } from "@shared/voice.js";
+import { allowCaptureMedia, createVoiceIpc, VOICE_INVOKES } from "./voice/voice-ipc.js";
 import { VoiceFault } from "./voice/voice-config.js";
 import type { VoicePeer } from "./voice/answer-service.js";
 import { DeepgramCredentials } from "./voice/deepgram-credentials.js";
@@ -44,8 +45,8 @@ export function registerIpc(services: Services): SessionAnalysisService {
    * bitmap brokers (contract §16b), and is the only thing that opens a session's SQLite
    * file for analysis.
    */
-  const pdfToastCauses = new Set<string>();
-  const notify = (title: string, message: string, severity: "info" | "warning" | "error" = "error"): void => {
+  const notify = (title: string, message: string, severity: "info" | "warning" | "error" = "error",
+    metadata: Partial<Pick<AppNotification, "action" | "code" | "context" | "faultKey">> = {}): void => {
     const notification = {
       id: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
       severity,
@@ -54,6 +55,7 @@ export function registerIpc(services: Services): SessionAnalysisService {
       action: null,
       createdAt: new Date().toISOString(),
       count: 1,
+      ...metadata,
     } as const;
     for (const window of BrowserWindow.getAllWindows()) {
       if (!window.isDestroyed() && !window.webContents.isDestroyed()) {
@@ -62,17 +64,47 @@ export function registerIpc(services: Services): SessionAnalysisService {
     }
   };
 
-  let voiceLease: "capture" | "format" | undefined;
-  const acquire = (kind: "capture" | "format") => {
+  type Lease = { kind: "format" } | { kind: "capture"; owner: VoicePeer; eligible: () => boolean };
+  let voiceLease: Lease | undefined;
+  const acquire = (lease: Lease) => {
     if (voiceLease) throw new VoiceFault(E.ANSWER_BUSY);
-    voiceLease = kind;
-    return () => { voiceLease = undefined; };
+    voiceLease = lease;
+    return () => { if (voiceLease === lease) voiceLease = undefined; };
   };
-  const deepgram = new DeepgramCredentials(paths, credentialStorage, fetch, () => voiceLease === "capture");
-  const notifyVoice = (fault: VoiceFault) => notify("Voice answer", fault.message, "warning");
+  const mediaOwnerUrl = (contents: WebContents | null) => {
+    try {
+      if (!contents || voiceLease?.kind !== "capture" || !voiceLease.eligible() ||
+          !voiceLease.owner.live() || voiceLease.owner.identity !== contents.mainFrame ||
+          !BrowserWindow.fromWebContents(contents)?.isFocused()) return null;
+      return contents.mainFrame.url;
+    } catch { return null; }
+  };
+  electronSession.defaultSession.setPermissionCheckHandler((contents, permission, origin, details) => {
+    const url = mediaOwnerUrl(contents);
+    return url !== null && allowCaptureMedia(true, url, permission,
+      { ...details, mediaTypes: details.mediaType ? [details.mediaType] : [] }, origin);
+  });
+  electronSession.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
+    const url = mediaOwnerUrl(contents);
+    callback(url !== null && allowCaptureMedia(true, url, permission, details));
+  });
+
+  const deepgram = new DeepgramCredentials(paths, credentialStorage, fetch, () => voiceLease?.kind === "capture");
+  const notifyVoice = (fault: VoiceFault, context: VoiceFaultContext) => {
+    const code = fault.code;
+    const kind = code === E.VOICE_AUTH || code === E.VOICE_PROFILE || code === E.ANSWER_ROUTE ? "open-providers" :
+      code === E.ANSWER_SCHEMA ? "open-schemas" :
+      context.operation === "answer:normalize" && code === E.ANSWER_FORMAT ||
+      context.operation === "answer:send" && code === E.ANSWER_WRITE ? "retry" :
+      context.captureId && code.startsWith("E_VOICE_") && code !== E.VOICE_INTERRUPTED ? "re-record" : null;
+    const { operation, subjectId, sessionId, runId, unitId } = context;
+    notify("Voice answer", fault.message, "warning", {
+      code, context, action: kind ? { kind } : null, faultKey: JSON.stringify([code, operation, subjectId, sessionId, runId, unitId]),
+    });
+  };
   const analysis = new SessionAnalysisService(paths, {
-    acquireCapture: () => acquire("capture"),
-    acquireFormat: () => acquire("format"),
+    acquireCapture: (owner, eligible) => acquire({ kind: "capture", owner, eligible }),
+    acquireFormat: () => acquire({ kind: "format" }),
     credential: () => deepgram.forStream(),
     policy: async subjectId => {
       try {
@@ -122,7 +154,7 @@ export function registerIpc(services: Services): SessionAnalysisService {
         return { ok: true, value };
       } catch (error) {
         const appErrorValue = toAppError(channel, error);
-        notify(`Could not complete ${channel}`, appErrorValue.message, appErrorValue.retryable ? "warning" : "error");
+        notify(`Could not complete ${channel}`, appErrorValue.message, appErrorValue.retryable ? "warning" : "error", { code: appErrorValue.code });
         return { ok: false, error: appErrorValue };
       }
     });
@@ -188,11 +220,8 @@ export function registerIpc(services: Services): SessionAnalysisService {
       return;
     }
     log.error(`pdf.render.${entry.kind}`, entry.message, undefined, { documentKey: entry.documentKey, pageNumber: entry.pageNumber });
-    const cause = `${entry.documentKey}:${entry.kind}`;
-    if (!pdfToastCauses.has(cause)) {
-      pdfToastCauses.add(cause);
-      notify("Question paper error", entry.message, "error");
-    }
+    notify("Question paper error", entry.message, "error", { code: entry.kind,
+      faultKey: JSON.stringify(["pdf", entry.documentKey, entry.kind, entry.pageNumber]) });
   });
 
   handle("deepgram:status", () => deepgram.status());

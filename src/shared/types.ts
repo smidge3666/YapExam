@@ -410,8 +410,7 @@ export interface Bootstrap {
 export type NotificationSeverity = "info" | "warning" | "error";
 
 export interface NotificationAction {
-  readonly kind: "open-log" | "open-providers" | "retry";
-  readonly label: string;
+  readonly kind: "re-record" | "open-providers" | "open-schemas" | "retry";
 }
 
 export interface AppNotification {
@@ -420,6 +419,9 @@ export interface AppNotification {
   readonly title: string;
   readonly message: string;
   readonly action: NotificationAction | null;
+  readonly code?: string;
+  readonly context?: import("./voice.js").VoiceFaultContext;
+  readonly faultKey?: string;
   readonly createdAt: string;
   /** >1 when identical notifications were collapsed (spec §19, 5s window). */
   readonly count: number;

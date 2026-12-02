@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import { QuestionPaper } from "./QuestionPaper.js";
 import { WindowChrome } from "./WindowChrome.js";
 import type {
+  AppNotification,
   CustomModel,
   DiscoveredModel,
   ProviderSummary,
@@ -20,13 +21,17 @@ import { readStored, readStoredNumber, STORAGE_KEYS, writeStored } from "../stor
 import { AnalysisBridge } from "../analysis-bridge.js";
 import { DEFAULT_THEME, resolveTheme, THEME_PRESETS, type Theme } from "./palette.js";
 import type { RoleRoutingTable } from "@shared/types.js";
-import { APP_STRINGS, currentAppLanguage } from "../i18n.js";
+import { APP_STRINGS, VOICE_STRINGS, currentAppLanguage } from "../i18n.js";
 import { presentStatus } from "./session-status.js";
 import { overlayHiddenReason } from "../pdf/overlay-evidence.js";
 import type { ViewerOverlayInput } from "./PdfViewer.js";
 import { SessionAnalysisPanel } from "./SessionAnalysisPanel.js";
 import { useSessionAnalysis } from "./use-session-analysis.js";
 import { pdfSlotReaders } from "../pdf/slot-readers.js";
+import { AnswerActionsContext, AnswerPanel, currentToastAction, type AnswerActions, type PanelHandle } from "./AnswerPanel.js";
+import { stopSessionCapture } from "../voice/capture.js";
+import { AnswerPreferenceControls, AnswerPreferencesContext, useAnswerPreferences } from "./AnswerPreferences.js";
+import type { VoiceCode } from "@shared/voice.js";
 
 type View = "welcome" | "explorer" | "settings";
 type SettingsTab = "appearance" | "providers" | "models" | "schemas";
@@ -98,6 +103,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
   viewerMargin: number;
   setViewerMargin: (value: number) => void;
 }) {
+  const answerPreferences = useAnswerPreferences();
   const [providers, setProviders] = useState(bootstrap.providers);
   const [subjects, setSubjects] = useState(bootstrap.subjects);
   const [models, setModels] = useState<Record<string, readonly DiscoveredModel[]>>(() => Object.fromEntries(bootstrap.providers.map((provider) => [provider.id, provider.models])));
@@ -114,6 +120,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
 
   const navigation = useRef(false);
   const [leaving, setLeaving] = useState(false);
+  const [voiceActions, setVoiceActions] = useState<AnswerActions | null>(null);
   const [readerRevision, setReaderRevision] = useState(0);
   const [statusRevision, setStatusRevision] = useState(0);
   const refreshStatus = useCallback(() => setStatusRevision((value) => value + 1), []);
@@ -132,6 +139,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
     if (pdfSlotReaders.isBlocked(`${prefix}/question`) || pdfSlotReaders.isBlocked(`${prefix}/scheme`)) return;
     navigation.current = true;
     let restoreViewers = false;
+    void stopSessionCapture({ subjectId: previous.subjectId, sessionId: previous.id }); // Stop tracks before requesting main's departure barrier.
     flushSync(() => setLeaving(true));
     try {
       const ids = { subjectId: previous.subjectId, sessionId: previous.id };
@@ -181,7 +189,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
 
   const sessions = useSessions(subjects);
 
-  return <>
+  return <AnswerPreferencesContext.Provider value={answerPreferences}><AnswerActionsContext.Provider value={setVoiceActions}>
     <div className={`app-frame ${sidebarCollapsed ? "rail-collapsed" : ""}`}>
       <WindowChrome
         onHome={() => void leaveSession(() => { setView("welcome"); setSelectedSession(null); })}
@@ -218,9 +226,10 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
         </div>
       </div>
 
-      <Toasts notifications={notifications} dismiss={dismiss} />
+      <Toasts notifications={notifications} dismiss={dismiss} actions={leaving ? null : voiceActions}
+        openSettings={tab => void leaveSession(() => { setSelectedSession(null); setView("settings"); setSettingsTab(tab); })} />
     </div>
-  </>;
+  </AnswerActionsContext.Provider></AnswerPreferencesContext.Provider>;
 }
 
 /* ------------------------------------------------------------------ sidebar */
@@ -545,6 +554,7 @@ function Settings({ tab, setTab, theme, setTheme, viewerMargin, setViewerMargin,
           <div className="margin-row"><input type="range" min={0} max={300} value={viewerMargin} onChange={(event) => setViewerMargin(Number(event.target.value))} /><code>{viewerMargin}px</code></div>
         </label>
         <div className="presets"><span className="section-label">PRESETS</span>{Object.entries(THEME_PRESETS).map(([name, palette]) => <button type="button" key={name} className={theme.name === name ? "selected" : ""} onClick={() => setTheme({ name, ...palette })}>{name}</button>)}</div>
+        <AnswerPreferenceControls />
       </div>
     </section>}
 
@@ -927,8 +937,30 @@ function Empty({ icon, title, body }: { icon: string; title: string; body: strin
   return <div className="empty-block"><span className="empty-icon" aria-hidden="true">{icon}</span><strong>{title}</strong><span>{body}</span></div>;
 }
 
-function Toasts({ notifications, dismiss }: { notifications: ReturnType<typeof useNotifications>[0]; dismiss: (id: string) => void }) {
-  return <div className="toasts" role="status" aria-live="polite">{notifications.map((notification) => <div className={`toast ${notification.severity}`} key={notification.id}><span className="toast-mark" aria-hidden="true">{notification.severity === "error" ? "!" : "i"}</span><div className="toast-text"><strong>{notification.title}</strong><p>{notification.message}</p></div><button type="button" onClick={() => dismiss(notification.id)} aria-label="Dismiss notification">×</button></div>)}</div>;
+function Toasts({ notifications, dismiss, actions, openSettings }: {
+  notifications: readonly AppNotification[]; dismiss: (id: string) => void; actions: AnswerActions | null;
+  openSettings: (tab: "providers" | "schemas") => void;
+}) {
+  const t = VOICE_STRINGS[currentAppLanguage()];
+  return <div className="toasts" role="status" aria-live="polite">{notifications.map(notification => {
+    const fault = notification.code && Object.hasOwn(t.faults, notification.code) ? t.faults[notification.code as VoiceCode] : null;
+    const kind = notification.action?.kind;
+    const allowed = currentToastAction(notification, actions);
+    return <div className={`toast ${notification.severity}`} key={notification.id}>
+      <span className="toast-mark" aria-hidden="true">{notification.severity === "error" ? "!" : "i"}</span>
+      <div className="toast-text"><strong>{fault && notification.context ? t.toast : notification.title}
+        {notification.count > 1 ? ` ×${notification.count}` : ""}</strong><p>{fault ?? notification.message}</p>
+        {kind && Object.hasOwn(t.actions, kind) && <button type="button" className="link-button" disabled={!allowed} onClick={() => {
+          if (!currentToastAction(notification, actions)) return;
+          if (kind === "open-providers") openSettings("providers");
+          else if (kind === "open-schemas") openSettings("schemas");
+          else if (kind === "re-record" || kind === "retry") actions?.invoke(kind);
+          dismiss(notification.id);
+        }}>{t.actions[kind]}</button>}
+      </div>
+      <button type="button" onClick={() => dismiss(notification.id)} aria-label={t.dismiss}>×</button>
+    </div>;
+  })}</div>;
 }
 
 
@@ -962,12 +994,14 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
   const t = APP_STRINGS[currentAppLanguage()];
   const analysis = useSessionAnalysis(session.subjectId, session.id, !leaving);
   const [selection, setSelection] = useState<{ runId: string; unitId: string } | null>(null);
+  const answerPanel = useRef<PanelHandle>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [removingSlot, setRemovingSlot] = useState<PdfSlot | null>(null);
   const removal = useRef(false);
 
   const removeSlot = async (slot: PdfSlot) => {
     if (removal.current) return;
+    void stopSessionCapture({ subjectId: session.subjectId, sessionId: session.id });
     removal.current = true;
     setRemovingSlot(slot);
     setActionError(null);
@@ -1021,7 +1055,17 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
     status,
     hasRun: runId !== null,
   });
-  const selectedUnit = hidden === null && selection?.runId === runId ? selection.unitId : null;
+  const selected = hidden === null && selection?.runId === runId
+    ? analysis.units.find(unit => unit.runId === runId && unit.unitId === selection.unitId) : undefined;
+  const selectedUnit = selected?.unitId ?? null;
+  const hasFormatter = !!(subject.settings.roleOverrides?.formatter?.model ?? roleRouting.formatter?.model);
+  const visionBlocksNormalize = [status, analysis.progress?.status].some(value =>
+    value === "running" || value === "stopping" || value === "stopped");
+  const hasQuestion = !!session.questionPdf;
+  const answerAddress = useMemo(() => hasQuestion && !leaving && !removingSlot && runId && selectedUnit ?
+    { subjectId: session.subjectId, sessionId: session.id, runId, unitId: selectedUnit } : null,
+    [session.subjectId, session.id, hasQuestion, leaving, removingSlot, runId, selectedUnit]);
+  const closeAnswer = () => { if (answerPanel.current?.allowDiscard() !== false) setSelection(null); };
 
   // The effective vision model, resolved the same way main resolves it (contract §14): the subject
   // override's model, else the global routing's, else nothing. **Never a default** (spec §22 rule 12).
@@ -1050,7 +1094,11 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
       runId,
       status,
       selectedUnitId: selectedUnit,
-      onSelect: (unitId) => setSelection({ runId, unitId }),
+      onSelect: (unitId) => {
+        if (unitId === selectedUnit || !analysis.units.some(unit => unit.runId === runId && unit.unitId === unitId) ||
+            answerPanel.current?.allowDiscard() === false) return;
+        setSelection({ runId, unitId });
+      },
     };
   }, [hidden, analysis.units, runId, status, selectedUnit, leaving, removingSlot]);
 
@@ -1079,6 +1127,9 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
           suspendedSlot={removingSlot}
           onError={reportPdfError}
           overlay={overlay}
+          footerStart={answerAddress && selected && <AnswerPanel ref={answerPanel} key={JSON.stringify(answerAddress)}
+            address={answerAddress} unit={selected} hasFormatter={hasFormatter} visionBlocksNormalize={visionBlocksNormalize}
+            policyKey={JSON.stringify([subject.settings.schemaId, subject.settings.medium])} close={closeAnswer} />}
         />
       </div>
       <SessionAnalysisPanel
@@ -1094,11 +1145,6 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
       />
     </div>
 
-    {/* Selection is a separate, quieter statement: Phase 3 scope is select/highlight only, with no
-        answer input, so selecting a box reveals nothing but which unit is chosen. */}
-    {selectedUnit ? <div className="overlay-selection" role="status">
-      {t["overlay.selected"]}: <strong>{selectedUnit}</strong>
-      <button type="button" className="link-button" onClick={() => setSelection(null)}>×</button>
-    </div> : null}
+
   </div>;
 }

@@ -1,10 +1,11 @@
 import type { IpcRequest, IpcResponse } from "@shared/ipc.js";
+import type { VoiceFaultContext } from "@shared/voice.js";
 import type { Result } from "@shared/types.js";
 import { E, appError } from "@shared/errors.js";
 import { assertId } from "../paths.js";
 import { log } from "../logger.js";
 import type { AnswerService, VoicePeer } from "./answer-service.js";
-import { VOICE_CONFIG as C, VoiceFault, asVoiceFault } from "./voice-config.js";
+import { VOICE_CONFIG as C, CancelledStart, VoiceFault, asVoiceFault } from "./voice-config.js";
 
 const run = ["subjectId", "sessionId", "runId"] as const;
 const unit = [...run, "unitId"] as const;
@@ -30,12 +31,15 @@ export function validateVoiceRequest<K extends VoiceChannel>(channel: K, value: 
   const invalid = () => new VoiceFault(channel === "voice:chunk" ? E.VOICE_PCM : E.ANSWER_STALE);
   if (!value || typeof value !== "object" || Array.isArray(value)) throw invalid();
   const v = value as Record<string, unknown>;
-  const fields: readonly string[] = shapes[channel];
+  const fields: readonly string[] = channel === "voice:start" && Object.hasOwn(v, "captureId") ? capture : shapes[channel];
   if (Object.keys(v).length !== fields.length || fields.some(k => !Object.hasOwn(v, k))) throw invalid();
   if (typeof v.subjectId !== "string" || typeof v.sessionId !== "string" || !validOpaque(v.runId)) throw invalid();
   try { assertId(v.subjectId); assertId(v.sessionId); } catch { throw invalid(); }
   if (fields.includes("unitId") && (typeof v.unitId !== "string" || !v.unitId.trim() || v.unitId.length > 128 || /[\p{Cc}]/u.test(v.unitId))) throw invalid();
-  for (const field of ["captureId", "draftId", "requestId", "reviewId", "submissionId"]) if (fields.includes(field) && !validOpaque(v[field])) throw invalid();
+  for (const field of ["captureId", "draftId", "requestId", "reviewId", "submissionId"]) {
+    if (channel === "answer:review" && field === "draftId" && v.draftId === null) continue;
+    if (fields.includes(field) && !validOpaque(v[field])) throw invalid();
+  }
   if (channel === "voice:chunk" && (!safeInt(v.seq) || !(v.pcm instanceof ArrayBuffer))) throw invalid();
   if (channel === "voice:stop" && (v.mode !== "finish" && v.mode !== "cancel" || v.lastSeq !== null && !safeInt(v.lastSeq) ||
       (v.mode === "finish" ? v.reason !== "release" : !["leave", "mic_denied", "device_lost", "error", "release"].some(reason => v.reason === reason)))) throw invalid();
@@ -56,24 +60,46 @@ const handlers: { [K in VoiceChannel]: (service: AnswerService, peer: VoicePeer,
   "answer:send": (s, p, r) => s.send(p, r),
 };
 
+/** Electron attests the frame and media type. Never infer an audio-only request from an absent type. */
+export function allowCaptureMedia(active: boolean, trustedUrl: string, permission: string, details: {
+  isMainFrame: boolean; requestingUrl?: string; securityOrigin?: string; mediaTypes?: readonly string[];
+}, requestingOrigin?: string): boolean {
+  if (!active || permission !== "media" || details.isMainFrame !== true ||
+      details.requestingUrl !== trustedUrl || details.mediaTypes?.length !== 1 || details.mediaTypes[0] !== "audio") return false;
+  try {
+    const url = new URL(trustedUrl);
+    return [requestingOrigin, details.securityOrigin].every(origin => {
+      if (origin === undefined) return true; // Request-handler origin is optional; exact frame URL is mandatory.
+      if (url.protocol === "file:") return origin === "file://" || origin === "file:///" || origin === "null";
+      return new URL(origin).origin === url.origin;
+    });
+  } catch { return false; }
+}
+
 /** No generic IPC error handler: provider text, arguments and exceptions must never reach either log. */
 export function createVoiceIpc(
   serviceFor: (subjectId: string, sessionId: string) => AnswerService,
-  notify: (fault: VoiceFault) => void,
+  notify: (fault: VoiceFault, context: VoiceFaultContext) => void,
 ) {
   return async <K extends VoiceChannel>(channel: K, peer: VoicePeer | null, payload: unknown): Promise<Result<IpcResponse<K>>> => {
     let service: AnswerService | undefined;
+    let context: VoiceFaultContext = { operation: channel };
     try {
       if (!peer?.live()) throw new VoiceFault(E.ANSWER_STALE);
       const request = validateVoiceRequest(channel, payload);
+      const scope = request as IpcRequest<"voice:start"> & Partial<IpcRequest<"answer:review"> & IpcRequest<"answer:normalize"> & IpcRequest<"answer:send">>;
+      // Build an allowlist rather than forwarding request fields (including PCM or answer text).
+      context = { operation: channel, subjectId: scope.subjectId, sessionId: scope.sessionId, runId: scope.runId,
+        unitId: scope.unitId, captureId: scope.captureId, draftId: scope.draftId ?? undefined, requestId: scope.requestId, submissionId: scope.submissionId };
       service = serviceFor(request.subjectId, request.sessionId);
       return { ok: true, value: await handlers[channel](service, peer, request) };
     } catch (error) {
       const fault = asVoiceFault(error, E.ANSWER_WRITE);
-      if (service) service.report(fault, channel);
+      if (error instanceof CancelledStart) return { ok: false, error: appError(fault.code, fault.message) };
+      if (service) service.report(fault, channel, context.runId, context);
       else {
         log.warn("voice.rejected", "Voice request rejected", { operation: channel, code: fault.code });
-        notify(fault);
+        notify(fault, context);
       }
       return { ok: false, error: appError(fault.code, fault.message, { retryable: true }) };
     }

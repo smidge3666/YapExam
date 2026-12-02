@@ -1,8 +1,9 @@
 import { readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { E } from "@shared/errors.js";
+import { VoiceFault } from "./voice-config.js";
 import { AnalysisManifestDoc } from "../analysis/analysis-docs.js";
 import { AnswerDoc, OperationDoc, answerKey } from "./answer-docs.js";
 import { FINAL, IDS, RAW, SECRET, recordTake, voiceFixture } from "../test-support/voice-fixture.js";
@@ -10,6 +11,45 @@ import { FINAL, IDS, RAW, SECRET, recordTake, voiceFixture } from "../test-suppo
 const { subjectId, sessionId } = IDS;
 
 describe("durable voice answers", () => {
+  it.each([false, true])("commits typed-only wording without Deepgram or a capture (normalize: %s)", async normalize => {
+    const credential = vi.fn(async () => { throw new VoiceFault(E.VOICE_AUTH); });
+    const f = await voiceFixture({ host: { credential } });
+    await f.seed();
+    const peer = f.peer(), s = f.service.voice(subjectId, sessionId);
+    try {
+      let finalText = "An entirely typed answer";
+      let review = await s.review(peer, { ...IDS, text: finalText, draftId: null });
+      const draft = { ...IDS, draftId: review.draftId };
+      expect(review.assessment).toMatchObject({ status: "unassessed", basis: "typed_only", taggedWords: 0, totalWords: 0, proceeded: false });
+      await expect(s.review(f.peer(), { ...draft, text: finalText })).rejects.toMatchObject({ code: E.ANSWER_STALE });
+      let formatId = null;
+      if (normalize) {
+        const result = await s.normalize(peer, { ...draft, text: finalText, reviewId: review.reviewId, requestId: "typed-format" });
+        formatId = result.formatId;
+        finalText = result.normalizedText;
+        review = await s.review(peer, { ...draft, text: finalText });
+      }
+      expect(await s.list(peer, IDS)).toEqual([]);
+      const request = { ...draft, submissionId: "typed-submit", expectedRevision: 0, finalText, reviewId: review.reviewId, formatId, proceedWrong: false };
+      const receipt = { unitId: IDS.unitId, revision: 1, answered: true };
+      expect(await Promise.all([s.send(peer, request), s.send(peer, request)])).toEqual([receipt, receipt]);
+      await expect(s.send(peer, { ...request, submissionId: "typed-stale-revision" })).rejects.toMatchObject({ code: E.ANSWER_CONFLICT });
+      await f.service.close(subjectId, sessionId);
+      const reopened = f.build();
+      try {
+        await reopened.ensureOpenForRead(subjectId, sessionId);
+        const after = reopened.voice(subjectId, sessionId);
+        expect(await after.get(f.peer(), IDS)).toMatchObject({ answer: { rawTranscript: "", segments: [], finalText, revision: 1,
+          normalizedText: normalize ? finalText : null, formatId, language: { status: "unassessed", basis: "typed_only", taggedWords: 0 } } });
+        expect(await after.send(f.peer(), request)).toEqual(receipt);
+        expect(f.formatter).toHaveBeenCalledTimes(normalize ? 1 : 0);
+        expect(credential).not.toHaveBeenCalled();
+        expect(f.sockets).toHaveLength(0);
+        expect(f.order).toEqual([]);
+      } finally { await reopened.closeAll(); }
+    } finally { await f.service.closeAll(); }
+  });
+
   it("preserves original and edited evidence, reloads from one SQLite DB, and ACKs identical retry without a draft", async () => {
     const f = await voiceFixture();
     const { harness, dir } = await f.seed();
@@ -95,7 +135,7 @@ describe("durable voice answers", () => {
       expect(await h.snapshot(OperationDoc, ctx)).toEqual({ current: null });
       expect(await h.inspect(ctx)).toMatchObject({ scheduling: "paused", tasks: [] });
       expect(f.notify).toHaveBeenCalledTimes(1);
-      expect(f.notify).toHaveBeenCalledWith(expect.objectContaining({ code: E.VOICE_INTERRUPTED }));
+      expect(f.notify).toHaveBeenCalledWith(expect.objectContaining({ code: E.VOICE_INTERRUPTED }), expect.objectContaining({ operation: "capture", unitId: IDS.unitId }));
       expect(f.sockets).toHaveLength(0);
       expect(f.formatter).not.toHaveBeenCalled();
       const s = reopened.voice(subjectId, sessionId), peer = f.peer();

@@ -63,7 +63,7 @@ async function start(): Promise<void> {
   const paths = appPaths(app.getPath("userData"));
   await mkdir(paths.userData, { recursive: true });
   await attachFileSink(paths.mainLogFile);
-  log.info("app.start", "Starting", { version: app.getVersion(), userData: paths.userData });
+  log.info("app.start", "Starting", { version: app.getVersion() });
 
   // Load Pi Durable through its single dynamic-import boundary at startup, so a
   // broken install fails loudly here rather than at first use.
@@ -102,9 +102,7 @@ function installSecurityPolicy(): void {
     ? "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data:; connect-src 'self' question: http://localhost:5173 ws://localhost:5173; font-src 'self' https://fonts.gstatic.com; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     : "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' question:; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
-  // Main transport exists in 4b; no renderer media permission until the capture gate.
-  session.defaultSession.setPermissionCheckHandler(() => false);
-  session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  // Permission handlers are installed with the capture lease in registerIpc before any renderer loads.
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
     callback({
       responseHeaders: {

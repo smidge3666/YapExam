@@ -5,7 +5,7 @@ import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { E } from "@shared/errors.js";
 import { INVOKABLE_CHANNELS, PUSH_CHANNELS } from "@shared/ipc.js";
 import { FINAL, IDS, RAW, SECOND, SECRET, recordTake, voiceFixture } from "../test-support/voice-fixture.js";
-import { createVoiceIpc, VOICE_INVOKES } from "./voice-ipc.js";
+import { allowCaptureMedia, createVoiceIpc, VOICE_INVOKES } from "./voice-ipc.js";
 import { OperationDoc } from "./answer-docs.js";
 
 const matcher = (code: string) => ({ ok: false, error: { code, detail: null } });
@@ -34,6 +34,10 @@ describe("Voice IPC and session departure", () => {
       if (!started.ok) throw Error("synthetic capture did not start");
       const cap = { ...IDS, captureId: started.value.captureId };
       const chunk = { ...cap, seq: 0, pcm: new ArrayBuffer(4) };
+      expect(await invoke("answer:review", peer, { ...IDS, draftId: null, text: FINAL })).toMatchObject(matcher(E.ANSWER_BUSY));
+      expect(await invoke("answer:normalize", peer, { ...IDS, draftId: null, text: FINAL, requestId: "req", reviewId: "review" })).toMatchObject(matcher(E.ANSWER_STALE));
+      expect(await invoke("answer:send", peer, { ...IDS, draftId: null, finalText: FINAL, submissionId: "submit", reviewId: "review",
+        expectedRevision: 0, formatId: null, proceedWrong: false })).toMatchObject(matcher(E.ANSWER_STALE));
       expect(await invoke("voice:chunk", other, chunk)).toMatchObject(matcher(E.ANSWER_STALE));
       expect(await invoke("voice:chunk", peer, { ...chunk, sessionId: SECOND.sessionId })).toMatchObject(matcher(E.ANSWER_STALE));
       expect(await invoke("voice:chunk", peer, { ...chunk, pcm: new Uint8Array(4) })).toMatchObject(matcher(E.VOICE_PCM));
@@ -51,6 +55,63 @@ describe("Voice IPC and session departure", () => {
       peer.live.mockReturnValue(false);
       expect(await invoke("voice:start", peer, IDS)).toMatchObject(matcher(E.ANSWER_STALE));
     } finally { await f.service.closeAll(); }
+  });
+
+  it("denies media outside an eligible top-level audio-only lease", async () => {
+    const url = "file:///app/index.html";
+    const request = { isMainFrame: true, requestingUrl: url, mediaTypes: ["audio"], securityOrigin: "file://" };
+    expect(allowCaptureMedia(true, url, "media", request)).toBe(true);
+    expect(allowCaptureMedia(false, url, "media", request)).toBe(false);
+    expect(allowCaptureMedia(true, url, "display-capture", request)).toBe(false);
+    for (const invalid of [{ mediaTypes: ["audio", "video"] }, { mediaTypes: ["video"] }, { mediaTypes: [] },
+      { securityOrigin: "https://example.invalid" }, { requestingUrl: "file:///different/index.html" }, { isMainFrame: false }]) {
+      expect(allowCaptureMedia(true, url, "media", { ...request, ...invalid })).toBe(false);
+    }
+    const dev = "http://localhost:5173/";
+    const devRequest = { isMainFrame: true, requestingUrl: dev, mediaTypes: ["audio"] };
+    expect(allowCaptureMedia(true, dev, "media", devRequest, "http://localhost:5173")).toBe(true);
+    expect(allowCaptureMedia(true, dev, "media", devRequest, "http://localhost:5174")).toBe(false);
+
+    let eligibility!: () => boolean;
+    const f = await voiceFixture({ host: { acquireCapture: (_peer, eligible) => { eligibility = eligible; return () => {}; } } });
+    try {
+      await f.seed();
+      const peer = f.peer();
+      const service = f.service.voice(IDS.subjectId, IDS.sessionId);
+      const start = service.start(peer, IDS);
+      expect(eligibility()).toBe(false);
+      const { captureId } = await start;
+      expect(eligibility()).toBe(true);
+      const stop = service.stop(peer, { ...IDS, captureId, mode: "cancel", lastSeq: null, reason: "leave" });
+      expect(eligibility()).toBe(false);
+      await stop;
+    } finally { await f.service.closeAll(); }
+  });
+
+  it("cancels a stalled handshake by capture ID before start ACK, then permits another take", async () => {
+    const opening = deferred();
+    const f = await voiceFixture({ waitOpen: opening.done });
+    try {
+      await f.seed();
+      const peer = f.peer();
+      const invoke = createVoiceIpc((a, b) => f.service.voice(a, b), f.notify);
+      const capture = { ...IDS, captureId: "pending-attempt" };
+      const start = invoke("voice:start", peer, capture);
+      await vi.waitFor(() => expect(f.sockets).toHaveLength(1));
+      expect(peer.send).not.toHaveBeenCalled();
+      const stop = { ...capture, mode: "cancel", lastSeq: null, reason: "release" };
+      expect(await invoke("voice:stop", f.peer(), stop)).toMatchObject(matcher(E.ANSWER_STALE));
+      f.notify.mockClear();
+      expect(await invoke("voice:stop", peer, stop)).toMatchObject({ ok: true, value: { state: "cancelled" } });
+      expect(await start).toMatchObject(matcher(E.VOICE_INTERRUPTED));
+      expect(f.order).toContain("lease:released");
+      expect(f.sockets[0]?.readyState).toBe(3);
+      expect(f.notify).not.toHaveBeenCalled();
+      opening.release();
+      expect(await invoke("voice:start", peer, { ...IDS, captureId: "new-attempt" })).toMatchObject({
+        ok: true, value: { captureId: "new-attempt" },
+      });
+    } finally { opening.release(); await f.service.closeAll(); }
   });
 
   it("Close/Switch/Delete share a departure barrier; drops late frames and waits for socket closure before SQLite and unlink", async () => {

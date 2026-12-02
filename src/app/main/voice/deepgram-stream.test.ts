@@ -129,6 +129,27 @@ describe("Deepgram stream on loopback (native main-process WebSocket)", () => {
     await code(stream, E.VOICE_PROTOCOL);
   });
 
+  it.each([["covering", 0.5, "finished"], ["short", 0.1, "failed"]])(
+    "handles a %s empty final without accepting the tentative words", async (_case, duration, state) => {
+      const span = (is_final: boolean, length: number, transcript: string) => JSON.stringify({
+        type: "Results", start: 1, duration: length, is_final,
+        channel: { alternatives: [{ transcript, words: transcript ? [{ word: transcript, start: 1, end: 1.2 }] : [] }] },
+      });
+      const loop = await loopback({ onFinish: socket => socket.write(Buffer.concat([
+        frame(1, final(0, "ayat", ["ms"], ["ms"])), frame(1, span(false, 0.5, "maybe")),
+        frame(1, span(true, duration, "")), frame(1, '{"type":"Metadata"}'), close1000,
+      ])) });
+      const out = events();
+      const stream = new DeepgramStream("nova-3-multilingual", "synthetic", out, loop.socket, limits);
+      expect(await stream.ready).toBe(true);
+      stream.finish(null);
+      if (state === "finished") {
+        expect(await stream.result).toMatchObject({ state, segments: [{ text: "ayat" }] });
+        expect(out.transcript).toHaveBeenLastCalledWith(expect.objectContaining({ text: "" }), true);
+      } else await code(stream, E.VOICE_PROTOCOL);
+    },
+  );
+
   it("bounds handshake and final drain; force-releases a peer ignoring the WS close", async () => {
     const handshake = await loopback({ stall: true });
     const pending = new DeepgramStream("nova-3-multilingual", "synthetic", events(), handshake.socket, { ...limits, connectMs: 30 });

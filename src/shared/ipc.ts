@@ -299,7 +299,7 @@ export interface IpcContract {
 
   // --- notifications (spec §19) -----------------------------------------
   /** Main -> renderer push. Not request/response. */
-  "voice:start": { request: V.AnswerAddress; response: V.VoiceStart };
+  "voice:start": { request: V.VoiceStartRequest; response: V.VoiceStart };
   "voice:chunk": { request: V.VoiceChunk; response: { ackSeq: number } };
   "voice:stop": { request: V.VoiceStop; response: V.VoiceStopped };
   "voice:transcript": { request: V.VoiceTranscript; response: void };

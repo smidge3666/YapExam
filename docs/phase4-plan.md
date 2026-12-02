@@ -1,12 +1,12 @@
 # Phase 4 — Answer a question by voice
 
-**Active plan.** 4a (`5429d7e`) is approved; 4b is implemented offline and awaiting review. Clicking a question still only highlights it. This plan replaces the remaining work breakdown in the [original plan](../PHASE4-PLAN.md); it does not authorize renderer capture, microphone testing or paid calls. See [progress](phase4-progress.md) and [the master spec](../master-spec.md) for gate status and binding rules.
+**Active plan.** 4a (`5429d7e`), 4c and 4c.5 are approved. The owner authorized 4d offline only. This plan replaces the remaining work breakdown in the [original plan](../PHASE4-PLAN.md). No real microphone testing or live calls without separate authorization. See [progress](phase4-progress.md) and [the master spec](../master-spec.md) for status and binding rules.
 
 ## What the student will do
 
-1. **Speak.** Click a box on the question paper to open its answer. Nothing records until the student holds **Hold to talk**. Words appear as they speak. Release to stop.
+1. **Type or speak.** Click a box on the question paper and type into the composer, or hold **Hold to talk** (button or configurable shortcut). During a take the live preview is separate from editable wording. Release to stop.
 2. **Review.** Fix the text by hand, or click **Normalize** to tidy it without adding ideas. An allowed spoken language needs no warning. A noticeable mix gets an orange message; a mostly wrong-language recording gets a red message with **Record again** and **Proceed anyway**. If the app cannot tell, it says so. The warning describes the recording, not what the student types afterward.
-3. **Save.** Click **Send**. Only after saving succeeds does the question say **Answered**. Close the paper, open it again, and the reviewed wording is still there. No score, grading colours or automatic grading. Normalize is optional: a student can send an answer even if Normalize is unavailable.
+3. **Save.** Click **Send** or press Ctrl+Enter / Cmd+Enter in the composer. Only after saving succeeds does the question say **Answered**. Typed-only answers carry no spoken evidence or warning. Close the paper, open it again, and the reviewed wording is still there. No score, grading colours or automatic grading. Normalize is optional: a student can send an answer even if Normalize is unavailable.
 
 ## What stays, what goes
 
@@ -25,6 +25,7 @@
 | **4a — setup** | Already built. Keep the write-only credential field, weak-storage warning, explicit speech profile and schema policies unchanged. [Results](phase4-progress.md). |
 | **4b — hear and save** | Add the speech connection (prefer ~100 ms audio chunks), optional Formatter and answer saving. Use the existing configured Formatter role, fresh Markdown instructions and the one session database. Fix the existing single-import boundary before adding the Formatter; keep Pi Durable pinned. Test with a simulated speech service and Formatter, real local saves, duplicate Send, interruptions and session changes. |
 | **4c — put it on the paper** | Connect the existing box selection to the mic button, editable answer and warnings. Reuse the pop-ups. Test release/cancel, late results, red override, missing tags, both display languages and the saved indicator. Don't change how either PDF viewer scrolls or opens. |
+| **4c.5 — mic-optional UX** | Typed-only Send and optional Normalize on the existing SQLite path, a local hold-to-talk shortcut with a text-focus guard, and default-off Debug mode showing the selected unit's linked scheme projection using safe React markup. Extend the existing smoke and stop for review. |
 | **4d — prove the loop** | Run the full offline checks, including forced close and reopen, safe logging and viewer cleanup. Record results in the progress file. Run the real-mic checks below only with separate approval for the paper, service and spending limit. |
 
 **File budget:** 4a added **7 files**, including tests and documentation. The former plan proposed **27 more** for 4b–4d. Aim instead for **6 working files plus 2–3 test files** for those gates:
@@ -32,6 +33,8 @@
 - Main process: `src/app/main/voice/deepgram-stream.ts` for speech, `src/app/main/voice/answer-service.ts` for answer records, saving and the Formatter Task. Keep the Formatter's instructions separate in `resources/agents/formatter.md`.
 - Student interface: `src/app/renderer/voice/capture.ts` for mic controls, `src/app/renderer/voice/pcm-worklet.ts` for the microphone's separately loaded sound processor, and `src/app/renderer/ui/AnswerPanel.tsx` for review and Send.
 - Put speech settings beside the speech connection, shared messages in `src/shared/ipc.ts`, and notification changes in existing handlers and hooks. Group new tests by **speech**, **saving/recovery**, and, if needed, **student interaction**. Extend the existing Electron smoke checks. The count is a target for implementation, not a reason to mix private credentials with screen code or put instructions in TypeScript.
+
+4d uses `scripts/phase4-offline.mjs` for built-app proof, with recovery, privacy and voice-loop cases grouped alongside it. Focused suites are `src/app/main/voice/{voice-recovery.test.ts,voice-privacy.test.ts}` and `src/app/renderer/voice/voice-loop.test.ts`. Reuse the existing Electron harness, smoke answer fixtures, and Phase 2 session-opening helper. Verify the built app with fake input, two sessions and loopback speech/Formatter; cover SIGKILL mid-capture, in-flight Formatter, before SQLite COMMIT and after COMMIT/before IPC ACK, no automatic service replay, disk-full/config/HTTP failures, untagged speech, late completions across Switch/Delete, privacy and repeated dual-viewer release before deletion. Write `handoff/phase4-verification.md` with the host OS, measured checks and gaps. Run the existing smoke and Phase 2 scripts as regressions; no package changes.
 
 After each build gate: run tests, typecheck and build; record what actually passed and stop for review. The schema thresholds, privacy boundary and data recovery rules are not reduced by using fewer files.
 

@@ -107,14 +107,15 @@ describe("Formatter on loopback and real Durable tasks", () => {
     expect(local.requests).toHaveLength(4);
   });
 
-  it("does not resume a pending Vision task on Normalize or Send", async () => {
+  it.each([false, true])("does not resume pending Vision on Normalize or Send (typed: %s)", async typed => {
     const f = await voiceFixture();
     const { harness } = await f.seed();
     const { subjectId, sessionId } = IDS;
     const peer = f.peer(), s = f.service.voice(subjectId, sessionId);
     try {
-      const draft = await recordTake(f.service, peer);
-      const { reviewId } = await s.review(peer, { ...draft, text: FINAL });
+      const input = typed ? { ...IDS, draftId: null } : await recordTake(f.service, peer);
+      const { reviewId, draftId } = await s.review(peer, { ...input, text: FINAL });
+      const draft = { ...IDS, draftId };
       const conversationId = await f.service.conversationIdForTest(subjectId, sessionId);
       await harness.commit(tx => tx.createTask(AnalyzePageTask, { runId: IDS.runId, pageKey: "q:03", pageNumber: 3, slot: "question" },
         { conversationId, ownership: { kind: "conversation" } }), ctx);
@@ -143,7 +144,7 @@ describe("Formatter on loopback and real Durable tasks", () => {
       await reopened.ensureOpenForRead(subjectId, sessionId);
       const h = await reopened.harnessForTest(subjectId, sessionId);
       expect((await h.inspect(ctx)).scheduling).toBe("paused");
-      expect(f.notify).toHaveBeenCalledWith(expect.objectContaining({ code: E.VOICE_INTERRUPTED }));
+      expect(f.notify).toHaveBeenCalledWith(expect.objectContaining({ code: E.VOICE_INTERRUPTED }), expect.objectContaining({ operation: "format", unitId: IDS.unitId }));
       const receipt = await h.waitForTask(id, ctx); // simulate a later explicit scheduler start
       expect(receipt.state.outcome).toMatchObject({ status: "aborted" });
       expect(f.formatter).not.toHaveBeenCalled();
