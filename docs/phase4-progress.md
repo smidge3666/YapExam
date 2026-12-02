@@ -8,7 +8,7 @@ Baseline: `a82c36f`. 4a implementation: `5429d7e`. [Active simplified plan](phas
 | 4b — streaming, answers, Formatter | Baseline offline PASS at `d64345a`; two owner-approved preflight corrections pass below |
 | 4c — answer UI and notifications | Offline gate PASS, confirmed by owner (working tree based on `302106f`) |
 | 4c.5 — mic-optional UX and scheme debug | Owner-approved. Present in the working tree at 4d startup; no standalone merge or implementation commit. |
-| 4d — verification | Offline PASS on Linux Mint 22.3 x86_64; stop for owner review. No live authorization. |
+| 4d — verification | Offline PASS at `27fc8a0` on Linux Mint 22.3 x86_64; [verification handoff](handoff/phase4-verification.md). Stop for owner review. No live authorization. |
 
 ## 4a gate report
 
