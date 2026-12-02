@@ -1,6 +1,6 @@
-# Phase 3 contract — v5.2
+# Phase 3 contract — v5.3
 
-**Status: implemented in the working tree; Gate 5 acceptance remains open.**
+**Status: implemented at `210a5dc`; Gate 5 [owner-approved](handoff/gate-5-v5-report.md#owner-sign-off).**
 [Master spec](../master-spec.md) governs. This contract replaces the hybrid analysis and campaign
 instructions in the v4.x Phase 3 brief and decisions. The [documentation map](doc-map.md#2-record--evidence-from-a-finished-gate)
 links the frozen reports, including the Gate 2 spike and the blocked v4.x Gate 5. Their results

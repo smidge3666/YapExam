@@ -1,6 +1,8 @@
 # SPM Harness — Master Spec Sheet
 
-**Version:** 5.3 · **Status:** Phase 3 / unified Vision implemented; Gate 5 acceptance pending. Gate 4 remains approved at its original commit; Phase 2 awaits its owner manual gate. · **Audience:** Coding agents + human owner
+**Version:** 5.4 · **Status:** Phase 3 / Gate 5 owner-approved on the v5.3 verification record. Gate 4 remains approved at its original commit; Phase 2 awaits its owner manual gate. · **Audience:** Coding agents + human owner
+
+**Changelog vs 5.3:** Record the owner's Gate 5 sign-off. Positive live scheme-body anchor recall was not demonstrated by the verified slices. This decision adds no runtime changes or Phase 4 implementation.
 
 **Changelog vs 5.2:** Question continuations contribute only newly printed page-local allocations, which main adds by unit ID. Clarify the strict scheme reply shape and source-only keyword anchors. Validation diagnostics identify the failed check without logging reply content. No alternate extraction path, scheme-cap inference, or recovery state change.
 
@@ -1897,8 +1899,10 @@ ledgers, 94-page manual visual audit, or separate v4.x timing/heap acceptance ma
 Normal timeouts, retries, notifications, and deletion safeguards still apply. The new criteria
 neither reopen the v4.x campaign nor authorize new paid requests. The previous Gate 5 result
 remains blocked at its original build. Gates 1–4 and earlier reports remain historical evidence.
-The v5.0 architecture is implemented; the v5.3 slice verifies the target marks/joins, recovery
-and teardown, but not positive live anchor recall or Gate 5 acceptance. See [progress](docs/phase3-progress.md).
+The v5.0 architecture is implemented. The v5.3 slice verifies the target marks/joins, recovery
+and teardown, but not positive live anchor recall. The owner explicitly signed off on Gate 5
+on that record; approval is not a claim that the open measurement passed. See the
+[sign-off](docs/handoff/gate-5-v5-report.md#owner-sign-off) and [progress](docs/phase3-progress.md).
 
 **Phase 4 — Answer loop + notifications.**
 Mic capture via `pi-listen` → Deepgram → transcript in box → optional Normalize → Send. Language warning bar (orange / red) driven by schema policy. Notification system wired in for STT and API errors.

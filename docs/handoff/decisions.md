@@ -1821,3 +1821,11 @@ independent review just because there is no live session.
 ## 45. Unified Vision clarifications (spec v5.1)
 
 The owner approved three clarifications before implementation. Incomplete coverage always means unknown, never an early suspicious verdict. With complete coverage any drift matters, including section-only drift. Continue restores only the immediately adjacent, committed same-slot predecessor, not the most recent page across a gap. Keep a whole-family printed total in parent metadata, not as a child cap or a fabricated gradable unit; an explicit unit-specific total can supply that unit’s cap.
+
+## 46. Gate 5 owner sign-off (spec v5.4)
+
+The owner approved Gate 5 on the v5.3 verification record at `210a5dc` and requested a
+committed checkpoint before moving to Phase 4. See the [sign-off](gate-5-v5-report.md#owner-sign-off).
+The reviewed live slices did not demonstrate positive scheme-body `<b>`/`<u>` recall. Record
+that limitation as measured; do not treat approval as a positive anchor result or rewrite the
+prior blocked records. This checkpoint starts neither Phase 3 Steps 6–7 nor Phase 4.

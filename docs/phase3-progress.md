@@ -2,12 +2,13 @@
 
 ## CURRENT STATE
 
-### Gate 5 v5.0 blocker follow-up on v5.3 — owner sign-off pending
+### Gate 5 v5.0 on v5.3 — OWNER-APPROVED
 
-[Fresh report and raw results table](handoff/gate-5-v5-report.md#follow-up--v53-working-tree-owner-requested-rerun).
-Working tree based on `83093b6`; no new commit. All required automated commands pass:
+[Owner sign-off](handoff/gate-5-v5-report.md#owner-sign-off) and [raw results table](handoff/gate-5-v5-report.md#follow-up--v53-working-tree-owner-requested-rerun).
+Accepted implementation: `210a5dc`. All required automated commands pass:
 **405/405** unit (35 files), typecheck, PDF assets, build, **22/22** smoke, **18/18** Phase 2.
-Fresh isolated command directories and repeated smoke/Phase 2 runs left **zero** paths.
+At sign-off, fixed the Phase 2 subject-delete re-seed that had written outside the isolated
+root. Final isolated commands left **zero** paths and no repo-local test fixture.
 
 - **Live marks/joins verified:** `asai/gpt-6.1-terra` / `medium`, **7/7** committed in seven
   attempts. Biologi `s:02` validates on attempt 1 and passes `1(c)` to `s:03`; `1(a)`, `1(b)`
@@ -22,8 +23,8 @@ Fresh isolated command directories and repeated smoke/Phase 2 runs left **zero**
   loopback commits, no committed resend. Both 40-page panes painted pp.20 and 40 before both
   Close and Delete; workers **4→0** and **2→0**, SQLite descriptors **3→0** both times, no
   `EBUSY`/`EPERM`. Originals unchanged; verification profiles cleaned. Windows untested.
-- Stopped for owner sign-off. Anchor evidence does not establish Gate 5 accuracy acceptance;
-  no Step 6–7 or later phase work.
+- Owner signed off on the recorded results. Positive live anchor recall remains unverified;
+  approval is not a claim otherwise. No Steps 6–7 or Phase 4 work started in this sign-off.
 
 ### Gate 5 v5.0 verification on v5.2 — prior blocked result
 
@@ -293,7 +294,7 @@ Contract: §15.1–§15.2. Shell/schema doc: [`architecture.md`](architecture.md
 | **3b-ii** | **Native/digital path + shared normaliser** (Step 3, second half) | ✅ **built + rounds 2–6 corrections; owner-approved at `3a1cb86`** | `fc7bfff` + `1942238` + `6641db4` + `379dbc5` + `c49dcb5` + `3a1cb86` | **0 paid calls.** Underline BUILT for the digital path only (§4A.21); real-body recall still NOT MEASURED |
 | **3c** | **Cross-page stitching, pairing/drift, totals, `analysis:unit` + `analysis:progress`** (Step 3, third part) | ✅ **owner-approved** | Round 1 `2ee5a9c`; Round 2 `76bc3c0` | 600/600 default + serial, typecheck/build, smoke 22/22, Phase 2 prepared 17/17, focused 137/137. Built-app kill/IPC tests passed both modes; 0 paid calls. Report: [`gate-3c-report.md`](handoff/gate-3c-report.md) |
 | 4 | UI (session screen, explorer status, overlay) | ✅ **owner-approved (PASS, one recorded limitation)** | `4c79222` | 683/683 unit across 50 files (default and serial), typecheck, build, smoke 22/22, Phase 2 18/18 prepared, built-app gate 40/40, overlay placement 0.01 px across GPU/software × cleanup/real-use, 20/20 cycles with mounted boxes and 0 leaks. **0 paid calls.** Report: [`handoff/gate-4-report.md`](handoff/gate-4-report.md) |
-| 5 | Measure (gate) | **Owner sign-off pending — v5.0 verification on v5.3** — [fresh results](handoff/gate-5-v5-report.md#follow-up--v53-working-tree-owner-requested-rerun) | Working tree based on `83093b6` (build and prompt hashes in report) | All automated checks, zero-orphan cleanup, 7/7 live commits with the target marks/joins, same-run UI Continue and Linux teardown verified. Live positive scheme-body anchor recall remains open; historical error lacks a field diagnostic. The [v4.x full result](handoff/gate-5-full-collection-report.md) is historical. |
+| 5 | Measure (gate) | ✅ **OWNER-APPROVED** — [sign-off](handoff/gate-5-v5-report.md#owner-sign-off) | `210a5dc` (build and prompt hashes in report) | All automated checks, zero-orphan cleanup, 7/7 live commits with the target marks/joins, same-run UI Continue and Linux teardown verified. Positive live scheme-body anchor recall was not demonstrated; historical error lacks a field diagnostic. The [v4.x full result](handoff/gate-5-full-collection-report.md) is historical. |
 | 6 | Spec housekeeping | ⬜ not started | — | — |
 | 7 | Report-only: registry check | ⬜ not started | — | — |
 

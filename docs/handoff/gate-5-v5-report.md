@@ -1,4 +1,6 @@
-# Gate 5 v5.0 Verification Suite — BLOCKED
+# Gate 5 v5.0 Verification Suite — OWNER-APPROVED
+
+The [owner sign-off](#owner-sign-off) closes the gate on the v5.3 verification record. The original v5.2 result remains blocked at that build.
 
 2026-12-02 · Linux/X11 · v5.2 working tree based on `83093b6`, not the historical v4.x candidate. Built `out/main/index.mjs` SHA-256: `3ff537a70def999f45f0f554ee5b265d8a30f685b54ad3408d5fa2cb06665886`. No product changes or new commit in this verification pass.
 
@@ -108,4 +110,10 @@ On a four-page loopback run (`run-mx5stphw-cd6f8eda`), the built app was SIGKILL
 
 Before both Close and Delete, `fixtures/40-scan.pdf` and `fixtures/40-text.pdf` both painted at pages 20 and 40. Close drained CDP workers **4→0** and SQLite descriptors **3→0**. Delete on the reopened analysed session drained workers **2→0** and SQLite descriptors **3→0**, removed only the session folder, and left both fixture hashes unchanged. **0 `EBUSY`/`EPERM`**; Windows untested. The disposable live and offline verification profiles and their temp directories were removed.
 
-**Disposition:** Biologi scheme validation/continuation, both question mark joins, automatic test cleanup, UI recovery and teardown are verified. Live `<b>`/`<u>` recall is not signed off by these slices, and the exact historical rejected field is unknown. No whole-paper verdict or Gate 5 acceptance. Stop for owner sign-off; no Steps 6–7 or later phase.
+**Disposition at the time of the rerun:** Biologi scheme validation/continuation, both question mark joins, automatic isolated temp cleanup, UI recovery and teardown were verified. The slices did not demonstrate positive live `<b>`/`<u>` recall, and the exact historical rejected field was unknown. No whole-paper verdict; verification stopped for owner sign-off.
+
+## Owner sign-off
+
+2026-12-02 · The owner explicitly approved Gate 5: “Approved—I am signing off on Gate 5 now.” The accepted implementation is `210a5dc`. This closes the gate without changing the raw live table or recasting the anchor limitation as a pass. No Phase 4 work or Phase 3 Steps 6–7 were started in this sign-off.
+
+**Pre-commit cleanup correction:** The first isolated Phase 2 audit checked `TMPDIR` but missed a fixture written relative to the repository by the subject-delete re-seed. Removed the orphan and gave the session- and subject-delete checks separate fixtures seeded under the disposable profile. Both checks now verify that the viewer was open before teardown. With the main build and prompt digests unchanged, re-ran all six required commands: **405/405** unit, typecheck, asset copy, build, **22/22** smoke and **18/18** Phase 2 passed. Each isolated temp directory was empty, and no repo-local fixture was re-created. No further live calls.
