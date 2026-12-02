@@ -1,6 +1,6 @@
 # Phase 4 approval plan — Voice Answer Loop + Notifications
 
-**Status: approved with owner adjustments; 4a only authorized.** No paid services or later gates authorized.
+**Historical plan for 4a.** Use the [simplified Phase 4 plan](docs/phase4-plan.md) for the remaining gates. The original proposals below (including per-edit review, a separate inspection view and file splits) are preserved for provenance, not a second work list. No later gate or paid service is authorized.
 
 **End state:** select one current question unit, hold to record, see and edit the transcript, optionally normalize, then **Send = commit the reviewed answer**. An answered indicator means SQLite acknowledged the commit, not that a model evaluated the answer. No Grader, marks, grading colours, agent-log panel, automatic normalization, automatic submission, or background paid replay.
 

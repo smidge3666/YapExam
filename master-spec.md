@@ -1,6 +1,8 @@
 # SPM Harness — Master Spec Sheet
 
-**Version:** 5.7 · **Status:** Phase 3 closed (Gate 5 owner-approved; Steps 6–7 complete). Phase 4a authorized; 4b–4d gated. Gate 4 remains approved at its original commit; Phase 2 awaits its owner manual gate. · **Audience:** Coding agents + human owner
+**Version:** 5.8 · **Status:** Phase 3 closed (Gate 5 owner-approved; Steps 6–7 complete). Phase 4a authorized; 4b–4d gated. Gate 4 remains approved at its original commit; Phase 2 awaits its owner manual gate. · **Audience:** Coding agents + human owner
+
+**Changelog vs 5.7:** Adopt the [simplified Phase 4 plan](docs/phase4-plan.md) for the remaining gates. Documentation only; no change to 4a results or authorization.
 
 **Changelog vs 5.6:** Approve the Phase 4 answer-loop contract and implement its schema and credential foundations only. See §4A.3c and the [bounded plan](PHASE4-PLAN.md).
 
@@ -1885,7 +1887,7 @@ on that record; approval is not a claim that the open measurement passed. See th
 
 **Phase 4 — Answer loop + notifications.**
 Mic capture → main-owned Deepgram streaming adapter (§4A.3b) → transcript in box → optional Normalize → Send. Language warning bar (orange / red) driven by schema policy. Notification system wired in for STT and API errors.
-4a implements only schema and Settings foundations. 4b–4d require separate gate approvals.
+4a implements only schema and Settings foundations. Follow the [simplified plan](docs/phase4-plan.md) for 4b–4d: assess the finished recording, not each text edit; derive answered state from the saved answer; reuse existing notifications without a separate inspection screen. The gates require separate approvals.
 *Deliverable:* answer five sub-parts by voice; transcripts appear; warnings fire per schema.
 
 **Phase 5 — Grading Task + agent log.**

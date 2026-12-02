@@ -28,7 +28,7 @@ contains the Vision role prompt; [`../resources/schemas/*.md`](../resources/sche
 policy (parked keys are inert). The unified Vision prompt replaces the old prompt, and the
 bundled v4.x `resources/agents/structure.md` has been removed. The corresponding parser and page task live in `src/app/main/analysis/`.
 
-Phase 4: [approved plan](../PHASE4-PLAN.md) and [progress / gate results](phase4-progress.md). The five schema files now carry active language and section length policies; unrelated grading fields remain parked. Phase 3 progress records the closed phase.
+Phase 4: [active simplified plan](phase4-plan.md) and [progress / gate results](phase4-progress.md). The [original 4a plan](../PHASE4-PLAN.md) is retained for provenance, not as the remaining implementation checklist. The five schema files now carry active language and section length policies; unrelated grading fields remain parked. Phase 3 progress records the closed phase.
 
 ## 2. Record — evidence from a finished gate
 

@@ -1,6 +1,6 @@
 # Phase 4 progress
 
-Baseline: `a82c36f`. [Owner-approved plan](../PHASE4-PLAN.md); decisions §47.
+Baseline: `a82c36f`. 4a implementation: `5429d7e`. [Active simplified plan](phase4-plan.md); decisions §§47–48. Simplification updates the remaining work breakdown only; it does not start 4b.
 
 | Gate | Status |
 |---|---|

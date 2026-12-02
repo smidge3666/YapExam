@@ -8,7 +8,7 @@
 
    A new session MUST, before doing anything else, read:
 
-   1. `PHASE4-PLAN.md` — approved Phase 4 scope and gate contracts.
+   1. `docs/phase4-plan.md` — current simplified Phase 4 plan and gate boundaries.
    2. `docs/phase4-progress.md` — the 4a–4d checklist with status, commit
       hash and open questions. This is the source of truth for where work
       stopped. Update it BEFORE every report.
