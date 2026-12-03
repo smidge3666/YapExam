@@ -1,6 +1,8 @@
 # SPM Harness — Master Spec Sheet
 
-**Version:** 5.16 · **Status:** Phase 3 closed (Gate 5 owner-approved; Steps 6–7 complete). Phase 4 closed and owner-approved (2026-12-03); offline regression and owner-reported live Deepgram tests passed. Phase 5 planning is next; implementation not authorized. Gate 4 remains approved at its original commit; Phases 1 and 2 complete; Phase 2 owner-approved (2026-12-03). · **Audience:** Coding agents + human owner
+**Version:** 5.17 · **Status:** Phase 3 closed (Gate 5 owner-approved; Steps 6–7 complete). Phase 4 closed and owner-approved (2026-12-03); offline regression and owner-reported live Deepgram tests passed. Phase 5 binding approved; Step 0 and 5a offline only authorized, stop before 5b. Gate 4 remains approved at its original commit; Phases 1 and 2 complete; Phase 2 owner-approved (2026-12-03). · **Audience:** Coding agents + human owner
+
+**Changelog vs 5.16:** Owner approves one structured chat call per gradable unit, deterministic host validation and labelled grader-estimated confidence. Native classifier probabilities are unavailable. Attach linked diagram bitmaps before the sole call or leave ungraded. Authorize Step 0 and offline 5a only; no live calls or 5b. See [Phase 5 plan](docs/phase5-plan.md).
 
 **Changelog vs 5.15:** Owner confirms live Deepgram/manual tests and notification interaction pass and approves Phase 4 closure. Record final offline regression and preserve cross-platform gaps; relocate original Phase 4 plan under docs/handoff. No Phase 5 implementation or agent live calls authorized.
 
@@ -303,7 +305,7 @@ SPM Harness is a desktop application for Malaysian SPM students to practise Pape
 2. Presenting the paper as an infinite-scroll view with each mark-bearing sub-part boxed.
 3. Letting the student answer in BM or English by talking or typing (see §4A.3b for the voice integration constraint).
 4. Formatting the spoken answer into a written answer in the subject's medium.
-5. Grading it against the scheme using **keyword-exact** logic (bolded/underlined scheme terms are mandatory near-exact matches) via Pi's native **Judge API**.
+5. Grading it against the scheme using **keyword-exact** logic (bolded/underlined scheme terms are mandatory near-exact matches) via one structured chat call and deterministic host validation.
 6. Displaying a green/yellow/red overlay per sub-part with marks, keyword hits, and misses.
 
 The app is bilingual (Malay / English UI). **All grading rules, schemas, section policies, and role prompts live in editable Markdown files** — not hardcoded — so the same app can grade STPM, A-Levels, university coursework, or any rubric-based exam. Durable execution is provided by **Pi Durable**, not by a custom state machine.
@@ -356,7 +358,7 @@ Users are assumed to be on **budget laptops** — the app must remain responsive
 | PDF rendering | **PDF.js 6.5.438** with virtualized lazy rendering | IntersectionObserver + prefetch margin; canvases released off-viewport; render jobs cancelled on scroll. Exact pin verified in §4A.8. |
 | STT (Phase 4) | **Deepgram** via a main-owned adapter | The scoped Pi CLI extension streams to Deepgram internally, but neither `pi-listen` package exposes a standalone streaming API (§4A.3b–c). |
 | Durable substrate | **Pi Durable** (`@earendil-works/pi-durable`) **+ `@earendil-works/chord`** | Provides Harness, Conversation, immutable Entries, Task checkpoints, Document store, and crash recovery in one commit stream. `chord` is a required host dependency: every Harness call takes a Chord `Context` (§4A.2). |
-| Grading primitive | **`classify()` in `pi-ai@1.5.2`** (the "Judge API" equivalent) | No `Judge`/`JudgmentRequest` export exists, but `classify()` takes typed bool/choice/score questions over `{state, questions}` and returns probabilities and confidence (§4A.3). It is a separate classifier-model surface, so Phase 5 must bind classifier-capable models or drive grading with structured chat output. |
+| Grading primitive | **Structured chat via pi-ai@1.5.2** | One tool-free completion per unit; locally validated evidence and marks; grader-estimated confidence only (§4A.3). |
 | Local storage | SQLite via `openNodeSqliteStorage()` from `@earendil-works/pi-durable/storage/sqlite/node` | The Harness opens one Session over one storage backend and serializes commits. Built on Node's `node:sqlite`; requires **Node ≥ 22.19** and still emits an experimental warning (§4A.4). |
 | Model providers | User-configured (API key + base URL + discovery) | Per-role routing with thinking levels. |
 
@@ -392,9 +394,9 @@ The spec never names `chord`, but every Harness call takes a `Context` from
 `@earendil-works/chord/context` (`BACKGROUND_CONTEXT` for non-cancellable work). It is a direct,
 exactly-pinned dependency, not a transitive detail.
 
-### 4A.3 The Judge API does not exist — but `classify()` is the equivalent
+### 4A.3 Grading binding — structured chat (owner approved)
 
-Spec §14 specifies `Judge::evaluate` taking a `JudgmentRequest` with typed bool / choice / score
+The former spec proposed a native Judge taking a `JudgmentRequest` with typed bool / choice / score
 questions and returning probabilities plus entropy-derived confidence. **No export named `Judge` or
 `JudgmentRequest` exists in `pi-durable@1.5.2` or `pi-ai@1.5.2`.**
 
@@ -421,8 +423,7 @@ streaming — its catalog entries are classifier models (`type: "classifier"`), 
 this app's role routing selects, so Phase 5 cannot simply hand a chat `ModelRef` to it. That
 mismatch must be designed before Grading is built. (c) Nothing is built on this in Phase 3.
 
-Recorded, not resolved: Phase 5 decides whether to bind `classify()` to classifier-capable models, or
-to drive grading with structured chat output.
+**Resolved 2026-12-03:** use one tool-free structured chat completion on the configured grader route, with deterministic host validation. The classifier alternative is rejected for this phase because it requires different model routing and does not provide answer spans. Confidence is a grader estimate, not a native probability or calibrated accuracy. No fallback, repair call or automatic retry. Linked original diagram bitmaps must be resolved before dispatch; if missing or the configured route lacks declared image capability, leave ungraded without a call.
 
 ### 4A.3b Phase 3 close-out: registry and export check
 
@@ -440,7 +441,7 @@ to drive grading with structured chat output.
 
 **Phase 4 implication:** use an Electron-specific adapter in main for the Deepgram connection and credentials, not a renderer import or a wrapper that starts the whole CLI extension. Keep microphone audio and sanitized transcript/status events on a narrow IPC boundary. Select and verify the actual client/transport before implementation; this was static inspection, not a microphone, Electron or live Deepgram test.
 
-**Grading:** the `pi-ai@1.7.0` public root re-exports its Models declarations, which still expose `Models.classify()` and `ClassifierContext`. No named `Judge` or `JudgmentRequest` was found in the inspected Pi AI and Pi Durable root declarations or the Pi AI Models/types declarations. The shipped `1.5.2` API evidence and open Phase 5 binding decision remain in §4A.3; Pi Durable, Pi AI and Chord remain pinned at `1.5.2`.
+**Grading:** the `pi-ai@1.7.0` public root re-exports its Models declarations, which still expose `Models.classify()` and `ClassifierContext`. No named `Judge` or `JudgmentRequest` was found in the inspected Pi AI and Pi Durable root declarations or the Pi AI Models/types declarations. The shipped `1.5.2` API evidence and resolved Phase 5 binding decision remain in §4A.3; Pi Durable, Pi AI and Chord remain pinned at `1.5.2`.
 
 ### 4A.3c Phase 4 Deepgram main transport and language evidence
 
@@ -1581,7 +1582,7 @@ structured output and by deterministic host validation of it, not by a second op
 
 - **Conversation Entries are immutable.** Phase 4 stores transcript and formatted/final wording together in the committed answer Document, not in separate Entries. Unsent drafts and Formatter text stay in main memory; durable operation markers and task inputs carry identity only.
 - **Documents hold the scheme, answers, and grades.** Typed JSON Documents declare scope and checkpoint semantics as in §4A.4; only conversation-scoped Documents declare history and fork. Original rubric and answer evidence is immutable.
-- **Tasks are checkpointed.** If the process dies mid-grading, reopening the storage picks the work up where it stopped.
+- **Tasks are checkpointed.** If the process dies mid-grading, reopen paused; Continue skips committed grades. An uncertain dispatched attempt requires explicit Retry.
 - **Replay safety is explicit.** Each tool call's replay policy is committed before execution. External side effects must supply idempotency keys where exactly-once behaviour matters. For grading, writes to the grading Document should be marked safe to replay only if the write is idempotent; otherwise an interrupted grader Task settles as an error result the model reads on its next turn.
 
 **What the Harness does *not* do:** It does not select models, add ambient credentials, retry, or fail over. The host (Electron app + model-provider layer) supplies the model binding, execution environment, and client policy.
@@ -1594,36 +1595,25 @@ structured output and by deterministic host validation of it, not by a second op
 
 **Scoring philosophy: keyword-exact.** The philosophy itself is defined in the schema; `grader.md` describes *how* to apply it.
 
-> ⚠️ **Primitive exists, binding unresolved.** §4A.3 records that no `Judge`/`JudgmentRequest` export
-exists, but `pi-ai@1.5.2` ships `classify()` with typed score/choice/bool questions returning
-probabilities and confidence. The description below is the intended contract mapped onto `classify()`
-(§4A.3 table); Phase 5 must still decide how a classifier-capable model is bound, because classifier
-catalog entries are not the chat models role routing selects.
-
-**Grading primitive:** use Pi's **native Judge API** (`Judge::evaluate`). The Judge takes a `JudgmentRequest` containing **state** (the formatted written answer) and **questions** keyed by ID, each with rubric criteria:
-- **bool**: optional true/false rubric strings.
-- **choice**: 2–16 labels mapped to rubric text.
-- **score**: 2–16 ordered rubric strings, lowest first.
-
-The model returns **probabilities**, not a hard verdict. Score answers contain the weighted zero-based level index and confidence (one minus normalized entropy). This gives you a probabilistically grounded grade, not just "3/5".
+**Grading primitive:** one tool-free structured chat completion through the configured grader role, using the existing provider binding (§20). The request contains the committed final answer, question, ordered criteria with markup and printed marks, selection instruction, scoring rule and active schema/section policy. The host validates the bounded JSON response against the same committed evidence. Native probabilities are unavailable; confidence is a labelled grader estimate.
 
 **For each `GradableUnit` (Phase 5):**
-1. Read `sectionTag` and look up the section's policy from the active schema.
-2. Use the unit's `scoringRule`, verbatim selection instruction and scheme criteria. Underlined/bolded spans are **mandatory near-exact** matches.
-3. Build a Judge `JudgmentRequest` per sub-part, with one question per mark-bearing criterion (or one score question per sub-part, depending on rubric granularity).
-4. Call `Judge::evaluate`. Do **not** select the model inside the Judge — the Judge does not select a model, add ambient credentials, retry, or fail over. Model selection is handled by the host routing layer (§20).
-5. Apply alternative answers verbatim from the scheme.
-6. Apply length penalty **only if the active schema's policy for this section specifies one and the scheme states a limit**. Never invent one.
-7. After validating the uncapped `awardedMarks`, deterministic host code applies `Math.min(awardedMarks, schemeMaxMarks)` when `schemeMaxMarks` is not `null`, before committing or showing a grade. A missing printed cap is not zero or a derived maximum. The LLM never performs cap arithmetic.
+1. Resolve the active schema and section policy. Read the matching committed answer revision.
+2. Preserve mandatory bold/underlined anchors and printed alternatives and selection rules.
+3. Resolve linked original diagram bitmaps before dispatch. If any required image is absent or the configured route lacks declared image capability, leave the unit ungraded.
+4. Invoke the configured grader exactly once, without tools, automatic repair or retry. Validate criterion IDs, points, actual answer spans, mandatory anchors, alternatives, selection rules and applied policy in main.
+5. Fail closed on missing or unsupported rubric structure, invalid evidence or invalid output. Never turn a failed grade into zero.
+6. Apply a length deduction only when the section policy permits it and committed scheme text establishes both the limit and deduction. A numeric schema hint alone is insufficient.
+7. Validate the uncapped award and apply the nullable printed maximum in main: `schemeMaxMarks === null ? awardedMarks : Math.min(awardedMarks, schemeMaxMarks)`. Preserve both awards and the cap.
 
 **Hard rules in `grader.md`:**
 - Do **not** invent rubric clauses.
 - Do **not** apply a length penalty to a section the schema marks as unlimited.
-- If a vision placeholder for a diagram exists and grading depends on it, request the original image before finalising.
+- If a unit references a diagram, attach its linked original bitmap before the sole call; otherwise leave it ungraded.
 - Return, per sub-part: marks awarded / total, keyword hits (list), keyword misses (list), confidence, evidence spans, and **which section policy was applied**.
 - **Confidence is a model estimate, not calibrated accuracy** — surface it alongside the score, especially for high-stakes feedback.
 
-**Model note:** needs rubric discipline, not raw intelligence. The Judge API is stateless and tool-free, so the grader model is invoked through the host's provider binding, not through a general agent loop.
+**Model note:** needs rubric discipline, not raw intelligence. The structured completion is stateless and tool-free, so the grader model is invoked through the host's provider binding, not through a general agent loop.
 
 ---
 
@@ -1654,7 +1644,7 @@ Schemas are **plain Markdown files** in `resources/schemas/` or its user-data ov
 
 **Active schema contract (4a).** Section ids and whole-line heading patterns remain unchanged. Optional `sections[].length_limit` is `none`, `per_scheme`, or `{max_words: positive integer}`. Missing means no hint. No numeric hint for per_scheme without an explicit printed word bound; marks are not word limits. No penalty in Phase 4.
 
-Optional `language` has three required fields: `by_medium` maps subject medium ids to `{allowed: [language tags], normalize_to: tag}`; `code_switch` declares mixed_above, wrong_at_or_above and min_tagged_fraction; `exempt_terms` is a list of `{for_medium, language, terms: [literal words or phrases]}`. See the editable bundled files and the approved plan for exact examples. Seed ratios respectively **0.05, 0.80, 0.8** are file data only. Interpret final spoken word evidence, not normalized or edited text. Exclude longest whole tagged exempt phrases. With insufficient coverage report unassessed. Otherwise red if foreign/tagged ≥ wrong threshold; else orange if (tagged − largest single allowed-language count)/tagged > mix threshold; otherwise no bar. Red requires explicit override on the reviewed draft. A declared policy lacking the subject medium is a configuration error; old files without a language block are valid and unassessed. A-Level maps BM to Malay and DLP to English only. Matching, diagram and judging rules stay parked until Phase 5. No Grader in Phase 4.
+Optional `language` has three required fields: `by_medium` maps subject medium ids to `{allowed: [language tags], normalize_to: tag}`; `code_switch` declares mixed_above, wrong_at_or_above and min_tagged_fraction; `exempt_terms` is a list of `{for_medium, language, terms: [literal words or phrases]}`. See the editable bundled files and the approved plan for exact examples. Seed ratios respectively **0.05, 0.80, 0.8** are file data only. Interpret final spoken word evidence, not normalized or edited text. Exclude longest whole tagged exempt phrases. With insufficient coverage report unassessed. Otherwise red if foreign/tagged ≥ wrong threshold; else orange if (tagged − largest single allowed-language count)/tagged > mix threshold; otherwise no bar. Red requires explicit override on the reviewed draft. A declared policy lacking the subject medium is a configuration error; old files without a language block are valid and unassessed. A-Level maps BM to Malay and DLP to English only. Phase 5a activates validated matching and diagram policies; obsolete classifier-specific keys stay parked. No Grader in Phase 4.
 
 **Editing.** Settings → Schemas lists the `.md` files on disk and edits them in place, one editor
 open at a time, with `Save` enabled only when the draft differs from the file (the Learn Harness
@@ -1685,7 +1675,7 @@ are validated file stems, so an edit can never escape the schema directory.
   - Marks awarded / total.
   - Student's normalized answer.
   - Keyword hits (green) and misses (red), with scheme's exact expected term.
-  - Judge confidence.
+  - Labelled grader-estimated confidence.
   - Model answer derived from the scheme.
   - The section policy that was applied (e.g., "no length limit — Bahagian B").
 
@@ -1701,7 +1691,7 @@ are validated file stems, so an edit can never escape the schema directory.
 - Worker name (Vision / Formatter / Grader).
 - Timestamp, duration, model used, thinking level.
 - Allowlisted input and output summaries (sizes, counts and outcome, not raw content).
-- Judge probabilities and confidence (for Grader Task).
+- Labelled grader-estimated confidence (for Grader Task); native probabilities unavailable.
 - Token counts (in / out / thinking).
 - Task phase status (running / committed / settled-as-error / reopened).
 - Sanitized errors and retry metadata.
@@ -1797,7 +1787,7 @@ There are three roles. Grading is **one** grader with no audit pass or second op
 owner decision §32); the ranking above expresses which role deserves the better model, not a
 cross-check between models.
 
-**Judge API note:** The Judge does **not** select a model or add ambient credentials; the host must bind a Provider and StreamOptions before calling `Judge::evaluate`. The routing layer in this section is that binding.
+**Grader binding:** the host resolves the configured grader role and binds the Provider, credentials and completion options. Use one structured chat completion, with declared image capability required when a unit references a diagram. No implicit model, fallback or automatic retry.
 
 **Secrets:** encrypted at rest with the OS keychain via Electron `safeStorage` (async API only). Never written to `agent-log.jsonl` (redacted as `sk-…REDACTED`). The OS keychain is not guaranteed: on Linux without a keyring, `safeStorage` falls back to a `basic_text` backend that is obfuscation, not encryption. The provider screen reads `getSelectedStorageBackend()` and warns when that fallback is active rather than claiming the key is protected (§4A.6).
 
@@ -1813,7 +1803,7 @@ local UI preferences and do not affect grading or schema behavior.
 
 | Failure | Recovery |
 |---|---|
-| Vision misreads a diagram | Placeholder emitted; grader requests original image; notification raised |
+| Vision misreads a diagram | Placeholder emitted; attach linked bitmap before the sole grading call or leave ungraded and notify |
 | Question/scheme alignment drifts | Best-effort alignment + yellow flag notification |
 | STT quality low | Optional confirmation step; re-record |
 | Student mixes languages | Orange warning; continue |
@@ -1849,7 +1839,7 @@ local UI preferences and do not affect grading or schema behavior.
 15. **One grader, no cross-check.** Grading is performed by the grader role alone. Do not add a second model that audits, re-grades, or vetoes a grade, and do not hardcode a provider-family rule for one. The controls that replace it are deterministic: schema-driven rules, the grader's own structured evidence output, and host validation of that output before it is committed or shown.
 16. **Keep the Electron boundary intact.** `sandbox: true`, `contextIsolation: true`, `nodeIntegration: false`. Filesystem paths and secrets never reach the renderer or `agent-log.jsonl`. Use validated IDs and the fixed-slot PDF protocol; redact at write time.
 17. **Do not infer exactly-once external effects from Pi Durable's durability guarantee.** Use idempotency keys where a write must not duplicate.
-18. **Verify a primitive exists before building on it.** The grading primitive exists as `classify()` in `pi-ai@1.5.2` (§4A.3); neither verified Pi voice extension offers a standalone streaming API (§4A.3b–c). Confirm the package, its version, and its API — and pin it — before writing code that depends on it. Never stub a primitive to make a phase look complete.
+18. **Verify a primitive exists before building on it.** The approved grading primitive is structured chat completion in `pi-ai@1.5.2` (§4A.3); neither verified Pi voice extension offers a standalone streaming API (§4A.3b–c). Confirm the package, its version, and its API — and pin it — before writing code that depends on it. Never stub a primitive to make a phase look complete.
 19. **Record spec/package conflicts in §4A, not in chat.** If measurement contradicts the spec, amend the spec first, then build. [Phase 2 validation](docs/phase2.md#pdf-viewer-regression-baseline) links the original evidence.
 20. **The workspace shell is a file explorer.** Do not put Providers or other settings sections in the explorer navigation. Put them behind the sidebar gear icon.
 21. **Subjects are local folders.** Subject and session CRUD must not be blocked by missing providers. Providers are required only when a model-backed task is invoked.
@@ -1905,8 +1895,8 @@ Typing, or mic capture → main-owned Deepgram streaming adapter (§4A.3b) → t
 *Deliverable:* answer five sub-parts by voice; transcripts appear; warnings fire per schema.
 
 **Phase 5 — Grading Task + agent log.**
-The Grader consumes the committed, optionally formatted student answer and `GradableUnit` with the active schema. Resolve the grading binding before implementing it (§4A.3). The host validates uncapped awards and applies the printed scheme cap (§14). Model routing and an agent log panel over safe `agent-log.jsonl` metadata.
-*Deliverable:* a fully answered paper produces per-sub-part scores with Judge probabilities, keyword evidence and section-policy evidence — inspectable in the log.
+The Grader consumes the committed, optionally formatted student answer and `GradableUnit` with the active schema. Use the approved single structured chat binding (§4A.3). Follow [Phase 5 plan](docs/phase5-plan.md); only offline 5a is authorized. The host validates uncapped awards and applies the printed scheme cap (§14). Model routing and an agent log panel over safe `agent-log.jsonl` metadata.
+*Deliverable:* a fully answered paper produces per-sub-part scores with labelled grader-estimated confidence, keyword evidence and section-policy evidence in the grade Document; safe metadata in the log.
 
 **Phase 6 — Post-grading overlay.**
 The scheme side viewer moved to Phase 2 in v3.5. Phase 6 adds only the post-grading green/yellow/red box overlays and expandable detail; it does not rebuild the viewer.
@@ -1929,7 +1919,7 @@ Crash recovery rehearsal (kill mid-grading, confirm resume), key encryption, ded
 - The student can answer each box by voice in BM, EN, or mixed.
 - Language warnings fire correctly per the active schema (orange mixed / red wrong-language / no warning for BM).
 - Formatting normalizes filler and preserves content.
-- Grading uses Pi's Judge API and awards marks only for exact/near-exact keyword matches and explicit alternatives.
+- Grading uses one structured chat call per unit with deterministic host validation of mandatory exact/near-exact keyword evidence and explicit alternatives.
 - **Length penalty is applied only to sections whose schema policy specifies a limit. Bahagian B, C, and other unlimited sections in the SPM schema never receive a length penalty.**
 - Post-grading overlay shows green/yellow/red per box, clickable for detail.
 - Every role's behaviour changes when its MD file is edited.
