@@ -2,6 +2,7 @@ import { defineConfig } from "vitest/config";
 import { resolve } from "node:path";
 
 export default defineConfig({
+  esbuild: { jsx: "automatic" },
   resolve: {
     alias: {
       "@shared": resolve("src/shared"),
@@ -10,7 +11,7 @@ export default defineConfig({
   },
   test: {
     environment: "node",
-    include: ["src/**/*.test.ts"],
+    include: ["src/**/*.test.ts", "src/**/*.test.tsx"],
     /**
      * Removes each test's temp directories whether it passed, failed or threw.
      * Before this, ~200 `/tmp/spm-*` directories and 40+ MB were left behind by

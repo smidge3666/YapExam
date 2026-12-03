@@ -12,6 +12,8 @@
 export const STORAGE_KEYS = {
   /** Appearance tokens (JSON object). */
   theme: "spm-harness-theme",
+  /** Independent question-box appearance (JSON). */
+  overlayPalette: "spm-harness-overlay-palette",
   /** Viewer margin in px (number as string). */
   viewerMargin: "spm-harness-viewer-margin",
   /** Marking-scheme pane width in px (number as string). */

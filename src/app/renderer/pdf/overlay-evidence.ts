@@ -1,6 +1,35 @@
-import type { Box } from "@shared/analysis.js";
+import type { AppStrings } from "../i18n.js";
+import type { Box, GradeRow } from "@shared/analysis.js";
 import type { DriftFlag } from "@shared/pairing.js";
 import type { GradableUnit } from "@shared/gradable-unit.js";
+
+/** Bind both activation paths to the same unit selection. */
+export function bindOverlayActivation(entry: EventTarget, unitId: string, selectUnit: (id: string) => void): void {
+  const select = () => selectUnit(unitId);
+  entry.addEventListener("click", select);
+  entry.addEventListener("keydown", (event) => {
+    const key = (event as KeyboardEvent).key;
+    if (key === "Enter" || key === " ") {
+      event.preventDefault();
+      select();
+    }
+  });
+}
+
+type MarkLabels = AppStrings["overlay.mark"];
+export interface OverlayMark {
+  readonly kind: keyof MarkLabels;
+  readonly label: string;
+}
+
+function savedMark(row: GradeRow, labels: MarkLabels): OverlayMark | null {
+  if (row.state !== "committed" || !row.grade) return null;
+  const { finalMarks, schemeMaxMarks } = row.grade;
+  const kind = finalMarks === 0 ? "zero" : schemeMaxMarks === null ? "unknownMax"
+    : finalMarks === schemeMaxMarks ? "full" : "partial";
+  const score = schemeMaxMarks === null ? String(finalMarks) : `${finalMarks}/${schemeMaxMarks}`;
+  return { kind, label: `${score} · ${labels[kind]}` };
+}
 
 /** One drawable box on one page of the question paper. */
 export interface OverlayBox {
@@ -10,6 +39,7 @@ export interface OverlayBox {
   readonly questionMarks: number | null;
   readonly schemeMaxMarks: number | null;
   readonly sectionTag: string;
+  readonly mark: OverlayMark | null;
   readonly drift: readonly DriftFlag[];
 }
 
@@ -33,10 +63,14 @@ export type OverlayHiddenReason =
 export function boxesByPage(
   units: readonly GradableUnit[],
   options: { readonly runId: string | null; readonly hidden: OverlayHiddenReason | null },
+  grades?: { readonly rows: readonly GradeRow[]; readonly labels: MarkLabels },
 ): ReadonlyMap<number, readonly OverlayBox[]> {
   const index = new Map<number, OverlayBox[]>();
   if (options.hidden !== null || options.runId === null) return index;
 
+  // grading:state is already scoped to this visit, saved revision and input digest.
+  // Replace the whole snapshot on refresh; never merge historical rows by unit ID.
+  const marks = new Map(grades?.rows.map(row => [row.unitId, savedMark(row, grades.labels)]));
   for (const unit of units) {
     // The unit's own runId is stored evidence and must match the run being displayed. A unit
     // derived from a superseded run would otherwise draw a previous document's geometry.
@@ -53,6 +87,7 @@ export function boxesByPage(
         schemeMaxMarks: unit.schemeMaxMarks,
         sectionTag: unit.sectionTag,
         drift: unit.driftFlags,
+        mark: marks.get(unit.unitId) ?? null,
       });
       index.set(pageNumber, list);
     }

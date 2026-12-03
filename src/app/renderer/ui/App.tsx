@@ -32,6 +32,7 @@ import { AnswerActionsContext, AnswerPanel, GradingControls, useGrading, current
 import { AgentLogPanel } from "./AgentLogPanel.js";
 import { stopSessionCapture } from "../voice/capture.js";
 import { AnswerPreferenceControls, AnswerPreferencesContext, useAnswerPreferences } from "./AnswerPreferences.js";
+import { OverlayAppearance, useOverlayAppearance } from "./OverlayAppearance.js";
 import type { VoiceCode } from "@shared/voice.js";
 
 type View = "welcome" | "explorer" | "settings";
@@ -105,6 +106,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
   setViewerMargin: (value: number) => void;
 }) {
   const answerPreferences = useAnswerPreferences();
+  const overlayAppearance = useOverlayAppearance();
   const [providers, setProviders] = useState(bootstrap.providers);
   const [subjects, setSubjects] = useState(bootstrap.subjects);
   const [models, setModels] = useState<Record<string, readonly DiscoveredModel[]>>(() => Object.fromEntries(bootstrap.providers.map((provider) => [provider.id, provider.models])));
@@ -222,7 +224,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
           <main className="main-content">
             {view === "welcome" && <RecentSessions rows={sessions} subjects={subjects} query={query} onOpenSubject={openSubject} onOpenSession={openSession} onBrowse={() => setView("explorer")} />}
             {view === "explorer" && <ExplorerContent subjects={subjects} selectedSubject={selectedSubject} setSelectedSubject={setSelectedSubject} selectedSession={selectedSession} setSelectedSession={setSelectedSession} onSubjects={refresh} reportPdfError={reportPdfError} roleRouting={roleRouting} leaving={leaving} readerRevision={readerRevision} onOpenSession={openSession} refreshStatus={refreshStatus} onClose={() => void leaveSession(() => setSelectedSession(null))} onDelete={() => void leaveSession(() => { setSelectedSession(null); void refresh(); }, true)} />}
-            {view === "settings" && <Settings tab={settingsTab} setTab={setSettingsTab} theme={theme} setTheme={setTheme} viewerMargin={viewerMargin} setViewerMargin={setViewerMargin} providers={providers} models={models} onModels={onModels} onSaved={refresh} onDeleted={refresh} subjects={subjects} onSubjects={refresh} roleRouting={roleRouting} onRoleRouting={setRoleRouting} onClose={() => { setSettingsTab("appearance"); setView("explorer"); }} />}
+            {view === "settings" && <Settings tab={settingsTab} setTab={setSettingsTab} theme={theme} setTheme={setTheme} viewerMargin={viewerMargin} setViewerMargin={setViewerMargin} overlayAppearance={overlayAppearance} providers={providers} models={models} onModels={onModels} onSaved={refresh} onDeleted={refresh} subjects={subjects} onSubjects={refresh} roleRouting={roleRouting} onRoleRouting={setRoleRouting} onClose={() => { setSettingsTab("appearance"); setView("explorer"); }} />}
           </main>
         </div>
       </div>
@@ -582,7 +584,7 @@ function PdfSlotButton({ label, value, onClick }: { label: string; value?: strin
 
 /* ------------------------------------------------------------------- settings */
 
-function Settings({ tab, setTab, theme, setTheme, viewerMargin, setViewerMargin, providers, models, onModels, onSaved, onDeleted, subjects, onSubjects, roleRouting, onRoleRouting, onClose }: { tab: SettingsTab; setTab: (tab: SettingsTab) => void; theme: Theme; setTheme: (theme: Theme) => void; viewerMargin: number; setViewerMargin: (value: number) => void; providers: readonly ProviderSummary[]; models: Record<string, readonly DiscoveredModel[]>; onModels: (id: string, values: readonly DiscoveredModel[]) => void; onSaved: () => Promise<void>; onDeleted: () => Promise<void>; subjects: readonly Subject[]; onSubjects: () => Promise<void>; roleRouting: import("@shared/types.js").RoleRoutingTable; onRoleRouting: (routing: import("@shared/types.js").RoleRoutingTable) => void; onClose: () => void }) {
+function Settings({ tab, setTab, theme, setTheme, viewerMargin, setViewerMargin, overlayAppearance, providers, models, onModels, onSaved, onDeleted, subjects, onSubjects, roleRouting, onRoleRouting, onClose }: { tab: SettingsTab; setTab: (tab: SettingsTab) => void; theme: Theme; setTheme: (theme: Theme) => void; viewerMargin: number; setViewerMargin: (value: number) => void; overlayAppearance: ReturnType<typeof useOverlayAppearance>; providers: readonly ProviderSummary[]; models: Record<string, readonly DiscoveredModel[]>; onModels: (id: string, values: readonly DiscoveredModel[]) => void; onSaved: () => Promise<void>; onDeleted: () => Promise<void>; subjects: readonly Subject[]; onSubjects: () => Promise<void>; roleRouting: import("@shared/types.js").RoleRoutingTable; onRoleRouting: (routing: import("@shared/types.js").RoleRoutingTable) => void; onClose: () => void }) {
   const update = (key: keyof Theme, value: string) => setTheme({ ...theme, name: "Custom", [key]: value });
   return <div className="page">
     <header className="page-bar">
@@ -611,6 +613,7 @@ function Settings({ tab, setTab, theme, setTheme, viewerMargin, setViewerMargin,
           <div className="margin-row"><input type="range" min={0} max={300} value={viewerMargin} onChange={(event) => setViewerMargin(Number(event.target.value))} /><code>{viewerMargin}px</code></div>
         </label>
         <div className="presets"><span className="section-label">PRESETS</span>{Object.entries(THEME_PRESETS).map(([name, palette]) => <button type="button" key={name} className={theme.name === name ? "selected" : ""} onClick={() => setTheme({ name, ...palette })}>{name}</button>)}</div>
+        <OverlayAppearance preferences={overlayAppearance} />
         <AnswerPreferenceControls />
       </div>
     </section>}
@@ -1157,6 +1160,7 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
     if (!runId || hidden !== null || leaving || removingSlot) return undefined;
     return {
       units: analysis.units,
+      gradeRows: grading.state?.rows,
       runId,
       status,
       selectedUnitId: selectedUnit,
@@ -1167,7 +1171,7 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
         else select();
       },
     };
-  }, [hidden, analysis.units, runId, status, selectedUnit, leaving, removingSlot]);
+  }, [hidden, analysis.units, grading.state?.rows, runId, status, selectedUnit, leaving, removingSlot]);
 
   return <div className="question-paper-page">
     <header className="page-bar">

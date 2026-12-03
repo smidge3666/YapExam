@@ -1,4 +1,4 @@
-// Phase 5d built Electron acceptance. Run after npm run build, on an isolated Linux display.
+// Phase 5d and Gates 6a/6b built Electron acceptance. Run after npm run build, on an isolated Linux display.
 // Only the temporary main entry permits network access to this counted loopback fixture.
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -29,7 +29,7 @@ const units = [
 ];
 const papers = [
   { subjectId: "5".repeat(32), sessionId: "a".repeat(32), runId: "offline-grade-a", name: "Offline grading A", units },
-  { subjectId: "5".repeat(32), sessionId: "b".repeat(32), runId: "offline-grade-b", name: "Offline grading B", units: units.slice(0, 2) },
+  { subjectId: "5".repeat(32), sessionId: "b".repeat(32), runId: "offline-grade-b", name: "Offline grading B", continuation: "1(b)", units: units.slice(0, 2) },
   { subjectId: "5".repeat(32), sessionId: "c".repeat(32), runId: "offline-grade-c", name: "Offline grading C", units: units.slice(0, 1) },
 ];
 const address = ({ subjectId, sessionId, runId }) => ({ subjectId, sessionId, runId });
@@ -40,17 +40,20 @@ const check = (name, condition) => {
   console.log("PASS  " + name);
 };
 
-// Small valid one-page PDF with the same printed questions/rubric as committed page evidence.
-function fixturePdf(lines) {
+// Small valid PDF with the same printed questions/rubric as committed page evidence.
+function fixturePdf(...pages) {
   const literal = text => text.replaceAll("\\", "\\\\").replaceAll("(", "\\(").replaceAll(")", "\\)");
-  const stream = "BT /F1 14 Tf 45 750 Td (" + literal(lines[0]) + ") Tj " +
+  const content = lines => "BT /F1 14 Tf 45 750 Td (" + literal(lines[0]) + ") Tj " +
     lines.slice(1).map((line, i) => (i % 2 === 0 ? "0 -105 Td " : "0 -24 Td ") + "(" + literal(line) + ") Tj").join(" ") + " ET";
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
-    "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
-    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+    `<< /Type /Pages /Count ${pages.length} /Kids [${pages.map((_, i) => (4 + i * 2) + " 0 R").join(" ")}] >>`,
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-    "<< /Length " + Buffer.byteLength(stream) + " >>\nstream\n" + stream + "\nendstream",
+    ...pages.flatMap((lines, i) => {
+      const stream = content(lines);
+      return [`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents ${5 + i * 2} 0 R >>`,
+        "<< /Length " + Buffer.byteLength(stream) + " >>\nstream\n" + stream + "\nendstream"];
+    }),
   ];
   let pdf = "%PDF-1.4\n";
   const offsets = objects.map((object, i) => {
@@ -58,13 +61,14 @@ function fixturePdf(lines) {
     pdf += (i + 1) + " 0 obj\n" + object + "\nendobj\n";
     return offset;
   });
-  return Buffer.from(pdf + "xref\n0 6\n0000000000 65535 f \n" +
+  return Buffer.from(pdf + `xref\n0 ${objects.length + 1}\n` + "0000000000 65535 f \n" +
     offsets.map(offset => String(offset).padStart(10, "0") + " 00000 n \n").join("") +
-    "trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n" + Buffer.byteLength(pdf) + "\n%%EOF\n");
+    `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n` + Buffer.byteLength(pdf) + "\n%%EOF\n");
 }
 
 async function seed(userData, paper) {
-  const question = fixturePdf(["Section B", ...paper.units.flatMap(u => [u.id + " " + u.question, "Marks: " + u.cap])]);
+  const question = fixturePdf(["Section B", ...paper.units.flatMap(u => [u.id + " " + u.question, "Marks: " + u.cap])],
+    ...(paper.continuation ? [[paper.continuation + " (continued)"]] : []));
   const scheme = fixturePdf(["Section B", ...paper.units.flatMap(u => [u.id + " " + u.criteria.map(c => c.text.replace(/<[^>]+>/g, "")).join("; "), "Maximum: " + u.cap])]);
   const base = u => ({ unitId: u.id, isContinuation: false, questionText: null, box: null, questionMarks: null,
     schemeMaxMarks: null, trailingParentTotal: null, scoringRule: "unknown", selectionInstruction: null, criteria: [], figureRefs: [] });
@@ -73,6 +77,7 @@ async function seed(userData, paper) {
     schemeBytes: scheme, fixturePages: {
       "q:01": page("question", paper.units.map((u, i) => ({ ...base(u), questionText: u.question,
         questionMarks: u.cap, box: [0.06, 0.19 + i * 0.153, 0.86, 0.12] }))),
+      ...(paper.continuation ? { "q:02": page("question", [{ ...base({ id: paper.continuation }), isContinuation: true, box: [0.06, 0.08, 0.86, 0.12] }]) } : {}),
       "s:01": page("scheme", paper.units.map(u => ({ ...base(u), schemeMaxMarks: u.cap, scoringRule: "sum_all", criteria: u.criteria }))),
     },
   });
@@ -196,7 +201,7 @@ async function main(userData, launch, stop, loop) {
     await evaluate("document.querySelector('button[title=\"Show sidebar\"]')?.click()");
     assert.ok((await evaluate(openSessionByName(paper.name))).clicked);
     await poll("document.querySelector('.question-paper-page .page-bar h1')?.textContent === " + JSON.stringify(paper.name), "open " + paper.name);
-    await poll("document.querySelectorAll('.pdf-overlay-box').length === " + paper.units.length, "all fixture overlays");
+    await poll("document.querySelectorAll('.pdf-overlay-box').length === " + (paper.units.length + Number(!!paper.continuation)), "all fixture overlays");
   };
   const select = async (paper, index) => {
     await evaluate("document.querySelectorAll('.pdf-overlay-box')[" + index + "].click()");
@@ -255,6 +260,139 @@ async function main(userData, launch, stop, loop) {
     await sleep(1100);
     check(label, loop.requests.length === count);
   };
+  const review = async (paper, index, language) => {
+    const unit = paper.units[index];
+    const selector = `.pdf-overlay-box[data-unit-id="${unit.id}"]`;
+    const expected = unit.criteria.map(c => c.text.replace(/<[^>]+>/g, ""));
+    const fallback = language === "ms" ? "Tiada jawapan model disediakan." : "No model answer provided.";
+    const snapshot = `(() => {
+      const root = document.querySelector('[data-testid=grade-review]');
+      if (!root) return null;
+      const terms = id => [...root.querySelectorAll('[data-testid='+id+'] li')].map(e => e.textContent.trim());
+      return { score: root.querySelector('[data-testid=grade-score]')?.textContent.trim(),
+        hitHeading: root.querySelector('[data-testid=grade-keywords-hit] strong')?.textContent.trim(),
+        missedHeading: root.querySelector('[data-testid=grade-keywords-missed] strong')?.textContent.trim(),
+        hit: terms('grade-keywords-hit'), missed: terms('grade-keywords-missed'),
+        model: root.querySelector('[data-testid=grade-model-answer]')?.textContent.trim() };
+    })()`;
+    const verify = async () => {
+      await saved(unit.text);
+      await poll(`document.querySelector('.answer-panel header strong')?.textContent.includes(${JSON.stringify(unit.id)})`, "review selected unit");
+      const result = await eventually(async () => {
+        const s = await evaluate(snapshot);
+        return s?.score === `${unit.final}/${unit.cap}` && s.model?.includes(fallback) && s;
+      }, "saved review score and model answer");
+      assert.deepEqual(result.hit, expected.filter((_, i) => unit.spans[i]));
+      assert.deepEqual(result.missed, expected.filter((_, i) => !unit.spans[i]));
+      assert.equal(result.hitHeading, language === "ms" ? "Kata kunci tepat" : "Keywords hit");
+      assert.equal(result.missedHeading, language === "ms" ? "Kata kunci terlepas" : "Keywords missed");
+      return result;
+    };
+    const before = loop.requests.length;
+    await select(paper, index);
+    const clicked = await verify();
+    for (const key of ["Return", "space"]) {
+      await select(paper, (index + 1) % paper.units.length);
+      await page.send("Page.bringToFront");
+      await evaluate(`document.querySelector(${JSON.stringify(selector)}).focus()`);
+      await poll(`document.hasFocus() && document.activeElement === document.querySelector(${JSON.stringify(selector)})`, "native focus on question box");
+      execFileSync("xdotool", ["key", key]);
+      assert.deepEqual(await verify(), clicked);
+      check(`${language}: native ${key} opens same saved feedback as click`, true);
+    }
+    await noExtra(before, `${language}: review click and keyboard actions make zero additional calls`);
+  };
+  const paletteAcceptance = async () => {
+    const before = loop.requests.length;
+    const defaults = {
+      full: { border: "#166534", fill: "#dcfce7", borderOpacity: 100, fillOpacity: 15 },
+      partial: { border: "#854d0e", fill: "#fef08a", borderOpacity: 100, fillOpacity: 15 },
+      zero: { border: "#991b1b", fill: "#fee2e2", borderOpacity: 100, fillOpacity: 15 },
+      unknownMax: { border: "#525252", fill: "#dddddd", borderOpacity: 100, fillOpacity: 15 },
+      ungraded: { border: "#7f7f7f", fill: "#ffffff", borderOpacity: 100, fillOpacity: 3 },
+    };
+    const custom = { ...defaults,
+      full: { border: "#123456", fill: "#abcdef", borderOpacity: 65, fillOpacity: 37 },
+      partial: { border: "#654321", fill: "#fedcba", borderOpacity: 82, fillOpacity: 48 },
+    };
+    const fields = { border: "border-hex", fill: "fill-hex", borderOpacity: "border-opacity", fillOpacity: "fill-opacity" };
+    const storage = () => evaluate("JSON.parse(localStorage.getItem('spm-harness-overlay-palette'))");
+    const settings = async () => {
+      await evaluate("document.querySelector('button[title=Settings]').click()");
+      await poll("document.querySelector('[data-testid=overlay-palette]') && document.querySelector('[role=tab][aria-selected=true]')?.textContent === 'Appearance'", "Settings Appearance palette");
+    };
+    const reopen = async () => {
+      await evaluate("document.querySelector('button[title=\"Close settings\"]').click()");
+      await open(A);
+      await select(A, 0);
+    };
+    const controls = async expected => {
+      for (const [kind, style] of Object.entries(expected)) {
+        for (const [key, suffix] of Object.entries(fields)) {
+          const selector = `[data-testid=overlay-${kind}-${suffix}]`;
+          await poll(`document.querySelector(${JSON.stringify(selector)})?.value === ${JSON.stringify(String(style[key]))}`, `palette ${kind} ${key}`);
+        }
+      }
+      assert.deepEqual(await storage(), expected);
+    };
+    const edit = async (kind, style) => {
+      for (const [key, suffix] of Object.entries(fields)) {
+        const selector = `[data-testid=overlay-${kind}-${suffix}]`;
+        await evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,${JSON.stringify(String(style[key]))}); el.dispatchEvent(new Event('input',{bubbles:true})); el.dispatchEvent(new Event('change',{bubbles:true})); })()`);
+        await poll(`JSON.parse(localStorage.getItem('spm-harness-overlay-palette'))[${JSON.stringify(kind)}][${JSON.stringify(key)}] === ${JSON.stringify(style[key])}`, `persist ${kind} ${key} from control`);
+      }
+    };
+    const visual = async (selector, style) => {
+      // Normalize computed colors through canvas pixels so rgb(), rgba(), and color(srgb ...) compare alike.
+      const result = await evaluate(`(() => {
+        const el = document.querySelector(${JSON.stringify(selector)}); const s = getComputedStyle(el);
+        const ctx = document.createElement('canvas').getContext('2d');
+        const pixel = color => { ctx.clearRect(0,0,1,1); ctx.fillStyle=color; ctx.fillRect(0,0,1,1); return [...ctx.getImageData(0,0,1,1).data]; };
+        const mix = (hex, opacity) => 'color-mix(in srgb,'+hex+' '+opacity+'%,transparent)';
+        const expected = ${JSON.stringify(style)};
+        return { border:pixel(s.borderTopColor), fill:pixel(s.backgroundColor), expectedBorder:pixel(mix(expected.border,expected.borderOpacity)), expectedFill:pixel(mix(expected.fill,expected.fillOpacity)), badge:el.querySelector('.pdf-overlay-mark')?.textContent, selected:el.getAttribute('aria-pressed'), borderStyle:s.borderTopStyle };
+      })()`);
+      assert.deepEqual(result.border, result.expectedBorder, selector + " border");
+      assert.deepEqual(result.fill, result.expectedFill, selector + " fill");
+      return { badge: result.badge, selected: result.selected, borderStyle: result.borderStyle };
+    };
+    const actual = async expected => {
+      await poll("document.querySelector('.pdf-overlay-box[data-mark=full]') && document.querySelector('.pdf-overlay-box[data-mark=partial]')", "committed full and partial overlays");
+      return Promise.all([visual('.question-paper-page .pdf-overlay-box[data-mark=full]', expected.full), visual('.question-paper-page .pdf-overlay-box[data-mark=partial]', expected.partial)]);
+    };
+    await select(A, 0);
+    const original = await actual(defaults);
+    await settings();
+    await controls(defaults);
+    await visual('[data-testid=overlay-style-zero] .pdf-overlay-box', defaults.zero);
+    check("Appearance defaults match computed full, partial and zero colors and opacity", true);
+    await edit("full", custom.full);
+    await edit("partial", custom.partial);
+    await controls(custom);
+    await visual('[data-testid=overlay-style-zero] .pdf-overlay-box', defaults.zero);
+    await reopen();
+    assert.deepEqual(await actual(custom), original);
+    check("Appearance edits change actual full/partial border and fill colors and opacity without changing badge text or selection", true);
+    // Graceful close flushes Chromium local storage before starting a new renderer/profile visit.
+    const exited = new Promise(resolve => electron.once("close", (code, signal) => resolve({ code, signal })));
+    await evaluate("void window.harness['window:close']()").catch(error => { if (!/CDP disconnected/.test(error.message)) throw error; });
+    assert.deepEqual(await Promise.race([exited, sleep(10000, "timeout", { ref: false })]), { code: 0, signal: null });
+    await stop(electron); page.close();
+    await boot(); await open(A); await select(A, 0);
+    assert.deepEqual(await actual(custom), original);
+    await settings(); await controls(custom);
+    check("custom palette persists through Electron restart and paper reopen", true);
+    await evaluate("document.querySelector('[data-testid=overlay-full-reset]').click()");
+    const partialOnly = { ...custom, full: defaults.full };
+    await controls(partialOnly); await reopen();
+    assert.deepEqual(await actual(partialOnly), original);
+    check("individual reset restores only full state and leaves partial customization", true);
+    await settings(); await evaluate("document.querySelector('[data-testid=overlay-reset-all]').click()");
+    await controls(defaults); await reopen();
+    assert.deepEqual(await actual(defaults), original);
+    check("global reset restores every default and actual overlay styles", true);
+    await noExtra(before, "palette edits, restart and resets make zero additional provider calls");
+  };
   try {
     await boot();
     const provider = await value("provider:save", { id: null, label: "Offline grading loopback", baseUrl: "http://127.0.0.1:" + loop.port + "/v1",
@@ -275,9 +413,11 @@ async function main(userData, launch, stop, loop) {
     await noExtra(1, "Stop settles the admitted unit and prevents further calls");
     await button("Continue grading");
     await verifyScores(A);
+    await review(A, 0, "en");
     check("hand-scored paper: every UI score equals committed evidence (missing anchor, unlimited long answer, printed cap)", loop.requests.length === 3);
     await poll("document.querySelector('.agent-log-row[data-worker=grader][data-status=committed]')", "agent log refreshes while open");
     check("keyboard disclosure and refresh while open display Grader commits", true);
+    await paletteAcceptance();
     await open(B);
     await answerAll(B);
     const beforeB = loop.requests.length;
@@ -313,6 +453,44 @@ async function main(userData, launch, stop, loop) {
     await verifyScores(B);
     check("explicit Retry makes exactly one request for the interrupted second subpart",
       loop.requests.length === beforeB + 3 && loop.requests.slice(beforeB).map(r => r.unitId).join(",") === "1(a),1(b),1(b)");
+    // B's last unit continues onto physical page 2. Check the actual button names
+    // and visible badges on both pages (not just a grading-state IPC response).
+    const fragments = `[...document.querySelectorAll('.pdf-overlay-box[data-unit-id="${B.continuation}"]')]`;
+    const sameMark = marked => poll(`(() => {
+      const boxes = ${fragments};
+      return boxes.map(b => b.dataset.page).join(',') === '1,2' && boxes.every(b => ${marked
+        ? `b.dataset.mark === "full" && b.querySelector(".pdf-overlay-mark")?.innerText === "1/1 · Full marks" &&
+          b.getAttribute("aria-label").includes("1/1 · Full marks")`
+        : `!b.dataset.mark && !b.querySelector(".pdf-overlay-mark") && !b.getAttribute("aria-label").includes("Full marks")`});
+    })()`, marked ? "both pages marked" : "both pages neutral");
+    const beforeRevision = loop.requests.length;
+    await sameMark(true);
+    await evaluate(fragments + "[1].click()");
+    await saved(B.units[1].text);
+    await poll("document.querySelector('[data-testid=grade-review] [data-testid=grade-score]')?.textContent.trim() === '1/1'", "saved continuation feedback");
+    await evaluate("document.querySelector('.answer-editor textarea').select()");
+    const revision = "Revised offline answer";
+    await page.send("Input.insertText", { text: revision });
+    await poll("document.querySelector('.answer-editor textarea').value === " + JSON.stringify(revision), "edited unsent draft");
+    await sameMark(true);
+    await poll("document.querySelector('[data-testid=grade-review] [data-testid=grade-score]')?.textContent.trim() === '1/1'", "draft preserves saved feedback");
+    check("typing an unsent draft leaves the saved score and label on both pages", true);
+    await button("Send");
+    await saved(revision);
+    await progress(1, 2);
+    await sameMark(false);
+    await poll("!document.querySelector('[data-testid=grade-review]')", "revised Send hides old feedback");
+    check("successful revised Send clears both fragments", true);
+    await button("Close", ".page-bar");
+    await poll("!document.querySelector('.question-paper-page')", "closed revised paper");
+    await open(B);
+    await progress(1, 2);
+    await sameMark(false);
+    await poll(`document.querySelector('.pdf-overlay-box[data-unit-id="1(a)"] .pdf-overlay-mark')?.innerText === "1/2 · Partial marks"`, "sibling still marked");
+    await select(B, 1);
+    await saved(revision);
+    await poll("!document.querySelector('[data-testid=grade-review]')", "reopen hides old feedback");
+    await noExtra(beforeRevision, "reopen preserves the revised ungraded answer and sibling grade with zero extra calls");
     await open(C);
     await answerAll(C);
     await openLog();
@@ -375,7 +553,9 @@ async function main(userData, launch, stop, loop) {
     await evaluate("document.querySelector('.agent-log-prev').click()");
     await poll("document.querySelector('.agent-log-page')?.textContent === 'Halaman 1' && document.querySelector('.agent-log-row[data-worker=grader][data-status=committed]')", "return to first page");
     await select(A, 0);
+    await review(A, 0, "ms");
     await poll("document.querySelector('[data-testid=grading-progress]')?.textContent.includes('3 daripada 3 ditanda') && document.querySelector('.answer-grade')?.textContent.includes('Markah')", "Malay grading progress and score");
+    await poll(`document.querySelector('.pdf-overlay-box[data-unit-id="1(a)"][aria-pressed="true"] .pdf-overlay-mark')?.innerText === "1/2 · Markah separa"`, "selected fragment shows Malay partial mark");
     check("Malay grading and agent log labels, bounded next/previous pages and no additional model calls", loop.requests.length === 7);
     const exited = new Promise(resolve => electron.once("close", (code, signal) => resolve({ code, signal })));
     await evaluate("void window.harness['window:close']()").catch(error => { if (!/CDP disconnected/.test(error.message)) throw error; });

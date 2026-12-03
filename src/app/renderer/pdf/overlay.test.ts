@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { emptyUnit } from "@shared/gradable-unit.js";
-import type { Box } from "@shared/analysis.js";
-import { boxesByPage, overlayHiddenReason } from "./overlay-evidence.js";
+import { APP_STRINGS } from "../i18n.js";
+import type { Box, GradeRow } from "@shared/analysis.js";
+import { bindOverlayActivation, boxesByPage, overlayHiddenReason } from "./overlay-evidence.js";
 
 const top: Box = [0.15, 0.25, 0.4, 0.3];
 const bottom: Box = [0.15, 0.7, 0.4, 0.2];
@@ -19,7 +20,60 @@ const unit = {
   ],
 };
 
+const row = (finalMarks: number, schemeMaxMarks: number | null): GradeRow => ({
+  unitId: unit.unitId, revision: 1, state: "committed", code: null,
+  grade: { finalMarks, awardedMarks: finalMarks, schemeMaxMarks, criteria: [], lengthDeduction: null,
+    sectionPolicy: { sectionTag: "B", lengthLimit: "none" }, confidence: { source: "grader_estimate", value: 1 },
+    route: { providerId: null, model: null, thinking: null }, gradingInputDigest: "fixture", committedAt: 1 },
+});
+const project = (rows: GradeRow[], lang: "en" | "ms") =>
+  boxesByPage([unit], { runId: unit.runId, hidden: null }, { rows, labels: APP_STRINGS[lang]["overlay.mark"] });
+
+describe("saved grade on every fragment", () => {
+  it.each([
+    [3, 3, "full", "3/3", "Full marks", "Markah penuh"],
+    [1, 3, "partial", "1/3", "Partial marks", "Markah separa"],
+    [0, 3, "zero", "0/3", "Zero marks", "Sifar markah"],
+    [2, null, "unknownMax", "2", "Maximum unknown", "Markah maksimum tidak diketahui"],
+    [0, null, "zero", "0", "Zero marks", "Sifar markah"],
+  ] as const)("displays %s with maximum %s in both languages on both pages", (points, max, kind, score, en, ms) => {
+    for (const lang of ["en", "ms"] as const) {
+      const index = project([row(points, max)], lang);
+      expect([...index.keys()]).toEqual([2, 3]);
+      const mark = { kind, label: score + " · " + (lang === "en" ? en : ms) };
+      expect([...index.values()].flat().map(box => box.mark)).toEqual([mark, mark, mark]);
+    }
+  });
+
+  it("does not paint absent, failed or superseded results as zero", () => {
+    const previous = row(0, 3);
+    expect(project([previous], "en").get(3)?.[0]?.mark?.kind).toBe("zero");
+    // Each grading:state read replaces the previous snapshot. After Send it describes revision 2.
+    for (const rows of [[], [{ ...previous, state: "failed" as const }], [{ ...previous, grade: null }],
+      [{ ...previous, unitId: "another unit" }], [{ ...previous, revision: 2, state: "ungraded" as const, grade: null }]]) {
+      expect([...project(rows, "en").values()].flat().map(box => box.mark)).toEqual([null, null, null]);
+    }
+  });
+});
+
 describe("question fragments", () => {
+  it("selects the same unit once per click, Enter or Space on each graded fragment", () => {
+    const selected: string[] = [];
+    for (const fragment of [...project([row(2, 3)], "en").values()].flat()) {
+      const entry = new EventTarget();
+      bindOverlayActivation(entry, fragment.unitId, id => selected.push(id));
+      entry.dispatchEvent(new Event("click"));
+      expect(selected.splice(0)).toEqual([unit.unitId]);
+      for (const key of ["Enter", " ", "ArrowDown"]) {
+        const event = Object.assign(new Event("keydown", { cancelable: true }), { key });
+        entry.dispatchEvent(event);
+        const activates = key !== "ArrowDown";
+        expect(selected.splice(0)).toEqual(activates ? [unit.unitId] : []);
+        expect(event.defaultPrevented).toBe(activates);
+      }
+    }
+  });
+
   it("draws each fragment using its own box rather than the unit summary", () => {
     const index = boxesByPage([unit], { runId: "current", hidden: null });
     expect([...index.keys()]).toEqual([2, 3]);

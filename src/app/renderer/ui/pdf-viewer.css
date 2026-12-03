@@ -56,13 +56,42 @@
  */
 .pdf-overlay-layer{position:absolute;inset:0;pointer-events:none;z-index:2}
 .pdf-overlay-boxes{position:absolute;inset:0;margin:0;padding:0;list-style:none}
+/* Per-state variables are supplied by the device-local appearance settings. */
 .pdf-overlay-box{
+  --box-border:var(--grade-ungraded-border,#7f7f7f);
+  --box-fill:var(--grade-ungraded-fill,#ffffff);
+  --box-border-opacity:var(--grade-ungraded-border-opacity,100%);
+  --box-fill-opacity:var(--grade-ungraded-fill-opacity,3%);
   position:absolute;box-sizing:border-box;margin:0;padding:0;
-  border:1px solid #7f7f7f;border-radius:2px;background:#ffffff08;
+  border:1px solid color-mix(in srgb,var(--box-border) var(--box-border-opacity),transparent);
+  border-radius:2px;background:color-mix(in srgb,var(--box-fill) var(--box-fill-opacity),transparent);
   pointer-events:auto;cursor:pointer;
 }
-.pdf-overlay-box:hover{border-color:#b9b9b9;background:#ffffff14}
+.pdf-overlay-box:hover{box-shadow:inset 0 0 0 1px #26262680}
 .pdf-overlay-box:focus-visible{outline:2px solid var(--accent,#9a9a9a);outline-offset:1px}
 /* Drift is a warning, not a grade. The badge shares the box's tooltip and click target. */
 .pdf-overlay-warning{position:absolute;top:1px;right:1px;display:grid;place-items:center;min-width:14px;height:14px;border-radius:50%;background:#facc15;color:#302408;font:bold 11px/1 system-ui;pointer-events:none}
-.pdf-overlay-box[aria-pressed="true"]{border-color:var(--accent,#d0d0d0);background:#ffffff1f}
+/* Selection and focus do not override the customized colors or opacity. */
+.pdf-overlay-box[aria-pressed="true"]{border-style:dashed;box-shadow:inset 0 0 0 1px #262626}
+.pdf-overlay-box[data-mark="full"]{
+  --box-border:var(--grade-full-border,#166534);--box-fill:var(--grade-full-fill,#dcfce7);
+  --box-border-opacity:var(--grade-full-border-opacity,100%);--box-fill-opacity:var(--grade-full-fill-opacity,15%);
+  --box-badge-ink:var(--grade-full-badge-ink,#000000)
+}
+.pdf-overlay-box[data-mark="partial"]{
+  --box-border:var(--grade-partial-border,#854d0e);--box-fill:var(--grade-partial-fill,#fef08a);
+  --box-border-opacity:var(--grade-partial-border-opacity,100%);--box-fill-opacity:var(--grade-partial-fill-opacity,15%);
+  --box-badge-ink:var(--grade-partial-badge-ink,#000000)
+}
+.pdf-overlay-box[data-mark="zero"]{
+  --box-border:var(--grade-zero-border,#991b1b);--box-fill:var(--grade-zero-fill,#fee2e2);
+  --box-border-opacity:var(--grade-zero-border-opacity,100%);--box-fill-opacity:var(--grade-zero-fill-opacity,15%);
+  --box-badge-ink:var(--grade-zero-badge-ink,#000000)
+}
+.pdf-overlay-box[data-mark="unknownMax"]{
+  --box-border:var(--grade-unknownMax-border,#525252);--box-fill:var(--grade-unknownMax-fill,#dddddd);
+  --box-border-opacity:var(--grade-unknownMax-border-opacity,100%);--box-fill-opacity:var(--grade-unknownMax-fill-opacity,15%);
+  --box-badge-ink:var(--grade-unknownMax-badge-ink,#000000)
+}
+.pdf-overlay-box[data-mark]{border-width:2px}
+.pdf-overlay-mark{position:absolute;bottom:0;left:0;padding:2px 5px;background:var(--box-fill,#eee);color:var(--box-badge-ink,#000);font:600 11px/1.3 system-ui;pointer-events:none}

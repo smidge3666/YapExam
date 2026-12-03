@@ -139,6 +139,7 @@ export interface AppStrings {
   // ── overlay ───────────────────────────────────────────────────────────────
   readonly "overlay.questionBox": (number: string, marks: string) => string;
   readonly "overlay.questionBoxNoMarks": (number: string) => string;
+  readonly "overlay.mark": Readonly<Record<"full" | "partial" | "zero" | "unknownMax", string>>;
   readonly "overlay.select": string;
   readonly "overlay.selected": string;
   readonly "overlay.unspecifiedSection": string;
@@ -251,6 +252,7 @@ const EN: AppStrings = {
 
   "overlay.questionBox": (number, marks) => `Question ${number}, ${marks}`,
   "overlay.questionBoxNoMarks": (number) => `Question ${number}`,
+  "overlay.mark": { full: "Full marks", partial: "Partial marks", zero: "Zero marks", unknownMax: "Maximum unknown" },
   "overlay.select": "Select question",
   "overlay.selected": "Selected",
   "overlay.unspecifiedSection": "Unspecified section",
@@ -362,6 +364,7 @@ const MS: AppStrings = {
   "analysis.driftFlags": (units) => `${units} soalan ditandakan untuk semakan`,
   "analysis.promptChanged": "Prompt peranan berubah sejak halaman ini dianalisis. Jalankan semula untuk menerapkannya.",
 
+  "overlay.mark": { full: "Markah penuh", partial: "Markah separa", zero: "Sifar markah", unknownMax: "Markah maksimum tidak diketahui" },
   "overlay.questionBox": (number, marks) => `Soalan ${number}, ${marks}`,
   "overlay.questionBoxNoMarks": (number) => `Soalan ${number}`,
   "overlay.select": "Pilih soalan",
@@ -499,6 +502,8 @@ const GRADING_EN = {
   stopping: "Stopping after the current answer…", loading: "Loading grading status…", noAnswers: "No saved answers to mark.",
   progress: (marked: number, total: number) => `${marked} of ${total} marked`,
   unit: (id: string) => `Question ${id}`, score: "Score", marks: (marks: number) => `${marks} marks awarded`,
+  keywordsHit: "Keywords hit", keywordsMissed: "Keywords missed", noKeywords: "None",
+  modelAnswer: "Model answer", noModelAnswer: "No model answer provided.",
   ungraded: "Not marked", pending: "Marking…", unavailable: "Grading status unavailable.", refresh: "Refresh grading status",
   uncertain: "This attempt may already have been charged. Retry explicitly to mark it again.",
   failed: "Marking failed. Retry explicitly.", complete: "All saved answers marked.",
@@ -521,6 +526,8 @@ const GRADING_MS: typeof GRADING_EN = {
   stopping: "Berhenti selepas jawapan semasa…", loading: "Memuatkan status pemarkahan…", noAnswers: "Tiada jawapan tersimpan untuk ditanda.",
   progress: (marked, total) => `${marked} daripada ${total} ditanda`,
   unit: id => `Soalan ${id}`, score: "Markah", marks: marks => `${marks} markah diberikan`,
+  keywordsHit: "Kata kunci tepat", keywordsMissed: "Kata kunci terlepas", noKeywords: "Tiada",
+  modelAnswer: "Jawapan model", noModelAnswer: "Tiada jawapan model disediakan.",
   ungraded: "Belum ditanda", pending: "Sedang menanda…", unavailable: "Status pemarkahan tidak tersedia.", refresh: "Muat semula status pemarkahan",
   uncertain: "Percubaan ini mungkin telah dikenakan caj. Pilih Cuba lagi untuk menandanya semula.",
   failed: "Pemarkahan gagal. Pilih Cuba lagi.", complete: "Semua jawapan tersimpan telah ditanda.",
@@ -539,6 +546,26 @@ const GRADING_MS: typeof GRADING_EN = {
   },
 };
 export const GRADING_STRINGS: Readonly<Record<AppLanguage, typeof GRADING_EN>> = { en: GRADING_EN, ms: GRADING_MS };
+
+const OVERLAY_APPEARANCE_EN = {
+  title: "Question box colours",
+  description: "Choose a separate border and fill for each result. Colours are saved on this device; scores and labels are unchanged.",
+  states: { full: "Full marks", partial: "Partial marks", zero: "Zero marks", unknownMax: "Maximum unknown", ungraded: "Ungraded" },
+  border: "Border colour", fill: "Fill colour", hex: "Hex value",
+  borderOpacity: "Border opacity", fillOpacity: "Fill opacity",
+  reset: "Reset this colour set", resetAll: "Reset all box colours", preview: "Preview",
+};
+const OVERLAY_APPEARANCE_MS: typeof OVERLAY_APPEARANCE_EN = {
+  title: "Warna kotak soalan",
+  description: "Pilih warna sempadan dan isian bagi setiap keputusan. Warna disimpan pada peranti ini; markah dan label tidak berubah.",
+  states: { full: "Markah penuh", partial: "Markah separa", zero: "Sifar markah", unknownMax: "Markah maksimum tidak diketahui", ungraded: "Belum ditanda" },
+  border: "Warna sempadan", fill: "Warna isian", hex: "Nilai heksadesimal",
+  borderOpacity: "Kelegapan sempadan", fillOpacity: "Kelegapan isian",
+  reset: "Tetapkan semula set warna ini", resetAll: "Tetapkan semula semua warna kotak", preview: "Pratonton",
+};
+export const OVERLAY_APPEARANCE_STRINGS: Readonly<Record<AppLanguage, typeof OVERLAY_APPEARANCE_EN>> = {
+  en: OVERLAY_APPEARANCE_EN, ms: OVERLAY_APPEARANCE_MS,
+};
 
 /**
  * Resolve one key for one language, falling back to English when the language

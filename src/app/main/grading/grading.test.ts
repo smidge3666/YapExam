@@ -281,6 +281,38 @@ describe("5b pinned SQLite grading lifecycle", () => {
     await f.grading().start(ids.runId);
     expect(f.requests).toHaveLength(2);
   });
+  it("6a: revised Send and SQLite reopen read only the new revision and the sibling's saved grade", async () => {
+    const f = await durableSetup();
+    // Seed committed grades under the real keys computed by the read path, without dispatch.
+    const prepared = vi.spyOn(f.call, "prepare");
+    await f.grading().state(ids.runId);
+    const rubric = prepareGrade(unit(), answer(), schema);
+    const evidence = validateGrade(rubric, reply(rubric, ["LIGHT   ENERGY", "chlorophyll"]));
+    await f.harness.commit(async tx => {
+      for (const [i, [input]] of prepared.mock.calls.entries()) {
+        const { digest } = await prepared.mock.results[i]!.value;
+        const key = { runId: ids.runId, unitId: input.unit.unitId, answerRevision: input.answer.revision, gradingInputDigest: digest };
+        const cell = await tx.doc(GradeDoc, gradeKey(key), key);
+        cell.state = "committed";
+        cell.grade = { ...evidence, gradingInputDigest: digest, route: { providerId: null, model: null, thinking: null }, committedAt: 1 };
+      }
+    }, ctx);
+    prepared.mockRestore();
+    const before = await f.grading().state(ids.runId);
+    expect(before.rows.map(r => [r.revision, r.state])).toEqual([[1, "committed"], [1, "committed"]]);
+
+    const voice = f.service().voice(ids.subjectId, ids.sessionId);
+    const peer = { identity: {}, live: () => true, send: vi.fn() };
+    const addr = { ...ids, unitId: "1(a)" }, finalText = "My revised wording";
+    const review = await voice.review(peer, { ...addr, text: finalText, draftId: null });
+    expect(await voice.send(peer, { ...addr, draftId: review.draftId, expectedRevision: 1, finalText,
+      submissionId: "revised-send", reviewId: review.reviewId, formatId: null, proceedWrong: false })).toMatchObject({ revision: 2 });
+    const expected = [{ unitId: addr.unitId, revision: 2, state: "ungraded", grade: null, code: null }, before.rows[1]];
+    expect((await f.grading().state(ids.runId)).rows).toEqual(expected);
+    await f.reopen();
+    expect(await f.grading().state(ids.runId)).toEqual({ running: false, rows: expected });
+    expect(f.requests).toHaveLength(0);
+  });
   it("rejects a late result for an edited answer revision and preserves independent grades", async () => {
     const f = await durableSetup();
     const release = f.hold();

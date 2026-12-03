@@ -1,6 +1,7 @@
 import { forwardRef, useLayoutEffect, useImperativeHandle, useRef, useState } from "react";
 import type { PdfViewerErrorKind } from "@shared/types.js";
 import type { SessionSummary } from "@shared/types.js";
+import type { GradeRow } from "@shared/analysis.js";
 import type { GradableUnit } from "@shared/gradable-unit.js";
 import { PDF_VIEWER_CONFIG as C } from "../pdf-viewer-config.js";
 import { PdfViewerController, type PageGeometry, type ViewerMetrics, type ViewOverlayBox } from "../pdf/controller.js";
@@ -23,6 +24,7 @@ export interface PdfViewerHandle {}
 export interface ViewerOverlayInput {
   /** The current run's stitched units, as read from `analysis:unit`/the unit list. */
   readonly units: readonly GradableUnit[];
+  readonly gradeRows?: readonly GradeRow[];
   /** The run these units belong to; a unit from another run is dropped. */
   readonly runId: string | null;
   /** The session's analysis status, which decides whether the layer may draw at all. */
@@ -95,7 +97,8 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     };
   }, [documentKey, url, session.id, onError]);
 
-  const { units, runId, status, onSelect, selectedUnitId } = overlay ?? {};
+  const strings = APP_STRINGS[currentAppLanguage()];
+  const { units, gradeRows, runId, status, onSelect, selectedUnitId } = overlay ?? {};
   useLayoutEffect(() => {
     onSelectRef.current = onSelect;
   }, [onSelect]);
@@ -116,8 +119,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
       controller.clearOverlay();
       return;
     }
-    const index = boxesByPage(units, { runId, hidden });
-    const strings = APP_STRINGS[currentAppLanguage()];
+    const index = boxesByPage(units, { runId, hidden }, { rows: gradeRows ?? [], labels: strings["overlay.mark"] });
     for (const page of pages) {
       const boxes = index.get(page.pageNumber) ?? [];
       const viewBoxes: ViewOverlayBox[] = boxes.map((box, indexInPage) => ({
@@ -127,10 +129,11 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
         label: overlayBoxLabel({ unitId: box.unitId, marks: box.questionMarks, strings }),
         section: box.sectionTag === "unspecified" ? strings["overlay.unspecifiedSection"] : box.sectionTag,
         warning: overlayDriftTooltip(box, strings),
+        mark: box.mark,
       }));
       controller.setOverlay(page.pageNumber, viewBoxes);
     }
-  }, [documentKey, url, session.id, onError, units, runId, status, pages]);
+  }, [documentKey, url, session.id, onError, units, gradeRows, strings, runId, status, pages]);
 
   useLayoutEffect(() => {
     controllerRef.current?.setSelectedUnit(selectedUnitId ?? null);

@@ -9,6 +9,7 @@ import {
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.mjs?url";
 import { PDF_VIEWER_CONFIG as C } from "../pdf-viewer-config.js";
 import type { PdfViewerErrorKind } from "@shared/types.js";
+import { bindOverlayActivation, type OverlayMark } from "./overlay-evidence.js";
 import type { Box } from "@shared/analysis.js";
 
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -55,6 +56,7 @@ export interface ViewOverlayBox {
   readonly label: string;
   readonly section: string;
   readonly warning: string | null;
+  readonly mark: OverlayMark | null;
 }
 
 interface PageRecord {
@@ -291,6 +293,9 @@ export class PdfViewerController {
     const layer = record.overlayLayer;
     // A page with no data draws nothing — the layer is emptied rather than hidden, so a later
     // draw cannot stack on top of a stale child list.
+    const active = document.activeElement;
+    const focusedId = active instanceof HTMLElement && layer.contains(active) ? active.dataset.boxId : null;
+    let restoreFocus: HTMLElement | undefined;
     layer.replaceChildren();
     const boxes = this.#overlayData.get(record.pageNumber);
     if (!boxes || boxes.length === 0) return;
@@ -306,7 +311,15 @@ export class PdfViewerController {
       // Keyboard-operable and named: a box is a real control, not a coloured rectangle.
       entry.tabIndex = 0;
       entry.setAttribute("role", "button");
-      entry.setAttribute("aria-label", item.label);
+      if (item.id === focusedId) restoreFocus = entry;
+      entry.setAttribute("aria-label", item.mark ? `${item.label}. ${item.mark.label}` : item.label);
+      if (item.mark) {
+        entry.dataset.mark = item.mark.kind;
+        const score = document.createElement("span");
+        score.className = "pdf-overlay-mark";
+        score.textContent = item.mark.label;
+        entry.append(score);
+      }
       entry.setAttribute("aria-pressed", item.unitId === this.#selectedUnitId ? "true" : "false");
       entry.title = item.warning ?? item.section;
       entry.setAttribute("aria-description", item.warning ? `${item.section}. ${item.warning}` : item.section);
@@ -317,17 +330,8 @@ export class PdfViewerController {
         badge.setAttribute("aria-hidden", "true");
         entry.append(badge);
       }
-      // Select/highlight only (contract §12: no answer input in Phase 3). The listener is added
-      // per box and the box is removed with the layer, so it cannot outlive its element.
-      const select = () => this.#callbacks.onOverlaySelect?.(item.unitId);
-      entry.addEventListener("click", select);
-      entry.addEventListener("keydown", (event) => {
-        // A div with role=button does not get Enter/Space activation for free.
-        if (event.key === "Enter" || event.key === " ") {
-          event.preventDefault();
-          select();
-        }
-      });
+      // The role=button list item needs explicit keyboard activation.
+      bindOverlayActivation(entry, item.unitId, id => this.#callbacks.onOverlaySelect?.(id));
       const [x, y, width, height] = item.box;
       entry.style.left = `${x * record.viewportWidth}px`;
       entry.style.top = `${y * record.viewportHeight}px`;
@@ -336,6 +340,7 @@ export class PdfViewerController {
       list.append(entry);
     }
     layer.append(list);
+    restoreFocus?.focus({ preventScroll: true });
   }
 
   #installObservers(): void {

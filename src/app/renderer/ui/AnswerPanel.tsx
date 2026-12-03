@@ -4,7 +4,7 @@ import type { AppNotification } from "@shared/types.js";
 import type { GradableUnit } from "@shared/gradable-unit.js";
 import type { AnswerAddress, AnswerRun, DraftAddress, ReviewedAnswer, SendAnswer } from "@shared/voice.js";
 import type { GradeRow, GradingState } from "@shared/analysis.js";
-import { currentAppLanguage, GRADING_STRINGS, VOICE_STRINGS } from "../i18n.js";
+import { currentAppLanguage, GRADING_STRINGS, VOICE_STRINGS, type AppLanguage } from "../i18n.js";
 import { sameAnswer, VoiceCapture, type CaptureView } from "../voice/capture.js";
 import { labelHoldShortcut, matchesHoldShortcut, releasesHold, type HeldKey } from "../voice/shortcut.js";
 import { AnswerPreferencesContext } from "./AnswerPreferences.js";
@@ -167,13 +167,35 @@ export function GradingControls({ grading, busy = false }: { grading: GradingVie
   </div>;
 }
 
+/** Feedback derives exclusively from the saved revision, never from the draft or its text. */
+export function GradeReview({ row, revision, language }: { row: GradeRow | undefined; revision: number; language: AppLanguage }) {
+  const t = GRADING_STRINGS[language];
+  const grade = row?.revision === revision && row.state === "committed" ? row.grade : null;
+  if (!grade) return null;
+  const keywords = grade.criteria.flatMap(criterion => criterion.keywords);
+  const groups = [
+    { id: "hit", label: t.keywordsHit, terms: keywords.filter(word => word.span !== null).map(word => word.expected) },
+    { id: "missed", label: t.keywordsMissed, terms: keywords.filter(word => word.span === null).map(word => word.expected) },
+  ];
+  // GradableUnit has no provenance-tagged model-answer field. Criterion text and
+  // selection instructions are not a verified complete answer and must not be substituted.
+  return <div className="grade-review" data-testid="grade-review">
+    <p className="answer-grade"><strong>{t.score}: </strong><strong data-testid="grade-score">
+      {grade.schemeMaxMarks === null ? grade.finalMarks : `${grade.finalMarks}/${grade.schemeMaxMarks}`}
+    </strong></p>
+    {groups.map(group => <div key={group.id} className={`grade-keywords grade-keywords-${group.id}`} data-testid={`grade-keywords-${group.id}`}>
+      <strong>{group.label}</strong>
+      {group.terms.length ? <ul>{group.terms.map((term, index) => <li key={index}>{term}</li>)}</ul> : <p>{t.noKeywords}</p>}
+    </div>)}
+    <div><strong>{t.modelAnswer}</strong><p data-testid="grade-model-answer">{t.noModelAnswer}</p></div>
+  </div>;
+}
+
 function AnswerScore({ row, revision, grading }: { row: GradeRow | undefined; revision: number; grading: GradingView }) {
-  const t = GRADING_STRINGS[currentAppLanguage()];
+  const language = currentAppLanguage();
+  const t = GRADING_STRINGS[language];
   const current = row?.revision === revision ? row : undefined;
-  const grade = current?.state === "committed" ? current.grade : null;
-  if (grade) return <p className="answer-grade"><strong>{t.score}: </strong><strong data-testid="grade-score">
-    {grade.schemeMaxMarks === null ? t.marks(grade.finalMarks) : `${grade.finalMarks}/${grade.schemeMaxMarks}`}
-  </strong></p>;
+  if (current?.state === "committed" && current.grade) return <GradeReview row={current} revision={revision} language={language} />;
   return <p className="answer-grade" data-testid="grade-status" role="status">
     {!grading.enabled || grading.error && !grading.state ? t.unavailable :
       !grading.state ? t.loading : current?.state === "admitted" || current?.state === "dispatched" ? t.pending : t.ungraded}
