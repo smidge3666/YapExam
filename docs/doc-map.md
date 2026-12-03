@@ -15,19 +15,18 @@ Amend the spec before dependent code (rule 19).
 | [Phase 2](phase2.md) | Complete and owner-approved 2026-12-03: PDF viewer and validation baseline |
 | [Phase 3](phase3.md) | Closed: current Vision contract, verification, decisions §§0–46, deferred work and historical evidence index |
 | [Architecture](architecture.md) | Cross-phase guide to the current shipped desktop application |
-| [Phase 4 plan](phase4-plan.md) | Active simplified plan |
-| [Phase 4 progress](phase4-progress.md) | Current gate status; offline 4d passed, owner review pending |
-| [Phase 4 decisions](handoff/decisions.md) | Owner decisions §§47–52, no live authorization |
-| [Phase 4 verification](handoff/phase4-verification.md) | Offline 4d evidence at `27fc8a0`; Linux only |
-| [Original Phase 4 plan](../PHASE4-PLAN.md) | Retained for provenance; superseded where the simplified plan differs |
+| [Phase 4 plan](phase4-plan.md) | Completed simplified plan; Phase 4 owner-approved |
+| [Phase 4 progress](phase4-progress.md) | Closed: final regressions and owner-reported live pass, approved 2026-12-03 |
+| [Phase 4 decisions](handoff/decisions.md) | Owner decisions §§47–54; closure, no agent live authorization |
+| [Phase 4 verification](handoff/phase4-verification.md) | Historical offline 4d evidence at `27fc8a0`; Linux only |
+| [Original Phase 4 plan](handoff/phase4-original-plan.md) | Retained for provenance; superseded where the simplified plan differs |
 
 ## 2. Record — evidence from a finished gate
 
 Phase 1–3 records are consolidated above. The full original reports, audits, prompts,
 and detailed progress history are recoverable from Git at `1031994903c5073b8502234bffcc65a1556c7fe6`.
 The [Phase 3 archive index](phase3.md#archive-index) records the exact original paths.
-No historic failure or limitation is waived by consolidation. Phase 4 verification is
-separate and remains pending review.
+No historic failure or limitation is waived by consolidation. Phase 4 verification is separate; its final owner approval and remaining measurement limits are recorded in the Phase 4 progress file.
 
 Runtime Markdown under [resources/agents](../resources/agents) and
 [resources/schemas](../resources/schemas) is not historical documentation. Keep it intact.

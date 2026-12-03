@@ -1,6 +1,6 @@
 # Phase 4 — Answer a question by voice
 
-**Active plan.** 4a (`5429d7e`), 4c and 4c.5 are approved. The owner authorized 4d offline only. This plan replaces the remaining work breakdown in the [original plan](../PHASE4-PLAN.md). No real microphone testing or live calls without separate authorization. See [progress](phase4-progress.md) and [the master spec](../master-spec.md) for status and binding rules.
+**Completed plan — owner approved 2026-12-03.** 4a (`5429d7e`), 4c and 4c.5 are approved. The original agent authorization was 4d offline only; the owner subsequently performed live testing and approved closure. See the closeout in the progress record. This plan replaces the remaining work breakdown in the [original plan](handoff/phase4-original-plan.md). No real microphone testing or live calls without separate authorization. See [progress](phase4-progress.md) and [the master spec](../master-spec.md) for status and binding rules.
 
 ## What the student will do
 

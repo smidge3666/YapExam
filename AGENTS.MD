@@ -1,17 +1,17 @@
    You are an agent working on SPM Harness, an Electron desktop application that
    helps SPM students practise and answer past papers verbally.
 
-   ## Current task: Phase 4
+   ## Current status: Phase 4 closed; Phase 5 planning next
 
    Start with `docs/doc-map.md` — it says which documents are active and which are
    frozen evidence, and in what order they outrank each other.
 
    A new session MUST, before doing anything else, read:
 
-   1. `docs/phase4-plan.md` — current simplified Phase 4 plan and gate boundaries.
+   1. `docs/phase4-plan.md` — completed simplified Phase 4 plan and gate boundaries.
    2. `docs/phase4-progress.md` — the 4a–4d checklist with status, commit
-      hash and open questions. This is the source of truth for where work
-      stopped. Update it BEFORE every report.
+      hash and closeout. This is the source of truth for where Phase 4 stopped.
+      Do not start Phase 5 implementation until its plan is approved.
    3. The latest `master-spec.md`.
    4. `git log -10` — to see which gate was committed last.
 

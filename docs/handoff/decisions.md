@@ -27,3 +27,13 @@ The owner confirmed 4c passed offline and requested typed Send (and optional Nor
 ## 52. Approve 4c / 4c.5 and run only the offline 4d gate
 
 The owner approved the existing mic-optional UX and authorized the built-app offline regression, four SIGKILL boundaries, local fault injection, privacy canary scan, viewer teardown and verification handoff. Reject treating simulated recognition or Linux file deletion as evidence for real speech or another OS. Use isolated profiles, fake input and loopback services only; do not change the package files. Stop for review before any live mic, Deepgram or LLM check.
+
+
+## 53. Remove manual Phase 4 setup blockers
+
+The owner requested subject folders in the workspace sidebar, a right-side subject settings view to select the schema, and themed input controls. Restore one folder/session tree in place of the flat list; keep the global schema editor separate from explicit assignment. Do not bypass speech-policy validation, auto-assign schemas, expose saved keys, or run live services. This is a correction before owner testing, not approval of 4d.
+
+
+## 54. Approve Phase 4d and close Phase 4
+
+On 2026-12-03 the owner confirmed the notification correction worked, reported that their live-side tests with Deepgram tokens had passed, and approved closure, requesting separate commits and temporary-file cleanup. Accept the measured Linux offline gate plus owner-reported live testing; do not turn that report into an independently measured five-subpart or cross-platform result. Phase 5 planning is next, not an implementation authorization. Preserve the original plan and gate records and reject additional paid or hardware checks by the agent absent separate approval.

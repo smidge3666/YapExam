@@ -1,6 +1,6 @@
 # Phase 4 progress
 
-Baseline: `a82c36f`. 4a implementation: `5429d7e`. [Active simplified plan](phase4-plan.md); decisions [§§47–52](handoff/decisions.md#47-phase-4-plan-approval--4a-only).
+Baseline: `a82c36f`. 4a implementation: `5429d7e`. [Completed simplified plan](phase4-plan.md); decisions [§§47–54](handoff/decisions.md#47-phase-4-plan-approval--4a-only).
 
 | Gate | Status |
 |---|---|
@@ -8,7 +8,7 @@ Baseline: `a82c36f`. 4a implementation: `5429d7e`. [Active simplified plan](phas
 | 4b — streaming, answers, Formatter | Baseline offline PASS at `d64345a`; two owner-approved preflight corrections pass below |
 | 4c — answer UI and notifications | Offline gate PASS, confirmed by owner (working tree based on `302106f`) |
 | 4c.5 — mic-optional UX and scheme debug | Owner-approved. Present in the working tree at 4d startup; no standalone merge or implementation commit. |
-| 4d — verification | Offline PASS at `27fc8a0` on Linux Mint 22.3 x86_64; [verification handoff](handoff/phase4-verification.md). Stop for owner review. No live authorization. |
+| 4d — verification | **PASS — owner-approved 2026-12-03.** Original offline evidence at `27fc8a0`; corrected baseline `0cb6966`; [verification handoff](handoff/phase4-verification.md) and closeout below. Owner reports live Deepgram and manual tests pass; no agent live calls. |
 
 ## 4a gate report
 
@@ -63,3 +63,33 @@ Baseline: `a82c36f`. 4a implementation: `5429d7e`. [Active simplified plan](phas
 ## Documentation housekeeping (2026-12-03)
 
 Owner approved Phase 2 and requested consolidation of completed phases into [Phase 1](phase1.md), [Phase 2](phase2.md) and [Phase 3](phase3.md). This does not change the Phase 4d offline result, pending owner review or live authorization. No runtime changes.
+
+
+## 4d owner feedback — setup blocker correction (2026-12-03)
+
+- Owner reported the missing subject folder/settings UI and white Deepgram inputs. Spec v5.14 and decision §53 restore a single expandable subject tree, including empty subjects, with a gear and right-side schema/medium settings. Save uses existing subject IPC and preserves unrelated settings; schema errors navigate to the subject, while global Settings → Schemas remains the editor. No auto-selection or schema validation bypass. Existing session departure barrier remains in use.
+- Deepgram password field and other form controls use appearance tokens; password stays write-only, and explicit STT profile selection is unchanged. No dependency, key-storage, or audio-path changes.
+- Validation: npm test **473/473** (45 files); npm run typecheck **PASS**; npm run build **PASS**; built Electron smoke **61/61**, including themed password color, folder expand/collapse and actual schema/medium persistence. Fake audio and loopback only. The prior 4d 43/43 and Phase 2 18/18 measurements were not rerun for this correction. No real key, microphone, or live calls. Stop for owner review; working tree changes not committed, previous unrelated changes preserved.
+
+### Owner-reported capture failure — diagnostic (2026-12-03)
+
+- Owner supplied `E_ANSWER_SCHEMA` at 09:30:34 UTC. Capture validates the subject policy before retrieving the credential, opening a speech socket or requesting mic access. Read-only inspection shows the affected subject now has `generic-keyword` and BM, saved at 09:30:42 UTC (after the fault); no user schema shadow was present. The previous subject settings are not recoverable from this evidence, so an absent/invalid selection at the time is likely but not proven. No further such error was observed in the inspected log.
+- Focused bundled-schema, parser and language-policy suites: **61/61 PASS**. The generic schema supports BM; its empty sections are legal. The retake discard prompt is a separate unsent-draft guard; saved answers are not cleared by starting a take. GLib warnings do not establish a voice cause. No runtime changes, real keys read, live calls, or microphone testing; owner should retry with the now-saved selection.
+
+### Owner-reported empty-draft discard dialog (2026-12-03)
+
+- Root cause: AnswerPanel's discard guard tested draft-object presence, not actual unsent wording. A reviewed spoken draft retains its address and speech assessment after the editor is cleared. Guard now requires nonblank text or active capture; language/policy/length hints are hidden when wording is blank, while speech provenance is retained if editing resumes. Saved answers and nonempty draft confirmation remain unchanged.
+- Validation: typecheck and build PASS, unit tests **473/473**, final isolated-display Electron smoke **63/63** (two new checks for clearing reviewed wording and whitespace-only retake without confirmation). Initial shared-display smoke timed out at fake mic startup; first isolated run passed the new checks but exposed an existing subject-row loading race in the smoke assertion. Added a wait for session rows; final isolated run passed all checks. No real mic/live calls; separate no-final-speech notification was not investigated in this fix. Full 4d and Phase 2 scripts not rerun. Stop for owner review.
+
+### Owner-reported notification click obstruction (2026-12-03)
+
+- Owner reports voice now works but notifications cannot be dismissed and sometimes the app appears unclickable. Found a concrete geometry issue: fixed toast stack began at y=16 inside the 54px frameless Electron drag region, with no no-drag exemption. Moved stack below chrome, marked cards no-drag and interactive, and made container/gaps pointer-transparent. Existing toast context/Retry guards are unchanged. This is a plausible cause of the close-button failure, not proof of the entire reported app freeze.
+- Validation: typecheck/build PASS, unit tests **473/473**, isolated-display built Electron smoke **66/66**. Three new checks inject empty-final speech using loopback, verify card placement and pointer behavior, click the composer while the notification is visible, and dismiss the error with CDP pointer events. No live calls or real microphone; native OS mouse behavior on the owner's normal desktop still needs confirmation. Full 4d and Phase 2 scripts not rerun. Owner reports working voice, but full five-subpart acceptance and explicit Phase 4 closure are not established. Next phase is Phase 5 (Grading Task + agent log); no Phase 5 implementation undertaken.
+
+
+### Final notification input correction and owner sign-off (2026-12-03)
+
+- Final correction at `0cb6966`: release held keyboard/pointer input explicitly on finishing, terminal and teardown states. Replace blocking native discard dialogs with in-panel confirmation; a retake requires a new intentional hold after confirmation. Preserve saved-answer and provenance semantics.
+- Final measurements on isolated Linux display: **473/473** unit tests, typecheck/build PASS, **66/66** built Electron smoke (including native X11 notification dismissal and composer interaction), **43/43** Phase 4d offline regression (all four crash cuts, privacy, teardown). Initial smoke attempt hit a DOM serialization bug in the test harness; corrected assertion and reran successfully. Phase 2 **18/18** is the earlier baseline, not a fresh run after these UI corrections.
+- Owner confirmed the notification fix works and reported all their live-side tests passed using live Deepgram tokens; subsequently approved 4d and requested separate commits and cleanup. Accept Phase 4 closure on the combined measured offline evidence and owner report. No independently instrumented five-subpart live transcript/Formatter record or language-accuracy measurement was collected by the agent. Windows/macOS remain unverified; no real credentials or hardware used by automated tests.
+- Next phase: Phase 5 planning, resolve grading binding and output contract before implementing. No Phase 5 code or new service calls authorized in this closeout.

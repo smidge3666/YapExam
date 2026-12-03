@@ -1,6 +1,8 @@
 # SPM Harness — Master Spec Sheet
 
-**Version:** 5.15 · **Status:** Phase 3 closed (Gate 5 owner-approved; Steps 6–7 complete). Phase 4c and 4c.5 approved; 4d offline passed on Linux Mint 22.3 x86_64, awaiting owner review. Live check not authorized. Gate 4 remains approved at its original commit; Phases 1 and 2 complete; Phase 2 owner-approved (2026-12-03). · **Audience:** Coding agents + human owner
+**Version:** 5.16 · **Status:** Phase 3 closed (Gate 5 owner-approved; Steps 6–7 complete). Phase 4 closed and owner-approved (2026-12-03); offline regression and owner-reported live Deepgram tests passed. Phase 5 planning is next; implementation not authorized. Gate 4 remains approved at its original commit; Phases 1 and 2 complete; Phase 2 owner-approved (2026-12-03). · **Audience:** Coding agents + human owner
+
+**Changelog vs 5.15:** Owner confirms live Deepgram/manual tests and notification interaction pass and approves Phase 4 closure. Record final offline regression and preserve cross-platform gaps; relocate original Phase 4 plan under docs/handoff. No Phase 5 implementation or agent live calls authorized.
 
 **Changelog vs 5.14:** Phase 4 owner feedback: avoid native blocking discard dialogs and explicitly release held pointer/keyboard input when a recording finishes or fails. No change to saved-answer semantics or live-service authorization.
 
@@ -18,7 +20,7 @@
 
 **Changelog vs 5.7:** Adopt the [simplified Phase 4 plan](docs/phase4-plan.md) for the remaining gates. Documentation only; no change to 4a results or authorization.
 
-**Changelog vs 5.6:** Approve the Phase 4 answer-loop contract and implement its schema and credential foundations only. See §4A.3c and the [bounded plan](PHASE4-PLAN.md).
+**Changelog vs 5.6:** Approve the Phase 4 answer-loop contract and implement its schema and credential foundations only. See §4A.3c and the [bounded plan](docs/handoff/phase4-original-plan.md).
 
 **Changelog vs 5.5:** Close Phase 3 with the read-only package registry and published export check (§4A.3b). Deepgram remains planned for Phase 4, but neither `pi-listen` package offers a standalone streaming API. No dependency selection, upgrade or implementation.
 
