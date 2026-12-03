@@ -73,26 +73,17 @@ describe("bundled schema files", () => {
       const keys = [...header.matchAll(/^([a-z_]+):/gm)].map((match) => match[1]);
       // Live top-level keys must be one of the three the parser understands. A
       // stray key would be silently ignored and mislead a human editor.
-      for (const key of keys) expect(["schema_id", "display_name", "sections", "language"]).toContain(key);
+      for (const key of keys) expect(["schema_id", "display_name", "sections", "language", "matching_policy", "diagram_policy"]).toContain(key);
     }
   });
 
-  it("parks the grading rules as comments so they are authored, not active", async () => {
-    // Every bundled schema carries the whole policy vocabulary, parked. One
-    // shape everywhere means a reader learns the format once; `sections: []`
-    // legitimately has no per-section keys.
-    const always = [ "matching_policy:", "diagram_policy:", "judge:"];
-    const perSection = ["matching:"];
+  it("activates matching and diagram policies while classifier-only keys stay parked", async () => {
     for (const file of await bundled()) {
-      const header = /^---\r?\n([\s\S]*?)\r?\n---/.exec(file.text)?.[1] ?? "";
-      const hasSections = !/^sections:\s*\[\]\s*$/m.test(header);
-      for (const key of hasSections ? [...always, ...perSection] : always) {
-        // Regex-escaped so `: ` and dots in the key cannot be read as syntax.
-        // Present, but only ever behind a '#' — the rule is written down where
-        // it belongs without claiming any code applies it.
-        expect(header).toContain(`# ${key}`);
-        expect(header).not.toMatch(new RegExp(`^${key}`, "m"));
-      }
+      const parsed = parseSchemaText(file.text, file.id, "bundled");
+      expect(parsed.grading).toEqual({ boldUnderline: "required_near_exact", synonyms: "no_mark",
+        alternatives: "as_listed_in_scheme", alternativeSeparators: ["or", "atau"], diagram: "attach_before_call" });
+      expect(file.text).toMatch(/^# judge:/m);
+      expect(file.text).not.toMatch(/^judge:/m);
     }
   });
 

@@ -26,13 +26,14 @@ language:
   exempt_terms:
     - { for_medium: BM, language: en, terms: [osmosis, mitochondria, diffusion] }
 
-# Grading policy is parked until it has a reader.
-# matching_policy:
-#   bold_underline: required_near_exact
-#   synonyms: no_mark
-#   alternatives: as_listed_in_scheme
-# diagram_policy:
-#   placeholder_behaviour: grader_requests_image
+# Grading policy (Phase 5a).
+matching_policy:
+  bold_underline: required_near_exact
+  synonyms: no_mark
+  alternatives: as_listed_in_scheme
+  alternative_separators: [or, atau]
+diagram_policy:
+  placeholder_behaviour: attach_before_call
 # judge:
 #   state_is_formatted_answer: true
 #   question_type_per_criterion: "score"
@@ -45,8 +46,7 @@ language:
 # SPM Science (Paper 2)
 
 This is the schema for Malaysian SPM Science Paper 2. Edit it freely — it is plain
-Markdown. Everything below the `---` line at the top is documentation for a human
-reader; the only part the analyser reads is the small block between the `---` markers.
+Markdown. The analyser reads the header; the grader also receives the Markdown body as context.
 
 ## What the file is
 
@@ -99,14 +99,13 @@ The subject selects a medium. Its entry in `by_medium` lists allowed spoken lang
 
 Of the remaining spoken words, at least the `min_tagged_fraction` must have language evidence. Otherwise the answer is unassessed. A foreign-language fraction at or above `wrong_at_or_above` calls for re-recording or explicit override; otherwise a fraction outside the most-used allowed language above `mixed_above` is a nonblocking mixing warning. This describes speech, not subsequent edits or correctness.
 
-Per-section `length_limit` may be omitted, `none`, `per_scheme` (no numeric hint without a printed word limit), or a mapping such as `{max_words: 40}`. A mark allocation is not a word limit. Commented grading rules do not award or deduct marks.
+Per-section `length_limit` may be omitted, `none`, `per_scheme` (no numeric hint without a printed word limit), or a mapping such as `{max_words: 40}`. A mark allocation is not a word limit. The grader reads the matching and diagram policies; classifier keys remain inactive. A length deduction requires a printed limit and deduction.
 
 ## What this schema does not decide
 
 - **Answer medium.** Whether answers are normalised to Bahasa Melayu or to English is
   determined by the subject-selected entry in this schema.
-- **Grading behaviour.** Matching, diagram handling and mark interpretation are role
-  prompts (`resources/agents/`), not this file.
+- **Grading behaviour.** Matching and diagram handling use the active header rules; role instructions live in `resources/agents/grader.md`.
 - **Question numbering.** Blocks are numbered as printed; the schema says nothing
   about how many questions a section has.
 

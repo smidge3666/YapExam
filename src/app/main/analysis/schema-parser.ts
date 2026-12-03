@@ -37,11 +37,37 @@ export interface SchemaSection {
   readonly raw: Readonly<Record<string, unknown>>;
 }
 
+/** Supported grading vocabulary. No subject or section names are encoded here. */
+export interface GradingPolicy {
+  readonly boldUnderline: "required_near_exact" | "required_exact";
+  readonly synonyms: "no_mark";
+  readonly alternatives: "as_listed_in_scheme";
+  readonly alternativeSeparators: readonly string[];
+  readonly diagram: "attach_before_call";
+}
+function parseGradingPolicy(root: Record<string, unknown>): GradingPolicy | null {
+  if (root.matching_policy === undefined && root.diagram_policy === undefined) return null;
+  const matching = asRecord(root.matching_policy);
+  const diagram = asRecord(root.diagram_policy);
+  const invalid = (field: string): never => { throw new InvalidPolicy([field]); };
+  if (!matching || Object.keys(matching).some(k => !["bold_underline", "synonyms", "alternatives", "alternative_separators"].includes(k))) return invalid("matching_policy");
+  if (matching.bold_underline !== "required_near_exact" && matching.bold_underline !== "required_exact" ||
+      matching.synonyms !== "no_mark" || matching.alternatives !== "as_listed_in_scheme") return invalid("matching_policy");
+  const separators = matching.alternative_separators;
+  if (!Array.isArray(separators) || !separators.length || separators.length > 16 ||
+      separators.some(x => typeof x !== "string" || !/^[\p{L}]{1,24}$/u.test(x)) ||
+      new Set(separators.map(x => x.toLowerCase())).size !== separators.length) return invalid("matching_policy");
+  if (!diagram || Object.keys(diagram).length !== 1 || diagram.placeholder_behaviour !== "attach_before_call") return invalid("diagram_policy");
+  return { boldUnderline: matching.bold_underline, synonyms: matching.synonyms,
+    alternatives: matching.alternatives, alternativeSeparators: separators, diagram: diagram.placeholder_behaviour };
+}
+
 /** Analysis heading metadata and the optional answer-language policy. */
 export interface ParsedSchema {
   readonly schemaId: string;
   readonly displayName: string;
   readonly language: LanguagePolicy | null;
+  readonly grading: GradingPolicy | null;
   readonly sections: readonly SchemaSection[];
   /** The Markdown body after the frontmatter, for prompt quoting. */
   readonly body: string;
@@ -197,7 +223,7 @@ export function parseSchemaText(text: string, schemaId: string, source: "bundled
         schemaId,
         "invalid YAML frontmatter at line 1, column 1 (missing closing delimiter)",
       );
-    return { schemaId, displayName: schemaId, language: null, sections: [], body: text, source };
+    return { schemaId, displayName: schemaId, language: null, grading: null, sections: [], body: text, source };
   }
 
   const counter = new LineCounter();
@@ -239,6 +265,7 @@ export function parseSchemaText(text: string, schemaId: string, source: "bundled
     }
   }
   const language = checked(() => parseLanguage(root.language));
+  const grading = checked(() => parseGradingPolicy(root));
   const rawSections = root["sections"];
   const sections: SchemaSection[] = [];
   const sectionIds = new Set<string>();
@@ -281,6 +308,7 @@ export function parseSchemaText(text: string, schemaId: string, source: "bundled
   return {
     schemaId: schemaIdFromFile,
     language,
+    grading,
     displayName,
     sections,
     body: split.body,
