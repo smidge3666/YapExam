@@ -1,7 +1,7 @@
    You are an agent working on SPM Harness, an Electron desktop application that
    helps SPM students practise and answer past papers verbally.
 
-   ## Current status: Phase 4 closed; Phase 5 planning next
+   ## Current status: Phase 4 closed; Phase 5a offline PASS, awaiting owner review
 
    Start with `docs/doc-map.md` — it says which documents are active and which are
    frozen evidence, and in what order they outrank each other.
@@ -11,9 +11,10 @@
    1. `docs/phase4-plan.md` — completed simplified Phase 4 plan and gate boundaries.
    2. `docs/phase4-progress.md` — the 4a–4d checklist with status, commit
       hash and closeout. This is the source of truth for where Phase 4 stopped.
-      Do not start Phase 5 implementation until its plan is approved.
-   3. The latest `master-spec.md`.
-   4. `git log -10` — to see which gate was committed last.
+      Phase 5 Step 0 and 5a are owner-approved for offline implementation only.
+   3. `docs/phase5-plan.md` — approved binding and 5a report; do not start 5b until approved.
+   4. The latest `master-spec.md`.
+   5. `git log -10` — to see which gate was committed last.
 
    Keep `docs/doc-map.md` true: whenever you add, retire, split or move a
    document under `docs/`, update the map in the same commit. Never silently
