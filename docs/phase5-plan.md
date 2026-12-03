@@ -1,6 +1,6 @@
 # Phase 5 — Grade saved answers and show the agent log
 
-**Owner-approved 2026-12-03: Step 0 and offline 5a only.** Phase 4 is closed. The owner chose one structured chat call per unit, deterministic host validation and labelled grader-estimated confidence. The native classifier alternative is rejected. The [master spec](../master-spec.md) (§§4A.3, 13–14, 16, 18, 20, 23) records the decision. Stop before 5b for review; no live calls authorized.
+**Owner-approved 2026-12-03: Step 0 and 5a complete; offline 5b authorized.** Phase 4 is closed. The owner chose one structured chat call per unit, deterministic host validation and labelled grader-estimated confidence. The native classifier alternative is rejected. The [master spec](../master-spec.md) (§§4A.3, 13–14, 16, 18, 20, 23) records the decision. Stop before 5c for review; no live calls authorized.
 
 ## What the student will do
 
