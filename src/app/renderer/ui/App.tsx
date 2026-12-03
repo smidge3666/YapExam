@@ -21,14 +21,15 @@ import { readStored, readStoredNumber, STORAGE_KEYS, writeStored } from "../stor
 import { AnalysisBridge } from "../analysis-bridge.js";
 import { DEFAULT_THEME, resolveTheme, THEME_PRESETS, type Theme } from "./palette.js";
 import type { RoleRoutingTable } from "@shared/types.js";
-import { APP_STRINGS, VOICE_STRINGS, currentAppLanguage } from "../i18n.js";
+import { APP_STRINGS, GRADING_STRINGS, VOICE_STRINGS, currentAppLanguage } from "../i18n.js";
 import { presentStatus } from "./session-status.js";
 import { overlayHiddenReason } from "../pdf/overlay-evidence.js";
 import type { ViewerOverlayInput } from "./PdfViewer.js";
 import { SessionAnalysisPanel } from "./SessionAnalysisPanel.js";
 import { useSessionAnalysis } from "./use-session-analysis.js";
 import { pdfSlotReaders } from "../pdf/slot-readers.js";
-import { AnswerActionsContext, AnswerPanel, currentToastAction, type AnswerActions, type PanelHandle } from "./AnswerPanel.js";
+import { AnswerActionsContext, AnswerPanel, GradingControls, useGrading, currentToastAction, type AnswerActions, type PanelHandle } from "./AnswerPanel.js";
+import { AgentLogPanel } from "./AgentLogPanel.js";
 import { stopSessionCapture } from "../voice/capture.js";
 import { AnswerPreferenceControls, AnswerPreferencesContext, useAnswerPreferences } from "./AnswerPreferences.js";
 import type { VoiceCode } from "@shared/voice.js";
@@ -1121,6 +1122,11 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
   const answerAddress = useMemo(() => hasQuestion && !leaving && !removingSlot && runId && selectedUnit ?
     { subjectId: session.subjectId, sessionId: session.id, runId, unitId: selectedUnit } : null,
     [session.subjectId, session.id, hasQuestion, leaving, removingSlot, runId, selectedUnit]);
+  const gradingAddress = useMemo(() => hasQuestion && !leaving && !removingSlot && runId && !visionBlocksNormalize &&
+    (status === "complete" || status === "complete_with_failures") ?
+    { subjectId: session.subjectId, sessionId: session.id, runId } : null,
+    [session.subjectId, session.id, hasQuestion, leaving, removingSlot, runId, visionBlocksNormalize, status]);
+  const grading = useGrading(gradingAddress);
   const closeAnswer = () => {
     const close = () => setSelection(null);
     if (answerPanel.current) answerPanel.current.requestDiscard(close);
@@ -1188,11 +1194,14 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
           suspendedSlot={removingSlot}
           onError={reportPdfError}
           overlay={overlay}
-          footerStart={answerAddress && selected && <AnswerPanel ref={answerPanel} key={JSON.stringify(answerAddress)}
+          footerStart={answerAddress && selected ? <AnswerPanel ref={answerPanel} key={JSON.stringify(answerAddress)}
             address={answerAddress} unit={selected} hasFormatter={hasFormatter} visionBlocksNormalize={visionBlocksNormalize}
-            policyKey={JSON.stringify([subject.settings.schemaId, subject.settings.medium])} close={closeAnswer} />}
+            policyKey={JSON.stringify([subject.settings.schemaId, subject.settings.medium])} close={closeAnswer} grading={grading} />
+            : grading.enabled && <section className="answer-panel" aria-label={GRADING_STRINGS[currentAppLanguage()].panel}><GradingControls grading={grading} /></section>}
         />
       </div>
+      <aside className="session-side-panel">
+      {!leaving && analysis.state !== null && <AgentLogPanel subjectId={session.subjectId} sessionId={session.id} language={currentAppLanguage()} />}
       <SessionAnalysisPanel
         session={session}
         analysis={analysis}
@@ -1204,6 +1213,7 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
         onError={setActionError}
         onSessionChanged={async () => { setActionError(null); await onSessionChanged(); }}
       />
+      </aside>
     </div>
 
 

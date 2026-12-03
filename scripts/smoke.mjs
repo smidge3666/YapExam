@@ -127,7 +127,7 @@ function voiceFixturePdf() {
 }
 
 export async function seedVoicePaper(userData, address, pdfBytes, name = "Offline Voice Paper", linked = true,
-  { schemeBytes = pdfBytes, status = "complete" } = {}) {
+  { schemeBytes = pdfBytes, status = "complete", fixturePages = null } = {}) {
   const { Harness, createRegistry, defineDoc, defineDocFamily } = await import("@earendil-works/pi-durable");
   const { openNodeSqliteStorage } = await import("@earendil-works/pi-durable/storage/sqlite/node");
   const { BACKGROUND_CONTEXT: context } = await import("@earendil-works/chord/context");
@@ -143,7 +143,7 @@ export async function seedVoicePaper(userData, address, pdfBytes, name = "Offlin
     schemePdf: linked ? { fileName: "scheme.pdf", sha256: schemeSha, bytes: schemeBytes.length } : null,
     pairing: "unknown", pairingNote: null, pageRanges: { question: null, scheme: null },
   }));
-  const pageKeys = linked ? ["q:01", "q:02", "s:01"] : ["q:01", "q:02"];
+  const pageKeys = fixturePages ? Object.keys(fixturePages) : linked ? ["q:01", "q:02", "s:01"] : ["q:01", "q:02"];
   const manifest = defineDoc({ kind: "spm.analysis.manifest", version: 1, scope: "session", initial: () => ({
     runId, status, questionSha256: sha, schemeSha256: schemeSha, pageRanges: { question: null, scheme: null },
     selectedRanges: { question: null, scheme: null }, selectedRangesSaved: true,
@@ -160,6 +160,7 @@ export async function seedVoicePaper(userData, address, pdfBytes, name = "Offlin
         scoringRule: scheme ? "any_k_of_n" : "unknown", selectionInstruction: scheme ? "Any two points" : null,
         criteria: scheme ? [{ id: "p2", marks: 2, text: '<b>keyword</b> and <u>anchor</u> <img src="test">' },
           { id: "p1", marks: 1, text: "<u><b>both</b></u>" }] : [], figureRefs: [] }],
+      ...fixturePages?.[key],
     };
   }, checkpointWhen: () => true });
   const harness = await Harness.open(await openNodeSqliteStorage(join(dir, "analysis-v5.sqlite")), { registry: createRegistry(), models: () => ({}) }, context);

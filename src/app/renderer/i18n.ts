@@ -494,6 +494,52 @@ const VOICE_MS: typeof VOICE_EN = {
 };
 export const VOICE_STRINGS: Readonly<Record<AppLanguage, typeof VOICE_EN>> = { en: VOICE_EN, ms: VOICE_MS };
 
+const GRADING_EN = {
+  panel: "Saved answers", start: "Grade saved answers", resume: "Continue grading", stop: "Stop", retry: "Retry",
+  stopping: "Stopping after the current answer…", loading: "Loading grading status…", noAnswers: "No saved answers to mark.",
+  progress: (marked: number, total: number) => `${marked} of ${total} marked`,
+  unit: (id: string) => `Question ${id}`, score: "Score", marks: (marks: number) => `${marks} marks awarded`,
+  ungraded: "Not marked", pending: "Marking…", unavailable: "Grading status unavailable.", refresh: "Refresh grading status",
+  uncertain: "This attempt may already have been charged. Retry explicitly to mark it again.",
+  failed: "Marking failed. Retry explicitly.", complete: "All saved answers marked.",
+  blocked: "Finish or resume paper analysis before grading.",
+  faults: {
+    [E.GRADE_BUSY]: "Another task is running. Finish it before grading.",
+    [E.GRADE_STALE]: "This paper or answer is no longer current.",
+    [E.GRADE_SCHEMA]: "The grading schema is missing or invalid.",
+    [E.GRADE_RUBRIC]: "The marking scheme is missing or unsupported.",
+    [E.GRADE_IMAGE]: "A required diagram or image-capable model is unavailable.",
+    [E.GRADE_ROUTE]: "Choose a grader model and thinking settings in Providers.",
+    [E.GRADE_PROMPT]: "The grader instructions are missing or invalid.",
+    [E.GRADE_RESPONSE]: "The grader did not return a valid result.",
+    [E.GRADE_TIMEOUT]: "The grading request timed out.",
+    [E.GRADE_INTERRUPTED]: "The grading request was interrupted.",
+  },
+};
+const GRADING_MS: typeof GRADING_EN = {
+  panel: "Jawapan tersimpan", start: "Tanda jawapan tersimpan", resume: "Sambung pemarkahan", stop: "Henti", retry: "Cuba lagi",
+  stopping: "Berhenti selepas jawapan semasa…", loading: "Memuatkan status pemarkahan…", noAnswers: "Tiada jawapan tersimpan untuk ditanda.",
+  progress: (marked, total) => `${marked} daripada ${total} ditanda`,
+  unit: id => `Soalan ${id}`, score: "Markah", marks: marks => `${marks} markah diberikan`,
+  ungraded: "Belum ditanda", pending: "Sedang menanda…", unavailable: "Status pemarkahan tidak tersedia.", refresh: "Muat semula status pemarkahan",
+  uncertain: "Percubaan ini mungkin telah dikenakan caj. Pilih Cuba lagi untuk menandanya semula.",
+  failed: "Pemarkahan gagal. Pilih Cuba lagi.", complete: "Semua jawapan tersimpan telah ditanda.",
+  blocked: "Selesaikan atau sambung analisis kertas sebelum pemarkahan.",
+  faults: {
+    [E.GRADE_BUSY]: "Tugas lain sedang berjalan. Selesaikannya sebelum pemarkahan.",
+    [E.GRADE_STALE]: "Kertas atau jawapan ini bukan lagi versi semasa.",
+    [E.GRADE_SCHEMA]: "Skema pemarkahan tiada atau tidak sah.",
+    [E.GRADE_RUBRIC]: "Skema pemarkahan tiada atau tidak disokong.",
+    [E.GRADE_IMAGE]: "Rajah yang diperlukan atau model yang menyokong imej tidak tersedia.",
+    [E.GRADE_ROUTE]: "Pilih model pemeriksa dan tetapan pemikiran dalam Pembekal.",
+    [E.GRADE_PROMPT]: "Arahan pemeriksa tiada atau tidak sah.",
+    [E.GRADE_RESPONSE]: "Pemeriksa tidak memberikan hasil yang sah.",
+    [E.GRADE_TIMEOUT]: "Permintaan pemarkahan tamat masa.",
+    [E.GRADE_INTERRUPTED]: "Permintaan pemarkahan terganggu.",
+  },
+};
+export const GRADING_STRINGS: Readonly<Record<AppLanguage, typeof GRADING_EN>> = { en: GRADING_EN, ms: GRADING_MS };
+
 /**
  * Resolve one key for one language, falling back to English when the language
  * lacks it. Never throws, never shows a raw key in production.

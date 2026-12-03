@@ -875,7 +875,7 @@ export class SessionAnalysisService {
     subjectId: string,
     sessionId: string,
     context: Context = this.#context,
-    { preserveEstimate = false }: { preserveEstimate?: boolean } = {},
+    { preserveEstimate = false, preservePendingLogVisit = false }: { preserveEstimate?: boolean; preservePendingLogVisit?: boolean } = {},
   ): Promise<void> {
     // Validated even though nothing is open: an early return must not become a way to
     // probe whether an arbitrary path exists (the IDs are the traversal guard).
@@ -897,7 +897,10 @@ export class SessionAnalysisService {
     // every admission that has not yet mutated will refuse; waiting for the count to reach zero
     // means teardown cannot begin underneath a reservation that is already past its last check.
     extras.closing = true;
-    if (this.#logVisit?.key === key) this.#logVisit = undefined;
+    // A background status probe can have borrowed this handle before a real
+    // paper visit arrived. Its serialized temporary close must not revoke the
+    // queued, not-yet-ready foreground visit; explicit departure still does.
+    if (this.#logVisit?.key === key && (!preservePendingLogVisit || this.#logVisit.ready)) this.#logVisit = undefined;
     extras.grading?.latchDeparture();
 
     // Publish the closing operation BEFORE the first await. Everything below — including

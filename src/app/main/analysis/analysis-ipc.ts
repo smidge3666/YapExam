@@ -251,7 +251,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
         completeVisit?.();
         return state;
       } finally {
-        if (background === true && !alreadyOpen) await sessionService.close(subjectId, sessionId, undefined, { preserveEstimate: true });
+        if (background === true && !alreadyOpen) await sessionService.close(subjectId, sessionId, undefined, { preserveEstimate: true, preservePendingLogVisit: true });
       }
     });
   });

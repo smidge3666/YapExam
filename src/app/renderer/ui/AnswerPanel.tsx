@@ -2,8 +2,9 @@ import { createContext, useCallback, useContext, useEffect, useImperativeHandle,
 import { E } from "@shared/errors.js";
 import type { AppNotification } from "@shared/types.js";
 import type { GradableUnit } from "@shared/gradable-unit.js";
-import type { AnswerAddress, DraftAddress, ReviewedAnswer, SendAnswer } from "@shared/voice.js";
-import { currentAppLanguage, VOICE_STRINGS } from "../i18n.js";
+import type { AnswerAddress, AnswerRun, DraftAddress, ReviewedAnswer, SendAnswer } from "@shared/voice.js";
+import type { GradeRow, GradingState } from "@shared/analysis.js";
+import { currentAppLanguage, GRADING_STRINGS, VOICE_STRINGS } from "../i18n.js";
 import { sameAnswer, VoiceCapture, type CaptureView } from "../voice/capture.js";
 import { labelHoldShortcut, matchesHoldShortcut, releasesHold, type HeldKey } from "../voice/shortcut.js";
 import { AnswerPreferencesContext } from "./AnswerPreferences.js";
@@ -42,9 +43,146 @@ export const warningTone = (status: ReviewedAnswer["assessment"]["status"] | und
   status === "minor_mix" ? "orange" : status === "wrong" ? "red" : status === "unassessed" ? "neutral" : null;
 const segmenter = new Intl.Segmenter("und", { granularity: "word" });
 
-export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize, policyKey, close, ref }: {
+// The session owns this read-only view of durable grades. Only the explicit button
+// handlers may invoke start/retry/stop; saving an answer merely invalidates the view.
+type GradingVisit = { address: AnswerRun; pending: boolean; stopping: boolean; started: boolean };
+export function useGrading(address: AnswerRun | null) {
+  const visit = useRef<GradingVisit | null>(null);
+  const [view, setView] = useState<{ address: AnswerRun; state: GradingState } | null>(null);
+  const [failure, setFailure] = useState<{ address: AnswerRun; code: string } | null>(null);
+  const [readFailure, setReadFailure] = useState<{ address: AnswerRun; code: string } | null>(null);
+  const [tick, setTick] = useState(0);
+  const refresh = useCallback(() => { setView(null); setFailure(null); setReadFailure(null); setTick(n => n + 1); }, []);
+  useLayoutEffect(() => {
+    visit.current = address ? { address, pending: false, stopping: false, started: false } : null;
+    setView(null); setFailure(null); setReadFailure(null);
+    return () => { visit.current = null; };
+  }, [address]);
+  useEffect(() => {
+    const target = visit.current;
+    if (!address || !target || target.address !== address) return;
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const read = async () => {
+      let running = false;
+      try {
+        const result = await window.harness["grading:state"](address);
+        if (!alive || visit.current !== target) return;
+        if (result.ok) {
+          running = result.value.running;
+          setView({ address, state: result.value });
+          setReadFailure(null);
+        } else {
+          setView(null);
+          setReadFailure({ address, code: result.error.code });
+        }
+      } catch {
+        if (!alive || visit.current !== target) return;
+        setView(null); setReadFailure({ address, code: E.GRADE_RESPONSE });
+      }
+      if (alive && visit.current === target && (target.pending || running))
+        timer = setTimeout(() => void read(), 750);
+    };
+    void read();
+    return () => { alive = false; clearTimeout(timer); };
+  }, [address, tick]);
+  const run = async (unitId?: string) => {
+    const target = visit.current;
+    if (!target || target.address !== address || target.pending || view?.state.running) return;
+    target.pending = true; target.started = true; target.stopping = false;
+    setFailure(null); setTick(n => n + 1);
+    try {
+      const result = unitId
+        ? await window.harness["grading:retry"]({ ...target.address, unitId })
+        : await window.harness["grading:start"](target.address);
+      if (visit.current === target && !result.ok) setFailure({ address: target.address, code: result.error.code });
+    } catch {
+      if (visit.current === target) setFailure({ address: target.address, code: E.GRADE_RESPONSE });
+    } finally {
+      if (visit.current === target) {
+        target.pending = false; target.stopping = false;
+        setTick(n => n + 1);
+      }
+    }
+  };
+  const stop = async () => {
+    const target = visit.current;
+    if (!target || target.address !== address || target.stopping || !(target.pending || view?.state.running)) return;
+    target.stopping = true; setTick(n => n + 1);
+    try {
+      const result = await window.harness["grading:stop"](target.address);
+      if (visit.current === target && !result.ok) {
+        target.stopping = false; setFailure({ address: target.address, code: result.error.code });
+      }
+    } catch {
+      if (visit.current === target) {
+        target.stopping = false; setFailure({ address: target.address, code: E.GRADE_RESPONSE });
+      }
+    } finally { if (visit.current === target) setTick(n => n + 1); }
+  };
+  const current = visit.current?.address === address ? visit.current : null;
+  const state = view?.address === address ? view.state : null;
+  return { enabled: !!address, state,
+    error: failure?.address === address ? failure.code : readFailure?.address === address ? readFailure.code : null,
+    running: !!current?.pending || !!state?.running, stopping: !!current?.stopping,
+    started: !!current?.started, refresh, run, stop };
+}
+export type GradingView = ReturnType<typeof useGrading>;
+
+function gradeFault(code: string | null, t: typeof GRADING_STRINGS.en) {
+  return code && Object.hasOwn(t.faults, code) ? t.faults[code as keyof typeof t.faults] : t.unavailable;
+}
+
+export function GradingControls({ grading, busy = false }: { grading: GradingView; busy?: boolean }) {
+  const t = GRADING_STRINGS[currentAppLanguage()];
+  if (!grading.enabled) return <p className="field-note">{t.blocked}</p>;
+  const rows = grading.state?.rows ?? [];
+  const marked = rows.filter(row => row.state === "committed" && row.grade !== null).length;
+  const retryable = rows.filter(row => row.state === "failed" || row.state === "uncertain");
+  const remaining = rows.some(row => row.state !== "committed" || row.grade === null);
+  const continued = grading.started || marked > 0 || retryable.length > 0;
+  return <div className="grading-controls" aria-label={t.panel}>
+    <div className="answer-actions">
+      <strong>{t.panel}</strong>
+      {grading.state && <span data-testid="grading-progress" role="status">{t.progress(marked, rows.length)}</span>}
+      {grading.running ? <button type="button" className="secondary-button" onClick={() => void grading.stop()} disabled={grading.stopping}>{t.stop}</button>
+        : <button type="button" className="primary-button" disabled={busy || !grading.state || !remaining}
+          onClick={() => void grading.run()}>{continued ? t.resume : t.start}</button>}
+    </div>
+    {grading.stopping && grading.running && <p className="field-note" role="status">{t.stopping}</p>}
+    {!grading.state && !grading.error && <p className="field-note" role="status">{t.loading}</p>}
+    {grading.error && <p className="field-note" role="alert">{gradeFault(grading.error, t)}</p>}
+    {!grading.state && grading.error && !grading.running && <button type="button" className="secondary-button"
+      onClick={grading.refresh}>{t.refresh}</button>}
+    {grading.state && rows.length === 0 && <p className="field-note">{t.noAnswers}</p>}
+    {rows.length > 0 && marked === rows.length && <p className="field-note">{t.complete}</p>}
+    {rows.filter(row => row.state === "failed" || row.state === "uncertain" || row.state === "ungraded" && row.code).map(row =>
+      <div key={row.unitId} className="grading-failure" data-testid="grade-failure" data-unit-id={row.unitId}>
+        <span><strong>{t.unit(row.unitId)}</strong> · {t.ungraded}</span>
+        {row.code && <span>{gradeFault(row.code, t)}</span>}
+        {row.state === "uncertain" ? <span>{t.uncertain}</span> : row.state === "failed" ? <span>{t.failed}</span> : null}
+        {(row.state === "failed" || row.state === "uncertain") && <button type="button" className="secondary-button"
+          disabled={busy || grading.running} onClick={() => void grading.run(row.unitId)}>{t.retry}</button>}
+      </div>)}
+  </div>;
+}
+
+function AnswerScore({ row, revision, grading }: { row: GradeRow | undefined; revision: number; grading: GradingView }) {
+  const t = GRADING_STRINGS[currentAppLanguage()];
+  const current = row?.revision === revision ? row : undefined;
+  const grade = current?.state === "committed" ? current.grade : null;
+  if (grade) return <p className="answer-grade"><strong>{t.score}: </strong><strong data-testid="grade-score">
+    {grade.schemeMaxMarks === null ? t.marks(grade.finalMarks) : `${grade.finalMarks}/${grade.schemeMaxMarks}`}
+  </strong></p>;
+  return <p className="answer-grade" data-testid="grade-status" role="status">
+    {!grading.enabled || grading.error && !grading.state ? t.unavailable :
+      !grading.state ? t.loading : current?.state === "admitted" || current?.state === "dispatched" ? t.pending : t.ungraded}
+  </p>;
+}
+
+export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize, policyKey, close, ref, grading }: {
   address: AnswerAddress; unit: GradableUnit; hasFormatter: boolean; visionBlocksNormalize: boolean;
-  policyKey: string; close(): void; ref?: Ref<PanelHandle>;
+  policyKey: string; close(): void; ref?: Ref<PanelHandle>; grading: GradingView;
 }) {
   const t = VOICE_STRINGS[currentAppLanguage()];
   const { shortcut, debugMode } = useContext(AnswerPreferencesContext);
@@ -218,9 +356,9 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
         formatId: d.formatId, proceedWrong: d.proceeded };
       const result = await api["answer:send"](send);
       if (!live.current) return;
-      if (result.ok) { setSaved({ revision: result.value.revision, text: send.finalText }); setDraft(null); }
+      if (result.ok) { setSaved({ revision: result.value.revision, text: send.finalText }); setDraft(null); grading.refresh(); }
       else if (result.error.code === E.ANSWER_REVIEW) await review(d, true);
-      else if (result.error.code === E.ANSWER_CONFLICT) load();
+      else if (result.error.code === E.ANSWER_CONFLICT) { load(); grading.refresh(); }
       else if (result.error.code === E.ANSWER_WRITE) setRetry({ operation: "answer:send", id: send.submissionId, run: () => void run("send", { draft: d, send }) });
     } finally { lock.current = false; if (live.current) setOperation(null); }
   };
@@ -245,7 +383,10 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
       <strong>{t.unit(address.unitId)}</strong>{saved && <span className="answered-badge">{t.answered}</span>}
       <button type="button" className="link-button answer-close" aria-label={t.close} onClick={close}>×</button>
     </header>
-    {saved && <div className="answer-saved"><span>{t.saved}</span><p>{saved.text}</p></div>}
+    {saved && <div className="answer-saved"><span>{t.saved}</span><p>{saved.text}</p>
+      <AnswerScore row={grading.state?.rows.find(row => row.unitId === address.unitId)} revision={saved.revision} grading={grading} />
+    </div>}
+    <GradingControls grading={grading} busy={busy} />
     {capture.phase !== "idle" && <p className="answer-preview" aria-label={t.preview}>
       {capture.final}{capture.interim && <> <em>{capture.interim}</em></>}
     </p>}

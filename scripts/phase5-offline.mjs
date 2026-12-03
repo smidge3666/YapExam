@@ -1,0 +1,397 @@
+// Phase 5d built Electron acceptance. Run after npm run build, on an isolated Linux display.
+// Only the temporary main entry permits network access to this counted loopback fixture.
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { seedVoicePaper } from "./smoke.mjs";
+import { connectTestPage, eventually, freePort, openSessionByName, withTestElectron } from "./test-electron.mjs";
+
+const nonce = randomUUID().replaceAll("-", "");
+const marks = {
+  answer: "private-answer-" + nonce, prompt: "private-prompt-" + nonce,
+  path: "/private/offline-" + nonce + "/paper.pdf", secret: "sk-offline-" + nonce,
+};
+const units = [
+  { id: "1(a)", question: "Name the energy source and pigment.", cap: 2,
+    criteria: [{ id: "P1", text: "<b>light energy</b>", marks: 1 }, { id: "P2", text: "<u>chlorophyll</u>", marks: 1 }],
+    text: "light energy and green pigment. " + marks.answer, spans: ["light energy", null], award: 1, final: 1 },
+  { id: "1(b)", question: "Name the gas released.", cap: 1,
+    criteria: [{ id: "P1", text: "<b>oxygen</b>", marks: 1 }],
+    text: "oxygen " + "This explanatory wording is not limited in Section B. ".repeat(35) + marks.answer,
+    spans: ["oxygen"], award: 1, final: 1 },
+  { id: "1(c)", question: "Give any valid points, maximum one mark.", cap: 1,
+    criteria: [{ id: "P1", text: "<b>water</b>", marks: 1 }, { id: "P2", text: "<u>carbon dioxide</u>", marks: 1 }],
+    text: "water and carbon dioxide. " + marks.answer, spans: ["water", "carbon dioxide"], award: 2, final: 1 },
+];
+const papers = [
+  { subjectId: "5".repeat(32), sessionId: "a".repeat(32), runId: "offline-grade-a", name: "Offline grading A", units },
+  { subjectId: "5".repeat(32), sessionId: "b".repeat(32), runId: "offline-grade-b", name: "Offline grading B", units: units.slice(0, 2) },
+  { subjectId: "5".repeat(32), sessionId: "c".repeat(32), runId: "offline-grade-c", name: "Offline grading C", units: units.slice(0, 1) },
+];
+const address = ({ subjectId, sessionId, runId }) => ({ subjectId, sessionId, runId });
+const results = [];
+const check = (name, condition) => {
+  assert.ok(condition, name);
+  results.push(name);
+  console.log("PASS  " + name);
+};
+
+// Small valid one-page PDF with the same printed questions/rubric as committed page evidence.
+function fixturePdf(lines) {
+  const literal = text => text.replaceAll("\\", "\\\\").replaceAll("(", "\\(").replaceAll(")", "\\)");
+  const stream = "BT /F1 14 Tf 45 750 Td (" + literal(lines[0]) + ") Tj " +
+    lines.slice(1).map((line, i) => (i % 2 === 0 ? "0 -105 Td " : "0 -24 Td ") + "(" + literal(line) + ") Tj").join(" ") + " ET";
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    "<< /Length " + Buffer.byteLength(stream) + " >>\nstream\n" + stream + "\nendstream",
+  ];
+  let pdf = "%PDF-1.4\n";
+  const offsets = objects.map((object, i) => {
+    const offset = Buffer.byteLength(pdf);
+    pdf += (i + 1) + " 0 obj\n" + object + "\nendobj\n";
+    return offset;
+  });
+  return Buffer.from(pdf + "xref\n0 6\n0000000000 65535 f \n" +
+    offsets.map(offset => String(offset).padStart(10, "0") + " 00000 n \n").join("") +
+    "trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n" + Buffer.byteLength(pdf) + "\n%%EOF\n");
+}
+
+async function seed(userData, paper) {
+  const question = fixturePdf(["Section B", ...paper.units.flatMap(u => [u.id + " " + u.question, "Marks: " + u.cap])]);
+  const scheme = fixturePdf(["Section B", ...paper.units.flatMap(u => [u.id + " " + u.criteria.map(c => c.text.replace(/<[^>]+>/g, "")).join("; "), "Maximum: " + u.cap])]);
+  const base = u => ({ unitId: u.id, isContinuation: false, questionText: null, box: null, questionMarks: null,
+    schemeMaxMarks: null, trailingParentTotal: null, scoringRule: "unknown", selectionInstruction: null, criteria: [], figureRefs: [] });
+  const page = (slot, rows) => ({ pageKind: slot, sectionHeading: "Section B", sectionTag: "B", figures: [], units: rows });
+  paper.dir = await seedVoicePaper(userData, { ...address(paper), unitId: paper.units[0].id }, question, paper.name, true, {
+    schemeBytes: scheme, fixturePages: {
+      "q:01": page("question", paper.units.map((u, i) => ({ ...base(u), questionText: u.question,
+        questionMarks: u.cap, box: [0.06, 0.19 + i * 0.153, 0.86, 0.12] }))),
+      "s:01": page("scheme", paper.units.map(u => ({ ...base(u), schemeMaxMarks: u.cap, scoringRule: "sum_all", criteria: u.criteria }))),
+    },
+  });
+}
+
+async function withProvider(run) {
+  const loop = { requests: [], held: null, errors: [], holdNext: false, failNext: false, other: 0 };
+  const server = createServer(async (req, res) => {
+    try {
+      if (req.url === "/v1/models") return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: [{ id: "offline-grader", context_length: 128000 }] }));
+      if (req.url !== "/v1/chat/completions") { loop.other++; return res.writeHead(404).end(); }
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      const request = JSON.parse(body);
+      const input = JSON.parse(request.messages.find(m => m.role === "user").content);
+      const unit = units.find(u => u.question === input.question);
+      loop.requests.push({ unitId: unit?.id, text: input.finalText });
+      assert.equal(request.model, "offline-grader");
+      assert.equal(req.headers.authorization, "Bearer " + marks.secret);
+      assert.ok(JSON.stringify(request.messages).includes(marks.prompt), "fresh prompt marker was dispatched");
+      assert.ok(unit && input.finalText === unit.text, "grading uses the exact committed fixture answer");
+      assert.deepEqual(input.sectionPolicy, { sectionTag: "B", lengthLimit: "none" });
+      assert.equal(input.lengthDeduction, 0);
+      const reply = {
+        criteria: unit.criteria.map((c, i) => ({ id: c.id, points: unit.spans[i] ? 1 : 0,
+          evidence: unit.spans[i], keywords: [{ id: "1", span: unit.spans[i] }] })),
+        sectionPolicy: { sectionTag: "B", lengthLimit: "none" }, lengthDeduction: 0,
+        awardedMarks: unit.award, confidence: 0.8,
+      };
+      // Anchor identifiers are assigned per criterion, not inferred from student text.
+      for (const [i, criterion] of input.criteria.entries()) {
+        const anchors = criterion.options.flatMap(o => o.anchors);
+        assert.equal(anchors.length, 1);
+        reply.criteria[i].keywords[0].id = anchors[0].id;
+      }
+      const finish = () => {
+        if (res.destroyed) return;
+        const prefix = { id: "offline-grade", object: "chat.completion.chunk", created: 1, model: request.model };
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.write("data: " + JSON.stringify({ ...prefix, choices: [{ index: 0, delta: { role: "assistant", content: JSON.stringify(reply) }, finish_reason: null }] }) + "\n\n");
+        res.write("data: " + JSON.stringify({ ...prefix, choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 80, completion_tokens: 20 } }) + "\n\n");
+        res.end("data: [DONE]\n\n");
+      };
+      if (loop.failNext) {
+        loop.failNext = false;
+        return res.writeHead(503, { "content-type": "application/json" }).end(JSON.stringify({ error: { message: Object.values(marks).join(" ") } }));
+      }
+      if (loop.holdNext) {
+        loop.holdNext = false;
+        const held = { finish, closed: false };
+        loop.held = held;
+        res.once("close", () => held.closed = true);
+        return;
+      }
+      finish();
+    } catch (error) {
+      loop.errors.push(error.message);
+      if (!res.headersSent && !res.destroyed) res.writeHead(500).end();
+      else res.destroy();
+    }
+  });
+  await new Promise((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
+  loop.port = server.address().port;
+  try { await run(loop); }
+  finally { await new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }); }
+}
+
+async function main(userData, launch, stop, loop) {
+  for (const paper of papers) await seed(userData, paper);
+  const [A, B, C] = papers;
+  await writeFile(join(userData, "subjects", A.subjectId, "subject.json"), JSON.stringify({
+    version: 1, id: A.subjectId, name: "Offline grading", createdAt: new Date().toISOString(), sessionCount: 3,
+    settings: { medium: "DLP", schemaId: "spm-science", roleOverrides: {}, customModels: [] },
+  }));
+  await mkdir(join(userData, "agents"), { recursive: true });
+  await writeFile(join(userData, "agents", "grader.md"), (await readFile("resources/agents/grader.md", "utf8")) + "\n" + marks.prompt + "\n");
+  const entry = join(dirname(userData), "phase5-main.mjs");
+  await writeFile(entry, [
+    "import { app, session } from 'electron';",
+    "app.commandLine.appendSwitch('disable-background-networking');",
+    "app.commandLine.appendSwitch('no-proxy-server');",
+    "app.commandLine.appendSwitch('host-resolver-rules', 'MAP * ~NOTFOUND, EXCLUDE 127.0.0.1');",
+    "const nativeFetch = fetch;",
+    "globalThis.fetch = (input, init) => {",
+    " const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url);",
+    " if (url.origin !== 'http://127.0.0.1:" + loop.port + "') throw Error('Blocked non-fixture network route');",
+    " return nativeFetch(input, { ...init, redirect: 'error' });",
+    "};",
+    "globalThis.WebSocket = new Proxy(WebSocket, { construct() { throw Error('Blocked STT route'); } });",
+    "void app.whenReady().then(() => session.defaultSession.webRequest.onBeforeRequest(({ url }, callback) => callback({ cancel: /^(https?|wss?):/.test(url) })));",
+    "await import(" + JSON.stringify(new URL("../out/main/index.mjs", import.meta.url).href) + ");",
+  ].join("\n"));
+  let electron, page;
+  const runtimeErrors = [];
+  const evaluate = expression => page.evaluate(expression);
+  const poll = (expression, label) => eventually(() => evaluate("Boolean(" + expression + ")"), label, 15000);
+  const value = async (name, args) => {
+    const result = await evaluate("window.harness[" + JSON.stringify(name) + "](" + JSON.stringify(args) + ")");
+    assert.ok(result?.ok, name + ": " + (result?.error?.code ?? "missing result"));
+    return result.value;
+  };
+  const state = paper => value("grading:state", address(paper));
+  const boot = async () => {
+    const port = await freePort();
+    electron = launch(port, ["ignore", "ignore", "pipe"], entry, ["--password-store=basic"]);
+    let startup = "";
+    electron.stderr.on("data", chunk => startup = (startup + chunk).slice(-2000));
+    try { page = await connectTestPage(port, electron); }
+    catch (error) { throw Error(error.message + "\n" + startup); }
+    page.listeners.add(msg => {
+      if (msg.method === "Runtime.exceptionThrown") runtimeErrors.push(msg.params.exceptionDetails.text);
+    });
+    await page.send("Runtime.enable");
+    await page.send("Page.bringToFront");
+    await poll("window.harness && document.querySelector('button[title=Settings]')", "renderer shell ready");
+  };
+  const button = (label, container = ".answer-panel") => eventually(() => evaluate(
+    "(() => { const b = [...document.querySelectorAll(" + JSON.stringify(container + " button") + ")].find(e => e.textContent.trim() === " +
+    JSON.stringify(label) + "); if (!b || b.disabled) return false; b.click(); return true; })()"), "click " + label);
+  const open = async paper => {
+    await evaluate("document.querySelector('button[title=\"Show sidebar\"]')?.click()");
+    assert.ok((await evaluate(openSessionByName(paper.name))).clicked);
+    await poll("document.querySelector('.question-paper-page .page-bar h1')?.textContent === " + JSON.stringify(paper.name), "open " + paper.name);
+    await poll("document.querySelectorAll('.pdf-overlay-box').length === " + paper.units.length, "all fixture overlays");
+  };
+  const select = async (paper, index) => {
+    await evaluate("document.querySelectorAll('.pdf-overlay-box')[" + index + "].click()");
+    await poll("document.querySelector('.answer-panel header strong')?.textContent.includes(" + JSON.stringify(paper.units[index].id) + ") && document.querySelector('.answer-editor textarea') && !document.querySelector('.answer-editor textarea').readOnly", "selected answer");
+  };
+  const saved = text => poll("document.querySelector('.answer-saved')?.textContent.includes(" + JSON.stringify(text) + ")", "committed answer UI");
+  const answerAll = async paper => {
+    const before = loop.requests.length;
+    for (const [i, unit] of paper.units.entries()) {
+      await select(paper, i);
+      await evaluate("(() => { const el = document.querySelector('.answer-editor textarea'); el.focus(); el.select(); })()");
+      await page.send("Input.insertText", { text: unit.text });
+      await poll("document.querySelector('.answer-editor textarea').value === " + JSON.stringify(unit.text), "typed fixture answer");
+      await button("Send");
+      await saved(unit.text);
+    }
+    check(paper.name + ": all answers saved, Send produced zero grader calls", loop.requests.length === before);
+  };
+  const logSelector = ".agent-log-panel";
+  const openLog = async () => {
+    if (!await evaluate("Boolean(document.querySelector(" + JSON.stringify(logSelector) + ")?.open)")) {
+      await page.send("Page.bringToFront");
+      await poll("document.querySelector('.agent-log-toggle')", "agent log disclosure exists");
+      await evaluate("document.querySelector('.agent-log-toggle').focus()");
+      await poll("document.hasFocus() && document.activeElement === document.querySelector('.agent-log-toggle')", "native focus on summary");
+      execFileSync("xdotool", ["key", "Return"]);
+      await poll("document.querySelector('.agent-log-panel')?.open", "keyboard-open agent log");
+    }
+  };
+  const progress = (marked, total) => poll("document.querySelector('[data-testid=grading-progress]')?.textContent.includes(" +
+    JSON.stringify(marked + " of " + total + " marked") + ")", "grading progress " + marked + "/" + total);
+  const waitState = (paper, predicate, label) => eventually(async () => {
+    const s = await state(paper); return predicate(s) ? s : null;
+  }, label, 15000);
+  const score = (final, cap) => poll("document.querySelector('[data-testid=grade-score]')?.textContent.includes(" +
+    JSON.stringify(final + "/" + cap) + ")", "visible score " + final + "/" + cap);
+  const committed = s => s.rows.filter(r => r.state === "committed").length;
+  const verifyScores = async paper => {
+    const s = await waitState(paper, s => !s.running && committed(s) === paper.units.length, "all grades committed");
+    for (const [i, u] of paper.units.entries()) {
+      const grade = s.rows.find(r => r.unitId === u.id)?.grade;
+      assert.ok(grade, "missing grade " + u.id);
+      assert.deepEqual([grade.awardedMarks, grade.finalMarks, grade.schemeMaxMarks], [u.award, u.final, u.cap]);
+      assert.deepEqual(grade.sectionPolicy, { sectionTag: "B", lengthLimit: "none" });
+      assert.equal(grade.lengthDeduction, null);
+      assert.deepEqual(grade.criteria.map(c => c.points), u.spans.map(span => span ? 1 : 0));
+      assert.deepEqual(grade.confidence, { source: "grader_estimate", value: 0.8 });
+      await select(paper, i);
+      await score(u.final, u.cap);
+    }
+    await progress(paper.units.length, paper.units.length);
+  };
+  const logRows = (paper) => value("agentLog:read", { subjectId: paper.subjectId, sessionId: paper.sessionId, limit: 100 });
+  const noMarkers = contents => Object.values(marks).every(marker => !contents.includes(marker)) && !contents.includes(userData);
+  const noExtra = async (count, label) => {
+    await sleep(1100);
+    check(label, loop.requests.length === count);
+  };
+  try {
+    await boot();
+    const provider = await value("provider:save", { id: null, label: "Offline grading loopback", baseUrl: "http://127.0.0.1:" + loop.port + "/v1",
+      apiKey: marks.secret, thinkingLevelMap: { off: "off", low: "low", medium: "medium", high: "high" } });
+    await value("settings:updateRoleRouting", { routing: { grader: { model: { providerId: provider.id, modelId: "offline-grader" },
+      thinking: { kind: "preset", level: "off" }, temperature: null, maxOutputTokens: 2048 } } });
+    await open(A);
+    await openLog();
+    await answerAll(A);
+    await progress(0, 3);
+    loop.holdNext = true;
+    await button("Grade saved answers");
+    await eventually(() => loop.held && loop.requests.length === 1, "first grader dispatch");
+    await button("Stop");
+    loop.held.finish();
+    await waitState(A, s => !s.running && committed(s) === 1, "first grade committed after Stop");
+    await progress(1, 3);
+    await noExtra(1, "Stop settles the admitted unit and prevents further calls");
+    await button("Continue grading");
+    await verifyScores(A);
+    check("hand-scored paper: every UI score equals committed evidence (missing anchor, unlimited long answer, printed cap)", loop.requests.length === 3);
+    await poll("document.querySelector('.agent-log-row[data-worker=grader][data-status=committed]')", "agent log refreshes while open");
+    check("keyboard disclosure and refresh while open display Grader commits", true);
+    await open(B);
+    await answerAll(B);
+    const beforeB = loop.requests.length;
+    // Hold the second request only, after the first commits.
+    const first = loop.requests.length + 1;
+    loop.holdNext = true;
+    await button("Grade saved answers");
+    const heldFirst = await eventually(() => loop.requests.length === first && loop.held && !loop.held.closed && loop.held, "B first held request");
+    loop.holdNext = true;
+    heldFirst.finish();
+    const heldSecond = await eventually(() => loop.requests.length === first + 1 && loop.held !== heldFirst && loop.held, "B second dispatch");
+    await waitState(B, s => committed(s) === 1 && s.running, "first grade committed before second interrupted");
+    await progress(1, 2);
+    const exit = await stop(electron);
+    page.close();
+    check("actual Electron process killed during second outbound attempt", exit.signal === "SIGKILL");
+    await eventually(() => heldSecond.closed, "interrupted HTTP connection closed");
+    await boot();
+    await open(B);
+    await select(B, 0);
+    await score(1, 2);
+    await progress(1, 2);
+    await openLog();
+    const recovered = await state(B);
+    check("reopen preserves first grade and projects second as uncertain", !recovered.running &&
+      recovered.rows[0]?.grade?.finalMarks === 1 && recovered.rows[1]?.state === "uncertain" && recovered.rows[1]?.grade === null);
+    await noExtra(beforeB + 2, "reopening paper, reading grading state and opening log issue zero calls");
+    await button("Continue grading");
+    await waitState(B, s => !s.running, "Continue settled");
+    await noExtra(beforeB + 2, "Continue skips committed and uncertain identities");
+    await select(B, 1);
+    await button("Retry", '[data-testid=grade-failure][data-unit-id="1(b)"]');
+    await verifyScores(B);
+    check("explicit Retry makes exactly one request for the interrupted second subpart",
+      loop.requests.length === beforeB + 3 && loop.requests.slice(beforeB).map(r => r.unitId).join(",") === "1(a),1(b),1(b)");
+    await open(C);
+    await answerAll(C);
+    await openLog();
+    await evaluate("document.querySelectorAll('.toast button[aria-label=\"Dismiss notification\"]').forEach(b => b.click())");
+    await poll("!document.querySelector('.toast')", "previous notices dismissed before forced failure");
+    // Dismissed equivalent notices remain deduplicated for five seconds. Force a
+    // fresh independent failure after that window so the user-facing toast is observable.
+    await sleep(5100);
+    const beforeC = loop.requests.length;
+    loop.failNext = true;
+    await button("Grade saved answers");
+    const failure = await waitState(C, s => !s.running && s.rows.some(r => r.code === "E_GRADE_RESPONSE"), "provider failure settles");
+    check("forced HTTP 503 leaves answer ungraded and retryable", loop.requests.length === beforeC + 1 && failure.rows[0].grade === null &&
+      ["failed", "uncertain"].includes(failure.rows[0].state));
+    await poll("[...document.querySelectorAll('.toast.warning, .toast.error')].some(el => /Grading incomplete/i.test(el.textContent) && /charged|retry/i.test(el.textContent))", "safe failure notification");
+    try {
+      await poll("document.querySelector('.agent-log-row[data-worker=grader][data-status=uncertain], .agent-log-row[data-worker=grader][data-status=failed]')", "matching safe failure log row");
+    } catch (error) {
+      const result = await evaluate("window.harness['agentLog:read'](" + JSON.stringify({ subjectId: C.subjectId, sessionId: C.sessionId, limit: 100 }) + ")");
+      const diskRows = (await readFile(join(C.dir, "agent-log.jsonl"), "utf8")).split("\n").filter(Boolean).map(line => {
+        try { const row = JSON.parse(line); return [row.worker, row.status, row.scope, row.context?.code]; }
+        catch { return ["invalid"]; }
+      });
+      const display = await evaluate("({open: document.querySelector('.agent-log-panel')?.open, error: !!document.querySelector('.agent-log-error'), rows: [...document.querySelectorAll('.agent-log-row')].map(row => [row.dataset.worker, row.dataset.status]), page: document.querySelector('.agent-log-page')?.textContent})");
+      console.error("Failure log diagnostics (typed metadata only):", JSON.stringify({ diskRows, ipc: result.ok ? result.value.rows.map(row => [row.worker, row.status, row.scope, row.context.code]) : result.error.code, display }));
+      throw error;
+    }
+    const rows = await logRows(C);
+    const disk = await readFile(join(C.dir, "agent-log.jsonl"), "utf8");
+    const panel = await evaluate("document.querySelector('.agent-log-panel').outerHTML");
+    const notices = await evaluate("document.querySelector('.toasts').innerText");
+    check("failure log contains fixed code; disk, IPC, panel and notices contain no answer/prompt/path/secret markers",
+      rows.rows.some(row => row.worker === "grader" && row.context.code === "E_GRADE_RESPONSE") &&
+      disk.includes("E_GRADE_RESPONSE") && [disk, JSON.stringify(rows), panel, notices].every(noMarkers));
+    await open(A);
+    await openLog();
+    await poll("document.querySelector('.agent-log-row[data-worker=grader][data-status=committed]') && !document.querySelector('.agent-log-row[data-status=uncertain], .agent-log-row[data-status=failed]')", "switched log contains only A rows");
+    check("switching papers removes the prior failed/uncertain rows", (await logRows(A)).rows.every(r => r.status !== "uncertain" && r.status !== "failed"));
+    await noExtra(7, "all three acceptance cases use exactly seven counted Grader calls and no extra calls on switch");
+    check("no other provider routes, fixture mismatches, or renderer exceptions", loop.other === 0 && loop.errors.length === 0 && runtimeErrors.length === 0);
+    for (const paper of papers) {
+      const content = await readFile(join(paper.dir, "agent-log.jsonl"), "utf8");
+      check(paper.name + ": entire agent-log.jsonl contains no marker leaks", noMarkers(content));
+    }
+    // Add harmless historical fixture rows after main releases A, to exercise pagination
+    // without creating artificial provider calls or mutating an open writer's file.
+    await button("Close", ".page-bar");
+    await poll("!document.querySelector('.question-paper-page')", "closed A before seeding historical rows");
+    await appendFile(join(A.dir, "agent-log.jsonl"), Array.from({ length: 55 }, (_, i) => JSON.stringify({
+      sid: A.sessionId, sub: A.subjectId, ts: new Date(Date.now() + i).toISOString(), scope: "analysis.task.commit",
+      worker: "vision", status: "committed", context: { pageKey: "q:01", attempt: 100 + i },
+    }) + "\n").join(""));
+    await evaluate("localStorage.setItem('spm-harness-language','ms')");
+    await open(A);
+    await poll("document.querySelector('.agent-log-toggle')?.textContent === 'Log ejen'", "Malay log disclosure");
+    await openLog();
+    await poll("document.querySelector('.agent-log-page')?.textContent === 'Halaman 1' && document.querySelectorAll('.agent-log-row').length === 50 && !document.querySelector('.agent-log-next').disabled", "Malay first page contains exactly 50 log rows");
+    await evaluate("document.querySelector('.agent-log-next').click()");
+    await poll("document.querySelector('.agent-log-page')?.textContent === 'Halaman 2' && document.querySelector('.agent-log-row[data-worker=vision]') && document.querySelector('.agent-log-rows')?.textContent.includes('Percubaan') && !document.querySelector('.agent-log-prev').disabled", "Malay second page");
+    await evaluate("document.querySelector('.agent-log-prev').click()");
+    await poll("document.querySelector('.agent-log-page')?.textContent === 'Halaman 1' && document.querySelector('.agent-log-row[data-worker=grader][data-status=committed]')", "return to first page");
+    await select(A, 0);
+    await poll("document.querySelector('[data-testid=grading-progress]')?.textContent.includes('3 daripada 3 ditanda') && document.querySelector('.answer-grade')?.textContent.includes('Markah')", "Malay grading progress and score");
+    check("Malay grading and agent log labels, bounded next/previous pages and no additional model calls", loop.requests.length === 7);
+    const exited = new Promise(resolve => electron.once("close", (code, signal) => resolve({ code, signal })));
+    await evaluate("void window.harness['window:close']()").catch(error => { if (!/CDP disconnected/.test(error.message)) throw error; });
+    assert.deepEqual(await Promise.race([exited, sleep(10000, "timeout", { ref: false })]), { code: 0, signal: null });
+    await stop(electron);
+    page.close();
+  } finally { page?.close(); }
+}
+
+try {
+  await withTestElectron("spm-phase5-offline-", (profile, launch, stop) => withProvider(loop => main(profile, launch, stop, loop)));
+  check("isolated profile and Chromium temp root removed", true);
+} catch (error) {
+  let detail = error.stack ?? String(error);
+  for (const [key, marker] of Object.entries(marks)) detail = detail.replaceAll(marker, "[" + key + "]");
+  console.error("FAIL  " + detail);
+  process.exitCode = 1;
+}
+console.log(results.length + " acceptance assertions passed");

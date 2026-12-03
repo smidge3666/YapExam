@@ -507,6 +507,28 @@ describe("5c registered IPC, foreground selection and lifecycle", () => {
       await invoke("analysis:closeHarness",b);
       await expect(read(b)).rejects.toMatchObject({code:"E_INVALID"});
       expect(service.isOpen(SUBJECT,SESSION_B)).toBe(false);
+
+      // The explorer's temporary background open can already hold the lifecycle
+      // queue when the actual paper's foreground visit arrives. Its close must
+      // preserve that pending visit, without admitting a log read prematurely.
+      const originalState = service.state.bind(service);
+      let backgroundEntered!:()=>void, releaseBackground!:()=>void;
+      const backgroundStarted = new Promise<void>(resolve=>{backgroundEntered=resolve});
+      const backgroundGate = new Promise<void>(resolve=>{releaseBackground=resolve});
+      const stateSpy = vi.spyOn(service,"state").mockImplementationOnce(async(...args)=>{
+        backgroundEntered(); await backgroundGate; return originalState(...args);
+      });
+      const background = invoke("analysis:state",{...b,background:true});
+      await backgroundStarted;
+      const foreground = invoke("analysis:state",b);
+      try { await expect(read(b)).rejects.toMatchObject({code:"E_INVALID"}); }
+      finally { releaseBackground(); }
+      await Promise.all([background,foreground]);
+      stateSpy.mockRestore();
+      expect((await read(b)).rows.map(r=>r.context.pageKey)).toContain("q:22");
+      await expect(read(identity)).rejects.toMatchObject({code:"E_INVALID"});
+      await invoke("analysis:closeHarness",b);
+      await expect(read(b)).rejects.toMatchObject({code:"E_INVALID"});
     } finally { await service.closeAll(); }
   });
 });
