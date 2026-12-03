@@ -1,6 +1,8 @@
 # SPM Harness — Master Spec Sheet
 
-**Version:** 5.13 · **Status:** Phase 3 closed (Gate 5 owner-approved; Steps 6–7 complete). Phase 4c and 4c.5 approved; 4d offline passed on Linux Mint 22.3 x86_64, awaiting owner review. Live check not authorized. Gate 4 remains approved at its original commit; Phases 1 and 2 complete; Phase 2 owner-approved (2026-12-03). · **Audience:** Coding agents + human owner
+**Version:** 5.14 · **Status:** Phase 3 closed (Gate 5 owner-approved; Steps 6–7 complete). Phase 4c and 4c.5 approved; 4d offline passed on Linux Mint 22.3 x86_64, awaiting owner review. Live check not authorized. Gate 4 remains approved at its original commit; Phases 1 and 2 complete; Phase 2 owner-approved (2026-12-03). · **Audience:** Coding agents + human owner
+
+**Changelog vs 5.13:** Owner requested restoration of subject folders in the sidebar, accessible subject schema/medium settings on the right, and theme-consistent input controls to unblock Phase 4 manual testing. Preserve explicit speech-profile selection, write-only credentials and schema validation; no live checks authorized.
 
 **Changelog vs 5.12:** Owner approved the Phase 2 PDF viewer and closed its manual gate on 2026-12-03. Consolidate Phases 1–3 into one document per phase; preserve original reports in Git and retain historical measurement limitations. No runtime changes or Phase 4 approval.
 
@@ -1318,36 +1320,31 @@ count. Empty states say what to do next and offer the action. The v3.8 dimmed-sl
 gone: real session data has been stored since Phase 3, so fabricated slots would be a lie. The
 product name in the window chrome returns to this screen from anywhere in the shell.
 
-**Tree interaction (v3.9):** each subject folder row carries three distinct affordances: the
-chevron (left) toggles expand/collapse without navigating, the folder name selects that subject and
-shows it in the main view, and the add-session control (right) opens the session dialog for that
-folder. Session rows select a session. Clicking a folder name therefore leaves the open paper only
-when a different subject is chosen, which is the owner's stated preference (v3.8 reversed the v3.7
-inert-name rule).
+**Tree interaction (v5.14):** the sidebar contains a single subject/session tree. Each
+subject folder has a chevron to expand or collapse its sessions and a clickable name
+that opens its subject page. Sessions remain newest first within each folder, with the
+existing status action. Empty subjects remain visible. Search matches subject or session
+names and reveals matching children. Selecting a folder uses the existing session departure
+barrier. The subject page shows sessions on the left and Subject settings on the right
+(stacked in narrow windows), with explicit schema and medium selection and Save. The global
+Schemas tab remains the Markdown editor; choosing a schema does not modify that file.
+A speech schema error directs the user to the current subject page. No schema is silently
+assigned. Provider and other form controls use the current appearance tokens, including
+the write-only Deepgram field.
 
-**Left panel (persistent, v4.17):** the sidebar is the app's single navigation surface. From the
-top: the `SESSIONS` menu row (opens the explorer), the reserved `PRACTICE` row, a `SESSIONS` label
-with the search field, then the session list itself, and `SETTINGS` pinned at the bottom above a
-hairline. Sessions read as a title over a quiet `date · subject` line and are listed newest first;
-search filters them by session or subject name. Subjects are chosen from the welcome screen or by
-opening one of their sessions — there is no second subject tree, because two navigation surfaces
-over the same data read as a duplicate.
-
-`PRACTICE` keeps a place in the menu and does nothing: it is reserved for a later phase, and an
-inert row is the honest form of "not built yet". The former `TEACHING / PRACTICE / ALL` filter is
-**removed** — it only distinguished two kinds of session when one kind exists. The subjects tree
-shown below is the on-disk layout, not a second sidebar widget.
+**Left panel (persistent, v5.14):** the sidebar retains the SESSIONS and reserved PRACTICE
+menu rows, a SUBJECTS search heading, the subject/session tree and SETTINGS at the bottom.
+PRACTICE remains inert; the former TEACHING / PRACTICE / ALL filter remains removed.
 
 ```
-[SESSIONS]                        ← menu row, opens the explorer
+[SESSIONS]
 [PRACTICE]                        ← reserved, inert
-SESSIONS          [search…]       ← list heading + filter
-  2024 SPM Paper 2                ← session row (newest first)
-  2026-11-04 · Biology
-  2023 Trial Paper 2
-  2026-10-30 · Biology
-...
-[⚙ SETTINGS]                      ← bottom of sidebar
+SUBJECTS          [search…]
+  ▾ Biology                       ← folder; opens subject settings and sessions
+      2024 SPM Paper 2
+      2023 Trial Paper 2
+  ▸ Sejarah
+[⚙ SETTINGS]
 
 Subjects/                         ← on disk
   Biology (SPM)/

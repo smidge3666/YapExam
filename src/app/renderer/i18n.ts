@@ -408,7 +408,7 @@ const VOICE_EN = {
   discard: "Discard the unsent take or edits? The last saved answer will stay.",
   policyChanged: "The speech policy changed. Review the updated assessment before trying again.",
   toast: "Voice answer", dismiss: "Dismiss notification",
-  actions: { "re-record": "Re-record", "open-providers": "Open Providers", "open-schemas": "Open Schemas", retry: "Retry" } satisfies Record<NotificationAction["kind"], string>,
+  actions: { "re-record": "Re-record", "open-providers": "Open Providers", "open-schemas": "Open subject settings", retry: "Retry" } satisfies Record<NotificationAction["kind"], string>,
   faults: {
     [E.VOICE_AUTH]: "Deepgram did not accept the credential. Check Providers.",
     [E.VOICE_PROFILE]: "Select a transcription profile in Providers.",
@@ -464,7 +464,7 @@ const VOICE_MS: typeof VOICE_EN = {
   discard: "Buang rakaman atau suntingan yang belum dihantar? Jawapan terakhir yang disimpan akan dikekalkan.",
   policyChanged: "Dasar bahasa pertuturan telah berubah. Semak penilaian baharu sebelum mencuba lagi.",
   toast: "Jawapan suara", dismiss: "Tutup pemberitahuan",
-  actions: { "re-record": "Rakam semula", "open-providers": "Buka Pembekal", "open-schemas": "Buka Skema", retry: "Cuba lagi" },
+  actions: { "re-record": "Rakam semula", "open-providers": "Buka Pembekal", "open-schemas": "Buka tetapan subjek", retry: "Cuba lagi" },
   faults: {
     [E.VOICE_AUTH]: "Deepgram tidak menerima kelayakan akses. Semak Pembekal.",
     [E.VOICE_PROFILE]: "Pilih profil transkripsi dalam Pembekal.",

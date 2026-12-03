@@ -37,7 +37,7 @@ export function DeepgramSettings() {
     });
   }
   return (
-    <fieldset className="panel" disabled={!status || busy}>
+    <fieldset className="panel deepgram-settings" disabled={!status || busy}>
       <legend>{strings["providers.deepgram.label"]}</legend>
       {status && (
         <p role="status">
@@ -49,13 +49,13 @@ export function DeepgramSettings() {
           {strings[status.storageAvailable ? "providers.deepgram.weak" : "providers.deepgram.unavailable"]}
         </p>
       )}
-      <form
+      <form className="deepgram-form"
         onSubmit={(e) => {
           e.preventDefault();
           save();
         }}
       >
-        <label>
+        <label className="field">
           {strings["providers.deepgram.password"]}{" "}
           <input
             ref={input}
@@ -66,11 +66,11 @@ export function DeepgramSettings() {
             spellCheck={false}
           />
         </label>
-        <button type="submit" disabled={!status?.storageAvailable}>
+        <button className="secondary-button" type="submit" disabled={!status?.storageAvailable}>
           {strings[status?.configured ? "providers.deepgram.replace" : "providers.deepgram.set"]}
         </button>
       </form>
-      <label>
+      <label className="field">
         {strings["providers.deepgram.profile"]}{" "}
         <select
           value={status?.sttProfile ?? ""}
@@ -94,6 +94,7 @@ export function DeepgramSettings() {
         </select>
       </label>
       <button
+        className="secondary-button"
         type="button"
         disabled={!status?.configured}
         onClick={() =>
@@ -106,6 +107,7 @@ export function DeepgramSettings() {
         {strings["providers.deepgram.test"]}
       </button>
       <button
+        className="secondary-button"
         type="button"
         disabled={!status?.configured}
         onClick={() =>

@@ -14,7 +14,7 @@ import type {
   SubjectSettings,
   ThinkingLevelMap,
 } from "@shared/types.js";
-import { ROLES, THINKING_LEVELS } from "@shared/types.js";
+import { MEDIUMS, ROLES, THINKING_LEVELS } from "@shared/types.js";
 import { DeepgramSettings } from "./DeepgramSettings.js";
 import { useBootstrap, useNotifications } from "./hooks.js";
 import { readStored, readStoredNumber, STORAGE_KEYS, writeStored } from "../storage.js";
@@ -206,11 +206,11 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
           </div>
 
           <div className="sidebar-section-head">
-            <span className="section-label">SESSIONS</span>
-            <label className="search-field"><span className="search-glyph" aria-hidden="true">⌕</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search…" aria-label="Search sessions" /></label>
+            <span className="section-label">SUBJECTS</span>
+            <label className="search-field"><span className="search-glyph" aria-hidden="true">⌕</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search…" aria-label="Search subjects and sessions" /></label>
           </div>
 
-          <SessionList rows={sessions} subjects={subjects} query={query} selectedSession={selectedSession} statusRevision={statusRevision} onSelectSession={openSession} onOpenSubject={openSubject} />
+          <SessionList rows={sessions} subjects={subjects} query={query} selectedSubject={view === "explorer" ? selectedSubject : null} selectedSession={selectedSession} statusRevision={statusRevision} onSelectSession={openSession} onOpenSubject={openSubject} />
 
           <div className="sidebar-footer">
             <button type="button" className={`nav-item ${view === "settings" ? "active" : ""}`} onClick={() => void leaveSession(() => { setSelectedSession(null); setView("settings"); setSettingsTab("appearance"); })} title="Settings"><span className="nav-glyph" aria-hidden="true">⚙</span><span>SETTINGS</span></button>
@@ -227,7 +227,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
       </div>
 
       <Toasts notifications={notifications} dismiss={dismiss} actions={leaving ? null : voiceActions}
-        openSettings={tab => void leaveSession(() => { setSelectedSession(null); setView("settings"); setSettingsTab(tab); })} />
+        openSettings={tab => { if (tab === "schemas" && selectedSubject) openSubject(selectedSubject); else void leaveSession(() => { setSelectedSession(null); setView("settings"); setSettingsTab(tab); }); }} />
     </div>
   </AnswerActionsContext.Provider></AnswerPreferencesContext.Provider>;
 }
@@ -260,30 +260,36 @@ function useSessions(subjects: readonly Subject[]): readonly SessionRow[] {
   return rows;
 }
 
-function SessionList({ rows, subjects, query, selectedSession, statusRevision, onSelectSession, onOpenSubject }: { rows: readonly SessionRow[]; subjects: readonly Subject[]; query: string; selectedSession: SessionSummary | null; statusRevision: number; onSelectSession: (session: SessionSummary) => void; onOpenSubject: (id: string) => void }) {
-  const visible = useMemo(
-    () => rows.filter((row) => matchesQuery(row, query)).sort(newestFirst),
-    [rows, query],
-  );
-
+function SessionList({ rows, subjects, query, selectedSubject, selectedSession, statusRevision, onSelectSession, onOpenSubject }: { rows: readonly SessionRow[]; subjects: readonly Subject[]; query: string; selectedSubject: string | null; selectedSession: SessionSummary | null; statusRevision: number; onSelectSession: (session: SessionSummary) => void; onOpenSubject: (id: string) => void }) {
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
+  const needle = query.trim().toLowerCase();
   return <div className="session-list">
-    {visible.length === 0
-      ? <div className="session-list-empty">{query.trim() ? "No sessions match." : subjects.length === 0 ? "No sessions yet." : <button type="button" className="link-button" onClick={() => subjects[0] && onOpenSubject(subjects[0].id)}>Open a subject to start a session.</button>}</div>
-      : visible.map((row) => <div key={row.session.id} className={`session-row ${selectedSession?.id === row.session.id ? "selected" : ""}`}>
-        <button type="button" className="session-entry" onClick={() => onSelectSession(row.session)}>
-          <span className="session-entry-name">{row.session.name}</span>
-          <span className="session-entry-meta">{formatDate(row.session.createdAt)} · {row.subjectName}</span>
-        </button>
-        {/*
-         * The status is a real CONTROL, not a coloured span (Gate 4, contract §10.1).
-         *
-         * It carries an accessible name and a tooltip in the user's language, and pressing it
-         * opens the session screen — which is where scope and the Start button live. A row action
-         * that started a run would be a second, unconfirmed path to spending money, so this one
-         * navigates instead.
-         */}
-        <ExplorerStatusAction session={row.session} revision={statusRevision} onOpen={() => onSelectSession(row.session)} />
-      </div>)}
+    {subjects.length === 0 && <div className="session-list-empty">No subjects yet.</div>}
+    {subjects.map(subject => {
+      const children = rows.filter(row => row.session.subjectId === subject.id && matchesQuery(row, query)).sort(newestFirst);
+      if (needle && !subject.name.toLowerCase().includes(needle) && !children.length) return null;
+      const expanded = Boolean(needle) || !collapsed.has(subject.id);
+      const selected = !selectedSession && selectedSubject === subject.id;
+      return <div className="subject-folder" key={subject.id}>
+        <div className={`subject-folder-row ${selected ? "selected" : ""}`}>
+          <button type="button" className="folder-toggle" aria-label={`${expanded ? "Collapse" : "Expand"} ${subject.name}`} aria-expanded={expanded}
+            onClick={() => setCollapsed(previous => { const next = new Set(previous); if (next.has(subject.id)) next.delete(subject.id); else next.add(subject.id); return next; })}>{expanded ? "▾" : "▸"}</button>
+          <button type="button" className="folder-name" aria-current={selected ? "page" : undefined} onClick={() => onOpenSubject(subject.id)}><span aria-hidden="true">▰</span>{subject.name}</button>
+          <button type="button" className="folder-toggle" title={`Settings for ${subject.name}`} aria-label={`Settings for ${subject.name}`} onClick={() => onOpenSubject(subject.id)}>⚙</button>
+        </div>
+        {expanded && <div className="subject-folder-children">
+          {children.length === 0 && <span className="session-list-empty">No sessions</span>}
+          {children.map(row => <div key={row.session.id} className={`session-row ${selectedSession?.id === row.session.id && selectedSession.subjectId === subject.id ? "selected" : ""}`}>
+            <button type="button" className="session-entry" onClick={() => onSelectSession(row.session)}>
+              <span className="session-entry-name">{row.session.name}</span>
+              <span className="session-entry-meta">{formatDate(row.session.createdAt)}</span>
+            </button>
+            <ExplorerStatusAction session={row.session} revision={statusRevision} onOpen={() => onSelectSession(row.session)} />
+          </div>)}
+        </div>}
+      </div>;
+    })}
+    {needle && subjects.length > 0 && !subjects.some(subject => subject.name.toLowerCase().includes(needle) || rows.some(row => row.session.subjectId === subject.id && matchesQuery(row, query))) && <div className="session-list-empty">No subjects or sessions match.</div>}
   </div>;
 }
 
@@ -386,8 +392,10 @@ function ExplorerContent({ subjects, selectedSubject, setSelectedSubject, select
   const subject = subjects.find((value) => value.id === selectedSubject) ?? null;
 
   useEffect(() => {
-    if (!selectedSubject) return;
-    void window.harness["session:list"]({ subjectId: selectedSubject }).then((result) => { if (result.ok) setSessions(result.value); });
+    let current = true;
+    setSessions([]);
+    if (selectedSubject) void window.harness["session:list"]({ subjectId: selectedSubject }).then((result) => { if (current && result.ok) setSessions(result.value); });
+    return () => { current = false; };
   }, [selectedSubject, subjects]);
 
   /**
@@ -434,6 +442,8 @@ function ExplorerContent({ subjects, selectedSubject, setSelectedSubject, select
   if (!subject) {
     return <div className="page">
       <header className="page-hero"><div className="section-label">SUBJECTS</div><h1>Subjects</h1><p>Pick a subject from the sidebar.</p></header>
+      <div className="page-actions"><button type="button" className="primary-button" onClick={() => setShowSubject(true)}>New subject</button></div>
+      {showSubject && <SubjectDialog close={() => setShowSubject(false)} onCreated={async () => { setShowSubject(false); await onSubjects(); }} />}
       <div className="card-list">{subjects.map((value) => <button type="button" className="card" key={value.id} onClick={() => setSelectedSubject(value.id)}><span className="card-title">{value.name}</span><span className="card-sub">{value.sessionCount} session{value.sessionCount === 1 ? "" : "s"}</span></button>)}</div>
     </div>;
   }
@@ -451,16 +461,62 @@ function ExplorerContent({ subjects, selectedSubject, setSelectedSubject, select
       <button type="button" className="danger-link" onClick={() => void deleteSubject()}>Delete subject</button>
     </div>
 
+    <div className="subject-layout">
     <section className="page-section">
       <div className="section-head"><h2>Sessions</h2><span className="section-note">question papers and answer schemes</span></div>
       {sessions.length === 0
         ? <div className="empty-block"><span className="empty-icon" aria-hidden="true">▤</span><strong>No sessions yet</strong><span>Import a question paper and answer scheme to create one.</span><button type="button" className="secondary-button" onClick={() => setShowSession(true)}>Import PDFs</button></div>
         : <div className="card-list">{sessions.map((session) => <button type="button" className="card" key={session.id} onClick={() => onOpenSession(session)}><span className="card-title">{session.name}</span><span className="card-sub">{formatDate(session.createdAt)} · {session.schemePdf ? "question + scheme ready" : "question paper only"}</span></button>)}</div>}
     </section>
+    <SubjectConfiguration key={subject.id} subject={subject} onSaved={onSubjects} />
+    </div>
 
     {showSession && <SessionDialog subjectId={subject.id} close={() => setShowSession(false)} onCreated={async () => { setShowSession(false); await onSubjects(); }} />}
     {showSubject && <SubjectDialog close={() => setShowSubject(false)} onCreated={async () => { setShowSubject(false); await onSubjects(); }} />}
   </div>;
+}
+
+/** Assignment is independent of the Markdown editor and preserves unrelated settings. */
+function SubjectConfiguration({ subject, onSaved }: { subject: Subject; onSaved: () => Promise<void> }) {
+  const [schemas, setSchemas] = useState<readonly SchemaRef[] | null>(null);
+  const [medium, setMedium] = useState(subject.settings.medium);
+  const [schemaId, setSchemaId] = useState(subject.settings.schemaId ?? "");
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState("");
+  useEffect(() => {
+    let active = true;
+    void window.harness["schema:list"](undefined).then(result => {
+      if (active) { if (result.ok) setSchemas(result.value); else setStatus("Could not load schemas."); }
+    });
+    return () => { active = false; };
+  }, []);
+  const dirty = medium !== subject.settings.medium || schemaId !== (subject.settings.schemaId ?? "");
+  const missing = Boolean(schemaId && schemas && !schemas.some(schema => schema.id === schemaId));
+  const save = async () => {
+    setBusy(true); setStatus("");
+    try {
+      const result = await window.harness["subject:updateSettings"]({ subjectId: subject.id, settings: { ...subject.settings, medium, schemaId: schemaId || null } });
+      if (!result.ok) { setStatus("Could not save subject settings."); return; }
+      await onSaved(); setStatus("Subject settings saved.");
+    } finally { setBusy(false); }
+  };
+  return <section className="panel subject-settings">
+    <form className="panel-body" onSubmit={event => { event.preventDefault(); void save(); }}>
+      <h2>Subject settings</h2>
+      <label className="field">Answer medium<select value={medium} disabled={busy} onChange={event => { const next = MEDIUMS.find(value => value === event.target.value); if (next) setMedium(next); setStatus(""); }}>
+        {MEDIUMS.map(value => <option key={value} value={value}>{value === "DLP" ? "DLP (English)" : value}</option>)}
+      </select></label>
+      <label className="field">Active schema<select value={schemaId} disabled={busy || !schemas} onChange={event => { setSchemaId(event.target.value); setStatus(""); }}>
+        <option value="">No schema selected</option>
+        {schemaId && (!schemas || missing) && <option value={schemaId}>{schemaId}{missing ? " (missing)" : ""}</option>}
+        {schemas?.map(schema => <option key={schema.id} value={schema.id}>{schema.displayName} · {schema.fileName}</option>)}
+      </select></label>
+      <p className="panel-note">Select the schema for this subject before recording. To edit its Markdown rules, use Settings → Schemas.</p>
+      {(!schemaId || missing) && <p className="field-note" role="status">Voice needs a valid schema for this subject.</p>}
+      <button type="submit" className="secondary-button" disabled={busy || !dirty || !schemas || missing}>Save subject settings</button>
+      {status && <span className="status-line" role="status">{status}</span>}
+    </form>
+  </section>;
 }
 
 /* -------------------------------------------------------------------- modals */

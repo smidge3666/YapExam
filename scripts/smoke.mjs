@@ -379,6 +379,15 @@ async function exercise(userData, cdpPort, fakePort, electron, trackSocket, spee
     input.value=${JSON.stringify(canary)}; input.form.requestSubmit(); return input.value==='';
   })()`);
   check('Deepgram password field clears synchronously on Save',cleared);
+  check('Deepgram credential input uses themed panel and text colors', await evaluate(`(() => {
+    const input = document.querySelector('.deepgram-settings input[type=password]');
+    const probe = document.createElement('div'); probe.style.backgroundColor = 'var(--panel)'; probe.style.color = 'var(--text)';
+    document.body.append(probe);
+    const actual = getComputedStyle(input), expected = getComputedStyle(probe);
+    const matches = actual.backgroundColor === expected.backgroundColor && actual.color === expected.color;
+    probe.remove(); return matches;
+  })()`));
+
   const stt=await evaluate(`window.harness['deepgram:status']()`);
   check('Deepgram status contains presence, no saved credential or default profile', stt.ok && stt.value.configured && stt.value.sttProfile===null && Object.keys(stt.value).sort().join(',')==='configured,storageAvailable,sttProfile,weakStorage');
   check('bootstrap no longer exposes local directory paths', !('schemasDir' in bootstrap.value) && !('userDataPath' in bootstrap.value));
@@ -458,6 +467,32 @@ async function exercise(userData, cdpPort, fakePort, electron, trackSocket, spee
     }
     throw Error("Timed out: " + label);
   };
+  // Owner's Phase 4 manual-testing blockers: empty folders must remain reachable,
+  // and selecting a real bundled schema must persist through the subject UI.
+  await poll(`[...document.querySelectorAll('.folder-name')].some(el => el.textContent.includes('Local folder'))`, 'empty subject folder');
+  await poll(`Boolean(document.querySelector('[aria-label="Collapse Biology (SPM)"]')?.closest('.subject-folder')?.querySelector('.session-entry'))`, 'subject session rows loaded');
+  const treeCheck = await evaluate(`(() => {
+    const name = [...document.querySelectorAll('.folder-name')].find(el => el.textContent.includes('Biology (SPM)'));
+    const folder = name.closest('.subject-folder'), toggle = folder.querySelector('[aria-expanded]');
+    const before = folder.querySelectorAll('.session-entry').length;
+    toggle.click();
+    return before > 0;
+  })()`);
+  await poll(`document.querySelector('[aria-label="Expand Biology (SPM)"]') !== null`, 'collapsed subject');
+  check('Subject folders show sessions and collapse without navigation', treeCheck && await evaluate(`!document.querySelector('[aria-label="Expand Biology (SPM)"]').closest('.subject-folder').querySelector('.session-entry')`));
+  await evaluate(`document.querySelector('[aria-label="Expand Biology (SPM)"]').click(); document.querySelector('[aria-label="Settings for Local folder"]').click();`);
+  await poll(`document.querySelector('.subject-settings select option[value="spm-science"]') !== null`, 'subject schema choices');
+  await evaluate(`(() => {
+    const [medium, schema] = document.querySelectorAll('.subject-settings select');
+    medium.value = 'DLP'; medium.dispatchEvent(new Event('change', { bubbles: true }));
+    schema.value = 'spm-science'; schema.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  await poll(`!document.querySelector('.subject-settings button[type=submit]')?.disabled`, 'subject settings save available');
+  await evaluate(`document.querySelector('.subject-settings button[type=submit]').click()`);
+  await poll(`document.querySelector('.subject-settings .status-line')?.textContent === 'Subject settings saved.'`, 'subject settings saved');
+  const configuredSubject = await evaluate(`window.harness['subject:list']().then(r => r.value.find(s => s.name === 'Local folder'))`);
+  check('Subject settings save the chosen schema and medium', configuredSubject?.settings?.schemaId === 'spm-science' && configuredSubject?.settings?.medium === 'DLP');
+
   const before = speech.takes;
   await poll(`Boolean(document.querySelector(".question-paper-page")) || (() => {
     const name = [...document.querySelectorAll(".session-entry-name")].find(el => el.textContent === "Offline Voice Paper");
