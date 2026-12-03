@@ -20,7 +20,7 @@ Amend the spec before dependent code (rule 19).
 | [Phase 4 decisions](handoff/decisions.md) | Owner decisions §§47–54; closure, no agent live authorization |
 | [Phase 4 verification](handoff/phase4-verification.md) | Historical offline 4d evidence at `27fc8a0`; Linux only |
 | [Original Phase 4 plan](handoff/phase4-original-plan.md) | Retained for provenance; superseded where the simplified plan differs |
-| [Phase 5 plan](phase5-plan.md) | Owner-approved structured chat binding; 5a/5b/5c owner-approved; offline 5d authorized, stop before live verification |
+| [Phase 5 plan](phase5-plan.md) | Owner-approved structured chat binding; 5a/5b/5c owner-approved; offline 5d PASS, awaiting owner review before live verification |
 
 ## 2. Record — evidence from a finished gate
 
