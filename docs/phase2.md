@@ -1,19 +1,28 @@
-# Phase 1–2 validation and recovery
+# Phase 2 — PDF viewer and question/scheme shell
 
-Use this with the [desktop foundations guide](architecture.md). The results below are historical baselines, not new runs or approval of Gate 4. The [master spec](../master-spec.md) records package and product decisions; the [Gate 4 handoff](handoff/gate-4-handoff.md) adds the overlay checks.
+**Status: complete and owner-approved, 2026-12-03.** The owner explicitly closed
+the pending manual gate in chat. This is an approval decision, not a new measurement
+or a claim that previously unverified hardware/platform checks passed.
 
-## Pi Durable recovery
+## Delivered
 
-`@earendil-works/pi-durable`, `@earendil-works/chord` and `@earendil-works/pi-ai` are exact-pinned at **1.5.2**. Chord must resolve once; two copies can disagree on `Context` identity. The pinned Chord peer constraint also requires React 19.3.0. See spec §§4A.1–7 for verified package findings; future voice/grading work should use §§4A.3–3b rather than assuming an installed voice extension or a `Judge::evaluate` API.
+PDF.js 6.5.438 virtualized question viewer, lazy independent scheme viewer, fixed-slot
+Range transport, local worker/cMaps/fonts/WASM, bounded canvas pool and cancellation,
+independent scrolling, persisted scheme width and viewer margins, and session/subject
+deletion after PDF reader teardown. See the [current architecture](architecture.md#pdf-viewer)
+and [master spec](../master-spec.md) for current contracts.
 
-```sh
-npm ls @earendil-works/chord
-node scripts/spike-gate.mjs
-```
+## Subsequent regression evidence
 
-The Phase 1 spike committed a marker, killed the writer with `SIGKILL` (no graceful close), and matched the marker after reopening SQLite in a fresh process. The exercise passed both in Node and inside Electron 45.3.2 main. This is **process-crash** evidence, not a power-loss guarantee (WAL, `synchronous=NORMAL`) or an exactly-once guarantee for external calls.
-
-Before upgrading, run the spike and rehearse app reopen on disposable data with a subject, session PDF copies and provider configuration. Verify they survive, then repeat with the candidate pins and check the dependency tree again. Rehearse recovery of actual in-flight tasks and committed documents for the deployed feature; Phase 3's analysis kill/resume evidence is in the [Gate 3c report](handoff/gate-3c-report.md). Keep a backup and migrate forward only: do not run an older build on upgraded `userData`. Update this record and spec §4A when upgrading.
+- Phase 3 fixed the zero-width paper layout and stale measurement selectors
+  at `bdf4f7b` / `f9543ca`. The Phase 2 suite gained a shell-reachability check (18 rather than 17).
+- Clean-build asset staging was corrected in the build command during Phase 3; the old
+  14/17 first-clean-build result below remains historical.
+- Phase 4d recorded 18/18 Phase 2 checks and three dual 40-page teardown cycles on Linux Mint
+  22.3 x86_64. See [Phase 4 verification](handoff/phase4-verification.md). No new tests
+  were run as part of the owner's approval.
+- Software-rendering frame p95, the historic real-use RSS spike, modest hardware and
+  Windows file locking remain recorded limitations, not open approval gates.
 
 ## Automated desktop and viewer checks
 
@@ -55,16 +64,15 @@ Add `--scheme-fixture fixtures/40-text.pdf` to exercise two independent viewers.
 - **Real-use ten-pass software RSS:** peaks by pass (MiB): 378.8, 389.3, 397.9, 380.0, 383.9, 383.2, 395.2, 390.6, **646.6**. The pass-10 spike is deferred/open. This separate run had 56.7 ms frame p95 and zero stale paints.
 - **Teardown:** The recorded 20-cycle exercise returned worker targets from 1 to 0 on close, with no orphan wrappers/canvases and end-of-run RSS back to baseline. The two-viewer check saw 1 → 2 → 1 workers as the scheme opened and closed. The script includes a 20-cycle loop; for overlay regression, verify real mounts and closes and capture counts per cycle rather than treating loop count alone as proof.
 
-**Still open:** Software frame p95 exceeds the 33 ms target under synthetic throttle; real modest hardware and Windows handle locking are unverified. There is **no memory target**. On real hardware, check first-page load, mixed-size pages, scroll and zoom anchoring, narrow/wide layout, both viewers and independent scrolling, persisted scheme width and margins, repeated teardown, and missing/corrupt/password-protected PDFs. Delete only disposable session copies when checking Windows locking.
+**Historical limitations (not approval blockers):** Software frame p95 exceeds the 33 ms target under synthetic throttle; real modest hardware and Windows handle locking are unverified. There is **no memory target**. On real hardware, check first-page load, mixed-size pages, scroll and zoom anchoring, narrow/wide layout, both viewers and independent scrolling, persisted scheme width and margins, repeated teardown, and missing/corrupt/password-protected PDFs. Delete only disposable session copies when checking Windows locking.
 
 ## Original evidence in Git
 
-The full pre-consolidation documents remain at `af1e8b6`. For example:
+The complete pre-consolidation documentation is preserved at commit `1031994903c5073b8502234bffcc65a1556c7fe6`.
+Recover the previous combined validation document with
+`git show 1031994903c5073b8502234bffcc65a1556c7fe6:docs/foundation-validation.md`.
+Earlier pre-consolidation foundation documents remain at `af1e8b6`.
 
-```sh
-git show af1e8b6:docs/pi-durable-recovery.md
-git show af1e8b6:docs/phase2-report.md
-git show af1e8b6:docs/phase2-viewer-measurements.md
-```
-
-That snapshot also contains the former `architecture.md`, `session-model.md`, `model-providers.md`, `pdf-viewer.md` and `rubric-schema.md` under `docs/`. References to their old names in historical gate reports and the verbatim Phase 3 brief refer to those versions.
+Original Phase 2 documents at `af1e8b6`: `docs/phase2-report.md`,
+`docs/phase2-viewer-measurements.md`, and `docs/pdf-viewer.md`.
+Use `git show af1e8b6:<path>` to retrieve an original.

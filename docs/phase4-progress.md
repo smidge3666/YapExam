@@ -59,3 +59,7 @@ Baseline: `a82c36f`. 4a implementation: `5429d7e`. [Active simplified plan](phas
 - Built Electron, one isolated persistent profile, two paper sessions, six launches. Four witnessed SIGKILLs: mid-capture, held Formatter HTTP, immediately before SQLite COMMIT and immediately after COMMIT but before IPC ACK. All four reopened with exact committed state and zero automatic mic, speech, Formatter or Vision activity. An explicit retry of the lost ACK did not add a receipt or revision.
 - Native `SQLITE_FULL`, malformed schema/route/prompt, HTTP 401/429/503 on both local services, missing tags, typed-only persistence, F2 persistence, default-off Debug, late replies across Switch/Delete, and three dual 40-page teardown cycles passed. Startup no longer writes the absolute profile path to `main.log`.
 - `npm test` **473/473** (45 files); typecheck and build **PASS**; smoke **58/58**; Phase 2 **18/18**; 4d **43/43**. No package changes or leftover test profiles. Linux only; live speech accuracy, hardware and Windows/macOS remain unverified. **0/5 live subparts attempted.**
+
+## Documentation housekeeping (2026-12-03)
+
+Owner approved Phase 2 and requested consolidation of completed phases into [Phase 1](phase1.md), [Phase 2](phase2.md) and [Phase 3](phase3.md). This does not change the Phase 4d offline result, pending owner review or live authorization. No runtime changes.

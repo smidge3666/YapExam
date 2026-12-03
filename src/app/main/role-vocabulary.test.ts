@@ -10,7 +10,7 @@ import { trackTempDir } from "./test-support/temp-dirs.js";
 
 /**
  * The role vocabulary is three, and a file written under the old four-role
- * vocabulary must still load (owner decision [`decisions.md`](../../../docs/handoff/decisions.md) §32).
+ * vocabulary must still load (owner decision [`phase3.md`](../../../docs/phase3.md) §32).
  *
  * v4.18 removed `checker`: grading rests on the grader role alone. The removal is
  * a *vocabulary* change, not a migration. A student's `<userData>/settings.json`

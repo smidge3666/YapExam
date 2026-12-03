@@ -1,6 +1,8 @@
 # SPM Harness — Master Spec Sheet
 
-**Version:** 5.12 · **Status:** Phase 3 closed (Gate 5 owner-approved; Steps 6–7 complete). Phase 4c and 4c.5 approved; 4d offline passed on Linux Mint 22.3 x86_64, awaiting owner review. Live check not authorized. Gate 4 remains approved at its original commit; Phase 2 awaits its owner manual gate. · **Audience:** Coding agents + human owner
+**Version:** 5.13 · **Status:** Phase 3 closed (Gate 5 owner-approved; Steps 6–7 complete). Phase 4c and 4c.5 approved; 4d offline passed on Linux Mint 22.3 x86_64, awaiting owner review. Live check not authorized. Gate 4 remains approved at its original commit; Phases 1 and 2 complete; Phase 2 owner-approved (2026-12-03). · **Audience:** Coding agents + human owner
+
+**Changelog vs 5.12:** Owner approved the Phase 2 PDF viewer and closed its manual gate on 2026-12-03. Consolidate Phases 1–3 into one document per phase; preserve original reports in Git and retain historical measurement limitations. No runtime changes or Phase 4 approval.
 
 **Changelog vs 5.11:** Authorize only the Phase 4d offline gate. Verify the built app with fake audio, loopback services and isolated profiles; prove the SQLite commit/ACK boundary and zero replay. Keep absolute profile paths out of startup logs. No live services, hardware microphone access or later-phase work.
 
@@ -47,7 +49,7 @@ not single-document stress; real-paper accuracy still has to be measured on both
 Recovery uses the built app with a local counting endpoint, and a fresh independent reviewer audits
 before the owner decides. Also corrects the Gate 4 record: `session:removePdf` **did** ship
 (see §4A.28 note); `session:sha256` did not. No app behavior, time limits or paid-test
-authorization changed. See §23, `docs/handoff/decisions.md` §34 and `docs/phase3-contract.md` §7.1.
+authorization changed. See §23, `docs/phase3.md` §34 and `docs/phase3.md` §7.1.
 **Changelog vs 4.18 (Gate 4 — session screen, explorer status, question overlay):** Records §4A.28
 before the code that depends on it. The session screen, the explorer's status action and the question
 overlay are built from **committed evidence only**, with **zero paid app-model calls**. Three seams
@@ -69,7 +71,7 @@ agent log, the post-grading panel or the acceptance criteria. §15 (Checker) is 
 is replaced by a one-grader rule; §20's routing table drops to three roles and the four-role
 vocabulary becomes three; §23 Phase 5 loses the Checker Task. Rationale, the rejected
 alternatives and what replaces the checker's safety function are recorded in owner decision
-§32 of `docs/handoff/decisions.md`. The role vocabulary (`checker` in `ROLES`) and the parked
+§32 of `docs/phase3.md`. The role vocabulary (`checker` in `ROLES`) and the parked
 `diagram_policy.placeholder_behaviour` wording are updated in the same change so no document
 still describes a worker that will never exist. Historical gate reports and past model-retest
 records keep their original wording (§4A is evidence, not current behaviour).
@@ -86,10 +88,10 @@ per-subject schema dropdown; `schema:read`/`schema:write`/`schema:delete` are ad
 format is narrowed to what code reads: only `schema_id`, `display_name` and
 `sections[].id`/`heading_pattern` remain in frontmatter, and the bundled schemas are rewritten as
 **human-readable English documentation** (§6). Unread schema keys are removed rather than left
-misleading. Owner decisions: `docs/handoff/decisions.md` §31.
+misleading. Owner decisions: `docs/phase3.md` §31.
 
 **Changelog vs 2.0:** Desktop shell changed from Tauri to Electron; Pi Durable adopted as the durable execution base; orchestrator reframed as a Pi Durable Harness configuration; voice path aligned to `pi-listen` (Deepgram); grading aligned to Pi's native Judge API; explicit pinning policy for the experimental Pi Durable API.
-**Changelog vs 3.0:** §4A added — package facts verified against `@earendil-works/pi-durable@1.5.2` during the Phase 1 spike, with every spec/package conflict recorded and the spec amended to match. Affected: §4 (storage + grading rows), §8 (Electron import note), §14 (Judge API), §20 (secret storage), §22 (rules 6 and 18). Recovery evidence is now consolidated in [Phase 1–2 validation](docs/foundation-validation.md#pi-durable-recovery).
+**Changelog vs 3.0:** §4A added — package facts verified against `@earendil-works/pi-durable@1.5.2` during the Phase 1 spike, with every spec/package conflict recorded and the spec amended to match. Affected: §4 (storage + grading rows), §8 (Electron import note), §14 (Judge API), §20 (secret storage), §22 (rules 6 and 18). Recovery evidence is now consolidated in [Phase 2 validation](docs/phase1.md#pi-durable-recovery).
 **Changelog vs 3.1:** Phase 1 shell revised to a pure file explorer. Subjects/sessions are writable local folders without providers; Providers moved behind the sidebar Settings gear; product name changed to SPM Harness; decorative gradient removed in favor of editable appearance tokens. Settings now keeps one persistent navigation bar for Appearance, Providers, and Models; Team is not included. Thinking configuration is model-specific, with reported or custom modes.
 **Changelog vs 3.2:** Custom subject model selections use dropdowns (provider-discovered model ID plus thinking level), and universal roles now expose a separate thinking-level dropdown.
 **Changelog vs 3.3:** Phase 2 pins `pdfjs-dist@6.5.438` and records its core-API signatures in §4A.8; records the session-scoped `question://` HTTP Range transport and exact CSP additions in §4A.9; implements and measures the virtualized question-paper viewer. Automated gate passed except the documented software-rendering frame-p95 target; human hardware review remains.
@@ -103,7 +105,7 @@ to the contract: (a) a scheme page with marks but **zero bold/underline anchors*
 visible non-blocking flag; (b) an **empty or null HTTP-200 model result** is a page
 failure, never a success. Both are normative and are reflected in contract §5
 (structured-output validation) and §16 (error taxonomy). Evidence:
-`docs/handoff/decisions.md` §§18–19, `docs/phase3-contract.md` §§5/16.
+`docs/phase3.md` §§18–19, `docs/phase3.md` §§5/16.
 
 **Changelog vs 4.8 (Gate 3b-i decisions):** Three owner decisions recorded before the
 code that depends on them (rule 19), and one earlier permission withdrawn.
@@ -111,7 +113,7 @@ code that depends on them (rule 19), and one earlier permission withdrawn.
 analysis" is withdrawn for Phase 3:** scheme analysis now extracts its own printed
 evidence from the page alone, and both sources are preserved separately for a later
 local comparison. §4A.20 records the amendment and §21 of
-`docs/handoff/decisions.md` holds the decision text. Also recorded: the public schema
+`docs/phase3.md` holds the decision text. Also recorded: the public schema
 parser boundary is the contract §15 result union (a typed throw stays internal), and
 the paid Sejarah diagnostic is deferred, so the vision build gate runs at **0 paid
 model calls** against a local fake endpoint. No product behaviour outside Phase 3
@@ -131,7 +133,7 @@ proven mismatch is **suspicious plus an explicit partial-coverage flag and warni
 totals compare **only like-for-like** scopes and choice rules, otherwise **not comparable**;
 `maximum: null` is **absence, not a mismatch**; section-tag disagreement is **per-unit drift** and
 never changes pairing; out-of-range pages are excluded entirely. Contract §16c/§16c-bis/§16d and
-`decisions.md` §29 amended in the same commit. No limit, dependency, IPC, CSP or model change.
+`phase3.md` §29 amended in the same commit. No limit, dependency, IPC, CSP or model change.
 **0 paid model calls.**
 
 **Changelog vs 4.13 (Gate 3b-ii round 6):** Records §4A.25 before the code that depends on
@@ -205,7 +207,7 @@ Document declares all four semantics fields. Installed `pi-durable@1.5.2`
 scope, so of the app's four Documents only the conversation-scoped `RunState`
 declares them; `PageAnalysis`, `AnalysisManifest` and `QuestionUnit` are forbidden
 from doing so. `scope` and `checkpointWhen` remain mandatory everywhere. Owner
-decision approving the Gate 3a agent-log design is `docs/handoff/decisions.md` §20.
+decision approving the Gate 3a agent-log design is `docs/phase3.md` §20.
 No product behaviour changes in this entry; it corrects a false generalisation
 before the code that depends on it was written (rule 19).
 
@@ -224,8 +226,8 @@ warning** (§4A.19), a **3 000 000 B per-page image cap** with one fallback re-r
 staleness** (PDF replaced/removed or page-range change; schema edits re-run the host
 normaliser locally with no model call; prompt edits are shown per page via `promptHash`),
 per-slot page ranges with **K1 unsupported**, and the YAML dependency `yaml@2.8.1` (ISC).
-Evidence: `docs/phase3-contract.md`, `docs/handoff/decisions.md` §15b,
-`docs/handoff/gate-2-report.md`.
+Evidence: `docs/phase3.md`, `docs/phase3.md` §15b,
+`docs/phase3.md`.
 
 **Changelog vs 4.4 (Gate 1 pass + handoff decisions):** Gate 1 passes. Normative additions:
 both analysis paths normalise into one shape, with PDF-native ID-only structure normalised by a
@@ -236,7 +238,7 @@ renderer-side instance one page at a time, never the visible viewer's canvases; 
 is Phase 3 scope; redaction is never weakened — colliding payload fields are renamed.
 §4A.3 corrected: `pi-ai@1.5.2` ships `classify()`, the missing "equivalent"; §4A.3b records
 `pi-listen@1.0.3` on the registry with its API still unverified. Nothing is built on either.
-Owner decisions of record: `docs/handoff/decisions.md`.
+Owner decisions of record: `docs/phase3.md`.
 
 **Changelog vs 4.3 (owner Gate 1 closure clarification):** Exclude duplicated
 response-only labels beside writing lines from question-box geometry when the
@@ -260,7 +262,7 @@ for initial creation only. Local session creation remains available without a pr
 initialization must remain visibly pending/blocked until prerequisites are satisfied.
 No default model or silent fallback is introduced. Bold-anchor preservation must work
 before advancing beyond Gate 1. LearnHarness at `~/Projects/Learn` is an owner-approved
-source reference; see `docs/learnharness-reference.md` for provenance and license constraints.
+source reference; see `docs/phase3.md` for provenance and license constraints.
 
 **Changelog vs 4.0 (Phase 3 owner clarification):** Section headings and section counts are
 paper-specific, never hardcoded or assumed universal. Papers without section headings are supported
@@ -359,12 +361,12 @@ Users are assumed to be on **budget laptops** — the app must remain responsive
 ## 4A. Verified Package Facts & Spec Conflicts
 
 Verified package facts in this section take precedence over assumptions about a package API. See
-[Phase 1–2 validation](docs/foundation-validation.md#pi-durable-recovery) for the recovery evidence.
+[Phase 2 validation](docs/phase1.md#pi-durable-recovery) for the recovery evidence.
 
 The v4.x Phase 3 gate entries below record their original decisions and measurements. Where they
 describe native/routed extraction, mixed coordinate frames, orphan/geometry machinery, or the
 v4.x Gate 5 campaign and acceptance rules, those portions are **historical only**. The active v5.0
-contract is §§7, 9–10 and 23 and [the Phase 3 contract](docs/phase3-contract.md). The lifecycle and
+contract is §§7, 9–10 and 23 and [the Phase 3 contract](docs/phase3.md#phase-3-runtime-contract). The lifecycle and
 recovery safeguards in §§4A.29–31 and verified-estimate gating in §4A.35 still apply; any
 campaign-specific references in those entries remain historical.
 
@@ -468,7 +470,7 @@ So the accurate rule is:
 `RunState` is conversation-scoped (`history: "latest"`, `fork: "initial"`). Page results,
 the analysis manifest and any persisted gradable-unit projection are session-scoped; they
 must never declare those fields. The historical compile proof (including `TS2769` for the
-invalid session declaration) is linked from [Phase 3 contract §1](docs/phase3-contract.md#1-pi-durable-152).
+invalid session declaration) is linked from [Phase 3 contract §1](docs/phase3.md#1-pi-durable-152).
 
 ### 4A.5 The Electron import problem is CommonJS-only
 
@@ -539,7 +541,7 @@ pass that can release pages earlier than either observer.
 measurement; it is not a pass/fail threshold and must not be reintroduced as one. All numbers below
 are renderer RSS on this Linux host, with worker count reported separately, measured on
 `fixtures/40-scan.pdf` under synthetic 4× CDP CPU throttling. Full data and reproduction steps:
-[Phase 1–2 validation](docs/foundation-validation.md#pdf-viewer-regression-baseline).
+[Phase 2 validation](docs/phase2.md#pdf-viewer-regression-baseline).
 
 **The two numbers are not interchangeable and are never merged into one "peak".**
 
@@ -609,8 +611,8 @@ subsequently resolved — typed mark roles (§4A.17 / handoff §3) and the owner
 J/K decision (v4.4) — and Gate 1 passed. The original measurements are retained
 below because they are evidence, not because they are current constraints.
 
-Evidence: `docs/phase3-closure-probe.md`; editable probe prompt archived at
-`docs/phase3-closure-prompt.md`, not installed as an application role. No Harness
+Evidence: `docs/phase3.md`; editable probe prompt archived at
+`docs/phase3.md`, not installed as an application role. No Harness
 or Phase 3 application features built. Audited scheme bold spans and parent
 roman grouping pass on the samples, and native structure associates all 71
 nonempty items exactly once with criterion/total marks separate. Image-path
@@ -655,7 +657,7 @@ returned small thinking fields. Gate 2 must surface unknown/unsupported mapping.
 > against `asai/gpt-6.1-sol` at `high`; the current result and its acceptance table
 > are in **§4A.18**. The output contract that resolved these limitations is
 > **§4A.17**; the typed-marks and J/K geometry decisions are in
-> [`docs/handoff/decisions.md`](docs/handoff/decisions.md) §0, §3 and §11.
+> [`docs/phase3.md`](docs/phase3.md#phase-3-owner-decisions) §0, §3 and §11.
 >
 > What this section still legitimately documents: the measured per-model failure
 > modes (empty HTTP-200 responses, roughly 120 s non-streaming 502s, PDF.js
@@ -668,7 +670,7 @@ preserved before advancing beyond Gate 1; throughput or nonempty output alone is
 not a pass.
 
 **Historical verdict (superseded):** Gate 1 had not passed at the time of writing.
-Evidence: `docs/phase3-probe-report.md`. No Harness or
+Evidence: `docs/phase3.md`. No Harness or
 Phase 3 application features were built. Discovery's image modality does not
 establish actual image delivery: 10 of 18 streaming image responses from the
 configured endpoint/model returned empty output with confidence zero and traces
@@ -698,7 +700,7 @@ inferred. Earlier reports retain historical results under the earlier criteria.
 
 ### 4A.17 Phase 3 output contract, heading matching, and rasterisation ownership
 
-Owner decisions of record: `docs/handoff/decisions.md` §1–§4.
+Owner decisions of record: `docs/phase3.md` §1–§4.
 
 | Question | Decision |
 |---|---|
@@ -715,8 +717,8 @@ not to this section.
 
 ### 4A.18 Gate 1 result — PASS
 
-Gate 1 is **passed** on the tested samples. Evidence: `docs/phase3-progress.md`,
-`docs/handoff/decisions.md` §0, and the gitignored probe artefacts under
+Gate 1 is **passed** on the tested samples. Evidence: `docs/phase3.md`,
+`docs/phase3.md` §0, and the gitignored probe artefacts under
 `tmp/probe/` (raw SSE, content, metrics, annotated PNGs).
 
 | Criterion | Result |
@@ -739,8 +741,8 @@ behaviour on samples*; §5 of the Phase 3 brief is the measurement gate.
 
 ### 4A.19 Gate 2 contract decisions that amend this spec
 
-Recorded before implementation (rule 19). Full contract: `docs/phase3-contract.md`;
-owner decisions: `docs/handoff/decisions.md` §15b.
+Recorded before implementation (rule 19). Full contract: `docs/phase3.md`;
+owner decisions: `docs/phase3.md` §15b.
 
 | Spec clause | Was | Now | Why |
 |---|---|---|---|
@@ -766,7 +768,7 @@ than declaring impossible fields.
 ### 4A.20 Gate 3b-i decisions: independent scheme extraction, parser boundary, no paid calls
 
 Recorded **before** the code that depends on them (rule 19). Decision text:
-`docs/handoff/decisions.md` §21. Contract sections amended in the same commit:
+`docs/phase3.md` §21. Contract sections amended in the same commit:
 §5 (validation), §6 (config), §15 (parser boundary), §16 (taxonomy), new §16h
 (independent extraction) and §16i (no-paid-call build seam).
 
@@ -789,7 +791,7 @@ Recorded **before** the code that depends on it (rule 19). Contract sections ame
 same commit: §2.1 (page-height provenance and the box frame), §3.1/§3.3 (two wire shapes,
 one normaliser), §4.1 (routing and the `showText` measurement), §5 (structure-reply
 validation), §16j (structure-call independence), §16k (re-tagging without a model), §16l
-(native marks are observations, never facts). Owner decisions of record: `decisions.md`
+(native marks are observations, never facts). Owner decisions of record: `phase3.md`
 §§1–4, 9, 12–13, 15b.3, 15b.7, 19.1 (cited, not restated as new decisions).
 
 | Clause | Was | Now | Evidence |
@@ -798,7 +800,7 @@ validation), §16j (structure-call independence), §16k (re-tagging without a mo
 | §2.1 `PageAnalysis.blocks[].box` | Documented as normalised 0–1, "converted once, in the shared host normaliser, before storage — the stored value is already points" | **Stored boxes are PDF points at scale 1, top-left origin, page-relative** (the frame Phase 2's viewer uses). Digital boxes are unioned from source item rectangles. Vision (0–1) boxes stay in the 0–1 space they were reported in until Gate 4's overlay converts them against the page size it actually rendered — the conversion needs that size, which the page path does not measure | The two sentences contradicted each other and neither matched the code (vision boxes were stored 0–1). A pixel space would break on the two page sizes this paper uses: measured **544.32×849.16** and **595.32×953.92 pt** in one digital document |
 | New: `PageAnalysis.pageHeightPt` | — | **Added.** A PDF-point box is meaningless without its page height, and the page record is the only durable place it can live | Same measurement: two heights in one document, so a default height would be wrong for 1+ pages |
 | §6 `digitalTextRunMin` | 20, justified by `showText` counts (digital 72–290, scanned 0–2) | **Unchanged (20), and the run counter is fixed.** The renderer counted `OPS.showText`/`showSpacedText` only, but PDF.js groups content into `constructPath` (`stroke`/`fill*`) operators: a scanned page whose only text is a watermark reports **0–2 runs** by any measure, while a digital line reports **one `showText` per line**. Measured with the same counter on all four supplied papers: every page of the three scanned files is **0–2**; the digital scheme is **72–290** and stays **29 of 29** digital after the fix | pbk. The alternative (`constructPath` sub-ops like `endPath`/`eoFill`) would be counting paths, not text, and the threshold's justification is a *text* run |
-| New: structure-call independence (§16j) | Only the **vision** call's input shape excluded cross-slot material | The **structure** call is equally independent, and additionally excludes **this page's own extracted marks**. It organises the page's own items; it is never told a mark value | A structure model that can read a mark value can copy it into a "maximum", which is exactly the failure `decisions.md` §21.2 exists to prevent |
+| New: structure-call independence (§16j) | Only the **vision** call's input shape excluded cross-slot material | The **structure** call is equally independent, and additionally excludes **this page's own extracted marks**. It organises the page's own items; it is never told a mark value | A structure model that can read a mark value can copy it into a "maximum", which is exactly the failure `phase3.md` §21.2 exists to prevent |
 | New: re-tagging (§16k) | §10.2 said a schema edit re-runs "the host normaliser locally on committed pages, no model call" | **Named as a separate, idempotent function** (`retag`) over stored page text and source items. It rewrites only derived fields, never an observation | Owner decision §15b.7 already required this; the step that builds the normaliser is where it has to exist |
 | New: native marks (§16l) | "Extract and classify, never invent" (decisions §9) | On a digital page the app records **what the file prints** — the item's text, whether its font is bold, whether a ruled line sits under it — as *observations*. It does **not** decide that a number is a criterion mark or a maximum | The design brief forbids "mark assignment" from PDF data; a font is evidence of formatting, not of role |
 | Underline | `<u>` marked as an open requirement, unbuilt on both paths | **BUILT for the digital path only**, from two operator classes with a declared evidence kind. The vision path still has no `<u>` of its own | Measured on the digital scheme: 130 ruled-line/text overlaps; a line whose width is within **0.85–1.20×** the run it sits under isolates **13 candidates**, each a genuine bilingual body underline (visually confirmed on pages 6, 10 and 21). Stroke-drawn rules: **4 in the whole document, 1** matching a run. Everything else is table-cell shading |
@@ -815,7 +817,7 @@ Recorded **before** the code that depends on it (rule 19). Four corrections to w
 commit: §4.1 (the measurement pass), §6 (`nativeMarkUnits`), §9.4 (the inspection
 channels and their counts), §13 (a stored box's frame), §16k (product re-tag),
 §16l (mark labels are read, not failed). Owner decisions cited, not restated:
-`decisions.md` §1, §3, §9, §15b.7, §19.2.
+`phase3.md` §1, §3, §9, §15b.7, §19.2.
 
 | Clause | Was | Now | Why |
 |---|---|---|---|
@@ -850,7 +852,7 @@ Recorded **before** the code that depends on it (rule 19). Two narrow correction
 by a reviewer negative control. Contract sections amended in the same commit: §9.4 (the open
 failure is a measurement failure), §16j (how a printed mark's value is read), §16l (unchanged
 boundary, restated for the new reading rule). Owner decisions cited, not restated:
-`decisions.md` §1, §3, §9, §19.2.
+`phase3.md` §1, §3, §9, §19.2.
 
 | Clause | Was | Now | Why |
 |---|---|---|---|
@@ -860,7 +862,7 @@ boundary, restated for the new reading rule). Owner decisions cited, not restate
 **Unchanged, deliberately.** The readable forms (`[2 markah]`, `2 marks`, `[10 marks]`, `(1)`,
 `2 markah`, `7`) still read, at the same values, in **one** call. The 60 s timeout, the
 3 000 000 B image cap, the `zero_anchor_scheme` / `empty_model_result` guardrails and every
-owner decision in `decisions.md` §3 stand exactly as recorded. This entry narrows what counts
+owner decision in `phase3.md` §3 stand exactly as recorded. This entry narrows what counts
 as a *readable* quantity; it does not change the rule that an unreadable one must fail.
 
 **What this entry does NOT claim.** No paid call, no provider contact, no built-app rerun.
@@ -875,7 +877,7 @@ landed during a **vision** call, so it is not a digital in-flight kill test.
 Recorded **before** the code that depends on it (rule 19). One correction, found by a reviewer
 negative control on three forms an **assigned** printed maximum can take. Contract sections
 amended in the same commit: §16j (the value rule), §16l (the observation boundary, restated).
-Owner decisions cited, not restated: `decisions.md` §1, §3, §9.
+Owner decisions cited, not restated: `phase3.md` §1, §3, §9.
 
 | Clause | Was | Now | Why |
 |---|---|---|---|
@@ -898,7 +900,7 @@ gap remain **unverified**, exactly as §4A.23 recorded them.
 
 Recorded **before** the code that depends on it (rule 19). One **invariant**, not another
 format rule. Contract sections amended in the same commit: §16j (the assignment invariant),
-§16l (the observation boundary). Owner decisions cited, not restated: `decisions.md` §1, §3, §9.
+§16l (the observation boundary). Owner decisions cited, not restated: `phase3.md` §1, §3, §9.
 
 | Clause | Was | Now | Why |
 |---|---|---|---|
@@ -920,7 +922,7 @@ gap remain **unverified**, exactly as §4A.23 recorded them.
 ### 4A.26 Gate 3c: pairing precedence, partial coverage, and totals that are not comparable
 
 Recorded **before** the code that depends on it (rule 19). Owner decisions of record:
-`decisions.md` §29, given directly in answer to the Gate 3c truth table. Contract sections
+`phase3.md` §29, given directly in answer to the Gate 3c truth table. Contract sections
 amended in the same commit: §16c (pairing), §16c-bis (new: printed-total comparison), §16d
 (drift).
 
@@ -957,7 +959,7 @@ evidence is deterministic fixtures plus the committed page records.
 
 ### 4A.27 Gate 3c Round 2: preserve evidence without certifying ambiguity
 
-Owner decisions of record: `docs/handoff/decisions.md` §30. A question block whose parent cannot
+Owner decisions of record: `docs/phase3.md` §30. A question block whose parent cannot
 be established stays individually addressable with its verbatim identifier, page and mark
 provenance. It is flagged as unresolved and cannot certify pairing or imply an absent counterpart.
 An independently established mismatch between resolved question identities is still reportable.
@@ -975,7 +977,7 @@ or an unproven set of children.
 Recorded **before** the code that depends on it (rule 19). Contract sections amended in the same
 commit: §9.6 (the estimate channel and the recounted surface), §10.1 ("Analyze again" reconciled
 with `analysis:start`'s own run identity), §12 (the retracted "already points" sentence, and what an
-overlay layer may contain). Owner decisions of record: [`decisions.md`](docs/handoff/decisions.md)
+overlay layer may contain). Owner decisions of record: [`phase3.md`](docs/phase3.md#phase-3-owner-decisions)
 §33. Sub-rules: **4A.28.1** the frame, **4A.28.2** the estimate, **4A.28.3** "Analyze again",
 **4A.28.4** confirmation flow.
 
@@ -1006,7 +1008,7 @@ this host, split into GPU and software and into forced-cleanup and real-use, wit
 
 ### 4A.29 Gate 5 corrective requirement: await slot release before unlink
 
-The [offline checkpoint](docs/handoff/gate-5-offline-report.md) observed the copied question and
+The [offline checkpoint](docs/phase3.md#archive-gate-5-offline-report) observed the copied question and
 scheme files disappearing while their worker targets were still live. Owner authorized the
 focused correction and continuation of offline Gate 5, not live-provider requests. A frame/DOM
 unmount is not a teardown acknowledgement. With the installed PDF.js 6.5.438,
@@ -1268,7 +1270,9 @@ Phase 4 uses the same session Harness for an optional Formatter Task and an expl
       generic-keyword.md    ← fallback for any rubric-based exam
   /docs
     architecture.md           ← desktop, sessions, providers, schemas, viewer
-    foundation-validation.md  ← recovery rehearsal and viewer regression baseline
+    phase1.md                 ← foundation and recovery rehearsal
+    phase2.md                 ← approved viewer and regression baseline
+    phase3.md                 ← Unified Vision contract, decisions and evidence
   /src
     /app                    ← Electron main + renderer
     /durable                ← Pi Durable Harness configuration
@@ -1466,7 +1470,7 @@ interface GradableUnit {
   `unitId`; neither slot sees the other's evidence during extraction. Keep both
   marks on a disagreement, never overwrite one with the other, and surface drift
   non-blockingly. Do not infer a missing counterpart from incomplete coverage.
-  Incomplete selected coverage (including an empty slot) always yields `unknown`. With complete coverage any unit drift, including section drift, yields `suspicious`; otherwise `paired`. Details: [Phase 3 contract §16](docs/phase3-contract.md#16-pairing-drift-and-errors).
+  Incomplete selected coverage (including an empty slot) always yields `unknown`. With complete coverage any unit drift, including section drift, yields `suspicious`; otherwise `paired`. Details: [Phase 3 contract §16](docs/phase3.md#16-pairing-drift-and-errors).
 - **One click region per question fragment:** draw each fragment on its `pageKey`,
   including continuations. They all select the same unit and do not duplicate its
   marks. Scheme-only units have no question regions. Indicate any unit drift with
@@ -1568,7 +1572,7 @@ ERROR       ←── (any Task can settle as error; notification raised)
 ```
 
 **One grading pass, no second model.** Grading relies on the **grader role alone** (v4.18, owner
-decision [`decisions.md`](docs/handoff/decisions.md) §32). There is no `CHECK` phase, no audit pass
+decision [`phase3.md`](docs/phase3.md#phase-3-owner-decisions) §32). There is no `CHECK` phase, no audit pass
 over the grader's output, and no `REOPEN_GRADE` loop in which a second model sends work back. The
 safety function a checker would have served — catching an invented rubric clause, a penalty on an
 unlimited section, or a semantic-only match graded as exact — is carried by the grader's own
@@ -1631,7 +1635,7 @@ contiguous by design.
 
 The checker was a second model that audited the grader and could send a sub-part back for a new
 Grading Task. It is **removed from the architecture**: grading rests on the grader role alone
-(v4.18, owner decision [`decisions.md`](docs/handoff/decisions.md) §32). Rejected alternatives,
+(v4.18, owner decision [`phase3.md`](docs/phase3.md#phase-3-owner-decisions) §32). Rejected alternatives,
 including the mandatory different-provider-family rule that used to sit in §22.15, and what
 replaces the checker's safety function are recorded in that decision entry. No `agents/checker.md`
 file exists, no `checker` role exists in the routing vocabulary, and no `CHECK` task phase runs
@@ -1845,7 +1849,7 @@ local UI preferences and do not affect grading or schema behavior.
 16. **Keep the Electron boundary intact.** `sandbox: true`, `contextIsolation: true`, `nodeIntegration: false`. Filesystem paths and secrets never reach the renderer or `agent-log.jsonl`. Use validated IDs and the fixed-slot PDF protocol; redact at write time.
 17. **Do not infer exactly-once external effects from Pi Durable's durability guarantee.** Use idempotency keys where a write must not duplicate.
 18. **Verify a primitive exists before building on it.** The grading primitive exists as `classify()` in `pi-ai@1.5.2` (§4A.3); neither verified Pi voice extension offers a standalone streaming API (§4A.3b–c). Confirm the package, its version, and its API — and pin it — before writing code that depends on it. Never stub a primitive to make a phase look complete.
-19. **Record spec/package conflicts in §4A, not in chat.** If measurement contradicts the spec, amend the spec first, then build. [Phase 1–2 validation](docs/foundation-validation.md) links the original evidence.
+19. **Record spec/package conflicts in §4A, not in chat.** If measurement contradicts the spec, amend the spec first, then build. [Phase 2 validation](docs/phase2.md#pdf-viewer-regression-baseline) links the original evidence.
 20. **The workspace shell is a file explorer.** Do not put Providers or other settings sections in the explorer navigation. Put them behind the sidebar gear icon.
 21. **Subjects are local folders.** Subject and session CRUD must not be blocked by missing providers. Providers are required only when a model-backed task is invoked.
 22. **Use the SPM Harness name.** Do not show "SPM Grader" or unnecessary product subtitles, phase labels, or workspace status copy in the primary shell.
@@ -1860,11 +1864,11 @@ Human review gates between phases.
 **Phase 1 — Electron shell + file explorer + provider setup.**
 Electron app skeleton (main + renderer), left panel (Subject → Session), subject settings, session creation with two PDFs. Provider configuration screen (base URL + API key + test connection + model discovery). Pi Durable dependency pinned and dynamically loaded in the main process.
 *Deliverable:* create a subject, add a provider, see its models listed.
-*Gate before Phase 2:* the [Pi Durable recovery spike](docs/foundation-validation.md#pi-durable-recovery) must pass (`node scripts/spike-gate.mjs`), and §4A must reflect the installed packages. Both are satisfied as of 3.1.
+*Gate before Phase 2:* the [Pi Durable recovery spike](docs/phase1.md#pi-durable-recovery) must pass (`node scripts/spike-gate.mjs`), and §4A must reflect the installed packages. Both are satisfied as of 3.1.
 
 **Phase 2 — PDF viewer and question/scheme shell.**
 PDF.js 6.5.438 virtualized question-paper viewer, lazy independent marking-scheme viewer, fixed-slot `question://` Range protocol, IntersectionObserver, canvas release, cancellation, local worker/cMaps/fonts/wasm, persisted scheme width, persisted 0–300px viewer margin (default 48px), dynamic shell sizing, and independently scrolling PDFs.
-*Deliverable:* question and scheme PDFs open from explicit session slots with bounded canvas memory. **Phase 2 gate measured:** Gate 1 worker/assets/Range proof, 40-page measurements, deletion/error integration checks, and 10-pass memory evidence are documented in [Phase 1–2 validation](docs/foundation-validation.md#pdf-viewer-regression-baseline); software-rendering p95 remains open for owner hardware review. Status: awaiting owner manual gate.
+*Deliverable:* question and scheme PDFs open from explicit session slots with bounded canvas memory. **Phase 2 gate measured and owner-approved:** Gate 1 worker/assets/Range proof, 40-page measurements, deletion/error integration checks, and 10-pass memory evidence are documented in [Phase 2 validation](docs/phase2.md#pdf-viewer-regression-baseline); software-rendering p95 and untested hardware/platforms remain historical verification limitations. Status: complete and owner-approved on 2026-12-03; no new measurements claimed.
 
 **Phase 3 — Pi Durable Harness + Vision Task + section tagging.**
 Open one main-owned Harness per session. Sequential Vision Tasks analyze the selected pages of
@@ -1892,7 +1896,7 @@ remains blocked at its original build. Gates 1–4 and earlier reports remain hi
 The v5.0 architecture is implemented. The v5.3 slice verifies the target marks/joins, recovery
 and teardown, but not positive live anchor recall. The owner explicitly signed off on Gate 5
 on that record; approval is not a claim that the open measurement passed. See the
-[sign-off](docs/handoff/gate-5-v5-report.md#owner-sign-off) and [progress](docs/phase3-progress.md).
+[sign-off](docs/phase3.md#owner-sign-off) and [progress](docs/phase3.md#phase-3-close-out).
 
 **Phase 4 — Answer loop + notifications.**
 Typing, or mic capture → main-owned Deepgram streaming adapter (§4A.3b) → transcript, then optional Normalize → Send. Spoken language warning bar (orange / red) driven by schema policy. Notification system wired in for STT and API errors.
@@ -1938,4 +1942,4 @@ Crash recovery rehearsal (kill mid-grading, confirm resume), key encryption, ded
 
 ---
 
-**End of spec.** This document is the input to the build. If a decision turns out wrong mid-build, edit this file *first*, then re-run the affected phase — not the other way around. **Any rule that a user might reasonably want to change for STPM, A-Levels, or a university course belongs in a `.md` file, not in the spec and not in code.** The pinned Pi Durable version and recovery rehearsal notes belong in [Phase 1–2 validation](docs/foundation-validation.md#pi-durable-recovery) and must be updated before any upgrade.
+**End of spec.** This document is the input to the build. If a decision turns out wrong mid-build, edit this file *first*, then re-run the affected phase — not the other way around. **Any rule that a user might reasonably want to change for STPM, A-Levels, or a university course belongs in a `.md` file, not in the spec and not in code.** The pinned Pi Durable version and recovery rehearsal notes belong in [Phase 2 validation](docs/phase1.md#pi-durable-recovery) and must be updated before any upgrade.

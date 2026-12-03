@@ -79,7 +79,7 @@
    Update the progress file, write the gate report, and report directly to the owner.
 
    Gate 5 has no separate reviewer session. Its required independent reviews use
-   managed reviewer artifacts, as recorded in `docs/handoff/decisions.md` §44.
+   managed reviewer artifacts, as recorded in `docs/phase3.md` §44.
    Link the reports on disk; do not send or retry an Intercom pointer to `review`.
    Preserve the distinction between independent review and the owner's final verdict.
 
