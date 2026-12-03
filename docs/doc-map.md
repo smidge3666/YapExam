@@ -21,6 +21,7 @@ Amend the spec before dependent code (rule 19).
 | [Phase 4 verification](handoff/phase4-verification.md) | Historical offline 4d evidence at `27fc8a0`; Linux only |
 | [Original Phase 4 plan](handoff/phase4-original-plan.md) | Retained for provenance; superseded where the simplified plan differs |
 | [Phase 5 plan](phase5-plan.md) | Closed and owner-approved 2026-12-03; all offline gates PASS; live grading verification not established |
+| [Phase 6 plan](phase6-plan.md) | Closed and owner-approved 2026-12-03; both gates and appearance extension offline PASS |
 
 ## 2. Record — evidence from a finished gate
 

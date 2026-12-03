@@ -1,6 +1,16 @@
 # SPM Harness — Master Spec Sheet
 
-**Version:** 5.21 · **Status:** Phase 3 closed (Gate 5 owner-approved; Steps 6–7 complete). Phase 4 closed and owner-approved (2026-12-03); offline regression and owner-reported live Deepgram tests passed. Phase 5 closed and owner-approved (2026-12-03); all offline gates passed; live grading verification not established. Gate 4 remains approved at its original commit; Phases 1 and 2 complete; Phase 2 owner-approved (2026-12-03). · **Audience:** Coding agents + human owner
+**Version:** 5.26 · **Status:** Phase 6 closed and owner-approved (2026-12-03); both gates and appearance extension offline PASS. Phase 3 closed (Gate 5 owner-approved; Steps 6–7 complete). Phase 4 closed and owner-approved (2026-12-03); offline regression and owner-reported live Deepgram tests passed. Phase 5 closed and owner-approved (2026-12-03); all offline gates passed; live grading verification not established. Gate 4 remains approved at its original commit; Phases 1 and 2 complete; Phase 2 owner-approved (2026-12-03). · **Audience:** Coding agents + human owner
+
+**Changelog vs 5.25:** Owner approves Gate 6b and the appearance extension and directs Phase 6 closure and commit. Preserve offline verification evidence and limits; no new live calls or Phase 7 implementation authorized.
+
+**Changelog vs 5.24:** Owner requests customizable question-box border and fill colors before approving Phase 6. Settings → Appearance provides independent color and opacity per result state, a preview and reset controls. Device-local renderer preferences; defaults preserve grade distinctions. No grading behavior changes or new calls.
+
+**Changelog vs 5.23:** Owner approves 6a and authorizes 6b: saved-revision score, keyword hits/misses and verified model answer or localized fallback. Review reads saved results only; no new live calls, main runtime, preload, IPC or dependency changes.
+
+**Changelog vs 5.22:** Owner approves the revised Phase 6 plan. Show saved marks on every question fragment in 6a; defer Answer Panel feedback to 6b. No new grading calls.
+
+**Changelog vs 5.21:** Owner narrows Phase 6 Answer Panel feedback to score, keyword hits/misses and the scheme model answer. Confidence stays in the agent log, not beside the score. No change to grading, answer editing or gate authorization.
 
 **Changelog vs 5.20:** Owner approves Phase 5 and directs closure. Preserve the recorded offline gate evidence and measurement limits; no live grading result is asserted and no new provider calls or Phase 6 implementation are authorized.
 
@@ -1619,7 +1629,7 @@ structured output and by deterministic host validation of it, not by a second op
 - Do **not** apply a length penalty to a section the schema marks as unlimited.
 - If a unit references a diagram, attach its linked original bitmap before the sole call; otherwise leave it ungraded.
 - Return, per sub-part: marks awarded / total, keyword hits (list), keyword misses (list), confidence, evidence spans, and **which section policy was applied**.
-- **Confidence is a model estimate, not calibrated accuracy** — surface it alongside the score, especially for high-stakes feedback.
+- **Confidence is a model estimate, not calibrated accuracy** — label it as an estimate in the agent log (§18); do not show it in the Answer Panel.
 
 **Model note:** needs rubric discipline, not raw intelligence. The structured completion is stateless and tool-free, so the grader model is invoked through the host's provider binding, not through a general agent loop.
 
@@ -1678,14 +1688,14 @@ are validated file stems, so an edit can never escape the schema directory.
 
 **Same infinite-scroll question paper view**, with results overlay:
 
-- Each sub-part box coloured **green** (full marks), **yellow** (partial), **red** (zero).
-- Click a box → expand panel showing:
-  - Marks awarded / total.
-  - Student's normalized answer.
-  - Keyword hits (green) and misses (red), with scheme's exact expected term.
-  - Labelled grader-estimated confidence.
-  - Model answer derived from the scheme.
-  - The section policy that was applied (e.g., "no length limit — Bahagian B").
+- Each fragment of a subpart shows the current committed score and an EN/MS text label: by default **green** (full marks), **yellow** (partial marks), **red** (zero marks). Without a printed maximum, omit the denominator and keep a positive score neutral by default. Missing, failed and outdated grades have no score or grade badge.
+- Settings → Appearance allows independent border and fill colors and opacities for full, partial, zero, unknown-maximum and ungraded boxes; a preview and per-state/all reset controls are provided. Persist locally, independent of app theme presets. Selection, focus, drift indicators and grade labels remain distinct; custom colors never change marks.
+- Typing or normalizing an unsent draft leaves the saved mark alone. A successful revised Send clears it on all fragments; reopening reads the current revision without starting grading.
+- Click a box → expand the Answer Panel. Its grading feedback shows only:
+  - Marks awarded / total (marks alone if the total is unknown).
+  - Keyword hits (green) and misses (red), labelled and showing the scheme’s exact expected terms.
+  - The scheme’s model answer, or “No model answer provided” if none is identifiable.
+- The existing answer editor stays available; the feedback does not repeat the student's answer or display confidence or section policy.
 
 **No question-to-scheme alignment or synchronization.** The two viewers scroll independently; the scheme panel is lazy-mounted and independently resizable.
 
@@ -1907,7 +1917,7 @@ The Grader consumes the committed, optionally formatted student answer and `Grad
 *Deliverable:* a fully answered paper produces per-sub-part scores with labelled grader-estimated confidence, keyword evidence and section-policy evidence in the grade Document; safe metadata in the log.
 
 **Phase 6 — Post-grading overlay.**
-The scheme side viewer moved to Phase 2 in v3.5. Phase 6 adds only the post-grading green/yellow/red box overlays and expandable detail; it does not rebuild the viewer.
+The scheme side viewer moved to Phase 2 in v3.5. Phase 6 adds post-grading box overlays, saved-grade detail and independent overlay appearance controls; it does not rebuild the viewer. [Phase 6 plan and closeout](docs/phase6-plan.md): closed and owner-approved on 2026-12-03 after offline acceptance; no real-paper end-to-end or live-model verification is asserted.
 *Deliverable:* full end-to-end flow on a real trial paper.
 
 **Phase 7 — Schema polish + non-SPM support.**
