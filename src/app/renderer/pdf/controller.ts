@@ -43,11 +43,19 @@ export interface ViewerCallbacks {
   readonly onCurrentPage: (page: number) => void;
   /** A fragment was activated (click or Enter/Space). Select its unit, never an answer input. */
   readonly onOverlaySelect?: (unitId: string) => void;
+  readonly onFeedback?: (feedback: FeedbackTarget | null) => void;
 }
 
 /**
  * A normalized question fragment and its display text.
  */
+export interface FeedbackTarget {
+  readonly kind: "grade" | "saved";
+  readonly unitId: string;
+  readonly revision: number;
+  readonly host: HTMLDivElement;
+}
+
 export interface ViewOverlayBox {
   readonly id: string;
   readonly unitId: string;
@@ -57,6 +65,11 @@ export interface ViewOverlayBox {
   readonly section: string;
   readonly warning: string | null;
   readonly mark: OverlayMark | null;
+  readonly gradeRevision?: number;
+  readonly feedbackLabel?: string;
+  readonly savedRevision?: number;
+  readonly savedLabel?: string;
+  readonly savedButtonText?: string;
 }
 
 interface PageRecord {
@@ -110,6 +123,7 @@ export class PdfViewerController {
   readonly #overlayData = new Map<number, readonly ViewOverlayBox[]>();
   /** All fragments of the selected unit highlight together. */
   #selectedUnitId: string | null = null;
+  #feedback: { kind: FeedbackTarget["kind"]; page: number; button: HTMLButtonElement; host: HTMLDivElement } | null = null;
   #enterObserver: IntersectionObserver | null = null;
   #exitObserver: IntersectionObserver | null = null;
   #resizeObserver: ResizeObserver | null = null;
@@ -259,6 +273,9 @@ export class PdfViewerController {
   setOverlay(pageNumber: number, boxes: readonly ViewOverlayBox[]): void {
     const record = this.#pages.get(pageNumber);
     if (!record) return;
+    // Polling can return the same evidence while a different unit is being graded.
+    // Preserve the anchor and keyboard focus when the visible projection is unchanged.
+    if (JSON.stringify(this.#overlayData.get(pageNumber) ?? []) === JSON.stringify(boxes)) return;
     if (boxes.length) this.#overlayData.set(pageNumber, boxes);
     else this.#overlayData.delete(pageNumber);
     this.#drawOverlay(record);
@@ -266,6 +283,7 @@ export class PdfViewerController {
 
   /** Drop every box on every page (a run switch, a stale analysis, or teardown). */
   clearOverlay(): void {
+    this.#closeFeedback();
     this.#overlayData.clear();
     this.#selectedUnitId = null;
     for (const record of this.#pages.values()) this.#drawOverlay(record);
@@ -274,11 +292,16 @@ export class PdfViewerController {
   /** Highlight all fragments of a unit without changing geometry. */
   setSelectedUnit(unitId: string | null): void {
     if (this.#selectedUnitId === unitId) return;
+    this.#closeFeedback();
     this.#selectedUnitId = unitId;
     // Only the attribute changes: no re-layout, so a keyboard user does not lose their place.
     for (const record of this.#pages.values()) {
       for (const node of record.overlayLayer.querySelectorAll<HTMLElement>(".pdf-overlay-box")) {
-        node.setAttribute("aria-pressed", node.dataset.unitId === unitId ? "true" : "false");
+        const selected = node.dataset.unitId === unitId;
+        node.setAttribute("aria-pressed", String(selected));
+        for (const button of node.parentElement?.querySelectorAll<HTMLButtonElement>(".pdf-overlay-disclosure") ?? []) {
+          button.hidden = !selected;
+        }
       }
     }
   }
@@ -290,11 +313,13 @@ export class PdfViewerController {
    * invalidates a render, so a box arriving cannot cause the page under it to repaint.
    */
   #drawOverlay(record: PageRecord): void {
+    if (this.#feedback?.page === record.pageNumber) this.#closeFeedback();
     const layer = record.overlayLayer;
     // A page with no data draws nothing — the layer is emptied rather than hidden, so a later
     // draw cannot stack on top of a stale child list.
     const active = document.activeElement;
     const focusedId = active instanceof HTMLElement && layer.contains(active) ? active.dataset.boxId : null;
+    const focusedKind = active instanceof HTMLElement ? active.dataset.disclosureKind : undefined;
     let restoreFocus: HTMLElement | undefined;
     layer.replaceChildren();
     const boxes = this.#overlayData.get(record.pageNumber);
@@ -303,7 +328,9 @@ export class PdfViewerController {
     const list = document.createElement("ol");
     list.className = "pdf-overlay-boxes";
     for (const item of boxes) {
-      const entry = document.createElement("li");
+      const fragment = document.createElement("li");
+      fragment.className = "pdf-overlay-fragment";
+      const entry = document.createElement("div");
       entry.className = "pdf-overlay-box";
       entry.dataset.boxId = item.id;
       entry.dataset.unitId = item.unitId;
@@ -337,10 +364,100 @@ export class PdfViewerController {
       entry.style.top = `${y * record.viewportHeight}px`;
       entry.style.width = `${width * record.viewportWidth}px`;
       entry.style.height = `${height * record.viewportHeight}px`;
-      list.append(entry);
+      fragment.append(entry);
+      const addDisclosure = (kind: FeedbackTarget["kind"], revision: number, label: string, text: string) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = `pdf-overlay-disclosure pdf-overlay-${kind === "grade" ? "score" : "saved"}-control`;
+        button.dataset.boxId = item.id;
+        button.dataset.disclosureKind = kind;
+        button.hidden = item.unitId !== this.#selectedUnitId;
+        button.style.left = kind === "grade" ? entry.style.left : `${(x + width) * record.viewportWidth}px`;
+        button.style.top = entry.style.top;
+        button.textContent = text;
+        button.setAttribute("aria-label", label);
+        button.setAttribute("aria-expanded", "false");
+        button.addEventListener("click", () => this.#toggleFeedback(record, item.unitId, button, kind, revision, label));
+        fragment.append(button);
+        if (focusedKind === kind && item.id === focusedId && !button.hidden) restoreFocus = button;
+      };
+      if (item.mark && item.gradeRevision !== undefined && item.feedbackLabel) {
+        addDisclosure("grade", item.gradeRevision, item.feedbackLabel, item.mark.label.split(" · ")[0]!);
+      }
+      if (item.savedRevision !== undefined && item.savedLabel && item.savedButtonText) {
+        entry.dataset.saved = "true";
+        addDisclosure("saved", item.savedRevision, item.savedLabel, item.savedButtonText);
+      }
+      list.append(fragment);
     }
     layer.append(list);
     restoreFocus?.focus({ preventScroll: true });
+  }
+
+  #toggleFeedback(record: PageRecord, unitId: string, button: HTMLButtonElement, kind: FeedbackTarget["kind"], revision: number, label: string): void {
+    if (this.#feedback?.button === button) { this.#closeFeedback(); return; }
+    this.#closeFeedback();
+    if (unitId !== this.#selectedUnitId || button.hidden) return;
+    const host = document.createElement("div");
+    host.className = `pdf-feedback pdf-${kind === "grade" ? "grade-feedback" : "saved-answer"}`;
+    host.id = `pdf-${kind === "grade" ? "grade-feedback" : "saved-answer"}`;
+    host.setAttribute("role", "region");
+    host.setAttribute("aria-label", label);
+    this.#container.append(host);
+    this.#feedback = { kind, page: record.pageNumber, button, host };
+    button.setAttribute("aria-expanded", "true");
+    button.setAttribute("aria-controls", host.id);
+    if (!this.#positionFeedback()) return;
+    document.addEventListener("pointerdown", this.#outsideFeedback, true);
+    document.addEventListener("keydown", this.#feedbackKey, true);
+    this.#callbacks.onFeedback?.({ kind, unitId, revision, host });
+  }
+
+  #outsideFeedback = (event: PointerEvent): void => {
+    const feedback = this.#feedback;
+    if (feedback && event.target instanceof Node && !feedback.host.contains(event.target) && !feedback.button.contains(event.target)) this.#closeFeedback();
+  };
+
+  #feedbackKey = (event: KeyboardEvent): void => {
+    if (event.key !== "Escape" || !this.#feedback) return;
+    event.preventDefault();
+    event.stopPropagation();
+    this.#closeFeedback(true);
+  };
+
+  #closeFeedback(restoreFocus = false): void {
+    const feedback = this.#feedback;
+    if (!feedback) return;
+    this.#feedback = null;
+    document.removeEventListener("pointerdown", this.#outsideFeedback, true);
+    document.removeEventListener("keydown", this.#feedbackKey, true);
+    feedback.button.setAttribute("aria-expanded", "false");
+    feedback.button.removeAttribute("aria-controls");
+    feedback.host.remove();
+    this.#callbacks.onFeedback?.(null);
+    if (restoreFocus && feedback.button.isConnected) feedback.button.focus({ preventScroll: true });
+  }
+
+  #positionFeedback(): boolean {
+    const feedback = this.#feedback;
+    if (!feedback) return false;
+    const anchor = feedback.button.getBoundingClientRect();
+    const pane = this.#scroll.getBoundingClientRect();
+    if (anchor.bottom <= pane.top || anchor.top >= pane.bottom || anchor.right <= pane.left || anchor.left >= pane.right) {
+      this.#closeFeedback();
+      return false;
+    }
+    const gap = 8;
+    const width = Math.max(0, Math.min(320, pane.width - 2 * gap));
+    const below = pane.bottom - anchor.bottom - gap;
+    const above = anchor.top - pane.top - gap;
+    const useBelow = below >= Math.min(260, above);
+    feedback.host.style.width = `${width}px`;
+    feedback.host.style.left = `${Math.max(pane.left + gap, Math.min(feedback.kind === "saved" ? anchor.right - width : anchor.left, pane.right - width - gap))}px`;
+    feedback.host.style.maxHeight = `${Math.max(0, useBelow ? below : above)}px`;
+    feedback.host.style.top = useBelow ? `${anchor.bottom + gap}px` : "auto";
+    feedback.host.style.bottom = useBelow ? "auto" : `${window.innerHeight - anchor.top + gap}px`;
+    return true;
   }
 
   #installObservers(): void {
@@ -675,6 +792,7 @@ export class PdfViewerController {
   }
 
   #release(record: PageRecord): void {
+    if (this.#feedback?.page === record.pageNumber) this.#closeFeedback();
     this.#cancelPending(record);
     this.#freeCanvas(record.canvas);
     record.canvas = null;
@@ -690,6 +808,7 @@ export class PdfViewerController {
   }
 
   onScroll(): void {
+    this.#positionFeedback();
     if (this.#programmaticScrollDepth > 0) return;
     if (this.#idleCleanupTimer) clearTimeout(this.#idleCleanupTimer);
     this.#idleCleanupTimer = setTimeout(() => {
@@ -767,6 +886,7 @@ export class PdfViewerController {
   dispose(): Promise<void> {
     if (this.#disposePromise) return this.#disposePromise;
     this.#disposed = true;
+    this.#closeFeedback();
     this.#generation += 1;
     this.#queue.length = 0;
     if (this.#resizeTimer) clearTimeout(this.#resizeTimer);

@@ -33,7 +33,7 @@
 
   --sidebar-width: 300px;
   --viewer-margin: 8px;
-  --chrome-height: 54px;
+  --chrome-height: 44px;
 }
 
 * { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: #3a3a3a transparent; }
@@ -57,27 +57,28 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 
 .window-chrome {
   flex: none;
-  height: var(--chrome-height, 54px);
+  height: var(--chrome-height, 44px);
   display: flex;
   align-items: center;
   padding: 0 18px 0 12px;
   background: var(--app-bg);
-  border-bottom: 1px solid var(--line);
   -webkit-app-region: drag;
   user-select: none;
 }
 .window-chrome-row { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; height: 100%; }
 
-/* Brand sits in the reference's logo position: top of the sidebar column,
-   ordinary white text. The bar above it is the drag region only. */
+/* Brand lives in the sidebar; the stable toggle is outside the divider. */
+.sidebar-header { display: flex; align-items: center; gap: 8px; height: var(--chrome-height); flex: none; -webkit-app-region: drag; user-select: none; }
 .brand-button {
-  display: flex; align-items: center; gap: 11px;
-  max-width: var(--sidebar-width);
-  border: 0; background: transparent; padding: 0 6px;
-  color: #ffffff; font-size: 16px; font-weight: 700; letter-spacing: -.01em;
+  display: flex; align-items: center; gap: 6px;
+  min-width: 0;
+  border: 0; background: transparent; padding: 0;
+  color: var(--text); font-size: 15px; font-weight: 700; letter-spacing: -.01em;
   white-space: nowrap; -webkit-app-region: no-drag;
 }
-.brand-button .brand-mark { display: flex; align-items: center; justify-content: center; width: 40px; height: 32px; }
+.brand-button .brand-mark { display: flex; align-items: center; justify-content: center; flex: none; width: 34px; height: 28px; }
+.brand-name { overflow: hidden; text-overflow: ellipsis; }
+.window-control.sidebar-toggle { flex: none; width: 30px; height: 30px; border-color: transparent; -webkit-app-region: no-drag; }
 
 .window-controls { display: flex; align-items: center; gap: 8px; margin-left: auto; -webkit-app-region: no-drag; }
 .window-control {
@@ -89,23 +90,20 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .window-control.close:hover { color: var(--danger); border-color: #5a3a3a; }
 .window-control:focus-visible, button:focus-visible, select:focus-visible, input:focus-visible { outline: 1px solid #6f6f6f; outline-offset: 2px; }
 
-.app-shell { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--sidebar-width) minmax(0, 1fr); }
-/*
- * The collapsed rail removes the sidebar from layout entirely. The grid must then
- * become ONE column: keeping `0 minmax(0, 1fr)` left the main column to be
- * auto-placed into the first (0px) track, so the paper rendered at zero width
- * and nothing was visible. A zero-width track is not the same as a hidden pane.
- */
-.app-frame.rail-collapsed .app-shell { grid-template-columns: minmax(0, 1fr); }
-.app-frame.rail-collapsed .sidebar { display: none; }
+.app-shell { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--sidebar-width) minmax(0, 1fr); transition: grid-template-columns 220ms cubic-bezier(.2,.7,.25,1); }
+.app-frame.rail-collapsed .app-shell { grid-template-columns: 0px minmax(0, 1fr); }
+.sidebar-clip { grid-column: 1; position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+.sidebar-clip::after { content: ""; position: absolute; inset: 0 0 0 auto; width: 1px; background: var(--line); pointer-events: none; }
+.app-shell .main-column { grid-column: 2; }
+@media (prefers-reduced-motion: reduce) { .app-shell { transition: none; } }
 
 /* ----------------------------------------------------------------- sidebar */
 
 .sidebar {
   display: flex; flex-direction: column; min-height: 0;
+  width: var(--sidebar-width); height: 100%;
   background: var(--app-bg);
-  border-right: 1px solid var(--line);
-  padding: 16px 20px 14px;
+  padding: 0 16px 14px;
   gap: 14px;
 }
 
@@ -158,7 +156,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .session-entry-name { font-size: 16px; font-weight: 600; color: #ececec; line-height: 1.25; }
 .session-entry-meta { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; color: #8d8d8d; }
 
-.sidebar-footer { border-top: 1px solid var(--line); padding-top: 10px; }
+.sidebar-footer { padding-top: 4px; }
 
 /* --------------------------------------------------------------- main area */
 
@@ -431,6 +429,18 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .answer-saved .answer-grade{margin-top:6px}
 .session-side-panel{display:flex;flex-direction:column;gap:8px;min-width:0;min-height:0;overflow:auto}
 .session-side-panel .analysis-panel{overflow:visible;max-height:none;flex-shrink:0}
+.session-side-tabs{display:flex;gap:3px;background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:3px;flex:none}
+.session-side-tabs button{flex:1;min-width:0;padding:8px 6px;border:0;border-radius:6px;background:transparent;color:var(--muted);font:inherit;cursor:pointer}
+.session-side-tabs button[aria-selected="true"]{background:var(--raised);color:var(--text);box-shadow:0 1px 3px #0003;font-weight:600}
+.session-side-tabs button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.session-tab-panel{min-width:0;flex:none}
+.session-tab-panel[hidden]{display:none}
+.session-tab-panel .grading-controls{border-radius:9px;padding:12px}
+.session-tab-panel .grading-controls .answer-actions{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
+.session-tab-panel .grading-controls .answer-actions button{grid-column:1/-1;width:100%;margin:0}
+.pdf-composer-island{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);width:min(640px,calc(100% - 36px));max-height:calc(100% - 56px);z-index:6;overflow:auto;border-radius:24px;box-shadow:0 12px 36px #0008;scrollbar-width:thin}
+.pdf-composer-island .answer-panel{max-height:min(42vh,320px);overflow:auto}
+.question-pane .pdf-page-stack{padding-bottom:max(24px,var(--composer-clearance,24px))}
 .agent-log-panel{border:1px solid var(--line);border-radius:6px;padding:10px 12px;background:var(--panel);font-size:12px;flex-shrink:0}
 .agent-log-toggle{cursor:pointer;font-weight:600}
 .agent-log-toggle:focus-visible{outline:2px solid var(--accent,#9a9a9a);outline-offset:3px}
@@ -529,7 +539,11 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .subject-folder-children .session-entry { padding: 9px 6px; }
 .subject-folder-children .session-entry-name { font-size: 13px; }
 .subject-folder-children .session-list-empty { display: block; padding: 6px; }
-.subject-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(240px, .8fr); gap: 16px; align-items: start; }
+.subject-title-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.subject-settings-toggle { width: 34px; height: 34px; flex: none; }
+.subject-settings-toggle[aria-expanded="true"] { background: var(--raised); color: var(--text); }
+.subject-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
+.subject-layout.configuration-open { grid-template-columns: minmax(0, 1fr) minmax(240px, .8fr); }
 .subject-settings, .deepgram-settings { background: var(--app-bg); border-color: var(--line); min-width: 0; }
 .deepgram-settings { padding: 16px 20px; display: flex; flex-direction: column; align-items: flex-start; gap: 12px; margin: 0; }
 .deepgram-settings legend { color: var(--text); font-weight: 600; }
@@ -541,7 +555,7 @@ input:not([type="checkbox"]):not([type="range"]):not([type="color"]), select, te
 input:not([type="checkbox"]):not([type="range"]):not([type="color"]):not(.search-field input), select, textarea { background-color: var(--panel); border-color: var(--line); }
 select option { background: var(--panel); color: var(--text); }
 input::placeholder, textarea::placeholder { color: var(--muted); }
-@media (max-width: 1100px) { .subject-layout { grid-template-columns: 1fr; } }
+@media (max-width: 1100px) { .subject-layout.configuration-open { grid-template-columns: 1fr; } }
 
 .answer-discard { padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
 .answer-discard p { margin: 0 0 8px; }

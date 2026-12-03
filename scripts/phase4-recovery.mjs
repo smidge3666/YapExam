@@ -127,7 +127,7 @@ export async function recoveryChecks(ctx) {
     await ctx.boot();
     await ctx.openAnswer(A);
     const answer = (await ctx.value("answer:get", A)).answer;
-    const visible = await ctx.evaluate(`document.querySelector('.answer-saved')?.textContent`);
+    const visible = await ctx.waitSaved(point === "post" ? marks.post : marks.baseline);
     check(`${point}: reopen preserves exactly the committed revision and wording`, point === "post"
       ? answer.revision === 2 && answer.finalText === marks.post && visible.includes(marks.post) && readCell(ctx.dir(A)).receipts.length === 2
       : JSON.stringify(answer) === JSON.stringify(baseline.current) && visible.includes(marks.baseline) && readCell(ctx.dir(A)).receipts.length === 1);

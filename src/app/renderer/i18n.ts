@@ -84,6 +84,9 @@ export interface AppStrings {
 
   // ── session screen ────────────────────────────────────────────────────────
   readonly "session.screen.title": string;
+  readonly "session.tabs.label": string;
+  readonly "session.tabs.analysis": string;
+  readonly "session.tabs.grading": string;
   readonly "session.screen.explorerStatus": string;
   readonly "session.slot.question": string;
   readonly "session.slot.scheme": string;
@@ -197,6 +200,9 @@ const EN: AppStrings = {
   "analysis.openSessionScreen": "Open session screen",
 
   "session.screen.title": "Session",
+  "session.tabs.label": "Session panels",
+  "session.tabs.analysis": "Analysis",
+  "session.tabs.grading": "Grading",
   "session.screen.explorerStatus": "Analysis status",
   "session.slot.question": "Question paper",
   "session.slot.scheme": "Marking scheme",
@@ -310,6 +316,9 @@ const MS: AppStrings = {
   "analysis.openSessionScreen": "Buka skrin sesi",
 
   "session.screen.title": "Sesi",
+  "session.tabs.label": "Panel sesi",
+  "session.tabs.analysis": "Analisis",
+  "session.tabs.grading": "Pemarkahan",
   "session.screen.explorerStatus": "Status analisis",
   "session.slot.question": "Kertas soalan",
   "session.slot.scheme": "Skema pemarkahan",
@@ -383,11 +392,13 @@ export const APP_STRINGS: Readonly<Record<AppLanguage, AppStrings>> = { en: EN, 
 
 const VOICE_EN = {
   panel: "Answer panel", unit: (id: string) => `Question ${id}`, answered: "Answered", close: "Close answer panel",
-  saved: "Last saved answer", loading: "Loading saved answer…", hold: "Hold to talk", idle: "Type an answer or hold to talk.",
-  holdLabel: (shortcut: string) => `Hold to talk (${shortcut})`,
-  holdTooltip: (shortcut: string) => `Hold the button or ${shortcut} to talk. Release to stop; Escape cancels.`,
-  connecting: "Connecting…", recording: "Listening — release to stop.", finishing: "Finishing recording…",
+  saved: "Last saved answer", savedShort: "Saved answer", loading: "Loading saved answer…", hold: "Hold to talk", idle: "Type or dictate an answer.",
+  holdLabel: (shortcut: string) => `Start dictation (hold ${shortcut} to talk)`,
+  stopMicLabel: (shortcut: string) => `Stop dictation (hold shortcut: ${shortcut})`,
+  holdTooltip: (shortcut: string) => `Click to start or stop dictation. Hold ${shortcut} to talk; release to stop. Escape cancels.`,
+  connecting: "Connecting…", recording: "Listening…", finishing: "Finishing recording…",
   edit: "Your answer", placeholder: "Type your answer…", preview: "Live transcript",
+  questionPlaceholder: (id: string) => `Type your answer for Question ${id}…`, moreActions: "Answer tools",
   normalize: "Normalize", send: "Send", sendTooltip: "Send (Ctrl+Enter or Cmd+Enter)", reviewing: "Checking spoken language…",
   normalizeNeedsRole: "Assign a Formatter model in Settings to use Normalize.",
   normalizeWaitsForVision: "Finish or continue the current analysis before using Normalize.",
@@ -440,11 +451,13 @@ const VOICE_EN = {
 };
 const VOICE_MS: typeof VOICE_EN = {
   panel: "Panel jawapan", unit: id => `Soalan ${id}`, answered: "Dijawab", close: "Tutup panel jawapan",
-  saved: "Jawapan terakhir yang disimpan", loading: "Memuatkan jawapan tersimpan…", hold: "Tahan untuk bercakap", idle: "Taip jawapan atau tahan untuk bercakap.",
-  holdLabel: shortcut => `Tahan untuk bercakap (${shortcut})`,
-  holdTooltip: shortcut => `Tahan butang atau ${shortcut} untuk bercakap. Lepaskan untuk berhenti; Escape untuk membatalkan.`,
-  connecting: "Menyambung…", recording: "Sedang mendengar — lepaskan untuk berhenti.", finishing: "Menamatkan rakaman…",
+  saved: "Jawapan terakhir yang disimpan", savedShort: "Jawapan tersimpan", loading: "Memuatkan jawapan tersimpan…", hold: "Tahan untuk bercakap", idle: "Taip atau imlak jawapan.",
+  holdLabel: shortcut => `Mulakan imlak (tahan ${shortcut} untuk bercakap)`,
+  stopMicLabel: shortcut => `Hentikan imlak (pintasan tahan: ${shortcut})`,
+  holdTooltip: shortcut => `Klik untuk mula atau hentikan imlak. Tahan ${shortcut} untuk bercakap; lepaskan untuk berhenti. Escape untuk membatalkan.`,
+  connecting: "Menyambung…", recording: "Sedang mendengar…", finishing: "Menamatkan rakaman…",
   edit: "Jawapan anda", placeholder: "Taip jawapan anda…", preview: "Transkrip langsung",
+  questionPlaceholder: id => `Taip jawapan untuk Soalan ${id}…`, moreActions: "Alat jawapan",
   normalize: "Kemaskan", send: "Hantar", sendTooltip: "Hantar (Ctrl+Enter atau Cmd+Enter)", reviewing: "Menyemak bahasa pertuturan…",
   normalizeNeedsRole: "Tetapkan model pengemas teks dalam Tetapan untuk mengemaskan jawapan.",
   normalizeWaitsForVision: "Selesaikan atau sambung analisis semasa sebelum mengemaskan jawapan.",
@@ -502,6 +515,7 @@ const GRADING_EN = {
   stopping: "Stopping after the current answer…", loading: "Loading grading status…", noAnswers: "No saved answers to mark.",
   progress: (marked: number, total: number) => `${marked} of ${total} marked`,
   unit: (id: string) => `Question ${id}`, score: "Score", marks: (marks: number) => `${marks} marks awarded`,
+  feedback: (id: string, score: string) => `Question ${id}: ${score}. Grading feedback`,
   keywordsHit: "Keywords hit", keywordsMissed: "Keywords missed", noKeywords: "None",
   modelAnswer: "Model answer", noModelAnswer: "No model answer provided.",
   ungraded: "Not marked", pending: "Marking…", unavailable: "Grading status unavailable.", refresh: "Refresh grading status",
@@ -526,6 +540,7 @@ const GRADING_MS: typeof GRADING_EN = {
   stopping: "Berhenti selepas jawapan semasa…", loading: "Memuatkan status pemarkahan…", noAnswers: "Tiada jawapan tersimpan untuk ditanda.",
   progress: (marked, total) => `${marked} daripada ${total} ditanda`,
   unit: id => `Soalan ${id}`, score: "Markah", marks: marks => `${marks} markah diberikan`,
+  feedback: (id, score) => `Soalan ${id}: ${score}. Maklum balas pemarkahan`,
   keywordsHit: "Kata kunci tepat", keywordsMissed: "Kata kunci terlepas", noKeywords: "Tiada",
   modelAnswer: "Jawapan model", noModelAnswer: "Tiada jawapan model disediakan.",
   ungraded: "Belum ditanda", pending: "Sedang menanda…", unavailable: "Status pemarkahan tidak tersedia.", refresh: "Muat semula status pemarkahan",

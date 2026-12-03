@@ -124,11 +124,23 @@ async function main(userData, launch, stop, loop) {
     return result.value;
   };
   const key = (type, code, num) => page.send("Input.dispatchKeyEvent", { type, key: code === "Space" ? " " : code, code, windowsVirtualKeyCode: num });
-  const click = (selector, text) => eventually(() => evaluate(`(() => {
-    const button = [...document.querySelectorAll(${JSON.stringify(selector)})].find(el => el.textContent.trim() === ${JSON.stringify(text)});
+  const revealTools = () => evaluate(`(() => { const b = document.querySelector('.answer-more'); if (b && !b.hidden && b.getAttribute('aria-expanded') !== 'true') b.click(); })()`);
+  const focusMic = async () => { await revealTools(); await evaluate(`document.querySelector('.hold-to-talk').focus()`); };
+  const readSaved = async (text) => {
+    await poll(`document.querySelector('.pdf-overlay-saved-control:not([hidden])')`, 'saved answer control');
+    await poll(`(() => { const b = document.querySelector('.pdf-overlay-saved-control:not([hidden])'); if (!b) return false;
+      if (b.getAttribute('aria-expanded') !== 'true') { b.scrollIntoView({block:'center',inline:'nearest'}); b.click(); }
+      return document.querySelector('[data-testid=saved-answer-text]')?.textContent === ${JSON.stringify(text)};
+    })()`, 'saved answer in UI');
+    const result = await evaluate(`document.querySelector('.answer-saved').textContent`);
+    await evaluate(`document.querySelector('.pdf-overlay-saved-control[aria-expanded=true]')?.click()`);
+    return result;
+  };
+  const click = async (selector, text) => { if (text === "Normalize") await revealTools(); return eventually(() => evaluate(`(() => {
+    const button = [...document.querySelectorAll(${JSON.stringify(selector)})].find(el => (el.getAttribute('aria-label') || el.textContent.trim()) === ${JSON.stringify(text)});
     if (!button || button.disabled) return false;
     button.click(); return true;
-  })()`), `action ${text}`);
+  })()`), `action ${text}`); };
   const open = async name => {
     if (await evaluate(`document.querySelector('.question-paper-page .page-bar h1')?.textContent === ${JSON.stringify(name)}`)) return;
     await evaluate(`document.querySelector('button[title="Show sidebar"]')?.click()`);
@@ -149,7 +161,7 @@ async function main(userData, launch, stop, loop) {
   const ctx = {
     A, B, names, marks, loop, userData, dir: ids => sessionDirs[ids.sessionId], check, boot, open, openAnswer, invoke, value, key, click, evaluate, poll,
     audit: () => auditAt(auditFile), allAudits: () => Promise.all(auditFiles.map(auditAt)),
-    waitSaved: text => poll(`document.querySelector('.answer-saved')?.textContent.includes(${JSON.stringify(text)})`, "saved answer in UI"),
+    waitSaved: readSaved,
     tracksEnded: () => evaluate(`window.phase4Tracks.every(track => track.readyState === 'ended')`),
     workers: async () => (await workers()).length,
     workerIds: workers,
@@ -170,7 +182,7 @@ async function main(userData, launch, stop, loop) {
     startHold: async (code = "Space") => {
       await page.send("Page.bringToFront");
       await poll(`document.hasFocus()`, "focused test window");
-      await evaluate(`document.querySelector('.hold-to-talk').focus()`);
+      await focusMic();
       const vk = code === "Space" ? 32 : 113;
       await key("keyDown", code, vk);
       await poll(`document.querySelector('.discard-confirm') || document.querySelector('.answer-status')?.textContent.includes('Listening')`, "hold or confirmation");
@@ -178,7 +190,7 @@ async function main(userData, launch, stop, loop) {
         await key("keyUp", code, vk);
         await evaluate(`document.querySelector('.discard-confirm').click()`);
         await poll(`!document.querySelector('.answer-discard') && !document.querySelector('.hold-to-talk').disabled`, "discard confirmed");
-        await evaluate(`document.querySelector('.hold-to-talk').focus()`);
+        await focusMic();
         await key("keyDown", code, vk);
       }
       await poll(`document.querySelector('.answer-status')?.textContent.includes('Listening')`, "live fake mic");

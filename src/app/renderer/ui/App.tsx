@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { flushSync } from "react-dom";
 import { QuestionPaper } from "./QuestionPaper.js";
-import { WindowChrome } from "./WindowChrome.js";
+import { SidebarBrand, WindowChrome } from "./WindowChrome.js";
 import type {
   AppNotification,
   CustomModel,
@@ -21,7 +21,7 @@ import { readStored, readStoredNumber, STORAGE_KEYS, writeStored } from "../stor
 import { AnalysisBridge } from "../analysis-bridge.js";
 import { DEFAULT_THEME, resolveTheme, THEME_PRESETS, type Theme } from "./palette.js";
 import type { RoleRoutingTable } from "@shared/types.js";
-import { APP_STRINGS, GRADING_STRINGS, VOICE_STRINGS, currentAppLanguage } from "../i18n.js";
+import { APP_STRINGS, VOICE_STRINGS, currentAppLanguage } from "../i18n.js";
 import { presentStatus } from "./session-status.js";
 import { overlayHiddenReason } from "../pdf/overlay-evidence.js";
 import type { ViewerOverlayInput } from "./PdfViewer.js";
@@ -33,7 +33,7 @@ import { AgentLogPanel } from "./AgentLogPanel.js";
 import { stopSessionCapture } from "../voice/capture.js";
 import { AnswerPreferenceControls, AnswerPreferencesContext, useAnswerPreferences } from "./AnswerPreferences.js";
 import { OverlayAppearance, useOverlayAppearance } from "./OverlayAppearance.js";
-import type { VoiceCode } from "@shared/voice.js";
+import type { AnswerAddress, VoiceCode } from "@shared/voice.js";
 
 type View = "welcome" | "explorer" | "settings";
 type SettingsTab = "appearance" | "providers" | "models" | "schemas";
@@ -113,12 +113,16 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
   const [roleRouting, setRoleRouting] = useState(bootstrap.roleRouting ?? {});
   const [selectedSubject, setSelectedSubject] = useState<string | null>(bootstrap.subjects[0]?.id ?? null);
   const [selectedSession, setSelectedSession] = useState<SessionSummary | null>(null);
+  const [configurationSubject, setConfigurationSubject] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState(false);
-  /** A session whose paper is open takes the whole window: the main column has
-   *  no room for its own toggle, so the reference's chrome toggle owns it. */
+  /** A paper opens with the sidebar collapsed; the top-left toggle restores it. */
   const paperOpen = view === "explorer" && Boolean(selectedSession);
   const [showPaperSidebar, setShowPaperSidebar] = useState(false);
   const sidebarCollapsed = paperOpen ? !showPaperSidebar : collapsed;
+  const toggleSidebar = () => {
+    if (paperOpen) setShowPaperSidebar(value => !value);
+    else setCollapsed(value => !value);
+  };
   const [query, setQuery] = useState("");
 
   const navigation = useRef(false);
@@ -184,24 +188,22 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
 
   const onModels = (id: string, values: readonly DiscoveredModel[]) => setModels((current) => ({ ...current, [id]: values }));
 
-  const openSubject = (id: string) => void leaveSession(() => { setView("explorer"); setSelectedSession(null); setSelectedSubject(id); });
+  const openSubject = (id: string, configure = false) => void leaveSession(() => { setView("explorer"); setSelectedSession(null); setSelectedSubject(id); setConfigurationSubject(configure ? id : null); });
   const openSession = (session: SessionSummary) => {
     if (selectedSession?.id === session.id && selectedSession.subjectId === session.subjectId) return;
-    void leaveSession(() => { setView("explorer"); setSelectedSubject(session.subjectId); setSelectedSession(session); setShowPaperSidebar(false); });
+    void leaveSession(() => { setView("explorer"); setSelectedSubject(session.subjectId); setSelectedSession(session); setShowPaperSidebar(false); setConfigurationSubject(null); });
   };
 
   const sessions = useSessions(subjects);
 
   return <AnswerPreferencesContext.Provider value={answerPreferences}><AnswerActionsContext.Provider value={setVoiceActions}>
     <div className={`app-frame ${sidebarCollapsed ? "rail-collapsed" : ""}`}>
-      <WindowChrome
-        onHome={() => void leaveSession(() => { setView("welcome"); setSelectedSession(null); })}
-        collapsed={sidebarCollapsed}
-        onToggleSidebar={() => paperOpen ? setShowPaperSidebar((value) => !value) : setCollapsed((value) => !value)}
-      />
-
       <div className="app-shell">
-        <aside className="sidebar">
+        <aside className="sidebar-clip" id="app-sidebar" inert={sidebarCollapsed} aria-hidden={sidebarCollapsed}>
+          <div className="sidebar">
+          <div className="sidebar-header">
+            <SidebarBrand onHome={() => void leaveSession(() => { setView("welcome"); setSelectedSession(null); })} />
+          </div>
           <div className="sidebar-main-nav">
             <button type="button" className="nav-item" onClick={() => setView("explorer")} title="Sessions"><span className="nav-glyph" aria-hidden="true">＋</span><span>SESSIONS</span></button>
             {/* Practice is reserved: the space is kept in the menu, the action is not built yet. */}
@@ -218,19 +220,21 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
           <div className="sidebar-footer">
             <button type="button" className={`nav-item ${view === "settings" ? "active" : ""}`} onClick={() => void leaveSession(() => { setSelectedSession(null); setView("settings"); setSettingsTab("appearance"); })} title="Settings"><span className="nav-glyph" aria-hidden="true">⚙</span><span>SETTINGS</span></button>
           </div>
+          </div>
         </aside>
 
         <div className="main-column">
+          <WindowChrome collapsed={sidebarCollapsed} onToggleSidebar={toggleSidebar} />
           <main className="main-content">
             {view === "welcome" && <RecentSessions rows={sessions} subjects={subjects} query={query} onOpenSubject={openSubject} onOpenSession={openSession} onBrowse={() => setView("explorer")} />}
-            {view === "explorer" && <ExplorerContent subjects={subjects} selectedSubject={selectedSubject} setSelectedSubject={setSelectedSubject} selectedSession={selectedSession} setSelectedSession={setSelectedSession} onSubjects={refresh} reportPdfError={reportPdfError} roleRouting={roleRouting} leaving={leaving} readerRevision={readerRevision} onOpenSession={openSession} refreshStatus={refreshStatus} onClose={() => void leaveSession(() => setSelectedSession(null))} onDelete={() => void leaveSession(() => { setSelectedSession(null); void refresh(); }, true)} />}
+            {view === "explorer" && <ExplorerContent subjects={subjects} selectedSubject={selectedSubject} setSelectedSubject={id => { setSelectedSubject(id); setConfigurationSubject(null); }} configurationSubject={configurationSubject} setConfigurationSubject={setConfigurationSubject} selectedSession={selectedSession} setSelectedSession={setSelectedSession} onSubjects={refresh} reportPdfError={reportPdfError} roleRouting={roleRouting} leaving={leaving} readerRevision={readerRevision} onOpenSession={openSession} refreshStatus={refreshStatus} onClose={() => void leaveSession(() => setSelectedSession(null))} onDelete={() => void leaveSession(() => { setSelectedSession(null); void refresh(); }, true)} />}
             {view === "settings" && <Settings tab={settingsTab} setTab={setSettingsTab} theme={theme} setTheme={setTheme} viewerMargin={viewerMargin} setViewerMargin={setViewerMargin} overlayAppearance={overlayAppearance} providers={providers} models={models} onModels={onModels} onSaved={refresh} onDeleted={refresh} subjects={subjects} onSubjects={refresh} roleRouting={roleRouting} onRoleRouting={setRoleRouting} onClose={() => { setSettingsTab("appearance"); setView("explorer"); }} />}
           </main>
         </div>
       </div>
 
       <Toasts notifications={notifications} dismiss={dismiss} actions={leaving ? null : voiceActions}
-        openSettings={tab => { if (tab === "schemas" && selectedSubject) openSubject(selectedSubject); else void leaveSession(() => { setSelectedSession(null); setView("settings"); setSettingsTab(tab); }); }} />
+        openSettings={tab => { if (tab === "schemas" && selectedSubject) openSubject(selectedSubject, true); else void leaveSession(() => { setSelectedSession(null); setView("settings"); setSettingsTab(tab); }); }} />
     </div>
   </AnswerActionsContext.Provider></AnswerPreferencesContext.Provider>;
 }
@@ -263,7 +267,7 @@ function useSessions(subjects: readonly Subject[]): readonly SessionRow[] {
   return rows;
 }
 
-function SessionList({ rows, subjects, query, selectedSubject, selectedSession, statusRevision, onSelectSession, onOpenSubject }: { rows: readonly SessionRow[]; subjects: readonly Subject[]; query: string; selectedSubject: string | null; selectedSession: SessionSummary | null; statusRevision: number; onSelectSession: (session: SessionSummary) => void; onOpenSubject: (id: string) => void }) {
+function SessionList({ rows, subjects, query, selectedSubject, selectedSession, statusRevision, onSelectSession, onOpenSubject }: { rows: readonly SessionRow[]; subjects: readonly Subject[]; query: string; selectedSubject: string | null; selectedSession: SessionSummary | null; statusRevision: number; onSelectSession: (session: SessionSummary) => void; onOpenSubject: (id: string, configure?: boolean) => void }) {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const needle = query.trim().toLowerCase();
   return <div className="session-list">
@@ -278,7 +282,7 @@ function SessionList({ rows, subjects, query, selectedSubject, selectedSession, 
           <button type="button" className="folder-toggle" aria-label={`${expanded ? "Collapse" : "Expand"} ${subject.name}`} aria-expanded={expanded}
             onClick={() => setCollapsed(previous => { const next = new Set(previous); if (next.has(subject.id)) next.delete(subject.id); else next.add(subject.id); return next; })}>{expanded ? "▾" : "▸"}</button>
           <button type="button" className="folder-name" aria-current={selected ? "page" : undefined} onClick={() => onOpenSubject(subject.id)}><span aria-hidden="true">▰</span>{subject.name}</button>
-          <button type="button" className="folder-toggle" title={`Settings for ${subject.name}`} aria-label={`Settings for ${subject.name}`} onClick={() => onOpenSubject(subject.id)}>⚙</button>
+          <button type="button" className="folder-toggle" title={`Settings for ${subject.name}`} aria-label={`Settings for ${subject.name}`} onClick={() => onOpenSubject(subject.id, true)}>⚙</button>
         </div>
         {expanded && <div className="subject-folder-children">
           {children.length === 0 && <span className="session-list-empty">No sessions</span>}
@@ -373,10 +377,12 @@ function RecentSessions({ rows, subjects, query, onOpenSubject, onOpenSession, o
 
 /* ------------------------------------------------------------------ explorer */
 
-function ExplorerContent({ subjects, selectedSubject, setSelectedSubject, selectedSession, setSelectedSession, onSubjects, reportPdfError, roleRouting, leaving, readerRevision, refreshStatus, onOpenSession, onClose, onDelete }: {
+function ExplorerContent({ subjects, selectedSubject, setSelectedSubject, configurationSubject, setConfigurationSubject, selectedSession, setSelectedSession, onSubjects, reportPdfError, roleRouting, leaving, readerRevision, refreshStatus, onOpenSession, onClose, onDelete }: {
   subjects: readonly Subject[];
   selectedSubject: string | null;
   setSelectedSubject: (id: string) => void;
+  configurationSubject: string | null;
+  setConfigurationSubject: (id: string | null) => void;
   selectedSession: SessionSummary | null;
   setSelectedSession: Dispatch<SetStateAction<SessionSummary | null>>;
   onSubjects: () => Promise<void>;
@@ -451,10 +457,15 @@ function ExplorerContent({ subjects, selectedSubject, setSelectedSubject, select
     </div>;
   }
 
+  const configurationOpen = configurationSubject === subject.id;
   return <div className="page">
-    <header className="page-hero">
+    <header className="page-hero subject-hero">
       <div className="section-label">SUBJECT</div>
-      <h1>{subject.name}</h1>
+      <div className="subject-title-row"><h1>{subject.name}</h1>
+        <button type="button" className="window-control subject-settings-toggle" title="Subject settings" aria-label="Subject settings" aria-expanded={configurationOpen} aria-controls="subject-configuration" onClick={() => setConfigurationSubject(configurationOpen ? null : subject.id)}>
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M10 2h4l.6 3 2.1 1.2 2.9-1 2 3.5-2.3 2v2.5l2.3 2-2 3.5-2.9-1-2.1 1.2-.6 3h-4l-.6-3-2.1-1.2-2.9 1-2-3.5 2.3-2v-2.5l-2.3-2 2-3.5 2.9 1L9.4 5z"/><circle cx="12" cy="12" r="3"/></svg>
+        </button>
+      </div>
       <p>{sessions.length} session{sessions.length === 1 ? "" : "s"} · answer medium {subject.settings.medium}{subject.settings.schemaId ? ` · schema ${subject.settings.schemaId}` : " · no schema selected"}</p>
     </header>
 
@@ -464,14 +475,16 @@ function ExplorerContent({ subjects, selectedSubject, setSelectedSubject, select
       <button type="button" className="danger-link" onClick={() => void deleteSubject()}>Delete subject</button>
     </div>
 
-    <div className="subject-layout">
+    <div className={`subject-layout${configurationOpen ? " configuration-open" : ""}`}>
     <section className="page-section">
       <div className="section-head"><h2>Sessions</h2><span className="section-note">question papers and answer schemes</span></div>
       {sessions.length === 0
         ? <div className="empty-block"><span className="empty-icon" aria-hidden="true">▤</span><strong>No sessions yet</strong><span>Import a question paper and answer scheme to create one.</span><button type="button" className="secondary-button" onClick={() => setShowSession(true)}>Import PDFs</button></div>
         : <div className="card-list">{sessions.map((session) => <button type="button" className="card" key={session.id} onClick={() => onOpenSession(session)}><span className="card-title">{session.name}</span><span className="card-sub">{formatDate(session.createdAt)} · {session.schemePdf ? "question + scheme ready" : "question paper only"}</span></button>)}</div>}
     </section>
-    <SubjectConfiguration key={subject.id} subject={subject} onSaved={onSubjects} />
+    <div id="subject-configuration" hidden={!configurationOpen} inert={!configurationOpen}>
+      <SubjectConfiguration key={subject.id} subject={subject} onSaved={onSubjects} />
+    </div>
     </div>
 
     {showSession && <SessionDialog subjectId={subject.id} close={() => setShowSession(false)} onCreated={async () => { setShowSession(false); await onSubjects(); }} />}
@@ -1125,11 +1138,26 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
   const answerAddress = useMemo(() => hasQuestion && !leaving && !removingSlot && runId && selectedUnit ?
     { subjectId: session.subjectId, sessionId: session.id, runId, unitId: selectedUnit } : null,
     [session.subjectId, session.id, hasQuestion, leaving, removingSlot, runId, selectedUnit]);
+  // The composer publishes only its committed answer. Scope that snapshot to the exact
+  // memoized address/visit; a late callback from an old composer cannot replace it.
+  const currentAnswerAddress = useRef(answerAddress);
+  useLayoutEffect(() => { currentAnswerAddress.current = answerAddress; }, [answerAddress]);
+  const [savedAnswer, setSavedAnswer] = useState<{ address: AnswerAddress; revision: number; text: string } | null>(null);
+  const onSavedChange = useCallback((address: AnswerAddress, saved: { revision: number; text: string } | null) => {
+    if (address !== currentAnswerAddress.current) return;
+    setSavedAnswer(saved ? { address, ...saved } : null);
+  }, []);
+  const selectedSavedAnswer = savedAnswer?.address === answerAddress ? savedAnswer : null;
   const gradingAddress = useMemo(() => hasQuestion && !leaving && !removingSlot && runId && !visionBlocksNormalize &&
     (status === "complete" || status === "complete_with_failures") ?
     { subjectId: session.subjectId, sessionId: session.id, runId } : null,
     [session.subjectId, session.id, hasQuestion, leaving, removingSlot, runId, visionBlocksNormalize, status]);
   const grading = useGrading(gradingAddress);
+  const [answerBusy, setAnswerBusy] = useState(false);
+  const [sideChoice, setSideChoice] = useState<{ key: string; tab: "analysis" | "grading" } | null>(null);
+  const sideKey = JSON.stringify([session.id, runId, grading.enabled]);
+  const sideTab = sideChoice?.key === sideKey ? sideChoice.tab : grading.enabled ? "grading" : "analysis";
+  const selectSideTab = (tab: "analysis" | "grading") => setSideChoice({ key: sideKey, tab });
   const closeAnswer = () => {
     const close = () => setSelection(null);
     if (answerPanel.current) answerPanel.current.requestDiscard(close);
@@ -1161,6 +1189,7 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
     return {
       units: analysis.units,
       gradeRows: grading.state?.rows,
+      savedAnswer: selectedSavedAnswer,
       runId,
       status,
       selectedUnitId: selectedUnit,
@@ -1171,7 +1200,7 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
         else select();
       },
     };
-  }, [hidden, analysis.units, grading.state?.rows, runId, status, selectedUnit, leaving, removingSlot]);
+  }, [hidden, analysis.units, grading.state?.rows, selectedSavedAnswer, runId, status, selectedUnit, leaving, removingSlot]);
 
   return <div className="question-paper-page">
     <header className="page-bar">
@@ -1198,14 +1227,26 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
           suspendedSlot={removingSlot}
           onError={reportPdfError}
           overlay={overlay}
-          footerStart={answerAddress && selected ? <AnswerPanel ref={answerPanel} key={JSON.stringify(answerAddress)}
+          composer={answerAddress && selected ? <AnswerPanel ref={answerPanel} key={JSON.stringify(answerAddress)}
             address={answerAddress} unit={selected} hasFormatter={hasFormatter} visionBlocksNormalize={visionBlocksNormalize}
-            policyKey={JSON.stringify([subject.settings.schemaId, subject.settings.medium])} close={closeAnswer} grading={grading} />
-            : grading.enabled && <section className="answer-panel" aria-label={GRADING_STRINGS[currentAppLanguage()].panel}><GradingControls grading={grading} /></section>}
+            policyKey={JSON.stringify([subject.settings.schemaId, subject.settings.medium])} close={closeAnswer} grading={grading} onBusyChange={setAnswerBusy} onSavedChange={onSavedChange} />
+            : null}
         />
       </div>
       <aside className="session-side-panel">
       {!leaving && analysis.state !== null && <AgentLogPanel subjectId={session.subjectId} sessionId={session.id} language={currentAppLanguage()} />}
+      <div className="session-side-tabs" role="tablist" aria-label={t["session.tabs.label"]}>
+        {(["analysis", "grading"] as const).map(tab => <button key={tab} type="button" role="tab" id={`session-tab-${tab}`}
+          aria-controls={`session-panel-${tab}`} aria-selected={sideTab === tab} tabIndex={sideTab === tab ? 0 : -1}
+          onClick={() => selectSideTab(tab)} onKeyDown={event => {
+            if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+            event.preventDefault();
+            const next = event.key === "Home" ? "analysis" : event.key === "End" ? "grading" : tab === "analysis" ? "grading" : "analysis";
+            selectSideTab(next);
+            document.getElementById(`session-tab-${next}`)?.focus();
+          }}>{t[`session.tabs.${tab}`]}</button>)}
+      </div>
+      <div className="session-tab-panel" role="tabpanel" id="session-panel-analysis" aria-labelledby="session-tab-analysis" hidden={sideTab !== "analysis"}>
       <SessionAnalysisPanel
         session={session}
         analysis={analysis}
@@ -1217,6 +1258,10 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
         onError={setActionError}
         onSessionChanged={async () => { setActionError(null); await onSessionChanged(); }}
       />
+      </div>
+      <div className="session-tab-panel" role="tabpanel" id="session-panel-grading" aria-labelledby="session-tab-grading" hidden={sideTab !== "grading"}>
+        <GradingControls grading={grading} busy={!!answerAddress && answerBusy} />
+      </div>
       </aside>
     </div>
 

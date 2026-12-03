@@ -1,13 +1,16 @@
 import { forwardRef, useLayoutEffect, useImperativeHandle, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { GradeReview } from "./AnswerPanel.js";
 import type { PdfViewerErrorKind } from "@shared/types.js";
 import type { SessionSummary } from "@shared/types.js";
 import type { GradeRow } from "@shared/analysis.js";
+import type { AnswerAddress } from "@shared/voice.js";
 import type { GradableUnit } from "@shared/gradable-unit.js";
 import { PDF_VIEWER_CONFIG as C } from "../pdf-viewer-config.js";
-import { PdfViewerController, type PageGeometry, type ViewerMetrics, type ViewOverlayBox } from "../pdf/controller.js";
+import { PdfViewerController, type PageGeometry, type ViewerMetrics, type ViewOverlayBox, type FeedbackTarget } from "../pdf/controller.js";
 import { boxesByPage, overlayHiddenReason } from "../pdf/overlay-evidence.js";
 import { pdfSlotReaders } from "../pdf/slot-readers.js";
-import { APP_STRINGS, currentAppLanguage } from "../i18n.js";
+import { APP_STRINGS, currentAppLanguage, GRADING_STRINGS, VOICE_STRINGS } from "../i18n.js";
 import { overlayBoxLabel, overlayDriftTooltip } from "./session-status.js";
 import { currentPdfViewerLanguage, PDF_VIEWER_STRINGS } from "./pdf-viewer-strings.js";
 import "./pdf-viewer.css";
@@ -25,6 +28,7 @@ export interface ViewerOverlayInput {
   /** The current run's stitched units, as read from `analysis:unit`/the unit list. */
   readonly units: readonly GradableUnit[];
   readonly gradeRows?: readonly GradeRow[];
+  readonly savedAnswer?: { address: AnswerAddress; revision: number; text: string } | null;
   /** The run these units belong to; a unit from another run is dropped. */
   readonly runId: string | null;
   /** The session's analysis status, which decides whether the layer may draw at all. */
@@ -56,6 +60,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   const hostRef = useRef<HTMLDivElement>(null);
   const controllerRef = useRef<PdfViewerController | null>(null);
   const onSelectRef = useRef<ViewerOverlayInput["onSelect"]>(undefined);
+  const [feedback, setFeedback] = useState<FeedbackTarget | null>(null);
   const [pages, setPages] = useState<readonly PageGeometry[]>([]);
   const [scale, setScale] = useState(1);
   const [zoom, setZoom] = useState<number>(C.defaultZoom);
@@ -77,6 +82,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
       onMetrics: setMetrics,
       // A box activation is select/highlight only (contract §12): nothing here can start a model
       // call or write an answer.
+      onFeedback: setFeedback,
       onOverlaySelect: (unitId) => onSelectRef.current?.(unitId),
       onError: (kind, message, page) => {
         if (kind === "cancelled") setCancellationCount(Number(message.match(/^(\d+)/)?.[1] ?? 0));
@@ -98,7 +104,10 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   }, [documentKey, url, session.id, onError]);
 
   const strings = APP_STRINGS[currentAppLanguage()];
-  const { units, gradeRows, runId, status, onSelect, selectedUnitId } = overlay ?? {};
+  const { units, gradeRows, savedAnswer, runId, status, onSelect, selectedUnitId } = overlay ?? {};
+  const currentSaved = savedAnswer && savedAnswer.address.subjectId === session.subjectId && savedAnswer.address.sessionId === session.id &&
+    savedAnswer.address.runId === runId && savedAnswer.address.unitId === selectedUnitId ? savedAnswer : null;
+  const voice = VOICE_STRINGS[currentAppLanguage()];
   useLayoutEffect(() => {
     onSelectRef.current = onSelect;
   }, [onSelect]);
@@ -119,6 +128,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
       controller.clearOverlay();
       return;
     }
+    const rows = new Map(gradeRows?.map(row => [row.unitId, row]));
     const index = boxesByPage(units, { runId, hidden }, { rows: gradeRows ?? [], labels: strings["overlay.mark"] });
     for (const page of pages) {
       const boxes = index.get(page.pageNumber) ?? [];
@@ -130,10 +140,15 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
         section: box.sectionTag === "unspecified" ? strings["overlay.unspecifiedSection"] : box.sectionTag,
         warning: overlayDriftTooltip(box, strings),
         mark: box.mark,
+        gradeRevision: box.mark ? rows.get(box.unitId)?.revision : undefined,
+        feedbackLabel: box.mark ? GRADING_STRINGS[currentAppLanguage()].feedback(box.unitId, box.mark.label) : undefined,
+        savedRevision: currentSaved?.address.unitId === box.unitId ? currentSaved.revision : undefined,
+        savedLabel: currentSaved?.address.unitId === box.unitId ? `${voice.unit(box.unitId)}: ${voice.saved}` : undefined,
+        savedButtonText: currentSaved?.address.unitId === box.unitId ? voice.savedShort : undefined,
       }));
       controller.setOverlay(page.pageNumber, viewBoxes);
     }
-  }, [documentKey, url, session.id, onError, units, gradeRows, strings, runId, status, pages]);
+  }, [documentKey, url, session.id, onError, units, gradeRows, strings, runId, status, pages, currentSaved, voice]);
 
   useLayoutEffect(() => {
     controllerRef.current?.setSelectedUnit(selectedUnitId ?? null);
@@ -146,6 +161,11 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
 
   return <div className="pdf-viewer" ref={hostRef}>
     {controls}
+    {feedback && feedback.unitId === selectedUnitId && createPortal(
+      feedback.kind === "grade" ? <GradeReview row={gradeRows?.find(row => row.unitId === feedback.unitId)} revision={feedback.revision} language={currentAppLanguage()} />
+        : currentSaved?.revision === feedback.revision && <div className="answer-saved" data-testid="saved-answer-review"><strong>{voice.saved}</strong><p data-testid="saved-answer-text">{currentSaved.text}</p></div>,
+      feedback.host,
+    )}
     <div className="pdf-scroll" onScroll={onScroll} role="document" aria-label={label}><div className="pdf-page-stack" /></div>
     {Object.entries(errors).map(([page, message]) => <div className="pdf-error-summary" key={page}>Page {page}: {message} <button type="button" onClick={() => { setErrors((previous) => { const next = { ...previous }; delete next[Number(page)]; return next; }); controllerRef.current?.retry(Number(page)); }}>{S.retryPage(Number(page))}</button></div>)}
     <span className="sr-only">Scale {scale.toFixed(3)}; cancelled renders {cancellationCount}</span>

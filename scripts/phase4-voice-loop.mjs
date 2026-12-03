@@ -222,7 +222,7 @@ export async function faultAndVoiceChecks(ctx) {
   const typed = (await ctx.value("answer:get", B)).answer;
   check("typed-only answer and F2 survive app restart without STT or speech warning", typed.revision === 1 && typed.finalText === marks.typed &&
     !typed.rawTranscript && !typed.segments.length && typed.language.status === "unassessed" && typed.language.basis === "typed_only" &&
-    loop.speech === noVoice && await ctx.evaluate(`document.querySelector('.hold-to-talk kbd')?.textContent === 'F2' && !document.querySelector('.answer-warning')`));
+    loop.speech === noVoice && await ctx.evaluate(`document.querySelector('.hold-to-talk').getAttribute('aria-label').includes('F2') && !document.querySelector('.answer-warning')`));
   await ctx.value("deepgram:setCredential", { credential: marks.credential });
 }
 
@@ -280,8 +280,7 @@ export async function teardownChecks(ctx) {
       await ctx.openAnswer(B);
       check(`${action}: late Formatter completion cannot change the other session's answer/UI`,
         JSON.stringify(readCell(ctx.dir(B))) === JSON.stringify(bCell) &&
-        await ctx.evaluate(`document.querySelector('.answer-saved')?.textContent.includes(${JSON.stringify(marks.typed)}) &&
-          !document.body.textContent.includes(${JSON.stringify(marks.late)}) && document.querySelector('.answer-editor textarea').value === ''`));
+        (await ctx.waitSaved(marks.typed)).includes(marks.typed) && await ctx.evaluate(`!document.body.textContent.includes(${JSON.stringify(marks.late)}) && document.querySelector('.answer-editor textarea').value === ''`));
     }
     if (action === "Switch") {
       await ctx.openAnswer(A);

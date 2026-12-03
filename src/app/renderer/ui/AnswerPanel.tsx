@@ -9,6 +9,7 @@ import { sameAnswer, VoiceCapture, type CaptureView } from "../voice/capture.js"
 import { labelHoldShortcut, matchesHoldShortcut, releasesHold, type HeldKey } from "../voice/shortcut.js";
 import { AnswerPreferencesContext } from "./AnswerPreferences.js";
 import { MarkingSchemeDebug } from "./MarkingSchemeDebug.js";
+import "./answer-composer.css";
 
 export type PanelHandle = { requestDiscard(after: () => void): void };
 type Action = "re-record" | "retry";
@@ -191,20 +192,10 @@ export function GradeReview({ row, revision, language }: { row: GradeRow | undef
   </div>;
 }
 
-function AnswerScore({ row, revision, grading }: { row: GradeRow | undefined; revision: number; grading: GradingView }) {
-  const language = currentAppLanguage();
-  const t = GRADING_STRINGS[language];
-  const current = row?.revision === revision ? row : undefined;
-  if (current?.state === "committed" && current.grade) return <GradeReview row={current} revision={revision} language={language} />;
-  return <p className="answer-grade" data-testid="grade-status" role="status">
-    {!grading.enabled || grading.error && !grading.state ? t.unavailable :
-      !grading.state ? t.loading : current?.state === "admitted" || current?.state === "dispatched" ? t.pending : t.ungraded}
-  </p>;
-}
-
-export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize, policyKey, close, ref, grading }: {
+export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize, policyKey, close, ref, grading, onBusyChange, onSavedChange }: {
   address: AnswerAddress; unit: GradableUnit; hasFormatter: boolean; visionBlocksNormalize: boolean;
-  policyKey: string; close(): void; ref?: Ref<PanelHandle>; grading: GradingView;
+  policyKey: string; close(): void; ref?: Ref<PanelHandle>; grading: GradingView; onBusyChange?: (busy: boolean) => void;
+  onSavedChange?: (address: AnswerAddress, saved: { revision: number; text: string } | null) => void;
 }) {
   const t = VOICE_STRINGS[currentAppLanguage()];
   const { shortcut, debugMode } = useContext(AnswerPreferencesContext);
@@ -212,6 +203,10 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   const api = window.harness;
   const [capture, setCapture] = useState<CaptureView>({ phase: "idle", final: "", interim: "" });
   const [saved, setSaved] = useState<{ revision: number; text: string } | null>(null);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const toolsRef = useRef<HTMLDivElement>(null);
+  const plusRef = useRef<HTMLButtonElement>(null);
+  const editorRef = useRef<HTMLTextAreaElement>(null);
   const [loaded, setLoaded] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [operation, setOperation] = useState<"review" | "normalize" | "send" | null>(null);
@@ -220,17 +215,13 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   const live = useRef(false);
   const controller = useRef<VoiceCapture | null>(null);
   const lock = useRef(false);
-  const hold = useRef<HeldKey | number | null>(null);
+  const hold = useRef<HeldKey | null>(null);
+  const capturePhase = useRef<CaptureView["phase"]>("idle");
   const holdButton = useRef<HTMLButtonElement>(null);
   const lastPolicyKey = useRef(policyKey);
   const publishActions = useContext(AnswerActionsContext);
   const clearHeldInput = useCallback(() => {
-    const held = hold.current;
-    hold.current = null; // Clear first: lostpointercapture must not cancel a completed take.
-    const button = holdButton.current;
-    if (typeof held === "number" && button?.hasPointerCapture(held)) {
-      try { button.releasePointerCapture(held); } catch { /* The pointer was already released. */ }
-    }
+    hold.current = null;
   }, []);
 
   const load = useCallback(() => {
@@ -258,6 +249,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   useLayoutEffect(() => {
     live.current = true;
     const mic = new VoiceCapture(address, api, view => {
+      capturePhase.current = view.phase;
       if (view.phase === "idle" || view.phase === "finishing") clearHeldInput();
       setCapture(view);
     }, (draftAddress, text) => {
@@ -268,9 +260,24 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
       void review(d).finally(() => { lock.current = false; if (live.current) setOperation(null); });
     });
     controller.current = mic;
-    return () => { live.current = false; clearHeldInput(); controller.current = null; mic.dispose(); };
+    return () => { live.current = false; clearHeldInput(); capturePhase.current = "idle"; controller.current = null; mic.dispose(); };
   }, [address, api, review, clearHeldInput]);
   useEffect(load, [load]);
+  useLayoutEffect(() => { onSavedChange?.(address, saved); }, [address, saved, onSavedChange]);
+  useLayoutEffect(() => () => onSavedChange?.(address, null), [address, onSavedChange]);
+  const revealMic = useCallback(() => { setToolsOpen(true); }, []);
+  useEffect(() => {
+    if (!toolsOpen) return;
+    const outside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !toolsRef.current?.contains(event.target)) setToolsOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && capturePhase.current === "idle") { setToolsOpen(false); plusRef.current?.focus(); }
+    };
+    document.addEventListener("pointerdown", outside, true);
+    document.addEventListener("keydown", escape);
+    return () => { document.removeEventListener("pointerdown", outside, true); document.removeEventListener("keydown", escape); };
+  }, [toolsOpen]);
 
   useEffect(() => {
     if (lastPolicyKey.current === policyKey) return;
@@ -294,12 +301,11 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     else setDiscard({ after });
   }, [hasText, capture.phase, discard]);
   useImperativeHandle(ref, () => ({ requestDiscard }));
-  const startHold = useCallback((input: HeldKey | number) => {
-    if (!loaded || lock.current || discard || capture.phase !== "idle" || hold.current !== null) return false;
+  const startHold = useCallback((input: HeldKey | null) => {
+    if (!loaded || lock.current || discard || capturePhase.current !== "idle" || hold.current !== null) return false;
     if (hasText) {
-      // Never block a pointer-down/key-down with a native modal. Confirm first,
-      // then require a new physical hold; do not start a mic from a dialog click.
-      requestDiscard(() => { setDraft(null); setRetry(undefined); holdButton.current?.focus(); });
+      // Confirm first, then require a fresh explicit mic click or keyboard hold.
+      requestDiscard(() => { setDraft(null); setRetry(undefined); revealMic(); });
       return false;
     }
     if (!controller.current?.start()) return false;
@@ -307,12 +313,12 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     setRetry(undefined);
     setDraft(null);
     return true;
-  }, [loaded, discard, capture.phase, hasText, requestDiscard]);
+  }, [loaded, discard, hasText, requestDiscard, revealMic]);
 
   useEffect(() => {
     const keyup = (event: KeyboardEvent) => {
       const held = hold.current;
-      if (event.isTrusted && held && typeof held !== "number" && releasesHold(event, held)) {
+      if (event.isTrusted && held && releasesHold(event, held)) {
         event.preventDefault(); finishHold(false);
       }
     };
@@ -322,7 +328,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
         if (event.key === "Escape") { event.preventDefault(); event.stopImmediatePropagation(); setDiscard(null); }
         return;
       }
-      if (event.key === "Escape" && (hold.current !== null || capture.phase !== "idle")) {
+      if (event.key === "Escape" && (hold.current !== null || capturePhase.current !== "idle")) {
         event.preventDefault(); event.stopImmediatePropagation(); finishHold(true);
         return;
       }
@@ -386,12 +392,14 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   };
 
   const busy = capture.phase !== "idle" || operation !== null || discard !== null;
+  useLayoutEffect(() => { onBusyChange?.(busy); }, [busy, onBusyChange]);
+  useLayoutEffect(() => () => onBusyChange?.(false), [onBusyChange]);
   const actions = useMemo((): AnswerActions => ({ address, captureId: capture.captureId, draftId: draft?.address?.draftId,
     retry, busy, invoke: action => {
       if (busy || lock.current || !live.current) return;
-      if (action === "re-record") holdButton.current?.focus();
+      if (action === "re-record") revealMic();
       else retry?.run();
-    } }), [address, capture.captureId, draft?.address?.draftId, retry, busy]);
+    } }), [address, capture.captureId, draft?.address?.draftId, retry, busy, revealMic]);
   useLayoutEffect(() => { publishActions(actions); return () => publishActions(null); }, [actions, publishActions]);
 
   const assessment = draft?.review?.value.assessment;
@@ -400,20 +408,21 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   const max = draft?.review?.value.lengthHint?.maxWords;
   const sendDisabled = !loaded || busy || !hasText || status === "wrong" && !draft?.proceeded;
   const normalizeReason = !hasFormatter ? t.normalizeNeedsRole : visionBlocksNormalize ? t.normalizeWaitsForVision : undefined;
-  return <section className="answer-panel" aria-label={t.panel}>
-    <header>
-      <strong>{t.unit(address.unitId)}</strong>{saved && <span className="answered-badge">{t.answered}</span>}
-      <button type="button" className="link-button answer-close" aria-label={t.close} onClick={close}>×</button>
-    </header>
-    {saved && <div className="answer-saved"><span>{t.saved}</span><p>{saved.text}</p>
-      <AnswerScore row={grading.state?.rows.find(row => row.unitId === address.unitId)} revision={saved.revision} grading={grading} />
-    </div>}
-    <GradingControls grading={grading} busy={busy} />
+  const recording = capture.phase === "connecting" || capture.phase === "recording";
+  // Grow only when the draft wraps; the empty composer remains a single row.
+  useLayoutEffect(() => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    editor.style.height = "auto";
+    editor.style.height = `${Math.min(120, Math.max(32, editor.scrollHeight))}px`;
+  }, [draft?.text, address.unitId]);
+  return <section className="answer-panel answer-island-panel" aria-label={`${t.panel} — ${t.unit(address.unitId)}`}>
     {capture.phase !== "idle" && <p className="answer-preview" aria-label={t.preview}>
       {capture.final}{capture.interim && <> <em>{capture.interim}</em></>}
     </p>}
     <div className="answer-composer">
-      <label className="answer-editor">{t.edit}<textarea value={draft?.text ?? ""} placeholder={t.placeholder} rows={3} readOnly={busy}
+      <div className="composer-row">
+      <label className="answer-editor"><span className="composer-sr-only">{t.questionPlaceholder(address.unitId)}</span><textarea ref={editorRef} value={draft?.text ?? ""} placeholder={t.questionPlaceholder(address.unitId)} rows={1} readOnly={busy}
         onChange={event => {
           const text = event.target.value;
           if (lock.current || capture.phase !== "idle") return;
@@ -426,10 +435,43 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
           event.preventDefault();
           if (!sendDisabled && !event.repeat) void run("send");
         }} /></label>
+      <div className="composer-tools" ref={toolsRef}>
+        <button type="button" className="composer-icon answer-more" ref={plusRef} hidden={recording} aria-label={t.moreActions} title={t.moreActions}
+          aria-expanded={toolsOpen} aria-controls="answer-tool-options" onClick={() => setToolsOpen(open => !open)}>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+        <div id="answer-tool-options" className={`composer-tool-options${recording ? " recording" : ""}`} hidden={!toolsOpen && !recording}>
+          <button type="button" className="composer-icon hold-to-talk" ref={holdButton}
+            title={t.holdTooltip(shortcutLabel)} aria-label={recording ? t.stopMicLabel(shortcutLabel) : t.holdLabel(shortcutLabel)}
+            aria-pressed={recording} disabled={!loaded || operation !== null || discard !== null || capture.phase === "finishing"}
+            onClick={event => {
+              if (!event.nativeEvent.isTrusted) return;
+              if (capturePhase.current === "connecting" || capturePhase.current === "recording") { finishHold(false); setToolsOpen(false); }
+              else if (capturePhase.current === "idle" && startHold(null)) setToolsOpen(false);
+            }} onBlur={() => { if (hold.current) finishHold(true); }}>
+            <svg aria-hidden="true" viewBox="0 0 24 24">{recording ? <rect x="7" y="7" width="10" height="10" rx="1"/> : <><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-3 0h6"/></>}</svg>
+            <span className="composer-tool-label">{t.hold}</span><kbd className="composer-sr-only">{shortcutLabel}</kbd>
+          </button>
+          <button type="button" className="composer-icon answer-normalize" hidden={recording} disabled={!loaded || busy || !hasText || !!normalizeReason}
+            aria-label={t.normalize} title={normalizeReason ?? t.normalize} onClick={() => { setToolsOpen(false); void run("normalize"); }}>
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m4 20 11-11 3 3L7 23zM15 3v4M13 5h4M21 8v4M19 10h4M5 6v4M3 8h4"/></svg>
+            <span className="composer-tool-label">{t.normalize}</span>
+          </button>
+        </div>
+      </div>
+      <button type="button" className="composer-icon primary-button answer-send" disabled={sendDisabled}
+        aria-label={t.send} title={t.sendTooltip} onClick={() => void run("send")}>
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>
+        <span className="composer-sr-only">{t.send}</span>
+      </button>
+      <button type="button" className="composer-icon answer-close" title={t.close} aria-label={t.close} onClick={close}>
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg>
+      </button>
+      </div>
       {draft && hasText && tone && <div className={`answer-warning ${tone}`} role="status">
         {status === "wrong" ? t.wrong : status === "minor_mix" ? t.minor_mix : t.unassessed}
         {status === "wrong" && <div className="answer-actions">
-          <button type="button" className="secondary-button" disabled={busy} onClick={() => holdButton.current?.focus()}>{t.reRecord}</button>
+          <button type="button" className="secondary-button" disabled={busy} onClick={revealMic}>{t.reRecord}</button>
           <button type="button" className="secondary-button" aria-pressed={draft.proceeded} disabled={busy} onClick={() => {
             setRetry(undefined); setDraft({ ...draft, proceeded: !draft.proceeded });
           }}>{t.proceed}</button>
@@ -447,31 +489,8 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
           }}>{t.discardConfirm}</button>
         </div>
       </div>}
-      <div className="answer-actions composer-actions">
-        <button type="button" className="secondary-button hold-to-talk" ref={holdButton}
-          title={t.holdTooltip(shortcutLabel)} aria-label={t.holdLabel(shortcutLabel)}
-          aria-pressed={capture.phase === "connecting" || capture.phase === "recording"} disabled={!loaded || operation !== null || discard !== null}
-          onPointerDown={event => {
-            if (!event.nativeEvent.isTrusted || !event.isPrimary || event.button !== 0) return;
-            if (startHold(event.pointerId)) {
-              try { event.currentTarget.setPointerCapture(event.pointerId); }
-              catch { finishHold(true); }
-            }
-          }}
-          onPointerUp={event => { if (hold.current === event.pointerId) finishHold(false); }}
-          onPointerCancel={event => { if (hold.current === event.pointerId) finishHold(true); }}
-          onLostPointerCapture={event => { if (hold.current === event.pointerId) finishHold(true); }}
-          onBlur={() => { if (hold.current && typeof hold.current !== "number") finishHold(true); }}>
-          {t.hold} <kbd>{shortcutLabel}</kbd>
-        </button>
-        <button type="button" className="secondary-button" disabled={!loaded || busy || !hasText || !!normalizeReason}
-          title={normalizeReason} onClick={() => void run("normalize")}>{t.normalize}</button>
-        <button type="button" className="primary-button answer-send" disabled={sendDisabled}
-          title={t.sendTooltip} onClick={() => void run("send")}>{t.send}</button>
-      </div>
+      <span role="status" className={`answer-status${loaded && !operation && capture.phase === "idle" ? " composer-sr-only" : ""}`}>{operation ? t[operation === "review" ? "reviewing" : operation === "normalize" ? "normalizing" : "sending"] : !loaded ? t.loading : t[capture.phase]}</span>
     </div>
-    <span role="status" className="answer-status">{operation ? t[operation === "review" ? "reviewing" : operation === "normalize" ? "normalizing" : "sending"] :
-      !loaded ? t.loading : t[capture.phase]}</span>
     {debugMode && <MarkingSchemeDebug unit={unit} />}
   </section>;
 }

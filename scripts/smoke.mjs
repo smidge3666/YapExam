@@ -272,6 +272,28 @@ async function exercise(userData, cdpPort, fakePort, electron, trackSocket, spee
     JSON.stringify(bootstrap?.value?.workspace),
   );
   check("no providers ship by default", bootstrap?.value?.providers?.length === 0);
+  const shellGeometry = await evaluate(`(() => {
+    const sidebar = document.querySelector('.sidebar-clip'), chrome = document.querySelector('.window-chrome');
+    const header = sidebar.querySelector('.sidebar-header'), toggle = chrome.querySelector('.sidebar-toggle'), brand = header.querySelector('.brand-button');
+    const r = toggle.getBoundingClientRect(), edge = sidebar.getBoundingClientRect(), c = chrome.getBoundingClientRect();
+    const footer = sidebar.querySelector('.sidebar-footer');
+    return { seamless: getComputedStyle(sidebar,'::after').width === '1px' && getComputedStyle(chrome).borderBottomWidth === '0px' && getComputedStyle(footer).borderTopWidth === '0px',
+      layout: r.left >= edge.right && r.left - edge.right <= 20 && Math.abs(r.top + r.height / 2 - (c.top + c.height / 2)) < 2 && !!footer.querySelector('button[title="Settings"]') && !chrome.querySelector('.brand-button'),
+      drag: getComputedStyle(chrome).getPropertyValue('-webkit-app-region') === 'drag' && getComputedStyle(toggle).getPropertyValue('-webkit-app-region') === 'no-drag' && getComputedStyle(brand).getPropertyValue('-webkit-app-region') === 'no-drag',
+      width: edge.width, point: { x: r.x+r.width/2, y:r.y+r.height/2 } };
+  })()`);
+  check('sidebar divider is restored, toggle is outside its right edge and drag regions are safe', shellGeometry.seamless && shellGeometry.layout && shellGeometry.drag);
+  await send('Input.dispatchMouseEvent', {type:'mousePressed',button:'left',clickCount:1,...shellGeometry.point});
+  await send('Input.dispatchMouseEvent', {type:'mouseReleased',button:'left',clickCount:1,...shellGeometry.point});
+  const transition = await evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {const pane=document.querySelector('.sidebar-clip'); resolve({width:pane.getBoundingClientRect().width, inert:pane.inert, reduced:matchMedia('(prefers-reduced-motion: reduce)').matches});})))`);
+  check('sidebar collapses with a width transition and inactive hidden controls', transition.inert && (transition.reduced || (transition.width > 0 && transition.width < shellGeometry.width)));
+  await sleep(300);
+  const collapsedGeometry = await evaluate(`(() => { const b = document.querySelector('.window-chrome .sidebar-toggle'); const r = b.getBoundingClientRect(); return { collapsed: document.querySelector('.sidebar-clip').getBoundingClientRect().width < 1 && r.left < 40 && b.getAttribute('aria-expanded') === 'false', point:{x:r.x+r.width/2,y:r.y+r.height/2} }; })()`);
+  check('sidebar toggle stays at the top left when collapsed', collapsedGeometry?.collapsed);
+  await send('Input.dispatchMouseEvent', {type:'mousePressed',button:'left',clickCount:1,...collapsedGeometry.point});
+  await send('Input.dispatchMouseEvent', {type:'mouseReleased',button:'left',clickCount:1,...collapsedGeometry.point});
+  await sleep(300);
+  check('sidebar opens again through the same visible toggle', await evaluate(`document.querySelector('.sidebar-clip').getBoundingClientRect().width >= 299 && !document.querySelector('.sidebar-clip').inert && document.querySelector('.window-chrome .sidebar-toggle').getAttribute('aria-expanded') === 'true'`));
 
   const localSubject = await evaluate(
     `window.harness['subject:create']({ name: 'Local folder', settings: { medium: 'BM', schemaId: null, routing: {} } })`,
@@ -483,7 +505,10 @@ async function exercise(userData, cdpPort, fakePort, electron, trackSocket, spee
   })()`);
   await poll(`document.querySelector('[aria-label="Expand Biology (SPM)"]') !== null`, 'collapsed subject');
   check('Subject folders show sessions and collapse without navigation', treeCheck && await evaluate(`!document.querySelector('[aria-label="Expand Biology (SPM)"]').closest('.subject-folder').querySelector('.session-entry')`));
-  await evaluate(`document.querySelector('[aria-label="Expand Biology (SPM)"]').click(); document.querySelector('[aria-label="Settings for Local folder"]').click();`);
+  await evaluate(`document.querySelector('[aria-label="Expand Biology (SPM)"]').click(); [...document.querySelectorAll('.folder-name')].find(b=>b.textContent.includes('Local folder')).click();`);
+  await poll(`document.querySelector('.subject-settings-toggle')?.getAttribute('aria-expanded') === 'false'`, 'subject settings collapsed');
+  check('subject settings are hidden by default and the gear reveals them', await evaluate(`(() => {const gear=document.querySelector('.subject-settings-toggle'), panel=document.querySelector('#subject-configuration'); if(!panel.hidden) return false; gear.click(); return true;})()`));
+  await poll(`!document.querySelector('#subject-configuration').hidden`, 'subject settings revealed');
   await poll(`document.querySelector('.subject-settings select option[value="spm-science"]') !== null`, 'subject schema choices');
   await evaluate(`(() => {
     const [medium, schema] = document.querySelectorAll('.subject-settings select');
@@ -493,6 +518,10 @@ async function exercise(userData, cdpPort, fakePort, electron, trackSocket, spee
   await poll(`!document.querySelector('.subject-settings button[type=submit]')?.disabled`, 'subject settings save available');
   await evaluate(`document.querySelector('.subject-settings button[type=submit]').click()`);
   await poll(`document.querySelector('.subject-settings .status-line')?.textContent === 'Subject settings saved.'`, 'subject settings saved');
+  await evaluate(`document.querySelector('.subject-settings-toggle').click()`);
+  await poll(`document.querySelector('#subject-configuration').hidden`, 'subject gear hides settings');
+  await evaluate(`document.querySelector('[aria-label="Settings for Local folder"]').click()`);
+  await poll(`!document.querySelector('#subject-configuration').hidden`, 'sidebar gear reopens settings');
   const configuredSubject = await evaluate(`window.harness['subject:list']().then(r => r.value.find(s => s.name === 'Local folder'))`);
   check('Subject settings save the chosen schema and medium', configuredSubject?.settings?.schemaId === 'spm-science' && configuredSubject?.settings?.medium === 'DLP');
 
@@ -510,15 +539,34 @@ async function exercise(userData, cdpPort, fakePort, electron, trackSocket, spee
   const noLease = await evaluate(`navigator.mediaDevices.getUserMedia({audio:true}).then(s => {s.getTracks().forEach(t=>t.stop());return "allowed";}, e=>e.name)`);
   check("built app denies a microphone request without a live lease", noLease === "NotAllowedError", noLease);
   await evaluate(`document.querySelectorAll(".pdf-overlay-box")[0].click()`);
-  await poll(`document.querySelector(".answered-badge")?.textContent === "Answered" && !document.querySelector(".hold-to-talk")?.disabled`, "saved panel");
+  const savedSelector = '.pdf-overlay-saved-control:not([hidden])';
+  const revealTools = () => evaluate(`(() => { const b = document.querySelector('.answer-more'); if (b && !b.hidden && b.getAttribute('aria-expanded') !== 'true') b.click(); })()`);
+  const focusMic = async () => { await revealTools(); await evaluate(`document.querySelector('.hold-to-talk').focus()`); };
+  const readSaved = async (expected) => {
+    await poll(`document.querySelector(${JSON.stringify(savedSelector)})`, "saved answer control");
+    await poll(`(() => { const b = document.querySelector(${JSON.stringify(savedSelector)}); if (!b) return false;
+      if (b.getAttribute('aria-expanded') !== 'true') { b.scrollIntoView({block:'center',inline:'nearest'}); b.click(); }
+      return document.querySelector('[data-testid=saved-answer-text]')?.textContent === ${JSON.stringify(expected)};
+    })()`, "saved answer popup");
+    const result = await evaluate(`document.querySelector('.answer-saved').textContent`);
+    await evaluate(`document.querySelector(${JSON.stringify(savedSelector)} + '[aria-expanded=true]')?.click()`);
+    return result.includes(expected);
+  };
+  await poll(`document.querySelector(${JSON.stringify(savedSelector)}) && document.querySelector(".hold-to-talk")?.disabled === false`, "saved panel");
+  check("idle composer is a single compact row with question-specific placeholder and collapsed tools", await evaluate(`(() => {
+    const panel = document.querySelector('.answer-panel'), editor = panel.querySelector('textarea');
+    return !panel.querySelector('header,.answer-saved') && editor.placeholder.includes('Question') && panel.getBoundingClientRect().height <= 52 &&
+      panel.querySelector('.answer-more').getAttribute('aria-expanded') === 'false' && panel.querySelector('.hold-to-talk').getBoundingClientRect().width === 0 &&
+      Math.abs(editor.getBoundingClientRect().bottom - panel.querySelector('.answer-send').getBoundingClientRect().bottom) <= 2;
+  })()`));
   const samePanel = await evaluate(`(() => {
     const panel = document.querySelector(".answer-panel");
     document.querySelectorAll(".pdf-overlay-box")[1].click();
-    return document.querySelector(".answer-panel") === panel && panel.textContent.includes("offline edited sample");
+    return document.querySelector(".answer-panel") === panel && !panel.textContent.includes("offline edited sample");
   })()`);
-  check("continuation fragments share the same built answer panel and saved answer", samePanel && speech.takes === before);
+  check("continuation fragments share the same built answer panel and saved answer", samePanel && await readSaved("offline edited sample") && speech.takes === before);
   await send("Page.bringToFront");
-  await evaluate(`document.querySelector(".hold-to-talk").focus()`);
+  await focusMic();
   await send("Input.dispatchKeyEvent", { type: "keyDown", key: " ", code: "Space", windowsVirtualKeyCode: 32 });
   await poll(`document.querySelector(".answer-panel")?.textContent.includes("Listening") ||
     [...document.querySelectorAll(".toast")].find(el => /denied|disconnected|intact/.test(el.textContent))?.textContent`, "fake mic and worklet ready");
@@ -536,8 +584,8 @@ async function exercise(userData, cdpPort, fakePort, electron, trackSocket, spee
   });
   check("local worklet sends nominal and trailing PCM frames to loopback", speech.takes === before + 1 &&
     speech.frameSizes.slice(1).includes(3200) && speech.frameSizes.at(-1) > 0 && speech.frameSizes.at(-1) < 3200);
-  await evaluate(`[...document.querySelectorAll(".answer-panel button")].find(b => b.textContent === "Send").click()`);
-  await poll(`document.querySelector(".answer-saved")?.textContent.includes("offline spoken sample")`, "SQLite ACK visible");
+  await evaluate(`document.querySelector('.answer-send[aria-label="Send"]').click()`);
+  await readSaved("offline spoken sample");
   const afterRelease = await evaluate(`navigator.mediaDevices.getUserMedia({audio:true}).then(s=>{s.getTracks().forEach(t=>t.stop());return false;}, e=>e.name==="NotAllowedError")`);
   check("Send shows committed answer and release revokes audio permission", afterRelease);
 
@@ -569,14 +617,14 @@ async function exercise(userData, cdpPort, fakePort, electron, trackSocket, spee
   };
   const startHeld = async () => {
     await send("Page.bringToFront");
-    await evaluate(`document.querySelector(".hold-to-talk").focus()`);
+    await focusMic();
     await space("keyDown");
     await poll(`Boolean(document.querySelector(".discard-confirm")) || document.querySelector(".answer-panel")?.textContent.includes("Listening")`, "hold or discard confirmation");
     if (await evaluate(`Boolean(document.querySelector(".discard-confirm"))`)) {
       await space("keyUp");
       await evaluate(`document.querySelector(".discard-confirm").click();`);
       await poll(`!document.querySelector(".answer-discard") && !document.querySelector(".hold-to-talk").disabled`, "discard accepted");
-      await evaluate(`document.querySelector(".hold-to-talk").focus()`);
+      await focusMic();
       await space("keyDown");
     }
     await poll(`document.querySelector(".answer-panel")?.textContent.includes("Listening")`, "fake mic live");
@@ -588,7 +636,7 @@ async function exercise(userData, cdpPort, fakePort, electron, trackSocket, spee
     await sleep(130);
     await space("keyUp");
     await poll(`Boolean(document.querySelector(".answer-warning.${tone}"))`, `${tone} warning`);
-    const sendEnabled = () => evaluate(`[...document.querySelectorAll(".answer-panel button")].find(b=>b.textContent==="Send")?.disabled === false`);
+    const sendEnabled = () => evaluate(`document.querySelector('.answer-send[aria-label="Send"]')?.disabled === false`);
     if (tone !== "red") {
       check(`built answer panel shows ${tone} without blocking Send`, await sendEnabled());
     } else {
@@ -599,15 +647,14 @@ async function exercise(userData, cdpPort, fakePort, electron, trackSocket, spee
       await send("Input.insertText", { text: "Edited" });
       await poll(`document.querySelector(".answer-editor textarea")?.value.includes("Edited")`, "manual edit");
       check("built red override allows Send but resets on edit", blocked && permitted && !await sendEnabled());
-      await evaluate(`document.querySelector(".hold-to-talk").focus()`);
+      await focusMic();
       const beforeRetake = speech.takes;
       await space("keyDown");
       await space("keyUp");
       await poll(`Boolean(document.querySelector(".discard-cancel"))`, "in-panel retake confirmation");
       await evaluate(`document.querySelector(".discard-cancel").click()`);
       check("declining a retake preserves edited and saved wording without connecting", speech.takes === beforeRetake &&
-        await evaluate(`document.querySelector(".answer-editor textarea")?.value.includes("Edited") &&
-          document.querySelector(".answer-saved")?.textContent.includes("offline spoken sample")`));
+        await evaluate(`document.querySelector(".answer-editor textarea")?.value.includes("Edited")`) && await readSaved("offline spoken sample"));
 
     }
   }
@@ -621,30 +668,37 @@ async function exercise(userData, cdpPort, fakePort, electron, trackSocket, spee
   await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 });
   await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 });
   await poll(`document.querySelector(".answer-editor textarea")?.value === ""`, "cleared reviewed draft");
-  check("clearing reviewed wording hides warning but preserves saved answer", await evaluate(`!document.querySelector(".answer-warning") && document.querySelector(".answer-saved")?.textContent.includes("offline spoken sample")`));
+  check("clearing reviewed wording hides warning but preserves saved answer", await evaluate(`!document.querySelector(".answer-warning")`) && await readSaved("offline spoken sample"));
   await send("Input.insertText", { text: " " });
-  await evaluate(`document.querySelector(".hold-to-talk").focus()`);
+  await focusMic();
   await space("keyDown");
   await poll(`document.querySelector(".answer-panel")?.textContent.includes("Listening")`, "blank retake starts without confirmation");
   check("blank or whitespace-only reviewed draft starts a retake without discard dialog", await evaluate(`!document.querySelector(".answer-discard")`));
   await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
   await space("keyUp");
-  await poll(`document.querySelector(".answer-panel")?.textContent.includes("Type an answer or hold to talk.")`, "blank retake cancellation");
+  await poll(`document.querySelector('.hold-to-talk')?.getAttribute('aria-pressed') === 'false' && !document.querySelector('.answer-editor textarea')?.readOnly`, "blank retake cancellation");
 
 
-  const pointer = await evaluate(`(() => {
-    const button = document.querySelector('.hold-to-talk');
-    button.scrollIntoView({ block: 'nearest' });
-    const box = button.getBoundingClientRect();
-    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-  })()`);
-  await send("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", clickCount: 1, ...pointer });
-  await poll(`document.querySelector(".answer-panel")?.textContent.includes("Listening")`, "pointer hold");
+  const toggleMic = async () => {
+    await revealTools();
+    const point = await evaluate(`(() => { const r = document.querySelector('.hold-to-talk').getBoundingClientRect(); return { x:r.x+r.width/2,y:r.y+r.height/2 }; })()`);
+    await send("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", clickCount: 1, ...point });
+    await send("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", clickCount: 1, ...point });
+  };
+  await toggleMic();
+  await poll(`document.querySelector(".answer-panel")?.textContent.includes("Listening")`, "click toggles dictation on");
   await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
-  await send("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", clickCount: 1, ...pointer });
-  await poll(`document.querySelector(".answer-panel")?.textContent.includes("Type an answer or hold to talk.")`, "Escape cancellation");
-  check("pointer hold starts capture and Escape cancels without producing a draft",
+  await poll(`document.querySelector('.hold-to-talk')?.getAttribute('aria-pressed') === 'false' && !document.querySelector('.answer-editor textarea')?.readOnly`, "Escape cancellation");
+  check("click starts capture and Escape cancels without producing a draft",
     await evaluate(`window.__fakeAudioTracks.at(-1)?.readyState === "ended" && document.querySelector(".answer-editor textarea")?.value === ""`));
+  const beforeToggle = speech.takes;
+  await toggleMic();
+  await poll(`document.querySelector('.answer-status')?.textContent.includes('Listening')`, "click starts a second take");
+  await sleep(180);
+  await toggleMic();
+  await poll(`document.querySelector('.answer-editor textarea')?.value === 'offline spoken sample' && !document.querySelector('.answer-editor textarea')?.readOnly`, "click stops and reviews dictation");
+  check("toggle dictation releases tracks, yields editable text and makes one speech connection", speech.takes === beforeToggle + 1 &&
+    await evaluate(`window.__fakeAudioTracks.at(-1)?.readyState === 'ended' && document.querySelector('.hold-to-talk')?.getAttribute('aria-pressed') === 'false'`));
 
   // Exercise a genuine error notification from loopback, then use pointer input,
   // not HTMLElement.click(), for its close button and the underlying composer.
@@ -695,7 +749,7 @@ async function exercise(userData, cdpPort, fakePort, electron, trackSocket, spee
   check("debug mode starts OFF and does not render linked criteria", await evaluate(`!document.querySelector('.answer-debug') && !document.querySelector('.answer-panel').textContent.includes('keyword')`));
   await openPaper("Offline Second Paper");
   await openAnswer();
-  const blankBadge = await evaluate(`!document.querySelector('.answered-badge')`);
+  const blankBadge = await evaluate(`!document.querySelector('.pdf-overlay-saved-control:not([hidden])')`);
   const typedTakes = speech.takes;
   await focusComposer();
   await send("Input.insertText", { text: "typed" });
@@ -710,18 +764,18 @@ async function exercise(userData, cdpPort, fakePort, electron, trackSocket, spee
   await poll(`Boolean(document.querySelector(".discard-cancel"))`, "in-panel close confirmation");
   await evaluate(`document.querySelector(".discard-cancel").click()`);
   check("declining discard preserves unsent typed wording and does not mark it Answered", blankBadge &&
-    await evaluate(`document.querySelector('.answer-editor textarea')?.value === 'typed without a microphone' && !document.querySelector('.answered-badge')`));
-  const noNormalize = await evaluate(`${byText(".answer-panel button", "Normalize")}.disabled`);
-  await clickText(".answer-panel button", "Send");
-  await poll(`document.querySelector('.answered-badge')?.textContent === 'Answered'`, "typed SQLite ACK");
+    await evaluate(`document.querySelector('.answer-editor textarea')?.value === 'typed without a microphone' && !document.querySelector('.pdf-overlay-saved-control:not([hidden])')`));
+  const noNormalize = await evaluate(`document.querySelector('.answer-normalize[aria-label="Normalize"]').disabled`);
+  await evaluate(`document.querySelector('.answer-send[aria-label="Send"]').click()`);
+  await poll(`document.querySelector('.pdf-overlay-saved-control:not([hidden])') !== null`, "typed SQLite ACK");
   check("Send works without a Deepgram credential or Formatter and shows no language warning", sttCleared && noNormalize && speech.takes === typedTakes &&
-    await evaluate(`document.querySelector('.answer-saved')?.textContent.includes('typed without a microphone') && !document.querySelector('.answer-warning')`));
+    await readSaved('typed without a microphone') && await evaluate(`!document.querySelector('.answer-warning')`));
   for (const [index, mods] of [[2, 2], [3, 4]]) { // Ctrl and Cmd respectively.
     await focusComposer();
     await send("Input.insertText", { text: `typed revision ${index}` });
     await dispatch("keyDown", "Enter", "Enter", 13, mods);
     await dispatch("keyUp", "Enter", "Enter", 13, mods);
-    await poll(`document.querySelector('.answer-saved')?.textContent.includes('typed revision ${index}')`, "composer keyboard Send");
+    await readSaved(`typed revision ${index}`);
   }
 
   const openAnswerSettings = async () => {
@@ -779,9 +833,9 @@ async function exercise(userData, cdpPort, fakePort, electron, trackSocket, spee
   })()`));
   const sttRestored = await evaluate(`window.harness['deepgram:setCredential']({credential:${JSON.stringify(canary)}}).then(r=>r.ok)`);
   if (!sttRestored) throw Error("could not restore the synthetic STT credential");
-  check("Hold to talk shows F2 in both its visible badge and accessible label and tooltip", await evaluate(`(() => {
+  check("Mic icon exposes F2 in its accessible label and tooltip", await evaluate(`(() => {
     const button = document.querySelector('.hold-to-talk');
-    return button.querySelector('kbd')?.textContent === 'F2' && button.title.includes('F2') && button.getAttribute('aria-label').includes('F2');
+    return button.title.includes('F2') && button.getAttribute('aria-label').includes('F2');
   })()`));
   const waitForListening = label => poll(`document.querySelector('.answer-status')?.textContent.includes('Listening')`, label).catch(async error => {
     const state = await evaluate(`({ status: document.querySelector('.answer-status')?.textContent,
@@ -823,7 +877,7 @@ async function exercise(userData, cdpPort, fakePort, electron, trackSocket, spee
   await closeSettings();
   await openPaper("Offline Voice Paper");
   await openAnswer();
-  check("reset restores Space and turning OFF removes the debug block", await evaluate(`document.querySelector('.hold-to-talk kbd')?.textContent === 'Space' && !document.querySelector('.answer-debug')`));
+  check("reset restores Space and turning OFF removes the debug block", await evaluate(`document.querySelector('.hold-to-talk').getAttribute('aria-label').includes('Space') && !document.querySelector('.answer-debug')`));
 
   // Three real session exit controls must stop local tracks before awaiting the main barrier.
   const noMic = () => evaluate(`navigator.mediaDevices.getUserMedia({audio:true}).then(s=>{s.getTracks().forEach(t=>t.stop());return false;}, e=>e.name==="NotAllowedError")`);

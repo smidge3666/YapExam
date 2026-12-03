@@ -1,0 +1,124 @@
+/* One compact composer row; warnings, transcript and debug expand only when needed. */
+.answer-panel.answer-island-panel {
+  gap: 4px;
+  padding: 5px 7px;
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  background: var(--panel);
+  scrollbar-width: thin;
+  box-sizing: border-box;
+}
+.answer-island-panel .answer-composer {
+  border: 0;
+  padding: 0;
+  gap: 4px;
+  background: transparent;
+  min-width: 0;
+}
+.answer-island-panel .composer-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  min-width: 0;
+}
+.answer-island-panel .answer-editor { flex: 1 1 0; min-width: 0; }
+.answer-island-panel .answer-editor textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 32px;
+  max-height: 120px;
+  padding: 7px 9px;
+  resize: none;
+  border: 0;
+  border-radius: 16px;
+  background: transparent;
+  font-size: 13px;
+  line-height: 18px;
+  overflow-y: auto;
+}
+.answer-island-panel .answer-editor textarea:focus-visible,
+.answer-island-panel summary:focus-visible,
+.answer-island-panel .composer-icon:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.answer-island-panel .composer-tools,
+.answer-island-panel .composer-tool-options {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+.answer-island-panel [hidden] { display: none !important; }
+.answer-island-panel .composer-tool-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.answer-island-panel .answer-status { font-size: 11px; overflow-wrap: anywhere; padding-inline: 8px; }
+.answer-island-panel .composer-icon {
+  position: relative;
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: var(--raised);
+  color: var(--text);
+  cursor: pointer;
+}
+.answer-island-panel .composer-icon svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.answer-island-panel .composer-icon:not(:disabled):hover {
+  border-color: var(--accent);
+}
+.answer-island-panel .composer-icon:disabled {
+  opacity: .45;
+  cursor: default;
+}
+.answer-island-panel .answer-close {
+  width: 28px;
+  height: 32px;
+  margin-inline-start: 0;
+  border: 0;
+  background: transparent;
+}
+.answer-island-panel .answer-send {
+  margin-inline-start: 0;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--app-bg);
+}
+.answer-island-panel .hold-to-talk[aria-pressed="true"] {
+  outline: none;
+  background: #b83d3d;
+  border-color: #b83d3d;
+  color: #fff;
+}
+.answer-island-panel .hold-to-talk[aria-pressed="true"] svg rect {
+  fill: currentColor;
+}
+.answer-island-panel .hold-to-talk[aria-pressed="true"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.answer-island-panel .composer-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.answer-island-panel .answer-more[aria-expanded="true"] svg { transform: rotate(45deg); }
