@@ -43,7 +43,7 @@ type Capture = {
 };
 type Formatting = {
   controller: AbortController; input: FormatInput; text: string; target: string; result?: V.NormalizedAnswer;
-  done: Promise<V.NormalizedAnswer>; abortTask?: () => Promise<unknown>; peer: VoicePeer; admitted: boolean; settled: boolean;
+  done: Promise<V.NormalizedAnswer>; admittedAt?: number; abortTask?: () => Promise<unknown>; peer: VoicePeer; admitted: boolean; settled: boolean;
 };
 const same = (a: V.AnswerAddress, b: V.AnswerAddress) => a.subjectId === b.subjectId && a.sessionId === b.sessionId && a.runId === b.runId && a.unitId === b.unitId;
 const address = ({ subjectId, sessionId, runId, unitId }: V.AnswerAddress): V.AnswerAddress => ({ subjectId, sessionId, runId, unitId });
@@ -90,6 +90,8 @@ export class AnswerService {
     if (this.#reported.has(fault)) return;
     this.#reported.add(fault);
     log.warn("voice.failure", "Voice operation failed", { ...this.deps.ids, ...(runId ? { runId } : {}), operation, code: fault.code });
+    if (operation === "format" || operation === "answer:normalize")
+      log.warn("voice.format.failure", "Formatter operation failed", { ...this.deps.ids, code: fault.code });
     this.host.notify(fault, { ...this.deps.ids, ...scope, runId, operation });
   }
 
@@ -383,7 +385,8 @@ export class AnswerService {
       return tx.createTask(FormatterTask, f.input, { conversationId: this.deps.conversationId, ownership: { kind: "conversation" }, abandonOnRestart: true });
     }, ctx);
     f.admitted = true;
-    const meta = { ...this.deps.ids, runId: req.runId, taskId: String(id), operation: "format" };
+    f.admittedAt = Date.now();
+    const meta = { ...this.deps.ids, runId: req.runId, taskId: String(id), operation: "format", attempt: 1 };
     log.info("voice.format.admit", "Formatter task admitted", meta);
     let abort: Promise<unknown> | undefined;
     f.abortTask = () => abort ??= this.harness.abortTask(id as TaskId, ctx);
@@ -391,7 +394,10 @@ export class AnswerService {
     const receipt = await this.harness.waitForTask(id, ctx);
     f.settled = true;
     const outcome = receipt.state.outcome;
-    log.info("voice.format.settle", "Formatter task settled", { ...meta, status: outcome.status });
+    const ok = outcome.status === "completed" && outcome.result.status === "ok";
+    log.info("voice.format.settle", "Formatter task settled", { ...meta, status: ok ? "committed" :
+      outcome.status === "aborted" ? "aborted" : "failed", ms: Date.now() - f.admittedAt,
+      ...(!ok ? { code: outcome.status === "completed" && outcome.result.status === "failed" ? outcome.result.code : E.VOICE_INTERRUPTED } : {}) });
     if (outcome.status !== "completed" || outcome.result.status !== "ok" || !f.result || outcome.result.formatId !== f.result.formatId) {
       throw new VoiceFault(outcome.status === "completed" && outcome.result.status === "failed" ? outcome.result.code : E.VOICE_INTERRUPTED);
     }
@@ -410,7 +416,7 @@ export class AnswerService {
     const abort = AbortSignal.any([signal, f.controller.signal]);
     abort.throwIfAborted();
     const normalizedText = await this.host.format(this.deps.ids.subjectId, f.text, f.target, abort,
-      (phase, metadata) => log.info(`voice.format.${phase}`, "Formatter request metadata", { ...metadata, ...this.deps.ids, runId: input.runId, operation: "format" }));
+      (phase, metadata) => log.info(`voice.format.${phase}`, "Formatter request metadata", { ...metadata, ...this.deps.ids, runId: input.runId, operation: "format", attempt: 1 }));
     if (abort.aborted) throw interrupted();
     if (!normalizedText.trim() || normalizedText.length > C.maxText) throw new VoiceFault(E.ANSWER_FORMAT);
     f.result = { normalizedText, formatId: randomUUID() };

@@ -1,6 +1,6 @@
-import { readFile } from "node:fs/promises";
+import { readFile, appendFile, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { appPaths } from "../paths.js";
 import { log } from "../logger.js";
 import {
@@ -9,7 +9,12 @@ import {
   FORBIDDEN_LOG_FIELDS,
   openSessionLog,
   projectLogContext,
+  validateAgentLogRequest,
 } from "./session-log.js";
+import { SessionAnalysisService } from "./session-analysis.js";
+import { registerAnalysisIpc } from "./analysis-ipc.js";
+import type { AgentLogPage } from "@shared/analysis.js";
+import { sessionDir } from "../paths.js";
 import { trackTempDir } from "../test-support/temp-dirs.js";
 
 const SUBJECT = "0123456789abcdef0123456789abcdef";
@@ -53,12 +58,10 @@ describe("projectLogContext — the allowlist is the privacy boundary (finding 2
       promptHash: "a1b2",
     });
     expect(out).toEqual({
-      sessionId: SESSION_A,
       pageKey: "q:07",
       ms: 45475,
       imageBytes: 742113,
       model: "asai/gpt-6.1-sol",
-      promptHash: "a1b2",
     });
   });
 
@@ -88,9 +91,9 @@ describe("projectLogContext — the allowlist is the privacy boundary (finding 2
     expect(JSON.stringify(out)).not.toContain("rawBody");
   });
 
-  it("returns undefined when nothing survives", () => {
-    expect(projectLogContext({ promptText: "secret" })).toBeUndefined();
-    expect(projectLogContext(undefined)).toBeUndefined();
+  it("returns an empty projection when nothing survives", () => {
+    expect(projectLogContext({ promptText: "secret" })).toEqual({});
+    expect(projectLogContext(undefined)).toEqual({});
   });
 
   it("the approved list and the forbidden list do not overlap", () => {
@@ -185,16 +188,16 @@ describe("Round 2: subject+session routing and nested value validation", () => {
     log.info("analysis.task.start", "belongs to subject A", {
       sessionId: SESSION_A,
       subjectId: SUBJECT,
-      pageKey: "A-page",
+      pageKey: "q:91",
     });
     await Promise.all([logA.flush(), logB.flush()]);
 
     const a = await readFile(logA.path, "utf8");
     const b = await readFile(logB.path, "utf8");
 
-    expect(a).toContain("A-page");
+    expect(a).toContain("q:91");
     // The critical assertion: B must NOT receive A's record.
-    expect(b).not.toContain("A-page");
+    expect(b).not.toContain("q:91");
 
     await logA.close();
     await logB.close();
@@ -224,7 +227,7 @@ describe("Round 2: subject+session routing and nested value validation", () => {
     await handle.close();
   });
 
-  it("a nested marker in an approved STRING field is truncated, not smuggled", async () => {
+  it("a nested marker in an approved STRING field is dropped, not smuggled", async () => {
     const paths = await freshPaths();
     const handle = await openSessionLog(paths, SUBJECT, SESSION_A);
     // A very long string under an approved key is capped, and control characters
@@ -239,7 +242,8 @@ describe("Round 2: subject+session routing and nested value validation", () => {
     const record = JSON.parse(text.trim().split("\n").pop()!) as Record<string, unknown>;
     const ctx = record["context"] as Record<string, unknown>;
     // The newline was replaced, so no injected second line exists.
-    expect(String(ctx["pageKey"])).not.toContain("\n");
+    expect(ctx).not.toHaveProperty("pageKey");
+    expect(text).not.toContain("injected");
     expect(text.split("\n").filter((l) => l.length > 0)).toHaveLength(2); // attach + this
     await handle.close();
   });
@@ -276,7 +280,8 @@ describe("redaction still applies on top of projection (rules 13/16)", () => {
     await handle.flush();
     const text = await readFile(handle.path, "utf8");
     expect(text).not.toContain("sk-abcdefghijklmnopqrstuvwxyz");
-    expect(text).toContain("[REDACTED]");
+    expect(text).not.toContain("[REDACTED]");
+    expect((await readLines(handle.path)).at(-1)?.context).toEqual({});
     await handle.close();
   });
 });
@@ -329,5 +334,179 @@ describe("close / reopen / flush behaviour", () => {
     const scopes = (await readLines(first.path)).map((l) => l["scope"]);
     expect(scopes).toContain("analysis.run.stop");
     expect(scopes).toContain("analysis.run.resume");
+  });
+});
+
+const identity = { subjectId: SUBJECT, sessionId: SESSION_A };
+const ts = "2026-12-03T00:00:00.000Z";
+const marker = "PRIVATE OFFLINE MARKER";
+const legacy = (scope: string, context: Record<string,unknown> = {}, extra: Record<string,unknown> = {}) =>
+  JSON.stringify({ ts, scope, sid: SESSION_A, sub: SUBJECT, context: { ...identity, ...context }, ...extra }) + "\n";
+async function allPages(handle: Awaited<ReturnType<typeof openSessionLog>>, limit = 2) {
+  let cursor: string | undefined;
+  const rows: AgentLogPage["rows"] = [];
+  for (let n = 0; n < 100; n++) {
+    const page = await handle.read(cursor,limit);
+    expect(page.rows.length).toBeLessThanOrEqual(limit);
+    rows.push(...page.rows);
+    if (!page.nextCursor) return rows;
+    expect(page.nextCursor).not.toBe(cursor);
+    cursor = page.nextCursor;
+  }
+  throw Error("pagination did not progress");
+}
+describe("5c strict write/read projection", () => {
+  it("drops messages, errors, arbitrary enum values, prompt data, nested usage and custom JSON at write", async () => {
+    const paths = await freshPaths(), handle = await openSessionLog(paths,SUBJECT,SESSION_A);
+    try {
+      log.error("analysis.task.commit", marker, new Error(marker), { ...identity,
+        code: "server_error", status: "failed", model: "vendor/model", thinking: { kind:"custom", json: marker },
+        usage: { inputTokens: 8, outputTokens: 2, reasoningTokens: { marker }, cost: null, raw: marker },
+        promptHash: marker, promptSource: marker, providerId: marker, taskId: marker, runId: marker,
+        imageBytes: -1, attempt: 2, pageKey: "q:08", rawResponse: marker, response: marker, message: marker,
+        details: marker, path: "/private/" + marker, apiKey: marker, answer: marker });
+      log.info("grading.settle", marker, { ...identity, status:"committed", confidence: { source:"grader_estimate",value:0.7, raw:marker },
+        anchorCount:3, hitCount:2, missCount:1, markCount:2, probabilities:[0.9], code: marker });
+      log.info("analysis.task.start", marker, { ...identity, thinking: marker, model:"/private/" + marker, pageKey:marker });
+      log.info("voice.transcript", marker, { ...identity, transcript:marker });
+      log.info("unlisted." + marker, marker, identity);
+      await handle.flush();
+      const raw = await readFile(handle.path,"utf8");
+      expect(raw).not.toContain(marker);
+      expect(raw).not.toContain("probabilities");
+      expect(raw).not.toContain("message");
+      expect(raw).not.toContain("detail");
+      const rows = await allPages(handle);
+      expect(rows.find(r => r.scope === "analysis.task.commit")).toMatchObject({ worker:"vision",status:"failed",
+        context:{ code:"server_error", model:"vendor/model",thinking:"custom",usage:{inputTokens:8,outputTokens:2,cost:null},attempt:2,pageKey:"q:08" } });
+      expect(rows.find(r => r.scope === "grading.settle")?.context).toEqual({ confidence:{source:"grader_estimate",value:0.7},anchorCount:3,hitCount:2,missCount:1,markCount:2 });
+      expect(rows.find(r => r.scope === "analysis.task.start")?.context).toEqual({});
+      expect(rows.some(r => r.scope.startsWith("voice."))).toBe(false);
+      expect(JSON.stringify(rows)).not.toContain(marker);
+    } finally { await handle.close(); }
+  });
+
+  it("re-projects legacy rows instead of returning their text, rejects wrong identities and invalid timestamps/scopes", async () => {
+    const paths = await freshPaths(), handle = await openSessionLog(paths,SUBJECT,SESSION_A);
+    try {
+      await handle.flush();
+      await appendFile(handle.path,
+        legacy("analysis.task.start", {model:"vendor/old-model", thinking:{kind:"custom",json:marker}, usage:{inputTokens:5,outputTokens:marker,cost:{marker}}, code:marker}, {message:marker,detail:marker}) +
+        legacy("grading.settle", {confidence:{source:"grader_estimate",value:0.4,proof:marker},hitCount:1}, {worker:marker,status:marker}) +
+        legacy("analysis.task.commit",{pageKey:"q:77"},{sub:SESSION_B}) +
+        legacy("analysis.task.commit",{pageKey:"q:78",sessionId:SESSION_B}) +
+        legacy("analysis.task.commit",{pageKey:"q:79"},{ts:marker}) +
+        legacy("voice.transcript",{pageKey:"q:80"},{message:marker}) +
+        "{malformed}\n" +
+        legacy("analysis.task.commit",{pageKey:"q:81",code:"timeout"}));
+      const rows = await allPages(handle,1);
+      expect(rows.map(r=>r.scope)).toEqual(["analysis.log.attached","analysis.task.start","grading.settle","analysis.task.commit"]);
+      expect(rows[1]?.context).toEqual({model:"vendor/old-model",thinking:"custom",usage:{inputTokens:5}});
+      expect(rows[2]).toMatchObject({worker:"grader",status:"committed",context:{confidence:{source:"grader_estimate",value:0.4},hitCount:1}});
+      expect(rows[3]).toMatchObject({status:"failed",context:{pageKey:"q:81",code:"timeout"}});
+      expect(JSON.stringify(rows)).not.toContain(marker);
+      expect(JSON.stringify(rows)).not.toContain("subjectId");
+      // Append-only history is not rewritten by the reader.
+      expect(await readFile(handle.path,"utf8")).toContain(marker);
+    } finally { await handle.close(); }
+  });
+  it("skips a torn last line, including valid JSON without newline; reopening preserves and isolates it", async () => {
+    const paths = await freshPaths(), handle = await openSessionLog(paths,SUBJECT,SESSION_A);
+    await handle.flush();
+    const torn = legacy("analysis.task.start",{pageKey:"q:99"},{message:marker}).trimEnd();
+    await appendFile(handle.path,torn);
+    expect((await allPages(handle)).map(r=>r.context.pageKey)).not.toContain("q:99");
+    await handle.close();
+    const next = await openSessionLog(paths,SUBJECT,SESSION_A);
+    try {
+      log.info("analysis.task.commit","committed",{...identity,pageKey:"q:01"});
+      expect((await allPages(next)).map(r=>r.context.pageKey)).toEqual([undefined,undefined,"q:01"]);
+      expect(await readFile(next.path,"utf8")).toContain(torn+"!\n");
+    } finally { await next.close(); }
+  });
+  it("uses a bounded scan, progressing through oversized rows and preserving byte boundaries", async () => {
+    const paths = await freshPaths(), handle = await openSessionLog(paths,SUBJECT,SESSION_A);
+    try {
+      await handle.flush();
+      await appendFile(handle.path, "x".repeat(800_000)+"\n" +
+        legacy("analysis.task.start",{pageKey:"q:42"},{message:"é".repeat(6000)}) +
+        legacy("analysis.task.commit",{pageKey:"q:43"}));
+      const first = await handle.read(undefined,100);
+      expect(first.rows).toHaveLength(1);
+      expect(first.nextCursor).toBeTruthy();
+      const second = await handle.read(first.nextCursor!,100);
+      expect(second.rows).toHaveLength(0);
+      expect(second.nextCursor).toBeTruthy();
+      const rows = await allPages(handle,100);
+      expect(rows.map(r=>r.context.pageKey)).toEqual([undefined,"q:42","q:43"]);
+    } finally { await handle.close(); }
+  });
+  it("rejects forged and cross-session cursors and request bounds", async () => {
+    const paths = await freshPaths(), a = await openSessionLog(paths,SUBJECT,SESSION_A), b = await openSessionLog(paths,SUBJECT,SESSION_B);
+    try {
+      log.info("analysis.task.start","start",{...identity,pageKey:"q:42"});
+      const first = await a.read(undefined,1);
+      expect(first.nextCursor).toBeTruthy();
+      await expect(b.read(first.nextCursor!,1)).rejects.toMatchObject({code:"E_INVALID"});
+      await expect(a.read("forged",1)).rejects.toMatchObject({code:"E_INVALID"});
+      for (const bad of [0,101,-1,1.5,NaN,"3",null]) expect(()=>validateAgentLogRequest({...identity,limit:bad})).toThrow();
+      for (const bad of [null,"../x","x".repeat(129),8]) expect(()=>validateAgentLogRequest({...identity,cursor:bad})).toThrow();
+      expect(()=>validateAgentLogRequest({...identity,path:"/private"})).toThrow();
+      expect(()=>validateAgentLogRequest({...identity,subjectId:"../x"})).toThrow();
+      expect(validateAgentLogRequest({...identity,limit:1,cursor:first.nextCursor})).toMatchObject(identity);
+    } finally { await Promise.all([a.close(),b.close()]); }
+  });
+});
+
+describe("5c registered IPC, foreground selection and lifecycle", () => {
+  it("only reads the sender's selected session, rejects background/foreign requests and stale in-flight replies", async () => {
+    const paths = await freshPaths(), service = new SessionAnalysisService(paths);
+    const b = {...identity,sessionId:SESSION_B};
+    const handlers = new Map<string,(request:unknown,window:unknown)=>Promise<unknown>>();
+    registerAnalysisIpc(((channel:string,fn:never)=>handlers.set(channel,fn)) as never,{
+      paths, resourcesDir:join(paths.userData,"resources"),clerk:{notify:()=>{}},
+      resolveVisionTarget:async()=>{throw Error("model dispatch forbidden")}, resolveVisionModelId:()=>null,
+      resolveApiKey:async()=>{throw Error("credential lookup forbidden")},hasProvider:()=>false,activeSchemaId:async()=>null,sessionService:service,
+    });
+    const window = (id:number) => ({isDestroyed:()=>false,webContents:{id}});
+    const invoke = (channel:string,req:unknown,sender:unknown=window(7)) => handlers.get(channel)!(req,sender);
+    const read = (req:unknown,sender?:unknown) => invoke("agentLog:read",req,sender) as Promise<AgentLogPage>;
+    try {
+      for (const a of [identity,b]) await mkdir(sessionDir(paths,a.subjectId,a.sessionId),{recursive:true});
+      await expect(read(identity)).rejects.toMatchObject({code:"E_INVALID"});
+      expect(service.isOpen(SUBJECT,SESSION_A)).toBe(false);
+      await invoke("analysis:state",identity);
+      log.info("analysis.task.start","A",{...identity,pageKey:"q:11"});
+      await service.ensureOpenForRead(SUBJECT,SESSION_B,true);
+      log.info("analysis.task.start","B",{...b,pageKey:"q:22"});
+      await invoke("analysis:state",{...b,background:true});
+      const a = await read(identity);
+      expect(a.rows.map(r=>r.context.pageKey)).toContain("q:11");
+      expect(a.rows.map(r=>r.context.pageKey)).not.toContain("q:22");
+      await expect(read(b)).rejects.toMatchObject({code:"E_INVALID"});
+      await expect(read(identity,window(8))).rejects.toMatchObject({code:"E_INVALID"});
+      await expect(read(identity,null)).rejects.toMatchObject({code:"E_INVALID"});
+      await expect(read(identity,{...window(7),isDestroyed:()=>true})).rejects.toMatchObject({code:"E_INVALID"});
+      const old = service.sessionLogForTest(SUBJECT,SESSION_A)!;
+      const originalRead = old.read.bind(old);
+      let entered!:()=>void, release!:()=>void;
+      const started = new Promise<void>(resolve=>{entered=resolve});
+      const gate = new Promise<void>(resolve=>{release=resolve});
+      const spy = vi.spyOn(old,"read").mockImplementation(async(...args)=>{entered();await gate;return originalRead(...args)});
+      const pending = read(identity);
+      const rejected = expect(pending).rejects.toMatchObject({code:"E_INVALID"});
+      await started;
+      await invoke("analysis:state",b);
+      release();
+      await rejected;
+      spy.mockRestore();
+      const current = await read(b);
+      expect(current.rows.map(r=>r.context.pageKey)).toContain("q:22");
+      expect(current.rows.map(r=>r.context.pageKey)).not.toContain("q:11");
+      await expect(read(identity)).rejects.toMatchObject({code:"E_INVALID"});
+      await invoke("analysis:closeHarness",b);
+      await expect(read(b)).rejects.toMatchObject({code:"E_INVALID"});
+      expect(service.isOpen(SUBJECT,SESSION_B)).toBe(false);
+    } finally { await service.closeAll(); }
   });
 });

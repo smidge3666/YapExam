@@ -69,7 +69,8 @@ export const E = {
   GRADE_INTERRUPTED: "E_GRADE_INTERRUPTED",
 } as const;
 
-export type GradeCode = typeof E[keyof typeof E] & `E_GRADE_${string}`;
+export type AppErrorCode = typeof E[keyof typeof E];
+export type GradeCode = AppErrorCode & `E_GRADE_${string}`;
 
 /** Map an HTTP status to a `ProviderErrorKind` (docs/architecture.md). */
 export function providerErrorKindFromStatus(status: number): ProviderErrorKind {

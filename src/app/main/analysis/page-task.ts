@@ -43,6 +43,8 @@ export interface PageLogEvent {
   runId: string;
   attempt: number;
   code?: string;
+  status?: PageStatus;
+  usage?: PageDoc["usage"];
   validationCheck?: string;
   ms?: number;
   model?: string;
@@ -125,6 +127,7 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
           deps.logEvent({ event: name, runId, pageKey, attempt, ...fields });
         let page = initialPage(task.input, attempt);
         let retryAfterMs: number | null = null;
+        let reportedUsage = false;
         let validationCheck: string | undefined;
         const extract = async (): Promise<ClassifiedFailure | null> => {
           let bitmap: PageBitmap;
@@ -213,6 +216,7 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
             });
           }
           page = { ...page, usage: reply.usage, latencyMs: reply.latencyMs };
+          reportedUsage = true;
           if (reply.stopReason !== "stop" || (reply.status ?? 0) >= 400) {
             retryAfterMs = reply.status === 429 ? reply.retryAfterMs : null;
             return classifyModelFailure({ ...reply, thrown: null, aborted: runtime.signal.aborted });
@@ -275,7 +279,9 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
           };
         }, context);
         event("analysis.task.commit", {
-          ms: page.latencyMs,
+          status: page.status,
+          ...(reportedUsage ? { ms: page.latencyMs, usage: page.usage } : {}),
+          ...(page.modelId ? { model: page.modelId, thinking: page.requestSettings.thinking } : {}),
           ...(failure ? { code: failure.code, validationCheck } : {}),
         });
       },

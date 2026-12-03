@@ -1,369 +1,256 @@
-/**
- * Per-session agent log (owner decision §20; contract §7; spec §18, rules 13, 16).
- *
- * The Gate 3a review found two defects in the first version, both fixed here:
- *
- * 1. **It was not session-scoped.** It attached a global sink, and `logger.ts`
- *    broadcasts every record to every sink — so one session's log would have
- *    recorded another session's events and unrelated app events. The sink now
- *    **filters by `sessionId`** and drops anything that is not this session's.
- *
- * 2. **It relied on the credential redactor to remove prompt/image/raw-output
- *    fields, which it does not do.** The redactor removes secrets; it does not know
- *    what a prompt is. Records are now **projected onto an approved field
- *    allowlist** before they are written. Unknown fields are dropped, so a caller
- *    that passes `promptText` or `imageBase64` mistakes gets nothing written —
- *    without weakening the existing redactor by adding keys to it.
- *
- * Redaction still happens too (the sink is an ordinary logger sink), so a secret
- * that reaches an approved field is still scrubbed. Two independent barriers:
- * projection, then redaction.
- */
-
-import { appendFile, mkdir } from "node:fs/promises";
+/** Per-session log privacy boundary. Project on write AND on read, never forward raw JSONL. */
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { mkdir, open } from "node:fs/promises";
+import { constants } from "node:fs";
 import { dirname, join } from "node:path";
-import { addSink, log } from "../logger.js";
+import { addSink, log, redactString } from "../logger.js";
 import type { AppPaths } from "../paths.js";
-import { sessionDir } from "../paths.js";
+import { assertId, sessionDir } from "../paths.js";
+import { THINKING_LEVELS } from "@shared/types.js";
+import { E, appError } from "@shared/errors.js";
+import type { AgentLogCode, AgentLogMetadata, AgentLogPage, AgentLogRequest, AgentLogRow, AgentLogScope, AgentLogStatus, AgentWorker, AnalysisErrorCode } from "@shared/analysis.js";
 
-/**
- * The approved context fields (§20.2). Identity, timings, sizes, counts, model id,
- * thinking level, prompt hash/source, token usage, cost.
- *
- * Anything not listed here is **not written**. Additions require an owner decision,
- * because this list is the log's privacy boundary.
- */
-export const APPROVED_LOG_FIELDS = [
-  // identity
-  "sessionId",
-  "subjectId",
-  "runId",
-  "pageKey",
-  "slot",
-  "pageNumber",
-  "taskId",
-  "operation",
-  // model / request settings
-  "model",
-  "providerId",
-  "thinking",
-  "maxOutputTokens",
-  "temperature",
-  "promptHash",
-  "promptSource",
-  // timings and sizes
-  "ms",
-  "latencyMs",
-  "attempt",
-  "attempts",
-  "backoffMs",
-  "deltasSinceBase",
-  "checkpoint",
-  "pagesDone",
-  "pagesTotal",
-  "imageCount",
-  "imageBytes",
-  "status",
-  "code",
-  "kind",
-  "markCount",
-  "anchorCount",
-  "usage",
-] as const;
-
-const APPROVED = new Set<string>(APPROVED_LOG_FIELDS);
-
-/**
- * Fields that are explicitly forbidden even though a caller might think they are
- * useful. Kept as a named list so the intent is reviewable and testable.
- */
-export const FORBIDDEN_LOG_FIELDS = [
-  "prompt",
-  "promptText",
-  "systemPrompt",
-  "image",
-  "imageBase64",
-  "imageBytesData",
-  "rawResponse",
-  "modelOutput",
-  "response",
-  "reasoning",
-  "reasoningText",
-  "thinkingText",
-  "apiKey",
-  "authorization",
-  "password",
-  "secret",
-  "token",
-] as const;
-
-/** Nested usage fields that may be kept. `cost` is null unless reported. */
-const APPROVED_USAGE = new Set([
-  "inputTokens",
-  "outputTokens",
-  "reasoningTokens",
-  "cost",
-]);
-
-/** Field groups, so each approved key is validated by SHAPE, not just by name. */
-const STRING_FIELDS = new Set([
-  "sessionId",
-  "subjectId",
-  "runId",
-  "pageKey",
-  "slot",
-  "taskId",
-  "operation",
-  "model",
-  "providerId",
-  "promptHash",
-  "promptSource",
-  "status",
-  "code",
-  "kind",
-  "checkpoint",
-]);
-const NUMBER_FIELDS = new Set([
-  "pageNumber",
-  "ms",
-  "latencyMs",
-  "attempt",
-  "attempts",
-  "backoffMs",
-  "deltasSinceBase",
-  "pagesDone",
-  "pagesTotal",
-  "imageCount",
-  "imageBytes",
-  "markCount",
-  "anchorCount",
-  "temperature",
-  "maxOutputTokens",
-]);
-
-/** Longest string kept. A "safe summary" is short by definition. */
-const MAX_STRING_LEN = 256;
-
-/** A value that is a primitive string, truncated to a safe summary. */
-function safeString(value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined;
-  const trimmed = value.trim();
-  if (trimmed.length === 0) return undefined;
-  // Control characters would let a caller smuggle structured content into a
-  // single-line JSONL file; drop them rather than escape them.
-  const cleaned = trimmed.replace(/[\u0000-\u001f\u007f]/g, " ");
-  return cleaned.length > MAX_STRING_LEN ? `${cleaned.slice(0, MAX_STRING_LEN)}\u2026` : cleaned;
+const events = {
+  "analysis.task.admit": ["vision", "admitted"],
+  "analysis.task.start": ["vision", "running"],
+  "analysis.task.checkpoint": ["vision", "running"],
+  "analysis.task.commit": ["vision", "committed"],
+  "analysis.task.retry": ["vision", "retrying"],
+  "analysis.task.joined": ["vision", "reopened"],
+  "analysis.task.join_failed": ["vision", "failed"],
+  "analysis.task.faulted_on_resume": ["vision", "failed"],
+  "analysis.page.zero_anchor": ["vision", "warning"],
+  "analysis.page.low_confidence": ["vision", "warning"],
+  "analysis.model.slow": ["vision", "warning"],
+  "analysis.run.start": ["vision", "running"],
+  "analysis.run.finished": ["vision", "committed"],
+  "analysis.run.failed": ["vision", "failed"],
+  "analysis.run.stop": ["vision", "stopped"],
+  "analysis.run.resume": ["vision", "reopened"],
+  "analysis.harness.fault": ["vision", "failed"],
+  "analysis.harness.already_open": ["vision", "reopened"],
+  "analysis.harness.close_failed": ["vision", "failed"],
+  "analysis.log.attached": ["vision", "reopened"],
+  "voice.format.admit": ["formatter", "admitted"],
+  "voice.format.start": ["formatter", "running"],
+  "voice.format.response": ["formatter", "responded"],
+  "voice.format.settle": ["formatter", "committed"],
+  "voice.format.failure": ["formatter", "failed"],
+  "grading.admit": ["grader", "admitted"],
+  "grading.dispatch": ["grader", "running"],
+  "grading.start": ["grader", "running"],
+  "grading.response": ["grader", "responded"],
+  "grading.settle": ["grader", "committed"],
+  "grading.failure": ["grader", "failed"],
+} as const satisfies Record<AgentLogScope, readonly [AgentWorker, AgentLogStatus]>;
+export const AGENT_EVENTS = Object.keys(events) as (keyof typeof events)[];
+export type AgentEvent = keyof typeof events;
+const statuses = new Set<AgentLogStatus>(["admitted","running","responded","committed","failed","uncertain","aborted","retrying","stopped","reopened","warning"]);
+const analysisCodes = ["unauthorized","rate_limited","server_error","timeout","network","malformed_output","empty_model_result",
+  "null_mark_value","image_too_large","page_failed","missing_provider","missing_model","missing_pdf","invalid_schema","missing_role_prompt","harness_fault"] as const satisfies readonly AnalysisErrorCode[];
+const codes: ReadonlySet<string> = new Set<AgentLogCode>([...Object.values(E), ...analysisCodes]);
+const counts = ["attempt","pagesDone","pagesTotal","imageCount","imageBytes","markCount","anchorCount","hitCount","missCount"] as const;
+const usageCounts = ["inputTokens","outputTokens","reasoningTokens"] as const;
+export const APPROVED_LOG_FIELDS = ["model","thinking","pageKey","ms",...counts,"code","usage","confidence"] as const;
+export const FORBIDDEN_LOG_FIELDS = ["message","detail","prompt","promptText","systemPrompt","image","imageBase64",
+  "imageBytesData","rawResponse","modelOutput","response","reasoning","reasoningText","thinkingText","apiKey","authorization","password","secret","token","path","answer","transcript"] as const;
+const object = (v: unknown): Record<string, unknown> | undefined => v !== null && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : undefined;
+const integer = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+const nonnegative = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
+const thinking = (v: unknown): AgentLogMetadata["thinking"] => {
+  const o = object(v);
+  if (v === "custom" || o?.kind === "custom") return "custom";
+  const p = o?.kind === "preset" ? o.level : v;
+  return THINKING_LEVELS.find(level => level === p);
+};
+/** A model identifier, not a URL, absolute path, arbitrary text or a redacted credential. */
+export function safeModelLabel(v: unknown): string | undefined {
+  return typeof v === "string" && /^[a-z0-9][a-z0-9_.:+-]{0,62}(?:\/[a-z0-9][a-z0-9_.:+-]{0,62})?$/i.test(v) &&
+    !v.includes("..") && !v.includes(":") && redactString(v) === v ? v : undefined;
 }
-
-/** A finite number, or undefined. Rejects NaN/Infinity so the JSON stays valid. */
-function safeNumber(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
-}
-
-/**
- * Project a context object onto the approved allowlist.
- *
- * Round 2's finding: matching a key name is not enough — the previous version
- * copied ANY value stored under an approved key, so a `checkpoint` object could
- * carry forbidden text onto disk. Each field is now validated by **shape**:
- *
- * - string fields take a trimmed, length-capped, control-character-free string;
- * - number fields take a finite number only;
- * - `thinking` takes a preset level string or a custom json string, nothing else;
- * - `usage` is rebuilt from approved numeric leaves only.
- *
- * Values that fail shape validation are dropped, never coerced. Applied to nested
- * objects structurally (there are no approved nested objects other than `usage`
- * and `thinking`), so a nested marker cannot survive.
- */
-export function projectLogContext(
-  context: Record<string, unknown> | undefined,
-): Record<string, unknown> | undefined {
-  if (!context) return undefined;
-  const out: Record<string, unknown> = {};
-
-  for (const [key, value] of Object.entries(context)) {
-    if (!APPROVED.has(key)) continue; // unknown/forbidden: dropped
-
-    if (NUMBER_FIELDS.has(key)) {
-      const n = safeNumber(value);
-      if (n !== undefined) out[key] = n;
-      continue;
-    }
-
-    if (key === "usage") {
-      if (!value || typeof value !== "object" || Array.isArray(value)) continue;
-      const usage: Record<string, unknown> = {};
-      for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-        if (!APPROVED_USAGE.has(k)) continue;
-        if (k === "cost") {
-          // null unless the endpoint reports pricing; a number if it does.
-          usage[k] = v === null ? null : safeNumber(v);
-        } else {
-          const n = safeNumber(v);
-          if (n !== undefined) usage[k] = n;
-        }
-      }
-      if (Object.keys(usage).length > 0) out[key] = usage;
-      continue;
-    }
-
-    if (key === "thinking") {
-      // Only the two documented thinking shapes; never a free-form object.
-      if (typeof value === "string") {
-        const t = safeString(value);
-        if (t !== undefined) out[key] = t;
-        continue;
-      }
-      if (value && typeof value === "object" && !Array.isArray(value)) {
-        const entry = value as Record<string, unknown>;
-        if (entry["kind"] === "preset" && typeof entry["level"] === "string") {
-          const level = safeString(entry["level"]);
-          if (level !== undefined) out[key] = { kind: "preset", level };
-        } else if (entry["kind"] === "custom" && typeof entry["json"] === "string") {
-          const json = safeString(entry["json"]);
-          if (json !== undefined) out[key] = { kind: "custom", json };
-        }
-      }
-      continue;
-    }
-
-    if (STRING_FIELDS.has(key)) {
-      const t = safeString(value);
-      if (t !== undefined) out[key] = t;
-      continue;
-    }
-
-    // Approved key with no shape rule: drop rather than copy blindly.
+export function projectLogContext(value: unknown, worker?: AgentWorker): AgentLogMetadata {
+  const c = object(value) ?? {};
+  const out: AgentLogMetadata = {};
+  const model = safeModelLabel(c.model);
+  if (model !== undefined) out.model = model;
+  const level = thinking(c.thinking);
+  if (level !== undefined) out.thinking = level;
+  if (typeof c.pageKey === "string" && /^[qs]:\d{2,7}$/.test(c.pageKey)) out.pageKey = c.pageKey;
+  const ms = c.ms ?? c.latencyMs;
+  if (nonnegative(ms)) out.ms = ms;
+  for (const k of counts) if (integer(c[k])) out[k] = c[k];
+  if (typeof c.code === "string" && codes.has(c.code)) out.code = c.code as AgentLogCode;
+  const u = object(c.usage);
+  if (u) {
+    const usage: NonNullable<AgentLogMetadata["usage"]> = {};
+    for (const k of usageCounts) if (integer(u[k])) usage[k] = u[k];
+    if (u.cost === null || nonnegative(u.cost)) usage.cost = u.cost;
+    if (Object.keys(usage).length) out.usage = usage;
   }
-
-  return Object.keys(out).length > 0 ? out : undefined;
+  const confidence = object(c.confidence);
+  if (worker === "grader" && confidence?.source === "grader_estimate" && nonnegative(confidence.value) && confidence.value <= 1)
+    out.confidence = { source: "grader_estimate", value: confidence.value };
+  return out;
 }
-
-/** The approved event vocabulary (§20.3). */
-export const AGENT_EVENTS = [
-  "analysis.task.admit",
-  "analysis.task.start",
-  "analysis.task.checkpoint",
-  "analysis.task.commit",
-  "analysis.task.retry",
-  "analysis.page.zero_anchor",
-  "analysis.run.stop",
-  "analysis.run.resume",
-  "analysis.harness.fault",
-  "analysis.harness.already_open",
-  "analysis.harness.close_failed",
-] as const;
-
-export type AgentEvent = (typeof AGENT_EVENTS)[number];
-
-/** `<userData>/subjects/<subjectId>/sessions/<sessionId>/agent-log.jsonl` */
+function timestamp(v: unknown): v is string {
+  if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(v)) return false;
+  const n = Date.parse(v);
+  return Number.isFinite(n) && new Date(n).toISOString() === v;
+}
+type DiskRow = AgentLogRow & { sid: string; sub: string };
+/** Same projection for logger records, persisted new rows, and historical rows. */
+function projectRow(value: unknown, subjectId: string, sessionId: string, disk: boolean): DiskRow | undefined {
+  const r = object(value), c = object(r?.context);
+  if (!r || !c || !timestamp(r.ts) || typeof r.scope !== "string" || !Object.hasOwn(events,r.scope)) return;
+  if (disk ? r.sid !== sessionId || r.sub !== subjectId ||
+    c.sessionId !== undefined && c.sessionId !== sessionId || c.subjectId !== undefined && c.subjectId !== subjectId
+    : c.sessionId !== sessionId || c.subjectId !== subjectId) return;
+  const scope = r.scope as AgentEvent;
+  const [worker, fallback] = events[scope];
+  const context = projectLogContext(c, worker);
+  let status: AgentLogStatus = fallback;
+  const declared = disk ? r.status ?? c.status : c.status;
+  if (typeof declared === "string" && statuses.has(declared as AgentLogStatus)) status = declared as AgentLogStatus;
+  else if (declared === "completed" || declared === "complete") status = "committed";
+  else if (declared === "complete_with_failures") status = "failed";
+  if (context.code && status === "committed") status = "failed";
+  return { sid: sessionId, sub: subjectId, ts: r.ts, scope, worker, status, context };
+}
 export function agentLogPath(paths: AppPaths, subjectId: string, sessionId: string): string {
   return join(sessionDir(paths, subjectId, sessionId), "agent-log.jsonl");
 }
 
-export interface SessionLog {
-  readonly path: string;
-  /**
-   * Detach the sink and drain every write queued so far.
-   *
-   * Draining on close matters before a delete: without it a delete could run while
-   * an append is still pending. Resolves only when the queue is empty.
-   */
-  close(): Promise<void>;
-  /** Resolves once every write queued so far has been handed to the file. */
-  flush(): Promise<void>;
+const MAX_LIMIT = 100, DEFAULT_LIMIT = 50, MAX_SCAN = 256 * 1024, MAX_LINE = 16 * 1024;
+const invalid = () => appError(E.INVALID, "Invalid agent log request.");
+export function validateAgentLogRequest(value: unknown): AgentLogRequest {
+  const r = object(value);
+  if (!r || Object.keys(r).some(k => !["subjectId","sessionId","cursor","limit"].includes(k)) ||
+    typeof r.subjectId !== "string" || typeof r.sessionId !== "string" ||
+    r.cursor !== undefined && (typeof r.cursor !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(r.cursor)) ||
+    r.limit !== undefined && (!integer(r.limit) || r.limit < 1 || r.limit > MAX_LIMIT)) throw invalid();
+  try { assertId(r.subjectId); assertId(r.sessionId); } catch { throw invalid(); }
+  return { subjectId: r.subjectId, sessionId: r.sessionId, ...(r.cursor === undefined ? {} : { cursor: r.cursor as string }),
+    ...(r.limit === undefined ? {} : { limit: r.limit as number }) };
+}
+type Position = { offset: number; discarding: boolean };
+function cursorCodec() {
+  const secret = randomBytes(32);
+  const encode = (p: Position) => {
+    const payload = Buffer.from(JSON.stringify([p.offset,p.discarding])).toString("base64url");
+    return Buffer.from(payload + "." + createHmac("sha256",secret).update(payload).digest("base64url")).toString("base64url");
+  };
+  const decode = (cursor?: string): Position => {
+    if (cursor === undefined) return { offset: 0, discarding: false };
+    try {
+      const [payload, tag, extra] = Buffer.from(cursor,"base64url").toString("ascii").split(".");
+      if (!payload || !tag || extra !== undefined) throw invalid();
+      const actual = Buffer.from(tag,"base64url"), expected = createHmac("sha256",secret).update(payload).digest();
+      if (actual.length !== expected.length || !timingSafeEqual(actual,expected)) throw invalid();
+      const p: unknown = JSON.parse(Buffer.from(payload,"base64url").toString("utf8"));
+      if (!Array.isArray(p) || p.length !== 2 || !integer(p[0]) || typeof p[1] !== "boolean") throw invalid();
+      return { offset: p[0], discarding: p[1] };
+    } catch { throw invalid(); }
+  };
+  return { encode, decode };
 }
 
-/**
- * Attach a session-scoped, projected JSONL sink for one session.
- *
- * Writes are serialised through a single promise chain so `flush()` (and `close()`)
- * can guarantee ordering. A write failure is reported to the console and dropped: a
- * broken log must never take down the app.
- */
-export async function openSessionLog(
-  paths: AppPaths,
-  subjectId: string,
-  sessionId: string,
-  onVoiceWriteFailure?: () => void,
-): Promise<SessionLog> {
-  const path = agentLogPath(paths, subjectId, sessionId);
-  await mkdir(dirname(path), { recursive: true });
-  // Create the file as part of attaching the log.
-  //
-  // "The log is attached" is only observable through the file, and a file created lazily by
-  // the first queued write makes that observation depend on scheduling: a session opened and
-  // closed before any record was projected left no file at all, so a caller could not tell an
-  // attached-but-idle log from a missing one (found as an intermittent failure in the
-  // lifecycle suite, and a real ambiguity for anyone diagnosing a session).
-  await appendFile(path, "", "utf8");
-
-  let pending: Promise<void> = Promise.resolve();
-
-  const detach = addSink({
-    write(line: string) {
-      let record: Record<string, unknown>;
-      try {
-        record = JSON.parse(line) as Record<string, unknown>;
-      } catch {
-        return; // never forward a line we cannot reason about
+/** Read at most MAX_SCAN bytes plus a bounded line buffer; no whole-file load. */
+async function readPage(path: string, subjectId: string, sessionId: string, codec: ReturnType<typeof cursorCodec>,
+  cursor: string | undefined, limit: number): Promise<AgentLogPage> {
+  const position = codec.decode(cursor);
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const stat = await file.stat();
+    if (!stat.isFile() || position.offset > stat.size) throw invalid();
+    const end = Math.min(stat.size, position.offset + MAX_SCAN);
+    let offset = position.offset, lineStart = offset, discarding = position.discarding;
+    let line = Buffer.alloc(0);
+    const rows: AgentLogRow[] = [];
+    const buf = Buffer.alloc(16 * 1024);
+    while (offset < end) {
+      const { bytesRead } = await file.read(buf,0,Math.min(buf.length,end-offset),offset);
+      if (!bytesRead) break;
+      let start = 0;
+      while (start < bytesRead) {
+        const lf = buf.indexOf(10,start);
+        const newline = lf >= 0 && lf < bytesRead;
+        const stop = newline ? lf : bytesRead;
+        if (!discarding) {
+          if (line.length + stop - start > MAX_LINE) { discarding = true; line = Buffer.alloc(0); }
+          else line = Buffer.concat([line,buf.subarray(start,stop)]);
+        }
+        if (!newline) break;
+        if (!discarding && line.length) {
+          try {
+            const parsed = projectRow(JSON.parse(line.toString("utf8")),subjectId,sessionId,true);
+            if (parsed) { const { sid: _sid, sub: _sub, ...row } = parsed; rows.push(row); }
+          } catch { /* malformed legacy rows are not returned */ }
+        }
+        line = Buffer.alloc(0); discarding = false;
+        lineStart = offset + stop + 1;
+        start = stop + 1;
+        if (rows.length === limit) return { rows, nextCursor: lineStart < stat.size ? codec.encode({ offset: lineStart, discarding: false }) : null };
       }
+      offset += bytesRead;
+    }
+    if (offset >= stat.size) return { rows, nextCursor: null }; // never parse a torn final line
+    return { rows, nextCursor: codec.encode(discarding ? { offset, discarding: true } : { offset: lineStart, discarding: false }) };
+  } finally { await file.close(); }
+}
 
-      // --- session scoping -------------------------------------------------
-      // The filesystem and the Harness key sessions by (subjectId, sessionId).
-      // Matching sessionId alone let two subjects that happened to share a
-      // session id cross-record (round 2 finding), so both must match.
-      const context = record["context"] as Record<string, unknown> | undefined;
-      if (context?.["sessionId"] !== sessionId) return;
-      if (context?.["subjectId"] !== subjectId) return;
-
-      // --- field projection ------------------------------------------------
-      // `message` and `detail` are caller-supplied too, so they are reduced to
-      // bounded safe summaries rather than copied. A multi-kilobyte `detail` is
-      // exactly where a raw model output would end up if a caller passed one.
-      const voice = typeof record.scope === "string" && record.scope.startsWith("voice.");
-      const voiceFields = ["sessionId", "subjectId", "runId", "taskId", "operation", "status", "kind", "code", "ms",
-        "attempt", "model", "providerId", "thinking", "promptHash", "promptSource", "usage"] as const;
-      const projected = projectLogContext(voice ? Object.fromEntries(voiceFields.map(name => [name, context[name]])) : context);
-      const projectedRecord: Record<string, unknown> = {
-        ts: safeString(record["ts"]),
-        level: safeString(record["level"]),
-        scope: safeString(record["scope"]),
-        message: safeString(record["message"]) ?? "",
-        ...(projected ? { context: projected } : {}),
-        ...(!voice && safeString(record["detail"]) !== undefined
-          ? { detail: safeString(record["detail"]) }
-          : {}),
-        // The filesystem/Harness key, written explicitly so every line is
-        // unambiguously attributable even if a caller omits it from context.
-        sid: sessionId,
-        sub: subjectId,
-      };
-
-      const lineOut = `${JSON.stringify(projectedRecord)}\n`;
-      pending = pending
-        .then(() => appendFile(voice ? join(dirname(path), "session-log.jsonl") : path, lineOut, { encoding: "utf8", mode: 0o600 }))
-        .catch(() => {
-          if (voice) {
-            log.warn("logging.failure", "Could not write session voice log");
-            onVoiceWriteFailure?.();
-          } else console.error("[agent-log] failed to write line");
-        });
-    },
-  });
-
-  // Note the attachment itself; it carries this session's id so it is kept.
-  log.info("analysis.log.attached", "session agent log attached", { sessionId, subjectId });
-
+export interface SessionLog {
+  readonly path: string;
+  read(cursor?: string, limit?: number): Promise<AgentLogPage>;
+  close(): Promise<void>;
+  flush(): Promise<void>;
+}
+/** A separate, fixed voice diagnostic stream remains for Phase 4 recovery. It is never read by agentLog:read. */
+function voiceRow(r: Record<string, unknown>, c: Record<string, unknown>, subjectId: string, sessionId: string) {
+  if (typeof r.scope !== "string" || !/^voice\.(?:format\.(?:admit|start|response|settle|failure)|failure|capture\.(?:start|stop|settle))$/.test(r.scope) || !timestamp(r.ts)) return;
+  const operation = typeof c.operation === "string" && ["capture","format","close","answer:review","answer:normalize","answer:send","answer:get","answer:listAnswered","voice:start","voice:chunk","voice:stop"].includes(c.operation) ? c.operation : undefined;
+  return { ts: r.ts, scope: r.scope, sid: sessionId, sub: subjectId, context: { ...projectLogContext(c,"formatter"), ...(operation ? {operation} : {}) } };
+}
+export async function openSessionLog(paths: AppPaths, subjectId: string, sessionId: string, onWriteFailure?: () => void): Promise<SessionLog> {
+  const path = agentLogPath(paths,subjectId,sessionId);
+  await mkdir(dirname(path),{recursive:true});
+  // Preserve append-only history. Invalidate an unterminated final record before appending,
+  // so even a complete-looking JSON object without its newline cannot become a valid row.
+  const file = await open(path, constants.O_CREAT | constants.O_RDWR | constants.O_APPEND | constants.O_NOFOLLOW | constants.O_NONBLOCK,0o600);
+  try {
+    const stat = await file.stat();
+    if (!stat.isFile()) throw invalid();
+    const {size} = stat;
+    if (size) { const last = Buffer.alloc(1); await file.read(last,0,1,size-1); if (last[0] !== 10) await file.write("!\n"); }
+  } finally { await file.close(); }
+  let pending: Promise<void> = Promise.resolve(), closed = false;
+  const reads = new Set<Promise<AgentLogPage>>();
+  const codec = cursorCodec();
+  const enqueue = (target: string,row: object) => {
+    pending = pending.then(async () => {
+      const f = await open(target,constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND | constants.O_NOFOLLOW | constants.O_NONBLOCK,0o600);
+      try { if (!(await f.stat()).isFile()) throw invalid(); await f.writeFile(JSON.stringify(row)+"\n","utf8"); } finally { await f.close(); }
+    }).catch(() => { log.warn("logging.failure", "Could not write session log"); onWriteFailure?.(); });
+  };
+  const detach = addSink({ write(line) {
+    let r: Record<string, unknown> | undefined;
+    try { r = object(JSON.parse(line)); } catch { return; }
+    const c = object(r?.context);
+    if (!r || !c || c.sessionId !== sessionId || c.subjectId !== subjectId) return;
+    const row = projectRow(r,subjectId,sessionId,false);
+    if (row) enqueue(path,row);
+    const voice = voiceRow(r,c,subjectId,sessionId);
+    if (voice) enqueue(join(dirname(path),"session-log.jsonl"),voice);
+  }});
+  log.info("analysis.log.attached","session agent log attached",{sessionId,subjectId});
   return {
     path,
-    close() {
-      detach();
-      return pending;
+    read(cursor,limit = DEFAULT_LIMIT) {
+      if (closed || !integer(limit) || limit < 1 || limit > MAX_LIMIT) return Promise.reject(invalid());
+      const work = pending.then(() => readPage(path,subjectId,sessionId,codec,cursor,limit));
+      reads.add(work);
+      return work.finally(() => reads.delete(work));
     },
-    async flush() {
-      await pending;
-    },
+    async close() { closed = true; detach(); await pending; await Promise.allSettled([...reads]); },
+    flush: () => pending,
   };
 }

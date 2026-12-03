@@ -155,11 +155,14 @@ export function registerIpc(services: Services): SessionAnalysisService {
     ipcMain.handle(channel, async (event, request: unknown) => {
       const window = BrowserWindow.fromWebContents(event.sender);
       try {
-        const gradingSender = channel.startsWith("grading:") || channel === "analysis:submitBitmap" &&
+        const gradingSender = channel === "agentLog:read" || channel === "analysis:state" || channel.startsWith("grading:") || channel === "analysis:submitBitmap" &&
           !!request && typeof request === "object" && "requestId" in request;
-        if ((channel.startsWith("deepgram:") || gradingSender) && (!window || event.senderFrame !== event.sender.mainFrame ||
+        if ((channel.startsWith("deepgram:") || gradingSender) && (!window || window.isDestroyed() || event.sender.isDestroyed() || event.senderFrame !== event.sender.mainFrame ||
             gradingSender && (!event.senderFrame || !services.trustedWindow(window, event.senderFrame.url)))) throw appError(E.INVALID,"Request denied.");
+        const frame = event.senderFrame;
         const value = await fn(request as IpcRequest<C>, window);
+        if (channel === "agentLog:read" && (!window || window.isDestroyed() || event.sender.isDestroyed() || !frame || frame !== event.sender.mainFrame || !services.trustedWindow(window, frame.url)))
+          throw appError(E.INVALID,"Request denied.");
         return { ok: true, value };
       } catch (error) {
         const appErrorValue = toAppError(channel, error);
@@ -481,6 +484,10 @@ function isAppError(value: unknown): value is AppError {
 }
 
 function toAppError(channel: IpcChannel, error: unknown): AppError {
+  if (channel === "agentLog:read") {
+    log.warn("agentLog.ipc", "Agent log read rejected", { code: E.INVALID });
+    return appError(E.INVALID, "Agent log unavailable. Refresh the current paper.");
+  }
   if (channel.startsWith("grading:")) {
     const code = error instanceof GradeFault ? error.code : E.GRADE_RESPONSE;
     log.warn("grading.ipc", "Grading request rejected", { code, operation: channel });

@@ -43,7 +43,7 @@ async function setup() {
   const bundled = "bundled synthetic instructions";
   const shadow = join(f.paths.userData, "agents", "formatter.md");
   await writeFile(join(f.resourcesDir, "agents", "formatter.md"), bundled);
-  const caller = createFormatterCaller({ paths: f.paths, resourcesDir: f.resourcesDir, global: () => routing,
+  const makeCaller = (timeoutMs: number) => createFormatterCaller({ paths: f.paths, resourcesDir: f.resourcesDir, global: () => routing,
     subject: async () => ({ roleOverrides }), provider: id => id === "local" ? {
       id, baseUrl: local.url, thinkingLevelMap: { low: "medium", high: null }, models: [],
     } : undefined,
@@ -51,9 +51,9 @@ async function setup() {
     fetch: (input, init) => {
       if (!String(input instanceof Request ? input.url : input).startsWith(`${local.url}/`)) throw new Error("external fetch refused");
       return fetch(input, init);
-    }, timeoutMs: 500,
+    }, timeoutMs,
   });
-  return { caller, local, f, bundled, shadow, routing, setOverride: (v: typeof roleOverrides) => { roleOverrides = v; } };
+  return { caller: makeCaller(4000), shortCaller: makeCaller(500), local, f, bundled, shadow, routing, setOverride: (v: typeof roleOverrides) => { roleOverrides = v; } };
 }
 
 describe("Formatter on loopback and real Durable tasks", () => {
@@ -79,7 +79,7 @@ describe("Formatter on loopback and real Durable tasks", () => {
   });
 
   it("rejects missing route, unsupported/custom settings, bad shadow, empty/truncated responses and a stalled connection", async () => {
-    const { caller, local, routing, shadow, setOverride } = await setup();
+    const { caller, shortCaller, local, routing, shadow, setOverride } = await setup();
     const invoke = () => caller(IDS.subjectId, FINAL, "ms", new AbortController().signal, () => {});
     setOverride({ formatter: { model: { providerId: "local", modelId: "override-model" }, thinking: { kind: "preset", level: "high" }, temperature: null, maxOutputTokens: null } });
     await expect(invoke()).rejects.toMatchObject({ code: E.ANSWER_ROUTE });
@@ -103,7 +103,7 @@ describe("Formatter on loopback and real Durable tasks", () => {
     local.respond(res => sse(res, "", "stop"));
     await expect(invoke()).rejects.toMatchObject({ code: E.ANSWER_FORMAT });
     local.respond(() => {});
-    await expect(invoke()).rejects.toMatchObject({ code: E.VOICE_TIMEOUT });
+    await expect(shortCaller(IDS.subjectId, FINAL, "ms", new AbortController().signal, () => {})).rejects.toMatchObject({ code: E.VOICE_TIMEOUT });
     expect(local.requests).toHaveLength(4);
   });
 

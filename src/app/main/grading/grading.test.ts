@@ -542,3 +542,23 @@ describe.skipIf(process.platform !== "linux")("5b actual process interruption", 
     expect(new Set(committed.map(c => c.attempt.attemptId)).size).toBe(1);
   }, 20000);
 });
+
+it("5c projects real committed grader metadata and failed loopback responses without evidence or provider text", async () => {
+  const f = await durableSetup();
+  const release = f.hold(1);
+  const start = f.grading().start(ids.runId);
+  await vi.waitFor(()=>expect(f.requests).toHaveLength(2));
+  f.setStatus(429);
+  release();
+  await start;
+  const handle = f.service().sessionLogForTest(ids.subjectId,ids.sessionId)!;
+  const page = await handle.read();
+  const rows = page.rows.filter(r=>r.worker==="grader");
+  expect(rows.find(r=>r.scope==="grading.settle"&&r.status==="committed")?.context).toMatchObject({
+    confidence:{source:"grader_estimate",value:0.8},markCount:2,anchorCount:2,hitCount:2,missCount:0,
+  });
+  expect(rows.find(r=>r.scope==="grading.settle"&&r.status==="uncertain")?.context.code).toBe(E.GRADE_RESPONSE);
+  const disk = await readFile(handle.path,"utf8");
+  for (const privateValue of ["PRIVATE_PROVIDER_ERROR","PRIVATE_RAW","PRIVATE_NORMALIZED","PRIVATE_KEY","chlorophyll","LIGHT   ENERGY",f.dir]) expect(disk+JSON.stringify(page)).not.toContain(privateValue);
+  expect(rows.some(r=>r.scope==="grading.response"&&r.context.usage?.inputTokens===4)).toBe(true);
+});

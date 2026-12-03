@@ -9,7 +9,7 @@
  * `session`, `schema`, `notify`.
  */
 
-import type { PageRangeSpec, PaperSlot, PageAnalysis, GradingState } from "./analysis.js";
+import type { PageRangeSpec, PaperSlot, PageAnalysis, GradingState, AgentLogRequest, AgentLogPage } from "./analysis.js";
 import type { PairingCoverage, PairingReason, PairingStatus } from "./pairing.js";
 import type * as V from "./voice.js";
 import type {
@@ -311,6 +311,7 @@ export interface IpcContract {
   "answer:review": { request: V.ReviewAnswer; response: V.ReviewedAnswer };
   "answer:normalize": { request: V.NormalizeAnswer; response: V.NormalizedAnswer };
   "answer:send": { request: V.SendAnswer; response: V.AnswerReceipt };
+  "agentLog:read": { request: AgentLogRequest; response: AgentLogPage };
   "grading:state": { request: V.AnswerRun; response: GradingState };
   "grading:start": { request: V.AnswerRun; response: GradingState };
   "grading:retry": { request: V.AnswerAddress; response: GradingState };
@@ -379,6 +380,7 @@ export const INVOKABLE_CHANNELS = [
   "schema:delete",
   "voice:start", "voice:chunk", "voice:stop",
   "answer:get", "answer:listAnswered", "answer:review", "answer:normalize", "answer:send",
+  "agentLog:read",
   "grading:state", "grading:start", "grading:retry", "grading:stop",
   "notify:dismiss",
   "renderer:log",

@@ -203,3 +203,67 @@ export type StoredGrade = GradeEvidence & { gradingInputDigest: string; route: G
 export type GradeAttemptState = "admitted" | "dispatched" | "failed" | "uncertain" | "committed";
 export type GradeRow = { unitId: string; revision: number; state: "ungraded" | GradeAttemptState; grade: StoredGrade | null; code: import("./errors.js").GradeCode | null };
 export type GradingState = { running: boolean; rows: GradeRow[] };
+
+/** The only data the agent-log panel may receive. Missing metadata is omitted, not guessed. */
+export type AgentWorker = "vision" | "formatter" | "grader";
+export type AgentLogStatus = "admitted" | "running" | "responded" | "committed" | "failed" | "uncertain" | "aborted" | "retrying" | "stopped" | "reopened" | "warning";
+export type AgentLogScope =
+  | "analysis.task.admit"
+  | "analysis.task.start"
+  | "analysis.task.checkpoint"
+  | "analysis.task.commit"
+  | "analysis.task.retry"
+  | "analysis.task.joined"
+  | "analysis.task.join_failed"
+  | "analysis.task.faulted_on_resume"
+  | "analysis.page.zero_anchor"
+  | "analysis.page.low_confidence"
+  | "analysis.model.slow"
+  | "analysis.run.start"
+  | "analysis.run.finished"
+  | "analysis.run.failed"
+  | "analysis.run.stop"
+  | "analysis.run.resume"
+  | "analysis.harness.fault"
+  | "analysis.harness.already_open"
+  | "analysis.harness.close_failed"
+  | "analysis.log.attached"
+  | "voice.format.admit"
+  | "voice.format.start"
+  | "voice.format.response"
+  | "voice.format.settle"
+  | "voice.format.failure"
+  | "grading.admit"
+  | "grading.dispatch"
+  | "grading.start"
+  | "grading.response"
+  | "grading.settle"
+  | "grading.failure";
+export type AgentLogCode = AnalysisErrorCode | import("./errors.js").AppErrorCode;
+export type AgentLogMetadata = {
+  model?: string;
+  thinking?: import("./types.js").ThinkingLevel | "custom";
+  pageKey?: string;
+  ms?: number;
+  attempt?: number;
+  pagesDone?: number;
+  pagesTotal?: number;
+  imageCount?: number;
+  imageBytes?: number;
+  markCount?: number;
+  anchorCount?: number;
+  hitCount?: number;
+  missCount?: number;
+  code?: AgentLogCode;
+  usage?: { inputTokens?: number; outputTokens?: number; reasoningTokens?: number; cost?: number | null };
+  confidence?: { source: "grader_estimate"; value: number };
+};
+export type AgentLogRow = {
+  ts: string;
+  scope: AgentLogScope;
+  worker: AgentWorker;
+  status: AgentLogStatus;
+  context: AgentLogMetadata;
+};
+export type AgentLogRequest = { subjectId: string; sessionId: string; cursor?: string; limit?: number };
+export type AgentLogPage = { rows: AgentLogRow[]; nextCursor: string | null };

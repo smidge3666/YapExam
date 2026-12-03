@@ -21,11 +21,11 @@
 import { createHash, randomUUID } from "node:crypto";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { ConversationId, Harness } from "@earendil-works/pi-durable";
-import type { AnalysisStatus, PageAnalysis, PaperSlot } from "@shared/analysis.js";
+import type { AnalysisStatus, PageAnalysis, PaperSlot, AgentLogPage } from "@shared/analysis.js";
 
 import { ANALYSIS_CONFIG } from "./analysis-config.js";
 import { createRealHarness, SessionHarnessManager } from "./harness-manager.js";
-import { openSessionLog, type SessionLog } from "./session-log.js";
+import { openSessionLog, validateAgentLogRequest, type SessionLog } from "./session-log.js";
 import { AnalysisManifestDoc, PageAnalysisDoc, GradableUnitDoc, RunStateDocToken } from "./analysis-docs.js";
 import { AnalysisRunner, type RunClaim, type RunProgress } from "./analysis-runner.js";
 import { BitmapBroker, type BitmapAcceptance, type PageBitmap } from "./bitmap-broker.js";
@@ -43,7 +43,7 @@ import { join } from "node:path";
 import { assertId, sessionDir } from "../paths.js";
 import type { AppPaths } from "../paths.js";
 import { log } from "../logger.js";
-import { E } from "@shared/errors.js";
+import { E, appError } from "@shared/errors.js";
 import { AnswerService, type VoiceHost } from "../voice/answer-service.js";
 import { createFormatterTask } from "../voice/formatter-task.js";
 import { VoiceFault } from "../voice/voice-config.js";
@@ -189,6 +189,36 @@ export class SessionAnalysisService {
   #permanentShutdown = false;
   get #shuttingDown() { return this.#permanentShutdown || !!this.#closeAllWork; }
 
+  // One foreground paper visit in this single-window app. Background status probes
+  // and arbitrary log reads must never select a paper or open its database.
+  #logVisit?: { key: string; senderId: number; ready: boolean };
+  beginAgentLogVisit(subjectId: string, sessionId: string, senderId: number): () => void {
+    const key = this.#key(assertId(subjectId, "subjectId"), assertId(sessionId, "sessionId"));
+    if (this.#shuttingDown || this.#departures.has(key)) throw appError(E.INVALID, "Agent log session unavailable.");
+    if (this.#logVisit?.key !== key || this.#logVisit.senderId !== senderId) this.#logVisit = { key, senderId, ready: false };
+    const visit = this.#logVisit;
+    return () => {
+      if (this.#logVisit === visit && this.#sessions.has(key) && !this.#departures.has(key)) visit.ready = true;
+    };
+  }
+  async readAgentLog(raw: unknown, senderId: number): Promise<AgentLogPage> {
+    const request = validateAgentLogRequest(raw);
+    const key = this.#key(request.subjectId, request.sessionId);
+    const visit = this.#logVisit;
+    const valid = () => !!visit?.ready && this.#logVisit === visit && visit.key === key &&
+      visit.senderId === senderId && !this.#shuttingDown && !this.#departures.has(key) &&
+      !this.#sessions.get(key)?.closing;
+    const denied = () => appError(E.INVALID, "Agent log session unavailable.");
+    if (!valid()) throw denied();
+    return this.withLifecycle(request.subjectId, request.sessionId, async () => {
+      const extras = this.#sessions.get(key);
+      if (!valid() || !extras || this.#opening.has(key)) throw denied();
+      const result = await extras.sessionLog.read(request.cursor, request.limit);
+      if (!valid() || this.#sessions.get(key) !== extras) throw denied();
+      return result;
+    });
+  }
+
   /** Latch at IPC arrival, before a serialized close/delete can start draining. */
   async withDeparture<T>(subjectId: string, sessionId: string, operation: () => Promise<T>): Promise<T> {
     const release = this.#latchDeparture(subjectId, sessionId);
@@ -199,6 +229,7 @@ export class SessionAnalysisService {
   #latchDeparture(subjectId: string, sessionId: string): () => void {
     const key = this.#key(assertId(subjectId, "subjectId"), assertId(sessionId, "sessionId"));
     this.#departures.set(key, (this.#departures.get(key) ?? 0) + 1);
+    if (this.#logVisit?.key === key) this.#logVisit = undefined;
     this.#sessions.get(key)?.voice?.latchDeparture();
     this.#sessions.get(key)?.grading?.latchDeparture();
     return () => {
@@ -683,7 +714,7 @@ export class SessionAnalysisService {
 
       // The private session log is attached per session and drained on close (contract §20).
       const sessionLog = openingLog = await openSessionLog(this.paths, input.subjectId, input.sessionId, () => {
-        this.#notify?.("Voice log unavailable", "The session voice log could not be written.", "warning");
+        this.#notify?.("Session log unavailable", "The session log could not be written.", "warning");
       });
 
       const root = await harness.root(context);
@@ -866,6 +897,7 @@ export class SessionAnalysisService {
     // every admission that has not yet mutated will refuse; waiting for the count to reach zero
     // means teardown cannot begin underneath a reservation that is already past its last check.
     extras.closing = true;
+    if (this.#logVisit?.key === key) this.#logVisit = undefined;
     extras.grading?.latchDeparture();
 
     // Publish the closing operation BEFORE the first await. Everything below — including

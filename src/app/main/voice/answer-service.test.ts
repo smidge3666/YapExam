@@ -150,3 +150,37 @@ describe("durable voice answers", () => {
     } finally { await reopened.closeAll(); }
   });
 });
+
+it("projects only real Formatter task events to the agent log, never speech or provider error text", async () => {
+  const marker = "PRIVATE FORMATTER PROVIDER ERROR";
+  let fail = false;
+  const f = await voiceFixture({host:{format:async (_subject,text,_language,_signal,report)=>{
+    report("start",{model:"vendor/formatter",thinking:"custom",promptHash:marker});
+    if (fail) throw Error(marker+" "+SECRET);
+    report("response",{model:"vendor/formatter",thinking:"custom",usage:{inputTokens:3,outputTokens:2,reasoningTokens:0,cost:null},ms:12});
+    return "PRIVATE NORMALIZED ANSWER";
+  }}});
+  const {dir} = await f.seed();
+  try {
+    const peer = f.peer(), s = f.service.voice(subjectId,sessionId);
+    const draft = await recordTake(f.service,peer);
+    const review = await s.review(peer,{...draft,text:FINAL});
+    await s.normalize(peer,{...draft,text:FINAL,reviewId:review.reviewId,requestId:"safe-format-1"});
+    const second = await s.review(peer,{...IDS,draftId:null,text:FINAL});
+    fail = true;
+    await expect(s.normalize(peer,{...IDS,draftId:second.draftId,text:FINAL,reviewId:second.reviewId,requestId:"safe-format-2"})).rejects.toMatchObject({code:E.ANSWER_FORMAT});
+    const page = await f.service.sessionLogForTest(subjectId,sessionId)!.read();
+    const rows = page.rows.filter(r=>r.worker==="formatter");
+    expect(rows.map(r=>[r.scope,r.status])).toEqual([
+      ["voice.format.admit","admitted"],["voice.format.start","running"],["voice.format.response","responded"],["voice.format.settle","committed"],
+      ["voice.format.admit","admitted"],["voice.format.start","running"],["voice.format.settle","failed"],
+    ]);
+    expect(rows[2]?.context).toMatchObject({model:"vendor/formatter",thinking:"custom",ms:12,usage:{inputTokens:3,outputTokens:2,reasoningTokens:0,cost:null}});
+    expect(rows[6]?.context.code).toBe(E.ANSWER_FORMAT);
+    await f.service.closeAll();
+    const raw = await readFile(join(dir,"agent-log.jsonl"),"utf8");
+    for (const privateValue of [marker,RAW,FINAL,SECRET,"PRIVATE NORMALIZED ANSWER",dir]) expect(raw+JSON.stringify(page)).not.toContain(privateValue);
+    expect(raw).not.toContain("voice.failure");
+    expect(raw).not.toContain("voice.transcript");
+  } finally {await f.service.closeAll();}
+});

@@ -8,7 +8,7 @@ import { resolveRole } from "../analysis/role-resolution.js";
 import { VOICE_CONFIG as C, VoiceFault } from "./voice-config.js";
 
 type Provider = { id: string; baseUrl: string; thinkingLevelMap: ThinkingLevelMap; models: readonly { id: string; contextLength: number | null; inputModalities?: readonly string[] }[] };
-export type FormatterLog = { model?: string; providerId?: string; thinking?: string; promptHash?: string;
+export type FormatterLog = { ms?: number; model?: string; providerId?: string; thinking?: string; promptHash?: string;
   promptSource?: "bundled" | "user"; usage?: { inputTokens: number; outputTokens: number; reasoningTokens: number; cost: number | null } };
 export type Formatter = (subjectId: string, text: string, targetLanguage: string, signal: AbortSignal,
   log: (phase: "start" | "response", metadata: FormatterLog) => void) => Promise<string>;
@@ -65,12 +65,13 @@ export function createRoleChatCaller(deps: RoleChatDeps, roleName: "formatter" |
     if (!credential) throw new RoleChatFault("route");
     if (signal.aborted) throw new RoleChatFault("interrupted");
     const provenance = {
-      ...(label(role.model.modelId) ? { model: role.model.modelId } : {}),
+      ...(label(role.model.modelId) && !role.model.modelId.includes(credential) ? { model: role.model.modelId } : {}),
       ...(label(provider.id) ? { providerId: provider.id } : {}),
       thinking: preset ?? "custom", promptHash: prompt.promptHash, promptSource: prompt.source,
     };
     if (beforeDispatch) await beforeDispatch(provenance);
     if (signal.aborted) throw new RoleChatFault("interrupted");
+    const startedAt = Date.now();
     report("start", provenance);
     const model: Model<"openai-completions"> = {
       id: role.model.modelId, name: role.model.modelId, provider: provider.id, baseUrl: provider.baseUrl,
@@ -97,7 +98,7 @@ export function createRoleChatCaller(deps: RoleChatDeps, roleName: "formatter" |
         fetch: (input, init) => (deps.fetch ?? fetch)(input, { ...init, redirect: "error", signal: abort }),
       });
       abort.throwIfAborted();
-      report("response", { ...provenance, usage: { inputTokens: response.usage.input, outputTokens: response.usage.output,
+      report("response", { ...provenance, ms: Date.now() - startedAt, usage: { inputTokens: response.usage.input, outputTokens: response.usage.output,
         reasoningTokens: response.usage.reasoning ?? 0, cost: response.usage.cost.totalFromProvider ? response.usage.cost.total : null } });
       const result = response.content.flatMap(part => part.type === "text" ? [part.text] : []).join("").trim();
       if (response.stopReason !== "stop" || response.content.some(part => part.type === "toolCall") || !result || Buffer.byteLength(result) > (roleName === "grader" ? C.maxMessageBytes : Infinity) || roleName === "formatter" && result.length > C.maxText) throw new RoleChatFault("response");

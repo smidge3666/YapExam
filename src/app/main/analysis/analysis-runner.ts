@@ -305,6 +305,7 @@ export class AnalysisRunner {
       runId: input.runId,
       pagesDone: final.pagesDone,
       pagesTotal: final.pagesTotal,
+      status: final.status,
     });
     return final;
   }

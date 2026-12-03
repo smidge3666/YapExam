@@ -67,6 +67,7 @@ type AnalysisChannels = Pick<
   },
   Extract<
     keyof import("@shared/ipc.js").IpcContract,
+    | "agentLog:read"
     | "analysis:state"
     | "analysis:start"
     | "analysis:stop"
@@ -214,6 +215,8 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
           pageKey: event.pageKey,
           attempt: event.attempt,
           ...(event.code === undefined ? {} : { code: event.code }),
+          ...(event.status === undefined ? {} : { status: event.status }),
+          ...(event.usage === undefined ? {} : { usage: event.usage }),
           ...(event.validationCheck === undefined ? {} : { validationCheck: event.validationCheck }),
           ...(event.ms === undefined ? {} : { ms: event.ms }),
           ...(event.model === undefined ? {} : { model: event.model }),
@@ -230,8 +233,13 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
     };
   };
 
-  handle("analysis:state", async ({ subjectId, sessionId, background }) =>
-    sessionService.withLifecycle(subjectId, sessionId, async () => {
+  handle("agentLog:read", async (request, window) => {
+    if (!window || window.isDestroyed()) throw appError(E.INVALID, "Request denied.");
+    return sessionService.readAgentLog(request, window.webContents.id);
+  });
+  handle("analysis:state", async ({ subjectId, sessionId, background }, window) => {
+    const completeVisit = background !== true && window ? sessionService.beginAgentLogVisit(subjectId, sessionId, window.webContents.id) : undefined;
+    return sessionService.withLifecycle(subjectId, sessionId, async () => {
       const alreadyOpen = sessionService.isOpen(subjectId, sessionId);
       if (background === true && !alreadyOpen && !await sessionService.hasStoredAnalysis(subjectId, sessionId)) {
         return { status: "not_started", runId: null, pagesTotal: 0, pagesDone: 0, pagesFailed: 0, modelCalls: 0, stale: false, staleReasons: [], failedPages: [] };
@@ -239,12 +247,14 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
       // A background row only borrows an existing database. Do not retain a temporary open.
       try {
         await sessionService.ensureOpenForRead(subjectId, sessionId, background === true);
-        return await sessionService.state(subjectId, sessionId);
+        const state = await sessionService.state(subjectId, sessionId);
+        completeVisit?.();
+        return state;
       } finally {
         if (background === true && !alreadyOpen) await sessionService.close(subjectId, sessionId, undefined, { preserveEstimate: true });
       }
-    }),
-  );
+    });
+  });
 
   handle("analysis:start", async (request) => {
     // Runtime validation of the wire shape, not just its TypeScript type. A compromised or

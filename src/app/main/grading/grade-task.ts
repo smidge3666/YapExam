@@ -272,16 +272,26 @@ export class GradeService {
         }, ctx);
         if (!admission) continue;
         if (admission.blocked) { this.#notice(admission.code, admission.uncertain); continue; }
-        live.report("admit");
+        const admittedAt = Date.now();
+        live.report("admit", { imageCount: candidate.links.length });
         // waitForTask enables scheduling. Only this explicit start path can authorize a live grader.
         let receipt;
         try { receipt = await this.#h.waitForTask(admission.taskId, ctx); }
         catch (error) { this.#unsafe = true; throw error; }
-        live.report("settle");
         const outcome = receipt.state.outcome;
-        if (outcome.status !== "completed" || outcome.result.status !== "committed") {
-          const cell = await this.#h.snapshot(GradeDoc, gradeKey(i), ctx);
-          this.#notice(cell?.code ?? E.GRADE_INTERRUPTED, cell?.state === "uncertain" || cell?.state === "dispatched");
+        const cell = await this.#h.snapshot(GradeDoc, gradeKey(i), ctx);
+        const grade = cell?.grade;
+        if (outcome.status === "completed" && outcome.result.status === "committed" && grade) {
+          const keywords = grade.criteria.flatMap(c => c.keywords);
+          live.report("settle", { status: "committed", ms: Date.now() - admittedAt,
+            model: grade.route.model, thinking: grade.route.thinking, confidence: grade.confidence,
+            markCount: grade.criteria.length, anchorCount: keywords.length,
+            hitCount: keywords.filter(k => k.span !== null).length, missCount: keywords.filter(k => k.span === null).length });
+        } else {
+          const uncertain = cell?.state === "uncertain" || cell?.state === "dispatched";
+          const code = cell?.code ?? E.GRADE_INTERRUPTED;
+          live.report("settle", { status: uncertain ? "uncertain" : outcome.status === "aborted" ? "aborted" : "failed", code, ms: Date.now() - admittedAt });
+          this.#notice(code, uncertain);
         }
       } finally { this.#active = undefined; }
     }
