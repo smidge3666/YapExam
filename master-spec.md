@@ -1,6 +1,8 @@
 # SPM Harness — Master Spec Sheet
 
-**Version:** 5.26 · **Status:** Phase 6 closed and owner-approved (2026-12-03); both gates and appearance extension offline PASS. Phase 3 closed (Gate 5 owner-approved; Steps 6–7 complete). Phase 4 closed and owner-approved (2026-12-03); offline regression and owner-reported live Deepgram tests passed. Phase 5 closed and owner-approved (2026-12-03); all offline gates passed; live grading verification not established. Gate 4 remains approved at its original commit; Phases 1 and 2 complete; Phase 2 owner-approved (2026-12-03). · **Audience:** Coding agents + human owner
+**Version:** 5.27 · **Status:** Phase 6 closed and owner-approved (2026-12-03); both gates and appearance extension offline PASS. Phase 3 closed (Gate 5 owner-approved; Steps 6–7 complete). Phase 4 closed and owner-approved (2026-12-03); offline regression and owner-reported live Deepgram tests passed. Phase 5 closed and owner-approved (2026-12-03); all offline gates passed; live grading verification not established. Gate 4 remains approved at its original commit; Phases 1 and 2 complete; Phase 2 owner-approved (2026-12-03). · **Audience:** Coding agents + human owner
+
+**Changelog vs 5.26:** Enforce question-paper numbering at page commit, for all subjects. Preserve standalone alphabetic labels as evidence rather than asking Vision to guess a root.
 
 **Changelog vs 5.25:** Owner approves Gate 6b and the appearance extension and directs Phase 6 closure and commit. Preserve offline verification evidence and limits; no new live calls or Phase 7 implementation authorized.
 
@@ -1524,6 +1526,8 @@ that evidence directly to its parent `unitId`. A new printed ID or heading takes
 precedence. No context crosses slots, selection gaps or uncommitted pages; do not
 invent a parent when the image and allowed context cannot establish one.
 
+**Question paper numbering (all subjects):** Return question units in printed order. For a newly printed alphabetic sibling without a printed root, Vision may return the literal `(b)` as the question `unitId`; main qualifies it with the current family on this page or the final family of the adjacent committed question page. Roman or unlabelled fragments continue the open gradable unit instead. Without grounded context do not invent a number. Main stores only canonical IDs, including in the trailing open-unit pointer. A new root advances by one in contiguous content; a selected slice may start mid-paper or skip roots across missing pages. A root never restarts, including after section changes. Existing committed question pages bound the order even across gaps and when repairing an earlier page; this check does not supply model context across gaps. Reject inconsistent output through normal page validation, rather than silently merging it with earlier answers. No subject toggle or renumbering of existing saved work.
+
 **Extract, do not grade.** Preserve source wording, printed headings, figures, mark
 values, scoring instructions and scheme-body anchors. The model classifies only what
 the scheme prints; it does not infer a cap or evaluate an answer. Main validates the
@@ -1534,8 +1538,7 @@ inspection, font-name bold parsing, vector-stroke underline subtraction,
 `structure.md` or ID-only calls, `analysis:requestInspection` /
 `analysis:submitInspection`, or `pdf-points` conversions. No `MarkObservation`
 arrays, `unresolved_orphan` taxonomy, `numberItemIds`, `markScopes` or multi-page
-orphan state machines. Main combines already assigned data by ID; it does not
-reconstruct parent identity.
+orphan state machines. Main combines canonical data by ID; the only local qualification is the printed alphabetic sibling rule above.
 
 ---
 

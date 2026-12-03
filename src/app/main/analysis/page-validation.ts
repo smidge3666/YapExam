@@ -77,7 +77,7 @@ const rules: readonly ScoringRule[] = [
   "alternative_branches",
   "banded_rubric",
 ];
-function unit(value: unknown, slot: PaperSlot, figures: Set<string>): PageUnit {
+function unit(value: unknown, slot: PaperSlot, figures: Set<string>, family: string | null): PageUnit {
   const u = object(value, "unit");
   check(typeof u.isContinuation === "boolean", "unit.isContinuation");
   check(Array.isArray(u.figureRefs), "unit.figureRefs");
@@ -118,8 +118,20 @@ function unit(value: unknown, slot: PaperSlot, figures: Set<string>): PageUnit {
     // A choice is printed evidence, not permission to infer a maximum by adding criteria.
     if (scoringRule === "any_k_of_n") check(selectionInstruction !== null, "any_k_of_n requires selectionInstruction");
   }
+  let unitId = string(u.unitId, "unit.unitId");
+  if (slot === "question") {
+    // Older prompts can supply a guessed full ID. Prefer an actual leading sibling
+    // label in the transcription, but not ambiguous single Roman children (i/v/x).
+    const leadingLetter = questionText?.trimStart().match(/^\(([a-z])\)/)?.[1];
+    const sibling = /^\([a-z]\)$/.test(unitId) ? unitId
+      : leadingLetter && !"ivx".includes(leadingLetter) ? `(${leadingLetter})` : null;
+    if (sibling) {
+      check(family, "question sibling without parent");
+      unitId = family + sibling;
+    }
+  }
   return {
-    unitId: id(u.unitId, "unit.unitId"),
+    unitId: id(unitId, "unit.unitId"),
     isContinuation: u.isContinuation,
     questionText,
     questionMarks,
@@ -132,9 +144,28 @@ function unit(value: unknown, slot: PaperSlot, figures: Set<string>): PageUnit {
     figureRefs,
   };
 }
+type QuestionBoundary = { page: VisionPage; adjacent: boolean };
+export type QuestionNeighbours = { before?: QuestionBoundary; after?: QuestionBoundary };
+
+function rootOf(unit: PageUnit) { return unit.unitId.split("(")[0]!; }
+
+/** Repeated roots denote siblings, not new questions. An identical ID is legal only
+ * for another physical fragment of the open unit, never a second question start. */
+function checkQuestionStep(left: PageUnit, right: PageUnit, adjacent: boolean, open: string | null) {
+  const from = BigInt(rootOf(left)), to = BigInt(rootOf(right));
+  if (right.isContinuation) {
+    check(adjacent && open === right.unitId && left.unitId === right.unitId, "question continuation identity");
+  } else if (from === to) {
+    check(right.unitId > left.unitId, "repeated or reversed question unit");
+  } else {
+    check(to > from && (!adjacent || to === from + 1n), "question number order");
+  }
+}
+
 export function parseVisionPage(
   text: string,
   slot: PaperSlot,
+  neighbours: QuestionNeighbours = {},
 ): { ok: true; value: VisionPage } | { ok: false; code: ValidationFailureCode; checkName: string } {
   try {
     const raw: unknown = text.trim() ? JSON.parse(text) : null;
@@ -147,8 +178,15 @@ export function parseVisionPage(
     const figures = p.figures.map(figure),
       ids = figures.map((f) => f.id);
     unique(ids, "duplicate figure ID");
-    const figureIds = new Set(ids),
-      units = p.units.map((u) => unit(u, slot, figureIds));
+    const figureIds = new Set(ids);
+    const { before, after } = neighbours;
+    const previous = before?.page.units.at(-1);
+    let family = before?.adjacent && previous ? rootOf(previous) : null;
+    const units = p.units.map((rawUnit) => {
+      const parsed = unit(rawUnit, slot, figureIds, family);
+      family = rootOf(parsed);
+      return parsed;
+    });
     unique(units.map((u) => u.unitId), "duplicate unit ID");
     check((p.pageKind === "cover_or_blank") === (units.length === 0), "pageKind and unit count");
     check(
@@ -158,6 +196,19 @@ export function parseVisionPage(
         p.confidence <= 1,
       "confidence",
     );
+    let openId = nullable(p.openUnitAtPageEnd, "openUnitAtPageEnd");
+    if (slot === "question") {
+      const first = units[0], last = units.at(-1);
+      if (first && before && previous) checkQuestionStep(previous, first, before.adjacent, before.page.openUnitAtPageEnd);
+      else if (first) check(!first.isContinuation, "question continuation without parent");
+      for (let i = 1; i < units.length; i++) checkQuestionStep(units[i - 1]!, units[i]!, true, null);
+      if (openId !== null) {
+        check(last && (openId === last.unitId || openId === p.units.at(-1).unitId), "question open unit is not last unit");
+        openId = last.unitId;
+      }
+      const next = after?.page.units[0];
+      if (last && after && next) checkQuestionStep(last, next, after.adjacent, openId);
+    }
     return {
       ok: true,
       value: {
@@ -166,7 +217,7 @@ export function parseVisionPage(
         units,
         figures,
         sectionHeading: nullable(p.sectionHeading, "sectionHeading"),
-        openUnitAtPageEnd: p.openUnitAtPageEnd === null ? null : id(p.openUnitAtPageEnd, "openUnitAtPageEnd"),
+        openUnitAtPageEnd: openId === null ? null : id(openId, "openUnitAtPageEnd"),
       },
     };
   } catch (e) {

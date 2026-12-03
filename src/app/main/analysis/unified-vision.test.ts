@@ -88,6 +88,42 @@ describe("unified reply validation", () => {
   });
 });
 
+describe("question paper numbering", () => {
+  const question = (unitId: string, fields: Partial<PageUnit> = {}) => visionPage("question", { unitId, ...fields });
+  const before = { page: question("4(a)"), adjacent: true };
+  const validate = (p: ReturnType<typeof question>, neighbours = { before }) =>
+    parseVisionPage(JSON.stringify(p), "question", neighbours);
+
+  it("keeps a Roman continuation, then qualifies the new sibling and its open pointer", () => {
+    // Physical p.8 of the same Biology paper starts with 4(a)(iii), then (b).
+    const p = question("4(a)", { questionText: "(iii) State one use of the product.", isContinuation: true });
+    p.units.push(...question("(b)").units);
+    p.openUnitAtPageEnd = "(b)";
+    expect(validate(p)).toMatchObject({ ok: true, value: { openUnitAtPageEnd: "4(b)", units: [
+      { unitId: "4(a)", isContinuation: true }, { unitId: "4(b)", isContinuation: false },
+    ] } });
+  });
+
+  it("allows the next printed number but not a restart, duplicate, skip or spurious continuation", () => {
+    expect(validate(question("5"))).toMatchObject({ ok: true });
+    for (const p of [question("1"), question("4"), question("4(a)"), question("6(a)"),
+      question("5", { isContinuation: true }), { ...question("(c)"), openUnitAtPageEnd: "1" }]) {
+      expect(validate(p)).toMatchObject({ ok: false, code: "malformed_output" });
+    }
+    const p = question("5");
+    p.units.push(...question("6").units, ...question("3(b)").units);
+    expect(validate(p)).toMatchObject({ ok: false, checkName: "question number order" });
+  });
+
+  it("uses distant pages only as ordering bounds, including a following page on repair", () => {
+    const bounds = { before: { ...before, adjacent: false }, after: { page: question("10"), adjacent: true } };
+    expect(validate(question("9"), bounds)).toMatchObject({ ok: true });
+    for (const id of ["(b)", "1", "10", "11"]) expect(validate(question(id), bounds).ok).toBe(false);
+    expect(parse(question("(b)"), "question").ok).toBe(false);
+    expect(parse(question("2", { questionText: "(b) State one reason." }), "question").ok).toBe(false);
+  });
+});
+
 describe("grouping and pairing", () => {
   const pages = [
     page("question", 1, { questionText: "start", questionMarks: null }),

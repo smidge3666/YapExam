@@ -86,7 +86,7 @@ async function openRun(options?: {
       if (options?.failPages?.includes(currentPage)) {
         return { text: "" };
       }
-      return { text: JSON.stringify(visionPage(input.slot)) };
+      return { text: JSON.stringify(visionPage(input.slot, { unitId: `${input.pageNumber}(a)` })) };
     }),
     requestBitmap: async (request) => {
       currentPage = request.pageKey;

@@ -13,9 +13,9 @@ import {
   type ClassifiedFailure,
 } from "./page-errors.js";
 import type { PageCallResult, PageModelCaller, PageModelTarget } from "./page-model-caller.js";
-import { parseVisionPage, zeroAnchors } from "./page-validation.js";
+import { parseVisionPage, zeroAnchors, type QuestionNeighbours } from "./page-validation.js";
 import type { RolePrompt } from "./role-prompt.js";
-import { attemptDocKey, pageDocKey, pageKeyFor } from "./run-manifest.js";
+import { attemptDocKey, pageDocKey, pageKeyFor, parsePageKey } from "./run-manifest.js";
 
 export interface PageTaskInput {
   runId: string;
@@ -221,7 +221,25 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
             retryAfterMs = reply.status === 429 ? reply.retryAfterMs : null;
             return classifyModelFailure({ ...reply, thrown: null, aborted: runtime.signal.aborted });
           }
-          const parsed = parseVisionPage(reply.text, slot);
+          // Ordering bounds (unlike model context) survive selection gaps and failures.
+          // Check the upper bound too: a retry may fill a hole between committed pages.
+          const neighbours: QuestionNeighbours = {};
+          if (slot === "question" && manifest?.runId === runId) {
+            const numbers = manifest.pageKeys.map(parsePageKey)
+              .flatMap(key => key?.slot === "question" ? [key.pageNumber] : []).sort((a, b) => a - b);
+            for (const side of ["before", "after"] as const) {
+              const candidates = side === "before" ? numbers.filter(n => n < pageNumber).reverse() : numbers.filter(n => n > pageNumber);
+              for (const n of candidates) {
+                const bound = n === pageNumber - 1 ? previous : await runtime.snapshot(
+                  PageAnalysisDoc, pageDocKey(runId, pageKeyFor(slot, n)), context);
+                if (bound?.status === "committed" && bound.units.length) {
+                  neighbours[side] = { page: bound, adjacent: Math.abs(n - pageNumber) === 1 };
+                  break;
+                }
+              }
+            }
+          }
+          const parsed = parseVisionPage(reply.text, slot, neighbours);
           if (!parsed.ok) {
             validationCheck = parsed.checkName;
             return classifyValidationFailure(parsed.code);

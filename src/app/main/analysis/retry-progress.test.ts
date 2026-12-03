@@ -91,7 +91,7 @@ async function openRun(options: { readonly failing: () => Set<string> }) {
     caller: createFakeModelCaller((input) => {
       calls.push(currentPage);
       if (options.failing().has(currentPage)) return { text: "" };
-      return { text: JSON.stringify(visionPage(input.slot)) };
+      return { text: JSON.stringify(visionPage(input.slot, { unitId: `${input.pageNumber}(a)` })) };
     }),
     requestBitmap: async (request) => {
       currentPage = request.pageKey;

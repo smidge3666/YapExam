@@ -116,13 +116,14 @@ const modelServer = createHttp((req, res) => {
       console.error(`DBG call ${received} digest=${pageDigest} b64len=${base64.length}`);
     }
     const base = { id: "c", object: "chat.completion.chunk", created: 1, model: "fake-vision" };
-    const { slot } = JSON.parse(promptText);
+    const { slot, previousOpenUnitId } = JSON.parse(promptText);
     const question = slot === "question";
+    const continuation = question && previousOpenUnitId === "1(a)";
     const answer = JSON.stringify({
       pageKind: slot, confidence: 0.93, openUnitAtPageEnd: "1(a)", figures: [],
       sectionHeading: offlineLifecycle ? ["Part I", "Part II", null][received-1] ?? null : "Section A",
-      units: [{ unitId: "1(a)", isContinuation: false, questionText: question ? "State two." : null,
-        box: question ? [0.1,0.1,0.5,0.1] : null, questionMarks: question ? 2 : null,
+      units: [{ unitId: "1(a)", isContinuation: continuation, questionText: question ? "State two." : null,
+        box: question ? [0.1,0.1,0.5,0.1] : null, questionMarks: question && !continuation ? 2 : null,
         schemeMaxMarks: question ? null : offlineLifecycle ? 3 : 2, trailingParentTotal: null, scoringRule: question ? "unknown" : "sum_all",
         selectionInstruction: null, criteria: question ? [] : [{id:"C1",text:"<b>two</b>",marks:2}],figureRefs:[] }]
     });

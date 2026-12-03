@@ -119,7 +119,7 @@ async function setup(options?: { readonly openedForRead?: boolean; readonly resp
     caller: createFakeModelCaller((input) => {
       contexts.push([input.previousOpenUnitId, input.previousSectionHeading]);
       calls.push(`${input.slot}:${input.pageNumber}`);
-      return { text: options?.respond ? options.respond(input.slot, input.pageNumber) : failing ? "" : JSON.stringify(visionPage(input.slot)) };
+      return { text: options?.respond ? options.respond(input.slot, input.pageNumber) : failing ? "" : JSON.stringify(visionPage(input.slot, { unitId: `${input.pageNumber}(a)` })) };
     }),
     resolveSectionTag: async () => "A",
     logEvent: () => {},
@@ -208,10 +208,34 @@ async function setup(options?: { readonly openedForRead?: boolean; readonly resp
 
 const SUBJECT_TEST_TIMEOUT = 30_000;
 
+it("keeps the standalone Biology (b) and (c) with question 5", async () => {
+  // Bundled Selangor Biologi K2 Set 1, physical pp. 9–11 (printed 10–12).
+  // Replay the labels offline: (a) finishes on its page, then each sibling starts a page.
+  const f = await setup({ respond: (_slot, n) => {
+    const unitId = ["5(a)", "1", "(c)"][n - 1]!;
+    const questionText = ["5. Diagram 5.1 … (a)", "(b) Diagram 5.2 …", "(c) Diagram 5.3 …"][n - 1]!;
+    return JSON.stringify({ ...visionPage("question", { unitId, questionText }), openUnitAtPageEnd: null });
+  } });
+  try {
+    await f.openForWork();
+    const runId = "biology-siblings";
+    expect(await f.startRun({ runId, questionPages: [1, 2, 3], questionRange: "1-3" }))
+      .toMatchObject({ pagesFailed: 0 });
+    const harness = await f.service.harnessForTest(SUBJECT, SESSION);
+    for (const [i, unitId] of ["5(a)", "5(b)", "5(c)"].entries()) {
+      const page = await harness.snapshot(PageAnalysisDoc, pageDocKey(runId, `q:0${i + 1}`), ctx);
+      expect(page?.units.map(u => u.unitId)).toEqual([unitId]);
+    }
+  } finally { await f.close(); }
+});
+
 it("settles Stop, resumes only pending pages after reopen, and finalizes a repair in the same run", async () => {
   let repair = false;
   const f = await setup({ respond: (slot, page) => slot === "scheme" && page === 2 && !repair ? "" :
-    JSON.stringify(visionPage(slot === "question" ? slot : "scheme")) });
+    JSON.stringify(visionPage(slot === "question" ? slot : "scheme", {
+      isContinuation: page === 2,
+      ...(slot === "question" && page === 2 ? { questionMarks: null } : {}),
+    })) });
   const input = { runId: "gate-3c-lifecycle", questionPages: [2, 1], schemePages: [2, 1], questionRange: "1-2", schemeRange: "1-2" };
   try {
     let stopOnce = true;
@@ -720,7 +744,7 @@ describe("two overlapping retries: exactly one wins, the loser changes nothing (
 });
 
 it("never jumps selection gaps or failed physical predecessors for context", async () => {
-  const f = await setup({ respond:(slot,n) => slot === "scheme" && n === 2 ? "" : JSON.stringify(visionPage(slot === "question" ? slot : "scheme")) });
+  const f = await setup({ respond:(slot,n) => slot === "scheme" && n === 2 ? "" : JSON.stringify(visionPage(slot === "question" ? slot : "scheme", { unitId: `${n}(a)` })) });
   try {
     await f.openForWork();
     await f.startRun({runId:"gap",questionPages:[1,3],schemePages:[1,2,3],questionRange:"1,3",schemeRange:"1-3"});
