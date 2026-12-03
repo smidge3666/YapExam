@@ -1,6 +1,14 @@
 # SPM Harness — Master Spec Sheet
 
-**Version:** 5.27 · **Status:** Phase 6 closed and owner-approved (2026-12-03); both gates and appearance extension offline PASS. Phase 3 closed (Gate 5 owner-approved; Steps 6–7 complete). Phase 4 closed and owner-approved (2026-12-03); offline regression and owner-reported live Deepgram tests passed. Phase 5 closed and owner-approved (2026-12-03); all offline gates passed; live grading verification not established. Gate 4 remains approved at its original commit; Phases 1 and 2 complete; Phase 2 owner-approved (2026-12-03). · **Audience:** Coding agents + human owner
+**Version:** 5.31 · **Status:** Phase 6 closed and owner-approved (2026-12-03); both gates and appearance extension offline PASS. Phase 3 closed (Gate 5 owner-approved; Steps 6–7 complete). Phase 4 closed and owner-approved (2026-12-03); offline regression and owner-reported live Deepgram tests passed. Phase 5 closed and owner-approved (2026-12-03); all offline gates passed; live grading verification not established. Gate 4 remains approved at its original commit; Phases 1 and 2 complete; Phase 2 owner-approved (2026-12-03). · **Audience:** Coding agents + human owner
+
+**Changelog vs 5.30:** Owner restores only the vertical sidebar divider and moves its collapse control just outside the right edge, with smooth reversible animation and reduced-motion support. Subject settings hide by default behind a gear at the right of the subject header; sidebar gear and schema-error navigation directly reveal the settings. Keep the existing subject/session actions.
+
+**Changelog vs 5.29:** Owner requests a seamless shell: temporary product name and logo inside the sidebar, sidebar toggle at the top left (including collapsed state), Settings retained at the sidebar bottom, and no title-bar, sidebar or Settings divider. Preserve frameless drag regions and window actions.
+
+**Changelog vs 5.28:** Owner requests a single-row rounded composer, question-specific placeholder, plus disclosure for microphone and Normalize beside Send, and a top-right saved-answer disclosure on the selected question box. Keep active recording stop visible, saved revision checks, debug disclosure and existing grading tab.
+
+**Changelog vs 5.27:** Owner requests a compact floating answer composer over the question PDF, click-to-start/stop microphone and icon-only Normalize/Send, a grading tab beside Analysis in the session sidebar, and selected-box score detail in a pop-up. Keep keyboard hold-to-talk, draft and saved-revision safeguards; no grading runtime changes or Phase 7 work.
 
 **Changelog vs 5.26:** Enforce question-paper numbering at page commit, for all subjects. Preserve standalone alphabetic labels as evidence rather than asking Vision to guess a root.
 
@@ -1328,9 +1336,7 @@ same stem; bundled files are never written.
 its own title bar with macOS-style traffic-light controls on the right
 (owner preference over the native macOS left placement): close, minimise, and
 full-screen/restore. Their left-to-right order is minimised, full-screen, close, so the red close
-control is the right-most element of the window. The bar holds only the product name — with its
-placeholder logo mark, top left, which also returns to the welcome screen — and those three glyphs;
-the space between them stays blank until the header is designed.
+control is the right-most element of the window. The product name (temporary) and placeholder logo live in the sidebar header and return to the welcome screen. The sidebar toggle sits immediately outside its right divider, at the main column’s top left, and moves with the sidebar during collapse/expand. The sidebar width animates; hidden contents are inert, and reduced-motion preferences disable animation. The main column has a compact, borderless draggable strip with the three window controls on the right. Only the vertical sidebar divider is retained; the title strip and Settings footer remain borderless.
 Those three controls are the only window actions, and each is a dedicated IPC
 channel handled in main (`window:close`, `window:minimize`, `window:toggleFullScreen`); the renderer
 never receives `BrowserWindow`, and no channel accepts a window id, path, or bounds. The title bar is
@@ -1343,17 +1349,16 @@ eyebrow, a short purpose line, a **Recent sessions** section listing the newest 
 (title over `date · subject`, opening the paper) and a **Subjects** list with each subject's session
 count. Empty states say what to do next and offer the action. The v3.8 dimmed-slot placeholder is
 gone: real session data has been stored since Phase 3, so fabricated slots would be a lie. The
-product name in the window chrome returns to this screen from anywhere in the shell.
+product name in the sidebar header returns to this screen; expand the sidebar first if collapsed.
 
 **Tree interaction (v5.14):** the sidebar contains a single subject/session tree. Each
 subject folder has a chevron to expand or collapse its sessions and a clickable name
 that opens its subject page. Sessions remain newest first within each folder, with the
 existing status action. Empty subjects remain visible. Search matches subject or session
 names and reveals matching children. Selecting a folder uses the existing session departure
-barrier. The subject page shows sessions on the left and Subject settings on the right
-(stacked in narrow windows), with explicit schema and medium selection and Save. The global
+barrier. The subject page shows sessions at full width by default. A gear at the right of its header reveals or hides Subject settings with explicit schema and medium selection and Save. The sidebar subject gear directly opens the settings. The global
 Schemas tab remains the Markdown editor; choosing a schema does not modify that file.
-A speech schema error directs the user to the current subject page. No schema is silently
+A speech schema error directs the user to the current subject page with settings revealed. No schema is silently
 assigned. Provider and other form controls use the current appearance tokens, including
 the write-only Deepgram field.
 
@@ -1546,12 +1551,12 @@ orphan state machines. Main combines canonical data by ID; the only local qualif
 
 **One question at a time.**
 
-1. Selecting a boxed sub-part opens its answer panel; recording starts only on an intentional hold.
+1. Selecting a boxed sub-part opens a compact floating answer composer over the question PDF; recording starts only on an intentional microphone click or keyboard hold. Clicking the microphone again stops dictation; Escape or loss of session/window focus cancels.
 2. **Deepgram** via a main-owned streaming adapter returns the transcript. Verify per-segment language metadata in Phase 4 rather than assuming it is available (§4A.3b).
 3. The composer accepts typing without a mic, a Deepgram key, or a previous take. During a take the replaceable interim preview is separate from the editor. On completion the transcript becomes editable wording; changes do not change speech evidence.
-   - **Send** (also Ctrl+Enter or Cmd+Enter in the composer) → durably commit raw transcript, optional normalized text, final edited text and language provenance to the current unit; mark answered only after commit. Typed-only drafts use the same revision and submission-receipt checks, with empty transcript/segments and `unassessed` language (`typed_only` basis, no speech warning). No normalization or grading on Send. Confirm before discarding unsent work. Use an in-panel nonblocking confirmation rather than a native JavaScript dialog; confirming a retake clears unsent wording and requires a fresh hold before recording. Release held input and pointer capture on every terminal or finishing capture state.
+   - **Send** (also Ctrl+Enter or Cmd+Enter in the composer) → durably commit raw transcript, optional normalized text, final edited text and language provenance to the current unit; mark answered only after commit. Typed-only drafts use the same revision and submission-receipt checks, with empty transcript/segments and `unassessed` language (`typed_only` basis, no speech warning). No normalization or grading on Send. Confirm before discarding unsent work. Use an in-panel nonblocking confirmation rather than a native JavaScript dialog; confirming a retake clears unsent wording and requires a fresh explicit microphone click or hold before recording. Release held input and pointer capture on every terminal or finishing capture state.
    - **Normalize** → optional configured Formatter, when Vision does not hold the scheduler or need Continue; this works for either input source.
-4. Hold-to-talk defaults to Space and can be rebound or reset in local Settings. The active shortcut is shown at the button. Printable keys without a non-Shift modifier never intercept text entry. Escape is cancel only; Escape, Tab, Enter and Backspace cannot be bound.
+4. Hold-to-talk defaults to Space and can be rebound or reset in local Settings. The active shortcut is available in the microphone button label and tooltip. Printable keys without a non-Shift modifier never intercept text entry. Escape is cancel only; Escape, Tab, Enter and Backspace cannot be bound.
 5. Local Debug mode defaults off. When on, a collapsible Answer Panel section shows the selected unit's existing Phase 3 scheme projection. Only exact, balanced `<b>` and `<u>` anchor tags can become markup; all other content is React text. It does not request a new extraction or grade.
 
 **Length limits are schema-driven.** In the default SPM schemas, only Bahagian A carries limits; Bahagian B, C, and other sections have none. In other schemas (STPM, A-Levels, generic), the user defines which sections have limits — or none at all. The app never warns about rambling unless the active schema's policy for that section says a limit applies.
@@ -1694,11 +1699,11 @@ are validated file stems, so an edit can never escape the schema directory.
 - Each fragment of a subpart shows the current committed score and an EN/MS text label: by default **green** (full marks), **yellow** (partial marks), **red** (zero marks). Without a printed maximum, omit the denominator and keep a positive score neutral by default. Missing, failed and outdated grades have no score or grade badge.
 - Settings → Appearance allows independent border and fill colors and opacities for full, partial, zero, unknown-maximum and ungraded boxes; a preview and per-state/all reset controls are provided. Persist locally, independent of app theme presets. Selection, focus, drift indicators and grade labels remain distinct; custom colors never change marks.
 - Typing or normalizing an unsent draft leaves the saved mark alone. A successful revised Send clears it on all fragments; reopening reads the current revision without starting grading.
-- Click a box → expand the Answer Panel. Its grading feedback shows only:
+- Click a box → open the floating composer. On a selected graded fragment, activate the top-left score control to toggle a feedback pop-up. The pop-up shows only:
   - Marks awarded / total (marks alone if the total is unknown).
   - Keyword hits (green) and misses (red), labelled and showing the scheme’s exact expected terms.
   - The scheme’s model answer, or “No model answer provided” if none is identifiable.
-- The existing answer editor stays available; the feedback does not repeat the student's answer or display confidence or section policy.
+- The compact editor uses one row with a question-specific placeholder and a plus disclosure for microphone and Normalize, next to Send. A separate top-right control on the selected answered fragment opens the last committed answer; the composer contains no saved-answer text. The active recording stop remains visible. The compact editor stays available; the feedback does not repeat the student's answer or display confidence or section policy. Start/Continue/Stop/Retry and grading progress live in a Grading tab beside Analysis in the right sidebar. After completed analysis, default to Grading; Analysis remains accessible. No automatic grading on tab changes.
 
 **No question-to-scheme alignment or synchronization.** The two viewers scroll independently; the scheme panel is lazy-mounted and independently resizable.
 
@@ -1706,7 +1711,7 @@ are validated file stems, so an edit can never escape the schema directory.
 
 ## 18. Agent Log Panel
 
-**Located in the right side panel, next to the answers button.** Toggleable, collapsible, always available (not just post-grading).
+**Located above the Analysis and Grading tabs in the right side panel.** Toggleable, collapsible, always available (not just post-grading).
 
 **Shows, per Task phase:**
 - Worker name (Vision / Formatter / Grader).

@@ -86,3 +86,25 @@ Before final approval, add device-local Settings → Appearance controls for ind
 - Accepted final recorded offline evidence: **521/521 tests (48 files), 36/36 built Electron acceptance assertions, typecheck and build PASS**, zero additional model calls and zero live calls. These are the previously measured Phase 6 results, not a fresh closeout run. The historical gate reports remain unchanged; their temporary profiles were removed.
 - Retained limits: no verified verbatim model-answer source; the localized unavailable message remains; no real-paper live grading verification, Windows/macOS or screen-reader verification. Actual-page palette acceptance covered full and partial grades; zero was checked in preview and all five preferences were checked for persistence.
 - The separate question-numbering changes are outside this Phase 6 closeout and remain uncommitted. Phase 7 planning is next; no Phase 7 implementation or live provider calls are authorized by this approval.
+
+## Owner-requested session UI follow-up (2026-12-04)
+
+Master spec v5.28 records a renderer-only refinement after Phase 6 closure, before Phase 7. The question pane now has a compact floating composer with collapsed saved wording, click-to-start/stop microphone, preserved keyboard hold-to-talk and icon-only Normalize/Send. Its height does not shrink the PDF viewport; bottom scroll clearance tracks the island's size. Analysis and Grading are separate sidebar tabs (Grading defaults after completed analysis); the agent log remains above both. The selected graded fragment's top-left score button opens the saved review in a viewport-bounded popup. Escape, outside pointer, selection changes, invalidated grades and geometry redraw/eviction close it. No grading logic, IPC, schema, or model routing changes.
+
+Offline evidence: **525/525 tests (48 files), typecheck and build PASS; built Electron smoke 67/67 PASS; grading/review acceptance 38/38 PASS**. Both built runs used isolated nested displays and loopback-only networking. Smoke exercised trusted mic toggle start/stop, Escape, editable transcript, track release, keyboard holds and teardown; grading acceptance exercised both tabs, localized score details and disclosure dismissal, preserved revision safeguards and existing grading/appearance checks with seven expected fixture requests and zero additional calls. No live API calls, no hardware microphone, Windows/macOS or screen-reader validation. The existing model-answer provenance limitation remains. Changes await owner review; Phase 7 not started.
+
+### Follow-up refinements — composer and seamless shell (2026-12-04)
+
+Master spec v5.29–5.30 records the owner-requested single-row composer, question-specific placeholder, plus disclosure for dictation and Normalize, persistent recording stop, and selected-question top-right saved-answer disclosure. The sidebar now owns the temporary brand and top-left collapse toggle, with Settings at its foot; the collapsed toggle remains at the upper left. The main window controls remain in a compact borderless drag strip. The title, sidebar and Settings dividers are removed.
+
+Final offline verification: **525/525 automated tests (48 files), typecheck and production build PASS; Electron smoke 71/71 PASS; grading acceptance 40/40 PASS**. Shell checks cover pointer collapse/reopen, branding and Settings placement, divider removal and drag opt-outs. Composer checks cover single-row geometry, saved-answer revision isolation, dictation and shortcuts. The saved-answer test helper was adjusted to reopen the disclosure when a committed revision replaces its anchor; assertions still require exact committed text. Grading used seven expected loopback fixture calls and no extra calls. No live APIs, hardware microphone, Windows/macOS or screen-reader verification. UI work remains uncommitted for owner review; Phase 7 has not started.
+
+### Sidebar and subject settings refinement — v5.31
+
+Owner restores the sidebar vertical divider only, moves its toggle immediately outside the right edge, and requests smooth collapse/expand. A 220 ms grid-width transition preserves the main column, respects reduced motion and makes hidden controls inert. Subject settings are now hidden by default behind a gear on the right of the subject header; the existing sidebar gear and schema-error action reveal them. New session, New subject and Delete subject remain in place.
+
+Verification: **525/525 automated tests, typecheck, production build and Electron smoke 73/73 PASS**. Smoke covers intermediate sidebar width, collapsed inert state, pointer reopen, divider placement, subject settings disclosure and schema/medium saving. No live API calls; latest grading-specific acceptance remains the previous 40/40 run. Changes remain uncommitted for owner review.
+
+### UI follow-up commit (2026-12-04)
+
+The owner requested committing the reviewed UI changes. Implementation and regression scripts are committed at `9950eb9`. The recorded verification and limitations above remain applicable. Phase 7 is still pending.
