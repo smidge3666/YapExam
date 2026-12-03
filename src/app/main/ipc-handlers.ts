@@ -13,6 +13,8 @@ import { SettingsStore } from "./settings-store.js";
 import { deleteSchema, listSchemas, readSchema, writeSchema } from "./schema-service.js";
 import { parseSchema } from "./analysis/schema-parser.js";
 import { sha256 } from "./analysis/role-prompt.js";
+import { createGrader, GradeFault } from "./grading/grader.js";
+import { assertId } from "./paths.js";
 import { createFormatterCaller } from "./voice/formatter-caller.js";
 import type { VoiceFaultContext } from "@shared/voice.js";
 import { allowCaptureMedia, createVoiceIpc, VOICE_INVOKES } from "./voice/voice-ipc.js";
@@ -119,6 +121,10 @@ export function registerIpc(services: Services): SessionAnalysisService {
     format: createFormatterCaller({ paths, resourcesDir, global: () => settings.roleRouting,
       subject: async id => (await subjects.get(id))?.settings, provider: id => providers.get(id), credential: id => providers.readKey(id) }),
     notify: notifyVoice,
+  }, {
+    grader: createGrader({ paths, resourcesDir, global: () => settings.roleRouting,
+      subject: async id => (await subjects.get(id))?.settings, provider: id => providers.get(id), credential: id => providers.readKey(id) }),
+    schemaId: async id => (await subjects.get(id))?.settings.schemaId ?? null,
   });
   const invokeVoice = createVoiceIpc((subjectId, sessionId) => analysis.voice(subjectId, sessionId), notifyVoice);
   for (const channel of VOICE_INVOKES) {
@@ -149,7 +155,10 @@ export function registerIpc(services: Services): SessionAnalysisService {
     ipcMain.handle(channel, async (event, request: unknown) => {
       const window = BrowserWindow.fromWebContents(event.sender);
       try {
-        if (channel.startsWith("deepgram:") && (!window || event.senderFrame !== event.sender.mainFrame)) throw appError(E.INVALID,"Request denied.");
+        const gradingSender = channel.startsWith("grading:") || channel === "analysis:submitBitmap" &&
+          !!request && typeof request === "object" && "requestId" in request;
+        if ((channel.startsWith("deepgram:") || gradingSender) && (!window || event.senderFrame !== event.sender.mainFrame ||
+            gradingSender && (!event.senderFrame || !services.trustedWindow(window, event.senderFrame.url)))) throw appError(E.INVALID,"Request denied.");
         const value = await fn(request as IpcRequest<C>, window);
         return { ok: true, value };
       } catch (error) {
@@ -159,6 +168,18 @@ export function registerIpc(services: Services): SessionAnalysisService {
       }
     });
   };
+
+  const gradingRequest = (request: import("@shared/voice.js").AnswerRun) => {
+    if (!request || typeof request.runId !== "string" || !request.runId || request.runId.length > 128) throw new GradeFault(E.GRADE_STALE);
+    return analysis.grading(assertId(request.subjectId, "subjectId"), assertId(request.sessionId, "sessionId"));
+  };
+  handle("grading:state", async request => gradingRequest(request).state(request.runId));
+  handle("grading:start", async request => gradingRequest(request).start(request.runId));
+  handle("grading:retry", async request => {
+    if (typeof request?.unitId !== "string" || !/^[1-9]\d*(?:\([a-z]\))?$/.test(request.unitId)) throw new GradeFault(E.GRADE_STALE);
+    return gradingRequest(request).start(request.runId, request.unitId);
+  });
+  handle("grading:stop", async request => { gradingRequest(request).stop(request.runId); });
 
   handle("app:bootstrap", async () => {
     const durable = await loadDurable();
@@ -210,8 +231,9 @@ export function registerIpc(services: Services): SessionAnalysisService {
       // settle a newer request for the same page (round 4).
       const runId = entry.message.match(/\brun=(\S+)/)?.[1];
       const reason = entry.message.match(/\bphase=(\S+?):/)?.[1];
+      const requestId = entry.message.match(/\brequest=([a-f0-9-]{36})\b/)?.[1];
       if (subjectId && sessionId && pageKey) {
-        analysis.failPageRender(subjectId, sessionId, pageKey, entry.message, window?.webContents.id ?? null, { runId, reason });
+        analysis.failPageRender(subjectId, sessionId, pageKey, entry.message, window?.webContents.id ?? null, { runId, reason, requestId });
       }
     }
     if (entry.kind === "cancelled") {
@@ -459,6 +481,11 @@ function isAppError(value: unknown): value is AppError {
 }
 
 function toAppError(channel: IpcChannel, error: unknown): AppError {
+  if (channel.startsWith("grading:")) {
+    const code = error instanceof GradeFault ? error.code : E.GRADE_RESPONSE;
+    log.warn("grading.ipc", "Grading request rejected", { code, operation: channel });
+    return appError(code, "Grading did not complete. Check the current paper and configuration.", { retryable: true });
+  }
   const code = (error as { code?: unknown } | null)?.code;
   const message = error instanceof Error ? error.message : String(error);
 

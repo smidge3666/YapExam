@@ -45,7 +45,7 @@ export class RoleChatFault extends Error {
 export function createRoleChatCaller(deps: RoleChatDeps, roleName: "formatter" | "grader") {
   return async (subjectId: string, content: string | (TextContent | ImageContent)[], signal: AbortSignal,
     report: (phase: "start" | "response", metadata: FormatterLog) => void,
-    preparedPrompt?: RolePrompt) => {
+    preparedPrompt?: RolePrompt, beforeDispatch?: (metadata: FormatterLog) => Promise<void>) => {
     const subject = await deps.subject(subjectId);
     if (!subject || signal.aborted) throw new RoleChatFault(signal.aborted ? "interrupted" : "route");
     const role = resolveRole(roleName, deps.global(), subject.roleOverrides);
@@ -69,6 +69,8 @@ export function createRoleChatCaller(deps: RoleChatDeps, roleName: "formatter" |
       ...(label(provider.id) ? { providerId: provider.id } : {}),
       thinking: preset ?? "custom", promptHash: prompt.promptHash, promptSource: prompt.source,
     };
+    if (beforeDispatch) await beforeDispatch(provenance);
+    if (signal.aborted) throw new RoleChatFault("interrupted");
     report("start", provenance);
     const model: Model<"openai-completions"> = {
       id: role.model.modelId, name: role.model.modelId, provider: provider.id, baseUrl: provider.baseUrl,

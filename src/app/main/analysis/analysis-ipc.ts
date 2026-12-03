@@ -561,6 +561,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
       pixelHeight: request.pixelHeight,
 
       sha256: request.sha256,
+      requestId: request.requestId,
       // The reply must come from the renderer that was asked, not merely one that exists.
       senderId: window?.webContents.id ?? null,
     });
@@ -647,6 +648,7 @@ export function validateStartRequest(request: {
 export function isValidBitmapRequest(request: {
   readonly runId?: unknown;
   readonly pageKey?: unknown;
+  readonly requestId?: unknown;
   readonly bytes?: unknown;
   readonly longEdgePx?: unknown;
   readonly pixelWidth?: unknown;
@@ -665,6 +667,7 @@ export function isValidBitmapRequest(request: {
     // Electron structured-clones an ArrayBuffer across the bridge, but a `Uint8Array` view
     // may arrive instead depending on how the sender built it. Both are acceptable; a string
     // or an object is not.
+    (request.requestId === undefined || typeof request.requestId === "string" && /^[a-f0-9-]{36}$/.test(request.requestId)) &&
     isBinaryPayload(request.bytes) &&
     isPositiveInt(request.longEdgePx, 100, 10_000) &&
     isPositiveInt(request.pixelWidth, 1, 50_000) &&

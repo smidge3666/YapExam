@@ -49,6 +49,8 @@ export interface BitmapRequest {
   readonly pageNumber: number;
   readonly longEdgePx: number;
   readonly reason: "initial" | "fallback_after_cap";
+  /** Unique main-issued request identity for a committed grading page. */
+  readonly requestId?: string;
 }
 
 /** A validated page bitmap inside main. */
@@ -98,6 +100,7 @@ export interface BitmapBrokerOptions {
   readonly isCommitted: (runId: string, pageKey: string) => Promise<boolean>;
   /** Is this page inside the run's selected range? */
   readonly isSelected: (runId: string, pageKey: string) => Promise<boolean>;
+  readonly isGradeSelected?: (runId: string, pageKey: string) => Promise<boolean>;
 }
 
 export class BitmapBroker {
@@ -143,14 +146,15 @@ export class BitmapBroker {
     // this request is still being validated.
     this.#assertNotAborted();
 
-    if (await this.options.isCommitted(request.runId, request.pageKey)) {
+    const committed = await this.options.isCommitted(request.runId, request.pageKey);
+    if (request.requestId ? !committed : committed) {
       throw new BitmapRejected("already_committed", "page is already committed");
     }
     // The committed/selected checks are awaited I/O: a close can land in between, so the
     // shutdown state is re-checked on the other side of each one.
     this.#assertNotAborted();
 
-    if (!(await this.options.isSelected(request.runId, request.pageKey))) {
+    if (!(await (request.requestId ? this.options.isGradeSelected?.(request.runId, request.pageKey) : this.options.isSelected(request.runId, request.pageKey)))) {
       throw new BitmapRejected("page_out_of_range", "page is outside the selected range");
     }
     this.#assertNotAborted();
@@ -215,9 +219,12 @@ export class BitmapBroker {
     readonly longEdgePx: number;
     /** The renderer that supplied these bytes, when main knows it. */
     readonly senderId?: number | null;
+    readonly requestId?: string;
   }): Promise<BitmapAcceptance> {
-    if (await this.options.isCommitted(input.runId, input.pageKey)) {
-      return this.#reject(input.pageKey, "already_committed", "page is already committed");
+    const original = this.#pending.get(input.pageKey);
+    const committed = await this.options.isCommitted(input.runId, input.pageKey);
+    if (input.requestId ? !committed : committed) {
+      return { accepted: false, code: "already_committed", message: "page commitment does not match request mode" };
     }
 
     // Bind the submission to the outstanding request BEFORE the payload is judged.
@@ -227,7 +234,7 @@ export class BitmapBroker {
     // fallback could never succeed. Everything below — size included — now applies to a
     // request that has already been established as this run/page/sender/render phase.
     const pending = this.#pending.get(input.pageKey);
-    if (!pending) {
+    if (!pending || pending !== original || pending.request.requestId !== input.requestId) {
       const prior = this.#rejections.get(input.pageKey);
       return {
         accepted: false,
@@ -325,7 +332,7 @@ export class BitmapBroker {
      * report would then settle the new request. When a caller supplies the run and render
      * phase, both must match the outstanding request or the report is ignored.
      */
-    identity: { readonly runId: string; readonly reason: string },
+    identity: { readonly runId: string; readonly reason: string; readonly requestId?: string },
   ): boolean {
     const pending = this.#pending.get(pageKey);
     if (!pending) return false;
@@ -335,7 +342,7 @@ export class BitmapBroker {
     // Identity is REQUIRED (review round 5, finding 3). Missing fields used to be accepted, so a
     // report that named neither run nor phase could settle whatever request happened to be
     // outstanding for that page.
-    if (pending.request.runId !== identity.runId) return false;
+    if (pending.request.runId !== identity.runId || pending.request.requestId !== identity.requestId) return false;
 
     // The phase must match the render main is CURRENTLY waiting for, not the phase the renderer
     // started with. After an over-cap refusal the outstanding render is the fallback, so a

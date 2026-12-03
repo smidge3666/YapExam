@@ -1,5 +1,20 @@
 import { createServer } from "node:http";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { DatabaseSync } from "node:sqlite";
+import { build } from "esbuild";
+import { createHash } from "node:crypto";
+import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
+import { SessionAnalysisService } from "../analysis/session-analysis.js";
+import { AnalysisManifestDoc, PageAnalysisDoc } from "../analysis/analysis-docs.js";
+import { AnswerDoc, answerKey } from "../voice/answer-docs.js";
+import { pageDocKey } from "../analysis/run-manifest.js";
+import { sessionDir } from "../paths.js";
+import { sha256File } from "../fs.js";
+import { GradeDoc, gradeKey } from "./grade-task.js";
+import type { VoiceHost } from "../voice/answer-service.js";
+import type { PageUnit } from "@shared/analysis.js";
+import type { IpcRequest } from "@shared/ipc.js";
+import { mkdir, readFile, writeFile, rm, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { E } from "@shared/errors.js";
@@ -108,10 +123,14 @@ async function setup() {
   const requests: Record<string, unknown>[] = [];
   let raw = JSON.stringify(reply(prepareGrade(unit(), answer(), schema), ["LIGHT   ENERGY", "chlorophyll"]));
   let finish = "stop", status = 200;
+  let gate: Promise<void> | undefined;
+  let gateAfter = 0;
   const server = createServer(async (req, res) => {
     let body = "";
     for await (const c of req) body += c;
     requests.push(JSON.parse(body));
+    if (requests.length > gateAfter) await gate;
+    if (res.destroyed) return;
     if (status !== 200) { res.writeHead(status); res.end("PRIVATE_PROVIDER_ERROR"); return; }
     res.writeHead(200, { "Content-Type": "text/event-stream" });
     const prefix = { id: "test", object: "chat.completion.chunk", created: 1, model: "grader" };
@@ -134,9 +153,9 @@ async function setup() {
   } });
   const input: GradeInput = { subjectId: "subject", unit: unit(), answer: answer(), schemaId: "spm-science" };
   const report = vi.fn();
-  return { paths, requests, input, report, invoke: (i = input) => call(i, new AbortController().signal, report),
+  return { paths, requests, input, report, call, url, resourcesDir, invoke: (i = input) => call(i, new AbortController().signal, report),
     setRaw: (s: string) => { raw = s; }, setFinish: (s: string) => { finish = s; },
-    setImage: (v: boolean) => { image = v; }, setStatus: (v: number) => { status = v; } };
+    setImage: (v: boolean) => { image = v; }, hold: (after = 0) => { gateAfter = after; let release!: () => void; gate = new Promise<void>(resolve => { release = resolve; }); return () => { release(); gate = undefined; }; }, setStatus: (v: number) => { status = v; } };
 }
 describe("5a single call on a loopback provider", () => {
   it("routes and reloads shadow instructions, emits metadata only and hashes grading inputs", async () => {
@@ -177,4 +196,349 @@ describe("5a single call on a loopback provider", () => {
     expect(f.requests).toHaveLength(1);
     expect(JSON.stringify(f.requests[0])).toContain(bytes.toString("base64"));
   });
+});
+
+const ids = { subjectId: "a".repeat(32), sessionId: "b".repeat(32), runId: "run" };
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1cAAAAASUVORK5CYII=", "base64");
+async function seedPaper(service: SessionAnalysisService, paths: ReturnType<typeof appPaths>, address = ids, diagram = false) {
+  const dir = sessionDir(paths, address.subjectId, address.sessionId);
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, "question.pdf"), "%PDF-1.4 synthetic question");
+  await writeFile(join(dir, "scheme.pdf"), "%PDF-1.4 synthetic scheme");
+  await service.ensureOpenForRead(address.subjectId, address.sessionId);
+  const harness = await service.harnessForTest(address.subjectId, address.sessionId);
+  const [questionSha256, schemeSha256] = await Promise.all([sha256File(join(dir, "question.pdf")), sha256File(join(dir, "scheme.pdf"))]);
+  const base = (unitId: string): PageUnit => ({ unitId, isContinuation: false, questionText: null, box: null,
+    questionMarks: null, schemeMaxMarks: null, trailingParentTotal: null, scoringRule: "unknown",
+    selectionInstruction: null, criteria: [], figureRefs: [] });
+  await harness.commit(async tx => {
+    const manifest = await tx.doc(AnalysisManifestDoc);
+    Object.assign(manifest, { runId: address.runId, status: "complete", questionSha256, schemeSha256, pageKeys: ["q:01", "s:01"] });
+    const question = await tx.doc(PageAnalysisDoc, pageDocKey(address.runId, "q:01"), "q:01");
+    const scheme = await tx.doc(PageAnalysisDoc, pageDocKey(address.runId, "s:01"), "s:01");
+    Object.assign(question, { runId: address.runId, status: "committed", slot: "question", pageKind: "question", pageNumber: 1,
+      sectionHeading: "Section B", units: ["1(a)", "1(b)"].map((unitId, i) => ({
+        ...base(unitId), questionText: diagram && i === 0 ? 'Explain <figure id="fig1"/>' : "Explain.",
+        questionMarks: 1, box: [0.1, 0.1 + i * 0.4, 0.3, 0.2], figureRefs: diagram && i === 0 ? ["fig1"] : [],
+      })), figures: diagram ? [{ id: "fig1", caption: null, box: [0.1, 0.1, 0.2, 0.1], sharedAcrossUnits: false }] : [] });
+    Object.assign(scheme, { runId: address.runId, status: "committed", slot: "scheme", pageKind: "scheme", pageNumber: 1,
+      sectionHeading: "Section B", units: ["1(a)", "1(b)"].map(unitId => ({ ...base(unitId),
+        schemeMaxMarks: 1, scoringRule: "sum_all", criteria: unit().criteria })) });
+    for (const unitId of ["1(a)", "1(b)"]) {
+      const seed = { runId: address.runId, unitId };
+      const cell = await tx.doc(AnswerDoc, answerKey(seed), seed);
+      cell.current = { ...answer(), ...seed };
+    }
+  }, ctx);
+  return { dir, harness };
+}
+async function durableSetup(diagram = false) {
+  const f = await setup();
+  const host = { grader: f.call, schemaId: async () => "spm-science" };
+  const voiceHost: VoiceHost = {
+    policy: async () => ({ schema, digest: "fixture-policy", medium: "DLP" }),
+    acquireCapture: () => { throw new Error("live capture forbidden"); },
+    acquireFormat: () => { throw new Error("live formatter forbidden"); },
+    credential: async () => { throw new Error("live speech forbidden"); },
+    format: async () => { throw new Error("live formatter forbidden"); },
+    notify: vi.fn(),
+  };
+  const make = () => new SessionAnalysisService(f.paths, voiceHost, host);
+  let service = make();
+  const notify = vi.fn();
+  service.setNotifier(notify);
+  const seeded = await seedPaper(service, f.paths, ids, diagram);
+  cleanup.push(async () => { await service.closeAll(); });
+  const grading = () => service.grading(ids.subjectId, ids.sessionId);
+  const reopen = async () => {
+    await service.close(ids.subjectId, ids.sessionId);
+    service = make();
+    service.setNotifier(notify);
+    await service.ensureOpenForRead(ids.subjectId, ids.sessionId);
+  };
+  return { ...f, ...seeded, notify, grading, service: () => service, reopen, make };
+}
+describe("5b pinned SQLite grading lifecycle", () => {
+  it("joins duplicate Grade, commits each unit once, reopens paused and skips committed grades", async () => {
+    const f = await durableSetup();
+    const release = f.hold();
+    const start = f.grading().start(ids.runId);
+    const duplicate = f.grading().start(ids.runId);
+    expect(duplicate).toBe(start);
+    await vi.waitFor(() => expect(f.requests).toHaveLength(1));
+    release();
+    const result = await start;
+    expect(result.rows.map(r => [r.state, r.grade?.finalMarks])).toEqual([["committed", 1], ["committed", 1]]);
+    expect(f.requests).toHaveLength(2);
+    for (const row of result.rows) {
+      const i = { runId: ids.runId, unitId: row.unitId, answerRevision: row.revision, gradingInputDigest: row.grade!.gradingInputDigest };
+      expect((await f.harness.snapshot(GradeDoc, gradeKey(i), ctx))?.grade).toMatchObject({ awardedMarks: 2, finalMarks: 1, route: { model: "override" } });
+    }
+    await f.reopen();
+    expect((await (await f.service().harnessForTest(ids.subjectId, ids.sessionId)).inspect(ctx)).scheduling).toBe("paused");
+    expect((await f.grading().state(ids.runId)).rows.every(r => r.state === "committed")).toBe(true);
+    expect(f.requests).toHaveLength(2);
+    await f.grading().start(ids.runId);
+    expect(f.requests).toHaveLength(2);
+  });
+  it("rejects a late result for an edited answer revision and preserves independent grades", async () => {
+    const f = await durableSetup();
+    const release = f.hold();
+    const start = f.grading().start(ids.runId);
+    await vi.waitFor(() => expect(f.requests).toHaveLength(1));
+    const voice = f.service().voice(ids.subjectId, ids.sessionId);
+    const peer = { identity: {}, live: () => true, send: vi.fn() };
+    const addr = { ...ids, unitId: "1(a)" }, finalText = "LIGHT   ENERGY and chlorophyll edited";
+    const review = await voice.review(peer, { ...addr, text: finalText, draftId: null });
+    expect(await voice.send(peer, { ...addr, draftId: review.draftId, expectedRevision: 1,
+      submissionId: "edit-during-grade", finalText, reviewId: review.reviewId, formatId: null, proceedWrong: false }))
+      .toMatchObject({ revision: 2 });
+    release();
+    const rows = (await start).rows;
+    expect(rows.map(r => [r.revision, r.state])).toEqual([[2, "ungraded"], [1, "committed"]]);
+    expect(f.requests).toHaveLength(2);
+    await f.grading().start(ids.runId);
+    expect(f.requests).toHaveLength(3);
+    expect((await f.grading().state(ids.runId)).rows[0]?.grade?.finalMarks).toBe(1);
+  });
+  it("invalidates an in-flight grade when the prompt changes; old committed grades stay immutable", async () => {
+    const f = await durableSetup();
+    const initial = await f.grading().start(ids.runId);
+    const old = initial.rows[0]!.grade!;
+    const oldKey = gradeKey({ runId: ids.runId, unitId: "1(a)", answerRevision: 1, gradingInputDigest: old.gradingInputDigest });
+    const shadow = join(f.paths.userData, "agents/grader.md");
+    await mkdir(join(shadow, ".."), { recursive: true });
+    await writeFile(shadow, "first new prompt");
+    expect((await f.grading().state(ids.runId)).rows.map(r => r.state)).toEqual(["ungraded", "ungraded"]);
+    const release = f.hold();
+    const start = f.grading().start(ids.runId);
+    await vi.waitFor(() => expect(f.requests).toHaveLength(3));
+    await writeFile(shadow, "second new prompt");
+    release();
+    expect((await start).rows.map(r => r.state)).toEqual(["ungraded", "committed"]);
+    expect((await f.harness.snapshot(GradeDoc, oldKey, ctx))?.grade).toEqual(old);
+    await f.grading().start(ids.runId);
+    expect(f.requests).toHaveLength(5);
+    expect((await f.grading().state(ids.runId)).rows.every(r => r.state === "committed")).toBe(true);
+  });
+  it("missing diagram is a failed ungraded unit; Continue does not silently retry it", async () => {
+    const f = await durableSetup(true);
+    f.service().setPageRequester(() => null);
+    const result = await f.grading().start(ids.runId);
+    expect(result.rows.map(r => [r.state, r.grade?.finalMarks, r.code])).toEqual([
+      ["failed", undefined, E.GRADE_IMAGE], ["committed", 1, null],
+    ]);
+    expect(f.requests).toHaveLength(1);
+    await f.grading().start(ids.runId);
+    expect(f.requests).toHaveLength(1);
+  });
+  it("Stop before admission prevents all outbound calls", async () => {
+    const f = await durableSetup();
+    const start = f.grading().start(ids.runId);
+    f.grading().stop(ids.runId);
+    expect((await start).rows.map(r => r.state)).toEqual(["ungraded", "ungraded"]);
+    expect(f.requests).toHaveLength(0);
+  });
+  it("Stop permits the in-flight unit to settle, admits no next unit", async () => {
+    const f = await durableSetup();
+    const release = f.hold();
+    const start = f.grading().start(ids.runId);
+    await vi.waitFor(() => expect(f.requests).toHaveLength(1));
+    f.grading().stop(ids.runId);
+    release();
+    expect((await start).rows.map(r => r.state)).toEqual(["committed", "ungraded"]);
+    expect(f.requests).toHaveLength(1);
+    await f.grading().start(ids.runId);
+    expect(f.requests).toHaveLength(2);
+  });
+  it("close during dispatch cancels, reopens paused and requires explicit Retry", async () => {
+    const f = await durableSetup();
+    const release = f.hold();
+    const start = f.grading().start(ids.runId);
+    await vi.waitFor(() => expect(f.requests).toHaveLength(1));
+    const close = f.service().withDeparture(ids.subjectId, ids.sessionId, () => f.service().close(ids.subjectId, ids.sessionId));
+    await close;
+    await start;
+    release();
+    expect(f.service().isOpen(ids.subjectId, ids.sessionId)).toBe(false);
+    await f.reopen();
+    expect((await f.grading().state(ids.runId)).rows.map(r => r.state)).toEqual(["uncertain", "ungraded"]);
+    expect(f.requests).toHaveLength(1);
+    await f.grading().start(ids.runId);
+    expect(f.requests).toHaveLength(2);
+    expect(f.notify.mock.calls.flat().join(" ")).toContain("may already have been charged");
+    await f.grading().start(ids.runId, "1(a)");
+    expect(f.requests).toHaveLength(3);
+    expect((await f.grading().state(ids.runId)).rows.map(r => r.state)).toEqual(["committed", "committed"]);
+  });
+  it("requests committed original diagram through broker, rejects stale replies and attaches once", async () => {
+    const f = await durableSetup(true);
+    let request: IpcRequest<"analysis:requestPage"> | undefined;
+    f.service().setPageRequester(r => { request = r; return 7; });
+    const start = f.grading().start(ids.runId);
+    await vi.waitFor(() => expect(request?.requestId).toBeTruthy());
+    expect(f.requests).toHaveLength(0);
+    const r = request!;
+    expect(r.pageKey).toBe("q:01");
+    const input = { ...r, bytes: png, pixelWidth: 1, pixelHeight: 1, senderId: 7,
+      sha256: createHash("sha256").update(png).digest("hex") };
+    expect((await f.service().submitBitmap({ ...input, requestId: "stale" })).accepted).toBe(false);
+    expect((await f.service().submitBitmap({ ...input, senderId: 8 })).accepted).toBe(false);
+    expect((await f.service().submitBitmap(input)).accepted).toBe(true);
+    expect((await start).rows.map(r => r.state)).toEqual(["committed", "committed"]);
+    expect(f.requests).toHaveLength(2);
+    expect(JSON.stringify(f.requests[0])).toContain(png.toString("base64"));
+    expect(JSON.stringify(f.requests[0])).toContain("fig1");
+  });
+  it("deletion/switch drains bitmap waits without dispatch and rejects late work", async () => {
+    const f = await durableSetup(true);
+    let request: IpcRequest<"analysis:requestPage"> | undefined;
+    f.service().setPageRequester(r => { request = r; return 7; });
+    const start = f.grading().start(ids.runId);
+    await vi.waitFor(() => expect(request?.requestId).toBeTruthy());
+    const other = { ...ids, sessionId: "c".repeat(32) };
+    await f.service().withDeparture(ids.subjectId, ids.sessionId, async () => {
+      await f.service().closeForDeletion(ids.subjectId, ids.sessionId);
+      await rm(f.dir, { recursive: true });
+    });
+    await start;
+    expect(f.service().brokerForTest(ids.subjectId, ids.sessionId)).toBeNull();
+    expect(f.requests).toHaveLength(0);
+    await seedPaper(f.service(), f.paths, other);
+    const next = await f.service().grading(other.subjectId, other.sessionId).state(other.runId);
+    expect(next.rows.map(r => r.state)).toEqual(["ungraded", "ungraded"]);
+    expect(() => f.grading()).toThrow(E.GRADE_STALE);
+    await expect(f.service().submitBitmap({ ...request!, bytes: png, pixelWidth: 1, pixelHeight: 1,
+      sha256: createHash("sha256").update(png).digest("hex"), senderId: 7 })).rejects.toThrow();
+    await expect(readdir(f.dir)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(f.requests).toHaveLength(0);
+  });
+});
+
+// Bundle a disposable entry in memory using the existing Vite toolchain. The child
+// is a real Node process with the pinned Pi/Chord packages and native SQLite, not a fake task runner.
+let childCode: string | undefined;
+async function crashChildCode() {
+  if (childCode) return childCode;
+  const result = await build({ stdin: { resolveDir: process.cwd(), sourcefile: "spm5b-crash-entry.ts", loader: "ts", contents: `
+    import { DatabaseSync } from "node:sqlite";
+    import { writeSync } from "node:fs";
+    import { join } from "node:path";
+    import { appPaths, sessionDir } from "./src/app/main/paths.ts";
+    import { SessionAnalysisService } from "./src/app/main/analysis/session-analysis.ts";
+    import { createGrader } from "./src/app/main/grading/grader.ts";
+    const [userData, url, cut] = process.argv.slice(2);
+    const ids = { subjectId: "a".repeat(32), sessionId: "b".repeat(32), runId: "run" };
+    const paths = appPaths(userData);
+    const dbPath = join(sessionDir(paths, ids.subjectId, ids.sessionId), "analysis-v5.sqlite");
+    if (cut === "post") {
+      const exec = DatabaseSync.prototype.exec;
+      DatabaseSync.prototype.exec = function (sql) {
+        if (sql.trim().toUpperCase() === "COMMIT" && this.location() === dbPath) {
+          const row = this.prepare(\`SELECT r.content FROM document_revisions r JOIN documents d ON d.id=r.document_id
+            WHERE d.kind='"spm.grading.grade"' ORDER BY r.seq DESC LIMIT 1\`).get();
+          const cell = JSON.parse(row?.content ?? "null");
+          if (cell?.state === "committed" && cell.unitId === "1(a)") {
+            exec.call(this, sql);
+            writeSync(1, "POST_GRADE_COMMIT_BEFORE_ACK\\n");
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15000);
+            process.exit(91);
+          }
+        }
+        return exec.call(this, sql);
+      };
+    }
+    const grader = createGrader({ paths, resourcesDir: join(process.cwd(), "resources"),
+      global: () => ({ grader: { model: { providerId: "local", modelId: "override" }, thinking: { kind: "preset", level: "low" }, temperature: 0.2, maxOutputTokens: 512 } }),
+      subject: async () => ({ roleOverrides: {} }),
+      provider: () => ({ id: "local", baseUrl: url, thinkingLevelMap: { low: "medium" }, models: [{ id: "override", contextLength: 4096, inputModalities: ["text", "image"] }] }),
+      credential: async () => "PRIVATE_KEY",
+      timeoutMs: 12000, fetch: (input, init) => {
+        if (!String(input instanceof Request ? input.url : input).startsWith(url + "/")) throw new Error("external fetch forbidden");
+        return fetch(input, init);
+      } });
+    const service = new SessionAnalysisService(paths, undefined, { grader, schemaId: async () => "spm-science" });
+    await service.ensureOpenForRead(ids.subjectId, ids.sessionId);
+    await service.grading(ids.subjectId, ids.sessionId).start(ids.runId);
+    writeSync(1, "UNEXPECTED_GRADE_ACK\\n");
+    await service.closeAll();
+  ` }, bundle: true, write: false, platform: "node", format: "esm", packages: "external", target: "node22",
+    tsconfig: "tsconfig.node.json", logLevel: "silent" });
+  childCode = result.outputFiles[0]!.text;
+  return childCode;
+}
+function readGradeCells(dir: string) {
+  const db = new DatabaseSync(join(dir, "analysis-v5.sqlite"), { readOnly: true });
+  try {
+    return db.prepare(`SELECT r.content FROM document_revisions r JOIN documents d ON d.id=r.document_id
+      WHERE d.kind='"spm.grading.grade"' ORDER BY r.seq DESC`).all().map(row => JSON.parse(String(row.content)));
+  } finally { db.close(); }
+}
+async function startCrashChild(f: Awaited<ReturnType<typeof durableSetup>>, cut: "mid" | "post") {
+  const code = await crashChildCode();
+  const child = spawn(process.execPath, ["--input-type=module", "-", f.paths.userData, f.url, cut], {
+    cwd: process.cwd(), stdio: ["pipe", "pipe", "pipe"],
+  });
+  let output = "";
+  child.stdout.on("data", data => { output += String(data); });
+  child.stderr.on("data", data => { output += String(data); });
+  child.stdin.on("error", () => {});
+  child.stdin.end(code);
+  const exit = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(resolve => child.once("exit", (code, signal) => resolve({ code, signal })));
+  const kill = async () => { if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL"); return exit; };
+  cleanup.push(async () => { await kill(); });
+  return { kill, output: () => output, child };
+}
+describe.skipIf(process.platform !== "linux")("5b actual process interruption", () => {
+  it("SIGKILL in the second outbound call: committed first survives, no replay before explicit Retry", async () => {
+    const f = await durableSetup();
+    await f.service().closeAll();
+    const release = f.hold(1);
+    const p = await startCrashChild(f, "mid");
+    try {
+      await vi.waitFor(() => {
+        if (p.child.exitCode !== null) throw new Error(p.output());
+        expect(f.requests).toHaveLength(2);
+        const cells = readGradeCells(f.dir);
+        expect(cells.some(c => c.unitId === "1(a)" && c.state === "committed")).toBe(true);
+        expect(cells.some(c => c.unitId === "1(b)" && c.state === "dispatched")).toBe(true);
+      }, { timeout: 9000 });
+      expect((await p.kill()).signal).toBe("SIGKILL");
+      expect(p.output()).not.toContain("UNEXPECTED_GRADE_ACK");
+    } finally { await p.kill(); release(); }
+    await f.reopen();
+    expect((await f.grading().state(ids.runId)).rows.map(r => r.state)).toEqual(["committed", "uncertain"]);
+    const harness = await f.service().harnessForTest(ids.subjectId, ids.sessionId);
+    // Simulate another feature enabling the shared scheduler: abandonOnRestart must
+    // settle the old task without calling the provider or losing its dispatch marker.
+    await harness.waitForIdle(ctx);
+    expect(f.requests).toHaveLength(2);
+    await f.grading().start(ids.runId);
+    expect(f.requests).toHaveLength(2);
+    await f.grading().start(ids.runId, "1(b)");
+    expect(f.requests).toHaveLength(3);
+    expect((await f.grading().state(ids.runId)).rows.map(r => r.state)).toEqual(["committed", "committed"]);
+  }, 20000);
+  it("SIGKILL after the atomic SQLite grade COMMIT but before ACK: no duplicate grade or charge", async () => {
+    const f = await durableSetup();
+    await f.service().closeAll();
+    const p = await startCrashChild(f, "post");
+    try {
+      await vi.waitFor(() => {
+        if (p.child.exitCode !== null) throw new Error(p.output());
+        expect(p.output()).toContain("POST_GRADE_COMMIT_BEFORE_ACK");
+        expect(readGradeCells(f.dir).some(c => c.unitId === "1(a)" && c.state === "committed")).toBe(true);
+      }, { timeout: 9000 });
+      expect((await p.kill()).signal).toBe("SIGKILL");
+      expect(p.output()).not.toContain("UNEXPECTED_GRADE_ACK");
+    } finally { await p.kill(); }
+    expect(f.requests).toHaveLength(1);
+    await f.reopen();
+    expect((await f.grading().state(ids.runId)).rows.map(r => r.state)).toEqual(["committed", "ungraded"]);
+    expect(f.requests).toHaveLength(1);
+    await f.grading().start(ids.runId);
+    expect(f.requests).toHaveLength(2);
+    const committed = readGradeCells(f.dir).filter(c => c.unitId === "1(a)" && c.state === "committed");
+    expect(new Set(committed.map(c => c.attempt.attemptId)).size).toBe(1);
+  }, 20000);
 });

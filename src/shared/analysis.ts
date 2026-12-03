@@ -186,3 +186,20 @@ export interface AnalysisEstimate {
   readonly cost: null;
   readonly basis: "pages_only";
 }
+
+
+/** Durable grading results projected for the current saved answer revision. */
+export type GradeEvidence = {
+  criteria: { id: string; points: number; evidence: string | null; keywords: { id: string; expected: string; span: string | null }[] }[];
+  sectionPolicy: { sectionTag: string; lengthLimit: "none" | "per_scheme" | { maxWords: number } };
+  lengthDeduction: { evidence: string; maxWords: number; marks: number; wordCount: number; applied: number } | null;
+  awardedMarks: number;
+  finalMarks: number;
+  schemeMaxMarks: number | null;
+  confidence: { source: "grader_estimate"; value: number };
+};
+export type GradingRoute = { providerId: string | null; model: string | null; thinking: string | null };
+export type StoredGrade = GradeEvidence & { gradingInputDigest: string; route: GradingRoute; committedAt: number };
+export type GradeAttemptState = "admitted" | "dispatched" | "failed" | "uncertain" | "committed";
+export type GradeRow = { unitId: string; revision: number; state: "ungraded" | GradeAttemptState; grade: StoredGrade | null; code: import("./errors.js").GradeCode | null };
+export type GradingState = { running: boolean; rows: GradeRow[] };

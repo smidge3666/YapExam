@@ -57,6 +57,7 @@ export const E = {
   ANSWER_PROMPT: "E_ANSWER_PROMPT",
   ANSWER_FORMAT: "E_ANSWER_FORMAT",
   ANSWER_WRITE: "E_ANSWER_WRITE",
+  GRADE_BUSY: "E_GRADE_BUSY",
   GRADE_STALE: "E_GRADE_STALE",
   GRADE_SCHEMA: "E_GRADE_SCHEMA",
   GRADE_RUBRIC: "E_GRADE_RUBRIC",
@@ -67,6 +68,8 @@ export const E = {
   GRADE_TIMEOUT: "E_GRADE_TIMEOUT",
   GRADE_INTERRUPTED: "E_GRADE_INTERRUPTED",
 } as const;
+
+export type GradeCode = typeof E[keyof typeof E] & `E_GRADE_${string}`;
 
 /** Map an HTTP status to a `ProviderErrorKind` (docs/architecture.md). */
 export function providerErrorKindFromStatus(status: number): ProviderErrorKind {

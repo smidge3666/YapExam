@@ -102,6 +102,7 @@ export class AnalysisBridge {
     pageNumber: number;
     longEdgePx: number;
     reason: "initial" | "fallback_after_cap";
+    requestId?: string;
   }): Promise<void> {
     // Runs one page at a time because the caller chains every request on `#queue`.
     // Keyed by RUN as well as slot: a new run means a possibly replaced PDF, so the document is
@@ -212,6 +213,7 @@ export class AnalysisBridge {
       sessionId: string;
       runId: string;
       reason: string;
+      requestId?: string;
     },
     message: string,
   ): Promise<void> {
@@ -224,12 +226,12 @@ export class AnalysisBridge {
     await this.#harness["renderer:log"]({
       documentKey: `${request.subjectId}/${request.sessionId}/analysis`,
       kind: "page_render_failure",
-      message: `${request.pageKey} run=${request.runId} phase=${request.reason}: ${message}`,
+      message: `${request.pageKey} run=${request.runId}${request.requestId ? " request=" + request.requestId : ""} phase=${request.reason}: ${message}`,
     });
   }
 
   async #submit(
-    request: { subjectId: string; sessionId: string; runId: string; pageKey: string; reason: string },
+    request: { subjectId: string; sessionId: string; runId: string; pageKey: string; reason: string; requestId?: string },
     page: RasterisedPage,
   ): Promise<{ accepted: boolean; code?: string; retryLongEdgePx?: number } | null> {
     const result = await this.#harness["analysis:submitBitmap"]({
@@ -244,6 +246,7 @@ export class AnalysisBridge {
       pixelWidth: page.pixelWidth,
       pixelHeight: page.pixelHeight,
       sha256: page.sha256,
+      ...(request.requestId ? { requestId: request.requestId } : {}),
     });
 
     if (!result.ok) return null;

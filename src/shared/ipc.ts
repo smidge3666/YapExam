@@ -9,7 +9,7 @@
  * `session`, `schema`, `notify`.
  */
 
-import type { PageRangeSpec, PaperSlot, PageAnalysis } from "./analysis.js";
+import type { PageRangeSpec, PaperSlot, PageAnalysis, GradingState } from "./analysis.js";
 import type { PairingCoverage, PairingReason, PairingStatus } from "./pairing.js";
 import type * as V from "./voice.js";
 import type {
@@ -265,6 +265,7 @@ export interface IpcContract {
       pixelHeight: number;
 
       sha256: string;
+      requestId?: string;
     };
     response:
       | { readonly accepted: true; readonly pageKey: string; readonly bytes: number }
@@ -287,6 +288,7 @@ export interface IpcContract {
       pageNumber: number;
       longEdgePx: number;
       reason: "initial" | "fallback_after_cap";
+      requestId?: string;
     };
     response: void;
   };
@@ -309,6 +311,10 @@ export interface IpcContract {
   "answer:review": { request: V.ReviewAnswer; response: V.ReviewedAnswer };
   "answer:normalize": { request: V.NormalizeAnswer; response: V.NormalizedAnswer };
   "answer:send": { request: V.SendAnswer; response: V.AnswerReceipt };
+  "grading:state": { request: V.AnswerRun; response: GradingState };
+  "grading:start": { request: V.AnswerRun; response: GradingState };
+  "grading:retry": { request: V.AnswerAddress; response: GradingState };
+  "grading:stop": { request: V.AnswerRun; response: void };
   "notify:push": { request: AppNotification; response: void };
   "notify:dismiss": { request: { id: string }; response: void };
 
@@ -373,6 +379,7 @@ export const INVOKABLE_CHANNELS = [
   "schema:delete",
   "voice:start", "voice:chunk", "voice:stop",
   "answer:get", "answer:listAnswered", "answer:review", "answer:normalize", "answer:send",
+  "grading:state", "grading:start", "grading:retry", "grading:stop",
   "notify:dismiss",
   "renderer:log",
   "analysis:state",

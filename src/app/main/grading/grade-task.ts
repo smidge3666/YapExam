@@ -1,0 +1,291 @@
+import { createHash, randomUUID } from "node:crypto";
+import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
+import type { ConversationId, Harness, Tx } from "@earendil-works/pi-durable";
+import { E } from "@shared/errors.js";
+import type { PageAnalysis, StoredGrade, GradeAttemptState, GradeRow, GradingState } from "@shared/analysis.js";
+import type { StoredAnswer } from "@shared/voice.js";
+import type { GradableUnit } from "@shared/gradable-unit.js";
+import { loadDefinitionHelpers } from "../durable.js";
+import { AnalysisManifestDoc, PageAnalysisDoc, type ManifestDoc } from "../analysis/analysis-docs.js";
+import { pageDocKey } from "../analysis/run-manifest.js";
+import { deriveAnalysis } from "../analysis/pairing.js";
+import { retagPage } from "../analysis/retag.js";
+import { AnalyzePageTask } from "../analysis/page-task.js";
+import { AnswerDoc, answerKey } from "../voice/answer-docs.js";
+import { FormatterTask } from "../voice/formatter-task.js";
+import { log } from "../logger.js";
+import { GradeFault, type GradeCode, type Grader, type PreparedGrading, type DiagramLink, type LinkedDiagram } from "./grader.js";
+
+const { defineDocFamily, defineTask } = await loadDefinitionHelpers();
+export type GradeIdentity = { runId: string; unitId: string; answerRevision: number; gradingInputDigest: string };
+export type GradeAttempt = GradeIdentity & { epoch: string; attemptId: string };
+type AttemptState = GradeAttemptState;
+type GradeCell = GradeIdentity & { attempt: GradeAttempt | null; state: AttemptState; code: GradeCode | null; grade: StoredGrade | null };
+export const gradeKey = (i: GradeIdentity) => JSON.stringify([i.runId, i.unitId, i.answerRevision, i.gradingInputDigest]);
+const identity = (a: GradeIdentity): GradeIdentity => ({ runId: a.runId, unitId: a.unitId, answerRevision: a.answerRevision, gradingInputDigest: a.gradingInputDigest });
+export const GradeDoc = defineDocFamily<GradeCell, GradeIdentity>({
+  kind: "spm.grading.grade", version: 1, scope: "session", family: true,
+  initial: seed => ({ ...seed, attempt: null, state: "admitted", code: null, grade: null }), checkpointWhen: () => true,
+});
+type GradeResult = { status: "committed" | "failed" | "uncertain"; code: GradeCode | null };
+const sameAttempt = (cell: GradeCell, a: GradeAttempt) => cell.attempt?.attemptId === a.attemptId && cell.attempt.epoch === a.epoch;
+const failure = (error: unknown): GradeCode => error instanceof GradeFault ? error.code : E.GRADE_RESPONSE;
+function requireGrade(ok: unknown, code: GradeCode = E.GRADE_STALE): asserts ok {
+  if (!ok) throw new GradeFault(code);
+}
+async function settleFailure(tx: Tx, input: GradeAttempt, code: GradeCode): Promise<GradeResult> {
+  const cell = await tx.doc(GradeDoc, gradeKey(input), identity(input));
+  if (!sameAttempt(cell, input) || cell.grade) return { status: "failed", code: E.GRADE_STALE };
+  const uncertain = cell.state === "dispatched" && (code === E.GRADE_INTERRUPTED || code === E.GRADE_TIMEOUT || code === E.GRADE_RESPONSE);
+  cell.state = uncertain ? "uncertain" : code === E.GRADE_INTERRUPTED && cell.state === "admitted" ? "admitted" : "failed";
+  cell.code = code;
+  return { status: uncertain ? "uncertain" : "failed", code };
+}
+type Candidate = { identity: GradeIdentity; plan: PreparedGrading; links: DiagramLink[]; pageKeys: string[] };
+type Live = {
+  candidate: Candidate;
+  controller: AbortController;
+  verify(tx: Tx): Promise<void>;
+  resolve(signal: AbortSignal): Promise<LinkedDiagram[]>;
+  report(phase: string, meta?: Record<string, unknown>): void;
+};
+export function createGraderTask(live?: (input: GradeAttempt) => Live | undefined) {
+  return defineTask<GradeAttempt, { phase: "grade" }, GradeResult>({
+    name: "spm.grading.grade", version: 1, initial: () => ({ phase: "grade" }),
+    phases: {
+      grade: async ({ input }, runtime, context) => {
+        const active = live?.(input);
+        let result: StoredGrade | undefined;
+        let code: GradeCode = E.GRADE_INTERRUPTED;
+        if (active && !runtime.signal.aborted) {
+          const signal = AbortSignal.any([runtime.signal, active.controller.signal]);
+          try {
+            const diagrams = await active.resolve(signal);
+            signal.throwIfAborted();
+            const grade = await active.candidate.plan.invoke(diagrams, signal, (phase, meta) => active.report(phase, meta), async () => {
+              await runtime.commit(async tx => {
+                await active.verify(tx);
+                const cell = await tx.doc(GradeDoc, gradeKey(input), identity(input));
+                requireGrade(sameAttempt(cell, input) && cell.state === "admitted" && !cell.grade && !signal.aborted);
+                cell.state = "dispatched";
+                return undefined;
+              }, context);
+              signal.throwIfAborted();
+              active.report("dispatch");
+            });
+            signal.throwIfAborted();
+            result = { ...grade, committedAt: Date.now() };
+          } catch (error) { code = signal.aborted ? E.GRADE_INTERRUPTED : failure(error); }
+        }
+        if (runtime.signal.aborted) return;
+        await runtime.commit(async tx => {
+          if (result && active) {
+            try {
+              await active.verify(tx);
+              const cell = await tx.doc(GradeDoc, gradeKey(input), identity(input));
+              requireGrade(sameAttempt(cell, input) && cell.state === "dispatched" && !cell.grade && !active.controller.signal.aborted);
+              requireGrade(result.gradingInputDigest === input.gradingInputDigest);
+              cell.grade = { ...result, committedAt: Date.now() };
+              cell.state = "committed";
+              cell.code = null;
+              return { status: "terminal", outcome: { status: "completed", result: { status: "committed", code: null } } };
+            } catch (error) { code = failure(error); }
+          }
+          return { status: "terminal", outcome: { status: "completed", result: await settleFailure(tx, input, code) } };
+        }, context);
+      },
+    },
+    abort: ({ input }, runtime, context) => runtime.commit(async tx => {
+      await settleFailure(tx, input, E.GRADE_INTERRUPTED);
+      return { status: "terminal", outcome: { status: "aborted" } };
+    }, context),
+  });
+}
+export const GraderTask = createGraderTask();
+export type GradeHost = { grader: Grader; schemaId(subjectId: string): Promise<string | null> };
+type Job = { runId: string; retryUnitId?: string; controller: AbortController; stopped: boolean; done: Promise<GradingState> };
+type Paper = { manifest: ManifestDoc; pages: PageAnalysis[]; units: GradableUnit[]; schemaId: string; loaded: Awaited<ReturnType<Grader["load"]>> };
+const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+
+/** Resolve page-local figure IDs from committed question evidence, in projected text order. */
+function linksFor(unit: GradableUnit, pages: readonly PageAnalysis[]): DiagramLink[] {
+  const links: DiagramLink[] = [];
+  for (const page of pages.filter(p => p.slot === "question").sort((a,b) => a.pageNumber-b.pageNumber)) {
+    for (const part of page.units.filter(p => p.unitId === unit.unitId)) {
+      const refs = [...(part.questionText ?? "").matchAll(/<figure id="([^"<>]+)"\s*\/>/g)].map(m => m[1]!);
+      requireGrade(refs.length === part.figureRefs.length && refs.every(r => part.figureRefs.includes(r)), E.GRADE_IMAGE);
+      for (const id of refs) {
+        requireGrade(page.figures.some(f => f.id === id) && unit.fragments.some(f => f.pageKey === page.pageKey), E.GRADE_IMAGE);
+        links.push({ figureId: id, pageKey: page.pageKey, box: page.figures.find(f => f.id === id)!.box });
+      }
+    }
+  }
+  return links;
+}
+
+/** One live orchestrator per existing Harness. Work is derived from documents, not a queue. */
+export class GradeService {
+  readonly #epoch = randomUUID();
+  #job?: Job;
+  #active?: { input: GradeAttempt; live: Live };
+  #closing = false;
+  #unsafe = false;
+  #reads = new Set<Promise<unknown>>();
+  constructor(private readonly deps: {
+    ids: { subjectId: string; sessionId: string }; harness: Harness; conversationId: ConversationId; host: GradeHost;
+    available(): boolean; canStart(): boolean; stale(): Promise<boolean>; sourcesCurrent(manifest: ManifestDoc): Promise<boolean>; resolve(runId: string, links: DiagramLink[], signal: AbortSignal): Promise<LinkedDiagram[]>;
+    notify(code: GradeCode, uncertain: boolean): void;
+  }) {}
+  get busy() { return !!this.#job; }
+  get #h() { return this.deps.harness; }
+  latchDeparture() { this.#closing = true; if (this.#job) this.#job.stopped = true; }
+  cancel() { this.latchDeparture(); this.#job?.controller.abort(); }
+  stop(runId: string) { if (this.#job?.runId === runId) this.#job.stopped = true; }
+  async drain() {
+    await this.#job?.done.catch(() => {});
+    await Promise.allSettled([...this.#reads]);
+    requireGrade(!this.#unsafe, E.GRADE_INTERRUPTED);
+  }
+  live(input: GradeAttempt) {
+    const a = this.#active;
+    return a && a.input.attemptId === input.attemptId && input.epoch === this.#epoch &&
+      gradeKey(a.input) === gradeKey(input) && !this.#closing ? a.live : undefined;
+  }
+  #notice(code: GradeCode, uncertain = false) {
+    log.warn("grading.failure", "Grading did not complete", { ...this.deps.ids, code, status: uncertain ? "uncertain" : "failed" });
+    this.deps.notify(code, uncertain);
+  }
+  #check() { requireGrade(!this.#closing && !this.#unsafe && this.deps.available()); }
+  async #paper(runId: string, tx?: Tx, knownKeys?: string[]): Promise<Paper> {
+    this.#check();
+    const manifest = tx ? await tx.doc(AnalysisManifestDoc) : await this.#h.snapshot(AnalysisManifestDoc, ctx);
+    requireGrade(manifest?.runId === runId && manifest.status !== "running" && manifest.status !== "stopping");
+    const schemaId = await this.deps.host.schemaId(this.deps.ids.subjectId);
+    requireGrade(schemaId, E.GRADE_SCHEMA);
+    const loaded = await this.deps.host.grader.load(schemaId);
+    const pages: PageAnalysis[] = [];
+    for (const key of manifest.pageKeys) {
+      if (tx && !knownKeys?.includes(key)) continue;
+      const page = tx ? await tx.doc(PageAnalysisDoc, pageDocKey(runId, key), key) : await this.#h.snapshot(PageAnalysisDoc, pageDocKey(runId, key), ctx);
+      if (page?.status === "committed" && page.runId === runId) pages.push(retagPage(JSON.parse(JSON.stringify(page)) as PageAnalysis, loaded.schema));
+    }
+    const selected = { question: manifest.pageKeys.filter(k => k.startsWith("q:")), scheme: manifest.pageKeys.filter(k => k.startsWith("s:")) };
+    const units = deriveAnalysis(runId, selected, pages).units.filter(u => u.fragments.length > 0);
+    return { manifest: JSON.parse(JSON.stringify(manifest)) as ManifestDoc, pages, units, schemaId, loaded };
+  }
+  async #candidate(paper: Paper, unit: GradableUnit, answer: StoredAnswer): Promise<Candidate> {
+    const links = linksFor(unit, paper.pages);
+    const sourceDigest = hash({ question: paper.manifest.questionSha256, scheme: paper.manifest.schemeSha256,
+      ranges: paper.manifest.pageRanges, selected: paper.manifest.pageKeys,
+      figures: links.map(l => ({ ...l, figure: paper.pages.find(p => p.pageKey === l.pageKey)?.figures.find(f => f.id === l.figureId) })) });
+    const plan = await this.deps.host.grader.prepare({ subjectId: this.deps.ids.subjectId, schemaId: paper.schemaId, unit, answer }, links, sourceDigest, paper.loaded);
+    return { plan, links, pageKeys: paper.pages.map(p => p.pageKey), identity: { runId: unit.runId, unitId: unit.unitId, answerRevision: answer.revision, gradingInputDigest: plan.digest } };
+  }
+  async #verify(tx: Tx, candidate: Candidate, signal: AbortSignal) {
+    requireGrade(!signal.aborted && !this.#closing);
+    const i = candidate.identity;
+    const paper = await this.#paper(i.runId, tx, candidate.pageKeys);
+    const answer = (await tx.doc(AnswerDoc, answerKey(i), { runId: i.runId, unitId: i.unitId })).current;
+    const unit = paper.units.find(u => u.unitId === i.unitId);
+    requireGrade(answer?.revision === i.answerRevision && unit && await this.deps.sourcesCurrent(paper.manifest));
+    const current = await this.#candidate(paper, unit, JSON.parse(JSON.stringify(answer)) as StoredAnswer);
+    requireGrade(gradeKey(current.identity) === gradeKey(i) && !signal.aborted && !this.#closing);
+  }
+  async #rows(runId: string): Promise<GradeRow[]> {
+    requireGrade(!await this.deps.stale());
+    const paper = await this.#paper(runId);
+    const rows: GradeRow[] = [];
+    for (const unit of paper.units) {
+      const answer = (await this.#h.snapshot(AnswerDoc, answerKey(unit), ctx))?.current;
+      if (!answer) continue;
+      try {
+        const candidate = await this.#candidate(paper, unit, answer);
+        const cell = await this.#h.snapshot(GradeDoc, gradeKey(candidate.identity), ctx);
+        let state: GradeRow["state"] = cell?.state ?? "ungraded";
+        if (cell?.attempt?.epoch !== this.#epoch || cell?.attempt?.attemptId !== this.#active?.input.attemptId) {
+          if (state === "dispatched") state = "uncertain";
+          else if (state === "admitted") state = "ungraded";
+        }
+        rows.push({ unitId: unit.unitId, revision: answer.revision, state, grade: cell?.grade ?? null,
+          code: state === "uncertain" ? cell?.code ?? E.GRADE_INTERRUPTED : cell?.code ?? null });
+      } catch (error) { rows.push({ unitId: unit.unitId, revision: answer.revision, state: "ungraded", grade: null, code: failure(error) }); }
+    }
+    return rows;
+  }
+  state(runId: string): Promise<GradingState> {
+    this.#check();
+    const work = this.#rows(runId).then(rows => ({ running: this.busy, rows }));
+    this.#reads.add(work);
+    return work.finally(() => this.#reads.delete(work));
+  }
+  start(runId: string, retryUnitId?: string): Promise<GradingState> {
+    this.#check();
+    if (this.#job) {
+      requireGrade(this.#job.runId === runId && this.#job.retryUnitId === retryUnitId, E.GRADE_BUSY);
+      return this.#job.done;
+    }
+    requireGrade(this.deps.canStart(), E.GRADE_BUSY);
+    const job: Job = { runId, retryUnitId, controller: new AbortController(), stopped: false, done: undefined! };
+    this.#job = job;
+    job.done = this.#run(runId, job, retryUnitId).catch(error => { this.#notice(failure(error)); throw error; }).finally(() => { this.#job = undefined; });
+    return job.done;
+  }
+  async #run(runId: string, job: Job, retryUnitId?: string): Promise<GradingState> {
+    requireGrade(!await this.deps.stale());
+    const inspection = await this.#h.inspect(ctx);
+    requireGrade(!inspection.tasks.some(t => t.record.kind === AnalyzePageTask.definition.name || t.record.kind === FormatterTask.definition.name), E.GRADE_BUSY);
+    const first = await this.#paper(runId);
+    requireGrade(!retryUnitId || first.units.some(u => u.unitId === retryUnitId));
+    for (const listed of first.units) {
+      if (job.stopped || job.controller.signal.aborted || this.#closing) break;
+      if (retryUnitId && listed.unitId !== retryUnitId) continue;
+      const paper = await this.#paper(runId);
+      const unit = paper.units.find(u => u.unitId === listed.unitId);
+      if (!unit) continue;
+      const answer = (await this.#h.snapshot(AnswerDoc, answerKey(unit), ctx))?.current;
+      if (!answer) continue;
+      let candidate: Candidate;
+      try { candidate = await this.#candidate(paper, unit, answer); }
+      catch (error) { this.#notice(failure(error)); continue; }
+      const i = candidate.identity;
+      const input: GradeAttempt = { ...i, epoch: this.#epoch, attemptId: randomUUID() };
+      const signal = job.controller.signal;
+      const live: Live = { candidate, controller: job.controller,
+        verify: tx => this.#verify(tx, candidate, signal),
+        resolve: s => this.deps.resolve(runId, candidate.links, s),
+        report: (phase, meta) => log.info("grading." + phase, "Grader task metadata", { ...this.deps.ids, runId, taskId: input.attemptId, ...meta }),
+      };
+      this.#active = { input, live };
+      try {
+        const admission = await this.#h.commit(async tx => {
+          await live.verify(tx);
+          if (job.stopped || signal.aborted) return null;
+          const cell = await tx.doc(GradeDoc, gradeKey(i), i);
+          if (cell.grade) return null;
+          const uncertain = cell.state === "dispatched" || cell.state === "uncertain";
+          if (!retryUnitId && (uncertain || cell.state === "failed")) return { blocked: true as const, uncertain, code: cell.code ?? E.GRADE_INTERRUPTED };
+          cell.attempt = input;
+          cell.state = "admitted";
+          cell.code = null;
+          const taskId = await tx.createTask(GraderTask, input, { conversationId: this.deps.conversationId, ownership: { kind: "conversation" }, abandonOnRestart: true });
+          return { blocked: false as const, taskId };
+        }, ctx);
+        if (!admission) continue;
+        if (admission.blocked) { this.#notice(admission.code, admission.uncertain); continue; }
+        live.report("admit");
+        // waitForTask enables scheduling. Only this explicit start path can authorize a live grader.
+        let receipt;
+        try { receipt = await this.#h.waitForTask(admission.taskId, ctx); }
+        catch (error) { this.#unsafe = true; throw error; }
+        live.report("settle");
+        const outcome = receipt.state.outcome;
+        if (outcome.status !== "completed" || outcome.result.status !== "committed") {
+          const cell = await this.#h.snapshot(GradeDoc, gradeKey(i), ctx);
+          this.#notice(cell?.code ?? E.GRADE_INTERRUPTED, cell?.state === "uncertain" || cell?.state === "dispatched");
+        }
+      } finally { this.#active = undefined; }
+    }
+    if (this.#closing) return { running: false, rows: [] };
+    return { running: false, rows: await this.#rows(runId) };
+  }
+}

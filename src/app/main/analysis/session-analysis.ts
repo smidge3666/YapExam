@@ -47,6 +47,8 @@ import { E } from "@shared/errors.js";
 import { AnswerService, type VoiceHost } from "../voice/answer-service.js";
 import { createFormatterTask } from "../voice/formatter-task.js";
 import { VoiceFault } from "../voice/voice-config.js";
+import { createGraderTask, GradeService, type GradeHost } from "../grading/grade-task.js";
+import { GradeFault, type DiagramLink, type LinkedDiagram } from "../grading/grader.js";
 
 /**
  * One `analysis:progress` payload (contract §9).
@@ -165,6 +167,8 @@ interface SessionExtras {
   voice?: AnswerService;
   voiceRecovered?: Promise<void>;
   voiceReady?: boolean;
+  grading?: GradeService;
+  gradingReady?: boolean;
 }
 
 export class SessionAnalysisService {
@@ -196,6 +200,7 @@ export class SessionAnalysisService {
     const key = this.#key(assertId(subjectId, "subjectId"), assertId(sessionId, "sessionId"));
     this.#departures.set(key, (this.#departures.get(key) ?? 0) + 1);
     this.#sessions.get(key)?.voice?.latchDeparture();
+    this.#sessions.get(key)?.grading?.latchDeparture();
     return () => {
       const remaining = (this.#departures.get(key) ?? 1) - 1;
       if (remaining) this.#departures.set(key, remaining);
@@ -221,6 +226,40 @@ export class SessionAnalysisService {
     if (this.#shuttingDown || this.#departures.has(key) || this.#pdfMutations.has(key) || session?.closing || !session?.voice || !session.voiceReady || this.#opening.has(key) || session.admissions > 0)
       throw new VoiceFault(E.ANSWER_STALE);
     return session.voice;
+  }
+
+  grading(subjectId: string, sessionId: string): GradeService {
+    const key = this.#key(assertId(subjectId, "subjectId"), assertId(sessionId, "sessionId"));
+    const extras = this.#sessions.get(key);
+    if (!extras?.grading || !extras.gradingReady || extras.closing || this.#opening.has(key) || this.#departures.has(key) || this.#shuttingDown)
+      throw new GradeFault(E.GRADE_STALE);
+    return extras.grading;
+  }
+
+  async #gradeBitmaps(extras: SessionExtras, subjectId: string, sessionId: string, runId: string,
+    links: DiagramLink[], signal: AbortSignal): Promise<LinkedDiagram[]> {
+    if (!links.length) return [];
+    const result: LinkedDiagram[] = [];
+    const pages = new Map<string, PageBitmap>();
+    if (extras.closing || signal.aborted) throw new GradeFault(E.GRADE_INTERRUPTED);
+    extras.broker.reset();
+    for (const link of links) {
+      if (extras.closing || signal.aborted) throw new GradeFault(E.GRADE_INTERRUPTED);
+      const parsed = parsePageKey(link.pageKey);
+      if (!parsed || parsed.slot !== "question") throw new GradeFault(E.GRADE_IMAGE);
+      let page = pages.get(link.pageKey);
+      if (!page) {
+        const request = { runId, pageKey: link.pageKey, ...parsed, longEdgePx: ANALYSIS_CONFIG.renderLongEdgePx,
+          reason: "initial" as const, requestId: randomUUID() };
+        try {
+          page = await extras.broker.request(request, () => this.#onRequestPage?.({ subjectId, sessionId, ...request }) ?? null);
+        } catch { throw new GradeFault(E.GRADE_IMAGE); }
+        pages.set(link.pageKey, page);
+      }
+      if (page.mimeType !== "image/png" && page.mimeType !== "image/jpeg") throw new GradeFault(E.GRADE_IMAGE);
+      result.push({ ...link, bytes: page.bytes, mimeType: page.mimeType });
+    }
+    return result;
   }
 
   closeAll(permanent = false): Promise<void> {
@@ -462,7 +501,7 @@ export class SessionAnalysisService {
     });
   }
 
-  constructor(private readonly paths: AppPaths, private readonly voiceHost?: VoiceHost) {
+  constructor(private readonly paths: AppPaths, private readonly voiceHost?: VoiceHost, private readonly gradeHost?: GradeHost) {
     this.#guard = new SessionHarnessManager<Harness>(paths, {
       createHarness: async (storagePath, identity) => {
         const session = () => identity && this.#sessions.get(this.#key(identity.subjectId, identity.sessionId));
@@ -476,6 +515,7 @@ export class SessionAnalysisService {
           if (!voice) throw new VoiceFault(E.VOICE_INTERRUPTED);
           return voice.runFormatter(input, signal);
         })] as never });
+        registry.install({ name: "spm.grading", tasks: [createGraderTask(input => session()?.grading?.live(input))] as never });
         const created = await createRealHarness(
           storagePath,
           {
@@ -660,6 +700,12 @@ export class SessionAnalysisService {
           return page !== undefined && page.status === "committed";
         },
         isSelected: async (runId, pageKey) => this.#liveRun.get(key) === runId && this.#sessions.get(key)?.selected.has(pageKey) === true,
+        isGradeSelected: async (runId, pageKey) => {
+          const live = this.#sessions.get(key);
+          if (!live?.grading?.busy || live.closing || this.#departures.has(key) || !pageKey.startsWith("q:")) return false;
+          const manifest = await harness.snapshot(AnalysisManifestDoc, context);
+          return manifest?.runId === runId && manifest.pageKeys.includes(pageKey);
+        },
       });
 
       const deps: PageTaskDeps = {
@@ -715,6 +761,27 @@ export class SessionAnalysisService {
         sessionLog,
       });
 
+      if (this.gradeHost) {
+        const extras = this.#sessions.get(key)!;
+        extras.grading = new GradeService({ ids: { subjectId: input.subjectId, sessionId: input.sessionId }, harness,
+          conversationId: root.id, host: this.gradeHost,
+          available: () => !extras.closing && !this.#shuttingDown && !this.#departures.has(key) &&
+            !this.#pdfMutations.has(key) && !extras.runner.isRunning && !extras.admissions,
+          canStart: () => !extras.voice?.busy,
+          stale: async () => (await this.#staleVerdict(input.subjectId, input.sessionId)).stale,
+          sourcesCurrent: async manifest => {
+            const dir = sessionDir(this.paths, input.subjectId, input.sessionId);
+            const [q, s] = await Promise.all([sha256File(join(dir, "question.pdf")).catch(() => null), sha256File(join(dir, "scheme.pdf")).catch(() => null)]);
+            return q === manifest.questionSha256 && s === manifest.schemeSha256 &&
+              (!manifest.selectedRangesSaved || JSON.stringify(manifest.selectedRanges) === JSON.stringify(manifest.pageRanges));
+          },
+          resolve: (runId, links, signal) => this.#gradeBitmaps(extras, input.subjectId, input.sessionId, runId, links, signal),
+          notify: (code, uncertain) => this.#notify?.("Grading incomplete", uncertain ?
+            "This attempt may already have been charged. Retry explicitly to mark it again." :
+            "The answer was not marked (" + code + "). Check the configuration or evidence and retry.", "warning"),
+        });
+        if (this.#departures.has(key)) extras.grading.latchDeparture();
+      }
       if (this.voiceHost) {
         const extras = this.#sessions.get(key)!;
         extras.voice = new AnswerService({
@@ -727,11 +794,12 @@ export class SessionAnalysisService {
             if (await this.#currentRunId(extras, context) !== runId) throw new VoiceFault(E.ANSWER_STALE);
             return units.filter(u => u.runId === runId && u.fragments.length > 0);
           },
-          visionBusy: () => extras.closing || extras.runner.isRunning || extras.admissions > 0 || this.#pdfMutations.has(key),
+          visionBusy: () => extras.closing || extras.runner.isRunning || extras.admissions > 0 || !!extras.grading?.busy || this.#pdfMutations.has(key),
         });
         if (this.#departures.has(key)) extras.voice.latchDeparture();
         if (!input.background) await this.#recoverVoice(extras);
       }
+      if (!input.background) this.#sessions.get(key)!.gradingReady = true;
 
       // Order matters and is now enforced by the guard rather than by hope:
       //   1. the handle exists but is PAUSED (no recovered task can start),
@@ -761,6 +829,7 @@ export class SessionAnalysisService {
 
   async #recoverVoice(extras: SessionExtras): Promise<void> {
     if (extras.voice) await (extras.voiceRecovered ??= extras.voice.recover().then(() => { extras.voiceReady = true; }));
+    extras.gradingReady = true;
     // Recovery reads/commits markers, never enables scheduling.
   }
 
@@ -797,6 +866,7 @@ export class SessionAnalysisService {
     // every admission that has not yet mutated will refuse; waiting for the count to reach zero
     // means teardown cannot begin underneath a reservation that is already past its last check.
     extras.closing = true;
+    extras.grading?.latchDeparture();
 
     // Publish the closing operation BEFORE the first await. Everything below — including
     // `waitForIdle` — is inside this promise, so a caller that arrives while the run is
@@ -819,6 +889,8 @@ export class SessionAnalysisService {
       // Cancel the outstanding bitmap BEFORE draining. A page blocked on its image never returns
       // from `requestBitmap`, so `waitForIdle` would sit for up to `bitmapRequestTimeoutMs`.
       extras.broker.abortAll("session closed");
+      extras.grading?.cancel();
+      await extras.grading?.drain();
       // The same applies to a pending MEASUREMENT: it has its own timer and no broker entry, so
       // closing used to wait it out (round 3, blocker 1). Cancel before draining, and make the
       // latch refuse any late reply.
@@ -870,7 +942,7 @@ export class SessionAnalysisService {
      * Round 4: sender + page identified the renderer but not the request. A retry or a fallback
      * render for the same page would be settled by a stale failure report.
      */
-    identity?: { readonly runId?: string; readonly reason?: string },
+    identity?: { readonly runId?: string; readonly reason?: string; readonly requestId?: string },
   ): boolean {
     const extras = this.#sessions.get(this.#key(subjectId, sessionId));
     if (!extras) return false;
@@ -893,6 +965,7 @@ export class SessionAnalysisService {
     return extras.broker.failPage(pageKey, "unknown_page", message, senderId ?? null, {
       runId: identity.runId,
       reason: identity.reason,
+      requestId: identity.requestId,
     });
   }
 
@@ -1078,7 +1151,7 @@ export class SessionAnalysisService {
     const extras = this.#sessions.get(key);
     if (!extras) throw new Error("the analysis harness is not open for this session");
     if (extras.closing) throw new Error("the analysis harness is closing for this session");
-    if (extras.voice?.busy) throw new VoiceFault(E.ANSWER_BUSY);
+    if (extras.voice?.busy || extras.grading?.busy) throw new VoiceFault(E.ANSWER_BUSY);
     extras.voice?.discardIdleDraft();
     extras.admissions += 1;
     extras.admissionRevision += 1;
@@ -1137,6 +1210,7 @@ export class SessionAnalysisService {
     ranges: { readonly question: string | null; readonly scheme: string | null },
   ): Promise<void> {
     const session = await this.#requireOpen(subjectId, sessionId, this.#context, { forWork: true });
+    if (session.grading?.busy) throw new GradeFault(E.GRADE_BUSY);
     if (session.pageRanges.question !== ranges.question || session.pageRanges.scheme !== ranges.scheme) await session.voice?.invalidate();
     session.pageRanges = { question: ranges.question, scheme: ranges.scheme };
     // Persist the USER's selection separately from what the analysis was made with, so a
@@ -1159,7 +1233,7 @@ export class SessionAnalysisService {
   async withIdlePdfMutation<T>(subjectId: string, sessionId: string, mutate: () => Promise<T>): Promise<T> {
     const key = this.#key(assertId(subjectId, "subjectId"), assertId(sessionId, "sessionId"));
     const extras = this.#sessions.get(key);
-    if (this.#pdfMutations.has(key) || extras?.closing || extras?.runner.isRunning || (extras?.admissions ?? 0) !== 0) {
+    if (this.#pdfMutations.has(key) || extras?.closing || extras?.runner.isRunning || extras?.grading?.busy || (extras?.admissions ?? 0) !== 0) {
       throw new Error("The PDF cannot be removed while analysis is active.");
     }
     this.#pdfMutations.add(key);
@@ -1671,6 +1745,7 @@ export class SessionAnalysisService {
     readonly pixelWidth: number;
     readonly pixelHeight: number;
     readonly sha256: string;
+    readonly requestId?: string;
     /** The renderer that submitted the bytes, when main knows it. */
     readonly senderId?: number | null;
   }): Promise<BitmapAcceptance> {
@@ -1678,7 +1753,7 @@ export class SessionAnalysisService {
       forWork: true,
     });
 
-    if (!session.selected.has(input.pageKey)) {
+    if (!input.requestId && !session.selected.has(input.pageKey)) {
       return { accepted: false, code: "page_out_of_range", message: "page is outside the selected range" };
     }
 
@@ -1689,7 +1764,7 @@ export class SessionAnalysisService {
 
     const context = this.#context;
     const run = await session.harness.snapshot(RunStateDocToken, session.conversationId, context).catch(() => undefined);
-    if (run && run.runId !== "" && run.runId !== input.runId) {
+    if (!input.requestId && run && run.runId !== "" && run.runId !== input.runId) {
       return { accepted: false, code: "unknown_run", message: "that run is not the live run" };
     }
 
@@ -1704,6 +1779,7 @@ export class SessionAnalysisService {
       // Review round 2, finding 2: the sender was accepted by this method and then dropped,
       // so the broker's sender binding was never exercised by the product.
       senderId: input.senderId ?? null,
+      requestId: input.requestId,
     });
   }
 

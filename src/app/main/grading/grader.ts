@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
 import type { GradableUnit } from "@shared/gradable-unit.js";
 import type { StoredAnswer } from "@shared/voice.js";
-import type { Criterion } from "@shared/analysis.js";
-import { E } from "@shared/errors.js";
+import type { Box, Criterion, GradeEvidence, GradingRoute } from "@shared/analysis.js";
+import { E, type GradeCode } from "@shared/errors.js";
 import { ANALYSIS_CONFIG } from "../analysis/analysis-config.js";
 import { loadRolePrompt } from "../analysis/role-prompt.js";
 import { readSchema } from "../schema-service.js";
@@ -11,7 +11,7 @@ import { parseSchemaText, type GradingPolicy, type ParsedSchema } from "../analy
 import { createRoleChatCaller, RoleChatFault, type RoleChatDeps, type FormatterLog } from "../voice/formatter-caller.js";
 import type { LengthLimit } from "../voice/language-policy.js";
 
-type GradeCode = typeof E[keyof typeof E] & `E_GRADE_${string}`;
+export type { GradeCode } from "@shared/errors.js";
 export class GradeFault extends Error {
   constructor(readonly code: GradeCode) { super(code); }
 }
@@ -61,11 +61,6 @@ type Selection = { kind: "count" | "marks" | "one_group"; limit: number } | null
 type Deduction = { evidence: string; maxWords: number; marks: number; wordCount: number; applied: number } | null;
 export type LinkedDiagram = { figureId: string; pageKey: string; bytes: Uint8Array; mimeType: "image/png" | "image/jpeg" };
 export type GradeInput = { subjectId: string; unit: GradableUnit; answer: StoredAnswer; schemaId: string; diagrams?: readonly LinkedDiagram[] };
-export type GradeEvidence = {
-  criteria: { id: string; points: number; evidence: string | null; keywords: { id: string; expected: string; span: string | null }[] }[];
-  sectionPolicy: SectionPolicy; lengthDeduction: Deduction; awardedMarks: number; finalMarks: number;
-  schemeMaxMarks: number | null; confidence: { source: "grader_estimate"; value: number };
-};
 type Prepared = { unit: GradableUnit; text: string; policy: GradingPolicy; sectionPolicy: SectionPolicy;
   criteria: PreparedCriterion[]; selection: Selection; lengthDeduction: Deduction; schemaBody: string };
 
@@ -242,37 +237,63 @@ function diagramContent(unit: GradableUnit, diagrams: readonly LinkedDiagram[]):
   });
 }
 
+export type DiagramLink = { figureId: string; pageKey: string; box?: Box };
 export function createGrader(deps: RoleChatDeps) {
   const call = createRoleChatCaller(deps, "grader");
-  return async (input: GradeInput, signal: AbortSignal, report: (phase: "start" | "response", metadata: FormatterLog) => void) => {
-    check(!signal.aborted, E.GRADE_INTERRUPTED);
+  const load = async (schemaId: string) => {
+    try {
+      const raw = await readSchema(deps.paths, deps.resourcesDir, schemaId);
+      return { schema: parseSchemaText(raw, schemaId, "bundled"), schemaDigest: createHash("sha256").update(raw).digest("hex") };
+    } catch { throw new GradeFault(E.GRADE_SCHEMA); }
+  };
+  const prepare = async (input: GradeInput, links: readonly DiagramLink[], sourceDigest: string,
+    loaded?: Awaited<ReturnType<typeof load>>) => {
     input = structuredClone(input);
-    const { schema, schemaDigest } = await (async () => {
-      const raw = await readSchema(deps.paths, deps.resourcesDir, input.schemaId);
-      return { schema: parseSchemaText(raw, input.schemaId, "bundled"), schemaDigest: createHash("sha256").update(raw).digest("hex") };
-    })().catch(() => { throw new GradeFault(E.GRADE_SCHEMA); });
+    const { schema, schemaDigest } = loaded ?? await load(input.schemaId);
     const prompt = await loadRolePrompt(deps.paths, deps.resourcesDir, "grader").catch(() => { throw new GradeFault(E.GRADE_PROMPT); });
+    check(prompt.text.trim() && Buffer.byteLength(prompt.text) <= C.maxJsonBytes, E.GRADE_PROMPT);
     const prepared = prepareGrade(input.unit, input.answer, schema);
-    const images = diagramContent(input.unit, input.diagrams ?? []);
     const body = JSON.stringify({ question: input.unit.questionText, finalText: prepared.text,
       criteria: prepared.criteria, scoringRule: input.unit.scoringRule, selectionInstruction: input.unit.selectionInstruction,
       selection: prepared.selection, sectionPolicy: prepared.sectionPolicy, matchingPolicy: prepared.policy,
       schemaBody: prepared.schemaBody, lengthDeduction: prepared.lengthDeduction?.applied ?? 0,
-      diagramRefs: (input.diagrams ?? []).map(d => ({ pageKey: d.pageKey, figureId: d.figureId })) });
+      diagramRefs: links.map(d => ({ pageKey: d.pageKey, figureId: d.figureId, box: d.box ?? null })) });
     check(Buffer.byteLength(body) <= C.maxJsonBytes, E.GRADE_RUBRIC);
+    // Durable identity uses immutable PDF/page linkage, not a renderer's variable PNG encoding.
     const digest = createHash("sha256").update(JSON.stringify({ body, cap: input.unit.schemeMaxMarks,
-      schemaId: input.schemaId, schemaDigest, prompt: prompt.promptHash, images: images.map(i => createHash("sha256").update(i.data).digest("hex")) })).digest("hex");
-    const content: string | (TextContent | ImageContent)[] = images.length ? [{ type: "text", text: body }, ...images] : body;
-    let raw: string;
-    try { raw = await call(input.subjectId, content, signal, report, prompt); }
-    catch (error) {
-      const kind = error instanceof RoleChatFault ? error.kind : "response";
-      throw new GradeFault(kind === "route" ? E.GRADE_ROUTE : kind === "prompt" ? E.GRADE_PROMPT :
-        kind === "image" ? E.GRADE_IMAGE : kind === "timeout" ? E.GRADE_TIMEOUT :
-        kind === "interrupted" ? E.GRADE_INTERRUPTED : E.GRADE_RESPONSE);
-    }
-    let parsed: unknown;
-    try { parsed = JSON.parse(raw); } catch { throw new GradeFault(E.GRADE_RESPONSE); }
-    return { ...validateGrade(prepared, parsed), gradingInputDigest: digest };
+      schemaId: input.schemaId, schemaDigest, prompt: prompt.promptHash, sourceDigest })).digest("hex");
+    return { digest, invoke: async (diagrams: readonly LinkedDiagram[], signal: AbortSignal,
+      report: (phase: "start" | "response", metadata: FormatterLog) => void,
+      beforeDispatch?: (metadata: FormatterLog) => Promise<void>) => {
+      check(!signal.aborted, E.GRADE_INTERRUPTED);
+      check(JSON.stringify(diagrams.map(d => ({ pageKey: d.pageKey, figureId: d.figureId }))) ===
+        JSON.stringify(links.map(d => ({ pageKey: d.pageKey, figureId: d.figureId }))), E.GRADE_IMAGE);
+      const images = diagramContent(input.unit, diagrams);
+      const content: string | (TextContent | ImageContent)[] = images.length ? [{ type: "text", text: body }, ...images] : body;
+      let raw: string;
+      let route: GradingRoute = { providerId: null, model: null, thinking: null };
+      try { raw = await call(input.subjectId, content, signal, (phase, meta) => {
+        if (phase === "start") route = { providerId: meta.providerId ?? null, model: meta.model ?? null, thinking: meta.thinking ?? null };
+        report(phase, meta);
+      }, prompt, beforeDispatch); }
+      catch (error) {
+        if (error instanceof GradeFault) throw error;
+        const kind = error instanceof RoleChatFault ? error.kind : "response";
+        throw new GradeFault(kind === "route" ? E.GRADE_ROUTE : kind === "prompt" ? E.GRADE_PROMPT :
+          kind === "image" ? E.GRADE_IMAGE : kind === "timeout" ? E.GRADE_TIMEOUT :
+          kind === "interrupted" ? E.GRADE_INTERRUPTED : E.GRADE_RESPONSE);
+      }
+      let parsed: unknown;
+      try { parsed = JSON.parse(raw); } catch { throw new GradeFault(E.GRADE_RESPONSE); }
+      return { ...validateGrade(prepared, parsed), gradingInputDigest: digest, route };
+    }};
   };
+  return Object.assign(async (input: GradeInput, signal: AbortSignal, report: (phase: "start" | "response", metadata: FormatterLog) => void) => {
+    check(!signal.aborted, E.GRADE_INTERRUPTED);
+    const diagrams = input.diagrams ?? [];
+    const plan = await prepare(input, diagrams, createHash("sha256").update(JSON.stringify(diagrams.map(d => createHash("sha256").update(d.bytes).digest("hex")))).digest("hex"));
+    return plan.invoke(diagrams, signal, report);
+  }, { load, prepare });
 }
+export type Grader = ReturnType<typeof createGrader>;
+export type PreparedGrading = Awaited<ReturnType<Grader["prepare"]>>;
