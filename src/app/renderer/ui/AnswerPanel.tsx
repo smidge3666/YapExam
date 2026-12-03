@@ -9,7 +9,7 @@ import { labelHoldShortcut, matchesHoldShortcut, releasesHold, type HeldKey } fr
 import { AnswerPreferencesContext } from "./AnswerPreferences.js";
 import { MarkingSchemeDebug } from "./MarkingSchemeDebug.js";
 
-export type PanelHandle = { allowDiscard(): boolean };
+export type PanelHandle = { requestDiscard(after: () => void): void };
 type Action = "re-record" | "retry";
 type Retry = { operation: "answer:normalize" | "answer:send"; id: string; run(): void };
 export type AnswerActions = {
@@ -56,6 +56,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   const [draft, setDraft] = useState<Draft | null>(null);
   const [operation, setOperation] = useState<"review" | "normalize" | "send" | null>(null);
   const [retry, setRetry] = useState<Retry | undefined>();
+  const [discard, setDiscard] = useState<{ after: () => void } | null>(null);
   const live = useRef(false);
   const controller = useRef<VoiceCapture | null>(null);
   const lock = useRef(false);
@@ -63,6 +64,14 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   const holdButton = useRef<HTMLButtonElement>(null);
   const lastPolicyKey = useRef(policyKey);
   const publishActions = useContext(AnswerActionsContext);
+  const clearHeldInput = useCallback(() => {
+    const held = hold.current;
+    hold.current = null; // Clear first: lostpointercapture must not cancel a completed take.
+    const button = holdButton.current;
+    if (typeof held === "number" && button?.hasPointerCapture(held)) {
+      try { button.releasePointerCapture(held); } catch { /* The pointer was already released. */ }
+    }
+  }, []);
 
   const load = useCallback(() => {
     void api["answer:get"](address).then(result => {
@@ -88,7 +97,10 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
 
   useLayoutEffect(() => {
     live.current = true;
-    const mic = new VoiceCapture(address, api, setCapture, (draftAddress, text) => {
+    const mic = new VoiceCapture(address, api, view => {
+      if (view.phase === "idle" || view.phase === "finishing") clearHeldInput();
+      setCapture(view);
+    }, (draftAddress, text) => {
       const d: Draft = { address: draftAddress, text, formatId: null, proceeded: false, policyChanged: false };
       setDraft(d);
       lock.current = true;
@@ -96,8 +108,8 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
       void review(d).finally(() => { lock.current = false; if (live.current) setOperation(null); });
     });
     controller.current = mic;
-    return () => { live.current = false; controller.current = null; mic.dispose(); };
-  }, [address, api, review]);
+    return () => { live.current = false; clearHeldInput(); controller.current = null; mic.dispose(); };
+  }, [address, api, review, clearHeldInput]);
   useEffect(load, [load]);
 
   useEffect(() => {
@@ -109,21 +121,33 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   }, [policyKey]);
 
   const finishHold = useCallback((cancel: boolean) => {
-    hold.current = null;
+    clearHeldInput();
     if (cancel) void controller.current?.cancel();
     else void controller.current?.release();
-  }, []);
-  const allowDiscard = useCallback(() => !lock.current && (!draft && capture.phase === "idle" || window.confirm(t.discard)),
-    [draft, capture.phase, t.discard]);
-  useImperativeHandle(ref, () => ({ allowDiscard }));
+  }, [clearHeldInput]);
+  // A reviewed take can retain its speech evidence even after its wording is erased.
+  // Only actual unsent wording or an active capture needs discard confirmation.
+  const hasText = !!draft?.text.trim();
+  const requestDiscard = useCallback((after: () => void) => {
+    if (lock.current || discard) return;
+    if (!hasText && capture.phase === "idle") after();
+    else setDiscard({ after });
+  }, [hasText, capture.phase, discard]);
+  useImperativeHandle(ref, () => ({ requestDiscard }));
   const startHold = useCallback((input: HeldKey | number) => {
-    if (!loaded || capture.phase !== "idle" || hold.current !== null || !allowDiscard()) return false;
+    if (!loaded || lock.current || discard || capture.phase !== "idle" || hold.current !== null) return false;
+    if (hasText) {
+      // Never block a pointer-down/key-down with a native modal. Confirm first,
+      // then require a new physical hold; do not start a mic from a dialog click.
+      requestDiscard(() => { setDraft(null); setRetry(undefined); holdButton.current?.focus(); });
+      return false;
+    }
     if (!controller.current?.start()) return false;
     hold.current = input;
     setRetry(undefined);
-    setDraft(null); // A new start invalidates the old unsent draft in main; saved text is separate.
+    setDraft(null);
     return true;
-  }, [loaded, capture.phase, allowDiscard]);
+  }, [loaded, discard, capture.phase, hasText, requestDiscard]);
 
   useEffect(() => {
     const keyup = (event: KeyboardEvent) => {
@@ -134,6 +158,10 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     };
     const keydown = (event: KeyboardEvent) => {
       if (!event.isTrusted) return;
+      if (discard) {
+        if (event.key === "Escape") { event.preventDefault(); event.stopImmediatePropagation(); setDiscard(null); }
+        return;
+      }
       if (event.key === "Escape" && (hold.current !== null || capture.phase !== "idle")) {
         event.preventDefault(); event.stopImmediatePropagation(); finishHold(true);
         return;
@@ -156,13 +184,13 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
       window.removeEventListener("pagehide", abandon);
       document.removeEventListener("visibilitychange", hide);
     };
-  }, [capture.phase, finishHold, loaded, shortcut, startHold]);
+  }, [capture.phase, discard, finishHold, loaded, shortcut, startHold]);
 
   // Re-review edited text only at an explicit action boundary. Main caches the spoken assessment
   // and compares a fresh schema/medium before Normalize or Send. A changed assessment needs a new click.
   const run = async (kind: "normalize" | "send", previous?: { draft: ReviewedDraft; requestId?: string; send?: SendAnswer }) => {
     const candidate = previous?.draft ?? draft;
-    if (!loaded || !candidate?.text.trim() || lock.current || capture.phase !== "idle" ||
+    if (!loaded || discard || !candidate?.text.trim() || lock.current || capture.phase !== "idle" ||
         kind === "normalize" && (!hasFormatter || visionBlocksNormalize)) return;
     lock.current = true;
     setOperation(kind);
@@ -197,7 +225,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     } finally { lock.current = false; if (live.current) setOperation(null); }
   };
 
-  const busy = capture.phase !== "idle" || operation !== null;
+  const busy = capture.phase !== "idle" || operation !== null || discard !== null;
   const actions = useMemo((): AnswerActions => ({ address, captureId: capture.captureId, draftId: draft?.address?.draftId,
     retry, busy, invoke: action => {
       if (busy || lock.current || !live.current) return;
@@ -210,7 +238,6 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   const status = assessment?.basis === "spoken_final" ? assessment.status : undefined;
   const tone = warningTone(status);
   const max = draft?.review?.value.lengthHint?.maxWords;
-  const hasText = !!draft?.text.trim();
   const sendDisabled = !loaded || busy || !hasText || status === "wrong" && !draft?.proceeded;
   const normalizeReason = !hasFormatter ? t.normalizeNeedsRole : visionBlocksNormalize ? t.normalizeWaitsForVision : undefined;
   return <section className="answer-panel" aria-label={t.panel}>
@@ -236,7 +263,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
           event.preventDefault();
           if (!sendDisabled && !event.repeat) void run("send");
         }} /></label>
-      {draft && tone && <div className={`answer-warning ${tone}`} role="status">
+      {draft && hasText && tone && <div className={`answer-warning ${tone}`} role="status">
         {status === "wrong" ? t.wrong : status === "minor_mix" ? t.minor_mix : t.unassessed}
         {status === "wrong" && <div className="answer-actions">
           <button type="button" className="secondary-button" disabled={busy} onClick={() => holdButton.current?.focus()}>{t.reRecord}</button>
@@ -245,15 +272,28 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
           }}>{t.proceed}</button>
         </div>}
       </div>}
-      {draft?.policyChanged && <p className="answer-policy" role="status">{t.policyChanged}</p>}
-      {draft && typeof max === "number" && <p className="answer-length">{t.length([...segmenter.segment(draft.text)].filter(word => word.isWordLike).length, max)}</p>}
+      {hasText && draft?.policyChanged && <p className="answer-policy" role="status">{t.policyChanged}</p>}
+      {draft && hasText && typeof max === "number" && <p className="answer-length">{t.length([...segmenter.segment(draft.text)].filter(word => word.isWordLike).length, max)}</p>}
+      {discard && <div className="answer-discard" role="group" aria-label={t.discard}>
+        <p>{t.discard}</p>
+        <div className="answer-actions">
+          <button type="button" className="secondary-button discard-cancel" onClick={() => setDiscard(null)}>{t.discardCancel}</button>
+          <button type="button" className="secondary-button discard-confirm" disabled={operation !== null} onClick={() => {
+            if (lock.current) return;
+            setDiscard(null); discard.after();
+          }}>{t.discardConfirm}</button>
+        </div>
+      </div>}
       <div className="answer-actions composer-actions">
         <button type="button" className="secondary-button hold-to-talk" ref={holdButton}
           title={t.holdTooltip(shortcutLabel)} aria-label={t.holdLabel(shortcutLabel)}
-          aria-pressed={capture.phase === "connecting" || capture.phase === "recording"} disabled={!loaded || operation !== null}
+          aria-pressed={capture.phase === "connecting" || capture.phase === "recording"} disabled={!loaded || operation !== null || discard !== null}
           onPointerDown={event => {
             if (!event.nativeEvent.isTrusted || !event.isPrimary || event.button !== 0) return;
-            if (startHold(event.pointerId)) event.currentTarget.setPointerCapture(event.pointerId);
+            if (startHold(event.pointerId)) {
+              try { event.currentTarget.setPointerCapture(event.pointerId); }
+              catch { finishHold(true); }
+            }
           }}
           onPointerUp={event => { if (hold.current === event.pointerId) finishHold(false); }}
           onPointerCancel={event => { if (hold.current === event.pointerId) finishHold(true); }}

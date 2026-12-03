@@ -387,7 +387,10 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 
 /* ------------------------------------------------------------------ toasts */
 
-.toasts { position: fixed; top: 16px; right: 16px; z-index: 50; display: flex; flex-direction: column; gap: 8px; width: 300px; }
+/* Electron's draggable title bar consumes native pointer input even beneath an
+ * overlapping DOM element. Keep notifications outside it, and let gaps pass clicks. */
+.toasts { position: fixed; top: calc(var(--chrome-height) + 12px); right: 16px; z-index: 50; display: flex; flex-direction: column; gap: 8px; width: min(300px, calc(100vw - 32px)); pointer-events: none; }
+.toast { -webkit-app-region: no-drag; pointer-events: auto; }
 .toast { display: flex; gap: 10px; padding: 11px 12px; border: 1px solid #343434; border-left: 2px solid #8d8d8d; border-radius: 8px; background: #1d1d1d; box-shadow: 0 10px 34px #00000088; }
 .toast.warning { border-left-color: #c9a76a; }
 .toast.error { border-left-color: #cf7c7c; }
@@ -518,3 +521,6 @@ input:not([type="checkbox"]):not([type="range"]):not([type="color"]):not(.search
 select option { background: var(--panel); color: var(--text); }
 input::placeholder, textarea::placeholder { color: var(--muted); }
 @media (max-width: 1100px) { .subject-layout { grid-template-columns: 1fr; } }
+
+.answer-discard { padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.answer-discard p { margin: 0 0 8px; }

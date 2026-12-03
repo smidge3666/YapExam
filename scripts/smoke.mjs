@@ -8,6 +8,7 @@ import { pathToFileURL } from "node:url";
 import { withTestElectron } from "./test-electron.mjs";
 import { dirname, join, resolve } from "node:path";
 import { createServer } from "node:net";
+import { execFileSync } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const results = [];
@@ -69,6 +70,7 @@ async function startFakeSpeech(userData) {
       if (binary) { stats.pcm = [...data]; stats.frameSizes.push(data.length); return; }
       if (data.toString() !== '{"type":"CloseStream"}') return;
       stats.finish = true;
+      if (stats.emptyFinal) { socket.close(1000); return; }
       const tags = stats.tags ?? ["en"];
       socket.send(JSON.stringify({ type: "Results", start: 0, is_final: true, channel: { alternatives: [{
         transcript: "offline spoken sample", words: tags.map((language, index) => ({
@@ -544,7 +546,7 @@ async function exercise(userData, cdpPort, fakePort, electron, trackSocket, spee
   const watchTracks = () => evaluate(`(() => {
     // Observe the actual fake-device tracks. Do not intercept permissions or replace the worklet.
     window.__fakeAudioTracks = [];
-    window.confirm = () => true;
+    window.confirm = () => { throw Error("Unexpected native confirmation"); };
     const getMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
     navigator.mediaDevices.getUserMedia = async constraints => {
       const stream = await getMedia(constraints);
@@ -568,6 +570,14 @@ async function exercise(userData, cdpPort, fakePort, electron, trackSocket, spee
     await send("Page.bringToFront");
     await evaluate(`document.querySelector(".hold-to-talk").focus()`);
     await space("keyDown");
+    await poll(`Boolean(document.querySelector(".discard-confirm")) || document.querySelector(".answer-panel")?.textContent.includes("Listening")`, "hold or discard confirmation");
+    if (await evaluate(`Boolean(document.querySelector(".discard-confirm"))`)) {
+      await space("keyUp");
+      await evaluate(`document.querySelector(".discard-confirm").click();`);
+      await poll(`!document.querySelector(".answer-discard") && !document.querySelector(".hold-to-talk").disabled`, "discard accepted");
+      await evaluate(`document.querySelector(".hold-to-talk").focus()`);
+      await space("keyDown");
+    }
     await poll(`document.querySelector(".answer-panel")?.textContent.includes("Listening")`, "fake mic live");
   };
 
@@ -588,17 +598,38 @@ async function exercise(userData, cdpPort, fakePort, electron, trackSocket, spee
       await send("Input.insertText", { text: "Edited" });
       await poll(`document.querySelector(".answer-editor textarea")?.value.includes("Edited")`, "manual edit");
       check("built red override allows Send but resets on edit", blocked && permitted && !await sendEnabled());
-      await evaluate(`window.confirm = () => false; document.querySelector(".hold-to-talk").focus()`);
+      await evaluate(`document.querySelector(".hold-to-talk").focus()`);
       const beforeRetake = speech.takes;
       await space("keyDown");
       await space("keyUp");
+      await poll(`Boolean(document.querySelector(".discard-cancel"))`, "in-panel retake confirmation");
+      await evaluate(`document.querySelector(".discard-cancel").click()`);
       check("declining a retake preserves edited and saved wording without connecting", speech.takes === beforeRetake &&
         await evaluate(`document.querySelector(".answer-editor textarea")?.value.includes("Edited") &&
           document.querySelector(".answer-saved")?.textContent.includes("offline spoken sample")`));
-      await evaluate(`window.confirm = () => true`);
+
     }
   }
   speech.tags = undefined;
+
+  // Clearing a reviewed spoken draft must not leave a phantom discard prompt.
+  // Keep provenance if the student types wording again before starting a new take.
+  await evaluate(`document.querySelector(".answer-editor textarea").focus()`);
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: 2 });
+  await send("Input.dispatchKeyEvent", { type: "keyUp", key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: 2 });
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 });
+  await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 });
+  await poll(`document.querySelector(".answer-editor textarea")?.value === ""`, "cleared reviewed draft");
+  check("clearing reviewed wording hides warning but preserves saved answer", await evaluate(`!document.querySelector(".answer-warning") && document.querySelector(".answer-saved")?.textContent.includes("offline spoken sample")`));
+  await send("Input.insertText", { text: " " });
+  await evaluate(`document.querySelector(".hold-to-talk").focus()`);
+  await space("keyDown");
+  await poll(`document.querySelector(".answer-panel")?.textContent.includes("Listening")`, "blank retake starts without confirmation");
+  check("blank or whitespace-only reviewed draft starts a retake without discard dialog", await evaluate(`!document.querySelector(".answer-discard")`));
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await space("keyUp");
+  await poll(`document.querySelector(".answer-panel")?.textContent.includes("Type an answer or hold to talk.")`, "blank retake cancellation");
+
 
   const pointer = await evaluate(`(() => {
     const button = document.querySelector('.hold-to-talk');
@@ -613,6 +644,45 @@ async function exercise(userData, cdpPort, fakePort, electron, trackSocket, spee
   await poll(`document.querySelector(".answer-panel")?.textContent.includes("Type an answer or hold to talk.")`, "Escape cancellation");
   check("pointer hold starts capture and Escape cancels without producing a draft",
     await evaluate(`window.__fakeAudioTracks.at(-1)?.readyState === "ended" && document.querySelector(".answer-editor textarea")?.value === ""`));
+
+  // Exercise a genuine error notification from loopback, then use pointer input,
+  // not HTMLElement.click(), for its close button and the underlying composer.
+  speech.emptyFinal = true;
+  await startHeld();
+  await sleep(130);
+  await space("keyUp");
+  await poll(`[...document.querySelectorAll('.toast')].some(el=>el.textContent.includes('No final speech was received'))`, 'empty speech notification');
+  await poll(`!document.querySelector('.answer-editor textarea')?.readOnly`, 'failed capture released composer');
+  const clickPoint = async point => {
+    if (process.env.SPM_NATIVE_MOUSE === "1") {
+      const origin = await evaluate(`({ x: window.screenX, y: window.screenY, scale: window.devicePixelRatio })`);
+      execFileSync("xdotool", ["mousemove", String(Math.round((origin.x + point.x) * origin.scale)),
+        String(Math.round((origin.y + point.y) * origin.scale)), "click", "1"]);
+      await sleep(100);
+    } else {
+      await send("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", clickCount: 1, ...point });
+      await send("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", clickCount: 1, ...point });
+    }
+  };
+  const geometry = await evaluate(`(() => {
+    const stack = document.querySelector('.toasts'), chrome = document.querySelector('.window-chrome');
+    const toast = [...stack.querySelectorAll('.toast')].find(el=>el.textContent.includes('No final speech was received'));
+    const button = toast.querySelector('button[aria-label="Dismiss notification"]');
+    const b = button.getBoundingClientRect(), t = toast.getBoundingClientRect(), c = chrome.getBoundingClientRect();
+    return { belowChrome: t.top >= c.bottom, passesGaps: getComputedStyle(stack).pointerEvents === 'none',
+      interactive: getComputedStyle(toast).pointerEvents === 'auto',
+      noDrag: getComputedStyle(toast).getPropertyValue('-webkit-app-region') === 'no-drag',
+      close: { x: b.x + b.width / 2, y: b.y + b.height / 2 } };
+  })()`);
+  check("voice notification stays below window chrome and only its cards intercept input", geometry.belowChrome && geometry.passesGaps && geometry.interactive && geometry.noDrag);
+  const composerPoint = await evaluate(`(() => { const b = document.querySelector('.answer-editor textarea').getBoundingClientRect();
+    return { x: b.x + 12, y: b.y + b.height / 2 }; })()`);
+  await clickPoint(composerPoint);
+  check("composer remains clickable with speech failure notification visible", await evaluate(`document.activeElement === document.querySelector('.answer-editor textarea')`));
+  await clickPoint(geometry.close);
+  await poll(`![...document.querySelectorAll('.toast')].some(el=>el.textContent.includes('No final speech was received'))`, 'voice notification dismissed by pointer');
+  check("voice failure notification can be dismissed with pointer input", true, process.env.SPM_NATIVE_MOUSE === "1" ? "native X11" : "CDP");
+  speech.emptyFinal = false;
 
   // 4c.5: type with no STT configuration, use persisted shortcuts, inspect existing scheme evidence.
   const dispatch = (type, key, code, windowsVirtualKeyCode, modifiers = 0, text) =>
@@ -635,7 +705,9 @@ async function exercise(userData, cdpPort, fakePort, electron, trackSocket, spee
   const sttCleared = await evaluate(`window.harness['deepgram:deleteCredential']().then(r => r.ok)`);
   check("bare Space types in the focused composer without starting capture", speech.takes === typedTakes &&
     await evaluate(`window.__fakeAudioTracks.length > 0 && window.__fakeAudioTracks.every(track=>track.readyState==='ended') && !document.querySelector('.answer-preview')`));
-  await evaluate(`window.confirm = () => false; document.querySelector('.answer-close').click()`);
+  await evaluate(`document.querySelector('.answer-close').click()`);
+  await poll(`Boolean(document.querySelector(".discard-cancel"))`, "in-panel close confirmation");
+  await evaluate(`document.querySelector(".discard-cancel").click()`);
   check("declining discard preserves unsent typed wording and does not mark it Answered", blankBadge &&
     await evaluate(`document.querySelector('.answer-editor textarea')?.value === 'typed without a microphone' && !document.querySelector('.answered-badge')`));
   const noNormalize = await evaluate(`${byText(".answer-panel button", "Normalize")}.disabled`);

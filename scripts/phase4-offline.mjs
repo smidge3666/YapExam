@@ -105,7 +105,7 @@ async function main(userData, launch, stop, loop) {
     await page.send("Page.bringToFront");
     await poll(`window.harness && document.querySelector('button[title="Settings"]')`, "renderer shell ready");
     await page.evaluate(`(() => {
-      window.confirm = () => true;
+      window.confirm = () => { throw Error("Unexpected native confirmation"); };
       window.phase4Tracks = [];
       const getMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
       navigator.mediaDevices.getUserMedia = async constraints => {
@@ -171,7 +171,16 @@ async function main(userData, launch, stop, loop) {
       await page.send("Page.bringToFront");
       await poll(`document.hasFocus()`, "focused test window");
       await evaluate(`document.querySelector('.hold-to-talk').focus()`);
-      await key("keyDown", code, code === "Space" ? 32 : 113);
+      const vk = code === "Space" ? 32 : 113;
+      await key("keyDown", code, vk);
+      await poll(`document.querySelector('.discard-confirm') || document.querySelector('.answer-status')?.textContent.includes('Listening')`, "hold or confirmation");
+      if (await evaluate(`Boolean(document.querySelector('.discard-confirm'))`)) {
+        await key("keyUp", code, vk);
+        await evaluate(`document.querySelector('.discard-confirm').click()`);
+        await poll(`!document.querySelector('.answer-discard') && !document.querySelector('.hold-to-talk').disabled`, "discard confirmed");
+        await evaluate(`document.querySelector('.hold-to-talk').focus()`);
+        await key("keyDown", code, vk);
+      }
       await poll(`document.querySelector('.answer-status')?.textContent.includes('Listening')`, "live fake mic");
     },
     endHold: (code = "Space") => key("keyUp", code, code === "Space" ? 32 : 113),

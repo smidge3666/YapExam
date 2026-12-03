@@ -1121,7 +1121,11 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
   const answerAddress = useMemo(() => hasQuestion && !leaving && !removingSlot && runId && selectedUnit ?
     { subjectId: session.subjectId, sessionId: session.id, runId, unitId: selectedUnit } : null,
     [session.subjectId, session.id, hasQuestion, leaving, removingSlot, runId, selectedUnit]);
-  const closeAnswer = () => { if (answerPanel.current?.allowDiscard() !== false) setSelection(null); };
+  const closeAnswer = () => {
+    const close = () => setSelection(null);
+    if (answerPanel.current) answerPanel.current.requestDiscard(close);
+    else close();
+  };
 
   // The effective vision model, resolved the same way main resolves it (contract §14): the subject
   // override's model, else the global routing's, else nothing. **Never a default** (spec §22 rule 12).
@@ -1151,9 +1155,10 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
       status,
       selectedUnitId: selectedUnit,
       onSelect: (unitId) => {
-        if (unitId === selectedUnit || !analysis.units.some(unit => unit.runId === runId && unit.unitId === unitId) ||
-            answerPanel.current?.allowDiscard() === false) return;
-        setSelection({ runId, unitId });
+        if (unitId === selectedUnit || !analysis.units.some(unit => unit.runId === runId && unit.unitId === unitId)) return;
+        const select = () => setSelection({ runId, unitId });
+        if (answerPanel.current) answerPanel.current.requestDiscard(select);
+        else select();
       },
     };
   }, [hidden, analysis.units, runId, status, selectedUnit, leaving, removingSlot]);
