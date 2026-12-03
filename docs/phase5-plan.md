@@ -1,6 +1,6 @@
 # Phase 5 — Grade saved answers and show the agent log
 
-**Status 2026-12-03: Step 0, 5a and 5b owner-approved; 5c offline PASS, awaiting owner review.** Phase 4 is closed. The owner chose one structured chat call per unit, deterministic host validation and labelled grader-estimated confidence. The native classifier alternative is rejected. The [master spec](../master-spec.md) (§§4A.3, 13–14, 16, 18, 20, 23) records the decision. Stop before 5d for review; no live calls authorized.
+**Status 2026-12-03: Step 0, 5a, 5b and 5c owner-approved; offline 5d authorized.** Phase 4 is closed. The owner chose one structured chat call per unit, deterministic host validation and labelled grader-estimated confidence. The native classifier alternative is rejected. The [master spec](../master-spec.md) (§§4A.3, 13–14, 16, 18, 20, 23) records the decision. Stop after offline 5d for review; no live calls authorized.
 
 ## What the student will do
 
@@ -91,3 +91,8 @@ Run all three offline first. A separate, owner-approved live check may use three
 - Default 50 / maximum 100 rows per page, maximum 256 KiB scanned per request and 16 KiB per accepted line. Authenticated byte-position cursors are tied to the open log handle (refresh without a cursor after reopen); an empty page may have a continuation if malformed/oversized lines consume the scan budget. Reads are chronological, with null at the end of the current snapshot. Malformed and torn lines are skipped. Reopening isolates an unterminated line with an invalidating suffix plus newline rather than truncating historical bytes. Legacy rows are re-projected on read, not rewritten or scrubbed on disk. The general app logger is not the agent log and was not redesigned.
 - Final Linux offline checks: **503/503 tests, 46 files**, **typecheck PASS**, **build PASS**, **git diff --check PASS**. Eight new tests: write-side marker injection, legacy read-side marker injection and identity rejection, torn final line/reopen, bounded scan and oversized-row continuation, cursor/limit/path validation, actual registered handler foreground/sender/session switch checks, Formatter task integration, Grader committed and failed loopback metadata. Existing 5b crash tests still pass. One intermediate parallel suite run hit the existing Formatter fixture's 500 ms deadline on a successful request; increased successful fixture-only deadline to 4 seconds while keeping the explicit timeout probe at 500 ms. Production deadlines unchanged. Final full suite rerun passed.
 - Scope limits: registered IPC exercised with test window objects and real service/SQLite, not built Electron UI/renderer-frame penetration smoke. No UI controls, polling, localization, log export, live provider/STT requests or grading accuracy claims; 5d remains unstarted. No dependencies added or upgraded. Stop for owner review.
+
+
+## 5d authorization (2026-12-03)
+
+Owner approved 5c and all noted limitations. Proceed with grading UI and accessible EN/MS Agent Log only, then the three built Electron offline acceptance checks and required regression commands. No live verification, Phase 6 overlays or Phase 8 log search/filter/export.

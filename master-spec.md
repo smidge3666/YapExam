@@ -1,6 +1,8 @@
 # SPM Harness — Master Spec Sheet
 
-**Version:** 5.19 · **Status:** Phase 3 closed (Gate 5 owner-approved; Steps 6–7 complete). Phase 4 closed and owner-approved (2026-12-03); offline regression and owner-reported live Deepgram tests passed. Phase 5a/5b approved; offline 5c authorized, stop before 5d. Gate 4 remains approved at its original commit; Phases 1 and 2 complete; Phase 2 owner-approved (2026-12-03). · **Audience:** Coding agents + human owner
+**Version:** 5.20 · **Status:** Phase 3 closed (Gate 5 owner-approved; Steps 6–7 complete). Phase 4 closed and owner-approved (2026-12-03); offline regression and owner-reported live Deepgram tests passed. Phase 5a/5b/5c approved; offline 5d authorized, stop before live verification. Gate 4 remains approved at its original commit; Phases 1 and 2 complete; Phase 2 owner-approved (2026-12-03). · **Audience:** Coding agents + human owner
+
+**Changelog vs 5.19:** Owner approves 5c and accepts its recorded limitations. Authorize offline 5d only: explicit grading controls, saved scores, accessible EN/MS agent log and built Electron acceptance; no live calls, Phase 6 overlays or Phase 8 export. Stop for owner review.
 
 **Changelog vs 5.18:** Owner approves 5b, including full-page diagram bitmaps with bounding boxes, explicit Retry on failed attempts and deferring Electron UI and live checks. Authorize offline 5c only: typed agent log projection at write/read, Formatter metadata, bounded selected-session read IPC. No 5d or live calls.
 
@@ -1899,7 +1901,7 @@ Typing, or mic capture → main-owned Deepgram streaming adapter (§4A.3b) → t
 *Deliverable:* answer five sub-parts by voice; transcripts appear; warnings fire per schema.
 
 **Phase 5 — Grading Task + agent log.**
-The Grader consumes the committed, optionally formatted student answer and `GradableUnit` with the active schema. Use the approved single structured chat binding (§4A.3). Follow [Phase 5 plan](docs/phase5-plan.md); offline 5a/5b approved and 5c authorized; stop before 5d. The host validates uncapped awards and applies the printed scheme cap (§14). Model routing and an agent log panel over safe `agent-log.jsonl` metadata.
+The Grader consumes the committed, optionally formatted student answer and `GradableUnit` with the active schema. Use the approved single structured chat binding (§4A.3). Follow [Phase 5 plan](docs/phase5-plan.md); offline 5a/5b/5c approved; 5d authorized offline; stop before live verification. The host validates uncapped awards and applies the printed scheme cap (§14). Model routing and an agent log panel over safe `agent-log.jsonl` metadata.
 *Deliverable:* a fully answered paper produces per-sub-part scores with labelled grader-estimated confidence, keyword evidence and section-policy evidence in the grade Document; safe metadata in the log.
 
 **Phase 6 — Post-grading overlay.**
