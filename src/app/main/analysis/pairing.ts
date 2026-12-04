@@ -5,8 +5,15 @@ import { resolveLabelledCount } from "./labelled-count.js";
 import { isChildLabel } from "./page-validation.js";
 
 type Fragment = { page: PageAnalysis; part: PageUnit };
-const connected = (before: Fragment, after: Fragment) =>
-  after.page.pageNumber === before.page.pageNumber + 1 &&
+/** Only selected committed local blanks are transparent. The caller supplies that set. */
+function nextContent(page: PageAnalysis, pages: readonly PageAnalysis[]): PageAnalysis | undefined {
+  for (let n = page.pageNumber + 1; ; n++) {
+    const next = pages.find(p => p.slot === page.slot && p.runId === page.runId && p.pageNumber === n);
+    if (!next || next.producer !== "local_blank") return next;
+  }
+}
+const connected = (before: Fragment, after: Fragment, pages: readonly PageAnalysis[]) =>
+  nextContent(before.page, pages) === after.page &&
   before.page.openUnitAtPageEnd === before.part.unitId && after.part.isContinuation;
 
 /** An obvious printed child heading missing from the allocation record is not
@@ -51,12 +58,12 @@ function mergeQuestionScope(fragments: Fragment[], questionPages: PageAnalysis[]
   }
   const requirement = scoped.some(s => s.requirement === "optional") ? "optional"
     : scoped.every(s => s.requirement === "required") && instructions.length ? "required" : "unclear";
-  const next = questionPages.find(p => p.pageNumber === last.page.pageNumber + 1)?.units[0];
+  const next = nextContent(last.page, questionPages)?.units[0];
   const closed = last.page.openUnitAtPageEnd !== last.part.unitId ||
     (!!next && !next.isContinuation && next.unitId !== last.part.unitId);
   const complete = scoped.length === fragments.length && !first.part.isContinuation &&
     closed &&
-    fragments.slice(1).every((f, i) => connected(fragments[i]!, f)) &&
+    fragments.slice(1).every((f, i) => connected(fragments[i]!, f, questionPages)) &&
     fragments.every(f => coversVisibleHeadings(f.part, new Set(children.keys()))) &&
     parent.size <= 1 && !conflictingChildren.length;
   return {
@@ -69,7 +76,7 @@ function mergeQuestionScope(fragments: Fragment[], questionPages: PageAnalysis[]
 
 /** Selection rules and their printed instructions are a single piece of evidence.
  * Legacy runs keep their existing projection; scoped continuations must be connected. */
-function mergeScopedScheme(unit: GradableUnit, fragments: Fragment[]) {
+function mergeScopedScheme(unit: GradableUnit, fragments: Fragment[], pages: readonly PageAnalysis[]) {
   if (!unit.questionScope && !fragments.some(f => f.part.criteria.some(c => c.scope !== undefined))) return;
   const explicit = new Set(fragments.flatMap(({ part }) => [part.schemeMaxMarks,
     ...(!part.unitId.includes("(") ? [part.trailingParentTotal] : [])].filter((v): v is number => v !== null)));
@@ -77,7 +84,7 @@ function mergeScopedScheme(unit: GradableUnit, fragments: Fragment[]) {
   const withInstruction = fragments.filter(f => f.part.selectionInstruction !== null);
   if (withInstruction.length) {
     const first = withInstruction[0]!;
-    const linked = !fragments[0]!.part.isContinuation && fragments.slice(1).every((f, i) => connected(fragments[i]!, f));
+    const linked = !fragments[0]!.part.isContinuation && fragments.slice(1).every((f, i) => connected(fragments[i]!, f, pages));
     const instructions = [...new Set(withInstruction.map(f => f.part.selectionInstruction!))];
     const instruction = instructions.join("\n");
     const compatible = withInstruction.every(f => f.part.scoringRule === first.part.scoringRule) &&
@@ -101,7 +108,7 @@ function mergeScopedScheme(unit: GradableUnit, fragments: Fragment[]) {
   const repaired = new Set<string>();
   for (let i = 1; i < fragments.length; i++) {
     const before = fragments[i - 1]!, after = fragments[i]!;
-    if (!connected(before, after) || !before.part.criteria.some(c => belongs(c.id) && (c.scope === child || repaired.has(c.id)))) continue;
+    if (!connected(before, after, pages) || !before.part.criteria.some(c => belongs(c.id) && (c.scope === child || repaired.has(c.id)))) continue;
     for (const c of after.part.criteria) if (belongs(c.id) && c.scope === null) repaired.add(c.id);
   }
   unit.criteria = unit.criteria.map(c => repaired.has(c.id) ? { ...c, scope: child } : c);
@@ -112,13 +119,18 @@ export function deriveAnalysis(
   runId: string,
   selected: Record<PaperSlot, readonly string[]>,
   pages: readonly PageAnalysis[],
+  finalized = true,
 ) {
   const committed = pages
     .filter((p) => p.runId === runId && p.status === "committed" && selected[p.slot].includes(p.pageKey))
     .sort((a, b) => (a.slot === b.slot ? a.pageNumber - b.pageNumber : a.slot === "question" ? -1 : 1));
   const covered = new Set(committed.map((p) => p.pageKey));
   const missingPageKeys = [...selected.question, ...selected.scheme].filter((k) => !covered.has(k));
-  const complete = selected.question.length > 0 && selected.scheme.length > 0 && !missingPageKeys.length;
+  const complete = finalized && selected.question.length > 0 && selected.scheme.length > 0 && !missingPageKeys.length;
+  // A locally proven white slot supplies coverage, but no extracted evidence from which
+  // to judge the paper pair. Preserve ordinary model-read empty-page behavior.
+  const canJudgePair = complete && (["question", "scheme"] as const).every(slot =>
+    committed.some(p => p.slot === slot && p.producer !== "local_blank"));
   const groups = new Map<string, { unit: GradableUnit; tags: Partial<Record<PaperSlot, string>>; question: Fragment[]; scheme: Fragment[] }>();
   const parentTotalMarks: Record<string, number> = {};
   const families = new Set(
@@ -176,9 +188,9 @@ export function deriveAnalysis(
   const units = Array.from(groups.values(), ({ unit, tags, question, scheme }) => {
     const scope = mergeQuestionScope(question, committed.filter(p => p.slot === "question"));
     if (scope) unit.questionScope = scope;
-    if (scheme.length) mergeScopedScheme(unit, scheme);
+    if (scheme.length) mergeScopedScheme(unit, scheme, committed);
     unit.sectionTag = tags.question ?? tags.scheme ?? "unspecified";
-    if (complete) {
+    if (canJudgePair) {
       if (!tags.question) unit.driftFlags.push("scheme_only");
       else if (!tags.scheme) unit.driftFlags.push("question_only");
       else {
@@ -196,7 +208,7 @@ export function deriveAnalysis(
   });
   const reasons = [...new Set(units.flatMap((u) => u.driftFlags))];
   const pairing: PairingResult = {
-    status: !complete ? "unknown" : reasons.length ? "suspicious" : "paired",
+    status: !canJudgePair ? "unknown" : reasons.length ? "suspicious" : "paired",
     reasons,
     coverage: complete ? "complete" : covered.size ? "partial" : "none",
     missingPageKeys,

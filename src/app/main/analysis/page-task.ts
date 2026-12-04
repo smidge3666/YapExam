@@ -1,7 +1,8 @@
 import { setTimeout as delay } from "node:timers/promises";
+import { randomUUID } from "node:crypto";
 import type { Tx } from "@earendil-works/pi-durable";
 import { loadDefinitionHelpers } from "../durable.js";
-import type { PageFlag, PageStatus, PaperSlot } from "@shared/analysis.js";
+import type { PageApproach, PageFlag, PageStatus, PaperSlot, UsageRecord } from "@shared/analysis.js";
 import { AnalysisManifestDoc, PageAnalysisDoc, PageAttemptDocFamily, type PageDoc } from "./analysis-docs.js";
 import { pageTaskDeps } from "./analysis-host.js";
 import type { AnalysisConfig } from "./analysis-config.js";
@@ -24,12 +25,14 @@ export interface PageTaskInput {
   pageNumber: number;
   priorAttempts?: number;
 }
-export type PageTaskState = { phase: "call"; attempt: number };
+export type PageTaskState = { phase: "call"; attempt: number; modelCalls?: number };
 export interface PageTaskResultValue {
   pageKey: string;
   status: PageStatus;
   attempts: number;
   flagCount: number;
+  producer: PageApproach;
+  modelCalls: number;
 }
 export interface PageLogEvent {
   event:
@@ -44,12 +47,13 @@ export interface PageLogEvent {
   attempt: number;
   code?: string;
   status?: PageStatus;
-  usage?: PageDoc["usage"];
+  usage?: UsageRecord;
   validationCheck?: string;
   ms?: number;
   model?: string;
   thinking?: string;
   imageBytes?: number;
+  imageCount?: number;
   backoffMs?: number;
   markCount?: number;
   anchorCount?: number;
@@ -76,7 +80,7 @@ export interface PageTaskDeps {
   loadPrompt(): Promise<RolePrompt>;
   resolveTarget(): Promise<ResolvedVisionTarget>;
   caller: PageModelCaller;
-  requestBitmap(request: BitmapRequest): Promise<PageBitmap>;
+  requestBitmap(request: BitmapRequest): Promise<PageBitmap | { kind: "blank"; pageKey: string; pixelWidth: number; pixelHeight: number; longEdgePx: number }>;
   resolveSectionTag(heading: string | null): Promise<string>;
   logEvent(event: PageLogEvent): void;
   sleep?(ms: number, signal: AbortSignal): Promise<void>;
@@ -86,7 +90,7 @@ export interface PageTaskDeps {
 export function initialPage({ runId, pageKey, slot, pageNumber }: PageTaskInput, attempts: number): PageDoc {
   return { ...PageAnalysisDoc.definition.initial(pageKey), runId, pageKey, slot, pageNumber, attempts };
 }
-async function writeAttempt(tx: Tx, page: PageDoc) {
+async function writeAttempt(tx: Tx, page: PageDoc, modelCalled: boolean) {
   const address = attemptDocKey(pageDocKey(page.runId, page.pageKey), page.attempts);
   Object.assign(await tx.doc(PageAttemptDocFamily, address, page.pageKey), {
     pageKey: page.pageKey,
@@ -95,16 +99,18 @@ async function writeAttempt(tx: Tx, page: PageDoc) {
     pageNumber: page.pageNumber,
     attempt: page.attempts,
     status: page.status,
+    producer: page.producer,
+    modelCalled,
     errorCode: page.error?.code ?? null,
     modelId: page.modelId,
     latencyMs: page.latencyMs,
-    inputTokens: page.usage.inputTokens,
-    outputTokens: page.usage.outputTokens,
+    inputTokens: page.usage?.inputTokens ?? null,
+    outputTokens: page.usage?.outputTokens ?? null,
     committedAt: page.committedAt,
   });
 }
-export async function writePage(tx: Tx, page: PageDoc) {
-  await writeAttempt(tx, page);
+export async function writePage(tx: Tx, page: PageDoc, modelCalled = false) {
+  await writeAttempt(tx, page, modelCalled);
   Object.assign(await tx.doc(PageAnalysisDoc, pageDocKey(page.runId, page.pageKey), page.pageKey), page);
 }
 
@@ -125,12 +131,24 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
         const { config } = deps;
         const event = (name: PageLogEvent["event"], fields: Partial<PageLogEvent> = {}) =>
           deps.logEvent({ event: name, runId, pageKey, attempt, ...fields });
-        let page = initialPage(task.input, attempt);
+        const manifest = await runtime.snapshot(AnalysisManifestDoc, context);
+        const selected = manifest?.runId === runId ? new Set(manifest.pageKeys) : new Set<string>();
+        const snapshot = async (n: number) => {
+          const key = pageKeyFor(slot, n);
+          if (n < 1 || !selected.has(key)) return undefined;
+          const found = await runtime.snapshot(PageAnalysisDoc, pageDocKey(runId, key), context);
+          return found?.runId === runId && found.slot === slot && found.pageNumber === n ? found : undefined;
+        };
+        const previous = await snapshot(pageNumber - 1);
+        const prior = priorAttempts > 0 ? await snapshot(pageNumber) : undefined;
+        const priorCalls = task.state.checkpoint.modelCalls ?? (prior?.modelCalls ?? priorAttempts) + (attempt - priorAttempts - 1);
+        let page = { ...initialPage(task.input, attempt), modelCalls: priorCalls } as PageDoc;
+        let modelCalled = false;
         let retryAfterMs: number | null = null;
         let reportedUsage = false;
         let validationCheck: string | undefined;
         const extract = async (): Promise<ClassifiedFailure | null> => {
-          let bitmap: PageBitmap;
+          let bitmap: Awaited<ReturnType<PageTaskDeps["requestBitmap"]>>;
           try {
             bitmap = await deps.requestBitmap({
               runId,
@@ -139,14 +157,43 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
               pageNumber,
               longEdgePx: config.renderLongEdgePx,
               reason: "initial",
+              purpose: "analysis",
+              requestId: randomUUID(),
             });
           } catch (error) {
+            if (error instanceof BitmapRejected && error.code === "encode_format") {
+              validationCheck = "encode_format";
+              return { ...classify("page_failed"), message: "The requested image format could not be encoded.", retryable: false };
+            }
             const failure = classify(
               error instanceof BitmapRejected && error.code === "too_large"
                 ? "image_too_large"
                 : "page_failed",
             );
             return { ...failure, retryable: false };
+          }
+          if (!("bytes" in bitmap)) {
+            const predecessor = previous?.status === "committed" ? previous : undefined;
+            page = {
+              ...page,
+              producer: "local_blank",
+              status: "committed",
+              pageKind: "cover_or_blank",
+              sectionHeading: predecessor?.sectionHeading ?? null,
+              sectionTag: predecessor?.sectionTag ?? await deps.resolveSectionTag(null),
+              openUnitAtPageEnd: predecessor?.openUnitAtPageEnd ?? null,
+              ...(slot === "question" && predecessor?.sectionInstruction !== undefined
+                ? { sectionInstruction: predecessor.sectionInstruction } : {}),
+              confidence: null,
+              prompt: null,
+              modelId: null,
+              providerId: null,
+              renderSettings: null,
+              requestSettings: null,
+              usage: null,
+              latencyMs: null,
+            };
+            return null;
           }
           page = {
             ...page,
@@ -178,17 +225,11 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
             requestSettings: { thinking, maxOutputTokens, temperature },
           };
 
-          // Also runs on Continue of an already-admitted task. Never search backwards across a
-          // failed or excluded page, nor across runs or slots.
-          const manifest = await runtime.snapshot(AnalysisManifestDoc, context);
-          const previousKey = pageKeyFor(slot, pageNumber - 1);
-          const previous =
-            pageNumber > 1 && manifest?.runId === runId && manifest.pageKeys.includes(previousKey)
-              ? await runtime.snapshot(PageAnalysisDoc, pageDocKey(runId, previousKey), context)
-              : undefined;
           event("analysis.task.start", { model: modelId, thinking, imageBytes: bitmap.bytes.byteLength });
           let reply: PageCallResult;
           try {
+            modelCalled = true;
+            page = { ...page, modelCalls: priorCalls + 1 };
             reply = await deps.caller.call(resolved.target, {
               promptText: prompt.text,
               slot,
@@ -230,14 +271,19 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
             const numbers = manifest.pageKeys.map(parsePageKey)
               .flatMap(key => key?.slot === "question" ? [key.pageNumber] : []).sort((a, b) => a - b);
             for (const side of ["before", "after"] as const) {
+              const step = side === "before" ? -1 : 1;
               const candidates = side === "before" ? numbers.filter(n => n < pageNumber).reverse() : numbers.filter(n => n > pageNumber);
+              let expected = pageNumber + step;
+              let adjacent = true;
               for (const n of candidates) {
-                const bound = n === pageNumber - 1 ? previous : await runtime.snapshot(
-                  PageAnalysisDoc, pageDocKey(runId, pageKeyFor(slot, n)), context);
+                const bound = n === pageNumber - 1 ? previous : await snapshot(n);
+                adjacent &&= n === expected;
                 if (bound?.status === "committed" && bound.units.length) {
-                  neighbours[side] = { page: bound, adjacent: Math.abs(n - pageNumber) === 1 };
+                  neighbours[side] = { page: bound, adjacent };
                   break;
                 }
+                adjacent &&= bound?.status === "committed" && bound.producer === "local_blank";
+                expected = n + step;
               }
             }
           }
@@ -283,25 +329,26 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
           if (deps.sleep) await deps.sleep(backoffMs, runtime.signal);
           else await delay(backoffMs, undefined, { signal: runtime.signal });
           await runtime.commit(async (tx) => {
-            await writeAttempt(tx, page);
-            return { status: "running", checkpoint: { phase: "call", attempt: attempt + 1 } };
+            await writeAttempt(tx, page, modelCalled);
+            return { status: "running", checkpoint: { phase: "call", attempt: attempt + 1, modelCalls: page.modelCalls } };
           }, context);
           return;
         }
         await runtime.commit(async (tx) => {
-          await writePage(tx, page);
+          await writePage(tx, page, modelCalled);
           return {
             status: "terminal",
             outcome: {
               status: "completed",
-              result: { pageKey, status: page.status, attempts: attempt, flagCount: page.flags.length },
+              result: { pageKey, status: page.status, attempts: attempt, flagCount: page.flags.length, producer: page.producer, modelCalls: page.modelCalls ?? 0 },
             },
           };
         }, context);
         event("analysis.task.commit", {
           status: page.status,
-          ...(reportedUsage ? { ms: page.latencyMs, usage: page.usage } : {}),
-          ...(page.modelId ? { model: page.modelId, thinking: page.requestSettings.thinking } : {}),
+          ...(reportedUsage && page.latencyMs !== null && page.usage ? { ms: page.latencyMs, usage: page.usage } : {}),
+          ...(page.modelId && page.requestSettings ? { model: page.modelId, thinking: page.requestSettings.thinking } : {}),
+          ...(page.producer === "local_blank" ? { imageCount: 0 } : {}),
           ...(failure ? { code: failure.code, validationCheck } : {}),
         });
       },

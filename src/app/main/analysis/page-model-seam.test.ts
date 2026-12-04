@@ -318,6 +318,9 @@ describe("the page Task drives the real seam end to end", () => {
           await broker.accept({
             runId: request.runId,
             pageKey: request.pageKey,
+            requestId: request.requestId,
+            purpose: request.purpose,
+            reason: request.reason,
             bytes: image.bytes,
             mimeType: image.mimeType,
             pixelWidth: image.pixelWidth,
@@ -350,8 +353,8 @@ describe("the page Task drives the real seam end to end", () => {
       expect(page?.status).toBe("committed");
       expect(page?.transcript).toBe("<b>dua</b>");
       expect(page?.units[0]?.schemeMaxMarks).toBe(2);
-      expect(page?.usage.inputTokens).toBe(1234);
-      expect(page?.usage.cost).toBeNull();
+      expect(page?.usage?.inputTokens).toBe(1234);
+      expect(page?.usage?.cost).toBeNull();
       expect(page?.modelId).toBe("synthetic-vision");
       // One HTTP request for one page: the seam did not double-send.
       expect(endpoint.requests).toHaveLength(1);

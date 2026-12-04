@@ -356,6 +356,22 @@ async function allPages(handle: Awaited<ReturnType<typeof openSessionLog>>, limi
   throw Error("pagination did not progress");
 }
 describe("5c strict write/read projection", () => {
+  it("preserves a zero-image local commit through write, read and JSON export without fabricated model metadata", async () => {
+    const paths = await freshPaths(), handle = await openSessionLog(paths, SUBJECT, SESSION_A);
+    const destination = join(await trackTempDir("spm-blank-log-export-"), "agent-log.json");
+    try {
+      log.info("analysis.task.commit", "local blank", { ...identity, pageKey: "q:01", attempt: 2, status: "committed", imageCount: 0 });
+      await handle.flush();
+      const expected = { worker: "vision", status: "committed", context: { pageKey: "q:01", attempt: 2, imageCount: 0 } };
+      expect((await readLines(handle.path)).find(r => r.scope === "analysis.task.commit")).toMatchObject(expected);
+      const row = (await allPages(handle)).find(r => r.scope === "analysis.task.commit");
+      expect(row).toMatchObject(expected);
+      expect(row?.context).toEqual(expected.context);
+      await handle.exportTo(destination, () => {});
+      expect(JSON.parse(await readFile(destination, "utf8")).find((r: {scope: string}) => r.scope === "analysis.task.commit")).toEqual(row);
+    } finally { await handle.close(); }
+  });
+
   it("drops messages, errors, arbitrary enum values, prompt data, nested usage and custom JSON at write", async () => {
     const paths = await freshPaths(), handle = await openSessionLog(paths,SUBJECT,SESSION_A);
     try {

@@ -9,7 +9,7 @@
  * `session`, `schema`, `notify`.
  */
 
-import type { PageRangeSpec, PaperSlot, PageAnalysis, GradingState, AgentLogRequest, AgentLogPage } from "./analysis.js";
+import type { ActivePageKeys, RemainingPages, AnalysisEta, SettledPage, SlowPageKeys, PageRangeSpec, PaperSlot, PageAnalysis, GradingState, AgentLogRequest, AgentLogPage } from "./analysis.js";
 import type { PairingCoverage, PairingReason, PairingStatus } from "./pairing.js";
 import type * as V from "./voice.js";
 import type {
@@ -175,6 +175,7 @@ export interface IpcContract {
       /** Staleness as main derives it on this read (§10.2). A renderer must not compute it. */
       readonly stale: boolean;
       readonly staleReasons: readonly string[];
+      readonly promptChanged: boolean;
     };
   };
   /**
@@ -268,17 +269,18 @@ export interface IpcContract {
       sessionId: string;
       runId: string;
       pageKey: string;
-      bytes: ArrayBuffer;
       longEdgePx: number;
       pixelWidth: number;
       pixelHeight: number;
 
-      sha256: string;
-      requestId?: string;
-    };
+      requestId: string;
+      purpose: "analysis" | "grading";
+      reason: "initial" | "fallback_after_cap";
+    } & ({ kind: "image"; bytes: ArrayBuffer; sha256: string; mimeType: string } |
+      { kind: "blank"; bytes?: never; sha256?: never; mimeType?: never });
     response:
       | { readonly accepted: true; readonly pageKey: string; readonly bytes: number }
-      | { readonly accepted: false; readonly code: string; readonly message: string };
+      | { readonly accepted: false; readonly code: string; readonly message: string; readonly retryLongEdgePx?: number };
   };
   /**
    * Main asks the renderer to rasterise one page (contract §9.1).
@@ -297,7 +299,9 @@ export interface IpcContract {
       pageNumber: number;
       longEdgePx: number;
       reason: "initial" | "fallback_after_cap";
-      requestId?: string;
+      requestId: string;
+      purpose: "analysis" | "grading";
+      encoding?: { readonly mimeType: "image/png" | "image/webp"; readonly quality?: number };
     };
     response: void;
   };
@@ -352,6 +356,11 @@ export interface IpcContract {
       readonly pagesFailed: number;
       readonly modelCalls: number;
       readonly currentPageKey: string | null;
+      readonly currentPageKeys: ActivePageKeys;
+      readonly settledPage: SettledPage | null;
+      readonly remainingPages: RemainingPages;
+      readonly eta: AnalysisEta | null;
+      readonly slowPages: SlowPageKeys;
       /** The pair verdict, so a UI can show it without a second round trip. */
       readonly pairing: PairingStatus;
       readonly pairingReasons: readonly PairingReason[];

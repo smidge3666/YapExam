@@ -63,6 +63,37 @@ async function fixture(matched = false) {
 }
 
 describe("manual scheme repair session boundary", () => {
+  it("withholds automatic marks and drift even after the last page commits, until finalization", async () => {
+    const f = await fixture(true);
+    const h = await f.service.harnessForTest(ids.subjectId, ids.sessionId);
+    await h.commit(async tx => {
+      (await tx.doc(AnalysisManifestDoc)).status = "running";
+      const q = await tx.doc(PageAnalysisDoc, pageDocKey(ids.runId, "q:01"), "q:01");
+      q.units[1]!.questionScope = { parentMaxMarks: 2, children: [], requirement: "required", instruction: null };
+      (await tx.doc(PageAnalysisDoc, pageDocKey(ids.runId, "s:02"), "s:02")).status = "committed";
+    }, ctx);
+    const provisional = await f.service.deriveUnitsAndPairing(ids.subjectId, ids.sessionId, { quiet: true });
+    expect(provisional.pairing).toMatchObject({ status: "unknown", coverage: "partial", missingPageKeys: [] });
+    expect(await f.read()).toMatchObject({ questionMarks: 2, schemeMaxMarks: 1, driftFlags: [] });
+    expect((await f.read())?.marks).toBeUndefined();
+    await h.commit(async tx => { (await tx.doc(AnalysisManifestDoc)).status = "complete"; }, ctx);
+    expect(await f.read()).toMatchObject({ marks: { maximum: 1, questionMaximum: 2, schemeMaximum: 1 }, driftFlags: ["mark_mismatch"] });
+  });
+  it.each(["running", "stopping", "stopped"] as const)("refuses Read, Apply and Restore while analysis is %s", async status => {
+    const f = await fixture();
+    const before = await f.read();
+    const invoke = vi.fn(async () => reply());
+    const preview = await f.service.readSchemeRepair(request, sender, invoke);
+    invoke.mockClear();
+    const h = await f.service.harnessForTest(ids.subjectId, ids.sessionId);
+    await h.commit(async tx => { (await tx.doc(AnalysisManifestDoc)).status = status; }, ctx);
+    await expect(f.service.readSchemeRepair(request,sender,invoke)).rejects.toBeDefined();
+    await expect(f.service.changeSchemeRepair({...address,previewId:preview.previewId,content:edited},sender,false)).rejects.toBeDefined();
+    await expect(f.service.changeSchemeRepair(address,sender,true)).rejects.toBeDefined();
+    expect(invoke).not.toHaveBeenCalled();
+    expect(await f.read()).toEqual(before);
+    expect((await h.inspect(ctx)).scheduling).toBe("paused");
+  });
   it("binds read-only scope to the exact preview row and rejects scope inheritance through edits", async () => {
     const f = await fixture();
     const scoped: SchemeContent = { ...corrected, criteria: [

@@ -1,8 +1,24 @@
+export type AnalysisEncodingProfile = { readonly mimeType: "image/png" | "image/webp"; readonly quality?: number; readonly imageBytesCap: number };
+export const ANALYSIS_ENCODING_PROFILES = Object.freeze({
+  "png-default": Object.freeze({ mimeType: "image/png", imageBytesCap: 3_000_000 }),
+  "webp-trial": Object.freeze({ mimeType: "image/webp", quality: 0.90, imageBytesCap: 1_000_000 }),
+} satisfies Record<string, AnalysisEncodingProfile>);
+export type AnalysisEncodingName = keyof typeof ANALYSIS_ENCODING_PROFILES;
+
+/** Explicit isolated desktop launcher only; no renderer or settings override. */
+export function analysisEncodingFromArgs(args: readonly string[]): AnalysisEncodingName {
+  return args.includes("--analysis-encoding-profile=webp-trial") && args.some(arg => arg.startsWith("--user-data-dir=") && arg.length > 16)
+    ? "webp-trial" : "png-default";
+}
+
 export const ANALYSIS_CONFIG = Object.freeze({
   renderLongEdgePx: 1600,
-  imageBytesCap: 3_000_000,
+  imageBytesCap: ANALYSIS_ENCODING_PROFILES["png-default"].imageBytesCap,
+  encodingProfiles: ANALYSIS_ENCODING_PROFILES,
   imageBytesFallbackLongEdgePx: 1024,
-  concurrency: 1,
+  activeSlots: 2,
+  unsettledPagesPerSlot: 1,
+  activeRasters: 1,
   pagesPerCall: 1,
   timeoutMs: 60_000,
   slowEndpointWarnMs: 40_000,
@@ -13,4 +29,4 @@ export const ANALYSIS_CONFIG = Object.freeze({
   bitmapRequestTimeoutMs: 120_000,
   restartsBeforePageError: 3,
 });
-export type AnalysisConfig = { [K in keyof typeof ANALYSIS_CONFIG]: number };
+export type AnalysisConfig = { [K in keyof typeof ANALYSIS_CONFIG]: typeof ANALYSIS_CONFIG[K] extends number ? number : typeof ANALYSIS_CONFIG[K] };

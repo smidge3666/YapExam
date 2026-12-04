@@ -117,6 +117,9 @@ export interface AppStrings {
   readonly "analysis.rerun": string;
   readonly "analysis.retryFailed": (failed: number) => string;
   readonly "analysis.progress": (done: number, total: number) => string;
+  readonly "analysis.activePage": (slot: string, page: number) => string;
+  readonly "analysis.slow": string;
+  readonly "analysis.remainingTime": (time: string, sample: boolean) => string;
   readonly "analysis.resume": string;
   readonly "analysis.confirm.title": string;
   readonly "analysis.confirm.body": string;
@@ -223,18 +226,21 @@ const EN: AppStrings = {
 
   "analysis.estimate.title": "What this will do",
   "analysis.estimate.pages": (selected, total) => `${selected} of ${total} pages`,
-  "analysis.estimate.modelCalls": (calls) => `${calls} model call${calls === 1 ? "" : "s"}`,
-  "analysis.estimate.time": (p50, p95) => `${p50} (p50) to ${p95} (p95)`,
+  "analysis.estimate.modelCalls": (calls) => `Up to ${calls} initial model call${calls === 1 ? "" : "s"}`,
+  "analysis.estimate.time": (p50, p95) => `Estimated elapsed time: ${p50} (p50) to ${p95} (p95)`,
   "analysis.estimate.tokens": (low, high) => `≈${low.toLocaleString()}–${high.toLocaleString()} tokens`,
   "analysis.estimate.cost": (amount) => `≈${amount}`,
   "analysis.estimate.costUnknown": "Cost unknown — this endpoint reports no pricing.",
   "analysis.estimate.livePace": (p50) => `This run is pacing at about ${p50}`,
   "analysis.start": "Start analysis",
   "analysis.stop": "Stop",
-  "analysis.stopping": "Stopping after this page…",
+  "analysis.stopping": "Stopping after active pages…",
   "analysis.rerun": "Analyze again",
   "analysis.retryFailed": (failed) => `Retry ${failed} failed page${failed === 1 ? "" : "s"}`,
   "analysis.progress": (done, total) => `${done} of ${total} pages done`,
+  "analysis.activePage": (slot, page) => `${slot}: page ${page}`,
+  "analysis.slow": "slow response",
+  "analysis.remainingTime": (time, sample) => `Estimated remaining: ${time}${sample ? " (sample-based)" : ""}`,
   "analysis.resume": "Continue analysis",
   "analysis.confirm.title": "Analyse this paper now?",
   "analysis.confirm.body": "Analysis sends page images to the configured model and may cost money. Nothing is sent until you start.",
@@ -250,7 +256,7 @@ const EN: AppStrings = {
   "analysis.disabled.estimateUnavailable": "Page counts could not be verified for this selection.",
   "analysis.page.tooComplex": "This page has too much text for one structure pass; it can be retried later.",
   "analysis.page.unreadable": "This page's own text could not be read.",
-  "analysis.unreliableEstimates": "Estimate only — token counts are refined after the first page.",
+  "analysis.unreliableEstimates": "Estimate before scanning; fully white pages are skipped. Retries may add calls.",
   "analysis.pairing.paired": "Question paper and scheme agree",
   "analysis.pairing.suspicious": "Question paper and scheme do not fully agree",
   "analysis.pairing.unknown": "Pairing not verified",
@@ -340,8 +346,8 @@ const MS: AppStrings = {
 
   "analysis.estimate.title": "Apa yang akan berlaku",
   "analysis.estimate.pages": (selected, total) => `${selected} daripada ${total} halaman`,
-  "analysis.estimate.modelCalls": (calls) => `${calls} panggilan model`,
-  "analysis.estimate.time": (p50, p95) => `${p50} (p50) hingga ${p95} (p95)`,
+  "analysis.estimate.modelCalls": (calls) => `Sehingga ${calls} panggilan model awal`,
+  "analysis.estimate.time": (p50, p95) => `Anggaran masa: ${p50} (p50) hingga ${p95} (p95)`,
   "analysis.estimate.tokens": (low, high) =>
     `≈${low.toLocaleString()}–${high.toLocaleString()} token`,
   "analysis.estimate.cost": (amount) => `≈${amount}`,
@@ -349,10 +355,13 @@ const MS: AppStrings = {
   "analysis.estimate.livePace": (p50) => `Larian ini mengambil masa kira-kira ${p50}`,
   "analysis.start": "Mulakan analisis",
   "analysis.stop": "Henti",
-  "analysis.stopping": "Berhenti selepas halaman ini…",
+  "analysis.stopping": "Berhenti selepas halaman aktif…",
   "analysis.rerun": "Analisis semula",
   "analysis.retryFailed": (failed) => `Cuba semula ${failed} halaman gagal`,
   "analysis.progress": (done, total) => `${done} daripada ${total} halaman selesai`,
+  "analysis.activePage": (slot, page) => `${slot}: halaman ${page}`,
+  "analysis.slow": "respons perlahan",
+  "analysis.remainingTime": (time, sample) => `Anggaran baki: ${time}${sample ? " (berdasarkan sampel)" : ""}`,
   "analysis.resume": "Teruskan analisis",
   "analysis.confirm.title": "Analisis kertas ini sekarang?",
   "analysis.confirm.body": "Analisis menghantar imej halaman kepada model yang dikonfigurasikan dan mungkin mengenakan kos. Tiada apa dihantar sehingga anda mulakan.",
@@ -368,7 +377,7 @@ const MS: AppStrings = {
   "analysis.disabled.estimateUnavailable": "Bilangan halaman bagi pilihan ini tidak dapat disahkan.",
   "analysis.page.tooComplex": "Halaman ini mempunyai teks terlalu banyak untuk satu proses struktur; ia boleh dicuba semula kemudian.",
   "analysis.page.unreadable": "Teks halaman ini tidak dapat dibaca.",
-  "analysis.unreliableEstimates": "Anggaran sahaja — kiraan token diperhalusi selepas halaman pertama.",
+  "analysis.unreliableEstimates": "Anggaran sebelum imbasan; halaman putih sepenuhnya dilangkau. Percubaan semula mungkin menambah panggilan.",
   "analysis.pairing.paired": "Kertas soalan dan skema sepadan",
   "analysis.pairing.suspicious": "Kertas soalan dan skema tidak sepenuhnya sepadan",
   "analysis.pairing.unknown": "Pasangan belum disahkan",

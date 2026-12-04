@@ -7,6 +7,7 @@ import { E } from "@shared/errors.js";
 import type { RoleRoutingTable, SubjectSettings } from "@shared/types.js";
 import { createFormatterCaller } from "./formatter-caller.js";
 import { AnalyzePageTask } from "../analysis/page-task.js";
+import { AnalysisManifestDoc } from "../analysis/analysis-docs.js";
 import { OperationDoc } from "./answer-docs.js";
 import { FormatterTask } from "./formatter-task.js";
 import { sha256 } from "../analysis/role-prompt.js";
@@ -124,6 +125,21 @@ describe("Formatter on loopback and real Durable tasks", () => {
       const inspection = await harness.inspect(ctx);
       expect(inspection.scheduling).toBe("paused");
       expect(inspection.tasks.map(t => t.record.kind)).toEqual([AnalyzePageTask.definition.name]);
+      expect(f.formatter).not.toHaveBeenCalled();
+    } finally { await f.service.closeAll(); }
+  });
+
+  it.each(["running", "stopping", "stopped"] as const)("blocks Normalize for a %s manifest even without a live Vision task", async status => {
+    const f = await voiceFixture();
+    const { harness } = await f.seed();
+    const { subjectId, sessionId } = IDS;
+    const peer = f.peer(), s = f.service.voice(subjectId, sessionId);
+    try {
+      const { reviewId, draftId } = await s.review(peer, { ...IDS, draftId: null, text: FINAL });
+      await harness.commit(async tx => { (await tx.doc(AnalysisManifestDoc)).status = status; }, ctx);
+      await expect(s.normalize(peer, { ...IDS, draftId, requestId: "blocked-format", text: FINAL, reviewId })).rejects.toMatchObject({ code: E.ANSWER_BUSY });
+      expect((await harness.inspect(ctx)).scheduling).toBe("paused");
+      expect((await harness.inspect(ctx)).tasks).toHaveLength(0);
       expect(f.formatter).not.toHaveBeenCalled();
     } finally { await f.service.closeAll(); }
   });

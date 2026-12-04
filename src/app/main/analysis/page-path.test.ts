@@ -166,6 +166,9 @@ async function fixture(options: {
         await broker.accept({
           runId: request.runId,
           pageKey: request.pageKey,
+          requestId: request.requestId,
+          purpose: request.purpose,
+          reason: request.reason,
           bytes,
           mimeType: "image/png",
           pixelWidth: 1064,
@@ -424,6 +427,7 @@ describe("image cap and the single fallback re-render (owner §15b.6)", () => {
       isSelected: async () => true,
     });
     const request: BitmapRequest = {
+      purpose: "analysis", requestId: "page-path-1",
       runId: "r1",
       pageKey: "s:01",
       slot: "scheme",
@@ -435,6 +439,7 @@ describe("image cap and the single fallback re-render (owner §15b.6)", () => {
     // Let the async committed/selected checks register the request before answering it.
     await new Promise((resolve) => setTimeout(resolve, 0));
     const outcome = await broker.accept({
+      purpose: request.purpose, requestId: request.requestId, reason: request.reason,
       runId: "r1",
       pageKey: "s:01",
       bytes: new Uint8Array(11),
@@ -456,7 +461,7 @@ describe("image cap and the single fallback re-render (owner §15b.6)", () => {
       isSelected: async () => true,
     });
     await expect(
-      broker.request({ runId: "r1", pageKey: "s:01", slot: "scheme", pageNumber: 1, longEdgePx: 1600, reason: "initial" }),
+      broker.request({ purpose: "analysis", requestId: "page-path-test", runId: "r1", pageKey: "s:01", slot: "scheme", pageNumber: 1, longEdgePx: 1600, reason: "initial" }),
     ).rejects.toMatchObject({ code: "already_committed" });
   });
 
@@ -468,13 +473,13 @@ describe("image cap and the single fallback re-render (owner §15b.6)", () => {
       isCommitted: async () => false,
       isSelected: async () => true,
     });
-    const first = broker.request({ runId: "r1", pageKey: "s:01", slot: "scheme", pageNumber: 1, longEdgePx: 1600, reason: "initial" });
+    const first = broker.request({ purpose: "analysis", requestId: "page-path-test", runId: "r1", pageKey: "s:01", slot: "scheme", pageNumber: 1, longEdgePx: 1600, reason: "initial" });
     // `request()` awaits its committed/range checks before reserving the slot, so give
     // those microtasks a turn before asserting that the slot is taken.
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(broker.inFlightCount).toBe(1);
     await expect(
-      broker.request({ runId: "r1", pageKey: "s:02", slot: "scheme", pageNumber: 2, longEdgePx: 1600, reason: "initial" }),
+      broker.request({ purpose: "analysis", requestId: "page-path-test", runId: "r1", pageKey: "s:02", slot: "scheme", pageNumber: 2, longEdgePx: 1600, reason: "initial" }),
     ).rejects.toMatchObject({ code: "busy" });
     broker.abortAll("test over");
     await expect(first).rejects.toBeDefined();

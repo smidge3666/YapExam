@@ -4,7 +4,7 @@
  * A schema edit must re-derive section tags **locally, with no model call**. That means one
  * pure function over a committed page's own stored text, and nothing else:
  *
- * - it reads `sectionHeading` (the verbatim heading the page records) and matches it against
+ * - it reads `sectionHeading` (including the carried heading on a local blank) and matches it against
  *   the schema's patterns, exactly as the analysis did;
  * - it writes **only** `sectionTag`; transcript, observations, boxes, figures and provenance
  *   are copied untouched, because a committed page is immutable evidence;

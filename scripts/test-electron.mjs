@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { access, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { access, mkdir, mkdtemp, rm, readdir, readFile, readlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:net";
@@ -136,4 +136,30 @@ export async function connectTestPage(port, electron, targetType = "page") {
     return res.result.value;
   };
   return { send, evaluate, listeners, close: () => ws.terminate() };
+}
+
+// Linux descriptor checks include every live descendant, including the renderer and
+// Chromium utility processes. Vanishing children/fds are normal during teardown.
+export async function sessionDescriptors(pid, folder) {
+  const pendingPids = [pid], seen = new Set(), matches = [];
+  const absent = error => ["ENOENT", "ESRCH"].includes(error.code);
+  while (pendingPids.length) {
+    const current = pendingPids.pop();
+    if (seen.has(current)) continue;
+    seen.add(current);
+    const processDir = `/proc/${current}`;
+    let tasks, fds;
+    try {
+      [tasks, fds] = await Promise.all([readdir(join(processDir, "task")), readdir(join(processDir, "fd"))]);
+    } catch (error) { if (absent(error)) continue; throw error; }
+    for (const task of tasks) {
+      const children = await readFile(join(processDir, "task", task, "children"), "utf8").catch(error => { if (absent(error)) return ""; throw error; });
+      pendingPids.push(...children.trim().split(/\s+/).filter(Boolean).map(Number));
+    }
+    for (const fd of fds) {
+      const target = await readlink(join(processDir, "fd", fd)).catch(error => { if (absent(error)) return ""; throw error; });
+      if (target.startsWith(`${folder}/`) && /(?:\.pdf|\.sqlite(?:-wal|-shm)?)(?: \(deleted\))?$/.test(target)) matches.push({ pid: current, fd, target });
+    }
+  }
+  return matches;
 }

@@ -304,6 +304,14 @@ export interface PdfRendererLog {
   readonly kind: PdfViewerErrorKind;
   readonly message: string;
   readonly pageNumber?: number;
+  /** Only analysis/diagram bitmap failures carry this correlation. */
+  readonly bitmap?: {
+    readonly runId: string;
+    readonly pageKey: string;
+    readonly requestId: string;
+    readonly purpose: "analysis" | "grading";
+    readonly reason: "initial" | "fallback_after_cap";
+  };
   /** Present only for the one per-document cancellation summary. */
   readonly cancelledCount?: number;
 }

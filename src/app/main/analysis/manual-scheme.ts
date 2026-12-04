@@ -19,6 +19,10 @@ export const ManualSchemeDoc = defineDocFamily<RepairDoc, string>({
 });
 export const repairKey = (runId: string, unitId: string) => JSON.stringify([runId, unitId]);
 export const repairError = (message: string) => appError(E.INVALID, message);
+/** Model-backed actions may only use a finalized analysis. Stopped work can still own paused tasks. */
+export function isFinalAnalysis(manifest: Pick<ManifestDoc, "status"> | undefined | null): boolean {
+  return manifest?.status === "complete" || manifest?.status === "complete_with_failures";
+}
 function check(ok: unknown, message: string): asserts ok { if (!ok) throw repairError(message); }
 const isMark = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= 1000;
 const validText = (s: unknown, cap: number): s is string => typeof s === "string" && !!s.trim() && s.length <= cap;

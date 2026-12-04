@@ -154,6 +154,8 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
     const prefix = `${previous.subjectId}/${previous.id}`;
     if (pdfSlotReaders.isBlocked(`${prefix}/question`) || pdfSlotReaders.isBlocked(`${prefix}/scheme`)) return;
     navigation.current = true;
+    bridge.blockSession(previous.subjectId, previous.id);
+    let departed = false;
     let restoreViewers = false;
     void stopSessionCapture({ subjectId: previous.subjectId, sessionId: previous.id }); // Stop tracks before requesting main's departure barrier.
     flushSync(() => setLeaving(true));
@@ -167,6 +169,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
           restoreViewers = true;
           if (deleting && !(await window.harness["session:delete"](ids)).ok) return;
           flushSync(() => { after(); refreshStatus(); });
+          departed = true;
           restoreViewers = false;
         }),
       );
@@ -175,6 +178,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
       restoreViewers = true; // The other slot may already have acknowledged release.
     } finally {
       navigation.current = false;
+      if (!departed) bridge.allowSession(previous.subjectId, previous.id);
       if (restoreViewers) setReaderRevision((value) => value + 1);
       setLeaving(false);
     }
@@ -200,7 +204,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
   const openSubject = (id: string, configure = false) => void leaveSession(() => { setView("explorer"); setSelectedSession(null); setSelectedSubject(id); setConfigurationSubject(configure ? id : null); });
   const openSession = (session: SessionSummary) => {
     if (selectedSession?.id === session.id && selectedSession.subjectId === session.subjectId) return;
-    void leaveSession(() => { setView("explorer"); setSelectedSubject(session.subjectId); setSelectedSession(session); setShowPaperSidebar(false); setConfigurationSubject(null); });
+    void leaveSession(() => { bridge.allowSession(session.subjectId, session.id); setView("explorer"); setSelectedSubject(session.subjectId); setSelectedSession(session); setShowPaperSidebar(false); setConfigurationSubject(null); });
   };
 
   const sessions = useSessions(subjects);
@@ -1330,7 +1334,7 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
   const overlay: ViewerOverlayInput | undefined = useMemo(() => {
     if (!runId || hidden !== null || leaving || removingSlot) return undefined;
     return {
-      units: analysis.units,
+      units: visionBlocksNormalize ? analysis.units.map(unit => ({ ...unit, questionMarks: null, schemeMaxMarks: null, marks: undefined, driftFlags: [] })) : analysis.units,
       gradeRows: grading.state?.rows,
       savedAnswer: selectedSavedAnswer,
       runId,
@@ -1343,7 +1347,7 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
         else select();
       },
     };
-  }, [hidden, analysis.units, grading.state?.rows, selectedSavedAnswer, runId, status, selectedUnit, leaving, removingSlot]);
+  }, [hidden, analysis.units, grading.state?.rows, selectedSavedAnswer, runId, status, selectedUnit, leaving, removingSlot, visionBlocksNormalize]);
 
   return <div className="question-paper-page">
     <header className="page-bar">

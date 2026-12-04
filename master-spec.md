@@ -1,6 +1,10 @@
 # SPM Harness — Master Spec Sheet
 
-**Version:** 5.45 · **Status:** Base version complete (owner declaration, 2026-12-04). The phased roadmap is retired. · **Audience:** Coding agents + human owner
+**Version:** 5.47 · **Status:** Base version complete (owner declaration, 2026-12-04). The phased roadmap is retired. · **Audience:** Coding agents + human owner
+
+**Changelog vs 5.46:** Owner authorizes offline [rasterizer and upload optimization](rasterizer-upload-plan.md): exact opaque-white initial renders settle locally, and a main-only run-scoped WebP trial retains 1600 px. PNG remains the normal profile. No lookahead rasterization or paid trial without separate approval.
+
+**Changelog vs 5.45:** Owner approves the [two-lane analysis plan](two-lane-analysis-plan.md). One run and one Harness/SQLite writer; one sequential lane per slot, one unsettled page per lane and one analysis raster across both. No dependency or storage migration. Stop and departure drain both lanes; explicit Continue reserves recovered tasks before waking the scheduler. Progress projections are serialized and final pairing occurs after both lanes drain.
 
 **Changelog vs 5.44:** Owner approves the [question mark fallback plan](docs/question-mark-fallback-plan.md). Capture scoped printed marks in existing Vision calls, resolve maxima on the active scheme projection, enforce independent child caps, and keep one answer and grade per unit. No automatic reanalysis or migration.
 
@@ -1424,8 +1428,8 @@ The product name shown in the shell is **SPM Harness**. Do not show the old
 **Session creation:** the user creates a session from the selected subject folder and imports **two PDFs through two separate, explicit slots** — one for the question paper, one for the answer scheme. The user chooses which file goes in which slot; the app never infers the assignment from filenames. The main process copies each chosen file into the session folder. A single "choose both" picker is not offered, because a user who picks the scheme first would silently get the wrong file in the wrong slot.
 
 **PDF analysis:** After import, both slots use the same Vision Task (§10). Open/import does not
-start model work. Confirm each new run with the selected counts (one initial call per page,
-excluding retries), estimated time, effective model and cost (`cost unknown` if unreported),
+start model work. Confirm each new run with the selected counts (at most one initial call per page,
+excluding retries; proven white pages are skipped), estimated time, effective model and cost (`cost unknown` if unreported),
 with **[Start analysis]** and **[Not now]**. No inspection is needed to estimate. A stopped or
 recovered run uses explicit **Continue** without a new-run confirmation. Preserve progress,
 immutable committed pages and the explicit **Analyze again** action. Missing prerequisites block
@@ -1568,12 +1572,26 @@ interface GradableUnit {
 ## 10. Unified Vision Extraction — `resources/agents/vision.md`
 
 Every selected physical page in **both** slots (`question` and `scheme`) goes through
-the same checkpointed Vision Task. The renderer uses a separate PDF.js analysis reader
-to make a **1600 px long-edge PNG**, never borrowing the visible viewer's canvas.
-`imageBytesCap: 3_000_000` applies to the encoded PNG. If it is over cap, re-render once
-at **1024 px**; if still over, report `image_too_large` and send nothing. Main calls the
-configured Vision model using the Markdown prompt, one image per call, with
-`concurrency: 1`. No page outside the selected ranges is rasterized or sent.
+the same checkpointed page Task. The renderer uses a separate PDF.js analysis reader
+to make a **1600 px long-edge opaque canvas**, never borrowing the visible viewer's canvas.
+After successful initial rendering, a single full-resolution RGBA readback may prove that every pixel is opaque white. Only that case returns a byte-free `blank` result. Uncertain or nonwhite pixels follow the normal image path. The production `png-default` profile encodes PNG with a 3,000,000 byte cap; an isolated main-only `webp-trial` override pins WebP quality 0.90 and a trial 1,000,000 byte cap at admission. A valid expected-format image over its cap is re-rendered once at **1024 px** with the same profile; a second overflow fails as `image_too_large`. MIME, header, dimensions and digest must agree; format mismatch is terminal even over cap, with no resend. Grading and manual repair retain their existing PNG limits. Main calls the
+configured Vision model using the Markdown prompt for image results, one image per call. A proven blank is atomically committed as `cover_or_blank`, with local origin, no units/figures/transcript, no fabricated model/prompt/image/usage/latency and zero calls. Earlier paid attempts survive Retry. At most two slots
+are active, with one unsettled page per slot and one active analysis raster across both.
+Main admits pages in sorted, deduplicated physical order within each slot; retries occupy
+only their lane. The renderer releases the raster permit after submit acknowledgement,
+including any fallback. No page outside the selected ranges is rasterized or sent.
+Each bitmap acquisition has a main-issued request ID; match its purpose, run, slot,
+page, sender and phase. Fallback retains that ID. Ordinary Continue skips both committed
+and terminal failed pages; an explicit Retry targets a failed page only.
+Progress reports active keys by slot and serializes durable read, persist and publish. Local blanks count once toward coverage and progress but never supply pace samples, call counts or prompt-edit hash comparisons; pre-scan estimates remain upper bounds. Local commits log `analysis.task.commit` with `imageCount: 0` and no model-start event. No same-slot lookahead; no live WebP check without separately approved positive-anchor pages, model and budget.
+Final pairing and manifest settlement follow both lanes. Estimated elapsed time is
+based on the longer lane, while estimated calls and tokens sum both slots.
+Stop latches admission and drains both lanes; departure also aborts pending bitmap waits
+before draining and releasing the shared Harness, logs and PDF readers. Failed departure
+prevents deletion or opening another session.
+Manual scheme Read/Apply/Restore, Normalize and grading admission require a current,
+non-stale finalized run and an idle analysis runner. Partial evidence cannot establish
+a final automatic maximum, mismatch or review blocker.
 
 **Sliding context:** main reads the immediately preceding committed physical page
 in the same slot and run and passes its trailing open parent ID and verbatim
@@ -1587,6 +1605,7 @@ or a trailing `JUMLAH: 6` / `Total: 6` on the next page. The model assigns
 that evidence directly to its parent `unitId`. A new printed ID or heading takes
 precedence. No context crosses slots, selection gaps or uncommitted pages; do not
 invent a parent when the image and allowed context cannot establish one.
+Proven local blanks copy the eligible immediate predecessor's trailing open unit, heading, section instruction (including absent versus null) and section tag. Only uninterrupted selected, committed local blanks are transparent to adjacent-content validation and pairing, including retry bounds from the full manifest. Ordinary model-read empty pages retain their existing semantics. Re-tag from the carried heading on reads; local blank scheme pages do not emit zero-anchor warnings.
 
 **Question paper numbering (all subjects):** Return question units in printed order. For a newly printed alphabetic sibling without a printed root, Vision may return the literal `(b)` as the question `unitId`; main qualifies it with the current family on this page or the final family of the adjacent committed question page. Roman or unlabelled fragments continue the open gradable unit instead. Without grounded context do not invent a number. Main stores only canonical IDs, including in the trailing open-unit pointer. A new root advances by one in contiguous content; a selected slice may start mid-paper or skip roots across missing pages. A root never restarts, including after section changes. Existing committed question pages bound the order even across gaps and when repairing an earlier page; this check does not supply model context across gaps. Reject inconsistent output through normal page validation, rather than silently merging it with earlier answers. No subject toggle or renumbering of existing saved work.
 
@@ -1905,7 +1924,7 @@ local UI preferences and do not affect grading or schema behavior.
 | Student uses wrong language entirely | Red warning; student chooses re-record or proceed |
 | Grader awards semantic-only match | Host validation of the grader's structured output rejects it (no second model) |
 | Grader applies length penalty to unlimited section | Host validation against the section's schema policy rejects it; notification raised |
-| Process killed mid-extraction | Reopen and click Continue; reuse the SQLite run and skip committed pages. Only the in-flight uncommitted page may be sent again |
+| Process killed mid-extraction | Reopen paused; explicit same-fingerprint Continue installs the host and selection, reserves both recovered task IDs before scheduling, joins them and skips committed pages. Up to two interrupted uncommitted pages may be sent again; external calls are not exactly-once |
 | Process killed mid-grading | Pi Durable reopens storage and resumes at the last committed Task checkpoint |
 | Pi Durable Task settles as error after crash | Notification with "inspect log"; student can re-run the Task or accept partial result |
 | User edits a role or schema `.md` mid-session | Vision prompt: read fresh for each page Task; schema: read on analysis admission and when re-tagging committed page/unit evidence (§16) |

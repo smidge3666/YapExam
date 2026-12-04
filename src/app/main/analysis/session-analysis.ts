@@ -23,7 +23,7 @@ import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context"
 import type { ConversationId, Harness } from "@earendil-works/pi-durable";
 import type { AnalysisStatus, PageAnalysis, PaperSlot, AgentLogPage } from "@shared/analysis.js";
 
-import { ANALYSIS_CONFIG } from "./analysis-config.js";
+import { ANALYSIS_CONFIG, ANALYSIS_ENCODING_PROFILES, type AnalysisEncodingName } from "./analysis-config.js";
 import { createRealHarness, SessionHarnessManager } from "./harness-manager.js";
 import { openSessionLog, validateAgentLogRequest, type SessionLog } from "./session-log.js";
 import { AnalysisManifestDoc, PageAnalysisDoc, GradableUnitDoc, RunStateDocToken } from "./analysis-docs.js";
@@ -49,7 +49,7 @@ import { createFormatterTask } from "../voice/formatter-task.js";
 import { VoiceFault } from "../voice/voice-config.js";
 import { createGraderTask, GradeService, type GradeHost } from "../grading/grade-task.js";
 import { GradeFault, type DiagramLink, type LinkedDiagram } from "../grading/grader.js";
-import { activeScheme, parseSchemeReply, repairError, saveScheme, validatePieces, validateEditedScheme } from "./manual-scheme.js";
+import { activeScheme, isFinalAnalysis, parseSchemeReply, repairError, saveScheme, validatePieces, validateEditedScheme } from "./manual-scheme.js";
 import type { SchemeApply, SchemeRead, SchemePreview, SchemeRegion, SchemeContent } from "@shared/analysis.js";
 import type { AnswerAddress } from "@shared/voice.js";
 
@@ -72,6 +72,11 @@ export interface ProgressEvent {
   readonly pagesFailed: number;
   readonly modelCalls: number;
   readonly currentPageKey: string | null;
+  readonly currentPageKeys: Readonly<Record<PaperSlot, string | null>>;
+  readonly settledPage: RunProgress["settledPage"];
+  readonly remainingPages: RunProgress["remainingPages"];
+  readonly eta: RunProgress["eta"];
+  readonly slowPages: RunProgress["slowPages"];
   readonly pairing: PairingStatus;
   readonly pairingReasons: readonly PairingReason[];
   readonly pairingCoverage: PairingCoverage;
@@ -129,6 +134,7 @@ interface SessionExtras {
   readonly conversationId: ConversationId;
   readonly runner: AnalysisRunner;
   readonly broker: BitmapBroker;
+  analysisEncoding: AnalysisEncodingName;
   /** Pages the live run selected, so a bitmap outside them is refused. */
   selected: ReadonlySet<string>;
   /**
@@ -209,7 +215,7 @@ export class SessionAnalysisService {
   async #repairTarget(address: AnswerAddress, senderId: number) {
     const current = this.#repairVisit(address, senderId);
     const manifest = await current.extras.harness.snapshot(AnalysisManifestDoc, this.#context);
-    if (!manifest || manifest.runId !== address.runId || !manifest.questionSha256 || !manifest.schemeSha256 || !["complete", "complete_with_failures", "stopped"].includes(manifest.status) || (await this.#staleVerdict(address.subjectId, address.sessionId)).stale) throw repairError("The analysis or source PDFs changed. Open the current question again.");
+    if (!manifest || manifest.runId !== address.runId || !manifest.questionSha256 || !manifest.schemeSha256 || !isFinalAnalysis(manifest) || current.extras.runner.isRunning || (await this.#staleVerdict(address.subjectId, address.sessionId)).stale) throw repairError("Finish analysis of the current source PDFs before editing the marking scheme.");
     const unit = await this.readUnit(address.subjectId, address.sessionId, address.unitId);
     if (!unit?.fragments.length || unit.runId !== address.runId || this.#repairVisit(address, senderId).visit !== current.visit) throw repairError("The selected question is no longer available.");
     // A page Retry can change the target without changing the run ID or PDF hashes.
@@ -257,7 +263,7 @@ export class SessionAnalysisService {
       try {
         await target.extras.harness.commit(async tx => {
           const manifest = await tx.doc(AnalysisManifestDoc);
-          if (this.#repairVisit(request, senderId).visit !== target.visit || manifest.runId !== target.manifest.runId || manifest.questionSha256 !== target.manifest.questionSha256 || manifest.schemeSha256 !== target.manifest.schemeSha256 || JSON.stringify(manifest.selectedRanges) !== JSON.stringify(target.manifest.selectedRanges)) throw repairError("The source paper changed.");
+          if (this.#repairVisit(request, senderId).visit !== target.visit || !isFinalAnalysis(manifest) || target.extras.runner.isRunning || manifest.runId !== target.manifest.runId || manifest.questionSha256 !== target.manifest.questionSha256 || manifest.schemeSha256 !== target.manifest.schemeSha256 || JSON.stringify(manifest.selectedRanges) !== JSON.stringify(target.manifest.selectedRanges)) throw repairError("The source paper changed.");
           await saveScheme(tx, manifest, request.unitId, content, restore ? [] : preview!.regions);
         }, this.#context);
         this.#repairPreviews.delete(target.key);
@@ -328,6 +334,8 @@ export class SessionAnalysisService {
     this.#repairPreviews.delete(key);
     this.#sessions.get(key)?.voice?.latchDeparture();
     this.#sessions.get(key)?.grading?.latchDeparture();
+    this.#sessions.get(key)?.runner.stop();
+    this.#sessions.get(key)?.broker.abortAll("session departure");
     return () => {
       const remaining = (this.#departures.get(key) ?? 1) - 1;
       if (remaining) this.#departures.set(key, remaining);
@@ -368,16 +376,16 @@ export class SessionAnalysisService {
     if (!links.length) return [];
     const result: LinkedDiagram[] = [];
     const pages = new Map<string, PageBitmap>();
-    if (extras.closing || signal.aborted) throw new GradeFault(E.GRADE_INTERRUPTED);
+    if (extras.closing || signal.aborted || this.#departures.has(this.#key(subjectId, sessionId))) throw new GradeFault(E.GRADE_INTERRUPTED);
     extras.broker.reset();
     for (const link of links) {
-      if (extras.closing || signal.aborted) throw new GradeFault(E.GRADE_INTERRUPTED);
+      if (extras.closing || signal.aborted || this.#departures.has(this.#key(subjectId, sessionId))) throw new GradeFault(E.GRADE_INTERRUPTED);
       const parsed = parsePageKey(link.pageKey);
       if (!parsed || parsed.slot !== "question") throw new GradeFault(E.GRADE_IMAGE);
       let page = pages.get(link.pageKey);
       if (!page) {
         const request = { runId, pageKey: link.pageKey, ...parsed, longEdgePx: ANALYSIS_CONFIG.renderLongEdgePx,
-          reason: "initial" as const, requestId: randomUUID() };
+          reason: "initial" as const, purpose: "grading" as const, requestId: randomUUID() };
         try {
           page = await extras.broker.request(request, () => this.#onRequestPage?.({ subjectId, sessionId, ...request }) ?? null);
         } catch { throw new GradeFault(E.GRADE_IMAGE); }
@@ -622,13 +630,19 @@ export class SessionAnalysisService {
       pagesFailed: input.progress.pagesFailed,
       modelCalls: input.progress.modelCalls,
       currentPageKey: input.progress.currentPageKey,
+      currentPageKeys: input.progress.currentPageKeys,
+      settledPage: input.progress.settledPage,
+      remainingPages: input.progress.remainingPages,
+      eta: input.progress.eta,
+      slowPages: input.progress.slowPages,
       pairing: pairing?.status ?? "unknown",
       pairingReasons: pairing ? [...pairing.reasons] : [],
       pairingCoverage: pairing?.coverage ?? "none",
     });
   }
 
-  constructor(private readonly paths: AppPaths, private readonly voiceHost?: VoiceHost, private readonly gradeHost?: GradeHost) {
+  constructor(private readonly paths: AppPaths, private readonly voiceHost?: VoiceHost, private readonly gradeHost?: GradeHost,
+    private readonly analysisEncoding: AnalysisEncodingName = "png-default") {
     this.#guard = new SessionHarnessManager<Harness>(paths, {
       createHarness: async (storagePath, identity) => {
         const session = () => identity && this.#sessions.get(this.#key(identity.subjectId, identity.sessionId));
@@ -845,7 +859,10 @@ export class SessionAnalysisService {
         requestBitmap: (request: Parameters<PageTaskDeps["requestBitmap"]>[0]) => {
           // Publish the request first so a renderer receiver can answer it, then wait for
           // THAT renderer's reply.
-          return broker.request(request, () => this.#onRequestPage?.({
+          const profile = ANALYSIS_ENCODING_PROFILES[this.#sessions.get(key)?.analysisEncoding ?? "png-default"];
+          const { imageBytesCap, ...encoding } = profile;
+          const bound = { ...request, encoding, imageBytesCap };
+          return broker.request(bound, () => this.#onRequestPage?.({
             subjectId: input.subjectId,
             sessionId: input.sessionId,
             runId: request.runId,
@@ -854,6 +871,9 @@ export class SessionAnalysisService {
             pageNumber: request.pageNumber,
             longEdgePx: request.longEdgePx,
             reason: request.reason,
+            purpose: request.purpose,
+            requestId: request.requestId,
+            encoding,
           }) ?? null);
         },
       };
@@ -878,6 +898,7 @@ export class SessionAnalysisService {
           onSettled: (progress) => this.#derivePairingAfterRun(input.subjectId, input.sessionId, progress),
         }),
         broker,
+        analysisEncoding: "png-default",
         selected: new Set<string>(),
         pageRanges: { question: null, scheme: null },
         // Written and read synchronously, so no await can slip between the check and the set.
@@ -996,6 +1017,8 @@ export class SessionAnalysisService {
     // every admission that has not yet mutated will refuse; waiting for the count to reach zero
     // means teardown cannot begin underneath a reservation that is already past its last check.
     extras.closing = true;
+    extras.runner.stop();
+    extras.broker.abortAll("session closed");
     this.#repairReads.get(key)?.abort();
     this.#repairPreviews.delete(key);
     // A background status probe can have borrowed this handle before a real
@@ -1021,16 +1044,14 @@ export class SessionAnalysisService {
       // Round 6, finding 2: the old order waited for idle before aborting the broker, so a close
       // blocked behind an outstanding bitmap request for up to `bitmapRequestTimeoutMs` (120 s).
       // Cancelling the wait first makes the page settle immediately and unblocks the drain.
-      extras.runner.stop();
       // Cancel the outstanding bitmap BEFORE draining. A page blocked on its image never returns
       // from `requestBitmap`, so `waitForIdle` would sit for up to `bitmapRequestTimeoutMs`.
-      extras.broker.abortAll("session closed");
       extras.grading?.cancel();
       await extras.grading?.drain();
       // The same applies to a pending MEASUREMENT: it has its own timer and no broker entry, so
       // closing used to wait it out (round 3, blocker 1). Cancel before draining, and make the
       // latch refuse any late reply.
-      if (extras.runner.isRunning) log.info("analysis.harness.stopping", "Waiting for the active page to settle before Close", { subjectId, sessionId });
+      if (extras.runner.isRunning) log.info("analysis.harness.stopping", "Waiting for both analysis lanes to settle before Close", { subjectId, sessionId });
       await extras.runner.waitForIdle();
 
       await this.#guard.close(subjectId, sessionId, context);
@@ -1078,7 +1099,7 @@ export class SessionAnalysisService {
      * Round 4: sender + page identified the renderer but not the request. A retry or a fallback
      * render for the same page would be settled by a stale failure report.
      */
-    identity?: { readonly runId?: string; readonly reason?: string; readonly requestId?: string },
+    identity?: { readonly runId?: string; readonly reason?: string; readonly requestId?: string; readonly purpose?: "analysis" | "grading" },
   ): boolean {
     const extras = this.#sessions.get(this.#key(subjectId, sessionId));
     if (!extras) return false;
@@ -1087,7 +1108,9 @@ export class SessionAnalysisService {
     // Identity is REQUIRED from the product path (review round 5, finding 3). A report that
     // cannot name its run and phase is refused rather than allowed to settle whatever request
     // happens to be outstanding for that page.
-    if (identity?.runId === undefined || identity.reason === undefined) {
+    if (typeof identity?.runId !== "string" || typeof identity.requestId !== "string" ||
+        (identity.reason !== "initial" && identity.reason !== "fallback_after_cap") ||
+        (identity.purpose !== "analysis" && identity.purpose !== "grading")) {
       log.warn("analysis.bitmap.unidentified_failure", "A render failure report had no request identity", {
         subjectId,
         sessionId,
@@ -1102,6 +1125,7 @@ export class SessionAnalysisService {
       runId: identity.runId,
       reason: identity.reason,
       requestId: identity.requestId,
+      purpose: identity.purpose,
     });
   }
 
@@ -1176,9 +1200,10 @@ export class SessionAnalysisService {
       readonly schemeSha256: string | null;
       readonly pageRanges: { readonly question: string | null; readonly scheme: string | null };
       readonly context?: Context;
+      readonly stopRequested?: boolean;
     },
   ): Promise<RunProgress> {
-    const session = await this.#requireOpen(
+    const session = this.#requireOpen(
       input.subjectId,
       input.sessionId,
       input.context ?? this.#context,
@@ -1238,12 +1263,14 @@ export class SessionAnalysisService {
     readonly schemeSha256: string | null;
     readonly pageRanges: { readonly question: string | null; readonly scheme: string | null };
     readonly context?: Context;
+    readonly stopRequested?: boolean;
   }, session: SessionExtras): Promise<RunProgress> {
     this.#assertStillAdmitting(input.subjectId, input.sessionId);
     // Record which run this session is now on, so the runner's progress events can be filtered
     // against it without the callback awaiting the manifest (round 1, R5).
     const key = this.#key(input.subjectId, input.sessionId);
     this.#liveRun.set(key, input.runId);
+    session.analysisEncoding = this.analysisEncoding;
     this.#pairingByRun.delete(key);
     session.pageRanges = { question: input.pageRanges.question, scheme: input.pageRanges.scheme };
     session.selected = new Set([
@@ -1251,12 +1278,12 @@ export class SessionAnalysisService {
       ...input.schemePages.map((pageNumber) => pageKeyFor("scheme", pageNumber)),
     ]);
 
-    // The host and this run's selection now exist, so recovered work may be scheduled.
-    // Until this point the handle was opened paused, which is what stops a read-only open from
-    // settling or sending recovered pages (round 3, finding 2).
-    this.#resumeIfPaused(input.subjectId, input.sessionId);
-
-    return session.runner.start(
+    // Stop may have arrived during the IPC preflight. Claim first so that latch is
+    // retained through recovery reservation and prevents all fresh page admissions.
+    const claim = session.runner.claim(input.runId);
+    if (input.stopRequested) session.runner.stop();
+    // The runner reserves recovered task identities before it enables scheduling.
+    return claim.begin(
       {
         subjectId: input.subjectId,
         sessionId: input.sessionId,
@@ -1286,8 +1313,8 @@ export class SessionAnalysisService {
     if (this.#pdfMutations.has(key)) throw new Error("A session PDF is being removed.");
     const extras = this.#sessions.get(key);
     if (!extras) throw new Error("the analysis harness is not open for this session");
-    if (extras.closing) throw new Error("the analysis harness is closing for this session");
-    if (extras.voice?.busy || extras.grading?.busy) throw new VoiceFault(E.ANSWER_BUSY);
+    if (extras.closing || this.#departures.has(key) || this.#shuttingDown) throw new Error("the analysis harness is closing for this session");
+    if (extras.voice?.busy || extras.grading?.busy || extras.admissions > 0 || this.#repairReads.has(key)) throw new VoiceFault(E.ANSWER_BUSY);
     extras.voice?.discardIdleDraft();
     extras.admissions += 1;
     extras.admissionRevision += 1;
@@ -1312,25 +1339,7 @@ export class SessionAnalysisService {
     if (this.#pdfMutations.has(key)) throw new Error("A session PDF is being removed.");
     const extras = this.#sessions.get(key);
     if (!extras) throw new Error("the analysis harness is not open for this session");
-    if (extras.closing) throw new Error("the analysis harness is closing for this session");
-  }
-
-  /**
-   * Enable scheduling for a session opened paused.
-   *
-   * Safe to call repeatedly: the guard ignores a session that is not open, so a caller racing a
-   * close cannot resurrect a closed handle.
-   */
-  #resumeIfPaused(subjectId: string, sessionId: string): void {
-    const resumed = this.#guard.resumeSession(subjectId, sessionId);
-    if (!resumed) {
-      // Not an error: a session can be open in a state the guard no longer owns if a close
-      // started. The run below will fail visibly rather than silently proceed unresumed.
-      log.warn("analysis.harness.resume_skipped", "Recovered work was not resumed", {
-        subjectId,
-        sessionId,
-      });
-    }
+    if (extras.closing || this.#departures.has(key) || this.#shuttingDown) throw new Error("the analysis harness is closing for this session");
   }
 
   /**
@@ -1381,7 +1390,7 @@ export class SessionAnalysisService {
     }
   }
 
-  /** Ask the live run to stop after the page in flight. Committed pages are kept. */
+  /** Latch both lanes against further admissions. Committed pages are kept. */
   stop(subjectId: string, sessionId: string): void {
     this.#sessions.get(this.#key(subjectId, sessionId))?.runner.stop();
   }
@@ -1394,7 +1403,7 @@ export class SessionAnalysisService {
     readonly runId: string;
     readonly context?: Context;
   }): Promise<RunProgress> {
-    const session = await this.#requireOpen(
+    const session = this.#requireOpen(
       input.subjectId,
       input.sessionId,
       input.context ?? this.#context,
@@ -1519,16 +1528,11 @@ export class SessionAnalysisService {
     // it to a new current run — the review's finding — reset the whole paper's counters to
     // one page and hid every other result behind `previous`. Only a session with no run at
     // all gets a fresh id.
-    // The host and this run's selection now exist, so recovered work may be scheduled.
-    // Until this point the handle was opened paused, which is what stops a read-only open from
-    // settling or sending recovered pages (round 3, finding 2).
-    // Resumed work is scheduled only once this run's host and selection are installed, which are
-    // both in place at this point.
-    this.#resumeIfPaused(input.subjectId, input.sessionId);
-
+    // Scheduling is enabled only after the runner reserves recovered identities.
     const runId = currentRunId ?? input.runId;
     const key = this.#key(input.subjectId, input.sessionId);
     this.#liveRun.set(key, runId);
+    session.analysisEncoding = this.analysisEncoding;
     this.#pairingByRun.delete(key);
     const running = claim.begin(
       {
@@ -1697,6 +1701,12 @@ export class SessionAnalysisService {
 
   #loadSchemaForSubject: ((subjectId: string) => Promise<ParsedSchema | null>) | null = null;
 
+  /** Read only: prompt changes offer a new run but never make evidence stale. */
+  setPromptHashLoader(loader: () => Promise<string>): void {
+    this.#loadPromptHash = loader;
+  }
+  #loadPromptHash: (() => Promise<string>) | null = null;
+
   /** Every committed page for the session, newest last. Gate 4 reads this. */
   async readPageStates(
     subjectId: string,
@@ -1776,7 +1786,8 @@ export class SessionAnalysisService {
       if (page?.status === "committed") pages.push(schema ? retagPage(page,schema) : page);
     }
 
-    const { units, pairing, parentTotalMarks } = deriveAnalysis(runId, selected, pages);
+    const finalized = isFinalAnalysis(manifest) && (!session.runner.isRunning || options?.expectedRunId === runId);
+    const { units, pairing, parentTotalMarks } = deriveAnalysis(runId, selected, pages, finalized);
     /**
      * A **quiet** derivation (a read) does not write at all.
      *
@@ -1787,7 +1798,15 @@ export class SessionAnalysisService {
      */
     if (options?.quiet === true) {
       const active = await Promise.all(units.map(unit => activeScheme(unit, manifest!, session.harness, context)));
-      return { units: active, pairing, persisted: false };
+      // Keep the printed evidence intact. With partial coverage it cannot yet establish
+      // a final automatic maximum or a scope/choice blocker. A reviewed manual replacement
+      // remains authoritative after finalization, including a completed run with failures.
+      const visible = active.map(unit => {
+        if (pairing.coverage === "complete" || (finalized && unit.manualScheme)) return unit;
+        const { marks: _provisional, ...raw } = unit;
+        return raw;
+      });
+      return { units: visible, pairing, persisted: false };
     }
 
     // Persist the derived units (run-scoped, so a re-run cannot overwrite the previous run's
@@ -1877,39 +1896,39 @@ export class SessionAnalysisService {
     readonly sessionId: string;
     readonly runId: string;
     readonly pageKey: string;
-    readonly bytes: Uint8Array;
     readonly longEdgePx: number;
     readonly pixelWidth: number;
     readonly pixelHeight: number;
-    readonly sha256: string;
-    readonly requestId?: string;
+    readonly requestId: string;
+    readonly purpose: "analysis" | "grading";
+    readonly reason: "initial" | "fallback_after_cap";
     /** The renderer that submitted the bytes, when main knows it. */
     readonly senderId?: number | null;
-  }): Promise<BitmapAcceptance> {
+  } & ({ readonly kind: "image"; readonly bytes: Uint8Array; readonly sha256: string; readonly mimeType: string } |
+    { readonly kind: "blank"; readonly bytes?: never; readonly sha256?: never; readonly mimeType?: never })): Promise<BitmapAcceptance> {
     const session = await this.#requireOpen(input.subjectId, input.sessionId, this.#context, {
       forWork: true,
     });
 
-    if (!input.requestId && !session.selected.has(input.pageKey)) {
+    if (input.purpose === "analysis" && !session.selected.has(input.pageKey)) {
       return { accepted: false, code: "page_out_of_range", message: "page is outside the selected range" };
     }
 
-    const digest = createHash("sha256").update(input.bytes).digest("hex");
-    if (digest !== input.sha256) {
+    // Analysis digest/format checks happen in the broker after request identity binding.
+    if (input.kind === "image" && input.purpose === "grading" && createHash("sha256").update(input.bytes).digest("hex") !== input.sha256) {
       return { accepted: false, code: "duplicate", message: "the bitmap did not match its declared digest" };
     }
 
     const context = this.#context;
     const run = await session.harness.snapshot(RunStateDocToken, session.conversationId, context).catch(() => undefined);
-    if (!input.requestId && run && run.runId !== "" && run.runId !== input.runId) {
+    if (input.purpose === "analysis" && run && run.runId !== "" && run.runId !== input.runId) {
       return { accepted: false, code: "unknown_run", message: "that run is not the live run" };
     }
 
     return session.broker.accept({
       runId: input.runId,
       pageKey: input.pageKey,
-      bytes: input.bytes,
-      mimeType: "image/png",
+      ...(input.kind === "blank" ? { kind: "blank" as const } : { kind: "image" as const, bytes: input.bytes, mimeType: input.mimeType, sha256: input.sha256 }),
       pixelWidth: input.pixelWidth,
       pixelHeight: input.pixelHeight,
       longEdgePx: input.longEdgePx,
@@ -1917,6 +1936,8 @@ export class SessionAnalysisService {
       // so the broker's sender binding was never exercised by the product.
       senderId: input.senderId ?? null,
       requestId: input.requestId,
+      purpose: input.purpose,
+      reason: input.reason,
     });
   }
 
@@ -1989,6 +2010,11 @@ export class SessionAnalysisService {
         modelCalls: run.modelCalls,
         status: run.status,
         currentPageKey: null,
+        currentPageKeys: { question: null, scheme: null },
+        settledPage: null,
+        remainingPages: { question: 0, scheme: 0 },
+        eta: null,
+        slowPages: { question: null, scheme: null },
       },
       currentRunId: manifest?.runId ?? run.runId,
     });
@@ -1999,6 +2025,7 @@ export class SessionAnalysisService {
     subjectId: string,
     sessionId: string,
     context: Context = this.#context,
+    comparePrompt = true,
   ): Promise<{
     status: AnalysisStatus;
     runId: string | null;
@@ -2008,6 +2035,7 @@ export class SessionAnalysisService {
     modelCalls: number;
     stale: boolean;
     staleReasons: readonly string[];
+    promptChanged: boolean;
     /** The current run's failed pages, so a Retry control can name them (Gate 4, contract §10.1). */
     failedPages: readonly {
       readonly pageKey: string;
@@ -2031,11 +2059,15 @@ export class SessionAnalysisService {
     // failure from a superseded run cannot appear as a page to retry: retry is confined to this
     // run (contract §16g-quater), and a list built from another run would name pages it refuses.
     const failedPages: { pageKey: string; pageNumber: number; slot: PaperSlot; error: string | null }[] = [];
+    const promptHashes = new Set<string>();
     if (run && run.pageKeys.length > 0) {
       for (const pageKey of run.pageKeys) {
         const parsed = parsePageKey(pageKey);
         if (!parsed) continue;
         const page = await this.#readPageDoc(session, run.runId, pageKey, context);
+        if (comparePrompt && page?.status === "committed" && page.producer === "vision" && /^[a-f0-9]{64}$/i.test(page.prompt?.promptHash ?? "")) {
+          promptHashes.add(page.prompt!.promptHash);
+        }
         if (!page || page.status !== "failed") continue;
         failedPages.push({
           pageKey,
@@ -2048,11 +2080,18 @@ export class SessionAnalysisService {
       }
     }
 
+    // A blank-only run has no prompt provenance and does not need a prompt read.
+    let promptChanged = false;
+    if (!staleness.stale && promptHashes.size && this.#loadPromptHash) {
+      const current = await this.#loadPromptHash().catch(() => null);
+      promptChanged = current !== null && [...promptHashes].some(hash => hash !== current);
+    }
+
     // Never combine an earlier active-run snapshot with a later released claim: that
     // could expose Continue for a completed run and cause an unconfirmed new analysis.
     // Revisions also detect a full admission/start/finish cycle (idle -> idle) here.
     if (activityRevision !== session.runner.activityRevision || admissionRevision !== session.admissionRevision) {
-      return this.state(subjectId, sessionId, context);
+      return this.state(subjectId, sessionId, context, comparePrompt);
     }
     const stored = manifest?.status ?? "not_started";
     // A durable execution label is not proof that THIS process owns live work. A Harness
@@ -2064,7 +2103,7 @@ export class SessionAnalysisService {
       !session.runner.isRunning && session.admissions === 0;
     return {
       // Staleness still wins; only current evidence may resume under the existing run.
-      status: staleness.stale ? "stale" : recoveredIdle ? "stopped" : stored,
+      status: staleness.stale ? "stale" : session.runner.isStopping ? "stopping" : session.runner.isRunning ? "running" : recoveredIdle ? "stopped" : stored,
       runId: manifest?.runId ?? null,
       pagesTotal: run?.pagesTotal ?? 0,
       pagesDone: run?.pagesDone ?? 0,
@@ -2072,6 +2111,7 @@ export class SessionAnalysisService {
       modelCalls: run?.modelCalls ?? 0,
       stale: staleness.stale,
       staleReasons: staleness.reasons,
+      promptChanged,
       failedPages,
     };
   }
@@ -2099,7 +2139,7 @@ export class SessionAnalysisService {
    * The handle comes from the guard, so a caller cannot hold a harness the guard has already
    * closed, and an unopened session is a typed error rather than a silent empty read.
    */
-  async #requireOpen(
+  #requireOpen(
     subjectId: string,
     sessionId: string,
     context: Context,
@@ -2112,12 +2152,13 @@ export class SessionAnalysisService {
      * (round 4, finding 3).
      */
     options?: { readonly forWork?: boolean },
-  ): Promise<SessionExtras> {
-    const extras = this.#sessions.get(this.#key(subjectId, sessionId));
+  ): SessionExtras {
+    const key = this.#key(subjectId, sessionId);
+    const extras = this.#sessions.get(key);
     if (!extras) throw new Error("the analysis harness is not open for this session");
     // A session whose shutdown has begun accepts no new WORK (round 4, finding 3). The check is
     // on the flag, which is set synchronously, so it cannot race the drain. Reads stay allowed.
-    if (extras.closing && options?.forWork) {
+    if ((extras.closing || this.#departures.has(key) || this.#shuttingDown) && options?.forWork) {
       throw new Error("the analysis harness is closing for this session");
     }
     // The REAL extras object is returned, not a copy: `selected` is reassigned per run and

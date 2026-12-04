@@ -272,6 +272,10 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
           </span>
         </div>
 
+        {analysis.state?.promptChanged && !analysis.state.stale && !running && (
+          <p className="field-note" role="status">{t["analysis.promptChanged"]}</p>
+        )}
+
         {/* Progress is shown for a live or interrupted run: the counters come from the push while
             one is in flight and from the durable state afterwards, so they never read zero for work
             that was done. */}
@@ -283,6 +287,18 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
               : ""}
           </p>
         ) : null}
+
+        {running && progress && Object.values(progress.currentPageKeys).some(Boolean) && <p className="field-note">
+          {(["question", "scheme"] as const).flatMap(slot => {
+            const pageKey = progress.currentPageKeys[slot];
+            return pageKey ? [t["analysis.activePage"](t[`session.slot.${slot}`], Number(pageKey.split(":")[1])) +
+              (progress.slowPages[slot]?.pageKey === pageKey ? ` (${t["analysis.slow"]})` : "")] : [];
+          }).join(" · ")}
+        </p>}
+
+        {running && progress?.eta && progress.eta.remainingMs > 0 && <p className="field-note">
+          {t["analysis.remainingTime"](formatDuration(progress.eta.remainingMs), progress.eta.basis === "sample")}
+        </p>}
 
         {status === "complete_with_failures" && !running ? (
           <button type="button" className="secondary-button" onClick={() => void retryFailed()}>

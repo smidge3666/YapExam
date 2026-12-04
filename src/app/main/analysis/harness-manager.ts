@@ -173,8 +173,8 @@ export class SessionHarnessManager<THarness extends HarnessLike = HarnessLike> {
      * Default `true` preserves the reviewed Gate 3a behaviour for every existing caller.
      * The analysis service passes `false`, because it must install the page-task host and the
      * run's page selection BEFORE a resumed task can start — round 3, finding 2 measured that
-     * resuming first let a resumed page begin with no host and no selection. It calls
-     * `resumeSession()` once those are in place.
+     * resuming first let a resumed page begin with no host and no selection. The runner
+     * enables scheduling only after it has also reserved recovered page task identities.
      */
     options?: { readonly resume?: boolean },
   ): Promise<THarness> {

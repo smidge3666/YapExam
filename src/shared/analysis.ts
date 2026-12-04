@@ -16,8 +16,13 @@
 
 /** Which of the two session slots a page belongs to. Mirrors `PdfSlot`, not redefined. */
 export type PaperSlot = "question" | "scheme";
+export type ActivePageKeys = Readonly<Record<PaperSlot, string | null>>;
+export type RemainingPages = Readonly<Record<PaperSlot, number>>;
+export type AnalysisEta = { readonly remainingMs: number; readonly basis: "sample" | "observed" };
+export type SettledPage = { readonly slot: PaperSlot; readonly pageKey: string; readonly status: PageStatus };
+export type SlowPageKeys = Readonly<Record<PaperSlot, { readonly pageKey: string; readonly attempt: number } | null>>;
 
-export type PageApproach = "vision";
+export type PageApproach = "vision" | "local_blank";
 
 /** Terminal or in-flight state of one page. */
 export type PageStatus = "committed" | "failed";
@@ -110,7 +115,8 @@ export type UsageRecord = {
 /** A non-blocking page flag (never a retry, never a failure). */
 export type PageFlag = "zero_anchor_scheme" | "low_confidence";
 
-export type PageAnalysis = VisionPage & {
+export type PageAnalysis = Omit<VisionPage, "confidence"> & {
+  readonly confidence: number | null;
   /** Address within its run: `q:07` / `s:03`. Not unique across runs by itself. */
   readonly pageKey: string;
   /** The run that produced this page; pages from earlier runs are never overwritten. */
@@ -121,15 +127,17 @@ export type PageAnalysis = VisionPage & {
   readonly status: PageStatus;
   readonly transcript: string;
   readonly sectionTag: string;
-  readonly prompt: PromptProvenance;
-  readonly modelId: string;
-  readonly providerId: string;
-  readonly renderSettings: RenderSettings;
-  readonly requestSettings: RequestSettings;
-  readonly usage: UsageRecord;
-  readonly latencyMs: number;
-  /** Calls this page took, including the first. */
+  readonly prompt: PromptProvenance | null;
+  readonly modelId: string | null;
+  readonly providerId: string | null;
+  readonly renderSettings: RenderSettings | null;
+  readonly requestSettings: RequestSettings | null;
+  readonly usage: UsageRecord | null;
+  readonly latencyMs: number | null;
+  /** Durable attempt ordinal (local or Vision). */
   readonly attempts: number;
+  /** Actual model dispatches over all attempts; absent on legacy records. */
+  readonly modelCalls?: number;
   readonly flags: PageFlag[];
   readonly error: PageError | null;
   readonly committedAt: number;
@@ -210,6 +218,7 @@ export interface AnalysisEstimate {
   readonly scheme: SlotEstimate;
   /** One initial Vision call per selected physical page. */
   readonly modelCalls: number;
+  /** Approximate elapsed time with overlapping slot lanes, based on the longer lane. */
   readonly timeMs: { readonly p50: number; readonly p95: number } | null;
   readonly tokens: { readonly input: number; readonly output: number } | null;
   readonly cost: null;

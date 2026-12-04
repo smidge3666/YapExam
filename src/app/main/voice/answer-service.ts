@@ -6,6 +6,7 @@ import type { GradableUnit } from "@shared/gradable-unit.js";
 import type { DeepgramProfile } from "@shared/types.js";
 import type * as V from "@shared/voice.js";
 import { AnalysisManifestDoc } from "../analysis/analysis-docs.js";
+import { isFinalAnalysis } from "../analysis/manual-scheme.js";
 import { AnalyzePageTask } from "../analysis/page-task.js";
 import type { ParsedSchema } from "../analysis/schema-parser.js";
 import { log } from "../logger.js";
@@ -369,7 +370,7 @@ export class AnswerService {
     const inspection = await this.harness.inspect(ctx);
     const manifest = await this.harness.snapshot(AnalysisManifestDoc, ctx);
     if (manifest?.runId !== req.runId) throw stale();
-    if (this.deps.visionBusy() || manifest.status === "running" || manifest.status === "stopping" ||
+    if (this.deps.visionBusy() || !isFinalAnalysis(manifest) ||
         inspection.tasks.some(t => t.record.kind === AnalyzePageTask.definition.name)) throw busy();
     this.#draftFor(f.peer, req);
     f.input = { runId: req.runId, unitId: req.unitId, draftId: req.draftId, requestId: req.requestId, ownerEpoch: this.#epoch, policyDigest: assessment.policyDigest };
@@ -380,7 +381,7 @@ export class AnswerService {
       const current = await tx.doc(AnalysisManifestDoc);
       if (current.runId !== req.runId) throw stale();
       const op = await tx.doc(OperationDoc);
-      if (this.deps.visionBusy() || f.controller.signal.aborted || op.current) throw busy();
+      if (this.deps.visionBusy() || !isFinalAnalysis(current) || f.controller.signal.aborted || op.current) throw busy();
       op.current = { runId: req.runId, unitId: req.unitId, ownerEpoch: this.#epoch, id: req.requestId, kind: "format", startedAt: Date.now(), state: "active" };
       return tx.createTask(FormatterTask, f.input, { conversationId: this.deps.conversationId, ownership: { kind: "conversation" }, abandonOnRestart: true });
     }, ctx);

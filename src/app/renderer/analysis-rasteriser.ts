@@ -28,15 +28,31 @@ import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.mjs?url";
 
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
-export interface RasterisedPage {
+export type RasterEncoding = { readonly mimeType: "image/png" | "image/webp"; readonly quality?: number };
+export interface RasterOptions {
+  readonly encoding?: RasterEncoding;
+  /** Only an initial, full-resolution analysis render is eligible. */
+  readonly detectBlank?: boolean;
+}
+
+interface RasterDimensions {
   readonly pageKey: string;
-  readonly bytes: Uint8Array;
-  readonly mimeType: string;
   readonly pixelWidth: number;
   readonly pixelHeight: number;
   readonly longEdgePx: number;
+}
+
+export interface RasterisedPage extends RasterDimensions {
+  readonly kind?: "image";
+  readonly bytes: Uint8Array;
+  readonly mimeType: string;
   readonly sha256: string;
 }
+
+export interface RasterisedBlank extends RasterDimensions {
+  readonly kind: "blank";
+}
+export type RasterResult = RasterisedPage | RasterisedBlank;
 
 export interface AnalysisRasteriserOptions {
   readonly maxImagePixels: number;
@@ -44,6 +60,20 @@ export interface AnalysisRasteriserOptions {
 }
 
 const PNG = "image/png";
+
+/** Require every pixel, including alpha, to be exactly white. No subsampling.
+ * A single pixel of faint ink or an uncertain readback keeps the image path. */
+export function isExactWhite(data: Uint8ClampedArray, width: number, height: number): boolean {
+  if (!width || !height || data.length !== width * height * 4) return false;
+  // White is 0xffffffff on either endianness; one comparison per entire pixel.
+  if (data.byteOffset % 4 === 0) {
+    const pixels = new Uint32Array(data.buffer, data.byteOffset, data.byteLength / 4);
+    for (let i = 0; i < pixels.length; i++) if (pixels[i] !== 0xffffffff) return false;
+  } else {
+    for (let i = 0; i < data.length; i++) if (data[i] !== 255) return false;
+  }
+  return true;
+}
 
 export class AnalysisRasteriser {
   #loading: PDFDocumentLoadingTask | null = null;
@@ -86,25 +116,28 @@ export class AnalysisRasteriser {
    * Serialised through a promise chain: callers may issue requests whenever they like,
    * but only one render is ever in flight, which is what the memory measurement assumes.
    */
-  async renderPage(pageKey: string, pageNumber: number, longEdgePx: number): Promise<RasterisedPage> {
-    const run = this.#queue.then(() => this.#renderOne(pageKey, pageNumber, longEdgePx));
+  renderPage(pageKey: string, pageNumber: number, longEdgePx: number): Promise<RasterisedPage>;
+  renderPage(pageKey: string, pageNumber: number, longEdgePx: number, options: RasterOptions): Promise<RasterResult>;
+  async renderPage(pageKey: string, pageNumber: number, longEdgePx: number, options?: RasterOptions): Promise<RasterResult> {
+    const run = this.#queue.then(() => this.#renderOne(pageKey, pageNumber, longEdgePx, undefined, options));
     // Keep the chain alive even when a render rejects, so one failure does not wedge the
     // rasteriser for the rest of the run.
-    this.#queue = run.catch(() => undefined);
+    this.#queue = run.then(() => undefined, () => undefined);
     return run;
   }
 
   /** Render only the selected normalized viewport area at the usual page resolution. */
   async renderRegion(region: SchemeRegion, longEdgePx: number): Promise<SchemeRead["pieces"][number]> {
     const run = this.#queue.then(() => this.#renderOne(`s:${region.pageNumber}`, region.pageNumber, longEdgePx, region.box));
-    this.#queue = run.catch(() => undefined);
+    this.#queue = run.then(() => undefined, () => undefined);
     const result = await run;
+    if (result.kind === "blank") throw new Error("unexpected blank region");
     const bytes = new ArrayBuffer(result.bytes.byteLength);
     new Uint8Array(bytes).set(result.bytes);
     return { ...region, bytes, pixelWidth: result.pixelWidth, pixelHeight: result.pixelHeight };
   }
 
-  async #renderOne(pageKey: string, pageNumber: number, longEdgePx: number, crop?: Box): Promise<RasterisedPage> {
+  async #renderOne(pageKey: string, pageNumber: number, longEdgePx: number, crop?: Box, options?: RasterOptions): Promise<RasterResult> {
     const pdf = this.#document;
     if (!pdf || this.#disposed) throw new Error("the analysis document is not open");
 
@@ -115,19 +148,35 @@ export class AnalysisRasteriser {
       const viewport = page.getViewport({ scale });
 
       const canvas = document.createElement("canvas");
-      const pixelWidth = Math.max(1, Math.floor(viewport.width * (crop?.[2] ?? 1)));
-      const pixelHeight = Math.max(1, Math.floor(viewport.height * (crop?.[3] ?? 1)));
+      // For a bound full-page analysis request the long side is exact, even when
+      // PDF.js viewport arithmetic yields 1599.9999999999998 (or 1023.999...).
+      const boundFullPage = !crop && !!options?.encoding;
+      const pixelWidth = boundFullPage && base.width >= base.height ? longEdgePx : Math.max(1, Math.floor(viewport.width * (crop?.[2] ?? 1)));
+      const pixelHeight = boundFullPage && base.height >= base.width ? longEdgePx : Math.max(1, Math.floor(viewport.height * (crop?.[3] ?? 1)));
       canvas.width = pixelWidth;
       canvas.height = pixelHeight;
-      const context = canvas.getContext("2d", { alpha: false });
-      if (!context) throw new Error("could not create a 2d context for the analysis page");
-
       try {
+        const context = canvas.getContext("2d", { alpha: false });
+        if (!context) throw new Error("could not create a 2d context for the analysis page");
         await page.render({ canvasContext: context, viewport, canvas,
           ...(crop ? { transform: [1, 0, 0, 1, -crop[0] * viewport.width, -crop[1] * viewport.height] } : {}) }).promise;
 
+        if (!crop && options?.detectBlank) {
+          let white = false;
+          try {
+            white = isExactWhite(context.getImageData(0, 0, pixelWidth, pixelHeight).data, pixelWidth, pixelHeight);
+          } catch {
+            // A failed readback cannot establish a blank. Preserve the normal image path.
+          }
+          if (white) {
+            this.#renders += 1;
+            return { kind: "blank", pageKey, pixelWidth, pixelHeight, longEdgePx };
+          }
+        }
+        const encoding = options?.encoding ?? { mimeType: PNG };
         const blob = await new Promise<Blob>((resolve, reject) => {
-          canvas.toBlob((value) => (value ? resolve(value) : reject(new Error("PNG encoding failed"))), PNG);
+          canvas.toBlob((value) => (value ? resolve(value) : reject(new Error("Image encoding failed"))),
+            encoding.mimeType, encoding.quality);
         });
         const bytes = new Uint8Array(await blob.arrayBuffer());
 
@@ -135,9 +184,10 @@ export class AnalysisRasteriser {
         this.#renders += 1;
 
         return {
+          kind: "image",
           pageKey,
           bytes,
-          mimeType: PNG,
+          mimeType: blob.type,
           // The canvas is an integer grid; the viewport is fractional. Report what was
           // actually rendered, and keep the type honest as integers.
           pixelWidth,

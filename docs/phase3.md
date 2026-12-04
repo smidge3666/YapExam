@@ -220,6 +220,8 @@ Contract: §15.1–§15.2. Shell/schema doc: [`architecture.md`](architecture.md
 
 ## Phase 3 runtime contract
 
+**v5.47 amendment:** The [rasterizer optimization plan](../rasterizer-upload-plan.md) governs the local blank and isolated WebP paths. Exact opaque-white initial full-page renders produce a byte-free, request-bound local result, committed atomically with empty evidence and carried adjacent context. They count as coverage, but not Vision calls, pace samples or prompt revisions; `analysis.task.commit` records `imageCount: 0`. Only chains of selected, committed local blanks are transparent for validation and pairing. Retry preserves prior paid attempts. The normal profile remains 1600 px PNG, 3 MB cap; the main-only trial profile is 1600 px WebP Q0.90, 1 MB trial cap. Both permit one 1024 px fallback for valid over-cap images; mismatch of actual MIME/header/dimensions/digest fails before size fallback. No renderer opt-in, lookahead, or live call without separate approval. Existing references below to PNG or one call per page describe the production image path and pre-scan upper bound respectively.
+
 **Status: implemented at `210a5dc`; Gate 5 [owner-approved](#owner-sign-off).**
 This is the shipped Phase 3 runtime contract; see [progress](#phase-3-close-out) for close-out.
 [Master spec](../master-spec.md) governs. This contract replaces the hybrid analysis and campaign
@@ -260,10 +262,10 @@ may repair a failed page without altering other committed pages or minting a new
 The current page result is keyed by `<runId>/<pageKey>`; individual attempts remain immutable
 at `<runId>/<pageKey>#<attempt>`.
 
-A successful page retains its own transcript, raw heading evidence, unit contributions keyed by
+A successful Vision page retains its own transcript, raw heading evidence, unit contributions keyed by
 `unitId`, and its trailing open parent ID and heading (each nullable). Keep per-page prompt hash
 and source, effective provider/model and request settings, actual render settings, usage and
-outcome. Failure is a visible page result, not a successful zero-content page. The unified runtime uses `analysis-v5.sqlite`, leaving any earlier `session.sqlite` untouched. Earlier runs stay
+outcome. A proven local blank has `producer: local_blank`, null Vision metadata, carried adjacent context and empty evidence. The durable attempt ordinal is independent of actual model dispatches; preserve cumulative calls on Retry. Legacy records without the new call count retain the earlier attempt-count interpretation. Failure is a visible page result, not a successful zero-content page. The unified runtime uses `analysis-v5.sqlite`, leaving any earlier `session.sqlite` untouched. Earlier runs stay
 historical; v4.x results are not v5.0 page commits and must not be mixed into a v5.0 run or
 silently rewritten as normalized geometry.
 
@@ -319,13 +321,13 @@ interface GradableUnit {
 ## 3. One sequential Vision Task per selected page
 
 1. Main visits selected physical pages in increasing page order within each slot, with
-   `concurrency: 1` across both slots. Check for a successful durable page result before
+   one sequential lane per slot and at most two unsettled pages across the run. Check for a settled durable page result before
    requesting a render. Do not pre-admit the next page before the current page settles.
-2. Main requests the page PNG (§8) and prepares read-only context from the immediately preceding
+2. Main requests the initial page raster (§8) and prepares read-only context from the immediately preceding
    physical page of the **same slot and run**, only if it was selected and committed:
    `previousOpenUnitId: string | null` and `previousSectionHeading: string | null`. Both start
    null at a slot boundary or when the predecessor is outside the selection or not committed.
-3. Read the Vision prompt fresh and send one page image and that context through the configured
+3. A proven blank settles locally with the adjacent context unchanged. For an image, read the Vision prompt fresh and send one page image and that context through the configured
    `pi-ai` binding in **main**. Never pass marks, headings, IDs or other material from the other
    slot. A printed ID or new section heading on the current page takes precedence. For example,
    context `"1(c)"` / `"Bahagian A"` lets Vision attach a continued `(ii)` or `JUMLAH: 6`
@@ -334,8 +336,8 @@ interface GradableUnit {
    parent if neither the page nor the allowed context establishes it.
 4. Validate and commit the page, including its own trailing context for the next page. On
    Continue, read only the immediately adjacent same-slot committed predecessor from SQLite (never search across gaps); context must not depend on lost
-   renderer memory or model conversation state. Only the in-flight uncommitted page is at risk
-   of being sent again. No exactly-once guarantee for an external request.
+   renderer memory or model conversation state. Up to two interrupted uncommitted pages are at risk
+   of being sent again. Reserve recovered task IDs before waking the shared Harness. No exactly-once guarantee for an external request.
 
 No digital/scanned routing, PDF.js operator-list text analysis, font-name bold parsing,
 vector-stroke underline subtraction, `structure.md` ID-only calls, `numberItemIds`, `markScopes`,
@@ -356,8 +358,8 @@ page with marks but zero `<b>`/`<u>` anchors are visible non-blocking warnings, 
 fabricate evidence or automatically re-send a successful page.
 
 Use the one analysis config module for operational limits, not exam wording. The render long
-edge is **1600 px**, `imageBytesCap: 3_000_000` (encoded PNG bytes), fallback long edge **1024 px**,
-`pagesPerCall: 1` and `concurrency: 1`. Keep the **40 s** slow warning, **60 s** hard deadline,
+edge is **1600 px**. The default PNG cap is 3,000,000 encoded bytes and the isolated WebP Q0.90 trial cap is 1,000,000 encoded bytes; fallback long edge **1024 px**,
+`pagesPerCall: 1`, two active slots, one unsettled page per slot and one active analysis raster. Keep the **40 s** slow warning, **60 s** hard deadline,
 configured retry cap (two retries for retryable failures), backoff and confidence threshold.
 These are runtime controls, not additional Gate 5 acceptance checks. No model/provider/effort
 defaults are introduced.
@@ -383,9 +385,8 @@ requests or a substitute for owner acceptance.
 ## 8. Render transport and security
 
 A separate renderer-side PDF.js reader uses the existing fixed-slot `question://` Range protocol
-and never borrows the visible viewer's canvas. Encode the displayed page (including rotation) as
-PNG and send an `ArrayBuffer` for one pending request at a time. If the encoded result exceeds
-cap, keep the request open for one **1024 px** re-render. If that too exceeds the cap, settle as
+and never borrows the visible viewer's canvas. After successful full-resolution initial rendering (including rotation), inspect every RGBA pixel. Return a byte-free result only when every pixel is opaque white. Otherwise encode in the requested main-bound format, default PNG, and send its actual MIME and `ArrayBuffer` for one pending request at a time. Verify MIME, header, dimensions and digest before the size check; mismatch is terminal. If the valid encoded result exceeds its profile's
+cap, keep the request open for one **1024 px** re-render without blank classification. If that too exceeds the cap, settle as
 `image_too_large` without a provider request. Release render resources and await PDF.js loading-task
 destruction on teardown. A render or open failure settles its own pending request promptly.
 
@@ -398,21 +399,24 @@ time; do not log images, prompts, raw model output, raw reasoning or unfiltered 
 ## 9. IPC and estimates
 
 Retain the narrow typed IPC in `src/shared`. `analysis:requestPage` pushes a request with subject,
-session, run, slot, physical page and requested render size/phase. `analysis:submitBitmap` returns
-PNG bytes and render metadata; remove `textRuns` and points geometry from the analysis wire. Main
+session, run, slot, physical page, request identity, purpose, encoding and requested render size/phase. `analysis:submitBitmap` returns
+a byte-free blank or image bytes and render metadata; remove `textRuns` and points geometry from the analysis wire. Main
 binds submissions and render failure reports to the pending run, page, render phase and actual
 sender, rejecting stale, duplicate, unselected and already committed work. Delete both
 `analysis:requestInspection` and `analysis:submitInspection` and their preload/renderer handlers.
 
 `analysis:state` and sequence-numbered `analysis:progress` drive status; ignore stale runs and
-out-of-order updates. `analysis:page`, `analysis:unit` and `analysis:units` expose committed evidence
+out-of-order updates. Under spec v5.46, progress carries the active page key for each slot;
+settlement in either lane leaves the other lane's active key intact. Serialize progress reads,
+counter commits and publication. `analysis:page`, `analysis:unit` and `analysis:units` expose committed evidence
 and the current `GradableUnit` projection, with question-page association outside the flat unit.
 Keep explicit `analysis:start`, `analysis:stop`, `analysis:retryPage` and `analysis:closeHarness`;
 no extra rerun channel.
 
 `analysis:estimate` is local: validate both selected ranges with trusted PDF page counts, with
-**one initial Vision call per selected page** before retries. On Continue, already committed pages
-are skipped; label any time and token numbers as estimates and update with observed run pace.
+**at most one initial Vision call per selected page** before retries and before the local blank scan. On Continue, already committed and terminal failed pages
+are skipped; explicit Retry targets a failed page. Estimate elapsed time from the longer slot and calls/tokens from the sum of both.
+Label any time and token numbers as estimates and update with observed run pace after two eligible observations. Local blank durations do not enter the pace samples.
 Show `cost unknown` when pricing is unavailable. No digital/scanned split, per-page inspection,
 bitmap rendering, model call or Harness open for estimates. Cancel superseded estimates and ignore
 late replies. Start, Analyze again and Continue require a verified estimate for the current session,
@@ -428,19 +432,20 @@ changed selection dismisses outdated confirmation. Missing provider, Vision mode
 blocks Analyze without blocking local CRUD. Use the shared English/Bahasa Melayu UI strings;
 status is accessible and never conveyed by colour alone.
 
-Opening a session does not start or resume work. Stop preserves committed pages. A persisted
+Opening a session does not start or resume work. Stop latches both lanes, acknowledges stopping,
+and drains admitted tasks and finalization while preserving committed pages. A persisted
 `running` or `stopping` run projects as `stopped` when there is no live runner claim or work
 admission (staleness wins); retry an async status read if either activity revision changes across
 it. **Continue** invokes `analysis:start` on that same current run after normal preflight, with
 no new-run confirmation. **Analyze again** confirms and creates a new run; **Retry** targets a
-failed page in the current matching run. Close/session switch drains the active work and readers
-without admitting another page.
+failed page in the current matching run. Close/session switch drains both lanes and readers
+without admitting another page. Explicit Continue reserves recovered IDs before the scheduler wakes.
 
 The current run is stale when either PDF is replaced/removed or the selected ranges change.
 Hide the overlay when stale; do not delete old evidence. Schema edits re-tag locally from the
 committed verbatim headings, with no provider call and no page mutation. Prompt edits do not make
-a run stale: per-page hashes record the exact prompt revision and a re-run banner offers an
-explicit new run. Neither edit auto-runs analysis.
+a run stale: compare only real Vision page hashes to the current prompt, and a re-run banner offers an
+explicit new run for a mismatch. A blank-only run has no hash to compare. Neither edit auto-runs analysis.
 
 ## 12. Normalized question overlay
 
@@ -461,7 +466,7 @@ same region is for later voice input and post-grading colours.
 ## 15. Markdown prompts and schemas
 
 Load `resources/agents/vision.md`, with an optional user-data `agents/vision.md` shadowing it;
-read fresh per Task and store its hash/source with the committed page. Missing prompt is a visible
+read fresh on the image path and store its hash/source with the committed Vision page. Missing prompt is a visible
 blocked reason; no inline prompt or fallback structure role. Effective model is the subject's role
 override if set, otherwise the global assignment; **Use global (default)** clears the override.
 

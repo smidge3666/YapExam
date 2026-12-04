@@ -100,6 +100,10 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
     activeSchemaId,
   } = deps;
 
+  // Stop may arrive during the asynchronous PDF/schema/fingerprint preflight,
+  // before the runner has claimed its run. Carry that latch into the claim.
+  const pendingStarts = new Map<string, { stopped: boolean }>();
+
   /**
    * Push one page request to the renderer (contract §9.1) and return its `webContents` id.
    *
@@ -142,6 +146,11 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
         pagesFailed: progress.pagesFailed,
         modelCalls: progress.modelCalls,
         currentPageKey: progress.currentPageKey,
+        currentPageKeys: progress.currentPageKeys,
+        settledPage: progress.settledPage,
+        remainingPages: progress.remainingPages,
+        eta: progress.eta,
+        slowPages: progress.slowPages,
         pairing: progress.pairing,
         pairingReasons: progress.pairingReasons,
         pairingCoverage: progress.pairingCoverage,
@@ -186,6 +195,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
     const resolved = await schemaFor(subjectId);
     return resolved.ok ? resolved.schema : null;
   });
+  sessionService.setPromptHashLoader(async () => (await loadPagePrompt(paths, resourcesDir, "vision")).promptHash);
 
   /** Build the page Task's host dependencies for this session. */
   const buildDeps = async (
@@ -204,7 +214,8 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
       },
       logEvent: (event: PageLogEvent) => {
         if (event.event === "analysis.task.commit" && event.code) {
-          clerk.notify("Page analysis failed", `${event.pageKey}: ${event.code}`, "error");
+          const reason = event.validationCheck === "encode_format" ? "The requested image format could not be encoded." : event.code;
+          clerk.notify("Page analysis failed", `${event.pageKey}: ${reason}`, "error");
         } else if (event.event === "analysis.page.zero_anchor" || event.event === "analysis.page.low_confidence" || event.event === "analysis.model.slow") {
           const message = event.event === "analysis.page.zero_anchor" ? "No bold or underlined scoring anchors detected."
             : event.event === "analysis.page.low_confidence" ? "Low extraction confidence." : "The Vision endpoint is responding slowly.";
@@ -225,6 +236,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
           ...(event.model === undefined ? {} : { model: event.model }),
           ...(event.thinking === undefined ? {} : { thinking: event.thinking }),
           ...(event.imageBytes === undefined ? {} : { imageBytes: event.imageBytes }),
+          ...(event.imageCount === undefined ? {} : { imageCount: event.imageCount }),
           ...(event.backoffMs === undefined ? {} : { backoffMs: event.backoffMs }),
           ...(event.markCount === undefined ? {} : { markCount: event.markCount }),
           ...(event.anchorCount === undefined ? {} : { anchorCount: event.anchorCount }),
@@ -271,12 +283,12 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
     return sessionService.withLifecycle(subjectId, sessionId, async () => {
       const alreadyOpen = sessionService.isOpen(subjectId, sessionId);
       if (background === true && !alreadyOpen && !await sessionService.hasStoredAnalysis(subjectId, sessionId)) {
-        return { status: "not_started", runId: null, pagesTotal: 0, pagesDone: 0, pagesFailed: 0, modelCalls: 0, stale: false, staleReasons: [], failedPages: [] };
+        return { status: "not_started", runId: null, pagesTotal: 0, pagesDone: 0, pagesFailed: 0, modelCalls: 0, stale: false, staleReasons: [], promptChanged: false, failedPages: [] };
       }
       // A background row only borrows an existing database. Do not retain a temporary open.
       try {
         await sessionService.ensureOpenForRead(subjectId, sessionId, background === true);
-        const state = await sessionService.state(subjectId, sessionId);
+        const state = await sessionService.state(subjectId, sessionId, undefined, background !== true);
         completeVisit?.();
         return state;
       } finally {
@@ -294,10 +306,18 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
       throw appError(E.INVALID, invalid);
     }
     const { subjectId, sessionId } = request;
-    return sessionService.withLifecycle(subjectId, sessionId, () => startAnalysis(request));
+    const key = `${subjectId}/${sessionId}`;
+    if (pendingStarts.has(key)) throw appError(E.INVALID, "Analysis is already starting.");
+    const pending = { stopped: false };
+    pendingStarts.set(key, pending);
+    try {
+      return await sessionService.withLifecycle(subjectId, sessionId, () => startAnalysis(request, pending));
+    } finally {
+      pendingStarts.delete(key);
+    }
   });
 
-  async function startAnalysis(request: IpcRequest<"analysis:start">): Promise<IpcResponse<"analysis:start">> {
+  async function startAnalysis(request: IpcRequest<"analysis:start">, pending: { stopped: boolean }): Promise<IpcResponse<"analysis:start">> {
     const { subjectId, sessionId } = request;
     // Order is deliberate: cheapest and most specific refusal first, so the user is told
     // what is actually wrong rather than a downstream symptom. Range and provider checks
@@ -406,6 +426,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
         questionSha256,
         schemeSha256,
         pageRanges: { question: request.questionPageRange, scheme: request.schemePageRange },
+        stopRequested: pending.stopped,
       })
       .then((progress) => {
         log.info("analysis.run.finished", "Analysis run settled", {
@@ -434,6 +455,8 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
   }
 
   handle("analysis:stop", async ({ subjectId, sessionId }) => {
+    const pending = pendingStarts.get(`${subjectId}/${sessionId}`);
+    if (pending) pending.stopped = true;
     sessionService.stop(subjectId, sessionId);
     log.info("analysis.run.stop", "Analysis stop requested", { subjectId, sessionId });
     return { stopping: true };
@@ -578,7 +601,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
       });
       return { accepted: false, code: "duplicate", message: "the bitmap submission was malformed" };
     }
-    const bytes = toBytes(request.bytes);
+    const bytes = request.kind === "image" ? toBytes(request.bytes) : undefined;
 
     // The cap is enforced by the BROKER, not here.
     //
@@ -595,13 +618,14 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
       sessionId: request.sessionId,
       runId: request.runId,
       pageKey: request.pageKey,
-      bytes,
+      ...(request.kind === "blank" ? { kind: "blank" as const } : { kind: "image" as const, bytes: bytes!, mimeType: request.mimeType, sha256: request.sha256 }),
       longEdgePx: request.longEdgePx,
       pixelWidth: request.pixelWidth,
       pixelHeight: request.pixelHeight,
 
-      sha256: request.sha256,
       requestId: request.requestId,
+      purpose: request.purpose,
+      reason: request.reason,
       // The reply must come from the renderer that was asked, not merely one that exists.
       senderId: window?.webContents.id ?? null,
     });
@@ -612,7 +636,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
       log.warn("analysis.bitmap.too_large", "Page image over the size cap", {
         subjectId: request.subjectId,
         sessionId: request.sessionId,
-        imageBytes: bytes.byteLength,
+        imageBytes: bytes?.byteLength ?? 0,
       });
     }
 
@@ -688,9 +712,13 @@ export function validateStartRequest(request: {
 }
 
 export function isValidBitmapRequest(request: {
+  readonly kind?: unknown;
+  readonly mimeType?: unknown;
   readonly runId?: unknown;
   readonly pageKey?: unknown;
   readonly requestId?: unknown;
+  readonly purpose?: unknown;
+  readonly reason?: unknown;
   readonly bytes?: unknown;
   readonly longEdgePx?: unknown;
   readonly pixelWidth?: unknown;
@@ -699,7 +727,7 @@ export function isValidBitmapRequest(request: {
   readonly subjectId?: unknown;
   readonly sessionId?: unknown;
 }): boolean {
-  return (
+  return !!request && (
     isId(request.subjectId) &&
     isId(request.sessionId) &&
     typeof request.runId === "string" &&
@@ -709,13 +737,16 @@ export function isValidBitmapRequest(request: {
     // Electron structured-clones an ArrayBuffer across the bridge, but a `Uint8Array` view
     // may arrive instead depending on how the sender built it. Both are acceptable; a string
     // or an object is not.
-    (request.requestId === undefined || typeof request.requestId === "string" && /^[a-f0-9-]{36}$/.test(request.requestId)) &&
-    isBinaryPayload(request.bytes) &&
+    typeof request.requestId === "string" && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(request.requestId) &&
+    (request.purpose === "analysis" || request.purpose === "grading") &&
+    (request.reason === "initial" || request.reason === "fallback_after_cap") &&
     isPositiveInt(request.longEdgePx, 100, 10_000) &&
     isPositiveInt(request.pixelWidth, 1, 50_000) &&
     isPositiveInt(request.pixelHeight, 1, 50_000) &&
-    typeof request.sha256 === "string" &&
-    /^[0-9a-f]{64}$/.test(request.sha256)
+    (request.kind === "blank" ? request.purpose === "analysis" && request.reason === "initial" &&
+      request.bytes === undefined && request.sha256 === undefined && request.mimeType === undefined :
+      request.kind === "image" && typeof request.mimeType === "string" && request.mimeType.length <= 100 &&
+      isBinaryPayload(request.bytes) && typeof request.sha256 === "string" && /^[0-9a-f]{64}$/.test(request.sha256))
   );
 }
 
@@ -734,7 +765,13 @@ function firstInvalidBitmapField(request: Record<string, unknown> | null | undef
   if (!isId(request["sessionId"])) return "sessionId";
   if (typeof request["runId"] !== "string" || request["runId"].length === 0) return "runId";
   if (typeof request["pageKey"] !== "string" || !/^[qs]:\d{2,}$/.test(request["pageKey"])) return "pageKey";
+  if (typeof request["requestId"] !== "string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(request["requestId"])) return "requestId";
+  if (request["purpose"] !== "analysis" && request["purpose"] !== "grading") return "purpose";
+  if (request["reason"] !== "initial" && request["reason"] !== "fallback_after_cap") return "reason";
+  if (request["kind"] !== "image" && request["kind"] !== "blank") return "kind";
+  if (request["kind"] === "blank") return "blank";
   if (!isBinaryPayload(request["bytes"])) return "bytes";
+  if (typeof request["mimeType"] !== "string" || !request["mimeType"]) return "mimeType";
   if (!isPositiveInt(request["longEdgePx"], 100, 10_000)) return "longEdgePx";
   if (!isPositiveInt(request["pixelWidth"], 1, 50_000)) return "pixelWidth";
   if (!isPositiveInt(request["pixelHeight"], 1, 50_000)) return "pixelHeight";

@@ -10,12 +10,13 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { appPaths } from "../paths.js";
 import { SessionAnalysisService } from "./session-analysis.js";
 import type { PartialPageTaskDeps } from "./session-analysis.js";
-import { AnalysisManifestDoc } from "./analysis-docs.js";
+import { AnalysisManifestDoc, PageAnalysisDoc, RunStateDocToken } from "./analysis-docs.js";
+import { pageDocKey } from "./run-manifest.js";
 import { trackTempDir } from "../test-support/temp-dirs.js";
 
 const SUBJECT = "a".repeat(32);
@@ -86,6 +87,37 @@ async function recordManifest(service: SessionAnalysisService, sessionDirectory:
 }
 
 describe("staleness is computed by the product, not just a helper", () => {
+  it("ignores local blank provenance and offers rerun only for a changed real Vision hash", async () => {
+    const { sessionDirectory, service } = await openSession();
+    try {
+      await recordManifest(service, sessionDirectory);
+      const harness = await service.harnessForTest(SUBJECT, SESSION);
+      const root = await harness.root(BACKGROUND_CONTEXT);
+      const runId = "run-seeded";
+      const current = vi.fn(async () => "a".repeat(64));
+      service.setPromptHashLoader(current);
+      await harness.commit(async tx => {
+        const run = await tx.doc(RunStateDocToken, root.id);
+        run.runId = runId; run.pageKeys = ["q:01", "q:02"]; run.pagesTotal = 2; run.status = "complete";
+        const blank = await tx.doc(PageAnalysisDoc, pageDocKey(runId, "q:01"), "q:01");
+        Object.assign(blank, { runId, pageKey: "q:01", pageNumber: 1, status: "committed", producer: "local_blank", prompt: null,
+          modelId: null, providerId: null, renderSettings: null, requestSettings: null, usage: null, latencyMs: null, confidence: null, modelCalls: 0 });
+      }, BACKGROUND_CONTEXT);
+      expect(await service.state(SUBJECT, SESSION)).toMatchObject({ status: "complete", stale: false, promptChanged: false });
+      expect(current).not.toHaveBeenCalled();
+      await harness.commit(async tx => {
+        const page = await tx.doc(PageAnalysisDoc, pageDocKey(runId, "q:02"), "q:02");
+        Object.assign(page, { runId, pageKey: "q:02", pageNumber: 2, status: "committed", producer: "vision", prompt: { promptHash: "b".repeat(64), promptSource: "bundled" } });
+      }, BACKGROUND_CONTEXT);
+      expect(await service.state(SUBJECT, SESSION)).toMatchObject({ status: "complete", stale: false, promptChanged: true });
+      expect(current).toHaveBeenCalledOnce();
+      current.mockResolvedValue("b".repeat(64));
+      expect(await service.state(SUBJECT, SESSION)).toMatchObject({ stale: false, promptChanged: false });
+      expect(await service.readPage(SUBJECT, SESSION, "q:01")).toMatchObject({ producer: "local_blank", prompt: null, renderSettings: null, usage: null });
+      expect(await service.readPage(SUBJECT, SESSION, "q:02")).toMatchObject({ producer: "vision", prompt: { promptHash: "b".repeat(64) } });
+    } finally { await service.closeForDeletion(SUBJECT, SESSION); }
+  });
+
   it("a session with no run is not stale", async () => {
     const { root, service } = await openSession();
     try {

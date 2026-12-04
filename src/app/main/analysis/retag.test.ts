@@ -126,3 +126,15 @@ sections:
     expect(retagPage(before, other.schema).sectionTag).toBe("one");
   });
 });
+
+it("re-tags carried headings on consecutive local blanks without mutating evidence", () => {
+  const blank = { ...page("Bahagian A", "unspecified"), producer: "local_blank" as const,
+    pageKind: "cover_or_blank" as const, units: [], figures: [], transcript: "", confidence: null,
+    openUnitAtPageEnd: "1(a)", modelCalls: 0, prompt: null, modelId: null, providerId: null,
+    renderSettings: null, requestSettings: null, usage: null, latencyMs: null };
+  const next = { ...blank, pageKey: "s:03", pageNumber: 3 };
+  const tagged = retagPages([blank, next], schema());
+  expect(tagged).toEqual([{ ...blank, sectionTag: "A" }, { ...next, sectionTag: "A" }]);
+  expect(retagPage(tagged[0]!, schema())).toBe(tagged[0]);
+  expect(blank.sectionTag).toBe("unspecified");
+});

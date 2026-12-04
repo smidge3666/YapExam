@@ -431,6 +431,15 @@ describe("5b pinned SQLite grading lifecycle", () => {
     expect(await f.grading().state(ids.runId)).toEqual(before);
     expect(f.requests).toHaveLength(3);
   });
+  it.each(["running", "stopping", "stopped"] as const)("blocks Grade and Retry when the analysis is %s", async status => {
+    const f = await durableSetup();
+    await f.harness.commit(async tx => { (await tx.doc(AnalysisManifestDoc)).status = status; }, ctx);
+    await expect(f.grading().start(ids.runId)).rejects.toBeDefined();
+    await expect(f.grading().start(ids.runId, "1(a)")).rejects.toBeDefined();
+    expect(f.requests).toHaveLength(0);
+    expect((await f.harness.inspect(ctx)).scheduling).toBe("paused");
+    expect((await f.harness.inspect(ctx)).tasks).toHaveLength(0);
+  });
   it("joins duplicate Grade, commits each unit once, reopens paused and skips committed grades", async () => {
     const f = await durableSetup();
     const release = f.hold();
@@ -608,7 +617,7 @@ describe("5b pinned SQLite grading lifecycle", () => {
     expect(f.requests).toHaveLength(0);
     const r = request!;
     expect(r.pageKey).toBe("q:01");
-    const input = { ...r, bytes: png, pixelWidth: 1, pixelHeight: 1, senderId: 7,
+    const input = { ...r, kind: "image" as const, mimeType: "image/png", bytes: png, pixelWidth: 1, pixelHeight: 1, senderId: 7,
       sha256: createHash("sha256").update(png).digest("hex") };
     expect((await f.service().submitBitmap({ ...input, requestId: "stale" })).accepted).toBe(false);
     expect((await f.service().submitBitmap({ ...input, senderId: 8 })).accepted).toBe(false);
@@ -636,7 +645,7 @@ describe("5b pinned SQLite grading lifecycle", () => {
     const next = await f.service().grading(other.subjectId, other.sessionId).state(other.runId);
     expect(next.rows.map(r => r.state)).toEqual(["ungraded", "ungraded"]);
     expect(() => f.grading()).toThrow(E.GRADE_STALE);
-    await expect(f.service().submitBitmap({ ...request!, bytes: png, pixelWidth: 1, pixelHeight: 1,
+    await expect(f.service().submitBitmap({ ...request!, kind: "image", mimeType: "image/png", bytes: png, pixelWidth: 1, pixelHeight: 1,
       sha256: createHash("sha256").update(png).digest("hex"), senderId: 7 })).rejects.toThrow();
     await expect(readdir(f.dir)).rejects.toMatchObject({ code: "ENOENT" });
     expect(f.requests).toHaveLength(0);

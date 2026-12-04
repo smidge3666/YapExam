@@ -100,6 +100,9 @@ async function openRun(options: { readonly failing: () => Set<string> }) {
         await broker.accept({
           runId: request.runId,
           pageKey: request.pageKey,
+          requestId: request.requestId,
+          purpose: request.purpose,
+          reason: request.reason,
           bytes: PNG,
           mimeType: "image/png",
           pixelWidth: 10,

@@ -11,14 +11,18 @@
  *   on a caller's promise to behave.
  * - Size is checked against `imageBytesCap` **here** and again after the one fallback
  *   re-render; `image_too_large` is terminal (owner §15b.6).
- * - Only one page may be in flight (`concurrency: 1`, owner §4). A second request while
- *   one is pending is refused rather than queued, so "one at a time" is a property of
- *   the host and not of timing luck.
+ * - One pending analysis page per slot of the same run; grading remains exclusive.
+ *   The renderer bridge serializes the actual raster work across both slots.
  *
  * No credential, prompt or model output crosses this seam in either direction.
  */
 
+import { createHash } from "node:crypto";
+import { matchesBitmapHeader } from "./bitmap-header.js";
+import type { AnalysisEncodingProfile } from "./analysis-config.js";
+
 export type BitmapRejectionCode =
+  | "encode_format"
   | "already_committed"
   | "too_large"
   | "unknown_run"
@@ -49,8 +53,11 @@ export interface BitmapRequest {
   readonly pageNumber: number;
   readonly longEdgePx: number;
   readonly reason: "initial" | "fallback_after_cap";
-  /** Unique main-issued request identity for a committed grading page. */
-  readonly requestId?: string;
+  readonly purpose: "analysis" | "grading";
+  /** Unique main-issued correlation for this acquisition, including its fallback. */
+  readonly requestId: string;
+  readonly encoding?: Pick<AnalysisEncodingProfile, "mimeType" | "quality">;
+  readonly imageBytesCap?: number;
 }
 
 /** A validated page bitmap inside main. */
@@ -62,6 +69,15 @@ export interface PageBitmap {
   readonly pixelHeight: number;
   readonly longEdgePx: number;
 }
+
+export interface BlankBitmap {
+  readonly kind: "blank";
+  readonly pageKey: string;
+  readonly pixelWidth: number;
+  readonly pixelHeight: number;
+  readonly longEdgePx: number;
+}
+export type BitmapResult = PageBitmap | BlankBitmap;
 
 /** A pending request main is waiting on. */
 interface PendingRequest {
@@ -84,7 +100,7 @@ interface PendingRequest {
    * right page. `null` means "any sender" and is used only by local tests.
    */
   readonly senderId: number | null;
-  readonly resolve: (bitmap: PageBitmap) => void;
+  readonly resolve: (bitmap: BitmapResult) => void;
   readonly reject: (error: Error) => void;
   readonly timer: ReturnType<typeof setTimeout>;
 }
@@ -115,11 +131,7 @@ export class BitmapBroker {
    * against rather than a single moment.
    */
   #aborted: { reason: string } | null = null;
-  readonly #inFlight = new Set<string>();
-  /** Rejections recorded for a page so a retried render cannot loop on the same fault. */
-  readonly #rejections = new Map<string, BitmapRejectionCode>();
-  /** Pages analysed from their own text layer: no image may be accepted for them (§4.1). */
-
+  #generation = 0;
   constructor(private readonly options: BitmapBrokerOptions) {}
 
   /** Pages with an unresolved request. Used by the leak/cycle checks. */
@@ -127,80 +139,83 @@ export class BitmapBroker {
     return this.#pending.size;
   }
 
-  /** Pages currently being rendered (owner §4: at most one). */
+  /** Unresolved handoffs, including requests queued in the renderer. */
   get inFlightCount(): number {
-    return this.#inFlight.size;
+    return this.#pending.size;
   }
 
   /**
    * Ask for one page bitmap and wait for it.
    *
-   * Refuses rather than queues when another page is already in flight: a queue would
-   * hide the fact that concurrency is 1 by design.
+   * Refuses duplicate slots, different runs and overlap with a grading request.
    */
-  async request(request: BitmapRequest, recipient: number | null | (() => number | null) = null): Promise<PageBitmap> {
+  request(request: BitmapRequest & { purpose: "grading" }, recipient?: number | null | (() => number | null)): Promise<PageBitmap>;
+  request(request: BitmapRequest, recipient?: number | null | (() => number | null)): Promise<BitmapResult>;
+  async request(request: BitmapRequest, recipient: number | null | (() => number | null) = null): Promise<BitmapResult> {
     // A fresh request re-opens routing for this page: the previous attempt's verdict must
     // not decide what happens to a retry's image.
     // Refuse immediately if shutdown has already happened. This is the cheap check; the
     // authoritative one is repeated after the awaits below, because shutdown can begin while
     // this request is still being validated.
-    this.#assertNotAborted();
+    const generation = this.#generation;
+    this.#assertNotAborted(generation);
 
     const committed = await this.options.isCommitted(request.runId, request.pageKey);
-    if (request.requestId ? !committed : committed) {
+    if (request.purpose === "grading" ? !committed : committed) {
       throw new BitmapRejected("already_committed", "page is already committed");
     }
     // The committed/selected checks are awaited I/O: a close can land in between, so the
     // shutdown state is re-checked on the other side of each one.
-    this.#assertNotAborted();
+    this.#assertNotAborted(generation);
 
-    if (!(await (request.requestId ? this.options.isGradeSelected?.(request.runId, request.pageKey) : this.options.isSelected(request.runId, request.pageKey)))) {
+    if (!(await (request.purpose === "grading" ? this.options.isGradeSelected?.(request.runId, request.pageKey) : this.options.isSelected(request.runId, request.pageKey)))) {
       throw new BitmapRejected("page_out_of_range", "page is outside the selected range");
     }
-    this.#assertNotAborted();
+    this.#assertNotAborted(generation);
 
-    if (this.#pending.has(request.pageKey) || this.#inFlight.size > 0) {
+    const key = this.#key(request.pageKey, request.requestId);
+    if ([...this.#pending.values()].some(({ request: active }) =>
+      request.purpose === "grading" || active.purpose === "grading" || active.runId !== request.runId ||
+      active.slot === request.slot || active.pageKey === request.pageKey || active.requestId === request.requestId
+    )) {
       throw new BitmapRejected("busy", "another page bitmap is already in flight");
     }
 
-    this.#inFlight.add(request.pageKey);
-    try {
-      return await new Promise<PageBitmap>((resolve, reject) => {
-        // Final gate, synchronous with registration: after this point the entry is visible to
-        // `abortAll`, so a shutdown either saw it or will see it.
-        if (this.#aborted) {
-          this.#inFlight.delete(request.pageKey);
-          reject(new BitmapRejected("unknown_run", this.#aborted.reason));
-          return;
-        }
+    return new Promise<BitmapResult>((resolve, reject) => {
+      // Final gate, synchronous with registration: after this point the entry is visible to
+      // `abortAll`, so a shutdown either saw it or will see it.
+      this.#assertNotAborted(generation);
 
-        const senderId = typeof recipient === "function" ? recipient() : recipient;
-        if (typeof recipient === "function" && senderId === null) throw new BitmapRejected("unknown_page", "no renderer is available");
-        const timer = setTimeout(() => {
-          this.#pending.delete(request.pageKey);
-          this.#inFlight.delete(request.pageKey);
-          reject(new BitmapRejected("unknown_page", "the renderer did not supply this page in time"));
-        }, this.options.requestTimeoutMs);
+      const senderId = typeof recipient === "function" ? recipient() : recipient;
+      if (typeof recipient === "function" && senderId === null) throw new BitmapRejected("unknown_page", "no renderer is available");
+      this.#assertNotAborted(generation);
+      const timer = setTimeout(() => {
+        if (this.#pending.get(key) !== pending) return;
+        this.#pending.delete(key);
+        reject(new BitmapRejected("unknown_page", "the renderer did not supply this page in time"));
+      }, this.options.requestTimeoutMs);
 
-        this.#pending.set(request.pageKey, {
-          request,
-          expectedLongEdgePx: request.longEdgePx,
-          fallbackIssued: false,
-          resolve,
-          reject,
-          timer,
-          senderId,
-        });
-      });
-    } catch (error) {
-      this.#inFlight.delete(request.pageKey);
-      throw error;
-    }
+      const pending: PendingRequest = {
+        request,
+        expectedLongEdgePx: request.longEdgePx,
+        fallbackIssued: false,
+        resolve,
+        reject,
+        timer,
+        senderId,
+      };
+      this.#pending.set(key, pending);
+    });
   }
 
   /** Throw if the broker has been shut down. */
-  #assertNotAborted(): void {
+  #assertNotAborted(generation: number): void {
     if (this.#aborted) throw new BitmapRejected("unknown_run", this.#aborted.reason);
+    if (generation !== this.#generation) throw new BitmapRejected("unknown_run", "the bitmap request belongs to a closed run");
+  }
+
+  #key(pageKey: string, requestId: string): string {
+    return `${pageKey.startsWith("q:") ? "question" : "scheme"}:${requestId}`;
   }
 
   /**
@@ -212,33 +227,23 @@ export class BitmapBroker {
   async accept(input: {
     readonly runId: string;
     readonly pageKey: string;
-    readonly bytes: Uint8Array;
-    readonly mimeType: string;
     readonly pixelWidth: number;
     readonly pixelHeight: number;
     readonly longEdgePx: number;
     /** The renderer that supplied these bytes, when main knows it. */
     readonly senderId?: number | null;
-    readonly requestId?: string;
-  }): Promise<BitmapAcceptance> {
-    const original = this.#pending.get(input.pageKey);
-    const committed = await this.options.isCommitted(input.runId, input.pageKey);
-    if (input.requestId ? !committed : committed) {
-      return { accepted: false, code: "already_committed", message: "page commitment does not match request mode" };
-    }
-
-    // Bind the submission to the outstanding request BEFORE the payload is judged.
-    //
-    // Round 3, finding 1: the previous order settled the page on the first over-cap render,
-    // so the renderer's one fallback had no outstanding request to land on and the shipped
-    // fallback could never succeed. Everything below — size included — now applies to a
-    // request that has already been established as this run/page/sender/render phase.
-    const pending = this.#pending.get(input.pageKey);
-    if (!pending || pending !== original || pending.request.requestId !== input.requestId) {
-      const prior = this.#rejections.get(input.pageKey);
+    readonly requestId: string;
+    readonly purpose: BitmapRequest["purpose"];
+    readonly reason: BitmapRequest["reason"];
+  } & ({ readonly kind?: "image"; readonly bytes: Uint8Array; readonly mimeType: string; readonly sha256?: string } |
+    { readonly kind: "blank"; readonly bytes?: never; readonly mimeType?: never; readonly sha256?: never })): Promise<BitmapAcceptance> {
+    if (this.#aborted) return { accepted: false, code: "unknown_run", message: this.#aborted.reason };
+    const key = this.#key(input.pageKey, input.requestId);
+    const pending = this.#pending.get(key);
+    if (!pending || pending.request.pageKey !== input.pageKey || pending.request.purpose !== input.purpose) {
       return {
         accepted: false,
-        code: prior ?? "unknown_page",
+        code: "unknown_page",
         message: "no outstanding request for this page",
       };
     }
@@ -258,6 +263,19 @@ export class BitmapBroker {
         message: "this page was requested from a different renderer",
       };
     }
+    const expectedPhase = pending.fallbackIssued ? "fallback_after_cap" : pending.request.reason;
+    if (input.reason !== expectedPhase) {
+      return { accepted: false, code: "unknown_page", message: "this page was requested for a different render phase" };
+    }
+    const committed = await this.options.isCommitted(input.runId, input.pageKey);
+    // A timeout, close, failure or concurrent reply can settle/advance the entry during I/O.
+    if (this.#pending.get(key) !== pending ||
+        (pending.fallbackIssued ? "fallback_after_cap" : pending.request.reason) !== expectedPhase) {
+      return { accepted: false, code: "unknown_page", message: "the outstanding request has changed" };
+    }
+    if (input.purpose === "grading" ? !committed : committed) {
+      return { accepted: false, code: "already_committed", message: "page commitment does not match request mode" };
+    }
     // The render phase must match what main is waiting for: the initial size, or the one
     // smaller size after a non-terminal over-cap refusal. A third render cannot be smuggled in
     // by naming a different long edge.
@@ -269,7 +287,34 @@ export class BitmapBroker {
       };
     }
 
-    if (input.bytes.byteLength > this.options.imageBytesCap) {
+    const terminal = (code: BitmapRejectionCode, message: string): BitmapAcceptance => {
+      clearTimeout(pending.timer);
+      this.#pending.delete(key);
+      pending.reject(new BitmapRejected(code, message));
+      return { accepted: false, code, message };
+    };
+    if (input.kind === "blank") {
+      if (input.purpose !== "analysis" || expectedPhase !== "initial" || pending.request.reason !== "initial" ||
+          Math.max(input.pixelWidth, input.pixelHeight) !== input.longEdgePx ||
+          !Number.isSafeInteger(input.pixelWidth) || !Number.isSafeInteger(input.pixelHeight) || input.pixelWidth < 1 || input.pixelHeight < 1 ||
+          input.bytes !== undefined || input.mimeType !== undefined || input.sha256 !== undefined) {
+        return terminal("unknown_page", "blank result does not match the outstanding request");
+      }
+      clearTimeout(pending.timer);
+      this.#pending.delete(key);
+      pending.resolve({ kind: "blank", pageKey: input.pageKey, pixelWidth: input.pixelWidth, pixelHeight: input.pixelHeight, longEdgePx: input.longEdgePx });
+      return { accepted: true, pageKey: input.pageKey, bytes: 0 };
+    }
+    const encoding = pending.request.purpose === "analysis" ? pending.request.encoding : undefined;
+    if (encoding && (input.mimeType !== encoding.mimeType || !matchesBitmapHeader(input.bytes, input.mimeType, input.pixelWidth, input.pixelHeight) ||
+        Math.max(input.pixelWidth, input.pixelHeight) !== input.longEdgePx)) {
+      return terminal("encode_format", "The requested image format could not be encoded.");
+    }
+    if (encoding && createHash("sha256").update(input.bytes).digest("hex") !== input.sha256) {
+      return terminal("duplicate", "the bitmap did not match its declared digest");
+    }
+    const cap = pending.request.purpose === "analysis" ? pending.request.imageBytesCap ?? this.options.imageBytesCap : this.options.imageBytesCap;
+    if (input.bytes.byteLength > cap) {
       // The FIRST over-cap submission is not terminal: keep the same request outstanding and ask
       // for exactly one smaller render. The second is terminal.
       if (!pending.fallbackIssued) {
@@ -278,7 +323,7 @@ export class BitmapBroker {
         return {
           accepted: false,
           code: "too_large",
-          message: `page image is ${input.bytes.byteLength} B, over the ${this.options.imageBytesCap} B cap; re-rendering at ${this.options.fallbackLongEdgePx} px`,
+          message: `page image is ${input.bytes.byteLength} B, over the ${cap} B cap; re-rendering at ${this.options.fallbackLongEdgePx} px`,
           retryLongEdgePx: this.options.fallbackLongEdgePx,
         };
       }
@@ -287,17 +332,14 @@ export class BitmapBroker {
       // Round 2's review found the over-cap path leaving the page to die on a generic request
       // timeout; round 3 found the opposite error, settling too early. This is the terminal case.
       clearTimeout(pending.timer);
-      this.#pending.delete(input.pageKey);
-      this.#inFlight.delete(input.pageKey);
-      const message = `page image is ${input.bytes.byteLength} B, over the ${this.options.imageBytesCap} B cap after one re-render`;
+      this.#pending.delete(key);
+      const message = `page image is ${input.bytes.byteLength} B, over the ${cap} B cap after one re-render`;
       pending.reject(new BitmapRejected("too_large", message));
-      return this.#reject(input.pageKey, "too_large", message);
+      return { accepted: false, code: "too_large", message };
     }
 
     clearTimeout(pending.timer);
-    this.#pending.delete(input.pageKey);
-    this.#inFlight.delete(input.pageKey);
-    this.#rejections.delete(input.pageKey);
+    this.#pending.delete(key);
 
     pending.resolve({
       pageKey: input.pageKey,
@@ -332,9 +374,10 @@ export class BitmapBroker {
      * report would then settle the new request. When a caller supplies the run and render
      * phase, both must match the outstanding request or the report is ignored.
      */
-    identity: { readonly runId: string; readonly reason: string; readonly requestId?: string },
+    identity: { readonly runId: string; readonly reason: string; readonly requestId: string; readonly purpose: BitmapRequest["purpose"] },
   ): boolean {
-    const pending = this.#pending.get(pageKey);
+    const key = this.#key(pageKey, identity.requestId);
+    const pending = this.#pending.get(key);
     if (!pending) return false;
     // A failure report is bound to the asking renderer for the same reason a bitmap is.
     if (pending.senderId !== senderId) return false;
@@ -342,7 +385,8 @@ export class BitmapBroker {
     // Identity is REQUIRED (review round 5, finding 3). Missing fields used to be accepted, so a
     // report that named neither run nor phase could settle whatever request happened to be
     // outstanding for that page.
-    if (pending.request.runId !== identity.runId || pending.request.requestId !== identity.requestId) return false;
+    if (pending.request.runId !== identity.runId || pending.request.pageKey !== pageKey ||
+        pending.request.purpose !== identity.purpose) return false;
 
     // The phase must match the render main is CURRENTLY waiting for, not the phase the renderer
     // started with. After an over-cap refusal the outstanding render is the fallback, so a
@@ -351,25 +395,23 @@ export class BitmapBroker {
     const outstandingPhase = pending.fallbackIssued ? "fallback_after_cap" : pending.request.reason;
     if (identity.reason !== outstandingPhase) return false;
     clearTimeout(pending.timer);
-    this.#pending.delete(pageKey);
-    this.#inFlight.delete(pageKey);
-    this.#rejections.set(pageKey, code);
+    this.#pending.delete(key);
     pending.reject(new BitmapRejected(code, reason));
     return true;
   }
 
-  /** Abandon every pending request; used when a run stops. */
+  /** Abandon every pending request on session shutdown. */
   abortAll(reason: string): void {
     // Latch shutdown FIRST (round 7, finding 1). Clearing the map alone left the window open:
     // a request still inside its `isCommitted`/`isSelected` awaits would register afterwards and
     // wait out the request timer, because the abort had already happened.
     this.#aborted = { reason };
+    this.#generation += 1;
 
     for (const [pageKey, pending] of this.#pending) {
       clearTimeout(pending.timer);
       pending.reject(new BitmapRejected("unknown_run", reason));
       this.#pending.delete(pageKey);
-      this.#inFlight.delete(pageKey);
     }
   }
 
@@ -389,10 +431,6 @@ export class BitmapBroker {
     return this.#aborted !== null;
   }
 
-  #reject(pageKey: string, code: BitmapRejectionCode, message: string): BitmapAcceptance {
-    this.#rejections.set(pageKey, code);
-    return { accepted: false, code, message };
-  }
 }
 
 /** Thrown when a bitmap cannot be obtained. Carries a code, never a stack trace. */

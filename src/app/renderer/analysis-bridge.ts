@@ -18,10 +18,13 @@
  *    viewer, so scrolling or releasing a viewer page cannot change what the model sees.
  */
 
-import { AnalysisRasteriser, type RasterisedPage } from "./analysis-rasteriser.js";
+import { AnalysisRasteriser, type RasterResult, type RasterOptions } from "./analysis-rasteriser.js";
 import { RENDERER_ANALYSIS_CONFIG } from "./analysis-renderer-config.js";
 import { pdfUrl, type PdfDocumentSlot } from "@shared/pdf-viewer.js";
 import { pdfSlotReaders } from "./pdf/slot-readers.js";
+import type { IpcRequest } from "@shared/ipc.js";
+
+type PageRequest = IpcRequest<"analysis:requestPage">;
 
 class UnreleasedRasteriserError extends Error {}
 
@@ -46,7 +49,7 @@ export interface AnalysisBridgeOptions {
 
 /** The slice of the rasteriser the bridge uses. */
 export interface PdfPageSource {
-  renderPage(pageKey: string, pageNumber: number, longEdgePx: number): Promise<RasterisedPage>;
+  renderPage(pageKey: string, pageNumber: number, longEdgePx: number, options: RasterOptions): Promise<RasterResult>;
   dispose(): Promise<void> | void;
 }
 
@@ -55,14 +58,16 @@ export class AnalysisBridge {
   readonly #rasterisers = new Map<string, { source: Promise<PdfPageSource>; close: () => Promise<void> }>();
   readonly #openRasteriser: NonNullable<AnalysisBridgeOptions["openRasteriser"]>;
   #unsubscribe: (() => void) | null = null;
+  #generation = 0;
+  readonly #visits = new Map<string, { generation: number; blocked: boolean }>();
   /**
    * The tail of the render queue.
    *
    * Requests are **queued**, not dropped. The first version returned early when a request
    * arrived while one was rendering, which silently refused every page after the first and
    * settled them as `page_failed` — the "hidden failure" the gate forbids. Queueing keeps
-   * "one page at a time" (which is what memory and the broker both assume) without losing
-   * work.
+   * one raster at a time across both slots without losing work. Each queued closure holds
+   * only request metadata. The permit lasts through submit acknowledgement and any fallback.
    */
   #queue: Promise<void> = Promise.resolve();
   /** Renders attempted and failures reported, for the diagnostics in the report. */
@@ -76,8 +81,13 @@ export class AnalysisBridge {
   /** Start answering page requests. Returns a stop function. */
   start(): () => void {
     this.#unsubscribe?.();
+    const generation = ++this.#generation;
     this.#unsubscribe = this.#harness.onAnalysisRequestPage((request) => {
-      this.#queue = this.#queue.then(() => this.#handle(request)).catch(() => undefined);
+      const sessionKey = `${request.subjectId}/${request.sessionId}`;
+      const visit = this.#visits.get(sessionKey);
+      if (visit?.blocked) return;
+      const current = () => generation === this.#generation && this.#visits.get(sessionKey) === visit;
+      this.#queue = this.#queue.then(() => this.#handle(request, current)).catch(() => undefined);
     });
     return () => this.stop();
   }
@@ -87,108 +97,78 @@ export class AnalysisBridge {
     return this.#queue;
   }
 
+  /** Latch departure before main closes; queued/late IPC must not open a new reader. */
+  blockSession(subjectId: string, sessionId: string): void {
+    const key = `${subjectId}/${sessionId}`;
+    this.#visits.set(key, { generation: (this.#visits.get(key)?.generation ?? 0) + 1, blocked: true });
+  }
+
+  /** An explicit session visit may render again; old queued callbacks stay invalid. */
+  allowSession(subjectId: string, sessionId: string): void {
+    const key = `${subjectId}/${sessionId}`;
+    if (this.#visits.get(key)?.blocked) {
+      this.#visits.set(key, { generation: this.#visits.get(key)!.generation + 1, blocked: false });
+    }
+  }
+
   stop(): void {
+    this.#generation += 1;
     this.#unsubscribe?.();
     this.#unsubscribe = null;
     for (const reader of this.#rasterisers.values()) void reader.close().catch(() => undefined);
   }
 
-  async #handle(request: {
-    subjectId: string;
-    sessionId: string;
-    runId: string;
-    pageKey: string;
-    slot: "question" | "scheme";
-    pageNumber: number;
-    longEdgePx: number;
-    reason: "initial" | "fallback_after_cap";
-    requestId?: string;
-  }): Promise<void> {
+  async #handle(request: PageRequest, current: () => boolean): Promise<void> {
     // Runs one page at a time because the caller chains every request on `#queue`.
     // Keyed by RUN as well as slot: a new run means a possibly replaced PDF, so the document is
     // re-opened rather than reusing bytes cached under an earlier revision. The review's point
     // (round 2, finding 3) was that a session/slot cache could analyse stale bytes.
-    const longEdge = request.longEdgePx;
-
-    let page: RasterisedPage;
-    // Held outside the `try` because the fallback below renders through the SAME document.
-    let rasteriser: PdfPageSource;
+    if (!current()) return;
+    let phase = request;
     try {
       // Opening the document is INSIDE the guarded region for the same reason as the
       // measurement above: a rejected open used to escape the handler, and the queue swallows
       // that rejection, so a PDF that would not open left main on the broker's 120 s timer with
       // no report at all (a prior review found this in the request bridge; it had
       // the identical defect).
-      rasteriser = await this.#rasteriserFor(request.subjectId, request.sessionId, request.slot, request.runId);
-      page = await rasteriser.renderPage(request.pageKey, request.pageNumber, longEdge);
-      this.#stats.rendered += 1;
-    } catch (error) {
-      // A render failure is REPORTED to main rather than swallowed. Main settles the page
-      // as a visible failure, so a broken render is re-runnable instead of a silent stall.
-      this.#stats.failed += 1;
-      await this.#reportFailure(request, error instanceof Error ? error.message : "render failed");
-      return;
-    }
+      const rasteriser = await this.#rasteriserFor(request.subjectId, request.sessionId, request.slot, request.runId, current);
+      if (!current()) return;
+      let accepted = await this.#renderAndSubmit(request, rasteriser, request.longEdgePx, current);
+      if (!current()) return;
 
-    const accepted = await this.#submit(request, page);
-    if (accepted?.accepted) {
-      this.#stats.submitted += 1;
-      return;
-    }
-
-    if (accepted === null) {
-      // The IPC call itself failed (not a refusal): report it rather than leave the page to
-      // time out with no explanation.
-      this.#stats.failed += 1;
-      await this.#reportFailure(request, "the page image could not be submitted");
-      return;
-    }
-
-    // Exactly one over-cap re-render (owner §15b.6), never a loop.
-    //
-    // Round 3, finding 1: main now keeps the SAME outstanding request and tells us the size it
-    // expects (`retryLongEdgePx`). Rendering at a size main is not waiting for would be refused,
-    // so the request's own instruction is followed rather than a local guess. Main settles the
-    // page as `image_too_large` when the second submission is still over the cap.
-    if (accepted.code === "too_large" && typeof accepted.retryLongEdgePx === "number") {
-      const fallbackEdge = accepted.retryLongEdgePx;
-      // The fallback is its OWN render phase, with its own identity (review round 5, finding 3).
-      // Reporting a fallback failure as the initial phase meant main's bound check rejected the
-      // only report that could settle that render, and the page waited out the broker timer.
-      const fallbackRequest = { ...request, reason: "fallback_after_cap" };
-
-      let smaller: RasterisedPage;
-      try {
-        // A fallback RENDER failure is that render's failure: it is reported (so main settles
-        // the page now), not left to escape. Previously this throw was outside the handler and
-        // became an unhandled rejection with the page still outstanding.
-        smaller = await rasteriser.renderPage(request.pageKey, request.pageNumber, fallbackEdge);
-        this.#stats.rendered += 1;
-      } catch (error) {
-        this.#stats.failed += 1;
-        await this.#reportFailure(
-          fallbackRequest,
-          error instanceof Error ? error.message : "fallback render failed",
-        );
-        return;
+      // The first image is no longer held by this handler when the fallback starts. Main
+      // retains the outstanding request and tells us the expected size, exactly once.
+      if (accepted?.code === "too_large" && typeof accepted.retryLongEdgePx === "number") {
+        phase = { ...request, reason: "fallback_after_cap" };
+        accepted = await this.#renderAndSubmit(phase, rasteriser, accepted.retryLongEdgePx, current);
       }
-
-      const second = await this.#submit(fallbackRequest, smaller);
-      // `retryLongEdgePx` is what main expects next, so the submitted long edge must match it.
-      if (second?.accepted) {
+      if (!current()) return;
+      if (accepted?.accepted) {
         this.#stats.submitted += 1;
-        return;
+      } else {
+        throw new Error(accepted ? `page image refused: ${accepted.code}` : "the page image could not be submitted");
       }
+    } catch (error) {
+      if (!current()) return;
       this.#stats.failed += 1;
-      // Reported as the FALLBACK's failure, which is the render main is now waiting on.
-      await this.#reportFailure(fallbackRequest, `page image refused: ${second?.code ?? "unknown"}`);
-      return;
+      await this.#reportFailure(phase, error instanceof Error ? error.message : "render failed");
     }
+  }
 
-    // The final refusal (usually `image_too_large`) is reported so main can settle it now
-    // instead of waiting out the broker's request timer.
-    this.#stats.failed += 1;
-    await this.#reportFailure(request, `page image refused: ${accepted.code}`);
+  /** Keep the temporary bitmap in one attempt's scope, through submit acknowledgement. */
+  async #renderAndSubmit(
+    request: PageRequest,
+    rasteriser: PdfPageSource,
+    edge: number,
+    current: () => boolean,
+  ) {
+    const page = await rasteriser.renderPage(request.pageKey, request.pageNumber, edge, {
+      encoding: request.purpose === "analysis" ? request.encoding : undefined,
+      detectBlank: request.purpose === "analysis" && request.reason === "initial",
+    });
+    this.#stats.rendered += 1;
+    if (!current()) return null;
+    return this.#submit(request, page);
   }
 
   /** Diagnostics for the gate report: what the bridge actually did. */
@@ -207,14 +187,7 @@ export class AnalysisBridge {
    * vocabulary to main; no new channel and no free text from the provider.
    */
   async #reportFailure(
-    request: {
-      pageKey: string;
-      subjectId: string;
-      sessionId: string;
-      runId: string;
-      reason: string;
-      requestId?: string;
-    },
+    request: PageRequest,
     message: string,
   ): Promise<void> {
     // The page key is part of the message because `PdfRendererLog` is the existing validated
@@ -226,13 +199,20 @@ export class AnalysisBridge {
     await this.#harness["renderer:log"]({
       documentKey: `${request.subjectId}/${request.sessionId}/analysis`,
       kind: "page_render_failure",
-      message: `${request.pageKey} run=${request.runId}${request.requestId ? " request=" + request.requestId : ""} phase=${request.reason}: ${message}`,
+      message: `${request.pageKey} run=${request.runId} request=${request.requestId} phase=${request.reason}: ${message}`,
+      bitmap: {
+        pageKey: request.pageKey,
+        runId: request.runId,
+        requestId: request.requestId,
+        purpose: request.purpose,
+        reason: request.reason,
+      },
     });
   }
 
   async #submit(
-    request: { subjectId: string; sessionId: string; runId: string; pageKey: string; reason: string; requestId?: string },
-    page: RasterisedPage,
+    request: PageRequest,
+    page: RasterResult,
   ): Promise<{ accepted: boolean; code?: string; retryLongEdgePx?: number } | null> {
     const result = await this.#harness["analysis:submitBitmap"]({
       subjectId: request.subjectId,
@@ -241,12 +221,18 @@ export class AnalysisBridge {
       pageKey: request.pageKey,
       // Exactly the page's bytes, as an ArrayBuffer: structured-cloned, never a view of a
       // shared buffer and never a filesystem path.
-      bytes: copyToArrayBuffer(page.bytes),
+      ...(page.kind === "blank" ? { kind: "blank" as const } : {
+        kind: "image" as const,
+        bytes: copyToArrayBuffer(page.bytes),
+        mimeType: page.mimeType,
+        sha256: page.sha256,
+      }),
       longEdgePx: page.longEdgePx,
       pixelWidth: page.pixelWidth,
       pixelHeight: page.pixelHeight,
-      sha256: page.sha256,
-      ...(request.requestId ? { requestId: request.requestId } : {}),
+      requestId: request.requestId,
+      purpose: request.purpose,
+      reason: request.reason,
     });
 
     if (!result.ok) return null;
@@ -258,6 +244,7 @@ export class AnalysisBridge {
     sessionId: string,
     slot: PdfDocumentSlot,
     runId: string,
+    current: () => boolean,
   ): Promise<PdfPageSource> {
     // Keyed by run + slot. Starting a new run must re-open the PDF, because a replaced file
     // shares the session/slot address but not its bytes (review round 2, finding 3).
@@ -265,11 +252,16 @@ export class AnalysisBridge {
     if (pdfSlotReaders.isBlocked(slotKey)) throw new Error("PDF slot is closing");
     const key = `${slotKey}/${runId}`;
     const existing = this.#rasterisers.get(key);
-    if (existing) return existing.source;
+    if (existing) {
+      const source = await existing.source;
+      if (pdfSlotReaders.isBlocked(slotKey) || this.#rasterisers.get(key) !== existing) throw new Error("PDF slot is closing");
+      return source;
+    }
 
     for (const [existingKey, reader] of this.#rasterisers) {
       if (existingKey.startsWith(`${slotKey}/`)) await reader.close();
     }
+    if (!current()) throw new Error("analysis bridge is closed");
 
     // Register before opening, so Remove must join an in-flight open as well as
     // cached documents. A failed PDF.js teardown stays registered and refuses unlink.
@@ -288,7 +280,9 @@ export class AnalysisBridge {
     const source = Promise.resolve().then(() => this.#openRasteriser({ subjectId, sessionId, slot, runId }));
     this.#rasterisers.set(key, { source, close });
     try {
-      return await source;
+      const reader = await source;
+      if (pdfSlotReaders.isBlocked(slotKey) || this.#rasterisers.get(key)?.source !== source) throw new Error("PDF slot is closing");
+      return reader;
     } catch (error) {
       await close();
       throw error;

@@ -19,6 +19,10 @@ Completion is not a claim that every historical acceptance target passed.
 | [Manual answer-scheme repair plan](manual-scheme-repair-plan.md) | First-release implementation and acceptance: question menu, continuous selection, editable preview and reversible correction |
 | [Question-paper mark fallback plan](question-mark-fallback-plan.md) | Approved implementation and acceptance: recover missing maxima and enforce printed Roman-part allocations within one answer box |
 | [Schema editor](schema-editor-plan.md) | Implemented settings and source-preserving notebook editor; acceptance record |
+| [Two-lane analysis plan](../two-lane-analysis-plan.md) | Owner-approved two-slot Vision scheduling, bounded rasterization and recovery verification |
+| [Two-lane verification](two-lane-analysis-verification.md) | Offline timing, recovery and departure results for spec v5.46 |
+| [Rasterizer upload plan](../rasterizer-upload-plan.md) | Exact-white local analysis and isolated WebP trial; paid gate separate |
+| [Rasterizer upload verification](rasterizer-upload-verification.md) | Offline local blank, WebP benchmark and departure evidence for v5.47 |
 
 ## 2. Historical evidence and decisions
 

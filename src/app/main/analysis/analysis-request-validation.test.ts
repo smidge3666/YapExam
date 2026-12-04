@@ -62,6 +62,8 @@ describe("analysis:submitBitmap validation", () => {
     sessionId: SESSION,
     runId: "run-1",
     pageKey: "q:07",
+    requestId: "00000000-0000-4000-8000-000000000001", purpose: "analysis", reason: "initial",
+    kind: "image", mimeType: "image/png",
     bytes: new ArrayBuffer(8),
     longEdgePx: 1600,
     pixelWidth: 1064,
@@ -71,6 +73,19 @@ describe("analysis:submitBitmap validation", () => {
 
   it("accepts a well-formed submission", () => {
     expect(isValidBitmapRequest(validBitmap)).toBe(true);
+  });
+
+  it("accepts only a byte-free initial analysis blank and a declared image MIME", () => {
+    const { bytes, sha256, mimeType, ...identity } = validBitmap;
+    const blank = { ...identity, kind: "blank" };
+    expect(isValidBitmapRequest(blank)).toBe(true);
+    expect(isValidBitmapRequest({ ...blank, bytes })).toBe(false);
+    expect(isValidBitmapRequest({ ...blank, sha256 })).toBe(false);
+    expect(isValidBitmapRequest({ ...blank, mimeType })).toBe(false);
+    expect(isValidBitmapRequest({ ...blank, purpose: "grading" })).toBe(false);
+    expect(isValidBitmapRequest({ ...blank, reason: "fallback_after_cap" })).toBe(false);
+    expect(isValidBitmapRequest({ ...validBitmap, mimeType: "image/webp" })).toBe(true);
+    expect(isValidBitmapRequest({ ...validBitmap, mimeType: undefined })).toBe(false);
   });
 
   it("rejects a page key that is not a slot-page address", () => {

@@ -1,12 +1,14 @@
 // Built Electron acceptance for manual scheme repair; run on an isolated display.
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { inflateSync } from "node:zlib";
 import { seedVoicePaper } from "./smoke.mjs";
-import { connectTestPage, eventually, freePort, openSessionByName, withTestElectron } from "./test-electron.mjs";
+import { connectTestPage, eventually, freePort, openSessionByName, sessionDescriptors, withTestElectron } from "./test-electron.mjs";
 
 const run = { subjectId: "5".repeat(32), sessionId: "a".repeat(32), runId: "offline-scheme" };
 const name = "Offline scheme repair";
@@ -30,6 +32,7 @@ const questionUnits = () => ids.map((id, i) => ({ ...base(id), questionText: que
 const address = unitId => ({ ...run, unitId });
 const source = { subjectId: run.subjectId, sessionId: run.sessionId };
 const checks = [];
+const departureOnly = process.argv.includes("--departure");
 function check(label, result = true) {
   assert.ok(result, label);
   checks.push(label);
@@ -78,14 +81,14 @@ function pdf(pages) {
     "trailer\n<< /Size " + (objects.length + 1) + " /Root 1 0 R >>\nstartxref\n" + Buffer.byteLength(result) + "\n%%EOF\n");
 }
 
-async function seed(profile) {
+async function seed(profile, paperRun = run, paperName = name) {
   const question = pdf([{ color: "1 1 1", lines: ids.map((id, i) => [690 - i * 128, id + " " + questions[i]]) }]);
   const scheme = pdf([
     { color: "1 .8 .8", lines: [[690, "3(a) oxygen"], [560, "3(b) chlorophyll"], [60, "3(c) water"]] },
     { color: ".8 .8 1", lines: [[780, "3(c) light"], [750, "Total 2 marks"]] },
   ]);
   const page = (slot, units) => ({ ...visionPage(slot, units), sectionTag: "B" });
-  const dir = await seedVoicePaper(profile, address(ids[0]), question, name, true, { schemeBytes: scheme, fixturePages: {
+  const dir = await seedVoicePaper(profile, { ...paperRun, unitId: ids[0] }, question, paperName, true, { schemeBytes: scheme, fixturePages: {
     "q:01": page("question", questionUnits()),
     "s:01": page("scheme", ids.slice(0, 2).map((id, i) => ({ ...base(id), ...automatic[i] }))),
     "s:02": page("scheme", []),
@@ -98,7 +101,7 @@ async function seed(profile) {
 }
 
 async function withProvider(test) {
-  const loop = { reads: [], pages: [], grades: [], errors: [], other: [], discovery: 0, next: null, fail: false, rerun: false };
+  const loop = { reads: [], pages: [], grades: [], errors: [], other: [], discovery: 0, next: null, fail: false, rerun: false, holdRead: false, heldRead: null };
   const server = createServer(async (req, res) => {
     try {
       if (req.url === "/v1/models" && req.method === "GET") {
@@ -112,7 +115,7 @@ async function withProvider(test) {
       for await (const chunk of req) raw += chunk;
       const request = JSON.parse(raw);
       const user = request.messages.find(m => m.role === "user").content;
-      let reply;
+      let reply, manual = false;
       assert.equal(req.headers.authorization, "Bearer offline-scheme-fixture");
       if (request.model === "offline-vision") {
         const images = user.filter(part => part.type === "image_url").map(part => part.image_url.url);
@@ -129,6 +132,7 @@ async function withProvider(test) {
             : metadata.pageNumber === 1 ? visionPage("scheme", ids.slice(0, 2).map((id, i) => ({ ...base(id), ...automatic[i] })))
             : visionPage("scheme", [{ ...base(ids[2]), ...fallbackRepair }]);
         } else {
+        manual = true;
         loop.reads.push({ images, text });
         assert.equal(metadata.slot, "scheme");
         assert.equal(metadata.questionText, questions[ids.indexOf(metadata.unitId)]);
@@ -162,10 +166,22 @@ async function withProvider(test) {
           awardedMarks: criteria.reduce((n, c) => n + c.points, 0), confidence: .8 };
       }
       const prefix = { id: "repair-offline", object: "chat.completion.chunk", created: 1, model: request.model };
-      res.writeHead(200, { "content-type": "text/event-stream" });
-      res.write("data: " + JSON.stringify({ ...prefix, choices: [{ index: 0, delta: { role: "assistant", content: JSON.stringify(reply) }, finish_reason: null }] }) + "\n\n");
-      res.write("data: " + JSON.stringify({ ...prefix, choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 80, completion_tokens: 20 } }) + "\n\n");
-      res.end("data: [DONE]\n\n");
+      const respond = () => {
+        if (res.destroyed || res.writableEnded) return false;
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.write("data: " + JSON.stringify({ ...prefix, choices: [{ index: 0, delta: { role: "assistant", content: JSON.stringify(reply) }, finish_reason: null }] }) + "\n\n");
+        res.write("data: " + JSON.stringify({ ...prefix, choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 80, completion_tokens: 20 } }) + "\n\n");
+        res.end("data: [DONE]\n\n");
+        return true;
+      };
+      if (manual && loop.holdRead) {
+        const held = { respond, disconnected: false };
+        assert.equal(loop.heldRead, null, "only one manual Read can be admitted");
+        loop.heldRead = held;
+        res.on("close", () => { held.disconnected = !res.writableEnded; });
+        return;
+      }
+      respond();
     } catch (error) {
       loop.errors.push(error.message);
       if (!res.headersSent) res.writeHead(500).end();
@@ -179,7 +195,16 @@ async function withProvider(test) {
 }
 
 async function main(profile, launch, stop, loop) {
-  await seed(profile);
+  const scenarios = departureOnly ? ["Close", "Switch", "Delete"].flatMap(action => ["read", "open", "render"].map(cut => ({
+    action, cut, name: `${action} repair ${cut}`, run: { ...run, sessionId: createHash("md5").update(`${action}/${cut}`).digest("hex"), runId: `repair-${action}-${cut}` },
+  }))) : [];
+  const originalFolder = await seed(profile);
+  if (departureOnly) {
+    for (const scenario of scenarios) scenario.folder = await seed(profile, scenario.run, scenario.name);
+    const subjectPath = join(profile, "subjects", run.subjectId, "subject.json");
+    const subject = JSON.parse(await readFile(subjectPath, "utf8"));
+    await writeFile(subjectPath, JSON.stringify({ ...subject, sessionCount: scenarios.length + 1 }));
+  }
   const entry = join(dirname(profile), "repair-main.mjs");
   await writeFile(entry, [
     "import { app, session } from 'electron';",
@@ -196,7 +221,7 @@ async function main(profile, launch, stop, loop) {
     "void app.whenReady().then(() => session.defaultSession.webRequest.onBeforeRequest(({ url }, callback) => callback({ cancel: /^(https?|wss?):/.test(url) })));",
     "await import(" + JSON.stringify(new URL("../out/main/index.mjs", import.meta.url).href) + ");",
   ].join("\n"));
-  let electron, page;
+  let electron, page, activePort;
   const runtimeErrors = [];
   const ev = expression => page.evaluate(expression);
   const poll = (expression, label) => eventually(() => ev("Boolean(" + expression + ")"), label, 15000);
@@ -217,6 +242,7 @@ async function main(profile, launch, stop, loop) {
     "));if(!b)return false;b.click();return true})()"), "click " + label);
   const boot = async () => {
     const port = await freePort();
+    activePort = port;
     electron = launch(port, ["ignore", "ignore", "pipe"], entry, ["--password-store=basic"]);
     let startup = "";
     electron.stderr.on("data", data => startup = (startup + data).slice(-2000));
@@ -255,7 +281,12 @@ async function main(profile, launch, stop, loop) {
   const questionScroll = "document.querySelectorAll('.pdf-scroll')[0]";
   const drag = async multi => {
     await button("Select area");
-    await poll(schemeScroll + "?.querySelectorAll('.pdf-page').length === 2 && " + schemeScroll + ".classList.contains('scheme-selecting')", "scheme page geometry and selection ready");
+    try {
+      await poll(schemeScroll + "?.querySelectorAll('.pdf-page').length === 2 && " + schemeScroll + ".classList.contains('scheme-selecting')", "scheme page geometry and selection ready");
+    } catch (error) {
+      console.error("Selection diagnostic:", await ev(`({panel: document.querySelector('.scheme-repair')?.innerText, scrolls: [...document.querySelectorAll('.pdf-scroll')].map(s=>({classes:s.className,pages:s.querySelectorAll('.pdf-page').length,children:s.childElementCount})), errors: [...document.querySelectorAll('[role=alert]')].map(e=>e.innerText)})`));
+      throw error;
+    }
     const first = await ev("(() => {const s=" + schemeScroll + ";const p=s.querySelector('.pdf-page[data-page=\"1\"]');s.scrollTop=" +
       (multi ? "p.offsetTop+p.offsetHeight-s.clientHeight+30" : "0") +
       ";return true})()");
@@ -319,6 +350,176 @@ async function main(profile, launch, stop, loop) {
     }, "expected current grades", 15000);
     return loop.grades.slice(before[1]);
   };
+
+  // The gate uses the actual pinned PDF.js protocol, not a replacement reader. The visible
+  // scheme viewer is already open before installing it. GetDocRequest identifies the new
+  // preview document worker; for the render cut, intercept only detached PNG crop canvases.
+  // The worker's native terminate call is recorded and must precede navigation/unlink.
+  const gatePreview = cut => ev(`(() => {
+    const post = Worker.prototype.postMessage, terminate = Worker.prototype.terminate;
+    const toBlob = HTMLCanvasElement.prototype.toBlob;
+    const gate = window.repairGate = { worker: null, captured: false, terminated: false, released: false, callback: null, workerRequests: 0, latePreview: false, departedBeforeTerminate: false };
+    Worker.prototype.postMessage = function(message, ...args) {
+      if (message?.action === 'GetDocRequest') {
+        gate.workerRequests++;
+        if (!gate.worker) {
+          gate.worker = this;
+          if (${JSON.stringify(cut)} === 'open') {
+            gate.captured = true;
+            gate.callback = () => post.call(this, message, ...args);
+            return;
+          }
+        }
+      }
+      return post.call(this, message, ...args);
+    };
+    Worker.prototype.terminate = function(...args) {
+      const result = terminate.apply(this, args);
+      if (this === gate.worker) gate.terminated = true;
+      return result;
+    };
+    HTMLCanvasElement.prototype.toBlob = function(callback, ...args) {
+      if (${JSON.stringify(cut)} !== 'render' || !gate.worker || this.isConnected || gate.captured) return toBlob.call(this, callback, ...args);
+      return toBlob.call(this, blob => {
+        gate.captured = true;
+        gate.callback = () => callback(blob);
+      }, ...args);
+    };
+    const originalTitle = document.querySelector('.page-bar h1')?.textContent;
+    gate.observer = new MutationObserver(() => {
+      if (document.querySelector('.scheme-edit-preview')) gate.latePreview = true;
+      if (document.querySelector('.page-bar h1')?.textContent !== originalTitle && !gate.terminated) gate.departedBeforeTerminate = true;
+    });
+    gate.observer.observe(document.body, { subtree: true, childList: true, attributes: true });
+    gate.release = () => {
+      gate.released = true;
+      gate.callback?.();
+      gate.callback = null;
+      Worker.prototype.postMessage = post;
+      HTMLCanvasElement.prototype.toBlob = toBlob;
+    };
+    gate.cleanup = () => {
+      Worker.prototype.postMessage = post;
+      Worker.prototype.terminate = terminate;
+      HTMLCanvasElement.prototype.toBlob = toBlob;
+      gate.observer.disconnect();
+    };
+  })()`);
+
+  const repairDocs = folder => {
+    const db = new DatabaseSync(join(folder, "analysis-v5.sqlite"), { readOnly: true });
+    try {
+      db.exec("PRAGMA busy_timeout = 1000");
+      return db.prepare(`SELECT r.content FROM document_revisions r JOIN documents d ON d.id=r.document_id
+        WHERE d.kind='"spm.analysis.manualScheme"' ORDER BY r.seq`).all().map(row => JSON.parse(String(row.content)));
+    } finally { db.close(); }
+  };
+  const present = path => access(path).then(() => true, error => { if (error.code === "ENOENT") return false; throw error; });
+  const pdfHashes = async folder => Promise.all(["question.pdf", "scheme.pdf"].map(async file => createHash("sha256").update(await readFile(join(folder, file))).digest("hex")));
+  const workers = async () => (await (await fetch(`http://127.0.0.1:${activePort}/json/list`)).json()).filter(target => target.type === "worker").length;
+  const openNamed = async title => {
+    await ev("document.querySelector('button[title=\"Show sidebar\"]')?.click()");
+    assert.ok((await ev(openSessionByName(title))).clicked);
+    await poll(`document.querySelector('.page-bar h1')?.textContent === ${JSON.stringify(title)} && document.querySelectorAll('.pdf-overlay-box').length === 3`, `open ${title}`);
+  };
+
+  async function verifyDepartures() {
+    assert.equal(process.platform, "linux", "descriptor proof requires Linux /proc");
+    const originalHashes = await pdfHashes(originalFolder);
+    const mainLog = join(profile, "logs", "main.log");
+    for (const scenario of scenarios) {
+      const { action, cut, name: title, run: paper, folder } = scenario;
+      const paperIds = { subjectId: paper.subjectId, sessionId: paper.sessionId };
+      const target = { ...paper, unitId: ids[1] };
+      const readUnit = () => value("analysis:unit", { ...paperIds, unitId: ids[1] });
+      const before = counts();
+      await openNamed(title);
+      const analysis = await value("analysis:state", paperIds);
+      assert.equal(analysis.status, "complete");
+      assert.equal(analysis.runId, paper.runId);
+      const baseline = await readUnit();
+      const oldDocs = repairDocs(folder);
+      assert.equal(baseline.manualScheme, undefined);
+      assert.deepEqual(await pdfHashes(folder), originalHashes);
+      await enter(ids[1]);
+      await poll("document.querySelectorAll('.pdf-scroll')[1]?.querySelectorAll('.pdf-page').length === 2 && document.querySelectorAll('.pdf-scroll')[1]?.querySelector('canvas')", "visible scheme settled");
+      const baselineWorkers = await workers();
+      if (cut !== "read") await gatePreview(cut);
+      await drag(false);
+      if (cut === "read") {
+        // A real UI request, valid region and finalized source; leave the HTTP response open.
+        loop.next = { unitId: ids[1], ...repaired };
+        loop.holdRead = true;
+        await button("Read selected area");
+        await eventually(() => loop.heldRead && loop.reads.length === before[0] + 1, `${title} provider receipt`);
+        assert.equal(loop.heldRead.disconnected, false);
+      } else {
+        await poll("window.repairGate.captured", `${title} preview-reader gate captured`);
+        assert.equal(await ev("window.repairGate.workerRequests"), 1, "one separate preview document opened");
+        assert.equal(await ev("window.repairGate.terminated"), false);
+        assert.ok(await workers() > baselineWorkers, "preview reader owns an additional worker");
+        assert.deepEqual(counts(), before, "preview rendering sends nothing");
+      }
+      const descriptorsBefore = await sessionDescriptors(electron.pid, folder);
+      assert.ok(descriptorsBefore.some(entry => entry.target.endsWith("analysis-v5.sqlite")), "old SQLite handle is live before departure");
+      const offset = (await readFile(mainLog, "utf8")).length;
+      if (action === "Switch") {
+        await ev("document.querySelector('button[title=\"Show sidebar\"]')?.click()");
+        assert.ok((await ev(openSessionByName(name))).clicked);
+      } else await button(action === "Delete" ? "Delete session" : "Close", ".page-bar");
+
+      if (cut === "read") {
+        await eventually(() => loop.heldRead.disconnected, `${title} aborts held manual Read without provider reply`, 8000);
+        // Only after the endpoint witnesses cancellation do we try the withheld response.
+        assert.equal(loop.heldRead.respond(), false, "late response has no live socket");
+        loop.heldRead = null;
+        loop.holdRead = false;
+      } else {
+        await eventually(async () => (await readFile(mainLog, "utf8")).slice(offset).includes('"scope":"analysis.harness.close"'), `${title} main close acknowledged`, 8000);
+        await poll("[...document.querySelectorAll('.page-bar button')].some(b=>b.textContent.trim()==='Close' && b.disabled)", `${title} renderer departure in progress`);
+        assert.equal(await ev("document.querySelector('.page-bar h1')?.textContent"), title, "cannot navigate before preview reader releases");
+        assert.equal(await present(folder), true, "cannot unlink before preview reader releases");
+        assert.equal(await ev("window.repairGate.terminated"), false, "actual preview worker is still held");
+        await ev("window.repairGate.release()");
+      }
+
+      if (action === "Switch") await poll(`document.querySelector('.page-bar h1')?.textContent === ${JSON.stringify(name)}`, `${title} switched`);
+      else await poll("!document.querySelector('.question-paper-page')", `${title} departed`);
+      if (action === "Delete") assert.equal(await present(folder), false, "delete unlinked the old session");
+      else assert.equal(await present(folder), true);
+      if (cut !== "read") {
+        const gate = await ev("(({terminated, released, departedBeforeTerminate, latePreview}) => ({terminated, released, departedBeforeTerminate, latePreview}))(window.repairGate)");
+        assert.deepEqual(gate, { terminated: true, released: true, departedBeforeTerminate: false, latePreview: false });
+        await ev("window.repairGate.cleanup(); delete window.repairGate");
+      }
+      assert.equal(await ev("!!document.querySelector('.scheme-edit-preview')"), false, "no late preview on departed screen");
+      await eventually(async () => (await sessionDescriptors(electron.pid, folder)).length === 0, `${title} releases all old descriptors`);
+      if (action === "Switch") await close();
+      await eventually(async () => (await workers()) === 0, `${title} releases PDF workers`);
+      assert.deepEqual(await pdfHashes(originalFolder), originalHashes, "untouched source copies survived");
+      assert.deepEqual(counts(), [before[0] + (cut === "read" ? 1 : 0), before[1], before[2]], "no late provider or grading requests");
+      if (action !== "Delete") {
+        assert.deepEqual(repairDocs(folder), oldDocs, "no repair document changes after departure");
+        await openNamed(title);
+        assert.deepEqual(await readUnit(), baseline, "reopen retained automatic scheme");
+        await enter(ids[1]);
+        assert.equal(await ev("!!document.querySelector('.scheme-edit-preview')"), false, "canceled preview not restored");
+        // A made-up/stale token cannot resurrect the canceled preview after the new visit.
+        const stale = await ev(`window.harness['schemeRepair:apply'](${JSON.stringify({ ...target, previewId: "stale-departed-preview", content: repaired })})`);
+        assert.equal(stale.ok, false);
+        assert.deepEqual(repairDocs(folder), oldDocs);
+        await button("Delete session", ".page-bar");
+        await poll("!document.querySelector('.question-paper-page')", `${title} delete after reopen`);
+        assert.equal(await present(folder), false);
+        await eventually(async () => (await sessionDescriptors(electron.pid, folder)).length === 0 && await workers() === 0, `${title} repeat deletion quiescence`);
+      }
+      check(`${title}: no late preview/write; cancellation, worker termination and descriptors verified`);
+    }
+    assert.deepEqual(counts(), [3, 0, 0]);
+    assert.deepEqual(loop.errors, []);
+    assert.deepEqual(loop.other, []);
+    assert.deepEqual(runtimeErrors, []);
+  }
   try {
     await boot();
     const provider = await value("provider:save", { id: null, label: "Offline repair", baseUrl: "http://127.0.0.1:" + loop.port + "/v1",
@@ -331,6 +532,7 @@ async function main(profile, launch, stop, loop) {
     await stop(electron);
     electron = null;
     await boot();
+    if (departureOnly) { await verifyDepartures(); return; }
     await open();
     const original = await Promise.all(ids.map(unit));
     const before = counts();
@@ -464,7 +666,7 @@ async function main(profile, launch, stop, loop) {
       if (result.runId === run.runId || result.status !== "complete") return false;
       freshRun = result.runId; return true;
     }, "fresh run completes", 30000);
-    assert.deepEqual(loop.pages, [["question", 1], ["scheme", 1], ["scheme", 2]]);
+    assert.deepEqual([...loop.pages].sort((a,b) => a[0].localeCompare(b[0]) || a[1]-b[1]), [["question", 1], ["scheme", 1], ["scheme", 2]]);
     assert.deepEqual((await value("grading:state", { ...run, runId: freshRun })).rows, []);
     assert.equal((await unit(ids[2])).manualScheme, undefined);
     check("confirmed fresh analysis uses exactly three ordinary page calls with no copied repairs or grades");

@@ -20,7 +20,7 @@
  */
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { AnalysisEstimate } from "@shared/analysis.js";
+import type { ActivePageKeys, AnalysisEstimate, RemainingPages, AnalysisEta, SettledPage, SlowPageKeys } from "@shared/analysis.js";
 import type { PairingStatus } from "@shared/pairing.js";
 import type { IpcRequest, IpcResponse } from "@shared/ipc.js";
 import type { GradableUnit } from "@shared/gradable-unit.js";
@@ -38,6 +38,11 @@ export interface RunProgressView {
   readonly pagesFailed: number;
   readonly modelCalls: number;
   readonly currentPageKey: string | null;
+  readonly currentPageKeys: ActivePageKeys;
+  readonly remainingPages: RemainingPages;
+  readonly eta: AnalysisEta | null;
+  readonly settledPage: SettledPage | null;
+  readonly slowPages: SlowPageKeys;
   readonly pairing: PairingStatus;
   readonly pairingCoverage: string;
   readonly pairingReasons: readonly string[];
@@ -75,6 +80,7 @@ const EMPTY: AnalysisStateView = {
   modelCalls: 0,
   stale: false,
   staleReasons: [],
+  promptChanged: false,
   failedPages: [],
 };
 
@@ -236,12 +242,18 @@ export function useSessionAnalysis(
           pagesFailed: event.pagesFailed,
           modelCalls: event.modelCalls,
           currentPageKey: event.currentPageKey,
+          currentPageKeys: event.currentPageKeys,
+          remainingPages: event.remainingPages,
+          eta: event.eta,
+          settledPage: event.settledPage,
+          slowPages: event.slowPages,
           pairing: event.pairing,
           pairingCoverage: event.pairingCoverage,
           pairingReasons: event.pairingReasons,
         });
-        // A page settlement or terminal status can change the available fragments.
-        if ((event.status !== "running" && event.status !== "stopping") || event.currentPageKey === null) void refresh();
+        // Only finalization publishes a full paired projection. Scheme settlements do not
+        // trigger units reads while the run is active.
+        if ((event.status !== "running" && event.status !== "stopping") || displayedRun.current === null) void refresh();
       },
     );
     return unsubscribe;

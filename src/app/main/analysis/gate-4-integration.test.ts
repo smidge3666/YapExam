@@ -33,6 +33,11 @@ import { dirname } from "node:path";
 import { SessionStore } from "../session-store.js";
 import { SubjectStore } from "../subject-store.js";
 
+// The IPC handler broadcasts progress through Electron; this suite runs in Node.
+vi.mock("electron", () => ({
+  BrowserWindow: { getAllWindows: () => [], getFocusedWindow: () => null },
+}));
+
 /** The real stores, over a session directory the test seeded itself. */
 async function openStore(paths: ReturnType<typeof appPaths>): Promise<SessionStore> {
   const subjects = new SubjectStore(paths);
@@ -295,6 +300,23 @@ describe("Gate 5 — recovered idle state is resumable without changing durable 
     } finally { await f.service.close(SUBJECT, SESSION); await endpoint.close(); }
   });
 
+  it("latches Stop during Start preflight before either lane can admit a page", async () => {
+    const endpoint = await startCountingEndpoint();
+    const f = await openSession(2);
+    try {
+      const ipc = installHandlers(f.service, f.paths, endpoint);
+      let requested = 0;
+      f.service.setPageRequester(() => { requested++; return 1; });
+      const start = ipc.invoke("analysis:start", { subjectId: SUBJECT, sessionId: SESSION, questionPageRange: null, schemePageRange: null, questionPageCount: 2, schemePageCount: 2 });
+      expect(await ipc.invoke("analysis:stop", { subjectId: SUBJECT, sessionId: SESSION })).toMatchObject({ stopping: true });
+      await start;
+      await f.service.runnerForTest(SUBJECT, SESSION)?.waitForIdle();
+      expect(await ipc.invoke("analysis:state", { subjectId: SUBJECT, sessionId: SESSION })).toMatchObject({ status: "stopped", pagesDone: 0, pagesTotal: 4 });
+      expect(requested).toBe(0);
+      expect(endpoint.calls).toHaveLength(0);
+    } finally { await f.service.close(SUBJECT, SESSION); await endpoint.close(); }
+  });
+
   it.each(["active", "idle"] as const)("re-reads if an %s run completes during a state read, including an idle-to-idle admission cycle", async (initial) => {
     const f = await openSession(1);
     let taskEntered!: () => void, taskRelease!: () => void;
@@ -373,7 +395,7 @@ describe("Gate 5 — recovered idle state is resumable without changing durable 
       await ready;
       expect(await f.service.state(SUBJECT, SESSION)).toMatchObject({ status: "running", runId: RUN });
       f.service.stop(SUBJECT, SESSION);
-      expect(await f.service.state(SUBJECT, SESSION)).toMatchObject({ status: "running", runId: RUN });
+      expect(await f.service.state(SUBJECT, SESSION)).toMatchObject({ status: "stopping", runId: RUN });
     } finally { release(); await f.service.close(SUBJECT, SESSION); await running; }
   });
 });

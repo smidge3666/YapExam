@@ -87,3 +87,37 @@ describe("scoped printed maximum", () => {
     expect(joined([q(), first, next]).marks).toMatchObject({ maximum: 4, source: "children" });
   });
 });
+
+describe("local blank chains preserve only adjacent scoped evidence", () => {
+  function blank(slot: PaperSlot, n: number, producer: PageAnalysis["producer"] = "local_blank"): PageAnalysis {
+    return { ...page(slot, n, {}), producer, units: [], figures: [], transcript: "", pageKind: "cover_or_blank",
+      openUnitAtPageEnd: unitId, modelCalls: 0, prompt: null, modelId: null, providerId: null, confidence: null,
+      renderSettings: null, requestSettings: null, usage: null, latencyMs: null };
+  }
+  it("joins both question child allocations and scheme scope across two proven blanks", () => {
+    const q1 = page("question", 10, { questionScope: scope({ children: [child("(i)", 1)] }) }, unitId);
+    const q2 = page("question", 13, { isContinuation: true, questionScope: scope({ children: [child("(ii)", 3)] }) });
+    const s1 = page("scheme", 9, { schemeMaxMarks: null, criteria: [naming, ...points.slice(0, 3)] }, unitId);
+    const s2 = page("scheme", 12, { isContinuation: true, schemeMaxMarks: null,
+      criteria: [{ ...points[3]!, scope: null }], scoringRule: "any_k_of_n", selectionInstruction: "Any 3P" });
+    const qBlanks = [blank("question", 11), blank("question", 12)];
+    const sBlanks = [blank("scheme", 10), blank("scheme", 11)];
+    const result = joined([q1, ...qBlanks, q2, s1, ...sBlanks, s2]);
+    expect(result.marks?.maximum).toBe(4);
+    expect(result.scoringRule).toBe("any_k_of_n");
+    expect(result.criteria.at(-1)?.scope).toBe("(ii)");
+    expect(result.fragments.map(f => f.pageKey)).toEqual(["q:10", "q:13"]);
+    for (const ordinary of [[], [{ ...qBlanks[0]!, status: "failed" as const }, qBlanks[1]!], [blank("question", 11, "vision"), qBlanks[1]!]]) {
+      expect(joined([q1, ...ordinary, q2, s1, ...sBlanks, s2]).marks?.maximum).toBeNull();
+    }
+    expect(joined([q1, ...qBlanks, q2, s1, blank("scheme", 10, "vision"), sBlanks[1]!, s2]).scoringRule).toBe("unknown");
+  });
+  it("does not let a blank-only slot determine a pair verdict", () => {
+    const selected = { question: ["q:10"], scheme: ["s:09"] };
+    for (const pages of [[blank("question", 10), blank("scheme", 9)], [q(), blank("scheme", 9)], [blank("question", 10), scheme()]]) {
+      const result = deriveAnalysis(runId, selected, pages);
+      expect(result.pairing).toEqual({ status: "unknown", coverage: "complete", reasons: [], missingPageKeys: [] });
+      expect(result.units.every(u => u.driftFlags.length === 0)).toBe(true);
+    }
+  });
+});

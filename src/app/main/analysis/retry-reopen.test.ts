@@ -27,7 +27,10 @@ import { trackTempDir } from "../test-support/temp-dirs.js";
 const ctx: Context = BACKGROUND_CONTEXT;
 const SUBJECT = "c".repeat(32);
 const SESSION = "d".repeat(32);
-const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
+const PNG = Buffer.alloc(33);
+Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(PNG);
+PNG.writeUInt32BE(13, 8); PNG.write("IHDR", 12);
+PNG.writeUInt32BE(1200, 16); PNG.writeUInt32BE(1600, 20);
 
 
 /** A minimal valid PDF; only its bytes matter here (the count check is a separate unit). */
@@ -142,10 +145,13 @@ async function setup(options?: { readonly openedForRead?: boolean; readonly resp
           sessionId: SESSION,
           runId: request.runId,
           pageKey: request.pageKey,
-          bytes: PNG,
+          requestId: request.requestId,
+          purpose: request.purpose,
+          reason: request.reason,
+          kind: "image", mimeType: "image/png", bytes: PNG,
           longEdgePx: request.longEdgePx,
-          pixelWidth: 10,
-          pixelHeight: 10,
+          pixelWidth: 1200,
+          pixelHeight: 1600,
           sha256: sha256(Buffer.from(PNG)),
         })
         .catch(() => undefined);
@@ -242,25 +248,33 @@ it("settles Stop, resumes only pending pages after reopen, and finalizes a repai
   try {
     let stopOnce = true;
     f.service.setProgressSink((event) => {
-      if (stopOnce && event.pagesDone === 1) { stopOnce = false; f.service.stop(SUBJECT, SESSION); }
+      if (stopOnce && event.settledPage?.pageKey === "q:01") { stopOnce = false; f.service.stop(SUBJECT, SESSION); }
     });
     await f.openForWork();
-    expect(await f.startRun(input)).toMatchObject({ status: "stopped", pagesDone: 1 });
-    expect(f.calls).toEqual(["question:1"]);
+    const stopped = await f.startRun(input);
+    expect(stopped).toMatchObject({ status: "stopped" });
+    expect(stopped.pagesDone).toBe(f.calls.length);
+    expect(f.calls.filter(call => call.startsWith("question:"))).toEqual(["question:1"]);
+    const beforeReopen = [...f.calls];
     await f.service.close(SUBJECT, SESSION);
     await f.service.ensureOpenForRead(SUBJECT, SESSION);
     expect((await f.service.readUnit(SUBJECT, SESSION, "1(a)"))?.fragments).toHaveLength(1);
-    expect(f.calls).toHaveLength(1);
+    expect(f.calls).toEqual(beforeReopen);
     await f.openForWork();
     expect(await f.startRun(input)).toMatchObject({ status: "complete_with_failures", pagesDone: 4, pagesFailed: 1 });
-    expect(f.calls).toEqual(["question:1", "question:2", "scheme:1", "scheme:2"]);
-    expect(f.contexts).toEqual([[null,null], ["1(a)","BAHAGIAN A"], [null,null], ["1(a)","BAHAGIAN A"]]);
+    expect(f.calls.filter(call => call.startsWith("question:"))).toEqual(["question:1", "question:2"]);
+    expect(f.calls.filter(call => call.startsWith("scheme:"))).toEqual(["scheme:1", "scheme:2"]);
+    expect(Object.fromEntries(f.calls.map((call, i) => [call, f.contexts[i]]))).toEqual({
+      "question:1": [null,null], "question:2": ["1(a)","BAHAGIAN A"],
+      "scheme:1": [null,null], "scheme:2": ["1(a)","BAHAGIAN A"],
+    });
     const harness = await f.service.harnessForTest(SUBJECT, SESSION);
     expect(await harness.snapshot(AnalysisManifestDoc, ctx)).toMatchObject({ pairing: "unknown", pairingMissingPages: ["s:02"] });
     repair = true;
     expect(await f.service.retryPage({ subjectId: SUBJECT, sessionId: SESSION, pageKey: "s:02", runId: "unused-new-id" }))
       .toMatchObject({ runId: input.runId, status: "complete", pagesFailed: 0 });
-    expect(f.calls).toEqual(["question:1", "question:2", "scheme:1", "scheme:2", "scheme:2"]);
+    expect(f.calls.filter(call => call.startsWith("question:"))).toEqual(["question:1", "question:2"]);
+    expect(f.calls.filter(call => call.startsWith("scheme:"))).toEqual(["scheme:1", "scheme:2", "scheme:2"]);
     expect(await harness.snapshot(AnalysisManifestDoc, ctx)).toMatchObject({ pairing: "paired", pairingMissingPages: [] });
     expect((await f.service.readUnit(SUBJECT, SESSION, "1(a)"))?.fragments).toHaveLength(2);
   } finally { await f.close(); }
@@ -753,8 +767,12 @@ it("never jumps selection gaps or failed physical predecessors for context", asy
   try {
     await f.openForWork();
     await f.startRun({runId:"gap",questionPages:[1,3],schemePages:[1,2,3],questionRange:"1,3",schemeRange:"1-3"});
-    expect(f.calls).toEqual(["question:1","question:3","scheme:1","scheme:2","scheme:3"]);
-    expect(f.contexts).toEqual([[null,null],[null,null],[null,null],["1(a)","BAHAGIAN A"],[null,null]]);
+    expect(f.calls.filter(call => call.startsWith("question:"))).toEqual(["question:1","question:3"]);
+    expect(f.calls.filter(call => call.startsWith("scheme:"))).toEqual(["scheme:1","scheme:2","scheme:3"]);
+    expect(Object.fromEntries(f.calls.map((call, i) => [call, f.contexts[i]]))).toEqual({
+      "question:1": [null,null], "question:3": [null,null], "scheme:1": [null,null],
+      "scheme:2": ["1(a)","BAHAGIAN A"], "scheme:3": [null,null],
+    });
     expect(f.sectionContexts).toEqual([undefined, undefined, undefined, undefined, undefined]);
   } finally { await f.close(); }
 });
@@ -769,8 +787,11 @@ it("carries an instruction-only page's section evidence across committed questio
   try {
     await f.openForWork();
     await f.startRun({runId:"section-context", questionPages:[1,2,3], schemePages:[1], questionRange:"1-3", schemeRange:"1"});
-    expect(f.calls).toEqual(["question:1","question:2","question:3","scheme:1"]);
-    expect(f.sectionContexts).toEqual([undefined, instruction, instruction, undefined]);
+    expect(f.calls.filter(call => call.startsWith("question:"))).toEqual(["question:1","question:2","question:3"]);
+    expect(f.calls.filter(call => call.startsWith("scheme:"))).toEqual(["scheme:1"]);
+    expect(Object.fromEntries(f.calls.map((call, i) => [call, f.sectionContexts[i]]))).toEqual({
+      "question:1": undefined, "question:2": instruction, "question:3": instruction, "scheme:1": undefined,
+    });
     const harness = await f.service.harnessForTest(SUBJECT, SESSION);
     expect(await harness.snapshot(PageAnalysisDoc, pageDocKey("section-context", "q:03"), ctx)).toMatchObject({sectionInstruction:null});
   } finally { await f.close(); }

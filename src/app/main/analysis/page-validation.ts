@@ -168,7 +168,7 @@ function unit(value: unknown, slot: PaperSlot, figures: Set<string>, family: str
     ...(u.questionScope === undefined ? {} : { questionScope: questionScope(u.questionScope) }),
   };
 }
-type QuestionBoundary = { page: VisionPage; adjacent: boolean };
+type QuestionBoundary = { page: Pick<VisionPage, "units" | "openUnitAtPageEnd">; adjacent: boolean };
 export type QuestionNeighbours = { before?: QuestionBoundary; after?: QuestionBoundary };
 
 function rootOf(unit: PageUnit) { return unit.unitId.split("(")[0]!; }

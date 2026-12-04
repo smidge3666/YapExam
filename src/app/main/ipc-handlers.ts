@@ -26,6 +26,7 @@ import { describeSafeStorage } from "./safe-storage.js";
 import { loadDurable } from "./durable.js";
 import { newId } from "./fs.js";
 import { SessionAnalysisService } from "./analysis/session-analysis.js";
+import { analysisEncodingFromArgs } from "./analysis/analysis-config.js";
 import { registerAnalysisIpc } from "./analysis/analysis-ipc.js";
 import { resolveRole } from "./analysis/role-resolution.js";
 
@@ -125,7 +126,7 @@ export function registerIpc(services: Services): SessionAnalysisService {
     grader: createGrader({ paths, resourcesDir, global: () => settings.roleRouting,
       subject: async id => (await subjects.get(id))?.settings, provider: id => providers.get(id), credential: id => providers.readKey(id) }),
     schemaId: async id => (await subjects.get(id))?.settings.schemaId ?? null,
-  });
+  }, analysisEncodingFromArgs(process.argv));
   const invokeVoice = createVoiceIpc((subjectId, sessionId) => analysis.voice(subjectId, sessionId), notifyVoice);
   for (const channel of VOICE_INVOKES) {
     ipcMain.handle(channel, (event, request: unknown) => {
@@ -238,16 +239,11 @@ export function registerIpc(services: Services): SessionAnalysisService {
     // An analysis render failure settles that page immediately, so it becomes a visible,
     // re-runnable page error rather than a silent wait for the broker's timer. It is bound to
     // the reporting renderer, like a bitmap reply.
-    if (entry.kind === "page_render_failure") {
-      const [subjectId, sessionId] = entry.documentKey.split("/");
-      const pageKey = entry.message.match(/\b([qs]:\d+)\b/)?.[1] ?? null;
-      // The report names the run and render phase it belongs to, so a LATE failure cannot
-      // settle a newer request for the same page (round 4).
-      const runId = entry.message.match(/\brun=(\S+)/)?.[1];
-      const reason = entry.message.match(/\bphase=(\S+?):/)?.[1];
-      const requestId = entry.message.match(/\brequest=([a-f0-9-]{36})\b/)?.[1];
-      if (subjectId && sessionId && pageKey) {
-        analysis.failPageRender(subjectId, sessionId, pageKey, entry.message, window?.webContents.id ?? null, { runId, reason, requestId });
+    if (entry.kind === "page_render_failure" && entry.bitmap) {
+      const [subjectId, sessionId, source] = entry.documentKey.split("/");
+      const identity = entry.bitmap;
+      if (subjectId && sessionId && source === "analysis" && typeof identity.pageKey === "string") {
+        analysis.failPageRender(subjectId, sessionId, identity.pageKey, entry.message, window?.webContents.id ?? null, identity);
       }
     }
     if (entry.kind === "cancelled") {

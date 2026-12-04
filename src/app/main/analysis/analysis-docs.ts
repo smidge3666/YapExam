@@ -66,12 +66,14 @@ export type PageAttemptDoc = {
   readonly pageNumber: number;
   /** 1-based attempt number within this run. Never rewritten. */
   readonly attempt: number;
+  readonly producer?: PageAnalysis["producer"];
+  readonly modelCalled?: boolean;
   readonly status: PageStatus;
   readonly errorCode: PageError["code"] | null;
-  readonly modelId: string;
-  readonly latencyMs: number;
-  readonly inputTokens: number;
-  readonly outputTokens: number;
+  readonly modelId: string | null;
+  readonly latencyMs: number | null;
+  readonly inputTokens: number | null;
+  readonly outputTokens: number | null;
   readonly committedAt: number;
 } & JsonObject;
 

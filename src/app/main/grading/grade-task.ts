@@ -9,7 +9,7 @@ import { loadDefinitionHelpers } from "../durable.js";
 import { AnalysisManifestDoc, PageAnalysisDoc, type ManifestDoc } from "../analysis/analysis-docs.js";
 import { pageDocKey } from "../analysis/run-manifest.js";
 import { deriveAnalysis } from "../analysis/pairing.js";
-import { activeScheme } from "../analysis/manual-scheme.js";
+import { activeScheme, isFinalAnalysis } from "../analysis/manual-scheme.js";
 import { retagPage } from "../analysis/retag.js";
 import { AnalyzePageTask } from "../analysis/page-task.js";
 import { AnswerDoc, answerKey } from "../voice/answer-docs.js";
@@ -160,7 +160,7 @@ export class GradeService {
   async #paper(runId: string, tx?: Tx, knownKeys?: string[]): Promise<Paper> {
     this.#check();
     const manifest = tx ? await tx.doc(AnalysisManifestDoc) : await this.#h.snapshot(AnalysisManifestDoc, ctx);
-    requireGrade(manifest?.runId === runId && manifest.status !== "running" && manifest.status !== "stopping");
+    requireGrade(manifest?.runId === runId && isFinalAnalysis(manifest));
     const schemaId = await this.deps.host.schemaId(this.deps.ids.subjectId);
     requireGrade(schemaId, E.GRADE_SCHEMA);
     const loaded = await this.deps.host.grader.load(schemaId);

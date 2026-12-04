@@ -8,10 +8,8 @@
  *
  * Three decisions are visible in the code and worth stating:
  *
- * 1. **Admission is sequential and bounded by `concurrency: 1`** (contract §6). The
- *    measured fact that Durable runs admitted tasks in parallel means the host must
- *    enforce order rather than assume it. Here that is a single loop: create page N+1
- *    only after page N settled.
+ * 1. Admission is sequential within each slot. Durable can execute the two slots in
+ *    parallel; only the runner decides when each slot may advance.
  * 2. **A committed page is never re-admitted.** The check is on the Document that the
  *    commit wrote, so it survives a restart and cannot be fooled by a stale in-memory
  *    counter (contract §3.2, rule 17).
@@ -20,23 +18,24 @@
  *    visibly in progress rather than `not_started`.
  */
 
-import type { Context } from "@earendil-works/chord/context";
-import type { ConversationId, Harness, Registry } from "@earendil-works/pi-durable";
+import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
+import type { ConversationId, Harness, Registry, TaskId } from "@earendil-works/pi-durable";
 import { loadDefinitionHelpers } from "../durable.js";
 import { PageAnalysisDoc, RunStateDocToken, AnalysisManifestDoc } from "./analysis-docs.js";
 import {
   AnalyzePageTask, createAnalyzePageTask,
   initialPage, writePage,
-  type PageTaskDeps,
+  type PageTaskDeps, type PageLogEvent,
 } from "./page-task.js";
 
 /** The registered task kind, read from the definition so it cannot drift. */
 const PAGE_TASK_KIND = AnalyzePageTask.definition.name;
 import { registerPageTaskDeps, unregisterPageTaskDeps } from "./analysis-host.js";
-import { pageDocKey, pageKeyFor, type RecordedFingerprint } from "./run-manifest.js";
+import { pageDocKey, pageKeyFor, parsePageKey, type RecordedFingerprint } from "./run-manifest.js";
 
-import type { AnalysisStatus, PaperSlot } from "@shared/analysis.js";
+import type { ActivePageKeys, AnalysisStatus, PaperSlot, PageStatus, RemainingPages, AnalysisEta, SettledPage, SlowPageKeys } from "@shared/analysis.js";
 import { log } from "../logger.js";
+import { estimateRemaining } from "./estimate.js";
 
 const { createRegistry } = await loadDefinitionHelpers();
 
@@ -67,14 +66,13 @@ export interface RunProgress {
   readonly pagesFailed: number;
   readonly modelCalls: number;
   readonly status: AnalysisStatus;
-  /**
-   * The page being worked on right now, or `null` between pages and at the end.
-   *
-   * Round 1 noted the shipped publishers always sent `null`, so the field could not tell a
-   * renderer which page was in flight. The runner knows the answer — it is the page it is
-   * admitting — so it reports it rather than leaving the consumer to guess.
-   */
+  /** Compatibility projection; use the per-slot keys for concurrent progress. */
   readonly currentPageKey: string | null;
+  readonly currentPageKeys: ActivePageKeys;
+  readonly settledPage: SettledPage | null;
+  readonly remainingPages: RemainingPages;
+  readonly eta: AnalysisEta | null;
+  readonly slowPages: SlowPageKeys;
 }
 
 export interface AnalysisRunnerOptions {
@@ -85,6 +83,10 @@ export interface AnalysisRunnerOptions {
   readonly onSettled?: (progress: RunProgress) => Promise<void>;
 }
 
+type RunPage = { pageKey: string; slot: PaperSlot; pageNumber: number };
+type ActiveRun = { runId: string; stop: boolean; done: Promise<void>; resolveDone: () => void; recordPageEvent?: (event: PageLogEvent) => void };
+const SLOTS = ["question", "scheme"] as const;
+
 /**
  * Owns one session's run at a time.
  *
@@ -92,7 +94,7 @@ export interface AnalysisRunnerOptions {
  * file would write the same page addresses and the loser's work would be invisible.
  */
 export class AnalysisRunner {
-  #active: { runId: string; stop: boolean; done: Promise<void> } | null = null;
+  #active: ActiveRun | null = null;
   #activityRevision = 0;
 
   /** Monotone across every claim/release, including a complete cycle during a read. */
@@ -103,6 +105,8 @@ export class AnalysisRunner {
   get isRunning(): boolean {
     return this.#active !== null;
   }
+
+  get isStopping(): boolean { return this.#active?.stop ?? false; }
 
   /**
    * Claim the run slot SYNCHRONOUSLY, or throw.
@@ -118,7 +122,9 @@ export class AnalysisRunner {
    */
   claim(runId: string): RunClaim {
     if (this.#active) throw new Error("an analysis run is already in progress for this session");
-    const active = { runId, stop: false, done: Promise.resolve() };
+    let resolveDone!: () => void;
+    const done = new Promise<void>(resolve => { resolveDone = resolve; });
+    const active = { runId, stop: false, done, resolveDone };
     this.#active = active;
     this.#activityRevision += 1;
     return new RunClaim(this, active);
@@ -135,10 +141,11 @@ export class AnalysisRunner {
   }
 
   /** @internal Called by `RunClaim`; keeps the active record in one place. */
-  _release(active: { runId: string; stop: boolean; done: Promise<void> }): void {
+  _release(active: ActiveRun): void {
     if (this.#active === active) {
       this.#active = null;
       this.#activityRevision += 1;
+      active.resolveDone();
     }
   }
 
@@ -169,29 +176,30 @@ export class AnalysisRunner {
    * raised. Publishing first means a stop is never lost (review round 2, finding 4).
    */
   async _runClaimed(
-    active: { runId: string; stop: boolean; done: Promise<void> },
+    active: ActiveRun,
     input: StartRunInput,
     deps: PageTaskDeps,
   ): Promise<RunProgress> {
-    const work = this.#run(input, deps).then(async (progress) => {
+    // A targeted Retry claims before it discovers the persisted run ID.
+    active.runId = input.runId;
+    try {
+      const { progress, failure } = await this.#run(active, input, deps);
       await this.options.onSettled?.(progress);
       this.#publish(progress);
+      if (failure) throw failure.error;
       return progress;
-    });
-    active.done = work.then(
-      () => undefined,
-      () => undefined,
-    );
-
-    try {
-      return await work;
     } finally {
-      this._release(active);
       unregisterPageTaskDeps(String(input.conversationId));
+      this._release(active);
     }
   }
 
-  /** Ask the live run to stop after the page in flight. Committed pages are kept. */
+  /** Only the current run may publish per-attempt warnings. */
+  recordPageEvent(event: PageLogEvent): void {
+    if (this.#active?.runId === event.runId) this.#active.recordPageEvent?.(event);
+  }
+
+  /** Latch both lanes; already-admitted work must settle. */
   stop(): void {
     if (this.#active) this.#active.stop = true;
   }
@@ -201,17 +209,39 @@ export class AnalysisRunner {
     await this.#active?.done;
   }
 
-  async #run(input: StartRunInput, deps: PageTaskDeps): Promise<RunProgress> {
+  async #run(active: ActiveRun, input: StartRunInput, deps: PageTaskDeps): Promise<{ progress: RunProgress; failure?: { error: unknown } }> {
     const { harness, context } = { harness: this.options.harness, context: input.context };
 
-    registerPageTaskDeps(String(input.conversationId), deps);
+    registerPageTaskDeps(String(input.conversationId), { ...deps, logEvent: event => {
+      deps.logEvent(event);
+      this.recordPageEvent(event);
+    } });
 
-    const pages = (["question", "scheme"] as const).flatMap(slot =>
+    const pages = SLOTS.flatMap(slot =>
       [...new Set(slot === "question" ? input.questionPages : input.schemePages)]
         .sort((a,b) => a-b).map(pageNumber => ({ slot, pageNumber, pageKey: pageKeyFor(slot,pageNumber) })));
 
     const root = await harness.conversation(input.conversationId, context);
     if (!root) throw new Error("the session conversation is not open");
+
+    // Inspect and reserve while the scheduler is paused, before changing the manifest.
+    // A conflicting Vision task is never safe to wake.
+    const recovered = new Map<PaperSlot, { page: RunPage; id: TaskId }>();
+    const selected = new Map(pages.map(page => [page.pageKey, page]));
+    for (const task of (await harness.inspect(context)).tasks) {
+      if (task.record.kind !== PAGE_TASK_KIND) continue;
+      const taskInput = task.record.input as { runId?: unknown; pageKey?: unknown; slot?: unknown; pageNumber?: unknown };
+      const page = typeof taskInput.pageKey === "string" ? selected.get(taskInput.pageKey) : undefined;
+      if (task.record.conversationId !== input.conversationId || taskInput.runId !== input.runId ||
+          !page || taskInput.slot !== page.slot || taskInput.pageNumber !== page.pageNumber || recovered.has(page.slot)) {
+        throw new Error("Recovered Vision tasks conflict with the requested analysis; scheduling remains paused.");
+      }
+      const existing = await harness.snapshot(PageAnalysisDoc, pageDocKey(input.runId, page.pageKey), context);
+      if (existing?.status === "committed" || (existing?.status === "failed" && !input.preserveRunTotals)) {
+        throw new Error("Recovered Vision work conflicts with a settled page; scheduling remains paused.");
+      }
+      recovered.set(page.slot, { page, id: task.record.id });
+    }
 
     // Publish the run before the first page: a crash from here on resumes as `running`,
     // which is honest, instead of claiming the run never began.
@@ -267,39 +297,88 @@ export class AnalysisRunner {
       pagesTotal: pages.length,
     });
 
-    let stopped = false;
-
-    for (const page of pages) {
-      if (this.#active?.stop) {
-        stopped = true;
-        break;
+    const keys: Record<PaperSlot, string | null> = {
+      question: recovered.get("question")?.page.pageKey ?? null,
+      scheme: recovered.get("scheme")?.page.pageKey ?? null,
+    };
+    const samples: Record<PaperSlot, number[]> = { question: [], scheme: [] };
+    type Attempt = { pageKey: string; attempt: number };
+    const attempts: Record<PaperSlot, Attempt | null> = { question: null, scheme: null };
+    const slow: Record<PaperSlot, Attempt | null> = { question: null, scheme: null };
+    // Serialize the entire read/persist/publish chain, including slow events.
+    let projection = Promise.resolve();
+    let projectionError: { error: unknown } | undefined;
+    const project = (update?: () => void, settledPage: SettledPage | null = null): Promise<void> => {
+      const next = projection.then(async () => {
+        update?.();
+        await this.#persistProgress(harness, input, active, keys, slow, samples, settledPage);
+      });
+      projection = next.catch(error => { active.stop = true; projectionError ??= { error }; });
+      return next;
+    };
+    active.recordPageEvent = event => {
+      const slot = parsePageKey(event.pageKey)?.slot;
+      if (!slot || keys[slot] !== event.pageKey) return;
+      if (event.event === "analysis.task.start") {
+        attempts[slot] = { pageKey: event.pageKey, attempt: event.attempt };
+        if (slow[slot]) {
+          slow[slot] = null;
+          void project().catch(() => {});
+        }
+      } else if (attempts[slot]?.attempt === event.attempt) {
+        if (event.event === "analysis.model.slow") {
+          slow[slot] = { pageKey: event.pageKey, attempt: event.attempt };
+          void project().catch(() => {});
+        } else if ((event.event === "analysis.task.retry" || event.event === "analysis.task.commit") && slow[slot]) {
+          slow[slot] = null;
+          void project().catch(() => {});
+        }
       }
+    };
 
-      // Rule 17: a page already committed is never re-admitted, on any run.
-      // Resume checks this run's OWN address: a page committed by a different run is not
-      // this run's work and must not be mistaken for it.
-      const committed = await harness.snapshot(PageAnalysisDoc, pageDocKey(input.runId, page.pageKey), context);
-      if (committed && committed.status === "committed") {
-        continue;
+    // Both IDs are reserved before the first wake, and both waits are part of the drain.
+    // Even a Stop or progress error during Continue cannot abandon recovered work.
+    try { await project(); } catch { /* recorded above */ }
+    const resumedAt = performance.now();
+    harness.resume();
+    const settle = async (page: RunPage, id: TaskId, recovered: boolean, startedAt: number) => {
+      const status = await this.#settleTask(harness, input, page, id, recovered);
+      const elapsed = performance.now() - startedAt;
+      const outcome = await harness.snapshot(PageAnalysisDoc, pageDocKey(input.runId, page.pageKey), context);
+      await project(() => {
+        keys[page.slot] = null;
+        attempts[page.slot] = null;
+        slow[page.slot] = null;
+        if (outcome?.producer !== "local_blank") samples[page.slot].push(elapsed);
+      }, { slot: page.slot, pageKey: page.pageKey, status });
+    };
+    const lane = async (slot: PaperSlot) => {
+      const reserved = recovered.get(slot);
+      if (reserved) await settle(reserved.page, reserved.id, true, resumedAt);
+      for (const page of pages.filter(page => page.slot === slot)) {
+        if (active.stop) break;
+        if (page.pageKey === reserved?.page.pageKey) continue;
+        const existing = await harness.snapshot(PageAnalysisDoc, pageDocKey(input.runId, page.pageKey), context);
+        if (active.stop) break;
+        if (existing?.status === "committed" || (existing?.status === "failed" && !input.preserveRunTotals)) continue;
+        await project(() => { keys[slot] = page.pageKey; });
+        const startedAt = performance.now();
+        const id = await this.#admit(harness, input, active, page);
+        if (id !== null) await settle(page, id, false, startedAt);
+        else await project(() => { keys[slot] = null; });
       }
-
-      // A persisted task for this page that already settled must be joined, not re-created:
-      // re-creating it would re-pay for a reply the run already has.
-      const progress = await this.#readProgress(harness, input, page.pageKey);
-      if (this.#active?.stop) { stopped = true; break; }
-      this.#publish(progress);
-      const joined = await this.#joinLiveTask(harness, input, page, context);
-      if (joined) {
-        await this.#persistProgress(harness, input);
-        continue;
-      }
-
-      await this.#admitAndSettle(harness, input, page);
-      await this.#persistProgress(harness, input);
-    }
-
-    const final = await this.#finish(harness, input, stopped, pages.length);
-    log.info("analysis.run.stop", stopped ? "Analysis run stopped" : "Analysis run finished", {
+    };
+    const guarded = async (work: () => Promise<void>) => {
+      try { await work(); } catch (error) { active.stop = true; throw error; }
+    };
+    // No fail-fast join: a fault in one lane stops new admissions but cannot close the
+    // session underneath the sibling's network call, bitmap wait, or progress write.
+    const outcomes = await Promise.allSettled(SLOTS.map(slot => guarded(() => lane(slot))));
+    active.recordPageEvent = undefined;
+    await projection;
+    const rejected = outcomes.find(result => result.status === "rejected");
+    const final = await this.#finish(harness, input, active.stop, pages.length);
+    log.info("analysis.run.stop", active.stop ? "Analysis run stopped" : "Analysis run finished", {
       subjectId: input.subjectId,
       sessionId: input.sessionId,
       runId: input.runId,
@@ -307,50 +386,29 @@ export class AnalysisRunner {
       pagesTotal: final.pagesTotal,
       status: final.status,
     });
-    return final;
+    return { progress: final, failure: projectionError ?? (rejected?.status === "rejected" ? { error: rejected.reason } : undefined) };
   }
 
-  /**
-   * Join a **live** persisted task for this page instead of creating a second one.
-   *
-   * On reopen, Durable's own persistence holds the task it was working on. Creating a fresh
-   * task for every uncommitted page — the review's finding — left the old task running while
-   * a duplicate was admitted for the same page, so one page could be paid for twice and the
-   * completion counter could count it twice.
-   *
-   * Scope, stated honestly: this joins tasks Durable reports as live (`inspect()`). A task
-   * that reached a terminal **faulted** or **aborted** state before the crash left no page
-   * committed, and this method cannot enumerate terminal records (the installed `Harness`
-   * exposes `inspect()` for live work, not a task scan; `scanTasks` exists only on a
-   * transaction). Such a page is re-admitted, which is correct behaviour but *is* a re-pay,
-   * and it is logged as `analysis.task.faulted_on_resume` when it is detected.
-   */
-  async #joinLiveTask(
+  /** Require a durable page outcome from both fresh and recovered task IDs. */
+  async #settleTask(
     harness: Harness,
     input: StartRunInput,
-    page: { pageKey: string; slot: PaperSlot; pageNumber: number },
-    context: Context,
-  ): Promise<boolean> {
-    const inspection = await harness.inspect(context);
-    const live = inspection.tasks.find((task) => {
-      if (task.record.kind !== PAGE_TASK_KIND) return false;
-      const taskInput = task.record.input as { runId?: unknown; pageKey?: unknown };
-      return taskInput.runId === input.runId && taskInput.pageKey === page.pageKey;
-    });
-    if (!live) return false;
-
-    // A live task for this page exists. Let Durable run it and wait for that same task
-    // rather than admitting a duplicate.
-    harness.resume();
+    page: RunPage,
+    id: TaskId,
+    recovered: boolean,
+  ): Promise<PageStatus> {
+    const context = input.context;
+    let completed: boolean;
     try {
-      await harness.waitForTask(live.record.id as never, context);
+      // Cancelling a wait does not cancel the task. Drain independently of request context.
+      const receipt = await harness.waitForTask(id, BACKGROUND_CONTEXT);
+      completed = receipt.state.outcome.status === "completed";
     } catch (error) {
       // Round 3, finding 2: a failed join used to be swallowed and the run carried on as if the
       // page had been handled, so a page could be reported finished without ever being
       // processed. A join that does not settle is now a VISIBLE, recoverable failure: the page
       // is marked failed (so it can be retried) and the run states it did not complete it.
-      await this.#settleJoinedFailure(harness, input, page, error);
-      return true;
+      return this.#settleJoinedFailure(harness, input, page, error);
     }
 
     // A join can "succeed" without producing a page: the task may terminate faulted or aborted.
@@ -360,24 +418,23 @@ export class AnalysisRunner {
       pageDocKey(input.runId, page.pageKey),
       context,
     );
-    if (settled?.status !== "committed" && settled?.status !== "failed") {
-      await this.#settleJoinedFailure(
+    if (settled?.status !== "committed" && (!completed || settled?.status !== "failed")) {
+      return this.#settleJoinedFailure(
         harness,
         input,
         page,
         new Error(`the joined task for ${page.pageKey} settled without recording a page`),
       );
-      return true;
     }
 
-    log.info("analysis.task.joined", "Joined a live persisted page task", {
+    if (recovered) log.info("analysis.task.joined", "Joined a live persisted page task", {
       subjectId: input.subjectId,
       sessionId: input.sessionId,
       runId: input.runId,
       pageKey: page.pageKey,
       status: settled.status,
     });
-    return true;
+    return settled.status;
   }
 
   /**
@@ -394,7 +451,7 @@ export class AnalysisRunner {
     input: StartRunInput,
     page: { pageKey: string; slot: PaperSlot; pageNumber: number },
     error: unknown,
-  ): Promise<void> {
+  ): Promise<PageStatus> {
     log.error("analysis.task.join_failed", "A joined page task did not settle", error, {
       subjectId: input.subjectId,
       sessionId: input.sessionId,
@@ -409,18 +466,20 @@ export class AnalysisRunner {
       pageDocKey(input.runId, page.pageKey),
       input.context,
     );
-    if (existing?.status === "committed") return;
+    if (existing?.status === "committed") return "committed";
 
     const failed = initialPage({ ...page, runId: input.runId }, (existing?.attempts ?? 0)+1);
-    await harness.commit(tx => writePage(tx, { ...failed, committedAt: Date.now(),
+    await harness.commit(tx => writePage(tx, { ...failed, modelCalls: existing?.modelCalls ?? existing?.attempts ?? 0, committedAt: Date.now(),
       error: { code: "page_failed", message: "The task did not settle; retry this page." } }), input.context);
+    return "failed";
   }
 
-  async #admitAndSettle(
+  async #admit(
     harness: Harness,
     input: StartRunInput,
-    page: { pageKey: string; slot: PaperSlot; pageNumber: number },
-  ): Promise<void> {
+    active: ActiveRun,
+    page: RunPage,
+  ): Promise<TaskId | null> {
     // How many attempts this page already has at this run's address. A repair therefore
     // continues the attempt sequence instead of colliding with attempt 1.
     const existing = await harness.snapshot(
@@ -428,9 +487,12 @@ export class AnalysisRunner {
       pageDocKey(input.runId, page.pageKey),
       input.context,
     );
+    // Recheck at admission, after all projection awaits. Recovered tasks have already
+    // been reserved; no other lane can write this address between this read and create.
+    if (active.stop || existing?.status === "committed" || (existing?.status === "failed" && !input.preserveRunTotals)) return null;
     const priorAttempts = existing?.attempts ?? 0;
-    const id = await harness.commit(
-      async (tx) =>
+    return harness.commit(
+      async (tx) => active.stop ? null :
         tx.createTask(
           AnalyzePageTask,
           {
@@ -445,8 +507,6 @@ export class AnalysisRunner {
       input.context,
     );
 
-    harness.resume();
-    await harness.waitForTask(id as never, input.context);
   }
 
   /**
@@ -456,42 +516,28 @@ export class AnalysisRunner {
    * running analysis as having done nothing (found by the kill driver: 6 pages committed, state
    * read 0). Progress must be truthful DURING a run, not only at its end.
    */
-  async #persistProgress(harness: Harness, input: StartRunInput): Promise<void> {
-    const progress = await this.#readProgress(harness, input);
+  async #persistProgress(harness: Harness, input: StartRunInput, active: ActiveRun, keys: ActivePageKeys,
+    slow: SlowPageKeys, samples: Readonly<Record<PaperSlot, readonly number[]>>, settledPage: SettledPage | null): Promise<void> {
+    const totals = await this.#deriveTotals(harness, input);
+    const status = active.stop ? "stopping" : "running";
+    const progress: RunProgress = {
+      runId: input.runId, ...totals, status,
+      currentPageKeys: { ...keys }, currentPageKey: keys.question ?? keys.scheme,
+      settledPage, slowPages: { ...slow }, eta: active.stop ? null : estimateRemaining({
+        question: totals.remainingPages.question + (input.preserveRunTotals && keys.question ? 1 : 0),
+        scheme: totals.remainingPages.scheme + (input.preserveRunTotals && keys.scheme ? 1 : 0),
+      }, samples),
+    };
     await harness.commit(async (tx) => {
       const run = await tx.doc(RunStateDocToken, input.conversationId);
       run.pagesTotal = progress.pagesTotal;
       run.pagesDone = progress.pagesDone;
       run.pagesFailed = progress.pagesFailed;
       run.modelCalls = progress.modelCalls;
-      run.status = "running";
-    }, input.context).catch(() => undefined);
+      run.status = status;
+      (await tx.doc(AnalysisManifestDoc)).status = status;
+    }, input.context);
     this.#publish(progress);
-  }
-
-  /**
-   * Recompute the run's counters from the committed pages of **this run**.
-   *
-   * Review round 2, finding 1: counters were incremented by each page settlement, so repairing
-   * a failed page incremented `pagesDone` again and the run reported 4 done of 1 total. The
-   * projection is now **derived**, which makes it impossible to drift: one page contributes
-   * exactly one `pagesDone` no matter how many attempts it took, and `pagesFailed` counts the
-   * pages whose CURRENT record is failed.
-   *
-   * `modelCalls` sums the attempts, which is what the endpoint would have charged.
-   */
-  async #readProgress(harness: Harness, input: StartRunInput, currentPageKey: string | null = null): Promise<RunProgress> {
-    const run = await harness.snapshot(RunStateDocToken, input.conversationId, input.context);
-    const totals = await this.#deriveTotals(harness, input);
-    return {
-      runId: input.runId,
-      pagesTotal: totals.pagesTotal,
-      pagesDone: totals.pagesDone,
-      pagesFailed: totals.pagesFailed,
-      modelCalls: totals.modelCalls,
-      status: run?.status ?? "running",
-      currentPageKey,
-    };
   }
 
   /**
@@ -503,7 +549,7 @@ export class AnalysisRunner {
   async #deriveTotals(
     harness: Harness,
     input: StartRunInput,
-  ): Promise<{ pagesTotal: number; pagesDone: number; pagesFailed: number; modelCalls: number }> {
+  ): Promise<{ pagesTotal: number; pagesDone: number; pagesFailed: number; modelCalls: number; remainingPages: RemainingPages }> {
     // The RUN's page set, not this call's selection: a one-page retry must still report the
     // whole paper (review round 2, finding 1).
     const runBefore = await harness.snapshot(RunStateDocToken, input.conversationId, input.context);
@@ -518,6 +564,7 @@ export class AnalysisRunner {
     let pagesDone = 0;
     let pagesFailed = 0;
     let modelCalls = 0;
+    const remainingPages = { question: 0, scheme: 0 };
 
     for (const pageKey of pageKeys) {
       const page = await harness.snapshot(
@@ -525,14 +572,18 @@ export class AnalysisRunner {
         pageDocKey(input.runId, pageKey),
         input.context,
       );
-      if (!page) continue;
+      if (!page) {
+        const slot = parsePageKey(pageKey)?.slot;
+        if (slot) remainingPages[slot] += 1;
+        continue;
+      }
       // `pagesDone` counts pages that have reached a terminal state, which INCLUDES failures
       // (owner §23.1: "one page contributes one pagesDone regardless of attempts"). The UI shows
       // `done - failed` as successes, so a failed page is one processed page and the failure is
       // visible separately. Changing this to committed-only would silently redefine an approved
       // counter; the distinction the round-4 test needed is expressed through `pagesFailed`.
       pagesDone += 1;
-      modelCalls += page.attempts;
+      modelCalls += page.modelCalls ?? page.attempts;
       if (page.status === "failed") pagesFailed += 1;
     }
 
@@ -542,7 +593,7 @@ export class AnalysisRunner {
     const run = await harness.snapshot(RunStateDocToken, input.conversationId, input.context);
     const pagesTotal = Math.max(run?.pagesTotal ?? 0, pagesDone);
 
-    return { pagesTotal, pagesDone, pagesFailed, modelCalls };
+    return { pagesTotal, pagesDone, pagesFailed, modelCalls, remainingPages };
   }
 
   /**
@@ -587,6 +638,8 @@ export class AnalysisRunner {
       modelCalls: totals.modelCalls,
       status,
       currentPageKey: null,
+      currentPageKeys: { question: null, scheme: null },
+      settledPage: null, remainingPages: totals.remainingPages, eta: null, slowPages: { question: null, scheme: null },
     };
     return final;
   }
@@ -606,11 +659,11 @@ export class AnalysisRunner {
  * changed nothing.
  */
 export class RunClaim {
-  #active: { runId: string; stop: boolean; done: Promise<void> } | null;
+  #active: ActiveRun | null;
 
   constructor(
     private readonly runner: AnalysisRunner,
-    active: { runId: string; stop: boolean; done: Promise<void> },
+    active: ActiveRun,
   ) {
     this.#active = active;
   }

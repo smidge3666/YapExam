@@ -10,15 +10,20 @@
 // Usage:
 //   node scripts/gate-3b-i-kill-driver.mjs mid-call --pages 1-10
 //   node scripts/gate-3b-i-kill-driver.mjs between-pages --pages 1-10
+//   node scripts/gate-3b-i-kill-driver.mjs two-lane --pages 1-2
+//   node scripts/gate-3b-i-kill-driver.mjs --two-lane-departure
 //   node scripts/gate-3b-i-kill-driver.mjs --offline-lifecycle  # includes UI Stop/Resume and teardown
 //
-// `mid-call`       the server CONFIRMS receipt of the next request and withholds the reply, so
-//                  the kill lands inside a real model call; that page may be re-paid once.
-// `between-pages`  replies keep flowing; the kill lands with nothing in flight, so no page
-//                  may be re-sent at all.
+// `mid-call`       the final question page is held while the other lane drains: exactly one
+//                  provider request is in flight at the kill, and only it may be sent again.
+// `between-pages`  both first pages commit; PNG encoding gates the next requests before any
+//                  model send, so no provider request is in flight and none may be re-sent.
+// `two-lane`       both second-page requests are held after the first page in each lane commits;
+//                  compare actual committed SQLite keys and both recovered provider calls.
+// `--two-lane-departure` drives real UI Stop, Close, Switch and Delete with provider/bitmap waits.
 //
-// Requires `npm run build` first (it loads out/main/index.mjs) and `npm run fixtures` for the
-// synthetic PDFs.
+// Requires `npm run build` first (it loads out/main/index.mjs). Generates vector PDF fixtures
+// itself. Run with Node 22+ supporting node:sqlite, on an isolated desktop with loopback only.
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -30,11 +35,14 @@ import { createServer as createNet } from "node:net";
 import { createServer as createHttp } from "node:http";
 import { createHash } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
+import { DatabaseSync } from "node:sqlite";
+import { connectTestPage, sessionDescriptors } from "./test-electron.mjs";
 
-const mode = process.argv[2] === "between-pages" ? "between-pages" : "mid-call";
+const mode = ["between-pages", "two-lane"].includes(process.argv[2]) ? process.argv[2] : "mid-call";
 const offlineLifecycle = process.argv.includes("--offline-lifecycle");
+const twoLaneDeparture = process.argv.includes("--two-lane-departure");
 const rangeIndex = process.argv.indexOf("--pages");
-const rangeArg = rangeIndex === -1 ? "1-8" : process.argv[rangeIndex + 1] ?? "1-8";
+const rangeArg = rangeIndex === -1 ? (mode === "two-lane" || twoLaneDeparture ? "1-2" : "1-8") : process.argv[rangeIndex + 1] ?? "1-8";
 const pageRange = rangeArg;
 // "1-8" selects 8 pages; a single number selects one.
 const pages = (() => {
@@ -44,6 +52,7 @@ const pages = (() => {
   return Array.from({ length: end - start + 1 }, (_v, i) => start + i);
 })();
 const PAGE_COUNT = 40;
+assert.ok(pages.length >= 2 && pages.every(p => Number.isInteger(p) && p >= 1 && p <= PAGE_COUNT), "select at least two valid pages per slot");
 
 const freePort = () =>
   new Promise((resolve) => {
@@ -56,6 +65,7 @@ const freePort = () =>
 
 let received = 0;
 let withhold = false;
+let holdWhen = () => withhold;
 const held = [];
 /**
  * Every model call the endpoint has ever seen, by page.
@@ -71,7 +81,7 @@ const modelServer = createHttp((req, res) => {
   req.on("data", (d) => (body += d));
   req.on("end", () => {
     if (req.url.endsWith("/models")) {
-      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: [] }));
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: [{ id: "fake-vision", context_length: 128000, input_modalities: ["text", "image"] }] }));
       return;
     }
     received += 1;
@@ -111,31 +121,37 @@ const modelServer = createHttp((req, res) => {
       .update(promptText)
       .digest("hex")
       .slice(0, 12);
-    callsByPage.push({ pageDigest, phase: withhold ? "held" : "answered" });
+    const { slot, pageNumber, previousOpenUnitId, previousSectionHeading } = JSON.parse(promptText);
+    const pageKey = `${slot === "question" ? "q" : "s"}:${String(pageNumber).padStart(2, "0")}`;
+    const shouldHold = holdWhen({ slot, pageNumber, pageKey });
+    const call = { pageDigest, pageKey, slot, pageNumber, previousOpenUnitId, previousSectionHeading, phase: shouldHold ? "held" : "answered" };
+    callsByPage.push(call);
     if (process.env.KILL_DRIVER_DEBUG) {
       console.error(`DBG call ${received} digest=${pageDigest} b64len=${base64.length}`);
     }
     const base = { id: "c", object: "chat.completion.chunk", created: 1, model: "fake-vision" };
-    const { slot, previousOpenUnitId } = JSON.parse(promptText);
     const question = slot === "question";
     const continuation = question && previousOpenUnitId === "1(a)";
+    const distinctContext = mode === "two-lane" || twoLaneDeparture;
+    const unitId = distinctContext ? `${question ? pageNumber : pageNumber + PAGE_COUNT}(a)` : "1(a)";
     const answer = JSON.stringify({
-      pageKind: slot, confidence: 0.93, openUnitAtPageEnd: "1(a)", figures: [],
-      sectionHeading: offlineLifecycle ? ["Part I", "Part II", null][received-1] ?? null : "Section A",
-      units: [{ unitId: "1(a)", isContinuation: continuation, questionText: question ? "State two." : null,
+      pageKind: slot, confidence: 0.93, openUnitAtPageEnd: unitId, figures: [],
+      sectionHeading: offlineLifecycle ? (question ? (pageNumber === 2 ? "Part I" : "Part II") : null) : distinctContext ? `Section ${slot} ${pageNumber}` : "Section A",
+      units: [{ unitId, isContinuation: distinctContext ? false : continuation, questionText: question ? "State two." : null,
         box: question ? [0.1,0.1,0.5,0.1] : null, questionMarks: question && !continuation ? 2 : null,
         schemeMaxMarks: question ? null : offlineLifecycle ? 3 : 2, trailingParentTotal: null, scoringRule: question ? "unknown" : "sum_all",
         selectionInstruction: null, criteria: question ? [] : [{id:"C1",text:"<b>two</b>",marks:2}],figureRefs:[] }]
     });
     const respond = () => {
+      call.phase = "answered";
       res.writeHead(200, { "content-type": "text/event-stream" });
       res.write(`data: ${JSON.stringify({ ...base, choices: [{ index: 0, delta: { role: "assistant", content: answer }, finish_reason: null }] })}\n\n`);
       res.write(`data: ${JSON.stringify({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 900, completion_tokens: 60, total_tokens: 960 } })}\n\n`);
       res.end("data: [DONE]\n\n");
     };
-    if (withhold && (mode === "mid-call" || offlineLifecycle)) {
+    if (shouldHold) {
       // CONFIRMED received, reply withheld: the kill genuinely lands inside the call.
-      held.push(respond);
+      held.push(Object.assign(respond, { pageKey }));
       return;
     }
     respond();
@@ -148,6 +164,90 @@ const SUBJECT = "a".repeat(32);
 const SESSION = "b".repeat(32);
 const OTHER_SESSION = "d".repeat(32);
 const userData = await mkdtemp(join(tmpdir(), "spm-3bi-killdriver-"));
+const liveApps = new Set();
+const sessionFolder = (sessionId = SESSION) => join(userData, "subjects", SUBJECT, "sessions", sessionId);
+const pageKey = (slot, n) => `${slot === "question" ? "q" : "s"}:${String(n).padStart(2, "0")}`;
+const selectedKeys = pages.flatMap(n => [pageKey("question", n), pageKey("scheme", n)]).sort();
+const firstKeys = [pageKey("question", pages[0]), pageKey("scheme", pages[0])];
+const secondKeys = [pageKey("question", pages[1]), pageKey("scheme", pages[1])];
+const sorted = keys => [...keys].sort();
+
+async function until(test, description, ms = 20_000) {
+  const deadline = performance.now() + ms;
+  do {
+    const value = await test();
+    if (value) return value;
+    await sleep(30);
+  } while (performance.now() < deadline);
+  throw new Error(`Timed out waiting for ${description}`);
+}
+
+// Read the latest durable revision of every page in the run, independently of the runner's
+// asynchronous projection or endpoint response counters. The read-only handle closes on every poll.
+function durablePages(runId, sessionId = SESSION) {
+  const db = new DatabaseSync(join(sessionFolder(sessionId), "analysis-v5.sqlite"), { readOnly: true });
+  try {
+    db.exec("PRAGMA busy_timeout = 1000");
+    const rows = db.prepare(`SELECT r.content FROM document_revisions r JOIN documents d ON d.id=r.document_id
+      WHERE d.kind='"spm.analysis.page"' ORDER BY r.seq DESC`).all();
+    const latest = new Map();
+    for (const row of rows) {
+      const page = JSON.parse(String(row.content));
+      if (page.runId === runId && !latest.has(page.pageKey)) latest.set(page.pageKey, page);
+    }
+    return latest;
+  } finally { db.close(); }
+}
+
+const committedKeys = (runId, sessionId) => sorted([...durablePages(runId, sessionId).values()]
+  .filter(page => page.status === "committed").map(page => page.pageKey));
+
+function assertContext(calls, durable, selection = selectedKeys) {
+  for (const call of calls) {
+    const predecessorKey = pageKey(call.slot, call.pageNumber - 1);
+    const predecessor = selection.includes(predecessorKey) ? durable.get(predecessorKey) : null;
+    const committed = predecessor?.status === "committed" ? predecessor : null;
+    assert.equal(call.previousOpenUnitId, committed?.openUnitAtPageEnd ?? null, `${call.pageKey} previous open unit`);
+    assert.equal(call.previousSectionHeading, committed?.sectionHeading ?? null, `${call.pageKey} previous section`);
+  }
+}
+
+// Pause encoding after the real PDF render has started. Only detached analysis canvases
+// qualify; visible viewer canvases and any other toBlob use retain the original behavior.
+// The test releases a genuine PNG callback, exercising a late bitmap submit after departure.
+async function gateBitmap(app) {
+  await app.evaluate(`(() => {
+    const original = HTMLCanvasElement.prototype.toBlob;
+    const callbacks = [];
+    window.driverBitmap = { callbacks, captured: 0, first: null, release() {
+      HTMLCanvasElement.prototype.toBlob = original;
+      for (const callback of callbacks.splice(0)) callback();
+    } };
+    HTMLCanvasElement.prototype.toBlob = function(callback, ...args) {
+      if (this.isConnected || Math.max(this.width, this.height) !== 1600) return original.call(this, callback, ...args);
+      window.driverBitmap.captured++;
+      const width = this.width, height = this.height;
+      return original.call(this, blob => {
+        window.driverBitmap.first ??= { blob, width, height };
+        callbacks.push(() => callback(blob));
+      }, ...args);
+    };
+  })()`);
+}
+
+const bitmapPending = app => app.evaluate(`window.driverBitmap?.callbacks.length ?? 0`);
+const releaseBitmap = app => app.evaluate(`window.driverBitmap?.release()`);
+
+async function killApp(app) {
+  app.close();
+  if (app.child.exitCode === null && app.child.signalCode === null) {
+    const exited = once(app.child, "close");
+    if (process.platform === "linux") process.kill(-app.child.pid, "SIGKILL");
+    else app.child.kill("SIGKILL");
+    assert.deepEqual(await exited, [null, "SIGKILL"]);
+  }
+  liveApps.delete(app);
+}
 
 async function seed() {
   const dir = join(userData, "subjects", SUBJECT, "sessions", SESSION);
@@ -173,15 +273,15 @@ async function seed() {
   const hashOf = async (name) => createHash("sha256").update(await readFile(join(dir, name))).digest("hex");
   await writeFile(
     join(dir, "session.json"),
-    JSON.stringify({ version: 1, id: SESSION, subjectId: SUBJECT, name: offlineLifecycle ? "Gate 5 lifecycle" : "Kill driver", createdAt: new Date().toISOString(), questionPdf: { fileName: "question.pdf", bytes: 1, sha256: await hashOf("question.pdf") }, schemePdf: { fileName: "scheme.pdf", bytes: 1, sha256: await hashOf("scheme.pdf") }, pairing: "unknown", pairingNote: null, ...(offlineLifecycle ? { pageRanges: { question: "2-3", scheme: "2" } } : {}) }),
+    JSON.stringify({ version: 1, id: SESSION, subjectId: SUBJECT, name: offlineLifecycle ? "Gate 5 lifecycle" : "Kill driver", createdAt: new Date().toISOString(), questionPdf: { fileName: "question.pdf", bytes: 1, sha256: await hashOf("question.pdf") }, schemePdf: { fileName: "scheme.pdf", bytes: 1, sha256: await hashOf("scheme.pdf") }, pairing: "unknown", pairingNote: null, ...(offlineLifecycle ? { pageRanges: { question: "2-3", scheme: "2" } } : twoLaneDeparture ? { pageRanges: { question: pageRange, scheme: pageRange } } : {}) }),
   );
-  if (offlineLifecycle) {
+  if (offlineLifecycle || twoLaneDeparture) {
     const other = join(dir, "..", OTHER_SESSION);
     await mkdir(other, { recursive: true });
     for (const slot of ["question", "scheme"]) await writeFile(join(other, `${slot}.pdf`), await readFile(join(dir, `${slot}.pdf`)));
     const data = JSON.parse(await readFile(join(dir, "session.json"), "utf8"));
     await writeFile(join(other, "session.json"), JSON.stringify({ ...data, id: OTHER_SESSION, name: "Switch target" }));
-    return; // Assert the real app starts with no provider first.
+    if (offlineLifecycle) return; // Assert the real app starts with no provider first.
   }
   await writeFile(
     join(userData, "providers.json"),
@@ -242,59 +342,25 @@ function buildDistinctPdf(pageCount, seed = 0) {
 
 async function launch() {
   const cdpPort = await freePort();
-  const child = spawn("node_modules/electron/dist/electron", ["out/main/index.mjs", `--remote-debugging-port=${cdpPort}`, `--user-data-dir=${userData}`], {
-    env: { ...process.env, NODE_ENV: "production" },
+  const chromiumTemp = join(userData, "chromium-tmp");
+  await mkdir(chromiumTemp, { recursive: true });
+  const child = spawn("node_modules/electron/dist/electron", ["out/main/index.mjs", `--remote-debugging-port=${cdpPort}`, `--user-data-dir=${userData}`, "--password-store=basic"], {
+    env: { ...process.env, NODE_ENV: "production", TMPDIR: chromiumTemp, TMP: chromiumTemp, TEMP: chromiumTemp },
+    detached: process.platform === "linux",
     stdio: ["ignore", "pipe", "pipe"],
   });
   child.stdout.on("data", () => {});
   child.stderr.on("data", () => {});
+  const tracked = { child, close: () => {} };
+  liveApps.add(tracked);
 
-  let target = null;
-  for (let i = 0; i < 140; i += 1) {
-    try {
-      const response = await fetch(`http://127.0.0.1:${cdpPort}/json/list`);
-      const list = await response.json();
-      target = list.find((t) => t.type === "page" && t.webSocketDebuggerUrl);
-      if (target) break;
-    } catch {
-      /* not up yet */
-    }
-    await sleep(150);
-  }
-  if (!target) throw new Error("the app did not expose a CDP page");
-
-  const { default: WebSocket } = await import("ws");
-  const ws = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => {
-    ws.once("open", resolve);
-    ws.once("error", reject);
-  });
-
-  let id = 0;
-  const pending = new Map();
-  ws.on("message", (raw) => {
-    const message = JSON.parse(raw.toString());
-    if (message.id && pending.has(message.id)) {
-      const entry = pending.get(message.id);
-      pending.delete(message.id);
-      message.error ? entry.reject(new Error(message.error.message)) : entry.resolve(message.result);
-    }
-  });
-  const send = (method, params = {}) =>
-    new Promise((resolve, reject) => {
-      const messageId = ++id;
-      pending.set(messageId, { resolve, reject });
-      ws.send(JSON.stringify({ id: messageId, method, params }));
-    });
-  const evaluate = async (expression) => {
-    const result = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
-    if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? "evaluation failed");
-    return result.result.value;
-  };
+  const page = await connectTestPage(cdpPort, child);
+  const { send, evaluate } = page;
   await send("Runtime.enable");
   await sleep(1500);
   const workers = async () => (await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json()).filter((target) => target.type === "worker").length;
-  return { child, evaluate, send, workers, close: () => ws.close() };
+  Object.assign(tracked, { evaluate, send, workers, close: page.close });
+  return tracked;
 }
 
 const stateExpr = `window.harness["analysis:state"]({ subjectId: "${SUBJECT}", sessionId: "${SESSION}" })`;
@@ -378,7 +444,7 @@ async function checkOfflineLifecycle(app) {
   withhold = true;
   await until(() => click('[role="dialog"] button', "Start analysis"), "confirmation Start");
   try {
-    await until(() => held.length === 1, "held first request");
+    await until(() => held.length === 2, "held first request in both lanes");
   } catch (error) {
     console.log("test start alert: " + await app.evaluate(`document.querySelector('.banner.error')?.textContent ?? ''`));
     throw error;
@@ -386,17 +452,17 @@ async function checkOfflineLifecycle(app) {
   await until(() => click(".analysis-actions button", "Stop"), "Stop control");
   await until(async () => (await readFile(join(userData, "logs", "main.log"), "utf8")).includes('"scope":"analysis.run.stop"'), "Stop reached main");
   withhold = false;
-  held.shift()();
+  for (const respond of held.splice(0)) respond();
   const stopped = await until(async () => { const s = await state(); return s.status === "stopped" && s; }, "stopped run");
-  assert.equal(stopped.pagesDone, 1);
-  assert.equal(received, 1);
+  assert.equal(stopped.pagesDone, 2);
+  assert.equal(received, 2);
   await until(() => click(".analysis-actions button", "Continue analysis"), "Resume control");
   const done = await until(async () => { const s = await state(); return s.status === "complete" && s; }, "completed run");
   assert.equal(done.runId, stopped.runId);
   assert.equal(done.pagesDone, 3);
   assert.equal(received, 3);
   assert.equal(new Set(callsByPage.map((entry) => entry.pageDigest)).size, 3);
-  console.log("PASS UI Stop during first call, resumed same run, 1 + 2 distinct sends for 3 selected pages");
+  console.log("PASS UI Stop during both first calls, resumed same run, 2 + 1 distinct sends for 3 selected pages");
   const fragments = await until(() => app.evaluate(`(() => {
     const boxes = [...document.querySelectorAll('.pdf-overlay-box')];
     if (boxes.length !== 2 || !boxes.every(box => box.querySelector('.pdf-overlay-warning'))) return null;
@@ -515,19 +581,305 @@ async function checkOfflineLifecycle(app) {
   await until(() => click(".analysis-actions button", "Start analysis"), "active-close Analyze");
   withhold = true;
   await until(() => click('[role="dialog"] button', "Start analysis"), "active-close confirmation");
-  await until(() => held.length === 1, "first live request held for Close");
+  await until(() => held.length === 2, "both first live requests held for Close");
   const mainLog = join(userData, "logs", "main.log");
   const beforeClose = (await readFile(mainLog, "utf8")).length;
   await until(() => click(".page-bar button", "Close"), "Close during held request");
   await until(async () => (await readFile(mainLog, "utf8")).slice(beforeClose).includes('"scope":"analysis.harness.stopping"'), "main began Close and asked the runner to stop");
   assert.equal(await app.evaluate(`Array.from(document.querySelectorAll('.page-bar button')).some(b => b.textContent.trim() === 'Close' && b.disabled)`), true);
   withhold = false;
-  held.shift()();
+  for (const respond of held.splice(0)) respond();
   await until(() => app.evaluate(`!document.querySelector('.question-paper-page')`), "closed after response settles");
   const activeState = await expectOk("analysis:state", { subjectId: SUBJECT, sessionId: OTHER_SESSION, background: true });
-  assert.deepEqual([activeState.status, activeState.pagesDone, received], ["stopped", 1, 4]);
-  console.log("PASS Close during a held call waits for its commit, stops the run, and sends no next page");
+  assert.deepEqual([activeState.status, activeState.pagesDone, received], ["stopped", 2, 5]);
+  console.log("PASS Close during both held calls waits for their commits, stops the run, and sends no next page");
   assert.deepEqual({ workers: final.workers, sqliteHandles: final.sqliteHandles }, { workers: 0, sqliteHandles: 0 }, "live handles after normal Close");
+}
+
+async function checkCrash() {
+  const first = await launch();
+  console.log("BOOT first process; configure fixture provider");
+  const provider = await first.evaluate(`window.harness["provider:save"]({ id: "${"c".repeat(32)}", label: "loopback", baseUrl: "http://127.0.0.1:${modelPort}/v1", apiKey: "sk-driver-dummy", thinkingLevelMap: {}, modelConfigs: [], manualModelIds: [] })`);
+  assert.equal(provider.ok, true);
+  console.log("START first process");
+  const heldKeys = mode === "two-lane" ? secondKeys : mode === "mid-call" ? [pageKey("question", pages.at(-1))] : firstKeys;
+  holdWhen = call => heldKeys.includes(call.pageKey);
+  const started = await first.evaluate(startExpr);
+  assert.equal(started.ok, true, JSON.stringify(started));
+  const runId = started.value.runId;
+  let expectedCommitted;
+  if (mode === "between-pages") {
+    // Block further rasters before replying to either first call, so both lanes commit
+    // their first page and the endpoint is deterministically between model requests.
+    await until(() => held.length === 2, "both first-page requests");
+    await gateBitmap(first);
+    holdWhen = () => false;
+    for (const respond of held.splice(0)) respond();
+    await until(() => bitmapPending(first), "next bitmap pending before model send");
+    expectedCommitted = sorted(firstKeys);
+  } else {
+    await until(() => held.length === heldKeys.length, "all intended held requests");
+    assert.deepEqual(sorted(held.map(call => call.pageKey)), sorted(heldKeys));
+    expectedCommitted = mode === "two-lane" ? sorted(firstKeys) : selectedKeys.filter(key => !heldKeys.includes(key));
+  }
+  await until(() => {
+    const keys = committedKeys(runId);
+    return JSON.stringify(keys) === JSON.stringify(expectedCommitted);
+  }, "exact committed keys at crash boundary");
+  const before = callsByPage.slice();
+  const atKill = await first.evaluate(stateExpr);
+  assert.equal(atKill.value.runId, runId);
+  assert.deepEqual(sorted(before.map(call => call.pageKey)), sorted([...expectedCommitted, ...(mode === "between-pages" ? [] : heldKeys)]));
+  assert.deepEqual(sorted(before.filter(call => call.phase === "held").map(call => call.pageKey)), mode === "between-pages" ? [] : sorted(heldKeys));
+  assertContext(before, durablePages(runId));
+  if (mode === "two-lane") {
+    const durable = durablePages(runId);
+    assert.notEqual(durable.get(firstKeys[0]).openUnitAtPageEnd, durable.get(firstKeys[1]).openUnitAtPageEnd);
+    assert.notEqual(durable.get(firstKeys[0]).sectionHeading, durable.get(firstKeys[1]).sectionHeading);
+  }
+  const receivedAtKill = received;
+  await killApp(first);
+  held.length = 0;
+  holdWhen = () => false;
+  assert.deepEqual(committedKeys(runId), expectedCommitted);
+  console.log("CRASH " + JSON.stringify({ mode, runId, committedKeys: expectedCommitted, heldKeys: mode === "between-pages" ? [] : heldKeys, calls: before }));
+
+  const second = await launch();
+  const reopen = await second.evaluate(stateExpr);
+  assert.equal(reopen.ok, true);
+  assert.equal(reopen.value.runId, runId);
+  assert.equal(reopen.value.status, "stopped");
+  await sleep(700);
+  assert.equal(received, receivedAtKill, "reopen and status inspection sent nothing");
+  await second.evaluate(`(() => {
+    window.gate3cEvents = [];
+    window.gate3cRemoved = 0;
+    window.harness.onAnalysisProgress(event => window.gate3cEvents.push(event));
+    const unsubscribe = window.harness.onAnalysisProgress(() => window.gate3cRemoved++);
+    unsubscribe();
+  })()`);
+  const resumed = await second.evaluate(startExpr);
+  assert.equal(resumed.ok, true, JSON.stringify(resumed));
+  assert.equal(resumed.value.runId, runId);
+  const after = await until(async () => {
+    const state = await second.evaluate(stateExpr);
+    return ["complete", "complete_with_failures"].includes(state.value?.status) && state.value;
+  }, "resumed run completes", 45_000);
+  assert.deepEqual([after.status, after.pagesDone, after.pagesTotal, after.pagesFailed], ["complete", TOTAL_PAGES, TOTAL_PAGES, 0]);
+  const durable = durablePages(runId);
+  assert.deepEqual(committedKeys(runId), selectedKeys);
+  const post = callsByPage.slice(before.length);
+  const remaining = selectedKeys.filter(key => !expectedCommitted.includes(key));
+  assert.deepEqual(sorted(post.map(call => call.pageKey)), remaining, "exactly one send for each uncommitted page, no committed key resends");
+  assertContext(post, durable);
+  const repeated = before.filter(call => post.some(next => next.pageKey === call.pageKey)).map(call => call.pageKey);
+  assert.deepEqual(sorted(repeated), mode === "between-pages" ? [] : sorted(heldKeys));
+  for (const key of repeated) {
+    assert.equal(before.find(call => call.pageKey === key).pageDigest, post.find(call => call.pageKey === key).pageDigest, `${key} replay uses the same image and prompt`);
+  }
+  const { events, removed } = await second.evaluate(`({events: window.gate3cEvents, removed: window.gate3cRemoved})`);
+  assert.equal(removed, 0);
+  assert.ok(events.length > 0 && events.at(-1)?.status === "complete", JSON.stringify(events));
+  assert.ok(events.every((event, i) => event.runId === runId && event.subjectId === SUBJECT && event.sessionId === SESSION &&
+    (!i || (event.seq > events[i-1].seq && event.pagesDone >= events[i-1].pagesDone && event.modelCalls >= events[i-1].modelCalls))));
+  if (mode === "two-lane") {
+    assert.ok(events.some(event => event.currentPageKeys?.question === secondKeys[0] && event.currentPageKeys?.scheme === secondKeys[1]), "both recovered keys published together before scheduling");
+    assert.deepEqual(events.at(-1).currentPageKeys, { question: null, scheme: null });
+  }
+  if (checkUnits) {
+    const unit = unitId => second.evaluate(`window.harness['analysis:unit'](${JSON.stringify({ subjectId: SUBJECT, sessionId: SESSION, unitId })})`);
+    const found = await unit("1(a)");
+    const missing = await unit("99(a)");
+    const invalid = await unit("");
+    assert.ok(found.ok && found.value?.runId === runId && found.value.fragments.length === pages.length && found.value.schemeMaxMarks === 2);
+    assert.deepEqual(missing, { ok: true, value: null });
+    assert.equal(invalid.error?.code, "E_INVALID");
+  }
+  console.log("PASS " + JSON.stringify({ mode, runId, sendsOnReopen: 0, committedAtKill: expectedCommitted, repeatedKeys: sorted(repeated), post, totals: { done: after.pagesDone, total: after.pagesTotal, failed: after.pagesFailed }, progressEvents: events.length }));
+  await killApp(second);
+}
+
+async function checkTwoLaneDeparture() {
+  assert.equal(process.platform, "linux", "descriptor proof requires Linux /proc");
+  const scenarios = ["Stop", "Close", "Switch", "Delete"].flatMap(action => ["provider", "bitmap"].map(cut => ({
+    action, cut, name: `${action} ${cut}`, id: createHash("md5").update(`${action}/${cut}`).digest("hex"),
+  })));
+  const originalDir = join(userData, "original-fixtures");
+  await mkdir(originalDir);
+  const originalHashes = {};
+  const seedData = JSON.parse(await readFile(join(sessionFolder(), "session.json"), "utf8"));
+  for (const slot of ["question", "scheme"]) {
+    const file = `${slot}.pdf`;
+    await copyFile(join(sessionFolder(), file), join(originalDir, file));
+    originalHashes[file] = createHash("sha256").update(await readFile(join(originalDir, file))).digest("hex");
+  }
+  for (const scenario of scenarios) {
+    const folder = sessionFolder(scenario.id);
+    await mkdir(folder, { recursive: true });
+    for (const file of Object.keys(originalHashes)) await copyFile(join(originalDir, file), join(folder, file));
+    await writeFile(join(folder, "session.json"), JSON.stringify({ ...seedData, id: scenario.id, name: scenario.name }));
+  }
+  const subjectPath = join(userData, "subjects", SUBJECT, "subject.json");
+  const subject = JSON.parse(await readFile(subjectPath, "utf8"));
+  await writeFile(subjectPath, JSON.stringify({ ...subject, sessionCount: scenarios.length + 2 }));
+
+  const app = await launch();
+  const invoke = (channel, input) => app.evaluate(`window.harness[${JSON.stringify(channel)}](${JSON.stringify(input)})`);
+  const provider = await invoke("provider:save", { id: "c".repeat(32), label: "loopback", baseUrl: `http://127.0.0.1:${modelPort}/v1`, apiKey: "sk-driver-dummy", thinkingLevelMap: {}, modelConfigs: [], manualModelIds: [] });
+  assert.equal(provider.ok, true);
+  const click = (selector, label) => app.evaluate(`(() => {
+    const button = [...document.querySelectorAll(${JSON.stringify(selector)})].find(b => !b.disabled && b.textContent.trim() === ${JSON.stringify(label)});
+    if (!button) return false;
+    button.click(); return true;
+  })()`);
+  const open = name => app.evaluate(`(() => {
+    const entry = [...document.querySelectorAll('.session-entry')].find(b => b.querySelector('.session-entry-name')?.textContent === ${JSON.stringify(name)});
+    if (!entry) return false;
+    entry.click(); return true;
+  })()`);
+  const showSidebar = () => app.evaluate(`(() => { document.querySelector('[aria-label="Show sidebar"]')?.click(); return true; })()`);
+  const title = () => app.evaluate(`document.querySelector('.page-bar h1')?.textContent`);
+  const closed = () => app.evaluate(`!document.querySelector('.question-paper-page')`);
+  const exists = path => access(path).then(() => true, error => { if (error.code === "ENOENT") return false; throw error; });
+  const logPath = join(userData, "logs", "main.log");
+  const logText = () => readFile(logPath, "utf8").catch(error => { if (error.code === "ENOENT") return ""; throw error; });
+  const scopeSince = async (offset, scope) => (await logText()).slice(offset).includes(`"scope":"${scope}"`);
+  const requestKeys = () => app.evaluate(`window.driverRequests.map(request => request.pageKey)`);
+  const noDescriptors = async (folder, name) => {
+    await until(async () => (await sessionDescriptors(app.child.pid, folder)).length === 0, `no session descriptors after ${name}`);
+    assert.deepEqual(await sessionDescriptors(app.child.pid, folder), []);
+  };
+  await app.evaluate(`(() => {
+    window.driverRequests = [];
+    window.harness.onAnalysisRequestPage(request => window.driverRequests.push(request));
+  })()`);
+
+  for (const scenario of scenarios) {
+    const { action, cut, name, id } = scenario;
+    const ids = { subjectId: SUBJECT, sessionId: id };
+    const folder = sessionFolder(id);
+    const state = async () => {
+      const result = await invoke("analysis:state", ids);
+      assert.equal(result.ok, true);
+      return result.value;
+    };
+    await until(() => open(name), `open ${name}`);
+    await until(async () => (await title()) === name, `${name} shown`);
+    await until(() => app.evaluate(`Boolean(document.querySelector('.analysis-estimate'))`), `${name} estimate ready`);
+    await app.evaluate(`window.driverRequests.length = 0`);
+    const callOffset = callsByPage.length;
+    holdWhen = () => true;
+    if (cut === "bitmap") await gateBitmap(app);
+    await until(() => click(".analysis-actions button", "Start analysis"), `${name} Start`);
+    await until(() => click('[role="dialog"] button', "Start analysis"), `${name} confirmation`);
+    await until(async () => sorted(await requestKeys()).join() === sorted(firstKeys).join(), `${name} two admitted first-page bitmap requests`);
+    if (cut === "provider") {
+      await until(() => held.length === 2, `${name} both provider receipts`);
+      assert.deepEqual(sorted(held.map(call => call.pageKey)), sorted(firstKeys));
+    } else {
+      await until(() => bitmapPending(app), `${name} real raster awaiting PNG callback`);
+      assert.equal(callsByPage.length, callOffset, "no model call before the first bitmap handoff");
+    }
+    const runId = (await state()).runId;
+    const liveDescriptors = await sessionDescriptors(app.child.pid, folder);
+    assert.ok(liveDescriptors.some(entry => entry.target.endsWith("analysis-v5.sqlite")), `${name} database descriptor must be live before departure`);
+    const offset = (await logText()).length;
+    if (action === "Stop") await until(() => click(".analysis-actions button", "Stop"), `${name} click`);
+    else if (action === "Switch") {
+      await showSidebar();
+      await until(() => open("Switch target"), `${name} click`);
+    } else await until(() => click(".page-bar button", action === "Delete" ? "Delete session" : "Close"), `${name} click`);
+    if (action === "Stop") await until(() => scopeSince(offset, "analysis.run.stop"), `${name} stop reached main`);
+    else if (cut === "provider") await until(() => scopeSince(offset, "analysis.harness.stopping"), `${name} departure reached main`);
+    else await until(() => scopeSince(offset, "analysis.harness.close"), `${name} main aborted bitmap waits without waiting for renderer`, 8_000);
+    assert.equal(await title(), name, `${name} must retain old screen until admitted work drains`);
+    assert.equal(await exists(folder), true, "must not unlink during drain");
+
+    if (cut === "bitmap") {
+      await releaseBitmap(app);
+      if (action === "Stop") await until(() => held.length === 2, "ordinary Stop lets admitted bitmap work reach the provider");
+    }
+    if (cut === "provider" || action === "Stop") {
+      const first = held.shift();
+      const second = held.shift();
+      assert.ok(first && second);
+      holdWhen = () => false;
+      first();
+      await until(() => committedKeys(runId, id).includes(first.pageKey), `${name} first response committed`);
+      assert.equal(await title(), name, `${name} must wait for the second provider response`);
+      assert.equal(await exists(folder), true);
+      if (action === "Stop") assert.ok(["running", "stopping"].includes((await state()).status), "Stop is not idle before second response");
+      assert.deepEqual(sorted(await requestKeys()), sorted(firstKeys), "no new bitmap admission after stopping");
+      assert.equal(callsByPage.length - callOffset, 2);
+      second();
+    } else holdWhen = () => false;
+
+    if (action === "Stop") {
+      const stopped = await until(async () => { const result = await state(); return result.status === "stopped" && result; }, `${name} settled`);
+      assert.equal(stopped.runId, runId);
+      assert.deepEqual([stopped.pagesDone, stopped.pagesFailed], [2, 0]);
+      assert.deepEqual(committedKeys(runId, id), sorted(firstKeys));
+      // Ordinary Stop retains the session. Close explicitly before asserting descriptor release.
+      assert.ok((await sessionDescriptors(app.child.pid, folder)).some(entry => entry.target.endsWith("analysis-v5.sqlite")));
+      await until(() => click(".page-bar button", "Close"), `${name} subsequent Close`);
+      await until(closed, `${name} closed`);
+    } else if (action === "Switch") await until(async () => (await title()) === "Switch target", `${name} switched`);
+    else if (action === "Delete") await until(async () => !await exists(folder) && await closed(), `${name} unlinked and closed`);
+    else await until(closed, `${name} closed`);
+
+    if (cut === "bitmap" && action !== "Stop") {
+      // The renderer's normal bridge just drained a late submission. Replay a real captured
+      // PNG with its original request identity to observe the explicit refusal, not infer it.
+      const stale = await app.evaluate(`(async () => {
+        const request = window.driverRequests[0], capture = window.driverBitmap.first;
+        const bytes = await capture.blob.arrayBuffer();
+        const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+        const sha256 = Array.from(digest, b => b.toString(16).padStart(2, '0')).join('');
+        return window.harness['analysis:submitBitmap']({ subjectId: request.subjectId, sessionId: request.sessionId,
+          runId: request.runId, pageKey: request.pageKey, requestId: request.requestId, purpose: request.purpose, reason: request.reason, kind: "image", mimeType: capture.blob.type, bytes, sha256,
+          longEdgePx: request.longEdgePx, pixelWidth: capture.width, pixelHeight: capture.height });
+      })()`);
+      assert.equal(stale.ok, true, JSON.stringify(stale));
+      assert.equal(stale.value.accepted, false, JSON.stringify(stale));
+      assert.equal(stale.value.code, "unknown_run", JSON.stringify(stale));
+    }
+    assert.deepEqual(sorted(await requestKeys()), sorted(firstKeys), `${name} no late admissions`);
+    assert.equal(callsByPage.length - callOffset, cut === "provider" || action === "Stop" ? 2 : 0);
+    if (action !== "Delete") {
+      assert.equal(await exists(folder), true);
+      const durable = durablePages(runId, id);
+      assert.deepEqual(committedKeys(runId, id), cut === "provider" || action === "Stop" ? sorted(firstKeys) : []);
+      if (cut === "bitmap" && action !== "Stop") assert.ok([...durable.values()].every(page => page.status !== "committed"));
+    }
+    await noDescriptors(folder, name);
+    if (action === "Switch") {
+      await until(() => click(".page-bar button", "Close"), `${name} close target`);
+      await until(closed, `${name} target closed`);
+    }
+    await until(async () => (await app.workers()) === 0, `${name} no outstanding PDF workers`);
+    for (const [file, hash] of Object.entries(originalHashes)) assert.equal(createHash("sha256").update(await readFile(join(originalDir, file))).digest("hex"), hash);
+    assert.equal(held.length, 0);
+    console.log("PASS departure " + JSON.stringify({ name, runId, endpointCalls: callsByPage.length - callOffset, oldDescriptors: 0, workers: 0, originalPdfsIntact: true }));
+
+    // Repeat close/reopen/delete with real retained data and prove no descriptor survives unlink.
+    if (action !== "Delete") {
+      await until(() => open(name), `${name} reopen`);
+      await until(async () => (await title()) === name, `${name} reopened`);
+      await until(() => click(".page-bar button", "Close"), `${name} repeat Close`);
+      await until(closed, `${name} repeat closed`);
+      await noDescriptors(folder, `${name} repeat Close`);
+      await until(() => open(name), `${name} reopen for Delete`);
+      await until(async () => (await title()) === name, `${name} reopened for Delete`);
+      await until(() => click(".page-bar button", "Delete session"), `${name} repeat Delete`);
+      await until(async () => !await exists(folder) && await closed(), `${name} repeat unlinked`);
+      await noDescriptors(folder, `${name} repeat Delete`);
+      await until(async () => (await app.workers()) === 0, `${name} repeat worker quiescence`);
+      assert.equal(callsByPage.length - callOffset, cut === "provider" || action === "Stop" ? 2 : 0, "reopening and deleting must send nothing");
+    }
+  }
+  for (const [file, hash] of Object.entries(originalHashes)) assert.equal(createHash("sha256").update(await readFile(join(originalDir, file))).digest("hex"), hash);
+  console.log("PASS eight Linux Stop/Close/Switch/Delete provider and bitmap drain scenarios, with repeated reopen/close/delete");
+  await killApp(app);
 }
 
 let lifecycleApp;
@@ -536,211 +888,14 @@ try {
   if (offlineLifecycle) {
     lifecycleApp = await launch();
     await checkOfflineLifecycle(lifecycleApp);
+  } else if (twoLaneDeparture) {
+    await checkTwoLaneDeparture();
   } else {
-
-  // ---- process 1: run, then kill at the chosen point ----------------------
-  const first = await launch();
-  await first.evaluate(`window.harness["provider:save"]({ id: "${"c".repeat(32)}", label: "loopback", baseUrl: "http://127.0.0.1:${modelPort}/v1", apiKey: "sk-driver-dummy", thinkingLevelMap: {}, modelConfigs: [], manualModelIds: [] })`);
-
-  // ---- deterministic kill boundary ---------------------------------------
-  //
-  // Round 4, finding 1: the previous `between-pages` mode waited for a call COUNT, which let all
-  // the pages finish before the kill, and `analysis:start` then correctly began a NEW run. That
-  // measured nothing about resuming. The boundary is now a DURABLE COMMIT plus a margin of
-  // remaining work, so there is always unfinished work when the kill lands.
-  //
-  // The run is deliberately larger than the window we let it complete: `TOTAL_PAGES` is the
-  // whole selection, and we stop after roughly a third of it is durably committed.
-  const targetCommit = Math.max(1, Math.floor(TOTAL_PAGES / 3));
-
-  // Read the durable commit count from main's own log: a reply received is not a commit.
-  const countCommits = async () => {
-    const text = await readFile(join(userData, "logs", "main.log"), "utf8").catch(() => "");
-    return text
-      .trim()
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => JSON.parse(line))
-      .filter((entry) => entry.scope === "analysis.task.commit" && entry.level === "info").length;
-  };
-
-  await first.evaluate(startExpr);
-
-  if (mode === "mid-call") {
-    // Wait for SOME durable work, then hold the NEXT request in flight and kill.
-    for (let i = 0; i < 600 && (await countCommits()) < 1; i += 1) await sleep(50);
-    withhold = true;
-    const heldAt = received;
-    for (let i = 0; i < 600 && received <= heldAt; i += 1) await sleep(50);
-  } else {
-    // Between pages: wait until the durable commit count reaches the target, then kill at once.
-    for (let i = 0; i < 900 && (await countCommits()) < targetCommit; i += 1) await sleep(50);
-  }
-
-  const atKill = await first.evaluate(stateExpr);
-  const confirmedInFlight =
-    mode === "mid-call" && callsByPage.filter((call) => call.phase === "held").length === 1;
-  // Round 4, finding 1: an endpoint call is NOT a commit. Both are reported so the number at the
-  // kill is the durable one, not a warm-up count or a receipt.
-  const receivedAtKill = received;
-  // The kill condition is ASSERTED, not inferred from the mode: these commands must fail loudly
-  // if the endpoint did not actually reach the intended state.
-  if (mode === "mid-call") {
-    const heldCount = callsByPage.filter((call) => call.phase === "held").length;
-    if (heldCount !== 1) {
-      throw new Error(`mid-call: expected exactly 1 request held in flight at the kill, saw ${heldCount}`);
-    }
-  } else {
-    const inFlight = callsByPage.filter((call) => call.phase === "held").length;
-    if (inFlight !== 0) {
-      throw new Error(`between-pages: expected nothing in flight at the kill, saw ${inFlight}`);
-    }
-  }
-  // The durable commit count at the kill, from main's own log. This cannot race the in-memory
-  // projection the way a state read can, and it is what "committed at kill" means.
-  const committedAtKill = await countCommits();
-  // Mark the kill in the call log itself: segmentation by "the held call" only works in
-  // mid-call mode, and a mode-dependent slice is how the previous audit mixed the two phases.
-  callsByPage.push({ pageDigest: "--kill--", phase: "kill" });
-  first.child.kill("SIGKILL");
-  first.close();
-  await sleep(1500);
-  held.length = 0; // replies die with the process, exactly as a real kill would
-
-  // ---- process 2: reopen and resume --------------------------------------
-  withhold = false;
-  const second = await launch();
-  const atReopen = received;
-  const reopen = await second.evaluate(stateExpr);
-  if (checkUnits) await second.evaluate(`(() => {
-    window.gate3cEvents = [];
-    window.gate3cRemoved = 0;
-    window.harness.onAnalysisProgress((event) => window.gate3cEvents.push(event));
-    const unsubscribe = window.harness.onAnalysisProgress(() => window.gate3cRemoved++);
-    unsubscribe();
-  })()`);
-  const resume = await second.evaluate(startExpr);
-  await sleep(2000 + TOTAL_PAGES * 900);
-  const after = await second.evaluate(stateExpr);
-  if (checkUnits) {
-    const ids = { subjectId: SUBJECT, sessionId: SESSION };
-    const unit = (unitId) => second.evaluate(`window.harness['analysis:unit'](${JSON.stringify({ ...ids, unitId })})`);
-    const found = await unit("1(a)");
-    const missing = await unit("99(a)");
-    const invalid = await unit("");
-    const { events, removed } = await second.evaluate(`({events: window.gate3cEvents, removed: window.gate3cRemoved})`);
-    if (!found?.ok || found.value?.unitId !== "1(a)" || found.value.runId !== resume?.value?.runId ||
-      found.value.fragments.length !== pages.length || found.value.schemeMaxMarks !== 2 ||
-      missing?.ok !== true || missing.value !== null || invalid?.ok !== false || invalid.error?.code !== "E_INVALID") {
-      throw new Error("Gate 3c unit IPC did not return the expected current, absent and invalid results");
-    }
-    if (removed !== 0 || !events.some((event) => event.currentPageKey !== null) || events.at(-1)?.status !== "complete" ||
-      events.some((event, i) => event.runId !== resume?.value?.runId || event.sessionId !== SESSION || event.subjectId !== SUBJECT ||
-        (i > 0 && event.seq <= events[i - 1].seq))) throw new Error("Gate 3c progress or unsubscribe failed");
-    console.log(`Gate 3c: ${found.value.fragments.length} fragments, cap ${found.value.schemeMaxMarks}, ${events.length} scoped progress events, ${removed} after unsubscribe; absent/invalid reads passed`);
-  }
-  const newCalls = received - atReopen;
-  second.child.kill("SIGKILL");
-  second.close();
-  await sleep(400);
-
-  const log = (await readFile(join(userData, "logs", "main.log"), "utf8"))
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line));
-  const commits = log.filter((entry) => entry.scope === "analysis.task.commit");
-
-  console.log("");
-  console.log(`mode                ${mode}`);
-  console.log(`range               ${pageRange} on BOTH slots (${TOTAL_PAGES} pages)`);
-  console.log(`confirmed in flight ${confirmedInFlight}`);
-  console.log(`state read at kill  pagesDone=${atKill?.value?.pagesDone ?? "?"}`);
-  console.log(`endpoint calls at kill ${receivedAtKill} (received; a reply is not a commit)`);
-  console.log(`durably committed at kill ${committedAtKill}`);
-  console.log(`reopen state        ${JSON.stringify(reopen?.value?.status)} runId=${reopen?.value?.runId}`);
-  console.log(`resume runId        ${resume?.value?.runId}`);
-  console.log(`same run id         ${resume?.value?.runId === atKill?.value?.runId}`);
-  console.log(`new calls on resume ${newCalls}   (pages ${TOTAL_PAGES} − committed ${committedAtKill})`);
-  console.log(`final               done=${after?.value?.pagesDone} total=${after?.value?.pagesTotal} failed=${after?.value?.pagesFailed} status=${after?.value?.status}`);
-  console.log(`page commits logged ${commits.length}`);
-  console.log(`endpoint calls      ${received}`);
-
-  // Per-page audit, segmented on the explicit kill marker.
-  const killIndex = callsByPage.findIndex((call) => call.phase === "kill");
-  const callsBefore = killIndex >= 0 ? callsByPage.slice(0, killIndex) : callsByPage;
-  const callsAfter = killIndex >= 0 ? callsByPage.slice(killIndex + 1) : [];
-  // Only calls the endpoint has ANSWERED count as "already finished". A held call was never
-  // completed, so re-sending that page is expected and correct; counting it as a re-send would
-  // make the in-flight case look like a defect.
-  // An ANSWERED pre-kill call means that page finished. A held call never finished, so
-  // re-sending it is expected and must not be reported as a defect.
-  const answeredBeforeKill = new Set(
-    callsBefore.filter((call) => call.phase === "answered").map((call) => call.pageDigest),
-  );
-  const pagesBeforeKill = answeredBeforeKill;
-  const resent = [...answeredBeforeKill].filter((digest) =>
-    callsAfter.some((call) => call.pageDigest === digest && call.phase === "answered"),
-  );
-  console.log(`distinct pages pre-kill ${pagesBeforeKill.size}`);
-  console.log(`distinct pages post-kill ${new Set(callsAfter.map((c) => c.pageDigest)).size}`);
-  console.log(`already-done pages re-sent ${resent.length === 0 ? "none" : resent.join(",")}`);
-
-  // ---- assertions: the driver fails rather than describing a bad run -------------
-  //
-  // Round 4, finding 1 asked for the same run id, the final state, and exact call counts in
-  // BOTH modes. A driver that only printed them let a broken between-pages case exit 1 without
-  // saying which expectation failed, and let an all-pages-finished run look like a resume.
-  const failures = [];
-
-  // The kill must have landed with work remaining, or nothing about resuming is measured.
-  if (committedAtKill < 1) {
-    failures.push(`no page was durably committed before the kill (${committedAtKill})`);
-  }
-  if (committedAtKill >= TOTAL_PAGES) {
-    failures.push(
-      `the run finished before the kill (${committedAtKill}/${TOTAL_PAGES}); no work was left to resume`,
-    );
-  }
-  // Same run id: a new run would mean the resume silently discarded committed work.
-  if (resume?.value?.runId !== atKill?.value?.runId) {
-    failures.push(
-      `the resumed run id ${resume?.value?.runId} is not the killed run ${atKill?.value?.runId}`,
-    );
-  }
-  // Final state: every selected page accounted for, none silently dropped.
-  const final = after?.value;
-  if (final?.status !== "complete" || final?.pagesDone !== TOTAL_PAGES || final?.pagesFailed !== 0) {
-    failures.push(
-      `final state was done=${final?.pagesDone} total=${final?.pagesTotal} failed=${final?.pagesFailed} status=${final?.status}, expected ${TOTAL_PAGES}/${TOTAL_PAGES} complete with 0 failed`,
-    );
-  }
-  // Exact call budget: one call per page not already committed, plus at most the single
-  // in-flight request that a mid-call kill legitimately re-pays.
-  const expectedNewCalls = TOTAL_PAGES - committedAtKill;
-  if (newCalls !== expectedNewCalls && !(confirmedInFlight && newCalls === expectedNewCalls + 1)) {
-    failures.push(
-      `expected ${expectedNewCalls} new calls${confirmedInFlight ? " (or +1 for the in-flight page)" : ""}, saw ${newCalls}`,
-    );
-  }
-  // No page the endpoint had already ANSWERED may be requested again, in EITHER mode.
-  if (resent.length > 0) {
-    failures.push(`already-completed pages were re-sent: ${resent.join(",")}`);
-  }
-  if (mode === "between-pages" && callsByPage.some((call) => call.phase === "held")) {
-    failures.push("between-pages held a request open, so it did not kill between pages");
-  }
-
-  if (failures.length > 0) {
-    throw new Error(`kill driver expectations failed:\n  - ${failures.join("\n  - ")}`);
-  }
+    await checkCrash();
   }
 } finally {
-  if (lifecycleApp) {
-    const exited = once(lifecycleApp.child, "exit");
-    lifecycleApp.child.kill("SIGKILL");
-    lifecycleApp.close();
-    await exited;
-  }
-  modelServer.close();
+  for (const app of liveApps) await killApp(app);
+  modelServer.closeAllConnections();
+  await new Promise(resolve => modelServer.close(resolve));
   await rm(userData, { recursive: true, force: true, maxRetries: 8, retryDelay: 120 });
 }

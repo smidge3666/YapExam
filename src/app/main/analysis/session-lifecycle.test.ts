@@ -93,6 +93,75 @@ describe("idle slot mutation", () => {
 });
 
 describe("close-before-delete", () => {
+  it("departure drains both admitted calls and never admits the next page", async () => {
+    const releases = new Map<string, () => void>();
+    const real = await liveSession({ holdCall: slot => new Promise<void>(resolve => releases.set(slot, resolve)) });
+    const broker = real.service.brokerForTest(SUBJECT, SESSION)!;
+    const started = real.service.start({
+      subjectId: SUBJECT, sessionId: SESSION, runId: "two-lane-close",
+      questionPages: [1, 2], schemePages: [1, 2],
+      questionSha256: "q", schemeSha256: "s", pageRanges: { question: null, scheme: null },
+    });
+    void started.catch(() => undefined);
+    let departed = false;
+    let closing: Promise<void> | undefined;
+    try {
+      for (let i = 0; i < 400 && releases.size < 2; i++) await new Promise(resolve => setTimeout(resolve, 5));
+      expect([...releases.keys()].sort()).toEqual(["question", "scheme"]);
+      closing = real.service.withDeparture(SUBJECT, SESSION, () => real.service.closeForDeletion(SUBJECT, SESSION))
+        .then(() => { departed = true; });
+      releases.get("question")!();
+      await new Promise(resolve => setTimeout(resolve, 100));
+      expect(departed).toBe(false);
+      expect(real.service.isOpen(SUBJECT, SESSION)).toBe(true);
+      expect(real.entries).toBe(2);
+      releases.get("scheme")!();
+      await closing;
+      expect(await started).toMatchObject({ status: "stopped", pagesDone: 2, pagesTotal: 4 });
+      expect(real.entered).toBe(2);
+      expect(broker.pendingCount).toBe(0);
+      expect(broker.inFlightCount).toBe(0);
+      expect(real.service.isOpen(SUBJECT, SESSION)).toBe(false);
+    } finally {
+      for (const release of releases.values()) release();
+      await (closing ?? real.service.close(SUBJECT, SESSION));
+      await started.catch(() => undefined);
+    }
+  }, 15_000);
+
+  it("departure aborts both pending bitmap waits and refuses late submissions", async () => {
+    const f = await liveSession({ blockBitmap: true });
+    const broker = f.service.brokerForTest(SUBJECT, SESSION)!;
+    const started = f.service.start({
+      subjectId: SUBJECT, sessionId: SESSION, runId: "two-lane-pending-close",
+      questionPages: [1, 2], schemePages: [1, 2],
+      questionSha256: "q", schemeSha256: "s", pageRanges: { question: null, scheme: null },
+    });
+    void started.catch(() => undefined);
+    try {
+      for (let i = 0; i < 400 && broker.pendingCount < 2; i++) await new Promise(resolve => setTimeout(resolve, 5));
+      expect(broker.pendingCount).toBe(2);
+      const closing = f.service.withDeparture(SUBJECT, SESSION, () => f.service.closeForDeletion(SUBJECT, SESSION));
+      const bytes = new Uint8Array([1, 2, 3]);
+      const { createHash } = await import("node:crypto");
+      await expect(f.service.submitBitmap({
+        subjectId: SUBJECT, sessionId: SESSION, runId: "two-lane-pending-close", pageKey: "q:01",
+        senderId: 1, kind: "image", mimeType: "image/png", bytes, longEdgePx: 1600, pixelWidth: 1, pixelHeight: 1,
+        requestId: "closed-request", purpose: "analysis", reason: "initial",
+        sha256: createHash("sha256").update(bytes).digest("hex"),
+      })).rejects.toThrow(/closing|not open/);
+      await closing;
+      expect(await started).toMatchObject({ status: "stopped", pagesDone: 2, pagesFailed: 2, pagesTotal: 4 });
+      expect(f.entered).toBe(0);
+      expect(f.entries).toBe(2);
+      expect(broker.pendingCount).toBe(0);
+      expect(broker.inFlightCount).toBe(0);
+    } finally {
+      await f.service.close(SUBJECT, SESSION);
+      await started.catch(() => undefined);
+    }
+  }, 15_000);
+
   it("open, close, then remove the directory without a lock error", async () => {
     const f = await service();
     try {
@@ -576,7 +645,7 @@ describe("close-before-delete", () => {
  * Used by the live-run deletion tests: the run must be genuinely in flight, not merely
  * "started", for the assertion to mean anything (review round 2, finding 4).
  */
-async function liveSession(options?: { readonly blockBitmap?: boolean }): Promise<{
+async function liveSession(options?: { readonly blockBitmap?: boolean; readonly holdCall?: (slot: "question" | "scheme") => Promise<void> }): Promise<{
   root: string;
   sessionDirectory: string;
   service: SessionAnalysisService;
@@ -603,9 +672,10 @@ async function liveSession(options?: { readonly blockBitmap?: boolean }): Promis
   // page is genuinely mid-call. A synchronous busy-wait starves the loop and makes the
   // observation impossible, which is a property of the fixture, not of the product.
   const caller: PageModelCaller = {
-    async call() {
+    async call(_target, request) {
       state.entered += 1;
-      await new Promise((resolve) => setTimeout(resolve, 150));
+      if (options?.holdCall) await options.holdCall(request.slot);
+      else await new Promise((resolve) => setTimeout(resolve, 150));
       return {
         text: JSON.stringify({ pageKind: "cover_or_blank", openUnitAtPageEnd: null, sectionHeading: null, confidence: 0.9, units: [], figures: [] }),
         stopReason: "stop",
@@ -677,7 +747,10 @@ async function liveSession(options?: { readonly blockBitmap?: boolean }): Promis
     state.entries += 1;
     // A blocking run never answers: the broker's pending request is what a close must cancel.
     if (options?.blockBitmap) return 1;
-    const bytes = new Uint8Array([1, 2, 3]);
+    const bytes = Buffer.alloc(33);
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(bytes);
+    bytes.writeUInt32BE(13, 8); bytes.write("IHDR", 12);
+    bytes.writeUInt32BE(request.longEdgePx, 16); bytes.writeUInt32BE(request.longEdgePx, 20);
     void (async () => {
       // Let the broker register the request before answering it.
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -688,10 +761,13 @@ async function liveSession(options?: { readonly blockBitmap?: boolean }): Promis
         sessionId: SESSION,
         runId: request.runId,
         pageKey: request.pageKey,
-        bytes,
+        requestId: request.requestId,
+        purpose: request.purpose,
+        reason: request.reason,
+        kind: "image", mimeType: "image/png", bytes,
         longEdgePx: request.longEdgePx,
-        pixelWidth: 1,
-        pixelHeight: 1,
+        pixelWidth: request.longEdgePx,
+        pixelHeight: request.longEdgePx,
         // The real digest: `submitBitmap` verifies it, so a fake would be refused.
         sha256: createHash("sha256").update(bytes).digest("hex"),
       }).catch(() => undefined);
