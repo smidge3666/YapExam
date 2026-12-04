@@ -1,6 +1,6 @@
 /**
  * The reference palette, sampled from the Learn Harness sidebar (the visual
- * reference this shell is modelled on) plus the SPM Harness shell.
+ * reference this shell is modelled on) plus the YapExam shell.
  *
  * Why a TypeScript module and not only CSS custom properties: `App.tsx`
  * persists the appearance theme as a JSON object, so the defaults have to exist

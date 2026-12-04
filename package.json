@@ -1,8 +1,9 @@
 {
-  "name": "spm-harness",
+  "name": "yapexam",
+  "productName": "YapExam",
   "version": "0.1.0",
   "private": true,
-  "description": "SPM Practice Paper Grader — Phase 2 (Electron shell, explorer, providers, PDF viewer)",
+  "description": "Desktop exam practice with verbal answers and AI-assisted grading",
   "type": "module",
   "main": "./out/main/index.mjs",
   "engines": {

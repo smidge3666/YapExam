@@ -800,10 +800,11 @@ async function exercise(userData, cdpPort, fakePort, electron, trackSocket, spee
   await armBinding();
   await dispatch("keyDown", "F2", "F2", 113);
   await dispatch("keyUp", "F2", "F2", 113);
-  await poll(`document.querySelector('.answer-preferences').textContent.includes('Current shortcut: F2')`, "F2 binding");
+  await poll(`document.querySelector('.answer-preferences')?.textContent.includes('Current shortcut: F2')`, "F2 binding");
   await evaluate(`document.querySelector('.answer-preferences input[type=checkbox]').click()`);
+  const beforePreferenceReload = await evaluate("performance.timeOrigin");
   await send("Page.reload");
-  await poll(`!!document.querySelector('button[title="Settings"]')`, "reload preferences");
+  await poll(`performance.timeOrigin !== ${beforePreferenceReload} && !!document.querySelector('button[title="Settings"]')`, "reload preferences");
   await send("Page.bringToFront");
   await watchTracks();
   await openAnswerSettings();

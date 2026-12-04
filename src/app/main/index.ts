@@ -8,9 +8,10 @@
  */
 
 import { app, BrowserWindow, protocol, session, shell } from "electron";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { mkdir } from "node:fs/promises";
+import { mkdirSync } from "node:fs";
 
 import { appPaths } from "./paths.js";
 import { attachFileSink, log } from "./logger.js";
@@ -43,6 +44,18 @@ let quitDrained = false;
 const rendererFile = join(here, "..", "renderer", "index.html");
 const devUrl = isDev ? process.env.ELECTRON_RENDERER_URL : undefined;
 const rendererUrl = devUrl ? new URL(devUrl).href : pathToFileURL(rendererFile).href;
+
+// Keep the application identity independent of the profile folder's spelling.
+// The old profile is deliberately not migrated. Tests can select their own
+// profile; both app stores and Chromium preferences must use that same root.
+app.setName("YapExam");
+const profileOverride = app.commandLine.getSwitchValue("user-data-dir");
+const profileDir = profileOverride
+  ? resolve(profileOverride)
+  : join(app.getPath("appData"), "yapexam");
+mkdirSync(profileDir, { recursive: true });
+app.setPath("userData", profileDir);
+app.setPath("sessionData", profileDir);
 
 // One writer per userData directory (§4A.7).
 if (!app.requestSingleInstanceLock()) {

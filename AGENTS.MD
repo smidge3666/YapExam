@@ -1,4 +1,4 @@
-   You are an agent working on SPM Harness, an Electron desktop application that
+   You are an agent working on YapExam, an Electron desktop application that
    helps SPM students practise and answer past papers verbally.
 
    ## Current status: Base version complete (2026-12-04)

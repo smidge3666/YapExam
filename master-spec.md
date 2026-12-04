@@ -1,6 +1,8 @@
-# SPM Harness — Master Spec Sheet
+# YapExam — Master Spec Sheet
 
-**Version:** 5.47 · **Status:** Base version complete (owner declaration, 2026-12-04). The phased roadmap is retired. · **Audience:** Coding agents + human owner
+**Version:** 5.48 · **Status:** Base version complete (owner declaration, 2026-12-04). The phased roadmap is retired. · **Audience:** Coding agents + human owner
+
+**Changelog vs 5.47:** Owner approves the [YapExam rebrand](docs/yapexam-rebrand-plan.md). Use YapExam for display and `yapexam` for package and default profile identity. The owner needs no migration; select a fresh profile, keep the old one untouched, and honor explicit profile overrides. Rename renderer preference keys; no changes to examination or provider behavior.
 
 **Changelog vs 5.46:** Owner authorizes offline [rasterizer and upload optimization](rasterizer-upload-plan.md): exact opaque-white initial renders settle locally, and a main-only run-scoped WebP trial retains 1600 px. PNG remains the normal profile. No lookahead rasterization or paid trial without separate approval.
 
@@ -360,7 +362,7 @@ starts a new session, so the three affordances stay distinct. Documented in §7.
 
 ## 1. Product Summary
 
-SPM Harness is a desktop application for Malaysian SPM students to practise Paper 2 (science stream + Sejarah) by:
+YapExam is a desktop application for Malaysian SPM students to practise Paper 2 (science stream + Sejarah) by:
 1. Loading a real past-paper PDF and its answer-scheme PDF.
 2. Presenting the paper as an infinite-scroll view with each mark-bearing sub-part boxed.
 3. Letting the student answer in BM or English by talking or typing (see §4A.3b for the voice integration constraint).
@@ -641,7 +643,7 @@ one setting:
 
 | Concept | What it controls | Where it lives |
 |---|---|---|
-| **App language** | the language of buttons, labels, tooltips, accessible names | renderer UI preference (`spm-harness-language`) |
+| **App language** | the language of buttons, labels, tooltips, accessible names | renderer UI preference (`yapexam-language`) |
 | **Answer medium** | the language a spoken answer is normalised into (§12) | subject settings (`subject.json`) |
 
 They are deliberately orthogonal: a DLP (English-medium) subject may be used by a student who
@@ -1415,8 +1417,8 @@ Subjects/                         ← on disk
         agent-log.jsonl
 ```
 
-The product name shown in the shell is **SPM Harness**. Do not show the old
-"SPM Grader" label. Avoid decorative product subtitles, phase labels, or
+The product name shown in the shell is **YapExam**. Do not show the old
+product labels. Avoid decorative product subtitles, phase labels, or
 "workspace" status copy in the primary shell.
 
 **Subject-level settings:**
@@ -1957,7 +1959,7 @@ local UI preferences and do not affect grading or schema behavior.
 19. **Record spec/package conflicts in §4A, not in chat.** If measurement contradicts the spec, amend the spec first, then build. [Phase 2 validation](docs/phase2.md#pdf-viewer-regression-baseline) links the original evidence.
 20. **The workspace shell is a file explorer.** Do not put Providers or other settings sections in the explorer navigation. Put them behind the sidebar gear icon.
 21. **Subjects are local folders.** Subject and session CRUD must not be blocked by missing providers. Providers are required only when a model-backed task is invoked.
-22. **Use the SPM Harness name.** Do not show "SPM Grader" or unnecessary product subtitles, phase labels, or workspace status copy in the primary shell.
+22. **Use the YapExam name.** Do not show former product names or unnecessary product subtitles, phase labels, or workspace status copy in the primary shell.
 23. **Avoid decorative gradients.** Use a flat theme driven by editable appearance tokens; the default theme must be neutral and configurable.
 
 ---

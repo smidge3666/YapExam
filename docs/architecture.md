@@ -10,6 +10,12 @@ The base application provides a local Electron workspace, provider configuration
 
 ## Local storage and sessions
 
+YapExam uses `yapexam` under Electron's platform `appData` directory for both
+`userData` and `sessionData`. Main selects the profile before the single-instance
+lock and before ready; an explicit `--user-data-dir` takes precedence. The
+former `spm-harness` profile is not migrated, read or removed. Renderer preference
+keys use the `yapexam-` prefix. Runtime data remains outside the source checkout.
+
 ```text
 userData/
   providers.json                 provider metadata; no plaintext secrets

@@ -410,7 +410,7 @@ async function main(userData, launch, stop, loop) {
       partial: { border: "#654321", fill: "#fedcba", borderOpacity: 82, fillOpacity: 48 },
     };
     const fields = { border: "border-hex", fill: "fill-hex", borderOpacity: "border-opacity", fillOpacity: "fill-opacity" };
-    const storage = () => evaluate("JSON.parse(localStorage.getItem('spm-harness-overlay-palette'))");
+    const storage = () => evaluate("JSON.parse(localStorage.getItem('yapexam-overlay-palette'))");
     const settings = async () => {
       await evaluate("document.querySelector('button[title=Settings]').click()");
       await poll("document.querySelector('[data-testid=overlay-palette]') && document.querySelector('[role=tab][aria-selected=true]')?.textContent === 'Appearance'", "Settings Appearance palette");
@@ -433,7 +433,7 @@ async function main(userData, launch, stop, loop) {
       for (const [key, suffix] of Object.entries(fields)) {
         const selector = `[data-testid=overlay-${kind}-${suffix}]`;
         await evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,${JSON.stringify(String(style[key]))}); el.dispatchEvent(new Event('input',{bubbles:true})); el.dispatchEvent(new Event('change',{bubbles:true})); })()`);
-        await poll(`JSON.parse(localStorage.getItem('spm-harness-overlay-palette'))[${JSON.stringify(kind)}][${JSON.stringify(key)}] === ${JSON.stringify(style[key])}`, `persist ${kind} ${key} from control`);
+        await poll(`JSON.parse(localStorage.getItem('yapexam-overlay-palette'))[${JSON.stringify(kind)}][${JSON.stringify(key)}] === ${JSON.stringify(style[key])}`, `persist ${kind} ${key} from control`);
       }
     };
     const visual = async (selector, style) => {
@@ -725,7 +725,7 @@ async function main(userData, launch, stop, loop) {
       sid: A.sessionId, sub: A.subjectId, ts: new Date(Date.now() + i).toISOString(), scope: "analysis.task.commit",
       worker: "vision", status: "committed", context: { pageKey: "q:01", attempt: 100 + i },
     }) + "\n").join(""));
-    await evaluate("localStorage.setItem('spm-harness-language','ms')");
+    await evaluate("localStorage.setItem('yapexam-language','ms')");
     await open(A);
     await poll("document.querySelector('.agent-log-toggle')?.textContent === 'Log ejen'", "Malay log disclosure");
     await openLog();

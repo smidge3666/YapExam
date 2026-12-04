@@ -368,7 +368,7 @@ function RecentSessions({ rows, subjects, query, onOpenSubject, onOpenSession, o
   return <div className="page">
     <header className="page-hero">
       <div className="section-label">WELCOME</div>
-      <h1>SPM Harness</h1>
+      <h1>YapExam</h1>
       <p>Practise SPM Paper 2 out loud. Pick a subject on the left, open a session, and read the paper. Answers will be graded once a provider is configured.</p>
     </header>
 
