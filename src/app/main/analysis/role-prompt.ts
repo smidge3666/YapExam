@@ -12,10 +12,13 @@
  * (spec §22 rules 3–4), so the absence is a visible, correct failure mode.
  */
 
-import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { createHash, randomBytes } from "node:crypto";
+import { readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { AppPaths } from "../paths.js";
+import { ensureDir } from "../fs.js";
+import { ROLES, type Role, type AgentPromptRef } from "@shared/types.js";
+import { E, appError } from "@shared/errors.js";
 
 export interface RolePrompt {
   readonly role: string;
@@ -83,4 +86,55 @@ async function tryRead(path: string): Promise<string | null> {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw error;
   }
+}
+
+const MAX_PROMPT_BYTES = 512 * 1024;
+
+function assertRole(id: string): Role {
+  if (!ROLES.includes(id as Role)) throw appError(E.INVALID, "Unknown agent role.");
+  return id as Role;
+}
+
+function promptRef(id: Role, source: AgentPromptRef["source"]): AgentPromptRef {
+  return { id, fileName: `${id}.md`, displayName: id[0]!.toUpperCase() + id.slice(1), source };
+}
+
+function checkSize(text: string): void {
+  if (Buffer.byteLength(text, "utf8") > MAX_PROMPT_BYTES) throw appError(E.INVALID, "That agent prompt is too large to edit.");
+}
+
+export async function listAgentPrompts(paths: AppPaths, resourcesDir: string): Promise<readonly AgentPromptRef[]> {
+  return Promise.all(ROLES.map(async id => promptRef(id, (await loadRolePrompt(paths, resourcesDir, id)).source)));
+}
+
+export async function readAgentPrompt(paths: AppPaths, resourcesDir: string, id: string): Promise<string> {
+  const prompt = await loadRolePrompt(paths, resourcesDir, assertRole(id));
+  checkSize(prompt.text);
+  return prompt.text;
+}
+
+export async function writeAgentPrompt(paths: AppPaths, id: string, text: string): Promise<AgentPromptRef> {
+  const role = assertRole(id);
+  if (typeof text !== "string" || !text.trim()) throw appError(E.INVALID, "An agent prompt cannot be empty.");
+  checkSize(text);
+  const dir = join(paths.userData, "agents");
+  await ensureDir(dir);
+  const destination = join(dir, `${role}.md`);
+  const temp = `${destination}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+  try {
+    await writeFile(temp, text, { encoding: "utf8", mode: 0o600 });
+    await rename(temp, destination);
+  } finally {
+    await rm(temp, { force: true }).catch(() => undefined);
+  }
+  return promptRef(role, "user");
+}
+
+export async function restoreAgentPrompt(paths: AppPaths, resourcesDir: string, id: string): Promise<{ file: AgentPromptRef; text: string }> {
+  const role = assertRole(id);
+  const text = await tryRead(join(resourcesDir, "agents", `${role}.md`));
+  if (text === null || !text.trim()) throw appError(E.NOT_FOUND, "The bundled agent prompt is unavailable.");
+  checkSize(text);
+  await rm(join(paths.userData, "agents", `${role}.md`), { force: true });
+  return { file: promptRef(role, "bundled"), text };
 }

@@ -374,6 +374,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
     // Any other case is a **new** run, which keeps the old one in `previous` (§2.3).
     const manifest = await sessionService.manifest(subjectId, sessionId);
     const sameInputs =
+      request.fresh !== true &&
       manifest !== null &&
       manifest.runId !== null &&
       manifest.questionSha256 === questionSha256 &&
@@ -672,6 +673,7 @@ export function validateStartRequest(request: {
   readonly schemePageRange?: unknown;
   readonly questionPageCount?: unknown;
   readonly schemePageCount?: unknown;
+  readonly fresh?: unknown;
 }): string | null {
   if (!isId(request.subjectId)) return "subjectId must be 32 lowercase hex characters";
   if (!isId(request.sessionId)) return "sessionId must be 32 lowercase hex characters";
@@ -681,6 +683,7 @@ export function validateStartRequest(request: {
   // an out-of-range selection look valid.
   if (!isPageCount(request.questionPageCount)) return "questionPageCount must be 1..10000";
   if (!isPageCount(request.schemePageCount)) return "schemePageCount must be 1..10000";
+  if (request.fresh !== undefined && typeof request.fresh !== "boolean") return "fresh must be a boolean";
   return null;
 }
 

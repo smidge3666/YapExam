@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { emptyUnit } from "@shared/gradable-unit.js";
 import { regionsBetween } from "../ui/scheme-selection.js";
 import { APP_STRINGS } from "../i18n.js";
+import { E } from "@shared/errors.js";
 import type { Box, GradeRow } from "@shared/analysis.js";
 import { bindOverlayActivation, boxesByPage, overlayHiddenReason } from "./overlay-evidence.js";
 
@@ -54,6 +55,21 @@ describe("saved grade on every fragment", () => {
       [{ ...previous, unitId: "another unit" }], [{ ...previous, revision: 2, state: "ungraded" as const, grade: null }]]) {
       expect([...project(rows, "en").values()].flat().map(box => box.mark)).toEqual([null, null, null]);
     }
+  });
+  it("uses the saved effective maximum, including an explicitly unknown one", () => {
+    const previous = row(2, 3);
+    expect(project([{ ...previous, grade: { ...previous.grade!, effectiveMaximum: 2, maximumSource: "question" } }], "en").get(3)?.[0]?.mark)
+      .toEqual({ kind: "full", label: "2/2 · Full marks" });
+    expect(project([{ ...previous, grade: { ...previous.grade!, effectiveMaximum: null, maximumSource: "unknown" } }], "en").get(3)?.[0]?.mark)
+      .toEqual({ kind: "unknownMax", label: "2 · Maximum unknown" });
+    expect(project([previous], "en").get(3)?.[0]?.mark?.label).toBe("2/3 · Partial marks");
+  });
+  it("shows review instead of a stale saved score on every fragment", () => {
+    const blocked = { ...unit, marks: { maximum: 3, source: "question" as const, children: [], shared: false, review: "scope" as const } };
+    const index = boxesByPage([blocked], { runId: unit.runId, hidden: null }, { rows: [row(3, 3)], labels: APP_STRINGS.en["overlay.mark"] });
+    expect([...index.values()].flat().map(box => box.mark)).toEqual(Array(3).fill({ kind: "review", label: "Needs review" }));
+    expect(project([{ ...row(3, 3), grade: null, state: "ungraded", code: E.GRADE_CHOICE }], "ms").get(3)?.[0]?.mark)
+      .toEqual({ kind: "review", label: "Perlu semakan" });
   });
 });
 

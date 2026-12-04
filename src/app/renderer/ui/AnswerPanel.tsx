@@ -9,6 +9,7 @@ import { sameAnswer, VoiceCapture, type CaptureView } from "../voice/capture.js"
 import { labelHoldShortcut, matchesHoldShortcut, releasesHold, type HeldKey } from "../voice/shortcut.js";
 import { AnswerPreferencesContext } from "./AnswerPreferences.js";
 import { MarkingSchemeDebug } from "./MarkingSchemeDebug.js";
+import { allocationLine, reviewCode, savedScore } from "./mark-display.js";
 import "./answer-composer.css";
 
 export type PanelHandle = { requestDiscard(after: () => void): void };
@@ -134,7 +135,7 @@ function gradeFault(code: string | null, t: typeof GRADING_STRINGS.en) {
   return code && Object.hasOwn(t.faults, code) ? t.faults[code as keyof typeof t.faults] : t.unavailable;
 }
 
-export function GradingControls({ grading, busy = false }: { grading: GradingView; busy?: boolean }) {
+export function GradingControls({ grading, busy = false, units = [] }: { grading: GradingView; busy?: boolean; units?: readonly GradableUnit[] }) {
   const t = GRADING_STRINGS[currentAppLanguage()];
   if (!grading.enabled) return <p className="field-note">{t.blocked}</p>;
   const rows = grading.state?.rows ?? [];
@@ -157,20 +158,25 @@ export function GradingControls({ grading, busy = false }: { grading: GradingVie
       onClick={grading.refresh}>{t.refresh}</button>}
     {grading.state && rows.length === 0 && <p className="field-note">{t.noAnswers}</p>}
     {rows.length > 0 && marked === rows.length && <p className="field-note">{t.complete}</p>}
-    {rows.filter(row => row.state === "failed" || row.state === "uncertain" || row.state === "ungraded" && row.code).map(row =>
+    {rows.filter(row => row.state === "failed" || row.state === "uncertain" || row.state === "ungraded" && row.code).map(row => {
+      const marks = units.find(unit => unit.unitId === row.unitId)?.marks;
+      return (
       <div key={row.unitId} className="grading-failure" data-testid="grade-failure" data-unit-id={row.unitId}>
-        <span><strong>{t.unit(row.unitId)}</strong> · {t.ungraded}</span>
+        <span><strong>{t.unit(row.unitId)}</strong> · {reviewCode(undefined, row) ? t.needsReview : t.ungraded}</span>
+        {marks && <span>{allocationLine(marks, currentAppLanguage())}</span>}
         {row.code && <span>{gradeFault(row.code, t)}</span>}
         {row.state === "uncertain" ? <span>{t.uncertain}</span> : row.state === "failed" ? <span>{t.failed}</span> : null}
         {(row.state === "failed" || row.state === "uncertain") && <button type="button" className="secondary-button"
           disabled={busy || grading.running} onClick={() => void grading.run(row.unitId)}>{t.retry}</button>}
-      </div>)}
+      </div>); })}
   </div>;
 }
 
 /** Feedback derives exclusively from the saved revision, never from the draft or its text. */
 export function GradeReview({ row, revision, language }: { row: GradeRow | undefined; revision: number; language: AppLanguage }) {
   const t = GRADING_STRINGS[language];
+  const review = row?.revision === revision ? reviewCode(undefined, row) : null;
+  if (review) return <div className="grade-review" data-testid="grade-review"><strong>{t.needsReview}</strong><p>{gradeFault(review, t)}</p></div>;
   const grade = row?.revision === revision && row.state === "committed" ? row.grade : null;
   if (!grade) return null;
   const keywords = grade.criteria.flatMap(criterion => criterion.keywords);
@@ -182,7 +188,7 @@ export function GradeReview({ row, revision, language }: { row: GradeRow | undef
   // selection instructions are not a verified complete answer and must not be substituted.
   return <div className="grade-review" data-testid="grade-review">
     <p className="answer-grade"><strong>{t.score}: </strong><strong data-testid="grade-score">
-      {grade.schemeMaxMarks === null ? grade.finalMarks : `${grade.finalMarks}/${grade.schemeMaxMarks}`}
+      {savedScore(grade)}
     </strong></p>
     {groups.map(group => <div key={group.id} className={`grade-keywords grade-keywords-${group.id}`} data-testid={`grade-keywords-${group.id}`}>
       <strong>{group.label}</strong>
@@ -409,6 +415,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   const sendDisabled = !loaded || busy || !hasText || status === "wrong" && !draft?.proceeded;
   const normalizeReason = !hasFormatter ? t.normalizeNeedsRole : visionBlocksNormalize ? t.normalizeWaitsForVision : undefined;
   const recording = capture.phase === "connecting" || capture.phase === "recording";
+  const reviewReason = reviewCode(unit.marks, grading.state?.rows.find(row => row.unitId === unit.unitId));
   // Grow only when the draft wraps; the empty composer remains a single row.
   useLayoutEffect(() => {
     const editor = editorRef.current;
@@ -417,6 +424,11 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     editor.style.height = `${Math.min(120, Math.max(32, editor.scrollHeight))}px`;
   }, [draft?.text, address.unitId]);
   return <section className="answer-panel answer-island-panel" aria-label={`${t.panel} — ${t.unit(address.unitId)}`}>
+    {unit.marks && <p className="field-note answer-allocation" data-testid="answer-allocation">{allocationLine(unit.marks, currentAppLanguage())}</p>}
+    {reviewReason && <p className="field-note answer-allocation" role="status">
+      <strong>{GRADING_STRINGS[currentAppLanguage()].needsReview}:</strong>{" "}
+      {gradeFault(reviewReason, GRADING_STRINGS[currentAppLanguage()])}
+    </p>}
     {capture.phase !== "idle" && <p className="answer-preview" aria-label={t.preview}>
       {capture.final}{capture.interim && <> <em>{capture.interim}</em></>}
     </p>}

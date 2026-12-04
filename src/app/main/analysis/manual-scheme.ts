@@ -8,6 +8,8 @@ import { loadDefinitionHelpers } from "../durable.js";
 import type { ManifestDoc } from "./analysis-docs.js";
 import { ANALYSIS_CONFIG } from "./analysis-config.js";
 import { pageKeyFor } from "./run-manifest.js";
+import { resolveMarks } from "./marks.js";
+import { isCriterionScope } from "./page-validation.js";
 
 const { defineDocFamily } = await loadDefinitionHelpers();
 type RepairDoc = { correction: ManualScheme | null; questionSha256: string | null; schemeSha256: string | null };
@@ -32,11 +34,26 @@ export function validateSchemeContent(raw: unknown): SchemeContent {
   const ids = new Set<string>();
   const criteria = v.criteria.map(c => {
     check(c && validText(c.id, 128) && !ids.has(c.id) && validText(c.text, 16000) && isMark(c.marks), message);
+    check(c.scope === undefined || isCriterionScope(c.scope), message);
     ids.add(c.id);
-    return { id: c.id, text: c.text, marks: c.marks };
+    return { id: c.id, text: c.text, marks: c.marks, ...(c.scope === undefined ? {} : { scope: c.scope }) };
   });
   check(Buffer.byteLength(JSON.stringify(criteria)) <= 512_000, message);
   return { criteria, scoringRule: v.scoringRule, selectionInstruction: v.selectionInstruction, schemeMaxMarks: v.schemeMaxMarks };
+}
+/** Scope is source evidence, never an editable renderer field. A changed row is
+ * unresolved because the host can no longer establish its printed identity. */
+export function validateEditedScheme(raw: unknown, preview: SchemeContent): SchemeContent {
+  const edited = validateSchemeContent(raw);
+  const scoped = preview.criteria.some(c => c.scope !== undefined);
+  return {
+    ...edited,
+    criteria: edited.criteria.map(({ id, text, marks }) => {
+      const original = preview.criteria.find(c => c.id === id && c.text === text && c.marks === marks);
+      const scope = original ? original.scope : scoped ? null : undefined;
+      return { id, text, marks, ...(scope === undefined ? {} : { scope }) };
+    }),
+  };
 }
 export function parseSchemeReply(text: string, unitId: string): SchemeContent {
   let raw: unknown;
@@ -65,12 +82,12 @@ export function validatePieces(pieces: SchemeRead["pieces"], manifest: ManifestD
   });
 }
 export async function activeScheme(unit: GradableUnit, manifest: ManifestDoc, harness: Harness, context: Context, tx?: Tx): Promise<GradableUnit> {
-  if (!unit.fragments.length) return unit;
+  if (!unit.fragments.length) return resolveMarks(unit);
   const key = repairKey(unit.runId, unit.unitId);
   const doc = tx ? await tx.doc(ManualSchemeDoc, key, key) : await harness.snapshot(ManualSchemeDoc, key, context);
-  if (!doc?.correction || doc.questionSha256 !== manifest.questionSha256 || doc.schemeSha256 !== manifest.schemeSha256) return unit;
+  if (!doc?.correction || doc.questionSha256 !== manifest.questionSha256 || doc.schemeSha256 !== manifest.schemeSha256) return resolveMarks(unit);
   const manualScheme = JSON.parse(JSON.stringify(doc.correction)) as ManualScheme;
-  return { ...unit, ...manualScheme.content, manualScheme };
+  return resolveMarks({ ...unit, ...manualScheme.content, manualScheme });
 }
 export async function saveScheme(tx: Tx, manifest: ManifestDoc, unitId: string, content: SchemeContent | null, regions: SchemeRegion[]) {
   const key = repairKey(manifest.runId!, unitId);

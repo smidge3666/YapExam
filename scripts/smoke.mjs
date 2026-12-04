@@ -1067,9 +1067,69 @@ async function runSchemaEditor(userData, launch) {
   } finally { page.close(); }
 }
 
+async function runAgentEditor(userData, launch, stop) {
+  const original = await readFile(resolve("resources/agents/grader.md"), "utf8");
+  const copyPath = join(userData, "agents/grader.md");
+  const suffix = "\n\n## Test instruction\n\n- Keep this exact Markdown.";
+  const selector = '[data-agent-id="grader"]';
+  let electron, page;
+  const open = async () => {
+    const port = await freePort();
+    electron = launch(port, "ignore");
+    page = await connectTestPage(port, electron);
+    await poll('Boolean(document.querySelector(".sidebar-footer .nav-item"))', "startup");
+    await click(".sidebar-footer .nav-item");
+    await tab("Agents");
+    await poll('document.querySelectorAll("[data-agent-id]").length===3', "agent list");
+    await click(selector);
+    await poll('Boolean(document.querySelector(".schema-notebook .cm-content"))', "grader notebook");
+  };
+  const poll = (expression, label) => eventually(() => page.evaluate(`Boolean(${expression})`), label);
+  const click = selector => page.evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+  const tab = name => page.evaluate(`[...document.querySelectorAll("[role=tab]")].find(b=>b.textContent===${JSON.stringify(name)}).click()`);
+  const key = async (key, code, modifiers = 0) => {
+    await page.send("Input.dispatchKeyEvent", {type:"keyDown", key, code, modifiers});
+    await page.send("Input.dispatchKeyEvent", {type:"keyUp", key, code, modifiers});
+  };
+  try {
+    await open();
+    check("Agents shows exactly the three role prompts without schema controls", await page.evaluate(`[...document.querySelectorAll("[data-agent-id]")].map(e=>e.dataset.agentId).join(",")==="vision,grader,formatter" && !document.querySelector("[data-schema-field]") && document.querySelector(".schema-notebook .cm-content").getAttribute("contenteditable")==="false"`));
+    await click(".schema-pencil");
+    await page.evaluate('document.querySelector(".schema-notebook .cm-content").focus()');
+    await key("End", "End", 2);
+    await page.evaluate(`(() => { const data=new DataTransfer(); data.setData("text/plain",${JSON.stringify(suffix)}); document.querySelector(".schema-notebook .cm-content").dispatchEvent(new ClipboardEvent("paste",{clipboardData:data,bubbles:true,cancelable:true})); })()`);
+    await poll('!document.querySelector(".schema-actions .primary-button").disabled', "dirty agent prompt");
+    await tab("Schemas");
+    await poll('Boolean(document.querySelector(".schema-discard-dialog"))', "guarded tab switch");
+    await click(".schema-discard-dialog .secondary-button");
+    check("Keep editing retains the unsaved prompt", await page.evaluate('document.querySelector("[role=tab][aria-selected=true]").textContent==="Agents" && !document.querySelector(".schema-actions .primary-button").disabled'));
+    await click(".schema-actions .primary-button");
+    await poll('document.querySelector(".schema-status")?.textContent==="Saved"', "agent saved");
+    const actual = await readFile(copyPath, "utf8"), expected = original + suffix;
+    let diffAt = 0;
+    while (diffAt < actual.length && diffAt < expected.length && actual[diffAt] === expected[diffAt]) diffAt++;
+    check("Notebook saves exact source as a user copy", actual === expected && await readFile(resolve("resources/agents/grader.md"), "utf8") === original,
+      actual === expected ? "" : `first difference at ${diffAt}; actual ${JSON.stringify(actual.slice(Math.max(0,diffAt-25),diffAt+100))}; expected ${JSON.stringify(expected.slice(Math.max(0,diffAt-25),diffAt+100))}`);
+    page.close(); page = null;
+    await stop(electron);
+    await open();
+    await click(".schema-source-toggle");
+    await poll('Boolean(document.querySelector(".schema-file-editor textarea"))', "source editor");
+    check("Saved agent prompt persists after restart", await page.evaluate('document.querySelector(".schema-file-editor textarea").value') === original + suffix);
+    await page.evaluate(`(() => { const el=document.querySelector(".schema-file-editor textarea"); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(el,"unsaved"); el.dispatchEvent(new Event("input",{bubbles:true})); })()`);
+    await poll('!document.querySelector(".schema-actions .primary-button").disabled', "source edit");
+    await click(".schema-actions .secondary-button");
+    await poll('document.querySelector(".schema-actions .primary-button").disabled && Boolean(document.querySelector(".schema-notebook"))', "cancel edit");
+    check("Cancel restores saved instructions", await readFile(copyPath,"utf8") === original + suffix);
+    await click(".schema-actions .danger-link");
+    await poll('document.querySelector(".schema-status")?.textContent==="Default restored"', "restore default");
+    check("Restore default removes override and exposes original", await readFile(copyPath,"utf8").then(()=>false,e=>e.code==="ENOENT") && await page.evaluate('window.harness["agent:read"]({id:"grader"}).then(r=>r.value)') === original);
+  } finally { page?.close(); }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   try {
-    await withTestElectron("spm-smoke-", process.argv.includes("--schema-editor") ? runSchemaEditor : run);
+    await withTestElectron("spm-smoke-", process.argv.includes("--agents-editor") ? runAgentEditor : process.argv.includes("--schema-editor") ? runSchemaEditor : run);
   } catch (error) {
     check("smoke run and cleanup completed without throwing", false, String(error));
   }

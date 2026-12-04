@@ -25,6 +25,9 @@ const validStart = {
 describe("analysis:start validation", () => {
   it("accepts a well-formed request", () => {
     expect(validateStartRequest(validStart)).toBeNull();
+    expect(validateStartRequest({ ...validStart, fresh: true })).toBeNull();
+    expect(validateStartRequest({ ...validStart, fresh: false })).toBeNull();
+    expect(validateStartRequest({ ...validStart, fresh: "true" })).toMatch(/boolean/);
   });
 
   const badIds = [

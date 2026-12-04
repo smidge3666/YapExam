@@ -24,7 +24,26 @@ export type PageStatus = "committed" | "failed";
 
 export type Box = [number, number, number, number];
 export type ScoringRule = "any_k_of_n" | "sum_all" | "alternative_branches" | "banded_rubric" | "unknown";
-export type Criterion = { id: string; text: string; marks: number };
+/** Omitted scope is legacy; null means inspected but unresolved. */
+export type Criterion = { id: string; text: string; marks: number; scope?: string | null };
+export type ChildAllocation = { label: string; maxMarks: number | null };
+export type QuestionScope = {
+  parentMaxMarks: number | null;
+  children: ChildAllocation[];
+  requirement: "required" | "optional" | "unclear";
+  instruction: string | null;
+};
+export type MaximumSource = "scheme" | "question" | "children" | "unknown";
+export type ResolvedMarks = {
+  maximum: number | null;
+  source: MaximumSource;
+  children: ChildAllocation[];
+  shared: boolean;
+  review: "scope" | "choice" | null;
+  /** Both totals are retained when the active scheme and question evidence disagree. */
+  questionMaximum?: number;
+  schemeMaximum?: number;
+};
 /** Normalized rectangles in PDF page coordinates, ordered by physical page. */
 export type SchemeRegion = { pageNumber: number; box: Box };
 export type SchemeContent = { criteria: Criterion[]; scoringRule: ScoringRule; selectionInstruction: string | null; schemeMaxMarks: number | null };
@@ -38,6 +57,7 @@ export type PageUnit = {
   questionText: string | null;
   box: Box | null;
   questionMarks: number | null;
+  questionScope?: QuestionScope;
   schemeMaxMarks: number | null;
   trailingParentTotal: number | null;
   scoringRule: ScoringRule;
@@ -49,6 +69,8 @@ export type Figure = { id: string; caption: string | null; box: Box; sharedAcros
 export type VisionPage = {
   pageKind: PaperSlot | "cover_or_blank";
   sectionHeading: string | null;
+  /** Applicable verbatim question-section instruction, if established by the page context. */
+  sectionInstruction?: string | null;
   openUnitAtPageEnd: string | null;
   figures: Figure[];
   units: PageUnit[];
@@ -204,6 +226,9 @@ export type GradeEvidence = {
   finalMarks: number;
   schemeMaxMarks: number | null;
   confidence: { source: "grader_estimate"; value: number };
+  effectiveMaximum?: number | null;
+  maximumSource?: MaximumSource;
+  childSubtotals?: { label: string; marks: number }[];
 };
 export type GradingRoute = { providerId: string | null; model: string | null; thinking: string | null };
 export type StoredGrade = GradeEvidence & { gradingInputDigest: string; route: GradingRoute; committedAt: number };

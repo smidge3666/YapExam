@@ -17,6 +17,7 @@ Completion is not a claim that every historical acceptance target passed.
 | [Master spec](../master-spec.md) | Primary product and architecture contract; §23 records base completion and limits |
 | [Architecture](architecture.md) | Guide to the current desktop application |
 | [Manual answer-scheme repair plan](manual-scheme-repair-plan.md) | First-release implementation and acceptance: question menu, continuous selection, editable preview and reversible correction |
+| [Question-paper mark fallback plan](question-mark-fallback-plan.md) | Approved implementation and acceptance: recover missing maxima and enforce printed Roman-part allocations within one answer box |
 | [Schema editor](schema-editor-plan.md) | Implemented settings and source-preserving notebook editor; acceptance record |
 
 ## 2. Historical evidence and decisions

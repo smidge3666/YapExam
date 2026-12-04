@@ -25,6 +25,7 @@ import type {
   ProviderTestResult,
   Result,
   SchemaRef,
+  AgentPromptRef,
   RoleRoutingTable,
   SessionSummary,
   Subject,
@@ -146,6 +147,12 @@ export interface IpcContract {
   /** Remove a user schema. Refused for a bundled one. */
   "schema:delete": { request: { id: string }; response: void };
 
+  // --- agent prompt files (spec §20) ------------------------------------
+  "agent:list": { request: void; response: readonly AgentPromptRef[] };
+  "agent:read": { request: { id: string }; response: string };
+  "agent:write": { request: { id: string; text: string }; response: AgentPromptRef };
+  "agent:restore": { request: { id: string }; response: { file: AgentPromptRef; text: string } };
+
   // --- analysis (contract §9) -------------------------------------------
   /** Current run status. A background row read never retains or creates an idle database. */
   "analysis:state": {
@@ -184,6 +191,8 @@ export interface IpcContract {
       schemePageRange: PageRangeSpec;
       questionPageCount: number;
       schemePageCount: number;
+      /** Explicitly confirmed new run, even if the previous run is resumable. */
+      fresh?: boolean;
     };
     response: {
       readonly runId: string;
@@ -382,6 +391,7 @@ export const INVOKABLE_CHANNELS = [
   "schema:read",
   "schema:write",
   "schema:delete",
+  "agent:list", "agent:read", "agent:write", "agent:restore",
   "voice:start", "voice:chunk", "voice:stop",
   "answer:get", "answer:listAnswered", "answer:review", "answer:normalize", "answer:send",
   "agentLog:read", "agentLog:export",

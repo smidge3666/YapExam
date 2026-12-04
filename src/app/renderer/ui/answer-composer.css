@@ -53,6 +53,7 @@
 .answer-island-panel [hidden] { display: none !important; }
 .answer-island-panel .composer-tool-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .answer-island-panel .answer-status { font-size: 11px; overflow-wrap: anywhere; padding-inline: 8px; }
+.answer-island-panel .answer-allocation { font-size: 12px; margin: 0; padding: 2px 8px; overflow-wrap: anywhere; }
 .answer-island-panel .composer-icon {
   position: relative;
   flex: 0 0 auto;

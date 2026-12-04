@@ -77,6 +77,7 @@ async function setup(options?: { readonly openedForRead?: boolean; readonly resp
   const schemeSha256 = sha256(scheme);
   const calls: string[] = [];
   const contexts: (string | null | undefined)[][] = [];
+  const sectionContexts: (string | null | undefined)[] = [];
   let failing = true;
   const service = new SessionAnalysisService(paths);
 
@@ -118,6 +119,7 @@ async function setup(options?: { readonly openedForRead?: boolean; readonly resp
     // The counters the assertions read.
     caller: createFakeModelCaller((input) => {
       contexts.push([input.previousOpenUnitId, input.previousSectionHeading]);
+      sectionContexts.push(input.previousSectionInstruction);
       calls.push(`${input.slot}:${input.pageNumber}`);
       return { text: options?.respond ? options.respond(input.slot, input.pageNumber) : failing ? "" : JSON.stringify(visionPage(input.slot, { unitId: `${input.pageNumber}(a)` })) };
     }),
@@ -193,7 +195,7 @@ async function setup(options?: { readonly openedForRead?: boolean; readonly resp
     root,
     paths,
     service,
-    calls, contexts,
+    calls, contexts, sectionContexts,
     openForWork,
     setFailing: (value: boolean) => {
       failing = value;
@@ -744,11 +746,32 @@ describe("two overlapping retries: exactly one wins, the loser changes nothing (
 });
 
 it("never jumps selection gaps or failed physical predecessors for context", async () => {
-  const f = await setup({ respond:(slot,n) => slot === "scheme" && n === 2 ? "" : JSON.stringify(visionPage(slot === "question" ? slot : "scheme", { unitId: `${n}(a)` })) });
+  const f = await setup({ respond:(slot,n) => slot === "scheme" && n === 2 ? "" : JSON.stringify({
+    ...visionPage(slot === "question" ? slot : "scheme", { unitId: `${n}(a)` }),
+    ...(slot === "question" ? { sectionInstruction: "Answer all questions." } : {}),
+  }) });
   try {
     await f.openForWork();
     await f.startRun({runId:"gap",questionPages:[1,3],schemePages:[1,2,3],questionRange:"1,3",schemeRange:"1-3"});
     expect(f.calls).toEqual(["question:1","question:3","scheme:1","scheme:2","scheme:3"]);
     expect(f.contexts).toEqual([[null,null],[null,null],[null,null],["1(a)","BAHAGIAN A"],[null,null]]);
+    expect(f.sectionContexts).toEqual([undefined, undefined, undefined, undefined, undefined]);
+  } finally { await f.close(); }
+});
+
+it("carries an instruction-only page's section evidence across committed question pages only", async () => {
+  const instruction = "Answer all questions.";
+  const f = await setup({ respond: (slot, n) => {
+    if (slot === "scheme") return JSON.stringify(visionPage("scheme", { unitId: `${n}(a)` }));
+    if (n === 1) return JSON.stringify({ ...visionPage("question"), pageKind: "cover_or_blank", units: [], openUnitAtPageEnd: null, sectionInstruction: instruction });
+    return JSON.stringify({ ...visionPage("question", { unitId: `${n-1}(a)` }), sectionInstruction: n === 2 ? instruction : null });
+  } });
+  try {
+    await f.openForWork();
+    await f.startRun({runId:"section-context", questionPages:[1,2,3], schemePages:[1], questionRange:"1-3", schemeRange:"1"});
+    expect(f.calls).toEqual(["question:1","question:2","question:3","scheme:1"]);
+    expect(f.sectionContexts).toEqual([undefined, instruction, instruction, undefined]);
+    const harness = await f.service.harnessForTest(SUBJECT, SESSION);
+    expect(await harness.snapshot(PageAnalysisDoc, pageDocKey("section-context", "q:03"), ctx)).toMatchObject({sectionInstruction:null});
   } finally { await f.close(); }
 });

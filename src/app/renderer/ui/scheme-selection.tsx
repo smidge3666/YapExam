@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import type { SchemeContent, SchemePreview, SchemeRead, SchemeRegion, ScoringRule } from "@shared/analysis.js";
+import type { Criterion, SchemeContent, SchemePreview, SchemeRead, SchemeRegion, ScoringRule } from "@shared/analysis.js";
 import type { GradableUnit } from "@shared/gradable-unit.js";
 import type { AnswerAddress } from "@shared/voice.js";
 import { schemePdfUrl } from "@shared/pdf-viewer.js";
@@ -7,8 +7,16 @@ import { AnalysisRasteriser } from "../analysis-rasteriser.js";
 import { RENDERER_ANALYSIS_CONFIG } from "../analysis-renderer-config.js";
 import { pdfSlotReaders } from "../pdf/slot-readers.js";
 import { currentAppLanguage, SCHEME_REPAIR_STRINGS, type AppLanguage } from "../i18n.js";
+import { scopeLabel } from "./mark-display.js";
 
 export const schemeStrings = (language: AppLanguage) => SCHEME_REPAIR_STRINGS[language];
+
+/** Edited rows cannot retain a part assignment extracted for different content. */
+export function editCriterion(criterion: Criterion, update: Partial<Pick<Criterion, "text" | "marks">>): Criterion {
+  const next = { ...criterion, ...update };
+  if (next.text !== criterion.text || next.marks !== criterion.marks) delete next.scope;
+  return next;
+}
 
 type Corner = { page: number; x: number; y: number };
 const clamp = (value: number, min = 0, max = 1) => Math.max(min, Math.min(max, value));
@@ -391,9 +399,10 @@ export function useSchemeRepair({
       {!!pieces.length && <PiecePreviews pieces={pieces} label={t.selectionPage} />}
       {preview ? <fieldset className="scheme-edit-preview" disabled={!!busy || blocked}>
         <legend>{t.preview}</legend>
+        {(unit.questionScope || preview.content.criteria.some(c => c.scope !== undefined)) && <p className="field-note">{t.scopeNote}</p>}
         {preview.content.criteria.map((criterion, index) => <div className="scheme-criterion-edit" key={index}>
-          <label>{t.criterion} {index + 1}<textarea aria-label={`${t.criterion} ${index + 1}`} value={criterion.text} onChange={e => edit({ criteria: preview.content.criteria.map((c, i) => i === index ? { ...c, text: e.target.value } : c) })} /></label>
-          <label>{t.criterionMarks}<input aria-label={`${t.criterionMarks} ${index + 1}`} type="number" min="0" max="1000" step="any" value={Number.isFinite(criterion.marks) ? criterion.marks : ""} onChange={e => edit({ criteria: preview.content.criteria.map((c, i) => i === index ? { ...c, marks: e.target.value === "" ? NaN : Number(e.target.value) } : c) })} /></label>
+          <label>{t.criterion} {index + 1}{(unit.questionScope || criterion.scope !== undefined) && <span data-testid="criterion-scope" className="field-note"> · {t.scope}: {scopeLabel(criterion.scope, currentAppLanguage())}</span>}<textarea aria-label={`${t.criterion} ${index + 1}`} value={criterion.text} onChange={e => edit({ criteria: preview.content.criteria.map((c, i) => i === index ? editCriterion(c, { text: e.target.value }) : c) })} /></label>
+          <label>{t.criterionMarks}<input aria-label={`${t.criterionMarks} ${index + 1}`} type="number" min="0" max="1000" step="any" value={Number.isFinite(criterion.marks) ? criterion.marks : ""} onChange={e => edit({ criteria: preview.content.criteria.map((c, i) => i === index ? editCriterion(c, { marks: e.target.value === "" ? NaN : Number(e.target.value) }) : c) })} /></label>
           <button type="button" className="secondary-button" aria-label={`${t.remove} ${index + 1}`} onClick={() => edit({ criteria: preview.content.criteria.filter((_, i) => i !== index) })}>×</button>
         </div>)}
         <button type="button" className="secondary-button" onClick={() => {
@@ -412,7 +421,7 @@ export function useSchemeRepair({
       </fieldset> : !regions && <details open><summary>{t.current}</summary>
         <p>{t.rules[unit.scoringRule]} · {t.maximum}: {unit.schemeMaxMarks ?? "—"}</p>
         {unit.selectionInstruction && <p>{unit.selectionInstruction}</p>}
-        {unit.criteria.length ? <ul>{unit.criteria.map((criterion, i) => <li key={i}>{criterion.text} ({criterion.marks})</li>)}</ul> : <p>{t.noCriteria}</p>}
+        {unit.criteria.length ? <ul>{unit.criteria.map((criterion, i) => <li key={i}>{criterion.text} ({criterion.marks}){(unit.questionScope || criterion.scope !== undefined) && <> · {t.scope}: {scopeLabel(criterion.scope, currentAppLanguage())}</>}</li>)}</ul> : <p>{t.noCriteria}</p>}
       </details>}
     </div>
   </section>;

@@ -49,8 +49,8 @@ import { createFormatterTask } from "../voice/formatter-task.js";
 import { VoiceFault } from "../voice/voice-config.js";
 import { createGraderTask, GradeService, type GradeHost } from "../grading/grade-task.js";
 import { GradeFault, type DiagramLink, type LinkedDiagram } from "../grading/grader.js";
-import { activeScheme, parseSchemeReply, repairError, saveScheme, validatePieces, validateSchemeContent } from "./manual-scheme.js";
-import type { SchemeApply, SchemeRead, SchemePreview, SchemeRegion } from "@shared/analysis.js";
+import { activeScheme, parseSchemeReply, repairError, saveScheme, validatePieces, validateEditedScheme } from "./manual-scheme.js";
+import type { SchemeApply, SchemeRead, SchemePreview, SchemeRegion, SchemeContent } from "@shared/analysis.js";
 import type { AnswerAddress } from "@shared/voice.js";
 
 /**
@@ -196,7 +196,7 @@ export class SessionAnalysisService {
   // and arbitrary log reads must never select a paper or open its database.
   #logVisit?: { key: string; senderId: number; ready: boolean };
   #repairReads = new Map<string, AbortController>();
-  #repairPreviews = new Map<string, { visit: object; address: AnswerAddress; previewId: string; regions: SchemeRegion[]; binding: string }>();
+  #repairPreviews = new Map<string, { visit: object; address: AnswerAddress; previewId: string; regions: SchemeRegion[]; binding: string; content: SchemeContent }>();
 
   #repairVisit(address: AnswerAddress, senderId: number) {
     if (!address || typeof address.runId !== "string" || address.runId.length > 128 || typeof address.unitId !== "string" || !/^[1-9]\d*(?:\([a-z]\))?$/.test(address.unitId)) throw repairError("Invalid question address.");
@@ -238,7 +238,7 @@ export class SessionAnalysisService {
           if (controller.signal.aborted || latest.visit !== target.visit || latest.binding !== target.binding) throw repairError("The marking scheme changed during this read.");
           const previewId = randomUUID();
           const { subjectId, sessionId, runId, unitId } = request;
-          this.#repairPreviews.set(target.key, { visit: target.visit, address: {subjectId,sessionId,runId,unitId}, previewId, regions, binding: target.binding });
+          this.#repairPreviews.set(target.key, { visit: target.visit, address: {subjectId,sessionId,runId,unitId}, previewId, regions, binding: target.binding, content: structuredClone(content) });
           return { previewId, content };
         } finally { target.extras.admissions -= 1; target.extras.admissionRevision += 1; }
       });
@@ -252,7 +252,7 @@ export class SessionAnalysisService {
       const preview = this.#repairPreviews.get(target.key);
       const apply = request as SchemeApply;
       if (!restore && (!preview || preview.visit !== target.visit || preview.previewId !== apply.previewId || preview.address.runId !== request.runId || preview.address.unitId !== request.unitId || preview.binding !== target.binding)) throw repairError("Read the selected area again before applying.");
-      const content = restore ? null : validateSchemeContent(apply.content);
+      const content = restore ? null : validateEditedScheme(apply.content, preview!.content);
       target.extras.admissions += 1; target.extras.admissionRevision += 1;
       try {
         await target.extras.harness.commit(async tx => {
@@ -903,8 +903,11 @@ export class SessionAnalysisService {
               (!manifest.selectedRangesSaved || JSON.stringify(manifest.selectedRanges) === JSON.stringify(manifest.pageRanges));
           },
           resolve: (runId, links, signal) => this.#gradeBitmaps(extras, input.subjectId, input.sessionId, runId, links, signal),
-          notify: (code, uncertain) => this.#notify?.("Grading incomplete", uncertain ?
-            "This attempt may already have been charged. Retry explicitly to mark it again." :
+          notify: (code, uncertain, unitId) => this.#notify?.(unitId ? `Grading incomplete: ${unitId}` : "Grading incomplete", uncertain ?
+            "This attempt may already have been charged. Retry explicitly to mark it again." : code === E.GRADE_SCOPE ?
+            "Your answer is saved. The marking scheme does not establish which part each criterion marks. Open “View / fix answer scheme” to review the evidence." : code === E.GRADE_CHOICE ?
+            "Your answer is saved. The choice of subparts is not supported for automatic grading." : code === E.GRADE_RUBRIC ?
+            "Your answer is saved. The grader could not use the marking scheme. Open “View / fix answer scheme” and check the criteria and selection instructions." :
             "The answer was not marked (" + code + "). Check the configuration or evidence and retry.", "warning"),
         });
         if (this.#departures.has(key)) extras.grading.latchDeparture();

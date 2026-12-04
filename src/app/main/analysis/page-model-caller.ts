@@ -18,6 +18,7 @@ export interface PageCallInput {
   /** Which slot this page belongs to — used for prompt framing only, never for lookup. */
   readonly previousOpenUnitId?: string | null;
   readonly previousSectionHeading?: string | null;
+  readonly previousSectionInstruction?: string | null;
   readonly slot: "question" | "scheme";
   readonly pageNumber: number;
   /**
@@ -185,6 +186,8 @@ export function createPageModelCaller(resolveKey: ApiKeyResolver): PageModelCall
                       pageNumber: input.pageNumber,
                       previousOpenUnitId: input.previousOpenUnitId ?? null,
                       previousSectionHeading: input.previousSectionHeading ?? null,
+                      ...(input.slot === "question" && input.previousSectionInstruction !== undefined
+                        ? { previousSectionInstruction: input.previousSectionInstruction } : {}),
                     }),
                   },
                   ...(input.manualScheme?.images ?? [input.image]).map(image => ({

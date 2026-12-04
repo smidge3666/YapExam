@@ -83,7 +83,8 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
     setDraft({ question: specToDraft(ranges.question), scheme: specToDraft(ranges.scheme) });
   }, [ranges.question, ranges.scheme, session.id]);
 
-  const status = analysis.state?.status ?? "not_started";
+  const status = analysis.state?.stale ? "stale" : analysis.state?.status ?? "not_started";
+  const hasRun = !!analysis.state?.runId;
   const progress = analysis.progress;
   const presented = presentStatus({
     status,
@@ -105,7 +106,7 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
   const currentEstimate = analysis.estimate?.key === estimateKey ? analysis.estimate : null;
   const estimate = currentEstimate?.value ?? null;
   const estimateError = currentEstimate?.error ?? null;
-  useEffect(() => setConfirming(null), [estimateKey]);
+  useEffect(() => setConfirming(null), [estimateKey, analysis.state?.runId]);
 
   /** Everything that stops a start, in the same order main uses (contract §16g, §10.1). */
   const disabledReason = useMemo(() => {
@@ -184,7 +185,7 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
   }, [questionRange, schemeRange, estimateEnabled, loadEstimate, estimateKey]);
 
   // --- running -------------------------------------------------------------
-  const start = useCallback(async () => {
+  const start = useCallback(async (fresh = false) => {
     if (disabledReason !== null || !estimate) return;
     setConfirming(null);
     const result = await window.harness["analysis:start"]({
@@ -196,6 +197,7 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
       // is asked to verify, not values it trusts (contract §16g-ter).
       questionPageCount: estimate.question.pagesTotal,
       schemePageCount: estimate.scheme.pagesTotal,
+      ...(fresh ? { fresh: true } : {}),
     });
     if (!result.ok) props.onError(result.error.message);
     await analysis.refresh();
@@ -236,16 +238,20 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
 
   // The button per state (contract §10.1). Only one primary action is present at a time, so a
   // user cannot start a second run by pressing the wrong control.
+  const canResume = status === "stopped" && questionRange === ranges.question && schemeRange === ranges.scheme;
   const actions = running ? (
     <button type="button" className="secondary-button" onClick={() => void stop()} disabled={status === "stopping"}>
       {status === "stopping" ? t["analysis.stopping"] : t["analysis.stop"]}
     </button>
-  ) : status === "stopped" ? (
+  ) : canResume ? (
     // Resume continues the SAME run and does not re-confirm: it is the same purchase, continuing.
-    <button type="button" className="primary-button" onClick={() => void start()} disabled={disabledReason !== null} title={disabledReason ?? undefined}>
+    <><button type="button" className="primary-button" onClick={() => void start()} disabled={disabledReason !== null} title={disabledReason ?? undefined}>
       {t["analysis.resume"]}
     </button>
-  ) : status === "complete" || status === "complete_with_failures" || status === "stale" ? (
+    <button type="button" className="secondary-button" onClick={() => setConfirming(estimateKey)} disabled={disabledReason !== null} title={disabledReason ?? undefined}>
+      {t["analysis.rerun"]}
+    </button></>
+  ) : hasRun ? (
     <button type="button" className="primary-button" onClick={() => setConfirming(estimateKey)} disabled={disabledReason !== null} title={disabledReason ?? undefined}>
       {t["analysis.rerun"]}
     </button>
@@ -373,13 +379,13 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
     {confirming === estimateKey && estimate && disabledReason === null ? (
       <ConfirmDialog
         title={t["analysis.confirm.title"]}
-        body={t["analysis.confirm.body"]}
+        body={hasRun ? t["analysis.confirm.fresh"] : t["analysis.confirm.body"]}
         model={props.modelLabel ? t["analysis.confirm.model"](props.modelLabel) : t["analysis.disabled.noVisionModel"]}
         estimate={estimate}
         notNowLabel={t["analysis.confirm.notNow"]}
         startLabel={t["analysis.start"]}
         onNotNow={() => setConfirming(null)}
-        onStart={() => void start()}
+        onStart={() => void start(hasRun)}
       />
     ) : null}
   </>;

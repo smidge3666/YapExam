@@ -18,7 +18,7 @@ userData/
   keys/deepgram-stt.bin           async safeStorage ciphertext; never returned
   keys/<providerId>.bin           safeStorage blobs
   schemas/*.md                    user schemas shadow bundled files by stem
-  agents/{vision,formatter}.md    optional user overrides of bundled role prompts
+  agents/{vision,grader,formatter}.md  optional user overrides of bundled role prompts
   logs/main.log                   redacted JSONL
   subjects/<subjectId>/
     subject.json                  medium, schema, model selections and overrides
@@ -43,6 +43,8 @@ The selected session releases its Harness and PDF readers on Close or switch bef
 Both slots use the same path. A separate renderer-side PDF.js reader rasterizes one selected page at a time; main loads the Vision prompt fresh, supplies context only from the immediately preceding committed page in the same slot and run, invokes the configured model, and validates and commits the result. For every question paper, main resolves standalone sibling labels against the current or adjacent family, and checks new numbers against the surrounding committed question pages. Gaps constrain ordering but never provide a missing parent. No native/digital extraction path. Main joins the selected committed evidence by `unitId` into flat `GradableUnit`s. The question pane draws one normalized click region per current-run fragment; selecting a region selects the unit, not a separate answer or mark allocation. Replacing/removing a PDF or changing the range makes the run stale and hides its overlay without deleting its evidence.
 
 Pairing comes from committed evidence, never filenames. Incomplete coverage (including an empty slot) is `unknown`; complete coverage is `suspicious` if any unit drifts and otherwise `paired`. The analysis manifest is authoritative, and `session.json` carries a summary mirror. See contract §§3, 10, 12 and 16.
+
+New Vision pages also preserve explicit parent marks, Roman child allocations and applicable printed instructions in question evidence, and printed child/parent membership on scheme rows. Adjacent committed question pages can carry section instructions; missing, conflicting or legacy fragments cannot establish a complete child sum. The pure resolver in [`marks.ts`](../src/app/main/analysis/marks.ts) runs after the active scheme is chosen: explicit scheme maximum, explicit question maximum, verified required child sum, or unknown. It is shared by unit reads and grading. Raw slot evidence is retained. Existing runs remain readable and are never automatically reanalysed; a confirmed Analyze again starts a fresh run, with answers, repairs and grades remaining in the old run.
 
 Manual answer-scheme repair is opened from a question's actions menu. The scheme viewer keeps a continuous selection as normalized per-page rectangles; a separate PDF.js reader produces local previews of the selected pieces. Only explicit Read sends the ordered images in one Vision request, using the configured Vision role and its prompt. Main validates the foreground visit, run, source hashes, current unit, selected range and aggregate image budget. A reviewed, editable preview is applied using a one-use token bound to the source and target evidence. The correction lives in a separate run/unit-scoped SQLite document, leaving the committed page evidence and pairing report intact. Both the unit reader and grader project this same active correction; a manual revision participates in grade identity. Restore removes the correction, and a previous grade can become current again only if its original grading inputs still match. Neither Apply nor Restore starts grading. See the [repair plan](manual-scheme-repair-plan.md).
 
@@ -103,6 +105,15 @@ The five bundled schemas (`spm-science`, `spm-sejarah`, `stpm-science`, `a-level
 then prose that explains the fields, how heading matching works, what is parked, and what the file
 deliberately does not decide.
 
+Settings → Agents reuses the schema notebook and full-source editor for the
+three fixed role prompts, without schema controls or new-file creation.
+`agent:list/read/write/restore` use the active prompt loader and fixed role IDs;
+Save atomically writes a nonempty user copy (up to 512 KiB), and Restore default
+removes it only after checking the bundled prompt. Cancel and navigation retain
+the existing draft safeguards. Future tasks load the saved instructions through
+the existing loader; editing never initiates model calls or changes committed
+results.
+
 **Two states in the header.** *Active* keys are read by the parser today — `schema_id`,
 `display_name`, `sections[].id`, `sections[].heading_pattern`, optional `sections[].length_limit` and `language` (medium mappings, thresholds, literal exemptions). Invalid policy or YAML blocks editor Save before replacing a good copy. *Parked* keys are the grading rules
 the spec puts in this file (per-section `matching`,
@@ -150,6 +161,14 @@ printed scheme and schema, and persists the result. Opening a session does
 not dispatch grading. Continue skips committed grades, and an uncertain
 dispatched attempt requires explicit Retry. See master spec §§13–14 and the
 [grading evidence](phase5-plan.md).
+
+Main validates the raw award and selection first, then independently caps known child subtotals,
+applies a permitted deduction once and clamps the effective parent maximum. Scoped grades save
+the effective denominator and source; legacy grades retain the saved scheme maximum. Ambiguous
+scope or unsupported child choices produce a typed ungraded Needs review reason without calling
+the provider, and leave the saved answer available. The existing repair preview displays extracted
+row scopes read-only; editing or replacing a row loses its scope until source evidence establishes
+it again. See the [question mark fallback plan](question-mark-fallback-plan.md).
 
 The question overlay displays current saved marks and supports independent
 border/fill colors and opacity. The selected question exposes separate grade

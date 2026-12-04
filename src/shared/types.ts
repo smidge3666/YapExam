@@ -357,6 +357,14 @@ export interface SchemaRef {
   readonly source: "bundled" | "user";
 }
 
+/** Active Markdown prompt for one of the fixed worker roles. */
+export interface AgentPromptRef {
+  readonly id: Role;
+  readonly fileName: string;
+  readonly displayName: string;
+  readonly source: "bundled" | "user";
+}
+
 // ---------------------------------------------------------------------------
 // Workspace state (spec §20, gate 5)
 // ---------------------------------------------------------------------------

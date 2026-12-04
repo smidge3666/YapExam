@@ -195,6 +195,8 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
               pageNumber,
               previousOpenUnitId: previous?.status === "committed" ? previous.openUnitAtPageEnd : null,
               previousSectionHeading: previous?.status === "committed" ? previous.sectionHeading : null,
+              ...(slot === "question" && previous?.status === "committed" && previous.sectionInstruction !== undefined
+                ? { previousSectionInstruction: previous.sectionInstruction } : {}),
               image: {
                 bytes: bitmap.bytes,
                 mimeType: bitmap.mimeType,

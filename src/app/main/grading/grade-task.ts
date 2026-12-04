@@ -15,7 +15,7 @@ import { AnalyzePageTask } from "../analysis/page-task.js";
 import { AnswerDoc, answerKey } from "../voice/answer-docs.js";
 import { FormatterTask } from "../voice/formatter-task.js";
 import { log } from "../logger.js";
-import { GradeFault, type GradeCode, type Grader, type PreparedGrading, type DiagramLink, type LinkedDiagram } from "./grader.js";
+import { assertGradeReview, GradeFault, type GradeCode, type Grader, type PreparedGrading, type DiagramLink, type LinkedDiagram } from "./grader.js";
 
 const { defineDocFamily, defineTask } = await loadDefinitionHelpers();
 export type GradeIdentity = { runId: string; unitId: string; answerRevision: number; gradingInputDigest: string };
@@ -135,7 +135,7 @@ export class GradeService {
   constructor(private readonly deps: {
     ids: { subjectId: string; sessionId: string }; harness: Harness; conversationId: ConversationId; host: GradeHost;
     available(): boolean; canStart(): boolean; stale(): Promise<boolean>; sourcesCurrent(manifest: ManifestDoc): Promise<boolean>; resolve(runId: string, links: DiagramLink[], signal: AbortSignal): Promise<LinkedDiagram[]>;
-    notify(code: GradeCode, uncertain: boolean): void;
+    notify(code: GradeCode, uncertain: boolean, unitId?: string): void;
   }) {}
   get busy() { return !!this.#job; }
   get #h() { return this.deps.harness; }
@@ -152,9 +152,9 @@ export class GradeService {
     return a && a.input.attemptId === input.attemptId && input.epoch === this.#epoch &&
       gradeKey(a.input) === gradeKey(input) && !this.#closing ? a.live : undefined;
   }
-  #notice(code: GradeCode, uncertain = false) {
+  #notice(code: GradeCode, uncertain = false, unitId?: string) {
     log.warn("grading.failure", "Grading did not complete", { ...this.deps.ids, code, status: uncertain ? "uncertain" : "failed" });
-    this.deps.notify(code, uncertain);
+    this.deps.notify(code, uncertain, unitId);
   }
   #check() { requireGrade(!this.#closing && !this.#unsafe && this.deps.available()); }
   async #paper(runId: string, tx?: Tx, knownKeys?: string[]): Promise<Paper> {
@@ -175,6 +175,7 @@ export class GradeService {
     return { manifest: JSON.parse(JSON.stringify(manifest)) as ManifestDoc, pages, units, schemaId, loaded };
   }
   async #candidate(paper: Paper, unit: GradableUnit, answer: StoredAnswer): Promise<Candidate> {
+    assertGradeReview(unit);
     const links = linksFor(unit, paper.pages);
     const sourceDigest = hash({ question: paper.manifest.questionSha256, scheme: paper.manifest.schemeSha256,
       ranges: paper.manifest.pageRanges, selected: paper.manifest.pageKeys,
@@ -248,7 +249,7 @@ export class GradeService {
       if (!answer) continue;
       let candidate: Candidate;
       try { candidate = await this.#candidate(paper, unit, answer); }
-      catch (error) { this.#notice(failure(error)); continue; }
+      catch (error) { this.#notice(failure(error), false, unit.unitId); continue; }
       const i = candidate.identity;
       const input: GradeAttempt = { ...i, epoch: this.#epoch, attemptId: randomUUID() };
       const signal = job.controller.signal;
@@ -273,7 +274,7 @@ export class GradeService {
           return { blocked: false as const, taskId };
         }, ctx);
         if (!admission) continue;
-        if (admission.blocked) { this.#notice(admission.code, admission.uncertain); continue; }
+        if (admission.blocked) { this.#notice(admission.code, admission.uncertain, unit.unitId); continue; }
         const admittedAt = Date.now();
         live.report("admit", { imageCount: candidate.links.length });
         // waitForTask enables scheduling. Only this explicit start path can authorize a live grader.
@@ -293,7 +294,7 @@ export class GradeService {
           const uncertain = cell?.state === "uncertain" || cell?.state === "dispatched";
           const code = cell?.code ?? E.GRADE_INTERRUPTED;
           live.report("settle", { status: uncertain ? "uncertain" : outcome.status === "aborted" ? "aborted" : "failed", code, ms: Date.now() - admittedAt });
-          this.#notice(code, uncertain);
+          this.#notice(code, uncertain, unit.unitId);
         }
       } finally { this.#active = undefined; }
     }

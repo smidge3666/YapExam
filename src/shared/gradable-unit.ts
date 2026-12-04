@@ -1,4 +1,4 @@
-import type { Box, Criterion, ScoringRule } from "./analysis.js";
+import type { Box, Criterion, ScoringRule, QuestionScope, ResolvedMarks } from "./analysis.js";
 import type { DriftFlag } from "./pairing.js";
 export type GradableUnit = {
   unitId: string;
@@ -6,6 +6,10 @@ export type GradableUnit = {
   questionText: string;
   box: Box | null;
   questionMarks: number | null;
+  questionScope?: QuestionScope & { complete: boolean; conflictingChildren?: string[] };
+  /** Conflicting explicit maxima on automatic scheme fragments; a manual replacement supersedes them. */
+  schemeMaximumConflict?: boolean;
+  marks?: ResolvedMarks;
   schemeMaxMarks: number | null;
   scoringRule: ScoringRule;
   selectionInstruction: string | null;

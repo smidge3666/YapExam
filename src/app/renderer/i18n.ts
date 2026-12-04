@@ -120,6 +120,7 @@ export interface AppStrings {
   readonly "analysis.resume": string;
   readonly "analysis.confirm.title": string;
   readonly "analysis.confirm.body": string;
+  readonly "analysis.confirm.fresh": string;
   readonly "analysis.confirm.notNow": string;
   readonly "analysis.confirm.model": (model: string) => string;
   readonly "analysis.disabled.noProvider": string;
@@ -142,7 +143,7 @@ export interface AppStrings {
   // ── overlay ───────────────────────────────────────────────────────────────
   readonly "overlay.questionBox": (number: string, marks: string) => string;
   readonly "overlay.questionBoxNoMarks": (number: string) => string;
-  readonly "overlay.mark": Readonly<Record<"full" | "partial" | "zero" | "unknownMax", string>>;
+  readonly "overlay.mark": Readonly<Record<"full" | "partial" | "zero" | "unknownMax" | "review", string>>;
   readonly "overlay.select": string;
   readonly "overlay.selected": string;
   readonly "overlay.unspecifiedSection": string;
@@ -237,6 +238,7 @@ const EN: AppStrings = {
   "analysis.resume": "Continue analysis",
   "analysis.confirm.title": "Analyse this paper now?",
   "analysis.confirm.body": "Analysis sends page images to the configured model and may cost money. Nothing is sent until you start.",
+  "analysis.confirm.fresh": "This starts a new analysis of the selected pages and may incur new charges. Saved answers, scheme repairs and grades remain with the old run; they are not copied into the new run.",
   "analysis.confirm.notNow": "Not now",
   "analysis.confirm.model": (model) => `Model: ${model}`,
   "analysis.disabled.noProvider": "Add a provider in Settings first.",
@@ -258,7 +260,7 @@ const EN: AppStrings = {
 
   "overlay.questionBox": (number, marks) => `Question ${number}, ${marks}`,
   "overlay.questionBoxNoMarks": (number) => `Question ${number}`,
-  "overlay.mark": { full: "Full marks", partial: "Partial marks", zero: "Zero marks", unknownMax: "Maximum unknown" },
+  "overlay.mark": { full: "Full marks", partial: "Partial marks", zero: "Zero marks", unknownMax: "Maximum unknown", review: "Needs review" },
   "overlay.select": "Select question",
   "overlay.selected": "Selected",
   "overlay.unspecifiedSection": "Unspecified section",
@@ -354,6 +356,7 @@ const MS: AppStrings = {
   "analysis.resume": "Teruskan analisis",
   "analysis.confirm.title": "Analisis kertas ini sekarang?",
   "analysis.confirm.body": "Analisis menghantar imej halaman kepada model yang dikonfigurasikan dan mungkin mengenakan kos. Tiada apa dihantar sehingga anda mulakan.",
+  "analysis.confirm.fresh": "Ini memulakan analisis baharu bagi halaman yang dipilih dan mungkin mengenakan caj baharu. Jawapan tersimpan, pembaikan skema dan markah kekal dalam analisis lama; semuanya tidak disalin ke analisis baharu.",
   "analysis.confirm.notNow": "Bukan sekarang",
   "analysis.confirm.model": (model) => `Model: ${model}`,
   "analysis.disabled.noProvider": "Tambah pembekal dalam Tetapan dahulu.",
@@ -373,7 +376,7 @@ const MS: AppStrings = {
   "analysis.driftFlags": (units) => `${units} soalan ditandakan untuk semakan`,
   "analysis.promptChanged": "Prompt peranan berubah sejak halaman ini dianalisis. Jalankan semula untuk menerapkannya.",
 
-  "overlay.mark": { full: "Markah penuh", partial: "Markah separa", zero: "Sifar markah", unknownMax: "Markah maksimum tidak diketahui" },
+  "overlay.mark": { full: "Markah penuh", partial: "Markah separa", zero: "Sifar markah", unknownMax: "Markah maksimum tidak diketahui", review: "Perlu semakan" },
   "overlay.questionBox": (number, marks) => `Soalan ${number}, ${marks}`,
   "overlay.questionBoxNoMarks": (number) => `Soalan ${number}`,
   "overlay.select": "Pilih soalan",
@@ -522,11 +525,16 @@ const GRADING_EN = {
   uncertain: "This attempt may already have been charged. Retry explicitly to mark it again.",
   failed: "Marking failed. Retry explicitly.", complete: "All saved answers marked.",
   blocked: "Finish or resume paper analysis before grading.",
+  needsReview: "Needs review", allocation: (marks: number) => `${marks} ${marks === 1 ? "mark" : "marks"}`,
+  allocationUnknown: "Maximum unknown", shared: "shared", scopeParent: "Whole question",
+  scopeUnknown: "Unresolved", scopeLegacy: "Not recorded",
   faults: {
     [E.GRADE_BUSY]: "Another task is running. Finish it before grading.",
     [E.GRADE_STALE]: "This paper or answer is no longer current.",
     [E.GRADE_SCHEMA]: "The grading schema is missing or invalid.",
     [E.GRADE_RUBRIC]: "The marking scheme is missing or unsupported.",
+    [E.GRADE_SCOPE]: "The scheme does not reliably identify which part each criterion marks. View / fix the answer scheme to select the complete printed rows and part headings.",
+    [E.GRADE_CHOICE]: "This question allows a choice of parts that grading does not yet support.",
     [E.GRADE_IMAGE]: "A required diagram or image-capable model is unavailable.",
     [E.GRADE_ROUTE]: "Choose a grader model and thinking settings in Providers.",
     [E.GRADE_PROMPT]: "The grader instructions are missing or invalid.",
@@ -547,11 +555,16 @@ const GRADING_MS: typeof GRADING_EN = {
   uncertain: "Percubaan ini mungkin telah dikenakan caj. Pilih Cuba lagi untuk menandanya semula.",
   failed: "Pemarkahan gagal. Pilih Cuba lagi.", complete: "Semua jawapan tersimpan telah ditanda.",
   blocked: "Selesaikan atau sambung analisis kertas sebelum pemarkahan.",
+  needsReview: "Perlu semakan", allocation: marks => `${marks} markah`,
+  allocationUnknown: "Markah maksimum tidak diketahui", shared: "dikongsi", scopeParent: "Seluruh soalan",
+  scopeUnknown: "Belum dikenal pasti", scopeLegacy: "Tidak direkodkan",
   faults: {
     [E.GRADE_BUSY]: "Tugas lain sedang berjalan. Selesaikannya sebelum pemarkahan.",
     [E.GRADE_STALE]: "Kertas atau jawapan ini bukan lagi versi semasa.",
     [E.GRADE_SCHEMA]: "Skema pemarkahan tiada atau tidak sah.",
     [E.GRADE_RUBRIC]: "Skema pemarkahan tiada atau tidak disokong.",
+    [E.GRADE_SCOPE]: "Bahagian yang ditanda oleh setiap kriteria dalam skema tidak dapat dikenal pasti dengan yakin. Lihat / baiki skema jawapan untuk memilih baris bercetak dan tajuk bahagian yang lengkap.",
+    [E.GRADE_CHOICE]: "Soalan ini membenarkan pilihan bahagian yang belum disokong oleh pemarkahan.",
     [E.GRADE_IMAGE]: "Rajah yang diperlukan atau model yang menyokong imej tidak tersedia.",
     [E.GRADE_ROUTE]: "Pilih model pemeriksa dan tetapan pemikiran dalam Pembekal.",
     [E.GRADE_PROMPT]: "Arahan pemeriksa tiada atau tidak sah.",
@@ -647,6 +660,22 @@ export const SCHEMA_EDITOR_STRINGS: Readonly<Record<AppLanguage, typeof SCHEMA_E
 };
 
 
+const AGENT_EDITOR_EN = {
+  files: "Agent files", intro: "Edit the Markdown instructions used by each AI role. Saved copies override bundled prompts on subsequent tasks.",
+  instructions: "Agent instructions", edit: "Edit agent", useSettings: "Use notebook", sourceNote: "Edit the complete Markdown prompt.",
+  delete: "Restore default", deleted: "Default restored", choose: "Choose an agent from the list.", empty: "No agent files.",
+  discardTitle: "Discard unsaved agent changes?", discardNote: "Your agent instructions have not been saved.",
+};
+export const AGENT_EDITOR_STRINGS: Readonly<Record<AppLanguage, typeof AGENT_EDITOR_EN>> = {
+  en: AGENT_EDITOR_EN,
+  ms: {
+    files: "Fail ejen", intro: "Sunting arahan Markdown bagi setiap peranan AI. Salinan yang disimpan mengatasi arahan asal untuk tugas seterusnya.",
+    instructions: "Arahan ejen", edit: "Sunting ejen", useSettings: "Guna buku nota", sourceNote: "Sunting seluruh arahan Markdown.",
+    delete: "Pulihkan asal", deleted: "Arahan asal dipulihkan", choose: "Pilih ejen daripada senarai.", empty: "Tiada fail ejen.",
+    discardTitle: "Buang perubahan ejen yang belum disimpan?", discardNote: "Arahan ejen anda belum disimpan.",
+  },
+};
+
 /** Manual scheme repair is an independent, explicitly confirmed action. */
 export const SCHEME_REPAIR_STRINGS = {
   en: {
@@ -660,6 +689,7 @@ export const SCHEME_REPAIR_STRINGS = {
     read: "Read selected area", rendering: "Preparing selected areas…", reading: "Reading selected area…",
     readError: "Could not read the selected area.", renderError: "Could not prepare the selected area.",
     preview: "Review and edit proposed scheme", criterion: "Criterion", criterionMarks: "Marks",
+    scope: "Part", scopeNote: "Extracted part labels are read-only. Editing a criterion clears its verified part.",
     add: "Add criterion", remove: "Remove criterion", rule: "Scoring rule",
     rules: { any_k_of_n: "Any K of N", sum_all: "Sum all", alternative_branches: "Alternative branches", banded_rubric: "Banded rubric", unknown: "Unknown" },
     instruction: "Selection instructions", maximum: "Printed maximum marks",
@@ -682,6 +712,7 @@ export const SCHEME_REPAIR_STRINGS = {
     read: "Baca kawasan dipilih", rendering: "Menyediakan kawasan dipilih…", reading: "Membaca kawasan dipilih…",
     readError: "Kawasan dipilih tidak dapat dibaca.", renderError: "Kawasan dipilih tidak dapat disediakan.",
     preview: "Semak dan sunting skema cadangan", criterion: "Kriteria", criterionMarks: "Markah",
+    scope: "Bahagian", scopeNote: "Label bahagian yang diekstrak tidak boleh disunting. Menyunting kriteria akan membuang label bahagiannya yang disahkan.",
     add: "Tambah kriteria", remove: "Buang kriteria", rule: "Peraturan pemarkahan",
     rules: { any_k_of_n: "Mana-mana K daripada N", sum_all: "Jumlah semua", alternative_branches: "Pilihan alternatif", banded_rubric: "Rubrik berperingkat", unknown: "Tidak diketahui" },
     instruction: "Arahan pemilihan", maximum: "Markah maksimum bercetak",

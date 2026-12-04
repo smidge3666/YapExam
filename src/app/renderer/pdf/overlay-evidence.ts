@@ -2,6 +2,7 @@ import type { AppStrings } from "../i18n.js";
 import type { Box, GradeRow } from "@shared/analysis.js";
 import type { DriftFlag } from "@shared/pairing.js";
 import type { GradableUnit } from "@shared/gradable-unit.js";
+import { reviewCode, savedMaximum, savedScore } from "../ui/mark-display.js";
 
 /** Bind both activation paths to the same unit selection. */
 export function bindOverlayActivation(entry: EventTarget, unitId: string, selectUnit: (id: string) => void): void {
@@ -23,12 +24,13 @@ export interface OverlayMark {
 }
 
 function savedMark(row: GradeRow, labels: MarkLabels): OverlayMark | null {
+  if (reviewCode(undefined, row)) return { kind: "review", label: labels.review };
   if (row.state !== "committed" || !row.grade) return null;
-  const { finalMarks, schemeMaxMarks } = row.grade;
-  const kind = finalMarks === 0 ? "zero" : schemeMaxMarks === null ? "unknownMax"
-    : finalMarks === schemeMaxMarks ? "full" : "partial";
-  const score = schemeMaxMarks === null ? String(finalMarks) : `${finalMarks}/${schemeMaxMarks}`;
-  return { kind, label: `${score} · ${labels[kind]}` };
+  const { finalMarks } = row.grade;
+  const maximum = savedMaximum(row.grade);
+  const kind = finalMarks === 0 ? "zero" : maximum === null ? "unknownMax"
+    : finalMarks === maximum ? "full" : "partial";
+  return { kind, label: `${savedScore(row.grade)} · ${labels[kind]}` };
 }
 
 /** One drawable box on one page of the question paper. */
@@ -40,6 +42,7 @@ export interface OverlayBox {
   readonly schemeMaxMarks: number | null;
   readonly sectionTag: string;
   readonly mark: OverlayMark | null;
+  readonly marks?: GradableUnit["marks"];
   readonly drift: readonly DriftFlag[];
 }
 
@@ -87,7 +90,8 @@ export function boxesByPage(
         schemeMaxMarks: unit.schemeMaxMarks,
         sectionTag: unit.sectionTag,
         drift: unit.driftFlags,
-        mark: marks.get(unit.unitId) ?? null,
+        mark: unit.marks?.review && grades ? { kind: "review", label: grades.labels.review } : marks.get(unit.unitId) ?? null,
+        ...(unit.marks ? { marks: unit.marks } : {}),
       });
       index.set(pageNumber, list);
     }

@@ -2,8 +2,11 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { GradeRow } from "@shared/analysis.js";
+import { E } from "@shared/errors.js";
 import type { AppLanguage } from "../i18n.js";
 import { GradeReview, resetDraftOverride } from "./AnswerPanel.js";
+import { allocationLine } from "./mark-display.js";
+import { editCriterion } from "./scheme-selection.js";
 
 const row: GradeRow = {
   unitId: "1(a)", revision: 4, state: "committed", code: null,
@@ -51,6 +54,23 @@ describe("saved grade review", () => {
     const html = render("en", 4, { ...row, grade: { ...row.grade!, schemeMaxMarks: null } });
     expect(html).toContain('data-testid="grade-score">2</strong>');
   });
+  it("uses the new saved denominator without changing legacy grades", () => {
+    expect(render("en", 4, { ...row, grade: { ...row.grade!, schemeMaxMarks: null, effectiveMaximum: 4, maximumSource: "children" } })).toContain('data-testid="grade-score">2/4</strong>');
+    expect(render("en", 4, { ...row, grade: { ...row.grade!, effectiveMaximum: null, maximumSource: "unknown" } })).toContain('data-testid="grade-score">2</strong>');
+    expect(render("en", 4, { ...row, grade: { ...row.grade!, finalMarks: 0, effectiveMaximum: 0, maximumSource: "question" } })).toContain('data-testid="grade-score">0/0</strong>');
+    expect(render("en")).toContain('data-testid="grade-score">2/3</strong>');
+  });
+  it("shows typed review reasons for the saved revision without a score or retry", () => {
+    const blocked: GradeRow = { ...row, state: "ungraded", grade: null, code: E.GRADE_SCOPE };
+    expect(render("en", 4, blocked)).toContain("Needs review");
+    expect(render("en", 4, blocked)).toContain("View / fix the answer scheme");
+    expect(render("en", 4, blocked)).not.toContain('data-testid="grade-score"');
+    expect(render("en", 5, blocked)).toBe("");
+    const choice = render("ms", 4, { ...blocked, code: E.GRADE_CHOICE });
+    expect(choice).toContain("Perlu semakan");
+    expect(choice).toContain("pilihan bahagian");
+    expect(choice).not.toContain("baiki skema");
+  });
   it("keeps saved feedback across unsent draft edits; changing the saved revision hides it", () => {
     const saved = { revision: 4, text: "PRIVATE SUBMITTED WORDING" };
     const draft = { address: null, text: "draft before", formatId: null, proceeded: false, policyChanged: false };
@@ -71,5 +91,25 @@ describe("saved grade review", () => {
     expect(group(html, "hit")).toContain("Tiada");
     expect(group(html, "missed")).toContain("Tiada");
     expect(html).not.toContain("<li>");
+  });
+});
+
+describe("allocation and repair evidence", () => {
+  const marks = { maximum: 4, source: "children" as const, children: [{ label: "(i)", maxMarks: 1 }, { label: "(ii)", maxMarks: 3 }], shared: false, review: null };
+  it("localises the known allocation and never guesses missing child marks", () => {
+    expect(allocationLine(marks, "en")).toBe("4 marks · (i) 1, (ii) 3");
+    expect(allocationLine(marks, "ms")).toBe("4 markah · (i) 1, (ii) 3");
+    expect(allocationLine({ ...marks, maximum: null, source: "unknown", children: [{ label: "(i)", maxMarks: 1 }, { label: "(ii)", maxMarks: null }] }, "en")).toBe("Maximum unknown · (i) 1, (ii) —");
+    expect(allocationLine({ ...marks, maximum: 3, source: "question", shared: true, children: [{ label: "(i)", maxMarks: null }, { label: "(ii)", maxMarks: null }] }, "en")).toBe("3 marks shared");
+    const disagreement = { ...marks, maximum: 5, source: "scheme" as const, questionMaximum: 4, schemeMaximum: 5 };
+    expect(allocationLine(disagreement, "en")).toBe("5 marks · (i) 1, (ii) 3 · Question: 4 marks · Scheme: 5 marks");
+    expect(allocationLine(disagreement, "ms")).toBe("5 markah · (i) 1, (ii) 3 · Soalan: 4 markah · Skema: 5 markah");
+  });
+  it("cannot carry the original part onto changed rows", () => {
+    const original = { id: "P1", text: "point", marks: 1, scope: "(ii)" };
+    expect(editCriterion(original, { text: "point" })).toEqual(original);
+    expect(editCriterion(original, { text: "different point" }).scope).toBeUndefined();
+    expect(editCriterion(original, { marks: 2 }).scope).toBeUndefined();
+    expect(original.scope).toBe("(ii)");
   });
 });

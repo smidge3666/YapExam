@@ -17,7 +17,16 @@ const criterion = (text, id = "P1") => ({ id, text: "<b>" + text + "</b>", marks
 const content = (criteria, max = criteria.length) => ({ criteria, schemeMaxMarks: max, selectionInstruction: null, scoringRule: "sum_all" });
 const automatic = [content([criterion("oxygen")]), content([criterion("carbon dioxide")])];
 const repaired = content([criterion("chlorophyll")]);
-const across = content([criterion("water"), criterion("light", "P2")]);
+const across = content([{ ...criterion("water"), scope: "(i)" }, { ...criterion("light", "P2"), scope: "(ii)" }]);
+const fallbackRepair = { ...across, schemeMaxMarks: null };
+const scope = { parentMaxMarks: null, children: [{ label: "(i)", maxMarks: 1 }, { label: "(ii)", maxMarks: 1 }],
+  requirement: "required", instruction: "Answer all the questions." };
+const base = unitId => ({ unitId, isContinuation: false, questionText: null, box: null, questionMarks: null,
+  schemeMaxMarks: null, trailingParentTotal: null, scoringRule: "unknown", selectionInstruction: null, criteria: [], figureRefs: [] });
+const visionPage = (slot, units) => ({ pageKind: units.length ? slot : "cover_or_blank", sectionHeading: "Section B",
+  openUnitAtPageEnd: null, confidence: .9, figures: [], units, ...(slot === "question" ? { sectionInstruction: scope.instruction } : {}) });
+const questionUnits = () => ids.map((id, i) => ({ ...base(id), questionText: questions[i], questionMarks: i === 2 ? 2 : 1,
+  box: [.06, .15 + i * .152, .86, .12], ...(i === 2 ? { questionScope: scope } : {}) }));
 const address = unitId => ({ ...run, unitId });
 const source = { subjectId: run.subjectId, sessionId: run.sessionId };
 const checks = [];
@@ -75,11 +84,9 @@ async function seed(profile) {
     { color: "1 .8 .8", lines: [[690, "3(a) oxygen"], [560, "3(b) chlorophyll"], [60, "3(c) water"]] },
     { color: ".8 .8 1", lines: [[780, "3(c) light"], [750, "Total 2 marks"]] },
   ]);
-  const base = unitId => ({ unitId, isContinuation: false, questionText: null, box: null, questionMarks: null,
-    schemeMaxMarks: null, trailingParentTotal: null, scoringRule: "unknown", selectionInstruction: null, criteria: [], figureRefs: [] });
-  const page = (slot, units) => ({ pageKind: slot, sectionHeading: "Section B", sectionTag: "B", figures: [], units });
+  const page = (slot, units) => ({ ...visionPage(slot, units), sectionTag: "B" });
   const dir = await seedVoicePaper(profile, address(ids[0]), question, name, true, { schemeBytes: scheme, fixturePages: {
-    "q:01": page("question", ids.map((id, i) => ({ ...base(id), questionText: questions[i], questionMarks: i === 2 ? 2 : 1, box: [.06, .15 + i * .152, .86, .12] }))),
+    "q:01": page("question", questionUnits()),
     "s:01": page("scheme", ids.slice(0, 2).map((id, i) => ({ ...base(id), ...automatic[i] }))),
     "s:02": page("scheme", []),
   } });
@@ -91,7 +98,7 @@ async function seed(profile) {
 }
 
 async function withProvider(test) {
-  const loop = { reads: [], grades: [], errors: [], other: [], discovery: 0, next: null, fail: false };
+  const loop = { reads: [], pages: [], grades: [], errors: [], other: [], discovery: 0, next: null, fail: false, rerun: false };
   const server = createServer(async (req, res) => {
     try {
       if (req.url === "/v1/models" && req.method === "GET") {
@@ -109,11 +116,20 @@ async function withProvider(test) {
       assert.equal(req.headers.authorization, "Bearer offline-scheme-fixture");
       if (request.model === "offline-vision") {
         const images = user.filter(part => part.type === "image_url").map(part => part.image_url.url);
-        loop.reads.push({ images, text: user.filter(part => part.type === "text").map(part => part.text).join("\n") });
+        const text = user.filter(part => part.type === "text").map(part => part.text).join("\n");
         assert.ok(images.length > 0);
         assert.ok(images.every(url => url.startsWith("data:image/png;base64,")));
-        const metadata = JSON.parse(loop.reads.at(-1).text);
-        assert.equal(metadata.mode, "manual_scheme_repair");
+        const metadata = JSON.parse(text);
+        if (metadata.mode !== "manual_scheme_repair") {
+          assert.ok(loop.rerun, "normal analysis requires a confirmed rerun");
+          assert.equal(images.length, 1);
+          assert.ok(["question", "scheme"].includes(metadata.slot));
+          loop.pages.push([metadata.slot, metadata.pageNumber]);
+          reply = metadata.slot === "question" ? visionPage("question", questionUnits())
+            : metadata.pageNumber === 1 ? visionPage("scheme", ids.slice(0, 2).map((id, i) => ({ ...base(id), ...automatic[i] })))
+            : visionPage("scheme", [{ ...base(ids[2]), ...fallbackRepair }]);
+        } else {
+        loop.reads.push({ images, text });
         assert.equal(metadata.slot, "scheme");
         assert.equal(metadata.questionText, questions[ids.indexOf(metadata.unitId)]);
         assert.deepEqual(metadata.pageNumbers, images.map((_, i) => i + 1));
@@ -126,6 +142,7 @@ async function withProvider(test) {
         assert.equal(metadata.unitId, loop.next.unitId, "Vision target matches selected question");
         reply = loop.next;
         loop.next = null;
+        }
       } else {
         assert.equal(request.model, "offline-grader");
         const input = JSON.parse(user);
@@ -192,7 +209,7 @@ async function main(profile, launch, stop, loop) {
   const state = () => value("grading:state", run);
   const answer = unitId => value("answer:get", address(unitId)).then(v => v.answer);
   const row = async id => (await state()).rows.find(r => r.unitId === id);
-  const counts = () => [loop.reads.length, loop.grades.length];
+  const counts = () => [loop.reads.length, loop.grades.length, loop.pages.length];
   const quiet = async (before, label) => { await sleep(400); assert.deepEqual(counts(), before); check(label); };
   const button = (label, scope = "body") => eventually(() => ev("(() => {const b=[...document.querySelectorAll(" +
     JSON.stringify(scope + " button") + ")].find(b=>!b.disabled && !b.hidden && b.getClientRects().length && (b.textContent.trim()===" +
@@ -308,6 +325,12 @@ async function main(profile, launch, stop, loop) {
       apiKey: "offline-scheme-fixture", thinkingLevelMap: { off: "off", low: "low", medium: "medium", high: "high" } });
     const role = modelId => ({ model: { providerId: provider.id, modelId }, thinking: { kind: "preset", level: "off" }, temperature: null, maxOutputTokens: 2048 });
     await value("settings:updateRoleRouting", { routing: { vision: role("offline-vision"), grader: role("offline-grader") } });
+    // The fixture writes settings directly over IPC. Restart so the actual UI bootstrap
+    // reads them as it would after configuring roles through Settings.
+    page.close();
+    await stop(electron);
+    electron = null;
+    await boot();
     await open();
     const original = await Promise.all(ids.map(unit));
     const before = counts();
@@ -318,11 +341,13 @@ async function main(profile, launch, stop, loop) {
     await poll("document.querySelector('.answer-editor textarea')?.value === 'Unsent fixture draft'", "opening repair preserves draft");
     await quiet(before, "opening unmatched scheme sends no calls");
     await read(ids[2], across, true);
+    await poll("[...document.querySelectorAll('[data-testid=criterion-scope]')].map(e=>e.textContent).join(' ').includes('(i)') && [...document.querySelectorAll('[data-testid=criterion-scope]')].map(e=>e.textContent).join(' ').includes('(ii)')", "extracted read-only part labels");
     await poll("[...document.querySelectorAll('input')].some(e=>/Printed maximum/.test(e.getAttribute('aria-label')||'') && e.value==='2')", "last-page total displayed before apply");
     await apply(ids[2]);
     const manual = (await unit(ids[2])).manualScheme;
     assert.deepEqual(manual.regions.map(r => r.pageNumber), [1, 2]);
     assert.equal(manual.content.schemeMaxMarks, 2);
+    assert.deepEqual(manual.content.criteria.map(c => c.scope), ["(i)", "(ii)"]);
     check("cross-page selection preserves both ordered regions and last-page printed total");
     await restore(ids[2]);
     await poll("document.body.innerText.includes('No linked page')", "unmatched notice restored");
@@ -389,11 +414,65 @@ async function main(profile, launch, stop, loop) {
     assert.deepEqual(await unit(ids[1]), original[1]);
     assert.deepEqual(await row(ids[0]), sibling);
     check("restore returns automatic match without affecting sibling");
+    assert.deepEqual(counts(), [4, 3, 0], "legacy repair retains its provider call budget");
+    await button("Cancel");
+    await select(ids[2]);
+    await poll("document.querySelector('[data-testid=answer-allocation]')?.textContent === '2 marks · (i) 1, (ii) 1'", "question-child allocation");
+    await type(".answer-editor textarea", answers[2]);
+    await button("Send", ".answer-panel");
+    await eventually(async () => (await answer(ids[2]))?.finalText === answers[2], "saved scoped answer");
+    await eventually(async () => (await row(ids[2]))?.code === "E_GRADE_SCOPE", "unresolved scope pre-dispatch review");
+    await poll("document.querySelector('.pdf-overlay-box[data-unit-id=\\\"3(c)\\\"]')?.querySelector('.pdf-overlay-mark')?.textContent === 'Needs review' && !document.querySelector('.pdf-overlay-box[data-unit-id=\\\"3(c)\\\"]')?.dataset.mark", "neutral review badge");
+    await poll("document.querySelector('[data-unit-id=\\\"3(c)\\\"][data-testid=grade-failure]')?.textContent.includes('Needs review')", "Grading tab typed review");
+    const blockedCalls = counts();
+    await button("Continue grading", "#session-panel-grading");
+    await eventually(async () => !(await state()).running, "blocked grade settles");
+    await quiet(blockedCalls, "blocked grade sends no provider request");
+    await enter(ids[2]);
+    await read(ids[2], fallbackRepair, true);
+    await apply(ids[2]);
+    const fixed = await unit(ids[2]);
+    assert.deepEqual(fixed.marks, { maximum: 2, source: "children", children: scope.children, shared: false, review: null });
+    assert.deepEqual(fixed.criteria.map(c => c.scope), ["(i)", "(ii)"]);
+    await grade("Continue grading", [[ids[0], 1], [ids[1], 0], [ids[2], 2]]);
+    const scopedGrade = (await row(ids[2])).grade;
+    assert.equal(scopedGrade.schemeMaxMarks, null);
+    assert.equal(scopedGrade.effectiveMaximum, 2);
+    assert.equal(scopedGrade.maximumSource, "children");
+    await poll("document.querySelector('.pdf-overlay-box[data-unit-id=\\\"3(c)\\\"]')?.querySelector('.pdf-overlay-mark')?.textContent === '2/2 · Full marks'", "saved effective denominator on overlay");
+    await button("Question 3(c): 2/2 · Full marks. Grading feedback");
+    await poll("document.querySelector('[data-testid=grade-score]')?.textContent === '2/2'", "saved denominator in feedback");
+    check("scoped repair unlocks grading with saved fallback denominator in both views");
+    await close();
+    await open();
+    await select(ids[2]);
+    await poll("document.querySelector('.pdf-overlay-box[data-unit-id=\\\"3(c)\\\"]')?.querySelector('.pdf-overlay-mark')?.textContent === '2/2 · Full marks'", "saved fallback denominator survives reopen");
+    await button("Analysis");
+    try { await button("Analyze again"); }
+    catch (error) { console.error("Analysis control:", await ev("document.querySelector('#session-panel-analysis')?.innerText")); throw error; }
+    await poll("document.querySelector('[role=dialog]')?.innerText.includes('Saved answers, scheme repairs and grades remain with the old run')", "fresh run warning");
+    const beforeRerun = counts();
+    await button("Not now", "[role=dialog]");
+    assert.equal((await value("analysis:state", source)).runId, run.runId);
+    await quiet(beforeRerun, "cancel fresh analysis keeps the old run and sends nothing");
+    await button("Analyze again");
+    loop.rerun = true;
+    await button("Start analysis", "[role=dialog]");
+    let freshRun;
+    await eventually(async () => {
+      const result = await value("analysis:state", source);
+      if (result.runId === run.runId || result.status !== "complete") return false;
+      freshRun = result.runId; return true;
+    }, "fresh run completes", 30000);
+    assert.deepEqual(loop.pages, [["question", 1], ["scheme", 1], ["scheme", 2]]);
+    assert.deepEqual((await value("grading:state", { ...run, runId: freshRun })).rows, []);
+    assert.equal((await unit(ids[2])).manualScheme, undefined);
+    check("confirmed fresh analysis uses exactly three ordinary page calls with no copied repairs or grades");
     assert.deepEqual(loop.errors, []);
     assert.deepEqual(loop.other, []);
     assert.deepEqual(runtimeErrors, []);
-    assert.deepEqual(counts(), [4, 3], "four explicit reads and three grades");
-    check("exactly four Vision calls, three Grader calls, and " + loop.discovery + " model discovery requests");
+    assert.deepEqual(counts(), [5, 4, 3], "five explicit repair reads, four grades and three fresh page calls");
+    check("exactly five repair reads, four Grader calls, three analysis page calls, and " + loop.discovery + " model discovery requests");
     check("no extra provider routes or renderer exceptions");
   } finally { page?.close(); if (electron) await stop(electron); }
 }

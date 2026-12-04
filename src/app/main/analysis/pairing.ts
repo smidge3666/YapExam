@@ -1,6 +1,111 @@
-import type { PageAnalysis, PaperSlot } from "@shared/analysis.js";
+import type { PageAnalysis, PageUnit, PaperSlot } from "@shared/analysis.js";
 import { emptyUnit, type GradableUnit } from "@shared/gradable-unit.js";
 import type { PairingResult } from "@shared/pairing.js";
+import { resolveLabelledCount } from "./labelled-count.js";
+import { isChildLabel } from "./page-validation.js";
+
+type Fragment = { page: PageAnalysis; part: PageUnit };
+const connected = (before: Fragment, after: Fragment) =>
+  after.page.pageNumber === before.page.pageNumber + 1 &&
+  before.page.openUnitAtPageEnd === before.part.unitId && after.part.isContinuation;
+
+/** An obvious printed child heading missing from the allocation record is not
+ * proof that the child has no marks. This is only a completeness veto, never a
+ * second extraction path or a source of invented allocations. */
+function coversVisibleHeadings(part: PageUnit, labels: ReadonlySet<string>) {
+  const lines = (part.questionText ?? "").split(/\r?\n/u);
+  const sibling = part.unitId.match(/\([a-z]\)$/u)?.[0];
+  for (let i = 0; i < lines.length; i++) {
+    let line = lines[i]!.trimStart();
+    if (i === 0 && line.startsWith(part.unitId)) line = line.slice(part.unitId.length).trimStart();
+    else if (i === 0 && !part.isContinuation && sibling && line.startsWith(sibling)) line = line.slice(sibling.length).trimStart();
+    const label = /^\([ivxlcdm]+\)/iu.exec(line)?.[0]?.toLowerCase();
+    if (isChildLabel(label) && !labels.has(label)) return false;
+  }
+  return true;
+}
+
+/** Merge only observed allocations. A gap, legacy fragment or open tail cannot prove a child sum. */
+function mergeQuestionScope(fragments: Fragment[], questionPages: PageAnalysis[]): GradableUnit["questionScope"] {
+  const scoped = fragments.flatMap(f => f.part.questionScope ? [f.part.questionScope] : []);
+  if (!scoped.length) return undefined;
+  const parent = new Set(scoped.flatMap(s => s.parentMaxMarks === null ? [] : [s.parentMaxMarks]));
+  const children = new Map<string, Set<number>>();
+  for (const s of scoped) for (const c of s.children) {
+    const values = children.get(c.label) ?? new Set<number>();
+    children.set(c.label, values);
+    if (c.maxMarks !== null) values.add(c.maxMarks);
+  }
+  const conflictingChildren = [...children].filter(([, values]) => values.size > 1).map(([label]) => label);
+  const first = fragments[0]!, last = fragments.at(-1)!;
+  const instructions = [...new Set(scoped.flatMap(s => s.instruction ? [s.instruction] : []))];
+  // An earlier printed section instruction is available only along contiguous committed
+  // question pages in the same section; an unselected/failed page is a boundary.
+  if (!instructions.length && first.page.sectionHeading !== null) {
+    for (let n = first.page.pageNumber; n >= 1; n--) {
+      const page = questionPages.find(p => p.pageNumber === n);
+      if (!page || page.sectionHeading !== first.page.sectionHeading) break;
+      if (page.sectionInstruction) { instructions.push(page.sectionInstruction); break; }
+      if (page.sectionInstruction === null) break;
+    }
+  }
+  const requirement = scoped.some(s => s.requirement === "optional") ? "optional"
+    : scoped.every(s => s.requirement === "required") && instructions.length ? "required" : "unclear";
+  const next = questionPages.find(p => p.pageNumber === last.page.pageNumber + 1)?.units[0];
+  const closed = last.page.openUnitAtPageEnd !== last.part.unitId ||
+    (!!next && !next.isContinuation && next.unitId !== last.part.unitId);
+  const complete = scoped.length === fragments.length && !first.part.isContinuation &&
+    closed &&
+    fragments.slice(1).every((f, i) => connected(fragments[i]!, f)) &&
+    fragments.every(f => coversVisibleHeadings(f.part, new Set(children.keys()))) &&
+    parent.size <= 1 && !conflictingChildren.length;
+  return {
+    parentMaxMarks: parent.size === 1 ? [...parent][0]! : null,
+    children: [...children].map(([label, values]) => ({ label, maxMarks: values.size === 1 ? [...values][0]! : null })),
+    requirement, instruction: instructions.length ? instructions.join("\n") : null, complete,
+    ...(conflictingChildren.length ? { conflictingChildren } : {}),
+  };
+}
+
+/** Selection rules and their printed instructions are a single piece of evidence.
+ * Legacy runs keep their existing projection; scoped continuations must be connected. */
+function mergeScopedScheme(unit: GradableUnit, fragments: Fragment[]) {
+  if (!unit.questionScope && !fragments.some(f => f.part.criteria.some(c => c.scope !== undefined))) return;
+  const explicit = new Set(fragments.flatMap(({ part }) => [part.schemeMaxMarks,
+    ...(!part.unitId.includes("(") ? [part.trailingParentTotal] : [])].filter((v): v is number => v !== null)));
+  if (explicit.size > 1) unit.schemeMaximumConflict = true;
+  const withInstruction = fragments.filter(f => f.part.selectionInstruction !== null);
+  if (withInstruction.length) {
+    const first = withInstruction[0]!;
+    const linked = !fragments[0]!.part.isContinuation && fragments.slice(1).every((f, i) => connected(fragments[i]!, f));
+    const instructions = [...new Set(withInstruction.map(f => f.part.selectionInstruction!))];
+    const instruction = instructions.join("\n");
+    const compatible = withInstruction.every(f => f.part.scoringRule === first.part.scoringRule) &&
+      (instructions.length === 1 || first.part.scoringRule === "any_k_of_n" && !!resolveLabelledCount(instruction, unit.criteria)) && fragments.every(f =>
+      f.part.scoringRule === "unknown" || f.part.scoringRule === first.part.scoringRule ||
+      (f.part.scoringRule === "sum_all" && f.part.selectionInstruction === null));
+    unit.scoringRule = linked && compatible ? first.part.scoringRule : "unknown";
+    unit.selectionInstruction = instruction;
+  }
+  // Infer a continuation row's child only from an adjacent open unit and a unique
+  // numbered family explicitly restricted by the printed instruction. Never use row order alone.
+  if (unit.scoringRule !== "any_k_of_n" || !unit.selectionInstruction) return;
+  const selection = resolveLabelledCount(unit.selectionInstruction, unit.criteria);
+  if (!selection) return;
+  const ids = new Set(selection.criterionIds);
+  const belongs = (id: string) => ids.has(id);
+  const rows = unit.criteria.filter(c => belongs(c.id));
+  const scopes = new Set(rows.flatMap(c => c.scope == null ? [] : [c.scope]));
+  if (scopes.size !== 1 || scopes.has("parent") || new Set(rows.map(c => c.id.toUpperCase())).size !== rows.length) return;
+  const child = [...scopes][0]!;
+  const repaired = new Set<string>();
+  for (let i = 1; i < fragments.length; i++) {
+    const before = fragments[i - 1]!, after = fragments[i]!;
+    if (!connected(before, after) || !before.part.criteria.some(c => belongs(c.id) && (c.scope === child || repaired.has(c.id)))) continue;
+    for (const c of after.part.criteria) if (belongs(c.id) && c.scope === null) repaired.add(c.id);
+  }
+  unit.criteria = unit.criteria.map(c => repaired.has(c.id) ? { ...c, scope: child } : c);
+}
 
 /** All inputs belong to one run. Never change a page when projecting a schema edit or retry. */
 export function deriveAnalysis(
@@ -14,7 +119,7 @@ export function deriveAnalysis(
   const covered = new Set(committed.map((p) => p.pageKey));
   const missingPageKeys = [...selected.question, ...selected.scheme].filter((k) => !covered.has(k));
   const complete = selected.question.length > 0 && selected.scheme.length > 0 && !missingPageKeys.length;
-  const groups = new Map<string, { unit: GradableUnit; tags: Partial<Record<PaperSlot, string>> }>();
+  const groups = new Map<string, { unit: GradableUnit; tags: Partial<Record<PaperSlot, string>>; question: Fragment[]; scheme: Fragment[] }>();
   const parentTotalMarks: Record<string, number> = {};
   const families = new Set(
     committed.flatMap((p) =>
@@ -37,9 +142,11 @@ export function deriveAnalysis(
       const group = groups.get(part.unitId) ?? {
         unit: { ...emptyUnit(part.unitId), runId },
         tags: {} as Partial<Record<PaperSlot, string>>,
+        question: [], scheme: [],
       };
       groups.set(part.unitId, group);
       const { unit, tags } = group;
+      group[p.slot].push({ page: p, part });
       if (!tags[p.slot] || tags[p.slot] === "unspecified") tags[p.slot] = p.sectionTag;
       if (p.slot === "question") {
         if (part.questionText) unit.questionText += (unit.questionText ? "\n" : "") + part.questionText;
@@ -66,7 +173,10 @@ export function deriveAnalysis(
         unit.criteria.push(...part.criteria);
       }
     }
-  const units = Array.from(groups.values(), ({ unit, tags }) => {
+  const units = Array.from(groups.values(), ({ unit, tags, question, scheme }) => {
+    const scope = mergeQuestionScope(question, committed.filter(p => p.slot === "question"));
+    if (scope) unit.questionScope = scope;
+    if (scheme.length) mergeScopedScheme(unit, scheme);
     unit.sectionTag = tags.question ?? tags.scheme ?? "unspecified";
     if (complete) {
       if (!tags.question) unit.driftFlags.push("scheme_only");

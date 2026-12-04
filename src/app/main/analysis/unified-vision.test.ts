@@ -32,6 +32,41 @@ const choice: Partial<PageUnit> = {
 };
 
 describe("unified reply validation", () => {
+  it("preserves scoped allocations, including unknown, zero, and repeated labels", () => {
+    const p = visionPage("question", { questionScope: {
+      parentMaxMarks: null,
+      children: [{ label: "(i)", maxMarks: 0 }, { label: "(ii)", maxMarks: null }, { label: "(ii)", maxMarks: 3 }],
+      requirement: "required", instruction: "Answer all parts.",
+    } });
+    expect(parse(p, "question")).toEqual({ ok: true, value: p });
+    const legacy = visionPage("question");
+    expect(parse(legacy, "question")).toEqual({ ok: true, value: legacy });
+    const checked = visionPage("question", { questionScope: { parentMaxMarks: 3, children: [], requirement: "unclear", instruction: null } });
+    expect(parse(checked, "question")).toEqual({ ok: true, value: checked });
+  });
+  it("validates scope shape and routes unreadable allocations through the ordinary retry code", () => {
+    const p = (fields: Record<string, unknown>) => {
+      const page = visionPage("question");
+      Object.assign(page.units[0]!, { questionScope: { parentMaxMarks: null, children: [], requirement: "required", instruction: null, ...fields } });
+      return page;
+    };
+    for (const fields of [{ children: [{ label: "P1", maxMarks: 1 }] }, { children: [{ label: "(iiii)", maxMarks: 1 }] },
+      { children: [{ label: "(i)", maxMarks: -1 }] }, { requirement: "all" }, { instruction: "" }, { parentMaxMarks: "3" }])
+      expect(parse(p(fields), "question")).toMatchObject({ ok: false, code: "malformed_output" });
+    expect(parse(p({ children: [{ label: "(ii)", maxMarks: "unreadable" }] }), "question"))
+      .toEqual({ ok: false, code: "null_mark_value", checkName: "questionScope.child.maxMarks" });
+    expect(parse(p({ parentMaxMarks: "unreadable" }), "question"))
+      .toEqual({ ok: false, code: "null_mark_value", checkName: "questionScope.parentMaxMarks" });
+  });
+  it("preserves explicit scheme scope without inventing it for legacy rows", () => {
+    const p = visionPage("scheme", { criteria: [
+      { ...criteria[0]!, scope: "(i)" }, { ...criteria[1]!, scope: null },
+      { ...criteria[2]!, scope: "parent" }, { id: "legacy", text: "Legacy", marks: 1 },
+    ] });
+    expect(parse(p, "scheme")).toEqual({ ok: true, value: p });
+    Object.assign(p.units[0]!.criteria[0]!, { scope: "P1" });
+    expect(parse(p, "scheme")).toMatchObject({ ok: false, checkName: "criterion.scope" });
+  });
   it("accepts a printed selection cap independently of candidate marks and preserves anchors", () => {
     const reply = visionPage("scheme", choice);
     expect(parse(reply, "scheme")).toEqual({ ok: true, value: reply });

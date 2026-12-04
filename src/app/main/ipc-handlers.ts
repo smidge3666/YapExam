@@ -12,7 +12,7 @@ import { SessionStore } from "./session-store.js";
 import { SettingsStore } from "./settings-store.js";
 import { deleteSchema, listSchemas, readSchema, writeSchema } from "./schema-service.js";
 import { parseSchema } from "./analysis/schema-parser.js";
-import { sha256 } from "./analysis/role-prompt.js";
+import { sha256, listAgentPrompts, readAgentPrompt, writeAgentPrompt, restoreAgentPrompt } from "./analysis/role-prompt.js";
 import { createGrader, GradeFault } from "./grading/grader.js";
 import { assertId } from "./paths.js";
 import { createFormatterCaller } from "./voice/formatter-caller.js";
@@ -155,7 +155,7 @@ export function registerIpc(services: Services): SessionAnalysisService {
     ipcMain.handle(channel, async (event, request: unknown) => {
       const window = BrowserWindow.fromWebContents(event.sender);
       try {
-        const gradingSender = channel.startsWith("agentLog:") || channel.startsWith("schemeRepair:") || channel === "analysis:state" || channel.startsWith("grading:") || channel === "analysis:submitBitmap" &&
+        const gradingSender = channel.startsWith("agent:") || channel.startsWith("agentLog:") || channel.startsWith("schemeRepair:") || channel === "analysis:state" || channel.startsWith("grading:") || channel === "analysis:submitBitmap" &&
           !!request && typeof request === "object" && "requestId" in request;
         if ((channel.startsWith("deepgram:") || gradingSender) && (!window || window.isDestroyed() || event.sender.isDestroyed() || event.senderFrame !== event.sender.mainFrame ||
             gradingSender && (!event.senderFrame || !services.trustedWindow(window, event.senderFrame.url)))) throw appError(E.INVALID,"Request denied.");
@@ -393,6 +393,10 @@ export function registerIpc(services: Services): SessionAnalysisService {
   handle("schema:read", async ({ id }) => readSchema(paths, resourcesDir, id));
   handle("schema:write", async ({ id, text }) => writeSchema(paths, resourcesDir, id, text));
   handle("schema:delete", async ({ id }) => deleteSchema(paths, resourcesDir, id));
+  handle("agent:list", async () => listAgentPrompts(paths, resourcesDir));
+  handle("agent:read", async ({ id }) => readAgentPrompt(paths, resourcesDir, id));
+  handle("agent:write", async ({ id, text }) => writeAgentPrompt(paths, id, text));
+  handle("agent:restore", async ({ id }) => restoreAgentPrompt(paths, resourcesDir, id));
 
   // --- analysis (contract §9, §9.1) ---------------------------------------
   /**
@@ -495,6 +499,10 @@ function isAppError(value: unknown): value is AppError {
 }
 
 function toAppError(channel: IpcChannel, error: unknown): AppError {
+  if (channel.startsWith("agent:")) {
+    log.warn("agent.ipc", "Agent prompt request failed", { operation: channel, code: isAppError(error) ? error.code : E.INTERNAL });
+    return isAppError(error) ? error : appError(E.INTERNAL, "Could not access the agent prompt. Check your local files.", { retryable: true });
+  }
   if (channel.startsWith("schemeRepair:")) {
     log.warn("schemeRepair.ipc", "Manual scheme repair request failed", { operation: channel, code: isAppError(error) ? error.code : E.INTERNAL });
     return isAppError(error) ? error : appError(E.INTERNAL, "Could not complete the marking scheme repair. The previous scheme is unchanged.", { retryable: true });

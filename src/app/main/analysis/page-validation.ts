@@ -4,6 +4,7 @@ import type {
   Figure,
   PageUnit,
   PaperSlot,
+  QuestionScope,
   ScoringRule,
   VisionPage,
 } from "@shared/analysis.js";
@@ -54,11 +55,32 @@ function id(value: unknown, field: string) {
 function unique(ids: string[], field: string) {
   check(new Set(ids).size === ids.length, field);
 }
+/** Canonical printed Roman child, rather than an arbitrary point code or full unit ID. */
+export function isChildLabel(value: unknown): value is string {
+  return typeof value === "string" && /^\((?=[ivxlcdm]+\))m{0,3}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})\)$/.test(value);
+}
+export function isCriterionScope(value: unknown): value is string | null {
+  return value === null || value === "parent" || isChildLabel(value);
+}
+function questionScope(value: unknown): QuestionScope {
+  const scope = object(value, "unit.questionScope");
+  const parentMaxMarks = mark(scope.parentMaxMarks, "questionScope.parentMaxMarks");
+  check(Array.isArray(scope.children), "questionScope.children");
+  const children = scope.children.map((raw) => {
+    const child = object(raw, "questionScope.child");
+    check(isChildLabel(child.label), "questionScope.child.label");
+    return { label: child.label, maxMarks: mark(child.maxMarks, "questionScope.child.maxMarks") };
+  });
+  check(scope.requirement === "required" || scope.requirement === "optional" || scope.requirement === "unclear", "questionScope.requirement");
+  return { parentMaxMarks, children, requirement: scope.requirement, instruction: nullable(scope.instruction, "questionScope.instruction") };
+}
 function criterion(value: unknown): Criterion {
   const c = object(value, "criterion"),
     marks = mark(c.marks, "criterion.marks");
   if (marks === null) throw new Invalid("null_mark_value", "criterion.marks");
-  return { id: string(c.id, "criterion.id"), text: string(c.text, "criterion.text"), marks };
+  check(c.scope === undefined || isCriterionScope(c.scope), "criterion.scope");
+  return { id: string(c.id, "criterion.id"), text: string(c.text, "criterion.text"), marks,
+    ...(c.scope === undefined ? {} : { scope: c.scope }) };
 }
 function figure(value: unknown): Figure {
   const f = object(value, "figure");
@@ -115,6 +137,7 @@ function unit(value: unknown, slot: PaperSlot, figures: Set<string>, family: str
     check(questionText === null, "scheme questionText must be null");
     check(u.box === null, "scheme box must be null");
     check(questionMarks === null, "scheme questionMarks must be null");
+    check(u.questionScope === undefined, "scheme questionScope must be absent");
     // A choice is printed evidence, not permission to infer a maximum by adding criteria.
     if (scoringRule === "any_k_of_n") check(selectionInstruction !== null, "any_k_of_n requires selectionInstruction");
   }
@@ -142,6 +165,7 @@ function unit(value: unknown, slot: PaperSlot, figures: Set<string>, family: str
     scoringRule,
     criteria,
     figureRefs,
+    ...(u.questionScope === undefined ? {} : { questionScope: questionScope(u.questionScope) }),
   };
 }
 type QuestionBoundary = { page: VisionPage; adjacent: boolean };
@@ -173,6 +197,7 @@ export function parseVisionPage(
     const p = object(raw, "page object");
     if (!Object.keys(p).length) throw new Invalid("empty_model_result", "empty reply");
     check(p.pageKind === slot || p.pageKind === "cover_or_blank", "pageKind");
+    check(slot === "question" || p.sectionInstruction === undefined, "scheme sectionInstruction must be absent");
     check(Array.isArray(p.figures), "figures");
     check(Array.isArray(p.units), "units");
     const figures = p.figures.map(figure),
@@ -217,6 +242,7 @@ export function parseVisionPage(
         units,
         figures,
         sectionHeading: nullable(p.sectionHeading, "sectionHeading"),
+        ...(p.sectionInstruction === undefined ? {} : { sectionInstruction: nullable(p.sectionInstruction, "sectionInstruction") }),
         openUnitAtPageEnd: openId === null ? null : id(openId, "openUnitAtPageEnd"),
       },
     };

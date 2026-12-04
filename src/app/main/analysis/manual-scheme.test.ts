@@ -63,6 +63,29 @@ async function fixture(matched = false) {
 }
 
 describe("manual scheme repair session boundary", () => {
+  it("binds read-only scope to the exact preview row and rejects scope inheritance through edits", async () => {
+    const f = await fixture();
+    const scoped: SchemeContent = { ...corrected, criteria: [
+      { id: "P", text: "<b>Corrected</b>", marks: 1, scope: "(i)" },
+      { id: "Q", text: "Second", marks: 1, scope: "(ii)" },
+      { id: "R", text: "Unknown", marks: 1, scope: null },
+    ] };
+    const invoke = vi.fn(async () => JSON.stringify({ unitId: address.unitId, ...scoped }));
+    const preview = await f.service.readSchemeRepair(request, sender, invoke);
+    expect(preview.content).toEqual(scoped);
+    const criteria = [
+      { ...scoped.criteria[0]!, scope: "(ii)" },
+      { ...scoped.criteria[1]!, text: "Replaced", scope: "(ii)" },
+      { ...scoped.criteria[2]!, scope: "parent" },
+      { id: "New", text: "New", marks: 1, scope: "(i)" },
+    ];
+    await f.service.changeSchemeRepair({ ...address, previewId: preview.previewId, content: { ...scoped, criteria } }, sender, false);
+    expect((await f.read())?.manualScheme?.content.criteria).toEqual([
+      { ...criteria[0], scope: "(i)" }, { ...criteria[1], scope: null },
+      { ...criteria[2], scope: null }, { ...criteria[3], scope: null },
+    ]);
+    expect(invoke).toHaveBeenCalledTimes(1);
+  });
   it("previews once, saves reviewed edits separately, reopens and restores an unmatched question", async () => {
     const f = await fixture();
     const before = await f.read();

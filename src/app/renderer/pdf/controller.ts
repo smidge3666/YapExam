@@ -344,7 +344,7 @@ export class PdfViewerController {
       if (item.id === focusedId) restoreFocus = entry;
       entry.setAttribute("aria-label", item.mark ? `${item.label}. ${item.mark.label}` : item.label);
       if (item.mark) {
-        entry.dataset.mark = item.mark.kind;
+        if (item.mark.kind !== "review") entry.dataset.mark = item.mark.kind;
         const score = document.createElement("span");
         score.className = "pdf-overlay-mark";
         score.textContent = item.mark.label;

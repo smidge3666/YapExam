@@ -1,6 +1,12 @@
 # SPM Harness — Master Spec Sheet
 
-**Version:** 5.42 · **Status:** Base version complete (owner declaration, 2026-12-04). The phased roadmap is retired. · **Audience:** Coding agents + human owner
+**Version:** 5.45 · **Status:** Base version complete (owner declaration, 2026-12-04). The phased roadmap is retired. · **Audience:** Coding agents + human owner
+
+**Changelog vs 5.44:** Owner approves the [question mark fallback plan](docs/question-mark-fallback-plan.md). Capture scoped printed marks in existing Vision calls, resolve maxima on the active scheme projection, enforce independent child caps, and keep one answer and grade per unit. No automatic reanalysis or migration.
+
+**Changelog vs 5.43:** Add Settings → Agents for editing the three role Markdown prompts using the schema notebook and source editor. Save creates or replaces a user override; Restore default removes the override. No new roles or automatic model calls.
+
+**Changelog vs 5.42:** Clarify scoped selection counts in §14 for repaired and automatically linked rubrics. An explicit “Any 3P” limits the labelled P rows, not every row in the question; equivalent Malay and English lines express one instruction.
 
 **Changelog vs 5.41:** Cancel in manual scheme repair discards the pending selection/preview and closes the scheme pane, returning to the question view without changing saved evidence or answers.
 
@@ -1482,6 +1488,8 @@ selected question/scheme pair. A printed alphabetic part such as `1(a)`, `1(b)`,
 or `1(c)` is a unit; use top-level `1` only when it has no alphabetic subparts.
 Roman children stay inside their parent, never as separate units.
 
+For new scoped evidence, each question fragment records an explicit parent maximum or null, distinct printed child labels with nullable allocations, and printed instructions establishing required, optional or unclear children. A missing scoped record is legacy evidence. Main derives a child sum only from complete, contiguous, closed required parts with known allocations; repeated bilingual labels are counted once. Resolve the effective maximum from the active explicit scheme maximum, explicit question maximum, then verified child sum, otherwise null. Keep raw evidence independent, show disagreement and known child limits, and never use a numbered family total for an alphabetic unit. Optional children are not automatically summed. Manual repair preserves read-only extracted row scope. Existing run data is preserved; a confirmed fresh analysis creates new run-scoped answers, repairs and grades.
+
 ```ts
 interface GradableUnit {
   unitId: string;
@@ -1491,10 +1499,28 @@ interface GradableUnit {
   box: [number, number, number, number] | null; // first fragment summary; not used for overlays
   fragments: Array<{ pageKey: string; box: [number, number, number, number] }>;
   questionMarks: number | null;
+  questionScope?: {
+    parentMaxMarks: number | null;
+    children: Array<{ label: string; maxMarks: number | null }>;
+    requirement: "required" | "optional" | "unclear";
+    instruction: string | null;
+    complete: boolean;
+    conflictingChildren?: string[];
+  };
   schemeMaxMarks: number | null;
+  schemeMaximumConflict?: boolean;
+  marks?: {
+    maximum: number | null;
+    source: "scheme" | "question" | "children" | "unknown";
+    children: Array<{ label: string; maxMarks: number | null }>;
+    shared: boolean;
+    review: "scope" | "choice" | null;
+    questionMaximum?: number; // present alongside schemeMaximum on disagreement
+    schemeMaximum?: number;
+  };
   scoringRule: "any_k_of_n" | "sum_all" | "alternative_branches" | "banded_rubric" | "unknown";
   selectionInstruction: string | null;
-  criteria: Array<{ id: string; text: string; marks: number }>;
+  criteria: Array<{ id: string; text: string; marks: number; scope?: string | null }>;
   driftFlags: Array<"question_only" | "scheme_only" | "mark_mismatch" | "section_mismatch">;
 }
 ```
@@ -1503,7 +1529,10 @@ interface GradableUnit {
   placeholders and the independently printed `questionMarks`. On each question fragment record only
   that page's newly printed allocations, counting bilingual labels once and leaving an absent
   allocation `null`. When projecting the unit, add non-null allocations from its continuation
-  pages to the initial allocation; do not add a repeated cumulative total. Tag the unit with
+  pages to the initial allocation; do not add a repeated cumulative total. This unscoped metadata
+  is retained for compatibility and is never itself a fallback cap. Scoped evidence records the
+  explicit unit maximum and visible Roman children separately; the joined record additionally
+  records whether the selected contiguous fragments establish completeness. Tag the unit with
   the matching section ID from the active schema Markdown file. Match the verbatim
   heading one whole line at a time, case-insensitively after collapsing whitespace.
   No match means `"unspecified"`; never assume section names or counts.
@@ -1513,7 +1542,10 @@ interface GradableUnit {
   Classify the scoring rule from the scheme, keep the printed selection instruction
   verbatim (e.g. `"Mana-mana 4 x 1"`), and merge parallel BM/EN lines for the same
   criterion into one entry with one mark value. Preserve literal `<b>` and `<u>`
-  spans in criterion text as mandatory keyword anchors.
+  spans in criterion text as mandatory keyword anchors. New rows record their printed Roman
+  child label, explicit `parent` scope, or `null` for unresolved scope; omitted scope is legacy.
+  Manual repair binds this read-only evidence to unchanged extracted rows, and edited or added
+  rows cannot inherit a scope. Resolve marks only after selecting the active scheme.
 - **Alignment:** main joins committed question and scheme evidence locally by
   `unitId`; neither slot sees the other's evidence during extraction. Keep both
   marks on a disagreement, never overwrite one with the other, and surface drift
@@ -1544,8 +1576,12 @@ configured Vision model using the Markdown prompt, one image per call, with
 `concurrency: 1`. No page outside the selected ranges is rasterized or sent.
 
 **Sliding context:** main reads the immediately preceding committed physical page
-in the same slot and run and passes only its trailing open parent ID and verbatim
+in the same slot and run and passes its trailing open parent ID and verbatim
 section heading as read-only `previousOpenUnitId` and `previousSectionHeading`.
+Question pages also carry the optional verbatim `previousSectionInstruction`, when established
+by that adjacent committed page (including an instruction-only page). Reset it on a new section
+without an applicable printed instruction; do not treat a choice of whole questions as a choice
+among children of one answered question.
 For example, `"1(c)"` and `"Bahagian A"` can ground a continuation `(ii)`
 or a trailing `JUMLAH: 6` / `Total: 6` on the next page. The model assigns
 that evidence directly to its parent `unitId`. A new printed ID or heading takes
@@ -1646,12 +1682,12 @@ structured output and by deterministic host validation of it, not by a second op
 
 **For each `GradableUnit` (Phase 5):**
 1. Resolve the active schema and section policy. Read the matching committed answer revision.
-2. Preserve mandatory bold/underlined anchors and printed alternatives and selection rules.
+2. Preserve mandatory bold/underlined anchors and printed alternatives and selection rules. For an any-of rule naming a criterion family (e.g. `Mana-mana 3P` and `Any 3P` on successive lines), resolve the printed label against numbered criterion IDs. Limit positive rows in that family only; other criteria remain independently markable. Reject conflicting instructions or unresolved scope rather than guessing a whole-question limit or a missing printed maximum.
 3. Resolve linked original diagram bitmaps before dispatch. If any required image is absent or the configured route lacks declared image capability, leave the unit ungraded.
 4. Invoke the configured grader exactly once, without tools, automatic repair or retry. Validate criterion IDs, points, actual answer spans, mandatory anchors, alternatives, selection rules and applied policy in main.
 5. Fail closed on missing or unsupported rubric structure, invalid evidence or invalid output. Never turn a failed grade into zero.
 6. Apply a length deduction only when the section policy permits it and committed scheme text establishes both the limit and deduction. A numeric schema hint alone is insufficient.
-7. Validate the uncapped award and apply the nullable printed maximum in main: `schemeMaxMarks === null ? awardedMarks : Math.min(awardedMarks, schemeMaxMarks)`. Preserve both awards and the cap.
+7. Validate the uncapped award and selection rules in main. When scoped evidence is present, cap each known child subtotal independently, add parent-scoped points once, apply a permitted deduction once, and clamp to the resolved parent maximum when known. Store the effective denominator, source and applied child subtotals with the raw award. Ambiguous row membership or unsupported child choice is a typed pre-dispatch ungraded review reason; do not call the model. Include changed scoring inputs in the existing digest and commit check. Legacy records without scoped evidence retain their previous digest, prompt inputs and saved denominator.
 
 **Hard rules in `grader.md`:**
 - Do **not** invent rubric clauses.
@@ -1843,6 +1879,8 @@ with a message naming the provider, rather than failing later at request time.
 There are three roles. Grading is **one** grader with no audit pass or second opinion (v4.18,
 owner decision §32); the ranking above expresses which role deserves the better model, not a
 cross-check between models.
+
+**Agent prompt editing:** Settings → Agents lists Vision, Grader and Formatter with their active Markdown files. Reuse the source-preserving notebook, full-source option, explicit Save/Cancel and dirty-draft confirmation from Schemas, without YAML settings or new-file controls. Save atomically writes a nonempty prompt (maximum 512 KiB) to `<userData>/agents/<role>.md`, shadowing the bundled prompt. Restore default removes only the user's copy after the bundled file is readable. Main accepts only the three fixed role IDs; no paths are supplied by the renderer. Existing prompt loading and provenance apply to subsequent tasks; edits do not launch any task or rewrite committed results.
 
 **Grader binding:** the host resolves the configured grader role and binds the Provider, credentials and completion options. Use one structured chat completion, with declared image capability required when a unit references a diagram. No implicit model, fallback or automatic retry.
 

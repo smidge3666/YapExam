@@ -12,6 +12,7 @@ import { boxesByPage, overlayHiddenReason } from "../pdf/overlay-evidence.js";
 import { pdfSlotReaders } from "../pdf/slot-readers.js";
 import { APP_STRINGS, currentAppLanguage, GRADING_STRINGS, VOICE_STRINGS } from "../i18n.js";
 import { overlayBoxLabel, overlayDriftTooltip } from "./session-status.js";
+import { allocationLine, reviewCode } from "./mark-display.js";
 import { currentPdfViewerLanguage, PDF_VIEWER_STRINGS } from "./pdf-viewer-strings.js";
 import { useSchemeSelection, type SchemeSelectionProps, schemeStrings } from "./scheme-selection.js";
 import "./pdf-viewer.css";
@@ -148,11 +149,12 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
         id: `${box.unitId}@${page.pageNumber}:${indexInPage}`,
         unitId: box.unitId,
         box: box.box,
-        label: overlayBoxLabel({ unitId: box.unitId, marks: box.questionMarks, strings }),
+        label: box.marks ? `${strings["overlay.questionBoxNoMarks"](box.unitId)}, ${allocationLine(box.marks, currentAppLanguage())}`
+          : overlayBoxLabel({ unitId: box.unitId, marks: box.questionMarks, strings }),
         section: box.sectionTag === "unspecified" ? strings["overlay.unspecifiedSection"] : box.sectionTag,
         warning: overlayDriftTooltip(box, strings),
         mark: box.mark,
-        gradeRevision: box.mark ? rows.get(box.unitId)?.revision : undefined,
+        gradeRevision: box.mark && (box.mark.kind !== "review" || reviewCode(undefined, rows.get(box.unitId))) ? rows.get(box.unitId)?.revision : undefined,
         feedbackLabel: box.mark ? GRADING_STRINGS[currentAppLanguage()].feedback(box.unitId, box.mark.label) : undefined,
         savedRevision: currentSaved?.address.unitId === box.unitId ? currentSaved.revision : undefined,
         savedLabel: currentSaved?.address.unitId === box.unitId ? `${voice.unit(box.unitId)}: ${voice.saved}` : undefined,

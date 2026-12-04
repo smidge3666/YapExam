@@ -1,8 +1,8 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { appPaths } from "../paths.js";
-import { loadRolePrompt, MissingRolePromptError, sha256 } from "./role-prompt.js";
+import { loadRolePrompt, MissingRolePromptError, sha256, listAgentPrompts, readAgentPrompt, writeAgentPrompt, restoreAgentPrompt } from "./role-prompt.js";
 import { trackTempDir } from "../test-support/temp-dirs.js";
 
 async function tmpRoot(): Promise<string> {
@@ -82,5 +82,54 @@ describe("loadRolePrompt — bundled default, user copy shadows", () => {
     const prompt = await loadRolePrompt(paths, join(process.cwd(), "resources"), "vision");
     expect(prompt.source).toBe("bundled");
     expect(prompt.text.length).toBeGreaterThan(100);
+  });
+});
+
+describe("Settings agent prompt editing", () => {
+  it("edits all three active prompts exactly, without touching bundled files, and restores defaults", async () => {
+    const paths = appPaths(join(await tmpRoot(), "ud"));
+    const resources = join(process.cwd(), "resources");
+    const refs = await listAgentPrompts(paths, resources);
+    expect(refs.map(r => r.id)).toEqual(["vision", "grader", "formatter"]);
+    for (const ref of refs) {
+      const original = await readAgentPrompt(paths, resources, ref.id);
+      const edited = original + "\n\n## Custom instructions\n\n- Preserve examples.\n";
+      expect(ref.source).toBe("bundled");
+      expect(await writeAgentPrompt(paths, ref.id, edited)).toMatchObject({ id: ref.id, source: "user" });
+      expect(await readFile(join(resources, "agents", ref.fileName), "utf8")).toBe(original);
+      expect(await loadRolePrompt(paths, resources, ref.id)).toMatchObject({ text: edited, source: "user", promptHash: sha256(edited) });
+      expect(await readAgentPrompt(paths, resources, ref.id)).toBe(edited);
+      expect((await listAgentPrompts(paths, resources)).find(r => r.id === ref.id)?.source).toBe("user");
+      expect(await restoreAgentPrompt(paths, resources, ref.id)).toEqual({ file: ref, text: original });
+      expect(await loadRolePrompt(paths, resources, ref.id)).toMatchObject({ text: original, source: "bundled" });
+    }
+  });
+
+  it("rejects unknown roles, traversal, empty and oversized writes without replacing the saved prompt", async () => {
+    const paths = appPaths(join(await tmpRoot(), "ud"));
+    const resources = join(process.cwd(), "resources");
+    await writeAgentPrompt(paths, "vision", "Saved prompt");
+    for (const id of ["../vision", "checker", "vision.md"]) {
+      await expect(readAgentPrompt(paths, resources, id)).rejects.toMatchObject({ code: "E_INVALID" });
+      await expect(writeAgentPrompt(paths, id, "text")).rejects.toMatchObject({ code: "E_INVALID" });
+      await expect(restoreAgentPrompt(paths, resources, id)).rejects.toMatchObject({ code: "E_INVALID" });
+    }
+    for (const text of ["  \n", "x".repeat(512 * 1024 + 1)]) {
+      await expect(writeAgentPrompt(paths, "vision", text)).rejects.toMatchObject({ code: "E_INVALID" });
+    }
+    expect(await readAgentPrompt(paths, resources, "vision")).toBe("Saved prompt");
+  });
+
+  it("keeps the user override if the bundled file cannot be restored", async () => {
+    const root = await tmpRoot();
+    const paths = appPaths(join(root, "ud"));
+    const resources = join(root, "resources");
+    await mkdir(join(resources, "agents"), { recursive: true });
+    const bundled = join(resources, "agents", "grader.md");
+    await writeFile(bundled, "default");
+    await writeAgentPrompt(paths, "grader", "custom");
+    await rm(bundled);
+    await expect(restoreAgentPrompt(paths, resources, "grader")).rejects.toMatchObject({ code: "E_NOT_FOUND" });
+    expect(await readAgentPrompt(paths, resources, "grader")).toBe("custom");
   });
 });
