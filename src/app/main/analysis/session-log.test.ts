@@ -1,4 +1,4 @@
-import { readFile, appendFile, mkdir, writeFile } from "node:fs/promises";
+import { readFile, appendFile, mkdir, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { appPaths } from "../paths.js";
@@ -441,6 +441,27 @@ describe("5c strict write/read projection", () => {
       expect(rows.map(r=>r.context.pageKey)).toEqual([undefined,"q:42","q:43"]);
     } finally { await handle.close(); }
   });
+  it("exports only projected rows across pages; failed export preserves the old destination", async () => {
+    const paths = await freshPaths(), handle = await openSessionLog(paths,SUBJECT,SESSION_A);
+    const dir = await trackTempDir("spm-export-"), dest = join(dir,"report.json");
+    try {
+      await handle.flush();
+      await appendFile(handle.path,legacy("analysis.task.commit",{code:"timeout",answer:marker}).repeat(130) +
+        legacy("analysis.task.start",{pageKey:"q:99"},{sid:SESSION_B}) + "{torn");
+      const rows = await allPages(handle,100);
+      expect(rows).toHaveLength(131);
+      await writeFile(dest,"original");
+      let checks = 0;
+      await expect(handle.exportTo(dest, () => { if (++checks === 3) throw Error("visit ended"); })).rejects.toThrow("visit ended");
+      expect(await readFile(dest,"utf8")).toBe("original");
+      expect(await readdir(dir)).toEqual(["report.json"]);
+      await expect(handle.exportTo(paths.settingsFile, () => {})).rejects.toMatchObject({code:"E_INVALID"});
+      await handle.exportTo(dest, () => {});
+      const data = await readFile(dest,"utf8");
+      expect(JSON.parse(data)).toEqual(rows);
+      expect(data).not.toContain(marker);
+    } finally { await handle.close(); }
+  });
   it("rejects forged and cross-session cursors and request bounds", async () => {
     const paths = await freshPaths(), a = await openSessionLog(paths,SUBJECT,SESSION_A), b = await openSessionLog(paths,SUBJECT,SESSION_B);
     try {
@@ -487,6 +508,17 @@ describe("5c registered IPC, foreground selection and lifecycle", () => {
       await expect(read(identity,window(8))).rejects.toMatchObject({code:"E_INVALID"});
       await expect(read(identity,null)).rejects.toMatchObject({code:"E_INVALID"});
       await expect(read(identity,{...window(7),isDestroyed:()=>true})).rejects.toMatchObject({code:"E_INVALID"});
+      const choose = vi.fn(async () => null);
+      await expect(service.exportAgentLog(b,7,choose,()=>{})).rejects.toMatchObject({code:"E_INVALID"});
+      await expect(service.exportAgentLog({...identity,path:"/unused"},7,choose,()=>{})).rejects.toMatchObject({code:"E_INVALID"});
+      expect(choose).not.toHaveBeenCalled();
+      expect(await service.exportAgentLog(identity,7,choose,()=>{})).toBe("canceled");
+      let finishDialog!: (path:string)=>void;
+      const stale = service.exportAgentLog(identity,7,()=>new Promise(resolve=>{finishDialog=resolve}),()=>{});
+      await invoke("analysis:state",b);
+      await invoke("analysis:state",identity);
+      finishDialog(join(paths.userData,"..","stale.json"));
+      await expect(stale).rejects.toMatchObject({code:"E_INVALID"});
       const old = service.sessionLogForTest(SUBJECT,SESSION_A)!;
       const originalRead = old.read.bind(old);
       let entered!:()=>void, release!:()=>void;

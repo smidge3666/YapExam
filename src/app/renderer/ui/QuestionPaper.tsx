@@ -1,4 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
+import type { GradableUnit } from "@shared/gradable-unit.js";
+import { useSchemeRepair } from "./scheme-selection.js";
 import type { PdfSlot, PdfViewerErrorKind, SessionSummary } from "@shared/types.js";
 import { questionPdfUrl, schemePdfUrl } from "@shared/pdf-viewer.js";
 import type { PdfViewerHandle, ViewerOverlayInput } from "./PdfViewer.js";
@@ -22,7 +24,7 @@ function storedSchemeWidth(): number {
  * Centre question viewer plus an optional, lazily mounted scheme viewer.
  * The two viewers are independent instances and can be scrolled separately.
  */
-export function QuestionPaper({ subjectId, session, suspendedSlot, onError, headerEnd, composer, overlay }: { subjectId: string; session: SessionSummary; suspendedSlot?: PdfSlot | null; onError: (kind: PdfViewerErrorKind, message: string, page?: number) => void; headerEnd?: React.ReactNode; composer?: React.ReactNode; overlay?: ViewerOverlayInput }) {
+export function QuestionPaper({ subjectId, session, suspendedSlot, onError, headerEnd, composer, overlay, onRepairChanged, repairBlocked = false }: { subjectId: string; session: SessionSummary; suspendedSlot?: PdfSlot | null; onError: (kind: PdfViewerErrorKind, message: string, page?: number) => void; headerEnd?: React.ReactNode; composer?: React.ReactNode; overlay?: ViewerOverlayInput; onRepairChanged?: () => Promise<void>; repairBlocked?: boolean }) {
   const S = PDF_VIEWER_STRINGS[currentPdfViewerLanguage()];
   const questionRef = useRef<PdfViewerHandle>(null);
   const schemeRef = useRef<PdfViewerHandle>(null);
@@ -31,10 +33,21 @@ export function QuestionPaper({ subjectId, session, suspendedSlot, onError, head
   const composerRef = useRef<HTMLDivElement>(null);
   const draggingRef = useRef(false);
   const [schemeOpen, setSchemeOpen] = useState(false);
+  const [repairTarget, setRepairTarget] = useState<{ runId: string; unitId: string; revision: number } | null>(null);
   const [schemeWidth, setSchemeWidth] = useState<number>(storedSchemeWidth);
   const hasQuestion = Boolean(session.questionPdf) && suspendedSlot !== "question";
   const hasScheme = Boolean(session.schemePdf) && suspendedSlot !== "scheme";
   const hasComposer = !!composer;
+  const repairUnit = hasScheme && repairTarget?.runId === overlay?.runId
+    ? overlay?.units.find(unit => unit.unitId === repairTarget?.unitId && unit.runId === repairTarget?.runId) : undefined;
+  const questionOverlay: ViewerOverlayInput | undefined = overlay && {
+    ...overlay,
+    onSchemeRepair: hasScheme && onRepairChanged ? unitId => {
+      if (!overlay.runId || !overlay.units.some(unit => unit.unitId === unitId && unit.runId === overlay.runId)) return;
+      setRepairTarget(previous => ({ unitId, runId: overlay.runId!, revision: (previous?.revision ?? 0) + 1 }));
+      setSchemeOpen(true);
+    } : undefined,
+  };
   // Leave scrollable room below the final page so the floating composer cannot
   // permanently cover a question at the bottom of the document.
   useLayoutEffect(() => {
@@ -77,7 +90,7 @@ export function QuestionPaper({ subjectId, session, suspendedSlot, onError, head
   };
 
   const actions = hasScheme ? <div className="pdf-pane-actions">
-    <button type="button" className="secondary-button" onClick={() => setSchemeOpen((open) => !open)} aria-pressed={schemeOpen}>{schemeOpen ? S.closeScheme : S.openScheme}</button>
+    <button type="button" className="secondary-button" onClick={() => { if (schemeOpen) setRepairTarget(null); setSchemeOpen(open => !open); }} aria-pressed={schemeOpen}>{schemeOpen ? S.closeScheme : S.openScheme}</button>
   </div> : null;
 
   const address = { subjectId, sessionId: session.id };
@@ -88,14 +101,33 @@ export function QuestionPaper({ subjectId, session, suspendedSlot, onError, head
   // screen's own slot list states the file's presence; this pane states whether it can be opened.
   return <div className={`question-paper ${schemeOpen && hasScheme ? "with-scheme" : ""}`} ref={hostRef} style={{ "--scheme-width": `${schemeWidth}px` } as React.CSSProperties}>
     <div className="pdf-pane question-pane" ref={questionPaneRef}>
-      {hasQuestion ? <PdfViewer key={`question:${session.questionPdf?.sha256}`} ref={questionRef} documentKey={`${subjectId}/${session.id}/question`} url={questionPdfUrl(address)} label={S.questionPaper} session={session} onError={onError} actions={actions} endActions={headerEnd} overlay={overlay} />
+      {hasQuestion ? <PdfViewer key={`question:${session.questionPdf?.sha256}`} ref={questionRef} documentKey={`${subjectId}/${session.id}/question`} url={questionPdfUrl(address)} label={S.questionPaper} session={session} onError={onError} actions={actions} endActions={headerEnd} overlay={questionOverlay} />
         : <div className="pdf-toolbar">{APP_STRINGS[currentAppLanguage()]["session.slot.empty"]}{actions}{headerEnd}</div>}
       {composer && <div className="pdf-composer-island" ref={composerRef}>{composer}</div>}
     </div>
     {schemeOpen && hasScheme && <div className="pdf-pane scheme-pane">
       <div className="scheme-resize-handle" role="separator" aria-orientation="vertical" aria-label={S.resizeScheme} onPointerDown={startResize} />
-      {/* No overlay prop: contract §12 says the scheme viewer is constructed without a layer. */}
-      <PdfViewer key={`scheme:${session.schemePdf?.sha256}`} ref={schemeRef} documentKey={`${subjectId}/${session.id}/scheme`} url={schemePdfUrl(address)} label={S.markingScheme} session={session} onError={onError} />
+      {repairUnit && repairTarget && onRepairChanged
+        ? <SchemeRepairViewer key={JSON.stringify([repairUnit.runId, repairUnit.unitId, repairTarget.revision, session.schemePdf?.sha256])}
+            subjectId={subjectId} session={session} unit={repairUnit} onError={onError}
+            onChanged={onRepairChanged} onClose={() => { setRepairTarget(null); setSchemeOpen(false); }} blocked={repairBlocked} />
+        : <PdfViewer key={`scheme:${session.schemePdf?.sha256}`} ref={schemeRef} documentKey={`${subjectId}/${session.id}/scheme`} url={schemePdfUrl(address)} label={S.markingScheme} session={session} onError={onError} />}
     </div>}
   </div>;
+}
+
+
+function SchemeRepairViewer({ subjectId, session, unit, onError, onChanged, onClose, blocked }: {
+  subjectId: string; session: SessionSummary; unit: GradableUnit;
+  onError: (kind: PdfViewerErrorKind, message: string, page?: number) => void;
+  onChanged: () => Promise<void>; onClose: () => void; blocked: boolean;
+}) {
+  const address = { subjectId, sessionId: session.id, runId: unit.runId, unitId: unit.unitId };
+  const repair = useSchemeRepair({ address, unit, onChanged, onClose, blocked, onError: message => onError("page_render_failure", message) });
+  const S = PDF_VIEWER_STRINGS[currentPdfViewerLanguage()];
+  return <>
+    <PdfViewer documentKey={`${subjectId}/${session.id}/scheme`} url={schemePdfUrl(address)} label={S.markingScheme}
+      session={session} onError={onError} schemeSelection={repair.selection} targetPage={repair.targetPage} />
+    {repair.controls}
+  </>;
 }

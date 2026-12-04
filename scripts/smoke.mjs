@@ -5,7 +5,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
-import { withTestElectron } from "./test-electron.mjs";
+import { withTestElectron, connectTestPage, eventually } from "./test-electron.mjs";
 import { dirname, join, resolve } from "node:path";
 import { createServer } from "node:net";
 import { execFileSync } from "node:child_process";
@@ -900,9 +900,176 @@ async function exercise(userData, cdpPort, fakePort, electron, trackSocket, spee
     await fs.access(dir).then(() => false, error => error.code === "ENOENT") && await fs.access(other).then(() => true, () => false));
 }
 
+// A focused built-app schema editor acceptance, using the same disposable
+// profile and CDP infrastructure as the rest of this smoke script.
+async function runSchemaEditor(userData, launch) {
+  const port = await freePort();
+  const electron = launch(port, "ignore");
+  const page = await connectTestPage(port, electron);
+  const { evaluate, send } = page;
+  const poll = (expression, label) => eventually(() => evaluate(`Boolean(${expression})`), label);
+  const click = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+  const choose = async (selector, value) => {
+    await evaluate(`(() => {const el=document.querySelector(${JSON.stringify(selector)});el.value=${JSON.stringify(value)};el.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+  };
+  const key = async (key, code, modifiers = 0) => {
+    await send("Input.dispatchKeyEvent", { type: "keyDown", key, code, modifiers });
+    await send("Input.dispatchKeyEvent", { type: "keyUp", key, code, modifiers });
+  };
+  const bundledPath = resolve("resources/schemas/spm-science.md");
+  const copyPath = join(userData, "schemas/spm-science.md");
+  const original = await readFile(bundledPath, "utf8");
+  const field = '[data-schema-field="matching_policy.bold_underline"]';
+  const editor = ".schema-notebook .cm-content";
+  const text = "\n\n## Underlining test\n\n- Underlined definitions need keywords.";
+  const finalText = text.slice(0, -1) + " and examples.";
+  const selectScience = async () => {
+    await click('[data-schema-id="spm-science"]');
+    await poll(`document.querySelector('[data-schema-id="spm-science"]').getAttribute("aria-pressed")==="true" && document.querySelector(${JSON.stringify(field)}) && document.querySelector(${JSON.stringify(editor)})`, "science schema detail");
+  };
+  const end = async () => {
+    await evaluate(`document.querySelector(${JSON.stringify(editor)}).focus()`);
+    await key("End", "End", 2);
+  };
+  try {
+    await poll('Boolean(document.querySelector(".sidebar-footer .nav-item"))', "app startup");
+    const subject = await evaluate(`window.harness['subject:create']({name:'Schema editor subject',settings:{medium:'DLP',schemaId:'spm-science',routing:{}}})`);
+    check("subject already points to bundled schema", subject.ok);
+    await click(".sidebar-footer .nav-item");
+    await evaluate('[...document.querySelectorAll("[role=tab]")].find(b=>b.textContent==="Schemas").click()');
+    await poll(`Boolean(document.querySelector('[data-schema-id="spm-science"]'))`, "schema list");
+    await selectScience();
+    check("schema opens by name with settings and a formatted read-only body", await evaluate(`(() => {
+      const notebook=document.querySelector(${JSON.stringify(editor)});
+      return document.querySelector('[data-schema-id="spm-science"] strong').textContent==='SPM Science (Paper 2)' &&
+        notebook.getAttribute('aria-readonly')==='true' && notebook.getAttribute('contenteditable')==='false' &&
+        Boolean(notebook.querySelector('.notebook-heading')) && !document.querySelector('.schema-file-editor textarea') &&
+        !notebook.textContent.includes('schema_id: spm-science');
+    })()`));
+    check("settings uses one title and only the divider below its tabs", await evaluate(`(() => {
+      const settings = document.querySelector(".settings-page"), bar = settings.querySelector(".page-bar"), tabs = settings.querySelector(".tabs");
+      return bar.querySelector("h1").textContent === "Settings" && !bar.querySelector(".section-label") &&
+        getComputedStyle(bar).borderBottomWidth === "0px" && getComputedStyle(tabs).borderBottomWidth !== "0px" &&
+        tabs.getBoundingClientRect().top - bar.getBoundingClientRect().bottom < 30;
+    })()`));
+    check("schema groups are unboxed and save actions follow the notebook in normal flow", await evaluate(`(() => {
+      const actions = document.querySelector(".schema-actions"), notebook = document.querySelector(".schema-notebook");
+      return [...document.querySelectorAll(".schema-settings-group")].every(g => getComputedStyle(g).borderTopWidth === "0px") &&
+        getComputedStyle(actions).position === "static" &&
+        actions.getBoundingClientRect().top >= notebook.getBoundingClientRect().bottom &&
+        !document.querySelector('[data-schema-field="matching_policy.alternative_separators"]');
+    })()`));
+    const allowed = '[data-schema-field="language.by_medium.DLP.allowed"]';
+    const normalize = '[data-schema-field="language.by_medium.DLP.normalize_to"]';
+    await click(allowed + " summary");
+    await poll(`document.querySelector(${JSON.stringify(allowed)}).open`, "allowed language dropdown");
+    check("allowed languages are a multi-select dropdown with readable names", await evaluate(`(() => {
+      const picker = document.querySelector(${JSON.stringify(allowed)});
+      return picker.querySelectorAll("input:checked").length === 2 && picker.querySelector("summary").textContent.includes("English") &&
+        picker.querySelector("summary").textContent.includes("Malay") && document.querySelector(${JSON.stringify(normalize)}).tagName === "SELECT";
+    })()`));
+    await click(allowed + ' input[value="ms"]');
+    await poll(`document.querySelector(${JSON.stringify(normalize)}).options.length === 1`, "normalization choices follow allowed languages");
+    check("unchecking a language changes the draft and normalization choices", await evaluate(`!document.querySelector(".schema-actions .primary-button").disabled &&
+      !document.querySelector(${JSON.stringify(allowed + ' input[value="ms"]')}).checked &&
+      document.querySelector(${JSON.stringify(normalize)}).value === "en"`));
+    await click(".schema-actions .secondary-button");
+    await poll(`document.querySelector(${JSON.stringify(normalize)}).options.length === 2 && document.querySelector(".schema-actions .primary-button").disabled`, "cancel language edit");
+    await choose(field, "required_exact");
+    await click(".schema-pencil");
+    await poll(`document.querySelector(${JSON.stringify(editor)}).getAttribute('contenteditable') === 'true'`, "notebook editable");
+    await end();
+    await key("Enter", "Enter");
+    await key("Enter", "Enter");
+    await send("Input.insertText", { text: "## Underlining test" });
+    await key("Enter", "Enter");
+    await key("Enter", "Enter");
+    await send("Input.insertText", { text: "- Underlined definitions need keywords." });
+    await poll(`document.querySelector(${JSON.stringify(editor)}).textContent.includes('Underlined definitions need keywords.')`, "inserted notebook text");
+    await key("Backspace", "Backspace");
+    await send("Input.insertText", { text: " and examples." });
+    await click(".schema-pencil");
+    await poll(`document.querySelector(${JSON.stringify(editor)}).textContent.includes('and examples.')`, "edited bullet");
+    check("heading and bullet appear formatted in the same notebook after in-place editing", await evaluate(`(() => {
+      const notebook=document.querySelector(${JSON.stringify(editor)});
+      return [...notebook.querySelectorAll('.notebook-heading')].some(n=>n.textContent.includes('Underlining test')) &&
+        [...notebook.querySelectorAll('.cm-line')].some(n=>n.textContent.includes('Underlined definitions need keywords and examples.') && n.querySelector('.notebook-bullet'));
+    })()`));
+    check("bundled editor offers Save as your copy", await evaluate('document.querySelector(".schema-actions .primary-button").textContent === "Save as your copy"'));
+    await click(".schema-actions .primary-button");
+    await poll('document.querySelector(".schema-status")?.textContent === "Saved"', "schema save");
+    const saved = await readFile(copyPath, "utf8");
+    const expected = original.replace("bold_underline: required_near_exact", 'bold_underline: "required_exact"') + finalText;
+    check("save changes only the selected setting and edited body, preserving all other bytes", saved === expected,
+      saved === expected ? "" : (() => { let i=0; while(i<saved.length&&i<expected.length&&saved[i]===expected[i]) i++; return `first difference at ${i}; actual ${JSON.stringify(saved.slice(Math.max(0,i-25),i+80))}; expected ${JSON.stringify(expected.slice(Math.max(0,i-25),i+80))}`; })());
+    if (saved !== expected) {
+      const expectedPath = join(userData, "expected-schema.md");
+      await writeFile(expectedPath, expected);
+      try { execFileSync("diff", ["-u", expectedPath, copyPath], { stdio: ["ignore", "pipe", "pipe"] }); }
+      catch (error) { console.log(String(error.stdout ?? "").split("\n").slice(2).join("\n")); }
+    }
+    check("bundled original is untouched", await readFile(bundledPath, "utf8") === original);
+    await click('[data-schema-id="spm-sejarah"]');
+    await poll(`document.querySelector('[data-schema-id="spm-sejarah"]').getAttribute("aria-pressed")==="true"`, "other schema");
+    await selectScience();
+    check("reopen shows the saved exact matching choice and still uses the same schema ID", await evaluate(`document.querySelector(${JSON.stringify(field)}).value === "required_exact" && document.querySelector(".schema-actions .primary-button").textContent==="Save"`) &&
+      (await evaluate(`window.harness['subject:list']().then(r=>r.value.find(s=>s.name==='Schema editor subject').settings.schemaId)`)) === "spm-science");
+    await choose(field, "required_near_exact");
+    await click(".schema-pencil");
+    await end();
+    await key("Home", "Home", 8);
+    await key("Backspace", "Backspace");
+    await poll(`!document.querySelector(${JSON.stringify(editor)}).textContent.includes('Underlined definitions need keywords and examples.')`, "removed bullet");
+    await evaluate('[...document.querySelectorAll("[role=tab]")].find(b=>b.textContent==="Appearance").click()');
+    await poll('Boolean(document.querySelector("[role=alertdialog]"))', "discard confirmation");
+    await click('[role=alertdialog] .secondary-button');
+    check("declining discard retains the dirty settings and body", await evaluate(`!document.querySelector('[role=alertdialog]') && document.querySelector(${JSON.stringify(field)}).value==="required_near_exact" && !document.querySelector(".schema-actions .primary-button").disabled`));
+    await click(".schema-actions .secondary-button");
+    await poll(`document.querySelector(${JSON.stringify(field)}).value === "required_exact" && document.querySelector(".schema-actions .primary-button").disabled`, "cancel restore");
+    check("Cancel restores both prior edits and disk bytes", await readFile(copyPath, "utf8") === saved);
+    await click('[data-schema-id="spm-sejarah"]');
+    await poll(`document.querySelector('[data-schema-id="spm-sejarah"]').getAttribute("aria-pressed")==="true"`, "switch after cancel");
+    await selectScience();
+    await click(".schema-pencil");
+    await end();
+    check("saved bullet survived cancel and reopen", await evaluate(`document.querySelector(${JSON.stringify(editor)}).textContent.includes("Underlined definitions need keywords and examples.")`));
+    const warningField='[data-schema-field="language.code_switch.mixed_above"]';
+    await evaluate(`(() => {const input=document.querySelector(${JSON.stringify(warningField)});Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'2');input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+    await poll(`document.querySelector(${JSON.stringify(warningField)}).value==="2" && !document.querySelector(".schema-actions .primary-button").disabled`, "invalid draft");
+    await click(".schema-actions .primary-button");
+    await poll('Boolean(document.querySelector(".schema-status")?.textContent.includes("invalid policy"))', "invalid save status");
+    check("invalid policy is rejected without losing the draft or replacing a good copy", await readFile(copyPath,"utf8") === saved &&
+      await evaluate(`document.querySelector(${JSON.stringify(warningField)}).value==="2" && !document.querySelector(".schema-actions .primary-button").disabled`));
+    await click(".schema-actions .secondary-button");
+    await poll(`document.querySelector(".schema-actions .primary-button").disabled`, "cancel invalid draft");
+    await click(".schema-source-toggle");
+    await poll('Boolean(document.querySelector(".schema-file-editor textarea"))', "whole-file source fallback");
+    check("source editor exposes the exact saved file for structural changes", await evaluate(`document.querySelector(".schema-file-editor textarea").value`) === saved);
+    await click(".schema-source-toggle");
+    await poll(`Boolean(document.querySelector(${JSON.stringify(editor)}))`, "return to settings");
+    await click(".schema-pencil");
+    await end();
+    const pasted = "\n\n## Clipboard check\n\n- A pasted line.\n- A second line.";
+    const paste = () => evaluate(`(() => {
+      const transfer = new DataTransfer(); transfer.setData("text/plain", ${JSON.stringify(pasted)});
+      document.querySelector(${JSON.stringify(editor)}).dispatchEvent(new ClipboardEvent("paste", {clipboardData: transfer,bubbles:true,cancelable:true}));
+    })()`);
+    await paste();
+    await poll(`document.querySelector(${JSON.stringify(editor)}).textContent.includes("A second line.")`, "clipboard paste");
+    await key("z", "KeyZ", 2);
+    await poll('document.querySelector(".schema-actions .primary-button").disabled', "undo pasted body");
+    check("keyboard undo restores the source draft", await evaluate(`!document.querySelector(${JSON.stringify(editor)}).textContent.includes("A second line.")`));
+    await paste();
+    await poll('!document.querySelector(".schema-actions .primary-button").disabled', "paste again");
+    await click(".schema-actions .primary-button");
+    await poll('document.querySelector(".schema-status")?.textContent === "Saved" && document.querySelector(".schema-actions .primary-button").disabled', "save pasted source");
+    check("multiline clipboard paste preserves all other source bytes", await readFile(copyPath,"utf8") === saved + pasted);
+  } finally { page.close(); }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   try {
-    await withTestElectron("spm-smoke-", run);
+    await withTestElectron("spm-smoke-", process.argv.includes("--schema-editor") ? runSchemaEditor : run);
   } catch (error) {
     check("smoke run and cleanup completed without throwing", false, String(error));
   }

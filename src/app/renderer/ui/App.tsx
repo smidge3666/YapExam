@@ -16,12 +16,14 @@ import type {
 } from "@shared/types.js";
 import { MEDIUMS, ROLES, THINKING_LEVELS } from "@shared/types.js";
 import { DeepgramSettings } from "./DeepgramSettings.js";
+import { MarkdownNotebook } from "./SchemaEditor.js";
+import { inspectSchemaDraft, editSchemaField, editSchemaBody, type SchemaField } from "./schema-draft.js";
 import { useBootstrap, useNotifications } from "./hooks.js";
 import { readStored, readStoredNumber, STORAGE_KEYS, writeStored } from "../storage.js";
 import { AnalysisBridge } from "../analysis-bridge.js";
 import { DEFAULT_THEME, resolveTheme, THEME_PRESETS, type Theme } from "./palette.js";
 import type { RoleRoutingTable } from "@shared/types.js";
-import { APP_STRINGS, VOICE_STRINGS, currentAppLanguage } from "../i18n.js";
+import { APP_STRINGS, VOICE_STRINGS, SCHEMA_EDITOR_STRINGS, currentAppLanguage } from "../i18n.js";
 import { presentStatus } from "./session-status.js";
 import { overlayHiddenReason } from "../pdf/overlay-evidence.js";
 import type { ViewerOverlayInput } from "./PdfViewer.js";
@@ -37,6 +39,7 @@ import type { AnswerAddress, VoiceCode } from "@shared/voice.js";
 
 type View = "welcome" | "explorer" | "settings";
 type SettingsTab = "appearance" | "providers" | "models" | "schemas";
+type SchemaDeparture = { current: ((after: () => void) => void) | null };
 
 const VIEWER_MARGIN_KEY = STORAGE_KEYS.viewerMargin;
 
@@ -125,6 +128,11 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
   };
   const [query, setQuery] = useState("");
 
+  const schemaDeparture = useRef<SchemaDeparture["current"]>(null);
+  const guardSchema = (after: () => void) => {
+    if (view === "settings" && settingsTab === "schemas" && schemaDeparture.current) schemaDeparture.current(after);
+    else after();
+  };
   const navigation = useRef(false);
   const [leaving, setLeaving] = useState(false);
   const [voiceActions, setVoiceActions] = useState<AnswerActions | null>(null);
@@ -138,7 +146,8 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
 
   // Every path out of a session uses the same acknowledged departure. Disable screen I/O
   // before issuing close so a focus/progress refresh cannot reopen the old database behind it.
-  const leaveSession = async (after: () => void, deleting = false) => {
+  const leaveSession = (after: () => void, deleting = false) => guardSchema(() => { void leaveSessionNow(after, deleting); });
+  const leaveSessionNow = async (after: () => void, deleting = false) => {
     if (navigation.current) return;
     const previous = selectedSession;
     if (!previous) { after(); return; }
@@ -205,7 +214,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
             <SidebarBrand onHome={() => void leaveSession(() => { setView("welcome"); setSelectedSession(null); })} />
           </div>
           <div className="sidebar-main-nav">
-            <button type="button" className="nav-item" onClick={() => setView("explorer")} title="Sessions"><span className="nav-glyph" aria-hidden="true">＋</span><span>SESSIONS</span></button>
+            <button type="button" className="nav-item" onClick={() => guardSchema(() => setView("explorer"))} title="Sessions"><span className="nav-glyph" aria-hidden="true">＋</span><span>SESSIONS</span></button>
             {/* Practice is reserved: the space is kept in the menu, the action is not built yet. */}
             <span className="nav-item reserved" aria-disabled="true" title="Practice — not available yet"><span className="nav-glyph" aria-hidden="true">∘</span><span>PRACTICE</span></span>
           </div>
@@ -224,11 +233,11 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
         </aside>
 
         <div className="main-column">
-          <WindowChrome collapsed={sidebarCollapsed} onToggleSidebar={toggleSidebar} />
+          <WindowChrome collapsed={sidebarCollapsed} onToggleSidebar={toggleSidebar} onClose={() => guardSchema(() => { void window.harness["window:close"](undefined); })} />
           <main className="main-content">
             {view === "welcome" && <RecentSessions rows={sessions} subjects={subjects} query={query} onOpenSubject={openSubject} onOpenSession={openSession} onBrowse={() => setView("explorer")} />}
             {view === "explorer" && <ExplorerContent subjects={subjects} selectedSubject={selectedSubject} setSelectedSubject={id => { setSelectedSubject(id); setConfigurationSubject(null); }} configurationSubject={configurationSubject} setConfigurationSubject={setConfigurationSubject} selectedSession={selectedSession} setSelectedSession={setSelectedSession} onSubjects={refresh} reportPdfError={reportPdfError} roleRouting={roleRouting} leaving={leaving} readerRevision={readerRevision} onOpenSession={openSession} refreshStatus={refreshStatus} onClose={() => void leaveSession(() => setSelectedSession(null))} onDelete={() => void leaveSession(() => { setSelectedSession(null); void refresh(); }, true)} />}
-            {view === "settings" && <Settings tab={settingsTab} setTab={setSettingsTab} theme={theme} setTheme={setTheme} viewerMargin={viewerMargin} setViewerMargin={setViewerMargin} overlayAppearance={overlayAppearance} providers={providers} models={models} onModels={onModels} onSaved={refresh} onDeleted={refresh} subjects={subjects} onSubjects={refresh} roleRouting={roleRouting} onRoleRouting={setRoleRouting} onClose={() => { setSettingsTab("appearance"); setView("explorer"); }} />}
+            {view === "settings" && <Settings tab={settingsTab} schemaDeparture={schemaDeparture} setTab={tab => { if (tab !== settingsTab) guardSchema(() => setSettingsTab(tab)); }} theme={theme} setTheme={setTheme} viewerMargin={viewerMargin} setViewerMargin={setViewerMargin} overlayAppearance={overlayAppearance} providers={providers} models={models} onModels={onModels} onSaved={refresh} onDeleted={refresh} subjects={subjects} onSubjects={refresh} roleRouting={roleRouting} onRoleRouting={setRoleRouting} onClose={() => guardSchema(() => { setSettingsTab("appearance"); setView("explorer"); })} />}
           </main>
         </div>
       </div>
@@ -597,11 +606,11 @@ function PdfSlotButton({ label, value, onClick }: { label: string; value?: strin
 
 /* ------------------------------------------------------------------- settings */
 
-function Settings({ tab, setTab, theme, setTheme, viewerMargin, setViewerMargin, overlayAppearance, providers, models, onModels, onSaved, onDeleted, subjects, onSubjects, roleRouting, onRoleRouting, onClose }: { tab: SettingsTab; setTab: (tab: SettingsTab) => void; theme: Theme; setTheme: (theme: Theme) => void; viewerMargin: number; setViewerMargin: (value: number) => void; overlayAppearance: ReturnType<typeof useOverlayAppearance>; providers: readonly ProviderSummary[]; models: Record<string, readonly DiscoveredModel[]>; onModels: (id: string, values: readonly DiscoveredModel[]) => void; onSaved: () => Promise<void>; onDeleted: () => Promise<void>; subjects: readonly Subject[]; onSubjects: () => Promise<void>; roleRouting: import("@shared/types.js").RoleRoutingTable; onRoleRouting: (routing: import("@shared/types.js").RoleRoutingTable) => void; onClose: () => void }) {
+function Settings({ tab, setTab, schemaDeparture, theme, setTheme, viewerMargin, setViewerMargin, overlayAppearance, providers, models, onModels, onSaved, onDeleted, subjects, onSubjects, roleRouting, onRoleRouting, onClose }: { tab: SettingsTab; setTab: (tab: SettingsTab) => void; schemaDeparture: SchemaDeparture; theme: Theme; setTheme: (theme: Theme) => void; viewerMargin: number; setViewerMargin: (value: number) => void; overlayAppearance: ReturnType<typeof useOverlayAppearance>; providers: readonly ProviderSummary[]; models: Record<string, readonly DiscoveredModel[]>; onModels: (id: string, values: readonly DiscoveredModel[]) => void; onSaved: () => Promise<void>; onDeleted: () => Promise<void>; subjects: readonly Subject[]; onSubjects: () => Promise<void>; roleRouting: import("@shared/types.js").RoleRoutingTable; onRoleRouting: (routing: import("@shared/types.js").RoleRoutingTable) => void; onClose: () => void }) {
   const update = (key: keyof Theme, value: string) => setTheme({ ...theme, name: "Custom", [key]: value });
-  return <div className="page">
+  return <div className="page settings-page">
     <header className="page-bar">
-      <div className="page-bar-heading"><span className="section-label">SETTINGS</span><h1>Settings</h1></div>
+      <div className="page-bar-heading"><h1>Settings</h1></div>
       <button type="button" className="secondary-button" onClick={onClose} title="Close settings">✕ Close</button>
     </header>
     <div className="tabs" role="tablist">
@@ -633,7 +642,7 @@ function Settings({ tab, setTab, theme, setTheme, viewerMargin, setViewerMargin,
 
     {tab === "providers" && <><DeepgramSettings /><Providers providers={providers} models={models} onModels={onModels} onSaved={onSaved} onDeleted={onDeleted} /></>}
     {tab === "models" && <ModelSelection subjects={subjects} providers={providers} roleRouting={roleRouting} onRoleRouting={onRoleRouting} onSubjects={onSubjects} />}
-    {tab === "schemas" && <SchemaFiles />}
+    {tab === "schemas" && <SchemaFiles departure={schemaDeparture} />}
   </div>;
 }
 
@@ -642,140 +651,264 @@ function ColorControl({ label, value, onChange }: { label: string; value: string
 }
 
 /**
- * Schema files: a list of the `.md` schemas on disk, each expandable into an
- * inline editor (the Learn Harness prompt-segment pattern: file row, "Show
- * text", a plain textarea, Save enabled only when the draft differs from the
- * disk copy).
- *
- * A bundled schema is read-only — saving it writes *your* copy into the user
- * schema directory, which then shadows the bundled file of the same name.
- * Editing a file's text does not change which schema a subject uses; that is
- * the subject's own `schemaId`.
+ * One source draft for the selected schema. All navigation routes use the
+ * same non-blocking discard confirmation; failed writes keep the draft.
  */
-function SchemaFiles() {
+function SchemaFiles({ departure }: { departure: SchemaDeparture }) {
+  const t = SCHEMA_EDITOR_STRINGS[currentAppLanguage()];
   const [files, setFiles] = useState<readonly SchemaRef[]>([]);
-  const editorRef = useRef<HTMLTextAreaElement | null>(null);
   const [open, setOpen] = useState<string | null>(null);
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [draft, setDraft] = useState("");
+  const [disk, setDisk] = useState("");
+  const [editing, setEditing] = useState(false);
+  const [rawMode, setRawMode] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const lock = useRef(false);
   const [creating, setCreating] = useState<{ id: string; text: string } | null>(null);
+  const [discard, setDiscard] = useState<{ after: () => void } | null>(null);
+  const file = files.find(f => f.id === open);
+  const dirty = open !== null && draft !== disk;
+  const parsed = useMemo(() => open === null ? null : inspectSchemaDraft(draft), [draft, open]);
+  const originalFields = useMemo(() => inspectSchemaDraft(disk).fields, [disk]);
 
   const reload = useCallback(async () => {
     const result = await window.harness["schema:list"](undefined);
     if (result.ok) setFiles(result.value);
+    else setStatus(result.error.message);
   }, []);
   useEffect(() => { void reload(); }, [reload]);
 
-  /** The editor mounts after the read resolves, so focus and scroll it here
-   *  rather than on the click that only started the read. */
-  useEffect(() => {
-    if (!open) return;
-    const el = editorRef.current;
-    el?.focus();
-    el?.scrollIntoView({ block: "nearest" });
-  }, [open]);
-
-  /** Opening reads the file fresh: the disk copy is the only truth, and it is
-   *  kept beside the draft so "dirty" means "differs from what is on disk". */
-  const toggle = async (id: string) => {
+  const reset = () => {
+    setDraft(disk);
+    setRawMode(inspectSchemaDraft(disk).mode === "raw");
+    setEditing(false);
     setStatus(null);
-    if (open === id) { setOpen(null); return; }
-    const result = await window.harness["schema:read"]({ id });
-    if (!result.ok) { setStatus(result.error.message); return; }
-    setDrafts((current) => ({ ...current, [id]: result.value, [`${id}::disk`]: result.value }));
-    setOpen(id);
   };
+  const requestLeave = (after: () => void) => {
+    if (lock.current || discard) return;
+    if (dirty || creating) setDiscard({ after });
+    else after();
+  };
+  useLayoutEffect(() => {
+    departure.current = requestLeave;
+    return () => { departure.current = null; };
+  });
+  useEffect(() => {
+    if (!discard) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") { event.preventDefault(); event.stopImmediatePropagation(); setDiscard(null); }
+      if (event.key === "Tab") {
+        const buttons = [...document.querySelectorAll<HTMLButtonElement>(".schema-discard-dialog button")];
+        if (buttons.length && (!buttons.includes(document.activeElement as HTMLButtonElement) || (!event.shiftKey && document.activeElement === buttons.at(-1)) || (event.shiftKey && document.activeElement === buttons[0]))) {
+          event.preventDefault();
+          (event.shiftKey ? buttons.at(-1) : buttons[0])?.focus();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [discard]);
 
-  const save = async (id: string) => {
-    const text = drafts[id];
-    if (text === undefined) return;
+  const run = async (work: () => Promise<void>) => {
+    if (lock.current) return;
+    lock.current = true;
     setBusy(true);
-    const result = await window.harness["schema:write"]({ id, text });
-    setBusy(false);
-    if (!result.ok) { setStatus(result.error.message); return; }
-    await reload();
-    setDrafts((current) => ({ ...current, [`${id}::disk`]: text }));
-    setStatus("Saved");
+    try { await work(); } finally { lock.current = false; setBusy(false); }
   };
-
-  const remove = async (id: string) => {
-    setBusy(true);
-    const result = await window.harness["schema:delete"]({ id });
-    setBusy(false);
-    if (!result.ok) { setStatus(result.error.message); return; }
-    setOpen(null);
-    await reload();
-    setStatus("Deleted");
+  const select = (id: string) => {
+    if (id === open && !creating) return;
+    requestLeave(() => void run(async () => {
+      setStatus(null);
+      const result = await window.harness["schema:read"]({ id });
+      if (!result.ok) { setStatus(result.error.message); return; }
+      setCreating(null);
+      setDraft(result.value);
+      setDisk(result.value);
+      setRawMode(inspectSchemaDraft(result.value).mode === "raw");
+      setEditing(false);
+      setOpen(id);
+    }));
   };
-
-  const create = async () => {
+  const save = () => {
+    if (!open || !dirty) return;
+    void run(async () => {
+      const result = await window.harness["schema:write"]({ id: open, text: draft });
+      if (!result.ok) { setStatus(result.error.message); return; }
+      setDisk(draft);
+      setRawMode(inspectSchemaDraft(draft).mode === "raw");
+      setEditing(false);
+      setFiles(current => current.map(item => item.id === open ? result.value : item));
+      await reload();
+      setStatus(t.saved);
+    });
+  };
+  const remove = () => {
+    if (!open) return;
+    requestLeave(() => void run(async () => {
+      const result = await window.harness["schema:delete"]({ id: open });
+      if (!result.ok) { setStatus(result.error.message); return; }
+      setOpen(null); setDraft(""); setDisk(""); setEditing(false);
+      await reload();
+      setStatus(t.deleted);
+    }));
+  };
+  const create = () => {
     if (!creating) return;
-    setBusy(true);
-    const result = await window.harness["schema:write"]({ id: creating.id, text: creating.text });
-    setBusy(false);
-    if (!result.ok) { setStatus(result.error.message); return; }
-    await reload();
-    setCreating(null);
-    setStatus("Created");
+    void run(async () => {
+      const result = await window.harness["schema:write"]({ id: creating.id, text: creating.text });
+      if (!result.ok) { setStatus(result.error.message); return; }
+      setCreating(null);
+      await reload();
+      setStatus(t.created);
+    });
   };
 
-  return <div className="panel">
+  return <div className="panel schema-workspace">
     <div className="panel-head">
-      <div><div className="section-label">SCHEMAS</div><h2>Schema files</h2></div>
-      <button type="button" className="icon-button" onClick={() => { setCreating({ id: "", text: `---\nschema_id: my-schema\ndisplay_name: "My schema"\n---\n\n` }); setStatus(null); }} title="New schema" aria-label="New schema">＋</button>
+      <h2>{t.files}</h2>
+      <button type="button" className="icon-button" disabled={busy} onClick={() => requestLeave(() => { setOpen(null); setDraft(""); setDisk(""); setEditing(false); setCreating({ id: "", text: `---\nschema_id: my-schema\ndisplay_name: "My schema"\n---\n\n` }); setStatus(null); })} title={t.newFile} aria-label={t.newFile}>＋</button>
     </div>
     <div className="panel-body tight">
-      <p className="panel-note">Markdown files the analyser reads. Files you save live in <code>schemas/</code> inside your data folder and shadow a bundled file of the same name. Bundled files are never edited in place.</p>
-
-      {files.length === 0
-        ? <div className="empty-block"><span className="empty-icon" aria-hidden="true">▤</span><strong>No schema files</strong><span>Schemas are <code>.md</code> files in the schemas folder.</span></div>
-        : files.map((file) => {
-          const isOpen = open === file.id;
-          const draft = drafts[file.id];
-          const dirty = draft !== undefined && draft !== drafts[`${file.id}::disk`];
-          return <div className="schema-file" key={file.id}>
-            <div className="schema-file-head">
-              <span className="schema-file-name"><code>{file.fileName}</code></span>
-              <span className="schema-file-meta">{file.displayName}</span>
-              <span className={`schema-file-source ${file.source}`}>{file.source === "bundled" ? "bundled" : "yours"}</span>
-              <button type="button" className="link-button" onClick={() => void toggle(file.id)}>{isOpen ? "Hide text" : "Show text"}</button>
-            </div>
-            {isOpen && <div className="schema-file-editor">
-              <textarea
-                ref={editorRef}
-                value={draft ?? ""}
-                spellCheck={false}
-                aria-label={`${file.fileName} contents`}
-                onChange={(event) => { const text = event.target.value; setDrafts((current) => ({ ...current, [file.id]: text })); }}
-              />
-              <div className="inline-row">
-                {dirty && <button type="button" className="primary-button" disabled={busy} onClick={() => void save(file.id)}>Save{file.source === "bundled" ? " as your copy" : ""}</button>}
-                {file.source === "bundled"
-                  ? <span className="field-note">Bundled and read-only. Saving writes your own copy, which then shadows it.</span>
-                  : <span className="field-note">Your file.</span>}
-                {file.source === "user" && <button type="button" className="danger-link" disabled={busy} onClick={() => void remove(file.id)}>Delete</button>}
-              </div>
+      <p className="panel-note">{t.intro}</p>
+      <div className="schema-layout">
+        <nav className="schema-list" aria-label={t.files}>
+          {files.map(item => <button type="button" key={item.id} className={`schema-list-item ${open === item.id ? "selected" : ""}`} data-schema-id={item.id} aria-pressed={open === item.id} disabled={busy} onClick={() => select(item.id)}>
+            <strong>{item.displayName}</strong><small>{item.fileName} · {item.source === "bundled" ? t.bundled : t.yours}</small>
+          </button>)}
+        </nav>
+        {file && parsed && <section className="schema-detail" aria-label={file.displayName} aria-busy={busy}>
+          <div className="schema-detail-title"><div><h2>{file.displayName}</h2><span className="field-note">{file.source === "bundled" ? t.bundledNote : t.yourFile}</span></div>
+            {parsed.mode === "structured" && <button type="button" className="link-button schema-source-toggle" disabled={busy || !!discard} onClick={() => { setRawMode(value => !value); setEditing(false); }}>{rawMode ? t.useSettings : t.editSource}</button>}
+          </div>
+          <fieldset className="schema-edit-fields" disabled={busy || !!discard}>
+            {parsed.mode === "structured" && !rawMode ? <>
+              <SchemaSettings fields={parsed.fields} originalFields={originalFields} onChange={(field, value) => { try { setDraft(editSchemaField(draft, field.path, value)); setStatus(null); } catch { setRawMode(true); setEditing(false); setStatus(t.unsafeEdit); } }} />
+              <div className="schema-notebook-head"><h3>{t.instructions}</h3><button type="button" className="secondary-button schema-pencil" aria-label={t.edit} aria-pressed={editing} onClick={() => setEditing(value => !value)}><span aria-hidden="true">✎</span> {editing ? t.finishEdit : t.edit}</button></div>
+              <MarkdownNotebook value={parsed.body} onChange={value => setDraft(current => editSchemaBody(current, value))} disabled={!editing || busy || !!discard} />
+            </> : <div className="schema-file-editor">
+              <p className="panel-note">{parsed.mode === "raw" ? t.fallback : t.sourceNote}</p>
+              <textarea value={draft} spellCheck={false} aria-label={`${file.fileName} contents`} onChange={event => setDraft(event.target.value)} />
             </div>}
-          </div>;
-        })}
-
+          </fieldset>
+          <div className="schema-actions">
+            <button type="button" className="primary-button" disabled={busy || !dirty} onClick={save}>{file.source === "bundled" ? t.saveCopy : t.save}</button>
+            <button type="button" className="secondary-button" disabled={busy || !dirty && !editing && !(rawMode && parsed.mode === "structured")} onClick={reset}>{t.cancel}</button>
+            {file.source === "user" && <button type="button" className="danger-link" disabled={busy} onClick={remove}>{t.delete}</button>}
+            {status && <span className="schema-status" role="status">{status}</span>}
+          </div>
+        </section>}
+        {!file && !creating && <p className="panel-note">{files.length ? t.choose : t.empty}</p>}
+      </div>
       {creating && <div className="schema-file creating">
         <div className="schema-file-head">
-          <input className="schema-id-input" autoFocus value={creating.id} placeholder="new-schema-id" aria-label="New schema file id" onChange={(event) => setCreating({ ...creating, id: event.target.value })} />
+          <input className="schema-id-input" autoFocus value={creating.id} placeholder="new-schema-id" aria-label="New schema file id" onChange={event => setCreating({ ...creating, id: event.target.value })} />
           <span className="schema-file-meta">.md</span>
         </div>
         <div className="schema-file-editor">
-          <textarea value={creating.text} spellCheck={false} aria-label="New schema contents" onChange={(event) => setCreating({ ...creating, text: event.target.value })} />
+          <textarea value={creating.text} spellCheck={false} aria-label="New schema contents" onChange={event => setCreating({ ...creating, text: event.target.value })} />
           <div className="inline-row">
-            <button type="button" className="primary-button" disabled={busy || !/^[a-z0-9][a-z0-9._-]*$/i.test(creating.id)} onClick={() => void create()}>Create file</button>
-            <button type="button" className="secondary-button" onClick={() => setCreating(null)}>Cancel</button>
+            <button type="button" className="primary-button" disabled={busy || !/^[a-z0-9][a-z0-9._-]*$/i.test(creating.id)} onClick={create}>Create file</button>
+            <button type="button" className="secondary-button" disabled={busy} onClick={() => setCreating(null)}>{t.cancel}</button>
           </div>
         </div>
       </div>}
-
-      {status && <p className="status-line" role="status">{status}</p>}
+      {status && !file && <p className="status-line" role="status">{status}</p>}
     </div>
+    {discard && <div className="modal-backdrop"><div className="modal small-modal schema-discard-dialog" role="alertdialog" aria-modal="true" aria-labelledby="schema-discard-title">
+      <div className="modal-header"><h2 id="schema-discard-title">{t.discardTitle}</h2></div>
+      <p className="hint">{t.discardNote}</p>
+      <div className="modal-actions"><button type="button" className="secondary-button" autoFocus onClick={() => setDiscard(null)}>{t.keepEditing}</button><button type="button" className="primary-button" onClick={() => { const after = discard.after; setDiscard(null); reset(); setCreating(null); after(); }}>{t.discard}</button></div>
+    </div></div>}
+  </div>;
+}
+
+function SchemaSettings({ fields, originalFields, onChange }: { fields: readonly SchemaField[]; originalFields: readonly SchemaField[]; onChange: (field: SchemaField, value: SchemaField["value"]) => void }) {
+  const t = SCHEMA_EDITOR_STRINGS[currentAppLanguage()];
+  // Keep the original language choices available even when temporarily unchecked.
+  const languageTags = [...new Set([...originalFields, ...fields].flatMap(field =>
+    field.label === "allowed" && Array.isArray(field.value) ? field.value
+      : (field.label === "normalize_to" || field.label === "language") && typeof field.value === "string" ? [field.value] : [],
+  ))];
+  const names = new Intl.DisplayNames([currentAppLanguage()], { type: "language" });
+  const languageName = (tag: string) => {
+    try { return names.of(tag) ?? tag; } catch { return tag; }
+  };
+  const visible = fields.filter(field => field.label !== "alternative_separators");
+  const groups = [...new Set(visible.map(field => field.group))];
+  const localize = (label: string) => t.fieldLabels[label] ?? label;
+  const groupLabel = (group: string) => {
+    const colon = group.indexOf(":");
+    if (colon < 0) return localize(group);
+    const kind = group.slice(0, colon), name = group.slice(colon + 1);
+    return kind === "medium" ? name : `${localize(kind)} ${name}`;
+  };
+  return <div className="schema-settings">
+    {groups.map((group, index) => <section key={group} className="schema-settings-group">
+      {group.startsWith("medium:") && !groups[index - 1]?.startsWith("medium:") && <h4 className="schema-language-title">{t.languages}</h4>}
+      <h4 className={group.startsWith("medium:") ? "schema-medium-title" : undefined}>{groupLabel(group)}</h4>
+      <div className="schema-settings-grid">
+        {visible.filter(field => field.group === group).map(field => {
+          const key = field.path.join(".");
+          const label = localize(field.label);
+          const data = { "data-schema-field": key };
+          if (field.kind === "length" && typeof field.value === "object" && !Array.isArray(field.value)) {
+            const length = field.value;
+            return <div key={key} className="schema-length">
+              <label className="field">{label}<select {...data} value={length.mode} onChange={event => onChange(field, { ...length, mode: event.target.value as typeof length.mode })}>
+                {(["omitted", "none", "per_scheme", "max_words"] as const).map(value => <option key={value} value={value}>{t.choices[value]}</option>)}
+              </select></label>
+              {length.mode === "max_words" && <label className="field">{t.maxWords}<input type="number" min={1} step={1} value={length.maxWords} onChange={event => { const n = event.target.valueAsNumber; if (Number.isSafeInteger(n) && n > 0) onChange(field, { ...length, maxWords: n }); }} /></label>}
+            </div>;
+          }
+          if (field.label === "allowed" && Array.isArray(field.value)) {
+            return <SchemaLanguageDropdown key={key} fieldKey={key} label={label} selected={field.value}
+              options={languageTags} languageName={languageName} onChange={value => onChange(field, value)} />;
+          }
+          const choiceLabel = (value: string) => field.label === "normalize_to" ? languageName(value) : t.choices[value] ?? value;
+          return <label className="field" key={key}>{label}
+            {field.kind === "choice" ? <select {...data} value={String(field.value)} onChange={event => onChange(field, event.target.value)}>{!field.options?.includes(String(field.value)) && <option value={String(field.value)} disabled>{choiceLabel(String(field.value))}</option>}{field.options?.map(value => <option value={value} key={value}>{choiceLabel(value)}</option>)}</select>
+              : field.kind === "list" && Array.isArray(field.value) ? <textarea {...data} rows={Math.min(5, Math.max(2, field.value.length))} value={field.value.join("\n")} onChange={event => onChange(field, event.target.value === "" ? [] : event.target.value.split("\n"))} />
+              : field.kind === "number" ? <input {...data} type="number" min={0} max={1} step="any" value={String(field.value)} onChange={event => { const n = event.target.valueAsNumber; if (Number.isFinite(n)) onChange(field, n); }} />
+              : <input {...data} value={String(field.value)} onChange={event => onChange(field, event.target.value)} />}
+          </label>;
+        })}
+      </div>
+    </section>)}
+  </div>;
+}
+
+/** Native disclosure with ordinary checkboxes: select more than one language
+ * without exposing a free-text tag list or inventing a single-language policy. */
+function SchemaLanguageDropdown({ fieldKey, label, selected, options, languageName, onChange }: {
+  fieldKey: string; label: string; selected: readonly string[]; options: readonly string[];
+  languageName: (tag: string) => string; onChange: (tags: string[]) => void;
+}) {
+  const t = SCHEMA_EDITOR_STRINGS[currentAppLanguage()];
+  const ref = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const closeOutside = (event: PointerEvent) => {
+      const el = ref.current;
+      if (el?.open && event.target instanceof Node && !el.contains(event.target)) el.open = false;
+    };
+    document.addEventListener("pointerdown", closeOutside);
+    return () => document.removeEventListener("pointerdown", closeOutside);
+  }, []);
+  return <div className="field schema-language-field">
+    <span>{label}</span>
+    <details ref={ref} className="schema-language-dropdown" data-schema-field={fieldKey}
+      onBlur={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false; }}
+      onKeyDown={event => { if (event.key === "Escape" && event.currentTarget.open) { event.preventDefault(); event.stopPropagation(); event.currentTarget.open = false; event.currentTarget.querySelector("summary")?.focus(); } }}>
+      <summary aria-label={label + ": " + (selected.map(languageName).join(", ") || t.chooseLanguages)}>
+        <span>{selected.map(languageName).join(", ") || t.chooseLanguages}</span>
+      </summary>
+      <div className="schema-language-options" role="group" aria-label={label}>
+        {options.map(tag => <label key={tag} className="schema-language-option">
+          <input type="checkbox" value={tag} checked={selected.includes(tag)} onChange={event => onChange(event.target.checked ? [...selected, tag] : selected.filter(value => value !== tag))} />
+          <span>{languageName(tag)}</span>
+        </label>)}
+      </div>
+    </details>
   </div>;
 }
 
@@ -1227,6 +1360,8 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
           suspendedSlot={removingSlot}
           onError={reportPdfError}
           overlay={overlay}
+          onRepairChanged={async () => { grading.refresh(); await analysis.refreshUnits(); }}
+          repairBlocked={!gradingAddress || grading.running}
           composer={answerAddress && selected ? <AnswerPanel ref={answerPanel} key={JSON.stringify(answerAddress)}
             address={answerAddress} unit={selected} hasFormatter={hasFormatter} visionBlocksNormalize={visionBlocksNormalize}
             policyKey={JSON.stringify([subject.settings.schemaId, subject.settings.medium])} close={closeAnswer} grading={grading} onBusyChange={setAnswerBusy} onSavedChange={onSavedChange} />

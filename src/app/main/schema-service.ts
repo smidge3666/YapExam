@@ -22,7 +22,8 @@ import { basename, extname, join } from "node:path";
 import { appError, E } from "@shared/errors.js";
 import type { SchemaRef } from "@shared/types.js";
 import type { AppPaths } from "./paths.js";
-import { parseSchema } from "./analysis/schema-parser.js";
+import { parseSchema, splitFrontmatter } from "./analysis/schema-parser.js";
+import { isMap, isScalar, parseDocument } from "yaml";
 import { ensureDir } from "./fs.js";
 
 /** File stems, not paths: letters, digits, dash, underscore, dot inside. */
@@ -55,11 +56,12 @@ async function locate(paths: AppPaths, resourcesDir: string, id: string): Promis
 async function readFrontmatterTitle(path: string): Promise<string | null> {
   try {
     const raw = await readFile(path, "utf8");
-    const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(raw);
-    const line = match?.[1] ? /^display_name:[ \t]*(.+?)[ \t]*$/m.exec(match[1])?.[1] : null;
-    if (!line) return null;
-    const unquoted = /^"(.*)"$/.exec(line)?.[1] ?? /^'(.*)'$/.exec(line)?.[1] ?? line;
-    return unquoted.trim() || null;
+    const split = splitFrontmatter(raw);
+    if (!split) return null;
+    const doc = parseDocument(split.frontmatter, { prettyErrors: false });
+    if (doc.errors.length || doc.warnings.length || !isMap(doc.contents)) return null;
+    const title: unknown = doc.contents.get("display_name", true);
+    return isScalar(title) && typeof title.value === "string" ? title.value.trim() || null : null;
   } catch {
     return null;
   }

@@ -25,6 +25,13 @@ export type PageStatus = "committed" | "failed";
 export type Box = [number, number, number, number];
 export type ScoringRule = "any_k_of_n" | "sum_all" | "alternative_branches" | "banded_rubric" | "unknown";
 export type Criterion = { id: string; text: string; marks: number };
+/** Normalized rectangles in PDF page coordinates, ordered by physical page. */
+export type SchemeRegion = { pageNumber: number; box: Box };
+export type SchemeContent = { criteria: Criterion[]; scoringRule: ScoringRule; selectionInstruction: string | null; schemeMaxMarks: number | null };
+export type ManualScheme = { revision: string; regions: SchemeRegion[]; content: SchemeContent };
+export type SchemeRead = import("./voice.js").AnswerAddress & { pieces: (SchemeRegion & { bytes: ArrayBuffer; pixelWidth: number; pixelHeight: number })[] };
+export type SchemePreview = { previewId: string; content: SchemeContent };
+export type SchemeApply = import("./voice.js").AnswerAddress & { previewId: string; content: SchemeContent };
 export type PageUnit = {
   unitId: string;
   isContinuation: boolean;

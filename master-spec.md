@@ -1,6 +1,28 @@
 # SPM Harness — Master Spec Sheet
 
-**Version:** 5.31 · **Status:** Phase 6 closed and owner-approved (2026-12-03); both gates and appearance extension offline PASS. Phase 3 closed (Gate 5 owner-approved; Steps 6–7 complete). Phase 4 closed and owner-approved (2026-12-03); offline regression and owner-reported live Deepgram tests passed. Phase 5 closed and owner-approved (2026-12-03); all offline gates passed; live grading verification not established. Gate 4 remains approved at its original commit; Phases 1 and 2 complete; Phase 2 owner-approved (2026-12-03). · **Audience:** Coding agents + human owner
+**Version:** 5.42 · **Status:** Base version complete (owner declaration, 2026-12-04). The phased roadmap is retired. · **Audience:** Coding agents + human owner
+
+**Changelog vs 5.41:** Cancel in manual scheme repair discards the pending selection/preview and closes the scheme pane, returning to the question view without changing saved evidence or answers.
+
+**Changelog vs 5.40:** Owner approves editable manual scheme repair preview and implementation. The student may edit extracted criteria, scoring instructions/rule and printed marks before explicit Apply; the automatic evidence remains intact.
+
+**Changelog vs 5.39:** Owner accepts the reduced manual scheme repair plan (§8): one question-menu entry, one continuous selection and a reversible correction used for grading. Plan only; existing analysis and grading behavior is unchanged.
+
+**Changelog vs 5.38:** Owner requests a flatter Settings and Schemas layout: one Settings title, one divider below tabs, unboxed schema groups, bottom-of-document Save/Cancel, and consistent dropdowns for language selection. Alternative separators stay in the schema source and are explained in Markdown rather than exposed as a dedicated control. No grading semantics change.
+
+**Changelog vs 5.37:** Record the requested continuous multi-page selection and drag-edge auto-scroll for the manual scheme repair plan (§8). Planning only; no runtime change.
+
+**Changelog vs 5.36:** Owner authorizes the schema editor redesign: structured controls for supported YAML fields, an in-place formatted Markdown body editor, one source-preserving draft and explicit save/cancel. Unsupported header structures fall back to whole-file text editing. Preserve file identity, main-side validation, user-copy shadowing, and existing grading semantics.
+
+**Changelog vs 5.35:** Owner declares the base version done and ends phase-based development. Future changes are independent fixes or feature requests. Historical reports, deferred non-SPM acceptance and outstanding verification limits remain evidence; completion does not certify untested behavior.
+
+**Changelog vs 5.34:** Owner directs continuation to Gate 8c: profile the 40-page desktop workflow and document the pinned-version upgrade rehearsal. No live calls or dependency changes.
+
+**Changelog vs 5.33:** Proceed with Gate 8b: export only the current session's safe agent log as JSON, and verify existing notification and credential behavior offline. No live calls or 8c work.
+
+**Changelog vs 5.32:** Owner authorizes Gate 8a only: rehearse two witnessed grading crashes in the built app with a counted local grader. No change to grading or recovery semantics; later gates require approval.
+
+**Changelog vs 5.31:** Owner defers Phase 7 rather than making non-SPM acceptance a prerequisite for hardening. Plan Phase 8 against the shipped SPM flow; no gate implementation, live calls or dependency upgrades authorized. The deferred acceptance criterion stays open.
 
 **Changelog vs 5.30:** Owner restores only the vertical sidebar divider and moves its collapse control just outside the right edge, with smooth reversible animation and reduced-motion support. Subject settings hide by default behind a gear at the right of the subject header; sidebar gear and schema-error navigation directly reveal the settings. Keep the existing subject/session actions.
 
@@ -1321,10 +1343,7 @@ Every rule that could vary by exam board, subject, or level lives in a `.md` fil
 
 **The bundled schemas are documents for a person.** Each one opens with a title, then the YAML
 frontmatter, then plain English prose explaining every field, how heading matching works, and what
-the file deliberately does not decide. They are edited by hand in Settings → Schemas (a file list
-with an inline editor, not a form). The active frontmatter keys are `schema_id`, `display_name`,
-`sections[].id` and `sections[].heading_pattern`. Future policies are parked as comments until
-there is a reader (§16); the prose body is not sent to Vision. A schema that declares no sections
+the file deliberately does not decide. Settings → Schemas presents the selected file’s active settings above its formatted Markdown instructions (§16). Unsupported YAML can be edited as whole-file text. The active fields include identity, display name, sections, language and supported grading policies. Inactive policy comments remain intact; the prose body is not sent to Vision. A schema that declares no sections
 (`generic-keyword`) is legitimate: its headings resolve to `unspecified`. User copies live in `<userData>/schemas/` and shadow a bundled file of the
 same stem; bundled files are never written.
 
@@ -1447,6 +1466,8 @@ chrome, and the marking-scheme toggle lives beside them. The resize handle remai
 viewer keeps no floating control bar over the document text.
 
 **Independent scrolling:** The question and marking-scheme viewers scroll independently. Proportional scroll synchronization was removed in v3.6; the scheme panel remains lazy-mounted and its width is user-resizable/persisted.
+
+**Accepted manual scheme repair plan:** Enter only from a question’s ⋯ menu, open the existing scheme pane and select one continuous area across consecutive pages. Holding near either vertical edge scrolls only that pane. Release previews locally; only explicit Read sends the selected areas together to Vision. The preview permits editing extracted answer criteria, scoring instructions/rule and printed marks before Apply. Apply makes the reviewed scheme current for display and grading of that question only; Cancel preserves the current match and Restore returns to the automatic one, even if missing. Keep saved answers and original analysis evidence; do not show a superseded grade as current or regrade automatically. Ordinary page analysis and Retry remain unchanged. No right-click shortcut, Analysis-screen entry, separate page picker or disconnected selections. See the [implementation plan](docs/manual-scheme-repair-plan.md).
 
 **Centering and discrete zoom (v4.23):** Each viewer fills its pane and centers the paper; when the scheme is open, each paper has its own column. Presets are multipliers of the widest page’s fit-to-width scale. Set the final geometry for the pages and overlay together, keep the vertical reading position, and center the horizontal view when it overflows. Scale already-painted canvases immediately, then replace them with final-resolution renders without resizing the page again. Preview and replacement buffers count toward the same existing memory limits.
 
@@ -1672,11 +1693,21 @@ Schemas are **plain Markdown files** in `resources/schemas/` or its user-data ov
 
 Optional `language` has three required fields: `by_medium` maps subject medium ids to `{allowed: [language tags], normalize_to: tag}`; `code_switch` declares mixed_above, wrong_at_or_above and min_tagged_fraction; `exempt_terms` is a list of `{for_medium, language, terms: [literal words or phrases]}`. See the editable bundled files and the approved plan for exact examples. Seed ratios respectively **0.05, 0.80, 0.8** are file data only. Interpret final spoken word evidence, not normalized or edited text. Exclude longest whole tagged exempt phrases. With insufficient coverage report unassessed. Otherwise red if foreign/tagged ≥ wrong threshold; else orange if (tagged − largest single allowed-language count)/tagged > mix threshold; otherwise no bar. Red requires explicit override on the reviewed draft. A declared policy lacking the subject medium is a configuration error; old files without a language block are valid and unassessed. A-Level maps BM to Malay and DLP to English only. Phase 5a activates validated matching and diagram policies; obsolete classifier-specific keys stay parked. No Grader in Phase 4.
 
-**Editing.** Settings → Schemas lists the `.md` files on disk and edits them in place, one editor
-open at a time, with `Save` enabled only when the draft differs from the file (the Learn Harness
-prompt-segment pattern). Bundled files are read-only: saving one writes the user's copy to
-`<userData>/schemas/<stem>.md`, which shadows the bundled file; deleting the copy restores it. Ids
-are validated file stems, so an edit can never escape the schema directory.
+**Editing.** Settings → Schemas lists files by display name and opens one selected
+file at a time. Show supported settings (display name, sections, length limits,
+language and grading choices) above the Markdown body as flat groups without surrounding cards. Use a multi-select dropdown for allowed languages and a single-select dropdown for normalization; show configured medium IDs directly (e.g. BM and DLP). Alternative separators are documented in the body and editable through the existing source view, with the YAML policy unchanged. Save and Cancel remain in normal document flow below the notebook. A pencil enables in-place
+formatted editing with keyboard undo; unfamiliar syntax stays as source and
+embedded HTML/media is inert. Keep one original-source draft; replace only edited
+YAML values or body text, never serialize the whole header. If a header cannot
+be safely represented, offer the existing whole-file text editor. An inline Edit source control also allows structural edits not covered by the settings. Save is enabled
+only for a changed draft; Cancel restores the last saved file, and navigating
+away from unsaved changes requires confirmation. Main remains the authoritative
+validator; save failure retains the draft. Bundled files are read-only: saving
+one writes the user's copy to `<userData>/schemas/<stem>.md`, which shadows the
+bundled file; deleting the copy restores it. Ids are validated file stems and
+remain unchanged by structured edits. Saving does not launch analysis or grading
+or rewrite past results. The grader receives the current supported policy and
+Markdown body as context on explicit grading admission.
 
 **Provided schemas (editable by user):**
 - `spm-science.md` — SPM science stream (Bahagian A/B/C), BM or DLP.
@@ -1724,7 +1755,7 @@ are validated file stems, so an edit can never escape the schema directory.
 
 **Purpose:** if the grader behaves unexpectedly, the student can inspect the task outcome without developer tools. The panel projects safe metadata only. Never log prompts, page images, raw model responses or reasoning, filesystem paths or secrets.
 
-**Storage:** append-only `agent-log.jsonl` per session. Survives crash. Exportable as JSON for debugging. The panel reads from this file; the file is the source of truth.
+**Storage:** append-only `agent-log.jsonl` per session. Survives crash. Export in the Agent log panel saves a JSON array of the same projected entries for the selected paper. Main validates the current visit and owns the save dialog; cancelling leaves the destination untouched. No raw JSONL, credentials or destination paths travel back to the renderer. The panel reads from this file; the file is the source of truth.
 
 ---
 
@@ -1874,71 +1905,30 @@ local UI preferences and do not affect grading or schema behavior.
 
 ---
 
-## 23. Phased Build Plan
+## 23. Completed base version and ongoing maintenance
 
-Human review gates between phases.
+The owner declared the base application complete on 2026-12-04. There is no active phased build plan, next phase or mandatory gate sequence. Treat future work as individually scoped improvements, fixes or maintenance against the current product contract.
 
-**Phase 1 — Electron shell + file explorer + provider setup.**
-Electron app skeleton (main + renderer), left panel (Subject → Session), subject settings, session creation with two PDFs. Provider configuration screen (base URL + API key + test connection + model discovery). Pi Durable dependency pinned and dynamically loaded in the main process.
-*Deliverable:* create a subject, add a provider, see its models listed.
-*Gate before Phase 2:* the [Pi Durable recovery spike](docs/phase1.md#pi-durable-recovery) must pass (`node scripts/spike-gate.mjs`), and §4A must reflect the installed packages. Both are satisfied as of 3.1.
+The base includes:
 
-**Phase 2 — PDF viewer and question/scheme shell.**
-PDF.js 6.5.438 virtualized question-paper viewer, lazy independent marking-scheme viewer, fixed-slot `question://` Range protocol, IntersectionObserver, canvas release, cancellation, local worker/cMaps/fonts/wasm, persisted scheme width, persisted 0–300px viewer margin (default 48px), dynamic shell sizing, and independently scrolling PDFs.
-*Deliverable:* question and scheme PDFs open from explicit session slots with bounded canvas memory. **Phase 2 gate measured and owner-approved:** Gate 1 worker/assets/Range proof, 40-page measurements, deletion/error integration checks, and 10-pass memory evidence are documented in [Phase 2 validation](docs/phase2.md#pdf-viewer-regression-baseline); software-rendering p95 and untested hardware/platforms remain historical verification limitations. Status: complete and owner-approved on 2026-12-03; no new measurements claimed.
+- Local Electron workspace, subject/session management, provider configuration and durable storage.
+- Independent virtualized question and marking-scheme PDF viewers.
+- Unified Vision extraction, section tagging and gradable-unit pairing.
+- Typed or spoken answers, optional normalization, explicit saving and schema-driven language warnings.
+- Explicit grading of saved answers, persisted evidence, customizable result overlays and saved-answer/grade detail.
+- Safe agent log inspection and export, notification deduplication and tested process-crash recovery.
 
-**Phase 3 — Pi Durable Harness + Vision Task + section tagging.**
-Open one main-owned Harness per session. Sequential Vision Tasks analyze the selected pages of
-both PDFs and commit page evidence in SQLite. Main joins that evidence into `GradableUnit`s and
-serves the current question-only overlay (§§9–10). Voice, grading and grading colours are later
-phases and are not implemented by this gate.
+The [documentation map](docs/doc-map.md) indexes the historical plans, decisions, evidence and their tested revisions. Those records are retained for reproducibility, not as work instructions.
 
-**Gate 5 acceptance (v5.0): all three checks must pass on the refactored build.**
+Known verification limits remain: positive live extraction anchor recall and live grading were not established; live speech checks were owner-reported. Non-SPM/custom-schema acceptance is deferred, not completed. Hardening checks passed offline on Linux except the software frame-time target (66.6 ms p95 versus 33 ms); secure-keyring, Windows, macOS, modest-laptop and other untested configurations are not certified. The [schema editor redesign](docs/schema-editor-plan.md) is implemented as an independent improvement after base completion. See the [hardening record](docs/phase8-plan.md) for detailed evidence.
 
-1. **End-to-end extraction accuracy:** analyze one real Biologi pair and one real Sejarah K2
-   pair. Verify the extracted `unitId`, `schemeMaxMarks`, `scoringRule` and scheme-body `<b>`/`<u>`
-   anchors against the printed schemes. For a combined K1/K2 scheme, select the K2 pages only.
-2. **Crash recovery:** `SIGKILL` mid-extraction, reopen, and click **Continue**. Confirm the
-   same run resumes and no page already committed in SQLite is re-sent. The one in-flight
-   uncommitted page may be re-sent; this is not exactly-once billing.
-3. **Viewer and lifecycle stability:** open two 30–40 page PDFs in the two panes, scroll both,
-   then exercise session Close and Delete. Confirm worker teardown, release of the Harness/SQLite
-   handles, and zero `EBUSY` errors on the tested host.
-
-Use a short record of the result of each check; no campaign leases, halt sentinels, attempt
-ledgers, 94-page manual visual audit, or separate v4.x timing/heap acceptance matrix is required.
-Normal timeouts, retries, notifications, and deletion safeguards still apply. The new criteria
-neither reopen the v4.x campaign nor authorize new paid requests. The previous Gate 5 result
-remains blocked at its original build. Gates 1–4 and earlier reports remain historical evidence.
-The v5.0 architecture is implemented. The v5.3 slice verifies the target marks/joins, recovery
-and teardown, but not positive live anchor recall. The owner explicitly signed off on Gate 5
-on that record; approval is not a claim that the open measurement passed. See the
-[sign-off](docs/phase3.md#owner-sign-off) and [progress](docs/phase3.md#phase-3-close-out).
-
-**Phase 4 — Answer loop + notifications.**
-Typing, or mic capture → main-owned Deepgram streaming adapter (§4A.3b) → transcript, then optional Normalize → Send. Spoken language warning bar (orange / red) driven by schema policy. Notification system wired in for STT and API errors.
-4a implements only schema and Settings foundations. Follow the [simplified plan](docs/phase4-plan.md) for 4b–4d, including the offline 4c.5 UX gate: assess the finished recording, not each text edit; derive answered state from the saved answer; reuse existing notifications without a separate inspection screen. The gates require separate approvals. Phase 4d offline verified four SIGKILL boundaries, zero reopen replay, fault handling, privacy and dual-viewer teardown on Linux Mint 22.3 x86_64: 473 unit, 58 smoke, 18 Phase 2 and 43 offline runner checks passed. This does not authorize the separate five-subpart live check or establish Windows/macOS coverage.
-*Deliverable:* answer five sub-parts by voice; transcripts appear; warnings fire per schema.
-
-**Phase 5 — Grading Task + agent log.**
-The Grader consumes the committed, optionally formatted student answer and `GradableUnit` with the active schema. Use the approved single structured chat binding (§4A.3). Follow [Phase 5 plan](docs/phase5-plan.md); Phase 5 closed and owner-approved on 2026-12-03 after all offline gates passed; live grading verification remains unestablished. The host validates uncapped awards and applies the printed scheme cap (§14). Model routing and an agent log panel over safe `agent-log.jsonl` metadata.
-*Deliverable:* a fully answered paper produces per-sub-part scores with labelled grader-estimated confidence, keyword evidence and section-policy evidence in the grade Document; safe metadata in the log.
-
-**Phase 6 — Post-grading overlay.**
-The scheme side viewer moved to Phase 2 in v3.5. Phase 6 adds post-grading box overlays, saved-grade detail and independent overlay appearance controls; it does not rebuild the viewer. [Phase 6 plan and closeout](docs/phase6-plan.md): closed and owner-approved on 2026-12-03 after offline acceptance; no real-paper end-to-end or live-model verification is asserted.
-*Deliverable:* full end-to-end flow on a real trial paper.
-
-**Phase 7 — Schema polish + non-SPM support.**
-Finalise all schemas (`spm-science`, `spm-sejarah`, `stpm-science`, `a-level-science`, `generic-keyword`); user can edit any `.md` and see behaviour change. Test with a non-SPM paper + custom schema.
-*Deliverable:* swap `spm-science.md` for `generic-keyword.md` and grade a non-SPM rubric successfully.
-
-**Phase 8 — Hardening + recovery rehearsal.**
-Crash recovery rehearsal (kill mid-grading, confirm resume), key encryption, dedupe notifications, log export, memory profiling on 40-page session. Document the pinned Pi Durable version and upgrade procedure.
-*Deliverable:* survives process kill mid-grading; restart resumes at last committed Task checkpoint.
+For subsequent changes, update this spec when behavior changes, validate the affected behavior and record results, including any limitations. Do not initiate unrelated work solely because it appeared in an old roadmap.
 
 ---
 
-## 24. Acceptance Criteria (v1)
+## 24. Product acceptance reference (original v1 criteria)
+
+These are retained product targets, not an outstanding phase checklist or a claim that every target has been verified. See §23 for the base completion decision and evidence limits.
 
 - A trial SPM Paper 2 (science + Sejarah) can be loaded end-to-end from two PDFs.
 - Every gradable parent has a normalized box for each question fragment; Roman-numeral subparts are grouped.
@@ -1959,4 +1949,4 @@ Crash recovery rehearsal (kill mid-grading, confirm resume), key encryption, ded
 
 ---
 
-**End of spec.** This document is the input to the build. If a decision turns out wrong mid-build, edit this file *first*, then re-run the affected phase — not the other way around. **Any rule that a user might reasonably want to change for STPM, A-Levels, or a university course belongs in a `.md` file, not in the spec and not in code.** The pinned Pi Durable version and recovery rehearsal notes belong in [Phase 2 validation](docs/phase1.md#pi-durable-recovery) and must be updated before any upgrade.
+**End of spec.** This document is the current product contract. If a decision turns out wrong, edit this file *first*, then implement and revalidate the affected behavior. **Any rule that a user might reasonably want to change for STPM, A-Levels, or a university course belongs in a `.md` file, not in the spec and not in code.** The pinned Pi Durable version and recovery rehearsal notes belong in [Phase 2 validation](docs/phase1.md#pi-durable-recovery) and must be updated before any upgrade.

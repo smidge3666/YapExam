@@ -1,8 +1,8 @@
 /** Per-session log privacy boundary. Project on write AND on read, never forward raw JSONL. */
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { mkdir, open } from "node:fs/promises";
+import { mkdir, open, rename, rm, realpath, type FileHandle } from "node:fs/promises";
 import { constants } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, sep } from "node:path";
 import { addSink, log, redactString } from "../logger.js";
 import type { AppPaths } from "../paths.js";
 import { assertId, sessionDir } from "../paths.js";
@@ -154,15 +154,21 @@ function cursorCodec() {
   return { encode, decode };
 }
 
+async function regularFileSize(file: FileHandle): Promise<number> {
+  const stat = await file.stat();
+  if (!stat.isFile()) throw invalid();
+  return stat.size;
+}
+
 /** Read at most MAX_SCAN bytes plus a bounded line buffer; no whole-file load. */
 async function readPage(path: string, subjectId: string, sessionId: string, codec: ReturnType<typeof cursorCodec>,
-  cursor: string | undefined, limit: number): Promise<AgentLogPage> {
+  cursor: string | undefined, limit: number, snapshot?: {file: FileHandle; size: number}): Promise<AgentLogPage> {
   const position = codec.decode(cursor);
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  const file = snapshot?.file ?? await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
-    const stat = await file.stat();
-    if (!stat.isFile() || position.offset > stat.size) throw invalid();
-    const end = Math.min(stat.size, position.offset + MAX_SCAN);
+    const size = snapshot?.size ?? await regularFileSize(file);
+    if (position.offset > size) throw invalid();
+    const end = Math.min(size, position.offset + MAX_SCAN);
     let offset = position.offset, lineStart = offset, discarding = position.discarding;
     let line = Buffer.alloc(0);
     const rows: AgentLogRow[] = [];
@@ -189,18 +195,19 @@ async function readPage(path: string, subjectId: string, sessionId: string, code
         line = Buffer.alloc(0); discarding = false;
         lineStart = offset + stop + 1;
         start = stop + 1;
-        if (rows.length === limit) return { rows, nextCursor: lineStart < stat.size ? codec.encode({ offset: lineStart, discarding: false }) : null };
+        if (rows.length === limit) return { rows, nextCursor: lineStart < size ? codec.encode({ offset: lineStart, discarding: false }) : null };
       }
       offset += bytesRead;
     }
-    if (offset >= stat.size) return { rows, nextCursor: null }; // never parse a torn final line
+    if (offset >= size) return { rows, nextCursor: null }; // never parse a torn final line
     return { rows, nextCursor: codec.encode(discarding ? { offset, discarding: true } : { offset: lineStart, discarding: false }) };
-  } finally { await file.close(); }
+  } finally { if (!snapshot) await file.close(); }
 }
 
 export interface SessionLog {
   readonly path: string;
   read(cursor?: string, limit?: number): Promise<AgentLogPage>;
+  exportTo(destination: string, ensureCurrent: () => void): Promise<void>;
   close(): Promise<void>;
   flush(): Promise<void>;
 }
@@ -249,6 +256,42 @@ export async function openSessionLog(paths: AppPaths, subjectId: string, session
       const work = pending.then(() => readPage(path,subjectId,sessionId,codec,cursor,limit));
       reads.add(work);
       return work.finally(() => reads.delete(work));
+    },
+    async exportTo(destination, ensureCurrent) {
+      await pending;
+      ensureCurrent();
+      if (closed || !isAbsolute(destination) || extname(destination).toLowerCase() !== ".json") throw invalid();
+      const dir = await realpath(dirname(destination));
+      const rel = relative(await realpath(paths.userData), dir);
+      if (rel !== ".." && !rel.startsWith(".." + sep) && !isAbsolute(rel)) throw invalid();
+      const target = join(dir, basename(destination));
+      const temp = join(dir, ".agent-log-" + randomBytes(16).toString("hex") + ".tmp");
+      const input = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      try {
+        const snapshot = { file: input, size: await regularFileSize(input) };
+        const out = await open(temp, "wx", 0o600);
+        try {
+          try {
+            await out.writeFile("[");
+            let cursor: string | undefined, separator = "";
+            do {
+              ensureCurrent();
+              const page = await readPage(path,subjectId,sessionId,codec,cursor,MAX_LIMIT,snapshot);
+              if (page.rows.length) {
+                await out.writeFile(separator + page.rows.map(row => JSON.stringify(row)).join(",\n"));
+                separator = ",\n";
+              }
+              cursor = page.nextCursor ?? undefined;
+            } while (cursor !== undefined);
+            await out.writeFile("]\n");
+          } finally { await out.close(); }
+          ensureCurrent();
+          await rename(temp, target);
+        } catch (error) {
+          await rm(temp, {force:true});
+          throw error;
+        }
+      } finally { await input.close(); }
     },
     async close() { closed = true; detach(); await pending; await Promise.allSettled([...reads]); },
     flush: () => pending,

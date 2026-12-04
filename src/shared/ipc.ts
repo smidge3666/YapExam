@@ -311,11 +311,15 @@ export interface IpcContract {
   "answer:review": { request: V.ReviewAnswer; response: V.ReviewedAnswer };
   "answer:normalize": { request: V.NormalizeAnswer; response: V.NormalizedAnswer };
   "answer:send": { request: V.SendAnswer; response: V.AnswerReceipt };
+  "agentLog:export": { request: Pick<AgentLogRequest, "subjectId" | "sessionId">; response: "saved" | "canceled" };
   "agentLog:read": { request: AgentLogRequest; response: AgentLogPage };
   "grading:state": { request: V.AnswerRun; response: GradingState };
   "grading:start": { request: V.AnswerRun; response: GradingState };
   "grading:retry": { request: V.AnswerAddress; response: GradingState };
   "grading:stop": { request: V.AnswerRun; response: void };
+  "schemeRepair:read": { request: import("./analysis.js").SchemeRead; response: import("./analysis.js").SchemePreview };
+  "schemeRepair:apply": { request: import("./analysis.js").SchemeApply; response: void };
+  "schemeRepair:restore": { request: V.AnswerAddress; response: void };
   "notify:push": { request: AppNotification; response: void };
   "notify:dismiss": { request: { id: string }; response: void };
 
@@ -380,8 +384,9 @@ export const INVOKABLE_CHANNELS = [
   "schema:delete",
   "voice:start", "voice:chunk", "voice:stop",
   "answer:get", "answer:listAnswered", "answer:review", "answer:normalize", "answer:send",
-  "agentLog:read",
+  "agentLog:read", "agentLog:export",
   "grading:state", "grading:start", "grading:retry", "grading:stop",
+  "schemeRepair:read", "schemeRepair:apply", "schemeRepair:restore",
   "notify:dismiss",
   "renderer:log",
   "analysis:state",

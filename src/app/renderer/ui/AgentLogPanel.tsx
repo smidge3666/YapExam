@@ -6,6 +6,9 @@ import { GRADING_STRINGS, VOICE_STRINGS } from "../i18n.js";
 type Translation = readonly [en: string, ms: string];
 const words = {
   title: ["Agent log", "Log ejen"],
+  export: ["Export", "Eksport"],
+  saved: ["Log exported.", "Log dieksport."],
+  exportError: ["Could not export log.", "Log tidak dapat dieksport."],
   loading: ["Loading activity…", "Memuatkan aktiviti…"],
   empty: ["No agent activity yet.", "Belum ada aktiviti ejen."],
   emptyPage: ["No activity on this page. More log entries may follow.", "Tiada aktiviti pada halaman ini. Entri log lain mungkin menyusul."],
@@ -187,6 +190,14 @@ type ReadState = { position: Position; page: AgentLogPage | null; error: boolean
 
 function SessionAgentLog({ subjectId, sessionId, language }: AgentLogPanelProps) {
   const [open, setOpen] = useState(false);
+  const [exportState, setExportState] = useState<"idle" | "busy" | "saved" | "failed">("idle");
+  const save = async () => {
+    setExportState("busy");
+    try {
+      const result = await window.harness["agentLog:export"]({subjectId, sessionId});
+      setExportState(result.ok ? result.value === "saved" ? "saved" : "idle" : "failed");
+    } catch { setExportState("failed"); }
+  };
   const [position, setPosition] = useState<Position>(FIRST_PAGE);
   const [read, setRead] = useState<ReadState | null>(null);
   // A page navigation invalidates the previous view immediately, even before
@@ -266,6 +277,8 @@ function SessionAgentLog({ subjectId, sessionId, language }: AgentLogPanelProps)
           onClick={previous}>{t(words.previousPage)}</button>
         <button type="button" className="agent-log-next" disabled={nextCursor === null}
           onClick={() => { if (nextCursor !== null) navigate(nextCursor); }}>{t(words.nextPage)}</button>
+        <button type="button" className="agent-log-export" disabled={exportState === "busy"} onClick={() => void save()}>{t(words.export)}</button>
+        <span role="status">{exportState === "saved" ? t(words.saved) : exportState === "failed" ? t(words.exportError) : ""}</span>
         <span className="agent-log-page" aria-live="polite">{t(words.page)} {position.number}</span>
       </nav>
       {current?.error ? <p className="agent-log-error" role="status">{t(words.readError)}</p>

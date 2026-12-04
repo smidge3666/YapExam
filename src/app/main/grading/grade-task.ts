@@ -9,6 +9,7 @@ import { loadDefinitionHelpers } from "../durable.js";
 import { AnalysisManifestDoc, PageAnalysisDoc, type ManifestDoc } from "../analysis/analysis-docs.js";
 import { pageDocKey } from "../analysis/run-manifest.js";
 import { deriveAnalysis } from "../analysis/pairing.js";
+import { activeScheme } from "../analysis/manual-scheme.js";
 import { retagPage } from "../analysis/retag.js";
 import { AnalyzePageTask } from "../analysis/page-task.js";
 import { AnswerDoc, answerKey } from "../voice/answer-docs.js";
@@ -170,13 +171,14 @@ export class GradeService {
       if (page?.status === "committed" && page.runId === runId) pages.push(retagPage(JSON.parse(JSON.stringify(page)) as PageAnalysis, loaded.schema));
     }
     const selected = { question: manifest.pageKeys.filter(k => k.startsWith("q:")), scheme: manifest.pageKeys.filter(k => k.startsWith("s:")) };
-    const units = deriveAnalysis(runId, selected, pages).units.filter(u => u.fragments.length > 0);
+    const units = await Promise.all(deriveAnalysis(runId, selected, pages).units.filter(u => u.fragments.length > 0).map(u => activeScheme(u, manifest, this.#h, ctx, tx)));
     return { manifest: JSON.parse(JSON.stringify(manifest)) as ManifestDoc, pages, units, schemaId, loaded };
   }
   async #candidate(paper: Paper, unit: GradableUnit, answer: StoredAnswer): Promise<Candidate> {
     const links = linksFor(unit, paper.pages);
     const sourceDigest = hash({ question: paper.manifest.questionSha256, scheme: paper.manifest.schemeSha256,
       ranges: paper.manifest.pageRanges, selected: paper.manifest.pageKeys,
+      ...(unit.manualScheme ? { manualSchemeRevision: unit.manualScheme.revision } : {}),
       figures: links.map(l => ({ ...l, figure: paper.pages.find(p => p.pageKey === l.pageKey)?.figures.find(f => f.id === l.figureId) })) });
     const plan = await this.deps.host.grader.prepare({ subjectId: this.deps.ids.subjectId, schemaId: paper.schemaId, unit, answer }, links, sourceDigest, paper.loaded);
     return { plan, links, pageKeys: paper.pages.map(p => p.pageKey), identity: { runId: unit.runId, unitId: unit.unitId, answerRevision: answer.revision, gradingInputDigest: plan.digest } };

@@ -88,11 +88,13 @@ export async function eventually(probe, label, timeout = 10000) {
 }
 
 /** Bounded CDP commands; a SIGKILL rejects a pending renderer invoke instead of hanging. */
-export async function connectTestPage(port, electron) {
+export async function connectTestPage(port, electron, targetType = "page") {
   const target = await eventually(async () => {
     if (electron.exitCode !== null || electron.signalCode !== null) throw Error("Electron exited before CDP startup");
     try {
-      const targets = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(500) }).then(res => res.json());
+      const endpoint = targetType === "browser" ? "version" : "list";
+      const targets = await fetch(`http://127.0.0.1:${port}/json/${endpoint}`, { signal: AbortSignal.timeout(500) }).then(res => res.json());
+      if (targetType === "browser") return targets.webSocketDebuggerUrl ? targets : null;
       return targets.find(t => t.type === "page" && t.webSocketDebuggerUrl);
     } catch { return null; }
   }, "CDP page startup", 15000);

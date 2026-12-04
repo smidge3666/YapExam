@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, session as electronSession, type WebContents } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, session as electronSession, type WebContents } from "electron";
 import type { IpcChannel, IpcRequest, IpcResponse, InvokableChannel } from "@shared/ipc.js";
 import { INVOKABLE_CHANNELS } from "@shared/ipc.js";
 import type { AppNotification, AppError, Bootstrap, ProviderInput, ProviderProbe, RoleRoutingTable, SubjectSettings, CreateSessionInput, PdfSlot } from "@shared/types.js";
@@ -155,13 +155,13 @@ export function registerIpc(services: Services): SessionAnalysisService {
     ipcMain.handle(channel, async (event, request: unknown) => {
       const window = BrowserWindow.fromWebContents(event.sender);
       try {
-        const gradingSender = channel === "agentLog:read" || channel === "analysis:state" || channel.startsWith("grading:") || channel === "analysis:submitBitmap" &&
+        const gradingSender = channel.startsWith("agentLog:") || channel.startsWith("schemeRepair:") || channel === "analysis:state" || channel.startsWith("grading:") || channel === "analysis:submitBitmap" &&
           !!request && typeof request === "object" && "requestId" in request;
         if ((channel.startsWith("deepgram:") || gradingSender) && (!window || window.isDestroyed() || event.sender.isDestroyed() || event.senderFrame !== event.sender.mainFrame ||
             gradingSender && (!event.senderFrame || !services.trustedWindow(window, event.senderFrame.url)))) throw appError(E.INVALID,"Request denied.");
         const frame = event.senderFrame;
         const value = await fn(request as IpcRequest<C>, window);
-        if (channel === "agentLog:read" && (!window || window.isDestroyed() || event.sender.isDestroyed() || !frame || frame !== event.sender.mainFrame || !services.trustedWindow(window, frame.url)))
+        if ((channel.startsWith("agentLog:") || channel.startsWith("schemeRepair:")) && (!window || window.isDestroyed() || event.sender.isDestroyed() || !frame || frame !== event.sender.mainFrame || !services.trustedWindow(window, frame.url)))
           throw appError(E.INVALID,"Request denied.");
         return { ok: true, value };
       } catch (error) {
@@ -172,6 +172,17 @@ export function registerIpc(services: Services): SessionAnalysisService {
     });
   };
 
+  handle("agentLog:export", async (request, window) => {
+    if (!window) throw appError(E.INVALID, "Request denied.");
+    const sender = window.webContents, frame = sender.mainFrame;
+    return analysis.exportAgentLog(request, sender.id, async () => {
+      const result = await dialog.showSaveDialog(window, { defaultPath: "agent-log.json", filters: [{name:"JSON", extensions:["json"]}] });
+      return result.canceled ? null : result.filePath;
+    }, () => {
+      if (window.isDestroyed() || sender.isDestroyed() || frame !== sender.mainFrame || !services.trustedWindow(window, frame.url))
+        throw appError(E.INVALID, "Request denied.");
+    });
+  });
   const gradingRequest = (request: import("@shared/voice.js").AnswerRun) => {
     if (!request || typeof request.runId !== "string" || !request.runId || request.runId.length > 128) throw new GradeFault(E.GRADE_STALE);
     return analysis.grading(assertId(request.subjectId, "subjectId"), assertId(request.sessionId, "sessionId"));
@@ -484,6 +495,14 @@ function isAppError(value: unknown): value is AppError {
 }
 
 function toAppError(channel: IpcChannel, error: unknown): AppError {
+  if (channel.startsWith("schemeRepair:")) {
+    log.warn("schemeRepair.ipc", "Manual scheme repair request failed", { operation: channel, code: isAppError(error) ? error.code : E.INTERNAL });
+    return isAppError(error) ? error : appError(E.INTERNAL, "Could not complete the marking scheme repair. The previous scheme is unchanged.", { retryable: true });
+  }
+  if (channel === "agentLog:export") {
+    log.warn("agentLog.ipc", "Agent log export failed", { code: E.INVALID });
+    return appError(E.INVALID, "Could not export the current paper’s log. Choose a JSON file outside app storage.");
+  }
   if (channel === "agentLog:read") {
     log.warn("agentLog.ipc", "Agent log read rejected", { code: E.INVALID });
     return appError(E.INVALID, "Agent log unavailable. Refresh the current paper.");

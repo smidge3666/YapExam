@@ -13,9 +13,10 @@ import { pdfSlotReaders } from "../pdf/slot-readers.js";
 import { APP_STRINGS, currentAppLanguage, GRADING_STRINGS, VOICE_STRINGS } from "../i18n.js";
 import { overlayBoxLabel, overlayDriftTooltip } from "./session-status.js";
 import { currentPdfViewerLanguage, PDF_VIEWER_STRINGS } from "./pdf-viewer-strings.js";
+import { useSchemeSelection, type SchemeSelectionProps, schemeStrings } from "./scheme-selection.js";
 import "./pdf-viewer.css";
 
-export interface PdfViewerHandle {}
+export interface PdfViewerHandle { scrollToPage(page: number): void; }
 
 /**
  * Overlay input for one viewer (Gate 4).
@@ -36,6 +37,7 @@ export interface ViewerOverlayInput {
   /** Called when a box is selected; Phase 3 scope is select/highlight only. */
   readonly onSelect?: (unitId: string) => void;
   readonly selectedUnitId?: string | null;
+  readonly onSchemeRepair?: (unitId: string) => void;
 }
 
 interface PdfViewerProps {
@@ -53,13 +55,17 @@ interface PdfViewerProps {
    * (spec §8 v3.7). Falls back to an inline toolbar when absent.
    */
   readonly endActions?: React.ReactNode;
+  readonly schemeSelection?: SchemeSelectionProps;
+  readonly targetPage?: number;
+  readonly navigationRevision?: number;
 }
 
 /** One generic, instance-scoped PDF viewer. Question and scheme never share controller state. */
-export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function PdfViewer({ documentKey, url, label, session, onError, actions, overlay, endActions }, ref) {
+export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function PdfViewer({ documentKey, url, label, session, onError, actions, overlay, endActions, schemeSelection, targetPage, navigationRevision }, ref) {
   const hostRef = useRef<HTMLDivElement>(null);
   const controllerRef = useRef<PdfViewerController | null>(null);
   const onSelectRef = useRef<ViewerOverlayInput["onSelect"]>(undefined);
+  const onSchemeRepairRef = useRef<ViewerOverlayInput["onSchemeRepair"]>(undefined);
   const [feedback, setFeedback] = useState<FeedbackTarget | null>(null);
   const [pages, setPages] = useState<readonly PageGeometry[]>([]);
   const [scale, setScale] = useState(1);
@@ -70,7 +76,11 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   const [cancellationCount, setCancellationCount] = useState(0);
   const S = PDF_VIEWER_STRINGS[currentPdfViewerLanguage()];
 
-  useImperativeHandle(ref, () => ({}), []);
+  useImperativeHandle(ref, () => ({ scrollToPage: page => controllerRef.current?.scrollToPage(page) }), []);
+  useSchemeSelection(hostRef, schemeSelection, pages);
+  useLayoutEffect(() => {
+    if (targetPage && pages.length) controllerRef.current?.scrollToPage(targetPage);
+  }, [targetPage, navigationRevision, pages]);
 
   useLayoutEffect(() => {
     const host = hostRef.current;
@@ -84,6 +94,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
       // call or write an answer.
       onFeedback: setFeedback,
       onOverlaySelect: (unitId) => onSelectRef.current?.(unitId),
+      onSchemeRepair: (unitId) => onSchemeRepairRef.current?.(unitId),
       onError: (kind, message, page) => {
         if (kind === "cancelled") setCancellationCount(Number(message.match(/^(\d+)/)?.[1] ?? 0));
         else if (page) setErrors((previous) => ({ ...previous, [page]: message }));
@@ -104,13 +115,14 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   }, [documentKey, url, session.id, onError]);
 
   const strings = APP_STRINGS[currentAppLanguage()];
-  const { units, gradeRows, savedAnswer, runId, status, onSelect, selectedUnitId } = overlay ?? {};
+  const { units, gradeRows, savedAnswer, runId, status, onSelect, selectedUnitId, onSchemeRepair } = overlay ?? {};
   const currentSaved = savedAnswer && savedAnswer.address.subjectId === session.subjectId && savedAnswer.address.sessionId === session.id &&
     savedAnswer.address.runId === runId && savedAnswer.address.unitId === selectedUnitId ? savedAnswer : null;
   const voice = VOICE_STRINGS[currentAppLanguage()];
   useLayoutEffect(() => {
     onSelectRef.current = onSelect;
-  }, [onSelect]);
+    onSchemeRepairRef.current = onSchemeRepair;
+  }, [onSelect, onSchemeRepair]);
 
   /**
    * Push the overlay for every mounted page whenever the evidence, status or run changes.
@@ -145,10 +157,12 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
         savedRevision: currentSaved?.address.unitId === box.unitId ? currentSaved.revision : undefined,
         savedLabel: currentSaved?.address.unitId === box.unitId ? `${voice.unit(box.unitId)}: ${voice.saved}` : undefined,
         savedButtonText: currentSaved?.address.unitId === box.unitId ? voice.savedShort : undefined,
+        schemeMenuLabel: onSchemeRepair ? schemeStrings(currentAppLanguage()).menu(box.unitId) : undefined,
+        schemeRepairLabel: onSchemeRepair ? schemeStrings(currentAppLanguage()).open : undefined,
       }));
       controller.setOverlay(page.pageNumber, viewBoxes);
     }
-  }, [documentKey, url, session.id, onError, units, gradeRows, strings, runId, status, pages, currentSaved, voice]);
+  }, [documentKey, url, session.id, onError, units, gradeRows, strings, runId, status, pages, currentSaved, voice, onSchemeRepair]);
 
   useLayoutEffect(() => {
     controllerRef.current?.setSelectedUnit(selectedUnitId ?? null);

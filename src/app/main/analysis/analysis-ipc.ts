@@ -75,6 +75,9 @@ type AnalysisChannels = Pick<
     | "analysis:page"
     | "analysis:unit"
     | "analysis:units"
+    | "schemeRepair:read"
+    | "schemeRepair:apply"
+    | "schemeRepair:restore"
     | "analysis:estimate"
     | "analysis:submitBitmap"
     | "analysis:closeHarness"
@@ -236,6 +239,32 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
   handle("agentLog:read", async (request, window) => {
     if (!window || window.isDestroyed()) throw appError(E.INVALID, "Request denied.");
     return sessionService.readAgentLog(request, window.webContents.id);
+  });
+  handle("schemeRepair:read", async (request, window) => {
+    if (!window || window.isDestroyed()) throw appError(E.INVALID, "Request denied.");
+    return sessionService.readSchemeRepair(request, window.webContents.id, async (unit, signal) => {
+      const { createPageModelCaller } = await import("./page-model-caller.js");
+      const prompt = await loadPagePrompt(paths, resourcesDir, "vision");
+      const resolved = await resolveVisionTarget(request.subjectId);
+      const images = request.pieces.map(piece => ({ bytes: new Uint8Array(piece.bytes), mimeType: "image/png", pixelWidth: piece.pixelWidth, pixelHeight: piece.pixelHeight }));
+      signal.throwIfAborted();
+      log.info("schemeRepair.read", "Manual scheme Vision read", { subjectId: request.subjectId, sessionId: request.sessionId, runId: request.runId, imageCount: images.length });
+      const result = await createPageModelCaller(resolveApiKey).call(resolved.target, {
+        promptText: prompt.text, image: images[0]!, slot: "scheme", pageNumber: request.pieces[0]!.pageNumber,
+        manualScheme: { unitId: unit.unitId, questionText: unit.questionText, pages: request.pieces.map(p => p.pageNumber), images },
+        signal, timeoutMs: ANALYSIS_CONFIG.timeoutMs, slowWarnMs: ANALYSIS_CONFIG.slowEndpointWarnMs,
+      });
+      if (signal.aborted || result.stopReason !== "stop" || result.timedOut || (result.status !== null && result.status >= 400)) throw appError(E.PROVIDER_ERROR, "Vision could not read the selected area. The current scheme is unchanged.");
+      return result.text;
+    });
+  });
+  handle("schemeRepair:apply", async (request, window) => {
+    if (!window || window.isDestroyed()) throw appError(E.INVALID, "Request denied.");
+    await sessionService.changeSchemeRepair(request, window.webContents.id, false);
+  });
+  handle("schemeRepair:restore", async (request, window) => {
+    if (!window || window.isDestroyed()) throw appError(E.INVALID, "Request denied.");
+    await sessionService.changeSchemeRepair(request, window.webContents.id, true);
   });
   handle("analysis:state", async ({ subjectId, sessionId, background }, window) => {
     const completeVisit = background !== true && window ? sessionService.beginAgentLogVisit(subjectId, sessionId, window.webContents.id) : undefined;

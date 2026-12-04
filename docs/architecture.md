@@ -1,6 +1,6 @@
-# Desktop architecture — through Phase 4d offline
+# Desktop architecture — completed base version
 
-Phase 1 built the Electron shell, local explorer and provider configuration; Phase 2 added the PDF viewer; Phase 3 shipped Unified Vision analysis. The [master spec](../master-spec.md) is authoritative. See the [Phase 3 contract](phase3.md#phase-3-runtime-contract) for interfaces and [Phase 1 recovery](phase1.md#pi-durable-recovery) and [Phase 2 viewer validation](phase2.md#pdf-viewer-regression-baseline) for reproduction and upgrade checks.
+The base application provides a local Electron workspace, provider configuration, dual PDF viewers, Unified Vision analysis, answer capture and saved-answer grading. The owner declared the base complete on 2026-12-04; further changes are independently scoped. The [master spec](../master-spec.md) is authoritative. See the [Phase 3 contract](phase3.md#phase-3-runtime-contract) for interfaces and [Phase 1 recovery](phase1.md#pi-durable-recovery) and [Phase 2 viewer validation](phase2.md#pdf-viewer-regression-baseline) for reproduction and upgrade checks.
 
 ## Process boundary
 
@@ -44,6 +44,8 @@ Both slots use the same path. A separate renderer-side PDF.js reader rasterizes 
 
 Pairing comes from committed evidence, never filenames. Incomplete coverage (including an empty slot) is `unknown`; complete coverage is `suspicious` if any unit drifts and otherwise `paired`. The analysis manifest is authoritative, and `session.json` carries a summary mirror. See contract §§3, 10, 12 and 16.
 
+Manual answer-scheme repair is opened from a question's actions menu. The scheme viewer keeps a continuous selection as normalized per-page rectangles; a separate PDF.js reader produces local previews of the selected pieces. Only explicit Read sends the ordered images in one Vision request, using the configured Vision role and its prompt. Main validates the foreground visit, run, source hashes, current unit, selected range and aggregate image budget. A reviewed, editable preview is applied using a one-use token bound to the source and target evidence. The correction lives in a separate run/unit-scoped SQLite document, leaving the committed page evidence and pairing report intact. Both the unit reader and grader project this same active correction; a manual revision participates in grade identity. Restore removes the correction, and a previous grade can become current again only if its original grading inputs still match. Neither Apply nor Restore starts grading. See the [repair plan](manual-scheme-repair-plan.md).
+
 ## Providers, schemas and shell
 
 Settings → Providers also exposes a dedicated write-only Deepgram input. Save clears it before IPC. Only explicit Test uses the fixed auth endpoint; opening the tab never makes a network request. Weak Linux basic_text storage is allowed with a warning; encryption unavailable is not a plaintext fallback. Phase 4b uses the selected profile and encrypted credential only in main. Bootstrap does not expose data or schema directory paths.
@@ -59,16 +61,29 @@ default is greyscale, and the `Neutral`/`Sage`/`Clay` presets keep the geometry 
 
 Providers and models have no hardcoded defaults. Main discovers OpenAI-compatible models via `/models` (15 s timeout, no redirects); manual IDs can be configured without discovery. Treat missing metadata as unknown and do not log raw provider bodies. Provider summaries expose `hasKey`, not stored secrets. A blank update (`apiKey: null`) keeps the existing key. Electron's async `safeStorage` is used; Linux `basic_text` is flagged as weak. Model and thinking settings are separate; runtime routing uses the **subject override → global assignment → unassigned** rule. **Use global** clears the override. For Vision, warn if discovery reports no image input; unknown capability is allowed. **Three roles only** (`vision`, `grader`, `formatter`): the `checker` role and the dual-model cross-checking architecture were removed at spec v4.18 (owner decision [`phase3.md`](phase3.md#phase-3-owner-decisions) §32), and a stale `checker` entry in an older `settings.json` or subject file is dropped on load rather than reported. See spec §20 for current routing and thinking details.
 
-Schemas are Markdown with YAML frontmatter and a prose body. User files under `userData/schemas/` take precedence over bundled `resources/schemas/`. Phase 1 merely listed names; Phase 3 parses the analysis fields and matches heading patterns line by line, without hardcoded sections. Schema errors block Analyze, not local CRUD. For the implemented subset and re-tagging, see [contract §15](phase3.md#15-markdown-prompts-and-schemas); for the future full rubric format, see [spec §16](../master-spec.md#16-grading-schemas--fully-modular).
+Schemas are Markdown with YAML frontmatter and a prose body. User files under `userData/schemas/` take precedence over bundled `resources/schemas/`. Phase 1 merely listed names; Phase 3 parses the analysis fields and matches heading patterns line by line, without hardcoded sections. Schema errors block Analyze, not local CRUD. For the implemented subset and re-tagging, see [contract §15](phase3.md#15-markdown-prompts-and-schemas); for the current rubric format, see [spec §16](../master-spec.md#16-grading-schemas--fully-modular).
 
 ### Schema files: read, edit, save
 
-The Settings → Schemas tab is a file list, not a form. It lists every `*.md` directly inside the
-two schema directories (never a subdirectory, never a non-`.md` file) and shows, per row, the file
-name, the `display_name` from its frontmatter, and whether it is **bundled** or **yours**. `Show
-text` / `Hide text` expands an inline editor over the raw file. It is the Learn Harness
-prompt-segment pattern: one editor open at a time, `Save` enabled only when the draft differs from
-the copy on disk, a quiet inline confirmation next to the action, no file paths in the status.
+Settings → Schemas lists every direct `*.md` in the two schema directories by
+display name, filename and source. Select a file to see the supported settings
+above its Markdown instructions in flat, unboxed groups. Allowed languages use a multi-select dropdown; normalization uses a single-select dropdown. Language choices come from the selected schema (new tags can be entered through Edit source). Medium IDs are shown directly. The pencil activates the same notebook editor:
+CodeMirror 6 formats headings, lists, emphasis and code in place, revealing
+source markers on the active line. The Markdown remains inert source; there is
+no HTML renderer, remote media loading or Markdown serialization.
+
+[`schema-draft.ts`](../src/app/renderer/ui/schema-draft.ts) uses YAML source ranges
+and reparses each edited value to verify its intended semantics, preserving the
+rest of the original file including comments and delimiters. Structured controls
+cover existing section and language records and keyword matching. Alternative separators remain a source-level policy, explained in the bundled Markdown bodies.
+Unsupported YAML falls back to the full-source textarea; **Edit source** is
+also available for adding or removing records and other structural changes.
+
+One draft holds both settings and body. Save and Cancel sit below the notebook in normal page flow. Save commits the whole file through
+the existing main-side validator and atomic writer. Cancel restores the last
+saved bytes. Navigation and the in-app close button ask before discarding a
+dirty draft; failed saves retain it. See the [schema editor implementation
+record](schema-editor-plan.md).
 
 - `schema:list` returns `SchemaRef[]` (**read from disk, not from the bootstrap snapshot**, so a save
   shows up immediately). `schema:read` returns the file's exact text. `schema:write` creates or
@@ -125,3 +140,24 @@ Main streams `question://id-<subjectId>/<sessionId>?slot=question|scheme` with H
 [`pdf-viewer-config.ts`](../src/app/renderer/pdf-viewer-config.ts) is the source for tunables, including a 700 px prefetch margin, 180 px release hysteresis, eight live canvases, 32 million aggregate canvas pixels, two concurrent renders and 75–200% zoom. A page is **released** only after it leaves prefetch plus hysteresis, not when it exits the viewport. The page stack fills and centers within its pane. Zoom snaps the page and overlay geometry together at the current reading position; bounded, already-painted canvases scale immediately and are replaced when sharper renders finish. Viewer margin is a separate preference (0–300 px, default 48 px). See the [viewer baseline](phase2.md#pdf-viewer-regression-baseline) for measurements and open limitations.
 
 The subject page shows sessions at full width by default. Its header gear reveals the schema and medium settings; the sidebar subject gear and schema-error shortcut also reveal them. Collapsing the settings preserves unsaved edits on the same subject.
+
+
+## Grading, review and troubleshooting
+
+Grading is initiated explicitly against saved answer revisions. Main owns the
+single structured grader call, validates the returned evidence against the
+printed scheme and schema, and persists the result. Opening a session does
+not dispatch grading. Continue skips committed grades, and an uncertain
+dispatched attempt requires explicit Retry. See master spec §§13–14 and the
+[grading evidence](phase5-plan.md).
+
+The question overlay displays current saved marks and supports independent
+border/fill colors and opacity. The selected question exposes separate grade
+feedback and saved-answer disclosures; stale revisions do not present current
+grades. The composer edits answers independently of review.
+
+The Agent log uses a bounded, allowlisted main-process projection and a
+session-scoped JSON export through a main-owned save dialog. The
+[hardening evidence](phase8-plan.md) records witnessed process-crash recovery,
+export/privacy checks and 40-page viewer teardown, with the actual measurement
+limits. This is a record of tested behavior, not a new roadmap.

@@ -13,6 +13,8 @@ export interface PageCallInput {
     readonly pixelWidth: number;
     readonly pixelHeight: number;
   };
+  /** Explicit manual repair only; ordinary analysis keeps its single-image payload. */
+  readonly manualScheme?: { unitId: string; questionText: string; pages: readonly number[]; images: readonly PageCallInput["image"][] };
   /** Which slot this page belongs to — used for prompt framing only, never for lookup. */
   readonly previousOpenUnitId?: string | null;
   readonly previousSectionHeading?: string | null;
@@ -178,18 +180,18 @@ export function createPageModelCaller(resolveKey: ApiKeyResolver): PageModelCall
                 content: [
                   {
                     type: "text",
-                    text: JSON.stringify({
+                    text: JSON.stringify(input.manualScheme ? { slot: "scheme", mode: "manual_scheme_repair", unitId: input.manualScheme.unitId, questionText: input.manualScheme.questionText, pageNumbers: input.manualScheme.pages } : {
                       slot: input.slot,
                       pageNumber: input.pageNumber,
                       previousOpenUnitId: input.previousOpenUnitId ?? null,
                       previousSectionHeading: input.previousSectionHeading ?? null,
                     }),
                   },
-                  {
+                  ...(input.manualScheme?.images ?? [input.image]).map(image => ({
                     type: "image" as const,
-                    data: Buffer.from(input.image.bytes).toString("base64"),
-                    mimeType: input.image.mimeType,
-                  },
+                    data: Buffer.from(image.bytes).toString("base64"),
+                    mimeType: image.mimeType,
+                  })),
                 ],
                 timestamp: Date.now(),
               },

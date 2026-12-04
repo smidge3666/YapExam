@@ -1,0 +1,408 @@
+// Built Electron acceptance for manual scheme repair; run on an isolated display.
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { inflateSync } from "node:zlib";
+import { seedVoicePaper } from "./smoke.mjs";
+import { connectTestPage, eventually, freePort, openSessionByName, withTestElectron } from "./test-electron.mjs";
+
+const run = { subjectId: "5".repeat(32), sessionId: "a".repeat(32), runId: "offline-scheme" };
+const name = "Offline scheme repair";
+const ids = ["3(a)", "3(b)", "3(c)"];
+const questions = ["Name the gas released.", "Name the pigment.", "Name two requirements."];
+const answers = ["oxygen", "chlorophyll", "water and light"];
+const criterion = (text, id = "P1") => ({ id, text: "<b>" + text + "</b>", marks: 1 });
+const content = (criteria, max = criteria.length) => ({ criteria, schemeMaxMarks: max, selectionInstruction: null, scoringRule: "sum_all" });
+const automatic = [content([criterion("oxygen")]), content([criterion("carbon dioxide")])];
+const repaired = content([criterion("chlorophyll")]);
+const across = content([criterion("water"), criterion("light", "P2")]);
+const address = unitId => ({ ...run, unitId });
+const source = { subjectId: run.subjectId, sessionId: run.sessionId };
+const checks = [];
+function check(label, result = true) {
+  assert.ok(result, label);
+  checks.push(label);
+  console.log("PASS  " + label);
+}
+
+// The first pixel of the first PNG row has no predictor neighbours, so its
+// channels are unchanged by any PNG filter. PDF fixture fills identify pages.
+function pageColor(url) {
+  const png = Buffer.from(url.split(",")[1], "base64");
+  assert.equal(png.subarray(1, 4).toString(), "PNG");
+  assert.equal(png[24], 8, "8-bit PNG");
+  assert.ok([2, 6].includes(png[25]), "RGB or RGBA PNG");
+  const chunks = [];
+  for (let offset = 8; offset < png.length;) {
+    const length = png.readUInt32BE(offset);
+    if (png.subarray(offset + 4, offset + 8).toString() === "IDAT") chunks.push(png.subarray(offset + 8, offset + 8 + length));
+    offset += length + 12;
+  }
+  const [r, , b] = inflateSync(Buffer.concat(chunks)).subarray(1, 4);
+  return r > b + 20 ? "red" : b > r + 20 ? "blue" : "unknown";
+}
+
+// Deliberately use differently coloured pages. The captured PNGs can then be
+// distinguished from each other by decoding their pixel rows, independent of
+// rendered size, crop or compression.
+function pdf(pages) {
+  const quote = text => text.replaceAll("\\", "\\\\").replaceAll("(", "\\(").replaceAll(")", "\\)");
+  const objects = ["<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Count " + pages.length + " /Kids [" + pages.map((_, i) => (4 + i * 2) + " 0 R").join(" ") + "] >>",
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"];
+  for (const [i, p] of pages.entries()) {
+    const stream = p.color + " rg 0 0 595 842 re f 0 0 0 rg BT /F1 16 Tf " +
+      p.lines.map(([y, line]) => "1 0 0 1 45 " + y + " Tm (" + quote(line) + ") Tj").join(" ") + " ET";
+    objects.push("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents " + (5 + i * 2) + " 0 R >>",
+      "<< /Length " + Buffer.byteLength(stream) + " >>\nstream\n" + stream + "\nendstream");
+  }
+  let result = "%PDF-1.4\n";
+  const offsets = objects.map((object, i) => {
+    const offset = Buffer.byteLength(result);
+    result += (i + 1) + " 0 obj\n" + object + "\nendobj\n";
+    return offset;
+  });
+  return Buffer.from(result + "xref\n0 " + (objects.length + 1) + "\n0000000000 65535 f \n" +
+    offsets.map(o => String(o).padStart(10, "0") + " 00000 n \n").join("") +
+    "trailer\n<< /Size " + (objects.length + 1) + " /Root 1 0 R >>\nstartxref\n" + Buffer.byteLength(result) + "\n%%EOF\n");
+}
+
+async function seed(profile) {
+  const question = pdf([{ color: "1 1 1", lines: ids.map((id, i) => [690 - i * 128, id + " " + questions[i]]) }]);
+  const scheme = pdf([
+    { color: "1 .8 .8", lines: [[690, "3(a) oxygen"], [560, "3(b) chlorophyll"], [60, "3(c) water"]] },
+    { color: ".8 .8 1", lines: [[780, "3(c) light"], [750, "Total 2 marks"]] },
+  ]);
+  const base = unitId => ({ unitId, isContinuation: false, questionText: null, box: null, questionMarks: null,
+    schemeMaxMarks: null, trailingParentTotal: null, scoringRule: "unknown", selectionInstruction: null, criteria: [], figureRefs: [] });
+  const page = (slot, units) => ({ pageKind: slot, sectionHeading: "Section B", sectionTag: "B", figures: [], units });
+  const dir = await seedVoicePaper(profile, address(ids[0]), question, name, true, { schemeBytes: scheme, fixturePages: {
+    "q:01": page("question", ids.map((id, i) => ({ ...base(id), questionText: questions[i], questionMarks: i === 2 ? 2 : 1, box: [.06, .15 + i * .152, .86, .12] }))),
+    "s:01": page("scheme", ids.slice(0, 2).map((id, i) => ({ ...base(id), ...automatic[i] }))),
+    "s:02": page("scheme", []),
+  } });
+  await writeFile(join(profile, "subjects", run.subjectId, "subject.json"), JSON.stringify({
+    version: 1, id: run.subjectId, name: "Offline repair", createdAt: new Date().toISOString(), sessionCount: 1,
+    settings: { medium: "DLP", schemaId: "spm-science", roleOverrides: {}, customModels: [] },
+  }));
+  return dir;
+}
+
+async function withProvider(test) {
+  const loop = { reads: [], grades: [], errors: [], other: [], discovery: 0, next: null, fail: false };
+  const server = createServer(async (req, res) => {
+    try {
+      if (req.url === "/v1/models" && req.method === "GET") {
+        loop.discovery++;
+        return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: [
+          { id: "offline-vision", context_length: 128000, input_modalities: ["text", "image"] }, { id: "offline-grader", context_length: 128000, input_modalities: ["text"] },
+        ] }));
+      }
+      if (req.url !== "/v1/chat/completions") { loop.other.push(req.url); return res.writeHead(404).end(); }
+      let raw = "";
+      for await (const chunk of req) raw += chunk;
+      const request = JSON.parse(raw);
+      const user = request.messages.find(m => m.role === "user").content;
+      let reply;
+      assert.equal(req.headers.authorization, "Bearer offline-scheme-fixture");
+      if (request.model === "offline-vision") {
+        const images = user.filter(part => part.type === "image_url").map(part => part.image_url.url);
+        loop.reads.push({ images, text: user.filter(part => part.type === "text").map(part => part.text).join("\n") });
+        assert.ok(images.length > 0);
+        assert.ok(images.every(url => url.startsWith("data:image/png;base64,")));
+        const metadata = JSON.parse(loop.reads.at(-1).text);
+        assert.equal(metadata.mode, "manual_scheme_repair");
+        assert.equal(metadata.slot, "scheme");
+        assert.equal(metadata.questionText, questions[ids.indexOf(metadata.unitId)]);
+        assert.deepEqual(metadata.pageNumbers, images.map((_, i) => i + 1));
+        assert.deepEqual(images.map(pageColor), images.length === 2 ? ["red", "blue"] : ["red"]);
+        if (loop.fail) {
+          loop.fail = false;
+          return res.writeHead(503, { "content-type": "application/json" }).end(JSON.stringify({ error: { message: "Fixture read failure" } }));
+        }
+        assert.ok(loop.next, "no unexpected Vision call");
+        assert.equal(metadata.unitId, loop.next.unitId, "Vision target matches selected question");
+        reply = loop.next;
+        loop.next = null;
+      } else {
+        assert.equal(request.model, "offline-grader");
+        const input = JSON.parse(user);
+        const i = questions.indexOf(input.question);
+        assert.ok(i >= 0);
+        assert.equal(input.finalText, answers[i]);
+        loop.grades.push({ unitId: ids[i], criteria: input.criteria });
+        const criteria = input.criteria.map(c => {
+          const anchors = c.options.flatMap(o => o.anchors);
+          // Fixture criteria always contain exactly one marked anchor.
+          assert.equal(anchors.length, 1);
+          const span = ["oxygen", "chlorophyll", "water", "light"].find(word =>
+            JSON.stringify(anchors[0]).includes(word) && input.finalText.includes(word)) ?? null;
+          return { id: c.id, points: span ? 1 : 0, evidence: span, keywords: [{ id: anchors[0].id, span }] };
+        });
+        reply = { criteria, sectionPolicy: { sectionTag: "B", lengthLimit: "none" }, lengthDeduction: 0,
+          awardedMarks: criteria.reduce((n, c) => n + c.points, 0), confidence: .8 };
+      }
+      const prefix = { id: "repair-offline", object: "chat.completion.chunk", created: 1, model: request.model };
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write("data: " + JSON.stringify({ ...prefix, choices: [{ index: 0, delta: { role: "assistant", content: JSON.stringify(reply) }, finish_reason: null }] }) + "\n\n");
+      res.write("data: " + JSON.stringify({ ...prefix, choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 80, completion_tokens: 20 } }) + "\n\n");
+      res.end("data: [DONE]\n\n");
+    } catch (error) {
+      loop.errors.push(error.message);
+      if (!res.headersSent) res.writeHead(500).end();
+      else res.destroy();
+    }
+  });
+  await new Promise((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
+  loop.port = server.address().port;
+  try { await test(loop); }
+  finally { await new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }); }
+}
+
+async function main(profile, launch, stop, loop) {
+  await seed(profile);
+  const entry = join(dirname(profile), "repair-main.mjs");
+  await writeFile(entry, [
+    "import { app, session } from 'electron';",
+    "app.commandLine.appendSwitch('disable-background-networking');",
+    "app.commandLine.appendSwitch('no-proxy-server');",
+    "app.commandLine.appendSwitch('host-resolver-rules', 'MAP * ~NOTFOUND, EXCLUDE 127.0.0.1');",
+    "const nativeFetch = fetch;",
+    "globalThis.fetch = (input, init) => {",
+    " const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url);",
+    " if (url.origin !== 'http://127.0.0.1:" + loop.port + "') throw Error('Blocked non-fixture network route');",
+    " return nativeFetch(input, { ...init, redirect: 'error' });",
+    "};",
+    "globalThis.WebSocket = new Proxy(WebSocket, { construct() { throw Error('Blocked STT route'); } });",
+    "void app.whenReady().then(() => session.defaultSession.webRequest.onBeforeRequest(({ url }, callback) => callback({ cancel: /^(https?|wss?):/.test(url) })));",
+    "await import(" + JSON.stringify(new URL("../out/main/index.mjs", import.meta.url).href) + ");",
+  ].join("\n"));
+  let electron, page;
+  const runtimeErrors = [];
+  const ev = expression => page.evaluate(expression);
+  const poll = (expression, label) => eventually(() => ev("Boolean(" + expression + ")"), label, 15000);
+  const value = async (channel, args) => {
+    const result = await ev("window.harness[" + JSON.stringify(channel) + "](" + JSON.stringify(args) + ")");
+    assert.ok(result?.ok, channel + ": " + (result?.error?.code ?? "missing result"));
+    return result.value;
+  };
+  const unit = unitId => value("analysis:unit", { ...source, unitId });
+  const state = () => value("grading:state", run);
+  const answer = unitId => value("answer:get", address(unitId)).then(v => v.answer);
+  const row = async id => (await state()).rows.find(r => r.unitId === id);
+  const counts = () => [loop.reads.length, loop.grades.length];
+  const quiet = async (before, label) => { await sleep(400); assert.deepEqual(counts(), before); check(label); };
+  const button = (label, scope = "body") => eventually(() => ev("(() => {const b=[...document.querySelectorAll(" +
+    JSON.stringify(scope + " button") + ")].find(b=>!b.disabled && !b.hidden && b.getClientRects().length && (b.textContent.trim()===" +
+    JSON.stringify(label) + " || b.getAttribute('aria-label')===" + JSON.stringify(label) + " || b.title===" + JSON.stringify(label) +
+    "));if(!b)return false;b.click();return true})()"), "click " + label);
+  const boot = async () => {
+    const port = await freePort();
+    electron = launch(port, ["ignore", "ignore", "pipe"], entry, ["--password-store=basic"]);
+    let startup = "";
+    electron.stderr.on("data", data => startup = (startup + data).slice(-2000));
+    try { page = await connectTestPage(port, electron); }
+    catch (error) { throw Error(error.message + "\n" + startup); }
+    page.listeners.add(msg => { if (msg.method === "Runtime.exceptionThrown") runtimeErrors.push(msg.params.exceptionDetails.text); });
+    await page.send("Runtime.enable");
+    await page.send("Page.bringToFront");
+    await poll("window.harness && document.querySelector('button[title=Settings]')", "shell");
+  };
+  const open = async () => {
+    await ev("document.querySelector('button[title=\"Show sidebar\"]')?.click()");
+    assert.ok((await ev(openSessionByName(name))).clicked);
+    await poll("document.querySelectorAll('.pdf-overlay-box').length === 3", "fixture question overlays");
+  };
+  const close = async () => {
+    await button("Close", ".page-bar");
+    await poll("!document.querySelector('.question-paper-page')", "closed paper");
+  };
+  const select = async id => {
+    await ev("document.querySelector(" + JSON.stringify('.pdf-overlay-box[data-unit-id="' + id + '"]') + ").click()");
+    await poll("document.querySelector('.answer-panel')?.getAttribute('aria-label').includes(" + JSON.stringify(id) + ")", "select " + id);
+  };
+  const type = async (selector, text) => {
+    await ev("(() => {const el=document.querySelector(" + JSON.stringify(selector) + ");el.focus();el.select()})()");
+    await page.send("Input.insertText", { text });
+    await poll("document.querySelector(" + JSON.stringify(selector) + ").value===" + JSON.stringify(text), "typed " + selector);
+  };
+  const enter = async id => {
+    await select(id);
+    await button("Question " + id + " actions");
+    await button("View / fix answer scheme");
+    await poll("document.querySelectorAll('.pdf-scroll').length === 2", "scheme pane open");
+  };
+  const schemeScroll = "document.querySelectorAll('.pdf-scroll')[1]";
+  const questionScroll = "document.querySelectorAll('.pdf-scroll')[0]";
+  const drag = async multi => {
+    await button("Select area");
+    await poll(schemeScroll + "?.querySelectorAll('.pdf-page').length === 2 && " + schemeScroll + ".classList.contains('scheme-selecting')", "scheme page geometry and selection ready");
+    const first = await ev("(() => {const s=" + schemeScroll + ";const p=s.querySelector('.pdf-page[data-page=\"1\"]');s.scrollTop=" +
+      (multi ? "p.offsetTop+p.offsetHeight-s.clientHeight+30" : "0") +
+      ";return true})()");
+    assert.ok(first);
+    const start = await eventually(() => ev("(() => {const s=" + schemeScroll +
+      ";const r=s.getBoundingClientRect();const p=s.querySelector('.pdf-page[data-page=\"1\"]').getBoundingClientRect();const x=Math.max(p.left+10,r.left+10), y=" +
+      (multi ? "Math.min(p.bottom-40,r.bottom-70)" : "Math.max(p.top+30,r.top+30)") +
+      ";return y>r.top && y<r.bottom ? {x,y,edge:r.bottom-6,top:s.scrollTop}:null})()"), "drag start visible");
+    const q = await ev(questionScroll + ".scrollTop");
+    await page.send("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", buttons: 1, clickCount: 1, x: start.x, y: start.y });
+    if (multi) {
+      await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", button: "left", buttons: 1, x: start.x + 100, y: start.edge });
+      await eventually(() => ev("(() => {const s=" + schemeScroll + ";const r=s.getBoundingClientRect();const p=s.querySelector('.pdf-page[data-page=\"2\"]').getBoundingClientRect();return p.top<(r.top+r.bottom)/2-65 && s.scrollTop>" + start.top + "})()"), "held edge scroll reaches page 2", 15000);
+    }
+    const end = await ev("(() => {const s=" + schemeScroll + ";const r=s.getBoundingClientRect();const p=s.querySelector('.pdf-page[data-page=\"" +
+      (multi ? 2 : 1) + "\"]').getBoundingClientRect();return {x:Math.min(p.right-10,r.right-10),y:(r.top+r.bottom)/2}})()");
+    await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", button: "left", buttons: 1, ...end });
+    // CDP mouse movement can arrive just after a scheduled animation frame.
+    await sleep(100);
+    const afterMove = await ev(schemeScroll + ".scrollTop");
+    await sleep(250);
+    const settledScroll = await ev(schemeScroll + ".scrollTop");
+    assert.ok(Math.abs(settledScroll - afterMove) <= 1, "moving away from edge stops scrolling: " + afterMove + " -> " + settledScroll + ", endpoint " + JSON.stringify(end));
+    await page.send("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", buttons: 0, clickCount: 1, ...end });
+    assert.equal(await ev(questionScroll + ".scrollTop"), q, "scheme drag leaves question still");
+  };
+  const read = async (id, replacement, multi = false) => {
+    const before = counts();
+    await drag(multi);
+    await quiet(before, "release of " + id + " selection sends nothing");
+    loop.next = { unitId: id, ...replacement };
+    await button("Read selected area");
+    await eventually(() => loop.reads.length === before[0] + 1, "one Vision dispatch");
+    try {
+      await poll("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()===" + JSON.stringify("Use for " + id) + " && !b.disabled)", "editable preview " + id);
+    } catch (error) {
+      console.error("Preview diagnostic:", JSON.stringify({ providerErrors: loop.errors, regionCount: loop.reads.at(-1)?.images.length, panel: await ev("document.querySelector('.scheme-repair')?.innerText") }));
+      throw error;
+    }
+    assert.equal(loop.reads.at(-1).images.length, multi ? 2 : 1);
+    return loop.reads.at(-1);
+  };
+  const apply = async id => {
+    const before = counts();
+    await button("Use for " + id);
+    await eventually(async () => (await unit(id)).manualScheme, "applied " + id);
+    await quiet(before, "Apply sends no additional provider requests");
+  };
+  const restore = async id => {
+    const before = counts();
+    await button("Restore automatic match");
+    await eventually(async () => !(await unit(id)).manualScheme, "restored " + id);
+    await quiet(before, "Restore sends no additional provider requests");
+  };
+  const grade = async (label, expected) => {
+    const before = counts();
+    await button(label, "#session-panel-grading");
+    await eventually(async () => {
+      const s = await state();
+      return !s.running && expected.every(([id, score]) => s.rows.find(r => r.unitId === id)?.grade?.finalMarks === score);
+    }, "expected current grades", 15000);
+    return loop.grades.slice(before[1]);
+  };
+  try {
+    await boot();
+    const provider = await value("provider:save", { id: null, label: "Offline repair", baseUrl: "http://127.0.0.1:" + loop.port + "/v1",
+      apiKey: "offline-scheme-fixture", thinkingLevelMap: { off: "off", low: "low", medium: "medium", high: "high" } });
+    const role = modelId => ({ model: { providerId: provider.id, modelId }, thinking: { kind: "preset", level: "off" }, temperature: null, maxOutputTokens: 2048 });
+    await value("settings:updateRoleRouting", { routing: { vision: role("offline-vision"), grader: role("offline-grader") } });
+    await open();
+    const original = await Promise.all(ids.map(unit));
+    const before = counts();
+    await select(ids[2]);
+    await type(".answer-editor textarea", "Unsent fixture draft");
+    await enter(ids[2]);
+    await poll("document.body.innerText.includes('No linked page')", "unmatched scheme notice");
+    await poll("document.querySelector('.answer-editor textarea')?.value === 'Unsent fixture draft'", "opening repair preserves draft");
+    await quiet(before, "opening unmatched scheme sends no calls");
+    await read(ids[2], across, true);
+    await poll("[...document.querySelectorAll('input')].some(e=>/Printed maximum/.test(e.getAttribute('aria-label')||'') && e.value==='2')", "last-page total displayed before apply");
+    await apply(ids[2]);
+    const manual = (await unit(ids[2])).manualScheme;
+    assert.deepEqual(manual.regions.map(r => r.pageNumber), [1, 2]);
+    assert.equal(manual.content.schemeMaxMarks, 2);
+    check("cross-page selection preserves both ordered regions and last-page printed total");
+    await restore(ids[2]);
+    await poll("document.body.innerText.includes('No linked page')", "unmatched notice restored");
+    assert.deepEqual(await unit(ids[2]), original[2]);
+    check("unmatched restore returns original evidence");
+
+    await close();
+    await open();
+    for (let i = 0; i < 2; i++) {
+      await select(ids[i]);
+      await type(".answer-editor textarea", answers[i]);
+      await button("Send", ".answer-panel");
+      await eventually(async () => (await answer(ids[i]))?.finalText === answers[i], "saved " + ids[i]);
+    }
+    await grade("Grade saved answers", [[ids[0], 1], [ids[1], 0]]);
+    const baselineGrade = await row(ids[1]), sibling = await row(ids[0]), saved = await answer(ids[1]);
+    const firstCount = counts();
+    await enter(ids[1]);
+    await quiet(firstCount, "opening wrong automatic scheme sends no calls");
+    await read(ids[1], repaired);
+    await button("Cancel");
+    await poll("!document.querySelector('.scheme-repair') && document.querySelectorAll('.pdf-scroll').length === 1", "cancel exits repair and closes scheme pane");
+    assert.deepEqual(await unit(ids[1]), original[1]);
+    assert.deepEqual(await row(ids[1]), baselineGrade);
+    check("cancel preserves automatic match and current grade");
+    await enter(ids[1]);
+    const beforeFail = counts();
+    await drag(false);
+    loop.fail = true;
+    await button("Read selected area");
+    await eventually(() => loop.reads.length === beforeFail[0] + 1, "failed read dispatched");
+    await poll("document.body.innerText.includes('Could not read the selected area.')", "failed read notice");
+    assert.deepEqual(await unit(ids[1]), original[1]);
+    assert.deepEqual(await row(ids[1]), baselineGrade);
+    check("failed read preserves automatic match and current grade");
+    await button("Cancel");
+    await poll("!document.querySelector('.scheme-repair') && document.querySelectorAll('.pdf-scroll').length === 1", "cancel after failed read closes scheme pane");
+    await enter(ids[1]);
+    // Vision intentionally makes a small transcription error. Correct it locally.
+    await read(ids[1], content([criterion("chlorophyl")]));
+    await type('[aria-label="Criterion 1"]', "<b>chlorophyll</b>");
+    await apply(ids[1]);
+    assert.deepEqual((await unit(ids[1])).manualScheme.content, repaired);
+    assert.equal((await row(ids[1])).grade, null);
+    await poll("!document.querySelector('.pdf-overlay-box[data-unit-id=\"3(b)\"]')?.dataset.mark && document.querySelector('.pdf-overlay-box[data-unit-id=\"3(a)\"]')?.dataset.mark === 'full'", "target overlay loses obsolete score and sibling remains marked");
+    assert.deepEqual(await row(ids[0]), sibling);
+    assert.deepEqual(await answer(ids[1]), saved);
+    check("edited preview saved; target score invalidated, sibling grade and answer unchanged");
+    const beforeReopen = counts();
+    await close();
+    await open();
+    await enter(ids[1]);
+    await poll("document.body.innerText.includes('Manually linked')", "saved manual link after reopen");
+    assert.deepEqual((await unit(ids[1])).manualScheme.content, repaired);
+    assert.deepEqual(await answer(ids[1]), saved);
+    await quiet(beforeReopen, "reopening saved repair issues no provider calls");
+    const regrade = await grade("Continue grading", [[ids[0], 1], [ids[1], 1]]);
+    assert.deepEqual(regrade.map(r => r.unitId), [ids[1]]);
+    assert.deepEqual(await row(ids[0]), sibling);
+    assert.deepEqual(await unit(ids[0]), original[0]);
+    await poll("document.querySelector('.pdf-overlay-box[data-unit-id=\"3(b)\"]')?.dataset.mark === 'full'", "new score shown on repaired question");
+    check("explicit regrading changes only repaired question");
+    await restore(ids[1]);
+    assert.deepEqual(await unit(ids[1]), original[1]);
+    assert.deepEqual(await row(ids[0]), sibling);
+    check("restore returns automatic match without affecting sibling");
+    assert.deepEqual(loop.errors, []);
+    assert.deepEqual(loop.other, []);
+    assert.deepEqual(runtimeErrors, []);
+    assert.deepEqual(counts(), [4, 3], "four explicit reads and three grades");
+    check("exactly four Vision calls, three Grader calls, and " + loop.discovery + " model discovery requests");
+    check("no extra provider routes or renderer exceptions");
+  } finally { page?.close(); if (electron) await stop(electron); }
+}
+
+try {
+  await withTestElectron("spm-scheme-repair-", (profile, launch, stop) => withProvider(loop => main(profile, launch, stop, loop)));
+  check("isolated Electron profile removed");
+} catch (error) {
+  console.error("FAIL  " + (error.stack ?? error));
+  process.exitCode = 1;
+}
+console.log(checks.length + " acceptance assertions passed");

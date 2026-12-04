@@ -23,6 +23,8 @@ The Phase 1 spike committed a marker, killed the writer with `SIGKILL` (no grace
 
 Before upgrading, run the spike and rehearse app reopen on disposable data with a subject, session PDF copies and provider configuration. Verify they survive, then repeat with the candidate pins and check the dependency tree again. Rehearse recovery of actual in-flight tasks and committed documents for the deployed feature; Phase 3's analysis kill/resume evidence is in the [Gate 3c report](phase3.md#archive-gate-3c-report). Keep a backup and migrate forward only: do not run an older build on upgraded `userData`. Update this record and spec §4A when upgrading.
 
+**Required desktop grading check (Phase 8):** On both the current pins and any proposed candidate, build the app and run `node scripts/phase5-offline.mjs --gate-8a` on an isolated Linux display with loopback networking. It uses its own disposable profile. Require both witnessed kills: after dispatch without a reply, and after the grade commit before acknowledgement. On reopen verify saved wording, marks and evidence, zero automatic requests, Continue for untouched answers only and explicit Retry for an uncertain request. The marker spike alone is not sufficient. For the separate upgrade-in-place check, back up a closed profile and use separate copies for the two builds; restore the untouched backup to roll back. Record the tested pins and platform before approving an upgrade.
+
 ## Original evidence in Git
 
 The complete pre-consolidation documentation is preserved at commit `1031994903c5073b8502234bffcc65a1556c7fe6`.

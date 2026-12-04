@@ -54,6 +54,7 @@ export function deriveAnalysis(
           unit.fragments.push({ pageKey: p.pageKey, box: part.box });
         }
       } else {
+        (unit.schemePages ??= []).push(p.pageNumber);
         unit.schemeMaxMarks ??= part.schemeMaxMarks;
         if (part.trailingParentTotal !== null) {
           const root = part.unitId.split("(")[0]!;

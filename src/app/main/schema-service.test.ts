@@ -50,6 +50,14 @@ describe("listSchemas", () => {
     expect(name("bare")).toBe("Bare Words");
   });
 
+  it("shows an edited display name with YAML quoting and comments decoded", async () => {
+    const title = 'Science "Paper 2" \\ revision';
+    const text = `---\ndisplay_name: ${JSON.stringify(title)} # retain me\n---\n# Body\n`;
+    expect((await writeSchema(paths, resources, "bundled-one", text)).displayName).toBe(title);
+    expect((await listSchemas(paths, resources))[0]?.displayName).toBe(title);
+    expect(await readSchema(paths, resources, "bundled-one")).toBe(text);
+  });
+
   it("falls back to a title-cased stem when frontmatter has none", async () => {
     await writeFile(join(paths.userSchemasDir, "my-own-schema.md"), "# no frontmatter\n");
     const list = await listSchemas(paths, resources);

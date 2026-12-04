@@ -5,25 +5,39 @@ Authority: [master spec](../master-spec.md) → applicable owner decisions →
 The v5.x Unified Vision directive supersedes the v4.x hybrid architecture and campaign instructions.
 Amend the spec before dependent code (rule 19).
 
-## 1. Active and completed records
+## 1. Current base version
 
-| Document | Purpose / status |
+**Status: complete, as declared by the owner on 2026-12-04.** No active phase
+or gate sequence remains. Future work is scoped by individual requests.
+Completion is not a claim that every historical acceptance target passed.
+
+| Document | Purpose |
 |---|---|
-| [AGENTS.MD](../AGENTS.MD) | Working agreement, security, approval and reporting rules |
-| [Master spec](../master-spec.md) | Primary product and architecture reference |
-| [Phase 1](phase1.md) | Complete: Electron foundation, provider/session setup and durable recovery |
-| [Phase 2](phase2.md) | Complete and owner-approved 2026-12-03: PDF viewer and validation baseline |
-| [Phase 3](phase3.md) | Closed: current Vision contract, verification, decisions §§0–46, deferred work and historical evidence index |
-| [Architecture](architecture.md) | Cross-phase guide to the current shipped desktop application |
-| [Phase 4 plan](phase4-plan.md) | Completed simplified plan; Phase 4 owner-approved |
-| [Phase 4 progress](phase4-progress.md) | Closed: final regressions and owner-reported live pass, approved 2026-12-03 |
-| [Phase 4 decisions](handoff/decisions.md) | Owner decisions §§47–54; closure, no agent live authorization |
-| [Phase 4 verification](handoff/phase4-verification.md) | Historical offline 4d evidence at `27fc8a0`; Linux only |
-| [Original Phase 4 plan](handoff/phase4-original-plan.md) | Retained for provenance; superseded where the simplified plan differs |
-| [Phase 5 plan](phase5-plan.md) | Closed and owner-approved 2026-12-03; all offline gates PASS; live grading verification not established |
-| [Phase 6 plan](phase6-plan.md) | Closed and owner-approved 2026-12-03; both gates and appearance extension offline PASS |
+| [AGENTS.MD](../AGENTS.MD) | Working agreement, security and validation rules |
+| [Master spec](../master-spec.md) | Primary product and architecture contract; §23 records base completion and limits |
+| [Architecture](architecture.md) | Guide to the current desktop application |
+| [Manual answer-scheme repair plan](manual-scheme-repair-plan.md) | First-release implementation and acceptance: question menu, continuous selection, editable preview and reversible correction |
+| [Schema editor](schema-editor-plan.md) | Implemented settings and source-preserving notebook editor; acceptance record |
 
-## 2. Record — evidence from a finished gate
+## 2. Historical evidence and decisions
+
+| Document | Purpose / status at closeout |
+|---|---|
+| [Phase 1](phase1.md) | Electron foundation, provider/session setup and durable recovery |
+| [Phase 2](phase2.md) | PDF viewer and validation baseline; owner-approved 2026-12-03 |
+| [Phase 3](phase3.md) | Vision contract, verification, decisions §§0–46 and archive index |
+| [Phase 4 plan](phase4-plan.md) | Completed simplified plan |
+| [Phase 4 progress](phase4-progress.md) | Final regressions and owner-reported live pass; approved 2026-12-03 |
+| [Phase 4 decisions](handoff/decisions.md) | Owner decisions §§47–54 |
+| [Phase 4 verification](handoff/phase4-verification.md) | Historical offline evidence at `27fc8a0`; Linux only |
+| [Original Phase 4 plan](handoff/phase4-original-plan.md) | Superseded plan retained for provenance |
+| [Phase 5 plan](phase5-plan.md) | Owner-approved 2026-12-03; offline PASS; live grading unverified |
+| [Phase 6 plan](phase6-plan.md) | Owner-approved 2026-12-03; offline review and appearance checks PASS |
+| [Phase 8 plan](phase8-plan.md) | Historical hardening checks: offline PASS with software frame-time miss; phased roadmap retired by base completion |
+
+Non-SPM acceptance (former Phase 7) was deferred, not implemented or verified
+as a complete workflow. The historical documents are reference records; their
+old instructions to stop or proceed between gates no longer govern future work.
 
 Phase 1–3 records are consolidated above. The full original reports, audits, prompts,
 and detailed progress history are recoverable from Git at `1031994903c5073b8502234bffcc65a1556c7fe6`.
@@ -64,7 +78,7 @@ Electron profile and Chromium process temp files in one root and remove it after
 
 ### Documentation conventions
 
-- **Never silently rewrite history.** A gate report stays as written; corrections go in a new
+- **Never silently rewrite history.** A historical report stays as written; corrections go in a new
   report or a decision entry.
 - **Status lines say what is true now.** If a document's header claims a status that has moved on,
   fix the header in the same commit that changed the truth.
@@ -76,6 +90,6 @@ Electron profile and Chromium process temp files in one root and remove it after
   retired or moved must be reflected here **in the same change** — including a new file in
   `docs/handoff/`, and including a file that moves between the active and record sections.
 - **Temp-directory snapshots in reports are history.** A gate report may cite a disposable
-  snapshot like `/tmp/spm-3c-final.*`. `AGENTS.MD` requires temp files to be removed when a phase
+  snapshot like `/tmp/spm-3c-final.*`. `AGENTS.MD` requires disposable files to be removed when a task
   finishes, so the path is gone while the measurement it records stands. Do not re-check such a
   path or treat its absence as a discrepancy.

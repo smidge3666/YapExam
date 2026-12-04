@@ -21,11 +21,11 @@ export function SidebarBrand({ onHome }: { onHome: () => void }) {
   </button>;
 }
 
-export function WindowChrome({ collapsed, onToggleSidebar }: { collapsed: boolean; onToggleSidebar: () => void }) {
+export function WindowChrome({ collapsed, onToggleSidebar, onClose }: { collapsed: boolean; onToggleSidebar: () => void; onClose?: () => void }) {
   const [fullScreen, setFullScreen] = useState(false);
 
   const minimize = useCallback(() => { void window.harness["window:minimize"](undefined); }, []);
-  const close = useCallback(() => { void window.harness["window:close"](undefined); }, []);
+  const close = useCallback(() => { if (onClose) onClose(); else void window.harness["window:close"](undefined); }, [onClose]);
   const toggleFullScreen = useCallback(async () => {
     const result = await window.harness["window:toggleFullScreen"](undefined);
     if (result.ok) setFullScreen(result.value.fullScreen);

@@ -10,6 +10,10 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { seedVoicePaper } from "./smoke.mjs";
 import { connectTestPage, eventually, freePort, openSessionByName, withTestElectron } from "./test-electron.mjs";
 
+// --gate-8a reuses the same built app, paper setup, UI helpers and offline transport.
+const recovery = process.argv.includes("--gate-8a") ? await import("./phase8-recovery.mjs") : null;
+const exportGate = process.argv.includes("--gate-8b");
+const viewerGate = process.argv.includes("--gate-8c");
 const nonce = randomUUID().replaceAll("-", "");
 const marks = {
   answer: "private-answer-" + nonce, prompt: "private-prompt-" + nonce,
@@ -67,9 +71,10 @@ function fixturePdf(...pages) {
 }
 
 async function seed(userData, paper) {
-  const question = fixturePdf(["Section B", ...paper.units.flatMap(u => [u.id + " " + u.question, "Marks: " + u.cap])],
+  const longPaper = viewerGate && paper === papers[2];
+  const question = longPaper ? await readFile("fixtures/40-scan.pdf") : fixturePdf(["Section B", ...paper.units.flatMap(u => [u.id + " " + u.question, "Marks: " + u.cap])],
     ...(paper.continuation ? [[paper.continuation + " (continued)"]] : []));
-  const scheme = fixturePdf(["Section B", ...paper.units.flatMap(u => [u.id + " " + u.criteria.map(c => c.text.replace(/<[^>]+>/g, "")).join("; "), "Maximum: " + u.cap])]);
+  const scheme = longPaper ? await readFile("fixtures/40-text.pdf") : fixturePdf(["Section B", ...paper.units.flatMap(u => [u.id + " " + u.criteria.map(c => c.text.replace(/<[^>]+>/g, "")).join("; "), "Maximum: " + u.cap])]);
   const base = u => ({ unitId: u.id, isContinuation: false, questionText: null, box: null, questionMarks: null,
     schemeMaxMarks: null, trailingParentTotal: null, scoringRule: "unknown", selectionInstruction: null, criteria: [], figureRefs: [] });
   const page = (slot, rows) => ({ pageKind: slot, sectionHeading: "Section B", sectionTag: "B", figures: [], units: rows });
@@ -125,8 +130,9 @@ async function withProvider(run) {
         loop.failNext = false;
         return res.writeHead(503, { "content-type": "application/json" }).end(JSON.stringify({ error: { message: Object.values(marks).join(" ") } }));
       }
-      if (loop.holdNext) {
+      if (loop.holdNext || loop.holdUnit === unit.id) {
         loop.holdNext = false;
+        loop.holdUnit = null;
         const held = { finish, closed: false };
         loop.held = held;
         res.once("close", () => held.closed = true);
@@ -155,22 +161,28 @@ async function main(userData, launch, stop, loop) {
   await mkdir(join(userData, "agents"), { recursive: true });
   await writeFile(join(userData, "agents", "grader.md"), (await readFile("resources/agents/grader.md", "utf8")) + "\n" + marks.prompt + "\n");
   const entry = join(dirname(userData), "phase5-main.mjs");
+  const witness = join(dirname(userData), "grade-commit-witness");
+  const destination = join(dirname(userData), "export.json"), speechKey = "offline-speech-" + nonce;
   await writeFile(entry, [
-    "import { app, session } from 'electron';",
+    "import { app, dialog, session } from 'electron';",
+    ...(exportGate ? [`const picks = ['', ${JSON.stringify(destination + '.blocked.json')}, ${JSON.stringify(destination)}];
+      dialog.showSaveDialog = async () => { const filePath = picks.shift(); if (filePath === undefined) throw Error('Unexpected extra dialog'); return { canceled:!filePath, filePath }; };`] : []),
     "app.commandLine.appendSwitch('disable-background-networking');",
     "app.commandLine.appendSwitch('no-proxy-server');",
     "app.commandLine.appendSwitch('host-resolver-rules', 'MAP * ~NOTFOUND, EXCLUDE 127.0.0.1');",
     "const nativeFetch = fetch;",
     "globalThis.fetch = (input, init) => {",
     " const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url);",
+    ...(exportGate ? [` if (url.href === 'https://api.deepgram.com/v1/auth/token') return Promise.resolve(new Response(null, {status: new Headers(init?.headers).get('Authorization') === ${JSON.stringify('Token ' + speechKey)} ? 200 : 401}));`] : []),
     " if (url.origin !== 'http://127.0.0.1:" + loop.port + "') throw Error('Blocked non-fixture network route');",
     " return nativeFetch(input, { ...init, redirect: 'error' });",
     "};",
     "globalThis.WebSocket = new Proxy(WebSocket, { construct() { throw Error('Blocked STT route'); } });",
     "void app.whenReady().then(() => session.defaultSession.webRequest.onBeforeRequest(({ url }, callback) => callback({ cancel: /^(https?|wss?):/.test(url) })));",
+    ...(recovery ? [`(await import(${JSON.stringify(new URL("./phase8-recovery.mjs", import.meta.url).href)})).installCommitProbe(${JSON.stringify(B.dir)}, ${JSON.stringify(witness)});`] : []),
     "await import(" + JSON.stringify(new URL("../out/main/index.mjs", import.meta.url).href) + ");",
   ].join("\n"));
-  let electron, page;
+  let electron, page, debugPort;
   const runtimeErrors = [];
   const evaluate = expression => page.evaluate(expression);
   const poll = (expression, label) => eventually(() => evaluate("Boolean(" + expression + ")"), label, 15000);
@@ -181,8 +193,8 @@ async function main(userData, launch, stop, loop) {
   };
   const state = paper => value("grading:state", address(paper));
   const boot = async () => {
-    const port = await freePort();
-    electron = launch(port, ["ignore", "ignore", "pipe"], entry, ["--password-store=basic"]);
+    const port = debugPort = await freePort();
+    electron = launch(port, ["ignore", "ignore", "pipe"], entry, ["--password-store=basic", ...(viewerGate ? ["--disable-gpu", "--disable-software-rasterizer", "--use-gl=disabled", "--disable-gpu-compositing"] : [])]);
     let startup = "";
     electron.stderr.on("data", chunk => startup = (startup + chunk).slice(-2000));
     try { page = await connectTestPage(port, electron); }
@@ -481,6 +493,88 @@ async function main(userData, launch, stop, loop) {
       apiKey: marks.secret, thinkingLevelMap: { off: "off", low: "low", medium: "medium", high: "high" } });
     await value("settings:updateRoleRouting", { routing: { grader: { model: { providerId: provider.id, modelId: "offline-grader" },
       thinking: { kind: "preset", level: "off" }, temperature: null, maxOutputTokens: 2048 } } });
+    if (viewerGate) {
+      await open(C); await answerAll(C); await button("Grade saved answers", "#session-panel-grading");
+      await verifyScores(C);
+      const close = async () => { await button("Close", ".page-bar"); await poll("!document.querySelector('.question-paper-page')", "paper closed"); };
+      await close();
+      const { profileLongPaper } = await import("./phase8-recovery.mjs");
+      const browser = await connectTestPage(debugPort,electron,"browser");
+      try { await profileLongPaper({ browser, pid:electron.pid, dir:C.dir, page, poll, close, open:() => open(C),
+        inspect:async () => {
+          await select(C,0);
+          // Changing the split width redraws the anchors and intentionally dismisses their popups.
+          // Click once on a stable, still-mounted score control after the two viewers settle.
+          const selector = JSON.stringify(feedbackButton());
+          await eventually(() => evaluate(`(async () => {
+            const b=document.querySelector(${selector}); if(!b || b.hidden) return false;
+            const before=b.getBoundingClientRect().toJSON(); await new Promise(r=>setTimeout(r,350));
+            if(document.querySelector(${selector})!==b || b.hidden || JSON.stringify(before)!==JSON.stringify(b.getBoundingClientRect().toJSON())) return false;
+            if(b.getAttribute('aria-expanded')!=='true') b.click(); return true;
+          })()`), "settled score disclosure");
+          await score(1,2);
+        } }); }
+      finally { browser.close(); }
+      check("10 dual-viewer cycles, saved score and teardown verified; one setup grade, zero repeat calls",
+        loop.requests.length === 1 && !loop.other && !loop.errors.length && !runtimeErrors.length);
+      return;
+    }
+    if (exportGate) {
+      const keyFree = data => [speechKey, marks.secret].every(key => !data.includes(key));
+      const savedKey = await value("deepgram:setCredential", {credential:speechKey});
+      assert.ok(savedKey.configured && keyFree(JSON.stringify([provider, savedKey])));
+      await stop(electron); page.close(); await boot();
+      const setup = await value("app:bootstrap"), speech = await value("deepgram:status");
+      assert.ok(keyFree(JSON.stringify([setup,speech])) && speech.configured && speech.weakStorage);
+      assert.equal(setup.safeStorage.backend, "basic_text");
+      assert.ok((await value("deepgram:test")).authenticated); // in-process auth fixture checks the exact recovered key
+      await evaluate("document.querySelector('button[title=Settings]').click()");
+      await poll("document.querySelector('[role=tab] .tab-count')", "provider settings tab");
+      await evaluate("document.querySelector('[role=tab] .tab-count').closest('button').click()");
+      await poll("document.body.innerText.includes('this is not secure encryption')", "weak key storage warning");
+      await evaluate("document.querySelector('button[title=\"Close settings\"]').click()");
+      check("write-only settings survive restart; actual Linux basic_text warning visible", true);
+      await open(A); // create a distinct safe row on another paper before selecting C
+      await button("Close", ".page-bar");
+      await poll("!document.querySelector('.question-paper-page')", "closed other paper");
+      await appendFile(join(A.dir,"agent-log.jsonl"), JSON.stringify({sid:A.sessionId,sub:A.subjectId,ts:new Date().toISOString(),scope:"analysis.task.start",context:{pageKey:"q:999"}}) + "\n");
+      await open(C); await answerAll(C); await openLog();
+      for (const label of ["Grade saved answers", "Retry"]) {
+        loop.failNext = true;
+        await button(label, label === "Retry" ? '[data-testid=grade-failure]' : '#session-panel-grading');
+        const count = label === "Retry" ? 2 : 1;
+        await eventually(async () => (await logRows(C)).rows.filter(r => r.scope === "grading.failure").length === count, "logged grading failure " + count);
+      }
+      await poll("[...document.querySelectorAll('.toast')].filter(t => /Grading incomplete/.test(t.innerText)).length === 1 && [...document.querySelectorAll('.toast')].some(t => /Grading incomplete.*×2/.test(t.innerText))", "one counted warning");
+      check("two real grading failures produce one counted toast and two safe rows", true);
+      await writeFile(destination,"previous file");
+      const canceled = await value("agentLog:export", {subjectId:C.subjectId,sessionId:C.sessionId});
+      assert.equal(canceled,"canceled"); assert.equal(await readFile(destination,"utf8"),"previous file");
+      await mkdir(destination + '.blocked.json'); // force rename failure without changing filesystem permissions
+      await button("Export", ".agent-log-panel");
+      await poll("document.querySelector('.agent-log-panel')?.innerText.includes('Could not export log.') && [...document.querySelectorAll('.toast')].some(t => t.innerText.includes('Could not export the current paper'))", "safe export failure notice");
+      assert.ok((await readFile(join(userData,'logs','main.log'),'utf8')).includes('Agent log export failed'));
+      check("cancel leaves existing file intact; failed save produces a safe notice and log record", true);
+      await button("Export", ".agent-log-panel");
+      await poll("document.querySelector('.agent-log-panel')?.innerText.includes('Log exported.')", "export completed");
+      const raw = await readFile(destination,"utf8"), exported = JSON.parse(raw);
+      assert.deepEqual(exported,(await logRows(C)).rows);
+      assert.ok(noMarkers(raw) && keyFree(raw) && !raw.includes('q:999'));
+      for (const path of [join(userData,"providers.json"),join(userData,"settings.json"),join(userData,"logs","main.log"),
+        join(userData,"keys",provider.id+".bin"),join(userData,"keys","deepgram-stt.bin"),join(C.dir,"agent-log.jsonl"),join(C.dir,"session.json")])
+        assert.ok(keyFree((await readFile(path)).toString("latin1")), "no plaintext fixture key on disk");
+      check("Export button writes only the selected paper's safe rows, no private markers or plaintext keys", true);
+      check("two authenticated local grader requests after restart; no other routes or runtime errors", loop.requests.length === 2 && !loop.other && !loop.errors.length && !runtimeErrors.length);
+      return;
+    }
+    if (recovery) {
+      await recovery.checkRecovery({ A, B, loop, witness, open, select, button, saved, answerAll, openLog, waitState,
+        progress, verifyScores, openFeedback, score, poll, check, noExtra, boot, kill: async () => {
+          assert.equal((await stop(electron)).signal, "SIGKILL"); page.close();
+        } });
+      check("no other provider routes, fixture mismatches, or renderer exceptions", !loop.other && !loop.errors.length && !runtimeErrors.length);
+      return;
+    }
     await open(A);
     await openLog();
     await answerAll(A);

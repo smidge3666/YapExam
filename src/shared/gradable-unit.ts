@@ -13,6 +13,9 @@ export type GradableUnit = {
   driftFlags: DriftFlag[];
   runId: string;
   fragments: { pageKey: string; box: Box }[];
+  /** Automatic source pages; manual correction retains independent provenance. */
+  schemePages?: number[];
+  manualScheme?: import("./analysis.js").ManualScheme;
 };
 export function emptyUnit(unitId: string): GradableUnit {
   return {

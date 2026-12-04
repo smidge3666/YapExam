@@ -49,6 +49,9 @@ import { createFormatterTask } from "../voice/formatter-task.js";
 import { VoiceFault } from "../voice/voice-config.js";
 import { createGraderTask, GradeService, type GradeHost } from "../grading/grade-task.js";
 import { GradeFault, type DiagramLink, type LinkedDiagram } from "../grading/grader.js";
+import { activeScheme, parseSchemeReply, repairError, saveScheme, validatePieces, validateSchemeContent } from "./manual-scheme.js";
+import type { SchemeApply, SchemeRead, SchemePreview, SchemeRegion } from "@shared/analysis.js";
+import type { AnswerAddress } from "@shared/voice.js";
 
 /**
  * One `analysis:progress` payload (contract §9).
@@ -192,16 +195,91 @@ export class SessionAnalysisService {
   // One foreground paper visit in this single-window app. Background status probes
   // and arbitrary log reads must never select a paper or open its database.
   #logVisit?: { key: string; senderId: number; ready: boolean };
+  #repairReads = new Map<string, AbortController>();
+  #repairPreviews = new Map<string, { visit: object; address: AnswerAddress; previewId: string; regions: SchemeRegion[]; binding: string }>();
+
+  #repairVisit(address: AnswerAddress, senderId: number) {
+    if (!address || typeof address.runId !== "string" || address.runId.length > 128 || typeof address.unitId !== "string" || !/^[1-9]\d*(?:\([a-z]\))?$/.test(address.unitId)) throw repairError("Invalid question address.");
+    const key = this.#key(assertId(address.subjectId, "subjectId"), assertId(address.sessionId, "sessionId"));
+    const visit = this.#logVisit;
+    const extras = this.#sessions.get(key);
+    if (!visit?.ready || visit.key !== key || visit.senderId !== senderId || !extras || extras.closing || this.#shuttingDown || this.#departures.has(key) || this.#pdfMutations.has(key)) throw repairError("The current paper is unavailable.");
+    return { key, visit, extras };
+  }
+  async #repairTarget(address: AnswerAddress, senderId: number) {
+    const current = this.#repairVisit(address, senderId);
+    const manifest = await current.extras.harness.snapshot(AnalysisManifestDoc, this.#context);
+    if (!manifest || manifest.runId !== address.runId || !manifest.questionSha256 || !manifest.schemeSha256 || !["complete", "complete_with_failures", "stopped"].includes(manifest.status) || (await this.#staleVerdict(address.subjectId, address.sessionId)).stale) throw repairError("The analysis or source PDFs changed. Open the current question again.");
+    const unit = await this.readUnit(address.subjectId, address.sessionId, address.unitId);
+    if (!unit?.fragments.length || unit.runId !== address.runId || this.#repairVisit(address, senderId).visit !== current.visit) throw repairError("The selected question is no longer available.");
+    // A page Retry can change the target without changing the run ID or PDF hashes.
+    // Bind the preview to the exact current question/scheme projection as well as its sources.
+    const binding = createHash("sha256").update(JSON.stringify({
+      runId: manifest.runId, questionSha256: manifest.questionSha256, schemeSha256: manifest.schemeSha256,
+      pageRanges: manifest.pageRanges, pageKeys: manifest.pageKeys, unit,
+    })).digest("hex");
+    return { ...current, manifest, unit, binding };
+  }
+  async readSchemeRepair(request: SchemeRead, senderId: number, invoke: (unit: GradableUnit, signal: AbortSignal) => Promise<string>): Promise<SchemePreview> {
+    const initial = this.#repairVisit(request, senderId);
+    if (this.#repairReads.has(initial.key)) throw repairError("A marking scheme read is already in progress.");
+    const controller = new AbortController();
+    this.#repairReads.set(initial.key, controller);
+    this.#repairPreviews.delete(initial.key);
+    try {
+      return await this.withLifecycle(request.subjectId, request.sessionId, async () => {
+        const target = await this.#repairTarget(request, senderId);
+        if (target.visit !== initial.visit || controller.signal.aborted || target.extras.runner.isRunning || target.extras.admissions || target.extras.grading?.busy || target.extras.voice?.busy) throw repairError("Finish the current analysis, answer or grading operation first.");
+        const regions = validatePieces(request.pieces, target.manifest);
+        target.extras.admissions += 1; target.extras.admissionRevision += 1;
+        try {
+          const content = parseSchemeReply(await invoke(target.unit, controller.signal), request.unitId);
+          const latest = await this.#repairTarget(request, senderId);
+          if (controller.signal.aborted || latest.visit !== target.visit || latest.binding !== target.binding) throw repairError("The marking scheme changed during this read.");
+          const previewId = randomUUID();
+          const { subjectId, sessionId, runId, unitId } = request;
+          this.#repairPreviews.set(target.key, { visit: target.visit, address: {subjectId,sessionId,runId,unitId}, previewId, regions, binding: target.binding });
+          return { previewId, content };
+        } finally { target.extras.admissions -= 1; target.extras.admissionRevision += 1; }
+      });
+    } finally { if (this.#repairReads.get(initial.key) === controller) this.#repairReads.delete(initial.key); }
+  }
+  async changeSchemeRepair(request: AnswerAddress | SchemeApply, senderId: number, restore: boolean): Promise<void> {
+    const initial = this.#repairVisit(request, senderId);
+    await this.withLifecycle(request.subjectId, request.sessionId, async () => {
+      const target = await this.#repairTarget(request, senderId);
+      if (target.visit !== initial.visit || target.extras.runner.isRunning || target.extras.admissions || target.extras.grading?.busy || target.extras.voice?.busy || this.#repairReads.has(target.key)) throw repairError("Finish the current operation first.");
+      const preview = this.#repairPreviews.get(target.key);
+      const apply = request as SchemeApply;
+      if (!restore && (!preview || preview.visit !== target.visit || preview.previewId !== apply.previewId || preview.address.runId !== request.runId || preview.address.unitId !== request.unitId || preview.binding !== target.binding)) throw repairError("Read the selected area again before applying.");
+      const content = restore ? null : validateSchemeContent(apply.content);
+      target.extras.admissions += 1; target.extras.admissionRevision += 1;
+      try {
+        await target.extras.harness.commit(async tx => {
+          const manifest = await tx.doc(AnalysisManifestDoc);
+          if (this.#repairVisit(request, senderId).visit !== target.visit || manifest.runId !== target.manifest.runId || manifest.questionSha256 !== target.manifest.questionSha256 || manifest.schemeSha256 !== target.manifest.schemeSha256 || JSON.stringify(manifest.selectedRanges) !== JSON.stringify(target.manifest.selectedRanges)) throw repairError("The source paper changed.");
+          await saveScheme(tx, manifest, request.unitId, content, restore ? [] : preview!.regions);
+        }, this.#context);
+        this.#repairPreviews.delete(target.key);
+      } finally { target.extras.admissions -= 1; target.extras.admissionRevision += 1; }
+    });
+  }
   beginAgentLogVisit(subjectId: string, sessionId: string, senderId: number): () => void {
     const key = this.#key(assertId(subjectId, "subjectId"), assertId(sessionId, "sessionId"));
     if (this.#shuttingDown || this.#departures.has(key)) throw appError(E.INVALID, "Agent log session unavailable.");
-    if (this.#logVisit?.key !== key || this.#logVisit.senderId !== senderId) this.#logVisit = { key, senderId, ready: false };
+    if (this.#logVisit?.key !== key || this.#logVisit.senderId !== senderId) {
+      if (this.#logVisit) {
+        this.#repairReads.get(this.#logVisit.key)?.abort();
+        this.#repairPreviews.delete(this.#logVisit.key);
+      }
+      this.#logVisit = { key, senderId, ready: false };
+    }
     const visit = this.#logVisit;
     return () => {
       if (this.#logVisit === visit && this.#sessions.has(key) && !this.#departures.has(key)) visit.ready = true;
     };
   }
-  async readAgentLog(raw: unknown, senderId: number): Promise<AgentLogPage> {
+  #logAccess(raw: unknown, senderId: number) {
     const request = validateAgentLogRequest(raw);
     const key = this.#key(request.subjectId, request.sessionId);
     const visit = this.#logVisit;
@@ -210,13 +288,29 @@ export class SessionAnalysisService {
       !this.#sessions.get(key)?.closing;
     const denied = () => appError(E.INVALID, "Agent log session unavailable.");
     if (!valid()) throw denied();
-    return this.withLifecycle(request.subjectId, request.sessionId, async () => {
+    const current = () => {
       const extras = this.#sessions.get(key);
       if (!valid() || !extras || this.#opening.has(key)) throw denied();
-      const result = await extras.sessionLog.read(request.cursor, request.limit);
-      if (!valid() || this.#sessions.get(key) !== extras) throw denied();
+      return extras.sessionLog;
+    };
+    return {request, current};
+  }
+  async readAgentLog(raw: unknown, senderId: number): Promise<AgentLogPage> {
+    const {request, current} = this.#logAccess(raw, senderId);
+    return this.withLifecycle(request.subjectId, request.sessionId, async () => {
+      const result = await current().read(request.cursor, request.limit);
+      current();
       return result;
     });
+  }
+  async exportAgentLog(raw: unknown, senderId: number, choose: () => Promise<string | null>, checkFrame: () => void) {
+    const {request, current} = this.#logAccess(raw, senderId);
+    if (Object.keys(raw as object).length !== 2) throw appError(E.INVALID, "Invalid export request.");
+    current(); checkFrame();
+    const path = await choose(); // never hold session close/delete behind a native dialog
+    if (path === null) return "canceled" as const;
+    await this.withLifecycle(request.subjectId, request.sessionId, () => current().exportTo(path, () => { current(); checkFrame(); }));
+    return "saved" as const;
   }
 
   /** Latch at IPC arrival, before a serialized close/delete can start draining. */
@@ -230,6 +324,8 @@ export class SessionAnalysisService {
     const key = this.#key(assertId(subjectId, "subjectId"), assertId(sessionId, "sessionId"));
     this.#departures.set(key, (this.#departures.get(key) ?? 0) + 1);
     if (this.#logVisit?.key === key) this.#logVisit = undefined;
+    this.#repairReads.get(key)?.abort();
+    this.#repairPreviews.delete(key);
     this.#sessions.get(key)?.voice?.latchDeparture();
     this.#sessions.get(key)?.grading?.latchDeparture();
     return () => {
@@ -897,6 +993,8 @@ export class SessionAnalysisService {
     // every admission that has not yet mutated will refuse; waiting for the count to reach zero
     // means teardown cannot begin underneath a reservation that is already past its last check.
     extras.closing = true;
+    this.#repairReads.get(key)?.abort();
+    this.#repairPreviews.delete(key);
     // A background status probe can have borrowed this handle before a real
     // paper visit arrived. Its serialized temporary close must not revoke the
     // queued, not-yet-ready foreground visit; explicit departure still does.
@@ -1685,7 +1783,8 @@ export class SessionAnalysisService {
      * without persisting; only finalisation writes.
      */
     if (options?.quiet === true) {
-      return { units, pairing, persisted: false };
+      const active = await Promise.all(units.map(unit => activeScheme(unit, manifest!, session.harness, context)));
+      return { units: active, pairing, persisted: false };
     }
 
     // Persist the derived units (run-scoped, so a re-run cannot overwrite the previous run's

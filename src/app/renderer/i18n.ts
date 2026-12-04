@@ -611,3 +611,86 @@ export function setAppLanguage(language: AppLanguage): void {
 export function translator(language: AppLanguage) {
   return <K extends keyof AppStrings>(key: K): AppStrings[K] => translate(language, key);
 }
+
+const SCHEMA_EDITOR_EN = {
+  sectionLabel: "SCHEMAS", files: "Schema files", newFile: "New schema",
+  intro: "Select a schema to edit its settings and marking instructions. Saved copies override bundled files without changing the originals.",
+  bundled: "Bundled", yours: "Yours", bundledNote: "Saving creates your own copy.", yourFile: "Your file.",
+  settings: "Settings", languages: "Languages", chooseLanguages: "Select languages", instructions: "Marking instructions", edit: "Edit schema", finishEdit: "Finish editing",
+  fallback: "This header cannot be edited safely with controls. Edit the Markdown source instead.",
+  editSource: "Edit source", useSettings: "Use settings", sourceNote: "Edit the full file for structural changes that are not available in the settings controls.",
+  unsafeEdit: "This value cannot be changed safely. Use the original source format.",
+  saveCopy: "Save as your copy", save: "Save", cancel: "Cancel", delete: "Delete",
+  saved: "Saved", deleted: "Deleted", created: "Created", choose: "Choose a schema from the list.", empty: "No schema files.",
+  discardTitle: "Discard unsaved schema changes?", discardNote: "Your settings and marking instructions have not been saved.",
+  keepEditing: "Keep editing", discard: "Discard changes", maxWords: "Maximum words",
+  choices: { omitted: "No hint (omitted)", none: "No limit", per_scheme: "As printed in scheme", max_words: "Maximum words", required_near_exact: "Exact or near-exact", required_exact: "Exact only" } as Record<string, string>,
+  fieldLabels: { general: "General", section: "Section", medium: "Medium", code_switch: "Language warnings", exempt: "Exempt terms", grading: "Marking", display_name: "Display name", id: "Section ID", heading_pattern: "Heading patterns (one per line)", length_limit: "Word limit", allowed: "Allowed languages", normalize_to: "Normalize to", mixed_above: "Mixed above (fraction)", wrong_at_or_above: "Wrong at or above (fraction)", min_tagged_fraction: "Minimum tagged fraction", for_medium: "For medium", language: "Language", terms: "Terms (one per line)", bold_underline: "Bold/underlined keyword matching", alternative_separators: "Alternative separators (one per line)" } as Record<string, string>,
+};
+export const SCHEMA_EDITOR_STRINGS: Readonly<Record<AppLanguage, typeof SCHEMA_EDITOR_EN>> = {
+  en: SCHEMA_EDITOR_EN,
+  ms: {
+    sectionLabel: "SKEMA", files: "Fail skema", newFile: "Skema baharu",
+    intro: "Pilih skema untuk menyunting tetapan dan arahan pemarkahan. Salinan yang disimpan mengatasi fail asal tanpa mengubahnya.",
+    bundled: "Asal", yours: "Salinan anda", bundledNote: "Penyimpanan menghasilkan salinan anda.", yourFile: "Fail anda.",
+    settings: "Tetapan", languages: "Bahasa", chooseLanguages: "Pilih bahasa", instructions: "Arahan pemarkahan", edit: "Sunting skema", finishEdit: "Selesai menyunting",
+    fallback: "Pengepala ini tidak boleh disunting dengan selamat melalui kawalan. Sunting sumber Markdown.",
+    editSource: "Sunting sumber", useSettings: "Guna tetapan", sourceNote: "Sunting seluruh fail untuk perubahan struktur yang tiada dalam kawalan tetapan.",
+    unsafeEdit: "Nilai ini tidak boleh diubah dengan selamat. Gunakan format sumber asal.",
+    saveCopy: "Simpan sebagai salinan anda", save: "Simpan", cancel: "Batal", delete: "Padam",
+    saved: "Disimpan", deleted: "Dipadam", created: "Dicipta", choose: "Pilih skema daripada senarai.", empty: "Tiada fail skema.",
+    discardTitle: "Buang perubahan skema yang belum disimpan?", discardNote: "Tetapan dan arahan pemarkahan anda belum disimpan.",
+    keepEditing: "Terus menyunting", discard: "Buang perubahan", maxWords: "Maksimum perkataan",
+    choices: { omitted: "Tiada panduan (tidak dinyatakan)", none: "Tiada had", per_scheme: "Seperti tercetak dalam skema", max_words: "Maksimum perkataan", required_near_exact: "Tepat atau hampir tepat", required_exact: "Tepat sahaja" },
+    fieldLabels: { general: "Umum", section: "Bahagian", medium: "Medium", code_switch: "Amaran bahasa", exempt: "Istilah dikecualikan", grading: "Pemarkahan", display_name: "Nama paparan", id: "ID bahagian", heading_pattern: "Corak tajuk (satu setiap baris)", length_limit: "Had perkataan", allowed: "Bahasa dibenarkan", normalize_to: "Bahasa normalisasi", mixed_above: "Campuran melebihi (pecahan)", wrong_at_or_above: "Bahasa salah pada atau melebihi (pecahan)", min_tagged_fraction: "Pecahan minimum bertag", for_medium: "Untuk medium", language: "Bahasa", terms: "Istilah (satu setiap baris)", bold_underline: "Padanan kata kunci tebal/garis bawah", alternative_separators: "Pemisah alternatif (satu setiap baris)" },
+  },
+};
+
+
+/** Manual scheme repair is an independent, explicitly confirmed action. */
+export const SCHEME_REPAIR_STRINGS = {
+  en: {
+    menu: (id: string) => `Question ${id} actions`, open: "View / fix answer scheme",
+    title: (id: string) => `Answer scheme · ${id}`,
+    automatic: (pages: string) => `Automatically linked · scheme pp. ${pages}`,
+    manual: (pages: string) => `Manually linked · scheme pp. ${pages}`,
+    unlinked: "No linked page", select: "Select area", redraw: "Redraw area",
+    guidance: "Drag from the start to the end of the printed answer. Hold near an edge to scroll. With the keyboard, use arrows to move, Enter to set each corner, and Escape to cancel.",
+    selection: "Selected areas", selectionPage: (page: number) => `Selected area · page ${page}`,
+    read: "Read selected area", rendering: "Preparing selected areas…", reading: "Reading selected area…",
+    readError: "Could not read the selected area.", renderError: "Could not prepare the selected area.",
+    preview: "Review and edit proposed scheme", criterion: "Criterion", criterionMarks: "Marks",
+    add: "Add criterion", remove: "Remove criterion", rule: "Scoring rule",
+    rules: { any_k_of_n: "Any K of N", sum_all: "Sum all", alternative_branches: "Alternative branches", banded_rubric: "Banded rubric", unknown: "Unknown" },
+    instruction: "Selection instructions", maximum: "Printed maximum marks",
+    apply: (id: string) => `Use for ${id}`, cancel: "Cancel", restore: "Restore automatic match",
+    saving: "Saving…", failed: "Could not save the answer scheme.", current: "Current scheme",
+    noCriteria: "No criteria found.", gradeAgain: "Grade again to use the changed answer scheme.",
+    keyboard: "Scheme selection. Arrow keys move the cursor; Enter sets the start and end.",
+    invalid: "Enter valid criteria and marks before saving.",
+    tooLarge: "The selection is too large to read in one request. Select a smaller area.",
+    blocked: "Repair is unavailable until analysis and grading are idle.",
+  },
+  ms: {
+    menu: (id: string) => `Tindakan soalan ${id}`, open: "Lihat / baiki skema jawapan",
+    title: (id: string) => `Skema jawapan · ${id}`,
+    automatic: (pages: string) => `Dipaut automatik · halaman skema ${pages}`,
+    manual: (pages: string) => `Dipaut secara manual · halaman skema ${pages}`,
+    unlinked: "Tiada halaman dipautkan", select: "Pilih kawasan", redraw: "Pilih semula kawasan",
+    guidance: "Seret dari awal hingga akhir jawapan bercetak. Tahan berhampiran tepi untuk menatal. Gunakan kekunci anak panah, Enter untuk menetapkan setiap penjuru, dan Escape untuk batal.",
+    selection: "Kawasan dipilih", selectionPage: (page: number) => `Kawasan dipilih · halaman ${page}`,
+    read: "Baca kawasan dipilih", rendering: "Menyediakan kawasan dipilih…", reading: "Membaca kawasan dipilih…",
+    readError: "Kawasan dipilih tidak dapat dibaca.", renderError: "Kawasan dipilih tidak dapat disediakan.",
+    preview: "Semak dan sunting skema cadangan", criterion: "Kriteria", criterionMarks: "Markah",
+    add: "Tambah kriteria", remove: "Buang kriteria", rule: "Peraturan pemarkahan",
+    rules: { any_k_of_n: "Mana-mana K daripada N", sum_all: "Jumlah semua", alternative_branches: "Pilihan alternatif", banded_rubric: "Rubrik berperingkat", unknown: "Tidak diketahui" },
+    instruction: "Arahan pemilihan", maximum: "Markah maksimum bercetak",
+    apply: (id: string) => `Guna untuk ${id}`, cancel: "Batal", restore: "Pulihkan padanan automatik",
+    saving: "Menyimpan…", failed: "Skema jawapan tidak dapat disimpan.", current: "Skema semasa",
+    noCriteria: "Tiada kriteria ditemui.", gradeAgain: "Tanda semula untuk menggunakan skema jawapan baharu.",
+    keyboard: "Pemilihan skema. Kekunci anak panah menggerakkan kursor; Enter menetapkan permulaan dan akhir.",
+    invalid: "Masukkan kriteria dan markah yang sah sebelum menyimpan.",
+    tooLarge: "Kawasan dipilih terlalu besar untuk dibaca sekali gus. Pilih kawasan yang lebih kecil.",
+    blocked: "Pembaikan tersedia selepas analisis dan pemarkahan selesai.",
+  },
+} as const;

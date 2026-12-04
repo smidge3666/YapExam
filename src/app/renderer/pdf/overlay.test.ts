@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { emptyUnit } from "@shared/gradable-unit.js";
+import { regionsBetween } from "../ui/scheme-selection.js";
 import { APP_STRINGS } from "../i18n.js";
 import type { Box, GradeRow } from "@shared/analysis.js";
 import { bindOverlayActivation, boxesByPage, overlayHiddenReason } from "./overlay-evidence.js";
@@ -94,5 +95,26 @@ describe("question fragments", () => {
     expect(overlayHiddenReason({ slot: "scheme", status: "complete", hasRun: true })).toBe("scheme_viewer");
     expect(overlayHiddenReason({ slot: "question", status: "running", hasRun: true })).toBeNull();
     expect(overlayHiddenReason({ slot: "question", status: "stale", hasRun: true })).toBe("stale");
+  });
+});
+
+
+describe("continuous scheme selection", () => {
+  it("clips each physical page and preserves order in either drag direction", () => {
+    const a = { page: 2, x: .125, y: .75 };
+    const b = { page: 4, x: .875, y: .25 };
+    const expected = [
+      { pageNumber: 2, box: [.125, .75, .75, .25] },
+      { pageNumber: 3, box: [.125, 0, .75, 1] },
+      { pageNumber: 4, box: [.125, 0, .75, .25] },
+    ];
+    expect(regionsBetween(a, b)).toEqual(expected);
+    expect(regionsBetween(b, a)).toEqual(expected);
+  });
+  it("uses one rectangle within a page and rejects empty selection", () => {
+    const a = { page: 1, x: .75, y: .25 };
+    const b = { page: 1, x: .25, y: .75 };
+    expect(regionsBetween(a, b)).toEqual([{ pageNumber: 1, box: [.25, .25, .5, .5] }]);
+    expect(regionsBetween(a, a)).toEqual([]);
   });
 });

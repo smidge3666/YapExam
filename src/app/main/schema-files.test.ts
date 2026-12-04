@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { parseSchemaText } from "./analysis/schema-parser.js";
+import { loadSchema, parseSchemaText } from "./analysis/schema-parser.js";
 import { trackTempDir } from "./test-support/temp-dirs.js";
+import { inspectSchemaDraft, editSchemaField, editSchemaBody } from "../renderer/ui/schema-draft.js";
+import { appPaths } from "./paths.js";
+import { readSchema, writeSchema } from "./schema-service.js";
 
 /**
  * The bundled schema files are user-editable documentation, so the parts a
@@ -108,5 +111,119 @@ describe("bundled schema files", () => {
     const copy = await readFile(join(dir, "schemas", "spm-science.md"), "utf8");
     expect(copy).toBe(file.text);
     expect(parseSchemaText(copy, "spm-science", "user").source).toBe("user");
+  });
+});
+
+describe("source-preserving schema drafts", () => {
+  it("exposes every shipped schema and leaves an unchanged field byte-identical", async () => {
+    for (const file of await bundled()) {
+      const draft = inspectSchemaDraft(file.text);
+      expect(draft.mode, file.id).toBe("structured");
+      expect(draft.body).toBe(parseSchemaText(file.text,file.id,"bundled").body);
+      expect(draft.fields.map(f => f.label)).toEqual(expect.arrayContaining([
+        "display_name", "allowed", "normalize_to", "mixed_above", "wrong_at_or_above",
+        "min_tagged_fraction", "bold_underline", "alternative_separators",
+      ]));
+      for (const field of draft.fields) expect(editSchemaField(file.text,field.path,field.value)).toBe(file.text);
+      expect(editSchemaBody(file.text,draft.body)).toBe(file.text);
+      const changed = editSchemaField(file.text,["matching_policy","bold_underline"],"required_exact");
+      expect(changed).toBe(file.text.replace("bold_underline: required_near_exact",'bold_underline: "required_exact"'));
+      const body = draft.body + "\n## Underlining\n\n- Keep key terms exact.\n";
+      const combined = editSchemaBody(changed,body);
+      const parsed = parseSchemaText(combined,file.id,"user");
+      expect(parsed.schemaId).toBe(file.id);
+      expect(parsed.grading?.boldUnderline).toBe("required_exact");
+      expect(parsed.body).toBe(body);
+      expect(inspectSchemaDraft(combined).mode).toBe("structured");
+    }
+  });
+
+  it("edits only the changed token in a flow list and keeps all other bytes", async () => {
+    const file = (await bundled()).find(f => f.id === "spm-science")!;
+    const changed = editSchemaField(file.text,["sections",0,"heading_pattern"],["Bahagian A","Section I"]);
+    expect(changed).toBe(file.text.replace('"Section A"','"Section I"'));
+    expect(parseSchemaText(changed,file.id,"user").sections[0]?.headingPatterns).toEqual(["Bahagian A","Section I"]);
+    const more = editSchemaField(changed,["language","by_medium","DLP","allowed"],["en","ms","zh"]);
+    expect(parseSchemaText(more,file.id,"user").language?.byMedium.get("DLP")?.allowed).toEqual(["en","ms","zh"]);
+    const term = editSchemaField(more,["language","exempt_terms",0,"terms"],["mitochondria","cell wall"]);
+    expect(parseSchemaText(term,file.id,"user").language?.exemptions[0]?.phrases).toEqual([["mitochondria"],["cell","wall"]]);
+  });
+
+  it("changes length modes, including omitted, in block and flow sections", () => {
+    for (const section of ["  - id: A\n    heading_pattern: A\n    # untouched\n    length_limit: none # retain this\n", "  - {id: A, heading_pattern: A, length_limit: none}\n"]) {
+      const text = "---\r\nschema_id: custom\r\nsections:\r\n" + section.replaceAll("\n","\r\n") + "---\r\n\r\n# Body\r\n";
+      const path = ["sections",0,"length_limit"];
+      const changed = editSchemaField(text,path,{mode:"max_words",maxWords:43});
+      expect(parseSchemaText(changed,"custom","user").sections[0]?.lengthLimit).toEqual({maxWords:43});
+      expect(changed).toContain("\r\n\r\n# Body\r\n");
+      const omitted = editSchemaField(changed,path,{mode:"omitted",maxWords:43});
+      expect(omitted).not.toContain("length_limit:");
+      if (text.includes("# untouched")) {
+        expect(omitted).toContain("# untouched");
+        expect(omitted).toContain("# retain this");
+      }
+      const restored = editSchemaField(omitted,path,{mode:"per_scheme",maxWords:43});
+      expect(parseSchemaText(restored,"custom","user").sections[0]?.lengthLimit).toBe("per_scheme");
+      expect(inspectSchemaDraft(restored).mode).toBe("structured");
+      expect(editSchemaField(restored,["display_name"],"Custom # title")).toContain('display_name: "Custom # title"');
+    }
+  });
+
+  it("leaves invalid semantic interim values visible for main-side validation", async () => {
+    const file = (await bundled()).find(f => f.id === "spm-science")!;
+    const changed = editSchemaField(file.text,["language","by_medium","DLP","allowed"],[]);
+    expect(inspectSchemaDraft(changed).mode).toBe("structured");
+    expect(() => parseSchemaText(changed,file.id,"user")).toThrow();
+    const fixed = editSchemaField(changed,["language","by_medium","DLP","allowed"],["en"]);
+    expect(parseSchemaText(fixed,file.id,"user").language?.byMedium.get("DLP")?.allowed).toEqual(["en"]);
+  });
+
+  it("persists a real draft through the existing save service without changing the bundled original", async () => {
+    const file = (await bundled()).find(f => f.id === "spm-science")!;
+    const root = await trackTempDir("spm-draft-save-");
+    const resources = join(root,"resources"), paths = appPaths(join(root,"user-data"));
+    const original = join(resources,"schemas",file.id + ".md");
+    await mkdir(join(resources,"schemas"),{recursive:true});
+    await writeFile(original,file.text);
+    const read = await readSchema(paths,resources,file.id);
+    const body = inspectSchemaDraft(read).body + "\nA newly added marking instruction.\n";
+    const changed = editSchemaBody(editSchemaField(read,["matching_policy","bold_underline"],"required_exact"),body);
+    const saved = await writeSchema(paths,resources,file.id,changed);
+    expect(saved).toMatchObject({id:file.id,source:"user"});
+    expect(await readFile(original,"utf8")).toBe(file.text);
+    expect(await readSchema(paths,resources,file.id)).toBe(changed);
+    expect(await loadSchema(paths,resources,file.id)).toMatchObject({
+      schemaId:file.id, source:"user",body,grading:{boldUnderline:"required_exact"},
+    });
+    const invalid = editSchemaField(changed,["language","by_medium","DLP","allowed"],[]);
+    await expect(writeSchema(paths,resources,file.id,invalid)).rejects.toMatchObject({code:"E_INVALID"});
+    expect(await readSchema(paths,resources,file.id)).toBe(changed);
+  });
+
+  it("handles block lists, quoted hash characters and an EOF closing delimiter", () => {
+    const text = "---\nsections:\n  - id: A\n    heading_pattern:\n      - 'A # 1'\n      - B\n---";
+    const body = editSchemaBody(text,"# New body");
+    expect(body).toBe(text+"\n# New body");
+    const next = editSchemaField(body,["sections",0,"heading_pattern"],["A # 1","B","C"]);
+    expect(inspectSchemaDraft(next).mode).toBe("structured");
+    expect(parseSchemaText(next,"custom","user").sections[0]?.headingPatterns).toEqual(["A # 1","B","C"]);
+    expect(parseSchemaText(next,"custom","user").body).toBe("# New body");
+  });
+
+  it("falls back losslessly for ambiguous or unsafe headers and allows prose-only drafts", () => {
+    for (const text of [
+      "---\nsections: [\n---\n# Body",
+      "---\ndisplay_name: &name Sample\n---\n# Body",
+      "---\ndisplay_name: |\n  Multiline\n  name\n---\n# Body",
+      "---\nsections:\n  - id: A\n    heading_pattern:\n      - First # comment\n      - Second\n---\n# Body",
+      "---\nsections:\n  - id: A\n    heading_pattern: [First, Second # comment\n      ]\n---\n# Body",
+      "---\nsections: []",
+    ]) {
+      expect(inspectSchemaDraft(text)).toEqual({mode:"raw",body:text,fields:[]});
+      expect(() => editSchemaField(text,["display_name"],"New")).toThrow();
+      expect(() => editSchemaBody(text,"# Replacement")).toThrow();
+    }
+    expect(inspectSchemaDraft("# Prose only")).toEqual({mode:"structured",body:"# Prose only",fields:[]});
+    expect(editSchemaBody("# Prose only","# Changed")).toBe("# Changed");
   });
 });

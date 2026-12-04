@@ -44,6 +44,7 @@ export interface ViewerCallbacks {
   /** A fragment was activated (click or Enter/Space). Select its unit, never an answer input. */
   readonly onOverlaySelect?: (unitId: string) => void;
   readonly onFeedback?: (feedback: FeedbackTarget | null) => void;
+  readonly onSchemeRepair?: (unitId: string) => void;
 }
 
 /**
@@ -70,6 +71,8 @@ export interface ViewOverlayBox {
   readonly savedRevision?: number;
   readonly savedLabel?: string;
   readonly savedButtonText?: string;
+  readonly schemeMenuLabel?: string;
+  readonly schemeRepairLabel?: string;
 }
 
 interface PageRecord {
@@ -299,7 +302,7 @@ export class PdfViewerController {
       for (const node of record.overlayLayer.querySelectorAll<HTMLElement>(".pdf-overlay-box")) {
         const selected = node.dataset.unitId === unitId;
         node.setAttribute("aria-pressed", String(selected));
-        for (const button of node.parentElement?.querySelectorAll<HTMLButtonElement>(".pdf-overlay-disclosure") ?? []) {
+        for (const button of node.parentElement?.querySelectorAll<HTMLButtonElement>(".pdf-overlay-disclosure:not(.pdf-scheme-menu)") ?? []) {
           button.hidden = !selected;
         }
       }
@@ -387,6 +390,41 @@ export class PdfViewerController {
       if (item.savedRevision !== undefined && item.savedLabel && item.savedButtonText) {
         entry.dataset.saved = "true";
         addDisclosure("saved", item.savedRevision, item.savedLabel, item.savedButtonText);
+      }
+      if (item.schemeMenuLabel && item.schemeRepairLabel) {
+        const menu = document.createElement("button");
+        menu.type = "button";
+        menu.className = "pdf-overlay-disclosure pdf-scheme-menu";
+        menu.style.left = `${(x + width) * record.viewportWidth}px`;
+        menu.style.top = `${(y + height) * record.viewportHeight}px`;
+        menu.textContent = "⋯";
+        menu.setAttribute("aria-label", item.schemeMenuLabel);
+        menu.setAttribute("aria-expanded", "false");
+        menu.dataset.boxId = item.id;
+        const action = document.createElement("button");
+        action.type = "button";
+        action.className = "pdf-scheme-menu-action";
+        action.textContent = item.schemeRepairLabel;
+        action.style.left = menu.style.left;
+        action.style.top = menu.style.top;
+        action.hidden = true;
+        const close = (focus = false) => {
+          action.hidden = true;
+          menu.setAttribute("aria-expanded", "false");
+          if (focus) menu.focus({ preventScroll: true });
+        };
+        menu.addEventListener("click", () => {
+          if (!action.hidden) { close(); return; }
+          action.hidden = false;
+          menu.setAttribute("aria-expanded", "true");
+          action.focus({ preventScroll: true });
+        });
+        action.addEventListener("click", () => { close(true); this.#callbacks.onSchemeRepair?.(item.unitId); });
+        for (const control of [menu, action]) {
+          control.addEventListener("keydown", event => { if (event.key === "Escape") { event.preventDefault(); close(true); } });
+          control.addEventListener("blur", event => { if (event.relatedTarget !== menu && event.relatedTarget !== action) close(); });
+        }
+        fragment.append(menu, action);
       }
       list.append(fragment);
     }

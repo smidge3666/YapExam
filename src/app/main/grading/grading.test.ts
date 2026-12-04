@@ -23,6 +23,8 @@ import type { StoredAnswer } from "@shared/voice.js";
 import { appPaths } from "../paths.js";
 import { trackTempDir } from "../test-support/temp-dirs.js";
 import { parseSchemaText } from "../analysis/schema-parser.js";
+import { editSchemaBody, editSchemaField, inspectSchemaDraft } from "../../renderer/ui/schema-draft.js";
+import { writeSchema } from "../schema-service.js";
 import { createGrader, prepareGrade, validateGrade, type GradeInput } from "./grader.js";
 import type { RoleRoutingTable } from "@shared/types.js";
 
@@ -171,6 +173,24 @@ describe("5a single call on a loopback provider", () => {
     expect(JSON.stringify(f.requests)).not.toMatch(/PRIVATE_RAW|PRIVATE_NORMALIZED/);
     expect(JSON.stringify(f.report.mock.calls)).not.toMatch(/PRIVATE_KEY|chlorophyll|LIGHT|Synthetic revised prompt/);
   });
+  it("uses the editor's saved matching choice and Markdown body on the next offline grading call", async () => {
+    const f = await setup();
+    const marker = "Underlined definitions require the listed keywords.";
+    const draft = editSchemaBody(
+      editSchemaField(schemaText, ["matching_policy", "bold_underline"], "required_exact"),
+      inspectSchemaDraft(schemaText).body + "\n\n## Editor check\n\n- " + marker,
+    );
+    await writeSchema(f.paths, f.resourcesDir, "spm-science", draft);
+    const revised = parseSchemaText(draft, "spm-science", "user");
+    const exactAnswer = answer("light energy and chlorophyll");
+    f.setRaw(JSON.stringify(reply(prepareGrade(unit(), exactAnswer, revised), ["light energy", "chlorophyll"])));
+    await f.invoke({ ...f.input, answer: exactAnswer });
+    expect(f.requests).toHaveLength(1);
+    const request = JSON.stringify(f.requests[0]);
+    expect(request).toContain("required_exact");
+    expect(request).toContain(marker);
+    expect(await readFile(join(f.resourcesDir, "schemas", "spm-science.md"), "utf8")).toBe(schemaText);
+  });
   it("rejects malformed, truncated and failed completions with no repair or retry", async () => {
     const f = await setup();
     f.setRaw("{broken");
@@ -259,6 +279,44 @@ async function durableSetup(diagram = false) {
   return { ...f, ...seeded, notify, grading, service: () => service, reopen, make };
 }
 describe("5b pinned SQLite grading lifecycle", () => {
+  it("manual scheme preview is reversible, durable and invalidates only the affected grade", async () => {
+    const f = await durableSetup();
+    const before = await f.grading().start(ids.runId);
+    const address = { ...ids, unitId: "1(b)" };
+    const content = { criteria: unit().criteria, scoringRule: "sum_all" as const, selectionInstruction: null, schemeMaxMarks: 1 };
+    const piece = { pageNumber: 1, box: [0, 0, 1, 1] as [number,number,number,number], bytes: Uint8Array.from(png).buffer, pixelWidth: 1, pixelHeight: 1 };
+    const request = { ...address, pieces: [piece] };
+    f.service().beginAgentLogVisit(ids.subjectId, ids.sessionId, 9)();
+    const call = vi.fn(async () => JSON.stringify({ unitId: address.unitId, ...content }));
+    await expect(f.service().readSchemeRepair(request, 10, call)).rejects.toMatchObject({code:E.INVALID});
+    expect(call).not.toHaveBeenCalled();
+    await expect(f.service().readSchemeRepair({...request, pieces:[{...piece,pageNumber:2}]}, 9, call)).rejects.toMatchObject({code:E.INVALID});
+    expect(call).not.toHaveBeenCalled();
+    const preview = await f.service().readSchemeRepair(request, 9, call);
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(await f.grading().state(ids.runId)).toEqual(before);
+    const edited = { ...preview.content, schemeMaxMarks: 2 };
+    await f.service().changeSchemeRepair({...address, previewId:preview.previewId, content:edited}, 9, false);
+    const after = await f.grading().state(ids.runId);
+    expect(after.rows[0]).toEqual(before.rows[0]);
+    expect(after.rows[1]).toMatchObject({state:"ungraded",revision:1,grade:null});
+    expect(f.requests).toHaveLength(2);
+    await f.reopen();
+    f.service().beginAgentLogVisit(ids.subjectId, ids.sessionId, 9)();
+    expect(await f.service().readUnit(ids.subjectId, ids.sessionId, address.unitId)).toMatchObject({schemeMaxMarks:2,manualScheme:{regions:[{pageNumber:1,box:[0,0,1,1]}],content:edited}});
+    expect(await f.grading().state(ids.runId)).toEqual(after);
+    const regraded = await f.grading().start(ids.runId);
+    expect(regraded.rows[1]?.grade?.finalMarks).toBe(2);
+    expect(regraded.rows[0]).toEqual(before.rows[0]);
+    expect(f.requests).toHaveLength(3);
+    await expect(f.service().readSchemeRepair(request, 9, async () => JSON.stringify({unitId:"1(a)",...content}))).rejects.toMatchObject({code:E.INVALID});
+    expect(await f.grading().state(ids.runId)).toEqual(regraded);
+    await f.service().changeSchemeRepair(address, 9, true);
+    expect(await f.service().readUnit(ids.subjectId, ids.sessionId, address.unitId)).toMatchObject({schemeMaxMarks:1,schemePages:[1]});
+    expect((await f.service().readUnit(ids.subjectId, ids.sessionId, address.unitId))?.manualScheme).toBeUndefined();
+    expect(await f.grading().state(ids.runId)).toEqual(before);
+    expect(f.requests).toHaveLength(3);
+  });
   it("joins duplicate Grade, commits each unit once, reopens paused and skips committed grades", async () => {
     const f = await durableSetup();
     const release = f.hold();

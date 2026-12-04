@@ -23,6 +23,7 @@ import {
   type PDFDocumentLoadingTask,
   type PDFDocumentProxy,
 } from "pdfjs-dist";
+import type { Box, SchemeRegion, SchemeRead } from "@shared/analysis.js";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.mjs?url";
 
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -93,7 +94,17 @@ export class AnalysisRasteriser {
     return run;
   }
 
-  async #renderOne(pageKey: string, pageNumber: number, longEdgePx: number): Promise<RasterisedPage> {
+  /** Render only the selected normalized viewport area at the usual page resolution. */
+  async renderRegion(region: SchemeRegion, longEdgePx: number): Promise<SchemeRead["pieces"][number]> {
+    const run = this.#queue.then(() => this.#renderOne(`s:${region.pageNumber}`, region.pageNumber, longEdgePx, region.box));
+    this.#queue = run.catch(() => undefined);
+    const result = await run;
+    const bytes = new ArrayBuffer(result.bytes.byteLength);
+    new Uint8Array(bytes).set(result.bytes);
+    return { ...region, bytes, pixelWidth: result.pixelWidth, pixelHeight: result.pixelHeight };
+  }
+
+  async #renderOne(pageKey: string, pageNumber: number, longEdgePx: number, crop?: Box): Promise<RasterisedPage> {
     const pdf = this.#document;
     if (!pdf || this.#disposed) throw new Error("the analysis document is not open");
 
@@ -104,36 +115,40 @@ export class AnalysisRasteriser {
       const viewport = page.getViewport({ scale });
 
       const canvas = document.createElement("canvas");
-      const pixelWidth = Math.max(1, Math.floor(viewport.width));
-      const pixelHeight = Math.max(1, Math.floor(viewport.height));
+      const pixelWidth = Math.max(1, Math.floor(viewport.width * (crop?.[2] ?? 1)));
+      const pixelHeight = Math.max(1, Math.floor(viewport.height * (crop?.[3] ?? 1)));
       canvas.width = pixelWidth;
       canvas.height = pixelHeight;
       const context = canvas.getContext("2d", { alpha: false });
       if (!context) throw new Error("could not create a 2d context for the analysis page");
 
-      await page.render({ canvasContext: context, viewport, canvas }).promise;
+      try {
+        await page.render({ canvasContext: context, viewport, canvas,
+          ...(crop ? { transform: [1, 0, 0, 1, -crop[0] * viewport.width, -crop[1] * viewport.height] } : {}) }).promise;
 
-      const blob = await new Promise<Blob>((resolve, reject) => {
-        canvas.toBlob((value) => (value ? resolve(value) : reject(new Error("PNG encoding failed"))), PNG);
-      });
-      const bytes = new Uint8Array(await blob.arrayBuffer());
+        const blob = await new Promise<Blob>((resolve, reject) => {
+          canvas.toBlob((value) => (value ? resolve(value) : reject(new Error("PNG encoding failed"))), PNG);
+        });
+        const bytes = new Uint8Array(await blob.arrayBuffer());
 
-      // Release everything this page allocated before the next one starts.
-      canvas.width = 0;
-      canvas.height = 0;
-      this.#renders += 1;
+        // Release everything this page allocated before the next one starts.
+        this.#renders += 1;
 
-      return {
-        pageKey,
-        bytes,
-        mimeType: PNG,
-        // The canvas is an integer grid; the viewport is fractional. Report what was
-        // actually rendered, and keep the type honest as integers.
-        pixelWidth,
-        pixelHeight,
-        longEdgePx,
-        sha256: await sha256Hex(bytes),
-      };
+        return {
+          pageKey,
+          bytes,
+          mimeType: PNG,
+          // The canvas is an integer grid; the viewport is fractional. Report what was
+          // actually rendered, and keep the type honest as integers.
+          pixelWidth,
+          pixelHeight,
+          longEdgePx,
+          sha256: await sha256Hex(bytes),
+        };
+      } finally {
+        canvas.width = 0;
+        canvas.height = 0;
+      }
     } finally {
       page.cleanup();
     }

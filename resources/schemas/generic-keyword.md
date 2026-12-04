@@ -68,6 +68,8 @@ Of the remaining spoken words, at least the `min_tagged_fraction` must have lang
 
 Per-section `length_limit` may be omitted, `none`, `per_scheme` (no numeric hint without a printed word limit), or a mapping such as `{max_words: 40}`. A mark allocation is not a word limit. The grader reads the matching and diagram policies; classifier keys remain inactive. A length deduction requires a printed limit and deduction.
 
+Explicit alternatives in the printed scheme are recognised using the words in the `matching_policy.alternative_separators` header. To change those words, use **Edit source**; editing this explanatory paragraph alone does not change the separator policy.
+
 ## Editing
 
 The header block between the two `---` lines is the contract; the rest is
