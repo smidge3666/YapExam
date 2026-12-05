@@ -70,6 +70,7 @@ export type PageAttemptDoc = {
   readonly modelCalled?: boolean;
   readonly status: PageStatus;
   readonly errorCode: PageError["code"] | null;
+  readonly validation?: NonNullable<PageError["validation"]>;
   readonly modelId: string | null;
   readonly latencyMs: number | null;
   readonly inputTokens: number | null;

@@ -22,6 +22,7 @@ export function allocationLine(marks: ResolvedMarks, language: AppLanguage): str
 }
 
 export function reviewCode(marks?: ResolvedMarks, row?: GradeRow) {
+  if (row?.state === "ungraded" && (row.code === E.GRADE_COVERAGE || row.code === E.GRADE_GROUP || row.code === E.GRADE_IDENTITY || row.code === E.GRADE_FAMILY || row.code === E.GRADE_RUBRIC)) return row.code;
   if (marks?.review === "scope" || row?.state === "ungraded" && row.code === E.GRADE_SCOPE) return E.GRADE_SCOPE;
   if (marks?.review === "choice" || row?.state === "ungraded" && row.code === E.GRADE_CHOICE) return E.GRADE_CHOICE;
   return null;

@@ -89,9 +89,12 @@ export function QuestionPaper({ subjectId, session, suspendedSlot, onError, head
     window.addEventListener("pointerup", end);
   };
 
-  const actions = hasScheme ? <div className="pdf-pane-actions">
+  const selected = questionOverlay?.units.find(u => u.runId === questionOverlay.runId && u.unitId === questionOverlay.selectedUnitId);
+  const stimulusPages = [...new Set(selected?.stimulusSources?.map(s => Number(s.pageKey.slice(2))))];
+  const actions = <> {stimulusPages.map(n => <button type="button" key={n} className="secondary-button"
+    onClick={() => questionRef.current?.scrollToPage(n)}>{currentAppLanguage() === "ms" ? "Rangsangan" : "Stimulus"} · {n}</button>)}{hasScheme ? <div className="pdf-pane-actions">
     <button type="button" className="secondary-button" onClick={() => { if (schemeOpen) setRepairTarget(null); setSchemeOpen(open => !open); }} aria-pressed={schemeOpen}>{schemeOpen ? S.closeScheme : S.openScheme}</button>
-  </div> : null;
+  </div> : null}</>;
 
   const address = { subjectId, sessionId: session.id };
   // The question viewer is mounted whenever the session claims a question PDF — including one that

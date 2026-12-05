@@ -97,6 +97,11 @@ export function overlayDriftTooltip({ drift, questionMarks, schemeMaxMarks }: {
   readonly schemeMaxMarks: number | null;
 }, s: AppStrings): string | null {
   const messages: Record<DriftFlag, string> = {
+    rubric_undercoverage: s["overlay.rubricUndercoverage"],
+    group_unresolved: s["overlay.groupUnresolved"],
+    identity_collision: s["overlay.identityCollision"],
+    section_uncertain: s["overlay.sectionUncertain"],
+    family_uncertain: s["overlay.familyUncertain"],
     mark_mismatch: questionMarks !== null && schemeMaxMarks !== null
       ? s["overlay.markMismatch"](questionMarks, schemeMaxMarks)
       : s["overlay.markMismatchUnknown"],

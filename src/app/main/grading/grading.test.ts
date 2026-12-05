@@ -53,6 +53,27 @@ const reply = (p: ReturnType<typeof prepareGrade>, spans: (string | null)[], poi
   confidence: 0.8,
 });
 describe("5a rubric validation", () => {
+  it("uses a printed per-point multiplier but never divides a grouped cap by row count", () => {
+    const g = { id: "pool", kind: "capped" as const, scope: "parent", marks: 2, instruction: "Any 2 × 1",
+      rows: [1,2,3].map(n => ({ id: "P"+n, text: "Point "+n, marks: null })) };
+    const u = unit({ criteria: [], schemeMaxMarks: null, markGroups: [g] });
+    const p = prepareGrade(u, answer(), schema);
+    expect(validateGrade(p, reply(p, [], [1,0,1]))).toMatchObject({ finalMarks: 2, schemeMaxMarks: null });
+    expect(() => validateGrade(p, reply(p, [], [.5,.5,1]))).toThrow(E.GRADE_RESPONSE);
+    expect(() => prepareGrade({ ...u, markGroups: [{ ...g, instruction: "Any 2P" }] }, answer(), schema)).toThrow(E.GRADE_GROUP);
+  });
+  it("enforces independently capped pools, a single alternative and joint credit before final clamping", () => {
+    const group = (id: string, kind: "capped" | "alternatives" | "joint") => ({
+      id, kind, scope: "parent", marks: 2, instruction: kind === "capped" ? "Max 2" : null,
+      rows: [1,2,3].map(n => ({ id: id+n, text: id+" row "+n, marks: kind === "capped" ? 1 : null })),
+    });
+    const p = prepareGrade(unit({ schemeMaxMarks: null, criteria: [],
+      markGroups: [group("low","capped"), group("high","capped"), group("method","alternatives"), group("pair","joint")] }), answer(), schema);
+    const grade = (points: number[]) => validateGrade(p, reply(p, [], points));
+    expect(grade([1,1,0, 1,1,0, 0,2,0, 2])).toMatchObject({ finalMarks: 8, schemeMaxMarks: null });
+    for (const invalid of [[1,1,1,0,0,0,0,0,0,0], [0,0,0,0,0,0,1,1,0,0], [0,0,0,0,0,0,0,0,0,1]])
+      expect(() => grade(invalid)).toThrow(E.GRADE_RESPONSE);
+  });
   it("preserves uncapped and nullable printed awards, using final text only", () => {
     for (const cap of [1, null]) {
       const p = prepareGrade(unit({ schemeMaxMarks: cap }), answer(), schema);
@@ -268,6 +289,35 @@ describe("5a single call on a loopback provider", () => {
     await expect(f.invoke()).rejects.toMatchObject({ code: E.GRADE_RESPONSE });
     expect(f.requests).toHaveLength(3);
   });
+  it("sends SBP apparatus and graph to both child addresses; printed-label collisions authorize no call", async () => {
+    const f = await setup();
+    const stemPages = [21,22].map(n => {
+      const pageKey = "q:"+n;
+      const refs = n === 21 ? ["f1","f2"] : ["f1"];
+      const page = { ...initialPage({ slot:"question",runId:"run",pageKey,pageNumber:n },1),
+        ...visionPage("question",{unitId:"10",questionMarks:null,stimulusOnly:true,figureRefs:refs,
+          questionText:refs.map(id => '<figure id="'+id+'"/>').join(" ")}),status:"committed" as const };
+      page.figures = refs.map(id => ({ id, box:[.1,.1,.5,.5],caption:null,sharedAcrossUnits:true }));
+      return page;
+    });
+    const tasks = ["10(a)","10(b)"].map(unitId => visionPage("question",{unitId,questionText:"Explain."}).units[0]!);
+    const page = { ...initialPage({ slot:"question",runId:"run",pageKey:"q:23",pageNumber:23 },1),
+      ...visionPage("question"),units:tasks,status:"committed" as const };
+    for (const {unitId} of tasks) {
+      const u = unit({unitId,questionText:[...stemPages.map(p=>p.units[0]!.questionText),"Explain."].join("\n"),
+        fragments:[{pageKey:"q:23",box:tasks[0]!.box!}],stimulusSources:stemPages.map(p=>({pageKey:p.pageKey,partIndex:0}))});
+      const links = linksFor(u,[...stemPages,page]);
+      const plan = await f.call.prepare({...f.input,unit:u,answer:{...f.input.answer,unitId}},links,"fixture");
+      await plan.invoke(links.map(l=>({...l,bytes:png,mimeType:"image/png"})),new AbortController().signal,f.report);
+      expect(JSON.stringify(f.requests.at(-1)).split(png.toString("base64"))).toHaveLength(4);
+    }
+    const count = f.requests.length;
+    for (const unitId of ["7(b)", "7(b)@16.2", "11(b)", "11(b)@28.1", "9(a)"]) {
+      await expect(f.invoke({...f.input, unit:unit({ unitId,driftFlags:["identity_collision"] }), answer:{...f.input.answer,unitId}}))
+        .rejects.toMatchObject({code:E.GRADE_IDENTITY});
+    }
+    expect(f.requests).toHaveLength(count);
+  });
   it("binds inline and shared-only attachments by committed fragment, not merged placeholder count", async () => {
     const f = await setup();
     const pages = [1, 2].map(pageNumber => {
@@ -386,6 +436,58 @@ async function durableSetup(diagram = false) {
   return { ...f, ...seeded, notify, grading, service: () => service, reopen, make };
 }
 describe("5b pinned SQLite grading lifecycle", () => {
+  it("keeps saved answers separate on both sides of a printed-label collision after reopening", async () => {
+    const f = await durableSetup();
+    const addresses = ["7(b)", "7(b)@16.2"];
+    await f.harness.commit(async tx => {
+      const manifest = await tx.doc(AnalysisManifestDoc);
+      manifest.pageKeys = ["q:16","s:01"];
+      const q = await tx.doc(PageAnalysisDoc,pageDocKey(ids.runId,"q:16"),"q:16");
+      const s = await tx.doc(PageAnalysisDoc,pageDocKey(ids.runId,"s:01"),"s:01");
+      s.units[0]!.unitId = "7(b)";
+      Object.assign(q,initialPage({ runId:ids.runId,pageNumber:16,pageKey:"q:16",slot:"question" },1),
+        visionPage("question",{unitId:"7(b)",questionText:"(b)(ii) Complete the table."}), {status:"committed"});
+      q.units.push({...q.units[0]!,questionText:"(b) Predict the response.",identityEvidence:"new_occurrence"});
+      for (const unitId of addresses) {
+        const seed = { runId: ids.runId, unitId };
+        const cell = await tx.doc(AnswerDoc,answerKey(seed),seed);
+        cell.current = { ...answer(), ...seed, finalText:"Saved for "+unitId };
+      }
+    },ctx);
+    await f.reopen();
+    const rows = (await f.grading().start(ids.runId)).rows;
+    expect(rows.map(r=>[r.unitId,r.code,r.grade])).toEqual(addresses.map(id=>[id,E.GRADE_IDENTITY,null]));
+    expect(f.requests).toHaveLength(0);
+  });
+  it("admits no task or grader request for a deficit or ambiguous grouped rubric", async () => {
+    const f = await durableSetup();
+    await f.harness.commit(async tx => {
+      const q = await tx.doc(PageAnalysisDoc, pageDocKey(ids.runId, "q:01"), "q:01");
+      q.units[0]!.questionMarks = 10;
+      const s = await tx.doc(PageAnalysisDoc, pageDocKey(ids.runId, "s:01"), "s:01");
+      s.units[0]!.criteria = Array.from({ length: 5 }, (_,i) => ({ id: String(i), text: "Aspect/reason " + i, marks: 1 }));
+      s.units[0]!.schemeMaxMarks = null;
+      s.units[1]!.markGroups = [{ id: "P", kind: "unresolved", marks: 2, instruction: "F + 1P",
+        scope: null, rows: [{ id: "P1", text: "Candidate", marks: null }] }];
+    }, ctx);
+    const rows = (await f.grading().start(ids.runId)).rows;
+    expect(rows.map(r => [r.state, r.code, r.grade])).toEqual([["ungraded", E.GRADE_COVERAGE, null], ["ungraded", E.GRADE_GROUP, null]]);
+    expect(f.requests).toHaveLength(0);
+    expect(f.notify).toHaveBeenCalledTimes(2);
+  });
+  it("retains the saved legacy grade and digest when a new coverage veto applies", async () => {
+    const f = await durableSetup();
+    const saved = (await f.grading().start(ids.runId, "1(a)")).rows[0]!;
+    expect(saved.state).toBe("committed");
+    // Raw legacy question allocation was not a grading-input denominator.
+    await f.harness.commit(async tx => {
+      const q = await tx.doc(PageAnalysisDoc, pageDocKey(ids.runId, "q:01"), "q:01");
+      q.units[0]!.questionMarks = 3;
+    }, ctx);
+    await f.reopen();
+    expect((await f.grading().state(ids.runId)).rows[0]).toEqual(saved);
+    expect(f.requests).toHaveLength(1);
+  });
   it("keeps scope review ungraded without dispatch, lets a corrected printed selection grade, and restores review", async () => {
     const f = await durableSetup();
     const address = { ...ids, unitId: "1(a)" };

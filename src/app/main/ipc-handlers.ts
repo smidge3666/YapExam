@@ -191,7 +191,7 @@ export function registerIpc(services: Services): SessionAnalysisService {
   handle("grading:state", async request => gradingRequest(request).state(request.runId));
   handle("grading:start", async request => gradingRequest(request).start(request.runId));
   handle("grading:retry", async request => {
-    if (typeof request?.unitId !== "string" || !/^[1-9]\d*(?:\([a-z]\))?$/.test(request.unitId)) throw new GradeFault(E.GRADE_STALE);
+    if (typeof request?.unitId !== "string" || !/^[1-9]\d*(?:\([a-z]\)(?:@[1-9]\d*\.[1-9]\d*)?)?$/.test(request.unitId)) throw new GradeFault(E.GRADE_STALE);
     return gradingRequest(request).start(request.runId, request.unitId);
   });
   handle("grading:stop", async request => { gradingRequest(request).stop(request.runId); });

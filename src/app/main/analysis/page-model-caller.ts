@@ -16,6 +16,7 @@ export interface PageCallInput {
   /** Explicit manual repair only; ordinary analysis keeps its single-image payload. */
   readonly manualScheme?: { unitId: string; questionText: string; pages: readonly number[]; images: readonly PageCallInput["image"][] };
   /** Which slot this page belongs to — used for prompt framing only, never for lookup. */
+  readonly previousPageFailed?: boolean;
   readonly previousOpenUnitId?: string | null;
   readonly previousSectionHeading?: string | null;
   readonly previousSectionInstruction?: string | null;
@@ -185,6 +186,7 @@ export function createPageModelCaller(resolveKey: ApiKeyResolver): PageModelCall
                       slot: input.slot,
                       pageNumber: input.pageNumber,
                       previousOpenUnitId: input.previousOpenUnitId ?? null,
+                      ...(input.previousPageFailed ? { previousPageFailed: true } : {}),
                       previousSectionHeading: input.previousSectionHeading ?? null,
                       ...(input.slot === "question" && input.previousSectionInstruction !== undefined
                         ? { previousSectionInstruction: input.previousSectionInstruction } : {}),

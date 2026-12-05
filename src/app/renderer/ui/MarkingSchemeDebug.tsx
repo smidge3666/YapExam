@@ -33,7 +33,7 @@ function TagElement({ tag: Tag, children }: { tag: "b" | "u"; children: ReactNod
 
 export function MarkingSchemeDebug({ unit }: { unit: GradableUnit }) {
   const t = VOICE_STRINGS[currentAppLanguage()];
-  const hasCriteria = !unit.driftFlags.includes("question_only") && unit.criteria.length > 0;
+  const hasCriteria = !unit.driftFlags.includes("question_only") && (unit.criteria.length > 0 || !!unit.markGroups?.length);
   return <details className="answer-debug">
     <summary>{t.debugTitle}</summary>
     <dl>
@@ -47,6 +47,7 @@ export function MarkingSchemeDebug({ unit }: { unit: GradableUnit }) {
     </dl>
     {hasCriteria ? <><strong>{t.debugCriteria}</strong><ol>{unit.criteria.map(({ id, text, marks }, index) =>
       <li key={`${index}:${id}`}><code>{id}</code> · {t.debugCriterionMarks(marks)}<div className="criterion-text">{criterionText(text)}</div></li>
-    )}</ol></> : <p>{t.debugNoCriteria}</p>}
+    )}{unit.markGroups?.map((group, index) => <li key={`group:${index}`}><code>{group.id}</code> · {group.kind} · {group.marks ?? "—"} {group.instruction}
+      <ul>{group.rows.map(row => <li key={row.id}><code>{row.id}</code> · {row.marks ?? "—"} · {criterionText(row.text)}</li>)}</ul></li>)}</ol></> : <p>{t.debugNoCriteria}</p>}
   </details>;
 }

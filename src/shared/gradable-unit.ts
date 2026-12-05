@@ -14,9 +14,13 @@ export type GradableUnit = {
   scoringRule: ScoringRule;
   selectionInstruction: string | null;
   criteria: Criterion[];
+  markGroups?: import("./analysis.js").MarkGroup[];
   driftFlags: DriftFlag[];
   runId: string;
-  fragments: { pageKey: string; box: Box }[];
+  fragments: { pageKey: string; box: Box; partIndex?: number }[];
+  printedUnitId?: string;
+  childCollisions?: { pageKey: string; partIndex: number; childIndex: number; label: string; maxMarks: number | null }[];
+  stimulusSources?: { pageKey: string; partIndex: number }[];
   /** Automatic source pages; manual correction retains independent provenance. */
   schemePages?: number[];
   manualScheme?: import("./analysis.js").ManualScheme;

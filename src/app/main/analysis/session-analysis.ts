@@ -205,7 +205,7 @@ export class SessionAnalysisService {
   #repairPreviews = new Map<string, { visit: object; address: AnswerAddress; previewId: string; regions: SchemeRegion[]; binding: string; content: SchemeContent }>();
 
   #repairVisit(address: AnswerAddress, senderId: number) {
-    if (!address || typeof address.runId !== "string" || address.runId.length > 128 || typeof address.unitId !== "string" || !/^[1-9]\d*(?:\([a-z]\))?$/.test(address.unitId)) throw repairError("Invalid question address.");
+    if (!address || typeof address.runId !== "string" || address.runId.length > 128 || typeof address.unitId !== "string" || !/^[1-9]\d*(?:\([a-z]\)(?:@[1-9]\d*\.[1-9]\d*)?)?$/.test(address.unitId)) throw repairError("Invalid question address.");
     const key = this.#key(assertId(address.subjectId, "subjectId"), assertId(address.sessionId, "sessionId"));
     const visit = this.#logVisit;
     const extras = this.#sessions.get(key);
@@ -925,7 +925,11 @@ export class SessionAnalysisService {
           },
           resolve: (runId, links, signal) => this.#gradeBitmaps(extras, input.subjectId, input.sessionId, runId, links, signal),
           notify: (code, uncertain, unitId) => this.#notify?.(unitId ? `Grading incomplete: ${unitId}` : "Grading incomplete", uncertain ?
-            "This attempt may already have been charged. Retry explicitly to mark it again." : code === E.GRADE_SCOPE ?
+            "This attempt may already have been charged. Retry explicitly to mark it again." : code === E.GRADE_COVERAGE ?
+            "Needs review: the rubric cannot award the printed allocation. Check for missing rows or multipliers." : code === E.GRADE_GROUP ?
+            "Needs review: the group allocation or membership is unclear. Check the printed rubric." : code === E.GRADE_IDENTITY ?
+            "Needs review: distinct tasks share the same printed label. No grader was called." : code === E.GRADE_FAMILY ?
+            "Needs review: the question family could not be confirmed after a failed page." : code === E.GRADE_SCOPE ?
             "Your answer is saved. The marking scheme does not establish which part each criterion marks. Open “View / fix answer scheme” to review the evidence." : code === E.GRADE_CHOICE ?
             "Your answer is saved. The choice of subparts is not supported for automatic grading." : code === E.GRADE_RUBRIC ?
             "Your answer is saved. The grader could not use the marking scheme. Open “View / fix answer scheme” and check the criteria and selection instructions." :

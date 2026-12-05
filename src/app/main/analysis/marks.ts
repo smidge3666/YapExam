@@ -1,3 +1,4 @@
+import { groupPlan } from "./rubric-capacity.js";
 import type { ChildAllocation, MaximumSource } from "@shared/analysis.js";
 import type { GradableUnit } from "@shared/gradable-unit.js";
 
@@ -5,7 +6,8 @@ import type { GradableUnit } from "@shared/gradable-unit.js";
  * Leave legacy units byte-compatible: their unscoped questionMarks never supplies a cap. */
 export function resolveMarks(unit: GradableUnit): GradableUnit {
   const scope = unit.questionScope;
-  if (!scope && !unit.criteria.some(c => c.scope !== undefined)) return unit;
+  const criteria = unit.markGroups ? groupPlan(unit)?.criteria ?? unit.criteria : unit.criteria;
+  if (!scope && !criteria.some(c => c.scope !== undefined)) return unit;
   const children: ChildAllocation[] = scope?.children ?? [];
   const knownChildren = children.filter(c => c.maxMarks !== null);
   const derived = scope?.complete && scope.requirement === "required" && children.length > 0 && knownChildren.length === children.length
@@ -19,8 +21,8 @@ export function resolveMarks(unit: GradableUnit): GradableUnit {
   const labels = new Set(children.map(c => c.label));
   // A parent label is explicit, not a substitute for a missing child's row membership.
   const ambiguous = !!scope?.conflictingChildren?.length || (knownChildren.length > 0 && (
-    unit.criteria.some(c => c.scope == null || (c.scope !== "parent" && !labels.has(c.scope))) ||
-    knownChildren.some(child => child.maxMarks! > 0 && !unit.criteria.some(c => c.scope === child.label))
+    criteria.some(c => c.scope == null || (c.scope !== "parent" && !labels.has(c.scope))) ||
+    knownChildren.some(child => child.maxMarks! > 0 && !criteria.some(c => c.scope === child.label))
   ));
   const review = scope?.requirement === "optional" ? "choice"
     : ambiguous ? "scope" : null;

@@ -31,6 +31,13 @@ export type Box = [number, number, number, number];
 export type ScoringRule = "any_k_of_n" | "sum_all" | "alternative_branches" | "banded_rubric" | "unknown";
 /** Omitted scope is legacy; null means inspected but unresolved. */
 export type Criterion = { id: string; text: string; marks: number; scope?: string | null };
+/** A printed cell and its member rows; null is absent, never an inferred share. */
+export type MarkGroup = {
+  id: string; kind: "joint" | "alternatives" | "capped" | "unresolved";
+  marks: number | null; scope: string | null; instruction: string | null;
+  rows: { id: string; text: string; marks: number | null }[];
+};
+export type ValidationDiagnostic = { checkName: string; fieldPath: string; summary: string };
 export type ChildAllocation = { label: string; maxMarks: number | null };
 export type QuestionScope = {
   parentMaxMarks: number | null;
@@ -65,6 +72,14 @@ export type PageUnit = {
   questionScope?: QuestionScope;
   /** Scheme-only top-of-page remainder of the adjacent open unit's final criterion; no new marks. */
   continuedCriterionText?: string;
+  continuedCriterionId?: string;
+  markGroups?: MarkGroup[];
+  /** Host-only: a new sibling provisionally identified after a failed page. */
+  provisionalFamily?: true;
+  /** Printed unscored setup, not an answerable root. */
+  stimulusOnly?: true;
+  /** Host-validated printed task collision or successive Roman fragment. */
+  identityEvidence?: "new_occurrence" | "roman_fragment" | "roman_collision";
   schemeMaxMarks: number | null;
   trailingParentTotal: number | null;
   scoringRule: ScoringRule;
@@ -78,6 +93,8 @@ export type VisionPage = {
   sectionHeading: string | null;
   /** Applicable verbatim question-section instruction, if established by the page context. */
   sectionInstruction?: string | null;
+  /** At the printed heading only: number of whole questions offered, not required. */
+  sectionQuestionCount?: number;
   openUnitAtPageEnd: string | null;
   figures: Figure[];
   units: PageUnit[];
@@ -150,6 +167,7 @@ export type PageError = {
   readonly code: AnalysisErrorCode;
   /** A fixed, safe summary. Never raw provider text or model output. */
   readonly message: string;
+  readonly validation?: ValidationDiagnostic;
 };
 
 /** Every code the page path can settle with (contract §16). */

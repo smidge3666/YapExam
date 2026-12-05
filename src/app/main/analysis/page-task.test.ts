@@ -344,6 +344,41 @@ async function selectPages(fixture: HarnessFixture, runId: string, pageKeys: str
   }, ctx);
 }
 
+describe("benchmark P0 durable evidence", () => {
+  it("recovers N9 q:17 as provisional after q:16 duplicate, without passing stale context", async () => {
+    const first = visionPage("question", { unitId: "7(b)" });
+    const typo = visionPage("question", { unitId: "7(b)", isContinuation: true });
+    typo.units.push(...visionPage("question", { unitId: "(b)" }).units);
+    const next = visionPage("question", { unitId: "(d)", questionText: "(d) Refer to Diagram 7.2." });
+    const calls: PageCallInput[] = [];
+    const f = await openFixture({ replies: [first, typo, next].map(p => JSON.stringify(p)),
+      configOverrides: { retryCap: 0 }, onCall: i => calls.push(i) });
+    const runId = "n9";
+    try {
+      await selectPages(f, runId, ["q:15", "q:16", "q:17"]);
+      for (const n of [15,16,17]) await runPage(f, { runId, slot: "question", pageNumber: n, pageKey: "q:" + n });
+      expect(calls[2]).toMatchObject({ previousPageFailed: true, previousOpenUnitId: null, previousSectionHeading: null });
+      expect(await f.harness.snapshot(PageAnalysisDoc, pageDocKey(runId, "q:16"), ctx)).toMatchObject({
+        status: "failed", error: { validation: { checkName: "duplicate unit ID" } } });
+      expect(await f.harness.snapshot(PageAnalysisDoc, pageDocKey(runId, "q:17"), ctx)).toMatchObject({
+        status: "committed", units: [{ unitId: "7(d)", provisionalFamily: true, questionMarks: 2 }] });
+    } finally { await f.close(); }
+  });
+
+  it("stores fixed field path and safe summary in the attempt, not the event stream", async () => {
+    const bad = visionPage("scheme");
+    Object.assign(bad.units[0]!.criteria[0]!, { marks: "PRIVATE_REPLY", text: "PRIVATE_SPAN" });
+    const f = await openFixture({ replies: [JSON.stringify(bad)], configOverrides: { retryCap: 0 } });
+    try {
+      await runPage(f, { runId: "d", slot: "scheme", pageKey: "s:04", pageNumber: 4 });
+      const record = await f.harness.snapshot(PageAttemptDocFamily, attemptDocKey(pageDocKey("d", "s:04"), 1), ctx);
+      expect(record?.validation).toEqual({ checkName: "criterion.marks", fieldPath: "units[0].criteria[0].marks", summary: "string" });
+      expect(JSON.stringify([record, f.logEvents])).not.toContain("PRIVATE_");
+      expect(JSON.stringify(f.logEvents)).not.toContain("fieldPath");
+    } finally { await f.close(); }
+  });
+});
+
 describe("durable exact-white blank results", () => {
   for (const slot of ["question", "scheme"] as const) {
     it(`carries context and continuation through two local blanks in ${slot}`, async () => {

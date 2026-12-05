@@ -6,7 +6,8 @@ import type { Box, Criterion, GradeEvidence, GradingRoute } from "@shared/analys
 import { E, type GradeCode } from "@shared/errors.js";
 import { ANALYSIS_CONFIG } from "../analysis/analysis-config.js";
 import { inlineFigureIds } from "../analysis/figure-links.js";
-import { resolveLabelledCount } from "../analysis/labelled-count.js";
+import { selectionFor, parseLength, type Selection } from "../analysis/rubric-selection.js";
+import { groupPlan, rubricIssue, type Pool } from "../analysis/rubric-capacity.js";
 import { loadRolePrompt } from "../analysis/role-prompt.js";
 import { readSchema } from "../schema-service.js";
 import { parseSchemaText, type GradingPolicy, type ParsedSchema } from "../analysis/schema-parser.js";
@@ -59,12 +60,12 @@ type Anchor = { id: string; text: string };
 type Option = { text: string; anchors: Anchor[] };
 type PreparedCriterion = Criterion & { options: Option[]; group: string | null };
 type SectionPolicy = { sectionTag: string; lengthLimit: LengthLimit };
-type Selection = { kind: "count"; limit: number; criterionIds?: string[] } | { kind: "marks" | "one_group"; limit: number } | null;
+
 type Deduction = { evidence: string; maxWords: number; marks: number; wordCount: number; applied: number } | null;
 export type LinkedDiagram = { figureId: string; pageKey: string; bytes: Uint8Array; mimeType: "image/png" | "image/jpeg" };
 export type GradeInput = { subjectId: string; unit: GradableUnit; answer: StoredAnswer; schemaId: string; diagrams?: readonly LinkedDiagram[] };
 type Prepared = { unit: GradableUnit; text: string; policy: GradingPolicy; sectionPolicy: SectionPolicy;
-  criteria: PreparedCriterion[]; selection: Selection; lengthDeduction: Deduction; schemaBody: string };
+  criteria: PreparedCriterion[]; pools: Pool[]; selection: Selection; lengthDeduction: Deduction; schemaBody: string };
 
 function prepareCriterion(c: Criterion, policy: GradingPolicy, group: string | null): PreparedCriterion {
   // Split only explicit, schema-declared standalone alternatives outside markup.
@@ -103,50 +104,6 @@ function prepareCriterion(c: Criterion, policy: GradingPolicy, group: string | n
   return { ...c, options, group };
 }
 
-function labelledCount(instruction: string, criteria: Criterion[]): Selection {
-  const resolved = resolveLabelledCount(instruction, criteria);
-  check(resolved, E.GRADE_RUBRIC);
-  return { kind: "count", ...resolved };
-}
-
-function selectionFor(unit: GradableUnit): { selection: Selection; groups: (string | null)[] } {
-  const instruction = unit.selectionInstruction?.trim() ?? "";
-  const groups = unit.criteria.map(() => null);
-  if (unit.scoringRule === "sum_all") {
-    // Unknown selection instructions cannot be silently treated as sum-all.
-    rubric(!instruction || /^(?:all|semua)(?:\s+(?:points|criteria|isi))?$/iu.test(instruction) || parseLength(instruction));
-    return { selection: null, groups };
-  }
-  if (unit.scoringRule === "any_k_of_n") {
-    const m = /^(any|mana[- ]mana|max(?:imum)?|maks(?:imum)?)(?:\s+)(\d+|one|two|three|four|five|six|seven|eight|nine|ten|satu|dua|tiga|empat|lima|enam|tujuh|lapan|sembilan|sepuluh)(?:\s*[x×]\s*(\d+(?:\.\d+)?))?(?:\s+(?:marks?|markah|points?|isi))?$/iu.exec(instruction);
-    if (!m) return { selection: labelledCount(instruction, unit.criteria), groups };
-    const words = ["one two three four five six seven eight nine ten", "satu dua tiga empat lima enam tujuh lapan sembilan sepuluh"];
-    const count = /^\d+$/.test(m[2]!) ? Number(m[2]) : Math.max(...words.map(w => w.split(" ").indexOf(m[2]!.toLowerCase()) + 1));
-    rubric(Number.isSafeInteger(count) && count > 0);
-    const kind = /^(?:max|maks)/i.test(m[1]!) ? "marks" : "count";
-    if (m[3]) rubric(kind === "count" && unit.criteria.every(c => c.marks === Number(m[3])));
-    return { selection: { kind, limit: count }, groups };
-  }
-  // Only explicit printed group labels permit deterministic branch/band validation.
-  if (unit.scoringRule === "alternative_branches" || unit.scoringRule === "banded_rubric") {
-    const branch = unit.scoringRule === "alternative_branches";
-    const labels = unit.criteria.map(c => (branch ? /^(?:method|kaedah|cara|branch)\s+([\p{L}\d]+)\s*:/iu :
-      /^(?:band|level|tahap|aras)\s+(\d+)\s*:/iu).exec(plain(c.text))?.[1]?.toLowerCase() ?? null);
-    rubric(labels.every(Boolean) && new Set(labels).size >= 2 && (branch || new Set(labels).size === labels.length));
-    rubric(!instruction || /^(?:one (?:method|branch|band|level)|any one|satu (?:kaedah|cara|tahap|aras))$/iu.test(instruction));
-    return { selection: { kind: "one_group", limit: 1 }, groups: labels };
-  }
-  throw new GradeFault(E.GRADE_RUBRIC);
-}
-
-// Intentionally narrow printed syntax; never infer a deduction from a mark cap or schema hint.
-function parseLength(text: string) {
-  const m = /^(?:maximum|max)\s+(\d+)\s+words?\s*[;,.]\s*deduct\s+(\d+(?:\.\d+)?)\s+marks?\.?$/iu.exec(text.trim()) ??
-    /^maksimum\s+(\d+)\s+(?:patah\s+)?perkataan\s*[;,.]\s*tolak\s+(\d+(?:\.\d+)?)\s+markah\.?$/iu.exec(text.trim());
-  if (!m) return null;
-  const maxWords = Number(m[1]), marks = Number(m[2]);
-  return Number.isSafeInteger(maxWords) && maxWords > 0 && Number.isFinite(marks) && marks > 0 ? { maxWords, marks } : null;
-}
 function deductionFor(unit: GradableUnit, text: string, lengthLimit: LengthLimit): Deduction {
   if (lengthLimit === "none") return null;
   const evidence = unit.selectionInstruction;
@@ -158,21 +115,34 @@ function deductionFor(unit: GradableUnit, text: string, lengthLimit: LengthLimit
   return { evidence, ...printed, wordCount, applied: wordCount > printed.maxWords ? printed.marks : 0 };
 }
 export function assertGradeReview(unit: GradableUnit): void {
+  check(!unit.driftFlags.includes("identity_collision"), E.GRADE_IDENTITY);
+  check(!unit.driftFlags.includes("family_uncertain"), E.GRADE_FAMILY);
+  check(!unit.driftFlags.includes("group_unresolved") && groupPlan(unit), E.GRADE_GROUP);
   check(unit.marks?.review !== "choice", E.GRADE_CHOICE);
   check(unit.marks?.review !== "scope", E.GRADE_SCOPE);
 }
 export function prepareGrade(unit: GradableUnit, answer: StoredAnswer, schema: ParsedSchema): Prepared {
+  return prepareRubric(unit, answer, schema, false);
+}
+// Only digest lookup of a previously committed grade can inspect an old deficient rubric.
+function prepareRubric(unit: GradableUnit, answer: StoredAnswer, schema: ParsedSchema, historical: boolean): Prepared {
   check(answer.answered && answer.runId === unit.runId && answer.unitId === unit.unitId &&
     Number.isSafeInteger(answer.revision) && answer.revision > 0 && answer.finalText.trim(), E.GRADE_STALE);
   assertGradeReview(unit);
+  const plan = groupPlan(unit)!;
+  const deficient = unit.driftFlags.includes("rubric_undercoverage") || rubricIssue(unit) === "rubric_undercoverage";
+  unit = { ...unit, criteria: plan.criteria };
   check(schema.grading, E.GRADE_SCHEMA);
   rubric(unit.questionText.trim() && unit.criteria.length > 0 && unit.criteria.length <= C.maxCriteria &&
     unit.criteria.every(c => c.id.trim() && c.text.trim() && Number.isFinite(c.marks) && c.marks >= 0) &&
     new Set(unit.criteria.map(c => c.id)).size === unit.criteria.length &&
     new Set(unit.criteria.map(c => canonical(plain(c.text)))).size === unit.criteria.length &&
     (unit.schemeMaxMarks === null || Number.isFinite(unit.schemeMaxMarks) && unit.schemeMaxMarks >= 0));
+  check(historical || !deficient, E.GRADE_COVERAGE);
   const sectionPolicy = { sectionTag: unit.sectionTag, lengthLimit: schema.sections.find(s => s.id === unit.sectionTag)?.lengthLimit ?? "none" } as const;
-  const { selection, groups } = selectionFor(unit);
+  const parsed = selectionFor(unit);
+  check(parsed, E.GRADE_RUBRIC);
+  const { selection, groups } = parsed;
   // The resolver owns scope evidence; defensively reject unusable membership
   // before any provider call, even if a caller supplies a malformed projection.
   const marks = unit.marks;
@@ -190,7 +160,7 @@ export function prepareGrade(unit: GradableUnit, answer: StoredAnswer, schema: P
   }
   const criteria = unit.criteria.map((c, i) => prepareCriterion(c, schema.grading!, groups[i]!));
   rubric(criteria.reduce((n, c) => n + c.options.reduce((a, o) => a + o.anchors.length, 0), 0) <= C.maxAnchors);
-  return { unit, text: answer.finalText, policy: schema.grading, sectionPolicy, criteria, selection,
+  return { unit, text: answer.finalText, policy: schema.grading, sectionPolicy, criteria, pools: plan.pools, selection,
     lengthDeduction: deductionFor(unit, answer.finalText, sectionPolicy.lengthLimit), schemaBody: schema.body };
 }
 
@@ -237,6 +207,12 @@ export function validateGrade(prepared: Prepared, value: unknown): GradeEvidence
   }
   if (selection?.kind === "marks") check(sum <= selection.limit);
   if (selection?.kind === "one_group") check(new Set(rows.flatMap((c, i) => c.points > 0 ? [criteria[i]!.group] : [])).size <= 1);
+  for (const pool of prepared.pools) {
+    const credited = rows.filter(r => pool.ids.includes(r.id) && r.points > 0);
+    check(credited.reduce((n,r) => n + r.points, 0) <= pool.marks);
+    if (pool.count !== undefined) check(credited.length <= pool.count);
+    if (pool.kind !== "capped") check(credited.length <= 1 && credited.every(r => r.points === pool.marks));
+  }
   const deduction = lengthDeduction?.applied ?? 0;
   check(equal(amount(r.lengthDeduction), deduction));
   const awardedMarks = Math.max(0, sum - deduction);
@@ -272,7 +248,7 @@ function diagramContent(unit: GradableUnit, diagrams: readonly LinkedDiagram[]):
   const seen = new Set<string>();
   return diagrams.map(d => {
     const key = JSON.stringify([d.pageKey, d.figureId]);
-    check(unit.fragments.some(f => f.pageKey === d.pageKey) &&
+    check((unit.fragments.some(f => f.pageKey === d.pageKey) || unit.stimulusSources?.some(s => s.pageKey === d.pageKey)) &&
       !seen.has(key) && d.bytes instanceof Uint8Array && d.bytes.byteLength > 0 &&
       d.bytes.byteLength <= ANALYSIS_CONFIG.imageBytesCap &&
       (d.mimeType === "image/png" || d.mimeType === "image/jpeg"), E.GRADE_IMAGE);
@@ -293,18 +269,19 @@ export function createGrader(deps: RoleChatDeps) {
       return { schema: parseSchemaText(raw, schemaId, "bundled"), schemaDigest: createHash("sha256").update(raw).digest("hex") };
     } catch { throw new GradeFault(E.GRADE_SCHEMA); }
   };
-  const prepare = async (input: GradeInput, links: readonly DiagramLink[], sourceDigest: string,
-    loaded?: Awaited<ReturnType<typeof load>>) => {
+  const buildPlan = async (input: GradeInput, links: readonly DiagramLink[], sourceDigest: string,
+    loaded?: Awaited<ReturnType<typeof load>>, historical = false) => {
     input = structuredClone(input);
     assertGradeReview(input.unit);
     const { schema, schemaDigest } = loaded ?? await load(input.schemaId);
     const prompt = await loadRolePrompt(deps.paths, deps.resourcesDir, "grader").catch(() => { throw new GradeFault(E.GRADE_PROMPT); });
     check(prompt.text.trim() && Buffer.byteLength(prompt.text) <= C.maxJsonBytes, E.GRADE_PROMPT);
     check(links.length <= C.maxImages, E.GRADE_IMAGE);
-    const prepared = prepareGrade(input.unit, input.answer, schema);
+    const prepared = prepareRubric(input.unit, input.answer, schema, historical);
     const diagramRefs = links.map(d => ({ pageKey: d.pageKey, figureId: d.figureId, box: d.box ?? null }));
     const body = JSON.stringify({ question: input.unit.questionText, finalText: prepared.text,
       criteria: prepared.criteria, scoringRule: input.unit.scoringRule, selectionInstruction: input.unit.selectionInstruction,
+      ...(prepared.pools.length ? { pools: prepared.pools } : {}),
       selection: prepared.selection, sectionPolicy: prepared.sectionPolicy, matchingPolicy: prepared.policy,
       schemaBody: prepared.schemaBody, lengthDeduction: prepared.lengthDeduction?.applied ?? 0,
       diagramRefs });
@@ -316,6 +293,7 @@ export function createGrader(deps: RoleChatDeps) {
     return { digest, invoke: async (diagrams: readonly LinkedDiagram[], signal: AbortSignal,
       report: (phase: "start" | "response", metadata: FormatterLog) => void,
       beforeDispatch?: (metadata: FormatterLog) => Promise<void>) => {
+      check(!historical, E.GRADE_COVERAGE);
       check(!signal.aborted, E.GRADE_INTERRUPTED);
       check(diagrams.length === diagramRefs.length && diagramRefs.every((ref, i) =>
         diagrams[i]?.pageKey === ref.pageKey && diagrams[i]?.figureId === ref.figureId), E.GRADE_IMAGE);
@@ -339,8 +317,12 @@ export function createGrader(deps: RoleChatDeps) {
       return { ...validateGrade(prepared, parsed), gradingInputDigest: digest, route };
     }};
   };
+  const prepare = (input: GradeInput, links: readonly DiagramLink[], sourceDigest: string, loaded?: Awaited<ReturnType<typeof load>>) =>
+    buildPlan(input, links, sourceDigest, loaded);
+  const historicalDigest = async (...args: Parameters<typeof prepare>) => (await buildPlan(args[0], args[1], args[2], args[3], true)).digest;
   return Object.assign(async (input: GradeInput, signal: AbortSignal, report: (phase: "start" | "response", metadata: FormatterLog) => void) => {
     check(!signal.aborted, E.GRADE_INTERRUPTED);
+    assertGradeReview(input.unit);
     const diagrams = input.diagrams ?? [];
     // This standalone entry point has no committed page evidence for a shared-only
     // link. Only the durable prepare path can authorize one, via linksFor().
@@ -348,7 +330,7 @@ export function createGrader(deps: RoleChatDeps) {
     check(inline && inline.length === diagrams.length && inline.every((id, i) => id === diagrams[i]?.figureId), E.GRADE_IMAGE);
     const plan = await prepare(input, diagrams, createHash("sha256").update(JSON.stringify(diagrams.map(d => createHash("sha256").update(d.bytes).digest("hex")))).digest("hex"));
     return plan.invoke(diagrams, signal, report);
-  }, { load, prepare });
+  }, { load, prepare, historicalDigest });
 }
 export type Grader = ReturnType<typeof createGrader>;
 export type PreparedGrading = Awaited<ReturnType<Grader["prepare"]>>;

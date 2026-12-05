@@ -112,14 +112,23 @@ const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(valu
 /** Resolve page-local figure IDs from committed question evidence, in projected text order. */
 export function linksFor(unit: GradableUnit, pages: readonly PageAnalysis[]): DiagramLink[] {
   const links: DiagramLink[] = [];
-  for (const { pageKey } of unit.fragments) {
+  const seen = new Set<string>();
+  const sources = [
+    ...(unit.stimulusSources ?? []).map(s => ({ ...s, expected: unit.unitId.split("(")[0]! })),
+    ...unit.fragments.map(f => ({ ...f, expected: unit.printedUnitId ?? unit.unitId })),
+  ];
+  for (const { pageKey, partIndex, expected } of sources) {
     const page = pages.find(p => p.pageKey === pageKey && p.slot === "question" && p.runId === unit.runId && p.status === "committed");
-    const part = page?.units.find(p => p.unitId === unit.unitId);
-    requireGrade(page && part?.questionText, E.GRADE_IMAGE);
+    const part = partIndex === undefined ? page?.units.find(p => p.unitId === expected) : page?.units[partIndex];
+    requireGrade(page && part?.unitId === expected && part.questionText, E.GRADE_IMAGE);
     const figures = new Map(page.figures.map(f => [f.id, f]));
     const refs = orderedFigureIds(part.questionText, part.figureRefs, figures);
     requireGrade(refs && figures.size === page.figures.length, E.GRADE_IMAGE);
-    for (const id of refs) links.push({ figureId: id, pageKey, box: figures.get(id)!.box });
+    for (const id of refs) {
+      const key = JSON.stringify([pageKey,id]);
+      if (!seen.has(key)) links.push({ figureId: id, pageKey, box: figures.get(id)!.box });
+      seen.add(key);
+    }
   }
   return links;
 }
@@ -174,14 +183,19 @@ export class GradeService {
     const units = await Promise.all(deriveAnalysis(runId, selected, pages).units.filter(u => u.fragments.length > 0).map(u => activeScheme(u, manifest, this.#h, ctx, tx)));
     return { manifest: JSON.parse(JSON.stringify(manifest)) as ManifestDoc, pages, units, schemaId, loaded };
   }
-  async #candidate(paper: Paper, unit: GradableUnit, answer: StoredAnswer): Promise<Candidate> {
+  #inputs(paper: Paper, unit: GradableUnit, answer: StoredAnswer) {
     assertGradeReview(unit);
     const links = linksFor(unit, paper.pages);
     const sourceDigest = hash({ question: paper.manifest.questionSha256, scheme: paper.manifest.schemeSha256,
       ranges: paper.manifest.pageRanges, selected: paper.manifest.pageKeys,
       ...(unit.manualScheme ? { manualSchemeRevision: unit.manualScheme.revision } : {}),
       figures: links.map(l => ({ ...l, figure: paper.pages.find(p => p.pageKey === l.pageKey)?.figures.find(f => f.id === l.figureId) })) });
-    const plan = await this.deps.host.grader.prepare({ subjectId: this.deps.ids.subjectId, schemaId: paper.schemaId, unit, answer }, links, sourceDigest, paper.loaded);
+    return [{ subjectId: this.deps.ids.subjectId, schemaId: paper.schemaId, unit, answer }, links, sourceDigest, paper.loaded] as const;
+  }
+  async #candidate(paper: Paper, unit: GradableUnit, answer: StoredAnswer): Promise<Candidate> {
+    const inputs = this.#inputs(paper, unit, answer);
+    const links = inputs[1];
+    const plan = await this.deps.host.grader.prepare(...inputs);
     return { plan, links, pageKeys: paper.pages.map(p => p.pageKey), identity: { runId: unit.runId, unitId: unit.unitId, answerRevision: answer.revision, gradingInputDigest: plan.digest } };
   }
   async #verify(tx: Tx, candidate: Candidate, signal: AbortSignal) {
@@ -211,7 +225,20 @@ export class GradeService {
         }
         rows.push({ unitId: unit.unitId, revision: answer.revision, state, grade: cell?.grade ?? null,
           code: state === "uncertain" ? cell?.code ?? E.GRADE_INTERRUPTED : cell?.code ?? null });
-      } catch (error) { rows.push({ unitId: unit.unitId, revision: answer.revision, state: "ungraded", grade: null, code: failure(error) }); }
+      } catch (error) {
+        const code = failure(error);
+        // New admission checks must not hide a grade saved against identical legacy inputs.
+        if (code === E.GRADE_COVERAGE && !unit.markGroups?.length) {
+          const digest = await this.deps.host.grader.historicalDigest(...this.#inputs(paper, unit, answer)).catch(() => null);
+          const cell = digest && await this.#h.snapshot(GradeDoc, gradeKey({ runId, unitId: unit.unitId,
+            answerRevision: answer.revision, gradingInputDigest: digest }), ctx);
+          if (cell && cell.grade) {
+            rows.push({ unitId: unit.unitId, revision: answer.revision, state: "committed", grade: cell.grade, code: null });
+            continue;
+          }
+        }
+        rows.push({ unitId: unit.unitId, revision: answer.revision, state: "ungraded", grade: null, code });
+      }
     }
     return rows;
   }

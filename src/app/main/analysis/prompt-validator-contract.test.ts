@@ -4,7 +4,9 @@ import { visionPage } from "../test-support/vision-page.js";
 import { parseVisionPage, zeroAnchors } from "./page-validation.js";
 import { deriveAnalysis } from "./pairing.js";
 import { initialPage } from "./page-task.js";
-import type { PageUnit } from "@shared/analysis.js";
+import { rubricIssue } from "./rubric-capacity.js";
+import { emptyUnit } from "@shared/gradable-unit.js";
+import type { MarkGroup, PageUnit } from "@shared/analysis.js";
 
 const prompt = readFileSync(new URL("../../../../resources/agents/vision.md", import.meta.url), "utf8");
 const figureTag = '<figure id="fig_1"/>';
@@ -42,6 +44,62 @@ describe("benchmark extraction contracts", () => {
     expect(read("11(b)(ii)", true).ok).toBe(false);
   });
 
+  it.each([
+    ["Kelantan s:05", "4(b)", 3, [1,1,1,1,1,null], "Max 3m"],
+    ["Kelantan s:10", "11(b)", 2, [1,1,1,null], "Max 2"],
+    ["Selangor s:03", "3(b)", 3, [null,null,null], null],
+    ["Selangor s:11", "9(b)", null, [null,null], null], // P5/P6, no new mark cell
+    ["Selangor s:14", "11(d)", 5, [null,null,null,null,null], null],
+    ["Selangor s:15", "11(e)", 8, Array(12).fill(null), "atau"],
+    ["N9 s:04", "3(c)", 2, [1,null,1,1], "F + 1P"],
+    ["N9 s:09", "7(d)", 2, [1,1,1,null], "Mana-mana 2P / Any 2P"],
+  ] as const)("retains %s merged/capped rows without guessing a split", (_page, unitId, marks, members, instruction) => {
+    const group: MarkGroup = { id: "cell", kind: "unresolved", marks, scope: null, instruction,
+      rows: members.map((n,i) => ({ id: "P"+(i+1), text: "Printed row "+i, marks: n })) };
+    const p = visionPage("scheme", { unitId, criteria: [], schemeMaxMarks: null, markGroups: [group] });
+    const parsed = parseVisionPage(JSON.stringify(p), "scheme");
+    expect(parsed).toMatchObject({ ok: true, value: p });
+    expect(rubricIssue({ ...emptyUnit(unitId), markGroups: [group], scoringRule: "sum_all", questionText: "Task" })).toBe("group_unresolved");
+    expect(prompt).toContain("Use unresolved when membership");
+  });
+
+  it("flags Selangor 6(c) even on a finalized partial run when s:08 supplies words but not the third award", () => {
+    const make = (slot: "question" | "scheme", n: number, fields: Partial<PageUnit>) => {
+      const pageKey = (slot === "question" ? "q" : "s") + ":" + String(n).padStart(2,"0");
+      return { ...initialPage({ runId: "r", slot, pageNumber: n, pageKey }, 1),
+        ...visionPage(slot, { unitId: "6(c)", ...fields }), status: "committed" as const };
+    };
+    const q = make("question", 11, { questionMarks: 3 });
+    const start = make("scheme", 7, { schemeMaxMarks: 3, criteria: [
+      { id: "P1", text: "Reactivity", marks: 1 }, { id: "P2", text: "Radius", marks: 1 }] });
+    const tail = make("scheme", 8, { isContinuation: true, schemeMaxMarks: null, criteria: [],
+      continuedCriterionText: "Attraction is <u>stronger</u>." });
+    const selected = { question: [q.pageKey], scheme: ["s:03", start.pageKey, tail.pageKey] };
+    const result = deriveAnalysis("r", selected, [q,start,tail]);
+    expect(result.pairing).toMatchObject({ status: "unknown", coverage: "partial" });
+    expect(result.units[0]).toMatchObject({ driftFlags: ["rubric_undercoverage"], schemeMaxMarks: 3,
+      questionMarks: 3, criteria: [{ id: "P1", marks: 1 }, { id: "P2", marks: 1 }] });
+  });
+
+  it("compares awardable capacity, not the raw sum of candidates or a copied cap", () => {
+    const points = Array.from({length: 5}, (_,i) => ({id: "P"+i, text: "Aspect and reason "+i, marks: 1}));
+    const u = { ...emptyUnit("9(b)"), criteria: points, scoringRule: "sum_all" as const, questionMarks: 10 };
+    expect(rubricIssue(u)).toBe("rubric_undercoverage");
+    expect(u.schemeMaxMarks).toBeNull();
+    expect(rubricIssue({ ...u, criteria: points.map(p => ({ ...p, marks: 2 })) })).toBeNull();
+    expect(rubricIssue({ ...u, scoringRule: "any_k_of_n", selectionInstruction: "Any 3", questionMarks: 4 })).toBe("rubric_undercoverage");
+    expect(rubricIssue({ ...u, scoringRule: "any_k_of_n", selectionInstruction: "Any 3", questionMarks: 3 })).toBeNull();
+  });
+
+  it("keeps Selangor s:07's six translated anchors as one award, not six rows", () => {
+    const prev = visionPage("scheme", { unitId: "5(c)", criteria: [{ id: "rubber", text: "Rubber comparison", marks: 2, scope: "(iii)" }] });
+    const tail = visionPage("scheme", { unitId: "5(c)", isContinuation: true, criteria: [], schemeMaxMarks: null,
+      continuedCriterionText: Array.from({ length: 6 }, (_,i) => i < 3 ? "<b>Synthetic rubber</b>" : "<b>Natural rubber</b>").join("\n") });
+    const result = parseVisionPage(JSON.stringify(tail), "scheme", { before: { page: prev, adjacent: true } });
+    expect(result).toMatchObject({ ok: true, value: { units: [{ criteria: [], schemeMaxMarks: null }] } });
+    if (result.ok) expect(result.value.units[0]!.continuedCriterionText?.match(/<b>/g)).toHaveLength(6);
+  });
+
   it("rejects each wrong-slot field by name without rejecting a total in the transcription", () => {
     const q = visionPage("question", { unitId: "1(c)", questionText: "1(c) Explain. Total: 6" });
     expect(parseVisionPage(JSON.stringify(q), "question").ok).toBe(true);
@@ -63,10 +121,12 @@ describe("benchmark extraction contracts", () => {
       const read = parseVisionPage(JSON.stringify(p), "scheme");
       expect(read).toMatchObject({ ok: true, value: p });
       if (read.ok) expect(read.value.units[0]!.criteria.reduce((n, c) => n + c.marks, 0)).toBe(10);
-      for (const invalid of [null, "unreadable"]) {
-        Object.assign(p.units[0]!.criteria[0]!, { marks: invalid });
-        expect(parseVisionPage(JSON.stringify(p), "scheme")).toEqual({ ok: false, code: "null_mark_value", checkName: "criterion.marks" });
-      }
+      Object.assign(p.units[0]!.criteria[0]!, { marks: null });
+      expect(parseVisionPage(JSON.stringify(p), "scheme")).toMatchObject({ ok: true, value: { units: [
+        { markGroups: [{ kind: "unresolved", marks: null }] },
+      ] } });
+      Object.assign(p.units[0]!.criteria[0]!, { marks: "unreadable" });
+      expect(parseVisionPage(JSON.stringify(p), "scheme")).toEqual({ ok: false, code: "null_mark_value", checkName: "criterion.marks" });
     }
     expect(prompt).toContain("five pairs = ten 1-mark points");
   });
@@ -93,6 +153,11 @@ describe("benchmark extraction contracts", () => {
     expect(prior.units[0]!.criteria[0]!.text).toBe("lebih kuat");
     expect(parse(false).ok).toBe(false);
     expect(parseVisionPage(JSON.stringify(next), "scheme").ok).toBe(false);
+    prior.units[0]!.criteria[0]!.id = "P2";
+    next.units[0]!.continuedCriterionId = "P3";
+    const mismatch = deriveAnalysis("run", { question: [], scheme: [prior.pageKey, next.pageKey] }, [prior,next]);
+    expect(mismatch.units[0]).toMatchObject({ driftFlags: ["group_unresolved"], criteria: [{ id: "P2", text: "lebih kuat" }],
+      markGroups: [{ rows: [{ id: "P3", text: tail, marks: null }] }] });
     prior.openUnitAtPageEnd = null;
     expect(parse(true).ok).toBe(false);
     prior.openUnitAtPageEnd = "6(c)";

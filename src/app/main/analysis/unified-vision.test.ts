@@ -214,11 +214,11 @@ describe("grouping and pairing", () => {
     expect(result.units.map((u) => u.unitId)).toEqual(["1(a)"]);
     expect(result.parentTotalMarks).toEqual({ "1": 9 });
   });
-  it("flags only complete evidence; missing slots and partial disagreement stay unknown", () => {
+  it("flags pair disagreement only on complete coverage, and observed rubric deficits even on partial coverage", () => {
     const changed = [pages[0]!, pages[1]!, page("scheme", 1, { schemeMaxMarks: 7 }, "B"), pages[3]!];
     const full = deriveAnalysis(runId, selected, changed);
     expect(full.pairing.status).toBe("suspicious");
-    expect(full.units[0]?.driftFlags).toEqual(["mark_mismatch", "section_mismatch"]);
+    expect(full.units[0]?.driftFlags).toEqual(["mark_mismatch", "section_mismatch", "rubric_undercoverage"]);
     for (const partial of [
       changed.slice(0, 3),
       changed.slice(2),
@@ -227,7 +227,7 @@ describe("grouping and pairing", () => {
     ]) {
       const result = deriveAnalysis(runId, selected, partial);
       expect(result.pairing.status).toBe("unknown");
-      expect(result.units.flatMap((u) => u.driftFlags)).toEqual([]);
+      expect(result.units.flatMap((u) => u.driftFlags)).toEqual(partial.some(p => p.slot === "question") ? ["rubric_undercoverage"] : []);
     }
   });
   it("distinguishes missing counterparts from missing values", () => {

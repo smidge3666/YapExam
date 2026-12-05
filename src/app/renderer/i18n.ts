@@ -154,6 +154,11 @@ export interface AppStrings {
   readonly "overlay.markMismatchUnknown": string;
   readonly "overlay.questionOnly": string;
   readonly "overlay.schemeOnly": string;
+  readonly "overlay.rubricUndercoverage": string;
+  readonly "overlay.groupUnresolved": string;
+  readonly "overlay.identityCollision": string;
+  readonly "overlay.sectionUncertain": string;
+  readonly "overlay.familyUncertain": string;
   readonly "overlay.sectionMismatch": string;
   readonly "overlay.hiddenStale": string;
   readonly "overlay.hiddenNotAnalysed": string;
@@ -274,6 +279,11 @@ const EN: AppStrings = {
   "overlay.markMismatchUnknown": "Marks differ between question paper and scheme",
   "overlay.questionOnly": "This question has no matching entry in the marking scheme",
   "overlay.schemeOnly": "This marking scheme entry has no matching question",
+  "overlay.rubricUndercoverage": "Rubric cannot award the printed allocation",
+  "overlay.groupUnresolved": "Grouped marking evidence needs review",
+  "overlay.identityCollision": "Distinct tasks repeat a printed label",
+  "overlay.sectionUncertain": "Section not confirmed after a gap",
+  "overlay.familyUncertain": "Question family after failed page needs review",
   "overlay.sectionMismatch": "Section tags differ between the two papers",
   "overlay.hiddenStale": "The analysis no longer matches these files. The overlay is hidden until a new analysis completes.",
   "overlay.hiddenNotAnalysed": "No analysis yet, so there are no boxes to show.",
@@ -395,6 +405,11 @@ const MS: AppStrings = {
   "overlay.markMismatchUnknown": "Markah berbeza antara kertas soalan dan skema",
   "overlay.questionOnly": "Soalan ini tiada padanan dalam skema pemarkahan",
   "overlay.schemeOnly": "Entri skema pemarkahan ini tiada soalan yang sepadan",
+  "overlay.rubricUndercoverage": "Kriteria tidak mencukupi untuk peruntukan markah bercetak",
+  "overlay.groupUnresolved": "Semak kumpulan markah dalam skema",
+  "overlay.identityCollision": "Tugasan berbeza mempunyai label bercetak yang sama",
+  "overlay.sectionUncertain": "Bahagian tidak dapat disahkan selepas jurang halaman",
+  "overlay.familyUncertain": "Semak nombor soalan selepas halaman gagal",
   "overlay.sectionMismatch": "Tag bahagian berbeza antara kedua kertas",
   "overlay.hiddenStale": "Analisis tidak lagi sepadan dengan fail ini. Lapisan disembunyikan sehingga analisis baharu selesai.",
   "overlay.hiddenNotAnalysed": "Belum ada analisis, jadi tiada kotak untuk dipaparkan.",
@@ -541,6 +556,10 @@ const GRADING_EN = {
     [E.GRADE_BUSY]: "Another task is running. Finish it before grading.",
     [E.GRADE_STALE]: "This paper or answer is no longer current.",
     [E.GRADE_SCHEMA]: "The grading schema is missing or invalid.",
+    [E.GRADE_COVERAGE]: "The extracted rubric cannot award the printed marks. Review the scoring rows.",
+    [E.GRADE_GROUP]: "The grouped scheme marks cannot be assigned reliably. Review the printed rubric.",
+    [E.GRADE_IDENTITY]: "Distinct printed tasks share a label. Their scheme cannot be assigned safely.",
+    [E.GRADE_FAMILY]: "The preceding page failed. Review the question family before grading.",
     [E.GRADE_RUBRIC]: "The marking scheme is missing or unsupported.",
     [E.GRADE_SCOPE]: "The scheme does not reliably identify which part each criterion marks. View / fix the answer scheme to select the complete printed rows and part headings.",
     [E.GRADE_CHOICE]: "This question allows a choice of parts that grading does not yet support.",
@@ -571,6 +590,10 @@ const GRADING_MS: typeof GRADING_EN = {
     [E.GRADE_BUSY]: "Tugas lain sedang berjalan. Selesaikannya sebelum pemarkahan.",
     [E.GRADE_STALE]: "Kertas atau jawapan ini bukan lagi versi semasa.",
     [E.GRADE_SCHEMA]: "Skema pemarkahan tiada atau tidak sah.",
+    [E.GRADE_COVERAGE]: "Kriteria yang diekstrak tidak mencukupi. Semak peruntukan markah bercetak.",
+    [E.GRADE_GROUP]: "Kumpulan markah tidak dapat dipastikan. Semak skema bercetak.",
+    [E.GRADE_IDENTITY]: "Tugasan berlainan berkongsi label. Semak padanan skema.",
+    [E.GRADE_FAMILY]: "Halaman sebelumnya gagal. Semak nombor soalan sebelum pemarkahan.",
     [E.GRADE_RUBRIC]: "Skema pemarkahan tiada atau tidak disokong.",
     [E.GRADE_SCOPE]: "Bahagian yang ditanda oleh setiap kriteria dalam skema tidak dapat dikenal pasti dengan yakin. Lihat / baiki skema jawapan untuk memilih baris bercetak dan tajuk bahagian yang lengkap.",
     [E.GRADE_CHOICE]: "Soalan ini membenarkan pilihan bahagian yang belum disokong oleh pemarkahan.",

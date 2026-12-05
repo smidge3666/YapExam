@@ -2,7 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 import type { Tx } from "@earendil-works/pi-durable";
 import { loadDefinitionHelpers } from "../durable.js";
-import type { PageApproach, PageFlag, PageStatus, PaperSlot, UsageRecord } from "@shared/analysis.js";
+import type { ValidationDiagnostic, PageApproach, PageFlag, PageStatus, PaperSlot, UsageRecord } from "@shared/analysis.js";
 import { AnalysisManifestDoc, PageAnalysisDoc, PageAttemptDocFamily, type PageDoc } from "./analysis-docs.js";
 import { pageTaskDeps } from "./analysis-host.js";
 import type { AnalysisConfig } from "./analysis-config.js";
@@ -102,6 +102,7 @@ async function writeAttempt(tx: Tx, page: PageDoc, modelCalled: boolean) {
     producer: page.producer,
     modelCalled,
     errorCode: page.error?.code ?? null,
+    ...(page.error?.validation ? { validation: page.error.validation } : {}),
     modelId: page.modelId,
     latencyMs: page.latencyMs,
     inputTokens: page.usage?.inputTokens ?? null,
@@ -146,6 +147,7 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
         let modelCalled = false;
         let retryAfterMs: number | null = null;
         let reportedUsage = false;
+        let validation: ValidationDiagnostic | undefined;
         let validationCheck: string | undefined;
         const extract = async (): Promise<ClassifiedFailure | null> => {
           let bitmap: Awaited<ReturnType<PageTaskDeps["requestBitmap"]>>;
@@ -234,6 +236,7 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
               promptText: prompt.text,
               slot,
               pageNumber,
+              ...(slot === "question" && previous?.status === "failed" ? { previousPageFailed: true } : {}),
               previousOpenUnitId: previous?.status === "committed" ? previous.openUnitAtPageEnd : null,
               previousSectionHeading: previous?.status === "committed" ? previous.sectionHeading : null,
               ...(slot === "question" && previous?.status === "committed" && previous.sectionInstruction !== undefined
@@ -284,6 +287,8 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
                 adjacent &&= n === expected;
                 if (bound?.status === "committed" && bound.units.length) {
                   neighbours[side] = { page: bound, adjacent };
+                  if (side === "before" && previous?.status === "failed" && n === pageNumber - 2)
+                    neighbours.singleFailedGap = true;
                   break;
                 }
                 adjacent &&= bound?.status === "committed" && bound.producer === "local_blank";
@@ -291,7 +296,7 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
               }
             }
           }
-          const parsed = parseVisionPage(reply.text, slot, neighbours);
+          const parsed = parseVisionPage(reply.text, slot, neighbours, diagnostic => { validation = diagnostic; });
           if (!parsed.ok) {
             validationCheck = parsed.checkName;
             return classifyValidationFailure(parsed.code);
@@ -313,7 +318,7 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
             status: "committed",
             sectionTag: await deps.resolveSectionTag(content.sectionHeading),
             transcript: content.units
-              .map((u) => u.questionText ?? [u.continuedCriterionText, ...u.criteria.map(c => c.text)].filter(Boolean).join("\n"))
+              .map((u) => u.questionText ?? [u.continuedCriterionText, ...u.criteria.map(c => c.text), ...(u.markGroups ?? []).flatMap(g => g.rows.map(r => r.text))].filter(Boolean).join("\n"))
               .join("\n"),
           };
           return null;
@@ -322,7 +327,7 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
         page = {
           ...page,
           committedAt: (deps.now ?? Date.now)(),
-          error: failure && { code: failure.code, message: failure.message },
+          error: failure && { code: failure.code, message: failure.message, ...(validation ? { validation } : {}) },
         };
         if (failure?.retryable && attempt - priorAttempts <= config.retryCap) {
           const backoffMs = Math.min(

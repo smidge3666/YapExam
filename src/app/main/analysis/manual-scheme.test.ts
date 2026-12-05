@@ -77,7 +77,7 @@ describe("manual scheme repair session boundary", () => {
     expect(await f.read()).toMatchObject({ questionMarks: 2, schemeMaxMarks: 1, driftFlags: [] });
     expect((await f.read())?.marks).toBeUndefined();
     await h.commit(async tx => { (await tx.doc(AnalysisManifestDoc)).status = "complete"; }, ctx);
-    expect(await f.read()).toMatchObject({ marks: { maximum: 1, questionMaximum: 2, schemeMaximum: 1 }, driftFlags: ["mark_mismatch"] });
+    expect(await f.read()).toMatchObject({ marks: { maximum: 1, questionMaximum: 2, schemeMaximum: 1 }, driftFlags: ["mark_mismatch", "rubric_undercoverage"] });
   });
   it.each(["running", "stopping", "stopped"] as const)("refuses Read, Apply and Restore while analysis is %s", async status => {
     const f = await fixture();

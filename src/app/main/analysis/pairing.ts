@@ -1,6 +1,9 @@
 import type { PageAnalysis, PageUnit, PaperSlot } from "@shared/analysis.js";
 import { emptyUnit, type GradableUnit } from "@shared/gradable-unit.js";
 import type { PairingResult } from "@shared/pairing.js";
+import { sectionContext } from "./section-context.js";
+import { repeatedChildTasks } from "./question-identity.js";
+import { rubricIssue } from "./rubric-capacity.js";
 import { resolveLabelledCount } from "./labelled-count.js";
 import { isChildLabel } from "./page-validation.js";
 
@@ -63,7 +66,11 @@ function mergeQuestionScope(fragments: Fragment[], questionPages: PageAnalysis[]
     (!!next && !next.isContinuation && next.unitId !== last.part.unitId);
   const complete = scoped.length === fragments.length && !first.part.isContinuation &&
     closed &&
-    fragments.slice(1).every((f, i) => connected(fragments[i]!, f, questionPages)) &&
+    fragments.slice(1).every((f, i) => {
+      const prior = fragments[i]!;
+      return connected(prior, f, questionPages) || (f.part.identityEvidence === "roman_fragment" &&
+        (f.page === prior.page || nextContent(prior.page, questionPages) === f.page));
+    }) &&
     fragments.every(f => coversVisibleHeadings(f.part, new Set(children.keys()))) &&
     parent.size <= 1 && !conflictingChildren.length;
   return {
@@ -131,6 +138,9 @@ export function deriveAnalysis(
   // to judge the paper pair. Preserve ordinary model-read empty-page behavior.
   const canJudgePair = complete && (["question", "scheme"] as const).every(slot =>
     committed.some(p => p.slot === slot && p.producer !== "local_blank"));
+  const sections = sectionContext(committed, selected.question);
+  const occurrence = new Map<string,string>();
+  const collided = new Set<string>();
   const groups = new Map<string, { unit: GradableUnit; tags: Partial<Record<PaperSlot, string>>; question: Fragment[]; scheme: Fragment[] }>();
   const parentTotalMarks: Record<string, number> = {};
   const families = new Set(
@@ -139,30 +149,46 @@ export function deriveAnalysis(
     ),
   );
   for (const p of committed)
-    for (const part of p.units) {
+    for (const [partIndex, part] of p.units.entries()) {
       // A separate family-summary row is evidence, not a scheme-only graded question.
       if (
         p.slot === "scheme" &&
         part.trailingParentTotal !== null &&
         families.has(part.unitId) &&
-        part.criteria.length === 0 &&
+        part.criteria.length === 0 && !part.markGroups?.length &&
         part.schemeMaxMarks === null
       ) {
         parentTotalMarks[part.unitId] = part.trailingParentTotal;
         continue;
       }
-      const group = groups.get(part.unitId) ?? {
-        unit: { ...emptyUnit(part.unitId), runId },
+      if (p.slot === "question" && part.identityEvidence === "new_occurrence") {
+        collided.add(part.unitId);
+        occurrence.set(part.unitId, part.unitId + "@" + p.pageNumber + "." + (partIndex+1));
+      }
+      const address = (p.slot === "question" && occurrence.get(part.unitId)) || part.unitId;
+      const group = groups.get(address) ?? {
+        unit: { ...emptyUnit(address), runId },
         tags: {} as Partial<Record<PaperSlot, string>>,
         question: [], scheme: [],
       };
-      groups.set(part.unitId, group);
+      groups.set(address, group);
       const { unit, tags } = group;
       group[p.slot].push({ page: p, part });
-      if (!tags[p.slot] || tags[p.slot] === "unspecified") tags[p.slot] = p.sectionTag;
+      const section = p.slot === "question" ? sections.get(p.pageKey) : undefined;
+      if (!tags[p.slot] || tags[p.slot] === "unspecified") tags[p.slot] = section?.tag ?? p.sectionTag;
+      if (section?.uncertain && !unit.driftFlags.includes("section_uncertain")) unit.driftFlags.push("section_uncertain");
       if (p.slot === "question") {
+        if ((part.identityEvidence === "roman_collision" || repeatedChildTasks(part)) && !unit.driftFlags.includes("identity_collision")) unit.driftFlags.push("identity_collision");
+        if (part.identityEvidence === "roman_collision" || repeatedChildTasks(part)) {
+          // Preserve both printed allocations in the review projection. The normal
+          // scoped resolver intentionally cannot map two tasks to one Roman cap.
+          const children = part.questionScope?.children ?? [];
+          for (const [index, child] of children.entries()) if (children.some((other,j) => j !== index && child.label === other.label))
+            (unit.childCollisions ??= []).push({ pageKey: p.pageKey, partIndex, childIndex: index, ...child });
+        }
+        if (part.provisionalFamily && !unit.driftFlags.includes("family_uncertain")) unit.driftFlags.push("family_uncertain");
         if (part.questionText) unit.questionText += (unit.questionText ? "\n" : "") + part.questionText;
-        if (part.isContinuation && part.questionMarks !== null) {
+        if ((part.isContinuation || part.identityEvidence === "roman_fragment" || part.identityEvidence === "roman_collision") && part.questionMarks !== null) {
           // The page task extracts only newly printed allocations on this fragment.
           unit.questionMarks = (unit.questionMarks ?? 0) + part.questionMarks;
         } else {
@@ -170,7 +196,8 @@ export function deriveAnalysis(
         }
         if (part.box) {
           unit.box ??= part.box;
-          unit.fragments.push({ pageKey: p.pageKey, box: part.box });
+          unit.fragments.push({ pageKey: p.pageKey, box: part.box,
+            ...(address !== part.unitId || p.units.filter(u => u.unitId === part.unitId).length > 1 ? { partIndex } : {}) });
         }
       } else {
         (unit.schemePages ??= []).push(p.pageNumber);
@@ -184,18 +211,54 @@ export function deriveAnalysis(
         unit.selectionInstruction ??= part.selectionInstruction;
         if (part.continuedCriterionText) {
           const prior = group.scheme.at(-2), row = unit.criteria.at(-1);
-          if (prior && row && connected(prior, { page: p, part }, committed)) {
+          const printedIds = Array.from(part.continuedCriterionText.matchAll(/(?:^|\n)\s*([A-Z]\d+)\s*:/gu), match => match[1]!);
+          const target = part.continuedCriterionId ?? printedIds[0];
+          if (prior && row && prior.part.criteria.at(-1)?.id === row.id && !prior.part.markGroups?.length &&
+            (!target || target === row.id) && printedIds.every(id => id === row.id) && connected(prior, { page: p, part }, committed)) {
             // Copy the row; the original committed page remains verbatim evidence.
             unit.criteria[unit.criteria.length - 1] = { ...row, text: row.text + "\n" + part.continuedCriterionText };
+          } else {
+            // Keep unattached words (including a newly visible P3 label) reviewable.
+            (unit.markGroups ??= []).push({ id: p.pageKey, kind: "unresolved", marks: null, scope: null, instruction: null,
+              rows: [{ id: target ?? "continuation", text: part.continuedCriterionText, marks: null }] });
+            if (!unit.driftFlags.includes("group_unresolved")) unit.driftFlags.push("group_unresolved");
           }
         }
         unit.criteria.push(...part.criteria);
+        if (part.markGroups?.length) (unit.markGroups ??= []).push(...part.markGroups);
       }
     }
+  // Context is not an answer. Do not hide an unmarked question solely because it has
+  // children: every root fragment must have positive stimulus evidence and no score.
+  for (const [root, stem] of groups) {
+    if (!/^\d+$/.test(root) || stem.scheme.length || !stem.question.length || !stem.question.every(({part}) =>
+      part.stimulusOnly && part.questionMarks === null && part.questionScope?.parentMaxMarks == null &&
+      !part.questionScope?.children.length)) continue;
+    const children = [...groups.values()].filter(g => g.question.length && g.unit.unitId.startsWith(root+"("));
+    if (!children.some(g => g.question.some(({part}) => part.questionMarks !== null || part.questionScope?.parentMaxMarks != null ||
+      part.questionScope?.children.some(c => c.maxMarks !== null)) || g.scheme.length)) continue;
+    for (const child of children) {
+      child.unit.stimulusSources = stem.question.map(({page,part}) => ({ pageKey: page.pageKey, partIndex: page.units.indexOf(part) }));
+      child.unit.questionText = stem.unit.questionText + "\n" + child.unit.questionText;
+    }
+    groups.delete(root);
+  }
   const units = Array.from(groups.values(), ({ unit, tags, question, scheme }) => {
+    const label = question[0]?.part.unitId;
+    if (label && collided.has(label)) {
+      unit.printedUnitId = label;
+      if (!unit.driftFlags.includes("identity_collision")) unit.driftFlags.push("identity_collision");
+    }
     const scope = mergeQuestionScope(question, committed.filter(p => p.slot === "question"));
     if (scope) unit.questionScope = scope;
     if (scheme.length) mergeScopedScheme(unit, scheme, committed);
+    // Group-local instructions cannot override an incompatible unit-wide rule on
+    // another fragment. A disconnected fragment is not proof of a complete pool.
+    if (unit.markGroups?.length && !unit.driftFlags.includes("group_unresolved") &&
+        (scheme[0]?.part.isContinuation || scheme.some((f,i) => f.part.scoringRule !== "sum_all" ||
+          f.part.selectionInstruction !== null || (i > 0 && !connected(scheme[i-1]!, f, committed))))) {
+      unit.driftFlags.push("group_unresolved");
+    }
     unit.sectionTag = tags.question ?? tags.scheme ?? "unspecified";
     if (canJudgePair) {
       if (!tags.question) unit.driftFlags.push("scheme_only");
@@ -210,6 +273,10 @@ export function deriveAnalysis(
         if (tags.question !== "unspecified" && tags.scheme !== "unspecified" && tags.question !== tags.scheme)
           unit.driftFlags.push("section_mismatch");
       }
+    }
+    if (finalized && scheme.length && question.length) {
+      const issue = rubricIssue(unit);
+      if (issue && !unit.driftFlags.includes(issue)) unit.driftFlags.push(issue);
     }
     return unit;
   });

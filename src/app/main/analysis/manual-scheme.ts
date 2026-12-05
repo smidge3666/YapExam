@@ -8,6 +8,7 @@ import { loadDefinitionHelpers } from "../durable.js";
 import type { ManifestDoc } from "./analysis-docs.js";
 import { ANALYSIS_CONFIG } from "./analysis-config.js";
 import { pageKeyFor } from "./run-manifest.js";
+import { rubricIssue } from "./rubric-capacity.js";
 import { resolveMarks } from "./marks.js";
 import { isCriterionScope } from "./page-validation.js";
 
@@ -91,7 +92,12 @@ export async function activeScheme(unit: GradableUnit, manifest: ManifestDoc, ha
   const doc = tx ? await tx.doc(ManualSchemeDoc, key, key) : await harness.snapshot(ManualSchemeDoc, key, context);
   if (!doc?.correction || doc.questionSha256 !== manifest.questionSha256 || doc.schemeSha256 !== manifest.schemeSha256) return resolveMarks(unit);
   const manualScheme = JSON.parse(JSON.stringify(doc.correction)) as ManualScheme;
-  return resolveMarks({ ...unit, ...manualScheme.content, manualScheme });
+  const { markGroups: _groups, ...base } = unit;
+  const active: GradableUnit = { ...base, ...manualScheme.content, manualScheme,
+    driftFlags: unit.driftFlags.filter(f => f !== "group_unresolved" && f !== "rubric_undercoverage") };
+  const issue = rubricIssue(active);
+  if (issue) active.driftFlags.push(issue);
+  return resolveMarks(active);
 }
 export async function saveScheme(tx: Tx, manifest: ManifestDoc, unitId: string, content: SchemeContent | null, regions: SchemeRegion[]) {
   const key = repairKey(manifest.runId!, unitId);
