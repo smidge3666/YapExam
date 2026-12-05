@@ -5,6 +5,7 @@ import type { StoredAnswer } from "@shared/voice.js";
 import type { Box, Criterion, GradeEvidence, GradingRoute } from "@shared/analysis.js";
 import { E, type GradeCode } from "@shared/errors.js";
 import { ANALYSIS_CONFIG } from "../analysis/analysis-config.js";
+import { inlineFigureIds } from "../analysis/figure-links.js";
 import { resolveLabelledCount } from "../analysis/labelled-count.js";
 import { loadRolePrompt } from "../analysis/role-prompt.js";
 import { readSchema } from "../schema-service.js";
@@ -266,13 +267,12 @@ export function validateGrade(prepared: Prepared, value: unknown): GradeEvidence
 }
 
 function diagramContent(unit: GradableUnit, diagrams: readonly LinkedDiagram[]): ImageContent[] {
-  const refs = [...unit.questionText.matchAll(/<figure id="([^"<>]+)"\s*\/>/g)].map(m => m[1]!);
-  check(refs.length === (unit.questionText.match(/<figure\b/g) ?? []).length && refs.length <= C.maxImages, E.GRADE_IMAGE);
-  check(diagrams.length === refs.length, E.GRADE_IMAGE);
+  // invoke checks the ordered (pageKey, figureId) pairs against the prepared links.
+  check(diagrams.length <= C.maxImages, E.GRADE_IMAGE);
   const seen = new Set<string>();
-  return diagrams.map((d, i) => {
+  return diagrams.map(d => {
     const key = JSON.stringify([d.pageKey, d.figureId]);
-    check(d.figureId === refs[i] && unit.fragments.some(f => f.pageKey === d.pageKey) &&
+    check(unit.fragments.some(f => f.pageKey === d.pageKey) &&
       !seen.has(key) && d.bytes instanceof Uint8Array && d.bytes.byteLength > 0 &&
       d.bytes.byteLength <= ANALYSIS_CONFIG.imageBytesCap &&
       (d.mimeType === "image/png" || d.mimeType === "image/jpeg"), E.GRADE_IMAGE);
@@ -300,12 +300,14 @@ export function createGrader(deps: RoleChatDeps) {
     const { schema, schemaDigest } = loaded ?? await load(input.schemaId);
     const prompt = await loadRolePrompt(deps.paths, deps.resourcesDir, "grader").catch(() => { throw new GradeFault(E.GRADE_PROMPT); });
     check(prompt.text.trim() && Buffer.byteLength(prompt.text) <= C.maxJsonBytes, E.GRADE_PROMPT);
+    check(links.length <= C.maxImages, E.GRADE_IMAGE);
     const prepared = prepareGrade(input.unit, input.answer, schema);
+    const diagramRefs = links.map(d => ({ pageKey: d.pageKey, figureId: d.figureId, box: d.box ?? null }));
     const body = JSON.stringify({ question: input.unit.questionText, finalText: prepared.text,
       criteria: prepared.criteria, scoringRule: input.unit.scoringRule, selectionInstruction: input.unit.selectionInstruction,
       selection: prepared.selection, sectionPolicy: prepared.sectionPolicy, matchingPolicy: prepared.policy,
       schemaBody: prepared.schemaBody, lengthDeduction: prepared.lengthDeduction?.applied ?? 0,
-      diagramRefs: links.map(d => ({ pageKey: d.pageKey, figureId: d.figureId, box: d.box ?? null })) });
+      diagramRefs });
     check(Buffer.byteLength(body) <= C.maxJsonBytes, E.GRADE_RUBRIC);
     // Durable identity uses immutable PDF/page linkage, not a renderer's variable PNG encoding.
     const digest = createHash("sha256").update(JSON.stringify({ body, cap: input.unit.schemeMaxMarks,
@@ -315,8 +317,8 @@ export function createGrader(deps: RoleChatDeps) {
       report: (phase: "start" | "response", metadata: FormatterLog) => void,
       beforeDispatch?: (metadata: FormatterLog) => Promise<void>) => {
       check(!signal.aborted, E.GRADE_INTERRUPTED);
-      check(JSON.stringify(diagrams.map(d => ({ pageKey: d.pageKey, figureId: d.figureId }))) ===
-        JSON.stringify(links.map(d => ({ pageKey: d.pageKey, figureId: d.figureId }))), E.GRADE_IMAGE);
+      check(diagrams.length === diagramRefs.length && diagramRefs.every((ref, i) =>
+        diagrams[i]?.pageKey === ref.pageKey && diagrams[i]?.figureId === ref.figureId), E.GRADE_IMAGE);
       const images = diagramContent(input.unit, diagrams);
       const content: string | (TextContent | ImageContent)[] = images.length ? [{ type: "text", text: body }, ...images] : body;
       let raw: string;
@@ -340,6 +342,10 @@ export function createGrader(deps: RoleChatDeps) {
   return Object.assign(async (input: GradeInput, signal: AbortSignal, report: (phase: "start" | "response", metadata: FormatterLog) => void) => {
     check(!signal.aborted, E.GRADE_INTERRUPTED);
     const diagrams = input.diagrams ?? [];
+    // This standalone entry point has no committed page evidence for a shared-only
+    // link. Only the durable prepare path can authorize one, via linksFor().
+    const inline = inlineFigureIds(input.unit.questionText);
+    check(inline && inline.length === diagrams.length && inline.every((id, i) => id === diagrams[i]?.figureId), E.GRADE_IMAGE);
     const plan = await prepare(input, diagrams, createHash("sha256").update(JSON.stringify(diagrams.map(d => createHash("sha256").update(d.bytes).digest("hex")))).digest("hex"));
     return plan.invoke(diagrams, signal, report);
   }, { load, prepare });

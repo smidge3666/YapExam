@@ -9,6 +9,8 @@ import type {
   VisionPage,
 } from "@shared/analysis.js";
 
+import { orderedFigureIds } from "./figure-links.js";
+
 export type ValidationFailureCode = "malformed_output" | "empty_model_result" | "null_mark_value";
 class Invalid extends Error {
   constructor(readonly code: ValidationFailureCode, readonly checkName: string) {
@@ -99,7 +101,7 @@ const rules: readonly ScoringRule[] = [
   "alternative_branches",
   "banded_rubric",
 ];
-function unit(value: unknown, slot: PaperSlot, figures: Set<string>, family: string | null): PageUnit {
+function unit(value: unknown, slot: PaperSlot, figures: ReadonlyMap<string, Figure>, family: string | null): PageUnit {
   const u = object(value, "unit");
   check(typeof u.isContinuation === "boolean", "unit.isContinuation");
   check(Array.isArray(u.figureRefs), "unit.figureRefs");
@@ -117,22 +119,14 @@ function unit(value: unknown, slot: PaperSlot, figures: Set<string>, family: str
   const scoringRule = u.scoringRule as ScoringRule;
   check(rules.includes(scoringRule), "unit.scoringRule");
   if (slot === "question") {
-    check(
-      questionText !== null &&
-        schemeMaxMarks === null &&
-        trailingParentTotal === null &&
-        !criteria.length &&
-        scoringRule === "unknown" &&
-        selectionInstruction === null,
-      "question slot fields",
-    );
-    const placeholders = [...questionText.matchAll(/<figure id="([^"<>]+)"\s*\/>/g)].map((m) => m[1]!);
-    check(
-      placeholders.length === (questionText.match(/<figure\b/g) ?? []).length &&
-        placeholders.every((ref) => figureRefs.includes(ref)) &&
-        figureRefs.every((ref) => placeholders.includes(ref)),
-      "question figure placeholders",
-    );
+    check(questionText !== null, "question slot: questionText");
+    check(schemeMaxMarks === null, "question slot: schemeMaxMarks");
+    check(trailingParentTotal === null, "question slot: trailingParentTotal");
+    check(!criteria.length, "question slot: criteria");
+    check(scoringRule === "unknown", "question slot: scoringRule");
+    check(selectionInstruction === null, "question slot: selectionInstruction");
+    check(u.continuedCriterionText === undefined, "question slot: continuedCriterionText");
+    check(orderedFigureIds(questionText, figureRefs, figures), "question figure placeholders");
   } else {
     check(questionText === null, "scheme questionText must be null");
     check(u.box === null, "scheme box must be null");
@@ -165,11 +159,12 @@ function unit(value: unknown, slot: PaperSlot, figures: Set<string>, family: str
     scoringRule,
     criteria,
     figureRefs,
+    ...(u.continuedCriterionText == null ? {} : { continuedCriterionText: string(u.continuedCriterionText, "unit.continuedCriterionText") }),
     ...(u.questionScope === undefined ? {} : { questionScope: questionScope(u.questionScope) }),
   };
 }
-type QuestionBoundary = { page: Pick<VisionPage, "units" | "openUnitAtPageEnd">; adjacent: boolean };
-export type QuestionNeighbours = { before?: QuestionBoundary; after?: QuestionBoundary };
+type PageBoundary = { page: Pick<VisionPage, "units" | "openUnitAtPageEnd">; adjacent: boolean };
+export type PageNeighbours = { before?: PageBoundary; after?: PageBoundary };
 
 function rootOf(unit: PageUnit) { return unit.unitId.split("(")[0]!; }
 
@@ -189,7 +184,7 @@ function checkQuestionStep(left: PageUnit, right: PageUnit, adjacent: boolean, o
 export function parseVisionPage(
   text: string,
   slot: PaperSlot,
-  neighbours: QuestionNeighbours = {},
+  neighbours: PageNeighbours = {},
 ): { ok: true; value: VisionPage } | { ok: false; code: ValidationFailureCode; checkName: string } {
   try {
     const raw: unknown = text.trim() ? JSON.parse(text) : null;
@@ -203,15 +198,21 @@ export function parseVisionPage(
     const figures = p.figures.map(figure),
       ids = figures.map((f) => f.id);
     unique(ids, "duplicate figure ID");
-    const figureIds = new Set(ids);
+    const figuresById = new Map(figures.map((f) => [f.id, f]));
     const { before, after } = neighbours;
     const previous = before?.page.units.at(-1);
     let family = before?.adjacent && previous ? rootOf(previous) : null;
     const units = p.units.map((rawUnit) => {
-      const parsed = unit(rawUnit, slot, figureIds, family);
+      const parsed = unit(rawUnit, slot, figuresById, family);
       family = rootOf(parsed);
       return parsed;
     });
+    for (const [i, part] of units.entries()) {
+      if (part.continuedCriterionText !== undefined) {
+        check(i === 0 && part.isContinuation && before?.adjacent && before.page.openUnitAtPageEnd === part.unitId &&
+          previous?.unitId === part.unitId && previous.criteria.length > 0, "scheme continued criterion without adjacent row");
+      }
+    }
     unique(units.map((u) => u.unitId), "duplicate unit ID");
     check((p.pageKind === "cover_or_blank") === (units.length === 0), "pageKind and unit count");
     check(
@@ -256,8 +257,8 @@ export function zeroAnchors(page: VisionPage) {
   return (
     page.pageKind === "scheme" &&
     page.units.some(
-      (u) => u.schemeMaxMarks !== null || u.trailingParentTotal !== null || u.criteria.length,
+      (u) => u.schemeMaxMarks !== null || u.trailingParentTotal !== null || u.criteria.length || u.continuedCriterionText,
     ) &&
-    !page.units.some((u) => u.criteria.some((c) => /<(b|u)>[^]+?<\/\1>/.test(c.text)))
+    !page.units.some((u) => [u.continuedCriterionText ?? "", ...u.criteria.map(c => c.text)].some(text => /<(b|u)>[^]+?<\/\1>/.test(text)))
   );
 }

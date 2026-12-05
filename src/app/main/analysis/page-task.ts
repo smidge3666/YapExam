@@ -14,7 +14,7 @@ import {
   type ClassifiedFailure,
 } from "./page-errors.js";
 import type { PageCallResult, PageModelCaller, PageModelTarget } from "./page-model-caller.js";
-import { parseVisionPage, zeroAnchors, type QuestionNeighbours } from "./page-validation.js";
+import { parseVisionPage, zeroAnchors, type PageNeighbours } from "./page-validation.js";
 import type { RolePrompt } from "./role-prompt.js";
 import { attemptDocKey, pageDocKey, pageKeyFor, parsePageKey } from "./run-manifest.js";
 
@@ -266,8 +266,12 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
           }
           // Ordering bounds (unlike model context) survive selection gaps and failures.
           // Check the upper bound too: a retry may fill a hole between committed pages.
-          const neighbours: QuestionNeighbours = {};
-          if (slot === "question" && manifest?.runId === runId) {
+          const neighbours: PageNeighbours = {};
+          if (slot === "scheme") {
+            let bound = previous;
+            while (bound?.status === "committed" && bound.producer === "local_blank") bound = await snapshot(bound.pageNumber - 1);
+            if (bound?.status === "committed") neighbours.before = { page: bound, adjacent: true };
+          } else if (manifest?.runId === runId) {
             const numbers = manifest.pageKeys.map(parsePageKey)
               .flatMap(key => key?.slot === "question" ? [key.pageNumber] : []).sort((a, b) => a - b);
             for (const side of ["before", "after"] as const) {
@@ -309,7 +313,7 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
             status: "committed",
             sectionTag: await deps.resolveSectionTag(content.sectionHeading),
             transcript: content.units
-              .map((u) => u.questionText ?? u.criteria.map((c) => c.text).join("\n"))
+              .map((u) => u.questionText ?? [u.continuedCriterionText, ...u.criteria.map(c => c.text)].filter(Boolean).join("\n"))
               .join("\n"),
           };
           return null;

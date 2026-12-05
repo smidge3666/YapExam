@@ -263,7 +263,7 @@ it("settles Stop, resumes only pending pages after reopen, and finalizes a repai
     await f.openForWork();
     expect(await f.startRun(input)).toMatchObject({ status: "complete_with_failures", pagesDone: 4, pagesFailed: 1 });
     expect(f.calls.filter(call => call.startsWith("question:"))).toEqual(["question:1", "question:2"]);
-    expect(f.calls.filter(call => call.startsWith("scheme:"))).toEqual(["scheme:1", "scheme:2"]);
+    expect(f.calls.filter(call => call.startsWith("scheme:"))).toEqual(["scheme:1", "scheme:2", "scheme:2"]);
     expect(Object.fromEntries(f.calls.map((call, i) => [call, f.contexts[i]]))).toEqual({
       "question:1": [null,null], "question:2": ["1(a)","BAHAGIAN A"],
       "scheme:1": [null,null], "scheme:2": ["1(a)","BAHAGIAN A"],
@@ -274,7 +274,7 @@ it("settles Stop, resumes only pending pages after reopen, and finalizes a repai
     expect(await f.service.retryPage({ subjectId: SUBJECT, sessionId: SESSION, pageKey: "s:02", runId: "unused-new-id" }))
       .toMatchObject({ runId: input.runId, status: "complete", pagesFailed: 0 });
     expect(f.calls.filter(call => call.startsWith("question:"))).toEqual(["question:1", "question:2"]);
-    expect(f.calls.filter(call => call.startsWith("scheme:"))).toEqual(["scheme:1", "scheme:2", "scheme:2"]);
+    expect(f.calls.filter(call => call.startsWith("scheme:"))).toEqual(["scheme:1", "scheme:2", "scheme:2", "scheme:2"]);
     expect(await harness.snapshot(AnalysisManifestDoc, ctx)).toMatchObject({ pairing: "paired", pairingMissingPages: [] });
     expect((await f.service.readUnit(SUBJECT, SESSION, "1(a)"))?.fragments).toHaveLength(2);
   } finally { await f.close(); }
@@ -284,8 +284,7 @@ describe("retry after a read-only reopen (review round 4, finding 2)", () => {
   it("repairs the failed page only, through the service the handler calls", async () => {
     const f = await setup({ openedForRead: true });
     try {
-      // Run all three pages; `failing` makes every reply empty, so all three fail. Empty replies
-      // are terminal (`empty_model_result`), so each page is recorded as failed without retries.
+      // Every reply is empty, so each page fails after this fixture’s retry budget.
       const first = await f.startRun({
         runId: "run-retry",
         questionPages: [1, 2, 3],
@@ -768,12 +767,12 @@ it("never jumps selection gaps or failed physical predecessors for context", asy
     await f.openForWork();
     await f.startRun({runId:"gap",questionPages:[1,3],schemePages:[1,2,3],questionRange:"1,3",schemeRange:"1-3"});
     expect(f.calls.filter(call => call.startsWith("question:"))).toEqual(["question:1","question:3"]);
-    expect(f.calls.filter(call => call.startsWith("scheme:"))).toEqual(["scheme:1","scheme:2","scheme:3"]);
+    expect(f.calls.filter(call => call.startsWith("scheme:"))).toEqual(["scheme:1","scheme:2","scheme:2","scheme:3"]);
     expect(Object.fromEntries(f.calls.map((call, i) => [call, f.contexts[i]]))).toEqual({
       "question:1": [null,null], "question:3": [null,null], "scheme:1": [null,null],
       "scheme:2": ["1(a)","BAHAGIAN A"], "scheme:3": [null,null],
     });
-    expect(f.sectionContexts).toEqual([undefined, undefined, undefined, undefined, undefined]);
+    expect(f.sectionContexts).toEqual(f.calls.map(() => undefined));
   } finally { await f.close(); }
 });
 

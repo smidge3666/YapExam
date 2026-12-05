@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 const mock = vi.hoisted(() => ({ getDocument: vi.fn(), GlobalWorkerOptions: { workerSrc: "" } }));
 vi.mock("pdfjs-dist", () => mock);
+import { RENDERER_ANALYSIS_CONFIG } from "./analysis-renderer-config.js";
 import { AnalysisRasteriser, isExactWhite } from "./analysis-rasteriser.js";
 
 const white = (width: number, height: number) => new Uint8ClampedArray(width * height * 4).fill(255);
@@ -112,6 +113,50 @@ describe("rasteriser white-page bypass", () => {
       expect(f.canvas.toBlob).toHaveBeenLastCalledWith(expect.any(Function), "image/png", undefined);
       expect(f.cleanup).toHaveBeenCalledTimes(2);
     } finally { await f.raster.dispose(); }
+  });
+
+  it("cancels a silent PDF task, but renews its watchdog on a render continuation", async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    let reject!: (err: Error) => void;
+    const promise = new Promise<void>((_, fail) => { reject = fail; });
+    const task = { promise, cancel: vi.fn(() => reject(new Error("cancelled"))), onContinue: (_resume: () => void) => {} };
+    f.render.mockReturnValueOnce(task);
+    const budget = RENDERER_ANALYSIS_CONFIG.rasterIdleTimeoutMs;
+    try {
+      await f.raster.open("https://local.test/page.pdf");
+      const failure = expect(f.raster.renderPage("q:01", 1, 10)).rejects.toThrow("stopped making progress");
+      await vi.advanceTimersByTimeAsync(budget - 1);
+      const resume = vi.fn();
+      task.onContinue(resume);
+      expect(resume).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(budget - 1);
+      expect(task.cancel).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      await failure;
+      expect(f.cleanup).toHaveBeenCalledOnce();
+      expect(f.canvas.toBlob).not.toHaveBeenCalled();
+      await expect(f.raster.renderPage("q:02", 2, 10)).resolves.toMatchObject({ pageKey: "q:02" });
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { vi.useRealTimers(); await f.raster.dispose(); }
+  });
+
+  it("releases a stalled encoder and ignores its callback after the next page", async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    let late!: (blob: Blob) => void;
+    f.canvas.toBlob.mockImplementationOnce(cb => { late = cb; });
+    try {
+      await f.raster.open("https://local.test/page.pdf");
+      const failure = expect(f.raster.renderPage("s:13", 13, 10)).rejects.toThrow("encoder did not respond");
+      await vi.advanceTimersByTimeAsync(RENDERER_ANALYSIS_CONFIG.rasterIdleTimeoutMs);
+      await failure;
+      expect(f.canvas.width).toBe(0);
+      await expect(f.raster.renderPage("s:14", 14, 10)).resolves.toMatchObject({ pageKey: "s:14" });
+      late(new Blob());
+      expect(f.raster.renders).toBe(1);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { vi.useRealTimers(); await f.raster.dispose(); }
   });
 
   it("does not classify an incomplete render and still cleans up", async () => {

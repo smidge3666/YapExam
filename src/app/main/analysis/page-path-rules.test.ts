@@ -160,7 +160,7 @@ describe("error taxonomy (contract §16)", () => {
 
   it("terminal codes are not retryable", () => {
     expect(isRetryableCode("unauthorized")).toBe(false);
-    expect(isRetryableCode("empty_model_result")).toBe(false);
+    expect(isRetryableCode("empty_model_result")).toBe(true);
     expect(isRetryableCode("image_too_large")).toBe(false);
     expect(isRetryableCode("server_error")).toBe(true);
     expect(isRetryableCode("timeout")).toBe(true);
@@ -175,7 +175,7 @@ describe("error taxonomy (contract §16)", () => {
       status: null,
     });
     expect(failure.code).toBe("empty_model_result");
-    expect(failure.retryable).toBe(false);
+    expect(failure.retryable).toBe(true);
   });
 
   it("an abort maps to timeout", () => {

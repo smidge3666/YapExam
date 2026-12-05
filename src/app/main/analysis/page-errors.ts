@@ -25,8 +25,7 @@ export interface ClassifiedFailure {
   readonly message: string;
   /**
    * True when another attempt could plausibly succeed. `false` means the page
-   * settles immediately (terminal), which is how `empty_model_result`,
-   * `image_too_large` and `unauthorized` avoid burning the retry budget.
+   * settles immediately (terminal), as for `image_too_large` and `unauthorized`.
    */
   readonly retryable: boolean;
   /** The HTTP status when one was seen; used for logging only. */
@@ -55,7 +54,6 @@ const FIXED_MESSAGES: Readonly<Record<AnalysisErrorCode, string>> = {
 /** Codes that never benefit from another attempt on the same page. */
 const TERMINAL: ReadonlySet<AnalysisErrorCode> = new Set<AnalysisErrorCode>([
   "unauthorized",
-  "empty_model_result",
   "image_too_large",
   "missing_provider",
   "missing_model",
@@ -78,20 +76,14 @@ export function classify(code: AnalysisErrorCode, status: number | null = null):
   return {
     code,
     message: FIXED_MESSAGES[code],
-    retryable: !TERMINAL.has(code),
+    retryable: isRetryableCode(code),
     status,
   };
 }
 
-/** Map a validation issue onto a failure. Emptiness is terminal; the rest retry. */
+/** Parsed HTTP-200 failures use the same retry policy as transport failures. */
 export function classifyValidationFailure(issue: ValidationFailureCode): ClassifiedFailure {
-  const code: AnalysisErrorCode = issue;
-  return {
-    code,
-    message: FIXED_MESSAGES[code],
-    retryable: issue !== "empty_model_result",
-    status: 200,
-  };
+  return classify(issue, 200);
 }
 
 /**

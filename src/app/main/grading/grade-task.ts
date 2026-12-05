@@ -10,6 +10,7 @@ import { AnalysisManifestDoc, PageAnalysisDoc, type ManifestDoc } from "../analy
 import { pageDocKey } from "../analysis/run-manifest.js";
 import { deriveAnalysis } from "../analysis/pairing.js";
 import { activeScheme, isFinalAnalysis } from "../analysis/manual-scheme.js";
+import { orderedFigureIds } from "../analysis/figure-links.js";
 import { retagPage } from "../analysis/retag.js";
 import { AnalyzePageTask } from "../analysis/page-task.js";
 import { AnswerDoc, answerKey } from "../voice/answer-docs.js";
@@ -109,17 +110,16 @@ type Paper = { manifest: ManifestDoc; pages: PageAnalysis[]; units: GradableUnit
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
 /** Resolve page-local figure IDs from committed question evidence, in projected text order. */
-function linksFor(unit: GradableUnit, pages: readonly PageAnalysis[]): DiagramLink[] {
+export function linksFor(unit: GradableUnit, pages: readonly PageAnalysis[]): DiagramLink[] {
   const links: DiagramLink[] = [];
-  for (const page of pages.filter(p => p.slot === "question").sort((a,b) => a.pageNumber-b.pageNumber)) {
-    for (const part of page.units.filter(p => p.unitId === unit.unitId)) {
-      const refs = [...(part.questionText ?? "").matchAll(/<figure id="([^"<>]+)"\s*\/>/g)].map(m => m[1]!);
-      requireGrade(refs.length === part.figureRefs.length && refs.every(r => part.figureRefs.includes(r)), E.GRADE_IMAGE);
-      for (const id of refs) {
-        requireGrade(page.figures.some(f => f.id === id) && unit.fragments.some(f => f.pageKey === page.pageKey), E.GRADE_IMAGE);
-        links.push({ figureId: id, pageKey: page.pageKey, box: page.figures.find(f => f.id === id)!.box });
-      }
-    }
+  for (const { pageKey } of unit.fragments) {
+    const page = pages.find(p => p.pageKey === pageKey && p.slot === "question" && p.runId === unit.runId && p.status === "committed");
+    const part = page?.units.find(p => p.unitId === unit.unitId);
+    requireGrade(page && part?.questionText, E.GRADE_IMAGE);
+    const figures = new Map(page.figures.map(f => [f.id, f]));
+    const refs = orderedFigureIds(part.questionText, part.figureRefs, figures);
+    requireGrade(refs && figures.size === page.figures.length, E.GRADE_IMAGE);
+    for (const id of refs) links.push({ figureId: id, pageKey, box: figures.get(id)!.box });
   }
   return links;
 }

@@ -23,7 +23,9 @@ Completion is not a claim that every historical acceptance target passed.
 | [Two-lane verification](two-lane-analysis-verification.md) | Offline timing, recovery and departure results for spec v5.46 |
 | [Rasterizer upload plan](../rasterizer-upload-plan.md) | Exact-white local analysis and isolated WebP trial; paid gate separate |
 | [Rasterizer upload verification](rasterizer-upload-verification.md) | Offline local blank, WebP benchmark and departure evidence for v5.47 |
+| [Minimized-window bitmap verification](bitmap-stall-verification.md) | Terengganu two-slot timeout reproduction, offline render timings and departure checks for v5.51 |
 | [YapExam rebrand plan](yapexam-rebrand-plan.md) | Implemented app rename, fresh profile and offline verification; checkout reassociation outstanding |
+| [Five-paper offline failure audit](benchmark-offline-audit.md) | v5.50 predecessor classification, scheme evidence, diagram grading and offline verification limits |
 
 ## 2. Historical evidence and decisions
 

@@ -15,8 +15,8 @@ import { createRegistry, Harness } from "@earendil-works/pi-durable";
 import { join } from "node:path";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { ANALYSIS_CONFIG } from "./analysis-config.js";
-import { PageAnalysisDoc, RunStateDocToken } from "./analysis-docs.js";
-import { pageDocKey } from "./run-manifest.js";
+import { PageAnalysisDoc, PageAttemptDocFamily, RunStateDocToken } from "./analysis-docs.js";
+import { attemptDocKey, pageDocKey } from "./run-manifest.js";
 import { BitmapBroker, type BitmapRequest } from "./bitmap-broker.js";
 import {
   AnalyzePageTask,
@@ -226,43 +226,55 @@ async function createPage(
 // ---------------------------------------------------------------------------
 describe("structured-output retries (contract §5)", () => {
   it("a malformed reply is retried up to the cap, then settles as a visible failure", async () => {
-    const f = await fixture({ script: [{ text: "{not json" }, { text: "{}" }, { text: "" }], retryCap: 2 });
+    const f = await fixture({ script: [{ text: "{not json" }] });
     try {
       await createPage(f, { runId: "r1", pageKey: "s:01", slot: "scheme", pageNumber: 1 });
       const page = await f.harness.snapshot(PageAnalysisDoc, pageDocKey("r1", "s:01"), ctx);
 
       expect(page!.status).toBe("failed");
-      // Attempt 1 is malformed (retry). Attempt 2 is `{}` → empty_model_result, which is
-      // terminal (owner §19.3), so it stops there rather than spending the whole cap.
-      expect(page!.attempts).toBe(2);
-      expect(page!.error!.code).toBe("empty_model_result");
-      expect(f.calls).toBe(2);
+      expect(page!.attempts).toBe(3);
+      expect(page!.error!.code).toBe("malformed_output");
+      expect(f.calls).toBe(3);
     } finally {
       await f.close();
     }
   });
 
-  it("an empty HTTP-200 body is a page failure, not a retry (owner §19.3)", async () => {
-    const f = await fixture({ script: [{ text: "" }], retryCap: 2 });
+  it("three empty HTTP-200 replies exhaust one retry budget without a success", async () => {
+    const f = await fixture({ script: ["", "null", "{}", reply()].map(text => ({ text })) });
     try {
       await createPage(f, { runId: "r1", pageKey: "s:01", slot: "scheme", pageNumber: 1 });
       const page = await f.harness.snapshot(PageAnalysisDoc, pageDocKey("r1", "s:01"), ctx);
       expect(page!.status).toBe("failed");
       expect(page!.error!.code).toBe("empty_model_result");
-      expect(page!.attempts).toBe(1);
-      expect(f.calls).toBe(1);
+      expect(page!.attempts).toBe(3);
+      expect(page!.units).toEqual([]);
+      expect(f.calls).toBe(3); // The scripted fourth (valid) reply was never requested.
+      expect(f.logEvents.filter(e => e.event === "analysis.task.retry").map(e => e.code))
+        .toEqual(["empty_model_result", "empty_model_result"]);
+      for (const n of [1, 2, 3]) {
+        expect(await f.harness.snapshot(PageAttemptDocFamily, attemptDocKey(pageDocKey("r1", "s:01"), n), ctx))
+          .toMatchObject({ status: "failed", errorCode: "empty_model_result" });
+      }
     } finally {
       await f.close();
     }
   });
 
-  it("a literal JSON null is a page failure (owner §19.3)", async () => {
-    const f = await fixture({ script: [{ text: "null" }] });
+  it.each([1, 2])("commits only the valid reply after %i empty attempt(s)", async empties => {
+    const f = await fixture({ script: [...["{}", "null"].slice(0, empties), reply()].map(text => ({ text })) });
     try {
       await createPage(f, { runId: "r1", pageKey: "s:01", slot: "scheme", pageNumber: 1 });
       const page = await f.harness.snapshot(PageAnalysisDoc, pageDocKey("r1", "s:01"), ctx);
-      expect(page!.error!.code).toBe("empty_model_result");
-      expect(f.calls).toBe(1);
+      expect(page).toMatchObject({ status: "committed", error: null, attempts: empties + 1, modelCalls: empties + 1 });
+      expect(page!.units).toHaveLength(1);
+      expect(f.calls).toBe(empties + 1);
+      expect(f.logEvents.filter(e => e.event === "analysis.task.retry").map(e => e.code))
+        .toEqual(Array(empties).fill("empty_model_result"));
+      for (let n = 1; n <= empties; n++) {
+        expect(await f.harness.snapshot(PageAttemptDocFamily, attemptDocKey(pageDocKey("r1", "s:01"), n), ctx))
+          .toMatchObject({ status: "failed", errorCode: "empty_model_result" });
+      }
     } finally {
       await f.close();
     }
@@ -686,8 +698,6 @@ describe("stop / resume and single-page retry keep committed pages", () => {
 
       await createPage(f, { runId: "r1", pageKey: "s:01", slot: "scheme", pageNumber: 1 });
 
-      const { PageAttemptDocFamily } = await import("./analysis-docs.js");
-      const { attemptDocKey } = await import("./run-manifest.js");
       // Every attempt is evidence, not just the last one.
       for (const attempt of [1, 2, 3]) {
         const record = await f.harness.snapshot(

@@ -748,9 +748,8 @@ describe("a JOINED task that does not settle is a visible failure (review round 
     try {
       const runner = new AnalysisRunner({ harness: f.harness });
 
-      // Create a live task for the page, then make it unusable: a task admitted with a pageKey
-      // the page task will immediately settle without committing (empty model result is
-      // terminal), so the join completes but leaves a failure, exercising the settle path.
+      // This fixture disables automatic retries. The runner must account for the
+      // terminal page record even when the model returns no usable content.
       const progress = await runner.start(
         {
           subjectId: "s".repeat(32),

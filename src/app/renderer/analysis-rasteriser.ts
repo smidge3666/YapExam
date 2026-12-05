@@ -24,6 +24,7 @@ import {
   type PDFDocumentProxy,
 } from "pdfjs-dist";
 import type { Box, SchemeRegion, SchemeRead } from "@shared/analysis.js";
+import { RENDERER_ANALYSIS_CONFIG } from "./analysis-renderer-config.js";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.mjs?url";
 
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -158,8 +159,23 @@ export class AnalysisRasteriser {
       try {
         const context = canvas.getContext("2d", { alpha: false });
         if (!context) throw new Error("could not create a 2d context for the analysis page");
-        await page.render({ canvasContext: context, viewport, canvas,
-          ...(crop ? { transform: [1, 0, 0, 1, -crop[0] * viewport.width, -crop[1] * viewport.height] } : {}) }).promise;
+        const task = page.render({ canvasContext: context, viewport, canvas,
+          ...(crop ? { transform: [1, 0, 0, 1, -crop[0] * viewport.width, -crop[1] * viewport.height] } : {}) });
+        // A stuck display frame/worker must release the FIFO. Cancel the real task
+        // and join its promise before clearing the canvas, not Promise.race(render).
+        let stalled = false;
+        const cancel = () => { stalled = true; task.cancel(); };
+        let idle = setTimeout(cancel, RENDERER_ANALYSIS_CONFIG.rasterIdleTimeoutMs);
+        task.onContinue = (resume: () => void) => {
+          clearTimeout(idle);
+          idle = setTimeout(cancel, RENDERER_ANALYSIS_CONFIG.rasterIdleTimeoutMs);
+          resume();
+        };
+        try { await task.promise; }
+        catch (error) {
+          if (stalled) throw new Error("PDF page render stopped making progress");
+          throw error;
+        } finally { clearTimeout(idle); }
 
         if (!crop && options?.detectBlank) {
           let white = false;
@@ -175,8 +191,14 @@ export class AnalysisRasteriser {
         }
         const encoding = options?.encoding ?? { mimeType: PNG };
         const blob = await new Promise<Blob>((resolve, reject) => {
-          canvas.toBlob((value) => (value ? resolve(value) : reject(new Error("Image encoding failed"))),
-            encoding.mimeType, encoding.quality);
+          const idle = setTimeout(() => reject(new Error("Image encoder did not respond")),
+            RENDERER_ANALYSIS_CONFIG.rasterIdleTimeoutMs);
+          try {
+            canvas.toBlob(value => {
+              clearTimeout(idle);
+              if (value) resolve(value); else reject(new Error("Image encoding failed"));
+            }, encoding.mimeType, encoding.quality);
+          } catch (error) { clearTimeout(idle); reject(error); }
         });
         const bytes = new Uint8Array(await blob.arrayBuffer());
 

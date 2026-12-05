@@ -63,6 +63,8 @@ export type PageUnit = {
   box: Box | null;
   questionMarks: number | null;
   questionScope?: QuestionScope;
+  /** Scheme-only top-of-page remainder of the adjacent open unit's final criterion; no new marks. */
+  continuedCriterionText?: string;
   schemeMaxMarks: number | null;
   trailingParentTotal: number | null;
   scoringRule: ScoringRule;

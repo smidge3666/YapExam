@@ -1,6 +1,14 @@
 # YapExam — Master Spec Sheet
 
-**Version:** 5.48 · **Status:** Base version complete (owner declaration, 2026-12-04). The phased roadmap is retired. · **Audience:** Coding agents + human owner
+**Version:** 5.52 · **Status:** Base version complete (owner declaration, 2026-12-04). The phased roadmap is retired. · **Audience:** Coding agents + human owner
+
+**Changelog vs 5.51:** An empty Vision reply is a retryable delivery failure, not a successful page. It uses the same two automatic retries as malformed output, not a separate budget. This supersedes immediate settlement for `empty_model_result`; auth, configuration and image-size failures keep their existing behavior.
+
+**Changelog vs 5.50:** Bitmap acquisition must keep progressing when the application window is minimized or occluded. Preserve PDF.js display rendering and the single shared raster permit; do not extend the broker deadline or change model retry policy.
+
+**Changelog vs 5.49:** Offline benchmark corrections. Grading resolves all committed page-local links, including shared-only references. A scheme page may supply the verbatim continuation of the preceding open unit's final scoring row without assigning a second mark to it. This does not admit ungrounded parents, null criterion scores, guessed mark splits or renumbered printed typos.
+
+**Changelog vs 5.48:** Owner authorizes the shared-diagram validation correction: a question unit may reference a page figure marked `sharedAcrossUnits: true` without repeating its inline placeholder. Every referenced figure must exist on the page; every inline placeholder must be well-formed and listed in that unit's `figureRefs`. Non-shared references still require inline placement. This supersedes the older one-placeholder-per-reference interpretation in the Phase 3 contract. Offline verification only; no paid benchmark rerun authorized.
 
 **Changelog vs 5.47:** Owner approves the [YapExam rebrand](docs/yapexam-rebrand-plan.md). Use YapExam for display and `yapexam` for package and default profile identity. The owner needs no migration; select a fresh profile, keep the old one untouched, and honor explicit profile overrides. Rename renderer preference keys; no changes to examination or provider behavior.
 
@@ -1532,7 +1540,10 @@ interface GradableUnit {
 ```
 
 - **Question evidence:** preserve `questionText` with literal `<figure id="…"/>`
-  placeholders and the independently printed `questionMarks`. On each question fragment record only
+  placeholders where diagrams appear and the independently printed `questionMarks`. Each inline
+  placeholder must match a valid page figure ID in the unit's `figureRefs`. A non-shared figure
+  reference requires an inline placeholder; a figure marked `sharedAcrossUnits: true` may also be
+  linked from other units without duplicating the placeholder. On each question fragment record only
   that page's newly printed allocations, counting bilingual labels once and leaving an absent
   allocation `null`. When projecting the unit, add non-null allocations from its continuation
   pages to the initial allocation; do not add a repeated cumulative total. This unscoped metadata
@@ -1547,7 +1558,7 @@ interface GradableUnit {
   criteria. A trailing total explicitly for the gradable unit can supply its cap. A total for a numbered family with alphabetic children is separate `parentTotalMarks` metadata, never a child's cap or a new gradable unit.
   Classify the scoring rule from the scheme, keep the printed selection instruction
   verbatim (e.g. `"Mana-mana 4 x 1"`), and merge parallel BM/EN lines for the same
-  criterion into one entry with one mark value. Preserve literal `<b>` and `<u>`
+  criterion into one entry with one mark value. Keep separately credited aspect and reason columns distinct; a printed joint allocation belongs once to the joint criterion, not once per language or component. At the very top of a scheme page, optional `continuedCriterionText` carries the remaining words of the previous page's final scored row (including its anchors). Accept only for the first fragment of the same adjacent committed open unit with a final criterion to extend. Append to that criterion when projecting, without changing either committed page, score or scope. New scoring rows still require numeric marks. If the continuation cannot be assigned unambiguously, use the ordinary invalid-page path; never skip it to reach the next root. Preserve literal `<b>` and `<u>`
   spans in criterion text as mandatory keyword anchors. New rows record their printed Roman
   child label, explicit `parent` scope, or `null` for unresolved scope; omitted scope is legacy.
   Manual repair binds this read-only evidence to unchanged extracted rows, and edited or added
@@ -1580,8 +1591,8 @@ After successful initial rendering, a single full-resolution RGBA readback may p
 configured Vision model using the Markdown prompt for image results, one image per call. A proven blank is atomically committed as `cover_or_blank`, with local origin, no units/figures/transcript, no fabricated model/prompt/image/usage/latency and zero calls. Earlier paid attempts survive Retry. At most two slots
 are active, with one unsettled page per slot and one active analysis raster across both.
 Main admits pages in sorted, deduplicated physical order within each slot; retries occupy
-only their lane. The renderer releases the raster permit after submit acknowledgement,
-including any fallback. No page outside the selected ranges is rasterized or sent.
+only their lane. An empty HTTP-200 body, literal `null`, or `{}` fails that attempt with `empty_model_result`. Only a later valid reply may commit successfully. If the third attempt is still empty, settle the page visibly as failed with `empty_model_result`; do not automatically retry again. The renderer releases the raster permit after submit acknowledgement,
+including any fallback. Keep display-intent PDF.js renders progressing even when the window is minimized or occluded. Cancel a PDF render that stops yielding progress for 20 seconds and bound the encoder callback wait to 20 seconds. These are renderer stall guards, not a longer main request deadline. No page outside the selected ranges is rasterized or sent.
 Each bitmap acquisition has a main-issued request ID; match its purpose, run, slot,
 page, sender and phase. Fallback retains that ID. Ordinary Continue skips both committed
 and terminal failed pages; an explicit Retry targets a failed page only.
@@ -1704,7 +1715,7 @@ structured output and by deterministic host validation of it, not by a second op
 **For each `GradableUnit` (Phase 5):**
 1. Resolve the active schema and section policy. Read the matching committed answer revision.
 2. Preserve mandatory bold/underlined anchors and printed alternatives and selection rules. For an any-of rule naming a criterion family (e.g. `Mana-mana 3P` and `Any 3P` on successive lines), resolve the printed label against numbered criterion IDs. Limit positive rows in that family only; other criteria remain independently markable. Reject conflicting instructions or unresolved scope rather than guessing a whole-question limit or a missing printed maximum.
-3. Resolve linked original diagram bitmaps before dispatch. If any required image is absent or the configured route lacks declared image capability, leave the unit ungraded.
+3. Resolve linked original diagram bitmaps from each committed question fragment's `figureRefs` before dispatch, including shared diagrams with no inline placement in that fragment. Identify attachments by (page key, figure ID); attach each once per page in inline order followed by shared-only links in reference order. If any required image is absent or the configured route lacks declared image capability, leave the unit ungraded.
 4. Invoke the configured grader exactly once, without tools, automatic repair or retry. Validate criterion IDs, points, actual answer spans, mandatory anchors, alternatives, selection rules and applied policy in main.
 5. Fail closed on missing or unsupported rubric structure, invalid evidence or invalid output. Never turn a failed grade into zero.
 6. Apply a length deduction only when the section policy permits it and committed scheme text establishes both the limit and deduction. A numeric schema hint alone is insufficient.

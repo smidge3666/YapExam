@@ -148,6 +148,10 @@ async function createWindow(): Promise<void> {
       allowRunningInsecureContent: false,
       nodeIntegrationInWorker: false,
       nodeIntegrationInSubFrames: false,
+      // This renderer also produces analysis bitmaps: PDF.js display renders
+      // yield via requestAnimationFrame, including on detached canvases. A
+      // paused frame while minimized would block BOTH slots behind one render.
+      backgroundThrottling: false,
       spellcheck: false,
     },
   });

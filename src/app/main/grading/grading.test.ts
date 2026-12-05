@@ -10,7 +10,9 @@ import { AnswerDoc, answerKey } from "../voice/answer-docs.js";
 import { pageDocKey } from "../analysis/run-manifest.js";
 import { sessionDir } from "../paths.js";
 import { sha256File } from "../fs.js";
-import { GradeDoc, gradeKey } from "./grade-task.js";
+import { initialPage } from "../analysis/page-task.js";
+import { visionPage } from "../test-support/vision-page.js";
+import { GradeDoc, gradeKey, linksFor } from "./grade-task.js";
 import type { VoiceHost } from "../voice/answer-service.js";
 import type { PageUnit } from "@shared/analysis.js";
 import type { IpcRequest } from "@shared/ipc.js";
@@ -265,6 +267,46 @@ describe("5a single call on a loopback provider", () => {
     f.setStatus(429);
     await expect(f.invoke()).rejects.toMatchObject({ code: E.GRADE_RESPONSE });
     expect(f.requests).toHaveLength(3);
+  });
+  it("binds inline and shared-only attachments by committed fragment, not merged placeholder count", async () => {
+    const f = await setup();
+    const pages = [1, 2].map(pageNumber => {
+      const pageKey = `q:0${pageNumber}`;
+      const p = { ...initialPage({ slot: "question", runId: "run", pageNumber, pageKey }, 1),
+        ...visionPage("question", { questionText: pageNumber === 1 ? 'See <figure id="own"/>' : 'Refer to the diagram.',
+          figureRefs: pageNumber === 1 ? ["shared", "own"] : ["shared"] }), status: "committed" as const };
+      p.figures = p.units[0]!.figureRefs.map(id => ({ id, sharedAcrossUnits: id === "shared", box: [0,0,1,1], caption: null }));
+      return p;
+    });
+    const u = unit({ fragments: pages.map(p => ({ pageKey: p.pageKey, box: p.units[0]!.box! })),
+      questionText: pages.map(p => p.units[0]!.questionText).join("\n") });
+    const links = linksFor(u, pages);
+    expect(links.map(l => [l.pageKey, l.figureId])).toEqual([["q:01", "own"], ["q:01", "shared"], ["q:02", "shared"]]);
+    const plan = await f.call.prepare({ ...f.input, unit: u }, links, "fixture");
+    const diagrams = links.map(l => ({ ...l, bytes: png, mimeType: "image/png" as const }));
+    const invoke = (images: typeof diagrams) => plan.invoke(images, new AbortController().signal, f.report);
+    for (const bad of [diagrams.slice(0, 2), [...diagrams].reverse(), [...diagrams, diagrams[0]!],
+      diagrams.map(d => ({ ...d, bytes: Buffer.alloc(0) })), diagrams.map(d => ({ ...d, bytes: Buffer.from("not an image") }))]) {
+      await expect(invoke(bad)).rejects.toMatchObject({ code: E.GRADE_IMAGE });
+    }
+    f.setImage(false);
+    await expect(invoke(diagrams)).rejects.toMatchObject({ code: E.GRADE_IMAGE });
+    expect(f.requests).toHaveLength(0);
+    f.setImage(true);
+    await invoke(diagrams);
+    expect(f.requests).toHaveLength(1);
+    expect(JSON.stringify(f.requests[0]).split(png.toString("base64"))).toHaveLength(4);
+    const last = pages[1]!;
+    expect(() => linksFor(u, pages.slice(0, 1))).toThrow(E.GRADE_IMAGE);
+    for (const text of ['See <figure id="missing"/>', 'See <figure id="shared">']) {
+      last.units[0]!.questionText = text;
+      expect(() => linksFor(u, pages)).toThrow(E.GRADE_IMAGE);
+    }
+    last.units[0]!.questionText = "See diagram.";
+    last.figures[0]!.sharedAcrossUnits = false;
+    expect(() => linksFor(u, pages)).toThrow(E.GRADE_IMAGE);
+    last.figures = [];
+    expect(() => linksFor(u, pages)).toThrow(E.GRADE_IMAGE);
   });
   it("attaches the original linked bitmap to the single call, or sends nothing", async () => {
     const f = await setup();
@@ -608,11 +650,16 @@ describe("5b pinned SQLite grading lifecycle", () => {
     expect(f.requests).toHaveLength(3);
     expect((await f.grading().state(ids.runId)).rows.map(r => r.state)).toEqual(["committed", "committed"]);
   });
-  it("requests committed original diagram through broker, rejects stale replies and attaches once", async () => {
+  it.each([false, true])("requests committed original diagram through broker, rejects stale replies and attaches once (shared-only=%s)", async sharedOnly => {
     const f = await durableSetup(true);
+    if (sharedOnly) await f.harness.commit(async tx => {
+      const page = await tx.doc(PageAnalysisDoc, pageDocKey(ids.runId, "q:01"), "q:01");
+      page.figures[0]!.sharedAcrossUnits = true;
+      page.units[1]!.figureRefs = ["fig1"]; // placed in 1(a), needed to grade 1(b)
+    }, ctx);
     let request: IpcRequest<"analysis:requestPage"> | undefined;
     f.service().setPageRequester(r => { request = r; return 7; });
-    const start = f.grading().start(ids.runId);
+    const start = f.grading().start(ids.runId, sharedOnly ? "1(b)" : undefined);
     await vi.waitFor(() => expect(request?.requestId).toBeTruthy());
     expect(f.requests).toHaveLength(0);
     const r = request!;
@@ -622,8 +669,8 @@ describe("5b pinned SQLite grading lifecycle", () => {
     expect((await f.service().submitBitmap({ ...input, requestId: "stale" })).accepted).toBe(false);
     expect((await f.service().submitBitmap({ ...input, senderId: 8 })).accepted).toBe(false);
     expect((await f.service().submitBitmap(input)).accepted).toBe(true);
-    expect((await start).rows.map(r => r.state)).toEqual(["committed", "committed"]);
-    expect(f.requests).toHaveLength(2);
+    expect((await start).rows.map(r => r.state)).toEqual([sharedOnly ? "ungraded" : "committed", "committed"]);
+    expect(f.requests).toHaveLength(sharedOnly ? 1 : 2);
     expect(JSON.stringify(f.requests[0])).toContain(png.toString("base64"));
     expect(JSON.stringify(f.requests[0])).toContain("fig1");
   });

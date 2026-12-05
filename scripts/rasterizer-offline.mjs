@@ -1,7 +1,7 @@
-// Built Electron acceptance for spec v5.47. Requires npm run build, Node 22+,
+// Built Electron acceptance for the analysis raster and minimized-window handoff. Requires npm run build, Node 22+,
 // the repository's ignored paper-pdfs fixtures, and a desktop. All model traffic
 // is sent to the counted localhost endpoint; the supplied API key is a dummy.
-// Usage: node scripts/rasterizer-offline.mjs [--png-only] [--webp-only] [--close-only] [--cap-only]
+// Usage: node scripts/rasterizer-offline.mjs [--png-only] [--webp-only] [--close-only] [--cap-only] [--terengganu]
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { createHash } from "node:crypto";
@@ -16,6 +16,8 @@ const id = n => n.toString(16).padStart(32, "0");
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const json = (path, value) => writeFile(path, JSON.stringify(value));
 const args = new Set(process.argv.slice(2));
+// --terengganu: two real lanes with the production window minimized throughout.
+const terengganu = args.has("--terengganu");
 const WEBP_FLAG = process.env.SPM_WEBP_TEST_FLAG || "--analysis-encoding-profile=webp-trial";
 const sparseText = "(ii) Nyatakan satu sebab. [1 markah]";
 const SCAN_QUESTION = "paper-pdfs/2026 Selangor Biologi K2 Set 1.pdf";
@@ -98,8 +100,13 @@ const instrumentation = String.raw`(() => {
   const matches = canvas => !canvas.isConnected && [1600,1024].includes(Math.max(canvas.width, canvas.height));
   let lastKey, cut = null, closedAtRead = false, requestsAtBlankClose = [];
   const unsubscribe = window.harness.onAnalysisRequestPage(request => {
-    if (request.purpose === "analysis") { requests.push(request); pending.push(request); }
+    if (request.purpose === "analysis") { requests.push(request); pending.push({...request, receivedAt:performance.now(), receivedWallMs:Date.now()}); }
   });
+  const starts = new WeakMap(), originalContext = canvasProto.getContext;
+  canvasProto.getContext = function(...args) {
+    if (matches(this) && !starts.has(this)) starts.set(this, performance.now());
+    return originalContext.apply(this,args);
+  };
   const create = canvas => {
     const edge = Math.max(canvas.width,canvas.height);
     const request = edge === 1600 ? pending.shift() : lastKey;
@@ -137,6 +144,8 @@ const instrumentation = String.raw`(() => {
     if (rec.scanMs === null && rec.readAt !== undefined) rec.scanMs = performance.now()-rec.readAt;
     const t = performance.now();
     return originalBlob.call(this, blob => {
+      rec.queuedRenderMs = performance.now()-rec.request.receivedAt;
+      rec.renderMs = performance.now()-starts.get(this);
       rec.encodeMs = performance.now()-t; rec.mime = blob?.type; rec.bytes = blob?.size;
       if ((cut === "initial" && rec.edge === 1600) || (cut === "fallback" && rec.edge === 1024)
         || (cut === "mixed" && rec.edge === 1600 && rec.request.pageKey === "s:01")) {
@@ -152,7 +161,7 @@ const instrumentation = String.raw`(() => {
     reset(){if(callbacks.length)throw Error("held callback"); records.length=0;requests.length=0;pending.length=0;canvases.length=0;lastKey=null;},
     release(){cut=null;for(const cb of callbacks.splice(0))cb();},
     released(){return canvases.every(c=>c.width===0&&c.height===0);},
-    restore(){this.release();unsubscribe();canvasProto.toBlob=originalBlob;contextProto.getImageData=originalRead;}
+    restore(){this.release();unsubscribe();canvasProto.getContext=originalContext;canvasProto.toBlob=originalBlob;contextProto.getImageData=originalRead;}
   };
 })()`;
 
@@ -224,7 +233,13 @@ async function runProfile(profile) {
       const root = join(userData,"subjects",SUBJECT);
       await mkdir(root,{recursive:true});
       const sessions = [];
-      if (!args.has("--close-only")&&!args.has("--cap-only")) {
+      if (terengganu) {
+        const [q,s] = await Promise.all([
+          readFile("paper-pdfs/SOALAN TRIAL FIZIK K2 TERENGGANU MPP3 2026 ES.pdf"),
+          readFile("paper-pdfs/SKEMA TRIAL FIZIK K1&K2 TERENGGANU MPP3 2026 ES.pdf"),
+        ]);
+        sessions.push(await seedSession(userData,1,"MPP3 minimized",q,s,["4-22,25-27,30-32","3-15"],[33,15]));
+      } else if (!args.has("--close-only")&&!args.has("--cap-only")) {
         const sparse = sparsePdf();
         sessions.push(await seedSession(userData,1,"Sparse and blank",sparse,sparse,["1-7","1-7"],[7,7]));
         const [question,scheme] = await Promise.all([readFile(SCAN_QUESTION),readFile(SCAN_SCHEME)]);
@@ -233,7 +248,7 @@ async function runProfile(profile) {
       const closeSessions = [];
       let nextSession;
       let capSession;
-      if (!args.has("--close-only")) capSession = await seedSession(userData,6,"Cap stress",noisyPdf(),oneInk,["1","1"],[1,1]);
+      if (!terengganu && !args.has("--close-only")) capSession = await seedSession(userData,6,"Cap stress",noisyPdf(),oneInk,["1","1"],[1,1]);
       if (profile === "webp" && !args.has("--benchmark-only")&&!args.has("--cap-only")) {
         closeSessions.push([ "initial", await seedSession(userData,3,"Close initial",oneInk,oneInk,["1","1"],[1,1]) ]);
         closeSessions.push([ "blank", await seedSession(userData,4,"Close blank",oneBlank,oneInk,["1","1"],[1,1]) ]);
@@ -280,6 +295,40 @@ async function runProfile(profile) {
       for (const session of sessions) {
         await open(session);
         const estimate=await value("analysis:estimate",{subjectId:SUBJECT,sessionId:session.sessionId,questionPageRange:session.ranges[0],schemePageRange:session.ranges[1]});
+        if (terengganu) {
+          assert.equal(estimate.modelCalls,38);
+          await value("window:minimize");
+          const admitted = await start(session);
+          // Observe main's log from Node: a CDP loop must not wake the renderer
+          // to make the minimized acceptance pass. No launch-time throttle overrides.
+          const logFile = join(userData,"logs","main.log");
+          await eventually(async()=>(await readFile(logFile,"utf8")).includes('"scope":"analysis.run.finished"'),"minimized MPP3 run",600000);
+          const done = await state(session);
+          assert.deepEqual([done.pagesDone,done.pagesFailed,done.modelCalls],[38,0,38]);
+          const records=await evaluate("window.rasterTest.records");
+          const expected=[...Array.from({length:19},(_,i)=>i+4),25,26,27,30,31,32].map(n=>`q:${String(n).padStart(2,'0')}`)
+            .concat(Array.from({length:13},(_,i)=>`s:${String(i+3).padStart(2,'0')}`));
+          assert.deepEqual(calls.map(c=>c.pageKey).sort(),expected.sort());
+          assert.deepEqual(records.map(r=>r.request.pageKey).sort(),expected);
+          assert.deepEqual(records.slice(0,2).map(r=>r.request.pageKey).sort(),['q:04','s:03']);
+          assert.ok(records.every(r=>r.edge===1600 && r.bytes>0));
+          assert.ok(calls.every(c=>Math.max(...c.decoded)===1600));
+          const events=(await readFile(logFile,'utf8')).trim().split('\n').map(line=>JSON.parse(line));
+          for (const r of records) {
+            const dispatch=events.find(e=>e.scope==='analysis.task.start' && e.context.runId===admitted.runId && e.context.pageKey===r.request.pageKey);
+            // Includes queue, PDF open, render, encode, digest, IPC, main verification
+            // and local pre-dispatch work. No endpoint/model latency in this interval.
+            r.toDispatchMs=Date.parse(dispatch.ts)-r.request.receivedWallMs;
+          }
+          for (const metric of ['renderMs','queuedRenderMs','toDispatchMs']) {
+            const times=records.map(r=>r[metric]);
+            assert.ok(times.every(Number.isFinite));
+            console.log(metric,{min:Math.min(...times),...stats(times),max:Math.max(...times)});
+          }
+          await close(session);
+          console.log('PASS minimized MPP3: 38/38 decoded PNGs, two lanes, zero failed pages');
+          continue;
+        }
         const sparse=session.name==="Sparse and blank";
         const total=sparse?14:6;
         assert.equal(estimate.modelCalls,total,"pre-scan estimate is selected-page upper bound");
@@ -478,6 +527,11 @@ function report() {
   }
   console.log("BENCHMARK "+JSON.stringify({...rows,equalResolutionRatio:rows.png&&rows.webp?rows.png.totalFullResolutionBytes/rows.webp.totalFullResolutionBytes:null}));
 }
-if(!args.has("--webp-only")&&!args.has("--close-only"))await runProfile("png");
-if(!args.has("--png-only"))await runProfile("webp");
-report();
+if (terengganu) {
+  if (args.size !== 1) throw Error('Use --terengganu on its own');
+  await runProfile('png');
+} else {
+  if(!args.has("--webp-only")&&!args.has("--close-only"))await runProfile("png");
+  if(!args.has("--png-only"))await runProfile("webp");
+  report();
+}

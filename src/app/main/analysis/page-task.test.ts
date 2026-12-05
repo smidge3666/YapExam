@@ -350,7 +350,9 @@ describe("durable exact-white blank results", () => {
       const calls: PageCallInput[] = [];
       const first = { ...visionPage(slot), ...(slot === "question" ? { sectionInstruction: "Answer all." } : {}) };
       const continuation = { ...visionPage(slot, { isContinuation: true,
-        ...(slot === "question" ? { questionText: "(ii) State a reason." } : {}) }), openUnitAtPageEnd: null };
+        ...(slot === "question" ? { questionText: "(ii) State a reason." } : {
+          continuedCriterionText: "is <u>stronger</u>.", criteria: [], schemeMaxMarks: null, trailingParentTotal: 9,
+        }) }), openUnitAtPageEnd: null };
       const fixture = await openFixture({
         replies: [JSON.stringify(first), JSON.stringify(continuation)],
         onCall: input => calls.push(input),
@@ -381,6 +383,8 @@ describe("durable exact-white blank results", () => {
         }
         const last = await fixture.harness.snapshot(PageAnalysisDoc, pageDocKey(runId, keys[3]!), ctx);
         expect(last).toMatchObject({ producer: "vision", status: "committed", modelCalls: 1 });
+        if (slot === "scheme") expect(last).toMatchObject({ transcript: "is <u>stronger</u>.", flags: [],
+          units: [{ criteria: [], schemeMaxMarks: null, trailingParentTotal: 9 }] });
       } finally { await fixture.close(); }
     });
   }

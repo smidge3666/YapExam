@@ -11,7 +11,7 @@
  * the documented seam. No PDF.js, no canvas, no network, 0 paid calls.
  */
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
 import { AnalysisBridge, type PdfPageSource } from "./analysis-bridge.js";
 import type { RasterisedPage, RasterOptions } from "./analysis-rasteriser.js";
@@ -476,6 +476,37 @@ describe("two analysis slots share one bitmap handoff", () => {
       await f.bridge.drain();
       f.bridge.stop();
     }
+  });
+
+  it("a late render after expiry cannot settle its replacement or starve the queued sibling", async () => {
+    vi.useFakeTimers();
+    const release = deferred<void>();
+    const order: string[] = [];
+    const f = connectedBridge(async () => ({
+      async renderPage(key, _number, edge) {
+        order.push(key);
+        if (order.length === 1) await release.promise;
+        return page(edge, order.length);
+      },
+      dispose() {},
+    }));
+    try {
+      const first = expect(f.request(question)).rejects.toThrow("did not supply this page in time");
+      await vi.advanceTimersByTimeAsync(1000);
+      const s = f.request(scheme);
+      await vi.advanceTimersByTimeAsync(4000);
+      await first;
+      const next = f.request({ ...question, requestId: "q-request-2" });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(f.broker.pendingCount).toBe(2);
+      expect(order).toEqual([question.pageKey]);
+      release.resolve();
+      await expect(s).resolves.toMatchObject({ pageKey: scheme.pageKey, bytes: new Uint8Array(2) });
+      await expect(next).resolves.toMatchObject({ pageKey: question.pageKey, bytes: new Uint8Array(3) });
+      await f.bridge.drain();
+      expect(f.bridge.stats).toEqual({ rendered: 3, submitted: 2, failed: 1 });
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { release.resolve(); f.broker.abortAll("test ended"); f.bridge.stop(); vi.useRealTimers(); }
   });
 
   // Synthetic headers isolate the bridge/broker protocol. Real image decode is verified in Electron.

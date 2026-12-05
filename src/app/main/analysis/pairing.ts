@@ -182,6 +182,13 @@ export function deriveAnalysis(
         }
         if (unit.scoringRule === "unknown") unit.scoringRule = part.scoringRule;
         unit.selectionInstruction ??= part.selectionInstruction;
+        if (part.continuedCriterionText) {
+          const prior = group.scheme.at(-2), row = unit.criteria.at(-1);
+          if (prior && row && connected(prior, { page: p, part }, committed)) {
+            // Copy the row; the original committed page remains verbatim evidence.
+            unit.criteria[unit.criteria.length - 1] = { ...row, text: row.text + "\n" + part.continuedCriterionText };
+          }
+        }
         unit.criteria.push(...part.criteria);
       }
     }
