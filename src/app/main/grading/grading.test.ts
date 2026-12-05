@@ -29,6 +29,7 @@ import { editSchemaBody, editSchemaField, inspectSchemaDraft } from "../../rende
 import { writeSchema } from "../schema-service.js";
 import { createGrader, prepareGrade, validateGrade, type GradeInput } from "./grader.js";
 import type { RoleRoutingTable } from "@shared/types.js";
+import { callPlanResponses } from "../chatgpt-plan-transport.js";
 
 const schemaText = await readFile(join(process.cwd(), "resources/schemas/spm-science.md"), "utf8");
 const schema = parseSchemaText(schemaText, "spm-science", "bundled");
@@ -230,6 +231,38 @@ async function setup() {
     setRaw: (s: string) => { raw = s; }, setFinish: (s: string) => { finish = s; },
     setImage: (v: boolean) => { image = v; }, hold: (after = 0) => { gateAfter = after; let release!: () => void; gate = new Promise<void>(resolve => { release = resolve; }); return () => { release(); gate = undefined; }; }, setStatus: (v: number) => { status = v; } };
 }
+describe("ChatGPT plan grading through Responses", () => {
+  it("validates text grades and blocks uncertain diagram capability before dispatch", async () => {
+    const paths = appPaths(await trackTempDir("plan-grader-"));
+    const routing: RoleRoutingTable = { grader: { model: { providerId: "plan", modelId: "listed" }, thinking: { kind: "preset", level: "low" }, temperature: null, maxOutputTokens: null } };
+    let raw = JSON.stringify(reply(prepareGrade(unit(), answer(), schema), ["LIGHT   ENERGY", "chlorophyll"]));
+    let complete = true;
+    const send = vi.fn(async () => {
+      const delta = `data: ${JSON.stringify({ type: "response.output_text.delta", delta: raw })}\n\n`;
+      const end = `data: ${JSON.stringify({ type: "response.completed", response: { status: "completed" } })}\n\n`;
+      return new Response(delta + (complete ? end : ""), { headers: { "content-type": "text/event-stream" } });
+    });
+    const credential = vi.fn(async () => { throw new Error("API key path must not be used"); });
+    const call = createGrader({ paths, resourcesDir: join(process.cwd(), "resources"), global: () => routing,
+      subject: async () => ({ roleOverrides: {} }), provider: () => ({ id: "plan", kind: "chatgpt-plan", connectionState: "connected", thinkingLevelMap: {},
+        models: [{ id: "listed", contextLength: null, inputModalities: [] }] }), credential,
+      dispatchPlan: async (_id, input, beforeSend) => { await beforeSend?.(); return callPlanResponses({ ...input, accessToken: "synthetic-token", fetch: send }); } });
+    const input: GradeInput = { subjectId: "subject", unit: unit(), answer: answer(), schemaId: "spm-science" };
+    const invoke = (i = input) => call(i, new AbortController().signal, vi.fn());
+    expect((await invoke()).finalMarks).toBe(1);
+    complete = false;
+    await expect(invoke()).rejects.toMatchObject({ code: E.GRADE_RESPONSE });
+    complete = true;
+    raw = "{}";
+    await expect(invoke()).rejects.toMatchObject({ code: E.GRADE_RESPONSE });
+    const u = unit({ questionText: 'Explain <figure id="f1"/>', fragments: [{ pageKey: "question:1", box: [0, 0, 1, 1] }] });
+    const bytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1cAAAAASUVORK5CYII=", "base64");
+    await expect(invoke({ ...input, unit: u, diagrams: [{ figureId: "f1", pageKey: "question:1", bytes, mimeType: "image/png" }] })).rejects.toMatchObject({ code: E.GRADE_IMAGE });
+    expect(send).toHaveBeenCalledTimes(3);
+    expect(credential).not.toHaveBeenCalled();
+  });
+});
+
 describe("5a single call on a loopback provider", () => {
   it("changes grade identity for scoped caps and row membership and dispatches nothing for review", async () => {
     const f = await setup();

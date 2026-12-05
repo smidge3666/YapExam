@@ -1,6 +1,8 @@
 import { createModels, createProvider } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
-import type { Model } from "@earendil-works/pi-ai";
+import type { Model, TextContent, ImageContent } from "@earendil-works/pi-ai";
+import type { UsageRecord } from "@shared/analysis.js";
+import { PlanTransportFault, type PlanTransportKind, type PlanOptions, type PlanResponse, type PlanResponseInput } from "../chatgpt-plan-transport.js";
 
 /** What one page call is given. No cross-slot material exists in this type (contract §16h). */
 export interface PageCallInput {
@@ -49,12 +51,9 @@ export interface PageCallResult {
   /** `stop` on a normal finish; otherwise pi-ai's `stopReason`. */
   readonly stopReason: string;
   readonly errorMessage: string | null;
-  readonly usage: {
-    readonly inputTokens: number;
-    readonly outputTokens: number;
-    readonly reasoningTokens: number;
-    readonly cost: number | null;
-  };
+  readonly usage: UsageRecord | null;
+  /** Typed safe plan failures take precedence over HTTP status and legacy message heuristics. */
+  readonly planFailure?: PlanTransportKind;
   readonly latencyMs: number;
   /** HTTP status when the transport reported one; for classification/logging only. */
   readonly status: number | null;
@@ -69,9 +68,8 @@ export interface PageCallResult {
 }
 
 /** The effective, resolved role model. Built by the caller, never hardcoded here. */
-export interface PageModelTarget {
+interface PageTargetBase {
   readonly providerId: string;
-  readonly baseUrl: string;
   readonly modelId: string;
   readonly inputModalities: readonly string[];
   readonly contextLength: number | null;
@@ -80,6 +78,10 @@ export interface PageModelTarget {
   readonly maxOutputTokens: number | null;
   readonly temperature: number | null;
 }
+export type PageModelTarget = PageTargetBase & (
+  | { readonly kind?: "api-compatible"; readonly baseUrl: string }
+  | { readonly kind: "chatgpt-plan"; readonly baseUrl?: never; readonly planOptions: PlanOptions }
+);
 
 /** A caller: one page in, one reply out. */
 export interface PageModelCaller {
@@ -87,6 +89,30 @@ export interface PageModelCaller {
 }
 
 export type ApiKeyResolver = (providerId: string) => Promise<string | null>;
+export type PlanPageDispatch = (providerId: string, input: Omit<PlanResponseInput, "accessToken" | "fetch">) => Promise<PlanResponse>;
+
+/** Preserve the same page-local framing and ordered, explicitly selected repair images on either transport. */
+function pageContent(input: PageCallInput): (TextContent | ImageContent)[] {
+  return [
+    {
+      type: "text",
+      text: JSON.stringify(input.manualScheme ? { slot: "scheme", mode: "manual_scheme_repair", unitId: input.manualScheme.unitId, questionText: input.manualScheme.questionText, pageNumbers: input.manualScheme.pages } : {
+        slot: input.slot,
+        pageNumber: input.pageNumber,
+        previousOpenUnitId: input.previousOpenUnitId ?? null,
+        ...(input.previousPageFailed ? { previousPageFailed: true } : {}),
+        previousSectionHeading: input.previousSectionHeading ?? null,
+        ...(input.slot === "question" && input.previousSectionInstruction !== undefined
+          ? { previousSectionInstruction: input.previousSectionInstruction } : {}),
+      }),
+    },
+    ...(input.manualScheme?.images ?? [input.image]).map(image => ({
+      type: "image" as const,
+      data: Buffer.from(image.bytes).toString("base64"),
+      mimeType: image.mimeType,
+    })),
+  ];
+}
 
 /**
  * Build the real caller.
@@ -95,10 +121,12 @@ export type ApiKeyResolver = (providerId: string) => Promise<string | null>;
  * at construction, so a role change takes effect on the next page with no restart
  * (contract §14, spec §22 rule 12).
  */
-export function createPageModelCaller(resolveKey: ApiKeyResolver): PageModelCaller {
+export function createPageModelCaller(resolveKey: ApiKeyResolver, dispatchPlan?: PlanPageDispatch): PageModelCaller {
   return {
     async call(target, input) {
       const started = performance.now();
+
+      if (target.kind === "chatgpt-plan") return callPlanPage(target, input, dispatchPlan, started);
 
       const model: Model<"openai-completions"> = {
         id: target.modelId,
@@ -179,25 +207,7 @@ export function createPageModelCaller(resolveKey: ApiKeyResolver): PageModelCall
             messages: [
               {
                 role: "user",
-                content: [
-                  {
-                    type: "text",
-                    text: JSON.stringify(input.manualScheme ? { slot: "scheme", mode: "manual_scheme_repair", unitId: input.manualScheme.unitId, questionText: input.manualScheme.questionText, pageNumbers: input.manualScheme.pages } : {
-                      slot: input.slot,
-                      pageNumber: input.pageNumber,
-                      previousOpenUnitId: input.previousOpenUnitId ?? null,
-                      ...(input.previousPageFailed ? { previousPageFailed: true } : {}),
-                      previousSectionHeading: input.previousSectionHeading ?? null,
-                      ...(input.slot === "question" && input.previousSectionInstruction !== undefined
-                        ? { previousSectionInstruction: input.previousSectionInstruction } : {}),
-                    }),
-                  },
-                  ...(input.manualScheme?.images ?? [input.image]).map(image => ({
-                    type: "image" as const,
-                    data: Buffer.from(image.bytes).toString("base64"),
-                    mimeType: image.mimeType,
-                  })),
-                ],
+                content: pageContent(input),
                 timestamp: Date.now(),
               },
             ],
@@ -254,6 +264,41 @@ export function createPageModelCaller(resolveKey: ApiKeyResolver): PageModelCall
       }
     },
   };
+}
+
+// Keep the same caller deadlines for page extraction and explicit repair. The
+// main-owned gateway additionally binds the request to the connection generation.
+async function callPlanPage(
+  target: Extract<PageModelTarget, { kind: "chatgpt-plan" }>, input: PageCallInput,
+  dispatch: PlanPageDispatch | undefined, started: number,
+): Promise<PageCallResult> {
+  const deadline = AbortSignal.timeout(input.timeoutMs);
+  const signal = AbortSignal.any([input.signal, deadline]);
+  const slowTimer = input.onSlow ? setTimeout(() => input.onSlow!(Math.round(performance.now() - started)), input.slowWarnMs) : null;
+  const elapsed = () => Math.round(performance.now() - started);
+  try {
+    if (signal.aborted) throw new PlanTransportFault(deadline.aborted ? "timeout" : "interrupted");
+    if (!dispatch) throw new PlanTransportFault("permission");
+    // Even a wrongly assembled target must not silently drop an explicitly set limit.
+    if (target.temperature !== null || target.maxOutputTokens !== null) throw new PlanTransportFault("unsupported");
+    const result = await dispatch(target.providerId, {
+      model: target.modelId, instructions: input.promptText, content: pageContent(input),
+      options: target.planOptions, signal,
+      maxOutputBytes: input.manualScheme ? 512_000 : 2 * 1024 * 1024,
+    });
+    if (signal.aborted) throw new PlanTransportFault(deadline.aborted ? "timeout" : "interrupted");
+    return { text: result.text, stopReason: "stop", errorMessage: null, usage: result.usage,
+      latencyMs: elapsed(), status: null, retryAfterMs: null, timedOut: false };
+  } catch (cause) {
+    const fault = deadline.aborted ? new PlanTransportFault("timeout") :
+      input.signal.aborted ? new PlanTransportFault("interrupted") :
+      cause instanceof PlanTransportFault ? cause : new PlanTransportFault("network");
+    return { text: "", stopReason: "error", errorMessage: fault.message, usage: null,
+      planFailure: fault.kind, latencyMs: elapsed(), status: fault.status ?? null,
+      retryAfterMs: fault.retryAfterMs ?? null, timedOut: fault.kind === "timeout" };
+  } finally {
+    if (slowTimer !== null) clearTimeout(slowTimer);
+  }
 }
 
 /**

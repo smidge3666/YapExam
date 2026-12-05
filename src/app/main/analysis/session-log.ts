@@ -46,7 +46,7 @@ const events = {
 export const AGENT_EVENTS = Object.keys(events) as (keyof typeof events)[];
 export type AgentEvent = keyof typeof events;
 const statuses = new Set<AgentLogStatus>(["admitted","running","responded","committed","failed","uncertain","aborted","retrying","stopped","reopened","warning"]);
-const analysisCodes = ["unauthorized","rate_limited","server_error","timeout","network","malformed_output","empty_model_result",
+const analysisCodes = ["unauthorized","plan_allowance","plan_entitlement","plan_unsupported","plan_interrupted","rate_limited","server_error","timeout","network","malformed_output","empty_model_result",
   "null_mark_value","image_too_large","page_failed","missing_provider","missing_model","missing_pdf","invalid_schema","missing_role_prompt","harness_fault"] as const satisfies readonly AnalysisErrorCode[];
 const codes: ReadonlySet<string> = new Set<AgentLogCode>([...Object.values(E), ...analysisCodes]);
 const counts = ["attempt","pagesDone","pagesTotal","imageCount","imageBytes","markCount","anchorCount","hitCount","missCount"] as const;

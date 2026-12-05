@@ -17,6 +17,7 @@
 
 import type { AnalysisErrorCode } from "@shared/analysis.js";
 import type { ValidationFailureCode } from "./page-validation.js";
+import { PlanTransportFault, type PlanTransportKind } from "../chatgpt-plan-transport.js";
 
 /** A settled attempt outcome: either a code plus retry permission, or success. */
 export interface ClassifiedFailure {
@@ -34,6 +35,10 @@ export interface ClassifiedFailure {
 
 const FIXED_MESSAGES: Readonly<Record<AnalysisErrorCode, string>> = {
   unauthorized: "The provider rejected the credential.",
+  plan_allowance: "The ChatGPT plan allowance is exhausted. Check ChatGPT Settings → Usage.",
+  plan_entitlement: "ChatGPT plan use is unavailable for this account or workspace.",
+  plan_unsupported: "The ChatGPT plan or model does not support these options. Leave temperature and max output tokens unset.",
+  plan_interrupted: "The ChatGPT connection was interrupted. Check the connection before continuing.",
   rate_limited: "The provider asked us to slow down.",
   server_error: "The provider returned a server error.",
   timeout: "The model call exceeded the configured time limit.",
@@ -54,6 +59,10 @@ const FIXED_MESSAGES: Readonly<Record<AnalysisErrorCode, string>> = {
 /** Codes that never benefit from another attempt on the same page. */
 const TERMINAL: ReadonlySet<AnalysisErrorCode> = new Set<AnalysisErrorCode>([
   "unauthorized",
+  "plan_allowance",
+  "plan_entitlement",
+  "plan_unsupported",
+  "plan_interrupted",
   "image_too_large",
   "missing_provider",
   "missing_model",
@@ -115,11 +124,23 @@ export function classifyModelFailure(input: {
   /** The caller's own deadline ended the call (distinct from a stopped run). */
   readonly timedOut?: boolean;
   readonly status: number | null;
+  readonly planFailure?: PlanTransportKind;
 }): ClassifiedFailure {
   // The configured deadline is the product's timeout, so it is reported as one. A plain
   // task cancellation is the user stopping the run; it is also retryable in principle but
   // is never reached because the runner stops admitting pages.
   if (input.timedOut) return classify("timeout", input.status);
+  const planFailure = input.planFailure ?? (input.thrown instanceof PlanTransportFault ? input.thrown.kind : undefined);
+  if (planFailure !== undefined) {
+    const codes: Record<PlanTransportKind, AnalysisErrorCode> = {
+      permission: "unauthorized", entitlement: "plan_entitlement", allowance: "plan_allowance",
+      unsupported: "plan_unsupported", model: "missing_model", route: "missing_model",
+      interrupted: "plan_interrupted", timeout: "timeout", network: "network",
+      server: "server_error", rate_limited: "rate_limited", bad_response: "malformed_output",
+    };
+    const status = input.status ?? (input.thrown instanceof PlanTransportFault ? input.thrown.status ?? null : null);
+    return classify(codes[planFailure], status);
+  }
   if (input.aborted) return classify("timeout", input.status);
 
   const statusFromText = input.status ?? statusFromMessage(input.errorMessage);

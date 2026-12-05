@@ -22,6 +22,7 @@ import { SettingsStore } from "./settings-store.js";
 import type { SessionAnalysisService } from "./analysis/session-analysis.js";
 import { loadDurable } from "./durable.js";
 import { registerQuestionProtocol } from "./question-protocol.js";
+import { ChatGptPlanAuth } from "./chatgpt-plan-auth.js";
 
 protocol.registerSchemesAsPrivileged([
   { scheme: "question", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
@@ -39,6 +40,7 @@ const resourcesDir = app.isPackaged
 
 let mainWindow: BrowserWindow | null = null;
 let analysis: SessionAnalysisService | undefined;
+let planAuth: ChatGptPlanAuth | undefined;
 let quitting: Promise<void> | undefined;
 let quitDrained = false;
 const rendererFile = join(here, "..", "renderer", "index.html");
@@ -95,7 +97,8 @@ async function start(): Promise<void> {
   const sessions = new SessionStore(paths, subjects);
 
   const { registerIpc } = await import("./ipc-handlers.js");
-  analysis = registerIpc({ paths, providers, subjects, sessions, settings, resourcesDir,
+  planAuth = new ChatGptPlanAuth(paths);
+  analysis = await registerIpc({ paths, providers, subjects, sessions, settings, resourcesDir, planAuth,
     trustedWindow: (window, url) => window === mainWindow && url === rendererUrl });
   registerQuestionProtocol(paths);
 
@@ -173,6 +176,7 @@ async function createWindow(): Promise<void> {
   let drained = false;
   let closing: Promise<void> | undefined;
   window.on("close", event => {
+    planAuth?.cancel();
     if (drained || quitDrained || !analysis) return;
     event.preventDefault();
     closing ??= analysis.closeAll().then(() => {
@@ -182,6 +186,7 @@ async function createWindow(): Promise<void> {
       .finally(() => { closing = undefined; });
   });
   const invalidateRenderer = () => {
+    planAuth?.cancel();
     void analysis?.closeAll().catch(() => log.warn("voice.teardown", "Could not release session after renderer departure"));
   };
   window.webContents.on("render-process-gone", invalidateRenderer);
@@ -197,6 +202,7 @@ async function createWindow(): Promise<void> {
 }
 
 app.on("before-quit", event => {
+  planAuth?.cancel();
   if (!analysis || quitDrained) return;
   event.preventDefault();
   quitting ??= analysis.closeAll(true).then(() => {
@@ -205,6 +211,8 @@ app.on("before-quit", event => {
   }, () => { log.warn("voice.teardown", "Quit refused: session work could not be released"); })
     .finally(() => { quitting = undefined; });
 });
+
+app.on("will-quit", () => planAuth?.dispose());
 
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();

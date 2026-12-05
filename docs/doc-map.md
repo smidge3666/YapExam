@@ -16,6 +16,7 @@ Completion is not a claim that every historical acceptance target passed.
 | [AGENTS.MD](../AGENTS.MD) | Working agreement, security and validation rules |
 | [Master spec](../master-spec.md) | Primary product and architecture contract; §23 records base completion and limits |
 | [Architecture](architecture.md) | Guide to the current desktop application |
+| [ChatGPT plan provider](chatgpt-plan-provider.md) | Local OAuth, provider compatibility and Steps 2–3 role dispatch; offline verification, live use not verified |
 | [Manual answer-scheme repair plan](manual-scheme-repair-plan.md) | First-release implementation and acceptance: question menu, continuous selection, editable preview and reversible correction |
 | [Question-paper mark fallback plan](question-mark-fallback-plan.md) | Approved implementation and acceptance: recover missing maxima and enforce printed Roman-part allocations within one answer box |
 | [Schema editor](schema-editor-plan.md) | Implemented settings and source-preserving notebook editor; acceptance record |

@@ -85,3 +85,17 @@ export function sessionFile(
 export function keyFile(paths: AppPaths, providerId: string): string {
   return join(paths.keysDir, `${assertId(providerId, "providerId")}.bin`);
 }
+
+/** Account-bound, non-secret model metadata; no OAuth credentials here. */
+export function chatGPTPlanCatalogFile(paths: AppPaths): string {
+  return join(paths.userData, "chatgpt-plan-catalog.json");
+}
+
+/** Protected OAuth record and independent installation identifier. */
+export function chatGPTPlanAuthFile(paths: AppPaths): string {
+  return join(paths.userData, "chatgpt-plan-auth.json");
+}
+
+export function chatGPTPlanHostFile(paths: AppPaths): string {
+  return join(paths.userData, "chatgpt-plan-host.json");
+}

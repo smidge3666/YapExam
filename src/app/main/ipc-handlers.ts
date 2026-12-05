@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, session as electronSession, type WebContents } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, session as electronSession, shell, type WebContents } from "electron";
 import type { IpcChannel, IpcRequest, IpcResponse, InvokableChannel } from "@shared/ipc.js";
 import { INVOKABLE_CHANNELS } from "@shared/ipc.js";
 import type { AppNotification, AppError, Bootstrap, ProviderInput, ProviderProbe, RoleRoutingTable, SubjectSettings, CreateSessionInput, PdfSlot } from "@shared/types.js";
@@ -29,6 +29,9 @@ import { SessionAnalysisService } from "./analysis/session-analysis.js";
 import { analysisEncodingFromArgs } from "./analysis/analysis-config.js";
 import { registerAnalysisIpc } from "./analysis/analysis-ipc.js";
 import { resolveRole } from "./analysis/role-resolution.js";
+import { ChatGPTPlanService, type PlanAuthBoundary } from "./chatgpt-plan-service.js";
+import { PlanTransportFault, validatePlanOptions } from "./chatgpt-plan-transport.js";
+import type { DispatchPlan } from "./voice/formatter-caller.js";
 
 interface Services {
   readonly paths: AppPaths;
@@ -37,10 +40,11 @@ interface Services {
   readonly sessions: SessionStore;
   readonly settings: SettingsStore;
   readonly resourcesDir: string;
+  readonly planAuth: PlanAuthBoundary;
   readonly trustedWindow: (window: BrowserWindow, frameUrl: string) => boolean;
 }
 
-export function registerIpc(services: Services): SessionAnalysisService {
+export async function registerIpc(services: Services): Promise<SessionAnalysisService> {
   const { paths, providers, subjects, sessions, settings, resourcesDir } = services;
 
   /**
@@ -66,6 +70,17 @@ export function registerIpc(services: Services): SessionAnalysisService {
       }
     }
   };
+
+  const planFault = (error: PlanTransportFault) => {
+    log.warn("provider.chatgpt", "ChatGPT plan request failed", { kind: error.kind, status: error.status });
+    notify("ChatGPT plan", error.message, "warning", { code: E.PROVIDER_ERROR, faultKey: `chatgpt-plan:${error.kind}` });
+  };
+  const plan = new ChatGPTPlanService(paths, services.planAuth, fetch, planFault);
+  try { await plan.initialize(); }
+  catch { log.warn("provider.chatgpt", "ChatGPT connection could not be loaded"); }
+  const allProviders = () => [...providers.list(), ...plan.list()];
+  const roleProvider = (id: string) => providers.get(id) ?? (() => { const value = plan.get(id); return value ? { ...value, thinkingLevelMap: {} } : undefined; })();
+  const dispatchPlan: DispatchPlan = (providerId, input, beforeSend) => plan.dispatch(providerId, input, beforeSend);
 
   type Lease = { kind: "format" } | { kind: "capture"; owner: VoicePeer; eligible: () => boolean };
   let voiceLease: Lease | undefined;
@@ -120,11 +135,11 @@ export function registerIpc(services: Services): SessionAnalysisService {
       } catch { throw new VoiceFault(E.ANSWER_SCHEMA); }
     },
     format: createFormatterCaller({ paths, resourcesDir, global: () => settings.roleRouting,
-      subject: async id => (await subjects.get(id))?.settings, provider: id => providers.get(id), credential: id => providers.readKey(id) }),
+      subject: async id => (await subjects.get(id))?.settings, provider: roleProvider, credential: id => providers.readKey(id), dispatchPlan, planFault }),
     notify: notifyVoice,
   }, {
     grader: createGrader({ paths, resourcesDir, global: () => settings.roleRouting,
-      subject: async id => (await subjects.get(id))?.settings, provider: id => providers.get(id), credential: id => providers.readKey(id) }),
+      subject: async id => (await subjects.get(id))?.settings, provider: roleProvider, credential: id => providers.readKey(id), dispatchPlan, planFault }),
     schemaId: async id => (await subjects.get(id))?.settings.schemaId ?? null,
   }, analysisEncodingFromArgs(process.argv));
   const invokeVoice = createVoiceIpc((subjectId, sessionId) => analysis.voice(subjectId, sessionId), notifyVoice);
@@ -158,8 +173,10 @@ export function registerIpc(services: Services): SessionAnalysisService {
       try {
         const gradingSender = channel.startsWith("agent:") || channel.startsWith("agentLog:") || channel.startsWith("schemeRepair:") || channel === "analysis:state" || channel.startsWith("grading:") || channel === "analysis:submitBitmap" &&
           !!request && typeof request === "object" && "requestId" in request;
-        if ((channel.startsWith("deepgram:") || gradingSender) && (!window || window.isDestroyed() || event.sender.isDestroyed() || event.senderFrame !== event.sender.mainFrame ||
-            gradingSender && (!event.senderFrame || !services.trustedWindow(window, event.senderFrame.url)))) throw appError(E.INVALID,"Request denied.");
+        const planSender = channel.startsWith("provider:chatgpt-");
+        if ((channel.startsWith("deepgram:") || gradingSender || planSender) && (!window || window.isDestroyed() || event.sender.isDestroyed() || event.senderFrame !== event.sender.mainFrame ||
+            (gradingSender || planSender) && (!event.senderFrame || !services.trustedWindow(window, event.senderFrame.url)))) throw appError(E.INVALID,"Request denied.");
+        if (planSender && request !== undefined && request !== null) throw appError(E.INVALID, "Request denied.");
         const frame = event.senderFrame;
         const value = await fn(request as IpcRequest<C>, window);
         if ((channel.startsWith("agentLog:") || channel.startsWith("schemeRepair:")) && (!window || window.isDestroyed() || event.sender.isDestroyed() || !frame || frame !== event.sender.mainFrame || !services.trustedWindow(window, frame.url)))
@@ -198,7 +215,7 @@ export function registerIpc(services: Services): SessionAnalysisService {
 
   handle("app:bootstrap", async () => {
     const durable = await loadDurable();
-    const providerList = providers.list();
+    const providerList = allProviders();
     return {
       appVersion: app.getVersion(),
       durableVersion: durable.version,
@@ -262,11 +279,25 @@ export function registerIpc(services: Services): SessionAnalysisService {
   handle("deepgram:setProfile", req => deepgram.setProfile(req?.sttProfile));
   handle("deepgram:test", () => deepgram.test());
 
-  handle("provider:list", async () => providers.list());
+  handle("provider:list", async () => allProviders());
+  handle("provider:chatgpt-status", async () => plan.status());
+  handle("provider:chatgpt-connect", async () => { await plan.connect(); });
+  handle("provider:chatgpt-cancel", async () => { plan.cancel(); });
+  handle("provider:chatgpt-reconnect", async () => { await plan.connect(); });
+  handle("provider:chatgpt-disconnect", async () => {
+    const result = await plan.disconnect();
+    if (result.revocation === "unconfirmed") {
+      log.warn("provider.chatgpt", "Local disconnect complete; remote revocation unconfirmed");
+      notify("ChatGPT disconnected", "Local credentials were removed. Remote revocation was not confirmed; disconnect the app in ChatGPT Settings.", "warning");
+    }
+  });
+  handle("provider:chatgpt-refresh", async () => { await plan.refresh(); });
+  handle("provider:chatgpt-manage", async () => { await shell.openExternal("https://chatgpt.com/#settings/Usage"); });
 
   handle("provider:save", async (input: ProviderInput) => {
     const validation = validateProviderInput(input);
     if (validation) throw validation;
+    if (input.id !== null && !providers.get(input.id)) throw appError(E.INVALID, "Only existing API-compatible providers can be edited here.");
     const providerId = input.id ?? newId();
     const saved = await providers.save(input, providerId);
     log.info("provider.save", "Provider saved", { providerId, label: saved.label, hasKey: saved.hasKey });
@@ -278,11 +309,13 @@ export function registerIpc(services: Services): SessionAnalysisService {
   });
 
   handle("provider:delete", async ({ providerId }) => {
+    if (plan.get(providerId)) throw appError(E.INVALID, "Use Disconnect for ChatGPT plan providers.");
     await providers.delete(providerId);
     log.info("provider.delete", "Provider deleted", { providerId });
   });
 
   handle("provider:test", async (probe: ProviderProbe) => {
+    if (probe.kind === "saved" && plan.get(probe.providerId)) throw appError(E.INVALID, "Use Refresh models for ChatGPT plan providers.");
     const result = await testProvider(providers, probe);
     if (result.ok) log.info("provider.test", "Discovery succeeded", { models: result.models.length, latencyMs: result.latencyMs });
     else {
@@ -292,7 +325,7 @@ export function registerIpc(services: Services): SessionAnalysisService {
     return result;
   });
 
-  handle("provider:models", async ({ providerId }) => providers.modelsPath(providerId));
+  handle("provider:models", async ({ providerId }) => plan.get(providerId)?.models ?? providers.modelsPath(providerId));
 
   handle("subject:list", async () => subjects.list());
 
@@ -414,7 +447,8 @@ export function registerIpc(services: Services): SessionAnalysisService {
     paths,
     resourcesDir,
     clerk: { notify: (title, message, severity) => notify(title, message, severity) },
-    hasProvider: () => providers.count() > 0,
+    hasProvider: () => providers.count() > 0 || plan.status().state === "connected",
+    dispatchPlan,
     // The effective vision model: subject override, else global (decisions §7). Main
     // resolves it at call time so a Settings change applies to the next page.
     resolveVisionTarget: async (subjectId?: string) => {
@@ -425,6 +459,17 @@ export function registerIpc(services: Services): SessionAnalysisService {
       const overrides = subject?.settings.roleOverrides ?? {};
       const resolved = resolveRole("vision", settings.roleRouting, overrides);
       if (!resolved.model) throw new Error("no vision model is assigned");
+      const planProvider = plan.get(resolved.model.providerId);
+      if (planProvider) {
+        const model = planProvider.models.find(m => m.id === resolved.model!.modelId);
+        if (planProvider.connectionState !== "connected" || !model) throw new PlanTransportFault("route");
+        plan.assertAvailable(planProvider.id, model.id);
+        const planOptions = validatePlanOptions(resolved);
+        const common = { providerId: planProvider.id, modelId: model.id,
+          thinking: resolved.thinking.kind === "preset" ? resolved.thinking.level : "custom",
+          maxOutputTokens: resolved.maxOutputTokens, temperature: resolved.temperature };
+        return { ...common, target: { ...common, kind: "chatgpt-plan", inputModalities: model.inputModalities, contextLength: model.contextLength, planOptions } };
+      }
       const provider = providers.get(resolved.model.providerId);
       if (!provider) throw new Error("the vision provider is not configured");
       const discovered = provider.models.find((model) => model.id === resolved.model!.modelId);
@@ -452,6 +497,11 @@ export function registerIpc(services: Services): SessionAnalysisService {
     resolveVisionModelId: async (subjectId?: string) => {
       const subject = subjectId ? await subjects.get(subjectId) : undefined;
       const resolved = resolveRole("vision", settings.roleRouting, subject?.settings.roleOverrides ?? {});
+      if (resolved.model) {
+        const planProvider = plan.get(resolved.model.providerId);
+        if (planProvider) return planProvider.connectionState === "connected" && planProvider.models.some(m => m.id === resolved.model!.modelId) ? resolved.model.modelId : null;
+        if (!providers.get(resolved.model.providerId)) return null;
+      }
       return resolved.model?.modelId ?? null;
     },
     resolveApiKey: (providerId) => providers.readKey(providerId),
@@ -495,11 +545,27 @@ function isAppError(value: unknown): value is AppError {
 }
 
 function toAppError(channel: IpcChannel, error: unknown): AppError {
+  if (channel.startsWith("provider:chatgpt-")) {
+    const kind = error instanceof PlanTransportFault ? error.kind : (error as { kind?: unknown } | null)?.kind;
+    // Never attach the raw OAuth/network exception or stack to notifications or logs.
+    const safeMessages: Record<string, string> = {
+      storage: "Enable or unlock the OS keyring before connecting ChatGPT.",
+      interrupted: "ChatGPT connection was cancelled.", timeout: "ChatGPT connection timed out.",
+      denied: "ChatGPT permission was denied. Authorize the app before connecting again.",
+      account_mismatch: "The signed-in account does not match this connection. Disconnect first to change accounts.",
+      permission: "ChatGPT did not grant the required permissions. Reconnect in Providers.",
+    };
+    const safeKind = typeof kind === "string" && Object.hasOwn(safeMessages, kind) ? kind : "unknown";
+    log.warn("provider.chatgpt", "ChatGPT provider request failed", { operation: channel, kind: error instanceof PlanTransportFault ? error.kind : safeKind });
+    return appError(kind === "storage" ? E.KEY_STORE_UNAVAILABLE : E.PROVIDER_ERROR,
+      error instanceof PlanTransportFault ? error.message : safeMessages[safeKind] ?? "ChatGPT connection could not be completed. Check Providers and try again.", { retryable: true });
+  }
   if (channel.startsWith("agent:")) {
     log.warn("agent.ipc", "Agent prompt request failed", { operation: channel, code: isAppError(error) ? error.code : E.INTERNAL });
     return isAppError(error) ? error : appError(E.INTERNAL, "Could not access the agent prompt. Check your local files.", { retryable: true });
   }
   if (channel.startsWith("schemeRepair:")) {
+    if (error instanceof PlanTransportFault) return appError(E.PROVIDER_ERROR, error.message, { retryable: error.kind === "network" || error.kind === "timeout" });
     log.warn("schemeRepair.ipc", "Manual scheme repair request failed", { operation: channel, code: isAppError(error) ? error.code : E.INTERNAL });
     return isAppError(error) ? error : appError(E.INTERNAL, "Could not complete the marking scheme repair. The previous scheme is unchanged.", { retryable: true });
   }

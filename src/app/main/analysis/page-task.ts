@@ -14,6 +14,7 @@ import {
   type ClassifiedFailure,
 } from "./page-errors.js";
 import type { PageCallResult, PageModelCaller, PageModelTarget } from "./page-model-caller.js";
+import { PlanTransportFault } from "../chatgpt-plan-transport.js";
 import { parseVisionPage, zeroAnchors, type PageNeighbours } from "./page-validation.js";
 import type { RolePrompt } from "./role-prompt.js";
 import { attemptDocKey, pageDocKey, pageKeyFor, parsePageKey } from "./run-manifest.js";
@@ -216,7 +217,10 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
           page = { ...page, prompt: { promptHash: prompt.promptHash, promptSource: prompt.source } };
           try {
             resolved = await deps.resolveTarget();
-          } catch {
+          } catch (cause) {
+            if (cause instanceof PlanTransportFault) return classifyModelFailure({
+              thrown: cause, errorMessage: null, status: null, aborted: runtime.signal.aborted,
+            });
             return classify("missing_model");
           }
           const { modelId, providerId, thinking, maxOutputTokens, temperature } = resolved;
@@ -264,7 +268,7 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
           page = { ...page, usage: reply.usage, latencyMs: reply.latencyMs };
           reportedUsage = true;
           if (reply.stopReason !== "stop" || (reply.status ?? 0) >= 400) {
-            retryAfterMs = reply.status === 429 ? reply.retryAfterMs : null;
+            retryAfterMs = reply.status === 429 || reply.planFailure === "rate_limited" ? reply.retryAfterMs : null;
             return classifyModelFailure({ ...reply, thrown: null, aborted: runtime.signal.aborted });
           }
           // Ordering bounds (unlike model context) survive selection gaps and failures.

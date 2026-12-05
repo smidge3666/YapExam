@@ -3,38 +3,34 @@ import { keyFile } from "./paths.js";
 import { ensureDir, readJson, writeJsonAtomic } from "./fs.js";
 import { decryptKey, encryptKey } from "./safe-storage.js";
 import type {
+  ApiCompatibleProviderSummary,
   DiscoveredModel,
   DiscoverySnapshot,
   ProviderInput,
-  ProviderSummary,
   ThinkingLevelMap,
 } from "@shared/types.js";
 import type { AppPaths } from "./paths.js";
 
-interface ProviderRecord {
-  readonly id: string;
-  readonly label: string;
-  readonly baseUrl: string;
-  readonly hasKey: boolean;
-  readonly manualModelIds: readonly string[];
+interface ProviderRecord extends ApiCompatibleProviderSummary {
   readonly thinkingLevelMap: ThinkingLevelMap;
-  readonly models: readonly DiscoveredModel[];
-  readonly modelConfigs: readonly import("@shared/types.js").ModelConfig[];
-  readonly createdAt: string;
-  readonly updatedAt: string;
-  readonly lastDiscovery: DiscoverySnapshot | null;
 }
+
+// Version 1 predates both the kind discriminator and model-specific configuration.
+// An absent kind alone denotes a legacy record; never dispatch other kinds as API keys.
+type LegacyFields = "models" | "modelConfigs" | "manualModelIds";
+type StoredProvider = Omit<ProviderRecord, "kind" | LegacyFields> &
+  Partial<Pick<ProviderRecord, LegacyFields>> & { readonly kind?: unknown };
 
 interface ProviderFile {
   readonly version: 1;
-  readonly providers: readonly ProviderRecord[];
+  readonly providers: readonly StoredProvider[];
 }
 
 const EMPTY: ProviderFile = { version: 1, providers: [] };
 
 export class ProviderStore {
   readonly #paths: AppPaths;
-  readonly #cache = new Map<string, ProviderRecord>();
+  #cache = new Map<string, ProviderRecord>();
 
   constructor(paths: AppPaths) {
     this.#paths = paths;
@@ -42,19 +38,30 @@ export class ProviderStore {
 
   async load(): Promise<void> {
     const file = await readJson<ProviderFile>(this.#paths.providersFile, EMPTY);
-    this.#cache.clear();
+    const loaded = new Map<string, ProviderRecord>();
     for (const provider of file.providers) {
-      // Normalize records written before model-specific settings existed.
-      this.#cache.set(provider.id, {
-        ...provider,
+      if (provider.kind !== undefined && provider.kind !== "api-compatible") {
+        throw new Error("Unsupported saved provider kind in this version of YapExam");
+      }
+      loaded.set(provider.id, {
+        kind: "api-compatible",
+        id: provider.id,
+        label: provider.label,
+        baseUrl: provider.baseUrl,
+        hasKey: provider.hasKey,
+        thinkingLevelMap: provider.thinkingLevelMap,
+        createdAt: provider.createdAt,
+        updatedAt: provider.updatedAt,
+        lastDiscovery: provider.lastDiscovery,
         models: provider.models ?? [],
         modelConfigs: provider.modelConfigs ?? [],
         manualModelIds: provider.manualModelIds ?? [],
       });
     }
+    this.#cache = loaded;
   }
 
-  list(): readonly ProviderSummary[] {
+  list(): readonly ApiCompatibleProviderSummary[] {
     return [...this.#cache.values()].map((provider) => ({ ...provider }));
   }
 
@@ -66,10 +73,14 @@ export class ProviderStore {
     return this.#cache.size;
   }
 
-  async save(input: ProviderInput, providerId: string): Promise<ProviderSummary> {
+  async save(input: ProviderInput, providerId: string): Promise<ApiCompatibleProviderSummary> {
+    if (input.kind !== undefined && input.kind !== "api-compatible") {
+      throw new Error("Only API-compatible providers can be saved here");
+    }
     const now = new Date().toISOString();
     const previous = input.id ? this.#cache.get(input.id) : undefined;
     const record: ProviderRecord = {
+      kind: "api-compatible",
       id: providerId,
       label: input.label,
       baseUrl: input.baseUrl,

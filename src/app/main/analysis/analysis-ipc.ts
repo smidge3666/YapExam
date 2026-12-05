@@ -35,6 +35,8 @@ import { log } from "../logger.js";
 import type { AppPaths } from "../paths.js";
 import { sessionDir } from "../paths.js";
 import { exists, sha256File } from "../fs.js";
+import { createPageModelCaller, type PlanPageDispatch } from "./page-model-caller.js";
+import { classifyModelFailure } from "./page-errors.js";
 
 /** Everything the analysis handlers need from the rest of the app, injected. */
 export interface AnalysisHandlerDeps {
@@ -45,6 +47,7 @@ export interface AnalysisHandlerDeps {
   readonly resolveVisionTarget: (subjectId?: string) => ReturnType<VisionTargetSource>;
   readonly resolveVisionModelId: (subjectId?: string) => string | null | Promise<string | null>;
   readonly resolveApiKey: (providerId: string) => Promise<string | null>;
+  readonly dispatchPlan?: PlanPageDispatch;
   readonly hasProvider: () => boolean;
   /** Which schema is active for this session's subject, if any. */
   readonly activeSchemaId: (subjectId: string) => Promise<string | null>;
@@ -99,6 +102,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
     hasProvider,
     activeSchemaId,
   } = deps;
+  const modelCaller = createPageModelCaller(resolveApiKey, deps.dispatchPlan);
 
   // Stop may arrive during the asynchronous PDF/schema/fingerprint preflight,
   // before the runner has claimed its run. Carry that latch into the claim.
@@ -208,6 +212,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
       loadPrompt: () => loadPagePrompt(paths, resourcesDir, "vision"),
       // The subject is bound here, so the resolver can apply that subject's overrides.
       resolveTarget: () => resolveVisionTarget(subjectId),
+      caller: modelCaller,
       resolveSectionTag: async (heading: string | null) => {
         if (!schema.ok || !schema.schema) return "unspecified";
         return resolveSectionTag(heading, schema.schema.sections);
@@ -255,18 +260,20 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
   handle("schemeRepair:read", async (request, window) => {
     if (!window || window.isDestroyed()) throw appError(E.INVALID, "Request denied.");
     return sessionService.readSchemeRepair(request, window.webContents.id, async (unit, signal) => {
-      const { createPageModelCaller } = await import("./page-model-caller.js");
       const prompt = await loadPagePrompt(paths, resourcesDir, "vision");
       const resolved = await resolveVisionTarget(request.subjectId);
       const images = request.pieces.map(piece => ({ bytes: new Uint8Array(piece.bytes), mimeType: "image/png", pixelWidth: piece.pixelWidth, pixelHeight: piece.pixelHeight }));
       signal.throwIfAborted();
       log.info("schemeRepair.read", "Manual scheme Vision read", { subjectId: request.subjectId, sessionId: request.sessionId, runId: request.runId, imageCount: images.length });
-      const result = await createPageModelCaller(resolveApiKey).call(resolved.target, {
+      const result = await modelCaller.call(resolved.target, {
         promptText: prompt.text, image: images[0]!, slot: "scheme", pageNumber: request.pieces[0]!.pageNumber,
         manualScheme: { unitId: unit.unitId, questionText: unit.questionText, pages: request.pieces.map(p => p.pageNumber), images },
         signal, timeoutMs: ANALYSIS_CONFIG.timeoutMs, slowWarnMs: ANALYSIS_CONFIG.slowEndpointWarnMs,
       });
-      if (signal.aborted || result.stopReason !== "stop" || result.timedOut || (result.status !== null && result.status >= 400)) throw appError(E.PROVIDER_ERROR, "Vision could not read the selected area. The current scheme is unchanged.");
+      if (signal.aborted || result.stopReason !== "stop" || result.timedOut || (result.status !== null && result.status >= 400)) {
+        const failure = classifyModelFailure({ ...result, thrown: null, aborted: signal.aborted });
+        throw appError(E.PROVIDER_ERROR, `${failure.message} The current scheme is unchanged.`, { retryable: failure.retryable });
+      }
       return result.text;
     });
   });

@@ -127,7 +127,7 @@ export type RequestSettings = {
 export type UsageRecord = {
   readonly inputTokens: number;
   readonly outputTokens: number;
-  readonly reasoningTokens: number;
+  readonly reasoningTokens: number | null;
   readonly cost: number | null;
 };
 
@@ -173,6 +173,10 @@ export type PageError = {
 /** Every code the page path can settle with (contract §16). */
 export type AnalysisErrorCode =
   | "unauthorized"
+  | "plan_allowance"
+  | "plan_entitlement"
+  | "plan_unsupported"
+  | "plan_interrupted"
   | "rate_limited"
   | "server_error"
   | "timeout"

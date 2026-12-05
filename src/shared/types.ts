@@ -103,6 +103,7 @@ export interface RoleRouting {
 /** A model as reported by a provider's discovery endpoint. */
 export interface DiscoveredModel {
   readonly id: string;
+  readonly displayName?: string;
   readonly ownedBy: string | null;
   readonly contextLength: number | null;
   readonly inputModalities: readonly string[];
@@ -143,12 +144,9 @@ export interface DiscoverySnapshot {
 /**
  * A provider as the renderer sees it. Never carries the key.
  */
-export interface ProviderSummary {
+interface ProviderSummaryBase {
   readonly id: string;
   readonly label: string;
-  readonly baseUrl: string;
-  readonly hasKey: boolean;
-  readonly manualModelIds: readonly string[];
   /** Retained model catalogue from the last successful discovery. */
   readonly models: readonly DiscoveredModel[];
   /** Model-specific thinking settings, keyed by model ID. */
@@ -158,14 +156,40 @@ export interface ProviderSummary {
   readonly lastDiscovery: DiscoverySnapshot | null;
 }
 
+export interface ApiCompatibleProviderSummary extends ProviderSummaryBase {
+  readonly kind: "api-compatible";
+  readonly baseUrl: string;
+  readonly hasKey: boolean;
+  readonly manualModelIds: readonly string[];
+}
+
+export type ChatGPTPlanConnectionState = "disconnected" | "connecting" | "connected" | "reconnect-required";
+export interface ChatGPTPlanStatus {
+  readonly providerId: string | null;
+  readonly state: ChatGPTPlanConnectionState;
+}
+
+/** Non-secret plan summary; only Formatter dispatch is enabled in Step 2. */
+export interface ChatGPTPlanProviderSummary extends ProviderSummaryBase {
+  readonly kind: "chatgpt-plan";
+  readonly connectionState: ChatGPTPlanConnectionState;
+  readonly baseUrl?: never;
+  readonly hasKey?: never;
+  readonly manualModelIds?: never;
+}
+
+export type ProviderSummary = ApiCompatibleProviderSummary | ChatGPTPlanProviderSummary;
+
 /**
- * Create or update a provider.
+ * Create or update an API-compatible provider only.
  *
  * `apiKey: null` on update means "leave the stored key untouched" — the
  * renderer never holds the key, so it cannot resend it. On create, `null` means
  * "no key", which is valid for keyless local endpoints.
  */
 export interface ProviderInput {
+  /** Older provider:save clients omit this discriminator. */
+  readonly kind?: "api-compatible";
   readonly id: string | null;
   readonly label: string;
   readonly baseUrl: string;

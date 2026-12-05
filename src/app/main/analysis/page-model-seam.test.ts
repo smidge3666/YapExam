@@ -169,9 +169,9 @@ describe("the real pi-ai call seam against 127.0.0.1", () => {
 
     // Usage comes from the endpoint's own numbers, and cost stays null because this
     // endpoint reports no pricing.
-    expect(result.usage.inputTokens).toBe(1234);
-    expect(result.usage.outputTokens).toBe(56);
-    expect(result.usage.cost).toBeNull();
+    expect(result.usage?.inputTokens).toBe(1234);
+    expect(result.usage?.outputTokens).toBe(56);
+    expect(result.usage?.cost).toBeNull();
     expect(result.status).toBe(200);
   });
 

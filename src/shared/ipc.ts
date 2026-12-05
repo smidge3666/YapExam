@@ -58,6 +58,13 @@ export interface IpcContract {
   "deepgram:setProfile": {request:{sttProfile:import("./types.js").DeepgramProfile}; response:{sttProfile:import("./types.js").DeepgramProfile}};
   "deepgram:test": {request:void; response:{authenticated:true}};
   "provider:list": { request: void; response: readonly ProviderSummary[] };
+  "provider:chatgpt-status": { request: void; response: import("./types.js").ChatGPTPlanStatus };
+  "provider:chatgpt-connect": { request: void; response: void };
+  "provider:chatgpt-cancel": { request: void; response: void };
+  "provider:chatgpt-reconnect": { request: void; response: void };
+  "provider:chatgpt-disconnect": { request: void; response: void };
+  "provider:chatgpt-refresh": { request: void; response: void };
+  "provider:chatgpt-manage": { request: void; response: void };
   "provider:save": { request: ProviderInput; response: ProviderSummary };
   "provider:delete": { request: { providerId: string }; response: void };
   /** Test + discover in main. Never persists the discovered list. */
@@ -380,6 +387,13 @@ export const INVOKABLE_CHANNELS = [
   "settings:updateRoleRouting",
   "deepgram:status", "deepgram:setCredential", "deepgram:deleteCredential", "deepgram:setProfile", "deepgram:test",
   "provider:list",
+  "provider:chatgpt-status",
+  "provider:chatgpt-connect",
+  "provider:chatgpt-cancel",
+  "provider:chatgpt-reconnect",
+  "provider:chatgpt-disconnect",
+  "provider:chatgpt-refresh",
+  "provider:chatgpt-manage",
   "provider:save",
   "provider:delete",
   "provider:test",
