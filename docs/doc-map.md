@@ -27,6 +27,7 @@ Completion is not a claim that every historical acceptance target passed.
 | [Minimized-window bitmap verification](bitmap-stall-verification.md) | Terengganu two-slot timeout reproduction, offline render timings and departure checks for v5.51 |
 | [YapExam rebrand plan](yapexam-rebrand-plan.md) | Implemented app rename, fresh profile and offline verification; checkout reassociation outstanding |
 | [Five-paper offline failure audit](benchmark-offline-audit.md) | v5.50 predecessor classification, scheme evidence, diagram grading and offline verification limits |
+| [Live testing bug log](bug-log.md) | Owner-reported bugs and UI issues awaiting investigation and fixes |
 
 ## 2. Historical evidence and decisions
 
