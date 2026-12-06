@@ -16,7 +16,7 @@ Completion is not a claim that every historical acceptance target passed.
 | [AGENTS.MD](../AGENTS.MD) | Working agreement, security and validation rules |
 | [Master spec](../master-spec.md) | Primary product and architecture contract; §23 records base completion and limits |
 | [Architecture](architecture.md) | Guide to the current desktop application |
-| [ChatGPT plan provider](chatgpt-plan-provider.md) | Local OAuth, provider compatibility and Steps 2–3 role dispatch; offline verification, live use not verified |
+| [ChatGPT plan provider](chatgpt-plan-provider.md) | Local OAuth, provider compatibility and Steps 2–3 role dispatch; offline verification and a one-page live Vision check |
 | [Pi upgrade, model picker and ChatGPT Vision plan](pi-upgrade-chatgpt-vision-plan.md) | v5.65 implementation and verification record: 1.8.0 runtime, SQLite rehearsal, Vision stream repair and Pi catalog alongside custom providers; release gates recorded separately |
 | [Pi provider authentication plan](pi-provider-auth-plan.md) | Approved; first slice implemented: 43-factory inventory, protected native store, explicit OpenRouter key and Formatter only. Remaining OAuth, key/cloud and image/grade routes blocked pending validation. |
 | [Manual answer-scheme repair plan](manual-scheme-repair-plan.md) | First-release implementation and acceptance: question menu, continuous selection, editable preview and reversible correction |

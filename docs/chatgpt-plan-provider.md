@@ -1,6 +1,6 @@
 # Use a ChatGPT subscription for YapExam’s models
 
-**Status: Steps 2–3 implemented for offline verification.** The [master spec](../master-spec.md) v5.57 §20 records the contract and compatibility boundary originally defined in v5.53 against the v5.52 base at `51898ac`. The OAuth service, catalog, provider controls, Formatter, Vision/manual repair and text-only Grader are wired. Diagram-backed grading stays blocked pending a trusted capability source. Live account verification is outside this authorization. No live account, exam paper, or particular model entitlement is assumed.
+**Status: Steps 2–3 implemented; one synthetic Vision page live-verified.** The [master spec](../master-spec.md) v5.57 §20 records the contract and compatibility boundary originally defined in v5.53 against the v5.52 base at `51898ac`. The OAuth service, catalog, provider controls, Formatter, Vision/manual repair and text-only Grader are wired. Diagram-backed grading stays blocked pending a trusted capability source. The original authorization covered offline verification. See the [v5.68 live Vision check](#v568-live-vision-check) for the later, narrowly tested route.
 
 ## Goal and first milestone
 
@@ -108,6 +108,10 @@ Live sign-in, actual keyring protection, account model entitlement, image accept
 ## v5.65 upgrade follow-up
 
 See [Pi upgrade and Vision verification](pi-upgrade-chatgpt-vision-plan.md#implementation-and-verification--2026-12-05). The three embedded Pi libraries are now exactly 1.8.0; their SQLite migration is separate from provider setup. The main-only static catalog enriches exact account-visible OpenAI Responses chat slugs, without adding account options or granting permission. The plan transport remains YapExam's own bounded reader, with explicit final completion and redacted stage/reason diagnostics. The plan diagram-grading block remains in force independently of Pi metadata. Custom provider discovery and manual IDs remain independent of the static catalog. Real sign-in, inference, entitlement and revocation remain unverified.
+
+## v5.68 live Vision check
+
+Four single-request probes used the existing protected ChatGPT Plan connection and its assigned `gpt-6.1-terra` model at medium reasoning. Each used the same synthetic question page and a locally blank scheme in an isolated profile; no real paper, other provider or credential renewal. The first reproduced HTTP 200 with a headerless event stream rejected as `content_type`. Allowing the missing header exposed a second incompatibility: a `response.metadata` event between output text deltas. After both fixes the built app validated and committed the expected question text. The reader still rejects an explicit non-SSE media type, unknown events and incomplete output. This verifies this Vision route, not full-paper accuracy, other roles, new login, or other models.
 
 ## References to verify when implementing
 

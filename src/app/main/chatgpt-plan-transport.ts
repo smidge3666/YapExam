@@ -322,7 +322,10 @@ function assembleOutput(output: unknown, items: Map<number, StreamItem>, legacy:
 }
 
 async function collect(response: Response, signal: AbortSignal, maxBytes: number): Promise<PlanResponse> {
-  if (!/^text\/event-stream(?:\s*;|$)/i.test(response.headers.get("content-type") ?? "")) {
+  // The plan endpoint can omit this header on a valid SSE response. A missing
+  // label still requires the same bounded parser and successful terminal event.
+  const mediaType = response.headers.get("content-type");
+  if (mediaType !== null && !/^text\/event-stream(?:\s*;|$)/i.test(mediaType)) {
     void response.body?.cancel().catch(() => {}); streamFail("content_type");
   }
   const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -410,7 +413,7 @@ async function collect(response: Response, signal: AbortSignal, maxBytes: number
       const text = assembleOutput(terminal!.output, items, legacy, maxBytes);
       completed = { text, usage: usageFrom(terminal!.usage) };
     } else if (type !== "response.created" && type !== "response.in_progress" && type !== "response.queued" &&
-        type !== "response.output_text.annotation.added" && !reasoningEvents.has(type)) {
+        type !== "response.metadata" && type !== "response.output_text.annotation.added" && !reasoningEvents.has(type)) {
       streamFail("unexpected_event");
     }
   }

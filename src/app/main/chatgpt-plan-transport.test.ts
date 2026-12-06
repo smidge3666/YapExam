@@ -87,6 +87,17 @@ describe("ChatGPT plan Responses", () => {
     await expect(callPlanResponses(request(fetch))).rejects.toMatchObject({ kind: "bad_response" });
     expect(fetch).toHaveBeenCalledTimes(1);
   });
+  it("validates a headerless plan stream rather than trusting or discarding its body", async () => {
+    const headerless = (body: string) => new Response(new TextEncoder().encode(body));
+    const metadata = event("response.metadata", { metadata: { note: "not output" } });
+    const valid = delta("o") + metadata + delta("k") + complete();
+    await expect(callPlanResponses(request(fakeFetch(headerless(valid))))).resolves.toEqual({ text: "ok", usage: null });
+    for (const body of [delta("ok") + metadata, '{"status":"completed"}', "<html>unavailable</html>"]) {
+      await expect(callPlanResponses(request(fakeFetch(headerless(body))))).rejects.toMatchObject({ reason: "missing_completion" });
+    }
+    await expect(callPlanResponses(request(fakeFetch(new Response(valid, { headers: { "content-type": "text/plain" } })))))
+      .rejects.toMatchObject({ reason: "content_type" });
+  });
   it("accepts fragmented UTF-8 and SSE line boundaries", async () => {
     const encoded = new TextEncoder().encode(delta("汉字") + complete());
     const fetch = fakeFetch(new Response(new ReadableStream<Uint8Array>({
