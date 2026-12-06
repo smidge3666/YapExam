@@ -69,7 +69,7 @@ export async function profileLongPaper({browser, pid, dir, page, poll, close, op
 }
 
 const committed = `SELECT r.content FROM document_revisions r JOIN documents d ON d.id=r.document_id
-  WHERE d.kind='"spm.grading.grade"' AND json_extract(r.content,'$.state')='committed'
+  WHERE d.kind='spm.grading.grade' AND json_extract(r.content,'$.state')='committed'
   AND json_extract(r.content,'$.unitId')=? ORDER BY r.seq`;
 const database = dir => join(dir, "analysis-v5.sqlite");
 function firstGrade(dir) {
@@ -145,7 +145,18 @@ export async function checkRecovery({ A, B, loop, witness, open, select, button,
       assertCalls(...atKill, "1(c)");
       await button("Retry", retryRow);
     }
-    await verifyScores(paper);
+    try {
+      await verifyScores(paper);
+    } catch (error) {
+      const state = await waitState(paper, () => true, "recovery failure snapshot");
+      const db = new DatabaseSync(database(paper.dir), { readOnly: true });
+      try {
+        console.error("Recovery diagnostics", JSON.stringify({ mid, rows: state.rows.map(({ unitId, state, code }) => ({ unitId, state, code })), requests: loop.requests.slice(start).map(row => row.unitId),
+          tasks: db.prepare("SELECT id,kind,status,abort_requested FROM tasks ORDER BY id").all(),
+          grades: db.prepare("SELECT json_extract(content,'$.unitId') unit, json_extract(content,'$.state') state, json_extract(content,'$.code') code FROM document_revisions r JOIN documents d ON d.id=r.document_id WHERE d.kind='spm.grading.grade' ORDER BY r.seq").all() }));
+      } finally { db.close(); }
+      throw error;
+    }
     assertCalls(...atKill, ...(mid ? ["1(c)", "1(b)"] : ["1(b)"]));
     assert.deepEqual(firstGrade(paper.dir), first); // same grade identity, attempt, marks and timestamp
     check(mid ? "Continue sent only C; targeted Retry sent B once; all 3 scores visible, A unchanged" :

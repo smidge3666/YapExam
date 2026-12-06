@@ -74,6 +74,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   const [current, setCurrent] = useState(1);
   const [metrics, setMetrics] = useState<ViewerMetrics | null>(null);
   const [errors, setErrors] = useState<Record<number, string>>({});
+  const [documentFailed, setDocumentFailed] = useState(false);
   const [cancellationCount, setCancellationCount] = useState(0);
   const S = PDF_VIEWER_STRINGS[currentPdfViewerLanguage()];
 
@@ -86,6 +87,9 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   useLayoutEffect(() => {
     const host = hostRef.current;
     if (!host) return;
+    setPages([]);
+    setDocumentFailed(false);
+    setErrors({});
     const controller = new PdfViewerController(host, documentKey, {
       onPages: setPages,
       onScale: setScale,
@@ -99,6 +103,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
       onError: (kind, message, page) => {
         if (kind === "cancelled") setCancellationCount(Number(message.match(/^(\d+)/)?.[1] ?? 0));
         else if (page) setErrors((previous) => ({ ...previous, [page]: message }));
+        else setDocumentFailed(true);
         onError?.(kind, message, page);
       },
     });
@@ -175,14 +180,17 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
 
   const controls = <div className="pdf-toolbar"><span className="pdf-page-indicator">{S.pageOf(current, pages.length || null)}</span>{actions}<select value={zoom} onChange={(event) => changeZoom(Number(event.target.value))} aria-label={S.zoom}>{C.zoomSteps.map((step) => <option key={step} value={step}>{Math.round(step * 100)}%</option>)}</select>{metrics && <span className="pdf-debug-metrics" aria-label="PDF viewer metrics">{metrics.liveCanvases} canvases</span>}<span className="pdf-toolbar-spacer" aria-hidden="true" />{endActions}</div>;
 
-  return <div className="pdf-viewer" ref={hostRef}>
+  return <div className="pdf-viewer" ref={hostRef} style={{ "--pdf-loading-label": JSON.stringify(S.loadingPage) } as React.CSSProperties}>
     {controls}
     {feedback && feedback.unitId === selectedUnitId && createPortal(
       feedback.kind === "grade" ? <GradeReview row={gradeRows?.find(row => row.unitId === feedback.unitId)} revision={feedback.revision} language={currentAppLanguage()} />
         : currentSaved?.revision === feedback.revision && <div className="answer-saved" data-testid="saved-answer-review"><strong>{voice.saved}</strong><p data-testid="saved-answer-text">{currentSaved.text}</p></div>,
       feedback.host,
     )}
-    <div className="pdf-scroll" onScroll={onScroll} role="document" aria-label={label}><div className="pdf-page-stack" /></div>
+    <div className="pdf-scroll" onScroll={onScroll} role="document" aria-label={label} aria-busy={!pages.length && !documentFailed}>
+      <div className="pdf-page-stack" />
+      {!pages.length && !documentFailed && <div className="pdf-loading-document" role="status">{S.loadingDocument}</div>}
+    </div>
     {Object.entries(errors).map(([page, message]) => <div className="pdf-error-summary" key={page}>Page {page}: {message} <button type="button" onClick={() => { setErrors((previous) => { const next = { ...previous }; delete next[Number(page)]; return next; }); controllerRef.current?.retry(Number(page)); }}>{S.retryPage(Number(page))}</button></div>)}
     <span className="sr-only">Scale {scale.toFixed(3)}; cancelled renders {cancellationCount}</span>
   </div>;

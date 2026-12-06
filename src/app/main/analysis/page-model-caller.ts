@@ -17,6 +17,8 @@ export interface PageCallInput {
   };
   /** Explicit manual repair only; ordinary analysis keeps its single-image payload. */
   readonly manualScheme?: { unitId: string; questionText: string; pages: readonly number[]; images: readonly PageCallInput["image"][] };
+  /** Explicit failed-page retry; neighbors are read-only context, never extraction targets. */
+  readonly failedPageRepair?: { neighbors: readonly { pageNumber: number; image: PageCallInput["image"] | null }[] };
   /** Which slot this page belongs to — used for prompt framing only, never for lookup. */
   readonly previousPageFailed?: boolean;
   readonly previousOpenUnitId?: string | null;
@@ -54,6 +56,8 @@ export interface PageCallResult {
   readonly usage: UsageRecord | null;
   /** Typed safe plan failures take precedence over HTTP status and legacy message heuristics. */
   readonly planFailure?: PlanTransportKind;
+  /** Native connection exists but its route has not been approved for dispatch. */
+  readonly nativeRouteBlocked?: boolean;
   readonly latencyMs: number;
   /** HTTP status when the transport reported one; for classification/logging only. */
   readonly status: number | null;
@@ -81,6 +85,7 @@ interface PageTargetBase {
 export type PageModelTarget = PageTargetBase & (
   | { readonly kind?: "api-compatible"; readonly baseUrl: string }
   | { readonly kind: "chatgpt-plan"; readonly baseUrl?: never; readonly planOptions: PlanOptions }
+  | { readonly kind: "pi-native"; readonly upstreamId: string; readonly baseUrl?: never }
 );
 
 /** A caller: one page in, one reply out. */
@@ -93,6 +98,26 @@ export type PlanPageDispatch = (providerId: string, input: Omit<PlanResponseInpu
 
 /** Preserve the same page-local framing and ordered, explicitly selected repair images on either transport. */
 function pageContent(input: PageCallInput): (TextContent | ImageContent)[] {
+  const imagePart = (image: PageCallInput["image"]): ImageContent => ({
+    type: "image", data: Buffer.from(image.bytes).toString("base64"), mimeType: image.mimeType,
+  });
+  if (input.failedPageRepair && !input.manualScheme) {
+    const neighbors = input.failedPageRepair.neighbors;
+    return [
+      { type: "text", text: JSON.stringify({ slot: input.slot, mode: "failed_page_repair", pageNumber: input.pageNumber,
+        previousOpenUnitId: input.previousOpenUnitId ?? null,
+        ...(input.previousPageFailed ? { previousPageFailed: true } : {}),
+        previousSectionHeading: input.previousSectionHeading ?? null,
+        ...(input.slot === "question" && input.previousSectionInstruction !== undefined ? { previousSectionInstruction: input.previousSectionInstruction } : {}),
+        targetPageNumber: input.pageNumber, contextPageNumbers: neighbors.map(n => n.pageNumber) }) },
+      { type: "text", text: JSON.stringify({ role: "extraction_target", slot: input.slot, pageNumber: input.pageNumber }) },
+      imagePart(input.image),
+      ...neighbors.flatMap(({ pageNumber, image }): (TextContent | ImageContent)[] => [
+        { type: "text", text: JSON.stringify({ role: "context_only", slot: input.slot, pageNumber, ...(image === null ? { blank: true } : {}) }) },
+        ...(image ? [imagePart(image)] : []),
+      ]),
+    ];
+  }
   return [
     {
       type: "text",
@@ -106,11 +131,7 @@ function pageContent(input: PageCallInput): (TextContent | ImageContent)[] {
           ? { previousSectionInstruction: input.previousSectionInstruction } : {}),
       }),
     },
-    ...(input.manualScheme?.images ?? [input.image]).map(image => ({
-      type: "image" as const,
-      data: Buffer.from(image.bytes).toString("base64"),
-      mimeType: image.mimeType,
-    })),
+    ...(input.manualScheme?.images ?? [input.image]).map(imagePart),
   ];
 }
 
@@ -127,6 +148,11 @@ export function createPageModelCaller(resolveKey: ApiKeyResolver, dispatchPlan?:
       const started = performance.now();
 
       if (target.kind === "chatgpt-plan") return callPlanPage(target, input, dispatchPlan, started);
+      if (target.kind === "pi-native") return {
+        text: "", stopReason: "error", errorMessage: null, usage: null,
+        nativeRouteBlocked: true, latencyMs: Math.round(performance.now() - started),
+        status: null, retryAfterMs: null, timedOut: false,
+      };
 
       const model: Model<"openai-completions"> = {
         id: target.modelId,

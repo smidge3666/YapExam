@@ -330,5 +330,5 @@ export type AgentLogRow = {
   status: AgentLogStatus;
   context: AgentLogMetadata;
 };
-export type AgentLogRequest = { subjectId: string; sessionId: string; cursor?: string; limit?: number };
+export type AgentLogRequest = { subjectId: string; sessionId: string; cursor?: string; limit?: number; recent?: true };
 export type AgentLogPage = { rows: AgentLogRow[]; nextCursor: string | null };

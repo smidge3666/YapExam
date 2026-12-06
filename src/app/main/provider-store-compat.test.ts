@@ -53,7 +53,7 @@ describe("provider kind compatibility", () => {
     const first = await reopen(legacy.label);
     expect(await readFile(paths.providersFile, "utf8")).toBe(providers);
     // Untagged legacy save request: no key or model settings are being replaced.
-    await first.save({ id, label: "Renamed", baseUrl: legacy.baseUrl, thinkingLevelMap: legacy.thinkingLevelMap, apiKey: null }, id);
+    await first.save({ id, label: "Renamed", baseUrl: legacy.baseUrl, apiKey: null }, id);
     expect(JSON.parse(await readFile(paths.providersFile, "utf8")).providers[0].kind).toBe("api-compatible");
     await reopen("Renamed");
     expect(encryptKey).not.toHaveBeenCalled();

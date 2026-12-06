@@ -99,3 +99,13 @@ export function chatGPTPlanAuthFile(paths: AppPaths): string {
 export function chatGPTPlanHostFile(paths: AppPaths): string {
   return join(paths.userData, "chatgpt-plan-host.json");
 }
+
+/** Native connections are separate from legacy keys and ChatGPT Plan. */
+export function piNativeAuthDir(paths: AppPaths): string {
+  return join(paths.userData, "pi-native-auth");
+}
+
+export function piNativeAuthFile(paths: AppPaths, upstreamId: string): string {
+  if (!/^[a-z][a-z0-9-]{0,63}$/.test(upstreamId)) throw new Error("Invalid native provider ID");
+  return join(piNativeAuthDir(paths), `${upstreamId}.json`);
+}

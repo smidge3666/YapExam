@@ -53,6 +53,11 @@ export function pageTaskDeps(conversationId: string): PageTaskDeps {
   return deps;
 }
 
+/** The run's synchronous departure latch also reaches registry-local host resolvers. */
+export function pageTaskDepartureSignal(conversationId: string): AbortSignal | undefined {
+  return hosts.get(conversationId)?.departureSignal;
+}
+
 /** How many hosts are registered. Used by the leak/cycle checks. */
 export function registeredHostCount(): number {
   return hosts.size;

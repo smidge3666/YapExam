@@ -1,6 +1,6 @@
 # Use Pi’s provider authentication in YapExam
 
-**Status: proposal for review, not shipped.** This is a plan for model providers, not a change to Deepgram speech recognition. It does not authorize sign-ins, paid calls, migration of a real account, or changes to the [current provider contract](../master-spec.md#20-model-provider-configuration).
+**Status: approved, first implementation slice completed; broader rollout remains blocked.** This is a plan for model providers, not a change to Deepgram speech recognition. It does not authorize real sign-ins, paid calls or migration of a real account. See the [current provider contract](../master-spec.md#20-model-provider-configuration).
 
 ## What Pi already gives us
 
@@ -42,3 +42,12 @@ Target **coverage of all 43**, not 43 OAuth buttons. Maintain a tested matrix ke
 **Rollback:** Disable new native admissions without deleting credentials, reassigning roles or altering existing Plan/custom providers. Disconnected selections stay visible. No schema or personal grant migration is needed to try the first slice. Live confirmation, if wanted later, requires a named provider, an independently authorized test account, a selected role/model and a bounded request budget; the paper benchmark authorization does not extend to provider testing.
 
 **Decision before coding:** Approve native support for all 43 with honest per-mode availability, retaining the verified-identity ChatGPT Plan contract and leaving Codex unavailable unless separately approved? This delivers the reuse requested without treating an API-key service as OAuth or changing which account pays for an existing role.
+
+## Implementation record — 2026-12-06
+
+- Added a separate `pi-native` connection kind, stable per-upstream connection IDs, protected app-owned credential storage and a main-only audited inventory of all 43 pinned factories (nine upstream OAuth capabilities). Opening Settings/status performs no network or ambient credential discovery.
+- Enabled **OpenRouter explicit API key, Formatter only**. Save is local; explicit Refresh admits only account-visible exact pinned text chat models from the fixed `/api/v1/models/user` endpoint. No static fallback, aliases, redirects, SDK retries or credential reflection. Catalog is in memory, expires after 15 minutes and must be refreshed after restart. Disconnect clears the credential/catalog while retaining the connection ID and assignments. Weak storage is refused.
+- Native OAuth is disabled across all nine factories. The pinned OpenRouter OAuth helper reads its callback host from ambient environment and exchanges credentials through direct fetch without a redirect prohibition; this does not satisfy the approved isolation contract. The pinned SDK catalog refresh also does not meet the required no-fallback contract. Other native key/cloud modes, Vision/repair and Grader are unavailable until separately verified. Existing ChatGPT Plan and custom providers retain their routes.
+- Remaining work: constrain/verify each permitted OAuth flow; verify all remaining native key/cloud factories and role-specific transports; exercise image ordering, grading evidence, accounting and restart/cancellation for each enabled mode. This record is not a claim of real account or paid-call validation.
+
+**Offline verification:** final `npm test` 890 passed, 1 skipped; typecheck and production build passed. Built provider modal smoke 30/30, including all factory rows, blocked OAuth, weak-storage rejection and zero network/browser attempts. Built connected fixture (`scripts/chatgpt-connected-offline.mjs --native`) passed on the final build in a disposable profile and loopback-only network namespace: native Normalize dispatched once to the selected synthetic OpenRouter route; disconnect preserved its ID and assignment; Plan analysis, retry, Normalize, text grading, diagram gate, cancellation and allowance controls also passed. No real credentials, external requests or paid calls were used.

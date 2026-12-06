@@ -35,8 +35,9 @@ await withTestElectron("yapexam-chatgpt-offline-", async (profile, launch, stop)
     page = await connectTestPage(port, child);
     const evaluate = expression => page.evaluate(expression);
     const poll = (expression, label) => eventually(() => evaluate(expression), label, 15000);
-    const invoke = async name => {
-      const result = await evaluate("window.harness[" + JSON.stringify(name) + "](undefined)");
+    const rawInvoke = (name, request) => evaluate("window.harness[" + JSON.stringify(name) + "](" + (request === undefined ? "undefined" : JSON.stringify(request)) + ")");
+    const invoke = async (name, request) => {
+      const result = await rawInvoke(name, request);
       assert.equal(result.ok, true, name + ": " + (result.error?.code ?? ""));
       return result.value;
     };
@@ -51,16 +52,68 @@ await withTestElectron("yapexam-chatgpt-offline-", async (profile, launch, stop)
     await poll("!!document.querySelector('[role=tab]')", "settings navigation");
     const tab = name => evaluate("[...document.querySelectorAll('[role=tab]')].find(e => e.firstChild.textContent === " + JSON.stringify(name) + ").click()");
     await tab("Providers");
-    await poll("[...document.querySelectorAll('button')].some(b => b.textContent === 'Continue with ChatGPT' && !b.disabled)", "disconnected plan controls");
-    check("provider panel describes disconnected state", await evaluate("[...document.querySelectorAll('fieldset')].some(f => f.querySelector('legend')?.textContent === 'ChatGPT plan' && f.textContent.includes('Not connected'))"));
+    const openProviderMenu = async () => {
+      await poll("!!document.querySelector('button[aria-label=\"Add provider\"]')", "provider add button");
+      await evaluate("document.querySelector('button[aria-label=\"Add provider\"]').click()");
+      await poll("document.querySelectorAll('.provider-add-options button').length === 3", "provider add choices");
+    };
+    const chooseProvider = async name => {
+      await openProviderMenu();
+      await evaluate("[...document.querySelectorAll('.provider-add-options button')].find(b => b.textContent === " + JSON.stringify(name) + ").click()");
+    };
+    check("Deepgram occupies the adjacent provider panel", await evaluate("document.querySelector('.providers-layout > .provider-list')?.nextElementSibling?.matches('.deepgram-settings')"));
+    await chooseProvider("Custom Provider");
+    await poll("!!document.querySelector('dialog.provider-modal[open]')", "custom provider modal");
+    check("custom provider form is modal and has existing configuration fields", await evaluate("(() => { const d = document.querySelector('dialog.provider-modal[open]'); return d.matches(':modal') && d.textContent.includes('Provider name') && d.textContent.includes('Base URL') && d.querySelector('input[type=password]') && d.textContent.includes('Save provider'); })()"));
+    await evaluate("document.querySelector('dialog.provider-modal button[aria-label=Close]').click()");
+    await poll("!document.querySelector('dialog.provider-modal')", "modal dismissed");
+    await chooseProvider("Native providers");
+    const nativeDialog = "dialog.pi-native-modal[open]";
+    await poll("document.querySelectorAll('.pi-native-modal .native-factory-row').length === 43", "native factory inventory");
+    const inventory = await invoke("provider:native-inventory");
+    check("native inventory includes 43 distinct factories and 9 upstream OAuth capabilities", inventory.length === 43 && new Set(inventory.map(row => row.id)).size === 43 && inventory.filter(row => row.oauth).length === 9);
+    check("native inventory exposes blocked OAuth separately from OpenRouter explicit key", inventory.every(row => !row.oauthAvailable) && inventory.filter(row => row.apiKeyAvailable).map(row => row.id).join() === "openrouter");
+    check("native inventory opens as a modal, with all factory rows visible", await evaluate(`document.querySelector('${nativeDialog}').matches(':modal') && [...document.querySelectorAll('.native-factory-row')].every(row => row.textContent.trim())`));
+    await evaluate("[...document.querySelectorAll('.native-factory-row')].find(row => row.querySelector('small').textContent.startsWith('openai-codex ·')).click()");
+    await poll("document.querySelector('.pi-native-modal .chatgpt-plan-status')?.textContent.includes('Not connected')", "blocked native connection status");
+    check("Codex is listed with an explicit block reason and no login or key control", await evaluate(`(() => { const d = document.querySelector('${nativeDialog}'); return d.textContent.includes('requires explicit product approval') && !d.querySelector('input[type=password]') && ![...d.querySelectorAll('button')].some(b => ['Sign in','Save API key'].includes(b.textContent)); })()`));
+    const blocked = await rawInvoke("provider:native-connect", { upstreamId: "openai-codex" });
+    check("direct blocked Codex OAuth IPC refuses before any I/O", !blocked.ok && blocked.error.code === "E_PROVIDER_ERROR");
+    await evaluate("[...document.querySelectorAll('.pi-native-modal button')].find(b => b.textContent === 'All providers').click()");
+    await poll("document.querySelectorAll('.pi-native-modal .native-factory-row').length === 43", "return to native inventory");
+    await evaluate("[...document.querySelectorAll('.native-factory-row')].find(row => row.querySelector('small').textContent.startsWith('openrouter ·')).click()");
+    await poll("!!document.querySelector('.pi-native-modal input[type=password]')", "OpenRouter key form");
+    check("OpenRouter explicit key form has no OAuth sign-in or refresh on disconnected account", await evaluate(`(() => { const d = document.querySelector('${nativeDialog}'); return d.textContent.includes('Not connected') && d.textContent.includes('Save API key') && ![...d.querySelectorAll('button')].some(b => ['Sign in','Refresh models'].includes(b.textContent)); })()`));
+    assert.deepEqual(await invoke("provider:native-status", { upstreamId: "openrouter" }), { providerId: null, state: "disconnected", prompt: null });
+    const oauthRefusal = await rawInvoke("provider:native-connect", { upstreamId: "openrouter" });
+    check("OpenRouter OAuth is independently blocked at IPC", !oauthRefusal.ok && oauthRefusal.error.code === "E_PROVIDER_ERROR");
+    await noRequests("native inventory and connection browsing: zero network or browser attempts");
+    const fakeKey = "synthetic-offline-only-key";
+    await evaluate(`(() => { const input = document.querySelector('${nativeDialog} input[type=password]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(fakeKey)}); input.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await poll("[...document.querySelectorAll('.pi-native-modal button')].some(b => b.textContent === 'Save API key' && !b.disabled)", "native key save enabled");
+    await evaluate("[...document.querySelectorAll('.pi-native-modal button')].find(b => b.textContent === 'Save API key').click()");
+    await poll("[...document.querySelectorAll('.pi-native-modal [role=alert]')].some(e => e.textContent.includes('Enable or unlock your OS keyring'))", "native weak keyring rejection");
+    check("native key save refuses weak keyring and clears input", await evaluate(`document.querySelector('${nativeDialog} input[type=password]').value === '' && !document.querySelector('${nativeDialog}').textContent.includes(${JSON.stringify(fakeKey)})`));
+    assert.deepEqual(await invoke("provider:native-status", { upstreamId: "openrouter" }), { providerId: null, state: "disconnected", prompt: null });
+    check("native refusal leaves provider list empty and creates no credential record", (await invoke("provider:list")).length === 0 && await absent(join(profile, "pi-native-auth", "openrouter.json")));
+    await noRequests("native weak keyring refusal: zero network or browser attempts");
+    await evaluate("document.querySelector('.pi-native-modal button[aria-label=Close]').click()");
+    await poll("!document.querySelector('.pi-native-modal')", "native modal dismissed");
+    await chooseProvider("ChatGPT Plan");
+    const signInReady = "!!document.querySelector('dialog.chatgpt-plan-modal[open] .chatgpt-connect:not(:disabled)')";
+    await poll(signInReady, "disconnected plan controls");
+    check("ChatGPT Plan opens a concise native modal without an enable switch", await evaluate("(() => { const d = document.querySelector('dialog.chatgpt-plan-modal[open]'); return d?.matches(':modal') && d.textContent.includes('Not connected') && d.textContent.includes('Sign in with ChatGPT') && !d.querySelector('[role=switch]') && d.querySelectorAll('.panel-note').length === 1 && !document.querySelector('.provider-list .chatgpt-provider'); })()"));
+    const closePlan = async () => { await evaluate("document.querySelector('dialog.chatgpt-plan-modal button[aria-label=Close]').click()"); await poll("!document.querySelector('dialog.chatgpt-plan-modal')", "ChatGPT modal dismissed"); };
+    await closePlan();
     await tab("Models");
-    await poll("document.querySelectorAll('.routing-grid select').length === 6", "model routing controls");
-    check("all three role models are unassigned", await evaluate("[...document.querySelectorAll('.routing-grid:not(.header) select:first-of-type')].length === 3 && [...document.querySelectorAll('.routing-grid:not(.header) select:first-of-type')].every(e => e.value === '')"));
+    await poll("document.querySelectorAll('.routing-grid .model-picker-trigger').length === 3", "model routing controls");
+    check("all three role models are unassigned", await evaluate("[...document.querySelectorAll('.routing-grid .model-picker-trigger')].length === 3 && [...document.querySelectorAll('.routing-grid .model-picker-trigger')].every(e => e.dataset.value === '')"));
     await tab("Providers");
-    await poll("[...document.querySelectorAll('button')].some(b => b.textContent === 'Continue with ChatGPT' && !b.disabled)", "return to providers");
+    await chooseProvider("ChatGPT Plan");
+    await poll(signInReady, "return to providers");
     await noRequests("opening and revisiting Settings: zero network or browser attempts");
-    await evaluate("[...document.querySelectorAll('button')].find(b => b.textContent === 'Continue with ChatGPT').click()");
-    await poll("[...document.querySelectorAll('fieldset [role=alert]')].some(e => e.textContent.includes('Enable or unlock your OS keyring'))", "weak keyring rejection");
+    await evaluate("document.querySelector('.chatgpt-connect').click()");
+    await poll("[...document.querySelectorAll('.chatgpt-provider [role=alert]')].some(e => e.textContent.includes('Enable or unlock your OS keyring'))", "weak keyring rejection");
     check("Connect refuses weak keyring with actionable message", true);
     assert.deepEqual(await invoke("provider:chatgpt-status"), { providerId: null, state: "disconnected" });
     check("refusal leaves plan disconnected and provider list empty", (await invoke("provider:list")).length === 0);
@@ -68,9 +121,10 @@ await withTestElectron("yapexam-chatgpt-offline-", async (profile, launch, stop)
     for (const name of ["chatgpt-plan-auth.json", "chatgpt-plan-host.json", "chatgpt-plan-catalog.json"]) {
       check("no " + name + " created", await absent(join(profile, name)));
     }
+    await closePlan();
     await tab("Models");
-    await poll("document.querySelectorAll('.routing-grid select').length === 6", "post-refusal routing controls");
-    check("role assignments remain empty after refusal", Object.keys((await invoke("app:bootstrap")).roleRouting).length === 0 && await evaluate("[...document.querySelectorAll('.routing-grid:not(.header) select:first-of-type')].every(e => e.value === '')"));
+    await poll("document.querySelectorAll('.routing-grid .model-picker-trigger').length === 3", "post-refusal routing controls");
+    check("role assignments remain empty after refusal", Object.keys((await invoke("app:bootstrap")).roleRouting).length === 0 && await evaluate("[...document.querySelectorAll('.routing-grid .model-picker-trigger')].every(e => e.dataset.value === '')"));
     await noRequests("final: zero network or browser attempts");
     await evaluate("document.querySelector('button[aria-label=\"Close window\"]').click(); true").catch(error => {
       if (!String(error).includes("CDP disconnected")) throw error;

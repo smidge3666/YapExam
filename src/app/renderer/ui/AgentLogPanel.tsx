@@ -6,6 +6,8 @@ import { GRADING_STRINGS, VOICE_STRINGS } from "../i18n.js";
 type Translation = readonly [en: string, ms: string];
 const words = {
   title: ["Agent log", "Log ejen"],
+  recent: ["Recent activity", "Aktiviti terkini"],
+  recentError: ["Could not read recent activity.", "Aktiviti terkini tidak dapat dibaca."],
   export: ["Export", "Eksport"],
   saved: ["Log exported.", "Log dieksport."],
   exportError: ["Could not export log.", "Log tidak dapat dieksport."],
@@ -182,14 +184,33 @@ export function AgentLogPanel(props: AgentLogPanelProps) {
 }
 
 const PAGE_SIZE = 50;
+const RECENT_SIZE = 5;
 const REFRESH_MS = 1500;
 const MAX_PREVIOUS_PAGES = 100;
 type Position = { cursor: string | undefined; number: number; previous: (string | undefined)[] };
 const FIRST_PAGE: Position = { cursor: undefined, number: 1, previous: [] };
 type ReadState = { position: Position; page: AgentLogPage | null; error: boolean };
 
+export function RecentAgentActivity({ rows, language, error = false }: { rows: readonly AgentLogRow[] | null; language: AppLanguage; error?: boolean }) {
+  const t = (value: Translation) => localize(value, language);
+  return <div className="agent-log-recent" data-testid="agent-log-recent">
+    {error ? <p className="agent-log-error">{t(words.recentError)}</p>
+      : rows === null ? <p className="agent-log-empty">{t(words.loading)}</p>
+      : rows.length === 0 ? <p className="agent-log-empty">{t(words.empty)}</p>
+      : <ol aria-label={t(words.recent)}>
+        {rows.slice(0, RECENT_SIZE).map((row, index) => <li key={index} data-status={row.status}>
+          <time dateTime={row.ts}>{new Date(row.ts).toLocaleTimeString(language === "ms" ? "ms-MY" : "en", { hour: "2-digit", minute: "2-digit" })}</time>
+          <span>{row.context.pageKey && <code>{row.context.pageKey} · </code>}{t(phases[row.scope])}
+            {row.status === "failed" || row.status === "uncertain" ? ` · ${t(statuses[row.status])}` : ""}
+            {row.context.code && <small>{errorLabel(row.context.code, language)}</small>}</span>
+        </li>)}
+      </ol>}
+  </div>;
+}
+
 function SessionAgentLog({ subjectId, sessionId, language }: AgentLogPanelProps) {
   const [open, setOpen] = useState(false);
+  const [recent, setRecent] = useState<{ rows: AgentLogRow[] | null; error: boolean }>({ rows: null, error: false });
   const [exportState, setExportState] = useState<"idle" | "busy" | "saved" | "failed">("idle");
   const save = async () => {
     setExportState("busy");
@@ -206,6 +227,27 @@ function SessionAgentLog({ subjectId, sessionId, language }: AgentLogPanelProps)
   const rows = current?.page?.rows ?? [];
   const nextCursor = current?.page?.nextCursor ?? null;
   const t = (value: Translation) => localize(value, language);
+
+  // Closed disclosure shows a bounded tail snapshot. Detailed inspection keeps
+  // its original chronological cursor; never walk it just to find recent rows.
+  useEffect(() => {
+    if (open) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    async function refresh() {
+      try {
+        const result = await window.harness["agentLog:read"]({ subjectId, sessionId, recent: true, limit: RECENT_SIZE });
+        if (!result.ok) throw new Error("recent activity unavailable");
+        if (active) setRecent({ rows: result.value.rows, error: false });
+      } catch {
+        if (active) setRecent({ rows: null, error: true });
+      } finally {
+        if (active) timer = setTimeout(() => void refresh(), REFRESH_MS);
+      }
+    }
+    void refresh();
+    return () => { active = false; clearTimeout(timer); };
+  }, [open, subjectId, sessionId]);
 
   useEffect(() => {
     if (!open) return;
@@ -261,7 +303,7 @@ function SessionAgentLog({ subjectId, sessionId, language }: AgentLogPanelProps)
     });
   };
 
-  return <details className="agent-log-panel" data-testid="agent-log-panel"
+  return <div className="agent-log-dock"><details className="agent-log-panel" data-testid="agent-log-panel"
     onToggle={event => {
       const expanded = event.currentTarget.open;
       setOpen(expanded);
@@ -288,5 +330,7 @@ function SessionAgentLog({ subjectId, sessionId, language }: AgentLogPanelProps)
         {rows.map((row, index) => <LogRow key={index} row={row} language={language} />)}
       </ol>}
     </div>}
-  </details>;
+  </details>
+    {!open && <RecentAgentActivity rows={recent.rows} error={recent.error} language={language} />}
+  </div>;
 }

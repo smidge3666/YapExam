@@ -3,12 +3,12 @@ import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import type { ConversationId, Harness, TaskId } from "@earendil-works/pi-durable";
 import { E } from "@shared/errors.js";
 import type { GradableUnit } from "@shared/gradable-unit.js";
-import type { DeepgramProfile } from "@shared/types.js";
+import type { DeepgramProfile, SubjectSettings } from "@shared/types.js";
 import type * as V from "@shared/voice.js";
 import { AnalysisManifestDoc } from "../analysis/analysis-docs.js";
 import { isFinalAnalysis } from "../analysis/manual-scheme.js";
 import { AnalyzePageTask } from "../analysis/page-task.js";
-import type { ParsedSchema } from "../analysis/schema-parser.js";
+import { parseSchema, type ParsedSchema } from "../analysis/schema-parser.js";
 import { log } from "../logger.js";
 import { AnswerDoc, OperationDoc, answerKey } from "./answer-docs.js";
 import { DeepgramStream, type OpenSpeechSocket } from "./deepgram-stream.js";
@@ -22,8 +22,35 @@ export type VoicePeer = {
   live(): boolean;
   send(...event: ["voice:transcript", V.VoiceTranscript] | ["voice:state", V.VoiceState]): void;
 };
+export type VoicePolicy = { digest: string; medium: string } & (
+  { schema: ParsedSchema; unavailable?: never } |
+  { schema: null; unavailable: "absent" | "invalid" }
+);
+
+/** Voice can store wording even when there is no usable subject policy. The
+ * digest distinguishes absence and invalid configuration from a valid policy. */
+export async function resolveVoicePolicy(settings: Pick<SubjectSettings, "schemaId" | "medium">,
+  read: (id: string) => Promise<string>): Promise<VoicePolicy> {
+  const { schemaId, medium } = settings;
+  const unavailable = (reason: "absent" | "invalid", sourceDigest?: string): VoicePolicy => ({
+    schema: null, unavailable: reason, medium,
+    digest: `unavailable:${createHash("sha256").update(JSON.stringify([reason, schemaId, sourceDigest])).digest("hex")}`,
+  });
+  if (!schemaId) return unavailable("absent");
+  let digest: string | undefined;
+  try {
+    const raw = await read(schemaId);
+    digest = createHash("sha256").update(raw).digest("hex");
+    const parsed = parseSchema(raw);
+    if (parsed.ok && (!parsed.schema.language || parsed.schema.language.byMedium.has(medium))) {
+      return { schema: parsed.schema, digest, medium };
+    }
+  } catch { /* configured schema cannot be read or parsed; never include its error text */ }
+  return unavailable("invalid", digest);
+}
+
 export type VoiceHost = {
-  policy(subjectId: string): Promise<{ schema: ParsedSchema; digest: string; medium: string }>;
+  policy(subjectId: string): Promise<VoicePolicy>;
   credential(): Promise<{ credential: string; profile: DeepgramProfile }>;
   acquireCapture(peer: VoicePeer, eligible: () => boolean): () => void;
   acquireFormat(): () => void;
@@ -35,7 +62,7 @@ type Session = Pick<V.AnswerAddress, "subjectId" | "sessionId">;
 type Draft = {
   addr: V.AnswerAddress; owner: object; draftId: string; segments: V.SpokenSegment[]; raw: string;
   basis: V.Assessment["basis"]; assessment?: V.Assessment; review?: { id: string; text: string; assessment: V.Assessment };
-  normalized?: V.NormalizedAnswer; formatRequest?: { id: string; text: string; reviewId: string };
+  normalized?: V.NormalizedAnswer; formatRequest?: { id: string; text: string; reviewId: string; assessment: V.Assessment };
 };
 type Capture = {
   addr: V.AnswerAddress; peer: VoicePeer; captureId: string; draftId: string; seq: number;
@@ -73,6 +100,7 @@ export class AnswerService {
   #closing = false;
   #socketUnsafe = false;
   #formatUnsafe = false;
+  #warnedPolicy?: string;
 
   constructor(private readonly deps: {
     ids: Session; harness: Harness; conversationId: ConversationId; host: VoiceHost;
@@ -187,7 +215,6 @@ export class AnswerService {
     }
     try {
       await this.#unit(c.addr);
-      await this.host.policy(c.addr.subjectId);
       cancelled();
       const { credential, profile } = await this.host.credential();
       cancelled();
@@ -266,12 +293,18 @@ export class AnswerService {
     return d;
   }
   async #policy(d: Draft) {
-    const { schema, digest, medium } = await this.host.policy(d.addr.subjectId);
-    const rule = schema.language?.byMedium.get(medium);
-    if (schema.language && !rule) throw new VoiceFault(E.ANSWER_SCHEMA);
+    const { schema, digest, medium, unavailable } = await this.host.policy(d.addr.subjectId);
+    if (unavailable === "invalid") {
+      const key = JSON.stringify([digest, medium]);
+      if (this.#warnedPolicy !== key) {
+        this.#warnedPolicy = key;
+        this.report(new VoiceFault(E.ANSWER_SCHEMA), "answer:policy", d.addr.runId);
+      }
+    } else this.#warnedPolicy = undefined;
+    const rule = schema?.language?.byMedium.get(medium);
     if (d.assessment?.policyDigest !== digest || d.assessment.medium !== medium) {
       const evidence = d.basis === "spoken_final"
-        ? speechEvidence(schema.language, medium, d.segments.flatMap(s => s.words))
+        ? speechEvidence(schema?.language ?? null, medium, d.segments.flatMap(s => s.words))
         : { status: "unassessed" as const, totalWords: 0, taggedWords: 0, exemptWords: 0, foreignWords: 0 };
       d.assessment = { ...evidence, basis: d.basis, policyDigest: digest, medium, proceeded: false };
       d.review = undefined;
@@ -293,7 +326,7 @@ export class AnswerService {
       if (existing) {
         if (this.#draftFor(peer, existing) !== d) throw stale();
       } else this.#draft = d;
-      const limit = schema.sections.find(s => s.id === unit.sectionTag)?.lengthLimit;
+      const limit = schema?.sections.find(s => s.id === unit.sectionTag)?.lengthLimit;
       d.review = { id: randomUUID(), text: req.text, assessment };
       return { draftId: d.draftId, assessment, policyDigest: assessment.policyDigest, reviewId: d.review.id,
         lengthHint: typeof limit === "object" ? {
@@ -344,10 +377,6 @@ export class AnswerService {
   normalize(peer: VoicePeer, req: V.NormalizeAnswer): Promise<V.NormalizedAnswer> {
     const d = this.#draftFor(peer, req);
     if (this.busy || this.deps.visionBusy()) throw busy();
-    if (d.formatRequest?.id === req.requestId) {
-      if (d.formatRequest.text !== req.text || d.formatRequest.reviewId !== req.reviewId) throw new VoiceFault(E.ANSWER_CONFLICT);
-      return Promise.resolve(d.normalized!);
-    }
     const release = this.host.acquireFormat();
     const f = { controller: new AbortController(), peer, admitted: false, settled: false } as Formatting;
     this.#format = f;
@@ -366,6 +395,12 @@ export class AnswerService {
     await this.#unit(req);
     const { assessment, target } = await this.#policy(d);
     if (!target) throw new VoiceFault(E.ANSWER_SCHEMA);
+    if (d.formatRequest?.id === req.requestId) {
+      this.#draftFor(f.peer, req);
+      if (d.formatRequest.text !== req.text || d.formatRequest.reviewId !== req.reviewId) throw new VoiceFault(E.ANSWER_CONFLICT);
+      if (d.formatRequest.assessment !== assessment) throw new VoiceFault(E.ANSWER_REVIEW);
+      return d.normalized!;
+    }
     this.#review(d, req.reviewId, req.text, assessment);
     const inspection = await this.harness.inspect(ctx);
     const manifest = await this.harness.snapshot(AnalysisManifestDoc, ctx);
@@ -406,7 +441,7 @@ export class AnswerService {
     this.#draftFor(f.peer, req);
     if (d.review?.id !== req.reviewId) throw new VoiceFault(E.ANSWER_REVIEW);
     d.normalized = f.result;
-    d.formatRequest = { id: req.requestId, text: req.text, reviewId: req.reviewId };
+    d.formatRequest = { id: req.requestId, text: req.text, reviewId: req.reviewId, assessment };
     return f.result;
   }
   async runFormatter(input: FormatInput, signal: AbortSignal): Promise<string> {

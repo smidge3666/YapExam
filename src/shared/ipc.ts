@@ -9,7 +9,7 @@
  * `session`, `schema`, `notify`.
  */
 
-import type { ActivePageKeys, RemainingPages, AnalysisEta, SettledPage, SlowPageKeys, PageRangeSpec, PaperSlot, PageAnalysis, GradingState, AgentLogRequest, AgentLogPage } from "./analysis.js";
+import type { AnalysisStatus, ActivePageKeys, RemainingPages, AnalysisEta, SettledPage, SlowPageKeys, PageRangeSpec, PaperSlot, PageAnalysis, GradingState, AgentLogRequest, AgentLogPage } from "./analysis.js";
 import type { PairingCoverage, PairingReason, PairingStatus } from "./pairing.js";
 import type * as V from "./voice.js";
 import type {
@@ -58,6 +58,16 @@ export interface IpcContract {
   "deepgram:setProfile": {request:{sttProfile:import("./types.js").DeepgramProfile}; response:{sttProfile:import("./types.js").DeepgramProfile}};
   "deepgram:test": {request:void; response:{authenticated:true}};
   "provider:list": { request: void; response: readonly ProviderSummary[] };
+  "provider:piCatalog": { request: void; response: readonly import("./types.js").PiCatalogModel[] };
+  "provider:native-inventory": { request: void; response: readonly import("./types.js").PiNativeFactory[] };
+  "provider:native-status": { request: { upstreamId: string }; response: import("./types.js").PiNativeStatus };
+  "provider:native-connect": { request: { upstreamId: string }; response: void };
+  "provider:native-save-key": { request: { upstreamId: string; key: string }; response: void };
+  "provider:native-refresh": { request: { upstreamId: string }; response: void };
+  "provider:native-cancel": { request: { upstreamId: string }; response: void };
+  "provider:native-disconnect": { request: { upstreamId: string }; response: void };
+  "provider:native-respond": { request: { upstreamId: string; interactionId: string; value: string }; response: void };
+  "provider:native-open": { request: { upstreamId: string; interactionId: string }; response: void };
   "provider:chatgpt-status": { request: void; response: import("./types.js").ChatGPTPlanStatus };
   "provider:chatgpt-connect": { request: void; response: void };
   "provider:chatgpt-cancel": { request: void; response: void };
@@ -103,6 +113,7 @@ export interface IpcContract {
     response: { selectionId: string; fileName: string; bytes: number } | null;
   };
   "session:create": { request: CreateSessionInput; response: SessionSummary };
+  "session:rename": { request: { subjectId: string; sessionId: string; name: string }; response: SessionSummary };
   "session:delete": {
     request: { subjectId: string; sessionId: string };
     response: void;
@@ -219,6 +230,11 @@ export interface IpcContract {
     request: { subjectId: string; sessionId: string; pageKey: string };
     response: { readonly runId: string; readonly status: string };
   };
+  /** Repair all failed pages in the expected current run under one main-owned claim. */
+  "analysis:retryFailed": {
+    request: { subjectId: string; sessionId: string; runId: string };
+    response: { readonly runId: string; readonly status: AnalysisStatus };
+  };
   /** One page's committed analysis, for the overlay (Gate 4). */
   "analysis:page": {
     request: { subjectId: string; sessionId: string; pageKey: string };
@@ -315,8 +331,8 @@ export interface IpcContract {
 
   /** Close the session harness (contract §16b). Used by delete and by switching sessions. */
   "analysis:closeHarness": {
-    request: { subjectId: string; sessionId: string };
-    response: { readonly closed: boolean };
+    request: { subjectId: string; sessionId: string; checkOnly?: boolean };
+    response: { readonly closed: boolean; readonly analysisActive?: boolean };
   };
 
   // --- notifications (spec §19) -----------------------------------------
@@ -387,6 +403,9 @@ export const INVOKABLE_CHANNELS = [
   "settings:updateRoleRouting",
   "deepgram:status", "deepgram:setCredential", "deepgram:deleteCredential", "deepgram:setProfile", "deepgram:test",
   "provider:list",
+  "provider:piCatalog",
+  "provider:native-inventory", "provider:native-status", "provider:native-connect", "provider:native-save-key", "provider:native-refresh", "provider:native-cancel",
+  "provider:native-disconnect", "provider:native-respond", "provider:native-open",
   "provider:chatgpt-status",
   "provider:chatgpt-connect",
   "provider:chatgpt-cancel",
@@ -406,6 +425,7 @@ export const INVOKABLE_CHANNELS = [
   "session:list",
   "session:pickPdf",
   "session:create",
+  "session:rename",
   "session:delete",
   "session:setPdf",
   "session:removePdf",
@@ -426,6 +446,7 @@ export const INVOKABLE_CHANNELS = [
   "analysis:start",
   "analysis:stop",
   "analysis:retryPage",
+  "analysis:retryFailed",
   "analysis:page",
   "analysis:unit",
   "analysis:units",

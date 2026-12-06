@@ -110,6 +110,29 @@ describe("ChatGPT provider gateway and role dispatch (offline)", () => {
     expect(f.fetcher).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps exact Pi metadata out of account storage and re-enriches only that account on reopen", async () => {
+    const f = await fixture();
+    f.setCatalog({ models: [{ slug: "gpt-6.1-terra", display_name: "Account Terra", visibility: "list" }] });
+    await f.service.connect();
+    expect(f.service.get(id)?.models).toMatchObject([{ id: "gpt-6.1-terra", displayName: "Account Terra", metadataSource: "pi", inputModalities: ["text", "image"] }]);
+    const saved = JSON.parse(await readFile(chatGPTPlanCatalogFile(f.paths), "utf8"));
+    expect(saved.models).toMatchObject([{ id: "gpt-6.1-terra", inputModalities: [], contextLength: null }]);
+    expect(saved.models[0]).not.toHaveProperty("thinkingLevels");
+    expect(saved.models[0]).not.toHaveProperty("metadataSource");
+    const reopened = new ChatGPTPlanService(f.paths, f.auth, f.fetcher);
+    await reopened.initialize();
+    expect(reopened.list()).toEqual(f.service.list());
+    expect(f.fetcher).toHaveBeenCalledTimes(1);
+    f.routing.grader = { ...f.routing.formatter!, model: { providerId: id, modelId: "gpt-6.1-terra" } };
+    const receipt = vi.fn();
+    await expect(createRoleChatCaller(f.deps, "grader")("subject", [{ type: "image", data: "AQID", mimeType: "image/png" }], new AbortController().signal, vi.fn(), undefined, receipt)).rejects.toMatchObject({ kind: "image" });
+    expect(receipt).not.toHaveBeenCalled();
+    await expect(reopened.dispatch(id, { ...input(), model: "gpt-6.1-terra", options: { reasoningEffort: "minimal" } })).rejects.toMatchObject({ kind: "unsupported" });
+    expect(f.fetcher).toHaveBeenCalledTimes(1);
+    f.auth.state = { providerId: otherId, state: "connected" };
+    expect(reopened.get(otherId)?.models).toEqual([]);
+  });
+
   it("blocks further dispatch on exhausted allowance until an explicit refresh; does not retry or fallback", async () => {
     const f = await fixture(); await f.service.connect();
     f.setResponse(() => Response.json({ error: { code: "subscription_sharing_usage_limit_exceeded", message: secret } }, { status: 429 }));

@@ -39,6 +39,23 @@ export function readOverlayPalette(): OverlayPalette {
   catch { return resolveOverlayPalette(null); }
 }
 
+export type OverlayOpacity = "borderOpacity" | "fillOpacity";
+
+/** Retain legacy per-state values until the corresponding shared control changes. */
+export function sharedOverlayOpacity(palette: OverlayPalette, key: OverlayOpacity): number | null {
+  const value = palette.full[key];
+  return OVERLAY_STATES.every(kind => palette[kind][key] === value) ? value : null;
+}
+
+export function changeSharedOverlayOpacity(palette: OverlayPalette, key: OverlayOpacity, value: number): OverlayPalette {
+  return resolveOverlayPalette(Object.fromEntries(OVERLAY_STATES.map(kind => [kind, { ...palette[kind], [key]: value }])));
+}
+
+export function resetOverlayColors(palette: OverlayPalette, kind: OverlayState): OverlayPalette {
+  const { border, fill } = DEFAULT_OVERLAY_PALETTE[kind];
+  return { ...palette, [kind]: { ...palette[kind], border, fill } };
+}
+
 /** Opaque score badges stay legible even when a user chooses transparent or very dark fills. */
 export function overlayBadgeInk(fill: string): "#000000" | "#ffffff" {
   const linear = [1, 3, 5].map(i => {

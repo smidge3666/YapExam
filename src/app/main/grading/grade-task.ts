@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import type { ConversationId, Harness, Tx } from "@earendil-works/pi-durable";
 import { E } from "@shared/errors.js";
-import type { PageAnalysis, StoredGrade, GradeAttemptState, GradeRow, GradingState } from "@shared/analysis.js";
+import type { PageAnalysis, PaperSlot, StoredGrade, GradeAttemptState, GradeRow, GradingState } from "@shared/analysis.js";
 import type { StoredAnswer } from "@shared/voice.js";
 import type { GradableUnit } from "@shared/gradable-unit.js";
 import { loadDefinitionHelpers } from "../durable.js";
@@ -107,6 +107,63 @@ export const GraderTask = createGraderTask();
 export type GradeHost = { grader: Grader; schemaId(subjectId: string): Promise<string | null> };
 type Job = { runId: string; retryUnitId?: string; controller: AbortController; stopped: boolean; done: Promise<GradingState> };
 type Paper = { manifest: ManifestDoc; pages: PageAnalysis[]; units: GradableUnit[]; schemaId: string; loaded: Awaited<ReturnType<Grader["load"]>> };
+
+/** A stopped slot is closed for a family only when its entire selection is
+ * committed, or a later independently printed root closes it in a contiguous
+ * committed prefix. A sibling, a continuation or a page boundary alone is
+ * insufficient: another selected page can still add text, marks or criteria. */
+function closedSlot(paper: Paper, unit: GradableUnit, slot: PaperSlot): boolean {
+  const root = (id: string) => id.split("(")[0]!;
+  const target = root(unit.printedUnitId ?? unit.unitId);
+  const prefix = slot === "question" ? "q:" : "s:";
+  const keys = paper.manifest.pageKeys.filter(k => k.startsWith(prefix))
+    .sort((a, b) => Number(a.slice(2)) - Number(b.slice(2)));
+  const byKey = new Map(paper.pages.filter(p => p.slot === slot).map(p => [p.pageKey, p]));
+  const sources = slot === "question"
+    ? [...unit.fragments, ...(unit.stimulusSources ?? [])].map(f => f.pageKey)
+    : (unit.schemePages ?? []).map(n => prefix + String(n).padStart(2, "0"));
+  if (!/^\d+$/.test(target) || !sources.length || !sources.every(k => byKey.has(k) && keys.includes(k))) return false;
+  if (keys.every(k => byKey.has(k))) return true;
+
+  // Include all observed family evidence, including sibling rows, shared stems
+  // and parent totals, even when it is not part of this particular answer box.
+  let lastFamilyPage = -1;
+  let lastFamilyPart = -1;
+  let previousPage = 0;
+  for (const [i, key] of keys.entries()) {
+    const page = byKey.get(key);
+    if (!page) continue;
+    if (sources.includes(key)) lastFamilyPage = i;
+    for (const [j, part] of page.units.entries()) {
+      if (root(part.unitId) === target) {
+        lastFamilyPage = i;
+        lastFamilyPart = j;
+      }
+    }
+    if (page.openUnitAtPageEnd && root(page.openUnitAtPageEnd) === target) {
+      lastFamilyPage = i;
+      lastFamilyPart = page.units.length;
+    }
+  }
+  let started = false;
+  for (const [i, key] of keys.entries()) {
+    const page = byKey.get(key);
+    if (!page || (i > 0 && page.pageNumber !== previousPage + 1)) return false;
+    previousPage = page.pageNumber;
+    for (const [j, part] of page.units.entries()) {
+      const family = root(part.unitId);
+      if (family === target && !part.isContinuation && !part.provisionalFamily) started = true;
+      if (started && (i > lastFamilyPage || i === lastFamilyPage && j > lastFamilyPart) &&
+          /^\d+$/.test(family) && family !== target && !part.isContinuation && !part.provisionalFamily) return true;
+    }
+  }
+  return false;
+}
+
+function confirmedForGrading(paper: Paper, unit: GradableUnit): boolean {
+  return isFinalAnalysis(paper.manifest) || (paper.manifest.status === "stopped" &&
+    closedSlot(paper, unit, "question") && (!!unit.manualScheme || closedSlot(paper, unit, "scheme")));
+}
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
 /** Resolve page-local figure IDs from committed question evidence, in projected text order. */
@@ -120,9 +177,12 @@ export function linksFor(unit: GradableUnit, pages: readonly PageAnalysis[]): Di
   for (const { pageKey, partIndex, expected } of sources) {
     const page = pages.find(p => p.pageKey === pageKey && p.slot === "question" && p.runId === unit.runId && p.status === "committed");
     const part = partIndex === undefined ? page?.units.find(p => p.unitId === expected) : page?.units[partIndex];
-    requireGrade(page && part?.unitId === expected && part.questionText, E.GRADE_IMAGE);
+    requireGrade(page && part?.unitId === expected, E.GRADE_IMAGE);
+    // A continuation can contribute an answer box or allocation without new text.
+    // Only permit missing text when that continuation references no figures.
+    requireGrade(part.questionText || (part.isContinuation && part.figureRefs.length === 0), E.GRADE_IMAGE);
     const figures = new Map(page.figures.map(f => [f.id, f]));
-    const refs = orderedFigureIds(part.questionText, part.figureRefs, figures);
+    const refs = orderedFigureIds(part.questionText ?? "", part.figureRefs, figures);
     requireGrade(refs && figures.size === page.figures.length, E.GRADE_IMAGE);
     for (const id of refs) {
       const key = JSON.stringify([pageKey,id]);
@@ -169,7 +229,11 @@ export class GradeService {
   async #paper(runId: string, tx?: Tx, knownKeys?: string[]): Promise<Paper> {
     this.#check();
     const manifest = tx ? await tx.doc(AnalysisManifestDoc) : await this.#h.snapshot(AnalysisManifestDoc, ctx);
-    requireGrade(manifest?.runId === runId && isFinalAnalysis(manifest));
+    requireGrade(manifest?.runId === runId && (isFinalAnalysis(manifest) || manifest.status === "stopped"));
+    if (manifest.status === "stopped" && !tx) {
+      const inspection = await this.#h.inspect(ctx);
+      requireGrade(!inspection.tasks.some(t => t.record.kind === AnalyzePageTask.definition.name || t.record.kind === FormatterTask.definition.name), E.GRADE_BUSY);
+    }
     const schemaId = await this.deps.host.schemaId(this.deps.ids.subjectId);
     requireGrade(schemaId, E.GRADE_SCHEMA);
     const loaded = await this.deps.host.grader.load(schemaId);
@@ -193,6 +257,7 @@ export class GradeService {
     return [{ subjectId: this.deps.ids.subjectId, schemaId: paper.schemaId, unit, answer }, links, sourceDigest, paper.loaded] as const;
   }
   async #candidate(paper: Paper, unit: GradableUnit, answer: StoredAnswer): Promise<Candidate> {
+    requireGrade(confirmedForGrading(paper, unit), E.GRADE_UNCONFIRMED);
     const inputs = this.#inputs(paper, unit, answer);
     const links = inputs[1];
     const plan = await this.deps.host.grader.prepare(...inputs);
@@ -276,7 +341,11 @@ export class GradeService {
       if (!answer) continue;
       let candidate: Candidate;
       try { candidate = await this.#candidate(paper, unit, answer); }
-      catch (error) { this.#notice(failure(error), false, unit.unitId); continue; }
+      catch (error) {
+        const code = failure(error);
+        if (code !== E.GRADE_UNCONFIRMED) this.#notice(code, false, unit.unitId);
+        continue;
+      }
       const i = candidate.identity;
       const input: GradeAttempt = { ...i, epoch: this.#epoch, attemptId: randomUUID() };
       const signal = job.controller.signal;

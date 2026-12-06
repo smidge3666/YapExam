@@ -1,6 +1,26 @@
 # YapExam — Master Spec Sheet
 
-**Version:** 5.57 · **Status:** Base version complete (owner declaration, 2026-12-04). The phased roadmap is retired. · **Audience:** Coding agents + human owner
+**Version:** 5.67 · **Status:** Base version complete (owner declaration, 2026-12-04). The phased roadmap is retired. · **Audience:** Coding agents + human owner
+
+**Changelog vs 5.66:** Owner requests implementation of the [Pi provider authentication plan](docs/pi-provider-auth-plan.md). Add a separate Pi-native connection route and audit all pinned 43 factories, starting with OpenRouter; enable only modes whose credential isolation, authorized client use, request destination and accounting contracts are established. Retain the existing ChatGPT Plan adapter and custom providers; Codex remains unavailable. Offline synthetic validation only; no real sign-in, paid calls, profile migration or automatic assignment.
+
+**Changelog vs 5.65:** Owner authorizes a bounded isolated verification only after offline checks: SBP Chemistry, Kelantan Physics and Selangor Chemistry (113 initial Vision pages), with controlled diagram-backed API Grader verification only after clean SBP pairing. Use configured roles, bundled prompt hash and protected storage. Check Plan access-token freshness locally before analysis admission; require renewal in the normal app when expired or within the dispatch renewal window. Never refresh/revoke a copied grant or substitute a provider. Read-only benchmark reconciliation distinguishes caller entries, durable outcomes and independently witnessed transmissions. This is not release or personal-profile migration authorization.
+
+**Changelog vs 5.64:** Owner authorizes implementation of the [Pi upgrade and ChatGPT Vision plan](docs/pi-upgrade-chatgpt-vision-plan.md), offline only. Target exact aligned Pi AI/Durable/Chord 1.8.0; rehearse legacy SQLite migration and restore on disposable data before release. Repair the bounded Responses stream reader with safe stage diagnostics, retain fixed origin/auth and final successful completion, and expose static Pi model browsing without auto-assignment or inferred account access. Exact account catalog matches may enrich metadata but do not authorize diagram grading until separately approved. Preserve custom endpoints, manual IDs and overrides. No live inference, owner-profile migration or release authorized.
+
+**Changelog vs 5.63:** Owner requests a concise ChatGPT Plan provider modal matching the custom provider editor. Remove the apparent enable/disable switch; connection is authorization, not a routing preference. Sign in, cancel, reconnect, refresh models and disconnect explicitly; model assignment alone controls role routing. Preserve protected storage, consent disclosure, unavailable-model handling and role-specific restrictions; no network work on opening the modal.
+
+**Changelog vs 5.62:** Owner requests failed-page recovery by default. For a current unchanged partial analysis, primary action retries only failed pages in the same run; full rerun remains explicitly labelled and confirmed. Repair sends target and immediate physical same-slot neighbors within the selected range (when present), with clearly labelled context-only images; extract, validate and commit target only. No cross-slot or out-of-selection data; preserve successful pages, answers, corrections and grades whose inputs remain current. No automatic paid recovery. Explicit retries must be interruptible without advancing the batch.
+
+**Changelog vs 5.61:** Owner requests quiet analysis diagnostics: missing bold/underline anchors, low confidence, slow model and intermediate retries go to logs only, not toasts. Keep terminal errors visible. Show compact recent activity at the bottom of the session sidebar; preserve detailed inspection/export and bounded safe reads.
+
+**Changelog vs 5.60:** Owner requests prompt confirmed departure, schema-independent dictation, grading safely settled questions after Stop, and live audio waveform. On confirmed departure cancel outstanding Vision work and retry sleeps promptly, preserve committed pages and account for interrupted attempts without reporting intentional cancellation as a page failure; Continue remains explicit. Ordinary errors remain visible. Recording, editing and saving answers require no schema; missing policy means unassessed speech/no length rule, not invented grading or language rules; Normalize still requires an applicable target policy. Permit explicit grading on a clean stopped run only for units with demonstrably closed question and scheme evidence or reviewed scheme correction and closed question evidence; no grading while Vision owns the scheduler or has recoverable live tasks. Recheck evidence and saved revisions at commit; later changed evidence invalidates old grade identity. Unconfirmed/incomplete units remain ungraded; no automatic paid calls. Show local real microphone amplitude waveform and interim text during capture; no audio persistence, additional network calls or microphone access.
+
+**Changelog vs 5.59:** Owner chooses stop-on-departure rather than background analysis. Before navigating away from a session with active Vision analysis (including admission and Retry), ask whether to stay or stop and leave; cancelling must leave the run untouched. After confirmation show closing feedback while the existing durable drain and reader-release barriers complete. No automatic resume or change to paid task cancellation semantics. Expose microphone, Normalize (only with non-whitespace draft text and not during recording) and Send directly in the answer composer; retain Close and recording/retake/keyboard safeguards.
+
+**Changelog vs 5.58:** Owner authorizes BUG-009/010: fix pre-analysis PDF display and loading latency. Do not silently discard ordinary high-resolution scans using PDF.js's source-image rejection limit; use its worker-side image resizing and the existing bounded viewer canvas budgets. Give visible unpainted pages priority over speculative prefetch and resume normal prefetch when visible work settles. Expose document/page loading feedback; preserve independent lazy viewers, true page geometry, cancellation and teardown. No analysis or provider changes or live calls.
+
+**Changelog vs 5.57:** Owner authorizes BUG-001–008 and BUG-011–012 in [bug log](docs/bug-log.md), excluding BUG-009/010. Remove redundant copy, use deliberate model selection clicks, auto-save subject settings, suggest editable session names from question filenames, and simplify Providers, Schemas, Appearance and Analysis. Keep existing security, explicit paid-run confirmation, page scope and error safeguards; advanced page selection remains available outside the primary sidebar. Existing schema heading aliases remain readable; new sections may use their ID as the whole-line heading with no separate pattern. New schemas start with no sections. No live API calls are authorized for verification.
 
 **Changelog vs 5.56:** Owner authorizes Step 3 (Vision, manual scheme repair and Grader), including unfinished Step 2 prerequisites. Offline only. The documented ChatGPT plan preview explicitly excludes `temperature` and `max_output_tokens`: reject explicit values before dispatch and omit both when unset, rather than synthesizing an API default. Keep local output limits. Unknown image capability may warn for Vision but blocks diagram-dependent grading. No new live calls are authorized.
 
@@ -438,11 +458,13 @@ Users are assumed to be on **budget laptops** — the app must remain responsive
 | PDF rendering | **PDF.js 6.5.438** with virtualized lazy rendering | IntersectionObserver + prefetch margin; canvases released off-viewport; render jobs cancelled on scroll. Exact pin verified in §4A.8. |
 | STT (Phase 4) | **Deepgram** via a main-owned adapter | The scoped Pi CLI extension streams to Deepgram internally, but neither `pi-listen` package exposes a standalone streaming API (§4A.3b–c). |
 | Durable substrate | **Pi Durable** (`@earendil-works/pi-durable`) **+ `@earendil-works/chord`** | Provides Harness, Conversation, immutable Entries, Task checkpoints, Document store, and crash recovery in one commit stream. `chord` is a required host dependency: every Harness call takes a Chord `Context` (§4A.2). |
-| Grading primitive | **Structured chat via pi-ai@1.5.2** | One tool-free completion per unit; locally validated evidence and marks; grader-estimated confidence only (§4A.3). |
+| Grading primitive | **Structured chat via pi-ai@1.8.0** | One tool-free completion per unit; locally validated evidence and marks; grader-estimated confidence only (§4A.3). |
 | Local storage | SQLite via `openNodeSqliteStorage()` from `@earendil-works/pi-durable/storage/sqlite/node` | The Harness opens one Session over one storage backend and serializes commits. Built on Node's `node:sqlite`; requires **Node ≥ 22.19** and still emits an experimental warning (§4A.4). |
 | Model providers | User-configured (API key + base URL + discovery) | Per-role routing with thinking levels. |
 
 **Critical note on Pi Durable stability:** The package is **experimental** and its API can change without notice between releases. Pin the exact version in `package-lock.json`, and treat Pi Durable upgrades as deliberate migrations — rehearse storage recovery before upgrading.
+
+**v5.65 upgrade target:** all three embedded Pi packages 1.8.0 exactly; historical 1.5.2 API evidence below remains historical. SQLite v3 migration requires a consistent pre-upgrade backup with writers closed and rollback via the old app/lockfile plus restored old data, never reopening migrated data in 1.5.2. Verify the actual port and recovery before shipping.
 
 ---
 
@@ -458,15 +480,15 @@ contract is §§7, 9–10 and 23 and [the Phase 3 contract](docs/phase3.md#phase
 recovery safeguards in §§4A.29–31 and verified-estimate gating in §4A.35 still apply; any
 campaign-specific references in those entries remain historical.
 
-**Pinned versions:** `@earendil-works/pi-durable@1.5.2`, `@earendil-works/chord@1.5.2`,
-`@earendil-works/pi-ai@1.5.2` — all exact, no ranges.
+**Pinned versions (v5.65):** `@earendil-works/pi-durable@1.8.0`, `@earendil-works/chord@1.8.0`,
+`@earendil-works/pi-ai@1.8.0` — all exact, no ranges. The earlier 1.5.2 probes below are retained as historical evidence.
 
 ### 4A.1 React is transitively pinned
 
 `@earendil-works/chord@1.5.2` declares an *optional peer* on `react@19.3.0` **exactly**. The app
 must therefore pin `react` and `react-dom` to `19.3.0`. Any other React version produces `ERESOLVE`,
 and forcing past it nests a second `chord` copy under `pi-durable` — two copies means two incompatible
-`Context` types. `npm ls @earendil-works/chord` must show exactly one deduped 1.5.2.
+`Context` types. `npm ls @earendil-works/chord` must show exactly one deduped current pin (1.8.0 after v5.65).
 
 ### 4A.2 Chord is a host dependency
 
@@ -521,7 +543,7 @@ mismatch must be designed before Grading is built. (c) Nothing is built on this 
 
 **Phase 4 implication:** use an Electron-specific adapter in main for the Deepgram connection and credentials, not a renderer import or a wrapper that starts the whole CLI extension. Keep microphone audio and sanitized transcript/status events on a narrow IPC boundary. Select and verify the actual client/transport before implementation; this was static inspection, not a microphone, Electron or live Deepgram test.
 
-**Grading:** the `pi-ai@1.7.0` public root re-exports its Models declarations, which still expose `Models.classify()` and `ClassifierContext`. No named `Judge` or `JudgmentRequest` was found in the inspected Pi AI and Pi Durable root declarations or the Pi AI Models/types declarations. The shipped `1.5.2` API evidence and resolved Phase 5 binding decision remain in §4A.3; Pi Durable, Pi AI and Chord remain pinned at `1.5.2`.
+**Grading:** the `pi-ai@1.7.0` public root re-exports its Models declarations, which still expose `Models.classify()` and `ClassifierContext`. No named `Judge` or `JudgmentRequest` was found in the inspected Pi AI and Pi Durable root declarations or the Pi AI Models/types declarations. The shipped `1.5.2` API evidence and resolved Phase 5 binding decision remain in §4A.3; at the time of this investigation Pi Durable, Pi AI and Chord were pinned at `1.5.2` (superseded by the v5.65 upgrade).
 
 ### 4A.3c Phase 4 Deepgram main transport and language evidence
 
@@ -531,7 +553,7 @@ Settings → Providers has a separate write-only Deepgram password input. Clear 
 
 ### 4A.4 Documents require explicit semantics
 
-Rule 6 applies to document, task and registry definitions too: use the typed helpers from `durable.ts`'s dynamic import boundary. Keep the exact 1.5.2 pins and existing document semantics and addresses.
+Rule 6 applies to document, task and registry definitions too: use the typed helpers from `durable.ts`'s dynamic import boundary. Keep the exact current pins and existing document semantics and addresses; the 1.5.2 declarations below record the original verification.
 
 `defineDoc` and `defineDocFamily` require explicit `scope`, `initial()` (or `initial(seed)`
 for a family) and `checkpointWhen(value, ops, info)`. Returning `true` from `checkpointWhen`
@@ -1293,6 +1315,10 @@ criteria nor child maxima are summed into an invented parent maximum. Old commit
 evidence is never rewritten. Source-corrected assignments in an offline replay must be labeled
 as such, not represented as fresh provider accuracy.
 
+### 4A.37 Pi 1.8 native provider authentication boundaries
+
+The OpenRouter OAuth helper reads `PI_OAUTH_CALLBACK_HOST` outside the injected AuthContext and exchanges authorization material through direct fetch without a redirect prohibition. Do not enable the flow until that boundary is constrained. The SDK account catalog helper may follow redirects and fall back to static models after authorization failure; the implemented OpenRouter explicit-key route instead uses a fixed-origin, no-redirect, bounded account catalog request. The account catalog and static metadata are intersected, never conflated. Other native modes are not approved for dispatch merely because their factories exist.
+
 ## 5. High-Level Architecture
 
 ```
@@ -1393,8 +1419,8 @@ the drag region (`-webkit-app-region: drag`); every interactive control inside i
 `no-drag` so buttons remain clickable. macOS control ordering and glyphs are used on every platform
 for now; per-platform chrome is a later refinement, not an unimplemented stub.
 
-**Welcome screen (v4.17):** the launch view is a welcome home screen, not the explorer. It carries an
-eyebrow, a short purpose line, a **Recent sessions** section listing the newest five real sessions
+**Welcome screen (v5.58):** the launch view is a welcome home screen, not the explorer. It carries an
+eyebrow without redundant purpose subtext, a **Recent sessions** section listing the newest five real sessions
 (title over `date · subject`, opening the paper) and a **Subjects** list with each subject's session
 count. Empty states say what to do next and offer the action. The v3.8 dimmed-slot placeholder is
 gone: real session data has been stored since Phase 3, so fabricated slots would be a lie. The
@@ -1405,7 +1431,7 @@ subject folder has a chevron to expand or collapse its sessions and a clickable 
 that opens its subject page. Sessions remain newest first within each folder, with the
 existing status action. Empty subjects remain visible. Search matches subject or session
 names and reveals matching children. Selecting a folder uses the existing session departure
-barrier. The subject page shows sessions at full width by default. A gear at the right of its header reveals or hides Subject settings with explicit schema and medium selection and Save. The sidebar subject gear directly opens the settings. The global
+barrier. The subject page shows sessions at full width by default. A gear at the right of its header reveals or hides Subject settings with explicit schema and medium selection that persist on change, without a Save button. The sidebar subject gear directly opens the settings. The global
 Schemas tab remains the Markdown editor; choosing a schema does not modify that file.
 A speech schema error directs the user to the current subject page with settings revealed. No schema is silently
 assigned. Provider and other form controls use the current appearance tokens, including
@@ -1440,14 +1466,14 @@ product labels. Avoid decorative product subtitles, phase labels, or
 "workspace" status copy in the primary shell.
 
 **Subject-level settings:**
-- Medium: **BM** or **DLP (English)**.
+- Medium: **Bahasa Melayu** or **English** in the UI; retain the existing BM/DLP storage identifiers and schema mappings for compatibility.
 - Active schema selection (any `.md` file in `/schemas/`), made on the subject itself. The
   chooseable list is the same set of files Settings → Schemas lists and edits.
 - Per-role model + thinking level. Thinking levels are **mapped per provider**: each provider carries a `thinkingLevelMap` from the app's level names to that provider's own values, and a role's level resolves through the map of the provider its model belongs to (§20).
 
-**Session creation:** the user creates a session from the selected subject folder and imports **two PDFs through two separate, explicit slots** — one for the question paper, one for the answer scheme. The user chooses which file goes in which slot; the app never infers the assignment from filenames. The main process copies each chosen file into the session folder. A single "choose both" picker is not offered, because a user who picks the scheme first would silently get the wrong file in the wrong slot.
+**Session creation:** the user creates a session from the selected subject folder and imports **two PDFs through two separate, explicit slots** — one for the question paper, one for the answer scheme. Prefill the editable name from the question filename (without the PDF extension), preserving a deliberately edited name when either slot changes. Allow renaming existing sessions without changing their identity. The user chooses which file goes in which slot; the app never infers the assignment from filenames. The main process copies each chosen file into the session folder. A single "choose both" picker is not offered, because a user who picks the scheme first would silently get the wrong file in the wrong slot.
 
-**PDF analysis:** After import, both slots use the same Vision Task (§10). Open/import does not
+**PDF analysis:** After import, both slots use the same Vision Task (§10). Keep page-range editing in a compact optional scope dialog and the detailed estimate in the existing run confirmation, not the primary sidebar. Preserve saved scopes, verified estimates and disabled reasons; never silently broaden a selection. Open/import does not
 start model work. Confirm each new run with the selected counts (at most one initial call per page,
 excluding retries; proven white pages are skipped), estimated time, effective model and cost (`cost unknown` if unreported),
 with **[Start analysis]** and **[Not now]**. No inspection is needed to estimate. A stopped or
@@ -1609,16 +1635,16 @@ only their lane. An empty HTTP-200 body, literal `null`, or `{}` fails that atte
 including any fallback. Keep display-intent PDF.js renders progressing even when the window is minimized or occluded. Cancel a PDF render that stops yielding progress for 20 seconds and bound the encoder callback wait to 20 seconds. These are renderer stall guards, not a longer main request deadline. No page outside the selected ranges is rasterized or sent.
 Each bitmap acquisition has a main-issued request ID; match its purpose, run, slot,
 page, sender and phase. Fallback retains that ID. Ordinary Continue skips both committed
-and terminal failed pages; an explicit Retry targets a failed page only.
-Progress reports active keys by slot and serializes durable read, persist and publish. Local blanks count once toward coverage and progress but never supply pace samples, call counts or prompt-edit hash comparisons; pre-scan estimates remain upper bounds. Local commits log `analysis.task.commit` with `imageCount: 0` and no model-start event. No same-slot lookahead; no live WebP check without separately approved positive-anchor pages, model and budget.
+and terminal failed pages. An explicit Retry failed pages action claims one main-owned batch of only the current run’s failed targets; the compatibility single-page Retry remains available. For unchanged runs with unfinished pages, Continue is primary; after every page has settled with failures, Retry failed pages is primary and Analyze all again is separately confirmed. A batch needs no whole-paper cost estimate to retry.
+Progress reports active keys by slot and serializes durable read, persist and publish. Local blanks count once toward coverage and progress but never supply pace samples, call counts or prompt-edit hash comparisons; pre-scan estimates remain upper bounds. Local commits log `analysis.task.commit` with `imageCount: 0` and no model-start event. No same-slot lookahead in ordinary analysis; explicit failed-page repair alone may read adjacent selected images as context. No live WebP check without separately approved positive-anchor pages, model and budget.
 Final pairing and manifest settlement follow both lanes. Estimated elapsed time is
 based on the longer lane, while estimated calls and tokens sum both slots.
-Stop latches admission and drains both lanes; departure also aborts pending bitmap waits
-before draining and releasing the shared Harness, logs and PDF readers. Failed departure
+Ordinary analysis Stop latches admission and drains both lanes; explicit failed-page batch Stop also cancels its active tasks and prevents further admissions. Navigation away from active analysis first asks
+for explicit confirmation, without stopping or blocking the run on Cancel. Confirmed departure
+cancels outstanding Vision requests, retries and bitmap waits before draining and releasing the shared Harness, logs and PDF readers. Committed evidence survives; intentional interruption must not be treated as a terminal page failure. Continue is explicit; an interrupted dispatched request may already be chargeable. Show closing feedback while awaiting acknowledgement. Failed departure
 prevents deletion or opening another session.
-Manual scheme Read/Apply/Restore, Normalize and grading admission require a current,
-non-stale finalized run and an idle analysis runner. Partial evidence cannot establish
-a final automatic maximum, mismatch or review blocker.
+Manual scheme Read/Apply/Restore and Normalize require a current,
+non-stale finalized run and an idle analysis runner. Grading can also admit a demonstrably closed unit in a clean stopped run, without any pending Vision task. Require closed evidence in both slots (or an applicable reviewed manual scheme and closed question evidence), then enforce all existing rubric, identity, source and answer-revision checks. Unknown or incomplete units stay ungraded. Partial evidence cannot establish a global mismatch or an automatic maximum for an unconfirmed unit.
 
 **Sliding context:** main reads the immediately preceding committed physical page
 in the same slot and run and passes its trailing open parent ID and verbatim
@@ -1630,8 +1656,8 @@ among children of one answered question.
 For example, `"1(c)"` and `"Bahagian A"` can ground a continuation `(ii)`
 or a trailing `JUMLAH: 6` / `Total: 6` on the next page. The model assigns
 that evidence directly to its parent `unitId`. A new printed ID or heading takes
-precedence. No context crosses slots, selection gaps or uncommitted pages; do not
-invent a parent when the image and allowed context cannot establish one.
+precedence. Ordinary sliding context never crosses slots, selection gaps or uncommitted pages; do not
+invent a parent when the image and allowed context cannot establish one. Explicit failed-page repair may additionally render immediately adjacent physical pages in the original same-slot selection, label them as context-only (including locally proven blanks), and extract and commit only its target. A context-render failure refuses the paid attempt.
 Proven local blanks copy the eligible immediate predecessor's trailing open unit, heading, section instruction (including absent versus null) and section tag. Only uninterrupted selected, committed local blanks are transparent to adjacent-content validation and pairing, including retry bounds from the full manifest. Ordinary model-read empty pages retain their existing semantics. Re-tag from the carried heading on reads; local blank scheme pages do not emit zero-anchor warnings.
 
 **Question paper numbering (all subjects):** Return question units in printed order. For a newly printed alphabetic sibling without a printed root, Vision may return the literal `(b)` as the question `unitId`; main qualifies it with the current family on this page or the final family of the adjacent committed question page. The narrowly review-flagged single-failure exception above applies only to a new sibling, never to Roman or unlabelled continuations. Roman or unlabelled fragments continue the adjacent open gradable unit instead. Without grounded context do not invent a number. Printed page IDs and the trailing open-unit pointer remain canonical. A second distinct task with the same printed ID has a separate projected answer address (`printedId@physicalPage.row`, one-based) and both occurrences carry the identity-collision review flag. Successive separately boxed Roman children on one page coalesce only after their labels, marks, text and physical order validate. A new root advances by one in contiguous content; a selected slice may start mid-paper or skip roots across missing pages. A root never restarts, including after section changes. Existing committed question pages bound the order even across gaps and when repairing an earlier page; this check does not supply model context across gaps. Reject inconsistent output through normal page validation, rather than silently merging it with earlier answers. No subject toggle or renumbering of existing saved work.
@@ -1655,10 +1681,10 @@ orphan state machines. Main combines canonical data by ID; the only local qualif
 **One question at a time.**
 
 1. Selecting a boxed sub-part opens a compact floating answer composer over the question PDF; recording starts only on an intentional microphone click or keyboard hold. Clicking the microphone again stops dictation; Escape or loss of session/window focus cancels.
-2. **Deepgram** via a main-owned streaming adapter returns the transcript. Verify per-segment language metadata in Phase 4 rather than assuming it is available (§4A.3b).
-3. The composer accepts typing without a mic, a Deepgram key, or a previous take. During a take the replaceable interim preview is separate from the editor. On completion the transcript becomes editable wording; changes do not change speech evidence.
+2. **Deepgram** via a main-owned streaming adapter returns the transcript. Verify per-segment language metadata in Phase 4 rather than assuming it is available (§4A.3b). No schema is required to acquire the microphone or transcribe.
+3. The composer accepts typing without a mic, a Deepgram key, or a previous take. Recording, review and Send work without a schema: absent language policy yields unassessed speech and no invented length limit. During a take the replaceable interim preview is separate from the editor and accompanied by a bounded, local waveform of actual PCM amplitude. No additional capture or persisted audio is needed. On completion the transcript becomes editable wording; changes do not change speech evidence.
    - **Send** (also Ctrl+Enter or Cmd+Enter in the composer) → durably commit raw transcript, optional normalized text, final edited text and language provenance to the current unit; mark answered only after commit. Typed-only drafts use the same revision and submission-receipt checks, with empty transcript/segments and `unassessed` language (`typed_only` basis, no speech warning). No normalization or grading on Send. Confirm before discarding unsent work. Use an in-panel nonblocking confirmation rather than a native JavaScript dialog; confirming a retake clears unsent wording and requires a fresh explicit microphone click or hold before recording. Release held input and pointer capture on every terminal or finishing capture state.
-   - **Normalize** → optional configured Formatter, when Vision does not hold the scheduler or need Continue; this works for either input source.
+   - **Normalize** → optional configured Formatter with an applicable normalization language policy, when Vision does not hold the scheduler or need Continue; this works for either input source.
 4. Hold-to-talk defaults to Space and can be rebound or reset in local Settings. The active shortcut is available in the microphone button label and tooltip. Printable keys without a non-Shift modifier never intercept text entry. Escape is cancel only; Escape, Tab, Enter and Backspace cannot be bound.
 5. Local Debug mode defaults off. When on, a collapsible Answer Panel section shows the selected unit's existing Phase 3 scheme projection. Only exact, balanced `<b>` and `<u>` anchor tags can become markup; all other content is React text. It does not request a new extraction or grade.
 
@@ -1771,7 +1797,7 @@ surfaced as an unassigned role the user must fix.
 
 Schemas are **plain Markdown files** in `resources/schemas/` or its user-data override. The user selects one per subject, and can create, edit and delete their own in Settings → Schemas.
 
-**Active schema contract (4a).** Section ids and whole-line heading patterns remain unchanged. Optional `sections[].length_limit` is `none`, `per_scheme`, or `{max_words: positive integer}`. Missing means no hint. No numeric hint for per_scheme without an explicit printed word bound; marks are not word limits. No penalty in Phase 4.
+**Active schema contract (v5.58).** New schemas default to zero sections. Section IDs are the whole-line headings when no explicit `heading_pattern` is present; retain legacy explicit heading patterns/aliases and their meaning. The structured editor supports adding/removing sections and editing the ID and length policy; existing aliases remain preserved and accessible through source editing. Optional `sections[].length_limit` is `none`, `per_scheme`, or `{max_words: positive integer}`. Missing means no hint. No numeric hint for per_scheme without an explicit printed word bound; marks are not word limits. No penalty in Phase 4.
 
 Optional `language` has three required fields: `by_medium` maps subject medium ids to `{allowed: [language tags], normalize_to: tag}`; `code_switch` declares mixed_above, wrong_at_or_above and min_tagged_fraction; `exempt_terms` is a list of `{for_medium, language, terms: [literal words or phrases]}`. See the editable bundled files and the approved plan for exact examples. Seed ratios respectively **0.05, 0.80, 0.8** are file data only. Interpret final spoken word evidence, not normalized or edited text. Exclude longest whole tagged exempt phrases. With insufficient coverage report unassessed. Otherwise red if foreign/tagged ≥ wrong threshold; else orange if (tagged − largest single allowed-language count)/tagged > mix threshold; otherwise no bar. Red requires explicit override on the reviewed draft. A declared policy lacking the subject medium is a configuration error; old files without a language block are valid and unassessed. A-Level maps BM to Malay and DLP to English only. Phase 5a activates validated matching and diagram policies; obsolete classifier-specific keys stay parked. No Grader in Phase 4.
 
@@ -1801,7 +1827,7 @@ Markdown body as context on explicit grading admission.
 **Rules for coding agents:**
 - Code **reads** the frontmatter keys above. The prose body is documentation; quoting it to the Grader belongs to Phase 5.
 - Code **never** hardcodes the word "Bahagian A", never hardcodes a length policy, never hardcodes "SPM" behaviour. If the active schema has no such concept, the app simply does not apply it.
-- Phase 3 reads the schema at Start (including Continue) and Retry admission. `heading_pattern` accepts a string or list of strings and matches whole printed lines after trimming, collapsing whitespace and ignoring case. On page and unit reads, main re-tags committed evidence against the current valid schema without modifying stored pages or calling a model. An invalid schema blocks new analysis work visibly (notification and log); existing evidence remains readable with stored tags. Grading and its use of schema policy are still future work.
+- Phase 3 reads the schema at Start (including Continue) and Retry admission. Optional `heading_pattern` accepts a string or list of strings (defaults to the section ID when omitted) and matches whole printed lines after trimming, collapsing whitespace and ignoring case. On page and unit reads, main re-tags committed evidence against the current valid schema without modifying stored pages or calling a model. An invalid schema blocks new analysis work visibly (notification and log); existing evidence remains readable with stored tags. Grading and its use of schema policy are still future work.
 
 ---
 
@@ -1810,13 +1836,13 @@ Markdown body as context on explicit grading admission.
 **Same infinite-scroll question paper view**, with results overlay:
 
 - Each fragment of a subpart shows the current committed score and an EN/MS text label: by default **green** (full marks), **yellow** (partial marks), **red** (zero marks). Without a printed maximum, omit the denominator and keep a positive score neutral by default. Missing, failed and outdated grades have no score or grade badge.
-- Settings → Appearance allows independent border and fill colors and opacities for full, partial, zero, unknown-maximum and ungraded boxes; a preview and per-state/all reset controls are provided. Persist locally, independent of app theme presets. Selection, focus, drift indicators and grade labels remain distinct; custom colors never change marks.
+- Settings → Appearance allows independent border and fill colors for full, partial, zero, unknown-maximum and ungraded boxes, with shared border and fill opacity controls, a single interactive state preview and reset controls. Existing divergent opacities may remain until a shared control is changed, then apply that value to all states. Theme presets use a compact selector with locally saved custom presets. Overlay preferences persist locally, independent of app theme presets. Selection, focus, drift indicators and grade labels remain distinct; custom colors never change marks.
 - Typing or normalizing an unsent draft leaves the saved mark alone. A successful revised Send clears it on all fragments; reopening reads the current revision without starting grading.
 - Click a box → open the floating composer. On a selected graded fragment, activate the top-left score control to toggle a feedback pop-up. The pop-up shows only:
   - Marks awarded / total (marks alone if the total is unknown).
   - Keyword hits (green) and misses (red), labelled and showing the scheme’s exact expected terms.
   - The scheme’s model answer, or “No model answer provided” if none is identifiable.
-- The compact editor uses one row with a question-specific placeholder and a plus disclosure for microphone and Normalize, next to Send. A separate top-right control on the selected answered fragment opens the last committed answer; the composer contains no saved-answer text. The active recording stop remains visible. The compact editor stays available; the feedback does not repeat the student's answer or display confidence or section policy. Start/Continue/Stop/Retry and grading progress live in a Grading tab beside Analysis in the right sidebar. After completed analysis, default to Grading; Analysis remains accessible. No automatic grading on tab changes.
+- The compact editor uses one row with a question-specific placeholder and direct microphone, Normalize and Send controls. Normalize appears only with non-whitespace draft text and not during recording; its existing eligibility checks remain. A separate top-right control on the selected answered fragment opens the last committed answer; the composer contains no saved-answer text. The active recording stop remains visible. The compact editor stays available; the feedback does not repeat the student's answer or display confidence or section policy. Start/Continue/Stop/Retry and grading progress live in a Grading tab beside Analysis in the right sidebar. After completed analysis, default to Grading; Analysis remains accessible. No automatic grading on tab changes.
 
 **No question-to-scheme alignment or synchronization.** The two viewers scroll independently; the scheme panel is lazy-mounted and independently resizable.
 
@@ -1824,7 +1850,7 @@ Markdown body as context on explicit grading admission.
 
 ## 18. Agent Log Panel
 
-**Located above the Analysis and Grading tabs in the right side panel.** Toggleable, collapsible, always available (not just post-grading).
+**Located below the Analysis and Grading controls in the right side panel.** Compact recent activity is visible; detailed inspection remains toggleable, collapsible and available. Automatic log-read failures are logged and shown inline rather than producing repetitive toasts; explicit export errors still notify.
 
 **Shows, per Task phase:**
 - Worker name (Vision / Formatter / Grader).
@@ -1851,7 +1877,7 @@ In 4a Settings and schema errors use the existing notification/log path. Session
 - API errors (401, 429, 5xx) — with retry action.
 - Model discovery failure (bad base URL / key).
 - STT failures (Deepgram unreachable, quota).
-- Vision low-confidence transcript (with "review" action).
+- Terminal Vision failure; missing anchors, low confidence, slow replies and intermediate retries are log-only.
 - Question/scheme alignment drift (yellow flag).
 - Schema parse errors (invalid YAML).
 - **Pi Durable Task settled as error after a crash** (with "inspect log" action).
@@ -1868,6 +1894,12 @@ In 4a Settings and schema errors use the existing notification/log path. Session
 **Provider choice is fully user-configurable.** There is no default provider or model. API-compatible endpoints remain user-configurable; the approved optional ChatGPT plan kind must instead restrict tokens to OpenAI’s documented endpoints. Provider configuration is a Settings concern,
 not part of the file explorer. Subjects and sessions are local folders and do not require a provider
 to create or edit.
+
+**v5.65 catalog and stream:** Pi's bundled chat catalog is a lazy main-only static metadata source. Keep account-visible slugs/order/display names authoritative; enrich exact OpenAI Responses chat matches, never add Pi-only plan slugs. Catalog suggestions for custom providers are explicit manual candidates, not endpoint capability proof. Only safe metadata crosses IPC. Keep unknown diagram-grade capability blocked for plan routes. Reject incompatible explicit thinking settings before dispatch. Responses accepts successful completion only, separates final-answer text from commentary, and records only bounded allowlisted stage/reason diagnostics. No implicit network on browsing.
+
+**v5.67 Pi-native providers:** One native connection per upstream ID per profile; stable app connection IDs remain independent of upstream IDs and custom endpoints. Preserve untagged legacy reads and all existing routing and identities. Audit every pinned factory by auth method, trusted origin, catalog and supported role; listed is not connected, and static metadata is not account entitlement. Only explicitly audited modes may connect or dispatch; unsupported modes must have a reason. Main owns provider construction without network or credential resolution, strictly protected async credential storage, serialized refresh/logout, cancellation and generation checks. No CLI store, ambient identity, environment fallback, key commands, arbitrary endpoint or redirect. Idle status is local and non-refreshing. Prompt responses and browser actions require the owning trusted window and current interaction; no secrets or raw SDK events cross IPC. Route only the selected native provider/model; no fallback or hidden retries. Existing Plan identity and admission rules remain intact, and diagram evidence gates remain unchanged. Local logout does not claim remote revocation. Rollback disables native admission without deleting credentials or changing assignments.
+
+**Implemented first slice:** 43 pinned factories, nine upstream OAuth capabilities, zero enabled native OAuth flows. Only explicit OpenRouter API-key setup and text Formatter dispatch are enabled. The fixed account catalog endpoint admits only exact pinned text chat models; explicit refresh, in-memory 15-minute expiry and no static fallback. Native Vision/repair/Grader and remaining key/cloud modes are blocked until verified. Disconnected assignments remain visible.
 
 **Settings navigation:** Settings has a persistent top navigation with Appearance, Providers, and
 Models. Team is not part of Phase 1. Navigating between these tabs must not remove the navigation bar.
@@ -1892,6 +1924,8 @@ For the subsequent local desktop implementation:
 - Disconnect preserves the installation `ext_agent_host_id` and saved exam work, but removes account-bound registration metadata (including pending/verified `client_id`), tokens, identity hints and the account catalog. Attempt documented session revocation when a renewable session exists; local disconnection does not depend on remote success, and unconfirmed revocation is surfaced. This is distinct from removing the registered app in ChatGPT Settings. Later connection requires fresh registration. Old routes remain visibly disconnected; no silent reassignment. This differs from reauthorizing an existing registration.
 - Use the selected account’s plan catalog. OpenAI’s [models-and-inference contract](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference) documents `models[]`, `visibility`, `display_name` and `slug`, **not** an explicit image capability such as `input_modalities`. Do not assume a real response lacks other fields, or infer image support from the slug. Diagram-backed Grader stays blocked on this provider until a trusted capability source exists; if the contract later specifies a modality field, explicitly validate and parse it. Text-only grading and existing Vision unknown-capability policy are distinct.
 - Plan inference uses only public Responses with `store: false`, `stream: true`, and terminal `response.completed` before host validation. Resolve role options before dispatch. The [preview limitations](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations) exclude both `temperature` and `max_output_tokens`; reject either explicitly configured option (including one inherited from global settings) before dispatch, omit both when unset, and retain local response-size bounds. Plan failures do not trigger an API-key fallback. Preserve role prompts, diagram requirements and existing recovery/dispatch boundaries.
+
+**Provider setup screen (v5.58):** The Providers panel has a deliberate-click add menu for ChatGPT or Custom Provider. Custom providers open in a modal for adding/editing; Deepgram occupies the adjacent panel. ChatGPT Plan opens in the same native modal style, with concise status, sign-in, reconnect/cancel, explicit refresh and disconnect actions (no enable switch). Connected registrations appear as clickable provider rows; model assignment controls dispatch. Remove Manage Usage from the UI, retain essential error and capability notices and never connect or discover on opening Settings. Model selectors commit only on a separate deliberate activation, not release of the opening press.
 
 **API-compatible provider setup screen:**
 - **Base URL** (OpenAI-compatible endpoint; e.g., `https://api.openai.com/v1`, `https://openrouter.ai/api/v1`, local `http://localhost:11434/v1`, custom corporate endpoint).
@@ -1978,6 +2012,7 @@ local UI preferences and do not affect grading or schema behavior.
 3. **Schema rules live in schema `.md` files only.** Never hardcode section names, length policies, language policies, or "SPM" behaviour in code.
 4. **Code that reads schemas is a generic interpreter.** It does not know what a "Bahagian" is — it only knows that a schema may define sections with policies.
 5. **Pin Pi Durable exactly.** The package is experimental and its API can change without notice between releases. Upgrade only after rehearsing storage recovery.
+   For v5.65 rehearse 1.5.2 → 1.8.0 on copies, including recovery, backup and old-version restore; never use the owner's only copy or treat downgrade of migrated data as rollback.
 6. **Load Pi Durable dynamically in the Electron main process, from exactly one module.** Measured cause of the original failure: CommonJS cannot reach `chord` subpath exports (`ERR_PACKAGE_PATH_NOT_EXPORTED`); static ESM import does work (§4A.5). The dynamic boundary is kept as the single seam for the pinned-version check and the upgrade rehearsal.
 7. **PDF viewer is virtualized.** IntersectionObserver, prefetch margin, canvas release, render-job cancellation. Test with 40-page paper.
 8. **Two PDF viewers are independent.** Do not share state.
@@ -1990,7 +2025,7 @@ local UI preferences and do not affect grading or schema behavior.
 15. **One grader, no cross-check.** Grading is performed by the grader role alone. Do not add a second model that audits, re-grades, or vetoes a grade, and do not hardcode a provider-family rule for one. The controls that replace it are deterministic: schema-driven rules, the grader's own structured evidence output, and host validation of that output before it is committed or shown.
 16. **Keep the Electron boundary intact.** `sandbox: true`, `contextIsolation: true`, `nodeIntegration: false`. Filesystem paths and secrets never reach the renderer or `agent-log.jsonl`. Use validated IDs and the fixed-slot PDF protocol; redact at write time.
 17. **Do not infer exactly-once external effects from Pi Durable's durability guarantee.** Use idempotency keys where a write must not duplicate.
-18. **Verify a primitive exists before building on it.** The approved grading primitive is structured chat completion in `pi-ai@1.5.2` (§4A.3); neither verified Pi voice extension offers a standalone streaming API (§4A.3b–c). Confirm the package, its version, and its API — and pin it — before writing code that depends on it. Never stub a primitive to make a phase look complete.
+18. **Verify a primitive exists before building on it.** The approved grading primitive is structured chat completion in `pi-ai@1.8.0` (original 1.5.2 verification in §4A.3); neither verified Pi voice extension offers a standalone streaming API (§4A.3b–c). Confirm the package, its version, and its API — and pin it — before writing code that depends on it. Never stub a primitive to make a phase look complete.
 19. **Record spec/package conflicts in §4A, not in chat.** If measurement contradicts the spec, amend the spec first, then build. [Phase 2 validation](docs/phase2.md#pdf-viewer-regression-baseline) links the original evidence.
 20. **The workspace shell is a file explorer.** Do not put Providers or other settings sections in the explorer navigation. Put them behind the sidebar gear icon.
 21. **Subjects are local folders.** Subject and session CRUD must not be blocked by missing providers. Providers are required only when a model-backed task is invoked.

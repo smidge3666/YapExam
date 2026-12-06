@@ -12,7 +12,7 @@ import {
   validateAgentLogRequest,
 } from "./session-log.js";
 import { SessionAnalysisService } from "./session-analysis.js";
-import { registerAnalysisIpc } from "./analysis-ipc.js";
+import { recordAnalysisPageEvent, registerAnalysisIpc } from "./analysis-ipc.js";
 import type { AgentLogPage } from "@shared/analysis.js";
 import { sessionDir } from "../paths.js";
 import { trackTempDir } from "../test-support/temp-dirs.js";
@@ -356,6 +356,52 @@ async function allPages(handle: Awaited<ReturnType<typeof openSessionLog>>, limi
   throw Error("pagination did not progress");
 }
 describe("5c strict write/read projection", () => {
+  it("logs warnings and intermediate retries without toasts; only terminal page failures notify", async () => {
+    const paths = await freshPaths(), handle = await openSessionLog(paths,SUBJECT,SESSION_A);
+    const notify = vi.fn();
+    const common = { runId:"run", pageKey:"q:02", attempt:1 };
+    try {
+      for (const event of ["analysis.page.zero_anchor", "analysis.page.low_confidence", "analysis.model.slow"] as const)
+        recordAnalysisPageEvent({notify}, SUBJECT, SESSION_A, { ...common, event });
+      recordAnalysisPageEvent({notify}, SUBJECT, SESSION_A, { ...common, event:"analysis.task.retry", code:"timeout" });
+      recordAnalysisPageEvent({notify}, SUBJECT, SESSION_A, { ...common, event:"analysis.task.commit", status:"committed" });
+      expect(notify).not.toHaveBeenCalled();
+      recordAnalysisPageEvent({notify}, SUBJECT, SESSION_A, { ...common, event:"analysis.task.commit", status:"failed", code:"timeout" });
+      expect(notify).toHaveBeenCalledExactlyOnceWith("Page analysis failed","q:02: timeout","error");
+      recordAnalysisPageEvent({notify}, SUBJECT, SESSION_A, { ...common, event:"analysis.task.commit", status:"failed", code:"page_failed", validationCheck:"encode_format" });
+      expect(notify).toHaveBeenLastCalledWith("Page analysis failed","q:02: The requested image format could not be encoded.","error");
+      const rows = (await allPages(handle)).slice(1);
+      expect(rows.map(r => [r.scope,r.status])).toEqual([
+        ["analysis.page.zero_anchor","warning"],["analysis.page.low_confidence","warning"],
+        ["analysis.model.slow","warning"],["analysis.task.retry","retrying"],
+        ["analysis.task.commit","committed"],["analysis.task.commit","failed"],["analysis.task.commit","failed"],
+      ]);
+    } finally { await handle.close(); }
+  });
+  it("reads a bounded newest-first safe tail without changing chronological detail", async () => {
+    const paths = await freshPaths(), handle = await openSessionLog(paths,SUBJECT,SESSION_A);
+    try {
+      await handle.flush();
+      await appendFile(handle.path, legacy("analysis.task.start",{pageKey:"q:01"}) +
+        "x".repeat(800_000)+"\n" +
+        legacy("analysis.page.zero_anchor",{pageKey:"s:42",answer:marker}) +
+        legacy("analysis.task.retry",{pageKey:"q:43",code:"timeout"},{message:marker}) +
+        legacy("analysis.task.start",{pageKey:"q:98"},{sid:SESSION_B}) +
+        legacy("analysis.task.start",{pageKey:"q:97"},{message:"x".repeat(17_000)}) +
+        "{malformed}\n" +
+        legacy("analysis.task.commit",{pageKey:"q:44",code:"timeout"}) +
+        legacy("analysis.task.start",{pageKey:"q:99"}).trimEnd());
+      const recent = await handle.read(undefined,5,true);
+      expect(recent.nextCursor).toBeNull();
+      expect(recent.rows.map(r=>[r.context.pageKey,r.status])).toEqual([
+        ["q:44","failed"],["q:43","retrying"],["s:42","warning"]
+      ]);
+      expect(JSON.stringify(recent)).not.toContain(marker);
+      expect((await handle.read(undefined,2,true)).rows).toEqual(recent.rows.slice(0,2));
+      expect((await handle.read(undefined,2)).rows.map(r=>r.context.pageKey)).toEqual([undefined,"q:01"]);
+      expect((await allPages(handle,100)).map(r=>r.context.pageKey)).toEqual([undefined,"q:01","s:42","q:43","q:44"]);
+    } finally { await handle.close(); }
+  });
   it("preserves a zero-image local commit through write, read and JSON export without fabricated model metadata", async () => {
     const paths = await freshPaths(), handle = await openSessionLog(paths, SUBJECT, SESSION_A);
     const destination = join(await trackTempDir("spm-blank-log-export-"), "agent-log.json");
@@ -491,6 +537,9 @@ describe("5c strict write/read projection", () => {
       expect(()=>validateAgentLogRequest({...identity,path:"/private"})).toThrow();
       expect(()=>validateAgentLogRequest({...identity,subjectId:"../x"})).toThrow();
       expect(validateAgentLogRequest({...identity,limit:1,cursor:first.nextCursor})).toMatchObject(identity);
+      expect(validateAgentLogRequest({...identity,limit:5,recent:true})).toEqual({...identity,limit:5,recent:true});
+      for (const bad of [false,null,"true",1]) expect(()=>validateAgentLogRequest({...identity,recent:bad})).toThrow();
+      expect(()=>validateAgentLogRequest({...identity,recent:true,cursor:first.nextCursor})).toThrow();
     } finally { await Promise.all([a.close(),b.close()]); }
   });
 });
@@ -520,6 +569,9 @@ describe("5c registered IPC, foreground selection and lifecycle", () => {
       const a = await read(identity);
       expect(a.rows.map(r=>r.context.pageKey)).toContain("q:11");
       expect(a.rows.map(r=>r.context.pageKey)).not.toContain("q:22");
+      expect((await read({...identity,recent:true,limit:1})).rows.map(r=>r.context.pageKey)).toEqual(["q:11"]);
+      await expect(read({...b,recent:true})).rejects.toMatchObject({code:"E_INVALID"});
+      await expect(read({...identity,recent:true},window(8))).rejects.toMatchObject({code:"E_INVALID"});
       await expect(read(b)).rejects.toMatchObject({code:"E_INVALID"});
       await expect(read(identity,window(8))).rejects.toMatchObject({code:"E_INVALID"});
       await expect(read(identity,null)).rejects.toMatchObject({code:"E_INVALID"});

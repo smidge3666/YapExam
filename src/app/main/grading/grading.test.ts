@@ -10,7 +10,8 @@ import { AnswerDoc, answerKey } from "../voice/answer-docs.js";
 import { pageDocKey } from "../analysis/run-manifest.js";
 import { sessionDir } from "../paths.js";
 import { sha256File } from "../fs.js";
-import { initialPage } from "../analysis/page-task.js";
+import { AnalyzePageTask, initialPage } from "../analysis/page-task.js";
+import { saveScheme } from "../analysis/manual-scheme.js";
 import { visionPage } from "../test-support/vision-page.js";
 import { GradeDoc, gradeKey, linksFor } from "./grade-task.js";
 import type { VoiceHost } from "../voice/answer-service.js";
@@ -391,6 +392,30 @@ describe("5a single call on a loopback provider", () => {
     last.figures = [];
     expect(() => linksFor(u, pages)).toThrow(E.GRADE_IMAGE);
   });
+  it("allows a figure-free continuation with no additional question text without weakening figure validation", () => {
+    const pages = [1, 2].map(pageNumber => {
+      const pageKey = `q:0${pageNumber}`;
+      return { ...initialPage({ slot: "question", runId: "run", pageNumber, pageKey }, 1),
+        ...visionPage("question", { questionText: pageNumber === 1 ? "Explain." : null,
+          isContinuation: pageNumber === 2, figureRefs: [] }), status: "committed" as const };
+    });
+    const u = unit({ fragments: pages.map(p => ({ pageKey: p.pageKey, box: p.units[0]!.box! })) });
+    const last = pages[1]!;
+    expect(linksFor(u, pages)).toEqual([]);
+    last.figures = [{ id: "shared", sharedAcrossUnits: true, box: [0, 0, 1, 1], caption: null }];
+    expect(linksFor(u, pages)).toEqual([]);
+    last.units[0]!.figureRefs = ["shared"];
+    expect(() => linksFor(u, pages)).toThrow(E.GRADE_IMAGE);
+    last.units[0]!.questionText = "Refer to the diagram.";
+    expect(linksFor(u, pages)).toEqual([{ pageKey: "q:02", figureId: "shared", box: [0, 0, 1, 1] }]);
+    last.units[0]!.figureRefs = [];
+    last.units[0]!.questionText = null;
+    last.units[0]!.isContinuation = false;
+    expect(() => linksFor(u, pages)).toThrow(E.GRADE_IMAGE);
+    last.units[0]!.isContinuation = true;
+    last.units[0]!.unitId = "2(a)";
+    expect(() => linksFor(u, pages)).toThrow(E.GRADE_IMAGE);
+  });
   it("attaches the original linked bitmap to the single call, or sends nothing", async () => {
     const f = await setup();
     const u = unit({ questionText: 'Explain <figure id="f1"/>', fragments: [{ pageKey: "question:1", box: [0, 0, 1, 1] }] });
@@ -608,7 +633,7 @@ describe("5b pinned SQLite grading lifecycle", () => {
     expect(await f.grading().state(ids.runId)).toEqual(before);
     expect(f.requests).toHaveLength(3);
   });
-  it.each(["running", "stopping", "stopped"] as const)("blocks Grade and Retry when the analysis is %s", async status => {
+  it.each(["running", "stopping"] as const)("blocks Grade and Retry when the analysis is %s", async status => {
     const f = await durableSetup();
     await f.harness.commit(async tx => { (await tx.doc(AnalysisManifestDoc)).status = status; }, ctx);
     await expect(f.grading().start(ids.runId)).rejects.toBeDefined();
@@ -616,6 +641,83 @@ describe("5b pinned SQLite grading lifecycle", () => {
     expect(f.requests).toHaveLength(0);
     expect((await f.harness.inspect(ctx)).scheduling).toBe("paused");
     expect((await f.harness.inspect(ctx)).tasks).toHaveLength(0);
+  });
+  it("grades saved answers on a stopped run when both selected slots are fully committed", async () => {
+    const f = await durableSetup();
+    await f.harness.commit(async tx => { (await tx.doc(AnalysisManifestDoc)).status = "stopped"; }, ctx);
+    expect((await f.grading().start(ids.runId)).rows.map(r => r.state)).toEqual(["committed", "committed"]);
+    expect(f.requests).toHaveLength(2);
+  });
+  it("grades only the family closed by a later distinct root, and drops stale grades when the evidence changes", async () => {
+    const f = await durableSetup();
+    await f.harness.commit(async tx => {
+      const manifest = await tx.doc(AnalysisManifestDoc);
+      manifest.status = "stopped";
+      manifest.pageKeys = ["q:01", "q:02", "s:01", "s:02"];
+      for (const key of ["q:01", "s:01"]) {
+        const page = await tx.doc(PageAnalysisDoc, pageDocKey(ids.runId,key), key);
+        page.units.push({ ...page.units[0]!, unitId: "2(a)" });
+      }
+      const address = { runId: ids.runId, unitId: "2(a)" };
+      (await tx.doc(AnswerDoc, answerKey(address), address)).current = { ...answer(), ...address };
+    }, ctx);
+    expect((await f.grading().state(ids.runId)).rows.map(r => [r.unitId,r.code])).toEqual([
+      ["1(a)",null], ["1(b)",null], ["2(a)",E.GRADE_UNCONFIRMED]
+    ]);
+    const marked = await f.grading().start(ids.runId);
+    expect(marked.rows.map(r => [r.unitId,r.state])).toEqual([
+      ["1(a)","committed"], ["1(b)","committed"], ["2(a)","ungraded"]
+    ]);
+    expect(f.requests).toHaveLength(2);
+    await f.grading().start(ids.runId, "2(a)");
+    expect(f.requests).toHaveLength(2);
+    await f.harness.commit(async tx => {
+      const q = await tx.doc(PageAnalysisDoc,pageDocKey(ids.runId,"q:01"),"q:01");
+      q.units[0]!.questionText = "Explain the changed question.";
+    }, ctx);
+    expect((await f.grading().state(ids.runId)).rows.map(r => r.state)).toEqual(["ungraded","committed","ungraded"]);
+    expect(f.requests).toHaveLength(2);
+  });
+  it.each([false,true])("requires contiguous closure in each slot; manual correction=%s", async manual => {
+    const f = await durableSetup();
+    await f.harness.commit(async tx => {
+      const m = await tx.doc(AnalysisManifestDoc);
+      m.status = "stopped";
+      m.pageKeys = ["q:01","q:02","s:01","s:02","s:03","s:04"];
+      const q = await tx.doc(PageAnalysisDoc,pageDocKey(ids.runId,"q:01"),"q:01");
+      q.units.push({ ...q.units[0]!, unitId: "2(a)" });
+      const s = await tx.doc(PageAnalysisDoc,pageDocKey(ids.runId,"s:01"),"s:01");
+      const later = await tx.doc(PageAnalysisDoc,pageDocKey(ids.runId,"s:03"),"s:03");
+      Object.assign(later, { ...s, pageKey: "s:03", pageNumber: 3, units: [{ ...s.units[0]!, unitId:"2(a)" }] });
+      if (manual) await saveScheme(tx, m, "1(a)", { criteria: unit().criteria, scoringRule:"sum_all",selectionInstruction:null,schemeMaxMarks:1 }, [{pageNumber:1,box:[0,0,1,1]}]);
+    }, ctx);
+    const result = await f.grading().start(ids.runId);
+    expect(result.rows.map(r => [r.unitId,r.state,r.code])).toEqual([
+      ["1(a)", manual ? "committed" : "ungraded", manual ? null : E.GRADE_UNCONFIRMED],
+      ["1(b)","ungraded", E.GRADE_UNCONFIRMED],
+    ]);
+    expect(f.requests).toHaveLength(manual ? 1 : 0);
+    // A correction cannot compensate for an unclosed question family.
+    await f.harness.commit(async tx => {
+      const q = await tx.doc(PageAnalysisDoc,pageDocKey(ids.runId,"q:01"),"q:01");
+      q.units.pop();
+    }, ctx);
+    expect((await f.grading().state(ids.runId)).rows.every(r => r.code === E.GRADE_UNCONFIRMED && !r.grade)).toBe(true);
+  });
+  it("blocks stopped-run grading while a recoverable Vision task is pending", async () => {
+    const f = await durableSetup();
+    const conversationId = await f.service().conversationIdForTest(ids.subjectId,ids.sessionId);
+    await f.harness.commit(async tx => {
+      const m = await tx.doc(AnalysisManifestDoc);
+      m.status = "stopped";
+      m.pageKeys = ["q:01","q:02","s:01"];
+      await tx.createTask(AnalyzePageTask, { runId:ids.runId,pageKey:"q:02",slot:"question",pageNumber:2 },
+        { ownership:{kind:"conversation"}, conversationId });
+    }, ctx);
+    await expect(f.grading().state(ids.runId)).rejects.toMatchObject({code:E.GRADE_BUSY});
+    await expect(f.grading().start(ids.runId)).rejects.toMatchObject({code:E.GRADE_BUSY});
+    expect(f.requests).toHaveLength(0);
+    expect((await f.harness.inspect(ctx)).scheduling).toBe("paused");
   });
   it("joins duplicate Grade, commits each unit once, reopens paused and skips committed grades", async () => {
     const f = await durableSetup();
@@ -855,7 +957,7 @@ async function crashChildCode() {
       DatabaseSync.prototype.exec = function (sql) {
         if (sql.trim().toUpperCase() === "COMMIT" && this.location() === dbPath) {
           const row = this.prepare(\`SELECT r.content FROM document_revisions r JOIN documents d ON d.id=r.document_id
-            WHERE d.kind='"spm.grading.grade"' ORDER BY r.seq DESC LIMIT 1\`).get();
+            WHERE d.kind='spm.grading.grade' ORDER BY r.seq DESC LIMIT 1\`).get();
           const cell = JSON.parse(row?.content ?? "null");
           if (cell?.state === "committed" && cell.unitId === "1(a)") {
             exec.call(this, sql);
@@ -890,7 +992,7 @@ function readGradeCells(dir: string) {
   const db = new DatabaseSync(join(dir, "analysis-v5.sqlite"), { readOnly: true });
   try {
     return db.prepare(`SELECT r.content FROM document_revisions r JOIN documents d ON d.id=r.document_id
-      WHERE d.kind='"spm.grading.grade"' ORDER BY r.seq DESC`).all().map(row => JSON.parse(String(row.content)));
+      WHERE d.kind='spm.grading.grade' ORDER BY r.seq DESC`).all().map(row => JSON.parse(String(row.content)));
   } finally { db.close(); }
 }
 async function startCrashChild(f: Awaited<ReturnType<typeof durableSetup>>, cut: "mid" | "post") {

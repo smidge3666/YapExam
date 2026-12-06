@@ -1,0 +1,95 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+import type { DiscoveredModel, PiNativeFactory, PiNativeProviderSummary, PiNativeStatus, RoleRoutingTable, Subject } from "@shared/types.js";
+import { NativeConnectionControls, NativeInventoryRows, NativePrompt, nativeRoleAllowed } from "./PiNativeSettings.js";
+import { ModelSelection } from "./App.js";
+
+const model: DiscoveredModel = { id: "exact/native-slug", displayName: "Native model", ownedBy: null, contextLength: null, inputModalities: ["text"], reportedThinkingLevelMap: null };
+const factory: PiNativeFactory = { id: "openrouter", label: "OpenRouter", oauth: true, apiKey: true, oauthAvailable: false, apiKeyAvailable: true, available: true, reason: "", roles: ["formatter"] };
+const blocked: PiNativeFactory = { ...factory, id: "blocked", label: "Blocked provider", available: false, apiKeyAvailable: false, reason: "Client identity not approved", roles: [] };
+const provider: PiNativeProviderSummary = { id: "local-native", kind: "pi-native", upstreamId: factory.id, connectionState: "connected", label: factory.label, models: [model], modelConfigs: [], createdAt: "", updatedAt: "", lastDiscovery: null };
+const control = (selected: PiNativeFactory, state: PiNativeStatus["state"], prompt: PiNativeStatus["prompt"] = null) => renderToStaticMarkup(createElement(NativeConnectionControls, {
+  factory: selected, status: { state, prompt, providerId: state === "disconnected" ? null : provider.id }, busy: null, error: "", providers: [provider], language: "en", onAction: vi.fn(),
+}));
+
+describe("native provider inventory and connection controls", () => {
+  it("lists audited availability separately from upstream authentication support", () => {
+    const html = renderToStaticMarkup(createElement(NativeInventoryRows, { inventory: [factory, blocked], providers: [], language: "en", onSelect: vi.fn() }));
+    expect(html).toContain("OpenRouter");
+    expect(html).toContain("OAuth (Unavailable) / API key (Connection available)");
+    expect(html).toContain("Blocked provider");
+    expect(html).toContain("Client identity not approved");
+    expect(html).toContain("Unavailable");
+    expect(html).not.toContain("Sign in</button>");
+  });
+
+  it("only offers an explicit write-only key for the enabled method and never a blocked OAuth button", () => {
+    const html = control(factory, "disconnected");
+    expect(html).toContain('type="password"');
+    expect(html).toContain('autoComplete="new-password"');
+    expect(html).toContain("Save API key");
+    expect(html).not.toContain("Sign in</button>");
+    expect(html).not.toContain("Refresh models");
+    expect(html).not.toContain("Native model");
+    const noAuth = control(blocked, "disconnected");
+    expect(noAuth).toContain("Client identity not approved");
+    expect(noAuth).not.toContain("<input");
+    expect(noAuth).not.toContain("Sign in</button>");
+    expect(noAuth).not.toContain("Save API key");
+    const connected = control(factory, "connected");
+    expect(connected).toContain("Refresh models");
+    expect(connected).toContain("Disconnect");
+    expect(connected).toContain("does not revoke access at the provider");
+    expect(connected).toContain("Catalog models");
+    expect(connected).toContain("Native model");
+  });
+
+  it("provides explicit cancel and browser action on safe device prompts, never a URL or clipboard action", () => {
+    const html = control(factory, "connecting", { id: "interaction-1", kind: "device", message: "Confirm your device", userCode: "ABCD-EFGH" });
+    expect(html).toContain("Cancel</button>");
+    expect(html).toContain("Open browser</button>");
+    expect(html).toContain("ABCD-EFGH");
+    expect(html).not.toContain("https://");
+    expect(html).not.toContain("href=");
+    expect(html).not.toContain("Save API key");
+  });
+
+  it("supports manual completion alongside browser opening and select responses without exposing raw events", () => {
+    const render = (prompt: NonNullable<PiNativeStatus["prompt"]>) => renderToStaticMarkup(createElement(NativePrompt, { prompt, busy: false, language: "en", onAction: vi.fn() }));
+    const manual = render({ id: "manual", kind: "manual", message: "Finish authorization", canOpenBrowser: true });
+    expect(manual).toContain("Open browser");
+    expect(manual).toContain('type="password"');
+    expect(manual).toContain('disabled="">Continue</button>');
+    const select = render({ id: "choose", kind: "select", message: "Choose", options: [{ id: "option", label: "Account choice" }] });
+    expect(select).toContain('<option value="option">Account choice</option>');
+    expect(select).not.toContain("Open browser");
+    expect(select).not.toContain('type="password"');
+  });
+});
+
+describe("native model routing choices", () => {
+  const config = { model: { providerId: provider.id, modelId: model.id }, thinking: { kind: "preset" as const, level: "off" as const }, temperature: null, maxOutputTokens: null };
+  const routing: RoleRoutingTable = { formatter: config, vision: config, grader: config };
+  const subject: Subject = { id: "chem", name: "Chemistry", createdAt: "", sessionCount: 0, settings: { medium: "BM", schemaId: null, roleOverrides: {}, customModels: [{ ...config.model, thinkingLevel: "off" }] } };
+  const render = (factories: readonly PiNativeFactory[], p = provider, routes = routing) => renderToStaticMarkup(createElement(ModelSelection, { providers: [p], subjects: [subject], roleRouting: routes, nativeFactories: factories, onRoleRouting: vi.fn(), onSubjects: async () => {} }));
+
+  it("permits only the explicitly audited formatter role, including subject selections", () => {
+    expect(nativeRoleAllowed(provider, [factory], "formatter")).toBe(true);
+    expect(nativeRoleAllowed(provider, [factory], "vision")).toBe(false);
+    const html = render([factory]);
+    expect(html.match(/data-value="local-native:exact\/native-slug" aria-selected="true" disabled=""/g)).toHaveLength(2);
+    expect(html.match(/data-value="local-native:exact\/native-slug" aria-selected="true">/g)).toHaveLength(1);
+    expect(html.match(/role="option"[^>]*>Chemistry \/ OpenRouter \/ exact\/native-slug<\/button>/g)).toHaveLength(1);
+    expect(html).toContain("Unavailable — provider or role not enabled");
+    expect(html).toMatch(/<option value="max" disabled="">max<\/option>/);
+  });
+
+  it("fails closed for absent inventory, disabled factory, disconnected or stale catalog while retaining selected labels", () => {
+    for (const html of [render([]), render([{ ...factory, available: false }]), render([factory], { ...provider, connectionState: "reconnect-required" }), render([factory], { ...provider, models: [] })]) {
+      expect(html.match(/data-value="local-native:exact\/native-slug" aria-selected="true" disabled=""/g)).toHaveLength(3);
+      expect(html).toContain("Unavailable");
+    }
+    expect(render([], provider, {}).match(/role="option"[^>]+data-value="local-native:exact\/native-slug"/g)).toBeNull();
+  });
+});

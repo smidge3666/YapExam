@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_OVERLAY_PALETTE, OVERLAY_STATES, isOverlayHex, overlayBadgeInk,
-  overlayPaletteVariables, resolveOverlayPalette } from "./overlay-palette.js";
+  overlayPaletteVariables, resolveOverlayPalette, sharedOverlayOpacity, changeSharedOverlayOpacity, resetOverlayColors } from "./overlay-palette.js";
 
 describe("question box appearance", () => {
   it("preserves the default palette for absent, corrupt or incomplete settings", () => {
@@ -41,5 +41,16 @@ describe("question box appearance", () => {
     expect(overlayBadgeInk("#121233")).toBe("#ffffff");
     expect(overlayBadgeInk("#fef08a")).toBe("#000000");
     expect(overlayPaletteVariables(resolveOverlayPalette({ full: { fill: "#121233", fillOpacity: 0 } }))["--grade-full-badge-ink"]).toBe("#ffffff");
+  });
+  it("preserves divergent legacy opacity until each shared setting changes", () => {
+    const old = resolveOverlayPalette({ full: { border: "#112233", borderOpacity: 40, fillOpacity: 25 } });
+    expect(sharedOverlayOpacity(old, "borderOpacity")).toBeNull();
+    expect(sharedOverlayOpacity(old, "fillOpacity")).toBeNull();
+    const changed = changeSharedOverlayOpacity(old, "borderOpacity", 60);
+    expect(sharedOverlayOpacity(changed, "borderOpacity")).toBe(60);
+    for (const kind of OVERLAY_STATES) expect(changed[kind]).toEqual({ ...old[kind], borderOpacity: 60 });
+    const both = changeSharedOverlayOpacity(changed, "fillOpacity", 45);
+    expect(sharedOverlayOpacity(both, "fillOpacity")).toBe(45);
+    expect(resetOverlayColors(both, "full")).toEqual({ ...both, full: { ...DEFAULT_OVERLAY_PALETTE.full, borderOpacity: 60, fillOpacity: 45 } });
   });
 });

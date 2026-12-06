@@ -124,8 +124,7 @@ async function main(userData, launch, stop, loop) {
     return result.value;
   };
   const key = (type, code, num) => page.send("Input.dispatchKeyEvent", { type, key: code === "Space" ? " " : code, code, windowsVirtualKeyCode: num });
-  const revealTools = () => evaluate(`(() => { const b = document.querySelector('.answer-more'); if (b && !b.hidden && b.getAttribute('aria-expanded') !== 'true') b.click(); })()`);
-  const focusMic = async () => { await revealTools(); await evaluate(`document.querySelector('.hold-to-talk').focus()`); };
+  const focusMic = () => evaluate(`document.querySelector('.hold-to-talk').focus()`);
   const readSaved = async (text) => {
     await poll(`document.querySelector('.pdf-overlay-saved-control:not([hidden])')`, 'saved answer control');
     await poll(`(() => { const b = document.querySelector('.pdf-overlay-saved-control:not([hidden])'); if (!b) return false;
@@ -136,7 +135,7 @@ async function main(userData, launch, stop, loop) {
     await evaluate(`document.querySelector('.pdf-overlay-saved-control[aria-expanded=true]')?.click()`);
     return result;
   };
-  const click = async (selector, text) => { if (text === "Normalize") await revealTools(); return eventually(() => evaluate(`(() => {
+  const click = async (selector, text) => { return eventually(() => evaluate(`(() => {
     const button = [...document.querySelectorAll(${JSON.stringify(selector)})].find(el => (el.getAttribute('aria-label') || el.textContent.trim()) === ${JSON.stringify(text)});
     if (!button || button.disabled) return false;
     button.click(); return true;

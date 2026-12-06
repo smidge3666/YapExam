@@ -11,6 +11,8 @@
 export const STORAGE_KEYS = {
   /** Appearance tokens (JSON object). */
   theme: "yapexam-theme",
+  /** Locally saved custom theme presets (JSON array). */
+  themePresets: "yapexam-theme-presets",
   /** Independent question-box appearance (JSON). */
   overlayPalette: "yapexam-overlay-palette",
   /** Viewer margin in px (number as string). */

@@ -75,6 +75,7 @@ type AnalysisChannels = Pick<
     | "analysis:start"
     | "analysis:stop"
     | "analysis:retryPage"
+    | "analysis:retryFailed"
     | "analysis:page"
     | "analysis:unit"
     | "analysis:units"
@@ -89,6 +90,35 @@ type AnalysisChannels = Pick<
 
 /** The longest question-unit key a request may name. Generous: a real id is under 10 chars. */
 const MAX_UNIT_ID_CHARS = 64;
+
+/** Intermediate diagnostics are useful in the session log, but only a terminal
+ * failed page merits an intrusive notification. */
+export function recordAnalysisPageEvent(clerk: Clerk, subjectId: string, sessionId: string, event: PageLogEvent): void {
+  if (event.event === "analysis.task.commit" && event.status === "failed") {
+    const reason = event.validationCheck === "encode_format" ? "The requested image format could not be encoded." : event.code ?? "page_failed";
+    clerk.notify("Page analysis failed", `${event.pageKey}: ${reason}`, "error");
+  }
+  // Fixed message, structured fields only: no prompt, image, reply or reasoning.
+  log.info(event.event, event.event, {
+    sessionId,
+    subjectId,
+    runId: event.runId,
+    pageKey: event.pageKey,
+    attempt: event.attempt,
+    ...(event.code === undefined ? {} : { code: event.code }),
+    ...(event.status === undefined ? {} : { status: event.status }),
+    ...(event.usage === undefined ? {} : { usage: event.usage }),
+    ...(event.validationCheck === undefined ? {} : { validationCheck: event.validationCheck }),
+    ...(event.ms === undefined ? {} : { ms: event.ms }),
+    ...(event.model === undefined ? {} : { model: event.model }),
+    ...(event.thinking === undefined ? {} : { thinking: event.thinking }),
+    ...(event.imageBytes === undefined ? {} : { imageBytes: event.imageBytes }),
+    ...(event.imageCount === undefined ? {} : { imageCount: event.imageCount }),
+    ...(event.backoffMs === undefined ? {} : { backoffMs: event.backoffMs }),
+    ...(event.markCount === undefined ? {} : { markCount: event.markCount }),
+    ...(event.anchorCount === undefined ? {} : { anchorCount: event.anchorCount }),
+  });
+}
 
 export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): void {
   const {
@@ -107,6 +137,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
   // Stop may arrive during the asynchronous PDF/schema/fingerprint preflight,
   // before the runner has claimed its run. Carry that latch into the claim.
   const pendingStarts = new Map<string, { stopped: boolean }>();
+  const pendingRetries = new Map<string, { stopped: boolean; departing: boolean }>();
 
   /**
    * Push one page request to the renderer (contract §9.1) and return its `webContents` id.
@@ -217,36 +248,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
         if (!schema.ok || !schema.schema) return "unspecified";
         return resolveSectionTag(heading, schema.schema.sections);
       },
-      logEvent: (event: PageLogEvent) => {
-        if (event.event === "analysis.task.commit" && event.code) {
-          const reason = event.validationCheck === "encode_format" ? "The requested image format could not be encoded." : event.code;
-          clerk.notify("Page analysis failed", `${event.pageKey}: ${reason}`, "error");
-        } else if (event.event === "analysis.page.zero_anchor" || event.event === "analysis.page.low_confidence" || event.event === "analysis.model.slow") {
-          const message = event.event === "analysis.page.zero_anchor" ? "No bold or underlined scoring anchors detected."
-            : event.event === "analysis.page.low_confidence" ? "Low extraction confidence." : "The Vision endpoint is responding slowly.";
-          clerk.notify("Analysis warning", `${event.pageKey}: ${message}`, "warning");
-        }
-        // Fixed message, structured fields only: no prompt, image, reply or reasoning.
-        log.info(event.event, event.event, {
-          sessionId,
-          subjectId,
-          runId: event.runId,
-          pageKey: event.pageKey,
-          attempt: event.attempt,
-          ...(event.code === undefined ? {} : { code: event.code }),
-          ...(event.status === undefined ? {} : { status: event.status }),
-          ...(event.usage === undefined ? {} : { usage: event.usage }),
-          ...(event.validationCheck === undefined ? {} : { validationCheck: event.validationCheck }),
-          ...(event.ms === undefined ? {} : { ms: event.ms }),
-          ...(event.model === undefined ? {} : { model: event.model }),
-          ...(event.thinking === undefined ? {} : { thinking: event.thinking }),
-          ...(event.imageBytes === undefined ? {} : { imageBytes: event.imageBytes }),
-          ...(event.imageCount === undefined ? {} : { imageCount: event.imageCount }),
-          ...(event.backoffMs === undefined ? {} : { backoffMs: event.backoffMs }),
-          ...(event.markCount === undefined ? {} : { markCount: event.markCount }),
-          ...(event.anchorCount === undefined ? {} : { anchorCount: event.anchorCount }),
-        });
-      },
+      logEvent: (event: PageLogEvent) => recordAnalysisPageEvent(clerk, subjectId, sessionId, event),
       // `caller` and `requestBitmap` are supplied by the session service: one live caller
       // per open session, with the key resolved inside its closure, and the broker that
       // pairs a renderer's `analysis:submitBitmap` with the pending page request.
@@ -314,7 +316,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
     }
     const { subjectId, sessionId } = request;
     const key = `${subjectId}/${sessionId}`;
-    if (pendingStarts.has(key)) throw appError(E.INVALID, "Analysis is already starting.");
+    if (pendingStarts.has(key) || pendingRetries.has(key)) throw appError(E.INVALID, "Analysis is already starting or retrying.");
     const pending = { stopped: false };
     pendingStarts.set(key, pending);
     try {
@@ -408,7 +410,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
       manifest.schemeSha256 === schemeSha256 &&
       manifest.pageRanges.question === request.questionPageRange &&
       manifest.pageRanges.scheme === request.schemePageRange &&
-      (manifest.status === "stopped" || manifest.status === "running" || manifest.status === "stopping");
+      (manifest.status === "stopped" || manifest.status === "running" || manifest.status === "stopping" || manifest.status === "complete_with_failures");
 
     // Record the selection the user asked for, so a LATER change is detectable as staleness.
     await sessionService.setPageRanges(subjectId, sessionId, {
@@ -462,33 +464,67 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
   }
 
   handle("analysis:stop", async ({ subjectId, sessionId }) => {
-    const pending = pendingStarts.get(`${subjectId}/${sessionId}`);
+    const key = `${subjectId}/${sessionId}`;
+    const pending = pendingStarts.get(key);
     if (pending) pending.stopped = true;
+    const retry = pendingRetries.get(key);
+    if (retry) retry.stopped = true;
     sessionService.stop(subjectId, sessionId);
     log.info("analysis.run.stop", "Analysis stop requested", { subjectId, sessionId });
     return { stopping: true };
   });
 
-  handle("analysis:retryPage", async ({ subjectId, sessionId, pageKey }) => {
-    // Retry is a WORK path, so it needs a runnable host exactly like start does (round 4,
-    // finding 2). Previously it called the service directly: after a read-only reopen the
-    // session's dependencies deliberately threw for prompt/model resolution, so a repair could
-    // never actually run, and a session that was never opened was not opened at all.
-    const { settled } = await sessionService.withLifecycle(subjectId, sessionId, async () => {
-      const schema = await schemaFor(subjectId);
-      if (!schema.ok) throw appError(E.INVALID, "The active schema could not be read");
-      await openForWork(subjectId, sessionId, schema);
-      const runId = newRunId(Date.now(), () => Math.random().toString(16).slice(2, 10));
-      // The lifecycle lock covers admission but must not wait for the active page;
-      // close needs to be able to signal the runner/broker before waiting for it.
-      const settled = sessionService.retryPage({ subjectId, sessionId, pageKey, runId });
-      // Install a rejection observer before handing this promise out of the queue.
-      void settled.catch(() => undefined);
-      return { settled };
-    });
-    const progress = await settled;
-    return { runId: progress.runId, status: progress.status };
+  handle("analysis:retryPage", request => {
+    if (!request || typeof request.pageKey !== "string" || !/^[qs]:\d{2,}$/.test(request.pageKey)) throw appError(E.INVALID, "Invalid retry page.");
+    return retryAnalysis(request.subjectId, request.sessionId, { pageKey: request.pageKey });
   });
+  handle("analysis:retryFailed", request => {
+    if (!request || typeof request.runId !== "string" || !request.runId.length || request.runId.length > 256) throw appError(E.INVALID, "Invalid retry run.");
+    return retryAnalysis(request.subjectId, request.sessionId, { runId: request.runId });
+  });
+
+  async function retryAnalysis(subjectId: string, sessionId: string, target: { pageKey: string } | { runId: string }): Promise<IpcResponse<"analysis:retryFailed">> {
+    if (!isId(subjectId) || !isId(sessionId)) throw appError(E.INVALID, "Invalid retry session.");
+    const key = `${subjectId}/${sessionId}`;
+    if (pendingStarts.has(key) || pendingRetries.has(key) || sessionService.hasActiveAnalysis(subjectId, sessionId)) throw appError(E.INVALID, "Analysis is already in progress.");
+    const pending = { stopped: false, departing: false };
+    pendingRetries.set(key, pending);
+    let expectedRun = "runId" in target ? target.runId : undefined;
+    const interrupted = new Error("Retry interrupted by session departure.");
+    const checkDeparture = () => { if (pending.departing) throw interrupted; };
+    try {
+      // One lifecycle admission for the entire batch. Its lock is released before
+      // waiting for the run so Stop/Close can signal the actual runner immediately.
+      const { settled } = await sessionService.withLifecycle(subjectId, sessionId, async () => {
+        checkDeparture();
+        if (await resolveVisionModelId(subjectId) === null) throw appError(E.INVALID, "The configured Vision model is unavailable.");
+        checkDeparture();
+        const schema = await schemaFor(subjectId);
+        checkDeparture();
+        if (!schema.ok) throw appError(E.INVALID, "The active schema could not be read");
+        await openForWork(subjectId, sessionId, schema);
+        if ("pageKey" in target) expectedRun = (await sessionService.manifest(subjectId, sessionId))?.runId ?? undefined;
+        checkDeparture();
+        const shared = { subjectId, sessionId, stopRequested: () => pending.stopped };
+        const settled = "pageKey" in target
+          ? sessionService.retryPage({ ...shared, pageKey: target.pageKey, runId: expectedRun ?? newRunId(Date.now(), () => Math.random().toString(16).slice(2, 10)) })
+          : sessionService.retryFailed({ ...shared, runId: target.runId });
+        void settled.catch(() => undefined);
+        return { settled };
+      });
+      const progress = await settled;
+      return { runId: progress.runId, status: progress.status };
+    } catch (error) {
+      // Only a known admission refusal is cancellation. Genuine task/validation
+      // failures must not be concealed by a simultaneous Close.
+      if (pending.departing && expectedRun && (error === interrupted || (error instanceof Error && error.message === "the analysis harness is closing for this session"))) {
+        return { runId: expectedRun, status: "stopped" };
+      }
+      throw error;
+    } finally {
+      pendingRetries.delete(key);
+    }
+  }
 
   handle("analysis:page", async ({ subjectId, sessionId, pageKey }) =>
     sessionService.withLifecycle(subjectId, sessionId, async () => {
@@ -676,7 +712,14 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
   }
 
 
-  handle("analysis:closeHarness", async ({ subjectId, sessionId }) => {
+  handle("analysis:closeHarness", async ({ subjectId, sessionId, checkOnly }) => {
+    const active = sessionService.hasActiveAnalysis(subjectId, sessionId);
+    const key = `${subjectId}/${sessionId}`;
+    if (checkOnly === true) return { closed: false, analysisActive: active || pendingStarts.has(key) || pendingRetries.has(key) };
+    const pending = pendingStarts.get(key);
+    if (pending) pending.stopped = true;
+    const retry = pendingRetries.get(key);
+    if (retry) { retry.stopped = true; retry.departing = true; }
     return sessionService.withDeparture(subjectId, sessionId, async () => {
       await sessionService.close(subjectId, sessionId);
       return { closed: true };

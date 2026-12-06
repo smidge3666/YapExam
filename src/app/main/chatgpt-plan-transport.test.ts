@@ -94,6 +94,95 @@ describe("ChatGPT plan Responses", () => {
     }), { headers: { "content-type": "text/event-stream" } }));
     await expect(callPlanResponses(request(fetch))).resolves.toEqual({ text: "汉字", usage: null });
   });
+  const message = (id: string, texts: string[], phase?: "commentary" | "final_answer", status = "completed") => ({
+    type: "message", role: "assistant", id, phase, status, content: texts.map(text => ({ type: "output_text", text })),
+  });
+  const itemEvent = (kind: "added" | "done", output_index: number, item: object) =>
+    event("response.output_item." + kind, { output_index, item });
+  const indexedDelta = (output_index: number, content_index: number, item_id: string, text: string) =>
+    event("response.output_text.delta", { output_index, content_index, item_id, delta: text });
+  const indexedDone = (output_index: number, content_index: number, item_id: string, text: string) =>
+    event("response.output_text.done", { output_index, content_index, item_id, text });
+  it("accepts queued, reasoning and indexed commentary then final-answer items on fragmented SSE", async () => {
+    const commentary = message("comment", ["Progress"], "commentary");
+    const final = message("answer", ['{"x":', '"汉字"}'], "final_answer");
+    const reasoning = { id: "reason", type: "reasoning", summary: [] };
+    const body = event("response.created") + event("response.queued") + event("response.in_progress") +
+      itemEvent("added", 0, reasoning) + event("response.reasoning_summary_text.delta", { delta: "private" }) +
+      itemEvent("done", 0, reasoning) +
+      itemEvent("added", 1, message("comment", [], "commentary", "in_progress")) +
+      indexedDelta(1, 0, "comment", "Progress") + itemEvent("done", 1, commentary) +
+      itemEvent("added", 2, message("answer", [], "final_answer", "in_progress")) +
+      event("response.content_part.added", { output_index: 2, content_index: 0, item_id: "answer", part: { type: "output_text", text: "" } }) +
+      indexedDelta(2, 1, "answer", '"汉字"}') + indexedDelta(2, 0, "answer", '{"x":') +
+      indexedDone(2, 1, "answer", '"汉字"}') + indexedDone(2, 0, "answer", '{"x":') +
+      event("response.content_part.done", { output_index: 2, content_index: 0, item_id: "answer", part: { type: "output_text", text: '{"x":' } }) +
+      itemEvent("done", 2, final) + complete({ output: [reasoning, commentary, final] });
+    const encoded = new TextEncoder().encode(body);
+    const fetch = fakeFetch(new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (let i = 0; i < encoded.length; i += 7) controller.enqueue(encoded.slice(i, i + 7));
+        controller.close();
+      },
+    }), { headers: { "content-type": "text/event-stream; charset=utf-8" } }));
+    await expect(callPlanResponses(request(fetch))).resolves.toEqual({ text: '{"x":"汉字"}', usage: null });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+  it("accepts final-only output and ordinary unphased replies", async () => {
+    const final = message("answer", ["first ", "second"], "final_answer");
+    const scenarios = [
+      complete({ output: [message("comment", ["progress"], "commentary"), final] }),
+      itemEvent("done", 0, final) + complete(),
+      indexedDone(0, 0, "answer", "first second") + complete(),
+      event("response.queued") + delta("first second") + complete(),
+      complete({ output: [message("ordinary", ["first ", "second"])] }),
+    ];
+    for (const body of scenarios) {
+      const fetch = fakeFetch(stream(body));
+      await expect(callPlanResponses(request(fetch))).resolves.toMatchObject({ text: "first second" });
+      expect(fetch).toHaveBeenCalledTimes(1);
+    }
+  });
+  it.each([
+    [event("response.unknown", { detail: token }) + complete(), "unexpected_event"],
+    [event("response.reasoning_unknown", { detail: token }) + complete(), "unexpected_event"],
+    [delta("{}"), "missing_completion"],
+    [delta("{}") + event("response.incomplete", { response: { status: "incomplete" } }), "terminal_status"],
+    [delta("{}") + event("response.failed", { response: { error: { code: "unknown", message: token } } }), "terminal_status"],
+    [delta("{}") + event("response.refusal.delta", { delta: token }), "refusal"],
+    [indexedDelta(0, 0, "answer", "{}") + complete({ output: [message("answer", ["different"])] }), "final_text_mismatch"],
+    [indexedDelta(0, 0, "answer", "{}") + complete({ output: [message("different", ["{}"])] }), "final_text_mismatch"],
+    [indexedDelta(0, 1, "answer", "{}") + complete({ output: [message("answer", ["{}"])] }), "final_text_mismatch"],
+    [delta("{}") + event("response.output_text.done", { text: "different" }) + complete(), "final_text_mismatch"],
+    [complete({ output: [message("comment", ["{}"], "commentary")] }), "empty_output"],
+    [complete({ output: [message("unknown-phase", ["unphased"]), message("answer", ["{}"], "final_answer")] }), "final_text_mismatch"],
+    [event("response.content_part.added", { output_index: 0, content_index: 1, item_id: "answer", part: { type: "output_text", text: "" } }) +
+      complete({ output: [message("answer", ["{}"])] }), "final_text_mismatch"],
+    [itemEvent("added", 0, { type: "function_call", arguments: token }) + complete(), "unexpected_item"],
+    [complete({ output: [message("answer", ["{}"]), { type: "function_call", arguments: token }] }), "unexpected_item"],
+    [event("response.output_text.delta", { delta: token, output_index: -1, content_index: 0 }), "invalid_event"],
+    [event("response.output_text.delta", { delta: "a".repeat(1025) }) + complete(), "output_limit"],
+    [complete({ output: [message("answer", ["a".repeat(1025)])] }), "output_limit"],
+  ])("reports bounded safe diagnostics and rejects invalid streams (%s)", async (body, reason) => {
+    const fetch = fakeFetch(stream(body));
+    try { await callPlanResponses(request(fetch)); throw new Error("unexpected success"); }
+    catch (error) {
+      expect(error).toMatchObject({ kind: "bad_response", stage: "stream", reason });
+      expect(JSON.stringify(error)).not.toContain(token);
+      expect(String(error)).not.toContain(token);
+    }
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+  it("distinguishes non-SSE content, bad UTF-8, and oversized event frames", async () => {
+    const scenarios = [
+      [Response.json({ private: token }), "content_type"],
+      [new Response(Uint8Array.of(0xff), { headers: { "content-type": "text/event-stream" } }), "invalid_encoding"],
+      [stream(event("response.queued", { private: "x".repeat(2 * 1024 * 1024) })), "output_limit"],
+    ] as const;
+    for (const [response, reason] of scenarios) {
+      await expect(callPlanResponses(request(fakeFetch(response)))).rejects.toMatchObject({ kind: "bad_response", stage: "stream", reason });
+    }
+  });
   it("rejects text over byte limit", async () => {
     const fetch = fakeFetch(stream(delta("汉字") + complete()));
     await expect(callPlanResponses(request(fetch, { maxOutputBytes: 5 }))).rejects.toMatchObject({ kind: "bad_response" });
@@ -116,7 +205,7 @@ describe("ChatGPT plan Responses", () => {
     const fetch = fakeFetch(Response.json({ error: { code, message: token } }, { status, headers: { "retry-after": "3" } }));
     try { await callPlanResponses(request(fetch)); throw new Error("unexpected success"); }
     catch (cause) {
-      expect(cause).toMatchObject({ kind, status, retryAfterMs });
+      expect(cause).toMatchObject({ kind, status, retryAfterMs, stage: "http" });
       expect(String(cause)).not.toContain(token);
       expect(JSON.stringify(cause)).not.toContain(token);
     }

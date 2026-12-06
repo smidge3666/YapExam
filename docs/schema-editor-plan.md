@@ -95,3 +95,19 @@ isolated loopback-only Linux environment. The additional checks exercise
 header spacing, non-floating actions, unboxed settings, language dropdowns,
 dependent normalization choices and cancellation. Manual visual review is
 left to the owner.
+
+## Section settings refinement — 2026-12-05 (spec v5.58)
+
+New schemas start with an empty section list. The structured settings editor
+can add and remove sections, including the final section. Each section has an
+ID and its own optional word-limit hint. For newly defined sections, enter
+the full printed heading as the ID; matching remains case-insensitive,
+whitespace-collapsed and whole-line. Existing explicit `heading_pattern`
+values, including aliases and empty patterns, retain their previous meaning.
+These remain accessible in Edit source; the redundant separate heading-pattern
+control is removed. Field-level explanations are available in English and Malay.
+
+Section edits preserve unrelated source and the Markdown body. Newly added
+sections initially have an empty ID, which must be filled in before saving.
+Unfamiliar YAML that cannot be safely edited still uses the existing source
+editor. Section changes remain part of the same Save/Cancel draft.

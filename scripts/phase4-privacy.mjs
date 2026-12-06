@@ -135,7 +135,8 @@ export async function privacyDiskChecks(ctx) {
     const dir = ctx.dir(ids);
     const db = new DatabaseSync(join(dir, "analysis-v5.sqlite"), { readOnly: true });
     try {
-      const owners = new Set(db.prepare("SELECT id FROM documents WHERE kind=?").all(JSON.stringify("spm.voice.answer")).map(row => row.id));
+      const owners = new Set(db.prepare("SELECT id FROM documents WHERE kind=?").all("spm.voice.answer").map(row => row.id));
+      if (owners.size === 0) throw new Error("Privacy check found no saved answer documents");
       for (const { name } of db.prepare("SELECT name FROM sqlite_schema WHERE type='table'").all()) {
         tableCount++;
         for (const row of db.prepare(`SELECT * FROM "${name.replaceAll('"', '""')}"`).all()) {

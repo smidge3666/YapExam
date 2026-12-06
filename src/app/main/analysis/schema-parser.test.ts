@@ -120,6 +120,22 @@ describe("parseSchemaText", () => {
     expect(parsed.body).toBe("just prose, no frontmatter");
   });
 
+  it("uses an ID as the full printed heading only when the explicit legacy pattern is absent", () => {
+    const parsed = parseSchemaText(
+      '---\nsections:\n  - id: Part I\n    length_limit: {max_words: 15}\n  - id: legacy\n    heading_pattern: [Bahagian B, Section B]\n  - id: disabled\n    heading_pattern: []\n  - id: null-pattern\n    heading_pattern: null\n---\n',
+      "custom", "user",
+    );
+    expect(parsed.sections[0]?.headingPatterns).toEqual(["Part I"]);
+    expect(parsed.sections[0]?.lengthLimit).toEqual({ maxWords: 15 });
+    expect(resolveSectionTag("PART   I\nOther language", parsed.sections)).toBe("Part I");
+    expect(resolveSectionTag("Part II", parsed.sections)).toBe(UNSPECIFIED_SECTION);
+    expect(resolveSectionTag("Section B", parsed.sections)).toBe("legacy");
+    for (const heading of ["legacy", "disabled", "null-pattern"]) {
+      expect(resolveSectionTag(heading, parsed.sections)).toBe(UNSPECIFIED_SECTION);
+    }
+    expect(parseSchemaText("---\nsections: []\n---\n", "empty", "user").sections).toEqual([]);
+  });
+
   it("throws SchemaParseError on invalid YAML", () => {
     expect(() =>
       parseSchemaText("---\nsections: [unclosed\n---\n", "bad", "bundled"),

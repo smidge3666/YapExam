@@ -56,6 +56,8 @@ export interface AppStrings {
   // ── viewer ────────────────────────────────────────────────────────────────
   readonly "viewer.pageOf": (page: number, total: number | null) => string;
   readonly "viewer.zoom": string;
+  readonly "viewer.loadingDocument": string;
+  readonly "viewer.loadingPage": string;
   readonly "viewer.retryPage": (page: number) => string;
   readonly "viewer.unsupportedPassword": string;
   readonly "viewer.missingFile": string;
@@ -95,10 +97,20 @@ export interface AppStrings {
   readonly "session.slot.removing": string;
   readonly "session.slot.teardownError": string;
   readonly "session.close.teardownError": string;
+  readonly "session.close.warning": string;
+  readonly "session.close.warningBody": string;
+  readonly "session.close.stay": string;
+  readonly "session.close.stopLeave": string;
+  readonly "session.close.deleteWarning": string;
+  readonly "session.close.deleteBody": string;
+  readonly "session.close.stopDelete": string;
+  readonly "session.close.closing": string;
   readonly "session.slot.removeHint": string;
   readonly "session.slot.import": string;
   readonly "session.slot.replace": string;
   readonly "session.pages.label": (slot: string) => string;
+  readonly "session.pages.scope": string;
+  readonly "session.pages.cancel": string;
   readonly "session.pages.hint": string;
   readonly "session.pages.invalid": (message: string) => string;
   readonly "session.pages.save": string;
@@ -116,6 +128,7 @@ export interface AppStrings {
   readonly "analysis.stopping": string;
   readonly "analysis.rerun": string;
   readonly "analysis.retryFailed": (failed: number) => string;
+  readonly "analysis.retryNote": string;
   readonly "analysis.progress": (done: number, total: number) => string;
   readonly "analysis.activePage": (slot: string, page: number) => string;
   readonly "analysis.slow": string;
@@ -185,6 +198,8 @@ const EN: AppStrings = {
 
   "viewer.pageOf": (page, total) => `Page ${page} of ${total ?? "…"}`,
   "viewer.zoom": "Zoom",
+  "viewer.loadingDocument": "Opening PDF…",
+  "viewer.loadingPage": "Loading page…",
   "viewer.retryPage": (page) => `Retry page ${page}`,
   "viewer.unsupportedPassword": "Password-protected PDFs are unsupported in v1.",
   "viewer.missingFile": "The question-paper PDF is missing.",
@@ -220,16 +235,26 @@ const EN: AppStrings = {
   "session.slot.removing": "Removing PDF…",
   "session.slot.teardownError": "The PDF did not close. The session copy was not removed.",
   "session.close.teardownError": "The PDF did not close. The session was not closed or deleted.",
+  "session.close.warning": "Stop analysis and leave?",
+  "session.close.warningBody": "Analysis is still running. Leaving will stop it. Completed pages are saved, and you can continue later. Requests already in progress may take a moment to finish.",
+  "session.close.stay": "Stay here",
+  "session.close.stopLeave": "Stop and leave",
+  "session.close.deleteWarning": "Stop analysis and delete session?",
+  "session.close.deleteBody": "Analysis is still running. Deleting will stop it and remove this session and its saved progress. Your original PDFs are not affected.",
+  "session.close.stopDelete": "Stop and delete",
+  "session.close.closing": "Closing session… Saving progress and finishing outstanding work.",
   "session.slot.removeHint": "Removes this session's copy only. Your original file is untouched. Analysis will need re-running.",
   "session.slot.import": "Choose file",
   "session.slot.replace": "Replace file",
   "session.pages.label": (slot) => `${slot} pages`,
+  "session.pages.scope": "Page selection…",
+  "session.pages.cancel": "Cancel",
   "session.pages.hint": "All pages by default. Use 5-12 or 3, 7, 9-11. Pages outside the selection are never analysed.",
   "session.pages.invalid": (message) => message,
   "session.pages.save": "Save selection",
   "session.pages.saved": "Selection saved",
 
-  "analysis.estimate.title": "What this will do",
+  "analysis.estimate.title": "Analysis estimate",
   "analysis.estimate.pages": (selected, total) => `${selected} of ${total} pages`,
   "analysis.estimate.modelCalls": (calls) => `Up to ${calls} initial model call${calls === 1 ? "" : "s"}`,
   "analysis.estimate.time": (p50, p95) => `Estimated elapsed time: ${p50} (p50) to ${p95} (p95)`,
@@ -240,8 +265,9 @@ const EN: AppStrings = {
   "analysis.start": "Start analysis",
   "analysis.stop": "Stop",
   "analysis.stopping": "Stopping after active pages…",
-  "analysis.rerun": "Analyze again",
+  "analysis.rerun": "Analyze all again",
   "analysis.retryFailed": (failed) => `Retry ${failed} failed page${failed === 1 ? "" : "s"}`,
+  "analysis.retryNote": "Retry keeps successful pages and uses neighboring selected pages as context. New requests use your model allowance.",
   "analysis.progress": (done, total) => `${done} of ${total} pages done`,
   "analysis.activePage": (slot, page) => `${slot}: page ${page}`,
   "analysis.slow": "slow response",
@@ -310,6 +336,8 @@ const MS: AppStrings = {
 
   "viewer.pageOf": (page, total) => `Halaman ${page} daripada ${total ?? "…"}`,
   "viewer.zoom": "Zum",
+  "viewer.loadingDocument": "Membuka PDF…",
+  "viewer.loadingPage": "Memuatkan halaman…",
   "viewer.retryPage": (page) => `Cuba semula halaman ${page}`,
   "viewer.unsupportedPassword": "PDF berkata laluan tidak disokong dalam v1.",
   "viewer.missingFile": "PDF soalan tiada.",
@@ -345,16 +373,26 @@ const MS: AppStrings = {
   "session.slot.removing": "Membuang PDF…",
   "session.slot.teardownError": "PDF tidak dapat ditutup. Salinan sesi tidak dibuang.",
   "session.close.teardownError": "PDF tidak dapat ditutup. Sesi tidak ditutup atau dipadamkan.",
+  "session.close.warning": "Hentikan analisis dan keluar?",
+  "session.close.warningBody": "Analisis masih berjalan. Keluar akan menghentikannya. Halaman yang telah siap disimpan dan anda boleh menyambung kemudian. Permintaan yang sedang berjalan mungkin mengambil sedikit masa untuk selesai.",
+  "session.close.stay": "Kekal di sini",
+  "session.close.stopLeave": "Henti dan keluar",
+  "session.close.deleteWarning": "Hentikan analisis dan padam sesi?",
+  "session.close.deleteBody": "Analisis masih berjalan. Pemadaman akan menghentikan analisis dan membuang sesi serta kemajuannya. PDF asal anda tidak terjejas.",
+  "session.close.stopDelete": "Henti dan padam",
+  "session.close.closing": "Menutup sesi… Menyimpan kemajuan dan menyelesaikan kerja yang sedang berjalan.",
   "session.slot.removeHint": "Membuang salinan sesi ini sahaja. Fail asal anda tidak diusik. Analisis perlu dijalankan semula.",
   "session.slot.import": "Pilih fail",
   "session.slot.replace": "Ganti fail",
   "session.pages.label": (slot) => `Halaman ${slot}`,
+  "session.pages.scope": "Pilihan halaman…",
+  "session.pages.cancel": "Batal",
   "session.pages.hint": "Semua halaman secara lalai. Guna 5-12 atau 3, 7, 9-11. Halaman di luar pilihan tidak akan dianalisis.",
   "session.pages.invalid": (message) => message,
   "session.pages.save": "Simpan pilihan",
   "session.pages.saved": "Pilihan disimpan",
 
-  "analysis.estimate.title": "Apa yang akan berlaku",
+  "analysis.estimate.title": "Anggaran analisis",
   "analysis.estimate.pages": (selected, total) => `${selected} daripada ${total} halaman`,
   "analysis.estimate.modelCalls": (calls) => `Sehingga ${calls} panggilan model awal`,
   "analysis.estimate.time": (p50, p95) => `Anggaran masa: ${p50} (p50) hingga ${p95} (p95)`,
@@ -366,8 +404,9 @@ const MS: AppStrings = {
   "analysis.start": "Mulakan analisis",
   "analysis.stop": "Henti",
   "analysis.stopping": "Berhenti selepas halaman aktif…",
-  "analysis.rerun": "Analisis semula",
+  "analysis.rerun": "Analisis semua semula",
   "analysis.retryFailed": (failed) => `Cuba semula ${failed} halaman gagal`,
+  "analysis.retryNote": "Cubaan semula mengekalkan halaman berjaya dan menggunakan halaman terpilih bersebelahan sebagai konteks. Permintaan baharu menggunakan kuota model anda.",
   "analysis.progress": (done, total) => `${done} daripada ${total} halaman selesai`,
   "analysis.activePage": (slot, page) => `${slot}: halaman ${page}`,
   "analysis.slow": "respons perlahan",
@@ -548,7 +587,7 @@ const GRADING_EN = {
   ungraded: "Not marked", pending: "Marking…", unavailable: "Grading status unavailable.", refresh: "Refresh grading status",
   uncertain: "This attempt may already have been charged. Retry explicitly to mark it again.",
   failed: "Marking failed. Retry explicitly.", complete: "All saved answers marked.",
-  blocked: "Finish or resume paper analysis before grading.",
+  blocked: "Stop or finish paper analysis before grading.",
   needsReview: "Needs review", allocation: (marks: number) => `${marks} ${marks === 1 ? "mark" : "marks"}`,
   allocationUnknown: "Maximum unknown", shared: "shared", scopeParent: "Whole question",
   scopeUnknown: "Unresolved", scopeLegacy: "Not recorded",
@@ -560,6 +599,7 @@ const GRADING_EN = {
     [E.GRADE_GROUP]: "The grouped scheme marks cannot be assigned reliably. Review the printed rubric.",
     [E.GRADE_IDENTITY]: "Distinct printed tasks share a label. Their scheme cannot be assigned safely.",
     [E.GRADE_FAMILY]: "The preceding page failed. Review the question family before grading.",
+    [E.GRADE_UNCONFIRMED]: "Finish analysis of this question and its marking scheme before grading.",
     [E.GRADE_RUBRIC]: "The marking scheme is missing or unsupported.",
     [E.GRADE_SCOPE]: "The scheme does not reliably identify which part each criterion marks. View / fix the answer scheme to select the complete printed rows and part headings.",
     [E.GRADE_CHOICE]: "This question allows a choice of parts that grading does not yet support.",
@@ -582,7 +622,7 @@ const GRADING_MS: typeof GRADING_EN = {
   ungraded: "Belum ditanda", pending: "Sedang menanda…", unavailable: "Status pemarkahan tidak tersedia.", refresh: "Muat semula status pemarkahan",
   uncertain: "Percubaan ini mungkin telah dikenakan caj. Pilih Cuba lagi untuk menandanya semula.",
   failed: "Pemarkahan gagal. Pilih Cuba lagi.", complete: "Semua jawapan tersimpan telah ditanda.",
-  blocked: "Selesaikan atau sambung analisis kertas sebelum pemarkahan.",
+  blocked: "Hentikan atau selesaikan analisis kertas sebelum pemarkahan.",
   needsReview: "Perlu semakan", allocation: marks => `${marks} markah`,
   allocationUnknown: "Markah maksimum tidak diketahui", shared: "dikongsi", scopeParent: "Seluruh soalan",
   scopeUnknown: "Belum dikenal pasti", scopeLegacy: "Tidak direkodkan",
@@ -594,6 +634,7 @@ const GRADING_MS: typeof GRADING_EN = {
     [E.GRADE_GROUP]: "Kumpulan markah tidak dapat dipastikan. Semak skema bercetak.",
     [E.GRADE_IDENTITY]: "Tugasan berlainan berkongsi label. Semak padanan skema.",
     [E.GRADE_FAMILY]: "Halaman sebelumnya gagal. Semak nombor soalan sebelum pemarkahan.",
+    [E.GRADE_UNCONFIRMED]: "Selesaikan analisis soalan ini dan skema pemarkahannya sebelum menanda.",
     [E.GRADE_RUBRIC]: "Skema pemarkahan tiada atau tidak disokong.",
     [E.GRADE_SCOPE]: "Bahagian yang ditanda oleh setiap kriteria dalam skema tidak dapat dikenal pasti dengan yakin. Lihat / baiki skema jawapan untuk memilih baris bercetak dan tajuk bahagian yang lengkap.",
     [E.GRADE_CHOICE]: "Soalan ini membenarkan pilihan bahagian yang belum disokong oleh pemarkahan.",
@@ -609,19 +650,19 @@ export const GRADING_STRINGS: Readonly<Record<AppLanguage, typeof GRADING_EN>> =
 
 const OVERLAY_APPEARANCE_EN = {
   title: "Question box colours",
-  description: "Choose a separate border and fill for each result. Colours are saved on this device; scores and labels are unchanged.",
   states: { full: "Full marks", partial: "Partial marks", zero: "Zero marks", unknownMax: "Maximum unknown", ungraded: "Ungraded" },
   border: "Border colour", fill: "Fill colour", hex: "Hex value",
   borderOpacity: "Border opacity", fillOpacity: "Fill opacity",
-  reset: "Reset this colour set", resetAll: "Reset all box colours", preview: "Preview",
+  reset: "Reset this colour set", resetAll: "Reset all box appearance", preview: "Preview",
+  sharedOpacity: "Shared opacity", mixedOpacity: "Values differ by state. Adjust to apply to all states.",
 };
 const OVERLAY_APPEARANCE_MS: typeof OVERLAY_APPEARANCE_EN = {
   title: "Warna kotak soalan",
-  description: "Pilih warna sempadan dan isian bagi setiap keputusan. Warna disimpan pada peranti ini; markah dan label tidak berubah.",
   states: { full: "Markah penuh", partial: "Markah separa", zero: "Sifar markah", unknownMax: "Markah maksimum tidak diketahui", ungraded: "Belum ditanda" },
   border: "Warna sempadan", fill: "Warna isian", hex: "Nilai heksadesimal",
   borderOpacity: "Kelegapan sempadan", fillOpacity: "Kelegapan isian",
-  reset: "Tetapkan semula set warna ini", resetAll: "Tetapkan semula semua warna kotak", preview: "Pratonton",
+  reset: "Tetapkan semula set warna ini", resetAll: "Tetapkan semula rupa semua kotak", preview: "Pratonton",
+  sharedOpacity: "Kelegapan bersama", mixedOpacity: "Nilai berbeza mengikut keadaan. Laraskan untuk semua keadaan.",
 };
 export const OVERLAY_APPEARANCE_STRINGS: Readonly<Record<AppLanguage, typeof OVERLAY_APPEARANCE_EN>> = {
   en: OVERLAY_APPEARANCE_EN, ms: OVERLAY_APPEARANCE_MS,
@@ -669,6 +710,23 @@ const SCHEMA_EDITOR_EN = {
   saved: "Saved", deleted: "Deleted", created: "Created", choose: "Choose a schema from the list.", empty: "No schema files.",
   discardTitle: "Discard unsaved schema changes?", discardNote: "Your settings and marking instructions have not been saved.",
   keepEditing: "Keep editing", discard: "Discard changes", maxWords: "Maximum words",
+  addSection: "Add section", removeSection: "Remove section",
+  legacyIdHelp: "This section uses saved heading aliases. Its ID identifies the section; change its printed heading aliases in Edit source.",
+  fieldHelp: {
+    display_name: "The name shown when choosing this schema.",
+    id: "Enter the full heading printed on the paper, such as Part I. Matching ignores case and extra spaces. Add a section only when it needs its own rules.",
+    length_limit: "Choose whether to leave the word limit unspecified, allow any length, use an explicit printed limit, or set a maximum. This is a hint, not a mark deduction.",
+    max_words: "The maximum number of words for an answer in this section.",
+    allowed: "Languages a spoken answer may use for this medium.",
+    normalize_to: "The language the answer formatter should use.",
+    mixed_above: "Warn when the share of tagged words outside the most-used allowed language exceeds this fraction (0.05 = 5%).",
+    wrong_at_or_above: "Warn that the answer is in the wrong language when the share of tagged words in disallowed languages reaches this fraction (0.80 = 80%).",
+    min_tagged_fraction: "Minimum share of words with detected languages needed to assess the answer (0.8 = 80%).",
+    for_medium: "Apply this exemption only to answers in this exam medium.",
+    language: "The detected language of the exempt terms, written as a language code (such as en or ms).",
+    terms: "Words or phrases ignored when checking answer language. Enter one per line, for example a scientific term.",
+    bold_underline: "Choose how closely the answer must reproduce bold or underlined terms in the marking scheme.",
+  } as Record<string, string>,
   choices: { omitted: "No hint (omitted)", none: "No limit", per_scheme: "As printed in scheme", max_words: "Maximum words", required_near_exact: "Exact or near-exact", required_exact: "Exact only" } as Record<string, string>,
   fieldLabels: { general: "General", section: "Section", medium: "Medium", code_switch: "Language warnings", exempt: "Exempt terms", grading: "Marking", display_name: "Display name", id: "Section ID", heading_pattern: "Heading patterns (one per line)", length_limit: "Word limit", allowed: "Allowed languages", normalize_to: "Normalize to", mixed_above: "Mixed above (fraction)", wrong_at_or_above: "Wrong at or above (fraction)", min_tagged_fraction: "Minimum tagged fraction", for_medium: "For medium", language: "Language", terms: "Terms (one per line)", bold_underline: "Bold/underlined keyword matching", alternative_separators: "Alternative separators (one per line)" } as Record<string, string>,
 };
@@ -686,6 +744,23 @@ export const SCHEMA_EDITOR_STRINGS: Readonly<Record<AppLanguage, typeof SCHEMA_E
     saved: "Disimpan", deleted: "Dipadam", created: "Dicipta", choose: "Pilih skema daripada senarai.", empty: "Tiada fail skema.",
     discardTitle: "Buang perubahan skema yang belum disimpan?", discardNote: "Tetapan dan arahan pemarkahan anda belum disimpan.",
     keepEditing: "Terus menyunting", discard: "Buang perubahan", maxWords: "Maksimum perkataan",
+    addSection: "Tambah bahagian", removeSection: "Buang bahagian",
+    legacyIdHelp: "Bahagian ini menggunakan tajuk padanan yang tersimpan. ID mengenal pasti bahagian; ubah tajuk padanan tercetak melalui Sunting sumber.",
+    fieldHelp: {
+      display_name: "Nama yang dipaparkan semasa memilih skema ini.",
+      id: "Masukkan tajuk penuh yang tercetak pada kertas, seperti Bahagian A. Huruf besar atau kecil dan ruang tambahan diabaikan. Tambah bahagian hanya jika memerlukan peraturan tersendiri.",
+      length_limit: "Pilih sama ada had tidak dinyatakan, tiada had, gunakan had tercetak yang jelas, atau tetapkan maksimum. Ini panduan, bukan potongan markah.",
+      max_words: "Bilangan maksimum perkataan untuk jawapan dalam bahagian ini.",
+      allowed: "Bahasa yang boleh digunakan dalam jawapan lisan bagi medium ini.",
+      normalize_to: "Bahasa yang digunakan oleh pemformat jawapan.",
+      mixed_above: "Beri amaran jika pecahan perkataan yang dikenal pasti bahasanya di luar bahasa dibenarkan yang paling banyak digunakan melebihi nilai ini (0.05 = 5%).",
+      wrong_at_or_above: "Beri amaran bahasa salah jika pecahan perkataan yang dikenal pasti bahasanya dalam bahasa tidak dibenarkan mencapai nilai ini (0.80 = 80%).",
+      min_tagged_fraction: "Pecahan minimum perkataan yang bahasanya perlu dikenal pasti untuk menilai jawapan (0.8 = 80%).",
+      for_medium: "Gunakan pengecualian ini hanya untuk jawapan dalam medium peperiksaan ini.",
+      language: "Bahasa yang dikenal pasti bagi istilah yang dikecualikan, ditulis sebagai kod bahasa (seperti en atau ms).",
+      terms: "Perkataan atau frasa yang diabaikan semasa semakan bahasa jawapan. Masukkan satu setiap baris, contohnya istilah sains.",
+      bold_underline: "Pilih sejauh mana jawapan perlu sepadan dengan istilah tebal atau bergaris bawah dalam skema pemarkahan.",
+    },
     choices: { omitted: "Tiada panduan (tidak dinyatakan)", none: "Tiada had", per_scheme: "Seperti tercetak dalam skema", max_words: "Maksimum perkataan", required_near_exact: "Tepat atau hampir tepat", required_exact: "Tepat sahaja" },
     fieldLabels: { general: "Umum", section: "Bahagian", medium: "Medium", code_switch: "Amaran bahasa", exempt: "Istilah dikecualikan", grading: "Pemarkahan", display_name: "Nama paparan", id: "ID bahagian", heading_pattern: "Corak tajuk (satu setiap baris)", length_limit: "Had perkataan", allowed: "Bahasa dibenarkan", normalize_to: "Bahasa normalisasi", mixed_above: "Campuran melebihi (pecahan)", wrong_at_or_above: "Bahasa salah pada atau melebihi (pecahan)", min_tagged_fraction: "Pecahan minimum bertag", for_medium: "Untuk medium", language: "Bahasa", terms: "Istilah (satu setiap baris)", bold_underline: "Padanan kata kunci tebal/garis bawah", alternative_separators: "Pemisah alternatif (satu setiap baris)" },
   },
@@ -760,9 +835,8 @@ export const SCHEME_REPAIR_STRINGS = {
 
 // ChatGPT plan connection controls are separate from API-key configuration.
 const CHATGPT_PLAN_EN = {
-  title: "ChatGPT plan",
-  explanation: "Use your connected ChatGPT plan for model requests. Normalize sends answer text. Paper analysis and scheme repair send selected page images. Grading sends your answer, rubric and required diagrams. These actions use your plan allowance.",
-  roles: "Choose a model explicitly for Formatter, Vision or Grader in Models. Opening Settings does not send model requests.",
+  title: "ChatGPT Plan",
+  explanation: "Selected models send answer text, page images and rubrics to ChatGPT using your plan allowance.",
   visionUnknown: "Image support is unknown. Vision and scheme repair may fail if the model cannot read images.",
   visionUnsupported: "This model reports no image support. Vision and scheme repair need an image-capable model.",
   graderNoImages: "Text-only grading is available. Diagram-backed grading is blocked until image support is verified.",
@@ -777,12 +851,12 @@ const CHATGPT_PLAN_EN = {
   connecting: "Waiting for authorization in your browser…",
   connected: "Connected",
   "reconnect-required": "Reconnect required",
-  connect: "Continue with ChatGPT",
+  connect: "Sign in with ChatGPT",
+  disconnect: "Disconnect",
+  close: "Close",
   cancel: "Cancel",
   reconnect: "Reconnect",
-  disconnect: "Disconnect",
   refresh: "Refresh models",
-  manage: "Manage usage",
   models: "Available models",
   empty: "No models available. Refresh models after connecting.",
   disconnectNote: "Disconnect removes the local connection and keeps saved exam work and model assignments. To revoke access, use ChatGPT Settings.",
@@ -792,8 +866,7 @@ const CHATGPT_PLAN_EN = {
 };
 const CHATGPT_PLAN_MS: typeof CHATGPT_PLAN_EN = {
   title: "Pelan ChatGPT",
-  explanation: "Gunakan pelan ChatGPT yang disambungkan untuk permintaan model. Pengemasan menghantar teks jawapan. Analisis kertas dan pembaikan skema menghantar imej halaman terpilih. Pemarkahan menghantar jawapan, rubrik dan rajah yang diperlukan. Tindakan ini menggunakan kuota pelan anda.",
-  roles: "Pilih sendiri model untuk Pengemas, Visi atau Pemarkah dalam Models. Membuka Tetapan tidak menghantar permintaan model.",
+  explanation: "Model yang dipilih menghantar teks jawapan, imej halaman dan rubrik ke ChatGPT menggunakan kuota pelan anda.",
   visionUnknown: "Sokongan imej belum diketahui. Analisis Visi dan pembaikan skema mungkin gagal jika model tidak dapat membaca imej.",
   visionUnsupported: "Model ini melaporkan tiada sokongan imej. Analisis Visi dan pembaikan skema memerlukan model yang menyokong imej.",
   graderNoImages: "Pemarkahan teks sahaja tersedia. Pemarkahan yang memerlukan rajah disekat sehingga sokongan imej disahkan.",
@@ -808,12 +881,12 @@ const CHATGPT_PLAN_MS: typeof CHATGPT_PLAN_EN = {
   connecting: "Menunggu kebenaran dalam pelayar anda…",
   connected: "Disambungkan",
   "reconnect-required": "Perlu sambung semula",
-  connect: "Teruskan dengan ChatGPT",
+  connect: "Log masuk dengan ChatGPT",
+  disconnect: "Putuskan sambungan",
+  close: "Tutup",
   cancel: "Batal",
   reconnect: "Sambung semula",
-  disconnect: "Putuskan sambungan",
   refresh: "Muat semula model",
-  manage: "Urus penggunaan",
   models: "Model tersedia",
   empty: "Tiada model tersedia. Muat semula model selepas menyambung.",
   disconnectNote: "Memutuskan sambungan membuang sambungan setempat dan mengekalkan kerja peperiksaan serta pilihan model tersimpan. Untuk menarik balik akses, gunakan Tetapan ChatGPT.",
@@ -822,3 +895,55 @@ const CHATGPT_PLAN_MS: typeof CHATGPT_PLAN_EN = {
   storage: "Dayakan atau buka kunci stor kunci OS dan cuba lagi.",
 };
 export const CHATGPT_PLAN_STRINGS: Readonly<Record<AppLanguage, typeof CHATGPT_PLAN_EN>> = { en: CHATGPT_PLAN_EN, ms: CHATGPT_PLAN_MS };
+
+const PI_CATALOG_EN = {
+  browse: "Browse Pi models", hide: "Hide Pi models", loading: "Loading bundled catalog…",
+  note: "Bundled suggestions only. Adding a model does not connect its upstream provider or confirm that your custom endpoint supports it.",
+  error: "The bundled model catalog could not be loaded. Close and reopen the browser to retry.",
+  provider: "Upstream provider", chooseProvider: "Select upstream provider…",
+  search: "Filter models", model: "Pi model", chooseModel: "Select model…",
+  upstream: "Upstream metadata (not verified for this endpoint)", empty: "No matching chat models.",
+  add: "Add candidate ID", incompatible: "Unsupported thinking level — select a supported level.",
+};
+export const PI_CATALOG_STRINGS: Readonly<Record<AppLanguage, typeof PI_CATALOG_EN>> = {
+  en: PI_CATALOG_EN,
+  ms: {
+    browse: "Layari model Pi", hide: "Sembunyikan model Pi", loading: "Memuatkan katalog terbina dalam…",
+    note: "Cadangan katalog sahaja. Menambah model tidak menyambungkan penyedia asal atau mengesahkan sokongan pada endpoint tersuai anda.",
+    error: "Katalog model tidak dapat dimuatkan. Tutup dan buka semula untuk mencuba lagi.",
+    provider: "Penyedia asal", chooseProvider: "Pilih penyedia asal…",
+    search: "Tapis model", model: "Model Pi", chooseModel: "Pilih model…",
+    upstream: "Metadata asal (belum disahkan untuk endpoint ini)", empty: "Tiada model sembang yang sepadan.",
+    add: "Tambah ID calon", incompatible: "Tahap pemikiran tidak disokong — pilih tahap yang disokong.",
+  },
+};
+
+const PI_NATIVE_EN = {
+  title: "Native providers", close: "Close", back: "All providers", loading: "Loading provider inventory…",
+  inventoryError: "The provider inventory could not be loaded. Reopen this dialog to retry.",
+  inventoryNote: "Bundled provider inventory. Only audited connection methods are available; models are not automatically assigned.",
+  missing: "This saved provider is no longer in the inventory.", filter: "Filter providers", noMatches: "No matching providers.",
+  oauth: "OAuth", apiKey: "API key", otherAuth: "Other authentication", canConnect: "Connection available", blocked: "Unavailable",
+  connectionNote: "Selected models send exam content to this provider using your own account. Catalog entries do not guarantee account access.",
+  connecting: "Waiting for authorization…", roles: "Supported roles", none: "None", connect: "Sign in", saveKey: "Save API key",
+  disconnectNote: "Disconnect removes local credentials, keeps saved exam work and model assignments, and does not revoke access at the provider.",
+  models: "Catalog models", empty: "No models in the connection catalog.", userCode: "User code", openBrowser: "Open browser",
+  choose: "Choose an option", enterCode: "Enter authorization response", continue: "Continue", error: "The provider operation failed. Try again.",
+  unavailableConnection: "Unavailable — reconnect provider", unavailableRole: "Unavailable — provider or role not enabled",
+};
+export const PI_NATIVE_STRINGS: Readonly<Record<AppLanguage, typeof PI_NATIVE_EN>> = {
+  en: PI_NATIVE_EN,
+  ms: {
+    title: "Penyedia natif", close: "Tutup", back: "Semua penyedia", loading: "Memuatkan senarai penyedia…",
+    inventoryError: "Senarai penyedia tidak dapat dimuatkan. Buka semula dialog ini untuk mencuba lagi.",
+    inventoryNote: "Senarai penyedia terbina dalam. Hanya kaedah sambungan yang telah diaudit tersedia; model tidak dipilih secara automatik.",
+    missing: "Penyedia tersimpan ini tiada lagi dalam senarai.", filter: "Tapis penyedia", noMatches: "Tiada penyedia yang sepadan.",
+    oauth: "OAuth", apiKey: "Kunci API", otherAuth: "Pengesahan lain", canConnect: "Sambungan tersedia", blocked: "Tidak tersedia",
+    connectionNote: "Model yang dipilih menghantar kandungan peperiksaan kepada penyedia melalui akaun anda. Entri katalog tidak menjamin akses akaun.",
+    connecting: "Menunggu kebenaran…", roles: "Peranan disokong", none: "Tiada", connect: "Log masuk", saveKey: "Simpan kunci API",
+    disconnectNote: "Putuskan sambungan untuk membuang kelayakan setempat dan mengekalkan kerja peperiksaan serta pilihan model. Akses di penyedia tidak ditarik balik.",
+    models: "Model katalog", empty: "Tiada model dalam katalog sambungan.", userCode: "Kod pengguna", openBrowser: "Buka pelayar",
+    choose: "Pilih pilihan", enterCode: "Masukkan respons kebenaran", continue: "Teruskan", error: "Operasi penyedia gagal. Cuba lagi.",
+    unavailableConnection: "Tidak tersedia — sambung semula penyedia", unavailableRole: "Tidak tersedia — penyedia atau peranan tidak didayakan",
+  },
+};

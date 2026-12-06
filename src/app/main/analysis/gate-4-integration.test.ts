@@ -28,6 +28,7 @@ import { SessionAnalysisService, type PartialPageTaskDeps } from "./session-anal
 import { registerAnalysisIpc } from "./analysis-ipc.js";
 import { AnalysisManifestDoc, PageAnalysisDoc, RunStateDocToken } from "./analysis-docs.js";
 import { pageDocKey } from "./run-manifest.js";
+import { initialPage } from "./page-task.js";
 import { trackTempDir } from "../test-support/temp-dirs.js";
 import { dirname } from "node:path";
 import { SessionStore } from "../session-store.js";
@@ -152,7 +153,8 @@ async function openSession(pdfPages = 3) {
 }
 
 /** The handler registry a test can invoke, as `registerAnalysisIpc` really installs it. */
-function installHandlers(service: SessionAnalysisService, paths: ReturnType<typeof appPaths>, endpoint: { baseUrl: string }) {
+function installHandlers(service: SessionAnalysisService, paths: ReturnType<typeof appPaths>, endpoint: { baseUrl: string }, activeSchemaId: () => Promise<string | null> = async () => null,
+  resolveVisionModelId = async () => "synthetic-vision") {
   const handlers = new Map<string, (request: unknown) => Promise<unknown>>();
   registerAnalysisIpc(
     ((channel: string, fn: (request: unknown) => Promise<unknown>) => {
@@ -170,10 +172,10 @@ function installHandlers(service: SessionAnalysisService, paths: ReturnType<type
         maxOutputTokens: null,
         temperature: null,
       }) as never,
-      resolveVisionModelId: async () => "synthetic-vision",
+      resolveVisionModelId,
       resolveApiKey: async () => "test-key",
       hasProvider: () => true,
-      activeSchemaId: async () => null,
+      activeSchemaId,
       sessionService: service,
     },
   );
@@ -231,6 +233,109 @@ async function seedCommittedPage(service: SessionAnalysisService, input: { pageN
   }, BACKGROUND_CONTEXT);
   return harness;
 }
+
+/** Seed failed/committed/pending pages under the real current fingerprint. */
+async function seedPartialRun(f: Awaited<ReturnType<typeof openSession>>, withPending = false) {
+  const harness = await seedCommittedPage(f.service, { pageNumber: 1, box: { x: 10, y: 20, width: 30, height: 40 } });
+  const conversationId = await f.service.conversationIdForTest(SUBJECT, SESSION);
+  const questionSha256 = await sha256File(join(f.dir, "question.pdf"));
+  const schemeSha256 = await sha256File(join(f.dir, "scheme.pdf"));
+  const keys = withPending ? ["q:01", "q:02", "q:03", "s:01", "s:02", "s:03"] : ["q:01", "q:02", "s:01"];
+  await harness.commit(async tx => {
+    const manifest = await tx.doc(AnalysisManifestDoc);
+    manifest.runId = RUN;
+    manifest.status = "complete_with_failures";
+    manifest.pageKeys = keys;
+    manifest.questionSha256 = questionSha256;
+    manifest.schemeSha256 = schemeSha256;
+    for (const [pageKey, slot, pageNumber] of [["q:02", "question", 2], ["s:01", "scheme", 1]] as const) {
+      Object.assign(await tx.doc(PageAnalysisDoc, pageDocKey(RUN, pageKey), pageKey), initialPage({ runId: RUN, pageKey, slot, pageNumber }, 1), { modelCalls: 1 });
+    }
+    const run = await tx.doc(RunStateDocToken, conversationId);
+    run.runId = RUN;
+    run.status = "complete_with_failures";
+    run.pageKeys = keys;
+    run.pagesTotal = keys.length;
+    run.pagesDone = 3;
+    run.pagesFailed = 2;
+    run.modelCalls = 3;
+  }, BACKGROUND_CONTEXT);
+}
+
+function blankRaster(f: Awaited<ReturnType<typeof openSession>>, requested: string[]) {
+  f.service.setPageRequester(req => {
+    requested.push(req.pageKey);
+    setTimeout(() => { void f.service.submitBitmap({ ...req, senderId: 1, kind: "blank", pixelWidth: 1200, pixelHeight: 1600 }).catch(() => {}); }, 0);
+    return 1;
+  });
+}
+
+describe("main-owned failed-page retry IPC", () => {
+  const ids = { subjectId: SUBJECT, sessionId: SESSION, runId: RUN };
+  it("one invocation repairs only failed pages, returns the existing run, and rejects old identities", async () => {
+    const endpoint = await startCountingEndpoint();
+    const f = await openSession();
+    try {
+      await seedPartialRun(f);
+      const ipc = installHandlers(f.service, f.paths, endpoint);
+      const requested: string[] = [];
+      blankRaster(f, requested);
+      await expect(ipc.invoke("analysis:retryFailed", { ...ids, runId: "old", pageKey: "q:02" })).rejects.toThrow(/no longer current/);
+      expect(requested).toHaveLength(0);
+      expect(await ipc.invoke("analysis:retryFailed", ids)).toEqual({ runId: RUN, status: "complete" });
+      expect(requested.sort()).toEqual(["q:02", "s:01"]);
+      expect(await ipc.invoke("analysis:state", ids)).toMatchObject({ runId: RUN, pagesTotal: 3, pagesDone: 3, pagesFailed: 0 });
+      expect(endpoint.calls).toHaveLength(0);
+    } finally { await f.service.close(SUBJECT, SESSION); await endpoint.close(); }
+  });
+
+  it.each(["stop", "close"] as const)("latches %s while IPC retry is held before the runner claim", async action => {
+    const endpoint = await startCountingEndpoint();
+    const f = await openSession();
+    let enter!: () => void, release!: () => void;
+    const entered = new Promise<void>(resolve => { enter = resolve; });
+    const finish = new Promise<void>(resolve => { release = resolve; });
+    let pending: Promise<unknown> | undefined, closing: Promise<unknown> | undefined;
+    try {
+      await seedPartialRun(f);
+      const ipc = installHandlers(f.service, f.paths, endpoint, async () => { enter(); await finish; return null; });
+      const requested: string[] = [];
+      blankRaster(f, requested);
+      pending = ipc.invoke("analysis:retryFailed", ids);
+      void pending.catch(() => {});
+      await entered;
+      expect(f.service.hasActiveAnalysis(SUBJECT, SESSION)).toBe(false);
+      expect(await ipc.invoke("analysis:closeHarness", { ...ids, checkOnly: true })).toEqual({ closed: false, analysisActive: true });
+      await expect(ipc.invoke("analysis:retryFailed", ids)).rejects.toThrow(/already in progress/);
+      await expect(ipc.invoke("analysis:retryPage", { ...ids, pageKey: "q:02" })).rejects.toThrow(/already in progress/);
+      if (action === "stop") expect(await ipc.invoke("analysis:stop", ids)).toEqual({ stopping: true });
+      else closing = ipc.invoke("analysis:closeHarness", ids);
+      release();
+      expect(await pending).toEqual({ runId: RUN, status: "stopped" });
+      if (closing) expect(await closing).toEqual({ closed: true });
+      expect(requested).toHaveLength(0);
+      expect(endpoint.calls).toHaveLength(0);
+      if (action === "stop") expect(await ipc.invoke("analysis:state", ids)).toMatchObject({ runId: RUN, status: "stopped", pagesFailed: 2 });
+      else expect(f.service.isOpen(SUBJECT, SESSION)).toBe(false);
+    } finally { release(); await pending?.catch(() => {}); await closing?.catch(() => {}); await f.service.close(SUBJECT, SESSION); await endpoint.close(); }
+  });
+
+  it("Continue for an incomplete complete_with_failures run preserves identity and skips failed pages", async () => {
+    const endpoint = await startCountingEndpoint();
+    const f = await openSession();
+    try {
+      await seedPartialRun(f, true);
+      const ipc = installHandlers(f.service, f.paths, endpoint);
+      const requested: string[] = [];
+      blankRaster(f, requested);
+      expect(await ipc.invoke("analysis:start", { ...ids, questionPageRange: null, schemePageRange: null, questionPageCount: 3, schemePageCount: 3 })).toMatchObject({ runId: RUN });
+      await f.service.runnerForTest(SUBJECT, SESSION)?.waitForIdle();
+      expect(requested.sort()).toEqual(["q:03", "s:02", "s:03"]);
+      expect(await ipc.invoke("analysis:state", ids)).toMatchObject({ runId: RUN, status: "complete_with_failures", pagesDone: 6, pagesTotal: 6, pagesFailed: 2 });
+      expect(endpoint.calls).toHaveLength(0);
+    } finally { await f.service.close(SUBJECT, SESSION); await endpoint.close(); }
+  });
+});
 
 describe("Gate 5 — recovered idle state is resumable without changing durable evidence", () => {
   it.each(["running", "stopping"] as const)("projects persisted %s as stopped after a read-only reopen", async (persisted) => {
@@ -296,6 +401,23 @@ describe("Gate 5 — recovered idle state is resumable without changing durable 
       const ipc = installHandlers(f.service, f.paths, endpoint);
       expect(await ipc.invoke("analysis:state", { subjectId: SUBJECT, sessionId: SESSION })).toMatchObject({ status: "stopped", runId: RUN });
       expect(await ipc.invoke("analysis:start", { subjectId: SUBJECT, sessionId: SESSION, questionPageRange: null, schemePageRange: null, questionPageCount: 1, schemePageCount: 1 })).toMatchObject({ runId: RUN });
+      expect(endpoint.calls).toHaveLength(0);
+    } finally { await f.service.close(SUBJECT, SESSION); await endpoint.close(); }
+  });
+
+  it("a route admission refusal queues no pages and leaves no new run, including on Retry", async () => {
+    const endpoint = await startCountingEndpoint();
+    const f = await openSession(1);
+    try {
+      let requested = 0;
+      f.service.setPageRequester(() => { requested++; return 1; });
+      const ipc = installHandlers(f.service, f.paths, endpoint, undefined, async () => { throw Error("Renew in the normal app"); });
+      const ids = { subjectId: SUBJECT, sessionId: SESSION };
+      const before = await f.service.manifest(SUBJECT, SESSION);
+      await expect(ipc.invoke("analysis:start", { ...ids, questionPageRange: null, schemePageRange: null, questionPageCount: 1, schemePageCount: 1 })).rejects.toThrow("Renew");
+      await expect(ipc.invoke("analysis:retryFailed", { ...ids, runId: RUN })).rejects.toThrow("Renew");
+      expect(await f.service.manifest(SUBJECT, SESSION)).toEqual(before);
+      expect(requested).toBe(0);
       expect(endpoint.calls).toHaveLength(0);
     } finally { await f.service.close(SUBJECT, SESSION); await endpoint.close(); }
   });
@@ -413,6 +535,7 @@ describe("Gate 4 — the channels it adds are REGISTERED, not just declared", ()
         "analysis:start",
         "analysis:stop",
         "analysis:retryPage",
+        "analysis:retryFailed",
         "analysis:page",
         "analysis:unit",
         "analysis:units",
@@ -425,7 +548,7 @@ describe("Gate 4 — the channels it adds are REGISTERED, not just declared", ()
     }
   });
 
-  it("adds exactly ONE invokable analysis channel over Gate 3c's nine, and no push", async () => {
+  it("registers exactly the eleven current invokable analysis channels, and no push", async () => {
     const endpoint = await startCountingEndpoint();
     try {
       const { service, paths } = await openSession();
@@ -434,7 +557,7 @@ describe("Gate 4 — the channels it adds are REGISTERED, not just declared", ()
       // Gate 3c: state, start, stop, retryPage, page, unit, submitBitmap, closeHarness,
       // submitInspection (9). Gate 4 adds `units` (the overlay cannot derive ids) and `estimate`
       // (contract §9.6), i.e. 11 — `analysis:rerun` is deliberately NOT added (owner §33.3).
-      expect(analysisChannels).toHaveLength(10);
+      expect(analysisChannels).toHaveLength(11);
       expect(analysisChannels).not.toContain("analysis:rerun");
       expect(analysisChannels).not.toContain("analysis:estimate".replace("estimate", "estimateX"));
     } finally {
@@ -444,6 +567,24 @@ describe("Gate 4 — the channels it adds are REGISTERED, not just declared", ()
 });
 
 describe("Gate 4 — nothing calls a model before an explicit Start", () => {
+  it("checks departure without stopping a claimed run or opening a closed session", async () => {
+    const { service, paths } = await openSession();
+    const ipc = installHandlers(service, paths, { baseUrl: "http://127.0.0.1:1" });
+    const ids = { subjectId: SUBJECT, sessionId: SESSION };
+    const runner = service.runnerForTest(SUBJECT, SESSION)!;
+    const claim = runner.claim(RUN);
+    try {
+      expect(await ipc.invoke("analysis:closeHarness", { ...ids, checkOnly: true })).toEqual({ closed: false, analysisActive: true });
+      expect(runner.isRunning).toBe(true);
+      expect(runner.isStopping).toBe(false);
+      expect(service.openCount).toBe(1);
+    } finally { runner.abandon(claim); }
+    expect(await ipc.invoke("analysis:closeHarness", { ...ids, checkOnly: true })).toEqual({ closed: false, analysisActive: false });
+    await ipc.invoke("analysis:closeHarness", ids);
+    expect(await ipc.invoke("analysis:closeHarness", { ...ids, checkOnly: true })).toEqual({ closed: false, analysisActive: false });
+    expect(service.openCount).toBe(0);
+  });
+
   it("makes ZERO endpoint calls for a units read, an estimate, a range save and a slot change", async () => {
     const endpoint = await startCountingEndpoint();
     try {

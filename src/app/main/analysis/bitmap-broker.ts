@@ -54,6 +54,8 @@ export interface BitmapRequest {
   readonly longEdgePx: number;
   readonly reason: "initial" | "fallback_after_cap";
   readonly purpose: "analysis" | "grading";
+  /** Main-owned authorization for a retry's context-only bitmap; never sent over IPC. */
+  readonly contextForPageKey?: string;
   /** Unique main-issued correlation for this acquisition, including its fallback. */
   readonly requestId: string;
   readonly encoding?: Pick<AnalysisEncodingProfile, "mimeType" | "quality">;
@@ -117,6 +119,7 @@ export interface BitmapBrokerOptions {
   /** Is this page inside the run's selected range? */
   readonly isSelected: (runId: string, pageKey: string) => Promise<boolean>;
   readonly isGradeSelected?: (runId: string, pageKey: string) => Promise<boolean>;
+  readonly isRepairContextSelected?: (request: BitmapRequest) => Promise<boolean>;
 }
 
 export class BitmapBroker {
@@ -144,34 +147,46 @@ export class BitmapBroker {
     return this.#pending.size;
   }
 
+  /** The renderer may respond only to a context request that main actually issued. */
+  hasRepairContextRequest(runId: string, pageKey: string, requestId: string): boolean {
+    const request = this.#pending.get(this.#key(pageKey, requestId))?.request;
+    return !!request?.contextForPageKey && request.runId === runId && request.pageKey === pageKey;
+  }
+
   /**
    * Ask for one page bitmap and wait for it.
    *
    * Refuses duplicate slots, different runs and overlap with a grading request.
    */
-  request(request: BitmapRequest & { purpose: "grading" }, recipient?: number | null | (() => number | null)): Promise<PageBitmap>;
-  request(request: BitmapRequest, recipient?: number | null | (() => number | null)): Promise<BitmapResult>;
-  async request(request: BitmapRequest, recipient: number | null | (() => number | null) = null): Promise<BitmapResult> {
+  request(request: BitmapRequest & { purpose: "grading" }, recipient?: number | null | (() => number | null), signal?: AbortSignal): Promise<PageBitmap>;
+  request(request: BitmapRequest, recipient?: number | null | (() => number | null), signal?: AbortSignal): Promise<BitmapResult>;
+  async request(request: BitmapRequest, recipient: number | null | (() => number | null) = null, signal?: AbortSignal): Promise<BitmapResult> {
     // A fresh request re-opens routing for this page: the previous attempt's verdict must
     // not decide what happens to a retry's image.
     // Refuse immediately if shutdown has already happened. This is the cheap check; the
     // authoritative one is repeated after the awaits below, because shutdown can begin while
     // this request is still being validated.
     const generation = this.#generation;
-    this.#assertNotAborted(generation);
+    const check = () => {
+      this.#assertNotAborted(generation);
+      if (signal?.aborted) throw new BitmapRejected("unknown_run", "bitmap request interrupted");
+    };
+    check();
 
     const committed = await this.options.isCommitted(request.runId, request.pageKey);
-    if (request.purpose === "grading" ? !committed : committed) {
+    if (request.purpose === "grading" ? !committed : committed && !request.contextForPageKey) {
       throw new BitmapRejected("already_committed", "page is already committed");
     }
     // The committed/selected checks are awaited I/O: a close can land in between, so the
     // shutdown state is re-checked on the other side of each one.
-    this.#assertNotAborted(generation);
+    check();
 
-    if (!(await (request.purpose === "grading" ? this.options.isGradeSelected?.(request.runId, request.pageKey) : this.options.isSelected(request.runId, request.pageKey)))) {
+    if (!(await (request.contextForPageKey
+      ? request.purpose === "analysis" && this.options.isRepairContextSelected?.(request)
+      : request.purpose === "grading" ? this.options.isGradeSelected?.(request.runId, request.pageKey) : this.options.isSelected(request.runId, request.pageKey)))) {
       throw new BitmapRejected("page_out_of_range", "page is outside the selected range");
     }
-    this.#assertNotAborted(generation);
+    check();
 
     const key = this.#key(request.pageKey, request.requestId);
     if ([...this.#pending.values()].some(({ request: active }) =>
@@ -184,27 +199,36 @@ export class BitmapBroker {
     return new Promise<BitmapResult>((resolve, reject) => {
       // Final gate, synchronous with registration: after this point the entry is visible to
       // `abortAll`, so a shutdown either saw it or will see it.
-      this.#assertNotAborted(generation);
+      check();
 
       const senderId = typeof recipient === "function" ? recipient() : recipient;
       if (typeof recipient === "function" && senderId === null) throw new BitmapRejected("unknown_page", "no renderer is available");
-      this.#assertNotAborted(generation);
+      check();
+      const cleanup = () => signal?.removeEventListener("abort", onAbort);
+      const onAbort = () => {
+        if (this.#pending.get(key) !== pending) return;
+        clearTimeout(pending.timer);
+        this.#pending.delete(key);
+        pending.reject(new BitmapRejected("unknown_run", "bitmap request interrupted"));
+      };
       const timer = setTimeout(() => {
         if (this.#pending.get(key) !== pending) return;
         this.#pending.delete(key);
-        reject(new BitmapRejected("unknown_page", "the renderer did not supply this page in time"));
+        pending.reject(new BitmapRejected("unknown_page", "the renderer did not supply this page in time"));
       }, this.options.requestTimeoutMs);
 
       const pending: PendingRequest = {
         request,
         expectedLongEdgePx: request.longEdgePx,
         fallbackIssued: false,
-        resolve,
-        reject,
+        resolve: bitmap => { cleanup(); resolve(bitmap); },
+        reject: error => { cleanup(); reject(error); },
         timer,
         senderId,
       };
       this.#pending.set(key, pending);
+      signal?.addEventListener("abort", onAbort, { once: true });
+      if (signal?.aborted) onAbort();
     });
   }
 
@@ -273,7 +297,7 @@ export class BitmapBroker {
         (pending.fallbackIssued ? "fallback_after_cap" : pending.request.reason) !== expectedPhase) {
       return { accepted: false, code: "unknown_page", message: "the outstanding request has changed" };
     }
-    if (input.purpose === "grading" ? !committed : committed) {
+    if (input.purpose === "grading" ? !committed : committed && !pending.request.contextForPageKey) {
       return { accepted: false, code: "already_committed", message: "page commitment does not match request mode" };
     }
     // The render phase must match what main is waiting for: the initial size, or the one

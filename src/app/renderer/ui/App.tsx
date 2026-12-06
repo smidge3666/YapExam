@@ -17,14 +17,18 @@ import type {
 import { MEDIUMS, ROLES, THINKING_LEVELS } from "@shared/types.js";
 import { DeepgramSettings } from "./DeepgramSettings.js";
 import { ChatGPTPlanSettings } from "./ChatGPTPlanSettings.js";
+import { PiNativeSettings, nativeRoleAllowed, useNativeInventory } from "./PiNativeSettings.js";
+import { ModelPicker } from "./ModelPicker.js";
+import { PiCatalogBrowser } from "./PiCatalogBrowser.js";
 import { MarkdownNotebook } from "./SchemaEditor.js";
-import { inspectSchemaDraft, editSchemaField, editSchemaBody, type SchemaField } from "./schema-draft.js";
+import { inspectSchemaDraft, editSchemaField, editSchemaBody, editSchemaSections, type SchemaField } from "./schema-draft.js";
 import { useBootstrap, useNotifications } from "./hooks.js";
 import { readStored, readStoredNumber, STORAGE_KEYS, writeStored } from "../storage.js";
 import { AnalysisBridge } from "../analysis-bridge.js";
-import { DEFAULT_THEME, resolveTheme, THEME_PRESETS, type Theme } from "./palette.js";
+import { DEFAULT_THEME, resolveTheme, type Theme } from "./palette.js";
+import { ThemePresets } from "./ThemePresets.js";
 import type { RoleRoutingTable } from "@shared/types.js";
-import { APP_STRINGS, VOICE_STRINGS, SCHEMA_EDITOR_STRINGS, AGENT_EDITOR_STRINGS, CHATGPT_PLAN_STRINGS, currentAppLanguage } from "../i18n.js";
+import { APP_STRINGS, VOICE_STRINGS, SCHEMA_EDITOR_STRINGS, AGENT_EDITOR_STRINGS, CHATGPT_PLAN_STRINGS, PI_CATALOG_STRINGS, PI_NATIVE_STRINGS, currentAppLanguage } from "../i18n.js";
 import { presentStatus } from "./session-status.js";
 import { overlayHiddenReason } from "../pdf/overlay-evidence.js";
 import type { ViewerOverlayInput } from "./PdfViewer.js";
@@ -135,6 +139,9 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
     else after();
   };
   const navigation = useRef(false);
+  const checkingDeparture = useRef(false);
+  const [departurePrompt, setDeparturePrompt] = useState<{ after: () => void; deleting: boolean } | null>(null);
+  const [checkingClose, setCheckingClose] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [voiceActions, setVoiceActions] = useState<AnswerActions | null>(null);
   const [readerRevision, setReaderRevision] = useState(0);
@@ -147,7 +154,22 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
 
   // Every path out of a session uses the same acknowledged departure. Disable screen I/O
   // before issuing close so a focus/progress refresh cannot reopen the old database behind it.
-  const leaveSession = (after: () => void, deleting = false) => guardSchema(() => { void leaveSessionNow(after, deleting); });
+  const leaveSession = (after: () => void, deleting = false) => guardSchema(() => { void requestDeparture(after, deleting); });
+  const requestDeparture = async (after: () => void, deleting: boolean) => {
+    if (navigation.current || checkingDeparture.current || departurePrompt) return;
+    if (!selectedSession) { after(); return; }
+    checkingDeparture.current = true;
+    setCheckingClose(true);
+    try {
+      const result = await window.harness["analysis:closeHarness"]({ subjectId: selectedSession.subjectId, sessionId: selectedSession.id, checkOnly: true });
+      if (!result.ok) return;
+      if (result.value.analysisActive) setDeparturePrompt({ after, deleting });
+      else void leaveSessionNow(after, deleting);
+    } finally {
+      checkingDeparture.current = false;
+      setCheckingClose(false);
+    }
+  };
   const leaveSessionNow = async (after: () => void, deleting = false) => {
     if (navigation.current) return;
     const previous = selectedSession;
@@ -212,7 +234,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
 
   return <AnswerPreferencesContext.Provider value={answerPreferences}><AnswerActionsContext.Provider value={setVoiceActions}>
     <div className={`app-frame ${sidebarCollapsed ? "rail-collapsed" : ""}`}>
-      <div className="app-shell">
+      <div className="app-shell" inert={checkingClose || departurePrompt !== null || leaving}>
         <aside className="sidebar-clip" id="app-sidebar" inert={sidebarCollapsed} aria-hidden={sidebarCollapsed}>
           <div className="sidebar">
           <div className="sidebar-header">
@@ -249,6 +271,17 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
 
       <Toasts notifications={notifications} dismiss={dismiss} actions={leaving ? null : voiceActions}
         openSettings={tab => { if (tab === "schemas" && selectedSubject) openSubject(selectedSubject, true); else void leaveSession(() => { setSelectedSession(null); setView("settings"); setSettingsTab(tab); }); }} />
+      {departurePrompt && <div className="modal-backdrop" onClick={event => { if (event.target === event.currentTarget) setDeparturePrompt(null); }}>
+        <div className="modal small-modal analysis-departure-dialog" role="alertdialog" aria-modal="true" aria-labelledby="analysis-departure-title" aria-describedby="analysis-departure-message" onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); setDeparturePrompt(null); } }}>
+          <div className="modal-header"><h2 id="analysis-departure-title">{APP_STRINGS[currentAppLanguage()][departurePrompt.deleting ? "session.close.deleteWarning" : "session.close.warning"]}</h2></div>
+          <p className="hint" id="analysis-departure-message">{APP_STRINGS[currentAppLanguage()][departurePrompt.deleting ? "session.close.deleteBody" : "session.close.warningBody"]}</p>
+          <div className="modal-actions">
+            <button type="button" className="secondary-button" autoFocus onClick={() => setDeparturePrompt(null)}>{APP_STRINGS[currentAppLanguage()]["session.close.stay"]}</button>
+            <button type="button" className="primary-button" onClick={() => { const next = departurePrompt; setDeparturePrompt(null); void leaveSessionNow(next.after, next.deleting); }}>{APP_STRINGS[currentAppLanguage()][departurePrompt.deleting ? "session.close.stopDelete" : "session.close.stopLeave"]}</button>
+          </div>
+        </div>
+      </div>}
+      {leaving && <div className="modal-backdrop"><div className="modal small-modal" role="status" aria-live="polite"><div className="modal-header"><h2>{APP_STRINGS[currentAppLanguage()]["session.close.closing"]}</h2></div></div></div>}
     </div>
   </AnswerActionsContext.Provider></AnswerPreferencesContext.Provider>;
 }
@@ -370,7 +403,6 @@ function RecentSessions({ rows, subjects, query, onOpenSubject, onOpenSession, o
     <header className="page-hero">
       <div className="section-label">WELCOME</div>
       <h1>YapExam</h1>
-      <p>Practise SPM Paper 2 out loud. Pick a subject on the left, open a session, and read the paper. Answers will be graded once a provider is configured.</p>
     </header>
 
     <section className="page-section">
@@ -383,7 +415,7 @@ function RecentSessions({ rows, subjects, query, onOpenSubject, onOpenSession, o
     <section className="page-section">
       <div className="section-head"><h2>Subjects</h2><span className="section-note">{subjects.length}</span></div>
       {subjects.length === 0
-        ? <div className="empty-block"><span className="empty-icon" aria-hidden="true">▰</span><strong>No subjects</strong><span>Create a subject to group sessions, then import its papers.</span><button type="button" className="secondary-button" onClick={onBrowse}>Create a subject</button></div>
+        ? <div className="empty-block"><strong>No subjects</strong><button type="button" className="secondary-button" onClick={onBrowse}>Create a subject</button></div>
         : <div className="card-list">{subjects.map((subject) => <button type="button" className="card" key={subject.id} onClick={() => onOpenSubject(subject.id)}><span className="card-title">{subject.name}</span><span className="card-sub">{subject.sessionCount} session{subject.sessionCount === 1 ? "" : "s"}</span></button>)}</div>}
     </section>
   </div>;
@@ -412,6 +444,7 @@ function ExplorerContent({ subjects, selectedSubject, setSelectedSubject, config
   const [sessions, setSessions] = useState<readonly SessionSummary[]>([]);
   const [showSubject, setShowSubject] = useState(false);
   const [showSession, setShowSession] = useState(false);
+  const [renaming, setRenaming] = useState<SessionSummary | null>(null);
   const subject = subjects.find((value) => value.id === selectedSubject) ?? null;
 
   useEffect(() => {
@@ -456,8 +489,8 @@ function ExplorerContent({ subjects, selectedSubject, setSelectedSubject, config
 
   if (subjects.length === 0) {
     return <div className="page">
-      <header className="page-hero"><div className="section-label">SUBJECTS</div><h1>Nothing here yet</h1><p>Create your first subject to start grouping papers.</p></header>
-      <div className="empty-block"><span className="empty-icon" aria-hidden="true">▰</span><strong>No subjects</strong><span>Each subject holds its own sessions, papers and schemes.</span><button type="button" className="primary-button" onClick={() => setShowSubject(true)}>Create subject</button></div>
+      <header className="page-hero"><div className="section-label">SUBJECTS</div><h1>Nothing here yet</h1></header>
+      <div className="empty-block"><strong>No subjects</strong><span>Each subject holds its own sessions, papers and schemes.</span><button type="button" className="primary-button" onClick={() => setShowSubject(true)}>Create subject</button></div>
       {showSubject && <SubjectDialog close={() => setShowSubject(false)} onCreated={async () => { setShowSubject(false); await onSubjects(); }} />}
     </div>;
   }
@@ -480,7 +513,7 @@ function ExplorerContent({ subjects, selectedSubject, setSelectedSubject, config
           <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M10 2h4l.6 3 2.1 1.2 2.9-1 2 3.5-2.3 2v2.5l2.3 2-2 3.5-2.9-1-2.1 1.2-.6 3h-4l-.6-3-2.1-1.2-2.9 1-2-3.5 2.3-2v-2.5l-2.3-2 2-3.5 2.9 1L9.4 5z"/><circle cx="12" cy="12" r="3"/></svg>
         </button>
       </div>
-      <p>{sessions.length} session{sessions.length === 1 ? "" : "s"} · answer medium {subject.settings.medium}{subject.settings.schemaId ? ` · schema ${subject.settings.schemaId}` : " · no schema selected"}</p>
+      <p>{sessions.length} session{sessions.length === 1 ? "" : "s"} · answer medium {mediumLabel(subject.settings.medium)}{subject.settings.schemaId ? ` · schema ${subject.settings.schemaId}` : " · no schema selected"}</p>
     </header>
 
     <div className="page-actions">
@@ -494,7 +527,7 @@ function ExplorerContent({ subjects, selectedSubject, setSelectedSubject, config
       <div className="section-head"><h2>Sessions</h2><span className="section-note">question papers and answer schemes</span></div>
       {sessions.length === 0
         ? <div className="empty-block"><span className="empty-icon" aria-hidden="true">▤</span><strong>No sessions yet</strong><span>Import a question paper and answer scheme to create one.</span><button type="button" className="secondary-button" onClick={() => setShowSession(true)}>Import PDFs</button></div>
-        : <div className="card-list">{sessions.map((session) => <button type="button" className="card" key={session.id} onClick={() => onOpenSession(session)}><span className="card-title">{session.name}</span><span className="card-sub">{formatDate(session.createdAt)} · {session.schemePdf ? "question + scheme ready" : "question paper only"}</span></button>)}</div>}
+        : <div className="card-list">{sessions.map((session) => <div className="session-card-row" key={session.id}><button type="button" className="card" onClick={() => onOpenSession(session)}><span className="card-title">{session.name}</span><span className="card-sub">{formatDate(session.createdAt)} · {session.schemePdf ? "question + scheme ready" : "question paper only"}</span></button><button type="button" className="secondary-button" aria-label={`Rename ${session.name}`} onClick={() => setRenaming(session)}>Rename</button></div>)}</div>}
     </section>
     <div id="subject-configuration" hidden={!configurationOpen} inert={!configurationOpen}>
       <SubjectConfiguration key={subject.id} subject={subject} onSaved={onSubjects} />
@@ -502,11 +535,14 @@ function ExplorerContent({ subjects, selectedSubject, setSelectedSubject, config
     </div>
 
     {showSession && <SessionDialog subjectId={subject.id} close={() => setShowSession(false)} onCreated={async () => { setShowSession(false); await onSubjects(); }} />}
+    {renaming?.subjectId === subject.id && <RenameSessionDialog session={renaming} close={() => setRenaming(null)} onSaved={async updated => { setSessions(previous => previous.map(row => row.id === updated.id ? updated : row)); setRenaming(null); await onSubjects(); }} />}
     {showSubject && <SubjectDialog close={() => setShowSubject(false)} onCreated={async () => { setShowSubject(false); await onSubjects(); }} />}
   </div>;
 }
 
 /** Assignment is independent of the Markdown editor and preserves unrelated settings. */
+function mediumLabel(medium: SubjectSettings["medium"]) { return medium === "DLP" ? "English" : "Bahasa Melayu"; }
+
 function SubjectConfiguration({ subject, onSaved }: { subject: Subject; onSaved: () => Promise<void> }) {
   const [schemas, setSchemas] = useState<readonly SchemaRef[] | null>(null);
   const [medium, setMedium] = useState(subject.settings.medium);
@@ -520,32 +556,35 @@ function SubjectConfiguration({ subject, onSaved }: { subject: Subject; onSaved:
     });
     return () => { active = false; };
   }, []);
-  const dirty = medium !== subject.settings.medium || schemaId !== (subject.settings.schemaId ?? "");
   const missing = Boolean(schemaId && schemas && !schemas.some(schema => schema.id === schemaId));
-  const save = async () => {
+  const pending = useRef(false);
+  const save = async (nextMedium: SubjectSettings["medium"], nextSchema: string) => {
+    if (pending.current) return;
+    pending.current = true;
     setBusy(true); setStatus("");
     try {
-      const result = await window.harness["subject:updateSettings"]({ subjectId: subject.id, settings: { ...subject.settings, medium, schemaId: schemaId || null } });
+      const result = await window.harness["subject:updateSettings"]({ subjectId: subject.id, settings: { ...subject.settings, medium: nextMedium, schemaId: nextSchema || null } });
       if (!result.ok) { setStatus("Could not save subject settings."); return; }
-      await onSaved(); setStatus("Subject settings saved.");
-    } finally { setBusy(false); }
+      setMedium(result.value.settings.medium); setSchemaId(result.value.settings.schemaId ?? "");
+      await onSaved();
+    } catch { setStatus("Could not save subject settings."); }
+    finally { pending.current = false; setBusy(false); }
   };
   return <section className="panel subject-settings">
-    <form className="panel-body" onSubmit={event => { event.preventDefault(); void save(); }}>
+    <div className="panel-body">
       <h2>Subject settings</h2>
-      <label className="field">Answer medium<select value={medium} disabled={busy} onChange={event => { const next = MEDIUMS.find(value => value === event.target.value); if (next) setMedium(next); setStatus(""); }}>
-        {MEDIUMS.map(value => <option key={value} value={value}>{value === "DLP" ? "DLP (English)" : value}</option>)}
+      <label className="field">Answer medium<select value={medium} disabled={busy} onChange={event => { const next = MEDIUMS.find(value => value === event.target.value); if (next) void save(next, schemaId); }}>
+        {MEDIUMS.map(value => <option key={value} value={value}>{mediumLabel(value)}</option>)}
       </select></label>
-      <label className="field">Active schema<select value={schemaId} disabled={busy || !schemas} onChange={event => { setSchemaId(event.target.value); setStatus(""); }}>
+      <label className="field">Active schema<select value={schemaId} disabled={busy || !schemas} onChange={event => { void save(medium, event.target.value); }}>
         <option value="">No schema selected</option>
         {schemaId && (!schemas || missing) && <option value={schemaId}>{schemaId}{missing ? " (missing)" : ""}</option>}
         {schemas?.map(schema => <option key={schema.id} value={schema.id}>{schema.displayName} · {schema.fileName}</option>)}
       </select></label>
-      <p className="panel-note">Select the schema for this subject before recording. To edit its Markdown rules, use Settings → Schemas.</p>
-      {(!schemaId || missing) && <p className="field-note" role="status">Voice needs a valid schema for this subject.</p>}
-      <button type="submit" className="secondary-button" disabled={busy || !dirty || !schemas || missing}>Save subject settings</button>
-      {status && <span className="status-line" role="status">{status}</span>}
-    </form>
+      {(!schemaId || missing) && <p className="field-note" role="status">A grading schema is optional for dictation and saving answers, but required for grading.</p>}
+      {busy && <span className="status-line" role="status">Saving…</span>}
+      {status && <span className="status-line" role="alert">{status}</span>}
+    </div>
   </section>;
 }
 
@@ -565,7 +604,7 @@ function SubjectDialog({ close, onCreated }: { close: () => void; onCreated: () 
   return <div className="modal-backdrop" onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
     <div className="modal small-modal">
       <div className="modal-header"><div><div className="section-label">NEW SUBJECT</div><h2>Create subject</h2></div><button type="button" className="close-button" onClick={close} aria-label="Close">×</button></div>
-      <label className="field">Subject name<input autoFocus value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. Biology (SPM)" /></label>
+      <label className="field">Subject name<input autoFocus value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. Biology" /></label>
       {error && <div className="inline-error">{error}</div>}
       <div className="modal-actions"><button type="button" className="secondary-button" onClick={close}>Cancel</button><button type="button" className="primary-button" disabled={busy || !name.trim()} onClick={() => void create()}>{busy ? "Creating…" : "Create subject"}</button></div>
     </div>
@@ -574,13 +613,19 @@ function SubjectDialog({ close, onCreated }: { close: () => void; onCreated: () 
 
 function SessionDialog({ subjectId, close, onCreated }: { subjectId: string; close: () => void; onCreated: () => Promise<void> }) {
   const [name, setName] = useState("");
+  const customName = useRef(false);
   const [question, setQuestion] = useState<{ selectionId: string; fileName: string } | null>(null);
   const [scheme, setScheme] = useState<{ selectionId: string; fileName: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const choose = async (slot: "question" | "scheme") => {
     const result = await window.harness["session:pickPdf"]({ slot });
-    if (result.ok && result.value) { if (slot === "question") setQuestion(result.value); else setScheme(result.value); }
+    if (result.ok && result.value) {
+      if (slot === "question") {
+        setQuestion(result.value);
+        if (!customName.current) setName(result.value.fileName.replace(/\.pdf$/i, ""));
+      } else setScheme(result.value);
+    }
     else if (!result.ok) setError(result.error.message);
   };
   const create = async () => {
@@ -593,7 +638,7 @@ function SessionDialog({ subjectId, close, onCreated }: { subjectId: string; clo
   return <div className="modal-backdrop" onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
     <div className="modal">
       <div className="modal-header"><div><div className="section-label">NEW SESSION</div><h2>Import paper pair</h2></div><button type="button" className="close-button" onClick={close} aria-label="Close">×</button></div>
-      <label className="field">Session name<input autoFocus value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. 2023 Trial Paper 2" /></label>
+      <label className="field">Session name<input value={name} onChange={(event) => { customName.current = Boolean(event.target.value.trim()); setName(event.target.value); }} placeholder="Question paper filename" /></label>
       <div className="pdf-slots">
         <PdfSlotButton label="Question paper" value={question?.fileName} onClick={() => void choose("question")} />
         <PdfSlotButton label="Answer scheme" value={scheme?.fileName} onClick={() => void choose("scheme")} />
@@ -602,6 +647,29 @@ function SessionDialog({ subjectId, close, onCreated }: { subjectId: string; clo
       {error && <div className="inline-error">{error}</div>}
       <div className="modal-actions"><button type="button" className="secondary-button" onClick={close}>Cancel</button><button type="button" className="primary-button" disabled={busy || !name.trim() || !question || !scheme} onClick={() => void create()}>{busy ? "Importing…" : "Create session"}</button></div>
     </div>
+  </div>;
+}
+
+function RenameSessionDialog({ session, close, onSaved }: { session: SessionSummary; close: () => void; onSaved: (updated: SessionSummary) => Promise<void> }) {
+  const [name, setName] = useState(session.name);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true); setError("");
+    try {
+      const result = await window.harness["session:rename"]({ subjectId: session.subjectId, sessionId: session.id, name });
+      if (!result.ok) { setError(result.error.message); return; }
+      await onSaved(result.value);
+    } catch { setError("Could not rename session."); }
+    finally { setBusy(false); }
+  };
+  return <div className="modal-backdrop" onClick={event => { if (!busy && event.target === event.currentTarget) close(); }}>
+    <form className="modal small-modal" role="dialog" aria-modal="true" aria-label="Rename session" onSubmit={event => { event.preventDefault(); if (!busy && name.trim()) void save(); }}>
+      <div className="modal-header"><h2>Rename session</h2><button type="button" className="close-button" aria-label="Close" disabled={busy} onClick={close}>×</button></div>
+      <label className="field">Session name<input autoFocus value={name} disabled={busy} onChange={event => setName(event.target.value)} /></label>
+      {error && <p className="inline-error" role="alert">{error}</p>}
+      <div className="modal-actions"><button type="button" className="secondary-button" disabled={busy} onClick={close}>Cancel</button><button type="submit" className="primary-button" disabled={busy || !name.trim() || name.trim() === session.name}>Save</button></div>
+    </form>
   </div>;
 }
 
@@ -625,7 +693,7 @@ function Settings({ tab, setTab, schemaDeparture, theme, setTheme, viewerMargin,
     {tab === "appearance" && <section className="panel">
       <div className="panel-body">
         <h2>Appearance</h2>
-        <p className="panel-note">The reference palette ships as the default. Colour edits are saved locally on this device.</p>
+        <ThemePresets theme={theme} setTheme={setTheme} />
         <div className="color-grid">
           <ColorControl label="Background" value={theme.background} onChange={(value) => update("background", value)} />
           <ColorControl label="Panel" value={theme.panel} onChange={(value) => update("panel", value)} />
@@ -636,16 +704,15 @@ function Settings({ tab, setTab, schemaDeparture, theme, setTheme, viewerMargin,
           <ColorControl label="Dim" value={theme.dim} onChange={(value) => update("dim", value)} />
           <ColorControl label="Accent" value={theme.accent} onChange={(value) => update("accent", value)} />
         </div>
-        <label className="field">Viewer margin<span className="field-note">Space around the PDF viewer</span>
+        <label className="field">Viewer margin
           <div className="margin-row"><input type="range" min={0} max={300} value={viewerMargin} onChange={(event) => setViewerMargin(Number(event.target.value))} /><code>{viewerMargin}px</code></div>
         </label>
-        <div className="presets"><span className="section-label">PRESETS</span>{Object.entries(THEME_PRESETS).map(([name, palette]) => <button type="button" key={name} className={theme.name === name ? "selected" : ""} onClick={() => setTheme({ name, ...palette })}>{name}</button>)}</div>
         <OverlayAppearance preferences={overlayAppearance} />
         <AnswerPreferenceControls />
       </div>
     </section>}
 
-    {tab === "providers" && <><ChatGPTPlanSettings providers={providers} onChanged={onSaved} /><DeepgramSettings /><Providers providers={providers.filter(provider => provider.kind === "api-compatible")} models={models} onModels={onModels} onSaved={onSaved} onDeleted={onDeleted} /></>}
+    {tab === "providers" && <Providers providers={providers} models={models} onModels={onModels} onSaved={onSaved} onDeleted={onDeleted} />}
     {tab === "models" && <ModelSelection subjects={subjects} providers={providers} roleRouting={roleRouting} onRoleRouting={onRoleRouting} onSubjects={onSubjects} />}
     {(tab === "schemas" || tab === "agents") && <SchemaFiles key={tab} departure={schemaDeparture} agents={tab === "agents"} />}
   </div>;
@@ -782,10 +849,9 @@ function SchemaFiles({ departure, agents = false }: { departure: SchemaDeparture
   return <div className="panel schema-workspace">
     <div className="panel-head">
       <h2>{t.files}</h2>
-      {!agents && <button type="button" className="icon-button" disabled={busy} onClick={() => requestLeave(() => { setOpen(null); setDraft(""); setDisk(""); setEditing(false); setCreating({ id: "", text: `---\nschema_id: my-schema\ndisplay_name: "My schema"\n---\n\n` }); setStatus(null); })} title={t.newFile} aria-label={t.newFile}>＋</button>}
+      {!agents && <button type="button" className="icon-button" disabled={busy} onClick={() => requestLeave(() => { setOpen(null); setDraft(""); setDisk(""); setEditing(false); setCreating({ id: "", text: `---\nschema_id: my-schema\ndisplay_name: "My schema"\nsections: []\n---\n\n` }); setStatus(null); })} title={t.newFile} aria-label={t.newFile}>＋</button>}
     </div>
     <div className="panel-body tight">
-      <p className="panel-note">{t.intro}</p>
       <div className="schema-layout">
         <nav className="schema-list" aria-label={t.files}>
           {files.map(item => <button type="button" key={item.id} className={`schema-list-item ${open === item.id ? "selected" : ""}`} data-schema-id={agents ? undefined : item.id} data-agent-id={agents ? item.id : undefined} aria-pressed={open === item.id} disabled={busy} onClick={() => select(item.id)}>
@@ -793,16 +859,18 @@ function SchemaFiles({ departure, agents = false }: { departure: SchemaDeparture
           </button>)}
         </nav>
         {file && (agents || parsed) && <section className="schema-detail" aria-label={file.displayName} aria-busy={busy}>
-          <div className="schema-detail-title"><div><h2>{file.displayName}</h2><span className="field-note">{file.source === "bundled" ? t.bundledNote : t.yourFile}</span></div>
+          <div className="schema-detail-title"><div><h2>{file.displayName}</h2>{agents && <span className="field-note">{file.source === "bundled" ? t.bundledNote : t.yourFile}</span>}</div>
             {(agents || parsed?.mode === "structured") && <button type="button" className="link-button schema-source-toggle" disabled={busy || !!discard} onClick={() => { setRawMode(value => !value); setEditing(false); }}>{rawMode ? t.useSettings : t.editSource}</button>}
           </div>
           <fieldset className="schema-edit-fields" disabled={busy || !!discard}>
             {(agents || parsed?.mode === "structured") && !rawMode ? <>
-              {!agents && parsed && <SchemaSettings fields={parsed.fields} originalFields={originalFields} onChange={(field, value) => { try { setDraft(editSchemaField(draft, field.path, value)); setStatus(null); } catch { setRawMode(true); setEditing(false); setStatus(t.unsafeEdit); } }} />}
+              {!agents && parsed && <SchemaSettings fields={parsed.fields} originalFields={originalFields}
+                onChange={(field, value) => { try { setDraft(editSchemaField(draft, field.path, value)); setStatus(null); } catch { setRawMode(true); setEditing(false); setStatus(t.unsafeEdit); } }}
+                onSectionChange={(action, index) => { try { setDraft(editSchemaSections(draft, action, index)); setStatus(null); } catch { setRawMode(true); setEditing(false); setStatus(t.unsafeEdit); } }} />}
               <div className="schema-notebook-head"><h3>{t.instructions}</h3><button type="button" className="secondary-button schema-pencil" aria-label={t.edit} aria-pressed={editing} onClick={() => setEditing(value => !value)}><span aria-hidden="true">✎</span> {editing ? t.finishEdit : t.edit}</button></div>
               <MarkdownNotebook key={file.id} value={agents ? draft : parsed!.body} onChange={value => setDraft(current => agents ? value : editSchemaBody(current, value))} disabled={!editing || busy || !!discard} />
             </> : <div className="schema-file-editor">
-              <p className="panel-note">{parsed?.mode === "raw" ? t.fallback : t.sourceNote}</p>
+              {parsed?.mode === "raw" ? <p className="panel-note">{t.fallback}</p> : agents && <p className="panel-note">{t.sourceNote}</p>}
               <textarea value={draft} spellCheck={false} aria-label={`${file.fileName} contents`} onChange={event => setDraft(event.target.value)} />
             </div>}
           </fieldset>
@@ -813,7 +881,7 @@ function SchemaFiles({ departure, agents = false }: { departure: SchemaDeparture
             {status && <span className="schema-status" role="status">{status}</span>}
           </div>
         </section>}
-        {!file && !creating && <p className="panel-note">{files.length ? t.choose : t.empty}</p>}
+        {!file && !creating && !files.length && <p className="panel-note">{t.empty}</p>}
       </div>
       {creating && <div className="schema-file creating">
         <div className="schema-file-head">
@@ -838,7 +906,7 @@ function SchemaFiles({ departure, agents = false }: { departure: SchemaDeparture
   </div>;
 }
 
-function SchemaSettings({ fields, originalFields, onChange }: { fields: readonly SchemaField[]; originalFields: readonly SchemaField[]; onChange: (field: SchemaField, value: SchemaField["value"]) => void }) {
+function SchemaSettings({ fields, originalFields, onChange, onSectionChange }: { fields: readonly SchemaField[]; originalFields: readonly SchemaField[]; onChange: (field: SchemaField, value: SchemaField["value"]) => void; onSectionChange: (action: "add" | "remove", index?: number) => void }) {
   const t = SCHEMA_EDITOR_STRINGS[currentAppLanguage()];
   // Keep the original language choices available even when temporarily unchecked.
   const languageTags = [...new Set([...originalFields, ...fields].flatMap(field =>
@@ -849,8 +917,11 @@ function SchemaSettings({ fields, originalFields, onChange }: { fields: readonly
   const languageName = (tag: string) => {
     try { return names.of(tag) ?? tag; } catch { return tag; }
   };
-  const visible = fields.filter(field => field.label !== "alternative_separators");
+  const visible = fields.filter(field => field.label !== "alternative_separators" && field.label !== "heading_pattern");
   const groups = [...new Set(visible.map(field => field.group))];
+  const sectionGroup = (group: string) => group.startsWith("section:");
+  const addAfter = groups.reduce((last, group, index) => group === "general" || sectionGroup(group) ? index : last, -1);
+  const addSection = <div className="inline-row"><button type="button" className="secondary-button" onClick={() => onSectionChange("add")}>＋ {t.addSection}</button></div>;
   const localize = (label: string) => t.fieldLabels[label] ?? label;
   const groupLabel = (group: string) => {
     const colon = group.indexOf(":");
@@ -859,25 +930,29 @@ function SchemaSettings({ fields, originalFields, onChange }: { fields: readonly
     return kind === "medium" ? name : `${localize(kind)} ${name}`;
   };
   return <div className="schema-settings">
+    {addAfter < 0 && addSection}
     {groups.map((group, index) => <section key={group} className="schema-settings-group">
       {group.startsWith("medium:") && !groups[index - 1]?.startsWith("medium:") && <h4 className="schema-language-title">{t.languages}</h4>}
-      <h4 className={group.startsWith("medium:") ? "schema-medium-title" : undefined}>{groupLabel(group)}</h4>
+      {sectionGroup(group) ? <div className="inline-row"><h4>{groupLabel(group)}</h4><button type="button" className="danger-link" aria-label={t.removeSection + ": " + groupLabel(group)} onClick={() => onSectionChange("remove", Number(group.slice(8)) - 1)}>{t.removeSection}</button></div>
+        : <h4 className={group.startsWith("medium:") ? "schema-medium-title" : undefined}>{groupLabel(group)}</h4>}
       <div className="schema-settings-grid">
         {visible.filter(field => field.group === group).map(field => {
           const key = field.path.join(".");
           const label = localize(field.label);
           const data = { "data-schema-field": key };
+          const help = field.label === "id" && fields.some(f => f.group === field.group && f.label === "heading_pattern")
+            ? t.legacyIdHelp : t.fieldHelp[field.label];
           if (field.kind === "length" && typeof field.value === "object" && !Array.isArray(field.value)) {
             const length = field.value;
             return <div key={key} className="schema-length">
               <label className="field">{label}<select {...data} value={length.mode} onChange={event => onChange(field, { ...length, mode: event.target.value as typeof length.mode })}>
                 {(["omitted", "none", "per_scheme", "max_words"] as const).map(value => <option key={value} value={value}>{t.choices[value]}</option>)}
-              </select></label>
-              {length.mode === "max_words" && <label className="field">{t.maxWords}<input type="number" min={1} step={1} value={length.maxWords} onChange={event => { const n = event.target.valueAsNumber; if (Number.isSafeInteger(n) && n > 0) onChange(field, { ...length, maxWords: n }); }} /></label>}
+              </select><small className="field-note">{help}</small></label>
+              {length.mode === "max_words" && <label className="field">{t.maxWords}<input type="number" min={1} step={1} value={length.maxWords} onChange={event => { const n = event.target.valueAsNumber; if (Number.isSafeInteger(n) && n > 0) onChange(field, { ...length, maxWords: n }); }} /><small className="field-note">{t.fieldHelp.max_words}</small></label>}
             </div>;
           }
           if (field.label === "allowed" && Array.isArray(field.value)) {
-            return <SchemaLanguageDropdown key={key} fieldKey={key} label={label} selected={field.value}
+            return <SchemaLanguageDropdown key={key} fieldKey={key} label={label} help={help} selected={field.value}
               options={languageTags} languageName={languageName} onChange={value => onChange(field, value)} />;
           }
           const choiceLabel = (value: string) => field.label === "normalize_to" ? languageName(value) : t.choices[value] ?? value;
@@ -886,17 +961,19 @@ function SchemaSettings({ fields, originalFields, onChange }: { fields: readonly
               : field.kind === "list" && Array.isArray(field.value) ? <textarea {...data} rows={Math.min(5, Math.max(2, field.value.length))} value={field.value.join("\n")} onChange={event => onChange(field, event.target.value === "" ? [] : event.target.value.split("\n"))} />
               : field.kind === "number" ? <input {...data} type="number" min={0} max={1} step="any" value={String(field.value)} onChange={event => { const n = event.target.valueAsNumber; if (Number.isFinite(n)) onChange(field, n); }} />
               : <input {...data} value={String(field.value)} onChange={event => onChange(field, event.target.value)} />}
+            {help && <small className="field-note">{help}</small>}
           </label>;
         })}
       </div>
+      {index === addAfter && addSection}
     </section>)}
   </div>;
 }
 
 /** Native disclosure with ordinary checkboxes: select more than one language
  * without exposing a free-text tag list or inventing a single-language policy. */
-function SchemaLanguageDropdown({ fieldKey, label, selected, options, languageName, onChange }: {
-  fieldKey: string; label: string; selected: readonly string[]; options: readonly string[];
+function SchemaLanguageDropdown({ fieldKey, label, help, selected, options, languageName, onChange }: {
+  fieldKey: string; label: string; help?: string; selected: readonly string[]; options: readonly string[];
   languageName: (tag: string) => string; onChange: (tags: string[]) => void;
 }) {
   const t = SCHEMA_EDITOR_STRINGS[currentAppLanguage()];
@@ -924,50 +1001,75 @@ function SchemaLanguageDropdown({ fieldKey, label, selected, options, languageNa
         </label>)}
       </div>
     </details>
+    {help && <small className="field-note">{help}</small>}
   </div>;
 }
 
-function Providers({ providers, models, onModels, onSaved, onDeleted }: { providers: readonly import("@shared/types.js").ApiCompatibleProviderSummary[]; models: Record<string, readonly DiscoveredModel[]>; onModels: (id: string, values: readonly DiscoveredModel[]) => void; onSaved: () => Promise<void>; onDeleted: () => Promise<void> }) {
-  const [editing, setEditing] = useState<string | null>(providers[0]?.id ?? null);
-  const [showForm, setShowForm] = useState(true);
+function Providers({ providers, models, onModels, onSaved, onDeleted }: { providers: readonly ProviderSummary[]; models: Record<string, readonly DiscoveredModel[]>; onModels: (id: string, values: readonly DiscoveredModel[]) => void; onSaved: () => Promise<void>; onDeleted: () => Promise<void> }) {
+  const [editing, setEditing] = useState<{ id: string | null } | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [showPlan, setShowPlan] = useState(false);
+  const [native, setNative] = useState<{ id: string | null } | null>(null);
+  const [notice, setNotice] = useState("");
+  const menu = useRef<HTMLDivElement>(null);
+  const custom = providers.filter(provider => provider.kind === "api-compatible");
+  const selected = custom.find(provider => provider.id === editing?.id);
   useEffect(() => {
-    if (!showForm) setShowForm(providers.length > 0 || editing === null);
-    if (editing && !providers.some((provider) => provider.id === editing)) setEditing(providers[0]?.id ?? null);
-  }, [providers, editing, showForm]);
-  const selected = providers.find((provider) => provider.id === editing);
+    if (!menuOpen) return;
+    const dismiss = (event: PointerEvent) => { if (!menu.current?.contains(event.target as Node)) setMenuOpen(false); };
+    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") { setMenuOpen(false); menu.current?.querySelector("button")?.focus(); } };
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("keydown", escape);
+    return () => { document.removeEventListener("pointerdown", dismiss); document.removeEventListener("keydown", escape); };
+  }, [menuOpen]);
   const count = (provider: ProviderSummary) => (models[provider.id]?.length ?? provider.models.length) + (provider.manualModelIds?.length ?? 0);
 
-  return <div className="split-layout">
+  return <div className="split-layout providers-layout">
     <section className="panel provider-list">
-      <div className="panel-head"><h2>Providers</h2><button type="button" className="icon-button" onClick={() => { setEditing(null); setShowForm(true); }} title="Add provider" aria-label="Add provider">＋</button></div>
+      <div className="panel-head"><h2>Providers</h2><div ref={menu} className="provider-add-menu"><button type="button" className="icon-button" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)} title="Add provider" aria-label="Add provider">＋</button>
+        {menuOpen && <div className="provider-add-options"><button type="button" onClick={() => { setShowPlan(true); setMenuOpen(false); }}>{CHATGPT_PLAN_STRINGS[currentAppLanguage()].title}</button><button type="button" onClick={() => { setNative({ id: null }); setMenuOpen(false); }}>{PI_NATIVE_STRINGS[currentAppLanguage()].title}</button><button type="button" onClick={() => { setEditing({ id: null }); setMenuOpen(false); setNotice(""); }}>Custom Provider</button></div>}
+      </div></div>
       <div className="panel-body tight">
-        {providers.length === 0
-          ? <Empty icon="◈" title="No providers" body="Add an OpenAI-compatible endpoint, test it, and save it." />
-          : providers.map((provider) => <button type="button" className={`row ${editing === provider.id ? "selected" : ""}`} key={provider.id} onClick={() => { setEditing(provider.id); setShowForm(true); }}>
+        {providers.filter(provider => provider.kind === "chatgpt-plan").map(provider => <button type="button" className="row chatgpt-plan-row" key={provider.id} onClick={() => setShowPlan(true)}>
+          <span className="row-avatar">C</span>
+          <span className="row-text"><strong>{CHATGPT_PLAN_STRINGS[currentAppLanguage()].title}</strong><small>{CHATGPT_PLAN_STRINGS[currentAppLanguage()][provider.connectionState]}</small></span>
+          <span className="row-meta">{provider.models.length} models</span>
+        </button>)}
+        {providers.filter(provider => provider.kind === "pi-native").map(provider => <button type="button" className="row native-provider-row" key={provider.id} onClick={() => setNative({ id: provider.upstreamId })}>
+          <span className="row-avatar">{provider.label.slice(0, 1).toUpperCase()}</span>
+          <span className="row-text"><strong>{provider.label}</strong><small>{PI_NATIVE_STRINGS[currentAppLanguage()].title} · {CHATGPT_PLAN_STRINGS[currentAppLanguage()][provider.connectionState]}</small></span>
+          <span className="row-meta">{provider.models.length} models</span>
+        </button>)}
+        {custom.map((provider) => <button type="button" className="row" key={provider.id} onClick={() => { setEditing({ id: provider.id }); setNotice(""); }}>
             <span className="row-avatar">{provider.label.slice(0, 1).toUpperCase()}</span>
             <span className="row-text"><strong>{provider.label}</strong><small>{provider.baseUrl}</small></span>
             <span className="row-meta">{count(provider)} models</span>
           </button>)}
+        {notice && <p className="banner" role="status">{notice}</p>}
       </div>
     </section>
-    {showForm
-      ? <ProviderForm key={editing ?? "new"} provider={selected} models={selected ? (models[selected.id] ?? selected.models ?? []) : []} onModels={onModels} onSaved={async (savedId) => { await onSaved(); if (savedId) setEditing(savedId); }} onDeleted={async () => { await onDeleted(); setEditing(null); }} />
-      : <Empty icon="◈" title="Select a provider" body="Choose a provider or add a new one." />}
+    <DeepgramSettings />
+    {showPlan && <ChatGPTPlanSettings providers={providers} onChanged={onSaved} onClose={() => setShowPlan(false)} />}
+    {native && <PiNativeSettings initialId={native.id} providers={providers} onChanged={onSaved} onClose={() => setNative(null)} />}
+    {editing && <ProviderForm key={editing.id ?? "new"} provider={selected} models={selected ? (models[selected.id] ?? selected.models) : []} onModels={onModels} onClose={() => setEditing(null)} onSaved={async (message) => { await onSaved(); setNotice(message); setEditing(null); }} onDeleted={async () => { await onDeleted(); setEditing(null); }} />}
   </div>;
 }
 
-function ProviderForm({ provider, models, onModels, onSaved, onDeleted }: { provider?: import("@shared/types.js").ApiCompatibleProviderSummary; models: readonly DiscoveredModel[]; onModels: (id: string, values: readonly DiscoveredModel[]) => void; onSaved: (savedId?: string) => Promise<void>; onDeleted: () => Promise<void> }) {
+function ProviderForm({ provider, models, onModels, onSaved, onDeleted, onClose }: { provider?: import("@shared/types.js").ApiCompatibleProviderSummary; models: readonly DiscoveredModel[]; onModels: (id: string, values: readonly DiscoveredModel[]) => void; onSaved: (message: string) => Promise<void>; onDeleted: () => Promise<void>; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => { if (dialog.current && !dialog.current.open) dialog.current.showModal(); }, []);
   const [label, setLabel] = useState(provider?.label ?? "");
   const [baseUrl, setBaseUrl] = useState(provider?.baseUrl ?? "");
   const [apiKey, setApiKey] = useState("");
-  const [map] = useState<ThinkingLevelMap>({});
+  const [map] = useState<ThinkingLevelMap>(provider?.thinkingLevelMap ?? {});
   const [configs, setConfigs] = useState(provider?.modelConfigs ?? []);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const [found, setFound] = useState<readonly DiscoveredModel[]>(models);
   const [manualModelIds, setManualModelIds] = useState<readonly string[]>(provider?.manualModelIds ?? []);
   const [manualModelInput, setManualModelInput] = useState("");
-  useEffect(() => { setFound(models); setManualModelIds(provider?.manualModelIds ?? []); setConfigs(provider?.modelConfigs ?? []); }, [provider?.id, models.length, provider?.manualModelIds?.length, provider?.modelConfigs?.length]);
+  // Each modal is keyed by provider ID. Discovery updates the local catalogue
+  // without overwriting any unsaved manual IDs or thinking settings.
   const report = (id: string, values: readonly DiscoveredModel[]) => { setFound(values); if (id) onModels(id, values); };
 
   const test = async () => {
@@ -978,10 +1080,12 @@ function ProviderForm({ provider, models, onModels, onSaved, onDeleted }: { prov
     report(provider?.id ?? "", result.value.models);
     setStatus(result.value.ok ? `${result.value.models.length} models found` : (result.value.error?.message ?? "Discovery failed"));
   };
-  const addManualModel = () => {
-    const id = manualModelInput.trim();
+  const addCandidateId = (id: string) => {
     if (!id) return;
     if (!manualModelIds.includes(id) && !found.some((model) => model.id === id)) setManualModelIds((current) => [...current, id]);
+  };
+  const addManualModel = () => {
+    addCandidateId(manualModelInput.trim());
     setManualModelInput("");
   };
   const removeManualModel = (id: string) => setManualModelIds((current) => current.filter((value) => value !== id));
@@ -993,36 +1097,32 @@ function ProviderForm({ provider, models, onModels, onSaved, onDeleted }: { prov
     setManualModelIds(saved.manualModelIds ?? []);
     if (saved.models.length > 0) report(saved.id, saved.models);
     const discovered = await window.harness["provider:test"]({ kind: "saved", providerId: saved.id });
-    if (discovered.ok) {
-      report(saved.id, discovered.value.models);
-      setStatus(discovered.value.ok ? `${discovered.value.models.length} models found` : `Saved. ${discovered.value.error?.message ?? "Discovery failed"}`);
-    } else {
-      setStatus(`Saved. ${discovered.error.message}`);
-    }
-    await onSaved(saved.id);
+    if (discovered.ok) report(saved.id, discovered.value.models);
+    await onSaved(discovered.ok && discovered.value.ok ? "" : `Saved. ${discovered.ok ? discovered.value.error?.message ?? "Discovery failed" : discovered.error.message}`);
     setBusy(false);
   };
-  const del = async () => { if (provider) { await window.harness["provider:delete"]({ providerId: provider.id }); await onDeleted(); } };
+  const del = async () => { if (provider) { setBusy(true); const result = await window.harness["provider:delete"]({ providerId: provider.id }); if (!result.ok) { setStatus(result.error.message); setBusy(false); return; } await onDeleted(); } };
   const policy = (modelId: string) => configs.find((config) => config.modelId === modelId)?.thinking ?? { mode: "reported" as const };
   const setPolicy = (modelId: string, next: import("@shared/types.js").ModelThinkingPolicy) => setConfigs((current) => [...current.filter((config) => config.modelId !== modelId), { modelId, thinking: next }]);
   const manualOnly = manualModelIds.filter((id) => !found.some((model) => model.id === id));
 
-  return <section className="panel provider-form">
-    <div className="panel-head"><div><div className="section-label">{provider ? "EDIT PROVIDER" : "NEW PROVIDER"}</div><h2>{provider ? provider.label : "Add provider"}</h2></div></div>
+  return <dialog ref={dialog} className="modal provider-modal provider-form" aria-labelledby="provider-form-title" onCancel={event => { event.preventDefault(); if (!busy) onClose(); }}>
+    <div className="modal-header"><h2 id="provider-form-title">{provider ? `Edit ${provider.label}` : "Add custom provider"}</h2><button type="button" className="close-button" aria-label="Close" disabled={busy} onClick={onClose}>×</button></div>
     <div className="panel-body">
-      <label className="field">Provider label<input value={label} onChange={(event) => setLabel(event.target.value)} placeholder="e.g. OpenRouter" /></label>
+      <label className="field">Provider name<input autoFocus value={label} onChange={(event) => setLabel(event.target.value)} placeholder="e.g. OpenRouter" /></label>
       <label className="field">Base URL<input value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://api.example.com/v1" /></label>
       <label className="field">API key{provider?.hasKey && <span className="field-note">Key already stored · leave blank to keep it</span>}<input type="password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={provider?.hasKey ? "••••••••" : "optional"} autoComplete="new-password" /></label>
       <div className="storage-note">The key stays in the main process and is stored with your OS credential store.</div>
-      <label className="field">Manual model ID<span className="field-note">Add a model ID even if discovery does not return it</span>
+      <label className="field">Manual model ID
         <div className="inline-row"><input value={manualModelInput} onChange={(event) => setManualModelInput(event.target.value)} placeholder="model-id" /><button type="button" className="secondary-button" disabled={!manualModelInput.trim()} onClick={addManualModel}>Add</button></div>
       </label>
-      {manualOnly.length > 0 && <div className="panel-section"><div className="section-head"><h3>Manual models</h3><span className="section-note">{manualOnly.length}</span></div>{manualOnly.map((id) => <div className="line-row" key={id}><div><strong>{id}</strong><small>typed manually</small></div><button type="button" className="danger-link" onClick={() => removeManualModel(id)}>Remove</button></div>)}</div>}
+      <PiCatalogBrowser onSelect={addCandidateId} />
+      {manualOnly.length > 0 && <div className="panel-section"><div className="section-head"><h3>Manual models</h3><span className="section-note">{manualOnly.length}</span></div>{manualOnly.map((id) => <div className="line-row" key={id}><div><strong>{id}</strong><small>unverified manual ID</small></div><button type="button" className="danger-link" onClick={() => removeManualModel(id)}>Remove</button></div>)}</div>}
       <div className="inline-row"><button type="button" className="secondary-button" disabled={busy || !baseUrl} onClick={() => void test()}>{busy ? "Testing…" : "Test & discover"}</button>{status && <span className="status-line">{status}</span>}</div>
       {found.length > 0 && <div className="panel-section"><div className="section-head"><h3>Discovered models</h3><span className="section-note">{found.length}</span></div>{found.map((model) => <ModelThinkingRow key={model.id} model={model} value={policy(model.id)} onChange={(next) => setPolicy(model.id, next)} />)}</div>}
-      <div className="inline-row end"><button type="button" className="primary-button" disabled={busy || !label || !baseUrl} onClick={() => void save()}>{busy ? "Saving…" : "Save provider"}</button>{provider && <button type="button" className="danger-link" onClick={() => void del()}>Delete provider</button>}</div>
+      <div className="inline-row end"><button type="button" className="secondary-button" disabled={busy} onClick={onClose}>Cancel</button><button type="button" className="primary-button" disabled={busy || !label.trim() || !baseUrl.trim()} onClick={() => void save()}>{busy ? "Saving…" : "Save provider"}</button>{provider && <button type="button" className="danger-link" disabled={busy} onClick={() => void del()}>Delete provider</button>}</div>
     </div>
-  </section>;
+  </dialog>;
 }
 
 function ModelThinkingRow({ model, value, onChange }: { model: DiscoveredModel; value: import("@shared/types.js").ModelThinkingPolicy; onChange: (value: import("@shared/types.js").ModelThinkingPolicy) => void }) {
@@ -1043,15 +1143,23 @@ function ModelThinkingRow({ model, value, onChange }: { model: DiscoveredModel; 
   </details>;
 }
 
-export function ModelSelection({ subjects, providers, roleRouting, onRoleRouting, onSubjects }: { subjects: readonly Subject[]; providers: readonly ProviderSummary[]; roleRouting: import("@shared/types.js").RoleRoutingTable; onRoleRouting: (routing: import("@shared/types.js").RoleRoutingTable) => void; onSubjects: () => Promise<void> }) {
+export function ModelSelection({ subjects, providers, roleRouting, onRoleRouting, onSubjects, nativeFactories }: { subjects: readonly Subject[]; providers: readonly ProviderSummary[]; roleRouting: import("@shared/types.js").RoleRoutingTable; onRoleRouting: (routing: import("@shared/types.js").RoleRoutingTable) => void; onSubjects: () => Promise<void>; nativeFactories?: readonly import("@shared/types.js").PiNativeFactory[] }) {
   const [adding, setAdding] = useState<string | null>(null);
   const [customModelValue, setCustomModelValue] = useState("");
   const [customThinking, setCustomThinking] = useState<import("@shared/types.js").ThinkingLevel>("off");
   const providerLabel = (providerId: string) => providers.find((provider) => provider.id === providerId)?.label ?? providerId;
 
   const strings = CHATGPT_PLAN_STRINGS[currentAppLanguage()];
+  const nativeStrings = PI_NATIVE_STRINGS[currentAppLanguage()];
+  const { inventory } = useNativeInventory(!nativeFactories && providers.some(provider => provider.kind === "pi-native"));
+  const factories = nativeFactories ?? inventory ?? [];
+  const roleAllowed = (providerId: string, role?: import("@shared/types.js").Role) => {
+    const provider = providers.find(row => row.id === providerId);
+    return !!provider && nativeRoleAllowed(provider, factories, role);
+  };
   const providerOptions = providers.flatMap((provider) => {
     if (provider.kind === "chatgpt-plan" && provider.connectionState !== "connected") return [];
+    if (!roleAllowed(provider.id)) return [];
     const discovered = provider.models.map((model) => ({ providerId: provider.id, modelId: model.id, value: `${provider.id}:${model.id}`, label: `${provider.label} / ${model.displayName ?? model.id}` }));
     const manual = (provider.manualModelIds ?? [])
       .filter((id) => !provider.models.some((model) => model.id === id))
@@ -1062,13 +1170,26 @@ export function ModelSelection({ subjects, providers, roleRouting, onRoleRouting
     ...model,
     label: `${subject.name} / ${providerLabel(model.providerId)} / ${model.modelId}`,
   })));
-  const isAvailable = (providerId: string, modelId: string) =>
-    providerOptions.some(option => option.providerId === providerId && option.modelId === modelId);
-  const unavailableReason = (providerId: string) => {
+  const isAvailable = (providerId: string, modelId: string, role?: import("@shared/types.js").Role) =>
+    roleAllowed(providerId, role) && providerOptions.some(option => option.providerId === providerId && option.modelId === modelId);
+  const allowedThinking = (providerId: string, modelId: string): readonly import("@shared/types.js").ThinkingLevel[] => {
+    const provider = providers.find(p => p.id === providerId);
+    const model = provider?.models.find(m => m.id === modelId);
+    if (provider?.kind === "pi-native") return model?.thinkingLevels ?? ["off"];
+    return provider?.kind === "chatgpt-plan"
+      ? model?.thinkingLevels ?? THINKING_LEVELS.filter(level => level !== "max")
+      : THINKING_LEVELS;
+  };
+  const customThinkingAllowed = (() => {
+    const [providerId, ...modelParts] = customModelValue.split(":");
+    return allowedThinking(providerId ?? "", modelParts.join(":")).includes(customThinking);
+  })();
+  const unavailableReason = (providerId: string, role?: import("@shared/types.js").Role) => {
     const provider = providers.find(p => p.id === providerId);
     if (provider?.kind === "chatgpt-plan") {
       return provider.connectionState !== "connected" ? strings.unavailableConnection : strings.unavailableCatalog;
     }
+    if (provider?.kind === "pi-native") return provider.connectionState !== "connected" ? nativeStrings.unavailableConnection : !roleAllowed(providerId, role) ? nativeStrings.unavailableRole : strings.unavailableCatalog;
     return strings.unavailable;
   };
   const capability = (providerId: string, modelId: string) => {
@@ -1080,21 +1201,21 @@ export function ModelSelection({ subjects, providers, roleRouting, onRoleRouting
   };
   const roleCapability = (role: import("@shared/types.js").Role, model: { providerId: string; modelId: string }, short = false) => {
     const image = capability(model.providerId, model.modelId);
+    if (role === "grader" && image !== null) return short ? strings.graderNoImagesShort : strings.graderNoImages;
     if (image === null || image === "supported") return null;
     if (role === "vision") return image === "unknown"
       ? (short ? strings.imageUnknownShort : strings.visionUnknown)
       : (short ? strings.imageUnsupportedShort : strings.visionUnsupported);
-    if (role === "grader") return short ? strings.graderNoImagesShort : strings.graderNoImages;
     return null;
   };
   const optionLabel = (label: string, role: import("@shared/types.js").Role, model: { providerId: string; modelId: string }) => {
     const warning = roleCapability(role, model, true);
     return warning ? `${label} (${warning})` : label;
   };
-  const modelLabel = (model: { providerId: string; modelId: string }) => {
+  const modelLabel = (model: { providerId: string; modelId: string }, role?: import("@shared/types.js").Role) => {
     const provider = providers.find(p => p.id === model.providerId);
     const name = provider?.models.find(m => m.id === model.modelId)?.displayName ?? model.modelId;
-    return `${providerLabel(model.providerId)} / ${name}${isAvailable(model.providerId, model.modelId) ? "" : ` (${unavailableReason(model.providerId)})`}`;
+    return `${providerLabel(model.providerId)} / ${name}${isAvailable(model.providerId, model.modelId, role) ? "" : ` (${unavailableReason(model.providerId, role)})`}`;
   };
 
   const saveRouting = async (routing: import("@shared/types.js").RoleRoutingTable) => {
@@ -1107,7 +1228,7 @@ export function ModelSelection({ subjects, providers, roleRouting, onRoleRouting
     else {
       const [providerId, ...modelParts] = value.split(":");
       const modelId = modelParts.join(":");
-      if (!providerId || !isAvailable(providerId, modelId)) return;
+      if (!providerId || !isAvailable(providerId, modelId, role)) return;
       const prev = roleRouting[role];
       const custom = customOptions.find((option) => `${option.providerId}:${option.modelId}` === value);
       routing[role] = {
@@ -1121,14 +1242,14 @@ export function ModelSelection({ subjects, providers, roleRouting, onRoleRouting
   };
   const setRoleThinking = async (role: import("@shared/types.js").Role, level: import("@shared/types.js").ThinkingLevel) => {
     const prev = roleRouting[role];
-    if (!prev?.model || !isAvailable(prev.model.providerId, prev.model.modelId)) return;
+    if (!prev?.model || !isAvailable(prev.model.providerId, prev.model.modelId, role) || !allowedThinking(prev.model.providerId, prev.model.modelId).includes(level)) return;
     await saveRouting({ ...roleRouting, [role]: { ...prev, thinking: { kind: "preset", level } } });
   };
   const addCustom = async (subject: Subject) => {
     if (!customModelValue) return;
     const [providerId, ...modelParts] = customModelValue.split(":");
     const modelId = modelParts.join(":");
-    if (!providerId || !modelId || !isAvailable(providerId, modelId)) return;
+    if (!providerId || !modelId || !isAvailable(providerId, modelId) || !customThinkingAllowed) return;
     const customModel: CustomModel = { providerId, modelId, thinkingLevel: customThinking };
     const existing = subject.settings.customModels ?? [];
     const customModels = existing.some((m) => m.providerId === providerId && m.modelId === modelId)
@@ -1147,24 +1268,25 @@ export function ModelSelection({ subjects, providers, roleRouting, onRoleRouting
     <section className="panel">
       <div className="panel-body">
         <h2>Roles</h2>
-        <p className="panel-note">Universal across subjects. Each role picks one model and one thinking level. Subject selections can be assigned here too.</p>
         <div className="routing-grid header"><span>Role</span><span>Model ID</span><span>Thinking</span></div>
         {ROLES.map((role) => {
           const routing = roleRouting[role];
           const selected = routing?.model;
           const current = selected ? `${selected.providerId}:${selected.modelId}` : "";
           const thinking = routing?.thinking.kind === "preset" ? routing.thinking.level : "off";
-          const warning = selected && isAvailable(selected.providerId, selected.modelId) ? roleCapability(role, selected) : null;
+          const warning = selected && isAvailable(selected.providerId, selected.modelId, role) ? roleCapability(role, selected) : null;
+          const supportedLevels = selected ? allowedThinking(selected.providerId, selected.modelId) : THINKING_LEVELS;
           return <div className="routing-grid" key={role}>
             <span className="routing-role">{role}</span>
-            <select value={current} onChange={(event) => void setRoleModel(role, event.target.value)}>
-              <option value="">Unassigned</option>
-              {selected && !isAvailable(selected.providerId, selected.modelId) && <option value={current} disabled>{modelLabel(selected)}</option>}
-              {providerOptions.map((option) => <option key={`p:${option.value}`} value={option.value}>{optionLabel(option.label, role, option)}</option>)}
-              {customOptions.length > 0 && <optgroup label="Subject selections">{customOptions.filter(option => isAvailable(option.providerId, option.modelId)).map((option) => <option key={`c:${option.label}`} value={`${option.providerId}:${option.modelId}`}>{optionLabel(option.label, role, option)}</option>)}</optgroup>}
-            </select>
-            <select value={thinking} disabled={!selected || !isAvailable(selected.providerId, selected.modelId)} onChange={(event) => void setRoleThinking(role, event.target.value as import("@shared/types.js").ThinkingLevel)}>{THINKING_LEVELS.map((level) => <option key={level} value={level}>{level}</option>)}</select>
+            <ModelPicker label={`${role} model`} value={current} onChange={value => void setRoleModel(role, value)} options={[
+              { key: "unassigned", value: "", label: "Unassigned" },
+              ...(selected && !isAvailable(selected.providerId, selected.modelId, role) ? [{ key: "unavailable", value: current, label: modelLabel(selected, role), disabled: true }] : []),
+              ...providerOptions.filter(option => roleAllowed(option.providerId, role)).map(option => ({ key: `p:${option.value}`, value: option.value, label: optionLabel(option.label, role, option) })),
+              ...customOptions.filter(option => isAvailable(option.providerId, option.modelId, role)).map(option => ({ key: `c:${option.label}`, value: `${option.providerId}:${option.modelId}`, label: optionLabel(option.label, role, option), group: "Subject selections" })),
+            ]} />
+            <select value={thinking} disabled={!selected || !isAvailable(selected.providerId, selected.modelId, role)} onChange={(event) => void setRoleThinking(role, event.target.value as import("@shared/types.js").ThinkingLevel)}>{THINKING_LEVELS.map((level) => <option key={level} value={level} disabled={!supportedLevels.includes(level)}>{level}</option>)}</select>
             {warning && <p className="panel-note" style={{ gridColumn: "2 / -1", margin: 0 }} role="status">{warning}</p>}
+            {!supportedLevels.includes(thinking) && <p className="panel-note" style={{ gridColumn: "2 / -1", margin: 0 }} role="status">{PI_CATALOG_STRINGS[currentAppLanguage()].incompatible}</p>}
           </div>;
         })}
       </div>
@@ -1173,17 +1295,17 @@ export function ModelSelection({ subjects, providers, roleRouting, onRoleRouting
     <section className="panel">
       <div className="panel-body">
         <h2>Subject selections</h2>
-        <p className="panel-note">An extra model per subject, with its own default thinking level.</p>
         {subjects.length === 0
-          ? <Empty icon="◌" title="No subjects yet" body="Create a subject to add a selection for it." />
+          ? <p className="muted">No subjects yet</p>
           : subjects.map((subject) => <div className="subject-selection" key={subject.id}>
             <div className="section-head"><h3>{subject.name}</h3><button type="button" className="icon-button" title="Add model selection" aria-label={`Add model selection for ${subject.name}`} onClick={() => { setAdding(adding === subject.id ? null : subject.id); setCustomModelValue(""); setCustomThinking("off"); }}>＋</button></div>
             {(subject.settings.customModels ?? []).length === 0 && adding !== subject.id && <div className="muted">No model selections added.</div>}
             {(subject.settings.customModels ?? []).map((model, index) => <div className="line-row" key={`${model.providerId}:${model.modelId}:${index}`}><div><strong>{modelLabel(model)}</strong><small>{model.thinkingLevel}</small></div><button type="button" className="danger-link" onClick={() => void removeCustom(subject, index)}>Remove</button></div>)}
             {adding === subject.id && <div className="custom-form">
-              <label><span>Model ID</span><select value={customModelValue} onChange={(event) => setCustomModelValue(event.target.value)}><option value="">Select model…</option>{providerOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
-              <label><span>Thinking level</span><select value={customThinking} onChange={(event) => setCustomThinking(event.target.value as import("@shared/types.js").ThinkingLevel)}>{THINKING_LEVELS.map((level) => <option key={level} value={level}>{level}</option>)}</select></label>
-              <div className="inline-row end"><button type="button" className="secondary-button" onClick={() => setAdding(null)}>Cancel</button><button type="button" className="primary-button" disabled={!customModelValue} onClick={() => void addCustom(subject)}>Add model</button></div>
+              <div className="field"><span>Model ID</span><ModelPicker label="Model ID" value={customModelValue} onChange={setCustomModelValue} options={[{ key: "empty", value: "", label: "Select model…" }, ...providerOptions.map(option => ({ key: option.value, value: option.value, label: option.label }))]} /></div>
+              <label><span>Thinking level</span><select value={customThinking} onChange={(event) => setCustomThinking(event.target.value as import("@shared/types.js").ThinkingLevel)}>{THINKING_LEVELS.map((level) => <option key={level} value={level} disabled={!allowedThinking(customModelValue.split(":")[0] ?? "", customModelValue.split(":").slice(1).join(":")).includes(level)}>{level}</option>)}</select></label>
+              {!customThinkingAllowed && <p role="status" className="panel-note">{PI_CATALOG_STRINGS[currentAppLanguage()].incompatible}</p>}
+              <div className="inline-row end"><button type="button" className="secondary-button" onClick={() => setAdding(null)}>Cancel</button><button type="button" className="primary-button" disabled={!customModelValue || !customThinkingAllowed} onClick={() => void addCustom(subject)}>Add model</button></div>
             </div>}
           </div>)}
       </div>
@@ -1335,10 +1457,11 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
     setSavedAnswer(saved ? { address, ...saved } : null);
   }, []);
   const selectedSavedAnswer = savedAnswer?.address === answerAddress ? savedAnswer : null;
-  const gradingAddress = useMemo(() => hasQuestion && !leaving && !removingSlot && runId && !visionBlocksNormalize &&
-    (status === "complete" || status === "complete_with_failures") ?
+  const visionActive = [status, analysis.progress?.status].some(value => value === "running" || value === "stopping");
+  const gradingAddress = useMemo(() => hasQuestion && !leaving && !removingSlot && runId && !visionActive &&
+    (status === "complete" || status === "complete_with_failures" || status === "stopped") ?
     { subjectId: session.subjectId, sessionId: session.id, runId } : null,
-    [session.subjectId, session.id, hasQuestion, leaving, removingSlot, runId, visionBlocksNormalize, status]);
+    [session.subjectId, session.id, hasQuestion, leaving, removingSlot, runId, visionActive, status]);
   const grading = useGrading(gradingAddress);
   const [answerBusy, setAnswerBusy] = useState(false);
   const [sideChoice, setSideChoice] = useState<{ key: string; tab: "analysis" | "grading" } | null>(null);
@@ -1375,7 +1498,7 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
     if (!runId || hidden !== null || leaving || removingSlot) return undefined;
     return {
       units: visionBlocksNormalize ? analysis.units.map(unit => ({ ...unit, questionMarks: null, schemeMaxMarks: null, marks: undefined, driftFlags: [] })) : analysis.units,
-      gradeRows: grading.state?.rows,
+      gradeRows: gradingAddress ? grading.state?.rows : undefined,
       savedAnswer: selectedSavedAnswer,
       runId,
       status,
@@ -1387,7 +1510,7 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
         else select();
       },
     };
-  }, [hidden, analysis.units, grading.state?.rows, selectedSavedAnswer, runId, status, selectedUnit, leaving, removingSlot, visionBlocksNormalize]);
+  }, [hidden, analysis.units, gradingAddress, grading.state?.rows, selectedSavedAnswer, runId, status, selectedUnit, leaving, removingSlot, visionBlocksNormalize]);
 
   return <div className="question-paper-page">
     <header className="page-bar">
@@ -1415,7 +1538,7 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
           onError={reportPdfError}
           overlay={overlay}
           onRepairChanged={async () => { grading.refresh(); await analysis.refreshUnits(); }}
-          repairBlocked={!gradingAddress || grading.running}
+          repairBlocked={!gradingAddress || status === "stopped" || grading.running}
           composer={answerAddress && selected ? <AnswerPanel ref={answerPanel} key={JSON.stringify(answerAddress)}
             address={answerAddress} unit={selected} hasFormatter={hasFormatter} visionBlocksNormalize={visionBlocksNormalize}
             policyKey={JSON.stringify([subject.settings.schemaId, subject.settings.medium])} close={closeAnswer} grading={grading} onBusyChange={setAnswerBusy} onSavedChange={onSavedChange} />
@@ -1423,7 +1546,6 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
         />
       </div>
       <aside className="session-side-panel">
-      {!leaving && analysis.state !== null && <AgentLogPanel subjectId={session.subjectId} sessionId={session.id} language={currentAppLanguage()} />}
       <div className="session-side-tabs" role="tablist" aria-label={t["session.tabs.label"]}>
         {(["analysis", "grading"] as const).map(tab => <button key={tab} type="button" role="tab" id={`session-tab-${tab}`}
           aria-controls={`session-panel-${tab}`} aria-selected={sideTab === tab} tabIndex={sideTab === tab ? 0 : -1}
@@ -1451,6 +1573,7 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
       <div className="session-tab-panel" role="tabpanel" id="session-panel-grading" aria-labelledby="session-tab-grading" hidden={sideTab !== "grading"}>
         <GradingControls grading={grading} busy={!!answerAddress && answerBusy} units={analysis.units} />
       </div>
+      {!leaving && analysis.state !== null && <AgentLogPanel subjectId={session.subjectId} sessionId={session.id} language={currentAppLanguage()} />}
       </aside>
     </div>
 

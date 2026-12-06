@@ -7,7 +7,7 @@ import { VOICE_STRINGS } from "../i18n.js";
 import { boxesByPage } from "../pdf/overlay-evidence.js";
 import { canSendDraft, currentToastAction, resetDraftOverride, warningTone } from "../ui/AnswerPanel.js";
 import { addNotification } from "../ui/hooks.js";
-import { openMicrophone, sameAnswer, stopSessionCapture, VoiceCapture } from "./capture.js";
+import { appendWaveform, WAVEFORM_BARS, openMicrophone, sameAnswer, stopSessionCapture, VoiceCapture } from "./capture.js";
 import { PcmResampler } from "./pcm-worklet.js";
 import { matchesHoldShortcut, releasesHold, shortcutFromKey } from "./shortcut.js";
 
@@ -90,6 +90,41 @@ function harness() {
 }
 
 describe("hold and departure", () => {
+  it("derives bounded waveform levels from PCM, not an invented animation", () => {
+    const frame = new ArrayBuffer(3200);
+    const data = new DataView(frame);
+    for (let i = 320; i < 640; i++) data.setInt16(i * 2, -8192, true);
+    const levels = appendWaveform(Array<number>(WAVEFORM_BARS).fill(0), frame);
+    expect(levels).toHaveLength(WAVEFORM_BARS);
+    expect(levels.slice(-5)).toEqual([0, .75, 0, 0, 0]);
+    expect(appendWaveform(levels, new ArrayBuffer(3200)).slice(-5)).toEqual([0, 0, 0, 0, 0]);
+  });
+
+  it("publishes real amplitude only during live capture and clears it on cancellation", async () => {
+    const h = harness(), view = vi.fn();
+    let push!: (frame: ArrayBuffer) => void;
+    const capture = new VoiceCapture(address, h.api, view, vi.fn(), pcm => {
+      push = pcm;
+      return { start: async () => true, stop: async () => {} };
+    });
+    try {
+      capture.start();
+      await vi.waitFor(() => expect(view.mock.lastCall?.[0].phase).toBe("recording"));
+      const frame = new ArrayBuffer(640);
+      const data = new DataView(frame);
+      for (let i = 0; i < 320; i++) data.setInt16(i * 2, 16384, true);
+      push(frame);
+      expect(view.mock.lastCall?.[0].waveform.at(-1)).toBe(1);
+      await vi.waitFor(() => expect(h.api["voice:chunk"]).toHaveBeenCalledTimes(1));
+      await capture.cancel();
+      expect(view.mock.lastCall?.[0]).toMatchObject({ phase: "idle" });
+      expect(view.mock.lastCall?.[0].waveform).toBeUndefined();
+      const count = view.mock.calls.length;
+      push(frame);
+      expect(view).toHaveBeenCalledTimes(count);
+    } finally { capture.dispose(); }
+  });
+
   it("cancels during startup, never acquiring the mic if start ACK arrives after release", async () => {
     const h = harness();
     const pending = deferred<Awaited<ReturnType<HarnessApi["voice:start"]>>>();

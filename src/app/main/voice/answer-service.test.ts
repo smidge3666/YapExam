@@ -4,13 +4,109 @@ import { describe, expect, it, vi } from "vitest";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { E } from "@shared/errors.js";
 import { VoiceFault } from "./voice-config.js";
+import { resolveVoicePolicy } from "./answer-service.js";
 import { AnalysisManifestDoc } from "../analysis/analysis-docs.js";
 import { AnswerDoc, OperationDoc, answerKey } from "./answer-docs.js";
 import { FINAL, IDS, RAW, SECRET, recordTake, voiceFixture } from "../test-support/voice-fixture.js";
 
 const { subjectId, sessionId } = IDS;
+const bmOnlySchema = `---
+schema_id: offline
+sections:
+  - id: example
+    heading_pattern: [Example]
+    length_limit: {max_words: 4}
+language:
+  by_medium:
+    BM: {allowed: [ms], normalize_to: ms}
+  code_switch: {mixed_above: 0.05, wrong_at_or_above: 0.8, min_tagged_fraction: 0.8}
+  exempt_terms: []
+---
+# Example`;
 
 describe("durable voice answers", () => {
+  it.each(["absent", "missing", "malformed", "missing-medium"] as const)("records, reviews and saves without a usable policy (%s)", async kind => {
+    const read = vi.fn(async () => {
+      if (kind === "missing") throw Error("private schema path");
+      if (kind === "malformed") return "---\nsections: nope\n---";
+      return bmOnlySchema;
+    });
+    const policy = vi.fn(() => resolveVoicePolicy({ schemaId: kind === "absent" ? null : "offline", medium: "DLP" }, read));
+    const f = await voiceFixture({ host: { policy }, tag: "en" });
+    await f.seed();
+    const peer = f.peer(), s = f.service.voice(subjectId, sessionId);
+    try {
+      const draft = await recordTake(f.service, peer);
+      expect(policy).not.toHaveBeenCalled();
+      const review = await s.review(peer, { ...draft, text: FINAL });
+      expect(review).toMatchObject({ assessment: { status: "unassessed", basis: "spoken_final", medium: "DLP", totalWords: 1,
+        taggedWords: 0, foreignWords: 0, proceeded: false }, lengthHint: null });
+      const request = { ...draft, submissionId: "speech-no-policy", expectedRevision: 0, reviewId: review.reviewId,
+        finalText: FINAL, formatId: null, proceedWrong: false };
+      expect(await s.send(peer, request)).toMatchObject({ revision: 1 });
+      expect(await s.get(peer, IDS)).toMatchObject({ answer: { rawTranscript: RAW, finalText: FINAL, segments: [{ words: [{ language: "en" }] }],
+        language: { status: "unassessed", policyDigest: review.policyDigest } } });
+      const typed = await s.review(peer, { ...IDS, draftId: null, text: "Typed without any policy" });
+      expect(typed).toMatchObject({ assessment: { status: "unassessed", basis: "typed_only", totalWords: 0 }, lengthHint: null,
+        policyDigest: review.policyDigest });
+      expect(await s.send(peer, { ...request, draftId: typed.draftId, submissionId: "typed-no-policy", expectedRevision: 1,
+        reviewId: typed.reviewId, finalText: "Typed without any policy" })).toMatchObject({ revision: 2 });
+      expect(await s.get(peer, IDS)).toMatchObject({ answer: { rawTranscript: "", segments: [], finalText: "Typed without any policy" } });
+      expect(f.notify).toHaveBeenCalledTimes(kind === "absent" ? 0 : 1);
+      if (kind !== "absent") expect(f.notify).toHaveBeenCalledWith(expect.objectContaining({ code: E.ANSWER_SCHEMA }), expect.objectContaining({ operation: "answer:policy" }));
+      await expect(s.normalize(peer, { ...IDS, draftId: typed.draftId, text: "Typed without any policy", reviewId: typed.reviewId,
+        requestId: "no-policy-format" })).rejects.toMatchObject({ code: E.ANSWER_SCHEMA });
+      expect(f.formatter).not.toHaveBeenCalled();
+      if (kind === "absent") expect(read).not.toHaveBeenCalled();
+    } finally { await f.service.closeAll(); }
+  });
+
+  it("invalidates a reviewed draft when an unavailable policy changes or becomes available", async () => {
+    let schemaId: string | null = null;
+    const policy = () => resolveVoicePolicy({ schemaId, medium: "BM" }, async id => {
+      if (id === "available") return bmOnlySchema;
+      throw Error("missing");
+    });
+    const f = await voiceFixture({ host: { policy } });
+    await f.seed();
+    const peer = f.peer(), s = f.service.voice(subjectId, sessionId);
+    try {
+      const review = await s.review(peer, { ...IDS, text: FINAL, draftId: null });
+      const request = { ...IDS, draftId: review.draftId, submissionId: "policy-switch", expectedRevision: 0, reviewId: review.reviewId,
+        finalText: FINAL, formatId: null, proceedWrong: false };
+      schemaId = "missing-one";
+      await expect(s.send(peer, request)).rejects.toMatchObject({ code: E.ANSWER_REVIEW });
+      const invalid = await s.review(peer, { ...IDS, draftId: review.draftId, text: FINAL });
+      expect(invalid.policyDigest).not.toBe(review.policyDigest);
+      schemaId = null;
+      await expect(s.send(peer, { ...request, reviewId: invalid.reviewId })).rejects.toMatchObject({ code: E.ANSWER_REVIEW });
+      const absent = await s.review(peer, { ...IDS, draftId: review.draftId, text: FINAL });
+      expect(absent.policyDigest).toBe(review.policyDigest);
+      schemaId = "available";
+      await expect(s.send(peer, { ...request, reviewId: absent.reviewId })).rejects.toMatchObject({ code: E.ANSWER_REVIEW });
+      const available = await s.review(peer, { ...IDS, draftId: review.draftId, text: FINAL });
+      expect(available.lengthHint).toEqual({ wordCount: 1, maxWords: 4 });
+      expect(await s.send(peer, { ...request, reviewId: available.reviewId })).toMatchObject({ revision: 1 });
+    } finally { await f.service.closeAll(); }
+  });
+
+  it("does not reuse a cached Normalize response when its target policy is no longer available", async () => {
+    let schemaId: string | null = "offline";
+    const policy = () => resolveVoicePolicy({ schemaId, medium: "BM" }, async () => bmOnlySchema);
+    const f = await voiceFixture({ host: { policy } });
+    await f.seed();
+    const peer = f.peer(), s = f.service.voice(subjectId, sessionId);
+    try {
+      const review = await s.review(peer, { ...IDS, draftId: null, text: FINAL });
+      const request = { ...IDS, draftId: review.draftId, requestId: "normalize-retry", reviewId: review.reviewId, text: FINAL };
+      const normalized = await s.normalize(peer, request);
+      expect(await s.normalize(peer, request)).toEqual(normalized);
+      schemaId = null;
+      await expect(s.normalize(peer, request)).rejects.toMatchObject({ code: E.ANSWER_SCHEMA });
+      expect(f.formatter).toHaveBeenCalledTimes(1);
+    } finally { await f.service.closeAll(); }
+  });
+
   it.each([false, true])("commits typed-only wording without Deepgram or a capture (normalize: %s)", async normalize => {
     const credential = vi.fn(async () => { throw new VoiceFault(E.VOICE_AUTH); });
     const f = await voiceFixture({ host: { credential } });

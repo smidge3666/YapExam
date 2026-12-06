@@ -28,7 +28,7 @@ import { BitmapBroker } from "./bitmap-broker.js";
 import { createFakeModelCaller } from "./page-model-caller.js";
 import { __clearPageTaskDepsForTest } from "./analysis-host.js";
 import { type PageTaskDeps } from "./page-task.js";
-import { attemptDocKey, pageDocKey } from "./run-manifest.js";
+import { attemptDocKey, pageDocKey, pageKeyFor } from "./run-manifest.js";
 import { trackTempDir } from "../test-support/temp-dirs.js";
 
 const ctx: Context = BACKGROUND_CONTEXT;
@@ -50,10 +50,10 @@ async function openRun(options: { readonly failing: () => Set<string> }) {
     requestTimeoutMs: 2_000,
     isCommitted: async () => false,
     isSelected: async () => true,
+    isRepairContextSelected: async () => true,
   });
 
   const calls: string[] = [];
-  let currentPage = "unknown";
   const deps: PageTaskDeps = {
     config: {
       renderLongEdgePx: ANALYSIS_CONFIG.renderLongEdgePx,
@@ -89,12 +89,12 @@ async function openRun(options: { readonly failing: () => Set<string> }) {
       temperature: null,
     }),
     caller: createFakeModelCaller((input) => {
+      const currentPage = pageKeyFor(input.slot, input.pageNumber);
       calls.push(currentPage);
       if (options.failing().has(currentPage)) return { text: "" };
       return { text: JSON.stringify(visionPage(input.slot, { unitId: `${input.pageNumber}(a)` })) };
     }),
     requestBitmap: async (request) => {
-      currentPage = request.pageKey;
       void (async () => {
         await new Promise((resolve) => setTimeout(resolve, 0));
         await broker.accept({

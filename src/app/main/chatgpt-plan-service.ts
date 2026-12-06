@@ -5,6 +5,7 @@ import { chatGPTPlanCatalogFile, type AppPaths } from "./paths.js";
 import { fetchPlanCatalog, parsePlanCatalog } from "./chatgpt-plan-catalog.js";
 import { callPlanResponses, PlanTransportFault, planAbort, type PlanResponseInput, type PlanResponse } from "./chatgpt-plan-transport.js";
 import { PlanAuthFault } from "./chatgpt-plan-auth.js";
+import { assertPlanModelOptions, enrichPlanCatalog, loadPiCatalog } from "./pi-catalog.js";
 
 /** This dependency never crosses IPC. A resource token is scoped to one operation. */
 export interface PlanAuthBoundary {
@@ -40,6 +41,7 @@ export class ChatGPTPlanService {
         // Re-parse persisted metadata using the same safe allowlist. Never trust
         // cached capability fields or a stale registration's catalog.
         const models = parsePlanCatalog({ models: saved.models.map(m => ({ slug: m.id, display_name: m.displayName, visibility: "list" })) });
+        if (models.length) await loadPiCatalog();
         this.#catalog = { providerId: saved.providerId, at: saved.at, models };
       } else if (saved) await rm(this.#catalogPath, { force: true });
     } catch {
@@ -55,7 +57,7 @@ export class ChatGPTPlanService {
     const cached = this.#catalog?.providerId === providerId ? this.#catalog : null;
     const at = cached?.at ?? "";
     return { kind: "chatgpt-plan", id: providerId, label: "ChatGPT", connectionState: status.state,
-      models: cached?.models ?? [], modelConfigs: [], createdAt: at, updatedAt: at,
+      models: enrichPlanCatalog(cached?.models ?? []), modelConfigs: [], createdAt: at, updatedAt: at,
       lastDiscovery: cached ? { at, ok: true, modelCount: cached.models.length } : null };
   }
   list(): readonly ChatGPTPlanProviderSummary[] {
@@ -88,6 +90,7 @@ export class ChatGPTPlanService {
     const epoch = this.#epoch;
     await this.#resource(id, AbortSignal.timeout(15_000), async (token, signal) => {
       const models = await fetchPlanCatalog({ accessToken: token, signal, fetch: this.fetcher });
+      if (models.length) await loadPiCatalog();
       await this.#enqueue(async () => {
         planAbort(signal);
         if (epoch !== this.#epoch || this.status().providerId !== id) throw new PlanTransportFault("interrupted");
@@ -103,7 +106,7 @@ export class ChatGPTPlanService {
 
   async dispatch(providerId: string, input: Omit<PlanResponseInput, "accessToken" | "fetch">,
     beforeSend?: () => Promise<void>): Promise<PlanResponse> {
-    try { this.assertAvailable(providerId, input.model); }
+    try { this.assertAvailable(providerId, input.model); assertPlanModelOptions(input.model, input.options); }
     catch (error) { if (error instanceof PlanTransportFault) this.onFault(error); throw error; }
     return this.#resource(providerId, input.signal, async (token, signal) => {
       planAbort(signal);

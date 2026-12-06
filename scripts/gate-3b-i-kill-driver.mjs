@@ -189,7 +189,7 @@ function durablePages(runId, sessionId = SESSION) {
   try {
     db.exec("PRAGMA busy_timeout = 1000");
     const rows = db.prepare(`SELECT r.content FROM document_revisions r JOIN documents d ON d.id=r.document_id
-      WHERE d.kind='"spm.analysis.page"' ORDER BY r.seq DESC`).all();
+      WHERE d.kind='spm.analysis.page' ORDER BY r.seq DESC`).all();
     const latest = new Map();
     for (const row of rows) {
       const page = JSON.parse(String(row.content));
@@ -439,7 +439,7 @@ async function checkOfflineLifecycle(app) {
   await expectOk("schema:write", { id: schemaId, text: schemaText("first") });
   await expectOk("subject:updateSettings", { subjectId: SUBJECT, settings: { medium: "BM", schemaId, customModels: [], roleOverrides: { vision: { model: { providerId: provider.id, modelId: "fake-vision" }, thinking: { kind: "preset", level: "off" }, temperature: null, maxOutputTokens: null } } } });
   await until(openSession, "reopen with explicit loopback provider");
-  await until(() => app.evaluate(`Boolean(document.querySelector('.analysis-panel .analysis-estimate'))`), "local estimate");
+  await until(() => app.evaluate(`Boolean(document.querySelector('.analysis-panel .analysis-actions button.primary-button:not(:disabled)'))`), "Start enabled after local estimate");
   await until(() => click(".analysis-actions button", "Start analysis"), "Analyze control");
   withhold = true;
   await until(() => click('[role="dialog"] button', "Start analysis"), "confirmation Start");
@@ -577,7 +577,7 @@ async function checkOfflineLifecycle(app) {
 
   // An active provider response must settle before Close completes; the next page must not send.
   await until(() => openSession("Switch target"), "open active-close fixture");
-  await until(() => app.evaluate(`Boolean(document.querySelector('.analysis-estimate'))`), "estimate for active-close fixture");
+  await until(() => app.evaluate(`Boolean(document.querySelector('.analysis-panel .analysis-actions button.primary-button:not(:disabled)'))`), "Start enabled for active-close fixture");
   await until(() => click(".analysis-actions button", "Start analysis"), "active-close Analyze");
   withhold = true;
   await until(() => click('[role="dialog"] button', "Start analysis"), "active-close confirmation");
@@ -765,7 +765,7 @@ async function checkTwoLaneDeparture() {
     };
     await until(() => open(name), `open ${name}`);
     await until(async () => (await title()) === name, `${name} shown`);
-    await until(() => app.evaluate(`Boolean(document.querySelector('.analysis-estimate'))`), `${name} estimate ready`);
+    await until(() => app.evaluate(`Boolean(document.querySelector('.analysis-panel .analysis-actions button.primary-button:not(:disabled)'))`), `${name} Start enabled`);
     await app.evaluate(`window.driverRequests.length = 0`);
     const callOffset = callsByPage.length;
     holdWhen = () => true;

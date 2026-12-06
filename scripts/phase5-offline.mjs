@@ -405,11 +405,12 @@ async function main(userData, launch, stop, loop) {
       unknownMax: { border: "#525252", fill: "#dddddd", borderOpacity: 100, fillOpacity: 15 },
       ungraded: { border: "#7f7f7f", fill: "#ffffff", borderOpacity: 100, fillOpacity: 3 },
     };
-    const custom = { ...defaults,
-      full: { border: "#123456", fill: "#abcdef", borderOpacity: 65, fillOpacity: 37 },
-      partial: { border: "#654321", fill: "#fedcba", borderOpacity: 82, fillOpacity: 48 },
+    const shared = Object.fromEntries(Object.entries(defaults).map(([kind, style]) => [kind, { ...style, borderOpacity: 65, fillOpacity: 37 }]));
+    const custom = { ...shared,
+      full: { ...shared.full, border: "#123456", fill: "#abcdef" },
+      partial: { ...shared.partial, border: "#654321", fill: "#fedcba" },
     };
-    const fields = { border: "border-hex", fill: "fill-hex", borderOpacity: "border-opacity", fillOpacity: "fill-opacity" };
+    const fields = { border: "border-hex", fill: "fill-hex" };
     const storage = () => evaluate("JSON.parse(localStorage.getItem('yapexam-overlay-palette'))");
     const settings = async () => {
       await evaluate("document.querySelector('button[title=Settings]').click()");
@@ -420,21 +421,33 @@ async function main(userData, launch, stop, loop) {
       await open(A);
       await select(A, 0);
     };
+    const state = async kind => {
+      await evaluate(`document.querySelector('[data-testid=overlay-state-${kind}]').click()`);
+      await poll(`document.querySelector('[data-testid=overlay-style-${kind}]') && document.querySelectorAll('.overlay-style-preview').length === 1`, `single ${kind} preview`);
+    };
     const controls = async expected => {
       for (const [kind, style] of Object.entries(expected)) {
+        await state(kind);
         for (const [key, suffix] of Object.entries(fields)) {
           const selector = `[data-testid=overlay-${kind}-${suffix}]`;
           await poll(`document.querySelector(${JSON.stringify(selector)})?.value === ${JSON.stringify(String(style[key]))}`, `palette ${kind} ${key}`);
         }
+        for (const [key, suffix] of Object.entries({ borderOpacity: "border-opacity", fillOpacity: "fill-opacity" }))
+          await poll(`document.querySelector('[data-testid=overlay-${suffix}]')?.value === ${JSON.stringify(String(style[key]))}`, `shared ${kind} ${key}`);
       }
       assert.deepEqual(await storage(), expected);
     };
     const edit = async (kind, style) => {
+      await state(kind);
       for (const [key, suffix] of Object.entries(fields)) {
         const selector = `[data-testid=overlay-${kind}-${suffix}]`;
         await evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,${JSON.stringify(String(style[key]))}); el.dispatchEvent(new Event('input',{bubbles:true})); el.dispatchEvent(new Event('change',{bubbles:true})); })()`);
         await poll(`JSON.parse(localStorage.getItem('yapexam-overlay-palette'))[${JSON.stringify(kind)}][${JSON.stringify(key)}] === ${JSON.stringify(style[key])}`, `persist ${kind} ${key} from control`);
       }
+    };
+    const opacity = async (suffix, value) => {
+      const selector = `[data-testid=overlay-${suffix}]`;
+      await evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,${JSON.stringify(String(value))}); el.dispatchEvent(new Event('input',{bubbles:true})); el.dispatchEvent(new Event('change',{bubbles:true})); })()`);
     };
     const visual = async (selector, style) => {
       // Normalize computed colors through canvas pixels so rgb(), rgba(), and color(srgb ...) compare alike.
@@ -458,12 +471,17 @@ async function main(userData, launch, stop, loop) {
     const original = await actual(defaults);
     await settings();
     await controls(defaults);
+    await state("zero");
     await visual('[data-testid=overlay-style-zero] .pdf-overlay-box', defaults.zero);
     check("Appearance defaults match computed full, partial and zero colors and opacity", true);
     await edit("full", custom.full);
     await edit("partial", custom.partial);
+    assert.deepEqual(await storage(), { ...defaults, full: { ...defaults.full, border: custom.full.border, fill: custom.full.fill }, partial: { ...defaults.partial, border: custom.partial.border, fill: custom.partial.fill } });
+    await opacity("border-opacity", 65);
+    await opacity("fill-opacity", 37);
     await controls(custom);
-    await visual('[data-testid=overlay-style-zero] .pdf-overlay-box', defaults.zero);
+    await state("zero");
+    await visual('[data-testid=overlay-style-zero] .pdf-overlay-box', custom.zero);
     await reopen();
     assert.deepEqual(await actual(custom), original);
     check("Appearance edits change actual full/partial border and fill colors and opacity without changing badge text or selection", true);
@@ -476,8 +494,9 @@ async function main(userData, launch, stop, loop) {
     assert.deepEqual(await actual(custom), original);
     await settings(); await controls(custom);
     check("custom palette persists through Electron restart and paper reopen", true);
+    await state("full");
     await evaluate("document.querySelector('[data-testid=overlay-full-reset]').click()");
-    const partialOnly = { ...custom, full: defaults.full };
+    const partialOnly = { ...custom, full: shared.full };
     await controls(partialOnly); await reopen();
     assert.deepEqual(await actual(partialOnly), original);
     check("individual reset restores only full state and leaves partial customization", true);

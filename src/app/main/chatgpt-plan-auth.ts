@@ -50,6 +50,7 @@ const nonempty = (v: unknown): v is string => typeof v === "string" && v.length 
 const clientIdValid = (v: unknown): v is string => nonempty(v) && v !== dynamicClient && /^[A-Za-z0-9_-]{1,256}$/.test(v);
 const allowed = (scopes: readonly string[]): boolean => scopes.includes("resource.invoke") && scopes.includes("chatgpt.tokens.use.direct");
 const renewable = (grant: Grant): boolean => grant.scopes.includes("offline_access") && !!grant.refreshToken;
+const needsRenewal = (grant: Grant): boolean => grant.expiresAt - Date.now() <= 60_000;
 const random = () => randomBytes(32).toString("base64url");
 function check(signal: AbortSignal): void {
   if (signal.aborted) {
@@ -195,7 +196,7 @@ export class ChatGptPlanAuth {
   summary(): ChatGPTPlanStatus {
     if (this.#disconnecting || this.#disposed) return { providerId: null, state: "disconnected" };
     const grant = this.#record?.grant;
-    return { providerId: grant?.providerId ?? null, state: this.#attempt ? "connecting" : this.#storageBlocked ||
+    return { providerId: grant?.providerId ?? null, ...(grant ? { renewalRequired: needsRenewal(grant) } : {}), state: this.#attempt ? "connecting" : this.#storageBlocked ||
       grant && (grant.revoked || grant.expiresAt <= Date.now() && !renewable(grant)) ? "reconnect-required" : grant ? "connected" : "disconnected" };
   }
   #bump(kind: PlanAuthKind = "interrupted"): void {
@@ -367,7 +368,7 @@ export class ChatGptPlanAuth {
         !record?.grant || record.grant.providerId !== providerId || record.grant.revoked) return fault("route");
     const signal = AbortSignal.any([this.#generationAbort.signal, ...(callerSignal ? [callerSignal] : [])]);
     check(signal);
-    if (renewable(record.grant) && record.grant.expiresAt - Date.now() <= 60_000) {
+    if (renewable(record.grant) && needsRenewal(record.grant)) {
       if (!this.#refresh) {
         const rotation = this.#rotate(record as Registration & { grant: Grant }, this.#generation,
           AbortSignal.any([this.#generationAbort.signal, AbortSignal.timeout(30_000)]));

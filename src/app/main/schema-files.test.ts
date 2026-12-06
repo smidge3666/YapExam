@@ -3,7 +3,7 @@ import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { loadSchema, parseSchemaText } from "./analysis/schema-parser.js";
 import { trackTempDir } from "./test-support/temp-dirs.js";
-import { inspectSchemaDraft, editSchemaField, editSchemaBody } from "../renderer/ui/schema-draft.js";
+import { inspectSchemaDraft, editSchemaField, editSchemaBody, editSchemaSections } from "../renderer/ui/schema-draft.js";
 import { appPaths } from "./paths.js";
 import { readSchema, writeSchema } from "./schema-service.js";
 
@@ -167,6 +167,57 @@ describe("source-preserving schema drafts", () => {
       expect(inspectSchemaDraft(restored).mode).toBe("structured");
       expect(editSchemaField(restored,["display_name"],"Custom # title")).toContain('display_name: "Custom # title"');
     }
+  });
+
+  it("adds and removes sections in a new, sectionless, or prose-only draft", () => {
+    for (const text of [
+      "---\nschema_id: custom\nsections: []\n---\n# Body\n",
+      "---\nschema_id: custom\n---\n# Body\n",
+      "---\nschema_id: custom\nsections: null\n---\n# Body\n",
+      "# Body\n",
+    ]) {
+      const added = editSchemaSections(text, "add");
+      expect(inspectSchemaDraft(added).mode).toBe("structured");
+      expect(inspectSchemaDraft(added).fields.some(f => f.label === "heading_pattern")).toBe(false);
+      const named = editSchemaField(added, ["sections",0,"id"], "Part I");
+      const bounded = editSchemaField(named, ["sections",0,"length_limit"], {mode:"max_words",maxWords:50});
+      const parsed = parseSchemaText(bounded, "custom", "user");
+      expect(parsed.sections[0]).toMatchObject({id:"Part I", headingPatterns:["Part I"], lengthLimit:{maxWords:50}});
+      expect(parsed.body).toBe("# Body\n");
+      const empty = editSchemaSections(bounded, "remove", 0);
+      expect(parseSchemaText(empty, "custom", "user").sections).toEqual([]);
+      expect(inspectSchemaDraft(empty).mode).toBe("structured");
+      expect(inspectSchemaDraft(empty).body).toBe("# Body\n");
+    }
+  });
+
+  it("preserves existing section aliases and unrelated source when changing section structure", async () => {
+    for (const file of await bundled()) {
+      const original = parseSchemaText(file.text, file.id, "bundled");
+      const added = editSchemaSections(file.text, "add");
+      const named = editSchemaField(added, ["sections",original.sections.length,"id"], "Part I");
+      expect(parseSchemaText(named,file.id,"user").sections.slice(0,-1)).toEqual(original.sections);
+      expect(editSchemaSections(named,"remove",original.sections.length)).toBe(file.text);
+      let cleared = file.text;
+      for (let i = original.sections.length - 1; i >= 0; i--) cleared = editSchemaSections(cleared,"remove",i);
+      const after = parseSchemaText(cleared,file.id,"user");
+      expect(after.sections).toEqual([]);
+      expect(after.body).toBe(original.body);
+      expect(after.language).toEqual(original.language);
+      expect(after.grading).toEqual(original.grading);
+    }
+    const flow = "---\r\nschema_id: custom # keep\r\nsections: [{id: A, heading_pattern: [A, Alias]}, {id: B, length_limit: none}]\r\n---\r\nBody";
+    const added = editSchemaSections(flow,"add");
+    const removed = editSchemaSections(added,"remove",1);
+    expect(removed).toContain("heading_pattern: [A, Alias]");
+    expect(removed).toContain("schema_id: custom # keep");
+    expect(editSchemaSections(added,"remove",2)).toBe(flow);
+    const indentless = "---\nsections:\n- id: A\n---\nBody";
+    expect(parseSchemaText(editSchemaSections(indentless,"remove",0),"custom","user").sections).toEqual([]);
+    const commented = "---\nsections:\n  - id: A\n    # original section\n# root\n---\nBody";
+    const withSection = editSchemaSections(commented,"add");
+    expect(withSection.indexOf("# original section")).toBeLessThan(withSection.indexOf('- {"id":""}'));
+    expect(editSchemaSections(withSection,"remove",1)).toBe(commented);
   });
 
   it("leaves invalid semantic interim values visible for main-side validation", async () => {

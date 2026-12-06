@@ -124,13 +124,14 @@ const MAX_LIMIT = 100, DEFAULT_LIMIT = 50, MAX_SCAN = 256 * 1024, MAX_LINE = 16 
 const invalid = () => appError(E.INVALID, "Invalid agent log request.");
 export function validateAgentLogRequest(value: unknown): AgentLogRequest {
   const r = object(value);
-  if (!r || Object.keys(r).some(k => !["subjectId","sessionId","cursor","limit"].includes(k)) ||
+  if (!r || Object.keys(r).some(k => !["subjectId","sessionId","cursor","limit","recent"].includes(k)) ||
     typeof r.subjectId !== "string" || typeof r.sessionId !== "string" ||
+    r.recent !== undefined && (r.recent !== true || r.cursor !== undefined) ||
     r.cursor !== undefined && (typeof r.cursor !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(r.cursor)) ||
     r.limit !== undefined && (!integer(r.limit) || r.limit < 1 || r.limit > MAX_LIMIT)) throw invalid();
   try { assertId(r.subjectId); assertId(r.sessionId); } catch { throw invalid(); }
   return { subjectId: r.subjectId, sessionId: r.sessionId, ...(r.cursor === undefined ? {} : { cursor: r.cursor as string }),
-    ...(r.limit === undefined ? {} : { limit: r.limit as number }) };
+    ...(r.limit === undefined ? {} : { limit: r.limit as number }), ...(r.recent === true ? { recent: true as const } : {}) };
 }
 type Position = { offset: number; discarding: boolean };
 function cursorCodec() {
@@ -204,9 +205,45 @@ async function readPage(path: string, subjectId: string, sessionId: string, code
   } finally { if (!snapshot) await file.close(); }
 }
 
+/** Recent activity reads at most the final MAX_SCAN bytes (and one preceding
+ * byte to establish a record boundary). Discard torn, oversized and malformed
+ * records and use the same privacy projection as detailed reads/export. */
+async function readRecent(path: string, subjectId: string, sessionId: string, limit: number): Promise<AgentLogPage> {
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const size = await regularFileSize(file);
+    const start = Math.max(0, size - MAX_SCAN);
+    const offset = Math.max(0, start - 1);
+    const bytes = Buffer.alloc(size - offset);
+    let filled = 0;
+    while (filled < bytes.length) {
+      const { bytesRead } = await file.read(bytes, filled, bytes.length - filled, offset + filled);
+      if (!bytesRead) break;
+      filled += bytesRead;
+    }
+    const data = bytes.subarray(0, filled);
+    const rows: AgentLogRow[] = [];
+    // The final LF is the end of the newest complete record. Never parse a
+    // final record without LF, even when its JSON happens to be valid.
+    let end = data.lastIndexOf(10);
+    while (end >= 0 && rows.length < limit) {
+      const before = end > 0 ? data.lastIndexOf(10, end - 1) : -1;
+      const length = end - before - 1;
+      if (length > 0 && length <= MAX_LINE && (before >= 0 || offset === 0)) {
+        try {
+          const parsed = projectRow(JSON.parse(data.toString("utf8", before + 1, end)), subjectId, sessionId, true);
+          if (parsed) { const { sid: _sid, sub: _sub, ...row } = parsed; rows.push(row); }
+        } catch { /* malformed legacy rows are not returned */ }
+      }
+      end = before;
+    }
+    return { rows, nextCursor: null };
+  } finally { await file.close(); }
+}
+
 export interface SessionLog {
   readonly path: string;
-  read(cursor?: string, limit?: number): Promise<AgentLogPage>;
+  read(cursor?: string, limit?: number, recent?: true): Promise<AgentLogPage>;
   exportTo(destination: string, ensureCurrent: () => void): Promise<void>;
   close(): Promise<void>;
   flush(): Promise<void>;
@@ -251,9 +288,9 @@ export async function openSessionLog(paths: AppPaths, subjectId: string, session
   log.info("analysis.log.attached","session agent log attached",{sessionId,subjectId});
   return {
     path,
-    read(cursor,limit = DEFAULT_LIMIT) {
-      if (closed || !integer(limit) || limit < 1 || limit > MAX_LIMIT) return Promise.reject(invalid());
-      const work = pending.then(() => readPage(path,subjectId,sessionId,codec,cursor,limit));
+    read(cursor,limit = DEFAULT_LIMIT,recent) {
+      if (closed || !integer(limit) || limit < 1 || limit > MAX_LIMIT || recent && cursor !== undefined) return Promise.reject(invalid());
+      const work = pending.then(() => recent ? readRecent(path,subjectId,sessionId,limit) : readPage(path,subjectId,sessionId,codec,cursor,limit));
       reads.add(work);
       return work.finally(() => reads.delete(work));
     },

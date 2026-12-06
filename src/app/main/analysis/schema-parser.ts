@@ -3,8 +3,8 @@
  *
  * The rule that shapes this module: **zero hardcoded section names**. Nothing
  * here knows that "A" means "Bahagian A", that SPM has three sections, or that
- * "Bahagian" is a word. A schema *may* declare sections with heading patterns;
- * the interpreter only ever matches the patterns a schema supplies.
+ * "Bahagian" is a word. A schema may declare sections whose ID matches the
+ * heading, or supply explicit legacy heading patterns.
  *
  * Heading matching is **line-wise** (decisions §2): a raw heading such as
  * "Bahagian A\nSection A" is split into lines and **any single line** may match
@@ -30,7 +30,7 @@ import type { AppPaths } from "../paths.js";
 /** One declared section from a schema's frontmatter. */
 export interface SchemaSection {
   readonly id: string;
-  /** Raw pattern(s) from the file; a string is normalised to a one-item list. */
+  /** Explicit legacy patterns, or the ID if heading_pattern was omitted. */
   readonly headingPatterns: readonly string[];
   readonly lengthLimit: LengthLimit;
   /** Original section mapping retained alongside interpreted fields. */
@@ -282,7 +282,9 @@ export function parseSchemaText(text: string, schemaId: string, source: "bundled
       if (typeof id !== "string" || id.length === 0) {
         throw new SchemaParseError(schemaId, `sections[${index}].id must be a non-empty string`);
       }
-      const patterns = normaliseHeadingPatterns(record["heading_pattern"], `${schemaId}.sections[${index}]`);
+      const patterns = record["heading_pattern"] === undefined
+        ? [id]
+        : normaliseHeadingPatterns(record["heading_pattern"], `${schemaId}.sections[${index}]`);
       const lengthLimit = checked(() =>
         parseLengthLimit(record.length_limit, ["sections", index, "length_limit"]),
       );
@@ -382,8 +384,7 @@ function safeParseFailure(error: unknown): SchemaParseResult {
  * Load and parse a schema file, returning the result union.
  *
  * Same shape as {@link parseSchema}, with the extra case that the file does not exist at
- * all. A schema that declares no sections is reported as `no_sections` here rather than
- * rejected: whether that blocks analysis is the caller's decision, and a paper with no
+ * all. A schema that declares no sections is valid; a paper with no matching
  * headings is legitimately tagged `unspecified` (decisions §2/§13).
  */
 export async function loadSchemaResult(

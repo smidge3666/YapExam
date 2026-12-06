@@ -79,7 +79,7 @@ export const DEFAULT_THEME: Theme = { name: "Reference", ...REFERENCE_PALETTE };
 export function resolveTheme(stored: unknown): Theme {
   if (!stored || typeof stored !== "object") return DEFAULT_THEME;
   const value = stored as Partial<Theme>;
-  const named = typeof value.name === "string" ? THEME_PRESETS[value.name] : undefined;
+  const named = typeof value.name === "string" && Object.hasOwn(THEME_PRESETS, value.name) ? THEME_PRESETS[value.name] : undefined;
   const base: Theme = { ...DEFAULT_THEME, ...(named ?? {}), name: typeof value.name === "string" ? value.name : "Reference" };
   const picked: Record<string, string> = { ...base };
   for (const key of Object.keys(REFERENCE_PALETTE) as (keyof ReferencePalette)[]) {
@@ -87,4 +87,23 @@ export function resolveTheme(stored: unknown): Theme {
     if (typeof candidate === "string" && /^#[0-9a-f]{6}$/i.test(candidate)) picked[key] = candidate;
   }
   return picked as unknown as Theme;
+}
+
+/** Custom names may not shadow built-in presets or the unsaved-edit label. */
+export function validPresetName(name: string, existing: readonly Theme[]): boolean {
+  const normalized = name.trim().toLowerCase();
+  return normalized.length > 0 && normalized.length <= 64
+    && !["custom", ...Object.keys(THEME_PRESETS).map(key => key.toLowerCase()),
+      ...existing.map(preset => preset.name.toLowerCase())].includes(normalized);
+}
+
+export function resolveCustomPresets(stored: unknown): Theme[] {
+  if (!Array.isArray(stored)) return [];
+  const presets: Theme[] = [];
+  for (const candidate of stored) {
+    if (!candidate || typeof candidate !== "object" || typeof candidate.name !== "string"
+      || !validPresetName(candidate.name, presets)) continue;
+    presets.push(resolveTheme({ ...candidate, name: candidate.name.trim() }));
+  }
+  return presets;
 }

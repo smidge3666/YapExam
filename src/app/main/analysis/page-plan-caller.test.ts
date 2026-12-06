@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { callPlanResponses, PlanTransportFault } from "../chatgpt-plan-transport.js";
 import { classifyModelFailure } from "./page-errors.js";
 import { createPageModelCaller, type PageCallInput, type PageModelTarget, type PlanPageDispatch } from "./page-model-caller.js";
+import { parseVisionPage } from "./page-validation.js";
+import { visionPage } from "../test-support/vision-page.js";
 
 const target: Extract<PageModelTarget, {kind:"chatgpt-plan"}> = {
   kind: "chatgpt-plan", providerId: "plan-provider", modelId: "listed-model",
@@ -31,6 +33,26 @@ function harness(response: Response) {
 }
 
 describe("Vision through ChatGPT plan transport", () => {
+  it("passes only the completed final answer to the role validator, which remains authoritative", async () => {
+    const page = visionPage("question");
+    const message = (id: string, phase: string, text: string) => ({
+      type: "message", role: "assistant", id, phase, status: "completed", content: [{ type: "output_text", text }],
+    });
+    for (const [text, valid] of [[JSON.stringify(page), true], ['{"pageKind":"question"}', false]] as const) {
+      const commentary = message("comment", "commentary", "Exam page is being reviewed.");
+      const answer = message("answer", "final_answer", text);
+      const { caller, fetch } = harness(sse(ev("response.queued", {}) +
+        ev("response.output_text.delta", { output_index: 0, content_index: 0, item_id: "comment", delta: commentary.content[0]!.text }) +
+        ev("response.output_text.delta", { output_index: 1, content_index: 0, item_id: "answer", delta: text }) +
+        ev("response.completed", { response: { status: "completed", output: [commentary, answer] } })));
+      const result = await caller.call(target, input());
+      expect(result).toMatchObject({ stopReason: "stop", text });
+      const parsed = parseVisionPage(result.text, "question");
+      expect(parsed.ok).toBe(valid);
+      if (parsed.ok) expect(parsed.value).toEqual(page);
+      expect(fetch).toHaveBeenCalledTimes(1);
+    }
+  });
   it("sends exactly the page-local metadata and image, even when modalities are unknown", async () => {
     const {caller,fetch,resolveKey,dispatch} = harness(sse(delta('{"pageKind":"question"}') + done({input_tokens:10,output_tokens:3})));
     const result = await caller.call(target,input({previousOpenUnitId:"1(a)",previousSectionHeading:"Section A",
@@ -66,6 +88,20 @@ describe("Vision through ChatGPT plan transport", () => {
     expect(resolveKey).not.toHaveBeenCalled();
     expect(fetch).toHaveBeenCalledTimes(1);
   });
+  it("failed-page repair labels the sole target and its two context-only neighbors", async () => {
+    const {caller,fetch} = harness(sse(delta('{}') + done()));
+    expect((await caller.call(target,input({failedPageRepair:{neighbors:[
+      {pageNumber:6,image:image([4,5,6])}, {pageNumber:8,image:image([7,8,9],"image/webp")},
+    ]}}))).stopReason).toBe("stop");
+    const parts = JSON.parse(fetch.mock.calls[0]![1]!.body as string).input[0].content;
+    expect(JSON.parse(parts[0].text)).toMatchObject({slot:"question",mode:"failed_page_repair",pageNumber:7,targetPageNumber:7,contextPageNumbers:[6,8]});
+    expect(parts.slice(1).map((part: {type:string;text?:string;image_url?:string})=>part.type === "input_text" ? JSON.parse(part.text!) : part.image_url)).toEqual([
+      {role:"extraction_target",slot:"question",pageNumber:7}, "data:image/png;base64,AQID",
+      {role:"context_only",slot:"question",pageNumber:6}, "data:image/png;base64,BAUG",
+      {role:"context_only",slot:"question",pageNumber:8}, "data:image/webp;base64,BwgJ",
+    ]);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
   it.each([
     [429,"subscription_sharing_usage_limit_exceeded","plan_allowance",false],
     [429,"subscription_sharing_workplace_individual_usage_limit_exceeded","plan_allowance",false],
@@ -94,7 +130,8 @@ describe("Vision through ChatGPT plan transport", () => {
       const {caller,fetch} = harness(sse(text));
       const result = await caller.call(target,input());
       expect(result).toMatchObject({text:"",stopReason:"error",planFailure:"bad_response",usage:null});
-      expect(classifyModelFailure({...result,thrown:null,aborted:false})).toMatchObject({code:"malformed_output",retryable:true});
+      expect(classifyModelFailure({...result,thrown:null,aborted:false})).toMatchObject({code:"malformed_output",retryable:true,
+        message:expect.stringContaining("Retry the failed page")});
       expect(fetch).toHaveBeenCalledTimes(1);
     });
   it("rejects explicitly configured unsupported settings before invoking the gateway",async()=>{

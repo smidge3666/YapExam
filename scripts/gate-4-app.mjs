@@ -213,21 +213,24 @@ try {
       button = document.querySelector('.analysis-actions button');
       if (!button) await sleep(8);
     }
-    const state = { ready: Boolean(document.querySelector('.analysis-estimate')), disabled: button?.disabled, reason: button?.title };
+    const state = { disabled: button?.disabled, reason: button?.title };
     button?.click();
     return {...state, dialog: Boolean(document.querySelector('[role="dialog"]'))};
   })()`);
-  check("Start is disabled and explains why before the first estimate", !pendingStart.ready && pendingStart.disabled && /Checking page counts/.test(pendingStart.reason), JSON.stringify(pendingStart));
+  check("Start is disabled and explains why before the first estimate", pendingStart.disabled && /Checking page counts/.test(pendingStart.reason), JSON.stringify(pendingStart));
   check("clicking pending Start cannot open confirmation", pendingStart.dialog === false, String(pendingStart.dialog));
   await sleep(2600);
   const screen = await evaluate(`(() => ({
     panel: Boolean(document.querySelector(".analysis-panel")),
     viewer: Boolean(document.querySelector(".pdf-viewer")),
     canvases: document.querySelectorAll(".pdf-page canvas").length,
-    estimate: document.querySelector(".analysis-estimate")?.textContent ?? null,
+    scopeButton: Boolean(document.querySelector(".analysis-panel .analysis-scope-button")),
+    sidebarInputs: document.querySelectorAll(".analysis-panel input").length,
+    standaloneEstimate: Boolean(document.querySelector(".analysis-panel .analysis-estimate")),
     confirmOpen: Boolean(document.querySelector('[role="dialog"]')),
   }))()`);
   check("session screen mounts the analysis panel", screen.panel, String(screen.panel));
+  check("scope is a button and the sidebar has no range inputs or standalone estimate", screen.scopeButton && screen.sidebarInputs === 0 && !screen.standaloneEstimate, JSON.stringify(screen));
   check("session screen mounts the question viewer", screen.viewer, String(screen.viewer));
   check("the paper actually painted", screen.canvases > 0, `${screen.canvases} canvas(es)`);
   // Opening a session must NOT raise a confirm dialog: the dialog is for pressing Analyze.
@@ -281,7 +284,7 @@ try {
   // Analyze must remain available after [Not now] — and pressing it must re-open the dialog.
   const again = await evaluate(`(async () => {
     const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-    const start = [...document.querySelectorAll("button")].find((node) => /Start analysis|Analyze again|Run new analysis/.test(node.textContent ?? ""));
+    const start = [...document.querySelectorAll("button")].find((node) => /Start analysis|Analyze all again|Run new analysis/.test(node.textContent ?? ""));
     if (!start || start.disabled) return { available: false, reason: start?.title ?? null };
     start.click();
     await sleep(500);
@@ -302,29 +305,72 @@ try {
     };
     const action = () => document.querySelector('.analysis-actions button');
     const dialog = () => document.querySelector('[role="dialog"]');
-    const input = document.querySelector('.analysis-ranges input');
-    const original = input.value;
+    const scopeButton = () => document.querySelector('.analysis-scope-button');
+    const inputs = () => dialog()?.querySelectorAll('.analysis-ranges input');
+    const scope = () => Boolean(inputs()?.length === 2);
+    const openScope = async () => {
+      scopeButton().click();
+      return wait(scope);
+    };
+    const dismiss = () => [...(dialog()?.querySelectorAll('button') ?? [])].find(node => node.textContent.trim()==='Not now')?.click();
+    const saved = async () => {
+      const result = await window.harness["session:list"]({subjectId: ${JSON.stringify(subjectId)}});
+      if (!result.ok) throw new Error(result.error.message);
+      return result.value.find(item => item.id === ${JSON.stringify(sessionId)})?.pageRanges;
+    };
+    const originalSaved = await saved();
     const edit = value => {
+      const input = inputs()[0];
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,value);
       input.dispatchEvent(new Event('input',{bubbles:true}));
     };
+    const save = () => dialog()?.querySelector('.modal-actions .primary-button');
+    const cancel = () => dialog()?.querySelector('.modal-actions .secondary-button');
+    const summary = () => [...(dialog()?.querySelectorAll('.confirm-summary li') ?? [])].map(node => node.textContent);
     action().click();
-    const opened = await wait(dialog);
+    const baselineReady = await wait(() => summary().length >= 2);
+    if (!baselineReady) return { baselineReady };
+    const baseline = summary().slice(0,2);
+    const baselineCorrect = baseline.every(line => line.includes('1 of '));
+    dismiss();
+    if (!await wait(() => !dialog() && !action().disabled)) return { baselineReady, baselineCorrect };
+    const opened = await openScope();
+    if (!opened) return { opened };
+    const original = inputs()[0].value;
+    const originalScheme = inputs()[1].value;
     edit('2-3');
-    await sleep(40);
-    const pending = action().disabled && !dialog() && !document.querySelector('.analysis-estimate');
-    const ready = await wait(() => !action().disabled && document.querySelector('.analysis-estimate')?.textContent.includes('2 of '));
+    const pending = await wait(() => action().disabled && scope() && !save().disabled);
+    const unchangedBeforeCancel = JSON.stringify(await saved()) === JSON.stringify(originalSaved);
+    cancel()?.click();
+    const canceled = await wait(() => !dialog() && !action().disabled);
+    const unchangedAfterCancel = JSON.stringify(await saved()) === JSON.stringify(originalSaved);
+    if (!canceled || !await openScope()) return { opened, pending, canceled, unchangedBeforeCancel, unchangedAfterCancel };
+    const canceledDraft = inputs()[0].value === original && inputs()[1].value === originalScheme;
+    edit('2-3');
+    const canSave = await wait(() => save() && !save().disabled);
+    if (canSave) save().click();
+    const ready = canSave && await wait(() => !dialog() && !action().disabled);
+    const changedSaved = await saved();
     const automaticallyReopened = Boolean(dialog());
     if (ready) action().click();
-    const correct = await wait(() => dialog()?.querySelector('.confirm-summary')?.textContent.includes('2 of '));
-    const dismiss = [...(dialog()?.querySelectorAll('button') ?? [])].find(node => node.textContent.trim()==='Not now');
-    dismiss?.click();
-    edit(original);
-    const restored = await wait(() => !action().disabled);
-    return { opened,pending,ready,automaticallyReopened,correct,restored };
+    const correct = baselineCorrect && await wait(() => summary()[0] === baseline[0].replace('1 of ', '2 of ') && summary()[1] === baseline[1]);
+    dismiss();
+    const dismissed = await wait(() => !dialog() && !action().disabled);
+    const restoreOpened = dismissed && await openScope();
+    if (restoreOpened) edit(original);
+    const restoreCanSave = restoreOpened && await wait(() => save() && !save().disabled);
+    if (restoreCanSave) save().click();
+    const restored = restoreCanSave && await wait(() => !dialog() && !action().disabled);
+    const restoredSaved = JSON.stringify(await saved()) === JSON.stringify(originalSaved);
+    if (restored) action().click();
+    const restoredCount = restored && await wait(() => summary()[0] === baseline[0] && summary()[1] === baseline[1]);
+    dismiss();
+    await wait(() => !dialog());
+    return { opened,pending,unchangedBeforeCancel,canceled,unchangedAfterCancel,canceledDraft,ready,changedSaved,automaticallyReopened,correct,restored,restoredSaved,restoredCount };
   })()`);
-  check("a changed draft disables Start and discards open confirmation", changedScope.opened && changedScope.pending, JSON.stringify(changedScope));
-  check("the verified new scope requires a fresh click and shows its own count", changedScope.ready && !changedScope.automaticallyReopened && changedScope.correct && changedScope.restored, JSON.stringify(changedScope));
+  check("scope draft disables Start, does not save automatically, and Cancel restores it", changedScope.opened && changedScope.pending && changedScope.unchangedBeforeCancel && changedScope.canceled && changedScope.unchangedAfterCancel && changedScope.canceledDraft, JSON.stringify(changedScope));
+  check("explicit Save persists the new scope and fresh Start confirms its exact counts", changedScope.ready && changedScope.changedSaved?.question === "2-3" && changedScope.changedSaved?.scheme === "1" && !changedScope.automaticallyReopened && changedScope.correct, JSON.stringify(changedScope));
+  check("original selection restored through the dialog and verified in confirmation", changedScope.restored && changedScope.restoredSaved && changedScope.restoredCount, JSON.stringify(changedScope));
 
   // --- 4. seed committed evidence so the overlay has something to draw -----
   // Written through the app's own IPC would need a run; instead the pages are committed directly
@@ -460,7 +506,7 @@ try {
   check("an out-of-range selection is REFUSED (never clamped)", rangeRefusal.ok === false, String(rangeRefusal.message));
   check("the refusal names the range", /outside|range/i.test(rangeRefusal.message ?? ""), String(rangeRefusal.message));
 
-  // --- 9. the estimate is measured when a renderer is attached ------------
+  // --- 9. the estimate uses the current unified page-count contract -------
   const measured = await evaluate(`(async () => {
     const result = await window.harness["analysis:estimate"]({
       subjectId: ${JSON.stringify(subjectId)},
@@ -468,10 +514,10 @@ try {
       questionPageRange: null,
       schemePageRange: null,
     });
-    return result.ok ? { basis: result.value.basis, calls: result.value.modelCalls, question: result.value.question } : { error: result.error.message };
+    return result.ok ? { basis: result.value.basis, calls: result.value.modelCalls, question: result.value.question, scheme: result.value.scheme } : { error: result.error.message };
   })()`);
-  check("the estimate is MEASURED once a renderer is attached", measured.basis === "measured", JSON.stringify(measured).slice(0, 140));
-  check("the estimate splits digital from scanned", measured.question?.digital !== null || measured.question?.scanned !== null, JSON.stringify(measured.question ?? {}));
+  check("the estimate uses the pages-only basis", measured.basis === "pages_only", JSON.stringify(measured).slice(0, 180));
+  check("the estimate covers every selected page with at most one initial Vision call per page", measured.question?.pagesSelected > 0 && measured.scheme?.pagesSelected > 0 && measured.question.pagesSelected === measured.question.pagesTotal && measured.scheme.pagesSelected === measured.scheme.pagesTotal && measured.calls === measured.question.pagesSelected + measured.scheme.pagesSelected, JSON.stringify(measured).slice(0, 240));
   check("ZERO model calls across the whole run", modelCalls.length === 0, `${modelCalls.length} call(s): ${JSON.stringify(modelCalls.slice(0, 2))}`);
 
   // --- 10. the main log carries no credential or paper text --------------

@@ -21,7 +21,7 @@
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { ConversationId, Harness, Registry, TaskId } from "@earendil-works/pi-durable";
 import { loadDefinitionHelpers } from "../durable.js";
-import { PageAnalysisDoc, RunStateDocToken, AnalysisManifestDoc } from "./analysis-docs.js";
+import { PageAnalysisDoc, PageAttemptCursorDoc, RunStateDocToken, AnalysisManifestDoc } from "./analysis-docs.js";
 import {
   AnalyzePageTask, createAnalyzePageTask,
   initialPage, writePage,
@@ -84,7 +84,13 @@ export interface AnalysisRunnerOptions {
 }
 
 type RunPage = { pageKey: string; slot: PaperSlot; pageNumber: number };
-type ActiveRun = { runId: string; stop: boolean; done: Promise<void>; resolveDone: () => void; recordPageEvent?: (event: PageLogEvent) => void };
+type ActiveRun = {
+  runId: string; stop: boolean; done: Promise<void>; resolveDone: () => void;
+  departure: AbortController;
+  interruptOnStop?: boolean;
+  tasks: Map<TaskId, Promise<unknown> | null>;
+  recordPageEvent?: (event: PageLogEvent) => void;
+};
 const SLOTS = ["question", "scheme"] as const;
 
 /**
@@ -124,7 +130,7 @@ export class AnalysisRunner {
     if (this.#active) throw new Error("an analysis run is already in progress for this session");
     let resolveDone!: () => void;
     const done = new Promise<void>(resolve => { resolveDone = resolve; });
-    const active = { runId, stop: false, done, resolveDone };
+    const active: ActiveRun = { runId, stop: false, done, resolveDone, departure: new AbortController(), tasks: new Map() };
     this.#active = active;
     this.#activityRevision += 1;
     return new RunClaim(this, active);
@@ -182,6 +188,8 @@ export class AnalysisRunner {
   ): Promise<RunProgress> {
     // A targeted Retry claims before it discovers the persisted run ID.
     active.runId = input.runId;
+    active.interruptOnStop = input.preserveRunTotals === true;
+    if (active.stop && active.interruptOnStop) this.depart();
     try {
       const { progress, failure } = await this.#run(active, input, deps);
       await this.options.onSettled?.(progress);
@@ -201,7 +209,31 @@ export class AnalysisRunner {
 
   /** Latch both lanes; already-admitted work must settle. */
   stop(): void {
-    if (this.#active) this.#active.stop = true;
+    if (this.#active?.interruptOnStop) this.depart();
+    else if (this.#active) this.#active.stop = true;
+  }
+
+  /** Confirmed departure cancels in-flight Vision tasks; ordinary Stop still drains. */
+  depart(): void {
+    const active = this.#active;
+    if (!active) return;
+    active.stop = true;
+    active.departure.abort();
+    for (const id of active.tasks.keys()) this.#cancelTask(active, id);
+  }
+
+  #cancelTask(active: ActiveRun, id: TaskId): void {
+    if (active.tasks.get(id)) return;
+    // abortTask marks the task and joins the run invocation; waitForTask below also
+    // joins its abort handler. Neither wait is tied to the renderer's IPC context.
+    const abort = this.options.harness.abortTask(id, BACKGROUND_CONTEXT);
+    active.tasks.set(id, abort);
+    void abort.catch(() => {}); // observed by the settling lane
+  }
+
+  #trackTask(active: ActiveRun, id: TaskId): void {
+    active.tasks.set(id, null);
+    if (active.departure.signal.aborted) this.#cancelTask(active, id);
   }
 
   /** Wait for the live run to finish stopping. Resolves immediately when idle. */
@@ -212,7 +244,7 @@ export class AnalysisRunner {
   async #run(active: ActiveRun, input: StartRunInput, deps: PageTaskDeps): Promise<{ progress: RunProgress; failure?: { error: unknown } }> {
     const { harness, context } = { harness: this.options.harness, context: input.context };
 
-    registerPageTaskDeps(String(input.conversationId), { ...deps, logEvent: event => {
+    registerPageTaskDeps(String(input.conversationId), { ...deps, departureSignal: active.departure.signal, logEvent: event => {
       deps.logEvent(event);
       this.recordPageEvent(event);
     } });
@@ -339,18 +371,26 @@ export class AnalysisRunner {
     // Both IDs are reserved before the first wake, and both waits are part of the drain.
     // Even a Stop or progress error during Continue cannot abandon recovered work.
     try { await project(); } catch { /* recorded above */ }
+    // Reserve recovered IDs before wake; a departure received during preflight must
+    // not send them. The synchronous signal is already visible to their phase handlers.
+    for (const reserved of recovered.values()) this.#trackTask(active, reserved.id);
     const resumedAt = performance.now();
     harness.resume();
     const settle = async (page: RunPage, id: TaskId, recovered: boolean, startedAt: number) => {
-      const status = await this.#settleTask(harness, input, page, id, recovered);
+      let status: PageStatus | null;
+      try {
+        status = await this.#settleTask(harness, input, active, page, id, recovered);
+      } finally {
+        active.tasks.delete(id);
+      }
       const elapsed = performance.now() - startedAt;
       const outcome = await harness.snapshot(PageAnalysisDoc, pageDocKey(input.runId, page.pageKey), context);
       await project(() => {
         keys[page.slot] = null;
         attempts[page.slot] = null;
         slow[page.slot] = null;
-        if (outcome?.producer !== "local_blank") samples[page.slot].push(elapsed);
-      }, { slot: page.slot, pageKey: page.pageKey, status });
+        if (status !== null && outcome?.producer !== "local_blank") samples[page.slot].push(elapsed);
+      }, status === null ? null : { slot: page.slot, pageKey: page.pageKey, status });
     };
     const lane = async (slot: PaperSlot) => {
       const reserved = recovered.get(slot);
@@ -360,12 +400,14 @@ export class AnalysisRunner {
         if (page.pageKey === reserved?.page.pageKey) continue;
         const existing = await harness.snapshot(PageAnalysisDoc, pageDocKey(input.runId, page.pageKey), context);
         if (active.stop) break;
-        if (existing?.status === "committed" || (existing?.status === "failed" && !input.preserveRunTotals)) continue;
+        if (input.preserveRunTotals ? existing?.status !== "failed" : existing?.status === "committed" || existing?.status === "failed") continue;
         await project(() => { keys[slot] = page.pageKey; });
         const startedAt = performance.now();
         const id = await this.#admit(harness, input, active, page);
-        if (id !== null) await settle(page, id, false, startedAt);
-        else await project(() => { keys[slot] = null; });
+        if (id !== null) {
+          this.#trackTask(active, id);
+          await settle(page, id, false, startedAt);
+        } else await project(() => { keys[slot] = null; });
       }
     };
     const guarded = async (work: () => Promise<void>) => {
@@ -393,16 +435,17 @@ export class AnalysisRunner {
   async #settleTask(
     harness: Harness,
     input: StartRunInput,
+    active: ActiveRun,
     page: RunPage,
     id: TaskId,
     recovered: boolean,
-  ): Promise<PageStatus> {
+  ): Promise<PageStatus | null> {
     const context = input.context;
-    let completed: boolean;
+    let outcome: string;
     try {
       // Cancelling a wait does not cancel the task. Drain independently of request context.
       const receipt = await harness.waitForTask(id, BACKGROUND_CONTEXT);
-      completed = receipt.state.outcome.status === "completed";
+      outcome = receipt.state.outcome.status;
     } catch (error) {
       // Round 3, finding 2: a failed join used to be swallowed and the run carried on as if the
       // page had been handled, so a page could be reported finished without ever being
@@ -410,6 +453,14 @@ export class AnalysisRunner {
       // is marked failed (so it can be retried) and the run states it did not complete it.
       return this.#settleJoinedFailure(harness, input, page, error);
     }
+
+    // Observe the cancellation request too, but only after the terminal receipt.
+    // A real failure in the abort protocol must remain visible.
+    const cancellation = active.tasks.get(id);
+    active.tasks.delete(id);
+    await cancellation;
+    if (outcome === "aborted" && active.departure.signal.aborted) return null;
+    const completed = outcome === "completed";
 
     // A join can "succeed" without producing a page: the task may terminate faulted or aborted.
     // Check what it actually left behind before treating the page as done.
@@ -489,8 +540,10 @@ export class AnalysisRunner {
     );
     // Recheck at admission, after all projection awaits. Recovered tasks have already
     // been reserved; no other lane can write this address between this read and create.
-    if (active.stop || existing?.status === "committed" || (existing?.status === "failed" && !input.preserveRunTotals)) return null;
-    const priorAttempts = existing?.attempts ?? 0;
+    if (active.stop || (input.preserveRunTotals ? existing?.status !== "failed" : existing?.status === "committed" || existing?.status === "failed")) return null;
+    const cursor = await harness.snapshot(PageAttemptCursorDoc, pageDocKey(input.runId, page.pageKey), input.context);
+    const priorAttempts = Math.max(existing?.attempts ?? 0, cursor?.attempts ?? 0);
+    const priorModelCalls = Math.max(existing?.modelCalls ?? existing?.attempts ?? 0, cursor?.modelCalls ?? 0);
     return harness.commit(
       async (tx) => active.stop ? null :
         tx.createTask(
@@ -501,6 +554,8 @@ export class AnalysisRunner {
             slot: page.slot,
             pageNumber: page.pageNumber,
             priorAttempts,
+            priorModelCalls,
+            ...(input.preserveRunTotals ? { failedPageRepair: true } : {}),
           },
           { ownership: { kind: "conversation" }, conversationId: input.conversationId },
         ),
@@ -572,6 +627,12 @@ export class AnalysisRunner {
         pageDocKey(input.runId, pageKey),
         input.context,
       );
+      // An interrupted attempt has evidence and may have incurred a paid call,
+      // but must remain pending (or retain the prior failure when retrying).
+      const cursor = page?.status === "committed" ? undefined : await harness.snapshot(
+        PageAttemptCursorDoc, pageDocKey(input.runId, pageKey), input.context,
+      );
+      modelCalls += Math.max(page?.modelCalls ?? page?.attempts ?? 0, cursor?.modelCalls ?? 0);
       if (!page) {
         const slot = parsePageKey(pageKey)?.slot;
         if (slot) remainingPages[slot] += 1;
@@ -583,7 +644,6 @@ export class AnalysisRunner {
       // visible separately. Changing this to committed-only would silently redefine an approved
       // counter; the distinction the round-4 test needed is expressed through `pagesFailed`.
       pagesDone += 1;
-      modelCalls += page.modelCalls ?? page.attempts;
       if (page.status === "failed") pagesFailed += 1;
     }
 

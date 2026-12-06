@@ -93,9 +93,10 @@ describe("idle slot mutation", () => {
 });
 
 describe("close-before-delete", () => {
-  it("departure drains both admitted calls and never admits the next page", async () => {
+  it("departure signals both admitted calls, waits for cleanup and never admits the next page", async () => {
     const releases = new Map<string, () => void>();
-    const real = await liveSession({ holdCall: slot => new Promise<void>(resolve => releases.set(slot, resolve)) });
+    const signals = new Map<string, AbortSignal>();
+    const real = await liveSession({ holdCall: (slot, signal) => new Promise<void>(resolve => { signals.set(slot, signal); releases.set(slot, resolve); }) });
     const broker = real.service.brokerForTest(SUBJECT, SESSION)!;
     const started = real.service.start({
       subjectId: SUBJECT, sessionId: SESSION, runId: "two-lane-close",
@@ -110,6 +111,7 @@ describe("close-before-delete", () => {
       expect([...releases.keys()].sort()).toEqual(["question", "scheme"]);
       closing = real.service.withDeparture(SUBJECT, SESSION, () => real.service.closeForDeletion(SUBJECT, SESSION))
         .then(() => { departed = true; });
+      expect([...signals.values()].every(signal => signal.aborted)).toBe(true);
       releases.get("question")!();
       await new Promise(resolve => setTimeout(resolve, 100));
       expect(departed).toBe(false);
@@ -117,7 +119,7 @@ describe("close-before-delete", () => {
       expect(real.entries).toBe(2);
       releases.get("scheme")!();
       await closing;
-      expect(await started).toMatchObject({ status: "stopped", pagesDone: 2, pagesTotal: 4 });
+      expect(await started).toMatchObject({ status: "stopped", pagesDone: 0, pagesFailed: 0, pagesTotal: 4, modelCalls: 2 });
       expect(real.entered).toBe(2);
       expect(broker.pendingCount).toBe(0);
       expect(broker.inFlightCount).toBe(0);
@@ -151,7 +153,7 @@ describe("close-before-delete", () => {
         sha256: createHash("sha256").update(bytes).digest("hex"),
       })).rejects.toThrow(/closing|not open/);
       await closing;
-      expect(await started).toMatchObject({ status: "stopped", pagesDone: 2, pagesFailed: 2, pagesTotal: 4 });
+      expect(await started).toMatchObject({ status: "stopped", pagesDone: 0, pagesFailed: 0, pagesTotal: 4, modelCalls: 0 });
       expect(f.entered).toBe(0);
       expect(f.entries).toBe(2);
       expect(broker.pendingCount).toBe(0);
@@ -645,7 +647,7 @@ describe("close-before-delete", () => {
  * Used by the live-run deletion tests: the run must be genuinely in flight, not merely
  * "started", for the assertion to mean anything (review round 2, finding 4).
  */
-async function liveSession(options?: { readonly blockBitmap?: boolean; readonly holdCall?: (slot: "question" | "scheme") => Promise<void> }): Promise<{
+async function liveSession(options?: { readonly blockBitmap?: boolean; readonly holdCall?: (slot: "question" | "scheme", signal: AbortSignal) => Promise<void> }): Promise<{
   root: string;
   sessionDirectory: string;
   service: SessionAnalysisService;
@@ -674,7 +676,7 @@ async function liveSession(options?: { readonly blockBitmap?: boolean; readonly 
   const caller: PageModelCaller = {
     async call(_target, request) {
       state.entered += 1;
-      if (options?.holdCall) await options.holdCall(request.slot);
+      if (options?.holdCall) await options.holdCall(request.slot, request.signal);
       else await new Promise((resolve) => setTimeout(resolve, 150));
       return {
         text: JSON.stringify({ pageKind: "cover_or_blank", openUnitAtPageEnd: null, sectionHeading: null, confidence: 0.9, units: [], figures: [] }),

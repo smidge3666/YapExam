@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, session as electronSession, shell, type WebContents } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, session as electronSession, shell, type WebContents, type WebFrameMain } from "electron";
 import type { IpcChannel, IpcRequest, IpcResponse, InvokableChannel } from "@shared/ipc.js";
 import { INVOKABLE_CHANNELS } from "@shared/ipc.js";
 import type { AppNotification, AppError, Bootstrap, ProviderInput, ProviderProbe, RoleRoutingTable, SubjectSettings, CreateSessionInput, PdfSlot } from "@shared/types.js";
@@ -11,15 +11,14 @@ import { SubjectStore } from "./subject-store.js";
 import { SessionStore } from "./session-store.js";
 import { SettingsStore } from "./settings-store.js";
 import { deleteSchema, listSchemas, readSchema, writeSchema } from "./schema-service.js";
-import { parseSchema } from "./analysis/schema-parser.js";
-import { sha256, listAgentPrompts, readAgentPrompt, writeAgentPrompt, restoreAgentPrompt } from "./analysis/role-prompt.js";
+import { listAgentPrompts, readAgentPrompt, writeAgentPrompt, restoreAgentPrompt } from "./analysis/role-prompt.js";
 import { createGrader, GradeFault } from "./grading/grader.js";
 import { assertId } from "./paths.js";
 import { createFormatterCaller } from "./voice/formatter-caller.js";
 import type { VoiceFaultContext } from "@shared/voice.js";
 import { allowCaptureMedia, createVoiceIpc, VOICE_INVOKES } from "./voice/voice-ipc.js";
 import { VoiceFault } from "./voice/voice-config.js";
-import type { VoicePeer } from "./voice/answer-service.js";
+import { resolveVoicePolicy, type VoicePeer } from "./voice/answer-service.js";
 import { DeepgramCredentials } from "./voice/deepgram-credentials.js";
 import * as credentialStorage from "./safe-storage.js";
 import { describeSafeStorage } from "./safe-storage.js";
@@ -30,8 +29,13 @@ import { analysisEncodingFromArgs } from "./analysis/analysis-config.js";
 import { registerAnalysisIpc } from "./analysis/analysis-ipc.js";
 import { resolveRole } from "./analysis/role-resolution.js";
 import { ChatGPTPlanService, type PlanAuthBoundary } from "./chatgpt-plan-service.js";
-import { PlanTransportFault, validatePlanOptions } from "./chatgpt-plan-transport.js";
-import type { DispatchPlan } from "./voice/formatter-caller.js";
+import { PlanTransportFault } from "./chatgpt-plan-transport.js";
+import { loadPiCatalog, validatePlanModelOptions } from "./pi-catalog.js";
+import type { DispatchPlan, DispatchNative } from "./voice/formatter-caller.js";
+import { PiNativeService } from "./pi-native-service.js";
+import { PiNativeInteractionBroker } from "./pi-native-interaction.js";
+import { PiNativeFault } from "./pi-native-credentials.js";
+import { callNativeFormatter, NativeTransportFault } from "./pi-native-transport.js";
 
 interface Services {
   readonly paths: AppPaths;
@@ -72,15 +76,29 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
   };
 
   const planFault = (error: PlanTransportFault) => {
-    log.warn("provider.chatgpt", "ChatGPT plan request failed", { kind: error.kind, status: error.status });
+    log.warn("provider.chatgpt", "ChatGPT plan request failed", { kind: error.kind, status: error.status, stage: error.stage, reason: error.reason });
     notify("ChatGPT plan", error.message, "warning", { code: E.PROVIDER_ERROR, faultKey: `chatgpt-plan:${error.kind}` });
   };
   const plan = new ChatGPTPlanService(paths, services.planAuth, fetch, planFault);
   try { await plan.initialize(); }
   catch { log.warn("provider.chatgpt", "ChatGPT connection could not be loaded"); }
-  const allProviders = () => [...providers.list(), ...plan.list()];
-  const roleProvider = (id: string) => providers.get(id) ?? (() => { const value = plan.get(id); return value ? { ...value, thinkingLevelMap: {} } : undefined; })();
+  const native = new PiNativeService(paths, { describe: credentialStorage.describeSafeStorage,
+    encrypt: credentialStorage.encryptKey, decrypt: credentialStorage.decryptKey });
+  const nativeInteractions = new PiNativeInteractionBroker();
+  try { await native.initialize(); }
+  catch { log.warn("provider.native", "Native connections could not be loaded"); }
+  app.once("will-quit", () => { nativeInteractions.dispose(); native.dispose(); });
+  const allProviders = () => [...providers.list(), ...plan.list(), ...native.list()];
+  const roleProvider = (id: string) => providers.get(id) ?? (() => { const value = plan.get(id); return value ? { ...value, thinkingLevelMap: {} } : undefined; })() ?? native.get(id);
   const dispatchPlan: DispatchPlan = (providerId, input, beforeSend) => plan.dispatch(providerId, input, beforeSend);
+  const dispatchNative: DispatchNative = async (providerId, input, beforeSend) => {
+    native.assertAvailable(providerId, input.model);
+    return native.withAuth(providerId, input.signal, async (auth, signal) => {
+      if (!auth.apiKey || auth.baseUrl || auth.headers) throw new NativeTransportFault("route");
+      native.assertAvailable(providerId, input.model);
+      return callNativeFormatter(auth.apiKey, { ...input, signal }, beforeSend);
+    });
+  };
 
   type Lease = { kind: "format" } | { kind: "capture"; owner: VoicePeer; eligible: () => boolean };
   let voiceLease: Lease | undefined;
@@ -125,17 +143,12 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
     acquireFormat: () => acquire({ kind: "format" }),
     credential: () => deepgram.forStream(),
     policy: async subjectId => {
-      try {
-        const subject = await subjects.get(subjectId);
-        if (!subject?.settings.schemaId) throw new Error();
-        const raw = await readSchema(paths, resourcesDir, subject.settings.schemaId);
-        const parsed = parseSchema(raw);
-        if (!parsed.ok || parsed.schema.language && !parsed.schema.language.byMedium.has(subject.settings.medium)) throw new Error();
-        return { schema: parsed.schema, digest: sha256(raw), medium: subject.settings.medium };
-      } catch { throw new VoiceFault(E.ANSWER_SCHEMA); }
+      const subject = await subjects.get(subjectId);
+      if (!subject) throw new VoiceFault(E.ANSWER_STALE);
+      return resolveVoicePolicy(subject.settings, id => readSchema(paths, resourcesDir, id));
     },
     format: createFormatterCaller({ paths, resourcesDir, global: () => settings.roleRouting,
-      subject: async id => (await subjects.get(id))?.settings, provider: roleProvider, credential: id => providers.readKey(id), dispatchPlan, planFault }),
+      subject: async id => (await subjects.get(id))?.settings, provider: roleProvider, credential: id => providers.readKey(id), dispatchPlan, dispatchNative, planFault }),
     notify: notifyVoice,
   }, {
     grader: createGrader({ paths, resourcesDir, global: () => settings.roleRouting,
@@ -166,7 +179,7 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
 
   const handle = <C extends InvokableChannel>(
     channel: C,
-    fn: (request: IpcRequest<C>, window: BrowserWindow | null) => Promise<IpcResponse<C>>,
+    fn: (request: IpcRequest<C>, window: BrowserWindow | null, frame: WebFrameMain | null) => Promise<IpcResponse<C>>,
   ): void => {
     ipcMain.handle(channel, async (event, request: unknown) => {
       const window = BrowserWindow.fromWebContents(event.sender);
@@ -174,17 +187,21 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
         const gradingSender = channel.startsWith("agent:") || channel.startsWith("agentLog:") || channel.startsWith("schemeRepair:") || channel === "analysis:state" || channel.startsWith("grading:") || channel === "analysis:submitBitmap" &&
           !!request && typeof request === "object" && "requestId" in request;
         const planSender = channel.startsWith("provider:chatgpt-");
-        if ((channel.startsWith("deepgram:") || gradingSender || planSender) && (!window || window.isDestroyed() || event.sender.isDestroyed() || event.senderFrame !== event.sender.mainFrame ||
-            (gradingSender || planSender) && (!event.senderFrame || !services.trustedWindow(window, event.senderFrame.url)))) throw appError(E.INVALID,"Request denied.");
+        const nativeSender = channel.startsWith("provider:native-");
+        if ((channel.startsWith("deepgram:") || gradingSender || planSender || nativeSender) && (!window || window.isDestroyed() || event.sender.isDestroyed() || event.senderFrame !== event.sender.mainFrame ||
+            (gradingSender || planSender || nativeSender) && (!event.senderFrame || !services.trustedWindow(window, event.senderFrame.url)))) throw appError(E.INVALID,"Request denied.");
         if (planSender && request !== undefined && request !== null) throw appError(E.INVALID, "Request denied.");
         const frame = event.senderFrame;
-        const value = await fn(request as IpcRequest<C>, window);
-        if ((channel.startsWith("agentLog:") || channel.startsWith("schemeRepair:")) && (!window || window.isDestroyed() || event.sender.isDestroyed() || !frame || frame !== event.sender.mainFrame || !services.trustedWindow(window, frame.url)))
+        const value = await fn(request as IpcRequest<C>, window, frame);
+        if ((channel.startsWith("agentLog:") || channel.startsWith("schemeRepair:") || nativeSender) && (!window || window.isDestroyed() || event.sender.isDestroyed() || !frame || frame !== event.sender.mainFrame || !services.trustedWindow(window, frame.url)))
           throw appError(E.INVALID,"Request denied.");
         return { ok: true, value };
       } catch (error) {
         const appErrorValue = toAppError(channel, error);
-        notify(`Could not complete ${channel}`, appErrorValue.message, appErrorValue.retryable ? "warning" : "error", { code: appErrorValue.code });
+        // The log footer is an automatic bounded poll. A stale visit or a transient
+        // log read error is already logged and shown inline by the panel; toasting it
+        // on every poll (especially during departure) defeats the quiet log UI.
+        if (channel !== "agentLog:read") notify(`Could not complete ${channel}`, appErrorValue.message, appErrorValue.retryable ? "warning" : "error", { code: appErrorValue.code });
         return { ok: false, error: appErrorValue };
       }
     });
@@ -280,6 +297,79 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
   handle("deepgram:test", () => deepgram.test());
 
   handle("provider:list", async () => allProviders());
+  handle("provider:piCatalog", async () => loadPiCatalog());
+  const nativeOwner = (window: BrowserWindow | null, frame: WebFrameMain | null) => {
+    if (!window || window.isDestroyed() || !frame) throw appError(E.INVALID, "Request denied.");
+    const sender = window.webContents;
+    const live = () => { try { return !window.isDestroyed() && !sender.isDestroyed() && frame === sender.mainFrame && services.trustedWindow(window, frame.url); } catch { return false; } };
+    if (!live()) throw appError(E.INVALID, "Request denied.");
+    return { identity: frame, live };
+  };
+  const nativeFactory = async (upstreamId: unknown) => {
+    if (typeof upstreamId !== "string" || upstreamId.length > 100) throw appError(E.INVALID, "Unknown native provider.");
+    const row = (await native.inventory()).find(item => item.id === upstreamId);
+    if (!row) throw appError(E.INVALID, "Unknown native provider.");
+    return row;
+  };
+  handle("provider:native-inventory", async () => native.inventory());
+  handle("provider:native-status", async (request, window, frame) => {
+    const row = await nativeFactory(request?.upstreamId);
+    const connection = native.list().find(item => item.upstreamId === row.id);
+    const owner = nativeOwner(window, frame);
+    const prompt = nativeInteractions.prompt(row.id, owner);
+    return { providerId: connection?.id ?? null, state: nativeInteractions.active(row.id, owner) ? "connecting" : connection?.connectionState ?? "disconnected", prompt };
+  });
+  handle("provider:native-connect", async (request, window, frame) => {
+    const row = await nativeFactory(request?.upstreamId);
+    if (!row.oauthAvailable) throw appError(E.INVALID, "This native sign-in mode is unavailable.");
+    const owner = nativeOwner(window, frame);
+    const interaction = nativeInteractions.begin(row.id, owner);
+    const cancel = () => { nativeInteractions.finish(row.id, interaction); };
+    const contents = window!.webContents;
+    contents.once("destroyed", cancel);
+    contents.once("did-start-navigation", cancel);
+    void native.connect(row.id, interaction).catch(() => {
+      if (!interaction.signal?.aborted) {
+        log.warn("provider.native", "Native connection failed", { upstreamId: row.id });
+        notify("Native provider", "Connection could not be completed. Check Providers and try again.");
+      }
+    }).finally(() => {
+      contents.removeListener("destroyed", cancel);
+      contents.removeListener("did-start-navigation", cancel);
+      nativeInteractions.finish(row.id, interaction);
+    });
+  });
+  handle("provider:native-save-key", async (request, window, frame) => {
+    const row = await nativeFactory(request?.upstreamId);
+    const owner = nativeOwner(window, frame);
+    if (!row.apiKeyAvailable || typeof request?.key !== "string" || !request.key.trim() || request.key.length > 4096 || !owner.live()) throw appError(E.INVALID, "Native key setup is unavailable or invalid.");
+    await native.saveKey(row.id, request.key);
+  });
+  handle("provider:native-refresh", async (request, window, frame) => {
+    const row = await nativeFactory(request?.upstreamId);
+    const owner = nativeOwner(window, frame);
+    const connection = native.list().find(item => item.upstreamId === row.id);
+    if (!connection || connection.connectionState !== "connected" || !row.apiKeyAvailable || !owner.live()) throw appError(E.INVALID, "Connect this native provider first.");
+    await native.refresh(connection.id);
+  });
+  handle("provider:native-cancel", async (request, window, frame) => {
+    const row = await nativeFactory(request?.upstreamId);
+    nativeInteractions.cancel(row.id, nativeOwner(window, frame)); native.cancel(row.id);
+  });
+  handle("provider:native-disconnect", async (request, window, frame) => {
+    const row = await nativeFactory(request?.upstreamId);
+    nativeInteractions.cancel(row.id, nativeOwner(window, frame)); native.cancel(row.id);
+    const connection = native.list().find(item => item.upstreamId === row.id);
+    if (connection) await native.disconnect(connection.id);
+  });
+  handle("provider:native-respond", async (request, window, frame) => {
+    const row = await nativeFactory(request?.upstreamId);
+    nativeInteractions.respond(row.id, request.interactionId, nativeOwner(window, frame), request.value);
+  });
+  handle("provider:native-open", async (request, window, frame) => {
+    const row = await nativeFactory(request?.upstreamId);
+    await shell.openExternal(nativeInteractions.browserUrl(row.id, request.interactionId, nativeOwner(window, frame)));
+  });
   handle("provider:chatgpt-status", async () => plan.status());
   handle("provider:chatgpt-connect", async () => { await plan.connect(); });
   handle("provider:chatgpt-cancel", async () => { plan.cancel(); });
@@ -309,12 +399,14 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
   });
 
   handle("provider:delete", async ({ providerId }) => {
+    if (native.get(providerId)) throw appError(E.INVALID, "Use Disconnect for native providers.");
     if (plan.get(providerId)) throw appError(E.INVALID, "Use Disconnect for ChatGPT plan providers.");
     await providers.delete(providerId);
     log.info("provider.delete", "Provider deleted", { providerId });
   });
 
   handle("provider:test", async (probe: ProviderProbe) => {
+    if (probe.kind === "saved" && native.get(probe.providerId)) throw appError(E.INVALID, "Use native provider settings.");
     if (probe.kind === "saved" && plan.get(probe.providerId)) throw appError(E.INVALID, "Use Refresh models for ChatGPT plan providers.");
     const result = await testProvider(providers, probe);
     if (result.ok) log.info("provider.test", "Discovery succeeded", { models: result.models.length, latencyMs: result.latencyMs });
@@ -325,7 +417,7 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
     return result;
   });
 
-  handle("provider:models", async ({ providerId }) => plan.get(providerId)?.models ?? providers.modelsPath(providerId));
+  handle("provider:models", async ({ providerId }) => plan.get(providerId)?.models ?? native.get(providerId)?.models ?? providers.modelsPath(providerId));
 
   handle("subject:list", async () => subjects.list());
 
@@ -363,6 +455,14 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
     // The two import slots are authoritative. Do not guess from filenames or
     // emit a pairing warning.
     return created;
+  });
+
+  handle("session:rename", async ({ subjectId, sessionId, name }) => {
+    const updated = await analysis.withLifecycle(subjectId, sessionId, () =>
+      analysis.withIdlePdfMutation(subjectId, sessionId, () => sessions.rename(subjectId, sessionId, name)),
+    );
+    log.info("session.rename", "Session renamed", { subjectId, sessionId });
+    return updated;
   });
 
   handle("session:delete", async ({ subjectId, sessionId }) => {
@@ -459,12 +559,13 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
       const overrides = subject?.settings.roleOverrides ?? {};
       const resolved = resolveRole("vision", settings.roleRouting, overrides);
       if (!resolved.model) throw new Error("no vision model is assigned");
+      if (native.get(resolved.model.providerId)) throw appError(E.INVALID, "Native Vision dispatch is unavailable.");
       const planProvider = plan.get(resolved.model.providerId);
       if (planProvider) {
         const model = planProvider.models.find(m => m.id === resolved.model!.modelId);
         if (planProvider.connectionState !== "connected" || !model) throw new PlanTransportFault("route");
         plan.assertAvailable(planProvider.id, model.id);
-        const planOptions = validatePlanOptions(resolved);
+        const planOptions = validatePlanModelOptions(model.id, resolved);
         const common = { providerId: planProvider.id, modelId: model.id,
           thinking: resolved.thinking.kind === "preset" ? resolved.thinking.level : "custom",
           maxOutputTokens: resolved.maxOutputTokens, temperature: resolved.temperature };
@@ -498,7 +599,11 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
       const subject = subjectId ? await subjects.get(subjectId) : undefined;
       const resolved = resolveRole("vision", settings.roleRouting, subject?.settings.roleOverrides ?? {});
       if (resolved.model) {
+        if (native.get(resolved.model.providerId)) throw appError(E.INVALID, "Native Vision dispatch is unavailable.");
         const planProvider = plan.get(resolved.model.providerId);
+        if (planProvider && plan.status().renewalRequired === true) {
+          throw appError(E.INVALID, "ChatGPT access needs renewal. Refresh models or reconnect in the normal app before starting analysis.");
+        }
         if (planProvider) return planProvider.connectionState === "connected" && planProvider.models.some(m => m.id === resolved.model!.modelId) ? resolved.model.modelId : null;
         if (!providers.get(resolved.model.providerId)) return null;
       }
@@ -545,6 +650,11 @@ function isAppError(value: unknown): value is AppError {
 }
 
 function toAppError(channel: IpcChannel, error: unknown): AppError {
+  if (channel.startsWith("provider:native-")) {
+    log.warn("provider.native", "Native provider request failed", { operation: channel });
+    if (error instanceof PiNativeFault && error.kind === "storage") return appError(E.KEY_STORE_UNAVAILABLE, "Enable or unlock the OS keyring before connecting this native provider.", { retryable: true });
+    return appError(E.PROVIDER_ERROR, "Native provider request could not be completed. Check the connection and OS key storage.", { retryable: true });
+  }
   if (channel.startsWith("provider:chatgpt-")) {
     const kind = error instanceof PlanTransportFault ? error.kind : (error as { kind?: unknown } | null)?.kind;
     // Never attach the raw OAuth/network exception or stack to notifications or logs.

@@ -20,7 +20,7 @@ import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context"
 import { appPaths } from "../paths.js";
 import { AnalysisManifestDoc, PageAnalysisDoc } from "./analysis-docs.js";
 import { SessionAnalysisService, type PartialPageTaskDeps } from "./session-analysis.js";
-import { createFakeModelCaller } from "./page-model-caller.js";
+import { createFakeModelCaller, type PageCallInput } from "./page-model-caller.js";
 import { pageDocKey } from "./run-manifest.js";
 import { trackTempDir } from "../test-support/temp-dirs.js";
 
@@ -79,6 +79,8 @@ async function setup(options?: { readonly openedForRead?: boolean; readonly resp
   const questionSha256 = sha256(question);
   const schemeSha256 = sha256(scheme);
   const calls: string[] = [];
+  const repairContext: PageCallInput["failedPageRepair"][] = [];
+  const bitmapRequests: string[] = [];
   const contexts: (string | null | undefined)[][] = [];
   const sectionContexts: (string | null | undefined)[] = [];
   let failing = true;
@@ -121,6 +123,7 @@ async function setup(options?: { readonly openedForRead?: boolean; readonly resp
     }),
     // The counters the assertions read.
     caller: createFakeModelCaller((input) => {
+      repairContext.push(input.failedPageRepair);
       contexts.push([input.previousOpenUnitId, input.previousSectionHeading]);
       sectionContexts.push(input.previousSectionInstruction);
       calls.push(`${input.slot}:${input.pageNumber}`);
@@ -136,6 +139,7 @@ async function setup(options?: { readonly openedForRead?: boolean; readonly resp
   // broker exactly as the real bridge does. Supplying `requestBitmap` in the deps would bypass
   // the broker the product uses, which is why it is NOT provided here.
   service.setPageRequester((request) => {
+    bitmapRequests.push(request.pageKey);
     void (async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
       await service
@@ -201,7 +205,7 @@ async function setup(options?: { readonly openedForRead?: boolean; readonly resp
     root,
     paths,
     service,
-    calls, contexts, sectionContexts,
+    calls, contexts, sectionContexts, repairContext, bitmapRequests,
     openForWork,
     setFailing: (value: boolean) => {
       failing = value;
@@ -215,6 +219,133 @@ async function setup(options?: { readonly openedForRead?: boolean; readonly resp
 }
 
 const SUBJECT_TEST_TIMEOUT = 30_000;
+
+describe("main-owned failed-page batch", () => {
+  it("repairs only the current manifest failures in both lanes and preserves the whole-run totals", async () => {
+    let repairing = false;
+    const f = await setup({ respond: (slot, page) => !repairing && (page === 1 || page === 3) ? "" :
+      JSON.stringify(visionPage(slot === "question" ? "question" : "scheme", { unitId: `${page}(a)` })) });
+    const ids = { subjectId: SUBJECT, sessionId: SESSION, runId: "batch" };
+    try {
+      await f.openForWork();
+      const initial = await f.startRun({ runId: ids.runId, questionPages: [1,2,3], schemePages: [1,2,3], questionRange: "1-3", schemeRange: "1-3" });
+      expect(initial).toMatchObject({ pagesTotal: 6, pagesDone: 6, pagesFailed: 4, modelCalls: 10 });
+      const q2 = await f.service.readPage(SUBJECT, SESSION, "q:02");
+      const s2 = await f.service.readPage(SUBJECT, SESSION, "s:02");
+      repairing = true;
+      const offset = f.calls.length;
+      const batch = f.service.retryFailed(ids);
+      await expect(f.service.retryPage({ ...ids, pageKey: "q:01" })).rejects.toThrow(/already in progress/);
+      await expect(f.service.retryFailed(ids)).rejects.toThrow(/already in progress/);
+      expect(await batch).toMatchObject({ runId: ids.runId, status: "complete", pagesTotal: 6, pagesDone: 6, pagesFailed: 0, modelCalls: 14 });
+      expect(f.calls.slice(offset).sort()).toEqual(["question:1", "question:3", "scheme:1", "scheme:3"]);
+      expect(await f.service.readPage(SUBJECT, SESSION, "q:02")).toEqual(q2);
+      expect(await f.service.readPage(SUBJECT, SESSION, "s:02")).toEqual(s2);
+      await expect(f.service.retryFailed(ids)).rejects.toThrow(/no failed pages/);
+      expect(f.calls.length).toBe(offset+4);
+    } finally { await f.close(); }
+  });
+
+  it("rejects an old run or stale selection before dispatch", async () => {
+    const f = await setup();
+    const ids = { subjectId: SUBJECT, sessionId: SESSION, runId: "batch-current" };
+    try {
+      await f.openForWork();
+      await f.startRun({ runId: ids.runId, questionPages: [1,2], questionRange: "1-2" });
+      const offset = f.calls.length;
+      await expect(f.service.retryFailed({ ...ids, runId: "batch-old" })).rejects.toThrow(/no longer current/);
+      await f.service.setPageRanges(SUBJECT, SESSION, { question: null, scheme: null });
+      await expect(f.service.retryFailed(ids)).rejects.toThrow(/selection changed/);
+      expect(f.calls).toHaveLength(offset);
+      expect(f.service.hasActiveAnalysis(SUBJECT, SESSION)).toBe(false);
+    } finally { await f.close(); }
+  });
+
+  it("honors Stop before a retry claim or while the claim is in preflight", async () => {
+    const f = await setup();
+    const ids = { subjectId: SUBJECT, sessionId: SESSION, runId: "batch-preflight-stop" };
+    try {
+      await f.openForWork();
+      await f.startRun({ runId: ids.runId, questionPages: [1,2], questionRange: "1-2" });
+      const offset = f.calls.length;
+      const expected = { runId: ids.runId, status: "stopped", pagesTotal: 2, pagesDone: 2, pagesFailed: 2 };
+      expect(await f.service.retryFailed({ ...ids, stopRequested: () => true })).toMatchObject(expected);
+      const pending = f.service.retryFailed(ids);
+      f.service.stop(SUBJECT, SESSION);
+      expect(await pending).toMatchObject(expected);
+      expect(f.calls).toHaveLength(offset);
+      expect(f.service.hasActiveAnalysis(SUBJECT, SESSION)).toBe(false);
+    } finally { await f.close(); }
+  });
+
+  it.each(["stop", "depart"] as const)("%s during a retry call prevents any later page or automatic retry", async (action) => {
+    let repairing = false;
+    let service: SessionAnalysisService;
+    const f = await setup({ respond: (_slot, _page) => {
+      if (repairing) service.stop(SUBJECT, SESSION);
+      return "";
+    } });
+    service = f.service;
+    const ids = { subjectId: SUBJECT, sessionId: SESSION, runId: `batch-${action}` };
+    try {
+      await f.openForWork();
+      const initial = await f.startRun({ runId: ids.runId, questionPages: [1,2,3], questionRange: "1-3" });
+      expect(initial).toMatchObject({ pagesFailed: 3, modelCalls: 6 });
+      repairing = true;
+      const offset = f.calls.length;
+      if (action === "depart") {
+        // Departure while main is awaiting the first bitmap; hold the request rather than
+        // providing the provider a reply. This cannot reach any model dispatch.
+        let enter!: () => void;
+        const entered = new Promise<void>(resolve => { enter = resolve; });
+        service.setPageRequester(() => { enter(); return 1; });
+        const pending = service.retryFailed(ids);
+        await entered;
+        await service.withDeparture(SUBJECT, SESSION, () => service.close(SUBJECT, SESSION));
+        expect(await pending).toMatchObject({ runId: ids.runId, status: "stopped", pagesFailed: 3, modelCalls: 6 });
+        expect(f.calls).toHaveLength(offset);
+      } else {
+        expect(await service.retryFailed(ids)).toMatchObject({ runId: ids.runId, status: "stopped", pagesFailed: 3, modelCalls: 7 });
+        expect(f.calls.slice(offset)).toEqual(["question:1"]);
+      }
+    } finally { await f.close(); }
+  });
+});
+
+
+it.each([
+  { slot: "question", target: 2, selected: [1,2,3], range: "1-3", neighbors: [1,3] },
+  { slot: "scheme", target: 2, selected: [1,2,3], range: "1-3", neighbors: [1,3] },
+  { slot: "question", target: 1, selected: [1,3], range: "1,3", neighbors: [] },
+  { slot: "scheme", target: 3, selected: [1,2,3], range: "1-3", neighbors: [2] },
+] as const)("retries $slot physical page $target using only selected adjacent context", async ({ slot, target, selected, range, neighbors }) => {
+  let repair = false;
+  const f = await setup({ respond: (s, n) => s === slot && n === target && !repair ? "" :
+    JSON.stringify(visionPage(s === "question" ? "question" : "scheme", { unitId: `${n}(a)` })) });
+  const prefix = slot === "question" ? "q" : "s";
+  const key = (n: number) => `${prefix}:0${n}`;
+  try {
+    await f.openForWork();
+    const runId = "context-repair";
+    const questionPages = slot === "question" ? selected : [1,2,3];
+    const schemePages = slot === "scheme" ? selected : [1,2,3];
+    expect(await f.startRun({ runId, questionPages, schemePages,
+      questionRange: slot === "question" ? range : "1-3", schemeRange: slot === "scheme" ? range : "1-3" })).toMatchObject({ pagesFailed: 1 });
+    expect(f.repairContext.every(context => context === undefined)).toBe(true);
+    const harness = await f.service.harnessForTest(SUBJECT, SESSION);
+    const otherKeys = [...questionPages.map(n => `q:0${n}`), ...schemePages.map(n => `s:0${n}`)].filter(k => k !== key(target));
+    const previous = await Promise.all(otherKeys.map(k => harness.snapshot(PageAnalysisDoc, pageDocKey(runId,k),ctx)));
+    expect(previous.every(p => p?.status === "committed")).toBe(true);
+    const callCount = f.calls.length, bitmapCount = f.bitmapRequests.length;
+    repair = true;
+    expect(await f.service.retryPage({ subjectId: SUBJECT, sessionId: SESSION, pageKey: key(target), runId })).toMatchObject({ runId, status: "complete", pagesFailed: 0 });
+    expect(f.calls.slice(callCount)).toEqual([`${slot}:${target}`]);
+    expect(f.bitmapRequests.slice(bitmapCount)).toEqual([key(target), ...neighbors.map(key)]);
+    expect(f.repairContext.at(-1)?.neighbors.map(n => [n.pageNumber, n.image?.mimeType])).toEqual(neighbors.map(n => [n,"image/png"]));
+    expect(await Promise.all(otherKeys.map(k => harness.snapshot(PageAnalysisDoc,pageDocKey(runId,k),ctx)))).toEqual(previous);
+    expect(await harness.snapshot(PageAnalysisDoc,pageDocKey(runId,key(target)),ctx)).toMatchObject({ status:"committed", units:[{unitId:`${target}(a)`}] });
+  } finally { await f.close(); }
+}, SUBJECT_TEST_TIMEOUT);
 
 it("keeps the standalone Biology (b) and (c) with question 5", async () => {
   // Bundled Selangor Biologi K2 Set 1, physical pp. 9–11 (printed 10–12).

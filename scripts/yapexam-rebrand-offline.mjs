@@ -145,8 +145,19 @@ await withTestElectron("yapexam-rebrand-", async (overrideDir, launchOverride, s
     const tabs = await run.page.evaluate("[...document.querySelectorAll('[role=tab]')].map(t => t.firstChild.textContent)");
     assert.deepEqual(tabs, ["Appearance", "Providers", "Models", "Schemas", "Agents"]);
     check("all five settings tabs present", true);
-    await run.page.evaluate("[...document.querySelectorAll('.presets button')].find(b => b.textContent === 'Sage').click()");
+    const selectPreset = (run, name) => run.page.evaluate(`(() => {const el=document.querySelector('[data-testid=theme-preset-select]');el.value=${JSON.stringify(name)};el.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+    await selectPreset(run, "Sage");
     await run.poll("JSON.parse(localStorage.getItem('yapexam-theme'))?.name === 'Sage'", "Sage preference saved");
+    await run.page.evaluate("(() => { const el=document.querySelector('[data-testid=theme-preset-name]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,'My Sage'); el.dispatchEvent(new Event('input',{bubbles:true})); })()");
+    await run.poll("!document.querySelector('[data-testid=theme-preset-save]').disabled", "custom preset name accepted");
+    await run.page.evaluate("document.querySelector('[data-testid=theme-preset-save]').click()");
+    await run.poll("JSON.parse(localStorage.getItem('yapexam-theme-presets'))?.[0]?.name === 'My Sage'", "custom preset saved");
+    await selectPreset(run, "Reference");
+    await run.poll("JSON.parse(localStorage.getItem('yapexam-theme'))?.name === 'Reference'", "reference selected");
+    await selectPreset(run, "My Sage");
+    await run.poll("JSON.parse(localStorage.getItem('yapexam-theme'))?.name === 'My Sage'", "saved preset reselected");
+    await selectPreset(run, "Sage");
+    await run.poll("JSON.parse(localStorage.getItem('yapexam-theme'))?.name === 'Sage'", "Sage restored");
     await run.page.evaluate("document.querySelector('.answer-preferences input[type=checkbox]').click()");
     await run.poll("localStorage.getItem('yapexam-debug-mode') === 'true'", "debug preference saved");
     // No current shell control calls setAppLanguage; write the documented key,
@@ -169,7 +180,8 @@ await withTestElectron("yapexam-rebrand-", async (overrideDir, launchOverride, s
     check("default subject survives restart", subjects.some(s => s.id === subject.id && s.name === subject.name));
     await appearance(run);
     check("appearance preference survives restart in UI", await run.page.evaluate(
-      "document.querySelector('.presets button.selected')?.textContent === 'Sage' && getComputedStyle(document.documentElement).getPropertyValue('--app-bg').trim() === '#151a19'"));
+      "document.querySelector('[data-testid=theme-preset-select]')?.value === 'Sage' && getComputedStyle(document.documentElement).getPropertyValue('--app-bg').trim() === '#151a19'"));
+    check("custom theme preset survives restart", await run.page.evaluate("!!document.querySelector('[data-testid=theme-preset-select] option[value=\"My Sage\"]')"));
     check("language and debug preferences survive restart in UI", await run.page.evaluate(
       "localStorage.getItem('yapexam-language') === 'ms' && document.querySelector('.answer-preferences')?.textContent.includes('Pintasan tahan untuk bercakap') && document.querySelector('.answer-preferences input[type=checkbox]')?.checked"));
 
@@ -184,7 +196,7 @@ await withTestElectron("yapexam-rebrand-", async (overrideDir, launchOverride, s
     check("override subject exists only in override directory", await exists(join(overrideDir, "subjects", other.id, "subject.json")) &&
       !await exists(join(defaultDir, "subjects", other.id, "subject.json")));
     await appearance(override);
-    await override.page.evaluate("[...document.querySelectorAll('.presets button')].find(b => b.textContent === 'Clay').click()");
+    await selectPreset(override, "Clay");
     await override.poll("JSON.parse(localStorage.getItem('yapexam-theme'))?.name === 'Clay'", "override preference saved");
     check("simultaneous override does not alter default preferences", await run.page.evaluate(
       "JSON.parse(localStorage.getItem('yapexam-theme'))?.name === 'Sage'"));
@@ -193,7 +205,7 @@ await withTestElectron("yapexam-rebrand-", async (overrideDir, launchOverride, s
     await quit(run);
     const reopened = await boot("override");
     await appearance(reopened);
-    check("override appearance survives restart", await reopened.page.evaluate("document.querySelector('.presets button.selected')?.textContent === 'Clay'"));
+    check("override appearance survives restart", await reopened.page.evaluate("document.querySelector('[data-testid=theme-preset-select]')?.value === 'Clay'"));
     check("override subject survives restart", (await invoke(reopened, "subject:list")).some(s => s.id === other.id));
     await quit(reopened);
 

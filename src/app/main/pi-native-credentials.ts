@@ -1,0 +1,228 @@
+import { randomBytes } from "node:crypto";
+import { renameSync } from "node:fs";
+import { lstat, mkdir, open, readFile, rm } from "node:fs/promises";
+import type { AuthOperationOptions, Credential, CredentialInfo, CredentialStore } from "@earendil-works/pi-ai";
+import type { SafeStorageInfo } from "@shared/types.js";
+import { newId } from "./fs.js";
+import { piNativeAuthDir, piNativeAuthFile, type AppPaths } from "./paths.js";
+
+export interface PiNativeStorageAdapter {
+  describe(): Promise<SafeStorageInfo>;
+  encrypt(plaintext: string): Promise<{ blob: Buffer }>;
+  decrypt(blob: Buffer): Promise<{ plaintext: string; shouldReEncrypt: boolean }>;
+}
+
+export class PiNativeFault extends Error {
+  constructor(readonly kind: "storage" | "unsupported" | "route" | "interrupted" | "permission") {
+    super({ storage: "Native providers require protected OS key storage.", unsupported: "This native provider authentication mode is unavailable.",
+      route: "The native provider connection is not available.", interrupted: "Native provider operation cancelled.",
+      permission: "Native provider authentication failed." }[kind]);
+    this.name = "PiNativeFault";
+  }
+}
+
+type Metadata = { id: string; upstreamId: string; createdAt: string; updatedAt: string };
+type Envelope = { type: Credential["type"]; expires?: number; encrypted: string };
+type RecordFile = Metadata & { credential: Envelope | null };
+export type PiNativeConnectionMetadata = Metadata & { type: Credential["type"] | null; expires?: number };
+const idPattern = /^[a-z][a-z0-9-]{0,63}$/;
+const opaquePattern = /^[0-9a-f]{32}$/;
+const isObject = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
+const validDate = (x: unknown): x is string => typeof x === "string" && Number.isFinite(Date.parse(x));
+const validKey = (x: unknown): x is string => typeof x === "string" && x.length > 0 && x.length <= 16384 && !/[\s\u0000-\u001f\u007f]/u.test(x);
+export function assertNativeKey(x: unknown): asserts x is string {
+  if (!validKey(x)) throw new PiNativeFault("permission");
+}
+
+function validateCredential(x: unknown): Credential {
+  if (!isObject(x)) throw new PiNativeFault("storage");
+  if (x.type === "api_key" && validKey(x.key) && x.env === undefined) return { type: "api_key", key: x.key };
+  if (x.type === "oauth" && validKey(x.access) && typeof x.refresh === "string" && typeof x.expires === "number" &&
+    Number.isSafeInteger(x.expires) && x.expires > 0) return { ...x, type: "oauth", access: x.access, refresh: x.refresh, expires: x.expires };
+  throw new PiNativeFault("storage");
+}
+
+function parseRecord(value: unknown, upstreamId: string): RecordFile {
+  if (!isObject(value) || value.upstreamId !== upstreamId || typeof value.id !== "string" || !opaquePattern.test(value.id) ||
+    !validDate(value.createdAt) || !validDate(value.updatedAt)) throw new PiNativeFault("storage");
+  let credential: Envelope | null = null;
+  if (value.credential !== null) {
+    const c = value.credential;
+    if (!isObject(c) || (c.type !== "oauth" && c.type !== "api_key") || typeof c.encrypted !== "string" || !c.encrypted ||
+      c.encrypted.length > 1024 * 1024 || Buffer.from(c.encrypted, "base64").toString("base64") !== c.encrypted ||
+      (c.type === "oauth" ? typeof c.expires !== "number" || !Number.isSafeInteger(c.expires) || c.expires <= 0 : c.expires !== undefined))
+      throw new PiNativeFault("storage");
+    credential = { type: c.type, encrypted: c.encrypted, ...(c.type === "oauth" ? { expires: c.expires as number } : {}) };
+  }
+  return { id: value.id, upstreamId, createdAt: value.createdAt, updatedAt: value.updatedAt, credential };
+}
+
+function abort(signal?: AbortSignal): void {
+  if (signal?.aborted) throw new PiNativeFault("interrupted");
+}
+
+/** One provider record per profile. The app owns its exclusive profile lock. */
+export class PiNativeCredentialStore implements CredentialStore {
+  readonly #records = new Map<string, RecordFile>();
+  readonly #chains = new Map<string, Promise<unknown>>();
+  readonly #generation = new Map<string, number>();
+  readonly #allowed = new Set<string>();
+  #initialized = false;
+  constructor(readonly paths: AppPaths, readonly storage: PiNativeStorageAdapter) {}
+
+  async initialize(upstreamIds: readonly string[]): Promise<void> {
+    if (this.#initialized) return;
+    try {
+      const ids = new Set<string>();
+      for (const id of upstreamIds) {
+        if (!idPattern.test(id) || ids.has(id)) throw new PiNativeFault("storage");
+        ids.add(id);
+      }
+      const dir = piNativeAuthDir(this.paths);
+      await mkdir(dir, { mode: 0o700 });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw new PiNativeFault("storage");
+    }
+    try {
+      const dir = await lstat(piNativeAuthDir(this.paths));
+      if (!dir.isDirectory() || (process.platform !== "win32" && (dir.mode & 0o077) !== 0)) throw new PiNativeFault("storage");
+      const ids = new Set<string>();
+      const records = new Map<string, RecordFile>();
+      for (const upstreamId of upstreamIds) {
+        if (!idPattern.test(upstreamId) || this.#allowed.has(upstreamId)) throw new PiNativeFault("storage");
+        this.#allowed.add(upstreamId);
+        const path = piNativeAuthFile(this.paths, upstreamId);
+        try {
+          const st = await lstat(path);
+          if (!st.isFile() || st.size > 1024 * 1024 + 4096 || (process.platform !== "win32" && (st.mode & 0o077) !== 0)) throw new PiNativeFault("storage");
+          const record = parseRecord(JSON.parse(await readFile(path, "utf8")), upstreamId);
+          if (ids.has(record.id)) throw new PiNativeFault("storage");
+          ids.add(record.id);
+          records.set(upstreamId, record);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        }
+      }
+      for (const [id, record] of records) this.#records.set(id, record);
+      this.#initialized = true;
+    } catch {
+      this.#allowed.clear();
+      throw new PiNativeFault("storage");
+    }
+  }
+
+  async assertProtected(): Promise<void> {
+    try {
+      const s = await this.storage.describe();
+      if (!s.available || s.weak || s.backend === "basic_text" || s.backend === "unknown") throw new PiNativeFault("storage");
+    } catch { throw new PiNativeFault("storage"); }
+  }
+
+  #assertProvider(id: string): void {
+    if (!this.#initialized || !this.#allowed.has(id)) throw new PiNativeFault("route");
+  }
+  #epoch(id: string): number { return this.#generation.get(id) ?? 0; }
+  invalidate(id: string): void { this.#assertProvider(id); this.#generation.set(id, this.#epoch(id) + 1); }
+  #check(id: string, epoch: number, signal?: AbortSignal): void {
+    abort(signal);
+    if (this.#epoch(id) !== epoch) throw new PiNativeFault("interrupted");
+  }
+
+  #enqueue<T>(id: string, fn: () => Promise<T>): Promise<T> {
+    this.#assertProvider(id);
+    const next = (this.#chains.get(id) ?? Promise.resolve()).then(fn, fn);
+    const tail = next.catch(() => undefined);
+    this.#chains.set(id, tail);
+    void tail.then(() => { if (this.#chains.get(id) === tail) this.#chains.delete(id); });
+    return next;
+  }
+
+  metadata(): readonly PiNativeConnectionMetadata[] {
+    return Array.from(this.#records.values(), ({ credential, ...row }) => ({ ...row, type: credential?.type ?? null,
+      ...(credential?.type === "oauth" ? { expires: credential.expires } : {}) }));
+  }
+
+  async #write(row: RecordFile, check: () => void): Promise<void> {
+    const path = piNativeAuthFile(this.paths, row.upstreamId);
+    const temporary = `${path}.${randomBytes(12).toString("hex")}.tmp`;
+    try {
+      check();
+      const handle = await open(temporary, "wx", 0o600);
+      try { await handle.writeFile(JSON.stringify(row)); await handle.sync(); }
+      finally { await handle.close(); }
+      // No JS cancellation can interleave between the final generation check
+      // and this atomic commit. An async rename would leave a stale-write race.
+      check();
+      renameSync(temporary, path);
+      this.#records.set(row.upstreamId, row);
+    } catch (error) {
+      if (error instanceof PiNativeFault) throw error;
+      throw new PiNativeFault("storage");
+    } finally { await rm(temporary, { force: true }).catch(() => undefined); }
+  }
+
+  async #decrypt(row: RecordFile | undefined): Promise<Credential | undefined> {
+    if (!row?.credential) return undefined;
+    await this.assertProtected();
+    try {
+      const { plaintext } = await this.storage.decrypt(Buffer.from(row.credential.encrypted, "base64"));
+      const decoded: unknown = JSON.parse(plaintext);
+      if (!isObject(decoded) || decoded.id !== row.id || decoded.upstreamId !== row.upstreamId) throw new PiNativeFault("storage");
+      const credential = validateCredential(decoded.credential);
+      if (credential.type !== row.credential.type || (credential.type === "oauth" && credential.expires !== row.credential.expires))
+        throw new PiNativeFault("storage");
+      return credential;
+    } catch { throw new PiNativeFault("storage"); }
+  }
+
+  async read(id: string, options?: AuthOperationOptions): Promise<Credential | undefined> {
+    const epoch = this.#epoch(id);
+    return this.#enqueue(id, async () => {
+      this.#check(id, epoch, options?.signal);
+      const result = await this.#decrypt(this.#records.get(id));
+      this.#check(id, epoch, options?.signal);
+      return result;
+    });
+  }
+
+  async list(options?: AuthOperationOptions): Promise<readonly CredentialInfo[]> {
+    abort(options?.signal);
+    return this.metadata().flatMap(row => row.type ? [{ providerId: row.upstreamId, type: row.type }] : []);
+  }
+
+  async modify(id: string, fn: (current: Credential | undefined) => Promise<Credential | undefined>, options?: AuthOperationOptions): Promise<Credential | undefined> {
+    const epoch = this.#epoch(id);
+    const check = () => this.#check(id, epoch, options?.signal);
+    return this.#enqueue(id, async () => {
+      check();
+      await this.assertProtected();
+      const row = this.#records.get(id);
+      const current = await this.#decrypt(row);
+      check();
+      const value = await fn(current);
+      check();
+      if (value === undefined) return current;
+      const credential = validateCredential(value);
+      const at = new Date().toISOString();
+      const metadata: Metadata = row ? { id: row.id, upstreamId: id, createdAt: row.createdAt, updatedAt: at } :
+        { id: newId(), upstreamId: id, createdAt: at, updatedAt: at };
+      let encrypted: Buffer;
+      try { encrypted = (await this.storage.encrypt(JSON.stringify({ id: metadata.id, upstreamId: id, credential }))).blob; }
+      catch { throw new PiNativeFault("storage"); }
+      check();
+      await this.#write({ ...metadata, credential: { type: credential.type, encrypted: encrypted.toString("base64"),
+        ...(credential.type === "oauth" ? { expires: credential.expires } : {}) } }, check);
+      return credential;
+    });
+  }
+
+  async delete(id: string, options?: AuthOperationOptions): Promise<void> {
+    const epoch = this.#epoch(id);
+    const check = () => this.#check(id, epoch, options?.signal);
+    return this.#enqueue(id, async () => {
+      check();
+      const row = this.#records.get(id);
+      if (row?.credential) await this.#write({ ...row, updatedAt: new Date().toISOString(), credential: null }, check);
+    });
+  }
+}

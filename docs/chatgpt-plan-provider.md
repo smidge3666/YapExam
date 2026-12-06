@@ -4,7 +4,7 @@
 
 ## Goal and first milestone
 
-Let a user choose **Settings → Providers → Continue with ChatGPT**, approve use of their plan in the system browser, and assign an available model to **Formatter**, **Vision**, or **Grader** in the existing model picker. The user can mix providers across roles and override a global selection for one subject. Connecting an account must not assign a model, analyze a paper, or grade an answer.
+Let a user choose **Settings → Providers → Add provider → ChatGPT Plan → Sign in with ChatGPT**, approve use of their plan in the system browser, and assign an available model to **Formatter**, **Vision**, or **Grader** in the existing model picker. The user can mix providers across roles and override a global selection for one subject. Connecting an account must not assign a model, analyze a paper, or grade an answer.
 
 **First milestone:** connect one account, choose its model for Formatter, and explicitly Normalize one typed answer. This exercises registration, plan permission, discovery, routing and a completed response without sending a PDF or opening a microphone. Next, exercise image analysis and manual scheme repair, then text and diagram grading.
 
@@ -104,6 +104,10 @@ Implemented the separate main-only OAuth lifecycle and account-scoped catalog, p
 - Built Electron Linux smoke: [scripts/chatgpt-plan-offline.mjs](../scripts/chatgpt-plan-offline.mjs), 17/17 checks passed. A disposable profile with actual `basic_text` storage refused connection, left all roles unassigned, created no plan credential/host/catalog files and made zero network/browser attempts; idle Settings navigation and clean teardown also passed.
 
 Live sign-in, actual keyring protection, account model entitlement, image acceptance and remote revocation remain unverified. Full connected-account desktop acceptance is still a separate offline integration check, not established by unit fixtures or build success. Diagram-backed Grader is deliberately blocked because the documented plan catalog does not establish image capability.
+
+## v5.65 upgrade follow-up
+
+See [Pi upgrade and Vision verification](pi-upgrade-chatgpt-vision-plan.md#implementation-and-verification--2026-12-05). The three embedded Pi libraries are now exactly 1.8.0; their SQLite migration is separate from provider setup. The main-only static catalog enriches exact account-visible OpenAI Responses chat slugs, without adding account options or granting permission. The plan transport remains YapExam's own bounded reader, with explicit final completion and redacted stage/reason diagnostics. The plan diagram-grading block remains in force independently of Pi metadata. Custom provider discovery and manual IDs remain independent of the static catalog. Real sign-in, inference, entitlement and revocation remain unverified.
 
 ## References to verify when implementing
 

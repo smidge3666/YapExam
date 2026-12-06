@@ -57,17 +57,25 @@ async function startFakeProvider() {
 }
 
 // Only the smoke wrapper can rewrite the fixed production speech URL, and only to loopback.
-async function startFakeSpeech(userData) {
+async function startFakeSpeech(userData, { audioFile = null } = {}) {
   const { WebSocketServer } = await import("ws");
   const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
   await new Promise((res, rej) => { server.once("listening", res); server.once("error", rej); });
   const stats = { auth: null, url: null, pcm: null, finish: false, takes: 0, frameSizes: [] };
   server.on("connection", (socket, req) => {
+    let sentInterim = false;
     stats.takes++;
     stats.auth = req.headers.authorization;
     stats.url = req.url;
     socket.on("message", (data, binary) => {
-      if (binary) { stats.pcm = [...data]; stats.frameSizes.push(data.length); return; }
+      if (binary) {
+        stats.pcm = [...data]; stats.frameSizes.push(data.length);
+        if (stats.interimText && !sentInterim) {
+          sentInterim = true;
+          socket.send(JSON.stringify({ type:"Results", start:0, is_final:false, channel:{ alternatives:[{ transcript:stats.interimText, words:[] }] } }));
+        }
+        return;
+      }
       if (data.toString() !== '{"type":"CloseStream"}') return;
       stats.finish = true;
       if (stats.emptyFinal) { socket.close(1000); return; }
@@ -85,6 +93,7 @@ async function startFakeSpeech(userData) {
     const { app } = await import('electron');
     // Fake Chromium input devices only; do NOT bypass either permission handler.
     app.commandLine.appendSwitch('use-fake-device-for-media-stream');
+    ${audioFile ? "app.commandLine.appendSwitch('use-file-for-fake-audio-capture', " + JSON.stringify(audioFile) + ");" : ""}
     const nativeFetch = globalThis.fetch;
     globalThis.fetch = (input, init) => {
       if (new URL(typeof input === 'string' || input instanceof URL ? input : input.url).hostname !== '127.0.0.1') {
@@ -511,13 +520,18 @@ async function exercise(userData, cdpPort, fakePort, electron, trackSocket, spee
   await poll(`!document.querySelector('#subject-configuration').hidden`, 'subject settings revealed');
   await poll(`document.querySelector('.subject-settings select option[value="spm-science"]') !== null`, 'subject schema choices');
   await evaluate(`(() => {
-    const [medium, schema] = document.querySelectorAll('.subject-settings select');
+    const [medium] = document.querySelectorAll('.subject-settings select');
     medium.value = 'DLP'; medium.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  await poll(`window.harness['subject:list']().then(r => r.value.some(s => s.name === 'Local folder' && s.settings.medium === 'DLP'))`, 'subject medium auto-saved');
+  await poll(`!document.querySelectorAll('.subject-settings select')[1]?.disabled`, 'subject schema ready');
+  await evaluate(`(() => {
+    const schema = document.querySelectorAll('.subject-settings select')[1];
     schema.value = 'spm-science'; schema.dispatchEvent(new Event('change', { bubbles: true }));
   })()`);
-  await poll(`!document.querySelector('.subject-settings button[type=submit]')?.disabled`, 'subject settings save available');
-  await evaluate(`document.querySelector('.subject-settings button[type=submit]').click()`);
-  await poll(`document.querySelector('.subject-settings .status-line')?.textContent === 'Subject settings saved.'`, 'subject settings saved');
+  await poll(`window.harness['subject:list']().then(r => r.value.some(s => s.name === 'Local folder' && s.settings.schemaId === 'spm-science'))`, 'subject schema auto-saved');
+  await poll(`!document.querySelectorAll('.subject-settings select')[1]?.disabled`, 'subject save settled');
+  check('subject settings need no Save button', await evaluate(`!document.querySelector('.subject-settings button[type=submit]') && document.querySelector('.subject-settings option[value=DLP]').textContent === 'English'`));
   await evaluate(`document.querySelector('.subject-settings-toggle').click()`);
   await poll(`document.querySelector('#subject-configuration').hidden`, 'subject gear hides settings');
   await evaluate(`document.querySelector('[aria-label="Settings for Local folder"]').click()`);
@@ -540,8 +554,7 @@ async function exercise(userData, cdpPort, fakePort, electron, trackSocket, spee
   check("built app denies a microphone request without a live lease", noLease === "NotAllowedError", noLease);
   await evaluate(`document.querySelectorAll(".pdf-overlay-box")[0].click()`);
   const savedSelector = '.pdf-overlay-saved-control:not([hidden])';
-  const revealTools = () => evaluate(`(() => { const b = document.querySelector('.answer-more'); if (b && !b.hidden && b.getAttribute('aria-expanded') !== 'true') b.click(); })()`);
-  const focusMic = async () => { await revealTools(); await evaluate(`document.querySelector('.hold-to-talk').focus()`); };
+  const focusMic = () => evaluate(`document.querySelector('.hold-to-talk').focus()`);
   const readSaved = async (expected) => {
     await poll(`document.querySelector(${JSON.stringify(savedSelector)})`, "saved answer control");
     await poll(`(() => { const b = document.querySelector(${JSON.stringify(savedSelector)}); if (!b) return false;
@@ -553,10 +566,10 @@ async function exercise(userData, cdpPort, fakePort, electron, trackSocket, spee
     return result.includes(expected);
   };
   await poll(`document.querySelector(${JSON.stringify(savedSelector)}) && document.querySelector(".hold-to-talk")?.disabled === false`, "saved panel");
-  check("idle composer is a single compact row with question-specific placeholder and collapsed tools", await evaluate(`(() => {
+  check("idle composer is a single compact row with direct microphone and hidden Normalize", await evaluate(`(() => {
     const panel = document.querySelector('.answer-panel'), editor = panel.querySelector('textarea');
     return !panel.querySelector('header,.answer-saved') && editor.placeholder.includes('Question') && panel.getBoundingClientRect().height <= 52 &&
-      panel.querySelector('.answer-more').getAttribute('aria-expanded') === 'false' && panel.querySelector('.hold-to-talk').getBoundingClientRect().width === 0 &&
+      !panel.querySelector('.answer-more') && panel.querySelector('.hold-to-talk').getBoundingClientRect().width > 0 && panel.querySelector('.answer-normalize').hidden &&
       Math.abs(editor.getBoundingClientRect().bottom - panel.querySelector('.answer-send').getBoundingClientRect().bottom) <= 2;
   })()`));
   const samePanel = await evaluate(`(() => {
@@ -680,7 +693,6 @@ async function exercise(userData, cdpPort, fakePort, electron, trackSocket, spee
 
 
   const toggleMic = async () => {
-    await revealTools();
     const point = await evaluate(`(() => { const r = document.querySelector('.hold-to-talk').getBoundingClientRect(); return { x:r.x+r.width/2,y:r.y+r.height/2 }; })()`);
     await send("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", clickCount: 1, ...point });
     await send("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", clickCount: 1, ...point });
@@ -757,6 +769,7 @@ async function exercise(userData, cdpPort, fakePort, electron, trackSocket, spee
   await space("keyUp");
   await send("Input.insertText", { text: "without a microphone" });
   await poll(`document.querySelector('.answer-editor textarea')?.value === 'typed without a microphone'`, "Space types inside composer");
+  check("Normalize appears for a nonempty typed draft", await evaluate(`!document.querySelector('.answer-normalize').hidden && document.querySelector('.answer-normalize').getBoundingClientRect().width > 0`));
   const sttCleared = await evaluate(`window.harness['deepgram:deleteCredential']().then(r => r.ok)`);
   check("bare Space types in the focused composer without starting capture", speech.takes === typedTakes &&
     await evaluate(`window.__fakeAudioTracks.length > 0 && window.__fakeAudioTracks.every(track=>track.readyState==='ended') && !document.querySelector('.answer-preview')`));
@@ -1065,6 +1078,101 @@ async function runSchemaEditor(userData, launch) {
     await click(".schema-actions .primary-button");
     await poll('document.querySelector(".schema-status")?.textContent === "Saved" && document.querySelector(".schema-actions .primary-button").disabled', "save pasted source");
     check("multiline clipboard paste preserves all other source bytes", await readFile(copyPath,"utf8") === saved + pasted);
+
+    // Existing aliases must stay intact while the UI offers a single section ID.
+    const sectionIds = 'input[data-schema-field^="sections."][data-schema-field$=".id"]';
+    const sectionId = index => `[data-schema-field="sections.${index}.id"]`;
+    const lengthField = index => `[data-schema-field="sections.${index}.length_limit"]`;
+    const removeSection = index => `button[aria-label="Remove section: Section ${index + 1}"]`;
+    const addSection = () => evaluate('[...document.querySelectorAll(".schema-settings button")].find(b=>b.textContent.includes("Add section")).click()');
+    const setInput = (selector, value) => evaluate(`(() => {
+      const input = document.querySelector(${JSON.stringify(selector)});
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(input,${JSON.stringify(value)});
+      input.dispatchEvent(new Event("input",{bubbles:true}));
+    })()`);
+    const { parse } = await import("yaml");
+    const header = source => parse(source.match(/^---\r?\n([\s\S]*?)\r?\n---/)[1]);
+    const scienceBefore = await readFile(copyPath, "utf8");
+    check("legacy sections show IDs and word-limit controls without a duplicate heading-pattern field",
+      await evaluate(`document.querySelectorAll(${JSON.stringify(sectionIds)}).length === 3 &&
+        !document.querySelector('[data-schema-field$=".heading_pattern"]') &&
+        document.querySelector(${JSON.stringify(sectionId(0))}).closest("label").textContent.includes("Edit source") &&
+        document.querySelector(${JSON.stringify(lengthField(0))}).value === "per_scheme"`));
+    await click(removeSection(0));
+    await poll(`document.querySelectorAll(${JSON.stringify(sectionIds)}).length === 2`, "legacy section removal");
+    await click(".schema-actions .secondary-button");
+    await poll(`document.querySelectorAll(${JSON.stringify(sectionIds)}).length === 3 && document.querySelector(".schema-actions .primary-button").disabled`, "cancel legacy section removal");
+    check("Cancel restores legacy section controls and preserves exact file bytes",
+      await readFile(copyPath,"utf8") === scienceBefore &&
+      await evaluate(`document.querySelector(${JSON.stringify(sectionId(0))}).value === "A"`));
+
+    const newId = "smoke-sectionless";
+    const newPath = join(userData,"schemas",newId+".md");
+    const newSelector = `[data-schema-id="${newId}"]`;
+    await click('button[aria-label="New schema"]');
+    await poll('Boolean(document.querySelector(".schema-file.creating"))', "new schema form");
+    check("new schema defaults to zero configured sections",
+      header(await evaluate('document.querySelector(".schema-file.creating textarea").value')).sections.length === 0);
+    await setInput(".schema-id-input",newId);
+    await poll('!document.querySelector(".schema-file.creating .primary-button").disabled', "new schema ID");
+    await click(".schema-file.creating .primary-button");
+    await poll(`Boolean(document.querySelector(${JSON.stringify(newSelector)}))`, "new schema created");
+    const emptyFile = await readFile(newPath,"utf8");
+    await click(newSelector);
+    await poll('Boolean(document.querySelector(".schema-settings"))', "open new schema");
+    check("sectionless schema saves and opens with an Add section control",
+      header(emptyFile).sections.length === 0 &&
+      await evaluate(`document.querySelectorAll(${JSON.stringify(sectionIds)}).length === 0 &&
+        [...document.querySelectorAll(".schema-settings button")].some(b=>b.textContent.includes("Add section"))`));
+
+    await addSection();
+    await poll(`Boolean(document.querySelector(${JSON.stringify(sectionId(0))}))`, "first section added");
+    await setInput(sectionId(0),"Part I");
+    await choose(lengthField(0),"max_words");
+    const maxWords = '.schema-length input[type="number"]';
+    await setInput(maxWords,"35");
+    await addSection();
+    await poll(`Boolean(document.querySelector(${JSON.stringify(sectionId(1))}))`, "second section added");
+    await setInput(sectionId(1),"Part II");
+    await choose(lengthField(1),"none");
+    check("added sections expose only ID and independent word-limit settings",
+      await evaluate(`document.querySelector(${JSON.stringify(sectionId(0))}).value === "Part I" &&
+        document.querySelector(${JSON.stringify(sectionId(1))}).value === "Part II" &&
+        document.querySelector(${JSON.stringify(maxWords)}).value === "35" &&
+        document.querySelector(${JSON.stringify(lengthField(1))}).value === "none" &&
+        !document.querySelector('[data-schema-field$=".heading_pattern"]') &&
+        document.querySelector(${JSON.stringify(sectionId(0))}).closest("label").textContent.includes("full heading printed")`));
+    await click(".schema-actions .primary-button");
+    await poll('document.querySelector(".schema-status")?.textContent === "Saved" && document.querySelector(".schema-actions .primary-button").disabled', "save section settings");
+    const twoSections = await readFile(newPath,"utf8");
+    const sections = header(twoSections).sections;
+    check("Save persists ID-only sections and independent word limits",
+      sections.length === 2 && sections[0].id === "Part I" && sections[0].length_limit?.max_words === 35 &&
+      sections[1].id === "Part II" && sections[1].length_limit === "none" &&
+      sections.every(section => !("heading_pattern" in section)));
+    await selectScience();
+    await click(newSelector);
+    await poll(`document.querySelector(${JSON.stringify(sectionId(1))})?.value === "Part II"`, "reopen saved sections");
+    await click(removeSection(0));
+    await poll(`document.querySelector(${JSON.stringify(sectionId(0))})?.value === "Part II" && !document.querySelector(${JSON.stringify(sectionId(1))})`, "remove first section");
+    await click(removeSection(0));
+    await poll(`document.querySelectorAll(${JSON.stringify(sectionIds)}).length === 0`, "remove final section");
+    await click(".schema-actions .secondary-button");
+    await poll(`document.querySelector(${JSON.stringify(sectionId(1))})?.value === "Part II"`, "cancel all section removals");
+    check("Cancel restores both saved sections after removing them", await readFile(newPath,"utf8") === twoSections &&
+      await evaluate(`document.querySelector(${JSON.stringify(sectionId(0))}).value === "Part I" && document.querySelector(".schema-actions .primary-button").disabled`));
+    await click(removeSection(1));
+    await poll(`!document.querySelector(${JSON.stringify(sectionId(1))})`, "remove second section again");
+    await click(removeSection(0));
+    await poll(`document.querySelectorAll(${JSON.stringify(sectionIds)}).length === 0`, "remove last section again");
+    await click(".schema-actions .primary-button");
+    await poll('document.querySelector(".schema-status")?.textContent === "Saved" && document.querySelector(".schema-actions .primary-button").disabled', "save zero sections");
+    await selectScience();
+    await click(newSelector);
+    await poll('Boolean(document.querySelector(".schema-settings"))', "reopen sectionless schema");
+    check("removing the final section saves and reopens a valid zero-section schema",
+      header(await readFile(newPath,"utf8")).sections.length === 0 &&
+      await evaluate(`document.querySelectorAll(${JSON.stringify(sectionIds)}).length === 0 && document.querySelector(".schema-actions .primary-button").disabled`));
   } finally { page.close(); }
 }
 
@@ -1128,9 +1236,130 @@ async function runAgentEditor(userData, launch, stop) {
   } finally { page?.close(); }
 }
 
+async function runComposer(userData, launch) {
+  const address = { subjectId: 'a'.repeat(32), sessionId: 'b'.repeat(32), runId: 'run-composer', unitId: '1(a)' };
+  await seedVoicePaper(userData, address, await readFile('fixtures/40-text.pdf'), 'Composer check');
+  await writeFile(join(userData, 'subjects', address.subjectId, 'subject.json'), JSON.stringify({
+    version: 1, id: address.subjectId, name: 'Composer', createdAt: new Date().toISOString(), sessionCount: 1,
+    settings: { medium: 'DLP', schemaId: 'spm-science', roleOverrides: {}, customModels: [] },
+  }));
+  const entry = join(dirname(userData), 'composer-offline.mjs');
+  await writeFile(entry, `globalThis.fetch = async () => { throw new Error('Network disabled for composer check'); }; await import(${JSON.stringify(pathToFileURL(resolve('out/main/index.mjs')).href)});`);
+  const port = await freePort();
+  const page = await connectTestPage(port, launch(port, 'ignore', entry));
+  try {
+    const poll = (expr, label) => eventually(() => page.evaluate(expr), label);
+    await poll(`Boolean(document.querySelector('.session-entry'))`, 'composer fixture session');
+    await page.evaluate(`document.querySelector('.session-entry').click()`);
+    await poll(`Boolean(document.querySelector('.pdf-overlay-box'))`, 'composer overlay');
+    await page.evaluate(`document.querySelector('.pdf-overlay-box').click()`);
+    await poll(`document.querySelector('.hold-to-talk')?.disabled === false`, 'composer ready');
+    const layout = () => page.evaluate(`(() => { const panel = document.querySelector('.answer-panel'); const rect = s => panel.querySelector(s).getBoundingClientRect(); return !panel.querySelector('.answer-more') && rect('.hold-to-talk').width > 0 && rect('.answer-send').width > 0 && rect('.hold-to-talk').right <= rect('.answer-send').left; })()`);
+    const visible = () => page.evaluate(`document.querySelector('.answer-normalize').getBoundingClientRect().width > 0`);
+    const edit = async text => {
+      await page.evaluate(`document.querySelector('.answer-editor textarea').focus(); document.querySelector('.answer-editor textarea').select()`);
+      if (text) await page.send('Input.insertText', { text });
+      else { await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 }); await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 }); }
+      await poll(`document.querySelector('.answer-editor textarea').value === ${JSON.stringify(text)}`, 'draft change');
+    };
+    check('Empty composer exposes microphone and Send, without plus or Normalize', await layout() && !await visible());
+    await edit('   ');
+    check('Whitespace-only draft keeps Normalize hidden', !await visible());
+    await edit('An answer');
+    await poll(`document.querySelector('.answer-normalize').getBoundingClientRect().width > 0`, 'Normalize visible');
+    check('Text exposes Normalize between microphone and Send', await page.evaluate(`(() => { const q = s => document.querySelector(s).getBoundingClientRect(); return q('.hold-to-talk').right <= q('.answer-normalize').left && q('.answer-normalize').right <= q('.answer-send').left; })()`));
+    await edit('');
+    check('Erasing text hides Normalize again', await layout() && !await visible());
+  } finally { page.close(); }
+}
+
+async function runRecentVoice(userData, launch) {
+  const address = {subjectId:"a".repeat(32), sessionId:"b".repeat(32), runId:"run-recent-voice", unitId:"1(a)"};
+  const dir = await seedVoicePaper(userData,address,voiceFixturePdf(),"Recent voice fixture");
+  await writeFile(join(userData,"subjects",address.subjectId,"subject.json"),JSON.stringify({
+    version:1,id:address.subjectId,name:"No schema fixture",createdAt:new Date().toISOString(),sessionCount:1,
+    settings:{medium:"DLP",schemaId:null,roleOverrides:{},customModels:[]},
+  }));
+  const logPath = join(dir,"agent-log.jsonl");
+  const safeRow = (scope, pageKey, status) => JSON.stringify({
+    sid:address.sessionId,sub:address.subjectId,ts:new Date().toISOString(),scope,status,context:{pageKey},
+  })+"\n";
+  await writeFile(logPath, Array.from({length:60},(_,i)=>safeRow("analysis.task.start","q:"+String(i+1).padStart(2,"0"),"running")).join(""));
+  // Deterministic, varying amplitude PCM into Chromium's real capture path.
+  const audioFile = join(dirname(userData),"synthetic-amplitude.wav");
+  const rate=48000, samples=rate*4, wav=Buffer.alloc(44+samples*2);
+  wav.write("RIFF",0); wav.writeUInt32LE(wav.length-8,4); wav.write("WAVEfmt ",8);
+  wav.writeUInt32LE(16,16); wav.writeUInt16LE(1,20); wav.writeUInt16LE(1,22);
+  wav.writeUInt32LE(rate,24); wav.writeUInt32LE(rate*2,28); wav.writeUInt16LE(2,32); wav.writeUInt16LE(16,34);
+  wav.write("data",36); wav.writeUInt32LE(samples*2,40);
+  for(let i=0;i<samples;i++) {
+    const amplitude=[0.02,0.10,0.36,0.15][Math.floor(i/(rate/4))%4];
+    wav.writeInt16LE(Math.round(32767*amplitude*Math.sin(2*Math.PI*440*i/rate)),44+2*i);
+  }
+  await writeFile(audioFile,wav);
+  const speech=await startFakeSpeech(userData,{audioFile});
+  speech.stats.interimText="offline interim sample";
+  speech.stats.tags=["fr"];
+  let page;
+  try {
+    const port=await freePort();
+    page=await connectTestPage(port,launch(port,"ignore",speech.entry));
+    const evaluate=expr=>page.evaluate(expr);
+    const poll=(expr,label)=>eventually(()=>evaluate(expr),label);
+    const invoke=async(channel,args)=>{
+      const result=await evaluate(`window.harness[${JSON.stringify(channel)}](${JSON.stringify(args)??"undefined"})`);
+      if(!result.ok) throw Error(channel+": "+result.error.code);
+      return result.value;
+    };
+    await poll("Boolean(document.querySelector('.session-entry'))","fixture session");
+    const subjects=await invoke("subject:list");
+    check("Fixture subject has no grading schema",subjects.find(s=>s.id===address.subjectId)?.settings.schemaId===null);
+    await invoke("deepgram:setCredential",{credential:"synthetic-recent-voice-only"});
+    await invoke("deepgram:setProfile",{sttProfile:"nova-3-multilingual"});
+    await evaluate("document.querySelector('.session-entry').click()");
+    await poll("document.querySelectorAll('.agent-log-recent li').length===5","recent footer initial five rows");
+    check("Recent log is compact, newest first and below both tab panels",await evaluate(`(()=>{
+      const dock=document.querySelector('.agent-log-dock'), recent=dock.querySelector('.agent-log-recent'), rows=[...recent.querySelectorAll('li')];
+      return dock.parentElement.classList.contains('session-side-panel') && dock.parentElement.lastElementChild===dock &&
+        !dock.querySelector('details').open && rows.length===5 && recent.innerText.includes('q:60') &&
+        !recent.innerText.includes('q:01') && recent.getBoundingClientRect().height>0;
+    })()`));
+    await import("node:fs/promises").then(fs=>fs.appendFile(logPath,safeRow("analysis.page.zero_anchor","s:99","warning")));
+    await poll("document.querySelector('.agent-log-recent li')?.textContent.includes('s:99')","recent warning refresh");
+    check("New log diagnostic appears first without a toast",await evaluate(`document.querySelector('.agent-log-recent li').textContent.includes('No anchors detected') && !document.querySelector('.toast')?.textContent.includes('No anchors')`));
+    await evaluate("document.querySelector('.agent-log-toggle').click()");
+    await poll("document.querySelectorAll('.agent-log-row').length===50","chronological detail first page");
+    check("Detail and export retained, with chronological first page",await evaluate(`document.querySelector('.agent-log-panel').open && document.querySelector('.agent-log-rows').textContent.includes('q:01') && !document.querySelector('.agent-log-next').disabled && Boolean(document.querySelector('.agent-log-export')) && !document.querySelector('.agent-log-recent')`));
+    await evaluate("document.querySelector('.agent-log-next').click()");
+    await poll("document.querySelector('.agent-log-page')?.textContent==='Page 2' && document.querySelector('.agent-log-rows')?.textContent.includes('s:99')","detail next page");
+    check("Detail pagination reaches the newest diagnostic",true);
+    await evaluate("document.querySelector('.agent-log-toggle').click()");
+    await poll("document.querySelector('.agent-log-recent li')?.textContent.includes('s:99')","return to compact footer");
+    await poll("Boolean(document.querySelector('.pdf-overlay-box'))","question overlay");
+    await evaluate("document.querySelector('.pdf-overlay-box').click()");
+    await poll("document.querySelector('.hold-to-talk')?.disabled===false","mic enabled without schema");
+    await page.send("Page.bringToFront");
+    await evaluate("document.querySelector('.hold-to-talk').focus()");
+    await page.send("Input.dispatchKeyEvent",{type:"keyDown",key:" ",code:"Space",windowsVirtualKeyCode:32});
+    const bars=await poll(`(()=>{const w=document.querySelector('.answer-waveform[data-phase=recording]');if(!w)return false;
+      const h=[...w.querySelectorAll('span')].map(b=>parseFloat(b.style.height)); return h.length===36 && Math.max(...h)>3.5 && new Set(h).size>2?h:false;})()`,"real PCM waveform",);
+    await poll(`(()=>{const w=document.querySelector('.answer-waveform[data-phase=recording]');if(!w)return false;const h=[...w.querySelectorAll('span')].map(b=>parseFloat(b.style.height));return h.length===36 && Math.max(...h)>3.5 && JSON.stringify(h)!==${JSON.stringify(JSON.stringify(bars))};})()`,"changing waveform levels");
+    await poll("document.querySelector('.answer-preview em')?.textContent==='offline interim sample'","interim text alongside waveform");
+    check("Real capture PCM produces changing 36-bar waveform and interim text",speech.stats.frameSizes.length>0 && await evaluate("document.querySelector('.answer-waveform').getBoundingClientRect().height>0"));
+    await page.send("Input.dispatchKeyEvent",{type:"keyUp",key:" ",code:"Space",windowsVirtualKeyCode:32});
+    await poll("document.querySelector('.answer-editor textarea')?.value==='offline spoken sample' && !document.querySelector('.answer-editor textarea').readOnly && !document.querySelector('.answer-waveform')","final dictation and waveform teardown");
+    check("No-schema dictation remains editable and stops waveform after release",speech.stats.takes===1 && speech.stats.finish && await evaluate("!document.querySelector('.answer-warning.red') && !document.querySelector('.answer-send').disabled"));
+    await evaluate("document.querySelector('.answer-send').click()");
+    const saved=await eventually(async()=>{const r=await invoke("answer:get",address);return r.answer?.answered?r.answer:null;},"saved answer");
+    check("Schema-independent spoken answer saved unassessed without override",saved.finalText==="offline spoken sample" && saved.rawTranscript==="offline spoken sample" && saved.language.status==="unassessed" && !saved.language.proceeded);
+    check("Normalize remains disabled without applicable configuration",await evaluate("document.querySelector('.answer-normalize').disabled"));
+    check("Audio permission revoked after capture",await evaluate("navigator.mediaDevices.getUserMedia({audio:true}).then(s=>{s.getTracks().forEach(t=>t.stop());return false},e=>e.name==='NotAllowedError')"));
+  } finally {page?.close();await speech.close();}
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   try {
-    await withTestElectron("spm-smoke-", process.argv.includes("--agents-editor") ? runAgentEditor : process.argv.includes("--schema-editor") ? runSchemaEditor : run);
+    await withTestElectron("spm-smoke-", process.argv.includes("--recent-voice-only") ? runRecentVoice : process.argv.includes("--composer-only") ? runComposer : process.argv.includes("--agents-editor") ? runAgentEditor : process.argv.includes("--schema-editor") ? runSchemaEditor : run);
   } catch (error) {
     check("smoke run and cleanup completed without throwing", false, String(error));
   }

@@ -304,7 +304,7 @@ export class SessionAnalysisService {
   async readAgentLog(raw: unknown, senderId: number): Promise<AgentLogPage> {
     const {request, current} = this.#logAccess(raw, senderId);
     return this.withLifecycle(request.subjectId, request.sessionId, async () => {
-      const result = await current().read(request.cursor, request.limit);
+      const result = await current().read(request.cursor, request.limit, request.recent);
       current();
       return result;
     });
@@ -334,7 +334,7 @@ export class SessionAnalysisService {
     this.#repairPreviews.delete(key);
     this.#sessions.get(key)?.voice?.latchDeparture();
     this.#sessions.get(key)?.grading?.latchDeparture();
-    this.#sessions.get(key)?.runner.stop();
+    this.#sessions.get(key)?.runner.depart();
     this.#sessions.get(key)?.broker.abortAll("session departure");
     return () => {
       const remaining = (this.#departures.get(key) ?? 1) - 1;
@@ -841,6 +841,19 @@ export class SessionAnalysisService {
           return page !== undefined && page.status === "committed";
         },
         isSelected: async (runId, pageKey) => this.#liveRun.get(key) === runId && this.#sessions.get(key)?.selected.has(pageKey) === true,
+        isRepairContextSelected: async request => {
+          const live = this.#sessions.get(key);
+          const target = request.contextForPageKey && parsePageKey(request.contextForPageKey);
+          const neighbor = parsePageKey(request.pageKey);
+          if (!live || live.closing || this.#departures.has(key) || this.#liveRun.get(key) !== request.runId ||
+              !request.contextForPageKey || !live.selected.has(request.contextForPageKey) || !target || !neighbor ||
+              target.slot !== neighbor.slot || neighbor.slot !== request.slot || neighbor.pageNumber !== request.pageNumber ||
+              Math.abs(target.pageNumber - neighbor.pageNumber) !== 1) return false;
+          const manifest = await harness.snapshot(AnalysisManifestDoc, context);
+          const failed = await harness.snapshot(PageAnalysisDoc, pageDocKey(request.runId, request.contextForPageKey), context);
+          return manifest?.runId === request.runId && manifest.pageKeys.includes(request.pageKey) &&
+            manifest.pageKeys.includes(request.contextForPageKey) && failed?.status === "failed";
+        },
         isGradeSelected: async (runId, pageKey) => {
           const live = this.#sessions.get(key);
           if (!live?.grading?.busy || live.closing || this.#departures.has(key) || !pageKey.startsWith("q:")) return false;
@@ -856,7 +869,7 @@ export class SessionAnalysisService {
         // product supplies none, so the real pi-ai caller is built here with the key resolved
         // inside its closure.
         caller: input.deps.caller ?? createPageModelCaller(input.resolveApiKey),
-        requestBitmap: (request: Parameters<PageTaskDeps["requestBitmap"]>[0]) => {
+        requestBitmap: (request: Parameters<PageTaskDeps["requestBitmap"]>[0], signal) => {
           // Publish the request first so a renderer receiver can answer it, then wait for
           // THAT renderer's reply.
           const profile = ANALYSIS_ENCODING_PROFILES[this.#sessions.get(key)?.analysisEncoding ?? "png-default"];
@@ -874,7 +887,7 @@ export class SessionAnalysisService {
             purpose: request.purpose,
             requestId: request.requestId,
             encoding,
-          }) ?? null);
+          }) ?? null, signal);
         },
       };
 
@@ -915,7 +928,7 @@ export class SessionAnalysisService {
           conversationId: root.id, host: this.gradeHost,
           available: () => !extras.closing && !this.#shuttingDown && !this.#departures.has(key) &&
             !this.#pdfMutations.has(key) && !extras.runner.isRunning && !extras.admissions,
-          canStart: () => !extras.voice?.busy,
+          canStart: () => !extras.voice?.busy && !this.#repairReads.has(key),
           stale: async () => (await this.#staleVerdict(input.subjectId, input.sessionId)).stale,
           sourcesCurrent: async manifest => {
             const dir = sessionDir(this.paths, input.subjectId, input.sessionId);
@@ -1021,7 +1034,7 @@ export class SessionAnalysisService {
     // every admission that has not yet mutated will refuse; waiting for the count to reach zero
     // means teardown cannot begin underneath a reservation that is already past its last check.
     extras.closing = true;
-    extras.runner.stop();
+    extras.runner.depart();
     extras.broker.abortAll("session closed");
     this.#repairReads.get(key)?.abort();
     this.#repairPreviews.delete(key);
@@ -1131,6 +1144,12 @@ export class SessionAnalysisService {
       requestId: identity.requestId,
       purpose: identity.purpose,
     });
+  }
+
+  /** Read-only departure preflight; never opens a database or stops a task. */
+  hasActiveAnalysis(subjectId: string, sessionId: string): boolean {
+    const extras = this.#sessions.get(this.#key(assertId(subjectId, "subjectId"), assertId(sessionId, "sessionId")));
+    return extras?.runner.isRunning ?? false;
   }
 
   /**
@@ -1399,165 +1418,135 @@ export class SessionAnalysisService {
     this.#sessions.get(this.#key(subjectId, sessionId))?.runner.stop();
   }
 
-  /** Re-run one failed page only, in a new run id (contract §9 `analysis:retryPage`). */
-  async retryPage(input: {
+  /** Re-run one failed page; legacy callers supply an unused run-id hint. */
+  retryPage(input: {
     readonly subjectId: string;
     readonly sessionId: string;
     readonly pageKey: string;
     readonly runId: string;
     readonly context?: Context;
+    readonly stopRequested?: () => boolean;
   }): Promise<RunProgress> {
-    const session = this.#requireOpen(
-      input.subjectId,
-      input.sessionId,
-      input.context ?? this.#context,
-      { forWork: true },
-    );
-    const parsed = parsePageKey(input.pageKey);
-    if (!parsed) throw new Error("invalid page key");
+    return this.#retry(input);
+  }
 
-    // Claim the run slot SYNCHRONOUSLY, before the preflight's first await (round 6, finding 1).
-    //
-    // Every previous version checked `isRunning` and then awaited snapshots and hashes before
-    // mutating `session.selected`. Two retries could both pass that check, and the loser was
-    // refused only by `runner.start` — AFTER it had replaced the winner's page selection, so the
-    // winner's legitimate bitmap was rejected as `page_out_of_range`. The reviewer reproduced
-    // exactly that with a controlled pause. A claim is atomic: the loser throws here having
-    // changed nothing.
+  /** Re-run all failed pages in the expected current manifest, with one claim. */
+  retryFailed(input: {
+    readonly subjectId: string;
+    readonly sessionId: string;
+    readonly runId: string;
+    readonly context?: Context;
+    readonly stopRequested?: () => boolean;
+  }): Promise<RunProgress> {
+    return this.#retry(input);
+  }
+
+  async #retry(input: {
+    readonly subjectId: string;
+    readonly sessionId: string;
+    readonly pageKey?: string;
+    readonly runId: string;
+    readonly context?: Context;
+    readonly stopRequested?: () => boolean;
+  }): Promise<RunProgress> {
+    const session = this.#requireOpen(input.subjectId, input.sessionId, input.context ?? this.#context, { forWork: true });
+    if (input.pageKey !== undefined && !parsePageKey(input.pageKey)) throw new Error("invalid page key");
+
+    // Claim before any await. A competing Start/Retry cannot change the selection or
+    // admit work between the failed pages of this batch.
     const claim = session.runner.claim(input.runId);
-
-    // Admission (the closing boundary) is separate from the run slot: it covers the preflight
-    // and is released before the run itself, so a close can still drain a live run.
+    if (input.stopRequested?.()) session.runner.stop();
     let release: () => void;
     try {
       release = this.#reserveAdmission(input.subjectId, input.sessionId);
     } catch (error) {
-      // A session that is closing must not hold the run slot either.
       session.runner.abandon(claim);
       throw error;
     }
 
     let running: Promise<RunProgress>;
     try {
-      // The reservation ends AT ADMISSION, not at the end of the run (review round 6, finding 2).
-      //
-      // The previous `return await` held it for the whole run, so a close polled a reservation
-      // that would not clear until the run it was trying to stop had finished. Admission covers
-      // the preflight; the run itself is what `runner.stop()` drains.
-      const admitted = await this.#retryPreflight(input, session, parsed, claim);
+      const admitted = await this.#retryPreflight(input, session, claim);
       running = admitted.running;
     } catch (error) {
-      // A preflight that failed after claiming must release the slot, or the session would be
-      // wedged with no run and no way to start one.
       session.runner.abandon(claim);
       throw error;
     } finally {
+      // Only the preflight holds this reservation. Close must be able to signal and
+      // drain the run independently of the admission/lifecycle queue.
       release();
     }
     return running;
   }
 
-  /**
-   * The retry PREFLIGHT: everything that must happen before the run starts.
-   *
-   * Returns the run's promise once admission has happened, so the caller can release its
-   * reservation without waiting for the run to finish.
-   */
   async #retryPreflight(
     input: {
       readonly subjectId: string;
       readonly sessionId: string;
-      readonly pageKey: string;
+      readonly pageKey?: string;
       readonly runId: string;
       readonly context?: Context;
+      readonly stopRequested?: () => boolean;
     },
     session: SessionExtras,
-    parsed: { readonly slot: PaperSlot; readonly pageNumber: number },
     claim: RunClaim,
   ): Promise<{ readonly running: Promise<RunProgress> }> {
     const context = input.context ?? this.#context;
     const manifest = await session.harness.snapshot(AnalysisManifestDoc, context);
     this.#assertStillAdmitting(input.subjectId, input.sessionId);
-    const currentRunId = manifest?.runId ?? null;
+    const currentRunId = manifest?.runId;
+    if (!manifest || !currentRunId) throw new Error("that page has never been analysed in the current run");
+    if (input.pageKey === undefined && currentRunId !== input.runId) throw new Error("the expected analysis run is no longer current");
 
-    // Read the page at the CURRENT run's address ONLY (round 3, finding 3).
-    //
-    // `#readPageDoc` searches older runs so the overlay can still show earlier work, but a retry
-    // must repair a page of the run the user is looking at. Falling back to a historical run
-    // meant retrying a page against another run's inputs and fingerprint.
-    const page = currentRunId
-      ? await session.harness.snapshot(PageAnalysisDoc, pageDocKey(currentRunId, input.pageKey), context)
-      : undefined;
-    this.#assertStillAdmitting(input.subjectId, input.sessionId);
-    if (!page) throw new Error("that page has never been analysed in the current run");
-    if (page.status === "committed") throw new Error("that page is already committed");
-
-    // The retry will re-read the CURRENT files, so they must be the files this run was made
-    // from, and the user's selection must still be the run's selection. Both checks come from
-    // the SAME comparison `analysis:state` uses (review round 5, finding 1), so state and retry
-    // can no longer disagree about whether a run is stale.
-    const stale = await this.#staleVerdict(
-      input.subjectId,
-      input.sessionId,
-      undefined,
-      session.pageRanges,
-    );
-    // Last check before ANY mutation: a shutdown that began during the hash/snapshot awaits is
-    // observed here rather than racing the selection change below.
-    this.#assertStillAdmitting(input.subjectId, input.sessionId);
-    if (stale.stale) {
-      throw new Error(
-        stale.reasons.includes("pdf_replaced_or_removed")
-          ? "a PDF was replaced or removed since this run; start a new run instead of retrying"
-          : "the page selection changed since this run; start a new run instead of retrying",
-      );
+    // Select only failed documents belonging to the current manifest. The read-side
+    // fallback to prior runs is deliberately not used here.
+    const keys = input.pageKey === undefined ? [...new Set(manifest.pageKeys)] : [input.pageKey];
+    const targets: string[] = [];
+    const questionPages: number[] = [], schemePages: number[] = [];
+    for (const key of keys) {
+      const parsed = parsePageKey(key);
+      if (!parsed || !manifest.pageKeys.includes(key)) throw new Error("that page is outside the current run selection");
+      const page = await session.harness.snapshot(PageAnalysisDoc, pageDocKey(currentRunId, key), context);
+      this.#assertStillAdmitting(input.subjectId, input.sessionId);
+      if (page?.status !== "failed") {
+        if (input.pageKey !== undefined) throw new Error(page?.status === "committed" ? "that page is already committed" : "that page has never been analysed in the current run");
+        continue;
+      }
+      targets.push(key);
+      (parsed.slot === "question" ? questionPages : schemePages).push(parsed.pageNumber);
     }
+    if (!targets.length) throw new Error("the current analysis has no failed pages to retry");
 
-    const parsedSlot = parsed.slot;
-    const [questionPages, schemePages] =
-      parsedSlot === "question" ? [[parsed.pageNumber], []] : [[], [parsed.pageNumber]];
+    const stale = await this.#staleVerdict(input.subjectId, input.sessionId, undefined, session.pageRanges);
+    this.#assertStillAdmitting(input.subjectId, input.sessionId);
+    if (stale.stale) throw new Error(stale.reasons.includes("pdf_replaced_or_removed")
+      ? "a PDF was replaced or removed since this run; start a new run instead of retrying"
+      : "the page selection changed since this run; start a new run instead of retrying");
 
-    // ---- indivisible commit to work -------------------------------------------------------
-    //
-    // The claim is still held, so no other preflight can be between its check and its mutation.
-    // Everything from here to `claim.begin` is SYNCHRONOUS: no await may be introduced, because
-    // an await would reopen the window this round closed.
+    // Indivisible admission: the claim is still held and there are no awaits from
+    // here through begin(). A Stop received before opening/claiming is carried in.
     if (!claim.isHeld) throw new Error("the analysis run slot was released during preflight");
-
-    // The selection is replaced ONLY now, once this retry is certain to own the run. A refused
-    // contender never reaches this line, so it cannot corrupt an active run's selection.
-    session.selected = new Set([input.pageKey]);
-
-    // A single-page retry reuses the CURRENT run so it repairs one page in place. Promoting
-    // it to a new current run — the review's finding — reset the whole paper's counters to
-    // one page and hid every other result behind `previous`. Only a session with no run at
-    // all gets a fresh id.
-    // Scheduling is enabled only after the runner reserves recovered identities.
-    const runId = currentRunId ?? input.runId;
+    if (input.stopRequested?.()) session.runner.stop();
+    session.selected = new Set(targets);
     const key = this.#key(input.subjectId, input.sessionId);
-    this.#liveRun.set(key, runId);
+    this.#liveRun.set(key, currentRunId);
     session.analysisEncoding = this.analysisEncoding;
     this.#pairingByRun.delete(key);
-    const running = claim.begin(
-      {
-        subjectId: input.subjectId,
-        sessionId: input.sessionId,
-        conversationId: session.conversationId,
-        runId,
-        questionPages: questionPages as number[],
-        schemePages: schemePages as number[],
-        fingerprint: {
-          questionSha256: manifest?.questionSha256 ?? null,
-          schemeSha256: manifest?.schemeSha256 ?? null,
-          pageRanges: manifest?.pageRanges ?? { question: null, scheme: null },
-        },
-        context,
-        // A retry repairs one page; it must not rewrite the run's totals.
-        preserveRunTotals: true,
+    const running = claim.begin({
+      subjectId: input.subjectId,
+      sessionId: input.sessionId,
+      conversationId: session.conversationId,
+      runId: currentRunId,
+      questionPages,
+      schemePages,
+      fingerprint: {
+        questionSha256: manifest.questionSha256,
+        schemeSha256: manifest.schemeSha256,
+        pageRanges: manifest.pageRanges,
       },
-      session.deps,
-    );
-    // Hand the run's promise back so the caller can end its reservation at admission.
+      context,
+      preserveRunTotals: true,
+    }, session.deps);
     return { running };
   }
 
@@ -1914,7 +1903,8 @@ export class SessionAnalysisService {
       forWork: true,
     });
 
-    if (input.purpose === "analysis" && !session.selected.has(input.pageKey)) {
+    if (input.purpose === "analysis" && !session.selected.has(input.pageKey) &&
+        !session.broker.hasRepairContextRequest(input.runId, input.pageKey, input.requestId)) {
       return { accepted: false, code: "page_out_of_range", message: "page is outside the selected range" };
     }
 

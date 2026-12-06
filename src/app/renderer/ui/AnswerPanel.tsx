@@ -5,7 +5,7 @@ import type { GradableUnit } from "@shared/gradable-unit.js";
 import type { AnswerAddress, AnswerRun, DraftAddress, ReviewedAnswer, SendAnswer } from "@shared/voice.js";
 import type { GradeRow, GradingState } from "@shared/analysis.js";
 import { currentAppLanguage, GRADING_STRINGS, VOICE_STRINGS, type AppLanguage } from "../i18n.js";
-import { sameAnswer, VoiceCapture, type CaptureView } from "../voice/capture.js";
+import { sameAnswer, VoiceCapture, WAVEFORM_BARS, type CaptureView } from "../voice/capture.js";
 import { labelHoldShortcut, matchesHoldShortcut, releasesHold, type HeldKey } from "../voice/shortcut.js";
 import { AnswerPreferencesContext } from "./AnswerPreferences.js";
 import { MarkingSchemeDebug } from "./MarkingSchemeDebug.js";
@@ -141,7 +141,7 @@ export function GradingControls({ grading, busy = false, units = [] }: { grading
   const rows = grading.state?.rows ?? [];
   const marked = rows.filter(row => row.state === "committed" && row.grade !== null).length;
   const retryable = rows.filter(row => row.state === "failed" || row.state === "uncertain");
-  const remaining = rows.some(row => row.state !== "committed" || row.grade === null);
+  const remaining = rows.some(row => row.code !== E.GRADE_UNCONFIRMED && (row.state !== "committed" || row.grade === null));
   const continued = grading.started || marked > 0 || retryable.length > 0;
   return <div className="grading-controls" aria-label={t.panel}>
     <div className="answer-actions">
@@ -209,9 +209,6 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   const api = window.harness;
   const [capture, setCapture] = useState<CaptureView>({ phase: "idle", final: "", interim: "" });
   const [saved, setSaved] = useState<{ revision: number; text: string } | null>(null);
-  const [toolsOpen, setToolsOpen] = useState(false);
-  const toolsRef = useRef<HTMLDivElement>(null);
-  const plusRef = useRef<HTMLButtonElement>(null);
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const [loaded, setLoaded] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -271,19 +268,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   useEffect(load, [load]);
   useLayoutEffect(() => { onSavedChange?.(address, saved); }, [address, saved, onSavedChange]);
   useLayoutEffect(() => () => onSavedChange?.(address, null), [address, onSavedChange]);
-  const revealMic = useCallback(() => { setToolsOpen(true); }, []);
-  useEffect(() => {
-    if (!toolsOpen) return;
-    const outside = (event: PointerEvent) => {
-      if (event.target instanceof Node && !toolsRef.current?.contains(event.target)) setToolsOpen(false);
-    };
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && capturePhase.current === "idle") { setToolsOpen(false); plusRef.current?.focus(); }
-    };
-    document.addEventListener("pointerdown", outside, true);
-    document.addEventListener("keydown", escape);
-    return () => { document.removeEventListener("pointerdown", outside, true); document.removeEventListener("keydown", escape); };
-  }, [toolsOpen]);
+  const revealMic = useCallback(() => { holdButton.current?.focus(); }, []);
 
   useEffect(() => {
     if (lastPolicyKey.current === policyKey) return;
@@ -429,9 +414,15 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
       <strong>{GRADING_STRINGS[currentAppLanguage()].needsReview}:</strong>{" "}
       {gradeFault(reviewReason, GRADING_STRINGS[currentAppLanguage()])}
     </p>}
-    {capture.phase !== "idle" && <p className="answer-preview" aria-label={t.preview}>
-      {capture.final}{capture.interim && <> <em>{capture.interim}</em></>}
-    </p>}
+    {capture.phase !== "idle" && <div className="answer-live">
+      <div className="answer-waveform" aria-hidden="true" data-phase={capture.phase}>
+        {(capture.waveform ?? Array<number>(WAVEFORM_BARS).fill(0)).map((level, index) =>
+          <span key={index} style={{ height: `${3 + level * 31}px` }} />)}
+      </div>
+      <p className="answer-preview" aria-label={t.preview}>
+        {capture.final}{capture.interim && <> <em>{capture.interim}</em></>}
+      </p>
+    </div>}
     <div className="answer-composer">
       <div className="composer-row">
       <label className="answer-editor"><span className="composer-sr-only">{t.questionPlaceholder(address.unitId)}</span><textarea ref={editorRef} value={draft?.text ?? ""} placeholder={t.questionPlaceholder(address.unitId)} rows={1} readOnly={busy}
@@ -447,30 +438,22 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
           event.preventDefault();
           if (!sendDisabled && !event.repeat) void run("send");
         }} /></label>
-      <div className="composer-tools" ref={toolsRef}>
-        <button type="button" className="composer-icon answer-more" ref={plusRef} hidden={recording} aria-label={t.moreActions} title={t.moreActions}
-          aria-expanded={toolsOpen} aria-controls="answer-tool-options" onClick={() => setToolsOpen(open => !open)}>
-          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
-        </button>
-        <div id="answer-tool-options" className={`composer-tool-options${recording ? " recording" : ""}`} hidden={!toolsOpen && !recording}>
           <button type="button" className="composer-icon hold-to-talk" ref={holdButton}
             title={t.holdTooltip(shortcutLabel)} aria-label={recording ? t.stopMicLabel(shortcutLabel) : t.holdLabel(shortcutLabel)}
             aria-pressed={recording} disabled={!loaded || operation !== null || discard !== null || capture.phase === "finishing"}
             onClick={event => {
               if (!event.nativeEvent.isTrusted) return;
-              if (capturePhase.current === "connecting" || capturePhase.current === "recording") { finishHold(false); setToolsOpen(false); }
-              else if (capturePhase.current === "idle" && startHold(null)) setToolsOpen(false);
+              if (capturePhase.current === "connecting" || capturePhase.current === "recording") finishHold(false);
+              else if (capturePhase.current === "idle") startHold(null);
             }} onBlur={() => { if (hold.current) finishHold(true); }}>
             <svg aria-hidden="true" viewBox="0 0 24 24">{recording ? <rect x="7" y="7" width="10" height="10" rx="1"/> : <><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-3 0h6"/></>}</svg>
             <span className="composer-tool-label">{t.hold}</span><kbd className="composer-sr-only">{shortcutLabel}</kbd>
           </button>
-          <button type="button" className="composer-icon answer-normalize" hidden={recording} disabled={!loaded || busy || !hasText || !!normalizeReason}
-            aria-label={t.normalize} title={normalizeReason ?? t.normalize} onClick={() => { setToolsOpen(false); void run("normalize"); }}>
+          <button type="button" className="composer-icon answer-normalize" hidden={recording || !hasText} disabled={!loaded || busy || !hasText || !!normalizeReason}
+            aria-label={t.normalize} title={normalizeReason ?? t.normalize} onClick={() => void run("normalize")}>
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m4 20 11-11 3 3L7 23zM15 3v4M13 5h4M21 8v4M19 10h4M5 6v4M3 8h4"/></svg>
             <span className="composer-tool-label">{t.normalize}</span>
           </button>
-        </div>
-      </div>
       <button type="button" className="composer-icon primary-button answer-send" disabled={sendDisabled}
         aria-label={t.send} title={t.sendTooltip} onClick={() => void run("send")}>
         <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>

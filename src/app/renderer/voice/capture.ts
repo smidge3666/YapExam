@@ -122,12 +122,31 @@ export class CaptureEvidence {
   get interim() { return this.#interim; }
 }
 
-export type CaptureView = { phase: "idle" | "connecting" | "recording" | "finishing"; captureId?: string; final: string; interim: string };
+/** A short rolling envelope of the existing 16-bit PCM stream, never raw audio. */
+export const WAVEFORM_BARS = 36;
+export function appendWaveform(previous: readonly number[], frame: ArrayBuffer): number[] {
+  const samples = Math.floor(frame.byteLength / 2);
+  const data = new DataView(frame);
+  const levels: number[] = [];
+  // 20 ms windows at the existing 16 kHz wire sample rate.
+  for (let start = 0; start < samples; start += 320) {
+    const end = Math.min(start + 320, samples);
+    let energy = 0;
+    for (let i = start; i < end; i++) {
+      const sample = data.getInt16(i * 2, true) / 32768;
+      energy += sample * sample;
+    }
+    levels.push(Math.min(1, Math.sqrt(energy / (end - start)) * 3));
+  }
+  return [...previous, ...levels].slice(-WAVEFORM_BARS);
+}
+
+export type CaptureView = { phase: "idle" | "connecting" | "recording" | "finishing"; captureId?: string; final: string; interim: string; waveform?: readonly number[] };
 const DEFAULT_VIEW: CaptureView = { phase: "idle", final: "", interim: "" };
 type Attempt = {
   address: CaptureAddress; evidence: CaptureEvidence; phase: Exclude<CaptureView["phase"], "idle">;
   intent: "hold" | "finish" | "cancel"; mic?: Microphone; queue: Promise<void>; seq: number; pending: number;
-  auto: boolean; terminal: boolean; ack?: string; finish?: Promise<void>; cancel?: Promise<void>;
+  auto: boolean; terminal: boolean; ack?: string; finish?: Promise<void>; cancel?: Promise<void>; waveform: readonly number[];
 };
 
 /** The hold owns a capture identity from pointer-down, before a socket can open. */
@@ -148,7 +167,7 @@ export class VoiceCapture {
   }
   #publish(a: Attempt) {
     if (!this.#disposed && this.#active === a) this.update({ phase: a.phase, captureId: a.address.captureId,
-      final: a.evidence.final, interim: a.evidence.interim });
+      final: a.evidence.final, interim: a.evidence.interim, waveform: a.waveform });
   }
   #settle(a: Attempt) {
     if (this.#active !== a) return;
@@ -161,7 +180,7 @@ export class VoiceCapture {
     if (this.#disposed || activeCapture) return false;
     const address = { ...this.address, captureId: crypto.randomUUID() };
     const a: Attempt = { address, evidence: new CaptureEvidence(address), phase: "connecting", intent: "hold",
-      queue: Promise.resolve(), seq: 0, pending: 0, auto: false, terminal: false };
+      queue: Promise.resolve(), seq: 0, pending: 0, auto: false, terminal: false, waveform: Array<number>(WAVEFORM_BARS).fill(0) };
     activeCapture = this;
     this.#active = a;
     this.#publish(a);
@@ -182,6 +201,10 @@ export class VoiceCapture {
   #pcm(a: Attempt, pcm: ArrayBuffer) {
     if (this.#active !== a || a.intent === "cancel" || a.auto) return;
     if (a.pending >= 10) { void this.cancel("error"); return; }
+    if (a.phase === "recording" && a.intent === "hold") {
+      a.waveform = appendWaveform(a.waveform, pcm);
+      this.#publish(a);
+    }
     const seq = a.seq++;
     a.pending++;
     a.queue = a.queue.then(async () => {

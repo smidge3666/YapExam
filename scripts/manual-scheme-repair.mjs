@@ -411,7 +411,7 @@ async function main(profile, launch, stop, loop) {
     try {
       db.exec("PRAGMA busy_timeout = 1000");
       return db.prepare(`SELECT r.content FROM document_revisions r JOIN documents d ON d.id=r.document_id
-        WHERE d.kind='"spm.analysis.manualScheme"' ORDER BY r.seq`).all().map(row => JSON.parse(String(row.content)));
+        WHERE d.kind='spm.analysis.manualScheme' ORDER BY r.seq`).all().map(row => JSON.parse(String(row.content)));
     } finally { db.close(); }
   };
   const present = path => access(path).then(() => true, error => { if (error.code === "ENOENT") return false; throw error; });
@@ -650,14 +650,14 @@ async function main(profile, launch, stop, loop) {
     await select(ids[2]);
     await poll("document.querySelector('.pdf-overlay-box[data-unit-id=\\\"3(c)\\\"]')?.querySelector('.pdf-overlay-mark')?.textContent === '2/2 · Full marks'", "saved fallback denominator survives reopen");
     await button("Analysis");
-    try { await button("Analyze again"); }
+    try { await button("Analyze all again"); }
     catch (error) { console.error("Analysis control:", await ev("document.querySelector('#session-panel-analysis')?.innerText")); throw error; }
     await poll("document.querySelector('[role=dialog]')?.innerText.includes('Saved answers, scheme repairs and grades remain with the old run')", "fresh run warning");
     const beforeRerun = counts();
     await button("Not now", "[role=dialog]");
     assert.equal((await value("analysis:state", source)).runId, run.runId);
     await quiet(beforeRerun, "cancel fresh analysis keeps the old run and sends nothing");
-    await button("Analyze again");
+    await button("Analyze all again");
     loop.rerun = true;
     await button("Start analysis", "[role=dialog]");
     let freshRun;

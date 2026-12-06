@@ -148,6 +148,7 @@ const instrumentation = String.raw`(() => {
       rec.renderMs = performance.now()-starts.get(this);
       rec.encodeMs = performance.now()-t; rec.mime = blob?.type; rec.bytes = blob?.size;
       if ((cut === "initial" && rec.edge === 1600) || (cut === "fallback" && rec.edge === 1024)
+        || (cut === "blank" && rec.request.pageKey === "s:01")
         || (cut === "mixed" && rec.edge === 1600 && rec.request.pageKey === "s:01")) {
         callbacks.push(() => callback(blob));
       } else callback(blob);
@@ -169,7 +170,7 @@ function latestPages(folder, runId) {
   const db = new DatabaseSync(join(folder, "analysis-v5.sqlite"), { readOnly: true });
   try {
     const rows = db.prepare(`SELECT r.content FROM document_revisions r JOIN documents d ON d.id=r.document_id
-      WHERE d.kind='"spm.analysis.page"' ORDER BY r.seq DESC`).all();
+      WHERE d.kind='spm.analysis.page' ORDER BY r.seq DESC`).all();
     const pages = new Map();
     for (const row of rows) {
       const page = JSON.parse(row.content);
@@ -180,7 +181,7 @@ function latestPages(folder, runId) {
 }
 
 async function runProfile(profile) {
-  const calls = [], held = [], failures = [];
+  const calls = [], held = [], failures = [], disconnected = [];
   let hold = false, app;
   const server = createServer(async (req,res) => {
     try {
@@ -223,7 +224,16 @@ async function runProfile(profile) {
         res.write(`data: ${JSON.stringify({...base,choices:[{index:0,delta:{},finish_reason:"stop"}],usage:{prompt_tokens:900,completion_tokens:60,total_tokens:960}})}\n\n`);
         res.end("data: [DONE]\n\n");
       };
-      if(hold) held.push(respond); else respond();
+      if(hold) {
+        held.push(respond);
+        res.on("close", () => {
+          const index = held.indexOf(respond);
+          if (index !== -1) {
+            held.splice(index, 1);
+            if (!res.writableEnded) disconnected.push(pageKey);
+          }
+        });
+      } else respond();
     } catch(error) { failures.push(String(error)); res.writeHead(500).end("offline fixture failed"); }
   });
   await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
@@ -277,7 +287,7 @@ async function runProfile(profile) {
       const open = async session => {
         const result = await evaluate(openSessionByName(session.name));
         assert.equal(result.clicked,true,session.name);
-        await eventually(()=>evaluate("Boolean(document.querySelector('.analysis-estimate'))"),session.name+" estimate");
+        await eventually(()=>evaluate("Boolean(document.querySelector('.analysis-panel .analysis-actions button.primary-button:not(:disabled)'))"),session.name+" Start enabled");
       };
       const start = (session, fresh=false) => value("analysis:start",{
         subjectId:SUBJECT,sessionId:session.sessionId,questionPageRange:session.ranges[0],schemePageRange:session.ranges[1],
@@ -409,7 +419,9 @@ async function runProfile(profile) {
       for(const [cut,session] of closeSessions) {
         await open(session);
         await evaluate(`window.rasterTest.reset();window.rasterTest.arm(${JSON.stringify(cut)})`);
+        await evaluate(`(() => {window.rasterCloseNotifications=[];window.rasterCloseUnsubscribe?.();window.rasterCloseUnsubscribe=window.harness.onNotification(n=>window.rasterCloseNotifications.push({title:n.title,message:n.message,severity:n.severity}));return true})()`);
         const offset=calls.length;
+        const disconnectedOffset=disconnected.length;
         const logText=()=>readFile(join(userData,"logs","main.log"),"utf8").catch(error=>{if(error.code==="ENOENT")return "";throw error;});
         const logOffset=(await logText()).length;
         hold=true;
@@ -430,49 +442,73 @@ async function runProfile(profile) {
           }
           await eventually(()=>click(".page-bar button","Close"),"Close during "+cut);
         }
+        await eventually(()=>evaluate("Boolean(document.querySelector('.analysis-departure-dialog'))"),"departure confirmation "+cut);
+        if(cut==="blank") await eventually(()=>evaluate("window.rasterTest.callbacks.length>0"),"held scheme encode while warning is open");
+        if(cut==="mixed") {
+          assert.equal(await click(".analysis-departure-dialog button","Stay here"),true);
+          await eventually(()=>evaluate("!document.querySelector('.analysis-departure-dialog')"),"dismiss departure warning");
+          assert.equal((await state(session)).status,"running","Stay here leaves analysis running");
+          assert.equal(held.length,1,"no provider cancellation on Stay here");
+          await evaluate("document.querySelector('button[title=\"Show sidebar\"]')?.click()");
+          await eventually(()=>evaluate("Boolean(document.querySelector('.sidebar-footer .nav-item'))"),"Settings button");
+          await evaluate("document.querySelector('.sidebar-footer .nav-item').click()");
+          await eventually(()=>evaluate("Boolean(document.querySelector('.analysis-departure-dialog'))"),"Settings departure warning");
+        }
+        const beforeConsent=await evaluate(`(() => {const before={notifications:window.rasterCloseNotifications.slice(),errorToasts:[...document.querySelectorAll('.toast.error')].map(e=>e.textContent)};window.rasterCloseNotifications.length=0;return before})()`);
+        const departureStarted=performance.now();
+        assert.equal(await click(".analysis-departure-dialog button","Stop and leave"),true);
         assert.deepEqual([...new Set(beforeDeparture)].sort(),["q:01","s:01"],"both lane requests delivered before Close");
         await eventually(async()=>/"scope":"analysis\.harness\.(?:stopping|close)"/.test((await logText()).slice(logOffset)),"main departure reached while renderer work held");
-        // Let already-delivered calls drain; a held bitmap is released only after
-        // the UI has latched departure (the close button invokes that synchronously).
+        // No provider reply is supplied. The held renderer encode may finish only
+        // after the departure latch, and the actual HTTP request must disconnect.
         await evaluate("window.rasterTest.release()");
         if(cut==="mixed") {
-          await eventually(()=>evaluate("window.rasterTest.released()"),"second slot canvas released while provider held");
-          assert.equal(await evaluate("document.querySelector('.page-bar h1')?.textContent"),session.name,"Close waits for existing Vision call");
-          assert.equal(held.length,1,"provider reply still withheld");
+          await eventually(()=>held.length===0&&disconnected.slice(disconnectedOffset).includes("q:01"),"held provider request cancelled by confirmed departure",10000);
           assert.deepEqual(calls.slice(offset).map(c=>c.pageKey),["q:01"],"no additional model call during departure");
         }
         hold=false;
-        for(const respond of held.splice(0))respond();
+        assert.equal(held.length,0,"no provider reply is required to close");
         await eventually(()=>evaluate("!document.querySelector('.question-paper-page')"),"closed "+cut,20000);
+        const departureMs=+(performance.now()-departureStarted).toFixed(1);
         await eventually(async()=>(await sessionDescriptors(child.pid,session.folder)).length===0,"closed descriptors "+cut);
         await eventually(async()=>!(await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).some(t=>t.type==="worker"),"closed workers "+cut);
         assert.equal(await evaluate("window.rasterTest.released()"),true);
         const records=await evaluate("window.rasterTest.records");
         const durable=latestPages(session.folder,admitted.runId);
         const seen=calls.slice(offset);
-        const interrupted=records.find(r=>cut==="fallback"?r.edge===1024:cut==="mixed"?r.request.pageKey==="s:01":cut==="blank"?r.request.pageKey==="q:01":r.edge===1600);
+        const interrupted=records.find(r=>cut==="fallback"?r.edge===1024:cut==="mixed"||cut==="blank"?r.request.pageKey==="s:01":r.edge===1600);
         assert.ok(interrupted);
         assert.ok(!seen.some(c=>c.pageKey===interrupted.request.pageKey),"stale interrupted page not sent");
         assert.notEqual(durable.get(interrupted.request.pageKey)?.status,"committed","stale result did not commit");
         const commits=[...durable.values()].filter(p=>p.status==="committed").map(p=>p.pageKey).sort();
         assert.deepEqual(seen.map(c=>c.pageKey),cut==="mixed"?["q:01"]:[]);
-        assert.deepEqual(commits,cut==="mixed"?["q:01"]:[]);
+        if(cut==="blank") assert.ok(commits.every(key=>key==="q:01"),"a blank committed before consent may be retained");
+        else assert.deepEqual(commits,[]);
+        assert.ok([...durable.values()].every(p=>p.status==="committed"),"interruption does not write failed page evidence");
+        assert.ok(!/"scope":"analysis\.task\.commit"[^\n]*"status":"failed"/.test((await logText()).slice(logOffset)),"no page failure on departure");
         const allRequests=await evaluate("window.rasterTest.requests.map(r=>r.pageKey)");
         assert.deepEqual([...new Set(allRequests)].sort(),["q:01","s:01"],"no next-page request after departure");
         let staleBlankRefusal;
         if(cut==="blank") {
-          const {subjectId,sessionId,runId,pageKey,requestId,purpose,reason}=interrupted.request;
+          const blank=records.find(r=>r.request.pageKey==="q:01");
+          const {subjectId,sessionId,runId,pageKey,requestId,purpose,reason}=blank.request;
           const stale=await value("analysis:submitBitmap",{subjectId,sessionId,runId,pageKey,requestId,purpose,reason,
-            kind:"blank",longEdgePx:interrupted.edge,pixelWidth:interrupted.width,pixelHeight:interrupted.height});
+            kind:"blank",longEdgePx:blank.edge,pixelWidth:blank.width,pixelHeight:blank.height});
           assert.equal(stale.accepted,false);
           staleBlankRefusal=stale.code;
           assert.equal(staleBlankRefusal,"unknown_run");
-          assert.notEqual(latestPages(session.folder,admitted.runId).get(pageKey)?.status,"committed");
+          assert.equal(latestPages(session.folder,admitted.runId).get(pageKey)?.status,durable.get(pageKey)?.status,"late blank cannot change evidence");
         }
         assert.equal(failures.length,0,failures.join("\n"));
         assert.equal(held.length,0);
-        console.log("PASS close "+JSON.stringify({cut,runId:admitted.runId,beforeDeparture,allRequests,interrupted:interrupted.request.pageKey,records:records.map(r=>[r.request.pageKey,r.edge,r.bytes]),calls:seen,commits,descriptors:0,workers:0,canvasReleased:true,staleBlankRefusal}));
+        const notifications=await evaluate("window.rasterCloseUnsubscribe?.();window.rasterCloseNotifications");
+        assert.deepEqual(notifications.filter(n=>n.severity==='error'||/analysis failed|page analysis failed/i.test(n.title)),[],"no departure failure notifications");
+        const errorToasts=await evaluate("[...document.querySelectorAll('.toast.error')].map(e=>e.textContent)");
+        assert.deepEqual(errorToasts.filter(n=>!beforeConsent.errorToasts.includes(n)),[],"no newly rendered failure toasts on confirmed departure");
+        console.log("PASS close "+JSON.stringify({cut,runId:admitted.runId,beforeDeparture,allRequests,interrupted:interrupted.request.pageKey,records:records.map(r=>[r.request.pageKey,r.edge,r.bytes]),calls:seen,commits,departureMs,beforeConsent,notifications,errorToasts,disconnected:disconnected.slice(disconnectedOffset),descriptors:0,workers:0,canvasReleased:true,staleBlankRefusal}));
         if(cut==="mixed") {
+          assert.equal(await evaluate("Boolean(document.querySelector('.settings-page, .settings-screen, .settings-tabs')) || document.querySelector('.sidebar-footer .nav-item')?.classList.contains('active')"),true,"confirmed Settings navigation");
+          await evaluate("document.querySelector('.sidebar-main-nav button').click()");
           await open(nextSession);
           await evaluate("window.rasterTest.reset()");
           const nextOffset=calls.length;
@@ -485,9 +521,9 @@ async function runProfile(profile) {
           assert.ok(requests.every(r=>r.sessionId===nextSession.sessionId&&r.runId===next.runId));
           assert.deepEqual(calls.slice(nextOffset).map(c=>c.pageKey).sort(),["q:01","s:01"]);
           assert.deepEqual([...latestPages(nextSession.folder,next.runId).values()].filter(p=>p.status==="committed").map(p=>p.pageKey).sort(),["q:01","s:01"]);
-          assert.deepEqual([...latestPages(session.folder,admitted.runId).values()].filter(p=>p.status==="committed").map(p=>p.pageKey).sort(),["q:01"]);
+          assert.deepEqual([...latestPages(session.folder,admitted.runId).values()].filter(p=>p.status==="committed").map(p=>p.pageKey).sort(),[]);
           await close(nextSession);
-          console.log("PASS next session "+JSON.stringify({oldRunId:admitted.runId,newRunId:next.runId,requests:requests.map(r=>[r.sessionId,r.runId,r.pageKey]),calls:calls.slice(nextOffset),commits:2,oldCommits:1}));
+          console.log("PASS next session "+JSON.stringify({oldRunId:admitted.runId,newRunId:next.runId,requests:requests.map(r=>[r.sessionId,r.runId,r.pageKey]),calls:calls.slice(nextOffset),commits:2,oldCommits:0}));
         }
       }
       await evaluate("window.rasterTest.restore()");

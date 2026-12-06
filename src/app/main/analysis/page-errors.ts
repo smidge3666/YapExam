@@ -125,11 +125,13 @@ export function classifyModelFailure(input: {
   readonly timedOut?: boolean;
   readonly status: number | null;
   readonly planFailure?: PlanTransportKind;
+  readonly nativeRouteBlocked?: boolean;
 }): ClassifiedFailure {
   // The configured deadline is the product's timeout, so it is reported as one. A plain
   // task cancellation is the user stopping the run; it is also retryable in principle but
   // is never reached because the runner stops admitting pages.
   if (input.timedOut) return classify("timeout", input.status);
+  if (input.nativeRouteBlocked) return { ...classify("missing_model"), message: "This native provider route is unavailable." };
   const planFailure = input.planFailure ?? (input.thrown instanceof PlanTransportFault ? input.thrown.kind : undefined);
   if (planFailure !== undefined) {
     const codes: Record<PlanTransportKind, AnalysisErrorCode> = {
@@ -139,7 +141,12 @@ export function classifyModelFailure(input: {
       server: "server_error", rate_limited: "rate_limited", bad_response: "malformed_output",
     };
     const status = input.status ?? (input.thrown instanceof PlanTransportFault ? input.thrown.status ?? null : null);
-    return classify(codes[planFailure], status);
+    const failure = classify(codes[planFailure], status);
+    // Preserve the retry policy and persisted code while distinguishing a
+    // transport failure from a completed response rejected by page validation.
+    if (planFailure === "bad_response") return { ...failure,
+      message: "ChatGPT did not deliver a complete valid response. Retry the failed page; if it persists, check the connection and logs." };
+    return failure;
   }
   if (input.aborted) return classify("timeout", input.status);
 

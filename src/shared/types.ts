@@ -107,8 +107,22 @@ export interface DiscoveredModel {
   readonly ownedBy: string | null;
   readonly contextLength: number | null;
   readonly inputModalities: readonly string[];
+  /** Static Pi metadata, only on an exact account-catalog match. */
+  readonly thinkingLevels?: readonly ThinkingLevel[];
+  readonly metadataSource?: "pi";
   /** Provider-reported mapping, when the endpoint exposes one. */
   readonly reportedThinkingLevelMap: ThinkingLevelMap | null;
+}
+
+/** Safe static chat-model suggestion; never a credential or endpoint capability. */
+export interface PiCatalogModel {
+  readonly provider: string;
+  readonly id: string;
+  readonly name: string;
+  readonly inputModalities: readonly string[];
+  readonly contextLength: number;
+  readonly thinkingLevels: readonly ThinkingLevel[];
+  readonly source: "pi";
 }
 
 /** Model-specific thinking policy, editable from Settings. */
@@ -161,12 +175,15 @@ export interface ApiCompatibleProviderSummary extends ProviderSummaryBase {
   readonly baseUrl: string;
   readonly hasKey: boolean;
   readonly manualModelIds: readonly string[];
+  readonly thinkingLevelMap?: ThinkingLevelMap;
 }
 
 export type ChatGPTPlanConnectionState = "disconnected" | "connecting" | "connected" | "reconnect-required";
 export interface ChatGPTPlanStatus {
   readonly providerId: string | null;
   readonly state: ChatGPTPlanConnectionState;
+  /** Local freshness only; no grant material or timestamps cross IPC. */
+  readonly renewalRequired?: boolean;
 }
 
 /** Non-secret plan summary; only Formatter dispatch is enabled in Step 2. */
@@ -178,7 +195,47 @@ export interface ChatGPTPlanProviderSummary extends ProviderSummaryBase {
   readonly manualModelIds?: never;
 }
 
-export type ProviderSummary = ApiCompatibleProviderSummary | ChatGPTPlanProviderSummary;
+/** Pi-native connections have stable app IDs independent of upstream provider IDs. */
+export interface PiNativeProviderSummary extends ProviderSummaryBase {
+  readonly kind: "pi-native";
+  readonly upstreamId: string;
+  readonly connectionState: ChatGPTPlanConnectionState;
+  readonly baseUrl?: never;
+  readonly hasKey?: never;
+  readonly manualModelIds?: never;
+  readonly thinkingLevelMap?: never;
+}
+
+/** Audited availability, not a claim of account entitlement or successful login. */
+export interface PiNativeFactory {
+  readonly id: string;
+  readonly label: string;
+  readonly oauth: boolean;
+  readonly apiKey: boolean;
+  readonly oauthAvailable: boolean;
+  readonly apiKeyAvailable: boolean;
+  readonly available: boolean;
+  readonly reason: string;
+  readonly roles: readonly Role[];
+}
+
+/** Safe interaction projection; browser URLs stay in main. */
+export interface PiNativePrompt {
+  readonly id: string;
+  readonly kind: "browser" | "device" | "manual" | "select" | "text";
+  readonly message: string;
+  readonly userCode?: string;
+  readonly canOpenBrowser?: boolean;
+  readonly options?: readonly { readonly id: string; readonly label: string }[];
+}
+
+export interface PiNativeStatus {
+  readonly providerId: string | null;
+  readonly state: ChatGPTPlanConnectionState;
+  readonly prompt: PiNativePrompt | null;
+}
+
+export type ProviderSummary = ApiCompatibleProviderSummary | ChatGPTPlanProviderSummary | PiNativeProviderSummary;
 
 /**
  * Create or update an API-compatible provider only.
@@ -195,7 +252,7 @@ export interface ProviderInput {
   readonly baseUrl: string;
   readonly apiKey: string | null;
   /** Backward-compatible provider-level defaults; model settings override these. */
-  readonly thinkingLevelMap: ThinkingLevelMap;
+  readonly thinkingLevelMap?: ThinkingLevelMap;
   readonly modelConfigs?: readonly ModelConfig[];
   /** Model IDs typed by the user when discovery did not return them. */
   readonly manualModelIds?: readonly string[];

@@ -97,7 +97,8 @@ function fieldsFor(h: Header): SchemaField[] {
       const s = obj(item), p = ["sections",i], group = `section:${i+1}`;
       add([...p,"id"],group,"text",text(s.id));
       const patterns = s.heading_pattern;
-      add([...p,"heading_pattern"],group,"list",patterns == null ? [] : typeof patterns === "string" ? [patterns] : list(patterns));
+      // Legacy aliases remain in the file, but are no longer a visible control.
+      if (patterns !== undefined) add([...p,"heading_pattern"],group,"list",patterns == null ? [] : typeof patterns === "string" ? [patterns] : list(patterns));
       const length = s.length_limit;
       let value: LengthDraft;
       if (length === undefined || length === "none" || length === "per_scheme") {
@@ -205,6 +206,108 @@ function omitKey(h: Header, path: SchemaPath): Edit {
   // neighbouring flow entries still belong to the document.
   if (containsComment(h,start,end)) return fail();
   return {start,end,replacement};
+}
+
+/**
+ * Add/remove a section without rewriting other sections, legacy aliases, or
+ * unrelated YAML. A blank ID is an interim draft value; Save validates it.
+ */
+export function editSchemaSections(text: string, action: "add" | "remove", index?: number): string {
+  const h = header(text);
+  const entry = { id: "" };
+  if (!h) {
+    if (action !== "add") return fail();
+    const nl = newline(text);
+    return "---" + nl + "sections: " + literal([entry]) + nl + "---" + nl + text;
+  }
+  fieldsFor(h);
+  const node = h.doc.get("sections", true);
+  const existing = h.root.sections == null ? [] : h.root.sections;
+  if (!Array.isArray(existing)) return fail();
+  const desired = [...existing];
+  if (action === "add") desired.push(entry);
+  else {
+    if (index === undefined || !Number.isInteger(index) || index < 0 || index >= existing.length) return fail();
+    desired.splice(index, 1);
+  }
+  let edit: Edit;
+  if (node === undefined) {
+    edit = insertKey(h, ["sections"], desired);
+  } else if (!isSeq(node)) {
+    edit = replaceNode(h, node, desired);
+  } else if (node.flow) {
+    const [start, end] = range(node);
+    if (action === "add") {
+      const last = node.items.at(-1);
+      const at = last ? range(last)[1] : start + 1;
+      edit = { start: at, end: at, replacement: (last ? ", " : "") + literal(entry) };
+    } else if (node.items.length === 1) {
+      edit = { start, end, replacement: "[]" };
+    } else {
+      const i = index!;
+      const item = node.items[i];
+      const next = node.items[i + 1], prev = node.items[i - 1];
+      edit = next
+        ? { start: range(item)[0], end: range(next)[0], replacement: "" }
+        : { start: range(prev)[1], end: range(item)[1], replacement: "" };
+    }
+    if (containsComment(h, edit.start, edit.end)) return fail();
+  } else {
+    // A block-sequence indicator marks the start of the whole entry, including
+    // entries whose mapping starts on the next line after a bare dash.
+    const token = node.srcToken;
+    if (token?.type !== "block-seq") return fail();
+    const itemStart = (i: number) => {
+      const indicator = token.items[i]?.start.find(t => t.type === "seq-item-ind");
+      if (!indicator) return fail();
+      return h.source.lastIndexOf("\n", indicator.offset - 1) + 1;
+    };
+    const itemEnd = (i: number) => {
+      const end = range(node.items[i])[1];
+      if (h.source[end - 1] === "\n") return end;
+      const nl = h.source.indexOf("\n", end);
+      return nl < 0 ? h.source.length : nl + 1;
+    };
+    const first = itemStart(0);
+    const indent = " ".repeat(range(node)[0] - first);
+    if (action === "add") {
+      // Keep an existing section's indented trailing comments with that
+      // section. Stop before root-level comments or the next YAML field.
+      let at = itemEnd(node.items.length - 1);
+      let cursor = at;
+      while (cursor < h.source.length) {
+        const next = h.source.indexOf("\n", cursor);
+        const end = next < 0 ? h.source.length : next + 1;
+        const line = h.source.slice(cursor, end);
+        if (!line.trim()) { cursor = end; continue; }
+        const comment = /^( +)#/.exec(line);
+        if (!comment || comment[1]!.length <= indent.length) break;
+        at = end;
+        cursor = end;
+      }
+      const before = h.source[at - 1] === "\n" ? "" : newline(h.source);
+      const after = at < h.source.length ? newline(h.source) : "";
+      edit = { start: at, end: at, replacement: before + indent + "- " + literal(entry) + after };
+    } else {
+      let start = itemStart(index!);
+      const end = itemEnd(index!);
+      const replacement = node.items.length === 1
+        // An indentless block list is legal under a map key, but a flow
+        // value must be indented when placed on the following line.
+        ? (indent || "  ") + "[]" + (h.source[end - 1] === "\n" ? newline(h.source) : "")
+        : "";
+      if (node.items.length > 1 && end === h.source.length && h.source[end - 1] !== "\n") {
+        start -= h.source[start - 2] === "\r" ? 2 : 1;
+      }
+      edit = { start, end, replacement };
+    }
+  }
+  const source = splice(h.source, edit);
+  const expected = h.doc.clone();
+  expected.set("sections", desired);
+  const actual = parseDocument(source, { prettyErrors: false });
+  if (actual.errors.length || actual.warnings.length || !equal(actual.toJS(), expected.toJS())) return fail();
+  return text.slice(0, h.offset) + source + text.slice(h.offset + h.source.length);
 }
 
 export function editSchemaField(text: string, path: SchemaPath, value: SchemaField["value"]): string {

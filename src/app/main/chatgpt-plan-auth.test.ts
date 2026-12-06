@@ -137,6 +137,22 @@ describe("ChatGPT plan main OAuth lifecycle (synthetic fixtures only)", () => {
     expect(f.authQueries[2]!.get("client_id")).toBe("dynamic_agent_client");
     restarted.dispose();
   });
+  it("distinguishes a renewable connection from a fresh access token without performing I/O", async () => {
+    const f = await fixture();
+    await f.auth.connect();
+    const saved = await readFile(chatGPTPlanAuthFile(f.paths));
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now");
+    try {
+      for (const [elapsed, required] of [[0, false], [3_541_000, true], [3_601_000, true]] as const) {
+        clock.mockReturnValue(now + elapsed);
+        expect(f.auth.summary().state).toBe("connected");
+        expect(f.auth.summary().renewalRequired).toBe(required);
+      }
+      expect(f.refreshCount).toBe(0);
+      expect(await readFile(chatGPTPlanAuthFile(f.paths))).toEqual(saved);
+    } finally { clock.mockRestore(); f.auth.dispose(); }
+  });
   it("retains pending issued registration after failed exchange across restart", async () => {
     const f = await fixture(); f.failExchange = true;
     await expect(f.auth.connect()).rejects.toMatchObject({ kind: "permission" });

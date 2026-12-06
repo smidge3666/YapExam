@@ -68,7 +68,7 @@ export type PageAttemptDoc = {
   readonly attempt: number;
   readonly producer?: PageAnalysis["producer"];
   readonly modelCalled?: boolean;
-  readonly status: PageStatus;
+  readonly status: PageStatus | "interrupted";
   readonly errorCode: PageError["code"] | null;
   readonly validation?: NonNullable<PageError["validation"]>;
   readonly modelId: string | null;
@@ -97,6 +97,17 @@ export const PageAttemptDocFamily = defineDocFamily<PageAttemptDoc, string>({
     outputTokens: 0,
     committedAt: 0,
   }),
+  checkpointWhen: () => true,
+});
+
+/** Latest attempted sequence/call totals, including attempts without a terminal page.
+ * Kept separate from PageAnalysisDoc so interruption cannot become a failed page. */
+export const PageAttemptCursorDoc = defineDocFamily<{ attempts: number; modelCalls: number } & JsonObject, string>({
+  kind: "spm.analysis.pageAttemptCursor",
+  version: 1,
+  scope: "session",
+  family: true,
+  initial: () => ({ attempts: 0, modelCalls: 0 }),
   checkpointWhen: () => true,
 });
 

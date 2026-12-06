@@ -104,6 +104,19 @@ describe("session creation", () => {
     expect(session.pairingNote).toBeNull();
   });
 
+  it("renames the manifest only, retaining session identity and files", async () => {
+    const question = await chooseFor("question", "question-paper.pdf");
+    const scheme = await chooseFor("scheme", "answer-scheme.pdf");
+    const original = await store.create({ subjectId, name: "Original", pdfs: [
+      { slot: "question", selectionId: question!.selectionId }, { slot: "scheme", selectionId: scheme!.selectionId },
+    ] });
+    await expect(store.rename(subjectId, original.id, "  Renamed  ")).resolves.toEqual({ ...original, name: "Renamed" });
+    await expect(store.list(subjectId)).resolves.toEqual([{ ...original, name: "Renamed" }]);
+    await expect(store.rename(subjectId, original.id, " ")).rejects.toThrow("Session name is required");
+    expect(await readFile(join(root, "subjects", subjectId, "sessions", original.id, "question.pdf"))).toEqual(PDF);
+    expect((await subjects.get(subjectId))?.sessionCount).toBe(1);
+  });
+
   it("rejects a duplicate slot", async () => {
     const question = await chooseFor("question", "question.pdf");
     await expect(

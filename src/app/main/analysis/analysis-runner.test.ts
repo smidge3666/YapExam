@@ -16,8 +16,8 @@ import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context"
 import { Harness } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { ANALYSIS_CONFIG } from "./analysis-config.js";
-import { AnalysisManifestDoc, PageAnalysisDoc, RunStateDocToken } from "./analysis-docs.js";
-import { pageDocKey, pageKeyFor } from "./run-manifest.js";
+import { AnalysisManifestDoc, PageAnalysisDoc, PageAttemptDocFamily, RunStateDocToken } from "./analysis-docs.js";
+import { attemptDocKey, pageDocKey, pageKeyFor } from "./run-manifest.js";
 import { AnalysisRunner, type RunProgress } from "./analysis-runner.js";
 import { BitmapBroker } from "./bitmap-broker.js";
 import { createFakeModelCaller, createPageModelCaller, type PageCallInput } from "./page-model-caller.js";
@@ -53,6 +53,7 @@ async function openRun(options?: {
     requestTimeoutMs: 2_000,
     isCommitted: async () => false,
     isSelected: async () => true,
+    isRepairContextSelected: async () => true,
   });
 
   const deps: PageTaskDeps = {
@@ -97,7 +98,7 @@ async function openRun(options?: {
       }
       return { text: JSON.stringify(visionPage(input.slot, { unitId: `${input.pageNumber}(a)` })) };
     }),
-    requestBitmap: async (request) => {
+    requestBitmap: async (request, signal) => {
       void (async () => {
         await new Promise((resolve) => setTimeout(resolve, 0));
         await broker.accept({
@@ -113,7 +114,7 @@ async function openRun(options?: {
           longEdgePx: request.longEdgePx,
         });
       })();
-      return broker.request(request);
+      return broker.request(request, null, signal);
     },
     resolveSectionTag: async () => "A",
     logEvent: () => {},
@@ -141,6 +142,7 @@ type CallContext = Pick<PageCallInput, "slot" | "pageNumber" | "previousOpenUnit
 async function heldEndpoint(autoDelayMs?: number) {
   const requests: CallContext[] = [];
   const held = new Map<string, ServerResponse>();
+  const disconnected: string[] = [];
   let peak = 0;
   const slotPeak = { question: 0, scheme: 0 };
   const server = createServer((req, res) => {
@@ -150,7 +152,14 @@ async function heldEndpoint(autoDelayMs?: number) {
       const body = JSON.parse(raw) as { messages: { role: string; content: { type: string; text: string }[] }[] };
       const input = JSON.parse(body.messages.find(m => m.role === "user")!.content.find(c => c.type === "text")!.text) as CallContext;
       requests.push(input);
-      held.set(pageKeyFor(input.slot, input.pageNumber), res);
+      const key = pageKeyFor(input.slot, input.pageNumber);
+      held.set(key, res);
+      res.on("close", () => {
+        if (held.get(key) === res) {
+          held.delete(key);
+          if (!res.writableEnded) disconnected.push(key);
+        }
+      });
       peak = Math.max(peak, held.size);
       for (const slot of ["question", "scheme"] as const) {
         slotPeak[slot] = Math.max(slotPeak[slot], [...held.keys()].filter(k => k.startsWith(slot === "question" ? "q:" : "s:")).length);
@@ -161,7 +170,7 @@ async function heldEndpoint(autoDelayMs?: number) {
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const port = (server.address() as { port: number }).port;
   const endpoint = {
-    baseUrl: `http://127.0.0.1:${port}/v1`, requests,
+    baseUrl: `http://127.0.0.1:${port}/v1`, requests, disconnected,
     get peak() { return peak; }, slotPeak,
     wait: (pageKey: string) => vi.waitFor(() => expect(held.has(pageKey)).toBe(true), { timeout: 3_000, interval: 5 }),
     release(pageKey: string, fail: boolean | number = false) {
@@ -196,6 +205,74 @@ function inputFor(conversationId: Awaited<ReturnType<typeof openRun>>["conversat
 }
 
 describe("two slot lanes with real Durable, SQLite and loopback Vision", () => {
+  it("cancels two real held Vision requests on departure and resumes only pending pages after reopen", async () => {
+    const endpoint = await heldEndpoint();
+    const f = await openRun({ baseUrl: endpoint.baseUrl });
+    let harness = f.harness;
+    let runner = new AnalysisRunner({ harness });
+    const input = inputFor(f.conversationId, "departure-resume", [1, 2], [1]);
+    const events: Parameters<PageTaskDeps["logEvent"]>[0][] = [];
+    const deps = { ...f.deps, logEvent: event => events.push(event) } satisfies PageTaskDeps;
+    let pending: Promise<RunProgress> | undefined;
+    try {
+      pending = runner.start(input, deps);
+      await Promise.all([endpoint.wait("q:01"), endpoint.wait("s:01")]);
+      endpoint.release("q:01");
+      await endpoint.wait("q:02");
+      const began = performance.now();
+      runner.depart();
+      expect(await pending).toMatchObject({ status: "stopped", pagesDone: 1, pagesFailed: 0, modelCalls: 3, remainingPages: { question: 1, scheme: 1 } });
+      expect(performance.now() - began).toBeLessThan(3000);
+      await vi.waitFor(() => expect([...endpoint.disconnected].sort()).toEqual(["q:02", "s:01"]));
+      expect((await harness.inspect(ctx)).tasks).toHaveLength(0);
+      for (const key of ["q:02", "s:01"]) {
+        expect(await harness.snapshot(PageAnalysisDoc, pageDocKey(input.runId, key), ctx)).toBeUndefined();
+        expect(await harness.snapshot(PageAttemptDocFamily, attemptDocKey(pageDocKey(input.runId, key), 1), ctx)).toMatchObject({ status: "interrupted", modelCalled: true, attempt: 1 });
+      }
+      expect(events.filter(event => event.event === "analysis.task.commit").map(event => event.pageKey)).toEqual(["q:01"]);
+      await harness.close(ctx);
+      harness = await Harness.open(await openNodeSqliteStorage(f.dbPath), { models: () => ({}) as never, registry: AnalysisRunner.registry(), onReport: () => {} }, ctx);
+      runner = new AnalysisRunner({ harness });
+      pending = runner.start(input, deps);
+      await Promise.all([endpoint.wait("q:02"), endpoint.wait("s:01")]);
+      endpoint.release("q:02"); endpoint.release("s:01");
+      expect(await pending).toMatchObject({ status: "complete", pagesDone: 3, pagesFailed: 0, modelCalls: 5 });
+      expect(endpoint.requests.filter(r => pageKeyFor(r.slot, r.pageNumber) === "q:01")).toHaveLength(1);
+      for (const key of ["q:02", "s:01"]) {
+        expect(await harness.snapshot(PageAnalysisDoc, pageDocKey(input.runId, key), ctx)).toMatchObject({ status: "committed", attempts: 2, modelCalls: 2 });
+        expect(await harness.snapshot(PageAttemptDocFamily, attemptDocKey(pageDocKey(input.runId, key), 1), ctx)).toMatchObject({ status: "interrupted", modelCalled: true });
+      }
+    } finally {
+      runner.depart(); await endpoint.close(); await pending?.catch(() => undefined); await harness.close(ctx);
+    }
+  });
+
+  it("interrupts retry backoff and records the dispatched attempt without scheduling another call", async () => {
+    const endpoint = await heldEndpoint();
+    const f = await openRun({ baseUrl: endpoint.baseUrl });
+    const runner = new AnalysisRunner({ harness: f.harness });
+    const input = inputFor(f.conversationId, "departure-backoff", [1, 2], []);
+    let sleeping = false;
+    const deps: PageTaskDeps = { ...f.deps, config: { ...f.deps.config, retryCap: 2 }, sleep: async (_ms, signal) => {
+      sleeping = true;
+      await new Promise<void>((resolve, reject) => {
+        if (signal.aborted) reject(signal.reason);
+        else signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+    } };
+    let pending: Promise<RunProgress> | undefined;
+    try {
+      pending = runner.start(input, deps);
+      await endpoint.wait("q:01"); endpoint.release("q:01", 429);
+      await vi.waitFor(() => expect(sleeping).toBe(true));
+      runner.depart();
+      expect(await pending).toMatchObject({ status: "stopped", pagesDone: 0, pagesFailed: 0, modelCalls: 1 });
+      expect(endpoint.requests).toHaveLength(1);
+      expect(await f.harness.snapshot(PageAttemptDocFamily, attemptDocKey(pageDocKey(input.runId, "q:01"), 1), ctx)).toMatchObject({ status: "interrupted", modelCalled: true });
+      expect((await f.harness.inspect(ctx)).tasks).toHaveLength(0);
+    } finally { runner.depart(); await endpoint.close(); await pending?.catch(() => undefined); await f.close(); }
+  });
+
   it("settles exact local blanks without Vision, without pace samples, and skips them on Continue", async () => {
     const calls: string[] = [], rasters: string[] = [], progress: RunProgress[] = [];
     const f = await openRun({ onCall: key => calls.push(key) });

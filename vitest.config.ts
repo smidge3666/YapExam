@@ -11,7 +11,7 @@ export default defineConfig({
   },
   test: {
     environment: "node",
-    include: ["src/**/*.test.ts", "src/**/*.test.tsx"],
+    include: ["src/**/*.test.ts", "src/**/*.test.tsx", "scripts/*.test.mjs"],
     /**
      * Removes each test's temp directories whether it passed, failed or threw.
      * Before this, ~200 `/tmp/spm-*` directories and 40+ MB were left behind by

@@ -140,6 +140,26 @@ const image = {
 };
 
 describe("the real pi-ai call seam against 127.0.0.1", () => {
+  it("sends failed-page repair with distinct target/context labels, including a locally blank neighbor", async () => {
+    const endpoint = await startFakeEndpoint(() => ({ status: 200, text: goodReply }));
+    targets.push(endpoint);
+    const caller = createPageModelCaller(async () => "sk-synthetic-dummy-key");
+    const contextImage = { ...image, bytes: new Uint8Array([1,2,3]) };
+    const result = await caller.call(targetFor(endpoint.baseUrl), {
+      promptText: "synthetic prompt", image, slot: "scheme", pageNumber: 2,
+      failedPageRepair: { neighbors: [{ pageNumber:1,image:contextImage },{ pageNumber:3,image:null }] },
+      signal: AbortSignal.timeout(5000), timeoutMs: 60000, slowWarnMs: 40000,
+    });
+    expect(result.stopReason).toBe("stop");
+    const messages = endpoint.requests[0]!.body.messages as { content: { type: string; text?: string; image_url?: { url:string } }[] }[];
+    const parts = messages.at(-1)!.content;
+    expect(JSON.parse(parts[0]!.text!)).toMatchObject({ mode:"failed_page_repair",slot:"scheme",targetPageNumber:2,contextPageNumbers:[1,3] });
+    expect(parts.slice(1).map(p=>p.type === "text" ? JSON.parse(p.text!) : p.image_url!.url)).toEqual([
+      {role:"extraction_target",slot:"scheme",pageNumber:2}, `data:image/png;base64,${Buffer.from(image.bytes).toString("base64")}`,
+      {role:"context_only",slot:"scheme",pageNumber:1}, "data:image/png;base64,AQID",
+      {role:"context_only",slot:"scheme",pageNumber:3,blank:true},
+    ]);
+  });
   it("sends the key in an Authorization header and the image as an image part", async () => {
     const endpoint = await startFakeEndpoint(() => ({ status: 200, text: goodReply }));
     targets.push(endpoint);

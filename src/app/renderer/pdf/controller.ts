@@ -104,6 +104,7 @@ interface PageRecord {
 interface RenderJob {
   readonly pageNumber: number;
   readonly priority: number;
+  readonly visible: boolean;
   readonly generation: number;
 }
 
@@ -650,10 +651,16 @@ export class PdfViewerController {
       this.#queue.push({
         pageNumber: record.pageNumber,
         priority: Math.abs(middle - center),
+        visible: this.#visible(record),
         generation: this.#generation,
       });
     }
-    this.#queue.sort((a, b) => a.priority - b.priority);
+    this.#queue.sort((a, b) => Number(b.visible) - Number(a.visible) || a.priority - b.priority);
+  }
+
+  #visible(record: PageRecord): boolean {
+    const top = this.#scroll.scrollTop;
+    return record.wrapper.offsetTop < top + this.#scroll.clientHeight && record.wrapper.offsetTop + record.wrapper.offsetHeight > top;
   }
 
   #schedule(): void {
@@ -669,7 +676,10 @@ export class PdfViewerController {
     if (this.#disposed) return;
     while (this.#running.size < C.renderConcurrency && this.#queue.length > 0) {
       // A canceled render still owns its page until its task settles. Leave its replacement queued.
-      const next = this.#queue.findIndex((job) => !this.#running.has(job.pageNumber));
+      // Do not compete with a visible unpainted page just to decode the prefetch margin.
+      // Once visible work settles, the normal two-slot prefetch resumes.
+      const visiblePending = [...this.#pages.values()].some(record => record.active && !record.error && record.renderedGeneration !== this.#generation && this.#visible(record));
+      const next = this.#queue.findIndex((job) => !this.#running.has(job.pageNumber) && (!visiblePending || job.visible));
       if (next < 0) break;
       const job = this.#queue.splice(next, 1)[0]!;
       const record = this.#pages.get(job.pageNumber);
@@ -742,6 +752,7 @@ export class PdfViewerController {
       const attempts = (record.error?.attempts ?? 0) + 1;
       this.#pageErrors += 1;
       record.error = { kind: "page_render_failure", message: messageOf(error), attempts };
+      record.canvasHost.dataset.renderError = "true";
       this.#callbacks.onError("page_render_failure", messageOf(error), record.pageNumber);
     } finally {
       if (pending && record.pendingCanvas === pending) {
@@ -771,6 +782,7 @@ export class PdfViewerController {
     if (!record?.error) return;
     if (record.error.attempts >= C.retryCap) return;
     record.error = null;
+    delete record.canvasHost.dataset.renderError;
     record.active = true;
     this.#refreshPriorities();
     this.#schedule();

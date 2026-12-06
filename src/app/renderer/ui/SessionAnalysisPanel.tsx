@@ -16,7 +16,7 @@
  *    selection that is currently typed — never the whole paper.
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { SessionSummary, PdfSlot } from "@shared/types.js";
 import type { PairingStatus } from "@shared/pairing.js";
 import { APP_STRINGS, currentAppLanguage } from "../i18n.js";
@@ -75,7 +75,11 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
   });
   const [rangeError, setRangeError] = useState<string | null>(null);
   const [savingRange, setSavingRange] = useState(false);
+  const [scopeOpen, setScopeOpen] = useState(false);
   const [confirming, setConfirming] = useState<string | null>(null);
+  const retryLock = useRef(false);
+  const [retrying, setRetrying] = useState(false);
+  const [stoppingRetry, setStoppingRetry] = useState(false);
 
   // A saved selection from main is authoritative: when the session summary changes (a slot
   // replaced, a selection saved elsewhere), the draft follows it rather than drifting from it.
@@ -87,7 +91,7 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
   const hasRun = !!analysis.state?.runId;
   const progress = analysis.progress;
   const presented = presentStatus({
-    status,
+    status: retrying ? (stoppingRetry ? "stopping" : "running") : status,
     pagesFailed: progress?.pagesFailed ?? analysis.state?.pagesFailed ?? 0,
     pagesDone: progress?.pagesDone ?? analysis.state?.pagesDone ?? 0,
     strings: t,
@@ -96,10 +100,11 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
   const hasQuestion = session.questionPdf !== null;
   const hasScheme = session.schemePdf !== null;
   const missingPdf = !hasQuestion || !hasScheme;
-  const running = status === "running" || status === "stopping" || progress?.status === "running" || progress?.status === "stopping";
+  const running = retrying || status === "running" || status === "stopping" || progress?.status === "running" || progress?.status === "stopping";
 
   const questionRange = draftToSpec(draft.question);
   const schemeRange = draftToSpec(draft.scheme);
+  const scopeDirty = questionRange !== ranges.question || schemeRange !== ranges.scheme;
   const estimateKey = JSON.stringify([
     session.subjectId, session.id, session.questionPdf?.sha256, session.schemePdf?.sha256, questionRange, schemeRange,
   ]);
@@ -109,16 +114,17 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
   useEffect(() => setConfirming(null), [estimateKey, analysis.state?.runId]);
 
   /** Everything that stops a start, in the same order main uses (contract §16g, §10.1). */
-  const disabledReason = useMemo(() => {
+  const admissionReason = useMemo(() => {
     if (running) return t["analysis.disabled.running"];
     if (props.removingSlot) return t["session.slot.removing"];
     if (props.blockReason) return props.blockReason;
     if (!props.hasProvider) return t["analysis.disabled.noProvider"];
     if (missingPdf) return t["analysis.disabled.missingPdf"](!hasQuestion ? t["session.slot.question"] : t["session.slot.scheme"]);
     if (!props.modelLabel) return t["analysis.disabled.noVisionModel"];
-    if (!estimate || savingRange) return t[estimateError ? "analysis.disabled.estimateUnavailable" : "analysis.disabled.estimatePending"];
     return null;
-  }, [running, props.removingSlot, props.blockReason, props.hasProvider, missingPdf, hasQuestion, props.modelLabel, estimate, estimateError, savingRange, t]);
+  }, [running, props.removingSlot, props.blockReason, props.hasProvider, missingPdf, hasQuestion, props.modelLabel, t]);
+  const retryReason = admissionReason ?? (savingRange || scopeOpen || scopeDirty ? t["analysis.disabled.estimatePending"] : null);
+  const disabledReason = retryReason ?? (!estimate ? t[estimateError ? "analysis.disabled.estimateUnavailable" : "analysis.disabled.estimatePending"] : null);
 
   // --- slot mutation -------------------------------------------------------
   const chooseSlot = useCallback(
@@ -149,6 +155,7 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
   const saveRanges = useCallback(async () => {
     setSavingRange(true);
     setRangeError(null);
+    try {
     const result = await window.harness["session:setPageRanges"]({
       subjectId: session.subjectId,
       sessionId: session.id,
@@ -161,9 +168,17 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
     } else {
       await analysis.refresh();
       await props.onSessionChanged();
+      setScopeOpen(false);
     }
-    setSavingRange(false);
+    } catch (error) { setRangeError(error instanceof Error ? error.message : String(error)); }
+    finally { setSavingRange(false); }
   }, [session.subjectId, session.id, draft, props, analysis]);
+
+  const cancelScope = () => {
+    if (savingRange) return;
+    setDraft({ question: specToDraft(ranges.question), scheme: specToDraft(ranges.scheme) });
+    setRangeError(null); setScopeOpen(false);
+  };
 
   // The estimate follows the typed selection, so what the dialog shows is what would run. Debounced
   // because this reads and measures pages.
@@ -204,53 +219,67 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
   }, [session.subjectId, session.id, questionRange, schemeRange, disabledReason, estimate, analysis, props]);
 
   const stop = useCallback(async () => {
+    if (retryLock.current) setStoppingRetry(true);
     const result = await window.harness["analysis:stop"]({ subjectId: session.subjectId, sessionId: session.id });
-    if (!result.ok) props.onError(result.error.message);
+    if (!result.ok) { setStoppingRetry(false); if (analysis.isActive()) props.onError(result.error.message); }
     await analysis.refresh();
   }, [session.subjectId, session.id, analysis, props]);
 
   /**
    * Retry the run's failed pages.
    *
-   * Each retry is an **explicit repair of one page** (`analysis:retryPage` takes a page key), never
-   * an automatic re-run, and main confines it to the current run's files and selection, so a retry
-   * cannot mix two documents. The list of failed page keys comes from the same durable state read
-   * the screen already holds, so it can never name a page from a superseded run.
+   * One explicit main-owned batch. The run ID binds the click to the current evidence;
+   * main derives the failed targets and owns the stop/departure latch for the whole batch.
    */
   const retryFailed = useCallback(async () => {
-    const failed = analysis.state?.failedPages ?? [];
-    if (failed.length === 0) return;
-    for (const page of failed) {
-      // A Close may finish the active retry; it must not launch the rest of this batch.
-      if (!analysis.isActive()) break;
-      const result = await window.harness["analysis:retryPage"]({
+    const runId = analysis.state?.runId;
+    if (retryLock.current || retryReason !== null || !runId || !analysis.state?.failedPages.length || !analysis.isActive()) return;
+    retryLock.current = true;
+    setRetrying(true);
+    setStoppingRetry(false);
+    try {
+      const result = await window.harness["analysis:retryFailed"]({
         subjectId: session.subjectId,
         sessionId: session.id,
-        pageKey: page.pageKey,
+        runId,
       });
-      if (!result.ok) {
-        props.onError(result.error.message);
-        break;
-      }
+      if (!result.ok && analysis.isActive()) props.onError(result.error.message);
+      await analysis.refresh();
+    } catch (error) {
+      if (analysis.isActive()) props.onError(error instanceof Error ? error.message : String(error));
+    } finally {
+      retryLock.current = false;
+      setRetrying(false);
+      setStoppingRetry(false);
     }
-    await analysis.refresh();
-  }, [analysis, session.subjectId, session.id, props]);
+  }, [analysis, retryReason, session.subjectId, session.id, props]);
 
   // The button per state (contract §10.1). Only one primary action is present at a time, so a
   // user cannot start a second run by pressing the wrong control.
-  const canResume = status === "stopped" && questionRange === ranges.question && schemeRange === ranges.scheme;
+  const failedCount = analysis.state?.failedPages.length ?? 0;
+  const unprocessed = (analysis.state?.pagesDone ?? 0) < (analysis.state?.pagesTotal ?? 0);
+  const recoverable = !scopeDirty && (status === "stopped" || status === "complete_with_failures");
+  const canRetry = recoverable && failedCount > 0;
+  const canResume = recoverable && (unprocessed || (status === "stopped" && !canRetry));
+  const retryButton = (primary: boolean) => <button type="button" className={`${primary ? "primary-button" : "secondary-button"} analysis-retry-failed`} onClick={() => void retryFailed()} disabled={retryReason !== null} title={retryReason ?? undefined}>{t["analysis.retryFailed"](failedCount)}</button>;
+  const stopping = status === "stopping" || progress?.status === "stopping" || stoppingRetry;
   const actions = running ? (
-    <button type="button" className="secondary-button" onClick={() => void stop()} disabled={status === "stopping"}>
-      {status === "stopping" ? t["analysis.stopping"] : t["analysis.stop"]}
+    <button type="button" className="secondary-button" onClick={() => void stop()} disabled={stopping}>
+      {stopping ? t["analysis.stopping"] : t["analysis.stop"]}
     </button>
   ) : canResume ? (
     // Resume continues the SAME run and does not re-confirm: it is the same purchase, continuing.
     <><button type="button" className="primary-button" onClick={() => void start()} disabled={disabledReason !== null} title={disabledReason ?? undefined}>
       {t["analysis.resume"]}
     </button>
+    {canRetry && retryButton(false)}
     <button type="button" className="secondary-button" onClick={() => setConfirming(estimateKey)} disabled={disabledReason !== null} title={disabledReason ?? undefined}>
       {t["analysis.rerun"]}
     </button></>
+  ) : canRetry ? (
+    <>{retryButton(true)}
+    <p className="field-note analysis-retry-note">{t["analysis.retryNote"]}</p>
+    <button type="button" className="secondary-button" onClick={() => setConfirming(estimateKey)} disabled={disabledReason !== null} title={disabledReason ?? undefined}>{t["analysis.rerun"]}</button></>
   ) : hasRun ? (
     <button type="button" className="primary-button" onClick={() => setConfirming(estimateKey)} disabled={disabledReason !== null} title={disabledReason ?? undefined}>
       {t["analysis.rerun"]}
@@ -300,12 +329,6 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
           {t["analysis.remainingTime"](formatDuration(progress.eta.remainingMs), progress.eta.basis === "sample")}
         </p>}
 
-        {status === "complete_with_failures" && !running ? (
-          <button type="button" className="secondary-button" onClick={() => void retryFailed()}>
-            {t["analysis.retryFailed"](progress?.pagesFailed ?? analysis.state?.pagesFailed ?? 0)}
-          </button>
-        ) : null}
-
         {/* Slots: each one is independent. Removing warns that analysis will need re-running, with
             no extra confirmation step (owner §33.4 keeps confirmation for spending, not for scope). */}
         <div className="analysis-slots">
@@ -335,15 +358,28 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
           />
         </div>
 
-        {/* Per-slot page ranges. Empty means All, which is the default and a real selection. */}
-        <fieldset className="analysis-ranges" disabled={props.removingSlot !== null}>
-          <legend className="section-label">{t["session.pages.label"](t["session.slot.question"])} / {t["session.slot.scheme"]}</legend>
+        <button type="button" className="secondary-button analysis-scope-button" disabled={running || missingPdf || props.removingSlot !== null} onClick={() => { setConfirming(null); setScopeOpen(true); }}>
+          {t["session.pages.scope"]}
+        </button>
+        {estimateError ? <div className="inline-error">{estimateError}</div> : null}
+
+        <div className="analysis-actions">
+          {actions}
+          {(canRetry && !canResume && !running ? retryReason : disabledReason) ? <p className="field-note analysis-disabled-reason" role="note">{canRetry && !canResume && !running ? retryReason : disabledReason}</p> : null}
+        </div>
+      </div>
+    </section>
+
+    {scopeOpen && <div className="modal-backdrop" role="presentation" onClick={event => { if (event.target === event.currentTarget) cancelScope(); }}>
+      <div className="modal small-modal" role="dialog" aria-modal="true" aria-label={t["session.pages.scope"]} onKeyDown={event => { if (event.key === "Escape") cancelScope(); }}>
+        <div className="modal-header"><h2>{t["session.pages.scope"]}</h2><button type="button" className="close-button" aria-label={t["session.pages.cancel"]} disabled={savingRange} onClick={cancelScope}>×</button></div>
+        <fieldset className="analysis-ranges" disabled={savingRange || running || props.removingSlot !== null}>
           <label className="field">
             <span>{t["session.pages.label"](t["session.slot.question"])}</span>
             <input
               value={draft.question}
               onChange={(event) => setDraft((current) => ({ ...current, question: event.target.value }))}
-              placeholder="5-12, 14"
+              placeholder="5-12, 14" autoFocus
               aria-label={t["session.pages.label"](t["session.slot.question"])}
               aria-invalid={rangeError !== null}
             />
@@ -360,37 +396,13 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
           </label>
           <p className="field-note">{t["session.pages.hint"]}</p>
           {rangeError ? <div className="inline-error" role="alert">{t["session.pages.invalid"](rangeError)}</div> : null}
-          <button type="button" className="secondary-button" onClick={() => void saveRanges()} disabled={savingRange}>
-            {t["session.pages.save"]}
-          </button>
         </fieldset>
-
-        {/* The estimate is always a label of what would run, and always says it is an estimate. */}
-        {estimate ? <div className="analysis-estimate">
-          <div className="section-label">{t["analysis.estimate.title"]}</div>
-          <ul>
-            <li>{t["session.slot.question"]}: {t["analysis.estimate.pages"](estimate.question.pagesSelected, estimate.question.pagesTotal)}
-              </li>
-            <li>{t["session.slot.scheme"]}: {t["analysis.estimate.pages"](estimate.scheme.pagesSelected, estimate.scheme.pagesTotal)}
-              </li>
-            <li>{t["analysis.estimate.modelCalls"](estimate.modelCalls)}</li>
-            {estimate.timeMs ? <li>{t["analysis.estimate.time"](formatDuration(estimate.timeMs.p50), formatDuration(estimate.timeMs.p95))}</li> : null}
-            {estimate.tokens ? <li>{t["analysis.estimate.tokens"](estimate.tokens.input, estimate.tokens.output)}</li> : null}
-            {/* Cost is a required line (owner §15b.4) and is unknown until an endpoint reports it. */}
-            <li className="analysis-cost">
-              {estimate.cost === null ? t["analysis.estimate.costUnknown"] : t["analysis.estimate.cost"](String(estimate.cost))}
-            </li>
-            <li className="field-note">{t["analysis.unreliableEstimates"]}</li>
-          </ul>
-        </div> : null}
-        {estimateError ? <div className="inline-error">{estimateError}</div> : null}
-
-        <div className="analysis-actions">
-          {actions}
-          {disabledReason ? <p className="field-note analysis-disabled-reason" role="note">{disabledReason}</p> : null}
+        <div className="modal-actions">
+          <button type="button" className="secondary-button" onClick={cancelScope} disabled={savingRange}>{t["session.pages.cancel"]}</button>
+          <button type="button" className="primary-button" onClick={() => void saveRanges()} disabled={savingRange || running || !scopeDirty}>{t["session.pages.save"]}</button>
         </div>
       </div>
-    </section>
+    </div>}
 
     {confirming === estimateKey && estimate && disabledReason === null ? (
       <ConfirmDialog
@@ -463,7 +475,7 @@ function ConfirmDialog(props: {
   return <div className="modal-backdrop" role="presentation" onClick={(event) => { if (event.target === event.currentTarget) props.onNotNow(); }}>
     <div className="modal small-modal" role="dialog" aria-modal="true" aria-label={props.title}>
       <div className="modal-header">
-        <div><div className="section-label">{t["analysis.estimate.title"]}</div><h2>{props.title}</h2></div>
+        <h2>{props.title}</h2>
         <button type="button" className="close-button" onClick={props.onNotNow} aria-label={props.notNowLabel}>×</button>
       </div>
       <p className="modal-body">{props.body}</p>
@@ -473,7 +485,9 @@ function ConfirmDialog(props: {
         <li>{t["session.slot.scheme"]}: {t["analysis.estimate.pages"](props.estimate.scheme.pagesSelected, props.estimate.scheme.pagesTotal)}</li>
         <li>{t["analysis.estimate.modelCalls"](props.estimate.modelCalls)}</li>
         {props.estimate.timeMs ? <li>{t["analysis.estimate.time"](formatDuration(props.estimate.timeMs.p50), formatDuration(props.estimate.timeMs.p95))}</li> : null}
+        {props.estimate.tokens ? <li>{t["analysis.estimate.tokens"](props.estimate.tokens.input, props.estimate.tokens.output)}</li> : null}
         <li className="analysis-cost">{props.estimate.cost === null ? t["analysis.estimate.costUnknown"] : t["analysis.estimate.cost"](String(props.estimate.cost))}</li>
+        <li className="field-note">{t["analysis.unreliableEstimates"]}</li>
       </ul>
       <p className="field-note">{props.model}</p>
       <div className="modal-actions">

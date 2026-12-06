@@ -12,16 +12,15 @@ const renderControls = (state: ChatGPTPlanStatus["state"], busy: "connect" | "ca
   renderToStaticMarkup(createElement(ChatGPTPlanControls, { language, status: { providerId: state === "disconnected" ? null : provider.id, state }, busy, providers: [provider], error: "", onAction: vi.fn() }));
 
 describe("ChatGPT plan settings", () => {
-  it("shows disclosure and explicit connect; no API fields or automatic selection", () => {
+  it("shows concise disclosure and explicit sign in, no enable switch or API fields", () => {
     const html = renderControls("disconnected");
-    expect(html).toContain("Continue with ChatGPT");
-    expect(html).toContain("Normalize sends answer text");
-    expect(html).toContain("required diagrams");
-    expect(html).toContain("Formatter, Vision or Grader");
-    expect(html).toContain("Image support is unknown");
-    expect(html).toContain("Diagram-backed grading is blocked");
-    expect(html).toContain("temperature and maximum output tokens");
-    expect(html).not.toContain("Formatter only");
+    expect(html).toContain("Not connected");
+    expect(html).toContain("Sign in with ChatGPT");
+    expect(html).toContain("answer text, page images and rubrics");
+    expect(html).toContain("plan allowance");
+    expect(html).not.toContain('role="switch"');
+    expect(html).not.toContain("Vision and scheme repair may fail");
+    expect(html).not.toContain("Diagram-backed grading is blocked");
     expect(html).not.toContain("API key");
     expect(html).not.toContain("Refresh models");
     expect(html).not.toContain("Friendly name");
@@ -31,21 +30,23 @@ describe("ChatGPT plan settings", () => {
   it("makes cancellation available during login, including after reopening Settings", () => {
     for (const html of [renderControls("disconnected", "connect"), renderControls("connecting")]) {
       expect(html).toContain('class="secondary-button">Cancel</button>');
-      expect(html).not.toContain("Continue with ChatGPT");
+      expect(html).not.toContain("Sign in with ChatGPT");
+      expect(html).not.toContain('role="switch"');
     }
     expect(renderControls("connecting", "cancel")).toContain('disabled="">Cancel</button>');
   });
 
   it("lists only safe model data and explicit actions when connected", () => {
     const html = renderControls("connected");
-    for (const text of ["Reconnect", "Disconnect", "Refresh models", "Manage usage", "Friendly name", "exact-slug", "saved exam work"]) expect(html).toContain(text);
+    for (const value of ["Reconnect", "Refresh models", "Friendly name", "exact-slug", "saved exam work", "Disconnect"]) expect(html).toContain(value);
+    expect(html).not.toContain('role="switch"');
+    expect(html).not.toContain("Sign in with ChatGPT");
+    expect(html).not.toContain("Manage usage");
     expect(html).not.toContain("<input");
     expect(renderControls("reconnect-required")).not.toContain("Friendly name");
     const malay = renderControls("disconnected", null, "ms");
-    expect(malay).toContain("Teruskan dengan ChatGPT");
-    expect(malay).toContain("Pengemas, Visi atau Pemarkah");
-    expect(malay).toContain("Sokongan imej belum diketahui");
-    expect(malay).toContain("Pemarkahan yang memerlukan rajah disekat");
+    expect(malay).toContain("Log masuk dengan ChatGPT");
+    expect(malay).not.toContain('role="switch"');
     expect(renderControls("reconnect-required", null, "ms")).toContain("Perlu sambung semula");
   });
 
@@ -58,16 +59,16 @@ describe("ChatGPT plan settings", () => {
 
   it("offers connected plan models for all three roles, with role-specific capability warnings", () => {
     const connected = render([provider, legacy]);
-    expect(connected.match(/value="plan-old:exact-slug"/g)).toHaveLength(3);
-    expect(connected).toContain('value="plan-old:exact-slug" selected="">ChatGPT / Friendly name</option>');
-    expect(connected).toContain('value="plan-old:exact-slug" selected="">ChatGPT / Friendly name (image support unknown)</option>');
-    expect(connected).toContain('value="plan-old:exact-slug" selected="">ChatGPT / Friendly name (text-only grading)</option>');
+    expect(connected.match(/role="option"[^>]+data-value="plan-old:exact-slug"/g)).toHaveLength(3);
+    expect(connected).toContain('data-value="plan-old:exact-slug" aria-selected="true">ChatGPT / Friendly name</button>');
+    expect(connected).toContain('data-value="plan-old:exact-slug" aria-selected="true">ChatGPT / Friendly name (image support unknown)</button>');
+    expect(connected).toContain('data-value="plan-old:exact-slug" aria-selected="true">ChatGPT / Friendly name (text-only grading)</button>');
     expect(connected).toContain("Vision and scheme repair may fail");
     expect(connected).toContain("Diagram-backed grading is blocked");
-    expect(connected.match(/value="api:manual"/g)).toHaveLength(3);
+    expect(connected.match(/role="option"[^>]+data-value="api:manual"/g)).toHaveLength(3);
     const empty = render([provider, legacy], {});
-    expect(empty.match(/value="" selected="">Unassigned/g)).toHaveLength(3);
-    expect(empty).not.toMatch(/value="plan-old:exact-slug" selected/);
+    expect(empty.match(/data-value="" aria-selected="true">Unassigned/g)).toHaveLength(3);
+    expect(empty).not.toMatch(/data-value="plan-old:exact-slug" aria-selected="true"/);
   });
 
   it("keeps stale or disconnected saved model references visibly unavailable for all roles", () => {
@@ -77,7 +78,7 @@ describe("ChatGPT plan settings", () => {
       [render([provider, legacy], routing("removed-slug")), "Unavailable — model no longer in catalog"],
       [render([{ ...provider, models: [] }, legacy]), "Unavailable — model no longer in catalog"],
     ] as const) {
-      expect(html.match(/<option value="plan-old:[^"]+" disabled="" selected="">[^<]+Unavailable/g)).toHaveLength(3);
+      expect(html.match(/role="option"[^>]+data-value="plan-old:[^"]+" aria-selected="true" disabled="">[^<]+Unavailable/g)).toHaveLength(3);
       expect(html).toContain(reason);
       expect(html).not.toContain("Vision and scheme repair may fail");
     }
@@ -89,6 +90,17 @@ describe("ChatGPT plan settings", () => {
     expect(textOnly).toContain("This model reports no image support");
     expect(textOnly).not.toContain("image support unknown");
     expect(textOnly).toContain("Diagram-backed grading is blocked");
+  });
+
+  it("uses enriched image and thinking metadata without granting diagram grading", () => {
+    const exact: DiscoveredModel = { ...model, inputModalities: ["text", "image"], thinkingLevels: ["low", "high"], metadataSource: "pi" };
+    const html = render([{ ...provider, models: [exact] }, legacy]);
+    expect(html).not.toContain("image support unknown");
+    expect(html).toContain("Diagram-backed grading is blocked");
+    expect(html).toContain("Unsupported thinking level");
+    expect(html).toMatch(/<option value="max" disabled="">max<\/option>/);
+    expect(html).toMatch(/<option value="high">high<\/option>/);
+    expect(html).toContain("api:manual");
   });
 
   it("includes available subject-curated plan selections with role warnings", () => {

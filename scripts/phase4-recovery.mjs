@@ -7,7 +7,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { eventually } from "./test-electron.mjs";
 
 const answerRows = `SELECT r.content FROM document_revisions r JOIN documents d ON d.id = r.document_id
-  WHERE d.kind = '"spm.voice.answer"' ORDER BY r.seq DESC`;
+  WHERE d.kind = 'spm.voice.answer' ORDER BY r.seq DESC`;
 
 function readDb(dir, read) {
   const db = new DatabaseSync(join(dir, "analysis-v5.sqlite"), { readOnly: true });

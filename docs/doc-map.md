@@ -17,7 +17,8 @@ Completion is not a claim that every historical acceptance target passed.
 | [Master spec](../master-spec.md) | Primary product and architecture contract; §23 records base completion and limits |
 | [Architecture](architecture.md) | Guide to the current desktop application |
 | [ChatGPT plan provider](chatgpt-plan-provider.md) | Local OAuth, provider compatibility and Steps 2–3 role dispatch; offline verification, live use not verified |
-| [Pi provider authentication plan](pi-provider-auth-plan.md) | Proposal: reuse Pi 1.8 native login and transports; inventory of all 43 factories, OAuth vs key/cloud setup, and compatibility exceptions. Not implemented. |
+| [Pi upgrade, model picker and ChatGPT Vision plan](pi-upgrade-chatgpt-vision-plan.md) | v5.65 implementation and verification record: 1.8.0 runtime, SQLite rehearsal, Vision stream repair and Pi catalog alongside custom providers; release gates recorded separately |
+| [Pi provider authentication plan](pi-provider-auth-plan.md) | Approved; first slice implemented: 43-factory inventory, protected native store, explicit OpenRouter key and Formatter only. Remaining OAuth, key/cloud and image/grade routes blocked pending validation. |
 | [Manual answer-scheme repair plan](manual-scheme-repair-plan.md) | First-release implementation and acceptance: question menu, continuous selection, editable preview and reversible correction |
 | [Question-paper mark fallback plan](question-mark-fallback-plan.md) | Approved implementation and acceptance: recover missing maxima and enforce printed Roman-part allocations within one answer box |
 | [Schema editor](schema-editor-plan.md) | Implemented settings and source-preserving notebook editor; acceptance record |
