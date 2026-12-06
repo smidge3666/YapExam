@@ -110,9 +110,37 @@ await withTestElectron("yapexam-viewer-offline-", async (profile, launch) => {
       assert.equal(await evaluate("document.querySelectorAll('.pdf-loading-document').length"), 0, "loading status clears after open");
       assert.equal(await evaluate("document.querySelectorAll('.pdf-error-summary').length"), 0, "no page render errors");
     }
+    if (!baseline) {
+      await eventually(() => evaluate("document.querySelectorAll('.page-map-slot').length === 2 && document.querySelectorAll('.page-map-cell').length === 48"), "physical page map for both PDFs");
+      assert.equal(await evaluate("document.querySelectorAll('.page-map-cell[data-status=pending]').length"), 48, "unanalysed pages must not be falsely marked scanned");
+      await evaluate("document.querySelector('.pdf-display-filter input[type=checkbox]').click()");
+      await eventually(() => evaluate("Array.from(document.querySelectorAll('.pdf-viewer canvas')).length > 0 && Array.from(document.querySelectorAll('.pdf-viewer canvas')).every(c => getComputedStyle(c).filter.includes('invert(1)'))"), "inversion in both visible paper viewers");
+      assert.ok((await sample(".scheme-pane",20)).ink > 10, "display filter must not modify canvas pixels");
+      await evaluate("document.querySelector('.paper-controls-toggle').click()");
+      assert.equal(await evaluate("document.querySelector('.session-side-panel').hidden && getComputedStyle(document.querySelector('.session-side-panel')).display === 'none'"), true);
+      await evaluate("document.querySelector('.paper-controls-toggle').click()");
+      assert.equal(await evaluate("document.querySelector('.pdf-display-filter input[type=checkbox]').checked"), true, "filter survives rail collapse");
+      await evaluate("document.querySelector('.pdf-display-filter input[type=checkbox]').click()");
+      await evaluate("document.querySelector('.page-map-slot .page-map-cell[data-page=\"2\"]')?.click()");
+      await eventually(() => evaluate("document.querySelector('.question-pane .pdf-page-indicator')?.textContent.includes('2')"), "page-map navigation");
+      console.log("PASS page map, raw-pixel-safe inversion and right rail collapse");
+    }
     console.log("N9 page counts and sampled scroll access:", await count(".question-pane"), await count(".scheme-pane"));
     const digital = await open("Digital control", ".question-pane", 40, () => evaluate(openSessionByName("Digital control")));
     assert.ok(digital.ink > 10, "digital control rendered no content");
+    if (!baseline) {
+      await evaluate("document.querySelector('.page-bar-actions button.secondary-button').click()");
+      await eventually(() => evaluate("!document.querySelector('.question-paper-page')"), "close digital session");
+      await evaluate("document.querySelector('button[title=Settings]').click()");
+      await eventually(() => evaluate("!!document.querySelector('.settings-window[role=dialog] .page-map-settings')"), "floating settings and page map colors");
+      assert.equal(await evaluate("document.querySelector('.settings-nav').getAttribute('aria-orientation') === 'vertical' && document.querySelector('.app-shell').inert"), true);
+      await evaluate("[...document.querySelectorAll('.settings-nav button')].find(b=>b.textContent==='Agents').click()");
+      await eventually(() => evaluate("document.querySelectorAll('.schema-list-item').length === 3"), "agent filename list");
+      assert.equal(await evaluate("Array.from(document.querySelectorAll('.schema-list-item')).every(b=>b.textContent.trim().endsWith('.md') && !b.querySelector('small'))"), true);
+      await evaluate("document.querySelector('button[title=\"Close settings\"]').click()");
+      await eventually(() => evaluate("!document.querySelector('.settings-window') && !document.querySelector('.app-shell').inert"), "close settings without blocking shell");
+      console.log("PASS floating settings, color preferences and filename-only agents");
+    }
     const probe = await evaluate("window.viewerProbe");
     assert.ok(probe.maxCanvases <= 8 && probe.maxPixels <= 32_000_000, "viewer canvas budget exceeded");
     assert.equal(probe.stalePaints, 0);

@@ -1,0 +1,20 @@
+/* Filter only the painted canvas. Selection regions and grade overlays are siblings;
+ * the raw bitmap readers and PDF.js render context never consume this CSS value. */
+.pdf-viewer .pdf-page-inner > canvas { filter: var(--pdf-display-filter, none); }
+
+.pdf-display-filter {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: 12px;
+  color: var(--text);
+}
+.pdf-display-filter legend { padding: 0; margin-bottom: 8px; font-weight: 600; }
+.pdf-display-filter-invert, .pdf-display-filter-saturation > span { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.pdf-display-filter-saturation { display: grid; gap: 4px; }
+.pdf-display-filter-value { color: var(--muted); font-variant-numeric: tabular-nums; }
+.pdf-display-filter input { margin: 0; accent-color: var(--accent); }
+.pdf-display-filter input[type="range"] { width: 100%; min-width: 0; }

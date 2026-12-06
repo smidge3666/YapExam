@@ -213,16 +213,29 @@ function omitKey(h: Header, path: SchemaPath): Edit {
  * unrelated YAML. A blank ID is an interim draft value; Save validates it.
  */
 export function editSchemaSections(text: string, action: "add" | "remove", index?: number): string {
+  return editSchemaSequence(text, ["sections"], { id: "" }, action, index);
+}
+
+/** A new exemption is intentionally incomplete until the owner supplies terms. */
+export function editSchemaExemptions(text: string, action: "add" | "remove", index?: number): string {
   const h = header(text);
-  const entry = { id: "" };
+  if (!h || !record(h.root.language) || !record(h.root.language.by_medium)) return fail();
+  const medium = Object.keys(h.root.language.by_medium)[0];
+  const policy = medium && h.root.language.by_medium[medium];
+  if (!medium || !record(policy) || typeof policy.normalize_to !== "string") return fail();
+  return editSchemaSequence(text, ["language", "exempt_terms"], { for_medium: medium, language: policy.normalize_to, terms: [] }, action, index);
+}
+
+function editSchemaSequence(text: string, path: SchemaPath, entry: RecordValue, action: "add" | "remove", index?: number): string {
+  const h = header(text);
   if (!h) {
-    if (action !== "add") return fail();
+    if (action !== "add" || !samePath(path, ["sections"])) return fail();
     const nl = newline(text);
     return "---" + nl + "sections: " + literal([entry]) + nl + "---" + nl + text;
   }
   fieldsFor(h);
-  const node = h.doc.get("sections", true);
-  const existing = h.root.sections == null ? [] : h.root.sections;
+  const node = h.doc.getIn(path, true);
+  const existing = path.reduce<unknown>((value, key) => record(value) ? value[String(key)] : Array.isArray(value) && typeof key === "number" ? value[key] : undefined, h.root) ?? [];
   if (!Array.isArray(existing)) return fail();
   const desired = [...existing];
   if (action === "add") desired.push(entry);
@@ -232,7 +245,7 @@ export function editSchemaSections(text: string, action: "add" | "remove", index
   }
   let edit: Edit;
   if (node === undefined) {
-    edit = insertKey(h, ["sections"], desired);
+    edit = insertKey(h, path, desired);
   } else if (!isSeq(node)) {
     edit = replaceNode(h, node, desired);
   } else if (node.flow) {
@@ -304,7 +317,7 @@ export function editSchemaSections(text: string, action: "add" | "remove", index
   }
   const source = splice(h.source, edit);
   const expected = h.doc.clone();
-  expected.set("sections", desired);
+  expected.setIn(path, desired);
   const actual = parseDocument(source, { prettyErrors: false });
   if (actual.errors.length || actual.warnings.length || !equal(actual.toJS(), expected.toJS())) return fail();
   return text.slice(0, h.offset) + source + text.slice(h.offset + h.source.length);

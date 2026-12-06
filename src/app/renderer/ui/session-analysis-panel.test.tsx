@@ -7,7 +7,7 @@ import type { AnalysisStateView, SessionAnalysisView } from "./use-session-analy
 
 const pdf = { fileName: "paper.pdf", bytes: 1000, sha256: "a".repeat(64) };
 const session: SessionSummary = { id: "b".repeat(32), subjectId: "a".repeat(32), name: "Paper", createdAt: "", questionPdf: pdf, schemePdf: pdf, pairing: "unknown", pairingNote: null, pageRanges: { question: null, scheme: null } };
-const state: AnalysisStateView = { runId: "run-current", status: "complete_with_failures", pagesDone: 40, pagesTotal: 40, pagesFailed: 2, modelCalls: 44, stale: false, staleReasons: [], promptChanged: false, failedPages: [
+const state: AnalysisStateView = { runId: "run-current", status: "complete_with_failures", pagesDone: 40, pagesTotal: 40, pagesFailed: 2, modelCalls: 44, stale: false, staleReasons: [], promptChanged: false, pageStates: [], pageProgressSeq: 0, activePageKeys: { question: null, scheme: null }, failedPages: [
   { pageKey: "q:04", pageNumber: 4, slot: "question", error: "timeout" },
   { pageKey: "s:06", pageNumber: 6, slot: "scheme", error: "malformed_output" },
 ] };

@@ -13,11 +13,10 @@ export function SidebarToggle({ collapsed, onToggle }: { collapsed: boolean; onT
 }
 
 export function SidebarBrand({ onHome }: { onHome: () => void }) {
-  return <button type="button" className="brand-button" onClick={onHome} title="Home">
+  return <button type="button" className="brand-button" onClick={onHome} title="Home" aria-label="Home">
     <span className="brand-mark" aria-hidden="true">
       <svg viewBox="0 0 40 32" width="34" height="28"><circle cx="23" cy="9.5" r="5.6" fill="none" stroke="currentColor" strokeWidth="1.5" /><rect x="3" y="9" width="28" height="20" rx="6" fill="var(--app-bg)" /><circle cx="9.5" cy="21" r="5.4" fill="currentColor" /></svg>
     </span>
-    <span className="brand-name">YapExam</span>
   </button>;
 }
 

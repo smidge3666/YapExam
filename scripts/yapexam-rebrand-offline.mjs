@@ -85,7 +85,7 @@ await withTestElectron("yapexam-rebrand-", async (overrideDir, launchOverride, s
     const page = await connectTestPage(port, child);
     pages.add(page);
     const poll = (expression, label) => eventually(() => page.evaluate(expression), label, 15000);
-    await poll("document.querySelector('.brand-name')?.textContent === 'YapExam'", "YapExam shell startup");
+    await poll("!!document.querySelector('.brand-button .brand-mark') && !document.querySelector('.brand-name')", "YapExam shell startup");
     return { child, page, poll, port, mode };
   }
   async function invoke(run, name, value) {

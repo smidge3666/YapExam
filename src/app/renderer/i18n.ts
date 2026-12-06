@@ -56,6 +56,9 @@ export interface AppStrings {
   // ── viewer ────────────────────────────────────────────────────────────────
   readonly "viewer.pageOf": (page: number, total: number | null) => string;
   readonly "viewer.zoom": string;
+  readonly "viewer.filter": string;
+  readonly "viewer.invert": string;
+  readonly "viewer.saturation": string;
   readonly "viewer.loadingDocument": string;
   readonly "viewer.loadingPage": string;
   readonly "viewer.retryPage": (page: number) => string;
@@ -198,6 +201,9 @@ const EN: AppStrings = {
 
   "viewer.pageOf": (page, total) => `Page ${page} of ${total ?? "…"}`,
   "viewer.zoom": "Zoom",
+  "viewer.filter": "Filter",
+  "viewer.invert": "Invert",
+  "viewer.saturation": "Saturation",
   "viewer.loadingDocument": "Opening PDF…",
   "viewer.loadingPage": "Loading page…",
   "viewer.retryPage": (page) => `Retry page ${page}`,
@@ -336,6 +342,9 @@ const MS: AppStrings = {
 
   "viewer.pageOf": (page, total) => `Halaman ${page} daripada ${total ?? "…"}`,
   "viewer.zoom": "Zum",
+  "viewer.filter": "Penapis",
+  "viewer.invert": "Songsangkan warna",
+  "viewer.saturation": "Ketepuan",
   "viewer.loadingDocument": "Membuka PDF…",
   "viewer.loadingPage": "Memuatkan halaman…",
   "viewer.retryPage": (page) => `Cuba semula halaman ${page}`,
@@ -945,5 +954,21 @@ export const PI_NATIVE_STRINGS: Readonly<Record<AppLanguage, typeof PI_NATIVE_EN
     models: "Model katalog", empty: "Tiada model dalam katalog sambungan.", userCode: "Kod pengguna", openBrowser: "Buka pelayar",
     choose: "Pilih pilihan", enterCode: "Masukkan respons kebenaran", continue: "Teruskan", error: "Operasi penyedia gagal. Cuba lagi.",
     unavailableConnection: "Tidak tersedia — sambung semula penyedia", unavailableRole: "Tidak tersedia — penyedia atau peranan tidak didayakan",
+  },
+};
+
+const PAGE_MAP_EN = {
+  title: "Page map", colors: "Page status colors", reset: "Reset colors", legend: "Page status legend",
+  unavailable: "Page count unavailable",
+  page: (slot: string, number: number, status: string) => `${slot} page ${number}: ${status}`,
+  states: { committed: "Scanned", failed: "Failed", active: "Scanning", pending: "Pending", unselected: "Unselected" },
+};
+export const PAGE_MAP_STRINGS: Readonly<Record<AppLanguage, typeof PAGE_MAP_EN>> = {
+  en: PAGE_MAP_EN,
+  ms: {
+    title: "Peta halaman", colors: "Warna status halaman", reset: "Tetapkan semula warna", legend: "Petunjuk status halaman",
+    unavailable: "Bilangan halaman tidak tersedia",
+    page: (slot, number, status) => `${slot} halaman ${number}: ${status}`,
+    states: { committed: "Diimbas", failed: "Gagal", active: "Mengimbas", pending: "Menunggu", unselected: "Tidak dipilih" },
   },
 };

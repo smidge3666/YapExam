@@ -9,7 +9,7 @@
  * `session`, `schema`, `notify`.
  */
 
-import type { AnalysisStatus, ActivePageKeys, RemainingPages, AnalysisEta, SettledPage, SlowPageKeys, PageRangeSpec, PaperSlot, PageAnalysis, GradingState, AgentLogRequest, AgentLogPage } from "./analysis.js";
+import type { AnalysisStatus, ActivePageKeys, RemainingPages, AnalysisEta, SettledPage, SlowPageKeys, PageRangeSpec, PaperSlot, PageAnalysis, GradingState, AgentLogRequest, AgentLogPage, PageMapState } from "./analysis.js";
 import type { PairingCoverage, PairingReason, PairingStatus } from "./pairing.js";
 import type * as V from "./voice.js";
 import type {
@@ -192,6 +192,11 @@ export interface IpcContract {
        * channel would be a second place that could disagree about which run is current.
        */
       readonly failedPages: readonly { readonly pageKey: string; readonly pageNumber: number; readonly slot: PaperSlot; readonly error: string | null }[];
+      /** Current selected physical pages and their durable evidence, never count-derived. */
+      readonly pageStates: readonly PageMapState[];
+      /** Sequence and active pages from the same run's last progress publication. */
+      readonly pageProgressSeq: number;
+      readonly activePageKeys: ActivePageKeys;
       /** Staleness as main derives it on this read (§10.2). A renderer must not compute it. */
       readonly stale: boolean;
       readonly staleReasons: readonly string[];

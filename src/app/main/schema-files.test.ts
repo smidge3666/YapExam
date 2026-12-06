@@ -3,7 +3,7 @@ import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { loadSchema, parseSchemaText } from "./analysis/schema-parser.js";
 import { trackTempDir } from "./test-support/temp-dirs.js";
-import { inspectSchemaDraft, editSchemaField, editSchemaBody, editSchemaSections } from "../renderer/ui/schema-draft.js";
+import { inspectSchemaDraft, editSchemaField, editSchemaBody, editSchemaSections, editSchemaExemptions } from "../renderer/ui/schema-draft.js";
 import { appPaths } from "./paths.js";
 import { readSchema, writeSchema } from "./schema-service.js";
 
@@ -147,6 +147,23 @@ describe("source-preserving schema drafts", () => {
     expect(parseSchemaText(more,file.id,"user").language?.byMedium.get("DLP")?.allowed).toEqual(["en","ms","zh"]);
     const term = editSchemaField(more,["language","exempt_terms",0,"terms"],["mitochondria","cell wall"]);
     expect(parseSchemaText(term,file.id,"user").language?.exemptions[0]?.phrases).toEqual([["mitochondria"],["cell","wall"]]);
+  });
+
+  it("adds and removes exempt-term groups without changing existing policies or body", async () => {
+    for (const file of (await bundled()).filter(file => ["spm-science", "spm-sejarah"].includes(file.id))) {
+      const original = parseSchemaText(file.text, file.id, "bundled");
+      const count = original.language!.exemptions.length;
+      const added = editSchemaExemptions(file.text, "add");
+      expect(inspectSchemaDraft(added).mode).toBe("structured");
+      const filled = editSchemaField(added, ["language", "exempt_terms", count, "terms"], ["new example term"]);
+      const changed = parseSchemaText(filled, file.id, "user");
+      expect(changed.language!.exemptions.slice(0, count)).toEqual(original.language!.exemptions);
+      expect(changed.language!.exemptions[count]?.phrases).toEqual([["new", "example", "term"]]);
+      expect(changed.body).toBe(original.body);
+      const removed = parseSchemaText(editSchemaExemptions(filled, "remove", count), file.id, "user");
+      expect(removed.language).toEqual(original.language);
+      expect(removed.sections).toEqual(original.sections);
+    }
   });
 
   it("changes length modes, including omitted, in block and flow sections", () => {

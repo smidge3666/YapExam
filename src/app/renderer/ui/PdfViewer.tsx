@@ -16,6 +16,8 @@ import { allocationLine, reviewCode } from "./mark-display.js";
 import { currentPdfViewerLanguage, PDF_VIEWER_STRINGS } from "./pdf-viewer-strings.js";
 import { useSchemeSelection, type SchemeSelectionProps, schemeStrings } from "./scheme-selection.js";
 import "./pdf-viewer.css";
+import { pdfDisplayFilterCss, usePdfDisplayPreferences } from "./pdf-display-filter.js";
+import "./pdf-display-filter.css";
 
 export interface PdfViewerHandle { scrollToPage(page: number): void; }
 
@@ -59,14 +61,17 @@ interface PdfViewerProps {
   readonly schemeSelection?: SchemeSelectionProps;
   readonly targetPage?: number;
   readonly navigationRevision?: number;
+  /** Physical page count from the loaded document, independent of selected analysis range. */
+  readonly onPageCount?: (count: number) => void;
 }
 
 /** One generic, instance-scoped PDF viewer. Question and scheme never share controller state. */
-export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function PdfViewer({ documentKey, url, label, session, onError, actions, overlay, endActions, schemeSelection, targetPage, navigationRevision }, ref) {
+export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function PdfViewer({ documentKey, url, label, session, onError, actions, overlay, endActions, schemeSelection, targetPage, navigationRevision, onPageCount }, ref) {
   const hostRef = useRef<HTMLDivElement>(null);
   const controllerRef = useRef<PdfViewerController | null>(null);
   const onSelectRef = useRef<ViewerOverlayInput["onSelect"]>(undefined);
   const onSchemeRepairRef = useRef<ViewerOverlayInput["onSchemeRepair"]>(undefined);
+  const onPageCountRef = useRef(onPageCount);
   const [feedback, setFeedback] = useState<FeedbackTarget | null>(null);
   const [pages, setPages] = useState<readonly PageGeometry[]>([]);
   const [scale, setScale] = useState(1);
@@ -77,8 +82,10 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   const [documentFailed, setDocumentFailed] = useState(false);
   const [cancellationCount, setCancellationCount] = useState(0);
   const S = PDF_VIEWER_STRINGS[currentPdfViewerLanguage()];
+  const displayPreferences = usePdfDisplayPreferences();
 
   useImperativeHandle(ref, () => ({ scrollToPage: page => controllerRef.current?.scrollToPage(page) }), []);
+  useLayoutEffect(() => { onPageCountRef.current = onPageCount; }, [onPageCount]);
   useSchemeSelection(hostRef, schemeSelection, pages);
   useLayoutEffect(() => {
     if (targetPage && pages.length) controllerRef.current?.scrollToPage(targetPage);
@@ -91,7 +98,10 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     setDocumentFailed(false);
     setErrors({});
     const controller = new PdfViewerController(host, documentKey, {
-      onPages: setPages,
+      onPages: loadedPages => {
+        setPages(loadedPages);
+        if (loadedPages.length) onPageCountRef.current?.(loadedPages.length);
+      },
       onScale: setScale,
       onCurrentPage: setCurrent,
       onMetrics: setMetrics,
@@ -180,7 +190,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
 
   const controls = <div className="pdf-toolbar"><span className="pdf-page-indicator">{S.pageOf(current, pages.length || null)}</span>{actions}<select value={zoom} onChange={(event) => changeZoom(Number(event.target.value))} aria-label={S.zoom}>{C.zoomSteps.map((step) => <option key={step} value={step}>{Math.round(step * 100)}%</option>)}</select>{metrics && <span className="pdf-debug-metrics" aria-label="PDF viewer metrics">{metrics.liveCanvases} canvases</span>}<span className="pdf-toolbar-spacer" aria-hidden="true" />{endActions}</div>;
 
-  return <div className="pdf-viewer" ref={hostRef} style={{ "--pdf-loading-label": JSON.stringify(S.loadingPage) } as React.CSSProperties}>
+  return <div className="pdf-viewer" ref={hostRef} style={{ "--pdf-loading-label": JSON.stringify(S.loadingPage), "--pdf-display-filter": pdfDisplayFilterCss(displayPreferences) } as React.CSSProperties}>
     {controls}
     {feedback && feedback.unitId === selectedUnitId && createPortal(
       feedback.kind === "grade" ? <GradeReview row={gradeRows?.find(row => row.unitId === feedback.unitId)} revision={feedback.revision} language={currentAppLanguage()} />

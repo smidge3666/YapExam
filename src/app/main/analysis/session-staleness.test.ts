@@ -103,13 +103,15 @@ describe("staleness is computed by the product, not just a helper", () => {
         Object.assign(blank, { runId, pageKey: "q:01", pageNumber: 1, status: "committed", producer: "local_blank", prompt: null,
           modelId: null, providerId: null, renderSettings: null, requestSettings: null, usage: null, latencyMs: null, confidence: null, modelCalls: 0 });
       }, BACKGROUND_CONTEXT);
-      expect(await service.state(SUBJECT, SESSION)).toMatchObject({ status: "complete", stale: false, promptChanged: false });
+      expect(await service.state(SUBJECT, SESSION)).toMatchObject({ status: "complete", stale: false, promptChanged: false,
+        pageStates: [{ pageKey: "q:01", status: "committed" }, { pageKey: "q:02", status: "pending" }] });
       expect(current).not.toHaveBeenCalled();
       await harness.commit(async tx => {
         const page = await tx.doc(PageAnalysisDoc, pageDocKey(runId, "q:02"), "q:02");
         Object.assign(page, { runId, pageKey: "q:02", pageNumber: 2, status: "committed", producer: "vision", prompt: { promptHash: "b".repeat(64), promptSource: "bundled" } });
       }, BACKGROUND_CONTEXT);
-      expect(await service.state(SUBJECT, SESSION)).toMatchObject({ status: "complete", stale: false, promptChanged: true });
+      expect(await service.state(SUBJECT, SESSION)).toMatchObject({ status: "complete", stale: false, promptChanged: true,
+        pageStates: [{ pageKey: "q:01", status: "committed" }, { pageKey: "q:02", status: "committed" }] });
       expect(current).toHaveBeenCalledOnce();
       current.mockResolvedValue("b".repeat(64));
       expect(await service.state(SUBJECT, SESSION)).toMatchObject({ stale: false, promptChanged: false });

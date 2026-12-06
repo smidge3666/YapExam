@@ -223,6 +223,9 @@ export interface PageStateSummary {
   readonly error: AnalysisErrorCode | null;
 }
 
+/** The display-safe physical page evidence of the current manifest. */
+export type PageMapState = Pick<PageStateSummary, "pageKey" | "slot" | "pageNumber" | "status">;
+
 /** Result of a range change check; staleness has exactly one definition (contract §10.2). */
 export interface StalenessVerdict {
   readonly stale: boolean;

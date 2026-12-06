@@ -25,6 +25,7 @@ import type { PairingStatus } from "@shared/pairing.js";
 import type { IpcRequest, IpcResponse } from "@shared/ipc.js";
 import type { GradableUnit } from "@shared/gradable-unit.js";
 import { acceptProgress, bindingStillCurrent, type ProgressMark } from "./progress-binding.js";
+import { applyPageSettlements, type PageSettlement } from "./page-map-state.js";
 
 /** The status main reports plus the staleness reasons it derived on the same read. */
 export type AnalysisStateView = IpcResponse<"analysis:state">;
@@ -32,6 +33,7 @@ export type AnalysisStateView = IpcResponse<"analysis:state">;
 /** One run's live progress, as last accepted. */
 export interface RunProgressView {
   readonly runId: string;
+  readonly seq: number;
   readonly status: string;
   readonly pagesDone: number;
   readonly pagesTotal: number;
@@ -82,6 +84,9 @@ const EMPTY: AnalysisStateView = {
   staleReasons: [],
   promptChanged: false,
   failedPages: [],
+  pageStates: [],
+  pageProgressSeq: 0,
+  activePageKeys: { question: null, scheme: null },
 };
 
 /**
@@ -124,6 +129,9 @@ export function useSessionAnalysis(
   const unitsSignature = useRef<string | null>(null);
   /** The last accepted progress event, so a stale or duplicated `seq` is dropped. */
   const lastProgress = useRef<ProgressMark | null>(null);
+  // Keep the latest accepted settlement per page. A durable state response may have
+  // been issued before these events; replay only events beyond its snapshot sequence.
+  const settlements = useRef(new Map<string, PageSettlement>());
   const mounted = useRef(true);
 
   useEffect(() => {
@@ -152,14 +160,27 @@ export function useSessionAnalysis(
     setLoading(false);
     if (!result.ok) return;
     const value = result.value;
-    setState(value);
+    setState(applyPageSettlements(value, settlements.current.values()));
     // The authoritative run for this session, used to reject a superseded run's late push. Only a
     // read sets it: a push can tell us a run exists, but not that it is still the current one.
     if (displayedRun.current !== value.runId) {
       displayedRun.current = value.runId;
-      lastProgress.current = null;
-      setProgress(null);
+      if (lastProgress.current?.runId !== value.runId) lastProgress.current = null;
+      for (const [pageKey, settlement] of settlements.current) {
+        if (settlement.runId !== value.runId) settlements.current.delete(pageKey);
+      }
       setUnits([]);
+    }
+    // Advance the acceptance floor to the durable read's sequence, while retaining a
+    // newer event already accepted during that read.
+    if (value.runId && (lastProgress.current?.runId !== value.runId ||
+        lastProgress.current.seq < value.pageProgressSeq)) {
+      lastProgress.current = { runId: value.runId, seq: value.pageProgressSeq };
+    }
+    setProgress(previous => previous?.runId === value.runId && !value.stale &&
+      previous.seq >= value.pageProgressSeq ? previous : null);
+    for (const [pageKey, settlement] of settlements.current) {
+      if (settlement.runId === value.runId && settlement.seq <= value.pageProgressSeq) settlements.current.delete(pageKey);
     }
     if (value.runId && !value.stale) {
       const signature = `${value.runId}:${value.status}:${value.pagesDone}:${value.pagesFailed}`;
@@ -197,6 +218,7 @@ export function useSessionAnalysis(
       identity.current = null;
       displayedRun.current = null;
       lastProgress.current = null;
+      settlements.current.clear();
       setState(null);
       setProgress(null);
       setEstimate(null);
@@ -206,6 +228,7 @@ export function useSessionAnalysis(
     const target = { subjectId, sessionId };
     identity.current = target;
     lastProgress.current = null;
+    settlements.current.clear();
     displayedRun.current = null;
     unitsSignature.current = null;
     setState(null);
@@ -234,8 +257,14 @@ export function useSessionAnalysis(
         const verdict = acceptProgress(event, { ...binding, runId: displayedRun.current }, lastProgress.current);
         if (!verdict.accept) return;
         lastProgress.current = verdict.mark;
+        if (event.settledPage) {
+          const settlement = { runId: event.runId, seq: event.seq, page: event.settledPage };
+          settlements.current.set(`${event.runId}/${event.settledPage.pageKey}`, settlement);
+          setState(previous => previous ? applyPageSettlements(previous, [settlement]) : previous);
+        }
         setProgress({
           runId: event.runId,
+          seq: event.seq,
           status: event.status,
           pagesDone: event.pagesDone,
           pagesTotal: event.pagesTotal,

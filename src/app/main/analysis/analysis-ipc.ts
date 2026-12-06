@@ -293,7 +293,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
     return sessionService.withLifecycle(subjectId, sessionId, async () => {
       const alreadyOpen = sessionService.isOpen(subjectId, sessionId);
       if (background === true && !alreadyOpen && !await sessionService.hasStoredAnalysis(subjectId, sessionId)) {
-        return { status: "not_started", runId: null, pagesTotal: 0, pagesDone: 0, pagesFailed: 0, modelCalls: 0, stale: false, staleReasons: [], promptChanged: false, failedPages: [] };
+        return { status: "not_started", runId: null, pagesTotal: 0, pagesDone: 0, pagesFailed: 0, modelCalls: 0, stale: false, staleReasons: [], promptChanged: false, failedPages: [], pageStates: [], pageProgressSeq: 0, activePageKeys: { question: null, scheme: null } };
       }
       // A background row only borrows an existing database. Do not retain a temporary open.
       try {

@@ -326,12 +326,29 @@ describe("main-owned failed-page retry IPC", () => {
     try {
       await seedPartialRun(f, true);
       const ipc = installHandlers(f.service, f.paths, endpoint);
+      expect(await ipc.invoke("analysis:state", ids)).toMatchObject({
+        runId: RUN, pageStates: [
+          { pageKey: "q:01", slot: "question", pageNumber: 1, status: "committed" },
+          { pageKey: "q:02", slot: "question", pageNumber: 2, status: "failed" },
+          { pageKey: "q:03", slot: "question", pageNumber: 3, status: "pending" },
+          { pageKey: "s:01", slot: "scheme", pageNumber: 1, status: "failed" },
+          { pageKey: "s:02", slot: "scheme", pageNumber: 2, status: "pending" },
+          { pageKey: "s:03", slot: "scheme", pageNumber: 3, status: "pending" },
+        ],
+      });
       const requested: string[] = [];
       blankRaster(f, requested);
       expect(await ipc.invoke("analysis:start", { ...ids, questionPageRange: null, schemePageRange: null, questionPageCount: 3, schemePageCount: 3 })).toMatchObject({ runId: RUN });
       await f.service.runnerForTest(SUBJECT, SESSION)?.waitForIdle();
       expect(requested.sort()).toEqual(["q:03", "s:02", "s:03"]);
       expect(await ipc.invoke("analysis:state", ids)).toMatchObject({ runId: RUN, status: "complete_with_failures", pagesDone: 6, pagesTotal: 6, pagesFailed: 2 });
+      expect(await ipc.invoke("analysis:state", ids)).toMatchObject({
+        pageStates: [
+          { pageKey: "q:01", status: "committed" }, { pageKey: "q:02", status: "failed" },
+          { pageKey: "q:03", status: "committed" }, { pageKey: "s:01", status: "failed" },
+          { pageKey: "s:02", status: "committed" }, { pageKey: "s:03", status: "committed" },
+        ], activePageKeys: { question: null, scheme: null },
+      });
       expect(endpoint.calls).toHaveLength(0);
     } finally { await f.service.close(SUBJECT, SESSION); await endpoint.close(); }
   });
@@ -374,7 +391,7 @@ describe("Gate 5 — recovered idle state is resumable without changing durable 
       expect(endpoint.calls).toHaveLength(0);
       // Changed inputs must never gain a Continue path merely because the process is idle.
       await writeFile(join(f.dir, "scheme.pdf"), minimalPdf(2));
-      expect(await ipc.invoke("analysis:state", { subjectId: SUBJECT, sessionId: SESSION })).toMatchObject({ status: "stale", runId: RUN, stale: true });
+      expect(await ipc.invoke("analysis:state", { subjectId: SUBJECT, sessionId: SESSION })).toMatchObject({ status: "stale", runId: RUN, stale: true, pageStates: [], activePageKeys: { question: null, scheme: null } });
       expect(endpoint.calls).toHaveLength(0);
     } finally { await f.service.close(SUBJECT, SESSION); await endpoint.close(); }
   });

@@ -21,7 +21,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { ConversationId, Harness } from "@earendil-works/pi-durable";
-import type { AnalysisStatus, PageAnalysis, PaperSlot, AgentLogPage } from "@shared/analysis.js";
+import type { AnalysisStatus, PageAnalysis, PaperSlot, AgentLogPage, PageMapState, ActivePageKeys } from "@shared/analysis.js";
 
 import { ANALYSIS_CONFIG, ANALYSIS_ENCODING_PROFILES, type AnalysisEncodingName } from "./analysis-config.js";
 import { createRealHarness, SessionHarnessManager } from "./harness-manager.js";
@@ -542,7 +542,7 @@ export class SessionAnalysisService {
    * counter here, next to the run that owns it, is what makes a replayed push harmless rather
    * than a second state change.
    */
-  readonly #progressSeq = new Map<string, { runId: string; seq: number }>();
+  readonly #progressSeq = new Map<string, { runId: string; seq: number; activePageKeys: ActivePageKeys }>();
 
   /**
    * The last pair verdict derived for each session, so a progress push can carry it.
@@ -583,7 +583,6 @@ export class SessionAnalysisService {
     readonly currentRunId: string;
   }): void {
     const sink = this.#emitProgress;
-    if (!sink) return;
 
     /**
      * The run this session is currently on.
@@ -613,7 +612,8 @@ export class SessionAnalysisService {
     if (input.currentRunId !== input.progress.runId) return;
     const last = this.#progressSeq.get(input.sessionKey);
     const seq = (last?.runId === input.progress.runId ? last.seq : 0) + 1;
-    this.#progressSeq.set(input.sessionKey, { runId: input.progress.runId, seq });
+    this.#progressSeq.set(input.sessionKey, { runId: input.progress.runId, seq, activePageKeys: input.progress.currentPageKeys });
+    if (!sink) return;
 
     // Only a verdict derived for THIS run is shown; anything else is `unknown`, which is the
     // honest answer for a run with no committed evidence yet (owner §29.2).
@@ -2030,6 +2030,9 @@ export class SessionAnalysisService {
     stale: boolean;
     staleReasons: readonly string[];
     promptChanged: boolean;
+    pageStates: readonly PageMapState[];
+    pageProgressSeq: number;
+    activePageKeys: ActivePageKeys;
     /** The current run's failed pages, so a Retry control can name them (Gate 4, contract §10.1). */
     failedPages: readonly {
       readonly pageKey: string;
@@ -2041,6 +2044,8 @@ export class SessionAnalysisService {
     const session = await this.#requireOpen(subjectId, sessionId, this.#context);
     const activityRevision = session.runner.activityRevision;
     const admissionRevision = session.admissionRevision;
+    const progressKey = this.#key(subjectId, sessionId);
+    const progress = this.#progressSeq.get(progressKey);
     const manifest = await session.harness.snapshot(AnalysisManifestDoc, context);
     const run = await session.harness.snapshot(RunStateDocToken, session.conversationId, context);
 
@@ -2053,12 +2058,20 @@ export class SessionAnalysisService {
     // failure from a superseded run cannot appear as a page to retry: retry is confined to this
     // run (contract §16g-quater), and a list built from another run would name pages it refuses.
     const failedPages: { pageKey: string; pageNumber: number; slot: PaperSlot; error: string | null }[] = [];
+    const pageStates: PageMapState[] = [];
     const promptHashes = new Set<string>();
-    if (run && run.pageKeys.length > 0) {
-      for (const pageKey of run.pageKeys) {
+    if (run && run.runId === manifest?.runId) {
+      // A legacy manifest can omit its page list; its matching run document still
+      // records the complete selected set. Preserve the existing run-key basis for
+      // prompt provenance and retry eligibility even when the projections disagree.
+      const runKeys = new Set(run.pageKeys);
+      const mapKeys = new Set(manifest.pageKeys.length ? manifest.pageKeys : run.pageKeys);
+      for (const pageKey of new Set([...mapKeys, ...runKeys])) {
         const parsed = parsePageKey(pageKey);
         if (!parsed) continue;
         const page = await this.#readPageDoc(session, run.runId, pageKey, context);
+        if (mapKeys.has(pageKey)) pageStates.push({ pageKey, ...parsed, status: page?.status ?? "pending" });
+        if (!runKeys.has(pageKey)) continue;
         if (comparePrompt && page?.status === "committed" && page.producer === "vision" && /^[a-f0-9]{64}$/i.test(page.prompt?.promptHash ?? "")) {
           promptHashes.add(page.prompt!.promptHash);
         }
@@ -2084,7 +2097,8 @@ export class SessionAnalysisService {
     // Never combine an earlier active-run snapshot with a later released claim: that
     // could expose Continue for a completed run and cause an unconfirmed new analysis.
     // Revisions also detect a full admission/start/finish cycle (idle -> idle) here.
-    if (activityRevision !== session.runner.activityRevision || admissionRevision !== session.admissionRevision) {
+    if (activityRevision !== session.runner.activityRevision || admissionRevision !== session.admissionRevision ||
+        progress !== this.#progressSeq.get(progressKey)) {
       return this.state(subjectId, sessionId, context, comparePrompt);
     }
     const stored = manifest?.status ?? "not_started";
@@ -2107,6 +2121,10 @@ export class SessionAnalysisService {
       staleReasons: staleness.reasons,
       promptChanged,
       failedPages,
+      pageStates: staleness.stale ? [] : pageStates,
+      pageProgressSeq: progress?.runId === manifest?.runId ? progress?.seq ?? 0 : 0,
+      activePageKeys: !staleness.stale && session.runner.isRunning && progress?.runId === manifest?.runId
+        ? progress?.activePageKeys ?? { question: null, scheme: null } : { question: null, scheme: null },
     };
   }
 

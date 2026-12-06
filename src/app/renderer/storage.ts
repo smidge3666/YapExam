@@ -15,8 +15,12 @@ export const STORAGE_KEYS = {
   themePresets: "yapexam-theme-presets",
   /** Independent question-box appearance (JSON). */
   overlayPalette: "yapexam-overlay-palette",
+  /** Physical page-map status colors (JSON). */
+  pageMapPalette: "yapexam-page-map-palette",
   /** Viewer margin in px (number as string). */
   viewerMargin: "yapexam-viewer-margin",
+  /** Display-only PDF inversion and saturation (JSON). */
+  pdfDisplayFilter: "yapexam-pdf-display-filter",
   /** Marking-scheme pane width in px (number as string). */
   schemePaneWidth: "yapexam-scheme-pane-width",
   /** Application UI language (`en` | `ms`). See `i18n.ts`. */
