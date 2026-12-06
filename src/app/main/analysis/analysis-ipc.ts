@@ -80,6 +80,7 @@ type AnalysisChannels = Pick<
     | "analysis:page"
     | "analysis:unit"
     | "analysis:units"
+    | "analysis:removeUnit"
     | "schemeRepair:read"
     | "schemeRepair:apply"
     | "schemeRepair:restore"
@@ -287,6 +288,10 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
   handle("schemeRepair:restore", async (request, window) => {
     if (!window || window.isDestroyed()) throw appError(E.INVALID, "Request denied.");
     await sessionService.changeSchemeRepair(request, window.webContents.id, true);
+  });
+  handle("analysis:removeUnit", async (request, window) => {
+    if (!window || window.isDestroyed()) throw appError(E.INVALID, "Request denied.");
+    await sessionService.removeUnit(request, window.webContents.id);
   });
   handle("analysis:state", async ({ subjectId, sessionId, background }, window) => {
     const completeVisit = background !== true && window ? sessionService.beginAgentLogVisit(subjectId, sessionId, window.webContents.id) : undefined;

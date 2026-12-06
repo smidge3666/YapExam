@@ -177,6 +177,7 @@ export function deriveAnalysis(
   selected: Record<PaperSlot, readonly string[]>,
   pages: readonly PageAnalysis[],
   finalized = true,
+  removedUnitIds: readonly string[] = [],
 ) {
   const committed = pages
     .filter((p) => p.runId === runId && p.status === "committed" && selected[p.slot].includes(p.pageKey))
@@ -294,6 +295,9 @@ export function deriveAnalysis(
     }
     groups.delete(root);
   }
+  // Filter after identity stitching and stimulus linkage: removing an occurrence
+  // must not renumber the other occurrences or discard shared diagram evidence.
+  const removed = new Set(removedUnitIds);
   const units = Array.from(groups.values(), ({ unit, tags, question, scheme }) => {
     const label = question[0]?.part.unitId;
     if (label && collided.has(label)) {
@@ -330,7 +334,7 @@ export function deriveAnalysis(
       if (issue && !unit.driftFlags.includes(issue)) unit.driftFlags.push(issue);
     }
     return unit;
-  });
+  }).filter(unit => !removed.has(unit.unitId));
   const reasons = [...new Set(units.flatMap((u) => u.driftFlags))];
   const pairing: PairingResult = {
     status: !canJudgePair ? "unknown" : reasons.length ? "suspicious" : "paired",

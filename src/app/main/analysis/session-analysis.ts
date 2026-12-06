@@ -205,7 +205,7 @@ export class SessionAnalysisService {
   #repairPreviews = new Map<string, { visit: object; address: AnswerAddress; previewId: string; regions: SchemeRegion[]; binding: string; content: SchemeContent }>();
 
   #repairVisit(address: AnswerAddress, senderId: number) {
-    if (!address || typeof address.runId !== "string" || address.runId.length > 128 || typeof address.unitId !== "string" || !/^[1-9]\d*(?:\([a-z]\)(?:@[1-9]\d*\.[1-9]\d*)?)?$/.test(address.unitId)) throw repairError("Invalid question address.");
+    if (!address || typeof address.runId !== "string" || !address.runId || address.runId.length > 128 || typeof address.unitId !== "string" || address.unitId.length > 64 || !/^[1-9]\d*(?:\([a-z]\))?(?:@[1-9]\d*\.[1-9]\d*)?$/.test(address.unitId)) throw repairError("Invalid question address.");
     const key = this.#key(assertId(address.subjectId, "subjectId"), assertId(address.sessionId, "sessionId"));
     const visit = this.#logVisit;
     const extras = this.#sessions.get(key);
@@ -268,6 +268,41 @@ export class SessionAnalysisService {
         }, this.#context);
         this.#repairPreviews.delete(target.key);
       } finally { target.extras.admissions -= 1; target.extras.admissionRevision += 1; }
+    });
+  }
+  /** Exclude a complete stitched unit without rewriting raw page or answer evidence. */
+  async removeUnit(address: AnswerAddress, senderId: number): Promise<void> {
+    const initial = this.#repairVisit(address, senderId);
+    const ensureIdle = () => {
+      const current = this.#repairVisit(address, senderId);
+      if (current.visit !== initial.visit || current.extras.runner.isRunning ||
+          current.extras.grading?.busy || current.extras.voice?.busy || this.#repairReads.has(current.key))
+        throw repairError("Finish the current operation first.");
+      return current;
+    };
+    if (initial.extras.admissions) throw repairError("Finish the current operation first.");
+    await this.withLifecycle(address.subjectId, address.sessionId, async () => {
+      const current = ensureIdle();
+      if (current.extras.admissions) throw repairError("Finish the current operation first.");
+      current.extras.admissions += 1; current.extras.admissionRevision += 1;
+      try {
+        const manifest = await current.extras.harness.snapshot(AnalysisManifestDoc, this.#context);
+        if (!manifest || manifest.runId !== address.runId || !manifest.questionSha256 ||
+            !manifest.schemeSha256 || (!isFinalAnalysis(manifest) && manifest.status !== "stopped") ||
+            (await this.#staleVerdict(address.subjectId, address.sessionId)).stale)
+          throw repairError("The selected question is no longer available in the current analysis.");
+        ensureIdle();
+        const result = await this.deriveUnitsAndPairing(address.subjectId, address.sessionId, {
+          expectedRunId: address.runId,
+          removal: { unitId: address.unitId, validate: ensureIdle },
+        });
+        if (!result.persisted) throw repairError("The current analysis changed.");
+        current.extras.voice?.discardIdleDraft(address);
+        this.#repairPreviews.delete(current.key);
+        log.info("analysis.unit.remove", "Question removed from current analysis", {
+          subjectId: address.subjectId, sessionId: address.sessionId, runId: address.runId, unitId: address.unitId,
+        });
+      } finally { current.extras.admissions -= 1; current.extras.admissionRevision += 1; }
     });
   }
   beginAgentLogVisit(subjectId: string, sessionId: string, senderId: number): () => void {
@@ -1754,7 +1789,8 @@ export class SessionAnalysisService {
      * wrote the whole derivation and re-raised the warning on every call, so opening one unit
      * several times spammed the user. Reads pass `{ quiet: true }`.
      */
-    options?: { readonly quiet?: boolean; readonly expectedRunId?: string },
+    options?: { readonly quiet?: boolean; readonly expectedRunId?: string;
+      readonly removal?: { unitId: string; validate: () => void } },
     context: Context = this.#context,
   ): Promise<{ units: readonly GradableUnit[]; pairing: PairingResult; persisted: boolean }> {
     const session = await this.#requireOpen(subjectId, sessionId, context);
@@ -1780,7 +1816,13 @@ export class SessionAnalysisService {
     }
 
     const finalized = isFinalAnalysis(manifest) && (!session.runner.isRunning || options?.expectedRunId === runId);
-    const { units, pairing, parentTotalMarks } = deriveAnalysis(runId, selected, pages, finalized);
+    const existingRemovals = manifest!.removedUnitIds ?? [];
+    const removal = options?.removal;
+    if (removal && !deriveAnalysis(runId, selected, pages, finalized, existingRemovals).units.some(
+        unit => unit.unitId === removal.unitId && unit.fragments.length > 0))
+      throw repairError("The selected question is no longer available.");
+    const removedUnitIds = removal ? [...existingRemovals, removal.unitId] : existingRemovals;
+    const { units, pairing, parentTotalMarks } = deriveAnalysis(runId, selected, pages, finalized, removedUnitIds);
     /**
      * A **quiet** derivation (a read) does not write at all.
      *
@@ -1807,6 +1849,14 @@ export class SessionAnalysisService {
     const persisted = await session.harness.commit(async (tx) => {
       const target = await tx.doc(AnalysisManifestDoc);
       if (target.runId !== runId) return false;
+      if (JSON.stringify(target.removedUnitIds ?? []) !== JSON.stringify(existingRemovals)) return false;
+      if (removal) {
+        removal.validate();
+        if (target.status !== manifest!.status || target.questionSha256 !== manifest!.questionSha256 ||
+            target.schemeSha256 !== manifest!.schemeSha256 ||
+            JSON.stringify(target.selectedRanges) !== JSON.stringify(manifest!.selectedRanges)) return false;
+        target.removedUnitIds = removedUnitIds;
+      }
       for (const unit of units) {
         const doc = await tx.doc(GradableUnitDoc, `${runId}/${unit.unitId}`, unit.unitId);
         Object.assign(doc, unit);
@@ -1816,6 +1866,7 @@ export class SessionAnalysisService {
       target.pairingReasons = [...pairing.reasons];
       target.pairingCoverage = pairing.coverage;
       target.pairingMissingPages = [...pairing.missingPageKeys];
+      removal?.validate();
       return true;
     }, context);
     if (!persisted) return { units, pairing, persisted: false };
@@ -1837,7 +1888,7 @@ export class SessionAnalysisService {
       });
     }
 
-    if (pairing.status === "suspicious") {
+    if (pairing.status === "suspicious" && !removal) {
       this.#notify?.("Question paper and scheme disagree", note!, "warning");
       log.warn("analysis.pairing.suspicious", "Unit drift detected", { subjectId, sessionId, runId, reasons: note });
     }

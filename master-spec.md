@@ -1,6 +1,16 @@
 # YapExam — Master Spec Sheet
 
-**Version:** 5.72 · **Status:** Base version complete (owner declaration, 2026-12-04). The phased roadmap is retired. · **Audience:** Coding agents + human owner
+**Version:** 5.77 · **Status:** Base version complete (owner declaration, 2026-12-04). The phased roadmap is retired. · **Audience:** Coding agents + human owner
+
+**Changelog vs 5.76:** Owner renames the Reference preset to `learnharness dark` as a homage. Preserve the existing default colors and status semantics; migrate stored Reference selections without losing color edits.
+
+**Changelog vs 5.75:** Owner requests theme-aware physical page status colors. Use each LearnHarness palette’s success, error and warning for scanned, failed and scanning, with theme-derived pending and unselected surfaces. Reference uses the corresponding upstream Default semantics. Existing explicit per-state overrides remain device-local across theme changes; Reset returns to the current theme. Migrate legacy full palettes by retaining only differences from the former defaults. Grade overlays and analysis state remain unchanged.
+
+**Changelog vs 5.74:** Replace Neutral, Sage and Clay with all ten non-default LearnHarness palettes (four light, six dark); retain Reference unchanged as the default in place of LearnHarness Default. Group presets by light/dark, adapt the upstream color data to YapExam tokens, persist selections and custom presets, and reset retired active built-ins to Reference. Apply theme-aware chrome, controls and native form color scheme; keep PDF pixels, display filters and independent grade/status overlays unchanged. No provider calls.
+
+**Changelog vs 5.73:** Owner requests smooth PDF scrolling without white loading flashes. Replace the fixed pixel prefetch window with a device-local General setting (0, 1, 2 or 3 adjacent pages on each side, default 2), applied immediately to both independent viewers. Render visible pages first, reserve capacity for visible work, and preserve the existing eight-canvas/32-million-pixel hard limits; do not eagerly retain the entire document. Unpainted pages use the theme surface, not white. Display only; no analysis raster changes or live calls.
+
+**Changelog vs 5.72:** Owner requests a stricter Vision distinction between standalone diagrams/stimulus and answerable tasks, plus manual removal of falsely detected questions. Offer Remove question from the existing question menu with confirmation, scoped to the current run and unit. Hide all its fragments from selection and grading, preserve the original PDF and raw extraction, persist the correction across reopening and same-run retries, and keep unrelated answers and grades intact. Fresh analysis is a new run; no live calls authorized.
 
 **Changelog vs 5.71:** Owner requests compact controls: unnumbered smaller page-map tiles with accessible status tooltips and navigation, no visible legend; separators between analysis/grading, filters and map; retain saturation and add persistent display-only contrast. Settings order General, Appearance, Models, Providers, Agents, Schemas. Use folder icons for subject expand/collapse. Open the scheme from a right-aligned control as an independent right overlay without changing question-view geometry or scroll; preserve manual repair and teardown. Compact analysis status and agent log; omit routine log-open events from new logs and visible historical activity while retaining substantive diagnostics, pagination and export. No live calls.
 
@@ -465,7 +475,7 @@ Users are assumed to be on **budget laptops** — the app must remain responsive
 |---|---|---|
 | Desktop shell | **Electron** | Guaranteed PDF rendering consistency across Windows / macOS / Linux; no system-WebView variance. Trades ~200 MB idle footprint for predictable viewer behaviour on heterogeneous school hardware. Pi Durable has demonstrated desktop integration in Electron-based apps (Cherry Studio). |
 | UI framework | React + TypeScript | Portable and well-supported in Electron. |
-| PDF rendering | **PDF.js 6.5.438** with virtualized lazy rendering | IntersectionObserver + prefetch margin; canvases released off-viewport; render jobs cancelled on scroll. Exact pin verified in §4A.8. |
+| PDF rendering | **PDF.js 6.5.438** with virtualized lazy rendering | Configurable page-based prefetch; canvases released outside bounded window; render jobs cancelled on scroll. Exact pin verified in §4A.8. |
 | STT (Phase 4) | **Deepgram** via a main-owned adapter | The scoped Pi CLI extension streams to Deepgram internally, but neither `pi-listen` package exposes a standalone streaming API (§4A.3b–c). |
 | Durable substrate | **Pi Durable** (`@earendil-works/pi-durable`) **+ `@earendil-works/chord`** | Provides Harness, Conversation, immutable Entries, Task checkpoints, Document store, and crash recovery in one commit stream. `chord` is a required host dependency: every Harness call takes a Chord `Context` (§4A.2). |
 | Grading primitive | **Structured chat via pi-ai@1.8.0** | One tool-free completion per unit; locally validated evidence and marks; grader-estimated confidence only (§4A.3). |
@@ -636,7 +646,7 @@ Phase 2 uses `question://id-<subjectId>/<sessionId>?slot=question|scheme`, allow
 
 ### 4A.10 "Released" has one meaning
 
-§8 says canvases are released once a page leaves the viewport, which is ambiguous — the viewer has
+**Historical rule (superseded by v5.74):** §8 formerly said canvases were released once a page left the viewport, which was ambiguous — the viewer has
 *two* zones, and they are not the same distance from the viewport.
 
 **Definition.** A page is **released** when it leaves the *prefetch zone* and travels a further
@@ -1515,8 +1525,8 @@ paper membership must be flagged rather than silently matched by number alone.
 **Highest-risk component. Build explicitly, not by default.**
 
 - PDF.js virtualized infinite scroll.
-- `IntersectionObserver` with generous prefetch margin (~600–800px).
-- Canvases released once a page leaves viewport.
+- Page-based lookahead/behind: visible pages plus the configured adjacent pages, nearest first within the existing canvas and pixel budgets.
+- Release canvases outside the bounded page window; unpainted pages use the theme surface.
 - Render jobs **cancelled** when the user scrolls away mid-render.
 - Test with a **40-page paper**, not a 3-page sample.
 
@@ -1989,7 +1999,7 @@ cross-check between models.
 **No default models shipped.** On first launch, the app may show an informational prompt to configure a provider before model-backed work begins, but the file explorer remains writable: creating subjects, renaming subjects, changing subject settings, and importing sessions do not require a provider. Provider configuration is accessed from Settings.
 
 **Appearance settings:** The shell has a user-editable theme with at least accent, background, panel,
-and text colors. The default is a flat neutral theme without a decorative gradient. Theme values are
+and text colors. The default is `learnharness dark`, a flat neutral dark theme without a decorative gradient; Settings → Appearance includes six additional dark and four light presets. Theme values are
 local UI preferences and do not affect grading or schema behavior.
 
 ---
@@ -2024,7 +2034,7 @@ local UI preferences and do not affect grading or schema behavior.
 5. **Pin Pi Durable exactly.** The package is experimental and its API can change without notice between releases. Upgrade only after rehearsing storage recovery.
    For v5.65 rehearse 1.5.2 → 1.8.0 on copies, including recovery, backup and old-version restore; never use the owner's only copy or treat downgrade of migrated data as rollback.
 6. **Load Pi Durable dynamically in the Electron main process, from exactly one module.** Measured cause of the original failure: CommonJS cannot reach `chord` subpath exports (`ERR_PACKAGE_PATH_NOT_EXPORTED`); static ESM import does work (§4A.5). The dynamic boundary is kept as the single seam for the pinned-version check and the upgrade rehearsal.
-7. **PDF viewer is virtualized.** IntersectionObserver, prefetch margin, canvas release, render-job cancellation. Test with 40-page paper.
+7. **PDF viewer is virtualized.** Page-based prefetch, canvas release, render-job cancellation. Test with 40-page paper.
 8. **Two PDF viewers are independent.** Do not share state.
 9. **Roman-numeral sub-parts group under their parent a/b/c box.**
 10. **`<b>` and `<u>` markers survive vision transcription.** They are the keyword anchors.

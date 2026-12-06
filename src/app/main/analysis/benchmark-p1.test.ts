@@ -88,6 +88,36 @@ describe("P1 source-layout contracts", () => {
     const genuine = extract(4,[{...root,questionText:root.questionText+"\nExplain the cycle."},a,b],undefined,{figures:[figure]});
     expect(project([genuine]).units.map(u=>u.unitId)).toContain("2");
   });
+  it("preserves explicit diagram stimulus and unmarked graphical response as distinct evidence", () => {
+    const shared = { id: "cycle", caption: "Diagram 2", box: [.1,.1,.7,.3] as Box, sharedAcrossUnits: true };
+    const response = { id: "grid", caption: null, box: [.1,.6,.7,.25] as Box, sharedAcrossUnits: false };
+    const root = { ...printed("2", '2\nDiagram 2 shows a cycle.\n<figure id="cycle"/>', 0),
+      questionMarks: null, stimulusOnly: true as const, figureRefs: ["cycle"], box: shared.box };
+    const a = { ...printed("(a)", "(a) Name the process.", 1,.45), figureRefs: ["cycle"] };
+    const b = { ...printed("(b)", '(b) Complete the graph.\n<figure id="grid"/>', 0,.58),
+      questionMarks: null, figureRefs: ["grid"], box: [.1,.58,.7,.27] as Box };
+    const page = extract(4,[root,a,b],undefined,{figures:[shared,response]});
+    const { units } = project([page]);
+    expect(units.map(u=>u.unitId)).toEqual(["2(a)","2(b)"]);
+    expect(units[1]!.questionText).toContain("Complete the graph.");
+    expect(units[1]!.fragments[0]!.box).toEqual(b.box);
+    expect(linksFor(units[1]!,[page]).map(l=>l.figureId)).toEqual(["cycle","grid"]);
+    // The stimulus flag is reserved for unscored numbered roots, never a lettered task.
+    expect(() => extract(4,[root,a,{...b,stimulusOnly:true}],undefined,{figures:[shared,response]})).toThrow("unit.stimulusOnly");
+  });
+  it("keeps a figure-only page attached to a grounded open question without inventing an answer or marks", () => {
+    const first = extract(4,[printed("2(a)","2(a) Explain the process shown on the next page.",2)]);
+    const figure = { id: "cycle", caption: "Diagram 2", box: [.1,.1,.7,.7] as Box, sharedAcrossUnits: false };
+    const tail = { ...printed("2(a)", 'Diagram 2\n<figure id="cycle"/>',0,.1,true),
+      questionMarks: null, figureRefs: ["cycle"], box: figure.box };
+    const next = extract(5,[tail],first,{figures:[figure],openUnitAtPageEnd:null});
+    const { units } = project([first,next]);
+    expect(units.map(u=>[u.unitId,u.questionMarks])).toEqual([["2(a)",2]]);
+    expect(units[0]!.fragments.map(f=>f.pageKey)).toEqual(["q:04","q:05"]);
+    expect(linksFor(units[0]!,[first,next]).map(l=>[l.pageKey,l.figureId])).toEqual([["q:05","cycle"]]);
+    expect(() => extract(5,[tail],{...first,openUnitAtPageEnd:null},{figures:[figure]})).toThrow("question continuation identity");
+    expect(() => extract(5,[tail],undefined,{figures:[figure]})).toThrow("question continuation without parent");
+  });
   it("rejects an extracted promotional footer, not legitimate social-media questions", () => {
     const page = visionPage("question",{unitId:"2(a)",questionText:"(a)(i) Identify the bacteria.\nSERTAI TELEGRAM @exercise_students"});
     expect(parseVisionPage(JSON.stringify(page),"question")).toMatchObject({ok:false,checkName:"question promotional footer"});

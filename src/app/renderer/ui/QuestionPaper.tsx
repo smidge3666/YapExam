@@ -24,7 +24,7 @@ function storedSchemeWidth(): number {
  * Centre question viewer plus an optional, lazily mounted scheme viewer.
  * The two viewers are independent instances and can be scrolled separately.
  */
-export function QuestionPaper({ subjectId, session, suspendedSlot, onError, headerEnd, composer, overlay, onRepairChanged, repairBlocked = false, onPageCount, navigation }: { subjectId: string; session: SessionSummary; suspendedSlot?: PdfSlot | null; onError: (kind: PdfViewerErrorKind, message: string, page?: number) => void; headerEnd?: React.ReactNode; composer?: React.ReactNode; overlay?: ViewerOverlayInput; onRepairChanged?: () => Promise<void>; repairBlocked?: boolean; onPageCount?: (slot: PdfSlot, count: number) => void; navigation?: { slot: PdfSlot; page: number; revision: number } | null }) {
+export function QuestionPaper({ subjectId, session, suspendedSlot, onError, headerEnd, composer, overlay, onRepairChanged, repairBlocked = false, onPageCount, navigation, backgroundPaused = false }: { subjectId: string; session: SessionSummary; suspendedSlot?: PdfSlot | null; onError: (kind: PdfViewerErrorKind, message: string, page?: number) => void; headerEnd?: React.ReactNode; composer?: React.ReactNode; overlay?: ViewerOverlayInput; onRepairChanged?: () => Promise<void>; repairBlocked?: boolean; onPageCount?: (slot: PdfSlot, count: number) => void; navigation?: { slot: PdfSlot; page: number; revision: number } | null; backgroundPaused?: boolean }) {
   const S = PDF_VIEWER_STRINGS[currentPdfViewerLanguage()];
   const questionRef = useRef<PdfViewerHandle>(null);
   const schemeRef = useRef<PdfViewerHandle>(null);
@@ -112,7 +112,7 @@ export function QuestionPaper({ subjectId, session, suspendedSlot, onError, head
   // screen's own slot list states the file's presence; this pane states whether it can be opened.
   return <div className={`question-paper ${schemeOpen && hasScheme ? "with-scheme" : ""}`} ref={hostRef} style={{ "--scheme-width": `${schemeWidth}px` } as React.CSSProperties}>
     <div className="pdf-pane question-pane" ref={questionPaneRef}>
-      {hasQuestion ? <PdfViewer key={`question:${session.questionPdf?.sha256}`} ref={questionRef} documentKey={`${subjectId}/${session.id}/question`} url={questionPdfUrl(address)} label={S.questionPaper} session={session} onError={onError} actions={actions} endActions={<>{headerEnd}{!schemeOpen && schemeToggle}</>} overlay={questionOverlay} onPageCount={count => onPageCount?.("question", count)} targetPage={navigation?.slot === "question" ? navigation.page : undefined} navigationRevision={navigation?.revision} />
+      {hasQuestion ? <PdfViewer key={`question:${session.questionPdf?.sha256}`} ref={questionRef} documentKey={`${subjectId}/${session.id}/question`} url={questionPdfUrl(address)} label={S.questionPaper} session={session} onError={onError} backgroundPaused={backgroundPaused || !!repairTarget} actions={actions} endActions={<>{headerEnd}{!schemeOpen && schemeToggle}</>} overlay={questionOverlay} onPageCount={count => onPageCount?.("question", count)} targetPage={navigation?.slot === "question" ? navigation.page : undefined} navigationRevision={navigation?.revision} />
         : <div className="pdf-toolbar">{APP_STRINGS[currentAppLanguage()]["session.slot.empty"]}{actions}<span className="pdf-toolbar-spacer" />{headerEnd}{!schemeOpen && schemeToggle}</div>}
       {composer && <div className="pdf-composer-island" ref={composerRef}>{composer}</div>}
     </div>
@@ -122,7 +122,7 @@ export function QuestionPaper({ subjectId, session, suspendedSlot, onError, head
         ? <SchemeRepairViewer key={JSON.stringify([repairUnit.runId, repairUnit.unitId, repairTarget.revision, session.schemePdf?.sha256])}
             subjectId={subjectId} session={session} unit={repairUnit} onError={onError}
             onChanged={onRepairChanged} onClose={() => { setRepairTarget(null); setSchemeOpen(false); }} blocked={repairBlocked} onPageCount={count => onPageCount?.("scheme", count)} />
-        : <PdfViewer key={`scheme:${session.schemePdf?.sha256}`} ref={schemeRef} documentKey={`${subjectId}/${session.id}/scheme`} url={schemePdfUrl(address)} label={S.markingScheme} session={session} onError={onError} endActions={schemeToggle} onPageCount={count => onPageCount?.("scheme", count)} targetPage={navigation?.slot === "scheme" ? navigation.page : undefined} navigationRevision={navigation?.revision} />}
+        : <PdfViewer key={`scheme:${session.schemePdf?.sha256}`} ref={schemeRef} documentKey={`${subjectId}/${session.id}/scheme`} url={schemePdfUrl(address)} label={S.markingScheme} session={session} onError={onError} backgroundPaused={backgroundPaused} endActions={schemeToggle} onPageCount={count => onPageCount?.("scheme", count)} targetPage={navigation?.slot === "scheme" ? navigation.page : undefined} navigationRevision={navigation?.revision} />}
     </div>}
   </div>;
 }
@@ -138,7 +138,7 @@ function SchemeRepairViewer({ subjectId, session, unit, onError, onChanged, onCl
   const S = PDF_VIEWER_STRINGS[currentPdfViewerLanguage()];
   return <>
     <PdfViewer documentKey={`${subjectId}/${session.id}/scheme`} url={schemePdfUrl(address)} label={S.markingScheme}
-      session={session} onError={onError} onPageCount={onPageCount} schemeSelection={repair.selection} targetPage={repair.targetPage} />
+      session={session} onError={onError} backgroundPaused onPageCount={onPageCount} schemeSelection={repair.selection} targetPage={repair.targetPage} />
     {repair.controls}
   </>;
 }

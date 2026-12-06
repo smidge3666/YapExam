@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { readStored, STORAGE_KEYS, writeStored } from "../storage.js";
-import { resolveCustomPresets, THEME_PRESETS, validPresetName, type Theme } from "./palette.js";
+import { resolveCustomPresets, THEME_PRESETS, themeMode, validPresetName, type Theme } from "./palette.js";
 
 export function ThemePresets({ theme, setTheme }: { theme: Theme; setTheme: (theme: Theme) => void }) {
   const [custom, setCustom] = useState(() => {
@@ -28,7 +28,7 @@ export function ThemePresets({ theme, setTheme }: { theme: Theme; setTheme: (the
         if (preset) setTheme(preset);
       }}>
         {!selected && <option value="" disabled>Unsaved custom theme</option>}
-        <optgroup label="Built-in">{builtIn.map(preset => <option key={preset.name} value={preset.name}>{preset.name}</option>)}</optgroup>
+        {(["dark", "light"] as const).map(mode => <optgroup key={mode} label={mode === "dark" ? "Dark" : "Light"}>{builtIn.filter(preset => themeMode(preset) === mode).map(preset => <option key={preset.name} value={preset.name}>{preset.name}</option>)}</optgroup>)}
         {custom.length > 0 && <optgroup label="Saved">{custom.map(preset => <option key={preset.name} value={preset.name}>{preset.name}</option>)}</optgroup>}
       </select>
     </label>

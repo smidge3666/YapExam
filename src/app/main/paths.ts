@@ -7,6 +7,8 @@
  */
 
 import { join } from "node:path";
+import type { PdfSlot } from "@shared/types.js";
+import { PDF_RENDER_CACHE_SIGNATURE, type PdfRenderCacheKey } from "@shared/pdf-render-cache.js";
 
 /** 32 lowercase hex chars, no dashes. Path-safe by construction. */
 const ID_PATTERN = /^[0-9a-f]{32}$/;
@@ -35,6 +37,7 @@ export interface AppPaths {
   readonly logsDir: string;
   readonly mainLogFile: string;
   readonly lockFile: string;
+  readonly pdfRenderCacheDir: string;
 }
 
 export function appPaths(userData: string): AppPaths {
@@ -48,6 +51,7 @@ export function appPaths(userData: string): AppPaths {
     logsDir: join(userData, "logs"),
     mainLogFile: join(userData, "logs", "main.log"),
     lockFile: join(userData, ".lock"),
+    pdfRenderCacheDir: join(userData, "pdf-render-cache"),
   };
 }
 
@@ -79,6 +83,28 @@ export function sessionFile(
   sessionId: string,
 ): string {
   return join(sessionDir(paths, subjectId, sessionId), "session.json");
+}
+
+export function sessionPdfFile(paths: AppPaths, subjectId: string, sessionId: string, slot: PdfSlot): string {
+  if (slot !== "question" && slot !== "scheme") throw new Error("Invalid PDF slot");
+  return join(sessionDir(paths, subjectId, sessionId), slot + ".pdf");
+}
+
+export function pdfRenderCacheFile(paths: AppPaths, key: PdfRenderCacheKey): string {
+  if (key.slot !== "question" && key.slot !== "scheme" ||
+      !/^[a-f0-9]{64}$/.test(key.sha256) || key.signature !== PDF_RENDER_CACHE_SIGNATURE ||
+      ![key.pageNumber, key.rotation, key.pixelWidth, key.pixelHeight].every(Number.isSafeInteger)) {
+    throw new Error("Invalid PDF cache key");
+  }
+  return join(paths.pdfRenderCacheDir, assertId(key.subjectId, "subjectId"),
+    assertId(key.sessionId, "sessionId"), key.slot, key.sha256, key.signature,
+    `${key.pageNumber}-${key.rotation}-${key.pixelWidth}-${key.pixelHeight}.png`);
+}
+
+/** Internal cache directory traversal only (names from readdir, never IPC). */
+export function pdfRenderCacheChild(parent: string, name: string): string {
+  if (!name || name === "." || name === ".." || /[/\\]/.test(name)) throw new Error("Invalid cache child");
+  return join(parent, name);
 }
 
 /** `<userData>/keys/<providerId>.bin` */

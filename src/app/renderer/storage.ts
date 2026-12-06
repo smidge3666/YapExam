@@ -21,6 +21,8 @@ export const STORAGE_KEYS = {
   viewerMargin: "yapexam-viewer-margin",
   /** Display-only PDF inversion and saturation (JSON). */
   pdfDisplayFilter: "yapexam-pdf-display-filter",
+  /** Number of adjacent PDF pages to pre-render. */
+  pdfPreloadPages: "yapexam-pdf-preload-pages",
   /** Marking-scheme pane width in px (number as string). */
   schemePaneWidth: "yapexam-scheme-pane-width",
   /** Application UI language (`en` | `ms`). See `i18n.ts`. */

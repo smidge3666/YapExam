@@ -8,6 +8,14 @@ import {
 } from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.mjs?url";
 import { PDF_VIEWER_CONFIG as C } from "../pdf-viewer-config.js";
+import { preloadWindow, type PreloadPages } from "./preload-window.js";
+import {
+  type PdfRenderCacheIdentity, type PixelDimensions,
+  baselineDimensions, sufficient, renderCachePage, lookupBitmap, pendingBitmap,
+  decodeBitmap, encodeBitmap, cacheGeneration, cacheIsClearing,
+  registerCacheParticipant, signalCacheParticipant, subscribePdfRenderCache,
+  acquireWarm, releaseWarm, cacheEncodingBusy, cacheHasBitmap, warmBlocked,
+} from "./render-cache.js";
 import type { PdfViewerErrorKind } from "@shared/types.js";
 import { bindOverlayActivation, type OverlayMark } from "./overlay-evidence.js";
 import type { Box } from "@shared/analysis.js";
@@ -33,6 +41,13 @@ export interface ViewerMetrics {
   readonly pageErrors: number;
   readonly queuedJobs: number;
   readonly documentPages: number;
+  readonly cacheHitsL2: number;
+  readonly cacheHitsL3: number;
+  readonly cacheDecodes: number;
+  readonly cacheEncodes: number;
+  readonly cacheSkips: number;
+  readonly warmPages: number;
+  readonly warmFailedPages: number;
 }
 
 export interface ViewerCallbacks {
@@ -45,6 +60,7 @@ export interface ViewerCallbacks {
   readonly onOverlaySelect?: (unitId: string) => void;
   readonly onFeedback?: (feedback: FeedbackTarget | null) => void;
   readonly onSchemeRepair?: (unitId: string) => void;
+  readonly onRemoveQuestion?: (unitId: string) => void;
 }
 
 /**
@@ -73,6 +89,7 @@ export interface ViewOverlayBox {
   readonly savedButtonText?: string;
   readonly schemeMenuLabel?: string;
   readonly schemeRepairLabel?: string;
+  readonly removeQuestionLabel?: string;
 }
 
 interface PageRecord {
@@ -114,6 +131,30 @@ export class PdfViewerController {
   readonly #stack: HTMLDivElement;
   readonly #callbacks: ViewerCallbacks;
   readonly #documentKey: string;
+  readonly #identity?: PdfRenderCacheIdentity;
+  readonly #allocated = new Set<HTMLCanvasElement>();
+  readonly #pinned = new Set<HTMLCanvasElement>();
+  readonly #deferredFree = new Set<HTMLCanvasElement>();
+  readonly #encodeTasks = new Set<Promise<boolean>>();
+  readonly #renderTasks = new Set<Promise<void>>();
+  readonly #deferredEncodes = new Map<HTMLCanvasElement, {record: PageRecord; epoch: number | null; generation: number}>();
+  readonly #warmPages = new Set<number>();
+  readonly #warmFailed = new Set<number>();
+  #warmRecord: PageRecord | null = null;
+  #warmTimer: ReturnType<typeof setTimeout> | null = null;
+  #backgroundPaused = false;
+  #cacheHitsL2 = 0;
+  #cacheHitsL3 = 0;
+  #cacheDecodes = 0;
+  #cacheEncodes = 0;
+  #cacheSkips = 0;
+  #unregisterCache: (() => void) | null = null;
+  #unsubscribeCache: (() => void) | null = null;
+  #scheduleShared = () => this.#schedule();
+  #visibilityChanged = () => {
+    if (document.hidden) this.#stopWarm();
+    this.#schedule();
+  };
   readonly #pages = new Map<number, PageRecord>();
   readonly #queue: RenderJob[] = [];
   readonly #running = new Set<number>();
@@ -128,8 +169,7 @@ export class PdfViewerController {
   /** All fragments of the selected unit highlight together. */
   #selectedUnitId: string | null = null;
   #feedback: { kind: FeedbackTarget["kind"]; page: number; button: HTMLButtonElement; host: HTMLDivElement } | null = null;
-  #enterObserver: IntersectionObserver | null = null;
-  #exitObserver: IntersectionObserver | null = null;
+  #preloadPages: PreloadPages = C.defaultPreloadPages;
   #resizeObserver: ResizeObserver | null = null;
   #loading: PDFDocumentLoadingTask | null = null;
   #document: PDFDocumentProxy | null = null;
@@ -146,15 +186,28 @@ export class PdfViewerController {
   #disposed = false;
   #disposePromise: Promise<void> | null = null;
   #pumpScheduled = false;
+  #cleaning = false;
   #resizeTimer: ReturnType<typeof setTimeout> | null = null;
   #idleCleanupTimer: ReturnType<typeof setTimeout> | null = null;
   #programmaticScrollDepth = 0;
 
 
-  constructor(container: HTMLDivElement, documentKey: string, callbacks: ViewerCallbacks) {
+  constructor(container: HTMLDivElement, documentKey: string, callbacks: ViewerCallbacks, identity?: PdfRenderCacheIdentity) {
     this.#container = container;
     this.#documentKey = documentKey;
     this.#callbacks = callbacks;
+    this.#identity = identity;
+    this.#unregisterCache = registerCacheParticipant(this.#scheduleShared, () =>
+      !this.#disposed && (this.#backgroundPaused || this.#resizeTimer !== null ||
+        [...this.#pages.values()].some(record => record.active && !record.error && record.renderedGeneration !== this.#generation && this.#visible(record))));
+    this.#unsubscribeCache = subscribePdfRenderCache(() => {
+      this.#warmPages.clear();
+      this.#warmFailed.clear();
+      this.#deferredEncodes.clear();
+      this.#stopWarm();
+      this.#schedule();
+    });
+    document.addEventListener("visibilitychange", this.#visibilityChanged);
     this.#scroll = container.querySelector<HTMLDivElement>(".pdf-scroll")!;
     this.#stack = this.#scroll.querySelector<HTMLDivElement>(".pdf-page-stack")!;
   }
@@ -170,11 +223,11 @@ export class PdfViewerController {
         wasmUrl: new URL("pdf-assets/wasm/", document.baseURI).toString(),
         useWorkerFetch: true,
         enableXfa: false,
-        // Keep range streaming memory-bounded. Auto-fetching the remainder
-        // would defeat the protocol's purpose on large scanned papers.
-        disableAutoFetch: true,
+        // Stream local bytes while reading, and reduce custom-protocol range round trips.
+        disableAutoFetch: false,
         disableStream: false,
-        rangeChunkSize: 65536,
+        rangeChunkSize: C.rangeChunkBytes,
+        enableHWA: true,
         maxImageSize: C.pdfJsImagePixels,
         canvasMaxAreaInBytes: C.pdfJsCanvasAreaBytes,
         verbosity: 0,
@@ -200,7 +253,7 @@ export class PdfViewerController {
   /** Read sizes in batches, but commit layout once so late wide pages cannot change the zoom. */
   async #readGeometry(pdf: PDFDocumentProxy, generation: number): Promise<void> {
     const geometries: PageGeometry[] = [];
-    const batchSize = 4;
+    const batchSize = C.geometryBatchSize;
     for (let start = 1; start <= pdf.numPages; start += batchSize) {
       const numbers = Array.from({ length: Math.min(batchSize, pdf.numPages - start + 1) }, (_, index) => start + index);
       const proxies = await Promise.all(numbers.map((pageNumber) => pdf.getPage(pageNumber)));
@@ -216,7 +269,6 @@ export class PdfViewerController {
           height: viewport.height,
           rotation: proxy.rotate,
         });
-        proxy.cleanup();
       }
     }
     for (const geometry of geometries) this.#createPage(geometry);
@@ -392,7 +444,7 @@ export class PdfViewerController {
         entry.dataset.saved = "true";
         addDisclosure("saved", item.savedRevision, item.savedLabel, item.savedButtonText);
       }
-      if (item.schemeMenuLabel && item.schemeRepairLabel) {
+      if (item.schemeMenuLabel && (item.schemeRepairLabel || item.removeQuestionLabel)) {
         const menu = document.createElement("button");
         menu.type = "button";
         menu.className = "pdf-overlay-disclosure pdf-scheme-menu";
@@ -402,30 +454,40 @@ export class PdfViewerController {
         menu.setAttribute("aria-label", item.schemeMenuLabel);
         menu.setAttribute("aria-expanded", "false");
         menu.dataset.boxId = item.id;
-        const action = document.createElement("button");
-        action.type = "button";
-        action.className = "pdf-scheme-menu-action";
-        action.textContent = item.schemeRepairLabel;
-        action.style.left = menu.style.left;
-        action.style.top = menu.style.top;
-        action.hidden = true;
+        const actions = document.createElement("div");
+        actions.className = "pdf-scheme-menu-action";
+        actions.style.left = menu.style.left;
+        actions.style.top = menu.style.top;
+        actions.hidden = true;
+        const buttons: HTMLButtonElement[] = [];
         const close = (focus = false) => {
-          action.hidden = true;
+          actions.hidden = true;
           menu.setAttribute("aria-expanded", "false");
           if (focus) menu.focus({ preventScroll: true });
         };
+        const addAction = (label: string, callback: () => void, danger = false) => {
+          const action = document.createElement("button");
+          action.type = "button";
+          action.textContent = label;
+          if (danger) action.className = "danger-link";
+          action.addEventListener("click", () => { close(true); callback(); });
+          actions.append(action);
+          buttons.push(action);
+        };
+        if (item.schemeRepairLabel) addAction(item.schemeRepairLabel, () => this.#callbacks.onSchemeRepair?.(item.unitId));
+        if (item.removeQuestionLabel) addAction(item.removeQuestionLabel, () => this.#callbacks.onRemoveQuestion?.(item.unitId), true);
         menu.addEventListener("click", () => {
-          if (!action.hidden) { close(); return; }
-          action.hidden = false;
+          if (!actions.hidden) { close(); return; }
+          actions.hidden = false;
           menu.setAttribute("aria-expanded", "true");
-          action.focus({ preventScroll: true });
+          buttons[0]?.focus({ preventScroll: true });
         });
-        action.addEventListener("click", () => { close(true); this.#callbacks.onSchemeRepair?.(item.unitId); });
-        for (const control of [menu, action]) {
+        const controls = [menu, ...buttons];
+        for (const control of controls) {
           control.addEventListener("keydown", event => { if (event.key === "Escape") { event.preventDefault(); close(true); } });
-          control.addEventListener("blur", event => { if (event.relatedTarget !== menu && event.relatedTarget !== action) close(); });
+          control.addEventListener("blur", event => { if (!controls.some(candidate => candidate === event.relatedTarget)) close(); });
         }
-        fragment.append(menu, action);
+        fragment.append(menu, actions);
       }
       list.append(fragment);
     }
@@ -500,68 +562,36 @@ export class PdfViewerController {
   }
 
   #installObservers(): void {
-    this.#enterObserver?.disconnect();
-    this.#exitObserver?.disconnect();
     this.#resizeObserver?.disconnect();
-
-    this.#enterObserver = new IntersectionObserver(
-      (entries) => {
-        let changed = false;
-        for (const entry of entries) {
-          if (!entry.isIntersecting) continue;
-          const record = this.#pages.get(Number((entry.target as HTMLElement).dataset.page));
-          if (!record || record.active) continue;
-          record.active = true;
-          changed = true;
-        }
-        if (changed) this.#onActiveChange();
-      },
-      { root: this.#scroll, rootMargin: `${C.prefetchMarginPx}px 0px` },
-    );
-
-    // A second, larger observer decides when a page really leaves. Because it
-    // fires later than the enter observer, the page has to travel an extra
-    // hysteresis distance before its canvas is eligible for release.
-    this.#exitObserver = new IntersectionObserver(
-      (entries) => {
-        let changed = false;
-        for (const entry of entries) {
-          if (entry.isIntersecting) continue;
-          const record = this.#pages.get(Number((entry.target as HTMLElement).dataset.page));
-          if (!record || !record.active) continue;
-          record.active = false;
-          // Leaving the active zone is an explicit release event. The counter
-          // pass below remains authoritative for cap/pixel enforcement.
-          this.#release(record);
-          changed = true;
-        }
-        if (changed) this.#onActiveChange();
-      },
-      { root: this.#scroll, rootMargin: `${C.prefetchMarginPx + C.hysteresisPx}px 0px` },
-    );
-
     this.#resizeObserver = new ResizeObserver(() => this.#onResize());
     this.#resizeObserver.observe(this.#scroll);
-
-    for (const record of this.#pages.values()) {
-      this.#enterObserver.observe(record.wrapper);
-      this.#exitObserver.observe(record.wrapper);
-    }
   }
 
-  #onActiveChange(): void {
+  setPreloadPages(pages: PreloadPages): void {
+    if (pages === this.#preloadPages || this.#disposed) return;
+    this.#preloadPages = pages;
+    if (pages !== "all") this.#stopWarm();
     this.#refreshPriorities();
-    this.#enforceMemoryBound();
     this.#schedule();
-    this.#emitMetrics();
+  }
+
+  setBackgroundPaused(paused: boolean): void {
+    this.#backgroundPaused = paused;
+    if (paused) this.#stopWarm();
+    signalCacheParticipant();
+  }
+
+  #stopWarm(): void {
+    if (this.#warmRecord) this.#cancelPending(this.#warmRecord);
   }
 
   #onResize(): void {
+    this.#stopWarm();
     if (this.#resizeTimer) clearTimeout(this.#resizeTimer);
     this.#resizeTimer = setTimeout(() => {
       this.#resizeTimer = null;
       // Horizontal overflow changes viewport height, not fit width. No second zoom pass.
-      if (this.#scroll.clientWidth === this.#measuredWidth) return;
+      if (this.#scroll.clientWidth === this.#measuredWidth) { this.#schedule(); return; }
       const anchor = this.#captureAnchor();
       this.#invalidateRenders();
       this.#measure();
@@ -637,15 +667,36 @@ export class PdfViewerController {
     // Generation invalidation stops a superseded render swapping in its bitmap.
     this.#generation += 1;
     this.#queue.length = 0;
+    this.#stopWarm();
     for (const record of this.#pages.values()) {
       this.#cancelPending(record);
     }
   }
 
   #refreshPriorities(): void {
-    const center = this.#scroll.scrollTop + this.#scroll.clientHeight / 2;
+    const top = this.#scroll.scrollTop;
+    const height = this.#scroll.clientHeight;
+    const center = top + height / 2;
+    const dpr = Math.min(window.devicePixelRatio || 1, C.dprCap);
+    const targets = preloadWindow([...this.#pages.values()].map(record => {
+      const area = Math.max(1, record.geometry.width * record.geometry.height * this.#scale ** 2);
+      const backingScale = Math.max(0.1, Math.min(dpr, Math.sqrt(C.perCanvasPixels / area)));
+      return { pageNumber: record.pageNumber, top: record.wrapper.offsetTop, height: record.wrapper.offsetHeight, pixels: Math.ceil(area * backingScale ** 2) };
+    }), top, height, this.#preloadPages);
     this.#queue.length = 0;
     for (const record of this.#pages.values()) {
+      const active = targets.has(record.pageNumber);
+      if (!active && record !== this.#warmRecord) {
+        if (this.#preloadPages === 0 || !record.canvas) {
+          if (record.active || record.canvas || record.pendingCanvas) this.#release(record);
+        } else if (record.active) this.#cancelPending(record);
+      }
+      record.active = active;
+    }
+    for (const record of this.#pages.values()) {
+      if (record.active && record.canvas && sufficient({pixelWidth: record.canvas.width,pixelHeight: record.canvas.height}, this.#dimensions(record))) {
+        record.renderedGeneration = this.#generation;
+      }
       if (!record.active || record.renderedGeneration === this.#generation || record.error) continue;
       const middle = record.wrapper.offsetTop + record.wrapper.offsetHeight / 2;
       this.#queue.push({
@@ -656,6 +707,15 @@ export class PdfViewerController {
       });
     }
     this.#queue.sort((a, b) => Number(b.visible) - Number(a.visible) || a.priority - b.priority);
+    if (this.#queue.some(job => job.visible)) this.#stopWarm();
+    signalCacheParticipant();
+    // If scrolling outruns both speculative jobs, preempt one to make room for visible work.
+    if (this.#running.size >= C.renderConcurrency && this.#queue.some(job => job.visible && !this.#running.has(job.pageNumber))) {
+      const speculative = [...this.#running].map(page => this.#pages.get(page)!)
+        .filter(record => record.active && !this.#visible(record) && record.task)
+        .sort((a, b) => Math.abs(this.#middle(b) - center) - Math.abs(this.#middle(a) - center));
+      if (speculative.length === this.#running.size) this.#cancelPending(speculative[0]!);
+    }
   }
 
   #visible(record: PageRecord): boolean {
@@ -673,13 +733,22 @@ export class PdfViewerController {
   }
 
   async #pump(): Promise<void> {
-    if (this.#disposed) return;
+    if (this.#disposed || this.#cleaning) return;
+    if (this.#warmRecord && warmBlocked()) this.#stopWarm();
+    if (!cacheEncodingBusy()) {
+      const deferred = this.#deferredEncodes.entries().next().value;
+      if (deferred) {
+        const [canvas, job] = deferred;
+        this.#deferredEncodes.delete(canvas);
+        if (job.generation === cacheGeneration() && this.#allocated.has(canvas)) this.#cacheCanvas(job.record, canvas, job.epoch);
+      }
+    }
     while (this.#running.size < C.renderConcurrency && this.#queue.length > 0) {
       // A canceled render still owns its page until its task settles. Leave its replacement queued.
-      // Do not compete with a visible unpainted page just to decode the prefetch margin.
-      // Once visible work settles, the normal two-slot prefetch resumes.
+      // Don't compete for the decoder while a visible page is still loading. Once
+      // visible work settles, fill BOTH slots with adjacent pages rather than serializing them.
       const visiblePending = [...this.#pages.values()].some(record => record.active && !record.error && record.renderedGeneration !== this.#generation && this.#visible(record));
-      const next = this.#queue.findIndex((job) => !this.#running.has(job.pageNumber) && (!visiblePending || job.visible));
+      const next = this.#queue.findIndex((job) => !this.#running.has(job.pageNumber) && (job.visible || (!visiblePending && !this.#backgroundPaused && !document.hidden)));
       if (next < 0) break;
       const job = this.#queue.splice(next, 1)[0]!;
       const record = this.#pages.get(job.pageNumber);
@@ -688,93 +757,224 @@ export class PdfViewerController {
       if (!record || !record.active || record.renderedGeneration === this.#generation || record.error) continue;
       if (job.generation !== this.#generation) continue;
       this.#running.add(job.pageNumber);
-      void this.#render(record, job.generation).finally(() => {
+      const render = this.#render(record, job.generation).finally(() => {
+        this.#renderTasks.delete(render);
         this.#running.delete(job.pageNumber);
         this.#maybeReportCancellation();
         this.#schedule();
+        signalCacheParticipant();
       });
+      this.#renderTasks.add(render);
     }
+    this.#maybeWarm();
     this.#emitMetrics();
   }
 
-  async #render(record: PageRecord, generation: number): Promise<void> {
+  #dimensions(record: PageRecord, warm = false): PixelDimensions {
+    const { width, height } = record.geometry;
+    if (warm) return baselineDimensions(width, height);
+    const scale = Math.min((window.devicePixelRatio || 1) * this.#scale, C.dprCap * this.#scale,
+      Math.sqrt(C.perCanvasPixels / Math.max(1, width * height)));
+    return { pixelWidth: Math.max(1, Math.floor(width * scale)), pixelHeight: Math.max(1, Math.floor(height * scale)) };
+  }
+
+  #maybeWarm(): void {
+    if (this.#disposed || !this.#identity || this.#preloadPages !== "all" || this.#backgroundPaused ||
+        document.hidden || this.#resizeTimer || this.#warmRecord || this.#warmTimer ||
+        this.#queue.length || this.#running.size || !this.#document || cacheIsClearing()) return;
+    const center = this.#scroll.scrollTop + this.#scroll.clientHeight / 2;
+    const record = [...this.#pages.values()]
+      .filter(r => !this.#warmPages.has(r.pageNumber) && !this.#warmFailed.has(r.pageNumber) && !r.error)
+      .sort((a,b) => Math.abs(this.#middle(a)-center)-Math.abs(this.#middle(b)-center))[0];
+    if (!record || !acquireWarm(this.#scheduleShared)) return;
+    this.#warmRecord = record;
+    this.#running.add(record.pageNumber);
+    const render = this.#render(record, this.#generation, true).finally(() => {
+      this.#renderTasks.delete(render);
+      this.#running.delete(record.pageNumber);
+      this.#warmRecord = null;
+      // Yield a frame between pages, including after cancellation.
+      if (!this.#disposed) this.#warmTimer = setTimeout(() => {
+        this.#warmTimer = null;
+        this.#schedule();
+      }, 16);
+      releaseWarm(this.#scheduleShared);
+      this.#schedule();
+    });
+    this.#renderTasks.add(render);
+  }
+
+  #publish(record: PageRecord, canvas: HTMLCanvasElement, generation: number, sharp: boolean): void {
+    record.pendingCanvas = null;
+    this.#freeCanvas(record.canvas);
+    record.canvasHost.replaceChildren(canvas);
+    record.canvas = canvas;
+    if (sharp) record.renderedGeneration = generation;
+    record.paintedAt = performance.now();
+    record.error = null;
+  }
+
+  #cacheCanvas(record: PageRecord, canvas: HTMLCanvasElement, epoch: number | null): Promise<boolean> | null {
+    if (!this.#identity || cacheIsClearing()) return null;
+    const page = renderCachePage(this.#identity, record.pageNumber, record.geometry.rotation);
+    const key = { ...page, pixelWidth: canvas.width, pixelHeight: canvas.height };
+    if (cacheHasBitmap(key) || pendingBitmap(key)) return null;
+    const started = cacheGeneration();
+    this.#pinned.add(canvas);
+    const task = encodeBitmap(key, canvas, epoch, () => !this.#disposed, () => {
+      this.#pinned.delete(canvas);
+      if (this.#deferredFree.delete(canvas)) this.#freeCanvas(canvas);
+      this.#schedule();
+    });
+    if (!task) {
+      if (record.canvas === canvas && cacheEncodingBusy()) {
+        this.#deferredEncodes.set(canvas, {record, epoch, generation: started});
+      } else this.#cacheSkips++;
+      return null;
+    }
+    this.#encodeTasks.add(task);
+    void task.then(stored => {
+      if (stored && started === cacheGeneration()) {
+        this.#cacheEncodes++;
+        if (sufficient(key, this.#dimensions(record, true))) this.#warmPages.add(record.pageNumber);
+      } else this.#cacheSkips++;
+    }).finally(() => {
+      this.#encodeTasks.delete(task);
+      if (!this.#disposed) { this.#emitMetrics(); this.#schedule(); }
+    });
+    return task;
+  }
+
+  async #render(record: PageRecord, generation: number, warm = false): Promise<void> {
     const pdf = this.#document;
     if (!pdf) return;
     const taskGeneration = ++record.taskGeneration;
+    let startedCacheGeneration = cacheGeneration();
+    const target = this.#dimensions(record, warm);
+    const stale = () => this.#isStale(record, generation, taskGeneration, warm);
     let pending: HTMLCanvasElement | null = null;
+    let epoch: number | null = null;
+    let attempted = false;
     try {
-      const pageProxy = await pdf.getPage(record.pageNumber);
-      if (this.#isStale(record, generation, taskGeneration)) {
-        pageProxy.cleanup();
+      if (this.#identity && !cacheIsClearing()) {
+        const page = renderCachePage(this.#identity, record.pageNumber, record.geometry.rotation);
+        const inFlight = pendingBitmap({...page, ...target});
+        if (inFlight) await inFlight;
+        if (stale()) return;
+        const lookup = await lookupBitmap(page, target, !warm);
+        if (stale()) return;
+        epoch = lookup.epoch;
+        startedCacheGeneration = cacheGeneration();
+        const candidate = lookup.candidate;
+        if (candidate && warm && sufficient(candidate.key, target)) {
+          this.#warmPages.add(record.pageNumber);
+          return;
+        }
+        if (candidate && !warm && (!record.canvas || sufficient(candidate.key, target) ||
+            candidate.key.pixelWidth * candidate.key.pixelHeight > record.canvas.width * record.canvas.height)) {
+          pending = this.#allocateCanvas(record, candidate.key, false);
+          if (!pending && sufficient(candidate.key, target)) {
+            this.#retryPriority();
+            return;
+          }
+          if (pending) {
+            const outcome = await decodeBitmap(candidate, pending, () => !stale());
+            if (stale()) return;
+            if (outcome === "hit") {
+              this.#cacheDecodes++;
+              if (candidate.source === "L2") this.#cacheHitsL2++;
+              else this.#cacheHitsL3++;
+              if (sufficient(candidate.key, this.#dimensions(record,true))) this.#warmPages.add(record.pageNumber);
+              const sharp = sufficient(candidate.key,target);
+              this.#publish(record, pending, generation, sharp);
+              pending = null;
+              this.#emitMetrics();
+              if (sharp) return;
+            } else {
+              this.#freeCanvas(pending);
+              record.pendingCanvas = pending = null;
+            }
+          }
+        }
+      }
+      if (stale()) return;
+      pending = this.#allocateCanvas(record, target, warm);
+      if (!pending) {
+        if (warm) this.#warmFailed.add(record.pageNumber);
+        else this.#retryPriority();
         return;
       }
+      const pageProxy = await pdf.getPage(record.pageNumber);
+      if (stale()) { pageProxy.cleanup(); return; }
       record.pageProxy = pageProxy;
-      const viewport = pageProxy.getViewport({ scale: this.#scale });
-      const dpr = Math.min(window.devicePixelRatio || 1, C.dprCap);
-      const pixelBudgetScale = Math.sqrt(C.perCanvasPixels / Math.max(1, viewport.width * viewport.height));
-      const backingScale = Math.max(0.1, Math.min(dpr, pixelBudgetScale));
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.max(1, Math.floor(viewport.width * backingScale));
-      canvas.height = Math.max(1, Math.floor(viewport.height * backingScale));
-      canvas.dataset.page = String(record.pageNumber);
-      // Do not replace the preview until the new pixels are ready. Both backing stores count.
-      pending = record.pendingCanvas = canvas;
-      this.#livePixels += canvas.width * canvas.height;
-      // Enforce the hard bound immediately after allocation, before rendering
-      // can complete. Observer timing is never trusted for memory safety.
-      this.#enforceMemoryBound();
-      if (record.pendingCanvas !== canvas || this.#isStale(record, generation, taskGeneration)) return;
+      const viewport = pageProxy.getViewport({ scale: 1 });
+      const backingScale = Math.max(target.pixelWidth / viewport.width, target.pixelHeight / viewport.height);
+      attempted = true;
       record.task = pageProxy.render({
-        canvas,
-        canvasContext: canvas.getContext("2d")!,
+        canvas: pending,
+        canvasContext: pending.getContext("2d")!,
         viewport,
-        transform: backingScale === 1 ? undefined : [backingScale, 0, 0, backingScale, 0, 0],
+        transform: [backingScale, 0, 0, backingScale, 0, 0],
       });
       await record.task.promise;
-      if (record.pendingCanvas !== canvas || this.#isStale(record, generation, taskGeneration)) return;
-      record.pendingCanvas = null;
-      this.#freeCanvas(record.canvas);
-      record.canvasHost.replaceChildren(canvas);
-      record.canvas = canvas;
-      record.renderedGeneration = generation;
-      record.paintedAt = performance.now();
-      record.error = null;
+      if (stale()) return;
       this.#rendered += 1;
-      this.#enforceMemoryBound();
+      if (!warm) {
+        this.#publish(record, pending, generation, true);
+        this.#emitMetrics();
+      }
+      // Publish before starting asynchronous encoding. Scroll generations do not
+      // invalidate valid source pixels; clear/mutation and dispose do.
+      const canvas = pending;
+      const encode = startedCacheGeneration === cacheGeneration() ? this.#cacheCanvas(record, canvas, epoch) : null;
+      if (!warm) pending = null;
+      else {
+        // Baseline warming never replaces or mounts a visible canvas.
+        record.pendingCanvas = null;
+        this.#freeCanvas(canvas);
+        pending = null;
+        if (encode && await encode) this.#warmPages.add(record.pageNumber);
+        else if (!stale() && startedCacheGeneration === cacheGeneration()) this.#warmFailed.add(record.pageNumber);
+      }
     } catch (error) {
       if (isCancellation(error)) {
         this.#cancelled += 1;
-        // Cancellation is control flow. It is reported once, at dispose, as
-        // an aggregate count rather than one JSONL line per cancelled task.
         return;
       }
-      if (this.#isStale(record, generation, taskGeneration)) return;
+      if (stale()) return;
+      if (warm) { this.#warmFailed.add(record.pageNumber); return; }
       const attempts = (record.error?.attempts ?? 0) + 1;
       this.#pageErrors += 1;
       record.error = { kind: "page_render_failure", message: messageOf(error), attempts };
       record.canvasHost.dataset.renderError = "true";
       this.#callbacks.onError("page_render_failure", messageOf(error), record.pageNumber);
     } finally {
-      if (pending && record.pendingCanvas === pending) {
+      if (pending) {
         this.#freeCanvas(pending);
-        record.pendingCanvas = null;
+        if (record.pendingCanvas === pending) record.pendingCanvas = null;
       }
       record.task = null;
       if (record.pageProxy) {
         record.pageProxy.cleanup();
         record.pageProxy = null;
       }
+      if (warm && attempted && !stale() && !this.#warmPages.has(record.pageNumber) && startedCacheGeneration === cacheGeneration()) this.#warmFailed.add(record.pageNumber);
       this.#emitMetrics();
     }
   }
 
-  #isStale(record: PageRecord, generation: number, taskGeneration: number): boolean {
-    return (
-      this.#disposed ||
-      generation !== this.#generation ||
-      taskGeneration !== record.taskGeneration ||
-      !record.active
-    );
+  #retryPriority(): void {
+    if (this.#disposed || this.#warmTimer) return;
+    this.#warmTimer = setTimeout(() => {
+      this.#warmTimer = null;
+      this.#refreshPriorities();
+      this.#schedule();
+    }, 32);
+  }
+
+  #isStale(record: PageRecord, generation: number, taskGeneration: number, warm = false): boolean {
+    return this.#disposed || generation !== this.#generation || taskGeneration !== record.taskGeneration ||
+      (warm ? this.#warmRecord !== record || this.#preloadPages !== "all" || this.#backgroundPaused || document.hidden : !record.active);
   }
 
   retry(pageNumber: number): void {
@@ -792,53 +992,59 @@ export class PdfViewerController {
    * The memory bound is enforced by counters, not by trusting observers to have
    * fired. Farthest-from-viewport pages lose their canvas first.
    */
-  #enforceMemoryBound(): void {
+  #allocateCanvas(record: PageRecord, target: PixelDimensions, warm: boolean): HTMLCanvasElement | null {
+    const pixels = target.pixelWidth * target.pixelHeight;
+    const fits = () => this.#allocated.size < C.hardCanvasCap && this.#livePixels + pixels <= C.totalCanvasPixels;
     const center = this.#scroll.scrollTop + this.#scroll.clientHeight / 2;
-    const live = [...this.#pages.values()].filter((record) => record.canvas || record.pendingCanvas);
-    live.sort((a, b) => Math.abs(this.#middle(b) - center) - Math.abs(this.#middle(a) - center));
-    let count = live.reduce((sum, record) => sum + this.#canvasCount(record), 0);
-    while (count > C.hardCanvasCap || this.#livePixels > C.totalCanvasPixels) {
-      const record = live[0];
-      if (!record) break;
-      if (record.canvas && record.pendingCanvas) {
-        // Under pressure, the preview is expendable; let the sharper replacement finish.
-        this.#freeCanvas(record.canvas);
-        record.canvas = null;
-        count--;
-      } else {
-        count -= this.#canvasCount(record);
-        this.#release(record);
-        live.shift();
-      }
+    const victims = [...this.#pages.values()]
+      .filter(r => r.canvas && r !== record && !this.#visible(r) && !this.#pinned.has(r.canvas) && (!warm || !r.active))
+      .sort((a,b) => Number(a.active)-Number(b.active) || Math.abs(this.#middle(b)-center)-Math.abs(this.#middle(a)-center));
+    while (!fits() && victims.length) {
+      const victim = victims.shift()!;
+      this.#freeCanvas(victim.canvas);
+      victim.canvas = null;
+      victim.renderedGeneration = -1;
     }
-    this.#emitMetrics();
+    if (!fits() && !warm && record.canvas && !this.#pinned.has(record.canvas) && !this.#visible(record)) {
+      this.#freeCanvas(record.canvas);
+      record.canvas = null;
+      record.renderedGeneration = -1;
+    }
+    if (!fits()) return null;
+    // Reserve before changing either backing dimension.
+    const canvas = document.createElement("canvas");
+    this.#allocated.add(canvas);
+    this.#livePixels += pixels;
+    canvas.width = target.pixelWidth;
+    canvas.height = target.pixelHeight;
+    canvas.dataset.page = String(record.pageNumber);
+    record.pendingCanvas = canvas;
+    return canvas;
   }
 
   #middle(record: PageRecord): number {
     return record.wrapper.offsetTop + record.wrapper.offsetHeight / 2;
   }
 
-  #canvasCount(record: PageRecord): number {
-    return Number(record.canvas !== null) + Number(record.pendingCanvas !== null);
-  }
-
   #freeCanvas(canvas: HTMLCanvasElement | null): void {
-    if (!canvas) return;
+    if (!canvas || !this.#allocated.has(canvas)) return;
+    if (this.#deferredEncodes.delete(canvas)) this.#cacheSkips++;
+    canvas.remove();
+    if (this.#pinned.has(canvas)) {
+      this.#deferredFree.add(canvas);
+      return;
+    }
+    this.#allocated.delete(canvas);
     this.#livePixels -= canvas.width * canvas.height;
-    // Removing the element alone does not free its backing store.
     canvas.width = 0;
     canvas.height = 0;
-    canvas.remove();
   }
 
   #cancelPending(record: PageRecord): void {
     record.taskGeneration += 1;
     record.task?.cancel();
-    record.task = null;
-    record.pageProxy?.cleanup();
-    record.pageProxy = null;
-    this.#freeCanvas(record.pendingCanvas);
-    record.pendingCanvas = null;
+    // A pending decode/render owns its buffer until its finally block. A
+    // canceled task may still write pixels before its promise settles.
   }
 
   #release(record: PageRecord): void {
@@ -860,6 +1066,7 @@ export class PdfViewerController {
   onScroll(): void {
     this.#positionFeedback();
     if (this.#programmaticScrollDepth > 0) return;
+    this.#stopWarm();
     if (this.#idleCleanupTimer) clearTimeout(this.#idleCleanupTimer);
     this.#idleCleanupTimer = setTimeout(() => {
       this.#idleCleanupTimer = null;
@@ -893,13 +1100,21 @@ export class PdfViewerController {
     for (let attempt = 0; attempt < 20 && this.#running.size !== 0 && !this.#disposed; attempt++) {
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
-    if (this.#running.size !== 0 || this.#disposed) return;
-    await this.#document?.cleanup(false);
+    if (this.#running.size !== 0 || this.#queue.length !== 0 || this.#disposed || this.#cleaning) return;
+    this.#cleaning = true;
+    try {
+      await this.#document?.cleanup(false);
+    } catch (error) {
+      if (!this.#disposed) this.#callbacks.onError("worker_failure", messageOf(error));
+    } finally {
+      this.#cleaning = false;
+      this.#schedule();
+    }
   }
 
   metrics(): ViewerMetrics {
     return {
-      liveCanvases: [...this.#pages.values()].reduce((sum, record) => sum + this.#canvasCount(record), 0),
+      liveCanvases: this.#allocated.size,
       livePixels: this.#livePixels,
       cancelledRenders: this.#cancelled,
       stalePaints: this.#stalePaints,
@@ -907,6 +1122,13 @@ export class PdfViewerController {
       pageErrors: this.#pageErrors,
       queuedJobs: this.#queue.length,
       documentPages: this.#pages.size,
+      cacheHitsL2: this.#cacheHitsL2,
+      cacheHitsL3: this.#cacheHitsL3,
+      cacheDecodes: this.#cacheDecodes,
+      cacheEncodes: this.#cacheEncodes,
+      cacheSkips: this.#cacheSkips,
+      warmPages: this.#warmPages.size,
+      warmFailedPages: this.#warmFailed.size,
     };
   }
 
@@ -915,7 +1137,7 @@ export class PdfViewerController {
     this.#callbacks.onMetrics(metrics);
     // Test harness hook. It carries counters only; no renderer state is shared
     // between viewer instances or exposed as a public application API.
-    window.dispatchEvent(new CustomEvent("pdf-viewer-metrics", { detail: metrics }));
+    window.dispatchEvent(new CustomEvent("pdf-viewer-metrics", { detail: { ...metrics, documentKey: this.#documentKey } }));
   }
 
   #maybeReportCancellation(): void {
@@ -936,16 +1158,17 @@ export class PdfViewerController {
   dispose(): Promise<void> {
     if (this.#disposePromise) return this.#disposePromise;
     this.#disposed = true;
+    this.#unsubscribeCache?.();
+    this.#unregisterCache?.();
+    document.removeEventListener("visibilitychange", this.#visibilityChanged);
+    if (this.#warmTimer) clearTimeout(this.#warmTimer);
+    this.#stopWarm();
     this.#closeFeedback();
     this.#generation += 1;
     this.#queue.length = 0;
     if (this.#resizeTimer) clearTimeout(this.#resizeTimer);
     if (this.#idleCleanupTimer) clearTimeout(this.#idleCleanupTimer);
-    this.#enterObserver?.disconnect();
-    this.#exitObserver?.disconnect();
     this.#resizeObserver?.disconnect();
-    this.#enterObserver = null;
-    this.#exitObserver = null;
     this.#resizeObserver = null;
     for (const record of this.#pages.values()) this.#release(record);
     this.#pages.clear();
@@ -953,7 +1176,6 @@ export class PdfViewerController {
     // The overlay data belongs to this instance and goes with it, so a re-created controller for
     // the same session cannot inherit boxes from the previous document (contract §12).
     this.#overlayData.clear();
-    this.#livePixels = 0;
     const loading = this.#loading;
     this.#loading = null;
     this.#document = null;
@@ -961,6 +1183,8 @@ export class PdfViewerController {
     // the worker. It owns the pending-open case too (there may be no proxy yet).
     this.#disposePromise = Promise.resolve().then(async () => {
       await loading?.destroy();
+      await Promise.allSettled([...this.#renderTasks]);
+      await Promise.allSettled([...this.#encodeTasks]);
       this.#emit("document-closed");
     });
     this.#maybeReportCancellation();

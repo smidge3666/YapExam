@@ -17,32 +17,32 @@
 /* Scheme is out of flow: question canvas width, zoom and scroll never change. */
 .pdf-pane{position:relative;display:flex;flex-direction:column;min-width:0;min-height:0;height:100%}
 .pdf-pane-actions{display:flex;align-items:center;gap:10px}
-.scheme-pane{position:absolute;inset:0 0 0 auto;width:min(var(--scheme-width), calc(100% - 40px));min-width:0;z-index:15;background:#0f0f0f;border-left:1px solid var(--line);box-shadow:-12px 0 28px #0008}
+.scheme-pane{position:absolute;inset:0 0 0 auto;width:min(var(--scheme-width), calc(100% - 40px));min-width:0;z-index:15;background:var(--themed-background,#0f0f0f);border-left:1px solid var(--line);box-shadow:-12px 0 28px #0008}
 .scheme-resize-handle{position:absolute;left:-4px;top:0;bottom:0;width:8px;cursor:col-resize;z-index:5}
-.scheme-resize-handle:hover,.scheme-resize-handle:active{background:#3a3a3a}
+.scheme-resize-handle:hover,.scheme-resize-handle:active{background:var(--themed-line,#3a3a3a)}
 
 
 .pdf-viewer{display:flex;flex-direction:column;height:100%;min-height:0;flex:1}
-.pdf-pane-footer{flex:none;display:flex;align-items:center;gap:10px;padding:6px 10px;border-top:1px solid var(--line);background:#171717}
+.pdf-pane-footer{flex:none;display:flex;align-items:center;gap:10px;padding:6px 10px;border-top:1px solid var(--line);background:var(--themed-panel,#171717)}
 
-.pdf-toolbar{display:flex;align-items:center;gap:10px;padding:7px 12px;min-height:36px;font-size:11px;color:var(--muted);background:#171717;border-bottom:1px solid var(--line)}
+.pdf-toolbar{display:flex;align-items:center;gap:10px;padding:7px 12px;min-height:36px;font-size:11px;color:var(--muted);background:var(--themed-panel,#171717);border-bottom:1px solid var(--line)}
 .pdf-toolbar .secondary-button{padding:4px 10px;font-size:11px}
 .pdf-toolbar .danger-link{padding:4px 10px;font-size:11px}
 .pdf-toolbar-spacer{flex:1}
-.pdf-page-indicator{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:#b5b5b5}
-.pdf-toolbar select{background:#222222;color:var(--text);border:1px solid #3a3a3a;border-radius:6px;padding:4px 6px;font-size:11px}
-.pdf-debug-metrics{color:#6f6f6f;font:10px ui-monospace,SFMono-Regular,Menlo,monospace}
+.pdf-page-indicator{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--themed-text,#b5b5b5)}
+.pdf-toolbar select{background:var(--themed-panel,#222222);color:var(--text);border:1px solid var(--themed-line,#3a3a3a);border-radius:6px;padding:4px 6px;font-size:11px}
+.pdf-debug-metrics{color:var(--themed-muted,#6f6f6f);font:10px ui-monospace,SFMono-Regular,Menlo,monospace}
 
-.pdf-scroll{position:relative;flex:1;min-height:0;overflow:auto;overflow-anchor:none;background:#0f0f0f;scrollbar-gutter:stable both-edges}
+.pdf-scroll{position:relative;flex:1;min-height:0;overflow:auto;overflow-anchor:none;background:var(--themed-background,#0f0f0f);scrollbar-gutter:stable both-edges}
 /* Center in the viewport when pages fit, and in the scrollable surface when they don't. */
 .pdf-page-stack{display:flex;flex-direction:column;align-items:center;width:max-content;min-width:100%;padding:0 16px 24px}
-.pdf-page{position:relative;flex:none;margin:0 0 16px;background:#fff;box-shadow:0 1px 3px #0008;overflow:hidden}
+.pdf-page{position:relative;flex:none;margin:0 0 16px;background:var(--panel);box-shadow:0 1px 3px #0008;overflow:hidden}
 .pdf-page-inner{position:absolute;inset:0}
 .pdf-loading-document{position:absolute;inset:0;display:grid;place-items:center;color:var(--muted);font-size:12px;pointer-events:none}
-.pdf-page-inner:empty:not([data-render-error])::after{content:var(--pdf-loading-label);position:absolute;inset:0;display:grid;place-items:center;color:#666;font-size:12px;pointer-events:none}
+.pdf-page-inner:empty:not([data-render-error])::after{content:var(--pdf-loading-label);position:absolute;inset:0;display:grid;place-items:center;color:var(--muted);font-size:12px;pointer-events:none}
 .pdf-page canvas{display:block;width:100%;height:100%}
 
-.pdf-error-summary{margin:6px 2px 0;padding:7px 9px;border:1px solid #5a3a3a;border-radius:6px;background:#332121;color:#f0a5a5;font-size:11px}
+.pdf-error-summary{margin:6px 2px 0;padding:7px 9px;border:1px solid var(--themed-danger-line,#5a3a3a);border-radius:6px;background:var(--themed-danger-surface,#332121);color:var(--themed-danger,#f0a5a5);font-size:11px}
 .pdf-error-summary button{margin-left:8px;background:transparent;border:0;color:inherit;text-decoration:underline;font-size:11px}
 
 /*
@@ -117,7 +117,11 @@
 .pdf-scheme-menu{transform:translate(-100%,-100%);padding:0 5px;font-size:15px;line-height:1.1}
 .pdf-scheme-menu-action{position:absolute;z-index:5;pointer-events:auto;transform:translate(-100%,calc(-100% - 22px));max-width:180px;padding:6px 8px;border:1px solid var(--line);border-radius:4px;background:var(--raised);color:var(--text);font-size:12px;text-align:left;cursor:pointer}
 .pdf-scheme-menu-action[hidden]{display:none}
-.pdf-scheme-menu-action:focus-visible{outline:2px solid var(--accent)}
+.pdf-scheme-menu-action{display:flex;flex-direction:column;gap:2px;padding:4px;width:max-content}
+.pdf-scheme-menu-action button{border:0;background:transparent;text-align:left;padding:5px 7px;font:inherit;color:inherit;cursor:pointer;border-radius:3px}
+.pdf-scheme-menu-action button:hover{background:var(--surface-hover,var(--line))}
+.pdf-scheme-menu-action button.danger-link{color:var(--danger,#c94747)}
+.pdf-scheme-menu-action button:focus-visible{outline:2px solid var(--accent)}
 .scheme-selecting{cursor:crosshair;user-select:none;touch-action:none}
 .scheme-selecting:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .scheme-region-mark{position:absolute;z-index:3;box-sizing:border-box;background:#2563eb30;border:2px solid #2563eb;pointer-events:none}

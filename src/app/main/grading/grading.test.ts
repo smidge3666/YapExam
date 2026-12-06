@@ -494,6 +494,29 @@ async function durableSetup(diagram = false) {
   return { ...f, ...seeded, notify, grading, service: () => service, reopen, make };
 }
 describe("5b pinned SQLite grading lifecycle", () => {
+  it("removes a question from grading and answer reads without deleting saved evidence or unrelated grades", async () => {
+    const f = await durableSetup();
+    const before = await f.grading().start(ids.runId);
+    const address = { ...ids, unitId: "1(b)" };
+    const peer = { identity: {}, live: () => true, send: vi.fn() };
+    const beforeAnswer = await f.harness.snapshot(AnswerDoc, answerKey(address), ctx);
+    const beforePage = await f.service().readPage(ids.subjectId, ids.sessionId, "q:01");
+    f.service().beginAgentLogVisit(ids.subjectId, ids.sessionId, 9)();
+    await expect(f.service().removeUnit(address, 10)).rejects.toMatchObject({code:E.INVALID});
+    await expect(f.service().removeUnit({...address,runId:"wrong-run"}, 9)).rejects.toMatchObject({code:E.INVALID});
+    await f.service().removeUnit(address, 9);
+    expect(await f.service().readUnit(ids.subjectId, ids.sessionId, address.unitId)).toBeNull();
+    expect(await f.service().readPage(ids.subjectId, ids.sessionId, "q:01")).toEqual(beforePage);
+    expect(await f.harness.snapshot(AnswerDoc, answerKey(address), ctx)).toEqual(beforeAnswer);
+    expect((await f.grading().state(ids.runId)).rows).toEqual([before.rows[0]]);
+    expect(await f.service().voice(ids.subjectId, ids.sessionId).list(peer, ids)).toEqual([{unitId:"1(a)",revision:1}]);
+    await expect(f.service().voice(ids.subjectId, ids.sessionId).get(peer, address)).rejects.toMatchObject({code:E.ANSWER_STALE});
+    await expect(f.grading().start(ids.runId, address.unitId)).rejects.toBeDefined();
+    await f.reopen();
+    expect((await f.grading().state(ids.runId)).rows).toEqual([before.rows[0]]);
+    expect(await f.service().readUnit(ids.subjectId, ids.sessionId, address.unitId)).toBeNull();
+    expect(f.requests).toHaveLength(2);
+  });
   it("keeps saved answers separate on both sides of a printed-label collision after reopening", async () => {
     const f = await durableSetup();
     const addresses = ["7(b)", "7(b)@16.2"];

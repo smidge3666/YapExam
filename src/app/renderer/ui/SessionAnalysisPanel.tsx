@@ -34,6 +34,7 @@ export interface SessionAnalysisPanelProps {
   readonly hasProvider: boolean;
   readonly removingSlot: PdfSlot | null;
   readonly onRemoveSlot: (slot: PdfSlot) => Promise<void>;
+  readonly onSetSlot: (slot: PdfSlot, selectionId: string) => Promise<void>;
   readonly onError: (message: string) => void;
   /** Re-read the session summary after a slot or range change. */
   readonly onSessionChanged: () => Promise<void>;
@@ -135,18 +136,7 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
         return;
       }
       if (!picked.value) return; // The user cancelled the dialog: not an error.
-      const result = await window.harness["session:setPdf"]({
-        subjectId: session.subjectId,
-        sessionId: session.id,
-        slot,
-        selectionId: picked.value.selectionId,
-      });
-      if (!result.ok) {
-        props.onError(result.error.message);
-        return;
-      }
-      await analysis.refresh();
-      await props.onSessionChanged();
+      await props.onSetSlot(slot, picked.value.selectionId);
     },
     [session.subjectId, session.id, props, analysis],
   );

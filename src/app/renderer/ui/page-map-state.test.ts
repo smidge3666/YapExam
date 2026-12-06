@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { applyPageSettlements, projectPageMap } from "./page-map-state.js";
 import type { AnalysisStateView, RunProgressView } from "./use-session-analysis.js";
-import { DEFAULT_PAGE_MAP_PALETTE, resolvePageMapPalette } from "./page-map-palette.js";
+import { DEFAULT_PAGE_MAP_PALETTE, resolvePageMapPalette, readPageMapOverrides, themePageMapPalette } from "./page-map-palette.js";
+
+import { DEFAULT_THEME, THEME_PRESETS } from "./palette.js";
 
 const state: AnalysisStateView = {
   runId: "current", status: "running", stale: false, staleReasons: [], promptChanged: false,
@@ -59,5 +61,32 @@ describe("physical page map", () => {
     expect(resolvePageMapPalette({ committed: "#ABCDEF", failed: "red", pending: null, unselected: "#000" })).toEqual({
       ...DEFAULT_PAGE_MAP_PALETTE, committed: "#abcdef",
     });
+  });
+});
+
+
+describe("theme-aware page status colors", () => {
+  const mocha = { name: "Catppuccin Mocha", ...THEME_PRESETS["Catppuccin Mocha"]! };
+  const latte = { name: "Catppuccin Latte", ...THEME_PRESETS["Catppuccin Latte"]! };
+  it("uses five distinct theme colors for all eleven presets", () => {
+    for (const [name, palette] of Object.entries(THEME_PRESETS)) {
+      const colors = themePageMapPalette({ name, ...palette });
+      expect(new Set(Object.values(colors)).size).toBe(5);
+      expect(colors.pending).toBe(palette.muted);
+      expect(colors.unselected).toBe(palette.panel);
+    }
+    expect(themePageMapPalette(mocha)).toMatchObject({ committed: "#a6e3a1", failed: "#f38ba8", active: "#f9e2af" });
+    expect(themePageMapPalette(latte)).toMatchObject({ committed: "#40a02b", failed: "#d20f39", active: "#df8e1d" });
+  });
+  it("preserves explicit overrides on theme change and resets to current theme", () => {
+    const custom = readPageMapOverrides({ version: 2, overrides: { committed: "#2563eb" } });
+    expect(resolvePageMapPalette(custom, mocha)).toEqual({ ...themePageMapPalette(mocha), committed: "#2563eb" });
+    expect(resolvePageMapPalette(custom, latte)).toEqual({ ...themePageMapPalette(latte), committed: "#2563eb" });
+    expect(resolvePageMapPalette({}, latte)).toEqual(themePageMapPalette(latte));
+  });
+  it("migrates only non-default legacy values", () => {
+    expect(readPageMapOverrides({ committed: "#2563eb", failed: "#123456", active: "#d97706", pending: "#64748b", unselected: "#d1d5db" })).toEqual({ failed: "#123456" });
+    expect(readPageMapOverrides(null)).toEqual({});
+    expect(resolvePageMapPalette({}, DEFAULT_THEME)).toEqual(DEFAULT_PAGE_MAP_PALETTE);
   });
 });

@@ -13,7 +13,7 @@ const state: AnalysisStateView = { runId: "run-current", status: "complete_with_
 ] };
 function render(overrides: Partial<AnalysisStateView> = {}, blockReason: string | null = null, hasEstimate = true) {
   const analysis: SessionAnalysisView = { state: { ...state, ...overrides }, progress: null, loading: false, units: [], isActive: () => true, refresh: vi.fn(async () => {}), refreshUnits: vi.fn(async () => {}), loadEstimate: vi.fn(async () => {}), estimate: hasEstimate ? { key: JSON.stringify([session.subjectId, session.id, pdf.sha256, pdf.sha256, null, null]), error: null, value: { question: { pagesTotal: 20, pagesSelected: 20 }, scheme: { pagesTotal: 20, pagesSelected: 20 }, modelCalls: 40, timeMs: null, tokens: null, cost: null, basis: "pages_only" } } : null };
-  return renderToStaticMarkup(createElement(SessionAnalysisPanel, { session, analysis, modelLabel: "test-model", blockReason, hasProvider: true, removingSlot: null, onRemoveSlot: vi.fn(async () => {}), onError: vi.fn(), onSessionChanged: vi.fn(async () => {}) }));
+  return renderToStaticMarkup(createElement(SessionAnalysisPanel, { session, analysis, modelLabel: "test-model", blockReason, hasProvider: true, removingSlot: null, onRemoveSlot: vi.fn(async () => {}), onSetSlot: vi.fn(async () => {}), onError: vi.fn(), onSessionChanged: vi.fn(async () => {}) }));
 }
 
 describe("retry-first analysis actions", () => {

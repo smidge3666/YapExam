@@ -312,6 +312,7 @@ export class AnalysisRunner {
         manifest.runId && manifest.runId !== input.runId
           ? [manifest.runId, ...manifest.previous]
           : manifest.previous;
+      if (manifest.runId !== input.runId) manifest.removedUnitIds = [];
       manifest.runId = input.runId;
       manifest.previous = previous;
       manifest.pageKeys = [...run.pageKeys];

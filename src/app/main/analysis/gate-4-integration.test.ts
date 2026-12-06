@@ -556,6 +556,7 @@ describe("Gate 4 — the channels it adds are REGISTERED, not just declared", ()
         "analysis:page",
         "analysis:unit",
         "analysis:units",
+        "analysis:removeUnit",
         "analysis:estimate",
         "analysis:submitBitmap",
         "analysis:closeHarness",
@@ -565,7 +566,7 @@ describe("Gate 4 — the channels it adds are REGISTERED, not just declared", ()
     }
   });
 
-  it("registers exactly the eleven current invokable analysis channels, and no push", async () => {
+  it("registers exactly the twelve current invokable analysis channels, and no push", async () => {
     const endpoint = await startCountingEndpoint();
     try {
       const { service, paths } = await openSession();
@@ -573,8 +574,8 @@ describe("Gate 4 — the channels it adds are REGISTERED, not just declared", ()
       const analysisChannels = ipc.channels.filter((channel) => channel.startsWith("analysis:"));
       // Gate 3c: state, start, stop, retryPage, page, unit, submitBitmap, closeHarness,
       // submitInspection (9). Gate 4 adds `units` (the overlay cannot derive ids) and `estimate`
-      // (contract §9.6), i.e. 11 — `analysis:rerun` is deliberately NOT added (owner §33.3).
-      expect(analysisChannels).toHaveLength(11);
+      // (contract §9.6); v5.73 adds removeUnit. No separate rerun channel.
+      expect(analysisChannels).toHaveLength(12);
       expect(analysisChannels).not.toContain("analysis:rerun");
       expect(analysisChannels).not.toContain("analysis:estimate".replace("estimate", "estimateX"));
     } finally {

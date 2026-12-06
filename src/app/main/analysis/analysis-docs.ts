@@ -210,6 +210,8 @@ export type ManifestDoc = {
   /** Selected pages that did not commit, so the warning can name the missing evidence. */
   readonly pairingMissingPages: string[];
   readonly parentTotalMarks: Record<string, number>;
+  /** Owner-excluded units of the current run; absent in pre-removal manifests. */
+  readonly removedUnitIds?: string[];
   readonly pageKeys: string[];
   readonly previous: string[];
 } & JsonObject;
@@ -231,6 +233,7 @@ export const AnalysisManifestDoc = defineDoc<ManifestDoc>({
     pairingCoverage: "none",
     pairingMissingPages: [],
     parentTotalMarks: {},
+    removedUnitIds: [],
     pageKeys: [],
     previous: [],
   }),

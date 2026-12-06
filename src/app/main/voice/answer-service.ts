@@ -111,7 +111,10 @@ export class AnswerService {
   get busy() { return !!(this.#invalidating || this.#capture || this.#format || this.#short.size); }
   get capturing() { return !!this.#capture; }
   latchDeparture() { this.#closing = true; }
-  discardIdleDraft() { this.#draft = this.#last = undefined; }
+  discardIdleDraft(addr?: V.AnswerAddress) {
+    if (!addr || (this.#draft && same(this.#draft.addr, addr))) this.#draft = undefined;
+    if (!addr || (this.#last && same(this.#last.addr, addr))) this.#last = undefined;
+  }
   private get harness() { return this.deps.harness; }
   private get host() { return this.deps.host; }
 
@@ -356,7 +359,7 @@ export class AnswerService {
       const { assessment } = await this.#policy(d);
       return this.harness.commit(async tx => {
         const manifest = await tx.doc(AnalysisManifestDoc);
-        if (manifest.runId !== req.runId) throw stale();
+        if (manifest.runId !== req.runId || manifest.removedUnitIds?.includes(req.unitId)) throw stale();
         const cell = await tx.doc(AnswerDoc, key, { runId: req.runId, unitId: req.unitId });
         const retry = receipt(cell);
         if (retry) return retry;

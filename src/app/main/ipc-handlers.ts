@@ -36,6 +36,7 @@ import { PiNativeService } from "./pi-native-service.js";
 import { PiNativeInteractionBroker } from "./pi-native-interaction.js";
 import { PiNativeFault } from "./pi-native-credentials.js";
 import { callNativeFormatter, NativeTransportFault } from "./pi-native-transport.js";
+import { PdfRenderCache } from "./pdf-render-cache.js";
 
 interface Services {
   readonly paths: AppPaths;
@@ -74,6 +75,19 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
       }
     }
   };
+
+  let lastCacheNotice = -Infinity;
+  const pdfCache = new PdfRenderCache(paths, (operation, error) => {
+    log.warn("pdf.cache", "Display cache operation failed", {
+      operation, reason: error instanceof Error ? error.name : "unknown",
+      code: (error as NodeJS.ErrnoException | null)?.code,
+    });
+    if (Date.now() - lastCacheNotice >= 60_000) {
+      lastCacheNotice = Date.now();
+      notify("PDF cache", "A cached page could not be saved or restored. Original PDFs remain available.", "warning",
+        { faultKey: "pdf-cache" });
+    }
+  });
 
   const planFault = (error: PlanTransportFault) => {
     log.warn("provider.chatgpt", "ChatGPT plan request failed", { kind: error.kind, status: error.status, stage: error.stage, reason: error.reason });
@@ -184,16 +198,17 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
     ipcMain.handle(channel, async (event, request: unknown) => {
       const window = BrowserWindow.fromWebContents(event.sender);
       try {
-        const gradingSender = channel.startsWith("agent:") || channel.startsWith("agentLog:") || channel.startsWith("schemeRepair:") || channel === "analysis:state" || channel.startsWith("grading:") || channel === "analysis:submitBitmap" &&
+        const gradingSender = channel.startsWith("agent:") || channel.startsWith("agentLog:") || channel.startsWith("schemeRepair:") || channel === "analysis:removeUnit" || channel === "analysis:state" || channel.startsWith("grading:") || channel === "analysis:submitBitmap" &&
           !!request && typeof request === "object" && "requestId" in request;
         const planSender = channel.startsWith("provider:chatgpt-");
         const nativeSender = channel.startsWith("provider:native-");
-        if ((channel.startsWith("deepgram:") || gradingSender || planSender || nativeSender) && (!window || window.isDestroyed() || event.sender.isDestroyed() || event.senderFrame !== event.sender.mainFrame ||
-            (gradingSender || planSender || nativeSender) && (!event.senderFrame || !services.trustedWindow(window, event.senderFrame.url)))) throw appError(E.INVALID,"Request denied.");
+        const cacheSender = channel.startsWith("pdfCache:");
+        if ((channel.startsWith("deepgram:") || gradingSender || planSender || nativeSender || cacheSender) && (!window || window.isDestroyed() || event.sender.isDestroyed() || event.senderFrame !== event.sender.mainFrame ||
+            (gradingSender || planSender || nativeSender || cacheSender) && (!event.senderFrame || !services.trustedWindow(window, event.senderFrame.url)))) throw appError(E.INVALID,"Request denied.");
         if (planSender && request !== undefined && request !== null) throw appError(E.INVALID, "Request denied.");
         const frame = event.senderFrame;
         const value = await fn(request as IpcRequest<C>, window, frame);
-        if ((channel.startsWith("agentLog:") || channel.startsWith("schemeRepair:") || nativeSender) && (!window || window.isDestroyed() || event.sender.isDestroyed() || !frame || frame !== event.sender.mainFrame || !services.trustedWindow(window, frame.url)))
+        if ((channel.startsWith("agentLog:") || channel.startsWith("schemeRepair:") || channel === "analysis:removeUnit" || nativeSender || cacheSender) && (!window || window.isDestroyed() || event.sender.isDestroyed() || !frame || frame !== event.sender.mainFrame || !services.trustedWindow(window, frame.url)))
           throw appError(E.INVALID,"Request denied.");
         return { ok: true, value };
       } catch (error) {
@@ -201,7 +216,7 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
         // The log footer is an automatic bounded poll. A stale visit or a transient
         // log read error is already logged and shown inline by the panel; toasting it
         // on every poll (especially during departure) defeats the quiet log UI.
-        if (channel !== "agentLog:read") notify(`Could not complete ${channel}`, appErrorValue.message, appErrorValue.retryable ? "warning" : "error", { code: appErrorValue.code });
+        if (channel !== "agentLog:read" && !channel.startsWith("pdfCache:")) notify(`Could not complete ${channel}`, appErrorValue.message, appErrorValue.retryable ? "warning" : "error", { code: appErrorValue.code });
         return { ok: false, error: appErrorValue };
       }
     });
@@ -441,7 +456,8 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
   handle("subject:delete", async ({ subjectId }) => {
     // Every session Harness under the subject must close first (§16b).
     const subjectSessions = await sessions.list(subjectId);
-    await analysis.withSubjectDeletion(subjectId, subjectSessions.map(row => row.id), () => subjects.remove(subjectId));
+    await analysis.withSubjectDeletion(subjectId, subjectSessions.map(row => row.id), () =>
+      pdfCache.mutate({ subjectId }, () => subjects.remove(subjectId)));
     log.info("subject.delete", "Subject deleted", { subjectId });
   });
 
@@ -473,7 +489,7 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
     // A failed close refuses the delete rather than half-removing an analysed session.
     await analysis.withDeparture(subjectId, sessionId, async () => {
       await analysis.closeForDeletion(subjectId, sessionId);
-      await sessions.remove(subjectId, sessionId);
+      await pdfCache.mutate({ subjectId, sessionId }, () => sessions.remove(subjectId, sessionId));
     });
     log.info("session.delete", "Session deleted", { subjectId, sessionId });
   });
@@ -487,8 +503,12 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
    * stored analysis stale through the one rule in contract §10.2.
    */
   handle("session:setPdf", async ({ subjectId, sessionId, slot, selectionId }) => {
+    if (slot !== "question" && slot !== "scheme") throw appError(E.INVALID, "Invalid PDF slot.");
     const updated = await analysis.withLifecycle(subjectId, sessionId, () =>
-      analysis.withIdlePdfMutation(subjectId, sessionId, () => sessions.setPdf({ subjectId, sessionId, slot, selectionId })),
+      analysis.withIdlePdfMutation(subjectId, sessionId, () =>
+        pdfCache.mutate({ subjectId, sessionId, slot },
+          () => sessions.setPdf({ subjectId, sessionId, slot, selectionId }),
+          result => (slot === "question" ? result.questionPdf : result.schemePdf)?.sha256)),
     );
     log.info("session.set_pdf", "Session slot updated", { subjectId, sessionId, slot });
     return updated;
@@ -500,11 +520,19 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
     // Do not close SQLite underneath an ordinary status read; reserve the idle/write
     // boundary against new analysis work while the copy and manifest change.
     const updated = await analysis.withLifecycle(subjectId, sessionId, () =>
-      analysis.withIdlePdfMutation(subjectId, sessionId, () => sessions.removePdf({ subjectId, sessionId, slot })),
+      analysis.withIdlePdfMutation(subjectId, sessionId, () =>
+        pdfCache.mutate({ subjectId, sessionId, slot }, () => sessions.removePdf({ subjectId, sessionId, slot }))),
     );
     log.info("session.remove_pdf", "Session slot cleared", { subjectId, sessionId, slot });
     return updated;
   });
+
+  handle("pdfCache:lookup", request => pdfCache.lookup(request));
+  handle("pdfCache:read", request => pdfCache.read(request));
+  handle("pdfCache:write", request => pdfCache.write(request));
+  handle("pdfCache:discard", request => pdfCache.discard(request));
+  handle("pdfCache:usage", request => pdfCache.usage(request));
+  handle("pdfCache:clear", request => pdfCache.clear(request));
 
   handle("session:setPageRanges", async ({ subjectId, sessionId, question, scheme }) => {
     const updated = await analysis.withLifecycle(subjectId, sessionId, () =>

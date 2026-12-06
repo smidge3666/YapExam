@@ -12,6 +12,7 @@
 import type { AnalysisStatus, ActivePageKeys, RemainingPages, AnalysisEta, SettledPage, SlowPageKeys, PageRangeSpec, PaperSlot, PageAnalysis, GradingState, AgentLogRequest, AgentLogPage, PageMapState } from "./analysis.js";
 import type { PairingCoverage, PairingReason, PairingStatus } from "./pairing.js";
 import type * as V from "./voice.js";
+import type { PdfRenderCachePage, PdfRenderCacheKey, PdfRenderCacheLookup, PdfRenderCacheUsage } from "./pdf-render-cache.js";
 import type {
   AppNotification,
   PdfRendererLog,
@@ -158,6 +159,14 @@ export interface IpcContract {
     response: SessionSummary;
   };
 
+  // Derived display bitmaps only; no source paths or analysis data cross here.
+  "pdfCache:lookup": { request: { page: PdfRenderCachePage }; response: PdfRenderCacheLookup };
+  "pdfCache:read": { request: { key: PdfRenderCacheKey; epoch: number }; response: ArrayBuffer | null };
+  "pdfCache:write": { request: { key: PdfRenderCacheKey; epoch: number; bytes: ArrayBuffer }; response: boolean };
+  "pdfCache:discard": { request: { key: PdfRenderCacheKey; epoch: number }; response: void };
+  "pdfCache:usage": { request: void; response: PdfRenderCacheUsage };
+  "pdfCache:clear": { request: void; response: PdfRenderCacheUsage };
+
   // --- schemas (spec §16) -----------------------------------------------
   "schema:list": { request: void; response: readonly SchemaRef[] };
   /** One schema file's Markdown, exactly as it is on disk. */
@@ -270,6 +279,7 @@ export interface IpcContract {
     request: { subjectId: string; sessionId: string };
     response: readonly import("@shared/gradable-unit.js").GradableUnit[];
   };
+  "analysis:removeUnit": { request: V.AnswerAddress; response: void };
   /**
    * Pre-Start figures for the confirm dialog (contract §9.6, §11; owner §15b.2/§15b.4).
    *
@@ -439,6 +449,8 @@ export const INVOKABLE_CHANNELS = [
   "session:setPdf",
   "session:removePdf",
   "session:setPageRanges",
+  "pdfCache:lookup", "pdfCache:read", "pdfCache:write", "pdfCache:discard",
+  "pdfCache:usage", "pdfCache:clear",
   "schema:list",
   "schema:read",
   "schema:write",
@@ -459,6 +471,7 @@ export const INVOKABLE_CHANNELS = [
   "analysis:page",
   "analysis:unit",
   "analysis:units",
+  "analysis:removeUnit",
   "analysis:estimate",
   "analysis:submitBitmap",
   "analysis:closeHarness",

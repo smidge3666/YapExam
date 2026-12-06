@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import { QuestionPaper } from "./QuestionPaper.js";
 import { PdfDisplayFilter } from "./PdfDisplayFilter.js";
 import { AnalysisPageMap, PageMapColorSettings } from "./AnalysisPageMap.js";
+import { PageMapThemeContext } from "./page-map-palette.js";
 import { SidebarBrand, WindowChrome } from "./WindowChrome.js";
 import type {
   AppNotification,
@@ -27,7 +28,7 @@ import { inspectSchemaDraft, editSchemaField, editSchemaBody, editSchemaSections
 import { useBootstrap, useNotifications } from "./hooks.js";
 import { readStored, readStoredNumber, STORAGE_KEYS, writeStored } from "../storage.js";
 import { AnalysisBridge } from "../analysis-bridge.js";
-import { DEFAULT_THEME, resolveTheme, type Theme } from "./palette.js";
+import { DEFAULT_THEME, resolveTheme, themeMode, type Theme } from "./palette.js";
 import { ThemePresets } from "./ThemePresets.js";
 import { GeneralSettings } from "./GeneralSettings.js";
 import type { RoleRoutingTable } from "@shared/types.js";
@@ -38,6 +39,7 @@ import type { ViewerOverlayInput } from "./PdfViewer.js";
 import { SessionAnalysisPanel } from "./SessionAnalysisPanel.js";
 import { useSessionAnalysis } from "./use-session-analysis.js";
 import { pdfSlotReaders } from "../pdf/slot-readers.js";
+import { invalidatePdfRenderCache } from "../pdf/render-cache.js";
 import { AnswerActionsContext, AnswerPanel, GradingControls, useGrading, currentToastAction, type AnswerActions, type PanelHandle } from "./AnswerPanel.js";
 import { AgentLogPanel } from "./AgentLogPanel.js";
 import { stopSessionCapture } from "../voice/capture.js";
@@ -70,6 +72,9 @@ export function App() {
 
   useEffect(() => {
     const root = document.documentElement;
+    root.dataset.themeMode = themeMode(theme);
+    root.style.colorScheme = themeMode(theme);
+    root.toggleAttribute("data-themed", theme.name !== DEFAULT_THEME.name || Object.keys(DEFAULT_THEME).some(key => theme[key as keyof Theme] !== DEFAULT_THEME[key as keyof Theme]));
     root.style.setProperty("--app-bg", theme.background);
     root.style.setProperty("--panel", theme.panel);
     root.style.setProperty("--raised", theme.raised);
@@ -86,7 +91,7 @@ export function App() {
   if (bootstrap.loading) return <div className="loading">Starting…</div>;
   if (bootstrap.error || !bootstrap.data) return <div className="fatal">{bootstrap.error ?? "Unable to start"}</div>;
 
-  return <Shell
+  return <PageMapThemeContext.Provider value={theme}><Shell
     bootstrap={bootstrap.data}
     bridge={bridge}
     view={view}
@@ -99,7 +104,7 @@ export function App() {
     dismiss={dismiss}
     viewerMargin={viewerMargin}
     setViewerMargin={setViewerMargin}
-  />;
+  /></PageMapThemeContext.Provider>;
 }
 
 function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, theme, setTheme, notifications, dismiss, viewerMargin, setViewerMargin }: {
@@ -194,7 +199,10 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
       await pdfSlotReaders.withClosed(`${prefix}/question`, () =>
         pdfSlotReaders.withClosed(`${prefix}/scheme`, async () => {
           restoreViewers = true;
-          if (deleting && !(await window.harness["session:delete"](ids)).ok) return;
+          if (deleting) {
+            invalidatePdfRenderCache();
+            if (!(await window.harness["session:delete"](ids)).ok) return;
+          }
           flushSync(() => { after(); refreshStatus(); });
           departed = true;
           restoreViewers = false;
@@ -236,6 +244,18 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
 
   const sessions = useSessions(subjects);
 
+  // Display-only settings can be changed while a paper remains mounted. Keep
+  // the existing acknowledged departure for model/provider/schema/agent edits.
+  const openSettingsTab = (tab: SettingsTab) => {
+    if (selectedSession && tab !== "general" && tab !== "appearance") {
+      setSettingsOpen(false);
+      void leaveSession(() => { setSelectedSession(null); setView("explorer"); setSettingsTab(tab); setSettingsOpen(true); });
+    } else {
+      setSettingsTab(tab);
+      setSettingsOpen(true);
+    }
+  };
+
   return <AnswerPreferencesContext.Provider value={answerPreferences}><AnswerActionsContext.Provider value={setVoiceActions}>
     <div className={`app-frame ${sidebarCollapsed ? "rail-collapsed" : ""}`}>
       <div className="app-shell" inert={settingsOpen || checkingClose || departurePrompt !== null || leaving}>
@@ -258,7 +278,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
           <SessionList rows={sessions} subjects={subjects} query={query} selectedSubject={view === "explorer" ? selectedSubject : null} selectedSession={selectedSession} statusRevision={statusRevision} onSelectSession={openSession} onOpenSubject={openSubject} />
 
           <div className="sidebar-footer">
-            <button type="button" className={`nav-item ${settingsOpen ? "active" : ""}`} onClick={() => void leaveSession(() => { setSelectedSession(null); setView("explorer"); setSettingsTab("appearance"); setSettingsOpen(true); })} title="Settings"><span className="nav-glyph" aria-hidden="true">⚙</span><span>SETTINGS</span></button>
+            <button type="button" className={`nav-item ${settingsOpen ? "active" : ""}`} onClick={() => openSettingsTab(selectedSession ? "general" : "appearance")} title="Settings"><span className="nav-glyph" aria-hidden="true">⚙</span><span>SETTINGS</span></button>
           </div>
           </div>
         </aside>
@@ -273,7 +293,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
         </div>
       </div>
 
-      {settingsOpen && <Settings tab={settingsTab} schemaDeparture={schemaDeparture} setTab={tab => { if (tab !== settingsTab) guardSchema(() => setSettingsTab(tab)); }} theme={theme} setTheme={setTheme} viewerMargin={viewerMargin} setViewerMargin={setViewerMargin} overlayAppearance={overlayAppearance} providers={providers} models={models} onModels={onModels} onSaved={refresh} onDeleted={refresh} subjects={subjects} onSubjects={refresh} roleRouting={roleRouting} onRoleRouting={setRoleRouting} onClose={() => guardSchema(() => { setSettingsTab("appearance"); setSettingsOpen(false); })} />}
+      {settingsOpen && <Settings tab={settingsTab} schemaDeparture={schemaDeparture} setTab={tab => { if (tab !== settingsTab) guardSchema(() => openSettingsTab(tab)); }} theme={theme} setTheme={setTheme} viewerMargin={viewerMargin} setViewerMargin={setViewerMargin} overlayAppearance={overlayAppearance} providers={providers} models={models} onModels={onModels} onSaved={refresh} onDeleted={refresh} subjects={subjects} onSubjects={refresh} roleRouting={roleRouting} onRoleRouting={setRoleRouting} onClose={() => guardSchema(() => { setSettingsTab("appearance"); setSettingsOpen(false); })} />}
       <Toasts notifications={notifications} dismiss={dismiss} actions={leaving ? null : voiceActions}
         openSettings={tab => { if (tab === "schemas" && selectedSubject) openSubject(selectedSubject, true); else void leaveSession(() => { setSelectedSession(null); setView("explorer"); setSettingsTab(tab); setSettingsOpen(true); }); }} />
       {departurePrompt && <div className="modal-backdrop" onClick={event => { if (event.target === event.currentTarget) setDeparturePrompt(null); }}>
@@ -484,6 +504,7 @@ function ExplorerContent({ subjects, selectedSubject, setSelectedSubject, config
 
   // This action is only rendered on the subject screen, with no selected viewer.
   const deleteSubject = async () => {
+    invalidatePdfRenderCache();
     await window.harness["subject:delete"]({ subjectId: subject!.id });
     await onSubjects();
   };
@@ -1423,15 +1444,19 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
   const [removingSlot, setRemovingSlot] = useState<PdfSlot | null>(null);
   const removal = useRef(false);
 
-  const removeSlot = async (slot: PdfSlot) => {
+  const mutateSlot = async (slot: PdfSlot, selectionId?: string) => {
     if (removal.current) return;
     void stopSessionCapture({ subjectId: session.subjectId, sessionId: session.id });
     removal.current = true;
-    setRemovingSlot(slot);
+    flushSync(() => setRemovingSlot(slot));
     setActionError(null);
     try {
       const result = await pdfSlotReaders.withClosed(`${session.subjectId}/${session.id}/${slot}`, async () => {
-        const outcome = await window.harness["session:removePdf"]({ subjectId: session.subjectId, sessionId: session.id, slot });
+        invalidatePdfRenderCache();
+        const address = { subjectId: session.subjectId, sessionId: session.id, slot };
+        const outcome = selectionId
+          ? await window.harness["session:setPdf"]({ ...address, selectionId })
+          : await window.harness["session:removePdf"](address);
         if (outcome.ok) {
           await analysis.refresh();
           await onSessionChanged();
@@ -1506,6 +1531,40 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
     [session.subjectId, session.id, hasQuestion, leaving, removingSlot, runId, visionActive, status]);
   const grading = useGrading(gradingAddress);
   const [answerBusy, setAnswerBusy] = useState(false);
+  const [removeTarget, setRemoveTarget] = useState<{ runId: string; unitId: string } | null>(null);
+  const [removingQuestion, setRemovingQuestion] = useState(false);
+  const questionRemoval = useRef(false);
+  const removalAllowed = !!gradingAddress && !grading.running && !removingQuestion;
+  const canRemoveQuestion = removalAllowed && !answerBusy;
+  // Confirming the composer's unsent-draft dialog runs before its busy state
+  // clears. Recheck run/activity, but let that explicit discard proceed.
+  const removalContext = useRef({ removalAllowed, runId, units: analysis.units });
+  useLayoutEffect(() => {
+    removalContext.current = { removalAllowed, runId, units: analysis.units };
+    return () => { removalContext.current.removalAllowed = false; };
+  }, [removalAllowed, runId, analysis.units]);
+  const removeQuestion = async (target: { runId: string; unitId: string }) => {
+    const current = removalContext.current;
+    if (questionRemoval.current || removal.current || !current.removalAllowed || current.runId !== target.runId ||
+        !current.units.some(unit => unit.runId === target.runId && unit.unitId === target.unitId)) return;
+    questionRemoval.current = true;
+    setRemovingQuestion(true);
+    setActionError(null);
+    try {
+      const result = await window.harness["analysis:removeUnit"]({ subjectId: session.subjectId, sessionId: session.id, ...target });
+      if (!result.ok) { setActionError(result.error.message); return; }
+      setSelection(previous => previous?.runId === target.runId && previous.unitId === target.unitId ? null : previous);
+      grading.refresh();
+      await analysis.refreshUnits();
+      await analysis.refresh();
+      await onSessionChanged();
+    } catch {
+      setActionError(currentAppLanguage() === "ms" ? "Soalan tidak dapat dibuang." : "Could not remove the question.");
+    } finally {
+      questionRemoval.current = false;
+      setRemovingQuestion(false);
+    }
+  };
   const [sidePanelHidden, setSidePanelHidden] = useState(false);
   const [viewerCounts, setViewerCounts] = useState<Partial<Record<PdfSlot, { hash: string; count: number }>>>({});
   const [pageNavigation, setPageNavigation] = useState<{ slot: PdfSlot; page: number; revision: number } | null>(null);
@@ -1559,6 +1618,9 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
       runId,
       status,
       selectedUnitId: selectedUnit,
+      onRemoveQuestion: canRemoveQuestion ? unitId => {
+        if (analysis.units.some(unit => unit.runId === runId && unit.unitId === unitId)) setRemoveTarget({ runId, unitId });
+      } : undefined,
       onSelect: (unitId) => {
         if (unitId === selectedUnit || !analysis.units.some(unit => unit.runId === runId && unit.unitId === unitId)) return;
         const select = () => setSelection({ runId, unitId });
@@ -1566,7 +1628,7 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
         else select();
       },
     };
-  }, [hidden, analysis.units, gradingAddress, grading.state?.rows, selectedSavedAnswer, runId, status, selectedUnit, leaving, removingSlot, visionBlocksNormalize]);
+  }, [hidden, analysis.units, gradingAddress, grading.state?.rows, selectedSavedAnswer, runId, status, selectedUnit, leaving, removingSlot, visionBlocksNormalize, canRemoveQuestion]);
 
   return <div className="question-paper-page">
     <header className="page-bar">
@@ -1574,9 +1636,9 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
         <h1>{session.name}</h1>
       </div>
       <div className="page-bar-actions">
-        <button type="button" className="danger-link" disabled={leaving || removingSlot !== null} onClick={onDelete}>Delete session</button>
+        <button type="button" className="danger-link" disabled={leaving || removingSlot !== null || removingQuestion} onClick={onDelete}>Delete session</button>
         <button type="button" className="window-control paper-controls-toggle" aria-label={sidePanelHidden ? "Show paper controls" : "Hide paper controls"} title={sidePanelHidden ? "Show paper controls" : "Hide paper controls"} aria-expanded={!sidePanelHidden} aria-controls="paper-controls" onClick={() => setSidePanelHidden(value => !value)}>◫</button>
-        <button type="button" className="secondary-button" disabled={leaving || removingSlot !== null} onClick={onClose}>Close</button>
+        <button type="button" className="secondary-button" disabled={leaving || removingSlot !== null || removingQuestion} onClick={onClose}>Close</button>
       </div>
     </header>
 
@@ -1584,12 +1646,13 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
     {hidden === "stale" ? <div className="banner" role="status">{t["overlay.hiddenStale"]}</div> : null}
     {actionError ? <div className="banner error" role="alert">{actionError}</div> : null}
 
-    <div className={`session-screen-body ${sidePanelHidden ? "paper-controls-hidden" : ""}`} inert={leaving}>
+    <div className={`session-screen-body ${sidePanelHidden ? "paper-controls-hidden" : ""}`} inert={leaving || removingQuestion}>
       <div className="question-paper-host">
         <QuestionPaper
           subjectId={subject.id}
           session={session}
           suspendedSlot={removingSlot}
+          backgroundPaused={visionActive || grading.running || answerBusy || leaving || !!removingSlot}
           onError={reportPdfError}
           overlay={overlay}
           onPageCount={recordPageCount}
@@ -1622,7 +1685,8 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
         blockReason={blockReason}
         hasProvider={true}
         removingSlot={removingSlot}
-        onRemoveSlot={removeSlot}
+        onRemoveSlot={slot => mutateSlot(slot)}
+        onSetSlot={(slot, selectionId) => mutateSlot(slot, selectionId)}
         onError={setActionError}
         onSessionChanged={async () => { setActionError(null); await onSessionChanged(); }}
       />
@@ -1637,7 +1701,21 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
       {!leaving && analysis.state !== null && <AgentLogPanel subjectId={session.subjectId} sessionId={session.id} language={currentAppLanguage()} />}
       </aside>
     </div>
-
-
+    {removeTarget && <div className="modal-backdrop" onClick={event => { if (event.target === event.currentTarget) setRemoveTarget(null); }}>
+      <div className="modal small-modal" role="alertdialog" aria-modal="true" aria-labelledby="remove-question-title" aria-describedby="remove-question-description" onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); setRemoveTarget(null); } }}>
+        <div className="modal-header"><h2 id="remove-question-title">{currentAppLanguage() === "ms" ? `Buang soalan ${removeTarget.unitId}?` : `Remove question ${removeTarget.unitId}?`}</h2></div>
+        <p id="remove-question-description">{currentAppLanguage() === "ms" ? "Semua kotak soalan ini akan dibuang daripada analisis dan pemarkahan semasa. PDF asal tidak berubah." : "All boxes for this question will be removed from the current analysis and grading. The original PDF will not change."}</p>
+        <div className="modal-actions">
+          <button type="button" className="secondary-button" autoFocus onClick={() => setRemoveTarget(null)}>{currentAppLanguage() === "ms" ? "Batal" : "Cancel"}</button>
+          <button type="button" className="danger-link" disabled={!canRemoveQuestion || removeTarget.runId !== runId} onClick={() => {
+            const target = removeTarget;
+            setRemoveTarget(null);
+            const apply = () => { void removeQuestion(target); };
+            if (target.unitId === selectedUnit && answerPanel.current) answerPanel.current.requestDiscard(apply);
+            else apply();
+          }}>{currentAppLanguage() === "ms" ? "Buang soalan" : "Remove question"}</button>
+        </div>
+      </div>
+    </div>}
   </div>;
 }

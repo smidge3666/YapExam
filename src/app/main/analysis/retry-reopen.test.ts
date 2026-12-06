@@ -412,6 +412,33 @@ it("settles Stop, resumes only pending pages after reopen, and finalizes a repai
 }, SUBJECT_TEST_TIMEOUT);
 
 describe("retry after a read-only reopen (review round 4, finding 2)", () => {
+  it("retains a removed question after reopen and same-run retry, and resets removals on a new run", async () => {
+    let failing = true;
+    const f = await setup({respond:(slot,page) => failing && slot === "scheme" && page === 2 ? "" :
+      JSON.stringify(visionPage(slot as "question" | "scheme",{unitId:`${page}(a)`}))});
+    const address = {subjectId:SUBJECT,sessionId:SESSION,runId:"remove-run",unitId:"1(a)"};
+    try {
+      await f.openForWork();
+      await f.startRun({runId:address.runId,questionPages:[1,2],schemePages:[1,2],questionRange:"1-2",schemeRange:"1-2"});
+      f.service.beginAgentLogVisit(SUBJECT, SESSION, 1)();
+      expect(await f.service.readUnit(SUBJECT, SESSION, address.unitId)).not.toBeNull();
+      await f.service.removeUnit(address,1);
+      expect(await f.service.readUnit(SUBJECT, SESSION, address.unitId)).toBeNull();
+      await f.service.close(SUBJECT, SESSION);
+      await f.service.ensureOpenForRead(SUBJECT, SESSION);
+      expect(await f.service.readUnit(SUBJECT, SESSION, address.unitId)).toBeNull();
+      failing = false;
+      await f.openForWork();
+      await f.service.retryPage({...address,pageKey:"s:02"});
+      expect(await f.service.readUnit(SUBJECT, SESSION, address.unitId)).toBeNull();
+      expect((await f.service.readUnits(SUBJECT, SESSION)).map(u=>u.unitId)).toEqual(["2(a)"]);
+      const h = await f.service.harnessForTest(SUBJECT, SESSION);
+      expect((await h.snapshot(AnalysisManifestDoc,ctx))?.removedUnitIds).toEqual(["1(a)"]);
+      await f.startRun({runId:"fresh-run",questionPages:[1,2],schemePages:[1,2],questionRange:"1-2",schemeRange:"1-2"});
+      expect(await f.service.readUnit(SUBJECT, SESSION, address.unitId)).not.toBeNull();
+      expect((await h.snapshot(AnalysisManifestDoc,ctx))?.removedUnitIds).toEqual([]);
+    } finally { await f.close(); }
+  }, SUBJECT_TEST_TIMEOUT);
   it("repairs the failed page only, through the service the handler calls", async () => {
     const f = await setup({ openedForRead: true });
     try {

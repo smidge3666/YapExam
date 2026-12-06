@@ -244,7 +244,7 @@ export class GradeService {
       if (page?.status === "committed" && page.runId === runId) pages.push(retagPage(JSON.parse(JSON.stringify(page)) as PageAnalysis, loaded.schema));
     }
     const selected = { question: manifest.pageKeys.filter(k => k.startsWith("q:")), scheme: manifest.pageKeys.filter(k => k.startsWith("s:")) };
-    const units = await Promise.all(deriveAnalysis(runId, selected, pages).units.filter(u => u.fragments.length > 0).map(u => activeScheme(u, manifest, this.#h, ctx, tx)));
+    const units = await Promise.all(deriveAnalysis(runId, selected, pages, true, manifest.removedUnitIds).units.filter(u => u.fragments.length > 0).map(u => activeScheme(u, manifest, this.#h, ctx, tx)));
     return { manifest: JSON.parse(JSON.stringify(manifest)) as ManifestDoc, pages, units, schemaId, loaded };
   }
   #inputs(paper: Paper, unit: GradableUnit, answer: StoredAnswer) {
