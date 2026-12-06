@@ -21,7 +21,7 @@
 import { BrowserWindow } from "electron";
 import type { IpcRequest, IpcResponse } from "@shared/ipc.js";
 import { E, appError } from "@shared/errors.js";
-import { ANALYSIS_CONFIG } from "./analysis-config.js";
+import { ANALYSIS_CONFIG, pageAnalysisConfig } from "./analysis-config.js";
 import { analysisBlockReason, type Clerk, type VisionTargetSource } from "./analysis-blocking.js";
 import { loadPagePrompt } from "./analysis-prompt.js";
 import { SessionAnalysisService, type PartialPageTaskDeps } from "./session-analysis.js";
@@ -42,6 +42,7 @@ import { classifyModelFailure } from "./page-errors.js";
 export interface AnalysisHandlerDeps {
   readonly paths: AppPaths;
   readonly resourcesDir: string;
+  readonly pageTimeoutSeconds?: () => number;
   readonly clerk: Clerk;
   /** Effective vision model for the current subject, resolved from role settings. */
   readonly resolveVisionTarget: (subjectId?: string) => ReturnType<VisionTargetSource>;
@@ -239,7 +240,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
     schema: Awaited<ReturnType<typeof schemaFor>>,
   ): Promise<PartialPageTaskDeps> => {
     return {
-      config: ANALYSIS_CONFIG,
+      config: pageAnalysisConfig(deps.pageTimeoutSeconds?.()),
       loadPrompt: () => loadPagePrompt(paths, resourcesDir, "vision"),
       // The subject is bound here, so the resolver can apply that subject's overrides.
       resolveTarget: () => resolveVisionTarget(subjectId),

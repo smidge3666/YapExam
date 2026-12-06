@@ -458,7 +458,7 @@ export const APP_STRINGS: Readonly<Record<AppLanguage, AppStrings>> = { en: EN, 
 
 const VOICE_EN = {
   panel: "Answer panel", unit: (id: string) => `Question ${id}`, answered: "Answered", close: "Close answer panel",
-  saved: "Last saved answer", savedShort: "Saved answer", loading: "Loading saved answer…", hold: "Hold to talk", idle: "Type or dictate an answer.",
+  saved: "Last saved answer", savedShort: "Saved answer", loading: "Loading answer…", hold: "Hold to talk", idle: "Type or dictate an answer.",
   holdLabel: (shortcut: string) => `Start dictation (hold ${shortcut} to talk)`,
   stopMicLabel: (shortcut: string) => `Stop dictation (hold shortcut: ${shortcut})`,
   holdTooltip: (shortcut: string) => `Click to start or stop dictation. Hold ${shortcut} to talk; release to stop. Escape cancels.`,
@@ -517,7 +517,7 @@ const VOICE_EN = {
 };
 const VOICE_MS: typeof VOICE_EN = {
   panel: "Panel jawapan", unit: id => `Soalan ${id}`, answered: "Dijawab", close: "Tutup panel jawapan",
-  saved: "Jawapan terakhir yang disimpan", savedShort: "Jawapan tersimpan", loading: "Memuatkan jawapan tersimpan…", hold: "Tahan untuk bercakap", idle: "Taip atau imlak jawapan.",
+  saved: "Jawapan terakhir yang disimpan", savedShort: "Jawapan tersimpan", loading: "Memuatkan jawapan…", hold: "Tahan untuk bercakap", idle: "Taip atau imlak jawapan.",
   holdLabel: shortcut => `Mulakan imlak (tahan ${shortcut} untuk bercakap)`,
   stopMicLabel: shortcut => `Hentikan imlak (pintasan tahan: ${shortcut})`,
   holdTooltip: shortcut => `Klik untuk mula atau hentikan imlak. Tahan ${shortcut} untuk bercakap; lepaskan untuk berhenti. Escape untuk membatalkan.`,

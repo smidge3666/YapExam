@@ -406,7 +406,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     const editor = editorRef.current;
     if (!editor) return;
     editor.style.height = "auto";
-    editor.style.height = `${Math.min(120, Math.max(32, editor.scrollHeight))}px`;
+    editor.style.height = `${draft?.text ? Math.min(120, Math.max(32, editor.scrollHeight)) : 32}px`;
   }, [draft?.text, address.unitId]);
   return <section className="answer-panel answer-island-panel" aria-label={`${t.panel} — ${t.unit(address.unitId)}`}>
     {unit.marks && <p className="field-note answer-allocation" data-testid="answer-allocation">{allocationLine(unit.marks, currentAppLanguage())}</p>}
@@ -425,7 +425,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     </div>}
     <div className="answer-composer">
       <div className="composer-row">
-      <label className="answer-editor"><span className="composer-sr-only">{t.questionPlaceholder(address.unitId)}</span><textarea ref={editorRef} value={draft?.text ?? ""} placeholder={t.questionPlaceholder(address.unitId)} rows={1} readOnly={busy}
+      <label className="answer-editor"><span className="composer-sr-only">{t.questionPlaceholder(address.unitId)}</span><textarea ref={editorRef} value={draft?.text ?? ""} placeholder={loaded ? t.questionPlaceholder(address.unitId) : t.loading} rows={1} readOnly={busy}
         onChange={event => {
           const text = event.target.value;
           if (lock.current || capture.phase !== "idle") return;
@@ -484,7 +484,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
           }}>{t.discardConfirm}</button>
         </div>
       </div>}
-      <span role="status" className={`answer-status${loaded && !operation && capture.phase === "idle" ? " composer-sr-only" : ""}`}>{operation ? t[operation === "review" ? "reviewing" : operation === "normalize" ? "normalizing" : "sending"] : !loaded ? t.loading : t[capture.phase]}</span>
+      <span role="status" className={`answer-status${!operation && capture.phase === "idle" ? " composer-sr-only" : ""}`}>{operation ? t[operation === "review" ? "reviewing" : operation === "normalize" ? "normalizing" : "sending"] : !loaded ? t.loading : t[capture.phase]}</span>
     </div>
     {debugMode && <MarkingSchemeDebug unit={unit} />}
   </section>;

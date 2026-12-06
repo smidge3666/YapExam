@@ -1,3 +1,5 @@
+import { PAGE_TIMEOUT_DEFAULT_SECONDS, validPageTimeoutSeconds } from "@shared/analysis-preferences.js";
+
 export type AnalysisEncodingProfile = { readonly mimeType: "image/png" | "image/webp"; readonly quality?: number; readonly imageBytesCap: number };
 export const ANALYSIS_ENCODING_PROFILES = Object.freeze({
   "png-default": Object.freeze({ mimeType: "image/png", imageBytesCap: 3_000_000 }),
@@ -20,7 +22,7 @@ export const ANALYSIS_CONFIG = Object.freeze({
   unsettledPagesPerSlot: 1,
   activeRasters: 1,
   pagesPerCall: 1,
-  timeoutMs: 60_000,
+  timeoutMs: PAGE_TIMEOUT_DEFAULT_SECONDS * 1000,
   slowEndpointWarnMs: 40_000,
   retryCap: 2,
   backoffBaseMs: 2_000,
@@ -30,3 +32,8 @@ export const ANALYSIS_CONFIG = Object.freeze({
   restartsBeforePageError: 3,
 });
 export type AnalysisConfig = { [K in keyof typeof ANALYSIS_CONFIG]: typeof ANALYSIS_CONFIG[K] extends number ? number : typeof ANALYSIS_CONFIG[K] };
+
+export function pageAnalysisConfig(seconds: unknown): AnalysisConfig {
+  const timeoutMs = validPageTimeoutSeconds(seconds) ? seconds * 1000 : ANALYSIS_CONFIG.timeoutMs;
+  return { ...ANALYSIS_CONFIG, timeoutMs, slowEndpointWarnMs: Math.min(ANALYSIS_CONFIG.slowEndpointWarnMs, Math.floor(timeoutMs * 2 / 3)) };
+}

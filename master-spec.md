@@ -1,6 +1,10 @@
 # YapExam — Master Spec Sheet
 
-**Version:** 5.68 · **Status:** Base version complete (owner declaration, 2026-12-04). The phased roadmap is retired. · **Audience:** Coding agents + human owner
+**Version:** 5.69 · **Status:** Base version complete (owner declaration, 2026-12-04). The phased roadmap is retired. · **Audience:** Coding agents + human owner
+
+
+
+**Changelog vs 5.68:** Owner requests Settings → General with a persistent page-analysis Vision per-call timeout in seconds (default 60; integer 5–600). Main validates and applies it on subsequent analysis/Continue/retry admissions; the slow warning is the smaller of 40 seconds and two-thirds of the deadline. Other role, manual repair and bitmap deadlines remain unchanged. While a selected question's saved answer loads, display loading text as the answer editor placeholder and retain screen-reader status without a visible extra row. Restore the question-specific placeholder when loaded. No live calls for verification.
 
 **Changelog vs 5.67:** Owner authorizes a live diagnostic and repair of the configured ChatGPT Plan Vision route. A synthetic page reproduced a successful HTTP response carrying SSE without a Content-Type header. Allow that case through the existing bounded stream validator. The same route emits a non-content `response.metadata` event among text deltas; skip that event, not unknown event types generally. Do not accept an explicitly wrong media type, unvalidated text or partial completion.
 

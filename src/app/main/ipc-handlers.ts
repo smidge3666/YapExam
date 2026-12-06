@@ -251,6 +251,8 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
   });
 
   handle("settings:updateRoleRouting", async ({ routing }) => settings.update(routing));
+  handle("settings:pageTimeout", async () => settings.pageTimeoutSeconds);
+  handle("settings:updatePageTimeout", async request => settings.updatePageTimeout(request?.seconds));
 
   // Window chrome (spec §7 v3.7). Window-scoped actions only: nothing here
   // accepts a window id, bounds, URL, or path.
@@ -546,6 +548,7 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
   registerAnalysisIpc(handle as never, {
     paths,
     resourcesDir,
+    pageTimeoutSeconds: () => settings.pageTimeoutSeconds,
     clerk: { notify: (title, message, severity) => notify(title, message, severity) },
     hasProvider: () => providers.count() > 0 || plan.status().state === "connected",
     dispatchPlan,

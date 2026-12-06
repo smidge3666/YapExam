@@ -45,6 +45,8 @@ export interface IpcContract {
   // --- app ---------------------------------------------------------------
   "app:bootstrap": { request: void; response: Bootstrap };
   "settings:updateRoleRouting": { request: { routing: RoleRoutingTable }; response: RoleRoutingTable };
+  "settings:pageTimeout": { request: void; response: number };
+  "settings:updatePageTimeout": { request: { seconds: number }; response: number };
   "renderer:log": { request: PdfRendererLog; response: void };
   // --- window chrome (frameless window; v3.7) ---------------------------
   "window:minimize": { request: void; response: void };
@@ -401,6 +403,8 @@ export type IpcResponse<C extends IpcChannel> = IpcContract[C]["response"];
 export const INVOKABLE_CHANNELS = [
   "app:bootstrap",
   "settings:updateRoleRouting",
+  "settings:pageTimeout",
+  "settings:updatePageTimeout",
   "deepgram:status", "deepgram:setCredential", "deepgram:deleteCredential", "deepgram:setProfile", "deepgram:test",
   "provider:list",
   "provider:piCatalog",

@@ -27,6 +27,7 @@ import { readStored, readStoredNumber, STORAGE_KEYS, writeStored } from "../stor
 import { AnalysisBridge } from "../analysis-bridge.js";
 import { DEFAULT_THEME, resolveTheme, type Theme } from "./palette.js";
 import { ThemePresets } from "./ThemePresets.js";
+import { GeneralSettings } from "./GeneralSettings.js";
 import type { RoleRoutingTable } from "@shared/types.js";
 import { APP_STRINGS, VOICE_STRINGS, SCHEMA_EDITOR_STRINGS, AGENT_EDITOR_STRINGS, CHATGPT_PLAN_STRINGS, PI_CATALOG_STRINGS, PI_NATIVE_STRINGS, currentAppLanguage } from "../i18n.js";
 import { presentStatus } from "./session-status.js";
@@ -43,7 +44,7 @@ import { OverlayAppearance, useOverlayAppearance } from "./OverlayAppearance.js"
 import type { AnswerAddress, VoiceCode } from "@shared/voice.js";
 
 type View = "welcome" | "explorer" | "settings";
-type SettingsTab = "appearance" | "providers" | "models" | "schemas" | "agents";
+type SettingsTab = "general" | "appearance" | "providers" | "models" | "schemas" | "agents";
 type SchemaDeparture = { current: ((after: () => void) => void) | null };
 
 const VIEWER_MARGIN_KEY = STORAGE_KEYS.viewerMargin;
@@ -687,9 +688,10 @@ function Settings({ tab, setTab, schemaDeparture, theme, setTheme, viewerMargin,
       <button type="button" className="secondary-button" onClick={onClose} title="Close settings">✕ Close</button>
     </header>
     <div className="tabs" role="tablist">
-      {(["appearance", "providers", "models", "schemas", "agents"] as const).map((option) => <button type="button" role="tab" aria-selected={tab === option} key={option} className={tab === option ? "selected" : ""} onClick={() => setTab(option)}>{option[0]!.toUpperCase() + option.slice(1)}{option === "providers" ? <span className="tab-count">{providers.length}</span> : null}</button>)}
+      {(["general", "appearance", "providers", "models", "schemas", "agents"] as const).map((option) => <button type="button" role="tab" aria-selected={tab === option} key={option} className={tab === option ? "selected" : ""} onClick={() => setTab(option)}>{option[0]!.toUpperCase() + option.slice(1)}{option === "providers" ? <span className="tab-count">{providers.length}</span> : null}</button>)}
     </div>
 
+    {tab === "general" && <GeneralSettings />}
     {tab === "appearance" && <section className="panel">
       <div className="panel-body">
         <h2>Appearance</h2>
