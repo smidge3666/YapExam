@@ -51,15 +51,12 @@ export function AnalysisPageMap({ session, analysis, pageCounts, onNavigate }: A
             const props = { className: "page-map-cell", "data-status": cell.status,
               "data-page": cell.pageNumber, title: name, "aria-label": name, style: colorStyle(colors[cell.status]) };
             return onNavigate ? <button type="button" key={cell.pageNumber} {...props}
-              onClick={() => onNavigate(slot, cell.pageNumber)}>{cell.pageNumber}</button>
-              : <span key={cell.pageNumber} {...props}>{cell.pageNumber}</span>;
+              onClick={() => onNavigate(slot, cell.pageNumber)} />
+              : <span key={cell.pageNumber} {...props} />;
           })}
         </div> : <p className="page-map-empty">{t.unavailable}</p>}
       </div>;
     })}
-    <div className="page-map-legend" aria-label={t.legend}>
-      {PAGE_MAP_STATES.map(status => <span key={status}><i aria-hidden="true" style={colorStyle(colors[status])} />{t.states[status]}</span>)}
-    </div>
   </section>;
 }
 

@@ -332,7 +332,7 @@ function SessionList({ rows, subjects, query, selectedSubject, selectedSession, 
       return <div className="subject-folder" key={subject.id}>
         <div className={`subject-folder-row ${selected ? "selected" : ""}`}>
           <button type="button" className="folder-toggle" aria-label={`${expanded ? "Collapse" : "Expand"} ${subject.name}`} aria-expanded={expanded}
-            onClick={() => setCollapsed(previous => { const next = new Set(previous); if (next.has(subject.id)) next.delete(subject.id); else next.add(subject.id); return next; })}>{expanded ? "▾" : "▸"}</button>
+            onClick={() => setCollapsed(previous => { const next = new Set(previous); if (next.has(subject.id)) next.delete(subject.id); else next.add(subject.id); return next; })}><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round">{expanded ? <><path d="M3 19V5a2 2 0 0 1 2-2h4l3 3h7a2 2 0 0 1 2 2v2"/><path d="M3 19l3-9h16l-3 9z"/></> : <path d="M3 6a2 2 0 0 1 2-2h4l3 3h7a2 2 0 0 1 2 2v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/>}</svg></button>
           <button type="button" className="folder-name" aria-current={selected ? "page" : undefined} onClick={() => onOpenSubject(subject.id)}>{subject.name}</button>
           <button type="button" className="folder-toggle" title={`Settings for ${subject.name}`} aria-label={`Settings for ${subject.name}`} onClick={() => onOpenSubject(subject.id, true)}>⚙</button>
         </div>
@@ -701,7 +701,7 @@ function Settings({ tab, setTab, schemaDeparture, theme, setTheme, viewerMargin,
     </header>
     <div className="settings-layout">
     <div className="tabs settings-nav" role="tablist" aria-orientation="vertical" aria-label="Settings">
-      {(["providers", "models", "agents", "appearance", "general", "schemas"] as const).map((option) => <button type="button" role="tab" aria-selected={tab === option} key={option} className={tab === option ? "selected" : ""} onClick={() => setTab(option)}>{option[0]!.toUpperCase() + option.slice(1)}{option === "providers" ? <span className="tab-count">{providers.length}</span> : null}</button>)}
+      {(["general", "appearance", "models", "providers", "agents", "schemas"] as const).map((option) => <button type="button" role="tab" aria-selected={tab === option} key={option} className={tab === option ? "selected" : ""} onClick={() => setTab(option)}>{option[0]!.toUpperCase() + option.slice(1)}{option === "providers" ? <span className="tab-count">{providers.length}</span> : null}</button>)}
     </div>
 
     <div className="settings-content" role="tabpanel" aria-label={tab}>
@@ -1630,7 +1630,9 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
       <div className="session-tab-panel" role="tabpanel" id="session-panel-grading" aria-labelledby="session-tab-grading" hidden={sideTab !== "grading"}>
         <GradingControls grading={grading} busy={!!answerAddress && answerBusy} units={analysis.units} />
       </div>
+      <hr className="paper-controls-divider" />
       <PdfDisplayFilter />
+      <hr className="paper-controls-divider" />
       <AnalysisPageMap session={session} analysis={analysis} pageCounts={pageCounts} onNavigate={navigatePage} />
       {!leaving && analysis.state !== null && <AgentLogPanel subjectId={session.subjectId} sessionId={session.id} language={currentAppLanguage()} />}
       </aside>

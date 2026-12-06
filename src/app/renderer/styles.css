@@ -720,3 +720,21 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 .schema-language-add { display: flex; align-items: center; gap: 5px; padding: 6px 4px 3px; border-top: 1px solid var(--line); }
 .schema-language-add input { flex: 1; min-width: 0; }
 .schema-language-add .secondary-button { flex: none; }
+
+/* Compact paper controls: no nested cards or default paragraph margins. */
+.session-side-panel { gap: 6px; }
+.session-side-panel .analysis-panel, .session-side-panel .grading-controls { background: transparent; border: 0; }
+.session-side-panel .analysis-panel .panel-body { padding: 6px 8px; gap: 7px; }
+.session-side-panel .analysis-panel .field-note { margin: 0; font-size: 10px; line-height: 1.35; }
+.session-side-panel .analysis-progress, .session-side-panel .analysis-slots, .session-side-panel .analysis-actions { margin: 0; }
+.session-side-panel .analysis-slots { gap: 4px; }
+.session-side-panel .analysis-slot { gap: 5px; }
+.session-side-panel .analysis-slot-label { min-width: 0; }
+.session-side-panel .analysis-slot .secondary-button { padding: 5px 8px; }
+.paper-controls-divider { border: 0; border-top: 1px solid var(--line); margin: 2px 0; flex: none; }
+.folder-toggle { display: grid; place-items: center; }
+.agent-log-dock { font-size: 11px; }
+.agent-log-panel { padding: 4px 7px; }
+.agent-log-recent { padding: 0 7px 4px; max-height: 58px; overflow: auto; }
+.agent-log-recent ol { gap: 2px; }
+.agent-log-toggle { line-height: 1.3; }

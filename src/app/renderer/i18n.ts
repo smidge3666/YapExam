@@ -59,6 +59,7 @@ export interface AppStrings {
   readonly "viewer.filter": string;
   readonly "viewer.invert": string;
   readonly "viewer.saturation": string;
+  readonly "viewer.contrast": string;
   readonly "viewer.loadingDocument": string;
   readonly "viewer.loadingPage": string;
   readonly "viewer.retryPage": (page: number) => string;
@@ -204,6 +205,7 @@ const EN: AppStrings = {
   "viewer.filter": "Filter",
   "viewer.invert": "Invert",
   "viewer.saturation": "Saturation",
+  "viewer.contrast": "Contrast",
   "viewer.loadingDocument": "Opening PDF…",
   "viewer.loadingPage": "Loading page…",
   "viewer.retryPage": (page) => `Retry page ${page}`,
@@ -345,6 +347,7 @@ const MS: AppStrings = {
   "viewer.filter": "Penapis",
   "viewer.invert": "Songsangkan warna",
   "viewer.saturation": "Ketepuan",
+  "viewer.contrast": "Kontras",
   "viewer.loadingDocument": "Membuka PDF…",
   "viewer.loadingPage": "Memuatkan halaman…",
   "viewer.retryPage": (page) => `Cuba semula halaman ${page}`,

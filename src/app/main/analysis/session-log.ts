@@ -30,7 +30,7 @@ const events = {
   "analysis.harness.fault": ["vision", "failed"],
   "analysis.harness.already_open": ["vision", "reopened"],
   "analysis.harness.close_failed": ["vision", "failed"],
-  "analysis.log.attached": ["vision", "reopened"],
+  "analysis.log.attached": ["vision", "reopened"], // Legacy scope; intentionally excluded from projection below.
   "voice.format.admit": ["formatter", "admitted"],
   "voice.format.start": ["formatter", "running"],
   "voice.format.response": ["formatter", "responded"],
@@ -101,7 +101,7 @@ type DiskRow = AgentLogRow & { sid: string; sub: string };
 /** Same projection for logger records, persisted new rows, and historical rows. */
 function projectRow(value: unknown, subjectId: string, sessionId: string, disk: boolean): DiskRow | undefined {
   const r = object(value), c = object(r?.context);
-  if (!r || !c || !timestamp(r.ts) || typeof r.scope !== "string" || !Object.hasOwn(events,r.scope)) return;
+  if (!r || !c || !timestamp(r.ts) || typeof r.scope !== "string" || (!Object.hasOwn(events,r.scope) || r.scope === "analysis.log.attached")) return;
   if (disk ? r.sid !== sessionId || r.sub !== subjectId ||
     c.sessionId !== undefined && c.sessionId !== sessionId || c.subjectId !== undefined && c.subjectId !== subjectId
     : c.sessionId !== sessionId || c.subjectId !== subjectId) return;
@@ -285,7 +285,6 @@ export async function openSessionLog(paths: AppPaths, subjectId: string, session
     const voice = voiceRow(r,c,subjectId,sessionId);
     if (voice) enqueue(join(dirname(path),"session-log.jsonl"),voice);
   }});
-  log.info("analysis.log.attached","session agent log attached",{sessionId,subjectId});
   return {
     path,
     read(cursor,limit = DEFAULT_LIMIT,recent) {

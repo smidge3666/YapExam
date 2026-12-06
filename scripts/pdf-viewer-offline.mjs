@@ -98,7 +98,16 @@ await withTestElectron("yapexam-viewer-offline-", async (profile, launch) => {
     const q2 = await visit(".question-pane", 2);
     if (all) for (let n = 3; n < 28; n++) assert.ok((await visit(".question-pane", n)).ink > 10, "question page " + n + " rendered no source content");
     const q28 = await visit(".question-pane", 28);
+    const questionGeometry = () => evaluate(`(() => {
+      const pane = document.querySelector('.question-pane'), scroll = pane.querySelector('.pdf-scroll'), paper = pane.querySelector('.pdf-page');
+      return { width: pane.clientWidth, pageWidth: paper.clientWidth, pageHeight: paper.clientHeight, scrollTop: scroll.scrollTop, scrollLeft: scroll.scrollLeft };
+    })()`);
+    const beforeScheme = await questionGeometry();
     const s = await open("N9 scheme", ".scheme-pane", 20, () => evaluate("document.querySelector('.pdf-pane-actions button').click()"));
+    if (!baseline) {
+      assert.deepEqual(await questionGeometry(), beforeScheme, "overlay must not resize or reposition question paper");
+      assert.equal(await evaluate("getComputedStyle(document.querySelector('.scheme-pane')).position === 'absolute' && !!document.querySelector('.scheme-pane .pdf-pane-actions button[aria-pressed=true]')"), true);
+    }
     const s2 = await visit(".scheme-pane", 2);
     if (all) for (let n = 3; n < 20; n++) assert.ok((await visit(".scheme-pane", n)).ink > 10, "scheme page " + n + " rendered no source content");
     const s20 = await visit(".scheme-pane", 20);
@@ -113,9 +122,19 @@ await withTestElectron("yapexam-viewer-offline-", async (profile, launch) => {
     if (!baseline) {
       await eventually(() => evaluate("document.querySelectorAll('.page-map-slot').length === 2 && document.querySelectorAll('.page-map-cell').length === 48"), "physical page map for both PDFs");
       assert.equal(await evaluate("document.querySelectorAll('.page-map-cell[data-status=pending]').length"), 48, "unanalysed pages must not be falsely marked scanned");
+      assert.equal(await evaluate("Array.from(document.querySelectorAll('.page-map-cell')).every(c => !c.textContent.trim() && c.title && c.getAttribute('aria-label') && c.clientWidth <= 14) && !document.querySelector('.page-map-legend')"), true, "small, unnumbered tiles with tooltips and no legend");
       await evaluate("document.querySelector('.pdf-display-filter input[type=checkbox]').click()");
       await eventually(() => evaluate("Array.from(document.querySelectorAll('.pdf-viewer canvas')).length > 0 && Array.from(document.querySelectorAll('.pdf-viewer canvas')).every(c => getComputedStyle(c).filter.includes('invert(1)'))"), "inversion in both visible paper viewers");
+      await evaluate(`(() => { const range = [...document.querySelectorAll('.pdf-display-filter input[type=range]')].at(-1);
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(range,'65');
+        range.dispatchEvent(new Event('input',{bubbles:true})); range.dispatchEvent(new Event('change',{bubbles:true})); })()`);
+      await eventually(() => evaluate("Array.from(document.querySelectorAll('.pdf-viewer canvas')).every(c => getComputedStyle(c).filter.includes('contrast(0.65)'))"), "contrast applied to both viewers");
       assert.ok((await sample(".scheme-pane",20)).ink > 10, "display filter must not modify canvas pixels");
+      await evaluate("document.querySelector('.scheme-pane .pdf-pane-actions button').click()");
+      await eventually(() => evaluate("!document.querySelector('.scheme-pane')"), "close scheme overlay");
+      assert.deepEqual(await questionGeometry(), beforeScheme, "close scheme must leave question scroll and geometry unchanged");
+      await evaluate("document.querySelector('.question-pane .pdf-pane-actions button').click()");
+      await eventually(() => evaluate("!!document.querySelector('.scheme-pane .pdf-page')"), "reopen scheme");
       await evaluate("document.querySelector('.paper-controls-toggle').click()");
       assert.equal(await evaluate("document.querySelector('.session-side-panel').hidden && getComputedStyle(document.querySelector('.session-side-panel')).display === 'none'"), true);
       await evaluate("document.querySelector('.paper-controls-toggle').click()");
@@ -134,6 +153,7 @@ await withTestElectron("yapexam-viewer-offline-", async (profile, launch) => {
       await evaluate("document.querySelector('button[title=Settings]').click()");
       await eventually(() => evaluate("!!document.querySelector('.settings-window[role=dialog] .page-map-settings')"), "floating settings and page map colors");
       assert.equal(await evaluate("document.querySelector('.settings-nav').getAttribute('aria-orientation') === 'vertical' && document.querySelector('.app-shell').inert"), true);
+      assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.settings-nav button')).map(b=>b.firstChild.textContent)"), ["General","Appearance","Models","Providers","Agents","Schemas"]);
       await evaluate("[...document.querySelectorAll('.settings-nav button')].find(b=>b.textContent==='Agents').click()");
       await eventually(() => evaluate("document.querySelectorAll('.schema-list-item').length === 3"), "agent filename list");
       assert.equal(await evaluate("Array.from(document.querySelectorAll('.schema-list-item')).every(b=>b.textContent.trim().endsWith('.md') && !b.querySelector('small'))"), true);

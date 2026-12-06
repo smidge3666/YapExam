@@ -14,7 +14,7 @@ import "./pdf-viewer.css";
 const SCHEME_WIDTH_KEY = STORAGE_KEYS.schemePaneWidth;
 const SCHEME_DEFAULT_WIDTH = 420;
 const SCHEME_MIN_WIDTH = 280;
-const QUESTION_MIN_WIDTH = 320;
+const QUESTION_VISIBLE_EDGE = 40;
 
 function storedSchemeWidth(): number {
   return readStoredNumber(SCHEME_WIDTH_KEY, SCHEME_DEFAULT_WIDTH, SCHEME_MIN_WIDTH, 4000);
@@ -43,6 +43,7 @@ export function QuestionPaper({ subjectId, session, suspendedSlot, onError, head
     if (!navigation || handledNavigation.current === navigation.revision) return;
     handledNavigation.current = navigation.revision;
     if (navigation.slot === "scheme" && hasScheme && !repairTarget) setSchemeOpen(true);
+    if (navigation.slot === "question" && !repairTarget) setSchemeOpen(false);
   }, [navigation, hasScheme, repairTarget]);
   const repairUnit = hasScheme && repairTarget?.runId === overlay?.runId
     ? overlay?.units.find(unit => unit.unitId === repairTarget?.unitId && unit.runId === repairTarget?.runId) : undefined;
@@ -79,7 +80,7 @@ export function QuestionPaper({ subjectId, session, suspendedSlot, onError, head
     let latest = schemeWidth;
     const move = (moveEvent: PointerEvent) => {
       if (!draggingRef.current) return;
-      const max = Math.max(SCHEME_MIN_WIDTH, bounds.width - QUESTION_MIN_WIDTH);
+      const max = Math.max(SCHEME_MIN_WIDTH, bounds.width - QUESTION_VISIBLE_EDGE);
       latest = Math.round(Math.min(max, Math.max(SCHEME_MIN_WIDTH, bounds.right - moveEvent.clientX)));
       setSchemeWidth(latest);
     };
@@ -98,9 +99,10 @@ export function QuestionPaper({ subjectId, session, suspendedSlot, onError, head
   const selected = questionOverlay?.units.find(u => u.runId === questionOverlay.runId && u.unitId === questionOverlay.selectedUnitId);
   const stimulusPages = [...new Set(selected?.stimulusSources?.map(s => Number(s.pageKey.slice(2))))];
   const actions = <> {stimulusPages.map(n => <button type="button" key={n} className="secondary-button"
-    onClick={() => questionRef.current?.scrollToPage(n)}>{currentAppLanguage() === "ms" ? "Rangsangan" : "Stimulus"} · {n}</button>)}{hasScheme ? <div className="pdf-pane-actions">
+    onClick={() => questionRef.current?.scrollToPage(n)}>{currentAppLanguage() === "ms" ? "Rangsangan" : "Stimulus"} · {n}</button>)}</>;
+  const schemeToggle = hasScheme && <div className="pdf-pane-actions">
     <button type="button" className="secondary-button" onClick={() => { if (schemeOpen) setRepairTarget(null); setSchemeOpen(open => !open); }} aria-pressed={schemeOpen}>{schemeOpen ? S.closeScheme : S.openScheme}</button>
-  </div> : null}</>;
+  </div>;
 
   const address = { subjectId, sessionId: session.id };
   // The question viewer is mounted whenever the session claims a question PDF — including one that
@@ -110,8 +112,8 @@ export function QuestionPaper({ subjectId, session, suspendedSlot, onError, head
   // screen's own slot list states the file's presence; this pane states whether it can be opened.
   return <div className={`question-paper ${schemeOpen && hasScheme ? "with-scheme" : ""}`} ref={hostRef} style={{ "--scheme-width": `${schemeWidth}px` } as React.CSSProperties}>
     <div className="pdf-pane question-pane" ref={questionPaneRef}>
-      {hasQuestion ? <PdfViewer key={`question:${session.questionPdf?.sha256}`} ref={questionRef} documentKey={`${subjectId}/${session.id}/question`} url={questionPdfUrl(address)} label={S.questionPaper} session={session} onError={onError} actions={actions} endActions={headerEnd} overlay={questionOverlay} onPageCount={count => onPageCount?.("question", count)} targetPage={navigation?.slot === "question" ? navigation.page : undefined} navigationRevision={navigation?.revision} />
-        : <div className="pdf-toolbar">{APP_STRINGS[currentAppLanguage()]["session.slot.empty"]}{actions}{headerEnd}</div>}
+      {hasQuestion ? <PdfViewer key={`question:${session.questionPdf?.sha256}`} ref={questionRef} documentKey={`${subjectId}/${session.id}/question`} url={questionPdfUrl(address)} label={S.questionPaper} session={session} onError={onError} actions={actions} endActions={<>{headerEnd}{!schemeOpen && schemeToggle}</>} overlay={questionOverlay} onPageCount={count => onPageCount?.("question", count)} targetPage={navigation?.slot === "question" ? navigation.page : undefined} navigationRevision={navigation?.revision} />
+        : <div className="pdf-toolbar">{APP_STRINGS[currentAppLanguage()]["session.slot.empty"]}{actions}<span className="pdf-toolbar-spacer" />{headerEnd}{!schemeOpen && schemeToggle}</div>}
       {composer && <div className="pdf-composer-island" ref={composerRef}>{composer}</div>}
     </div>
     {schemeOpen && hasScheme && <div className="pdf-pane scheme-pane">
@@ -120,7 +122,7 @@ export function QuestionPaper({ subjectId, session, suspendedSlot, onError, head
         ? <SchemeRepairViewer key={JSON.stringify([repairUnit.runId, repairUnit.unitId, repairTarget.revision, session.schemePdf?.sha256])}
             subjectId={subjectId} session={session} unit={repairUnit} onError={onError}
             onChanged={onRepairChanged} onClose={() => { setRepairTarget(null); setSchemeOpen(false); }} blocked={repairBlocked} onPageCount={count => onPageCount?.("scheme", count)} />
-        : <PdfViewer key={`scheme:${session.schemePdf?.sha256}`} ref={schemeRef} documentKey={`${subjectId}/${session.id}/scheme`} url={schemePdfUrl(address)} label={S.markingScheme} session={session} onError={onError} onPageCount={count => onPageCount?.("scheme", count)} targetPage={navigation?.slot === "scheme" ? navigation.page : undefined} navigationRevision={navigation?.revision} />}
+        : <PdfViewer key={`scheme:${session.schemePdf?.sha256}`} ref={schemeRef} documentKey={`${subjectId}/${session.id}/scheme`} url={schemePdfUrl(address)} label={S.markingScheme} session={session} onError={onError} endActions={schemeToggle} onPageCount={count => onPageCount?.("scheme", count)} targetPage={navigation?.slot === "scheme" ? navigation.page : undefined} navigationRevision={navigation?.revision} />}
     </div>}
   </div>;
 }

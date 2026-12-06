@@ -244,7 +244,7 @@ describe("Round 2: subject+session routing and nested value validation", () => {
     // The newline was replaced, so no injected second line exists.
     expect(ctx).not.toHaveProperty("pageKey");
     expect(text).not.toContain("injected");
-    expect(text.split("\n").filter((l) => l.length > 0)).toHaveLength(2); // attach + this
+    expect(text.split("\n").filter((l) => l.length > 0)).toHaveLength(1); // substantive event only
     await handle.close();
   });
 
@@ -311,7 +311,7 @@ describe("close / reopen / flush behaviour", () => {
     const lines = await readLines(handle.path);
     const attached = lines.filter((l) => l["scope"] === "analysis.log.attached").length;
     const commits = lines.filter((l) => l["scope"] === "analysis.task.commit").length;
-    expect(attached).toBe(1);
+    expect(attached).toBe(0);
     expect(commits).toBe(25);
     await handle.close();
   });
@@ -370,7 +370,7 @@ describe("5c strict write/read projection", () => {
       expect(notify).toHaveBeenCalledExactlyOnceWith("Page analysis failed","q:02: timeout","error");
       recordAnalysisPageEvent({notify}, SUBJECT, SESSION_A, { ...common, event:"analysis.task.commit", status:"failed", code:"page_failed", validationCheck:"encode_format" });
       expect(notify).toHaveBeenLastCalledWith("Page analysis failed","q:02: The requested image format could not be encoded.","error");
-      const rows = (await allPages(handle)).slice(1);
+      const rows = await allPages(handle);
       expect(rows.map(r => [r.scope,r.status])).toEqual([
         ["analysis.page.zero_anchor","warning"],["analysis.page.low_confidence","warning"],
         ["analysis.model.slow","warning"],["analysis.task.retry","retrying"],
@@ -398,8 +398,8 @@ describe("5c strict write/read projection", () => {
       ]);
       expect(JSON.stringify(recent)).not.toContain(marker);
       expect((await handle.read(undefined,2,true)).rows).toEqual(recent.rows.slice(0,2));
-      expect((await handle.read(undefined,2)).rows.map(r=>r.context.pageKey)).toEqual([undefined,"q:01"]);
-      expect((await allPages(handle,100)).map(r=>r.context.pageKey)).toEqual([undefined,"q:01","s:42","q:43","q:44"]);
+      expect((await handle.read(undefined,2)).rows.map(r=>r.context.pageKey)).toEqual(["q:01"]);
+      expect((await allPages(handle,100)).map(r=>r.context.pageKey)).toEqual(["q:01","s:42","q:43","q:44"]);
     } finally { await handle.close(); }
   });
   it("preserves a zero-image local commit through write, read and JSON export without fabricated model metadata", async () => {
@@ -453,6 +453,7 @@ describe("5c strict write/read projection", () => {
     try {
       await handle.flush();
       await appendFile(handle.path,
+        legacy("analysis.log.attached", {}) +
         legacy("analysis.task.start", {model:"vendor/old-model", thinking:{kind:"custom",json:marker}, usage:{inputTokens:5,outputTokens:marker,cost:{marker}}, code:marker}, {message:marker,detail:marker}) +
         legacy("grading.settle", {confidence:{source:"grader_estimate",value:0.4,proof:marker},hitCount:1}, {worker:marker,status:marker}) +
         legacy("analysis.task.commit",{pageKey:"q:77"},{sub:SESSION_B}) +
@@ -462,10 +463,10 @@ describe("5c strict write/read projection", () => {
         "{malformed}\n" +
         legacy("analysis.task.commit",{pageKey:"q:81",code:"timeout"}));
       const rows = await allPages(handle,1);
-      expect(rows.map(r=>r.scope)).toEqual(["analysis.log.attached","analysis.task.start","grading.settle","analysis.task.commit"]);
-      expect(rows[1]?.context).toEqual({model:"vendor/old-model",thinking:"custom",usage:{inputTokens:5}});
-      expect(rows[2]).toMatchObject({worker:"grader",status:"committed",context:{confidence:{source:"grader_estimate",value:0.4},hitCount:1}});
-      expect(rows[3]).toMatchObject({status:"failed",context:{pageKey:"q:81",code:"timeout"}});
+      expect(rows.map(r=>r.scope)).toEqual(["analysis.task.start","grading.settle","analysis.task.commit"]);
+      expect(rows[0]?.context).toEqual({model:"vendor/old-model",thinking:"custom",usage:{inputTokens:5}});
+      expect(rows[1]).toMatchObject({worker:"grader",status:"committed",context:{confidence:{source:"grader_estimate",value:0.4},hitCount:1}});
+      expect(rows[2]).toMatchObject({status:"failed",context:{pageKey:"q:81",code:"timeout"}});
       expect(JSON.stringify(rows)).not.toContain(marker);
       expect(JSON.stringify(rows)).not.toContain("subjectId");
       // Append-only history is not rewritten by the reader.
@@ -482,7 +483,7 @@ describe("5c strict write/read projection", () => {
     const next = await openSessionLog(paths,SUBJECT,SESSION_A);
     try {
       log.info("analysis.task.commit","committed",{...identity,pageKey:"q:01"});
-      expect((await allPages(next)).map(r=>r.context.pageKey)).toEqual([undefined,undefined,"q:01"]);
+      expect((await allPages(next)).map(r=>r.context.pageKey)).toEqual(["q:01"]);
       expect(await readFile(next.path,"utf8")).toContain(torn+"!\n");
     } finally { await next.close(); }
   });
@@ -494,13 +495,13 @@ describe("5c strict write/read projection", () => {
         legacy("analysis.task.start",{pageKey:"q:42"},{message:"é".repeat(6000)}) +
         legacy("analysis.task.commit",{pageKey:"q:43"}));
       const first = await handle.read(undefined,100);
-      expect(first.rows).toHaveLength(1);
+      expect(first.rows).toHaveLength(0);
       expect(first.nextCursor).toBeTruthy();
       const second = await handle.read(first.nextCursor!,100);
       expect(second.rows).toHaveLength(0);
       expect(second.nextCursor).toBeTruthy();
       const rows = await allPages(handle,100);
-      expect(rows.map(r=>r.context.pageKey)).toEqual([undefined,"q:42","q:43"]);
+      expect(rows.map(r=>r.context.pageKey)).toEqual(["q:42","q:43"]);
     } finally { await handle.close(); }
   });
   it("exports only projected rows across pages; failed export preserves the old destination", async () => {
@@ -511,7 +512,7 @@ describe("5c strict write/read projection", () => {
       await appendFile(handle.path,legacy("analysis.task.commit",{code:"timeout",answer:marker}).repeat(130) +
         legacy("analysis.task.start",{pageKey:"q:99"},{sid:SESSION_B}) + "{torn");
       const rows = await allPages(handle,100);
-      expect(rows).toHaveLength(131);
+      expect(rows).toHaveLength(130);
       await writeFile(dest,"original");
       let checks = 0;
       await expect(handle.exportTo(dest, () => { if (++checks === 3) throw Error("visit ended"); })).rejects.toThrow("visit ended");
@@ -528,6 +529,7 @@ describe("5c strict write/read projection", () => {
     const paths = await freshPaths(), a = await openSessionLog(paths,SUBJECT,SESSION_A), b = await openSessionLog(paths,SUBJECT,SESSION_B);
     try {
       log.info("analysis.task.start","start",{...identity,pageKey:"q:42"});
+      log.info("analysis.task.commit","commit",{...identity,pageKey:"q:42"});
       const first = await a.read(undefined,1);
       expect(first.nextCursor).toBeTruthy();
       await expect(b.read(first.nextCursor!,1)).rejects.toMatchObject({code:"E_INVALID"});

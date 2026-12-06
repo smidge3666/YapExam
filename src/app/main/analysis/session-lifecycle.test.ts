@@ -13,6 +13,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { appPaths } from "../paths.js";
+import { log } from "../logger.js";
 import { SessionAnalysisService } from "./session-analysis.js";
 import type { PartialPageTaskDeps } from "./session-analysis.js";
 import { AnalysisRunner } from "./analysis-runner.js";
@@ -549,6 +550,9 @@ describe("close-before-delete", () => {
       // the documented way to see the file as of this moment.
       const sessionLog = f.service.sessionLogForTest(SUBJECT, SESSION);
       expect(sessionLog).not.toBeNull();
+      await sessionLog!.flush();
+      expect(await readFile(logPath, "utf8")).toBe(""); // Opening alone is not activity.
+      log.info("analysis.task.start", "synthetic task", { subjectId: SUBJECT, sessionId: SESSION, pageKey: "q:01" });
       await sessionLog!.flush();
       const written = await readFile(logPath, "utf8");
       const lines = written

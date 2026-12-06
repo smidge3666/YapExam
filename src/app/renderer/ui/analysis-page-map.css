@@ -1,20 +1,21 @@
 .analysis-page-map {
   display: grid;
-  gap: 10px;
+  gap: 7px;
   min-width: 0;
-  padding: 12px;
+  padding: 2px 8px 6px;
 }
 .analysis-page-map h3, .analysis-page-map h4 { margin: 0; }
 .analysis-page-map h3 { font-size: 0.88rem; }
 .analysis-page-map h4 { font-size: 0.75rem; font-weight: 500; margin-bottom: 5px; }
 .page-map-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(26px, 1fr));
+  grid-template-columns: repeat(auto-fill, 13px);
   gap: 4px;
 }
 .page-map-cell {
   min-width: 0;
-  aspect-ratio: 1;
+  width: 13px;
+  height: 13px;
   display: grid;
   place-items: center;
   border: 1px solid transparent;
@@ -32,9 +33,6 @@ button.page-map-cell:focus-visible { outline: 2px solid currentColor; outline-of
 .page-map-cell[data-status="active"] { border: 2px solid currentColor; font-weight: 700; }
 .page-map-cell[data-status="unselected"] { border-style: dashed; border-color: currentColor; }
 .page-map-empty { margin: 0; font-size: 0.75rem; }
-.page-map-legend { display: flex; flex-wrap: wrap; gap: 5px 9px; font-size: 0.68rem; }
-.page-map-legend > span { display: inline-flex; align-items: center; gap: 4px; }
-.page-map-legend i { width: 8px; height: 8px; border-radius: 2px; background: var(--page-map-fill); }
 .page-map-settings { display: grid; gap: 8px; }
 .page-map-setting-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .page-map-setting-row input[type="color"] { width: 42px; height: 26px; cursor: pointer; }

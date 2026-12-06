@@ -1,6 +1,8 @@
 # YapExam — Master Spec Sheet
 
-**Version:** 5.71 · **Status:** Base version complete (owner declaration, 2026-12-04). The phased roadmap is retired. · **Audience:** Coding agents + human owner
+**Version:** 5.72 · **Status:** Base version complete (owner declaration, 2026-12-04). The phased roadmap is retired. · **Audience:** Coding agents + human owner
+
+**Changelog vs 5.71:** Owner requests compact controls: unnumbered smaller page-map tiles with accessible status tooltips and navigation, no visible legend; separators between analysis/grading, filters and map; retain saturation and add persistent display-only contrast. Settings order General, Appearance, Models, Providers, Agents, Schemas. Use folder icons for subject expand/collapse. Open the scheme from a right-aligned control as an independent right overlay without changing question-view geometry or scroll; preserve manual repair and teardown. Compact analysis status and agent log; omit routine log-open events from new logs and visible historical activity while retaining substantive diagnostics, pagination and export. No live calls.
 
 **Changelog vs 5.70:** Owner supplies an annotated UI mockup: use a prominent serif paper title, a compact logo-only session sidebar, a floating Settings window with vertical navigation, filename-only schema and agent entries (preserve underlying metadata), editable multi-language tag choices and repeatable exempt-term groups, and a collapsible paper controls sidebar. Add local display-only PDF inversion and saturation controls and a question/scheme physical-page status map based on the current durable analysis evidence, with configurable status colors; distinguish unselected, pending, active, committed and failed pages. Preserve reader geometry, raw analysis images, grading, settings draft/departure safeguards and explicit paid-run admission. No live calls authorized.
 
