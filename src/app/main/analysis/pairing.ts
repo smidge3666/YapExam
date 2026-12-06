@@ -8,6 +8,56 @@ import { resolveLabelledCount } from "./labelled-count.js";
 import { isChildLabel } from "./page-validation.js";
 
 type Fragment = { page: PageAnalysis; part: PageUnit };
+
+/** Only a numbered root made exclusively of linked figure placeholders and
+ * their exact captions is safely identifiable without an explicit stimulus flag.
+ * An unmarked prompt with other wording remains reviewable, not silently hidden. */
+function figureOnlyRoot({ page, part }: Fragment): boolean {
+  if (!part.figureRefs.length || !part.questionText) return false;
+  let text = part.questionText.trim().replace(new RegExp("^" + part.unitId + "(?=\\s|[.:])\\s*[.:]?\\s*"), "");
+  for (const id of part.figureRefs) {
+    const figure = page.figures.find(f => f.id === id);
+    if (!figure || !figure.sharedAcrossUnits) return false;
+    const tags = [...text.matchAll(/<figure id="([^"<>]+)"\s*\/>/g)].filter(match => match[1] === id);
+    if (!tags.length) return false;
+    for (const tag of tags) text = text.replace(tag[0], "");
+    if (figure.caption) text = text.replace(figure.caption, "");
+  }
+  return !text.trim();
+}
+
+/** Legacy/model output may give the first answer box the entire shared stem.
+ * Trim only a shared figure demonstrably before the printed task, and only
+ * when its geometry is contained in the reported box. Never change page
+ * evidence or remove the figure from the grading links. */
+function taskOverlayBox(page: PageAnalysis, part: PageUnit): PageUnit["box"] {
+  const box = part.box;
+  const letter = part.unitId.match(/\([a-z]\)$/u)?.[0];
+  if (!box || !letter || !part.questionText || part.questionMarks === null) return box;
+  const lines = part.questionText.split(/\r?\n/u);
+  const task = lines.findIndex(line => {
+    const t = line.trimStart();
+    return t.startsWith(part.unitId) || t.startsWith(letter);
+  });
+  if (task <= 0) return box;
+  const before = lines.slice(0, task).join("\n");
+  const after = lines.slice(task).join("\n");
+  // Other text/figures within or after the task are retained. No geometry
+  // change unless the earlier figure is explicitly shared and inline.
+  const ids = [...before.matchAll(/<figure id="([^"<>]+)"\s*\/>/g)].map(m => m[1]!);
+  const [x, y, w, h] = box;
+  let top = y;
+  for (const id of ids) {
+    if (!part.figureRefs.includes(id) || after.includes(`<figure id="${id}"`)) continue;
+    const figure = page.figures.find(f => f.id === id && f.sharedAcrossUnits);
+    if (!figure) continue;
+    const [fx, fy, fw, fh] = figure.box;
+    const bottom = fy + fh;
+    if (fx >= x - .005 && fx + fw <= x + w + .005 && fy >= y - .005 &&
+        bottom > top && bottom < y + h - .02) top = bottom;
+  }
+  return top > y ? [x, top, w, y + h - top] : box;
+}
 /** Only selected committed local blanks are transparent. The caller supplies that set. */
 function nextContent(page: PageAnalysis, pages: readonly PageAnalysis[]): PageAnalysis | undefined {
   for (let n = page.pageNumber + 1; ; n++) {
@@ -194,9 +244,10 @@ export function deriveAnalysis(
         } else {
           unit.questionMarks ??= part.questionMarks;
         }
-        if (part.box) {
-          unit.box ??= part.box;
-          unit.fragments.push({ pageKey: p.pageKey, box: part.box,
+        const overlay = taskOverlayBox(p, part);
+        if (overlay) {
+          unit.box ??= overlay;
+          unit.fragments.push({ pageKey: p.pageKey, box: overlay,
             ...(address !== part.unitId || p.units.filter(u => u.unitId === part.unitId).length > 1 ? { partIndex } : {}) });
         }
       } else {
@@ -231,8 +282,8 @@ export function deriveAnalysis(
   // Context is not an answer. Do not hide an unmarked question solely because it has
   // children: every root fragment must have positive stimulus evidence and no score.
   for (const [root, stem] of groups) {
-    if (!/^\d+$/.test(root) || stem.scheme.length || !stem.question.length || !stem.question.every(({part}) =>
-      part.stimulusOnly && part.questionMarks === null && part.questionScope?.parentMaxMarks == null &&
+    if (!/^\d+$/.test(root) || stem.scheme.length || !stem.question.length || !stem.question.every(({page,part}) =>
+      (part.stimulusOnly || figureOnlyRoot({ page, part })) && part.questionMarks === null && part.questionScope?.parentMaxMarks == null &&
       !part.questionScope?.children.length)) continue;
     const children = [...groups.values()].filter(g => g.question.length && g.unit.unitId.startsWith(root+"("));
     if (!children.some(g => g.question.some(({part}) => part.questionMarks !== null || part.questionScope?.parentMaxMarks != null ||

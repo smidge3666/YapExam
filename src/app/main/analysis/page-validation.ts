@@ -11,7 +11,7 @@ import type {
   VisionPage,
 } from "@shared/analysis.js";
 
-import { isChildLabel, repeatedTask, repeatedChildTasks } from "./question-identity.js";
+import { isChildLabel, repeatedTask, repeatedChildTasks, scopedRomanContinuation } from "./question-identity.js";
 import { orderedFigureIds } from "./figure-links.js";
 
 export type ValidationFailureCode = "malformed_output" | "empty_model_result" | "null_mark_value";
@@ -171,6 +171,9 @@ function unit(value: unknown, slot: PaperSlot, figures: ReadonlyMap<string, Figu
   check(rules.includes(scoringRule), "unit.scoringRule");
   if (slot === "question") {
     check(questionText !== null, "question slot: questionText");
+    // Match only a standalone invitation plus a handle, not references to social
+    // media in legitimate exam questions. Retry rather than silently delete text.
+    check(!/(?:^|\r?\n)\s*(?:sertai|join|follow|ikuti)\s+telegram\s+@[\w.]+\s*(?=\r?\n|$)/iu.test(questionText), "question promotional footer");
     check(schemeMaxMarks === null, "question slot: schemeMaxMarks");
     check(trailingParentTotal === null, "question slot: trailingParentTotal");
     check(!criteria.length, "question slot: criteria");
@@ -267,7 +270,11 @@ function rootOf(unit: PageUnit) { return unit.unitId.split("(")[0]!; }
  * validated Roman/occurrence evidence. Never relax reversed or skipped numbering. */
 function checkQuestionStep(left: PageUnit, right: PageUnit, adjacent: boolean, open: string | null, samePage = false) {
   const from = BigInt(rootOf(left)), to = BigInt(rootOf(right));
-  if (adjacent && left.unitId === right.unitId && right.identityEvidence && repeatedTask(left, right, samePage) === right.identityEvidence) return;
+  if (adjacent && left.unitId === right.unitId && right.identityEvidence && repeatedTask(left, right, samePage) === right.identityEvidence) {
+    if (!samePage && right.identityEvidence === "roman_fragment" && open !== right.unitId)
+      check(scopedRomanContinuation(left, right), "question continuation identity");
+    return;
+  }
   if (right.isContinuation) {
     check(adjacent && open === right.unitId && left.unitId === right.unitId, "question continuation identity");
   } else if (from === to) {
@@ -324,7 +331,10 @@ export function parseVisionPage(
     if (slot === "question") for (const [i, part] of units.entries()) {
       const prior = i ? units[i-1] : before?.adjacent ? previous : undefined;
       const evidence = prior && repeatedTask(prior, part, i > 0);
-      if (evidence) part.identityEvidence = evidence;
+      if (evidence) {
+        part.identityEvidence = evidence;
+        if (i === 0 && prior && evidence === "roman_fragment" && scopedRomanContinuation(prior, part)) part.isContinuation = true;
+      }
       else if (repeatedChildTasks(part)) part.identityEvidence = "roman_collision";
     }
     const seen = new Set<string>();

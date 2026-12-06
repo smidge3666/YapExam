@@ -12,10 +12,29 @@ function heading(part: PageUnit) {
   let text = (part.questionText ?? "").trim();
   if (text.startsWith(part.unitId)) text = text.slice(part.unitId.length);
   else if (text.startsWith(sibling)) text = text.slice(sibling.length);
-  else if (!part.questionScope?.children.some(c => text.startsWith(c.label))) return null;
+  else if (!part.questionScope?.children.some(c => text.startsWith(c.label))) {
+    // A shared stem/figure can precede the actual printed task. Recover only a
+    // unique explicitly lettered Roman heading whose local scope and marks agree.
+    const children = part.questionScope?.children;
+    if (children?.length !== 1 || children[0]!.maxMarks !== part.questionMarks) return null;
+    const matching = text.split(/\r?\n/u).map(line => line.trim()).filter(line =>
+      [part.unitId, sibling].some(prefix => line.startsWith(prefix) &&
+        line.slice(prefix.length).trimStart().startsWith(children[0]!.label)));
+    if (matching.length !== 1) return null;
+    text = matching[0]!;
+    text = text.startsWith(part.unitId) ? text.slice(part.unitId.length) : text.slice(sibling.length);
+  }
   const child = /^\s*(\([ivxlcdm]+\))/.exec(text);
   const body = text.slice(child?.[0].length ?? 0).replace(/<figure[^>]*>/g, "").replace(/\s+/gu, " ").trim().toLowerCase();
   return body ? { roman: child?.[1], body } : null;
+}
+
+/** A missing open hint cannot override independently printed, scoped sequential
+ * Roman children. Unlike legacy repeatedTask, require scope on both sides here. */
+export function scopedRomanContinuation(left: PageUnit, right: PageUnit): boolean {
+  return !!left.questionScope && !!right.questionScope &&
+    repeatedTask(left, right, false) === "roman_fragment" &&
+    left.questionScope.children.length === 1 && right.questionScope.children.length === 1;
 }
 const roman = (s: string) => {
   const values: Record<string,number> = { i:1, v:5, x:10, l:50, c:100, d:500, m:1000 };

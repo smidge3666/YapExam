@@ -43,6 +43,57 @@ describe("P1 source-layout contracts", () => {
     expect(units[1]!.questionText).toContain("(b)(ii)");
     expect(linksFor(units[1]!,[next])).toEqual([]);
   });
+  it("N9 q:04–05: shared setup before Roman task, erroneous closed hint and repeated b labels", () => {
+    const scope = (label: string, maxMarks: number) => ({ parentMaxMarks: null, children: [{ label, maxMarks }], requirement: "required" as const, instruction: null });
+    const diagram = { id: "cycle", caption: "Diagram 2", box: [.114,.146,.739,.536] as Box, sharedAcrossUnits: true };
+    const a1 = { ...printed("2(a)", '2 Nitrogen cycle.\n<figure id="cycle"/>\n(a) (i) Identify the bacteria.', 1),
+      box: [.114,.087,.77,.764] as Box, figureRefs: ["cycle"], questionScope: scope("(i)",1) };
+    const first = extract(4,[a1],undefined,{ figures:[diagram],openUnitAtPageEnd:null });
+    const a2 = { ...printed("(a)","(a) (ii) Describe the interaction.",2,.085), questionScope: scope("(ii)",2) };
+    const b1 = { ...printed("(b)","(b) (i) Name the process.",1,.311), questionScope: scope("(i)",1) };
+    const b2 = { ...printed("(b)","(b) (ii) Explain its importance.",2,.43), questionScope: scope("(ii)",2) };
+    b1.box = [.147,.311,.737,.10]; b2.box = [.147,.43,.737,.124];
+    const second = extract(5,[a2,b1,b2],first,{openUnitAtPageEnd:null});
+    expect(second.units.map(u=>[u.unitId,u.questionMarks,u.isContinuation])).toEqual([["2(a)",2,true],["2(b)",3,false]]);
+    const { units } = project([first,second]);
+    expect(units.map(u=>[u.unitId,u.questionMarks])).toEqual([["2(a)",3],["2(b)",3]]);
+    expect(units[0]!.fragments.map(f=>f.pageKey)).toEqual(["q:04","q:05"]);
+    expect(units[0]!.questionScope?.children.map(c=>c.label)).toEqual(["(i)","(ii)"]);
+    expect(units[0]!.driftFlags).not.toContain("identity_collision");
+    expect(units[0]!.questionText).toContain('<figure id="cycle"/>');
+    expect(linksFor(units[0]!,[first,second]).map(l=>l.figureId)).toEqual(["cycle"]);
+    const boxes = (key: string) => units.flatMap(u=>u.fragments.filter(f=>f.pageKey===key).map(f=>({...f,unitId:u.unitId})));
+    expect(boxes("q:04")).toHaveLength(1);
+    expect(boxes("q:04")[0]!.box[1]).toBeCloseTo(.682);
+    expect(boxes("q:05").map(b=>b.unitId)).toEqual(["2(a)","2(b)"]);
+    expect(first.units[0]!.box).toEqual(a1.box);
+    // Neither an unselected gap nor an unscoped or nonconsecutive heading
+    // provides the extra evidence needed to override a closed parent.
+    for (const [row,adjacent] of [[a2,false],[{...a2,questionScope:undefined},true],
+      [{...a2,questionText:"(a) (iii) Another task.",questionScope:scope("(iii)",2)},true]] as const) {
+      expect(parseVisionPage(JSON.stringify({...visionPage("question"),units:[row],openUnitAtPageEnd:null}),
+        "question",{before:{page:first,adjacent}}).ok).toBe(false);
+    }
+  });
+  it("N9 shared caption-only root is not an answer, but genuine unmarked prompt stays visible", () => {
+    const figure = {id:"cycle",caption:"Diagram 2",box:[.114,.146,.739,.536] as Box,sharedAcrossUnits:true};
+    const root = {...printed("2",'2\n<figure id="cycle"/>\nDiagram 2',0),questionMarks:null,figureRefs:["cycle"],box:figure.box};
+    const a = printed("(a)","(a)(i) Identify the bacteria.",1,.72);
+    const b = printed("(b)","(b) Name the process.",3,.86);
+    const page = extract(4,[root,a,b],undefined,{figures:[figure]});
+    const result = project([page]);
+    expect(result.units.map(u=>u.unitId)).toEqual(["2(a)","2(b)"]);
+    expect(result.units.flatMap(u=>u.fragments.map(f=>[f.pageKey,u.unitId]))).toEqual([["q:04","2(a)"],["q:04","2(b)"]]);
+    for (const u of result.units) expect(linksFor(u,[page]).map(l=>l.figureId)).toEqual(["cycle"]);
+    const genuine = extract(4,[{...root,questionText:root.questionText+"\nExplain the cycle."},a,b],undefined,{figures:[figure]});
+    expect(project([genuine]).units.map(u=>u.unitId)).toContain("2");
+  });
+  it("rejects an extracted promotional footer, not legitimate social-media questions", () => {
+    const page = visionPage("question",{unitId:"2(a)",questionText:"(a)(i) Identify the bacteria.\nSERTAI TELEGRAM @exercise_students"});
+    expect(parseVisionPage(JSON.stringify(page),"question")).toMatchObject({ok:false,checkName:"question promotional footer"});
+    page.units[0]!.questionText = "2(a) Explain why someone might join Telegram @example in a hypothetical situation.";
+    expect(parseVisionPage(JSON.stringify(page),"question").ok).toBe(true);
+  });
   it("normalizes a hierarchical ID only with matching printed Roman label and scoped allocation", () => {
     const part = printed("2(b)(i)", "2(b)(i) Name process X.", 1);
     part.questionScope = {parentMaxMarks:null,requirement:"required",instruction:null,children:[{label:"(i)",maxMarks:1}]};

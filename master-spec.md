@@ -1,8 +1,8 @@
 # YapExam — Master Spec Sheet
 
-**Version:** 5.69 · **Status:** Base version complete (owner declaration, 2026-12-04). The phased roadmap is retired. · **Audience:** Coding agents + human owner
+**Version:** 5.70 · **Status:** Base version complete (owner declaration, 2026-12-04). The phased roadmap is retired. · **Audience:** Coding agents + human owner
 
-
+**Changelog vs 5.69:** Owner reports N9 Biology Q2 split and a selectable shared diagram. Ignore promotional footer/watermark text when deciding whether a Roman parent continues; separately emit numbered shared setup as stimulus-only evidence, with task boxes excluding the shared setup/diagram. Recover an adjacent same-parent successive Roman fragment from independently matching printed task headings and scoped local allocations even when the preceding open hint is missing or the transcription begins with a shared setup. A pure figure/caption-only unscored numbered root with confirmed children is stimulus, never an independent answer; do not infer stimulus from missing marks alone. Reject standalone explicit join/follow Telegram promotional lines in extracted question text, rather than silently discarding question content. When a shared inline diagram precedes an independently labelled task and the reported task box includes that diagram, the derived overlay may exclude the diagram using its page-local geometry; preserve source text, figure links and marks. No guessing across failed or unselected pages; no live paid calls authorized by this fix.
 
 **Changelog vs 5.68:** Owner requests Settings → General with a persistent page-analysis Vision per-call timeout in seconds (default 60; integer 5–600). Main validates and applies it on subsequent analysis/Continue/retry admissions; the slow warning is the smaller of 40 seconds and two-thirds of the deadline. Other role, manual repair and bitmap deadlines remain unchanged. While a selected question's saved answer loads, display loading text as the answer editor placeholder and retain screen-reader status without a visible extra row. Restore the question-specific placeholder when loaded. No live calls for verification.
 
