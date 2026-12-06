@@ -30,6 +30,7 @@ export interface SessionAnalysisPanelProps {
   readonly modelLabel: string | null;
   /** Why analysis is unavailable, already localised; `null` when it is available. */
   readonly blockReason: string | null;
+  readonly onConfigureModel?: () => void;
   /** True if a provider is configured. */
   readonly hasProvider: boolean;
   readonly removingSlot: PdfSlot | null;
@@ -355,7 +356,9 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
 
         <div className="analysis-actions">
           {actions}
-          {(canRetry && !canResume && !running ? retryReason : disabledReason) ? <p className="field-note analysis-disabled-reason" role="note">{canRetry && !canResume && !running ? retryReason : disabledReason}</p> : null}
+          {(canRetry && !canResume && !running ? retryReason : disabledReason) ? <div className="analysis-disabled-reason"><p className="field-note" role="note">{canRetry && !canResume && !running ? retryReason : disabledReason}</p>
+            {!running && props.onConfigureModel && (admissionReason === t["analysis.disabled.noVisionModel"] || admissionReason === t["analysis.disabled.noProvider"]) && <button type="button" className="secondary-button" onClick={props.onConfigureModel}>{t["analysis.configureModel"]}</button>}
+          </div> : null}
         </div>
       </div>
     </section>
@@ -437,8 +440,8 @@ function SlotRow(props: {
 }) {
   return <div className="analysis-slot">
     <span className="analysis-slot-label">{props.label}</span>
-    <span className={`analysis-slot-file ${props.fileName ? "" : "empty"}`}>{props.fileName ?? props.emptyLabel}</span>
-    <button type="button" className="secondary-button" disabled={props.disabled} onClick={props.onChoose}>
+    <span className={`analysis-slot-file ${props.fileName ? "" : "empty"}`} title={props.fileName ?? undefined}>{props.fileName ?? props.emptyLabel}</span>
+    <div className="analysis-slot-actions"><button type="button" className="secondary-button" disabled={props.disabled} onClick={props.onChoose}>
       {props.fileName ? props.replaceLabel : props.importLabel}
     </button>
     {props.fileName ? (
@@ -447,7 +450,7 @@ function SlotRow(props: {
       <button type="button" className="danger-link" disabled={props.disabled} onClick={props.onRemove} title={props.removeHint} aria-label={`${props.removeLabel}: ${props.label}`}>
         {props.removeLabel}
       </button>
-    ) : null}
+    ) : null}</div>
   </div>;
 }
 

@@ -42,7 +42,8 @@ describe("device-local PDF display preferences", () => {
 
   it("renders a labeled checkbox and bounded sliders", () => {
     const markup = renderToStaticMarkup(<PdfDisplayFilter />);
-    expect(markup).toContain("<legend>Filter</legend>");
+    expect(markup).toContain('<details class="pdf-filter-disclosure"><summary>Filter</summary>');
+    expect(markup).not.toMatch(/<details[^>]*\bopen=/);
     expect(markup).toContain("Invert");
     expect(markup).toContain('type="checkbox"');
     expect(markup).toContain("Saturation");

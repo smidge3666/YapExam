@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { AgentLogRow } from "@shared/analysis.js";
-import { RecentAgentActivity } from "./AgentLogPanel.js";
+import { AgentLogPanel, RecentAgentActivity } from "./AgentLogPanel.js";
 
 const row = (pageKey: string, scope: AgentLogRow["scope"], status: AgentLogRow["status"], context: AgentLogRow["context"] = {}): AgentLogRow => ({
   ts: "2026-12-05T12:00:00.000Z", worker: "vision", scope, status, context: { pageKey, ...context },
@@ -35,4 +35,12 @@ describe("compact recent agent activity", () => {
     expect(render([])).toContain("No agent activity yet.");
     expect(render(null,true)).toContain("Could not read recent activity.");
   });
+});
+
+it("initially renders only the closed Agent log disclosure", () => {
+  const html = renderToStaticMarkup(createElement(AgentLogPanel, { subjectId: "subject", sessionId: "session", language: "en" }));
+  expect(html).toContain('<summary class="agent-log-toggle">Agent log</summary>');
+  expect(html).not.toMatch(/<details[^>]*\bopen=/);
+  expect(html).not.toContain("agent-log-recent");
+  expect(html).not.toContain("agent-log-export");
 });

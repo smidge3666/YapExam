@@ -13,7 +13,7 @@ const state: AnalysisStateView = { runId: "run-current", status: "complete_with_
 ] };
 function render(overrides: Partial<AnalysisStateView> = {}, blockReason: string | null = null, hasEstimate = true) {
   const analysis: SessionAnalysisView = { state: { ...state, ...overrides }, progress: null, loading: false, units: [], isActive: () => true, refresh: vi.fn(async () => {}), refreshUnits: vi.fn(async () => {}), loadEstimate: vi.fn(async () => {}), estimate: hasEstimate ? { key: JSON.stringify([session.subjectId, session.id, pdf.sha256, pdf.sha256, null, null]), error: null, value: { question: { pagesTotal: 20, pagesSelected: 20 }, scheme: { pagesTotal: 20, pagesSelected: 20 }, modelCalls: 40, timeMs: null, tokens: null, cost: null, basis: "pages_only" } } : null };
-  return renderToStaticMarkup(createElement(SessionAnalysisPanel, { session, analysis, modelLabel: "test-model", blockReason, hasProvider: true, removingSlot: null, onRemoveSlot: vi.fn(async () => {}), onSetSlot: vi.fn(async () => {}), onError: vi.fn(), onSessionChanged: vi.fn(async () => {}) }));
+  return renderToStaticMarkup(createElement(SessionAnalysisPanel, { session, analysis, modelLabel: "test-model", blockReason, onConfigureModel: vi.fn(), hasProvider: true, removingSlot: null, onRemoveSlot: vi.fn(async () => {}), onSetSlot: vi.fn(async () => {}), onError: vi.fn(), onSessionChanged: vi.fn(async () => {}) }));
 }
 
 describe("retry-first analysis actions", () => {
@@ -34,6 +34,14 @@ describe("retry-first analysis actions", () => {
     expect(render({ status: "stopped", pagesDone: 20 })).toContain('class="secondary-button analysis-retry-failed">Retry 2 failed pages</button>');
     expect(render({ status: "stopped" })).toContain('class="primary-button analysis-retry-failed">Retry 2 failed pages</button>');
     expect(render({ pagesDone: 20 })).toContain('class="primary-button">Continue analysis</button>');
+  });
+  it("offers model setup only for a model prerequisite and wraps filenames separately from actions", () => {
+    const blocked = render({}, "Assign a vision model for this subject.");
+    expect(blocked).toContain("Configure model");
+    expect(blocked).toContain('title="paper.pdf"');
+    expect(blocked).toContain('class="analysis-slot-actions"');
+    expect(render({}, "Missing PDF")).not.toContain("Configure model");
+    expect(render({ status: "running" }, "Assign a vision model for this subject.")).not.toContain("Configure model");
   });
   it("never offers recovery for stale evidence or live work, and respects unavailable models", () => {
     expect(render({ stale: true })).not.toContain("analysis-retry-failed");

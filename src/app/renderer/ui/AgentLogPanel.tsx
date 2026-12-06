@@ -228,10 +228,9 @@ function SessionAgentLog({ subjectId, sessionId, language }: AgentLogPanelProps)
   const nextCursor = current?.page?.nextCursor ?? null;
   const t = (value: Translation) => localize(value, language);
 
-  // Closed disclosure shows a bounded tail snapshot. Detailed inspection keeps
-  // its original chronological cursor; never walk it just to find recent rows.
+  // Poll the bounded recent tail only while the disclosure is expanded.
   useEffect(() => {
-    if (open) return;
+    if (!open) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     async function refresh() {
@@ -307,10 +306,11 @@ function SessionAgentLog({ subjectId, sessionId, language }: AgentLogPanelProps)
     onToggle={event => {
       const expanded = event.currentTarget.open;
       setOpen(expanded);
-      if (!expanded) { setPosition(FIRST_PAGE); setRead(null); }
+      if (!expanded) { setPosition(FIRST_PAGE); setRead(null); setRecent({ rows: null, error: false }); }
     }}>
     <summary className="agent-log-toggle">{t(words.title)}</summary>
     {open && <div>
+      <RecentAgentActivity rows={recent.rows} error={recent.error} language={language} />
       <p>{t(words.oldestFirst)}</p>
       <nav aria-label={t(words.title)} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
         <button type="button" className="agent-log-first" disabled={position.number === 1}
@@ -331,6 +331,5 @@ function SessionAgentLog({ subjectId, sessionId, language }: AgentLogPanelProps)
       </ol>}
     </div>}
   </details>
-    {!open && <RecentAgentActivity rows={recent.rows} error={recent.error} language={language} />}
   </div>;
 }

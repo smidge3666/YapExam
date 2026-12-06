@@ -1317,24 +1317,31 @@ async function runRecentVoice(userData, launch) {
     await invoke("deepgram:setCredential",{credential:"synthetic-recent-voice-only"});
     await invoke("deepgram:setProfile",{sttProfile:"nova-3-multilingual"});
     await evaluate("document.querySelector('.session-entry').click()");
-    await poll("document.querySelectorAll('.agent-log-recent li').length===5","recent footer initial five rows");
-    check("Recent log is compact, newest first and below both tab panels",await evaluate(`(()=>{
-      const dock=document.querySelector('.agent-log-dock'), recent=dock.querySelector('.agent-log-recent'), rows=[...recent.querySelectorAll('li')];
+    await poll("Boolean(document.querySelector('.agent-log-dock'))","agent log disclosure");
+    check("Agent log and Filter start collapsed",await evaluate(`(()=>{
+      const dock=document.querySelector('.agent-log-dock'), filter=document.querySelector('.pdf-filter-disclosure');
       return dock.parentElement.classList.contains('session-side-panel') && dock.parentElement.lastElementChild===dock &&
-        !dock.querySelector('details').open && rows.length===5 && recent.innerText.includes('q:60') &&
-        !recent.innerText.includes('q:01') && recent.getBoundingClientRect().height>0;
+        !dock.querySelector('details').open && !dock.querySelector('.agent-log-recent') && !filter.open;
+    })()`));
+    await evaluate("document.querySelector('.pdf-filter-disclosure summary').click()");
+    check("Filter expands without changing the selected tab",await evaluate("document.querySelector('.pdf-filter-disclosure').open && Boolean(document.querySelector('.pdf-display-filter input[type=range]'))"));
+    await evaluate("document.querySelector('.pdf-filter-disclosure summary').click()");
+    await evaluate("document.querySelector('.agent-log-toggle').click()");
+    await poll("document.querySelectorAll('.agent-log-recent li').length===5","expanded recent activity");
+    check("Recent log preserves newest-first preview",await evaluate(`(()=>{
+      const recent=document.querySelector('.agent-log-recent');
+      return recent.innerText.includes('q:60') && !recent.innerText.includes('q:01');
     })()`));
     await import("node:fs/promises").then(fs=>fs.appendFile(logPath,safeRow("analysis.page.zero_anchor","s:99","warning")));
     await poll("document.querySelector('.agent-log-recent li')?.textContent.includes('s:99')","recent warning refresh");
     check("New log diagnostic appears first without a toast",await evaluate(`document.querySelector('.agent-log-recent li').textContent.includes('No anchors detected') && !document.querySelector('.toast')?.textContent.includes('No anchors')`));
-    await evaluate("document.querySelector('.agent-log-toggle').click()");
     await poll("document.querySelectorAll('.agent-log-row').length===50","chronological detail first page");
-    check("Detail and export retained, with chronological first page",await evaluate(`document.querySelector('.agent-log-panel').open && document.querySelector('.agent-log-rows').textContent.includes('q:01') && !document.querySelector('.agent-log-next').disabled && Boolean(document.querySelector('.agent-log-export')) && !document.querySelector('.agent-log-recent')`));
+    check("Detail and export retained, with chronological first page",await evaluate(`document.querySelector('.agent-log-panel').open && document.querySelector('.agent-log-rows').textContent.includes('q:01') && !document.querySelector('.agent-log-next').disabled && Boolean(document.querySelector('.agent-log-export'))`));
     await evaluate("document.querySelector('.agent-log-next').click()");
     await poll("document.querySelector('.agent-log-page')?.textContent==='Page 2' && document.querySelector('.agent-log-rows')?.textContent.includes('s:99')","detail next page");
     check("Detail pagination reaches the newest diagnostic",true);
     await evaluate("document.querySelector('.agent-log-toggle').click()");
-    await poll("document.querySelector('.agent-log-recent li')?.textContent.includes('s:99')","return to compact footer");
+    await poll("!document.querySelector('.agent-log-panel').open && !document.querySelector('.agent-log-recent') && !document.querySelector('.agent-log-rows')","return to compact disclosure");
     await poll("Boolean(document.querySelector('.pdf-overlay-box'))","question overlay");
     await evaluate("document.querySelector('.pdf-overlay-box').click()");
     await poll("document.querySelector('.hold-to-talk')?.disabled===false","mic enabled without schema");
@@ -1357,9 +1364,83 @@ async function runRecentVoice(userData, launch) {
   } finally {page?.close();await speech.close();}
 }
 
+// Isolated, unanalysed paper; no model request or real provider credentials.
+async function runUx(userData, launch) {
+  const subjectId = "a".repeat(32), sessionId = "b".repeat(32);
+  const subjectDir = join(userData,"subjects",subjectId);
+  const sessionDir = join(subjectDir,"sessions",sessionId);
+  const pdf = voiceFixturePdf();
+  const sha256 = createHash("sha256").update(pdf).digest("hex");
+  await mkdir(sessionDir,{recursive:true});
+  await writeFile(join(subjectDir,"subject.json"), JSON.stringify({
+    version:1,id:subjectId,name:"UX Physics",createdAt:new Date().toISOString(),sessionCount:1,
+    settings:{medium:"DLP",schemaId:null,roleOverrides:{},customModels:[]},
+  }));
+  await writeFile(join(sessionDir,"question.pdf"),pdf);
+  await writeFile(join(sessionDir,"scheme.pdf"),pdf);
+  await writeFile(join(sessionDir,"session.json"),JSON.stringify({
+    version:1,id:sessionId,subjectId,name:"Unanalysed UX paper",createdAt:new Date().toISOString(),
+    questionPdf:{fileName:"question.pdf",sha256,bytes:pdf.length},schemePdf:{fileName:"scheme.pdf",sha256,bytes:pdf.length},
+    pairing:"unknown",pairingNote:null,pageRanges:{question:null,scheme:null},
+  }));
+  let page;
+  try {
+    const port = await freePort();
+    page = await connectTestPage(port,launch(port));
+    const evaluate = expr => page.evaluate(expr);
+    const poll = (expr,label) => eventually(() => evaluate(expr),label);
+    const click = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+    const button = (label,root="document") => `[...${root}.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(label)})`;
+    await poll("Boolean(document.querySelector('.session-entry'))","seeded session");
+    check("Distinct Home and Sessions labels",await evaluate("document.querySelector('.sidebar-main-nav button').textContent.includes('HOME') && document.querySelector('.sidebar-section-head .section-label').textContent==='SESSIONS'"));
+    await click(".folder-name");
+    await poll("Boolean(document.querySelector('.subject-settings-toggle'))","subject page");
+    check("Subject header only contains the new-session action",await evaluate("document.querySelector('.page-actions').textContent.includes('New session') && !document.querySelector('.page-actions').textContent.includes('New subject') && document.querySelector('#subject-configuration').hidden"));
+    await click(".subject-settings-toggle");
+    check("Delete subject is within expanded settings",await poll("!document.querySelector('#subject-configuration').hidden && document.querySelector('.subject-danger-zone button').textContent==='Delete subject'","subject settings"));
+    await click(".sidebar-subjects-button");
+    await poll("document.querySelector('.page-hero h1')?.textContent==='Subjects'","subjects index");
+    check("Subjects index provides New subject",await evaluate(`Boolean(${button("New subject")})`));
+    await click(".sidebar-main-nav button");
+    await poll("document.querySelector('.page-hero h1')?.textContent==='YapExam'","home navigation");
+    check("Home opens dashboard, not subject detail",true);
+    await click(".session-entry");
+    await poll("document.querySelector('.analysis-disabled-reason')?.textContent.includes('Assign a vision model')","missing vision model");
+    check("PDF names are fully visible above separate actions",await evaluate(`[...document.querySelectorAll('.analysis-slot')].every(slot=>{
+      const file=slot.querySelector('.analysis-slot-file'), actions=slot.querySelector('.analysis-slot-actions');
+      return file.textContent.endsWith('.pdf') && file.scrollWidth<=file.clientWidth+1 && file.getBoundingClientRect().bottom<=actions.getBoundingClientRect().top;
+    })`));
+    await poll("Boolean(document.querySelector('.agent-log-panel'))","initial log");
+    check("Inspector disclosures initially closed",await evaluate("!document.querySelector('.agent-log-panel').open && !document.querySelector('.pdf-filter-disclosure').open && !document.querySelector('.agent-log-recent')"));
+    await click(".pdf-filter-disclosure summary");
+    check("Filter expands",await evaluate("document.querySelector('.pdf-filter-disclosure').open"));
+    await click(".pdf-filter-disclosure summary");
+    await click("#session-tab-grading");
+    await poll("!document.querySelector('#session-panel-grading').hidden","grading tab");
+    check("Blocked grading offers analysis and model setup",await evaluate("document.querySelector('.inspector-recovery').textContent.includes('Open analysis') && document.querySelector('.inspector-recovery').textContent.includes('Configure model')"));
+    await evaluate(`${button("Open analysis","document.querySelector('.inspector-recovery')")}.click()`);
+    await poll("!document.querySelector('#session-panel-analysis').hidden","return to analysis");
+    await evaluate(`${button("Configure model","document.querySelector('.analysis-disabled-reason')")}.click()`);
+    await poll("Boolean(document.querySelector('.settings-content[aria-label=models]'))","direct model setup");
+    check("Configure model opens Models through departure",await evaluate("!document.querySelector('.question-paper-page') && document.querySelector('.model-setup-note').textContent.includes('Add a provider before assigning models') && document.querySelector('.subject-selection button').disabled"));
+    await evaluate(`${button("Configure providers","document.querySelector('.model-setup-note')")}.click()`);
+    await poll("Boolean(document.querySelector('.settings-content[aria-label=providers]'))","provider setup");
+    check("Provider prerequisite links directly to Providers",true);
+    await click(".settings-window button[title='Close settings']");
+    await poll("!document.querySelector('.settings-window')","settings closed");
+    await click(".session-entry");
+    await poll("Boolean(document.querySelector('#session-tab-grading'))","paper reopened");
+    await click("#session-tab-grading");
+    await poll("Boolean(document.querySelector('.inspector-recovery'))","grading recovery");
+    await evaluate(`${button("Configure model","document.querySelector('.inspector-recovery')")}.click()`);
+    await poll("Boolean(document.querySelector('.settings-content[aria-label=models]'))","grading direct model setup");
+    check("Grading's Configure model opens Models directly",true);
+  } finally { page?.close(); }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   try {
-    await withTestElectron("spm-smoke-", process.argv.includes("--recent-voice-only") ? runRecentVoice : process.argv.includes("--composer-only") ? runComposer : process.argv.includes("--agents-editor") ? runAgentEditor : process.argv.includes("--schema-editor") ? runSchemaEditor : run);
+    await withTestElectron("spm-smoke-", process.argv.includes("--ux-only") ? runUx : process.argv.includes("--recent-voice-only") ? runRecentVoice : process.argv.includes("--composer-only") ? runComposer : process.argv.includes("--agents-editor") ? runAgentEditor : process.argv.includes("--schema-editor") ? runSchemaEditor : run);
   } catch (error) {
     check("smoke run and cleanup completed without throwing", false, String(error));
   }

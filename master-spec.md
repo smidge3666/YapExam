@@ -1,6 +1,8 @@
 # YapExam — Master Spec Sheet
 
-**Version:** 5.77 · **Status:** Base version complete (owner declaration, 2026-12-04). The phased roadmap is retired. · **Audience:** Coding agents + human owner
+**Version:** 5.78 · **Status:** Base version complete (owner declaration, 2026-12-04). The phased roadmap is retired. · **Audience:** Coding agents + human owner
+
+**Changelog vs 5.77:** Owner requests distinct Home navigation and session-list labels, a reachable Subjects index for creation, and subject deletion within the existing settings disclosure. Add direct model-configuration navigation from missing-Vision admission and a return-to-Analysis action from blocked Grading; retain departure and paid-run barriers. Models exposes provider/catalog prerequisites and explicit assignment/add affordances. Wrap PDF filenames above their actions; Filter and Agent log disclosures start collapsed, with log polling only while open. No routing, grading or storage semantics change; no live calls.
 
 **Changelog vs 5.76:** Owner renames the Reference preset to `learnharness dark` as a homage. Preserve the existing default colors and status semantics; migrate stored Reference selections without losing color edits.
 

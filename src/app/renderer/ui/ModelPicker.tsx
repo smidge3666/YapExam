@@ -9,8 +9,8 @@ export interface ModelPickerOption {
 }
 
 /** Open on click (not pointer-down); a separate click or keyboard activation commits. */
-export function ModelPicker({ label, value, options, onChange }: {
-  label: string; value: string; options: readonly ModelPickerOption[]; onChange: (value: string) => void;
+export function ModelPicker({ label, value, options, onChange, emptyTriggerLabel }: {
+  label: string; value: string; options: readonly ModelPickerOption[]; onChange: (value: string) => void; emptyTriggerLabel?: string;
 }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -40,7 +40,7 @@ export function ModelPicker({ label, value, options, onChange }: {
       items[next]?.focus();
     }
   }}>
-    <button type="button" ref={trigger} className="model-picker-trigger" aria-label={label} aria-haspopup="listbox" aria-expanded={open} aria-controls={menuId} data-value={value} onClick={() => setOpen(previous => !previous)}><span>{selected?.label ?? value}</span><span aria-hidden="true">⌄</span></button>
+    <button type="button" ref={trigger} className="model-picker-trigger" aria-label={label} aria-haspopup="listbox" aria-expanded={open} aria-controls={menuId} data-value={value} onClick={() => setOpen(previous => !previous)}><span>{!value && emptyTriggerLabel ? emptyTriggerLabel : selected?.label ?? value}</span><span aria-hidden="true">⌄</span></button>
     <div role="listbox" aria-label={label} id={menuId} className="model-picker-menu" hidden={!open}>
       {options.map((option, index) => <div key={option.key}>
         {option.group && option.group !== options[index - 1]?.group && <div className="model-picker-group">{option.group}</div>}

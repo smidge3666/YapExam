@@ -145,6 +145,8 @@ export interface AppStrings {
   readonly "analysis.confirm.model": (model: string) => string;
   readonly "analysis.disabled.noProvider": string;
   readonly "analysis.disabled.noVisionModel": string;
+  readonly "analysis.configureModel": string;
+  readonly "analysis.open": string;
   readonly "analysis.disabled.missingPdf": (slot: string) => string;
   readonly "analysis.disabled.invalidSchema": string;
   readonly "analysis.disabled.running": string;
@@ -288,6 +290,8 @@ const EN: AppStrings = {
   "analysis.confirm.model": (model) => `Model: ${model}`,
   "analysis.disabled.noProvider": "Add a provider in Settings first.",
   "analysis.disabled.noVisionModel": "Assign a vision model for this subject.",
+  "analysis.configureModel": "Configure model",
+  "analysis.open": "Open analysis",
   "analysis.disabled.missingPdf": (slot) => `Import the ${slot} first.`,
   "analysis.disabled.invalidSchema": "The active schema could not be read.",
   "analysis.disabled.running": "This session is already analysing.",
@@ -431,6 +435,8 @@ const MS: AppStrings = {
   "analysis.confirm.model": (model) => `Model: ${model}`,
   "analysis.disabled.noProvider": "Tambah pembekal dalam Tetapan dahulu.",
   "analysis.disabled.noVisionModel": "Tetapkan model visual untuk subjek ini.",
+  "analysis.configureModel": "Tetapkan model",
+  "analysis.open": "Buka analisis",
   "analysis.disabled.missingPdf": (slot) => `Import ${slot} dahulu.`,
   "analysis.disabled.invalidSchema": "Skema aktif tidak dapat dibaca.",
   "analysis.disabled.running": "Sesi ini sedang dianalisis.",

@@ -5,8 +5,9 @@ import "./pdf-display-filter.css";
 export function PdfDisplayFilter() {
   const S = APP_STRINGS[currentAppLanguage()];
   const { invert, saturation, contrast } = usePdfDisplayPreferences();
-  return <fieldset className="pdf-display-filter">
-    <legend>{S["viewer.filter"]}</legend>
+  return <details className="pdf-filter-disclosure">
+    <summary>{S["viewer.filter"]}</summary>
+    <fieldset className="pdf-display-filter" aria-label={S["viewer.filter"]}>
     <label className="pdf-display-filter-invert">
       <span>{S["viewer.invert"]}</span>
       <input type="checkbox" checked={invert} onChange={event => updatePdfDisplay({ invert: event.currentTarget.checked })} />
@@ -19,5 +20,5 @@ export function PdfDisplayFilter() {
       <span>{S["viewer.contrast"]} <span className="pdf-display-filter-value" aria-hidden="true">{contrast}%</span></span>
       <input type="range" min={0} max={MAX_PDF_CONTRAST} step={1} value={contrast} onChange={event => updatePdfDisplay({ contrast: event.currentTarget.valueAsNumber })} />
     </label>
-  </fieldset>;
+  </fieldset></details>;
 }

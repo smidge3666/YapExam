@@ -566,9 +566,10 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .analysis-pairing.unknown{color:var(--themed-muted, #8d8d8d)}
 .analysis-progress{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--themed-text, #b5b5b5);margin:8px 0}
 .analysis-slots{display:flex;flex-direction:column;gap:6px;margin:12px 0}
-.analysis-slot{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:center;gap:8px;font-size:12px}
+.analysis-slot{display:grid;grid-template-columns:minmax(0,1fr);align-items:start;gap:4px;font-size:12px}
+.analysis-slot-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .analysis-slot-label{color:var(--themed-muted, #8d8d8d);min-width:96px}
-.analysis-slot-file{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--themed-text, #d8d8d8)}
+.analysis-slot-file{min-width:0;overflow-wrap:anywhere;white-space:normal;color:var(--themed-text, #d8d8d8)}
 .analysis-slot-file.empty{color:var(--themed-muted, #6f6f6f);font-style:italic}
 .analysis-ranges{border:1px solid var(--line);border-radius:6px;padding:10px 12px;margin:8px 0;display:flex;flex-direction:column;gap:8px;min-width:0;overflow-wrap:anywhere}
 .analysis-panel .panel-body{min-width:0;overflow-wrap:anywhere}
@@ -768,3 +769,12 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 .agent-log-recent { padding: 0 7px 4px; max-height: 58px; overflow: auto; }
 .agent-log-recent ol { gap: 2px; }
 .agent-log-toggle { line-height: 1.3; }
+
+/* Focused paper inspector and explicit setup actions. */
+.sidebar-subjects-button{flex-shrink:0;padding:2px 5px}
+.subject-danger-zone{padding:12px 0;border-top:1px solid var(--line)}
+.model-setup-note,.inspector-recovery{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:6px 0}
+.analysis-disabled-reason .field-note{margin:0 0 6px}
+.pdf-filter-disclosure{padding:2px 8px;flex-shrink:0}
+.pdf-filter-disclosure summary{font-size:12px;font-weight:600;cursor:pointer}
+.pdf-filter-disclosure[open] summary{margin-bottom:8px}

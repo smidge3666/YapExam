@@ -236,6 +236,8 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
 
   const onModels = (id: string, values: readonly DiscoveredModel[]) => setModels((current) => ({ ...current, [id]: values }));
 
+  const openSubjects = () => void leaveSession(() => { setView("explorer"); setSelectedSession(null); setSelectedSubject(null); setConfigurationSubject(null); });
+  const openHome = () => void leaveSession(() => { setView("welcome"); setSelectedSession(null); });
   const openSubject = (id: string, configure = false) => void leaveSession(() => { setView("explorer"); setSelectedSession(null); setSelectedSubject(id); setConfigurationSubject(configure ? id : null); });
   const openSession = (session: SessionSummary) => {
     if (selectedSession?.id === session.id && selectedSession.subjectId === session.subjectId) return;
@@ -262,16 +264,17 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
         <aside className="sidebar-clip" id="app-sidebar" inert={sidebarCollapsed} aria-hidden={sidebarCollapsed}>
           <div className="sidebar">
           <div className="sidebar-header">
-            <SidebarBrand onHome={() => void leaveSession(() => { setView("welcome"); setSelectedSession(null); })} />
+            <SidebarBrand onHome={openHome} />
           </div>
           <div className="sidebar-main-nav">
-            <button type="button" className="nav-item" onClick={() => guardSchema(() => setView("explorer"))} title="Sessions"><span className="nav-glyph" aria-hidden="true">＋</span><span>SESSIONS</span></button>
+            <button type="button" className={`nav-item ${view === "welcome" ? "active" : ""}`} onClick={openHome} title="Home"><span className="nav-glyph" aria-hidden="true">⌂</span><span>HOME</span></button>
             {/* Practice is reserved: the space is kept in the menu, the action is not built yet. */}
             <span className="nav-item reserved" aria-disabled="true" title="Practice — not available yet"><span className="nav-glyph" aria-hidden="true">∘</span><span>PRACTICE</span></span>
           </div>
 
           <div className="sidebar-section-head">
             <span className="section-label">SESSIONS</span>
+            <button type="button" className="icon-button sidebar-subjects-button" onClick={openSubjects} title="Manage subjects" aria-label="Manage subjects">▦</button>
             <label className="search-field"><span className="search-glyph" aria-hidden="true">⌕</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search sessions…" aria-label="Search sessions" /></label>
           </div>
 
@@ -286,8 +289,8 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
         <div className="main-column">
           <WindowChrome collapsed={sidebarCollapsed} onToggleSidebar={toggleSidebar} onClose={() => guardSchema(() => { void window.harness["window:close"](undefined); })} />
           <main className="main-content">
-            {view === "welcome" && <RecentSessions rows={sessions} subjects={subjects} query={query} onOpenSubject={openSubject} onOpenSession={openSession} onBrowse={() => setView("explorer")} />}
-            {view === "explorer" && <ExplorerContent subjects={subjects} selectedSubject={selectedSubject} setSelectedSubject={id => { setSelectedSubject(id); setConfigurationSubject(null); }} configurationSubject={configurationSubject} setConfigurationSubject={setConfigurationSubject} selectedSession={selectedSession} setSelectedSession={setSelectedSession} onSubjects={refresh} reportPdfError={reportPdfError} roleRouting={roleRouting} leaving={leaving} readerRevision={readerRevision} onOpenSession={openSession} refreshStatus={refreshStatus} onClose={() => void leaveSession(() => setSelectedSession(null))} onDelete={() => void leaveSession(() => { setSelectedSession(null); void refresh(); }, true)} />}
+            {view === "welcome" && <RecentSessions rows={sessions} subjects={subjects} query={query} onOpenSubject={openSubject} onOpenSession={openSession} onBrowse={openSubjects} />}
+            {view === "explorer" && <ExplorerContent subjects={subjects} selectedSubject={selectedSubject} setSelectedSubject={id => { setSelectedSubject(id); setConfigurationSubject(null); }} configurationSubject={configurationSubject} setConfigurationSubject={setConfigurationSubject} selectedSession={selectedSession} setSelectedSession={setSelectedSession} onSubjects={refresh} reportPdfError={reportPdfError} roleRouting={roleRouting} leaving={leaving} readerRevision={readerRevision} onOpenSession={openSession} onConfigureModel={() => openSettingsTab("models")} refreshStatus={refreshStatus} onClose={() => void leaveSession(() => setSelectedSession(null))} onDelete={() => void leaveSession(() => { setSelectedSession(null); void refresh(); }, true)} />}
 
           </main>
         </div>
@@ -438,7 +441,7 @@ function RecentSessions({ rows, subjects, query, onOpenSubject, onOpenSession, o
     </section>
 
     <section className="page-section">
-      <div className="section-head"><h2>Subjects</h2><span className="section-note">{subjects.length}</span></div>
+      <div className="section-head"><h2>Subjects</h2><button type="button" className="secondary-button" onClick={onBrowse}>Manage subjects</button></div>
       {subjects.length === 0
         ? <div className="empty-block"><strong>No subjects</strong><button type="button" className="secondary-button" onClick={onBrowse}>Create a subject</button></div>
         : <div className="card-list">{subjects.map((subject) => <button type="button" className="card" key={subject.id} onClick={() => onOpenSubject(subject.id)}><span className="card-title">{subject.name}</span><span className="card-sub">{subject.sessionCount} session{subject.sessionCount === 1 ? "" : "s"}</span></button>)}</div>}
@@ -448,7 +451,7 @@ function RecentSessions({ rows, subjects, query, onOpenSubject, onOpenSession, o
 
 /* ------------------------------------------------------------------ explorer */
 
-function ExplorerContent({ subjects, selectedSubject, setSelectedSubject, configurationSubject, setConfigurationSubject, selectedSession, setSelectedSession, onSubjects, reportPdfError, roleRouting, leaving, readerRevision, refreshStatus, onOpenSession, onClose, onDelete }: {
+function ExplorerContent({ subjects, selectedSubject, setSelectedSubject, configurationSubject, setConfigurationSubject, selectedSession, setSelectedSession, onSubjects, reportPdfError, roleRouting, leaving, readerRevision, refreshStatus, onOpenSession, onConfigureModel, onClose, onDelete }: {
   subjects: readonly Subject[];
   selectedSubject: string | null;
   setSelectedSubject: (id: string) => void;
@@ -463,6 +466,7 @@ function ExplorerContent({ subjects, selectedSubject, setSelectedSubject, config
   readerRevision: number;
   refreshStatus: () => void;
   onOpenSession: (session: SessionSummary) => void;
+  onConfigureModel: () => void;
   onClose: () => void;
   onDelete: () => void;
 }) {
@@ -510,7 +514,7 @@ function ExplorerContent({ subjects, selectedSubject, setSelectedSubject, config
   };
 
   if (selectedSession && subject && selectedSession.subjectId === subject.id) {
-    return <SessionScreen key={`${selectedSession.subjectId}/${selectedSession.id}/${readerRevision}`} session={selectedSession} subject={subject} roleRouting={roleRouting} leaving={leaving} onClose={onClose} onDelete={onDelete} onSessionChanged={refreshOpenSession} reportPdfError={reportPdfError} />;
+    return <SessionScreen key={`${selectedSession.subjectId}/${selectedSession.id}/${readerRevision}`} session={selectedSession} subject={subject} roleRouting={roleRouting} leaving={leaving} onClose={onClose} onDelete={onDelete} onSessionChanged={refreshOpenSession} reportPdfError={reportPdfError} onConfigureModel={onConfigureModel} />;
   }
 
   if (subjects.length === 0) {
@@ -544,8 +548,6 @@ function ExplorerContent({ subjects, selectedSubject, setSelectedSubject, config
 
     <div className="page-actions">
       <button type="button" className="primary-button" onClick={() => setShowSession(true)}>＋ New session</button>
-      <button type="button" className="secondary-button" onClick={() => setShowSubject(true)}>New subject</button>
-      <button type="button" className="danger-link" onClick={() => void deleteSubject()}>Delete subject</button>
     </div>
 
     <div className={`subject-layout${configurationOpen ? " configuration-open" : ""}`}>
@@ -557,12 +559,12 @@ function ExplorerContent({ subjects, selectedSubject, setSelectedSubject, config
     </section>
     <div id="subject-configuration" hidden={!configurationOpen} inert={!configurationOpen}>
       <SubjectConfiguration key={subject.id} subject={subject} onSaved={onSubjects} />
+      <div className="subject-danger-zone"><button type="button" className="danger-link" onClick={() => void deleteSubject()}>Delete subject</button></div>
     </div>
     </div>
 
     {showSession && <SessionDialog subjectId={subject.id} close={() => setShowSession(false)} onCreated={async () => { setShowSession(false); await onSubjects(); }} />}
     {renaming?.subjectId === subject.id && <RenameSessionDialog session={renaming} close={() => setRenaming(null)} onSaved={async updated => { setSessions(previous => previous.map(row => row.id === updated.id ? updated : row)); setRenaming(null); await onSubjects(); }} />}
-    {showSubject && <SubjectDialog close={() => setShowSubject(false)} onCreated={async () => { setShowSubject(false); await onSubjects(); }} />}
   </div>;
 }
 
@@ -751,7 +753,7 @@ function Settings({ tab, setTab, schemaDeparture, theme, setTheme, viewerMargin,
     </section>}
 
     {tab === "providers" && <Providers providers={providers} models={models} onModels={onModels} onSaved={onSaved} onDeleted={onDeleted} />}
-    {tab === "models" && <ModelSelection subjects={subjects} providers={providers} roleRouting={roleRouting} onRoleRouting={onRoleRouting} onSubjects={onSubjects} />}
+    {tab === "models" && <ModelSelection subjects={subjects} providers={providers} roleRouting={roleRouting} onRoleRouting={onRoleRouting} onSubjects={onSubjects} onConfigureProviders={() => setTab("providers")} />}
     {(tab === "schemas" || tab === "agents") && <SchemaFiles key={tab} departure={schemaDeparture} agents={tab === "agents"} />}
     </div></div></section>
   </div>;
@@ -1206,7 +1208,7 @@ function ModelThinkingRow({ model, value, onChange }: { model: DiscoveredModel; 
   </details>;
 }
 
-export function ModelSelection({ subjects, providers, roleRouting, onRoleRouting, onSubjects, nativeFactories }: { subjects: readonly Subject[]; providers: readonly ProviderSummary[]; roleRouting: import("@shared/types.js").RoleRoutingTable; onRoleRouting: (routing: import("@shared/types.js").RoleRoutingTable) => void; onSubjects: () => Promise<void>; nativeFactories?: readonly import("@shared/types.js").PiNativeFactory[] }) {
+export function ModelSelection({ subjects, providers, roleRouting, onRoleRouting, onSubjects, nativeFactories, onConfigureProviders }: { subjects: readonly Subject[]; providers: readonly ProviderSummary[]; roleRouting: import("@shared/types.js").RoleRoutingTable; onRoleRouting: (routing: import("@shared/types.js").RoleRoutingTable) => void; onSubjects: () => Promise<void>; nativeFactories?: readonly import("@shared/types.js").PiNativeFactory[]; onConfigureProviders?: () => void }) {
   const [adding, setAdding] = useState<string | null>(null);
   const [customModelValue, setCustomModelValue] = useState("");
   const [customThinking, setCustomThinking] = useState<import("@shared/types.js").ThinkingLevel>("off");
@@ -1331,6 +1333,10 @@ export function ModelSelection({ subjects, providers, roleRouting, onRoleRouting
     <section className="panel">
       <div className="panel-body">
         <h2>Roles</h2>
+        {providerOptions.length === 0 ? <div className="model-setup-note">
+          <p className="field-note">{providers.length === 0 ? "Add a provider before assigning models." : "No selectable models yet. Connect a provider and refresh its models, or add a supported manual model in Providers."}</p>
+          {onConfigureProviders && <button type="button" className="secondary-button" onClick={onConfigureProviders}>Configure providers</button>}
+        </div> : <p className="field-note">Choose a model from each role's dropdown. Assignments apply globally unless a subject overrides them.</p>}
         <div className="routing-grid header"><span>Role</span><span>Model ID</span><span>Thinking</span></div>
         {ROLES.map((role) => {
           const routing = roleRouting[role];
@@ -1339,15 +1345,17 @@ export function ModelSelection({ subjects, providers, roleRouting, onRoleRouting
           const thinking = routing?.thinking.kind === "preset" ? routing.thinking.level : "off";
           const warning = selected && isAvailable(selected.providerId, selected.modelId, role) ? roleCapability(role, selected) : null;
           const supportedLevels = selected ? allowedThinking(selected.providerId, selected.modelId) : THINKING_LEVELS;
+          const hasRoleOptions = providerOptions.some(option => roleAllowed(option.providerId, role));
           return <div className="routing-grid" key={role}>
-            <span className="routing-role">{role}</span>
-            <ModelPicker label={`${role} model`} value={current} onChange={value => void setRoleModel(role, value)} options={[
+            <span className="routing-role">{role[0]!.toUpperCase() + role.slice(1)}</span>
+            <ModelPicker label={`${role} model`} emptyTriggerLabel={hasRoleOptions ? "Choose model…" : "Unassigned"} value={current} onChange={value => void setRoleModel(role, value)} options={[
               { key: "unassigned", value: "", label: "Unassigned" },
               ...(selected && !isAvailable(selected.providerId, selected.modelId, role) ? [{ key: "unavailable", value: current, label: modelLabel(selected, role), disabled: true }] : []),
               ...providerOptions.filter(option => roleAllowed(option.providerId, role)).map(option => ({ key: `p:${option.value}`, value: option.value, label: optionLabel(option.label, role, option) })),
               ...customOptions.filter(option => isAvailable(option.providerId, option.modelId, role)).map(option => ({ key: `c:${option.label}`, value: `${option.providerId}:${option.modelId}`, label: optionLabel(option.label, role, option), group: "Subject selections" })),
             ]} />
             <select value={thinking} disabled={!selected || !isAvailable(selected.providerId, selected.modelId, role)} onChange={(event) => void setRoleThinking(role, event.target.value as import("@shared/types.js").ThinkingLevel)}>{THINKING_LEVELS.map((level) => <option key={level} value={level} disabled={!supportedLevels.includes(level)}>{level}</option>)}</select>
+            {providerOptions.length > 0 && !hasRoleOptions && <p className="panel-note" style={{ gridColumn: "2 / -1", margin: 0 }}>No available models for this role. {onConfigureProviders && <button type="button" className="secondary-button" onClick={onConfigureProviders}>Configure providers</button>}</p>}
             {warning && <p className="panel-note" style={{ gridColumn: "2 / -1", margin: 0 }} role="status">{warning}</p>}
             {!supportedLevels.includes(thinking) && <p className="panel-note" style={{ gridColumn: "2 / -1", margin: 0 }} role="status">{PI_CATALOG_STRINGS[currentAppLanguage()].incompatible}</p>}
           </div>;
@@ -1361,8 +1369,8 @@ export function ModelSelection({ subjects, providers, roleRouting, onRoleRouting
         {subjects.length === 0
           ? <p className="muted">No subjects yet</p>
           : subjects.map((subject) => <div className="subject-selection" key={subject.id}>
-            <div className="section-head"><h3>{subject.name}</h3><button type="button" className="icon-button" title="Add model selection" aria-label={`Add model selection for ${subject.name}`} onClick={() => { setAdding(adding === subject.id ? null : subject.id); setCustomModelValue(""); setCustomThinking("off"); }}>＋</button></div>
-            {(subject.settings.customModels ?? []).length === 0 && adding !== subject.id && <div className="muted">No model selections added.</div>}
+            <div className="section-head"><h3>{subject.name}</h3><button type="button" className="secondary-button" disabled={providerOptions.length === 0} title={providerOptions.length === 0 ? "Configure a provider with models first" : "Add model selection"} aria-label={`Add model selection for ${subject.name}`} aria-expanded={adding === subject.id} onClick={() => { setAdding(adding === subject.id ? null : subject.id); setCustomModelValue(""); setCustomThinking("off"); }}>＋ Add model</button></div>
+            {(subject.settings.customModels ?? []).length === 0 && adding !== subject.id && <div className="muted">{providerOptions.length === 0 ? "Configure a provider with selectable models to add a subject selection." : "No model selections added."}</div>}
             {(subject.settings.customModels ?? []).map((model, index) => <div className="line-row" key={`${model.providerId}:${model.modelId}:${index}`}><div><strong>{modelLabel(model)}</strong><small>{model.thinkingLevel}</small></div><button type="button" className="danger-link" onClick={() => void removeCustom(subject, index)}>Remove</button></div>)}
             {adding === subject.id && <div className="custom-form">
               <div className="field"><span>Model ID</span><ModelPicker label="Model ID" value={customModelValue} onChange={setCustomModelValue} options={[{ key: "empty", value: "", label: "Select model…" }, ...providerOptions.map(option => ({ key: option.value, value: option.value, label: option.label }))]} /></div>
@@ -1426,7 +1434,7 @@ function Toasts({ notifications, dismiss, actions, openSettings }: {
  * It holds no analysis state of its own, so there is exactly one place that can be wrong about
  * "which run is on screen".
  */
-function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRoutingSnapshot, leaving, onClose, onDelete, onSessionChanged, reportPdfError }: {
+function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRoutingSnapshot, leaving, onClose, onDelete, onSessionChanged, reportPdfError, onConfigureModel }: {
   session: SessionSummary;
   subject: Subject;
   roleRouting: RoleRoutingTable;
@@ -1434,6 +1442,7 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
   onClose: () => void;
   onDelete: () => void;
   onSessionChanged: () => Promise<void>;
+  onConfigureModel: () => void;
   reportPdfError: (kind: import("@shared/types.js").PdfViewerErrorKind, message: string, page?: number) => void;
 }) {
   const t = APP_STRINGS[currentAppLanguage()];
@@ -1683,6 +1692,7 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
         analysis={analysis}
         modelLabel={modelLabel}
         blockReason={blockReason}
+        onConfigureModel={onConfigureModel}
         hasProvider={true}
         removingSlot={removingSlot}
         onRemoveSlot={slot => mutateSlot(slot)}
@@ -1693,6 +1703,10 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
       </div>
       <div className="session-tab-panel" role="tabpanel" id="session-panel-grading" aria-labelledby="session-tab-grading" hidden={sideTab !== "grading"}>
         <GradingControls grading={grading} busy={!!answerAddress && answerBusy} units={analysis.units} />
+        {!grading.enabled && !visionActive && !removingSlot && <div className="inspector-recovery">
+          <button type="button" className="secondary-button" onClick={() => { selectSideTab("analysis"); document.getElementById("session-tab-analysis")?.focus(); }}>{t["analysis.open"]}</button>
+          {!modelLabel && <button type="button" className="secondary-button" onClick={onConfigureModel}>{t["analysis.configureModel"]}</button>}
+        </div>}
       </div>
       <hr className="paper-controls-divider" />
       <PdfDisplayFilter />

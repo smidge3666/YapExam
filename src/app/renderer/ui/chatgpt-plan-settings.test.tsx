@@ -57,6 +57,18 @@ describe("ChatGPT plan settings", () => {
   const render = (providers: (ChatGPTPlanProviderSummary | ApiCompatibleProviderSummary)[], roleRouting: RoleRoutingTable = routing(), subjects: Subject[] = []) =>
     renderToStaticMarkup(createElement(ModelSelection, { subjects, providers, roleRouting, onRoleRouting: vi.fn(), onSubjects: async () => {} }));
 
+  it("explains the provider prerequisite and exposes a model assignment affordance", () => {
+    const subject: Subject = { id: "physics", name: "Physics", createdAt: "", sessionCount: 0, settings: { medium: "BM", schemaId: null, roleOverrides: {}, customModels: [] } };
+    const blocked = renderToStaticMarkup(createElement(ModelSelection, { subjects: [subject], providers: [], roleRouting: {}, onRoleRouting: vi.fn(), onSubjects: async () => {}, onConfigureProviders: vi.fn() }));
+    expect(blocked).toContain("Add a provider before assigning models.");
+    expect(blocked).toContain("Configure providers</button>");
+    expect(blocked).toMatch(/<button[^>]*disabled=""[^>]*aria-label="Add model selection for Physics"/);
+    const ready = render([provider], {}, [subject]);
+    expect(ready).toContain("Choose model…");
+    expect(ready).toContain("＋ Add model");
+    expect(ready).not.toContain("Add a provider before assigning models.");
+  });
+
   it("offers connected plan models for all three roles, with role-specific capability warnings", () => {
     const connected = render([provider, legacy]);
     expect(connected.match(/role="option"[^>]+data-value="plan-old:exact-slug"/g)).toHaveLength(3);
