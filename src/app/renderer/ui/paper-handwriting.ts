@@ -6,14 +6,18 @@ type Selection = { selectedUnitId: string | null; boxes: ReadonlyMap<number, rea
 
 /** Native pointer admission on the existing selection control; the ink canvas itself never
  * intercepts a click, wheel, touch gesture, or another question's selection. */
-export function bindPaperHandwriting(host: HTMLElement, pages: readonly PageGeometry[], store: HandwritingController, selection: () => Selection): () => void {
+export function bindPaperHandwriting(host: HTMLElement, pages: readonly PageGeometry[], store: HandwritingController, selection: () => Selection, inverted = false): () => void {
   const geometry = new Map(pages.map(page => [page.pageNumber, page]));
   const layers = new Map<number, { canvas: HTMLCanvasElement; strokes: readonly InkStroke[] }>();
   let active: { pointerId: number; wrapper: HTMLElement; unitId: string; boxId: string; box: OverlayBox["box"]; gesture: NonNullable<ReturnType<HandwritingController["begin"]>> } | null = null;
   const wrapperFor = (page: number) => host.querySelector<HTMLElement>(`.pdf-page[data-page="${page}"]`);
   const point = (event: PointerEvent, wrapper: HTMLElement): InkPoint => {
     const rect = wrapper.getBoundingClientRect();
-    return { x: (event.clientX - rect.left) / rect.width, y: (event.clientY - rect.top) / rect.height };
+    const p: InkPoint = { x: (event.clientX - rect.left) / rect.width, y: (event.clientY - rect.top) / rect.height };
+    // A pen-up pressure of zero is not an actual drawing sample; retain the
+    // previous pressure on the final coordinate instead of creating a false taper.
+    if (event.pointerType === "pen" && event.type !== "pointerup" && Number.isFinite(event.pressure)) p.pressure = event.pressure;
+    return p;
   };
   const finish = () => {
     const old = active; active = null;
@@ -53,7 +57,7 @@ export function bindPaperHandwriting(host: HTMLElement, pages: readonly PageGeom
       const ctx = layer.canvas.getContext("2d");
       if (!ctx) continue;
       ctx.clearRect(0, 0, layer.canvas.width, layer.canvas.height);
-      paintInk(ctx, strokes, layer.canvas.width, layer.canvas.height); layer.strokes = strokes;
+      paintInk(ctx, strokes, layer.canvas.width, layer.canvas.height, inverted ? "inverted" : "normal"); layer.strokes = strokes;
     }
   };
   const down = (event: PointerEvent) => {
@@ -66,8 +70,10 @@ export function bindPaperHandwriting(host: HTMLElement, pages: readonly PageGeom
     const page = geometry.get(Number(wrapper.dataset.page));
     if (!box || !page) return;
     const gesture = store.begin({ unitId, pageNumber: page.pageNumber, box: box.box, width: page.width, height: page.height }, point(event, wrapper), store.tool === "eraser" || event.pointerType === "pen" && (event.button === 5 || (event.buttons & 32) !== 0));
-    if (!gesture) return;
+    if (!gesture) { event.preventDefault(); event.stopPropagation(); return; }
     active = { pointerId: event.pointerId, wrapper, unitId, boxId, box: box.box, gesture };
+    // A real drawing gesture moves keyboard focus from the text composer to the paper.
+    target.focus({ preventScroll: true });
     // The wrapper is not replaced by overlay polling or PDF bitmap eviction.
     event.preventDefault(); event.stopPropagation();
     try { wrapper.setPointerCapture(event.pointerId); } catch { finish(); }

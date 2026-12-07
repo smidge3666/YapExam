@@ -1,31 +1,52 @@
 import { createContext, useContext, useRef, useState } from "react";
 import { currentAppLanguage, VOICE_STRINGS } from "../i18n.js";
 import { readStored, STORAGE_KEYS, writeStored } from "../storage.js";
-import { DEFAULT_HOLD_SHORTCUT, isModifier, labelHoldShortcut, readHoldShortcut, shortcutFromKey, writeHoldShortcut, type HoldShortcut } from "../voice/shortcut.js";
+import { DEFAULT_HOLD_SHORTCUT, isDrawingUndoShortcut, isModifier, labelHoldShortcut, readHoldShortcut, shortcutFromKey, writeHoldShortcut, type HoldShortcut } from "../voice/shortcut.js";
+import { DEFAULT_DRAWING_SHORTCUTS, DRAWING_KEYS, readDrawingShortcuts, voiceUsesDrawingKey, writeDrawingShortcuts, type DrawingShortcuts } from "./drawing-shortcuts.js";
+
+import { DEFAULT_PEN_PREFERENCES, readPenPreferences, resolvePenPreferences, writePenPreferences, type PenPreferences } from "./pen-preferences.js";
 
 export function useAnswerPreferences() {
   const [shortcut, setShortcut] = useState(readHoldShortcut);
+  const [drawingShortcuts, setDrawingShortcuts] = useState(() => readDrawingShortcuts(shortcut));
+  const [penPreferences, setPenPreferences] = useState(readPenPreferences);
   const [debugMode, setDebugMode] = useState(() => readStored(STORAGE_KEYS.debugMode) === "true");
   return {
-    shortcut, debugMode,
-    bind(value: HoldShortcut) { setShortcut(value); writeHoldShortcut(value); },
+    shortcut, drawingShortcuts, penPreferences, debugMode,
+    updatePen(patch: Partial<PenPreferences>) {
+      const next = resolvePenPreferences({ ...penPreferences, ...patch });
+      setPenPreferences(next); writePenPreferences(next);
+    },
+    bind(value: HoldShortcut) {
+      if (isDrawingUndoShortcut(value) || Object.values(drawingShortcuts).some(key => voiceUsesDrawingKey(value, key))) return false;
+      setShortcut(value); writeHoldShortcut(value);
+      // Keep a collision-repaired drawing key stable if the old voice key is later freed.
+      writeDrawingShortcuts(drawingShortcuts);
+      return true;
+    },
+    bindDrawing(tool: keyof DrawingShortcuts, key: string) {
+      if (!DRAWING_KEYS.includes(key) || voiceUsesDrawingKey(shortcut, key) || drawingShortcuts[tool === "pen" ? "eraser" : "pen"] === key) return;
+      const next = { ...drawingShortcuts, [tool]: key };
+      setDrawingShortcuts(next); writeDrawingShortcuts(next);
+    },
     showDebug(value: boolean) { setDebugMode(value); writeStored(STORAGE_KEYS.debugMode, String(value)); },
   };
 }
 export const AnswerPreferencesContext = createContext<ReturnType<typeof useAnswerPreferences>>({
-  shortcut: DEFAULT_HOLD_SHORTCUT, debugMode: false, bind: () => {}, showDebug: () => {},
+  shortcut: DEFAULT_HOLD_SHORTCUT, drawingShortcuts: DEFAULT_DRAWING_SHORTCUTS, penPreferences: DEFAULT_PEN_PREFERENCES, updatePen: () => {}, debugMode: false, bind: () => false, bindDrawing: () => {}, showDebug: () => {},
 });
 
 export function AnswerPreferenceControls() {
   const t = VOICE_STRINGS[currentAppLanguage()];
   const { shortcut, bind } = useContext(AnswerPreferencesContext);
   const [listening, setListening] = useState(false);
-  const [feedback, setFeedback] = useState<"reserved" | "unsupported" | "bound" | null>(null);
+  const [feedback, setFeedback] = useState<"reserved" | "unsupported" | "bound" | "drawing-conflict" | null>(null);
   const modifier = useRef<HoldShortcut | null>(null);
   const label = labelHoldShortcut(shortcut, t.shortcutKeys);
   const commit = (value: HoldShortcut) => {
     modifier.current = null;
-    bind(value); setListening(false); setFeedback("bound");
+    if (!bind(value)) { setFeedback("drawing-conflict"); return; }
+    setListening(false); setFeedback("bound");
   };
   return <div className="answer-preferences">
     <div className="field" role="group" aria-label={t.shortcutSetting}>
@@ -55,7 +76,27 @@ export function AnswerPreferenceControls() {
       </div>
       <span className="field-note">{t.shortcutHelp}</span>
       <div role="status">{feedback === "reserved" ? t.shortcutReserved : feedback === "unsupported" ? t.shortcutUnsupported :
-        feedback === "bound" ? t.shortcutBound(label) : null}</div>
+        feedback === "bound" ? t.shortcutBound(label) : feedback === "drawing-conflict" ? (currentAppLanguage() === "ms" ? "Pintasan ini digunakan untuk tulisan tangan. Pilih pintasan lain." : "This shortcut is used for handwriting. Choose another shortcut.") : null}</div>
     </div>
+  </div>;
+}
+
+export function DrawingPreferenceControls() {
+  const { shortcut, drawingShortcuts, bindDrawing, penPreferences, updatePen } = useContext(AnswerPreferencesContext);
+  const ms = currentAppLanguage() === "ms";
+  return <div className="answer-preferences drawing-preferences" role="group" aria-label={ms ? "Pintasan tulisan tangan" : "Drawing shortcuts"}>
+    {(["pen", "eraser"] as const).map(tool => <label className="field" key={tool}>
+      {tool === "pen" ? (ms ? "Pintasan pen" : "Pen shortcut") : (ms ? "Pintasan pemadam" : "Eraser shortcut")}
+      <select value={drawingShortcuts[tool]} onChange={event => bindDrawing(tool, event.target.value)}>
+        {DRAWING_KEYS.map(key => <option key={key} value={key} disabled={voiceUsesDrawingKey(shortcut, key) || key === drawingShortcuts[tool === "pen" ? "eraser" : "pen"]}>
+          {key.toUpperCase()}{key === DEFAULT_DRAWING_SHORTCUTS[tool] ? (ms ? " (lalai)" : " (default)") : ""}
+        </option>)}
+      </select>
+    </label>)}
+    <label className="field drawing-pressure-setting">
+      <span><input type="checkbox" checked={penPreferences.pressure} onChange={event => updatePen({ pressure: event.target.checked })} /> {ms ? "Kepekaan tekanan pen" : "Pen pressure sensitivity"}</span>
+      <span className="field-note">{ms ? "Ubah ketebalan mengikut tekanan stilus yang disokong. Tetikus sentiasa menggunakan ketebalan tetap." : "Vary stroke width with supported stylus pressure. Mouse strokes always use a fixed width."}</span>
+    </label>
+    <p className="field-note">{ms ? "Ctrl+Z: Buat asal. Pintasan huruf dan nombor hanya aktif dalam Mod Tulis di luar medan teks." : "Ctrl+Z: Undo. Letter and number shortcuts only work in Write Mode outside text fields."}</p>
   </div>;
 }

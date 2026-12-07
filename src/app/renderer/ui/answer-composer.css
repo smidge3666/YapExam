@@ -123,6 +123,7 @@
 .answer-island-panel .handwriting-review textarea { width: 100%; min-height: 64px; box-sizing: border-box; resize: vertical; }
 .answer-island-panel .handwriting-transcription { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
 .answer-island-panel .handwriting-review > button { justify-self: start; }
+.handwriting-replace-message { margin: 0; padding: 0 22px; line-height: 1.5; }
 .answer-island-panel .hold-to-talk[aria-pressed="true"] {
   outline: none;
   background: #b83d3d;

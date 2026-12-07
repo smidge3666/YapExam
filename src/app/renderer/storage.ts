@@ -28,6 +28,8 @@ export const STORAGE_KEYS = {
   /** Application UI language (`en` | `ms`). See `i18n.ts`. */
   appLanguage: "yapexam-language",
   holdShortcut: "yapexam-hold-shortcut",
+  drawingShortcuts: "yapexam-drawing-shortcuts",
+  penPreferences: "yapexam-pen-preferences",
   debugMode: "yapexam-debug-mode",
   animationSpeed: "yapexam-animation-speed",
   suppressNotifications: "yapexam-suppress-notifications",

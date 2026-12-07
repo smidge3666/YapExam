@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { createCanvas, loadImage } from "@napi-rs/canvas";
-import { boundaryPoint, exportInk, HandwritingController, insideBox, paintInk, type InkFragment, type InkPoint } from "./handwriting.js";
+import { boundaryPoint, exportInk, HandwritingController, insideBox, paintInk, pressureWidth, type InkFragment, type InkPoint } from "./handwriting.js";
+
+import { DEFAULT_PEN_PREFERENCES, resolvePenPreferences } from "./pen-preferences.js";
 
 const fragment = (unitId = "1(a)", pageNumber = 1, box: InkFragment["box"] = [0.1, 0.2, 0.3, 0.4]): InkFragment => ({ unitId, pageNumber, box, width: 600, height: 800 });
 const dot = (store: HandwritingController, region: InkFragment, point: InkPoint) => { const stroke = store.begin(region, point); expect(stroke).not.toBeNull(); stroke?.finish(); };
@@ -29,6 +31,23 @@ describe("paper handwriting", () => {
     store.setEnabled(false); expect(store.hasInk("1(a)")).toBe(true);
   });
 
+  it("blocks rejected pen admission without history and scopes replacement consent by unit and answer revision", () => {
+    const store = new HandwritingController(); store.setEnabled(true);
+    const a = fragment(), b = fragment("1(b)");
+    const unregister = store.registerPenAdmission(unitId => store.allowsReplacement(unitId, 2));
+    expect(store.begin(a, { x: .2, y: .3 })).toBeNull();
+    expect(store.revision(a.unitId)).toBe(0);
+    expect(store.canUndo(a.unitId)).toBe(false);
+    store.allowReplacement(a.unitId, 2);
+    expect(store.allowsReplacement(a.unitId, 3)).toBe(false);
+    dot(store, a, { x: .2, y: .3 });
+    expect(store.begin(b, { x: .2, y: .3 })).toBeNull();
+    store.clearAll();
+    expect(store.allowsReplacement(a.unitId, 2)).toBe(false);
+    unregister();
+    dot(store, b, { x: .2, y: .3 });
+  });
+
   it("isolates erase, undo, and clear by question and confirmed fragment", () => {
     const store = new HandwritingController(); store.setEnabled(true);
     const a = fragment(), b = fragment("1(b)", 1), continuation = fragment("1(a)", 2);
@@ -53,6 +72,82 @@ describe("paper handwriting", () => {
     paintInk(ctx as unknown as CanvasRenderingContext2D, [{ fragment: box, points: [{ x: .1, y: .3 }, { x: .1, y: .5 }] }], 600, 800);
     expect(ctx.getImageData(59, 300, 1, 1).data[3]).toBe(0);
     expect(ctx.getImageData(60, 300, 1, 1).data[3]).toBeGreaterThan(0);
+  });
+
+  it("validates stored pen preferences and clamps size and pressure", () => {
+    expect(resolvePenPreferences(null)).toEqual(DEFAULT_PEN_PREFERENCES);
+    expect(resolvePenPreferences({ size: 90, color: "#AB00CD", pressure: false })).toEqual({ size: 12, color: "#ab00cd", pressure: false });
+    expect(resolvePenPreferences({ size: -1, color: "invalid", pressure: "false" })).toEqual({ size: 1, color: "#111111", pressure: true });
+    expect(resolvePenPreferences({ size: NaN }).size).toBe(3);
+    expect(pressureWidth(undefined)).toBe(1);
+    expect(pressureWidth(.5)).toBe(1);
+    expect(pressureWidth(-2)).toBeCloseTo(.3);
+    expect(pressureWidth(2)).toBeCloseTo(1.7);
+  });
+
+  it("snapshots pen color and size across changes, undo, and inverted paper", () => {
+    const store = new HandwritingController(); store.setEnabled(true);
+    const box = fragment();
+    store.setPenPreferences({ size: 2, color: "#111111", pressure: false });
+    dot(store, box, { x: .2, y: .3 });
+    store.setPenPreferences({ size: 12, color: "#cc2222", pressure: true });
+    dot(store, box, { x: .3, y: .4 });
+    expect(store.strokes().map(s => [s.nib, s.color])).toEqual([[2/800, "#111111"], [12/800, "#cc2222"]]);
+    const canvas = createCanvas(600, 800), ctx = canvas.getContext("2d");
+    paintInk(ctx as unknown as CanvasRenderingContext2D, store.strokes(), 600, 800, "inverted");
+    const darkPaperInk = ctx.getImageData(120, 240, 1, 1).data;
+    expect(Array.from(darkPaperInk.slice(0,3))).toEqual([238,238,238]);
+    expect(darkPaperInk[3]).toBeGreaterThan(0);
+    expect(Array.from(ctx.getImageData(180, 320, 1, 1).data)).toEqual([204,34,34,255]);
+    expect(ctx.getImageData(184, 320, 1, 1).data[3]).toBeGreaterThan(0);
+    store.undo(box.unitId);
+    expect(store.strokes()[0]?.color).toBe("#111111");
+  });
+
+  it("renders supported pressure as variable width, leaves mouse and disabled pressure fixed", () => {
+    const store = new HandwritingController(); store.setEnabled(true);
+    const box = fragment();
+    const settings = { size: 12, color: "#0000ff", pressure: true };
+    store.setPenPreferences(settings);
+    const stroke = store.begin(box, { x: .15, y: .3, pressure: 0 })!;
+    stroke.move({ x: .35, y: .3, pressure: 1 }); stroke.finish();
+    const canvas = createCanvas(600, 800), ctx = canvas.getContext("2d");
+    paintInk(ctx as unknown as CanvasRenderingContext2D, store.strokes(), 600, 800);
+    expect(ctx.getImageData(90, 245, 1, 1).data[3]).toBe(0);
+    expect(ctx.getImageData(210, 245, 1, 1).data[3]).toBeGreaterThan(0);
+    const midpoint = ctx.getImageData(150, 240, 1, 1).data;
+    expect(Array.from(midpoint)).toEqual([0,0,255,255]);
+    store.setPenPreferences({ ...settings, pressure: false });
+    const fixed = store.begin(box, { x: .15, y: .4, pressure: 0 })!;
+    fixed.move({ x: .35, y: .4, pressure: 1 }); fixed.finish();
+    store.setPenPreferences(settings);
+    const mouse = store.begin(box, { x: .15, y: .5 })!;
+    mouse.move({ x: .35, y: .5 }); mouse.finish();
+    expect(store.strokes()[1]?.points.every(p => p.pressure === undefined)).toBe(true);
+    expect(store.strokes()[2]?.points.every(p => p.pressure === undefined)).toBe(true);
+    const crossing = boundaryPoint({x:.2,y:.3,pressure:0}, {x:.6,y:.3,pressure:1}, box.box);
+    expect(crossing.pressure).toBeCloseTo(.5);
+  });
+
+  it("exports custom thick ink as dark on white and accounts for nib size in crop and erasing", async () => {
+    const store = new HandwritingController(); store.setEnabled(true);
+    const box = fragment();
+    store.setPenPreferences({ size: 12, color: "#ffffff", pressure: true });
+    dot(store, box, { x: .2, y: .3, pressure: 1 });
+    const original = store.strokes()[0]!;
+    const bytes = await exportInk(store.strokes(), box.unitId, factory);
+    const blackBytes = await exportInk([{ ...original, color: "#111111" }], box.unitId, factory);
+    expect(new Uint8Array(bytes)).toEqual(new Uint8Array(blackBytes));
+    const { width, height, pixels } = await decode(bytes);
+    let black = 0;
+    for (let i = 0; i < pixels.length; i += 4) if (pixels[i]! < 30) black++;
+    expect(black).toBeGreaterThan(1000);
+    expect(width).toBeGreaterThan(52); expect(height).toBeGreaterThan(52);
+    store.setTool("eraser");
+    dot(store, box, { x: .2, y: .327 });
+    expect(store.hasInk(box.unitId)).toBe(false);
+    store.undo(box.unitId);
+    expect(store.strokes()[0]).toBe(original);
   });
 
   it("exports only the active unit, stacks its pages in order, and writes opaque white PNG", async () => {

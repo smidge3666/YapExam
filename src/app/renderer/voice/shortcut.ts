@@ -12,6 +12,10 @@ const printable = (key: string) => /^[^\p{C}]$/u.test(key);
 export const isModifier = (key: string): key is Modifier => Object.hasOwn(MODIFIERS, key);
 const normalizeKey = (key: string) => /^[A-Z]$/.test(key) ? key.toLowerCase() : key;
 
+export function isDrawingUndoShortcut(binding: HoldShortcut): boolean {
+  return normalizeKey(binding.key) === "z" && binding.ctrlKey && !binding.altKey && !binding.shiftKey && !binding.metaKey;
+}
+
 function validBinding(value: unknown): value is HoldShortcut {
   if (typeof value !== "object" || !value) return false;
   const v = value as Partial<HoldShortcut>;
@@ -24,7 +28,7 @@ function validBinding(value: unknown): value is HoldShortcut {
 export function readHoldShortcut(): HoldShortcut {
   try {
     const value: unknown = JSON.parse(readStored(STORAGE_KEYS.holdShortcut) ?? "null");
-    if (validBinding(value)) return value;
+    if (validBinding(value) && !isDrawingUndoShortcut(value)) return value;
   } catch { /* A malformed preference falls back to Space. */ }
   return DEFAULT_HOLD_SHORTCUT;
 }

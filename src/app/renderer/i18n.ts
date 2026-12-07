@@ -641,6 +641,10 @@ const HANDWRITING_EN = {
   uncertain: "The reading is uncertain. Correct the text before continuing.", visualOnly: "This drawing cannot be graded as text.",
   failed: "Could not read or save handwriting. Your ink is retained.", savedNotGraded: "Answer saved; not graded",
   discard: "Discard unsaved handwriting for this paper?", discardConfirm: "Discard handwriting",
+  replaceTitle: "Replace existing answer?", replaceNotice: "Submitting your handwriting will replace your saved answer.",
+  replaceMessage: "This question already has a saved answer. Submitting your handwriting will replace it, not add to it. Your existing grade will no longer apply.",
+  replaceGrade: "Replace & grade", replaceSave: "Replace answer",
+  drawReplaceMessage: "This question already has a saved answer. Your handwriting will replace it when graded or saved. Continue drawing? Your current answer and grade remain until then.", continueDrawing: "Continue drawing",
 };
 export const HANDWRITING_STRINGS: Readonly<Record<AppLanguage, typeof HANDWRITING_EN>> = {
   en: HANDWRITING_EN,
@@ -651,6 +655,10 @@ export const HANDWRITING_STRINGS: Readonly<Record<AppLanguage, typeof HANDWRITIN
     uncertain: "Bacaan tidak pasti. Betulkan teks sebelum meneruskan.", visualOnly: "Lukisan ini tidak boleh dinilai sebagai teks.",
     failed: "Tulisan tangan tidak dapat dibaca atau disimpan. Dakwat anda dikekalkan.", savedNotGraded: "Jawapan disimpan; belum dimarkah",
     discard: "Buang tulisan tangan yang belum disimpan untuk kertas ini?", discardConfirm: "Buang tulisan tangan",
+    replaceTitle: "Gantikan jawapan sedia ada?", replaceNotice: "Penghantaran tulisan tangan akan menggantikan jawapan yang disimpan.",
+    replaceMessage: "Soalan ini sudah mempunyai jawapan yang disimpan. Penghantaran tulisan tangan akan menggantikannya, bukan menambah kepadanya. Markah sedia ada tidak lagi terpakai.",
+    replaceGrade: "Ganti & markah", replaceSave: "Gantikan jawapan",
+    drawReplaceMessage: "Soalan ini sudah mempunyai jawapan yang disimpan. Tulisan tangan anda akan menggantikannya apabila dimarkah atau disimpan. Teruskan menulis? Jawapan dan markah semasa kekal sehingga itu.", continueDrawing: "Teruskan menulis",
   },
 };
 

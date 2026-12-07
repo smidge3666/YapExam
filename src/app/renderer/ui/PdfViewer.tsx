@@ -216,8 +216,8 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   }, [units, runId, status, selectedUnitId, slot]);
   useLayoutEffect(() => {
     if (!hostRef.current || slot !== "question" || !handwriting || !pages.length) return;
-    return bindPaperHandwriting(hostRef.current, pages, handwriting, () => inkSelection.current);
-  }, [handwriting, pages, slot, selectedUnitId, documentKey, url]);
+    return bindPaperHandwriting(hostRef.current, pages, handwriting, () => inkSelection.current, displayPreferences.invert);
+  }, [handwriting, pages, slot, selectedUnitId, documentKey, url, displayPreferences.invert]);
 
   const changeZoom = (next: number) => { setZoom(next); controllerRef.current?.setZoom(next); };
   const onScroll = () => controllerRef.current?.onScroll();

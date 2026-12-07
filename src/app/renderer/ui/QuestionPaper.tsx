@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { GradableUnit } from "@shared/gradable-unit.js";
 import { useSchemeRepair } from "./scheme-selection.js";
 import type { PdfSlot, PdfViewerErrorKind, SessionSummary } from "@shared/types.js";
@@ -12,6 +12,9 @@ import { APP_STRINGS, currentAppLanguage } from "../i18n.js";
 import "./pdf-viewer.css";
 import { animationDuration, useAnimationSpeed } from "./animation-speed.js";
 import type { HandwritingController } from "./handwriting.js";
+import { AnswerPreferencesContext } from "./AnswerPreferences.js";
+import { drawingAction, drawingShortcutBlocked } from "./drawing-shortcuts.js";
+import { MIN_PEN_SIZE, MAX_PEN_SIZE } from "./pen-preferences.js";
 
 /** Persisted scheme-panel width; user preference, not session data. */
 const SCHEME_WIDTH_KEY = STORAGE_KEYS.schemePaneWidth;
@@ -128,6 +131,24 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
 
   const selected = questionOverlay?.units.find(u => u.runId === questionOverlay.runId && u.unitId === questionOverlay.selectedUnitId);
   const writingUnit = selected?.fragments.some(fragment => /^q:\d+$/.test(fragment.pageKey)) && questionOverlay?.status !== "stale" ? selected.unitId : null;
+  const { drawingShortcuts, penPreferences, updatePen } = useContext(AnswerPreferencesContext);
+  useLayoutEffect(() => { handwriting?.setPenPreferences(penPreferences); }, [handwriting, penPreferences]);
+  const writingEnabled = !!handwriting?.enabled && !!writingUnit && hasQuestion && !practiceSelection;
+  useEffect(() => {
+    if (!writingEnabled || !handwriting || !writingUnit) return;
+    const keydown = (event: KeyboardEvent) => {
+      const host = hostRef.current;
+      if (!event.isTrusted || !handwriting.enabled || !host || drawingShortcutBlocked(event, host)) return;
+      const action = drawingAction(event, drawingShortcuts);
+      if (!action || action === "undo" && !handwriting.canUndo(writingUnit)) return;
+      event.preventDefault();
+      if (event.repeat) return;
+      if (action === "undo") handwriting.undo(writingUnit);
+      else handwriting.setTool(action);
+    };
+    window.addEventListener("keydown", keydown);
+    return () => window.removeEventListener("keydown", keydown);
+  }, [writingEnabled, writingUnit, handwriting, drawingShortcuts]);
   const ms = currentAppLanguage() === "ms";
   const stimulusPages = [...new Set(selected?.stimulusSources?.map(s => Number(s.pageKey.slice(2))))];
   const actions = <> {stimulusPages.map(n => <button type="button" key={n} className="secondary-button"
@@ -143,10 +164,18 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
       {hasQuestion ? <PdfViewer key={`question:${session.questionPdf?.sha256}`} ref={questionRef} documentKey={`${subjectId}/${session.id}/question`} url={questionPdfUrl(address)} label={S.questionPaper} session={session} onError={onError} backgroundPaused={backgroundPaused || !!repairTarget} actions={actions} endActions={headerEnd} overlay={practiceSelection ? undefined : questionOverlay} handwriting={practiceSelection ? undefined : handwriting} schemeSelection={practiceSelection} onPageCount={count => onPageCount?.("question", count)} targetPage={navigation?.slot === "question" ? navigation.page : undefined} navigationRevision={navigation?.revision} />
         : <div className="pdf-toolbar">{APP_STRINGS[currentAppLanguage()]["session.slot.empty"]}{actions}<span className="pdf-toolbar-spacer" />{headerEnd}</div>}
       {hasQuestion && !practiceSelection && handwriting?.enabled && <div className="pdf-writing-toolbar" role="toolbar" aria-label={ms ? "Alat tulisan tangan" : "Handwriting tools"}>
-        <button type="button" className="secondary-button" aria-pressed={handwriting.tool === "pen"} disabled={!writingUnit} onClick={() => handwriting.setTool("pen")}>Pen</button>
-        <button type="button" className="secondary-button" aria-pressed={handwriting.tool === "eraser"} disabled={!writingUnit} onClick={() => handwriting.setTool("eraser")}>{ms ? "Pemadam" : "Eraser"}</button>
-        <button type="button" className="secondary-button" disabled={!writingUnit || !handwriting.canUndo(writingUnit)} onClick={() => writingUnit && handwriting.undo(writingUnit)}>{ms ? "Buat asal" : "Undo"}</button>
+        <button type="button" className="secondary-button" title={`Pen (${drawingShortcuts.pen.toUpperCase()})`} aria-keyshortcuts={drawingShortcuts.pen.toUpperCase()} aria-pressed={handwriting.tool === "pen"} disabled={!writingUnit} onClick={() => handwriting.setTool("pen")}>Pen</button>
+        <button type="button" className="secondary-button" title={`${ms ? "Pemadam" : "Eraser"} (${drawingShortcuts.eraser.toUpperCase()})`} aria-keyshortcuts={drawingShortcuts.eraser.toUpperCase()} aria-pressed={handwriting.tool === "eraser"} disabled={!writingUnit} onClick={() => handwriting.setTool("eraser")}>{ms ? "Pemadam" : "Eraser"}</button>
+        <button type="button" className="secondary-button" title={`${ms ? "Buat asal" : "Undo"} (Ctrl+Z)`} aria-keyshortcuts="Control+Z" disabled={!writingUnit || !handwriting.canUndo(writingUnit)} onClick={() => writingUnit && handwriting.undo(writingUnit)}>{ms ? "Buat asal" : "Undo"}</button>
         <button type="button" className="secondary-button" disabled={!writingUnit || !handwriting.hasInk(writingUnit)} onClick={() => writingUnit && handwriting.clear(writingUnit)}>{ms ? "Padam semua" : "Clear"}</button>
+        <label className="pdf-pen-size" title={ms ? "Saiz pen" : "Pen size"}>
+          <span>{ms ? "Saiz" : "Size"}</span>
+          <input type="range" min={MIN_PEN_SIZE} max={MAX_PEN_SIZE} step={0.5} value={penPreferences.size} aria-label={ms ? "Saiz pen" : "Pen size"} onChange={event => updatePen({ size: Number(event.target.value) })} />
+          <output>{penPreferences.size}</output>
+        </label>
+        <label className="pdf-pen-color" title={ms ? "Warna pen" : "Pen color"}>
+          <input type="color" value={penPreferences.color} aria-label={ms ? "Warna pen" : "Pen color"} onChange={event => updatePen({ color: event.target.value })} />
+        </label>
         <span>{writingUnit ? `${ms ? "Menulis untuk" : "Writing for"}: ${writingUnit}` : ms ? "Pilih soalan" : "Select a question"}</span>
       </div>}
       {composer && <div className="pdf-composer-island" ref={composerRef}>{composer}</div>}

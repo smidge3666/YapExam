@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
+import { createPortal } from "react-dom";
 import { E } from "@shared/errors.js";
 import type { AppNotification } from "@shared/types.js";
 import type { GradableUnit } from "@shared/gradable-unit.js";
@@ -218,7 +219,7 @@ export function GradeReview({ row, revision, language }: { row: GradeRow | undef
   </div>;
 }
 
-type InkAttempt = { requestId: string; inkRevision: number | null; expectedRevision: number; grade: boolean; phase: "reading" | "review" | "saving" | "grading" };
+type InkAttempt = { requestId: string; inkRevision: number | null; expectedRevision: number; grade: boolean; phase: "draw" | "confirm" | "reading" | "review" | "saving" | "grading" };
 type InkReview = { text: string; reason?: string; visualOnly?: boolean; preview?: string };
 
 // Electron's existing CSP admits data images, not blob images. Keep the preview
@@ -251,7 +252,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   const [inkError, setInkError] = useState<string | null>(null);
   const cancelReading = useCallback(() => {
     const attempt = inkAttempt.current;
-    if (!attempt || (attempt.phase !== "reading" && attempt.phase !== "review")) return;
+    if (!attempt || (attempt.phase !== "draw" && attempt.phase !== "confirm" && attempt.phase !== "reading" && attempt.phase !== "review")) return;
     inkAttempt.current = null;
     if (attempt.phase === "reading") void api["handwriting:cancel"]({ ...address, requestId: attempt.requestId }).catch(() => {});
     setInkReview(null); setInkPhase(null);
@@ -381,7 +382,9 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
         event.preventDefault(); event.stopImmediatePropagation(); finishHold(true);
         return;
       }
-      if (!matchesHoldShortcut(event, shortcut, holdButton.current) || !loaded || lock.current) return;
+      if (event.defaultPrevented || document.querySelector('[aria-modal="true"]') || !matchesHoldShortcut(event, shortcut, holdButton.current) || !loaded || lock.current) return;
+      // Ctrl must remain available as the prefix of drawing undo, even with a legacy Ctrl-only voice binding.
+      if (handwriting?.enabled && event.key === "Control" && shortcut.key === "Control") return;
       event.preventDefault();
       if (!event.repeat) startHold({ code: event.code, shortcut });
     };
@@ -399,7 +402,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
       window.removeEventListener("pagehide", abandon);
       document.removeEventListener("visibilitychange", hide);
     };
-  }, [capture.phase, discard, finishHold, loaded, shortcut, startHold]);
+  }, [capture.phase, discard, finishHold, loaded, shortcut, startHold, handwriting]);
 
   // Re-review edited text only at an explicit action boundary. Main caches the spoken assessment
   // and compares a fresh schema/medium before Normalize or Send. A changed assessment needs a new click.
@@ -440,6 +443,20 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     } finally { lock.current = false; if (live.current) setOperation(null); }
   };
 
+  useLayoutEffect(() => {
+    if (!handwriting) return;
+    return handwriting.registerPenAdmission(unitId => {
+      if (unitId !== address.unitId || !loaded || lock.current || discard || capturePhase.current !== "idle") return false;
+      const pending = inkAttempt.current;
+      if (pending && pending.phase !== "reading" && pending.phase !== "review") return false;
+      if (!saved || handwriting.allowsReplacement(unitId, saved.revision)) return true;
+      if (pending) return false;
+      inkAttempt.current = { requestId: crypto.randomUUID(), inkRevision: null, expectedRevision: saved.revision, grade: false, phase: "draw" };
+      setInkError(null); setInkPhase("draw");
+      return false;
+    });
+  }, [handwriting, address, loaded, saved, discard]);
+
   const inkCurrent = (attempt: InkAttempt) => live.current && inkAttempt.current === attempt &&
     (attempt.inkRevision === null || handwriting?.revision(address.unitId) === attempt.inkRevision);
   const finishInk = (attempt: InkAttempt) => {
@@ -467,10 +484,9 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     } catch { if (live.current && inkAttempt.current === attempt) setInkError(attempt.phase === "grading" ? h.savedNotGraded : h.failed); }
     finally { finishInk(attempt); }
   };
-  const readInk = async (grade: boolean) => {
-    if (!handwriting?.hasInk(address.unitId) || !loaded || lock.current || inkAttempt.current || discard || capture.phase !== "idle" || (grade && (!grading.enabled || grading.running))) return;
-    const attempt: InkAttempt = { requestId: crypto.randomUUID(), inkRevision: handwriting.revision(address.unitId), expectedRevision: saved?.revision ?? 0, grade, phase: "reading" };
-    inkAttempt.current = attempt; setInkPhase("reading"); setInkError(null);
+  const scanInk = async (attempt: InkAttempt) => {
+    if (!handwriting || !inkCurrent(attempt) || (saved?.revision ?? 0) !== attempt.expectedRevision || (attempt.grade && (!grading.enabled || grading.running))) { finishInk(attempt); return; }
+    attempt.phase = "reading"; setInkPhase("reading");
     try {
       const pngBytes = await handwriting.exportPng(address.unitId);
       if (!inkCurrent(attempt)) { finishInk(attempt); return; }
@@ -483,6 +499,14 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
         setInkReview({ text: reading.text, reason: reading.unreadableReason || (reading.isVisualOnly ? h.visualOnly : h.uncertain), visualOnly: reading.isVisualOnly, preview: inkPreviewUrl(pngBytes) });
       } else await saveInk(attempt, reading.text);
     } catch { if (inkCurrent(attempt)) setInkError(h.failed); finishInk(attempt); }
+  };
+  const readInk = (grade: boolean) => {
+    if (!handwriting?.hasInk(address.unitId) || !loaded || lock.current || inkAttempt.current || discard || capture.phase !== "idle" || (grade && (!grading.enabled || grading.running))) return;
+    const needsConsent = !!saved && !handwriting.allowsReplacement(address.unitId, saved.revision);
+    const attempt: InkAttempt = { requestId: crypto.randomUUID(), inkRevision: handwriting.revision(address.unitId), expectedRevision: saved?.revision ?? 0, grade, phase: needsConsent ? "confirm" : "reading" };
+    inkAttempt.current = attempt; setInkError(null);
+    if (needsConsent) setInkPhase("confirm");
+    else void scanInk(attempt);
   };
   const correctInk = () => {
     if (!saved || inkAttempt.current || !grading.enabled || grading.running || lock.current || capture.phase !== "idle" || discard) return;
@@ -581,7 +605,29 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
         <button type="button" className="primary-button" disabled={busy || !loaded || !grading.enabled || grading.running} onClick={() => void readInk(true)}>{h.grade}</button>
         <button type="button" className="secondary-button" disabled={busy || !loaded} onClick={() => void readInk(false)}>{h.saveOnly}</button>
       </div>}
-      {inkPhase && inkPhase !== "review" && <div className="answer-actions handwriting-actions" role="status">
+      {(inkPhase === "draw" || inkPhase === "confirm") && createPortal(<div className="modal-backdrop"><div className="modal small-modal handwriting-replace-dialog" role="alertdialog" aria-modal="true" aria-labelledby="handwriting-replace-title" aria-describedby="handwriting-replace-message" onKeyDown={event => {
+        if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); cancelReading(); }
+        if (event.key === "Tab") {
+          const buttons = [...event.currentTarget.querySelectorAll("button:not(:disabled)")];
+          if (buttons.length === 2 && (event.shiftKey ? document.activeElement === buttons[0] : document.activeElement === buttons[1])) {
+            event.preventDefault(); (buttons[event.shiftKey ? 1 : 0] as HTMLButtonElement).focus();
+          }
+        }
+      }}>
+        <div className="modal-header"><h2 id="handwriting-replace-title">{h.replaceTitle}</h2></div>
+        <p className="handwriting-replace-message" id="handwriting-replace-message">{inkPhase === "draw" ? h.drawReplaceMessage : h.replaceMessage}</p>
+        <div className="modal-actions">
+          <button type="button" className="secondary-button" autoFocus onClick={cancelReading}>{h.cancel}</button>
+          <button type="button" className="primary-button" onClick={() => {
+            const attempt = inkAttempt.current;
+            if (!attempt || !saved || saved.revision !== attempt.expectedRevision || !handwriting) { cancelReading(); return; }
+            handwriting.allowReplacement(address.unitId, saved.revision);
+            if (attempt.phase === "draw") finishInk(attempt);
+            else if (attempt.phase === "confirm") void scanInk(attempt);
+          }}>{inkPhase === "draw" ? h.continueDrawing : inkAttempt.current?.grade ? h.replaceGrade : h.replaceSave}</button>
+        </div>
+      </div></div>, document.body)}
+      {inkPhase && inkPhase !== "review" && inkPhase !== "confirm" && inkPhase !== "draw" && <div className="answer-actions handwriting-actions" role="status">
         <span>{inkPhase === "reading" ? h.reading : inkPhase === "saving" ? h.saving : h.grading}</span>
         {inkPhase === "reading" && <button type="button" className="secondary-button" onClick={cancelReading}>{h.cancel}</button>}
       </div>}

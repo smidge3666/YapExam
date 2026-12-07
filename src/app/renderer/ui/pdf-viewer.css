@@ -62,9 +62,14 @@
 .pdf-page-inner:empty:not([data-render-error])::after{content:var(--pdf-loading-label);position:absolute;inset:0;display:grid;place-items:center;color:var(--muted);font-size:12px;pointer-events:none}
 .pdf-page canvas{display:block;width:100%;height:100%}
 .pdf-page .pdf-handwriting-ink{position:absolute;inset:0;pointer-events:none;z-index:1}
-.pdf-viewer[data-pdf-inverted="true"] .pdf-handwriting-ink{filter:invert(1)}
 .pdf-viewer[data-writing="true"] .pdf-overlay-box[aria-pressed="true"]{cursor:crosshair;user-select:none}
 .pdf-writing-toolbar{position:absolute;z-index:12;top:46px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:5px;max-width:calc(100% - 24px);padding:6px;border:1px solid var(--line);background:var(--panel);border-radius:8px;box-shadow:0 4px 14px #0004;font-size:11px;white-space:nowrap}
+.pdf-writing-toolbar{flex-wrap:wrap;justify-content:center}
+.pdf-writing-toolbar .pdf-pen-size{display:flex;align-items:center;gap:3px}
+.pdf-writing-toolbar .pdf-pen-size input{width:64px;margin:0;accent-color:var(--accent)}
+.pdf-writing-toolbar .pdf-pen-size output{min-width:2.5ch;text-align:center;font-variant-numeric:tabular-nums}
+.pdf-writing-toolbar .pdf-pen-color{display:flex;align-items:center}
+.pdf-writing-toolbar .pdf-pen-color input{width:28px;height:26px;padding:2px;border:1px solid var(--line);border-radius:5px;background:var(--raised);cursor:pointer}
 .pdf-writing-toolbar button{font-size:11px;padding:4px 7px}
 .pdf-writing-toolbar button[aria-pressed="true"]{border-color:var(--accent);background:var(--raised)}
 .pdf-writing-toolbar span{padding:0 4px;color:var(--muted)}

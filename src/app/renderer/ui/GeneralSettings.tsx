@@ -3,6 +3,7 @@ import { PRELOAD_PAGE_OPTIONS, resolvePreloadPages } from "../pdf/preload-window
 import { updatePdfPreload, usePdfPreloadPages } from "./pdf-preload-preference.js";
 import { clearPdfRenderCache, pdfRenderCacheUsage } from "../pdf/render-cache.js";
 import { PAGE_TIMEOUT_DEFAULT_SECONDS, PAGE_TIMEOUT_MIN_SECONDS, PAGE_TIMEOUT_MAX_SECONDS, validPageTimeoutSeconds } from "@shared/analysis-preferences.js";
+import { DrawingPreferenceControls } from "./AnswerPreferences.js";
 
 export function GeneralSettings() {
   const preloadPages = usePdfPreloadPages();
@@ -77,6 +78,7 @@ export function GeneralSettings() {
         <button type="button" className="secondary-button" disabled={saved === null || busy || seconds === PAGE_TIMEOUT_DEFAULT_SECONDS} onClick={() => setDraft(String(PAGE_TIMEOUT_DEFAULT_SECONDS))}>Reset to default</button>
         {error && <p role="alert">{error}</p>}
       </form>
+      <DrawingPreferenceControls />
     </div>
   </section>;
 }
