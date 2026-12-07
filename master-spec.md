@@ -1708,7 +1708,7 @@ orphan state machines. Main combines canonical data by ID; the only local qualif
    - **Send** (also Ctrl+Enter or Cmd+Enter in the composer) → durably commit raw transcript, optional normalized text, final edited text and language provenance to the current unit; mark answered only after commit. Typed-only drafts use the same revision and submission-receipt checks, with empty transcript/segments and `unassessed` language (`typed_only` basis, no speech warning). No normalization or grading on Send. Confirm before discarding unsent work. Use an in-panel nonblocking confirmation rather than a native JavaScript dialog; confirming a retake clears unsent wording and requires a fresh explicit microphone click or hold before recording. Release held input and pointer capture on every terminal or finishing capture state.
    - **Normalize** → optional configured Formatter with an applicable normalization language policy, when Vision does not hold the scheduler or need Continue; this works for either input source.
 4. Hold-to-talk defaults to Space and can be rebound or reset in local Settings. The active shortcut is available in the microphone button label and tooltip. Printable keys without a non-Shift modifier never intercept text entry. Escape is cancel only; Escape, Tab, Enter and Backspace cannot be bound.
-5. Local Debug mode defaults off. When on, a collapsible Answer Panel section shows the selected unit's existing Phase 3 scheme projection. Only exact, balanced `<b>` and `<u>` anchor tags can become markup; all other content is React text. It does not request a new extraction or grade.
+5. Local Debug mode defaults off. When on, a collapsible Answer Panel section shows the selected unit's existing Phase 3 scheme projection. Only exact, balanced `<b>` and `<u>` anchor tags can become markup; all other content is React text. It does not request a new extraction or grade. The current toggle is in Appearance (`yapexam-debug-mode`). The [pending Debug consolidation](docs/cos-debug-integration-plan.md) moves the toggle only, preserving this behavior and keeping Practice scheme reveal independent; not implemented yet.
 
 **Length limits are schema-driven.** In the default SPM schemas, only Bahagian A carries limits; Bahagian B, C, and other sections have none. In other schemas (STPM, A-Levels, generic), the user defines which sections have limits — or none at all. The app never warns about rambling unless the active schema's policy for that section says a limit applies.
 
@@ -1909,6 +1909,8 @@ In 4a Settings and schema errors use the existing notification/log path. Session
 
 **Batch/deduplicate:** identical notifications within 5 seconds collapse into one with a count.
 
+**Approved Debug consolidation (implementation deferred):** a default-off renderer-local `yapexam-suppress-notifications` preference suppresses visual toast presentation only; clear pending toasts, discard arrivals while muted and never replay them on unmute. Preserve existing notification generation, logs, inline blockers and confirmation dialogs. Toast-only warnings are intentionally hidden as well; no replacement counter or history UI. This will be a narrow presentation exception to rule 14 in §22, not a change to error logging or handling. Until implemented, normal toast behavior remains in force.
+
 ---
 
 ## 20. Model Provider Configuration
@@ -1923,8 +1925,7 @@ to create or edit.
 
 **Implemented first slice:** 43 pinned factories, nine upstream OAuth capabilities, zero enabled native OAuth flows. Only explicit OpenRouter API-key setup and text Formatter dispatch are enabled. The fixed account catalog endpoint admits only exact pinned text chat models; explicit refresh, in-memory 15-minute expiry and no static fallback. Native Vision/repair/Grader and remaining key/cloud modes are blocked until verified. Disconnected assignments remain visible.
 
-**Settings navigation:** Settings has a persistent top navigation with Appearance, Providers, and
-Models. Team is not part of Phase 1. Navigating between these tabs must not remove the navigation bar.
+**Settings navigation:** The floating Settings window has persistent vertical navigation in this order: General, Appearance, Models, Providers, Agents, Schemas. Navigating between tabs must not remove the navigation. The [pending Debug consolidation](docs/cos-debug-integration-plan.md) appends Debug last, moves the existing marking-scheme toggle and General animation speed (`yapexam-animation-speed`), and adds independent default-off toast suppression and PDF toolbar metrics (`yapexam-pdf-metrics`). It is renderer-local, with separate Debug Reset and Appearance resets; no CoS, provider, main, preload or IPC integration. Runtime implementation and the spec version bump require separate owner authorization.
 
 **Model-specific thinking configuration:** Each discovered model has an independent thinking policy.
 

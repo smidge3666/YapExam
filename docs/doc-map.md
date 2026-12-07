@@ -30,6 +30,7 @@ Completion is not a claim that every historical acceptance target passed.
 | [YapExam rebrand plan](yapexam-rebrand-plan.md) | Implemented app rename, fresh profile and offline verification; checkout reassociation outstanding |
 | [Five-paper offline failure audit](benchmark-offline-audit.md) | v5.50 predecessor classification, scheme evidence, diagram grading and offline verification limits |
 | [Live testing bug log](bug-log.md) | Owner-reported bugs and UI issues awaiting investigation and fixes |
+| [Settings → Debug consolidation](cos-debug-integration-plan.md) | Owner-approved renderer-local Debug tab and four independent preferences; implementation deferred. CoS integration excluded. |
 
 ## 2. Historical evidence and decisions
 
