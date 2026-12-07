@@ -1,6 +1,6 @@
 # Settings → Debug consolidation
 
-**Status:** Owner-approved plan; implementation deferred by owner. Planning only, 2026-12-07; audited against the v5.86 working tree (v5.84+). This revision supersedes the original CoS integration proposal. The filename is retained for existing references.
+**Status:** Owner authorized implementation on 2026-12-07 (v5.87); verification results appended below. Original plan audited against the v5.86 working tree (v5.84+). This revision supersedes the original CoS integration proposal. The filename is retained for existing references.
 
 ## 1. Scope
 
@@ -67,4 +67,27 @@ Also audit repository references for the old checkbox, old six/five-tab arrays a
 7. Paper marking debug off/on/off reveals only existing selected-unit disclosure, including empty/linked criteria and allowlisted markup; with it ON, Practice list and newly selected card hide criteria until explicit Reveal scheme, hide/reselect restores hidden state. No new model, provider or data mutations from debug settings.
 8. Run `npm test`, `npm run typecheck`, `npm run build` then existing isolated offline `smoke.mjs`, `pdf-viewer-offline.mjs`, `measure-viewer.mjs`, `paper-motion-offline.mjs`, `phase4-offline.mjs`, `practice-offline.mjs`, `yapexam-rebrand-offline.mjs` using their documented profile/display requirements. Report actual results and pre-existing failures separately; no live whole-paper calls. Check git diff for zero main/preload/shared IPC changes introduced by this pass, one new runtime UI file and no unintended changes. If a probe cannot run, record why; do not claim pass.
 
-**Approval boundary:** This revision is documentation only. Stop here; the owner approved the plan and requested a documentation-only commit; implementation, test-script edits, runtime spec version bump and execution require a separate explicit instruction.
+**Approval boundary:** The original documentation-only approval is retained in commit b8450bb. The owner separately authorized implementation on 2026-12-07; the scope and offline-only constraints above remain in force.
+
+
+## 6. Implementation and verification (2026-12-07, v5.87)
+
+The authorized runtime pass is implemented. Debug is the seventh Settings tab, including while a paper is mounted (display-only departure exception). The four settings retain the two original keys and use exactly the two new renderer-local keys. Marking disclosure retains the existing AnswerPreferences context; animation retains the existing speed store. The two new boolean preferences are independently subscribed to by the visual consumers; the notification hook checks the current mute state at admission and rendering and invalidates its presentation queue by revision on either transition. Reset uses the four normal setters, including writing defaults when already selected. The PDF metrics condition changes only the toolbar span, not the viewer/controller event pipeline. No Practice runtime change, CoS panel, new dependency, main, preload, shared IPC or provider edits were introduced by this pass. The checkout was already dirty with unrelated changes; these were preserved. The single added runtime UI file is `src/app/renderer/ui/DebugSettings.tsx`.
+
+Validation used Node 26.13.0, isolated disposable Electron profiles, a nested Xephyr/Metacity display and loopback-only Linux namespaces for desktop probes. No paid/provider inference or real microphone calls were made. Loopback services and fake devices were used where required.
+
+| Check | Observed result |
+| --- | --- |
+| `npm test -- --maxWorkers=2` | PASS: 986 passed, 1 skipped; 81 files passed, 1 skipped. Includes focused independent boolean preference, default, synchronous revision and existing animation/dedup tests. |
+| `npm run typecheck` | PASS. |
+| `npm run build` | PASS. |
+| `paper-motion-offline.mjs` | PASS: mounted session preserved, 50%/10% durations, reduced motion, modal inertness, independent marking flag, overlay geometry and no external network. |
+| `practice-offline.mjs` | PASS 18/18: marking debug ON does not disclose criteria in list/detail; Reveal/Hide/reopen works; archived card and original isolation checks pass. |
+| `yapexam-rebrand-offline.mjs` | PASS 35/35: seven tabs, default controls, reset isolation both directions, real relaunch persistence, language, independent profile and no legacy namespace writes. |
+| `pdf-viewer-offline.mjs` | BLOCKED: original N9 question and scheme files are absent from the current checkout (ENOENT). No substitutions were made in default mode. |
+| `pdf-viewer-offline.mjs --synthetic` | PASS: explicit generated 40-page scan + 40-page text fixture mode, original viewer assertions retained. Both toolbar spans OFF/ON/OFF with nonzero events and content in each phase, 8 live canvases / 8,071,917 peak pixels, zero stale paints, no network attempts. |
+| `smoke.mjs` | Initial run 55/57: stale fixed 300px width assertion (current CSS 260px) and new DOM-object CDP poll; corrected test to compare restored original measured width and boolean polling. Rerun 81/82: new mute/admission/logging/dedup/no-replay/confirmation checks, defaults/persistence, linked/empty marking projection and F2 checks passed; stopped at Ctrl+Space recording while composer was focused, before remaining legacy and final smoke reset checks. Full Debug reset isolation independently passed in rebrand. No speech runtime edits made. |
+| `phase4-offline.mjs` | 21/22; stopped before reaching the changed Settings steps at `assertFault`, expected E_ANSWER_SCHEMA, got undefined. Not a verified full pass; fault expectation is outside this renderer change and was not investigated further. |
+| `measure-viewer.mjs` | Complete 40-page digital report with toolbar default OFF: first page 289 ms, p95 23.5 ms, 8 canvases, 2,590,918 pixels, 96 rendered pages, 2 total cancellations (0 jump/fling), zero stale paints or page errors. All 20 reopen/close cycles released viewers/pages/canvases; worker targets 1 → 0, RSS pass 1 247.1 MiB → pass 3 253.1 MiB. Process remained alive after report and disposable profile cleanup (existing harness timeout timers); terminated the scoped probe, exit 137. Not a clean process-exit pass. |
+
+Remaining verification limits: real N9 regression awaits its local PDFs; legacy Ctrl+Space and Phase 4 schema-fault checks remain unresolved (not established as pre-existing by an independent baseline run); no claim of clean measurement process exit. Exact upgrade from a legacy saved true/50 profile and blocked browser storage were not exercised in desktop probes; retained keys/resolver and guarded writes were checked in source and focused tests. Synthetic viewer probe exercised scroll/zoom and nonzero event sampling; no deterministic separate positive cancellation assertion for each toolbar state. No live or external acceptance was authorized or performed.

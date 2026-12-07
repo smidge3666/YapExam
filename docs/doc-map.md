@@ -20,6 +20,8 @@ Completion is not a claim that every historical acceptance target passed.
 | [Pi upgrade, model picker and ChatGPT Vision plan](pi-upgrade-chatgpt-vision-plan.md) | v5.65 implementation and verification record: 1.8.0 runtime, SQLite rehearsal, Vision stream repair and Pi catalog alongside custom providers; release gates recorded separately |
 | [Pi provider authentication plan](pi-provider-auth-plan.md) | Approved; first slice implemented: 43-factory inventory, protected native store, explicit OpenRouter key and Formatter only. Remaining OAuth, key/cloud and image/grade routes blocked pending validation. |
 | [Manual answer-scheme repair plan](manual-scheme-repair-plan.md) | First-release implementation and acceptance: question menu, continuous selection, editable preview and reversible correction |
+| [Handwritten answers plan](handwritten-answer-plan.md) | Selected-question-box-only handwriting, composer-side Write Mode, cancellable literal Vision transcription and revision-checked single-unit grading. All three milestones implemented; see plan for offline validation and manual acceptance limits. |
+| [Practice saved questions plan](practice-plan.md) | Independent question cards, review, grading and deletion lifecycle; core implementation and offline baseline verified; see remaining acceptance gaps |
 | [Question-paper mark fallback plan](question-mark-fallback-plan.md) | Approved implementation and acceptance: recover missing maxima and enforce printed Roman-part allocations within one answer box |
 | [Schema editor](schema-editor-plan.md) | Implemented settings and source-preserving notebook editor; acceptance record |
 | [Two-lane analysis plan](../two-lane-analysis-plan.md) | Owner-approved two-slot Vision scheduling, bounded rasterization and recovery verification |
@@ -29,8 +31,9 @@ Completion is not a claim that every historical acceptance target passed.
 | [Minimized-window bitmap verification](bitmap-stall-verification.md) | Terengganu two-slot timeout reproduction, offline render timings and departure checks for v5.51 |
 | [YapExam rebrand plan](yapexam-rebrand-plan.md) | Implemented app rename, fresh profile and offline verification; checkout reassociation outstanding |
 | [Five-paper offline failure audit](benchmark-offline-audit.md) | v5.50 predecessor classification, scheme evidence, diagram grading and offline verification limits |
+| [Live corpus acceptance](live-corpus-acceptance.md) | Live Vision/Formatter/Grader results, source audits, retry fixes and coverage boundaries (no speech) |
 | [Live testing bug log](bug-log.md) | Owner-reported bugs and UI issues awaiting investigation and fixes |
-| [Settings → Debug consolidation](cos-debug-integration-plan.md) | Owner-approved renderer-local Debug tab and four independent preferences; implementation deferred. CoS integration excluded. |
+| [Settings → Debug consolidation](cos-debug-integration-plan.md) | Owner-approved renderer-local Debug tab and four independent preferences; implementation authorized in v5.87; verification recorded in the plan. CoS integration excluded. |
 
 ## 2. Historical evidence and decisions
 

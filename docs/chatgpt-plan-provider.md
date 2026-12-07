@@ -117,3 +117,7 @@ Four single-request probes used the existing protected ChatGPT Plan connection a
 
 - OpenAI: [local project eligibility and Electron walkthrough](https://developers.openai.com/cookbook/articles/sign-in-with-chatgpt), [registration and sign-in](https://developers.openai.com/siwc/token-sharing-open-source/sign-in), [accounts and sessions](https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions), [model catalog and Responses contract](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference), [errors and recovery](https://developers.openai.com/siwc/token-sharing-open-source/errors-and-recovery), [user controls and plan limits](https://developers.openai.com/codex/sign-in-with-chatgpt).
 - Local dependency evidence: `node_modules/@earendil-works/pi-ai/README.md`, `dist/auth/oauth/openai-chatgpt.js`, `dist/providers/openai.js`, and `dist/api/openai-responses*.js` under the same package. Recheck these against the exact [lockfile](../package-lock.json) rather than assuming a newer release behaves the same way.
+
+## v5.83 live corpus authorization
+
+The owner separately authorized real-paper grading, including diagram-backed units. Exact account-visible OpenAI Responses models enriched by the pinned Pi catalog with image input are now admitted by the Grader. Unknown or text-only capability remains blocked before dispatch. Earlier diagram-refusal results above are historical.
