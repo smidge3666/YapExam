@@ -13,7 +13,7 @@ export const PDF_VIEWER_CONFIG = {
   geometryBatchSize: 16, // local page metadata requests, not bitmap allocations.
   rangeChunkBytes: 1_048_576, // amortize the local protocol/worker round trips.
   zoomSteps: [0.75, 1, 1.25, 1.5, 2] as const,
-  defaultZoom: 1,
+  defaultZoom: 0.75,
   retryCap: 2,
   resizeDebounceMs: 120,
   idleCleanupMs: 30_000, // keep shared PDF resources warm during normal reading.

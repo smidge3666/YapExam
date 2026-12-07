@@ -180,7 +180,7 @@ export async function openFixture(options?: {
 /** Create one page task and wait for the terminal receipt. */
 export async function runPage(
   fixture: HarnessFixture,
-  page: { runId: string; pageKey: string; slot: "question" | "scheme"; pageNumber: number; priorAttempts?: number },
+  page: { runId: string; pageKey: string; slot: "question" | "scheme"; pageNumber: number; priorAttempts?: number; failedPageRepair?: boolean },
 ): Promise<unknown> {
   const root = await fixture.harness.root(ctx);
   const id = await root.commit(
@@ -345,6 +345,80 @@ async function selectPages(fixture: HarnessFixture, runId: string, pageKeys: str
 }
 
 describe("benchmark P0 durable evidence", () => {
+  it("supplies closed Q9(c) context while retrying an incorrectly inherited sibling on Q10's first page", async () => {
+    const closed = { ...visionPage("question", { unitId: "9(c)", questionText: "9 (c) Explain the result." }), openUnitAtPageEnd: null };
+    const wrong = visionPage("question", { unitId: "(a)", questionText: "(a) (i) State the observation." });
+    const next = visionPage("question", { unitId: "10(a)", questionText: "10 (a) (i) State the observation." });
+    const calls: PageCallInput[] = [];
+    const f = await openFixture({ replies: [closed, wrong, next].map(p => JSON.stringify(p)),
+      configOverrides: { retryCap: 1 }, onCall: i => calls.push(i) });
+    const runId = "closed-q9";
+    try {
+      await selectPages(f, runId, ["q:20", "q:21"]);
+      await runPage(f, { runId, slot: "question", pageKey: "q:20", pageNumber: 20 });
+      await runPage(f, { runId, slot: "question", pageKey: "q:21", pageNumber: 21 });
+      expect(calls).toHaveLength(3);
+      expect(calls[0]?.previousClosedUnitId).toBeUndefined();
+      for (const call of calls.slice(1)) {
+        expect(call).toMatchObject({ previousOpenUnitId: null, previousClosedUnitId: "9(c)" });
+        expect(JSON.stringify(call)).not.toContain("Explain the result.");
+      }
+      expect(calls[2]?.validationFeedback).toEqual({ checkName: "repeated or reversed question unit", fieldPath: "units[0].unitId" });
+      expect(await f.harness.snapshot(PageAnalysisDoc, pageDocKey(runId, "q:21"), ctx))
+        .toMatchObject({ status: "committed", attempts: 2, units: [{ unitId: "10(a)", questionText: "10 (a) (i) State the observation." }] });
+    } finally { await f.close(); }
+  });
+
+  it("passes only the immediately preceding same-page validation check and path to an automatic retry", async () => {
+    const bad = visionPage("scheme");
+    Object.assign(bad.units[0]!.criteria[0]!, { marks: "PRIVATE_REPLY", text: "PRIVATE_SPAN" });
+    const calls: PageCallInput[] = [];
+    const f = await openFixture({ replies: [JSON.stringify(bad), "", schemeReply(), schemeReply()],
+      configOverrides: { retryCap: 2 }, onCall: i => calls.push(i) });
+    try {
+      await runPage(f, { runId: "feedback", slot: "scheme", pageKey: "s:04", pageNumber: 4 });
+      await runPage(f, { runId: "feedback", slot: "scheme", pageKey: "s:05", pageNumber: 5 });
+      expect(calls.map(c => c.validationFeedback)).toEqual([
+        undefined, { checkName: "criterion.marks", fieldPath: "units[0].criteria[0].marks" },
+        { checkName: "empty reply", fieldPath: "$" }, undefined,
+      ]);
+      expect(JSON.stringify(calls)).not.toContain("PRIVATE_");
+      expect(await f.harness.snapshot(PageAnalysisDoc, pageDocKey("feedback", "s:04"), ctx))
+        .toMatchObject({ status: "committed", attempts: 3, modelCalls: 3 });
+    } finally { await f.close(); }
+  });
+
+  it("uses the immediately preceding terminal validation failure in explicit failed-page repair", async () => {
+    const calls: PageCallInput[] = [];
+    const f = await openFixture({ replies: ["invalid PRIVATE_REPLY", schemeReply()],
+      configOverrides: { retryCap: 0 }, onCall: i => calls.push(i) });
+    try {
+      await runPage(f, { runId: "manual-feedback", slot: "scheme", pageKey: "s:04", pageNumber: 4 });
+      await runPage(f, { runId: "manual-feedback", slot: "scheme", pageKey: "s:04", pageNumber: 4, priorAttempts: 1, failedPageRepair: true });
+      expect(calls.map(c => c.validationFeedback)).toEqual([undefined, { checkName: "JSON syntax", fieldPath: "$" }]);
+      expect(calls[1]?.failedPageRepair).toEqual({ neighbors: [] });
+    } finally { await f.close(); }
+  });
+
+  it("does not send older validation feedback past an interrupted attempt", async () => {
+    const calls: PageCallInput[] = [];
+    const f = await openFixture({ replies: ["null", schemeReply()],
+      configOverrides: { retryCap: 0 }, onCall: i => calls.push(i) });
+    const runId = "interrupted-feedback", pageKey = "s:04";
+    try {
+      await runPage(f, { runId, slot: "scheme", pageKey, pageNumber: 4 });
+      const root = await f.harness.root(ctx);
+      await root.commit(async tx => {
+        const record = await tx.doc(PageAttemptDocFamily, attemptDocKey(pageDocKey(runId, pageKey), 2), pageKey);
+        Object.assign(record, { runId, pageKey, slot: "scheme", pageNumber: 4, attempt: 2,
+          status: "interrupted", modelCalled: true, errorCode: "empty_model_result",
+          validation: { checkName: "empty reply", fieldPath: "$", summary: "null" } });
+      }, ctx);
+      await runPage(f, { runId, slot: "scheme", pageKey, pageNumber: 4, priorAttempts: 2, failedPageRepair: true });
+      expect(calls.map(c => c.validationFeedback)).toEqual([undefined, undefined]);
+    } finally { await f.close(); }
+  });
+
   it("recovers N9 q:17 as provisional after q:16 duplicate, without passing stale context", async () => {
     const first = visionPage("question", { unitId: "7(b)" });
     const typo = visionPage("question", { unitId: "7(b)", isContinuation: true });
@@ -401,6 +475,7 @@ describe("durable exact-white blank results", () => {
         expect(calls).toHaveLength(2);
         expect(calls[1]).toMatchObject({ previousOpenUnitId: "1(a)", previousSectionHeading: "BAHAGIAN A",
           ...(slot === "question" ? { previousSectionInstruction: "Answer all." } : {}) });
+        expect(calls[1]?.previousClosedUnitId).toBeUndefined();
         for (const pageKey of keys.slice(1, 3)) {
           const page = await fixture.harness.snapshot(PageAnalysisDoc, pageDocKey(runId, pageKey), ctx);
           expect(page).toMatchObject({
@@ -445,6 +520,7 @@ describe("durable exact-white blank results", () => {
       await runPage(fixture, { runId, slot: "question", pageKey: "q:03", pageNumber: 3 });
       await runPage(fixture, { runId, slot: "question", pageKey: "q:04", pageNumber: 4 });
       expect(calls[1]).toMatchObject({ previousOpenUnitId: null, previousSectionHeading: null });
+      expect(calls[1]?.previousClosedUnitId).toBeUndefined();
       const last = await fixture.harness.snapshot(PageAnalysisDoc, pageDocKey(runId, "q:04"), ctx);
       expect(last?.status).toBe("failed");
     } finally { await fixture.close(); }

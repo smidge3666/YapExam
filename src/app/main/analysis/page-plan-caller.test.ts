@@ -78,6 +78,7 @@ describe("Vision through ChatGPT plan transport", () => {
   it("manual repair sends only the ordered explicit selection and no ordinary page image", async () => {
     const {caller,fetch,resolveKey} = harness(sse(delta('{"unitId":"2"}') + done()));
     const result = await caller.call(target,input({slot:"scheme",pageNumber:9,
+      validationFeedback:{checkName:"JSON syntax",fieldPath:"$"},
       manualScheme:{unitId:"2",questionText:"synthetic question",pages:[9,10],
         images:[image([4,5,6]),image([7,8,9])]} }));
     expect(result.stopReason).toBe("stop");
@@ -90,17 +91,57 @@ describe("Vision through ChatGPT plan transport", () => {
   });
   it("failed-page repair labels the sole target and its two context-only neighbors", async () => {
     const {caller,fetch} = harness(sse(delta('{}') + done()));
-    expect((await caller.call(target,input({failedPageRepair:{neighbors:[
+    expect((await caller.call(target,input({validationFeedback:{checkName:"unit.unitId",fieldPath:"units[0].unitId"},failedPageRepair:{neighbors:[
       {pageNumber:6,image:image([4,5,6])}, {pageNumber:8,image:image([7,8,9],"image/webp")},
     ]}}))).stopReason).toBe("stop");
     const parts = JSON.parse(fetch.mock.calls[0]![1]!.body as string).input[0].content;
-    expect(JSON.parse(parts[0].text)).toMatchObject({slot:"question",mode:"failed_page_repair",pageNumber:7,targetPageNumber:7,contextPageNumbers:[6,8]});
+    expect(JSON.parse(parts[0].text)).toMatchObject({slot:"question",mode:"failed_page_repair",pageNumber:7,targetPageNumber:7,contextPageNumbers:[6,8],
+      validationFeedback:{checkName:"unit.unitId",fieldPath:"units[0].unitId"}});
     expect(parts.slice(1).map((part: {type:string;text?:string;image_url?:string})=>part.type === "input_text" ? JSON.parse(part.text!) : part.image_url)).toEqual([
       {role:"extraction_target",slot:"question",pageNumber:7}, "data:image/png;base64,AQID",
       {role:"context_only",slot:"question",pageNumber:6}, "data:image/png;base64,BAUG",
       {role:"context_only",slot:"question",pageNumber:8}, "data:image/webp;base64,BwgJ",
     ]);
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+  it("forwards only bounded structural validation metadata on ordinary page calls", async () => {
+    const extraSummary = {checkName:"JSON syntax",fieldPath:"$",summary:"PRIVATE_REPLY"};
+    for (const [feedback, expected] of [
+      [extraSummary, {checkName:"JSON syntax",fieldPath:"$"}],
+      [{checkName:"unit.figureRefs[]",fieldPath:"units[0]"}, {checkName:"unit.figureRefs[]",fieldPath:"units[0]"}],
+      [{checkName:"x".repeat(97),fieldPath:"$"}, undefined],
+      [{checkName:"PRIVATE_REPLY",fieldPath:"$"}, undefined],
+      [{checkName:"unit.unitId",fieldPath:"units[0].privateText"}, undefined],
+      [{checkName:"unit.unitId",fieldPath:"units["+"9".repeat(161)+"]"}, undefined],
+      [{checkName:"unit.unitId",fieldPath:"units[0].raw\ntext"}, undefined],
+    ] as const) {
+      const {caller,fetch} = harness(sse(delta('{}') + done()));
+      await caller.call(target,input({validationFeedback:feedback}));
+      const parts = JSON.parse(fetch.mock.calls[0]![1]!.body as string).input[0].content;
+      expect(parts).toHaveLength(2);
+      expect(JSON.parse(parts[0].text).validationFeedback).toEqual(expected);
+      expect(parts[0].text).not.toContain("PRIVATE_REPLY");
+    }
+  });
+  it("sends only a canonical closed question ID in ordinary and failed-page calls", async () => {
+    const cases: [Partial<PageCallInput>, string | undefined][] = [
+      [{ previousClosedUnitId: "9(c)" }, "9(c)"],
+      [{ previousClosedUnitId: "9(c)", failedPageRepair: { neighbors: [] } }, "9(c)"],
+      [{ previousClosedUnitId: "9(c)", previousOpenUnitId: "9(c)" }, undefined],
+      [{ previousClosedUnitId: "9(c)", previousPageFailed: true }, undefined],
+      [{ previousClosedUnitId: "9(c)", slot: "scheme" }, "9(c)"],
+      [{ previousClosedUnitId: "9(c)", manualScheme: { unitId: "2", questionText: "synthetic", pages: [7], images: [image([1])] } }, undefined],
+      [{ previousClosedUnitId: "9(c) PRIVATE_REPLY" }, undefined],
+      [{ previousClosedUnitId: "9(c)\n" }, undefined],
+      [{ previousClosedUnitId: "9".repeat(33) }, undefined],
+    ];
+    for (const [changes, expected] of cases) {
+      const { caller, fetch } = harness(sse(delta('{}') + done()));
+      await caller.call(target, input(changes));
+      const parts = JSON.parse(fetch.mock.calls[0]![1]!.body as string).input[0].content;
+      expect(JSON.parse(parts[0].text).previousClosedUnitId).toEqual(expected);
+      expect(parts[0].text).not.toContain("PRIVATE_REPLY");
+    }
   });
   it.each([
     [429,"subscription_sharing_usage_limit_exceeded","plan_allowance",false],

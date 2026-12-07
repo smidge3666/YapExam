@@ -61,6 +61,7 @@ export interface ViewerCallbacks {
   readonly onFeedback?: (feedback: FeedbackTarget | null) => void;
   readonly onSchemeRepair?: (unitId: string) => void;
   readonly onRemoveQuestion?: (unitId: string) => void;
+  readonly onPracticeBookmark?: (unitId: string) => void;
 }
 
 /**
@@ -90,6 +91,7 @@ export interface ViewOverlayBox {
   readonly schemeMenuLabel?: string;
   readonly schemeRepairLabel?: string;
   readonly removeQuestionLabel?: string;
+  readonly practiceBookmark?: {saved: boolean; disabled: boolean; label: string};
 }
 
 interface PageRecord {
@@ -443,6 +445,24 @@ export class PdfViewerController {
       if (item.savedRevision !== undefined && item.savedLabel && item.savedButtonText) {
         entry.dataset.saved = "true";
         addDisclosure("saved", item.savedRevision, item.savedLabel, item.savedButtonText);
+      }
+      if (item.practiceBookmark) {
+        const bookmark = document.createElement("button");
+        bookmark.type = "button";
+        bookmark.className = "pdf-overlay-disclosure practice-overlay-bookmark";
+        bookmark.dataset.boxId = item.id;
+        bookmark.dataset.disclosureKind = "practice-bookmark";
+        bookmark.hidden = item.unitId !== this.#selectedUnitId;
+        bookmark.style.left = `${(x + width) * record.viewportWidth}px`;
+        bookmark.style.top = entry.style.top;
+        bookmark.textContent = item.practiceBookmark.saved ? "★" : "☆";
+        bookmark.title = item.practiceBookmark.label;
+        bookmark.setAttribute("aria-label", item.practiceBookmark.label);
+        bookmark.setAttribute("aria-pressed", String(item.practiceBookmark.saved));
+        bookmark.disabled = item.practiceBookmark.disabled;
+        bookmark.addEventListener("click", () => this.#callbacks.onPracticeBookmark?.(item.unitId));
+        fragment.append(bookmark);
+        if (focusedKind === "practice-bookmark" && item.id === focusedId && !bookmark.hidden && !bookmark.disabled) restoreFocus = bookmark;
       }
       if (item.schemeMenuLabel && (item.schemeRepairLabel || item.removeQuestionLabel)) {
         const menu = document.createElement("button");

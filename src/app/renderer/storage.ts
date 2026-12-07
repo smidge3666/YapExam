@@ -29,6 +29,9 @@ export const STORAGE_KEYS = {
   appLanguage: "yapexam-language",
   holdShortcut: "yapexam-hold-shortcut",
   debugMode: "yapexam-debug-mode",
+  animationSpeed: "yapexam-animation-speed",
+  suppressNotifications: "yapexam-suppress-notifications",
+  pdfMetrics: "yapexam-pdf-metrics",
 } as const;
 
 export type StorageKey = (typeof STORAGE_KEYS)[keyof typeof STORAGE_KEYS];
@@ -60,3 +63,34 @@ export function readStoredNumber(
   if (!Number.isFinite(parsed)) return fallback;
   return Math.min(max, Math.max(min, parsed));
 }
+
+/** Independent boolean preferences, synchronously readable by event handlers. */
+export function createBooleanPreference(read: () => string | null, write: (value: string) => void) {
+  let value = read() === "true";
+  let revision = 0;
+  const listeners = new Set<() => void>();
+  return {
+    getSnapshot: () => value,
+    getRevision: () => revision,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    update(next: boolean) {
+      const changed = next !== value;
+      value = next;
+      if (changed) revision++;
+      write(String(next));
+      if (changed) for (const listener of listeners) listener();
+    },
+  };
+}
+
+export const suppressNotificationsPreference = createBooleanPreference(
+  () => readStored(STORAGE_KEYS.suppressNotifications),
+  value => writeStored(STORAGE_KEYS.suppressNotifications, value),
+);
+export const pdfMetricsPreference = createBooleanPreference(
+  () => readStored(STORAGE_KEYS.pdfMetrics),
+  value => writeStored(STORAGE_KEYS.pdfMetrics, value),
+);

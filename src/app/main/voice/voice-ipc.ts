@@ -6,6 +6,7 @@ import { assertId } from "../paths.js";
 import { log } from "../logger.js";
 import type { AnswerService, VoicePeer } from "./answer-service.js";
 import { VOICE_CONFIG as C, CancelledStart, VoiceFault, asVoiceFault } from "./voice-config.js";
+import { HandwritingFault, validateInk } from "./handwriting.js";
 
 const run = ["subjectId", "sessionId", "runId"] as const;
 const unit = [...run, "unitId"] as const;
@@ -20,6 +21,9 @@ const shapes = {
   "answer:review": [...draft, "text"],
   "answer:normalize": [...draft, "requestId", "text", "reviewId"],
   "answer:send": [...draft, "submissionId", "expectedRevision", "reviewId", "finalText", "formatId", "proceedWrong"],
+  "handwriting:recognize": [...unit, "requestId", "pngBytes"],
+  "handwriting:cancel": [...unit, "requestId"],
+  "handwriting:save": [...unit, "submissionId", "expectedRevision", "text"],
 } as const;
 export type VoiceChannel = keyof typeof shapes;
 export const VOICE_INVOKES = Object.keys(shapes) as VoiceChannel[];
@@ -46,6 +50,8 @@ export function validateVoiceRequest<K extends VoiceChannel>(channel: K, value: 
   if ((channel === "answer:review" || channel === "answer:normalize") && !shortText(v.text)) throw new VoiceFault(E.ANSWER_REVIEW);
   if (channel === "answer:send" && (!safeInt(v.expectedRevision) || !shortText(v.finalText) || typeof v.proceedWrong !== "boolean" ||
       v.formatId !== null && !validOpaque(v.formatId))) throw invalid();
+  if (channel === "handwriting:recognize") validateInk(v.pngBytes);
+  if (channel === "handwriting:save" && (!safeInt(v.expectedRevision) || !shortText(v.text))) throw invalid();
   return v as IpcRequest<K>;
 }
 
@@ -58,6 +64,9 @@ const handlers: { [K in VoiceChannel]: (service: AnswerService, peer: VoicePeer,
   "answer:review": (s, p, r) => s.review(p, r),
   "answer:normalize": (s, p, r) => s.normalize(p, r),
   "answer:send": (s, p, r) => s.send(p, r),
+  "handwriting:recognize": (s, p, r) => s.recognizeHandwriting(p, r),
+  "handwriting:cancel": (s, p, r) => s.cancelHandwriting(p, r),
+  "handwriting:save": (s, p, r) => s.saveHandwriting(p, r),
 };
 
 /** Electron attests the frame and media type. Never infer an audio-only request from an absent type. */
@@ -80,6 +89,7 @@ export function allowCaptureMedia(active: boolean, trustedUrl: string, permissio
 export function createVoiceIpc(
   serviceFor: (subjectId: string, sessionId: string) => AnswerService,
   notify: (fault: VoiceFault, context: VoiceFaultContext) => void,
+  notifyHandwriting?: (message: string, code: string) => void,
 ) {
   return async <K extends VoiceChannel>(channel: K, peer: VoicePeer | null, payload: unknown): Promise<Result<IpcResponse<K>>> => {
     let service: AnswerService | undefined;
@@ -94,6 +104,17 @@ export function createVoiceIpc(
       service = serviceFor(request.subjectId, request.sessionId);
       return { ok: true, value: await handlers[channel](service, peer, request) };
     } catch (error) {
+      if (channel.startsWith("handwriting:")) {
+        const code = error instanceof VoiceFault ? error.code : error instanceof HandwritingFault ? E.INVALID : E.ANSWER_WRITE;
+        const message = error instanceof HandwritingFault ? error.message :
+          error instanceof CancelledStart ? "Reading handwriting was cancelled." :
+          error instanceof VoiceFault ? error.message : "The handwriting operation could not complete. Try again.";
+        if (!(error instanceof CancelledStart)) {
+          log.warn("handwriting.failure", "Handwriting request failed", { operation: channel, code });
+          notifyHandwriting?.(message, code);
+        }
+        return { ok: false, error: appError(code, message, { retryable: true }) };
+      }
       const fault = asVoiceFault(error, E.ANSWER_WRITE);
       if (error instanceof CancelledStart) return { ok: false, error: appError(fault.code, fault.message) };
       if (service) service.report(fault, channel, context.runId, context);

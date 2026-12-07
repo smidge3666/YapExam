@@ -19,9 +19,13 @@ export interface PageCallInput {
   readonly manualScheme?: { unitId: string; questionText: string; pages: readonly number[]; images: readonly PageCallInput["image"][] };
   /** Explicit failed-page retry; neighbors are read-only context, never extraction targets. */
   readonly failedPageRepair?: { neighbors: readonly { pageNumber: number; image: PageCallInput["image"] | null }[] };
+  /** Host validation metadata from the immediately preceding failed attempt on this page. */
+  readonly validationFeedback?: { readonly checkName: string; readonly fieldPath: string };
   /** Which slot this page belongs to — used for prompt framing only, never for lookup. */
   readonly previousPageFailed?: boolean;
   readonly previousOpenUnitId?: string | null;
+  /** Last canonical question unit on a committed adjacent page with no open unit. */
+  readonly previousClosedUnitId?: string;
   readonly previousSectionHeading?: string | null;
   readonly previousSectionInstruction?: string | null;
   readonly slot: "question" | "scheme";
@@ -71,6 +75,17 @@ export interface PageCallResult {
   readonly timedOut: boolean;
 }
 
+/** The handwriting call shares transport and deadlines but carries only ink. */
+export type HandwritingCallInput = Pick<PageCallInput, "promptText" | "signal" | "timeoutMs" | "slowWarnMs" | "onSlow"> & {
+  handwritingPng: Uint8Array;
+};
+type VisionCallInput = PageCallInput | HandwritingCallInput;
+function visionContent(input: VisionCallInput): (TextContent | ImageContent)[] {
+  return "handwritingPng" in input
+    ? [{ type: "image", data: Buffer.from(input.handwritingPng).toString("base64"), mimeType: "image/png" }]
+    : pageContent(input);
+}
+
 /** The effective, resolved role model. Built by the caller, never hardcoded here. */
 interface PageTargetBase {
   readonly providerId: string;
@@ -96,20 +111,79 @@ export interface PageModelCaller {
 export type ApiKeyResolver = (providerId: string) => Promise<string | null>;
 export type PlanPageDispatch = (providerId: string, input: Omit<PlanResponseInput, "accessToken" | "fetch">) => Promise<PlanResponse>;
 
+// Fixed labels emitted by page-validation.ts. Unknown future checks are omitted until
+// explicitly supported, so this boundary never serializes arbitrary persisted strings.
+const VALIDATION_CHECK_NAMES = new Set([
+  "JSON syntax", "empty reply", "page object", "pageKind", "figures", "units",
+  "duplicate figure ID", "duplicate unit ID", "pageKind and unit count", "confidence",
+  "sectionHeading", "sectionInstruction", "sectionQuestionCount", "openUnitAtPageEnd",
+  "scheme sectionInstruction must be absent", "scheme continued criterion without adjacent row",
+  "question continuation without parent", "question open unit is not last unit",
+  "question continuation identity", "repeated or reversed question unit", "question number order",
+  "question sibling without parent", "inconsistent Roman fragment scope",
+  "figure", "figure.id", "figure.caption", "figure.box", "figure.sharedAcrossUnits",
+  "unit", "unit.unitId", "unit.isContinuation", "unit.figureRefs", "unit.figureRefs[]", "unit.criteria",
+  "unit.markGroups", "unit.continuedCriterionId", "unit.continuedCriterionText", "unit.questionText",
+  "unit.questionMarks", "unit.schemeMaxMarks", "unit.trailingParentTotal", "unit.selectionInstruction",
+  "unit.scoringRule", "unit.box", "unit.stimulusOnly", "unit.questionScope",
+  "questionScope.parentMaxMarks", "questionScope.children", "questionScope.child", "questionScope.child.label",
+  "questionScope.child.maxMarks", "questionScope.requirement", "questionScope.instruction",
+  "criterion", "criterion.id", "criterion.text", "criterion.marks", "criterion.scope",
+  "markGroup", "markGroup.id", "markGroup.kind", "markGroup.scope", "markGroup.rows",
+  "markGroup.marks", "markGroup.instruction", "row", "row.id", "row.text", "row.marks",
+  "duplicate figure reference", "dangling figure reference", "duplicate criterion ID in unit",
+  "duplicate group row", "duplicate mark group ID", "any_k_of_n requires selectionInstruction",
+  "question slot: questionText", "question slot: schemeMaxMarks", "question slot: trailingParentTotal",
+  "question slot: criteria", "question slot: scoringRule", "question slot: selectionInstruction",
+  "question slot: continuedCriterionText", "question promotional footer", "question figure placeholders",
+  "scheme questionText must be null", "scheme box must be null", "scheme questionMarks must be null",
+  "scheme questionScope must be absent",
+]);
+const VALIDATION_PATH_FIELDS = new Set([
+  "pageKind", "figures", "units", "confidence", "sectionHeading", "sectionInstruction",
+  "sectionQuestionCount", "openUnitAtPageEnd", "id", "caption", "box", "sharedAcrossUnits",
+  "unitId", "isContinuation", "figureRefs", "criteria", "markGroups", "continuedCriterionId",
+  "continuedCriterionText", "questionText", "questionMarks", "schemeMaxMarks", "trailingParentTotal",
+  "selectionInstruction", "scoringRule", "stimulusOnly", "questionScope", "parentMaxMarks", "children",
+  "child", "label", "maxMarks", "requirement", "instruction", "text", "marks", "scope", "kind", "rows",
+]);
+
+export function boundedValidationFeedback(feedback: PageCallInput["validationFeedback"]): PageCallInput["validationFeedback"] {
+  if (!feedback || !VALIDATION_CHECK_NAMES.has(feedback.checkName) ||
+    typeof feedback.fieldPath !== "string" || feedback.fieldPath.length > 160 ||
+    !/^(?:\$|[A-Za-z][A-Za-z0-9]*(?:\[\d+\]|\.[A-Za-z][A-Za-z0-9]*)*)$/.test(feedback.fieldPath) ||
+    (feedback.fieldPath !== "$" && !feedback.fieldPath.match(/[A-Za-z][A-Za-z0-9]*/g)?.every(field => VALIDATION_PATH_FIELDS.has(field)))) return undefined;
+  return { checkName: feedback.checkName, fieldPath: feedback.fieldPath };
+}
+
+/** Canonical structural context only; never forward transcription or arbitrary IDs. */
+export function canonicalClosedUnitId(value: unknown): string | undefined {
+  return typeof value === "string" && value.length <= 32 && /^[1-9]\d*(?:\([a-z]\))?$/.test(value) &&
+    value === value.trim() ? value : undefined;
+}
+
 /** Preserve the same page-local framing and ordered, explicitly selected repair images on either transport. */
 function pageContent(input: PageCallInput): (TextContent | ImageContent)[] {
   const imagePart = (image: PageCallInput["image"]): ImageContent => ({
     type: "image", data: Buffer.from(image.bytes).toString("base64"), mimeType: image.mimeType,
   });
+  // Only forward structural labels, never the rejected reply or its value summary.
+  const feedback = !input.manualScheme && boundedValidationFeedback(input.validationFeedback);
+  const validationContext = feedback ? { validationFeedback: feedback } : {};
+  const closedId = !input.manualScheme && !input.previousPageFailed &&
+    input.previousOpenUnitId == null ? canonicalClosedUnitId(input.previousClosedUnitId) : undefined;
+  const closedContext = closedId ? { previousClosedUnitId: closedId } : {};
   if (input.failedPageRepair && !input.manualScheme) {
     const neighbors = input.failedPageRepair.neighbors;
     return [
       { type: "text", text: JSON.stringify({ slot: input.slot, mode: "failed_page_repair", pageNumber: input.pageNumber,
         previousOpenUnitId: input.previousOpenUnitId ?? null,
+        ...closedContext,
         ...(input.previousPageFailed ? { previousPageFailed: true } : {}),
         previousSectionHeading: input.previousSectionHeading ?? null,
         ...(input.slot === "question" && input.previousSectionInstruction !== undefined ? { previousSectionInstruction: input.previousSectionInstruction } : {}),
-        targetPageNumber: input.pageNumber, contextPageNumbers: neighbors.map(n => n.pageNumber) }) },
+        targetPageNumber: input.pageNumber, contextPageNumbers: neighbors.map(n => n.pageNumber),
+        ...validationContext }) },
       { type: "text", text: JSON.stringify({ role: "extraction_target", slot: input.slot, pageNumber: input.pageNumber }) },
       imagePart(input.image),
       ...neighbors.flatMap(({ pageNumber, image }): (TextContent | ImageContent)[] => [
@@ -125,10 +199,12 @@ function pageContent(input: PageCallInput): (TextContent | ImageContent)[] {
         slot: input.slot,
         pageNumber: input.pageNumber,
         previousOpenUnitId: input.previousOpenUnitId ?? null,
+        ...closedContext,
         ...(input.previousPageFailed ? { previousPageFailed: true } : {}),
         previousSectionHeading: input.previousSectionHeading ?? null,
         ...(input.slot === "question" && input.previousSectionInstruction !== undefined
           ? { previousSectionInstruction: input.previousSectionInstruction } : {}),
+        ...validationContext,
       }),
     },
     ...(input.manualScheme?.images ?? [input.image]).map(imagePart),
@@ -143,8 +219,15 @@ function pageContent(input: PageCallInput): (TextContent | ImageContent)[] {
  * (contract §14, spec §22 rule 12).
  */
 export function createPageModelCaller(resolveKey: ApiKeyResolver, dispatchPlan?: PlanPageDispatch): PageModelCaller {
+  return createVisionCaller(resolveKey, dispatchPlan);
+}
+export function createHandwritingModelCaller(resolveKey: ApiKeyResolver, dispatchPlan?: PlanPageDispatch) {
+  const caller = createVisionCaller(resolveKey, dispatchPlan);
+  return { call: (target: PageModelTarget, input: HandwritingCallInput) => caller.call(target, input) };
+}
+function createVisionCaller(resolveKey: ApiKeyResolver, dispatchPlan?: PlanPageDispatch) {
   return {
-    async call(target, input) {
+    async call(target: PageModelTarget, input: VisionCallInput): Promise<PageCallResult> {
       const started = performance.now();
 
       if (target.kind === "chatgpt-plan") return callPlanPage(target, input, dispatchPlan, started);
@@ -233,7 +316,7 @@ export function createPageModelCaller(resolveKey: ApiKeyResolver, dispatchPlan?:
             messages: [
               {
                 role: "user",
-                content: pageContent(input),
+                content: visionContent(input),
                 timestamp: Date.now(),
               },
             ],
@@ -295,7 +378,7 @@ export function createPageModelCaller(resolveKey: ApiKeyResolver, dispatchPlan?:
 // Keep the same caller deadlines for page extraction and explicit repair. The
 // main-owned gateway additionally binds the request to the connection generation.
 async function callPlanPage(
-  target: Extract<PageModelTarget, { kind: "chatgpt-plan" }>, input: PageCallInput,
+  target: Extract<PageModelTarget, { kind: "chatgpt-plan" }>, input: VisionCallInput,
   dispatch: PlanPageDispatch | undefined, started: number,
 ): Promise<PageCallResult> {
   const deadline = AbortSignal.timeout(input.timeoutMs);
@@ -308,9 +391,9 @@ async function callPlanPage(
     // Even a wrongly assembled target must not silently drop an explicitly set limit.
     if (target.temperature !== null || target.maxOutputTokens !== null) throw new PlanTransportFault("unsupported");
     const result = await dispatch(target.providerId, {
-      model: target.modelId, instructions: input.promptText, content: pageContent(input),
+      model: target.modelId, instructions: input.promptText, content: visionContent(input),
       options: target.planOptions, signal,
-      maxOutputBytes: input.manualScheme ? 512_000 : 2 * 1024 * 1024,
+      maxOutputBytes: "handwritingPng" in input ? 128_000 : input.manualScheme ? 512_000 : 2 * 1024 * 1024,
     });
     if (signal.aborted) throw new PlanTransportFault(deadline.aborted ? "timeout" : "interrupted");
     return { text: result.text, stopReason: "stop", errorMessage: null, usage: result.usage,

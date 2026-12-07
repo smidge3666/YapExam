@@ -13,24 +13,43 @@ import { readSchema } from "../schema-service.js";
 import { parseSchemaText, type GradingPolicy, type ParsedSchema } from "../analysis/schema-parser.js";
 import { createRoleChatCaller, RoleChatFault, type RoleChatDeps, type FormatterLog } from "../voice/formatter-caller.js";
 import type { LengthLimit } from "../voice/language-policy.js";
+import { log } from "../logger.js";
 
 export type { GradeCode } from "@shared/errors.js";
+/** Host-defined structural checks only. Never include a response value, ID or quotation. */
+const GRADE_RESPONSE_CHECKS = [
+  "json_syntax", "response_shape", "section_policy", "criterion_count", "criterion_shape",
+  "criterion_id", "criterion_points", "criterion_evidence", "keyword_count", "keyword_shape",
+  "keyword_id", "keyword_span", "keyword_match", "criterion_option", "points_total",
+  "selection_count", "selection_marks", "selection_group", "pool_marks", "pool_count",
+  "pool_joint", "length_deduction", "awarded_marks", "confidence",
+] as const;
+export type GradeResponseCheck = typeof GRADE_RESPONSE_CHECKS[number];
 export class GradeFault extends Error {
-  constructor(readonly code: GradeCode) { super(code); }
+  constructor(readonly code: GradeCode, readonly validationCheck?: GradeResponseCheck) { super(code); }
 }
 function check(value: unknown, code: GradeCode = E.GRADE_RESPONSE): asserts value {
   if (!value) throw new GradeFault(code);
 }
+function responseCheck(value: unknown, reason: GradeResponseCheck): asserts value {
+  if (!value) throw new GradeFault(E.GRADE_RESPONSE, reason);
+}
+function reportResponseRejection(error: unknown) {
+  if (error instanceof GradeFault && error.code === E.GRADE_RESPONSE &&
+      error.validationCheck && GRADE_RESPONSE_CHECKS.includes(error.validationCheck))
+    log.info("grading.validation", "Grader response validation rejected",
+      { code: E.GRADE_RESPONSE, validationCheck: error.validationCheck });
+}
 const C = { maxJsonBytes: 128 * 1024, maxCriteria: 200, maxAnchors: 400, maxImages: 8 };
 const rubric = (ok: unknown) => check(ok, E.GRADE_RUBRIC);
-const record = (x: unknown, keys: readonly string[]) => {
-  check(x && typeof x === "object" && !Array.isArray(x));
+const record = (x: unknown, keys: readonly string[], reason: GradeResponseCheck) => {
+  responseCheck(x && typeof x === "object" && !Array.isArray(x), reason);
   const r = x as Record<string, unknown>;
-  check(Object.keys(r).length === keys.length && keys.every(k => Object.hasOwn(r, k)));
+  responseCheck(Object.keys(r).length === keys.length && keys.every(k => Object.hasOwn(r, k)), reason);
   return r;
 };
-function amount(x: unknown): number {
-  check(typeof x === "number" && Number.isFinite(x) && x >= 0);
+function amount(x: unknown, reason: GradeResponseCheck): number {
+  responseCheck(typeof x === "number" && Number.isFinite(x) && x >= 0, reason);
   return x;
 }
 const equal = (a: number, b: number) => Math.abs(a - b) <= 1e-8;
@@ -69,7 +88,17 @@ type Prepared = { unit: GradableUnit; text: string; policy: GradingPolicy; secti
 
 function prepareCriterion(c: Criterion, policy: GradingPolicy, group: string | null): PreparedCriterion {
   // Split only explicit, schema-declared standalone alternatives outside markup.
-  const pieces = c.text.split(new RegExp("(\\s+(?:" + policy.alternativeSeparators.join("|") + ")\\s+)", "iu"));
+  const separators = policy.alternativeSeparators.join("|");
+  const splitter = new RegExp("(\\s+(?:" + separators + ")\\s+)", "iu");
+  const wordings = [c.text];
+  if (c.translation !== undefined) {
+    const original = c.text.slice(0, -c.translation.length - 1);
+    rubric(c.translation.trim() && original.trim() && c.text.endsWith("\n" + c.translation));
+    // A translation alone isn't a keyword requirement. For wholly unmarked
+    // prose keep the original semantic criterion unless a printed choice exists.
+    if (/<[bu]>/u.test(c.text) || new RegExp("(?:\\s|\\()(?:" + separators + ")\\s+", "iu").test(c.text))
+      wordings.splice(0, 1, original, c.translation);
+  }
   const options: Option[] = [];
   let buffer = "", depth = 0, anchorIndex = 0;
   function finish() {
@@ -95,12 +124,19 @@ function prepareCriterion(c: Criterion, policy: GradingPolicy, group: string | n
     options.push({ text: plain(buffer), anchors });
     buffer = "";
   }
-  for (const [i, part] of pieces.entries()) {
-    if (i % 2 && depth === 0) { finish(); continue; }
-    buffer += part;
-    for (const tag of part.matchAll(/<(\/?)[bu]>/g)) depth += tag[1] ? -1 : 1;
+  for (const wording of wordings) {
+    // Parenthesized alternative enclosing the remainder of a certified wording.
+    const explicit = c.translation && new RegExp("^(.+?)\\s+\\((?:" + separators + ")\\s+([^()]+)\\)$", "iu").exec(wording);
+    const branches = explicit ? [explicit[1]!, explicit[2]!] : [wording];
+    for (const branch of branches) {
+      for (const [i, part] of branch.split(splitter).entries()) {
+        if (i % 2 && depth === 0) { finish(); continue; }
+        buffer += part;
+        for (const tag of part.matchAll(/<(\/?)[bu]>/g)) depth += tag[1] ? -1 : 1;
+      }
+      finish();
+    }
   }
-  finish();
   return { ...c, options, group };
 }
 
@@ -166,59 +202,60 @@ function prepareRubric(unit: GradableUnit, answer: StoredAnswer, schema: ParsedS
 
 export function validateGrade(prepared: Prepared, value: unknown): GradeEvidence {
   const { unit, text, policy, criteria, sectionPolicy, selection, lengthDeduction } = prepared;
-  const r = record(value, ["criteria", "sectionPolicy", "lengthDeduction", "awardedMarks", "confidence"]);
-  const sp = record(r.sectionPolicy, ["sectionTag", "lengthLimit"]);
-  check(sp.sectionTag === sectionPolicy.sectionTag);
+  const r = record(value, ["criteria", "sectionPolicy", "lengthDeduction", "awardedMarks", "confidence"], "response_shape");
+  const sp = record(r.sectionPolicy, ["sectionTag", "lengthLimit"], "section_policy");
+  responseCheck(sp.sectionTag === sectionPolicy.sectionTag, "section_policy");
   if (typeof sectionPolicy.lengthLimit === "object") {
-    check(record(sp.lengthLimit, ["maxWords"]).maxWords === sectionPolicy.lengthLimit.maxWords);
-  } else check(sp.lengthLimit === sectionPolicy.lengthLimit);
-  check(Array.isArray(r.criteria) && r.criteria.length === criteria.length);
+    responseCheck(record(sp.lengthLimit, ["maxWords"], "section_policy").maxWords === sectionPolicy.lengthLimit.maxWords, "section_policy");
+  } else responseCheck(sp.lengthLimit === sectionPolicy.lengthLimit, "section_policy");
+  responseCheck(Array.isArray(r.criteria) && r.criteria.length === criteria.length, "criterion_count");
   const rows = criteria.map((c, i) => {
-    const row = record((r.criteria as unknown[])[i], ["id", "points", "evidence", "keywords"]);
-    check(row.id === c.id);
-    const points = amount(row.points);
-    check(points <= c.marks);
+    const row = record((r.criteria as unknown[])[i], ["id", "points", "evidence", "keywords"], "criterion_shape");
+    responseCheck(row.id === c.id, "criterion_id");
+    const points = amount(row.points, "criterion_points");
+    responseCheck(points <= c.marks, "criterion_points");
     const evidence = row.evidence;
-    check(points > 0 ? typeof evidence === "string" && evidence.trim() && verbatimSpan(text, evidence) : evidence === null);
+    responseCheck(points > 0 ? typeof evidence === "string" && evidence.trim() && verbatimSpan(text, evidence) : evidence === null, "criterion_evidence");
     const anchors = c.options.flatMap(o => o.anchors);
-    check(Array.isArray(row.keywords) && row.keywords.length === anchors.length);
+    responseCheck(Array.isArray(row.keywords) && row.keywords.length === anchors.length, "keyword_count");
     const keywords = anchors.map((a, j) => {
-      const k = record((row.keywords as unknown[])[j], ["id", "span"]);
-      check(k.id === a.id);
+      const k = record((row.keywords as unknown[])[j], ["id", "span"], "keyword_shape");
+      responseCheck(k.id === a.id, "keyword_id");
       const span = k.span;
-      check(span === null || typeof span === "string" && span.trim() && verbatimSpan(text, span) && contains(span, a.text, policy));
+      responseCheck(span === null || typeof span === "string" && span.trim() && verbatimSpan(text, span), "keyword_span");
+      responseCheck(span === null || contains(span as string, a.text, policy), "keyword_match");
       return { id: a.id, expected: a.text, span: span as string | null };
     });
     if (points > 0 && (anchors.length || c.options.length > 1)) {
-      check(c.options.some(o => o.anchors.length
+      responseCheck(c.options.some(o => o.anchors.length
         ? o.anchors.every(a => {
           const hit = keywords.find(k => k.id === a.id)?.span;
           return !!hit && (evidence as string).includes(hit);
         })
-        : contains(evidence as string, o.text, policy)));
+        : contains(evidence as string, o.text, policy)), "criterion_option");
     }
     return { id: c.id, points, evidence: evidence as string | null, keywords };
   });
   const sum = rows.reduce((n, c) => n + c.points, 0);
-  check(Number.isFinite(sum));
+  responseCheck(Number.isFinite(sum), "points_total");
   if (selection?.kind === "count") {
     const scope = selection.criterionIds;
-    check(rows.filter(c => c.points > 0 && (!scope || scope.includes(c.id))).length <= selection.limit);
+    responseCheck(rows.filter(c => c.points > 0 && (!scope || scope.includes(c.id))).length <= selection.limit, "selection_count");
   }
-  if (selection?.kind === "marks") check(sum <= selection.limit);
-  if (selection?.kind === "one_group") check(new Set(rows.flatMap((c, i) => c.points > 0 ? [criteria[i]!.group] : [])).size <= 1);
+  if (selection?.kind === "marks") responseCheck(sum <= selection.limit, "selection_marks");
+  if (selection?.kind === "one_group") responseCheck(new Set(rows.flatMap((c, i) => c.points > 0 ? [criteria[i]!.group] : [])).size <= 1, "selection_group");
   for (const pool of prepared.pools) {
     const credited = rows.filter(r => pool.ids.includes(r.id) && r.points > 0);
-    check(credited.reduce((n,r) => n + r.points, 0) <= pool.marks);
-    if (pool.count !== undefined) check(credited.length <= pool.count);
-    if (pool.kind !== "capped") check(credited.length <= 1 && credited.every(r => r.points === pool.marks));
+    if (pool.marks !== null) responseCheck(credited.reduce((n,r) => n + r.points, 0) <= pool.marks, "pool_marks");
+    if (pool.count !== undefined) responseCheck(credited.length <= pool.count, "pool_count");
+    if (pool.kind !== "capped") responseCheck(credited.length <= 1 && credited.every(r => r.points === pool.marks), "pool_joint");
   }
   const deduction = lengthDeduction?.applied ?? 0;
-  check(equal(amount(r.lengthDeduction), deduction));
+  responseCheck(equal(amount(r.lengthDeduction, "length_deduction"), deduction), "length_deduction");
   const awardedMarks = Math.max(0, sum - deduction);
-  check(equal(amount(r.awardedMarks), awardedMarks));
-  const confidence = amount(r.confidence);
-  check(confidence <= 1);
+  responseCheck(equal(amount(r.awardedMarks, "awarded_marks"), awardedMarks), "awarded_marks");
+  const confidence = amount(r.confidence, "confidence");
+  responseCheck(confidence <= 1, "confidence");
   const marks = unit.marks;
   if (marks) {
     const labels = new Set(marks.children.map(c => c.label));
@@ -298,7 +335,17 @@ export function createGrader(deps: RoleChatDeps) {
       check(diagrams.length === diagramRefs.length && diagramRefs.every((ref, i) =>
         diagrams[i]?.pageKey === ref.pageKey && diagrams[i]?.figureId === ref.figureId), E.GRADE_IMAGE);
       const images = diagramContent(input.unit, diagrams);
-      const content: string | (TextContent | ImageContent)[] = images.length ? [{ type: "text", text: body }, ...images] : body;
+      // Redundant wire hints only: same text, policy, evidence and digest. Never
+      // let the model substitute a translated/paraphrased span for an anchor.
+      const lexicalOptions = prepared.criteria.filter(c => c.options.length > 1 || c.options.some(o => o.anchors.length)).map(c => ({
+        criterionId: c.id, options: c.options.map(o => ({
+          anchorsAbsentFromFinalText: o.anchors.filter(a => !contains(prepared.text, a.text, prepared.policy)).map(a => a.id),
+          canSatisfyLexicalCheck: o.anchors.length ? o.anchors.every(a => contains(prepared.text, a.text, prepared.policy)) : contains(prepared.text, o.text, prepared.policy),
+        })),
+      }));
+      const request = lexicalOptions.length ? JSON.stringify({ ...JSON.parse(body), lexicalOptions }) : body;
+      check(Buffer.byteLength(request) <= C.maxJsonBytes, E.GRADE_RUBRIC);
+      const content: string | (TextContent | ImageContent)[] = images.length ? [{ type: "text", text: request }, ...images] : request;
       let raw: string;
       let route: GradingRoute = { providerId: null, model: null, thinking: null };
       try { raw = await call(input.subjectId, content, signal, (phase, meta) => {
@@ -312,9 +359,14 @@ export function createGrader(deps: RoleChatDeps) {
           kind === "image" ? E.GRADE_IMAGE : kind === "timeout" ? E.GRADE_TIMEOUT :
           kind === "interrupted" ? E.GRADE_INTERRUPTED : E.GRADE_RESPONSE);
       }
-      let parsed: unknown;
-      try { parsed = JSON.parse(raw); } catch { throw new GradeFault(E.GRADE_RESPONSE); }
-      return { ...validateGrade(prepared, parsed), gradingInputDigest: digest, route };
+      try {
+        let parsed: unknown;
+        try { parsed = JSON.parse(raw); } catch { throw new GradeFault(E.GRADE_RESPONSE, "json_syntax"); }
+        return { ...validateGrade(prepared, parsed), gradingInputDigest: digest, route };
+      } catch (error) {
+        reportResponseRejection(error);
+        throw error;
+      }
     }};
   };
   const prepare = (input: GradeInput, links: readonly DiagramLink[], sourceDigest: string, loaded?: Awaited<ReturnType<typeof load>>) =>

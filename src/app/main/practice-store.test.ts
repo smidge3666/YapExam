@@ -1,0 +1,226 @@
+import { createHash } from "node:crypto";
+import { mkdirSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { PracticeSnapshot, PracticeSaveRequest } from "@shared/practice.js";
+import type { StoredGrade } from "@shared/analysis.js";
+import type { Subject } from "@shared/types.js";
+import { emptyUnit } from "@shared/gradable-unit.js";
+import { appPaths, practiceDatabaseFile, subjectDir, subjectFile, type AppPaths } from "./paths.js";
+import { PracticeStore } from "./practice-store.js";
+import { trackTempDir } from "./test-support/temp-dirs.js";
+
+const subjectId = "a".repeat(32);
+const sessionId = "b".repeat(32);
+const runId = "c".repeat(32);
+const unitId = "3(c)";
+const settings = { medium: "DLP", schemaId: "spm-science", customModels: [], roleOverrides: {} } as const;
+const subject: Subject = { id: subjectId, name: "Biology", createdAt: "", settings, sessionCount: 0 };
+const request: PracticeSaveRequest = { subjectId, sessionId, runId, unitId };
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aYtQAAAAASUVORK5CYII=", "base64");
+const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
+function snapshot(): PracticeSnapshot {
+  return {
+    practiceSubjectKey: subjectId, liveSubjectId: subjectId, subjectLabel: "Biology", settings,
+    source: { ...request, questionSha256: "e".repeat(64), schemeSha256: "f".repeat(64), sessionLabel: "Paper", locator: "A/3(c)/q:02/1" },
+    unit: { ...emptyUnit(unitId), runId, questionText: "Explain.", questionMarks: 2, schemeMaxMarks: 2,
+      criteria: [{ id: "c1", text: "Evidence", marks: 2 }], scoringRule: "sum_all" },
+    stimuli: [{ pageKey: "q:01", text: "Shared stem" }],
+    assets: [{ id: "asset-1", pageKey: "q:01", figureId: "fig1", box: [0.1,0.2,0.3,0.4],
+      mimeType: "image/png", bytes: png, checksum: sha(png), visualDigest: sha(png) }],
+    capture: "automatic", gradingBlock: null, originalGrade: { score: 1, max: 2 }, digest: "",
+  };
+}
+function grade(score: number): StoredGrade {
+  return { criteria: [], sectionPolicy: { sectionTag: "A", lengthLimit: "none" }, lengthDeduction: null,
+    awardedMarks: score, finalMarks: score, schemeMaxMarks: 2, confidence: { source: "grader_estimate", value: 1 },
+    gradingInputDigest: "x", route: { providerId: null, model: null, thinking: null }, committedAt: 1 };
+}
+
+describe("PracticeStore", () => {
+  let paths: AppPaths;
+  let store: PracticeStore;
+  beforeEach(async () => {
+    paths = appPaths(await trackTempDir("practice-store-"));
+    mkdirSync(subjectDir(paths, subjectId), { recursive: true });
+    writeFileSync(subjectFile(paths, subjectId), JSON.stringify({ ...subject, version: 1 }));
+    store = new PracticeStore(paths);
+  });
+  afterEach(() => store.close());
+  function save() { return store.save(snapshot(), request).card; }
+  function review(id: string, revision: number, attemptId: string, kind: "known" | "again" = "known") {
+    return store.review({ id, revision, attemptId, kind, answer: "answer" });
+  }
+  it("copies image blobs atomically, survives reopening, and deduplicates across sessions/runs", () => {
+    const card = save();
+    const next = snapshot();
+    next.source.sessionId = "1".repeat(32);
+    next.source.runId = "2".repeat(32);
+    next.unit.runId = next.source.runId;
+    const duplicate = store.save(next, next.source);
+    expect(duplicate.kind).toBe("unchanged");
+    expect(duplicate.card.id).toBe(card.id);
+    expect(store.list()).toHaveLength(1);
+    expect(store.list()[0]!.assets[0]).not.toHaveProperty("bytes");
+    store.close();
+    store = new PracticeStore(paths);
+    expect(Buffer.from(store.detail(card.id)!.images[0]!.bytes)).toEqual(png);
+    expect(store.detail(card.id)!.stimuli).toEqual(snapshot().stimuli);
+  });
+  it("preserves current version on invalid update, resets material changes and rejects stale grades", () => {
+    const card = save();
+    const assessed = review(card.id, 1, "attempt-1");
+    expect(assessed.status).toBe("correct");
+    const next = snapshot();
+    next.unit.questionText = "Explain the result.";
+    expect(store.save(next, request).kind).toBe("update");
+    const expected = { ...request, expected: { id: card.id, revision: card.revision } };
+    const broken = snapshot();
+    broken.assets[0]!.checksum = "0".repeat(64);
+    expect(() => store.save(broken, expected)).toThrow();
+    expect(store.detail(card.id)!.latest?.attemptId).toBe("attempt-1");
+    const changed = store.save(next, expected).card;
+    expect(changed).toMatchObject({ revision: 2, assessmentRevision: 2, latest: null, best: null, status: "unpractised", attemptCount: 1 });
+    expect(() => review(card.id, 1, "attempt-2")).toThrow();
+    expect(() => store.save(next, expected)).toThrow();
+  });
+  it("requires explicit identity reconciliation and keeps different subjects and PDFs distinct", () => {
+    const card = save();
+    const moved = snapshot();
+    moved.source.locator = "A/3(c)/q:03/1";
+    expect(store.save(moved, request).kind).toBe("conflict");
+    expect(store.save(moved, { ...request, distinct: true }).card.id).not.toBe(card.id);
+    const third = snapshot();
+    third.source.locator = "A/3(c)/q:04/1";
+    const conflict = store.save(third, request);
+    expect(conflict.kind).toBe("conflict");
+    if (conflict.kind === "conflict") expect(conflict.candidates).toHaveLength(2);
+    const other = snapshot();
+    other.source.questionSha256 = "a".repeat(64);
+    expect(store.save(other, request).kind).toBe("saved");
+    expect(store.list()).toHaveLength(3);
+  });
+  it("keeps receipt IDs only, does not count old duplicate attempts, compares numeric maxima/policies", () => {
+    const card = save();
+    expect(card.status).toBe("needs-practice");
+    expect(card.latest).toBeNull();
+    store.draft(card.id, card.revision, "draft");
+    expect(review(card.id, 1, "a").status).toBe("correct");
+    expect(review(card.id, 1, "b", "again").status).toBe("needs-practice");
+    expect(review(card.id, 1, "a").attemptCount).toBe(2);
+    expect(store.detail(card.id)!.latest?.attemptId).toBe("b");
+    const r = { id: card.id, revision: 1, attemptId: "c", answer: "answer" };
+    store.beginGrade(card.id, 1, "c");
+    expect(store.grade(r, grade(2), "policy1").best).toEqual({ score: 2, max: 2, policy: "policy1" });
+    store.beginGrade(card.id, 1, "d");
+    expect(store.grade({ ...r, attemptId: "d" }, grade(1), "policy1").best?.score).toBe(2);
+    store.beginGrade(card.id, 1, "e");
+    expect(store.grade({ ...r, attemptId: "e" }, grade(1), "policy2").best?.score).toBe(1);
+    expect(store.detail(card.id)!.draft).toBe("draft");
+    expect(store.detail(card.id)!.attemptCount).toBe(5);
+    expect(store.hasAttempt(card.id, 1, "a")).toBe(true);
+    store.remove(card.id, card.revision);
+    const db = new DatabaseSync(practiceDatabaseFile(paths));
+    try {
+      expect(db.prepare("SELECT count(*) n FROM assets").get()?.n).toBe(0);
+      expect(db.prepare("SELECT count(*) n FROM receipts").get()?.n).toBe(0);
+    } finally { db.close(); }
+  });
+  it("archives on keep, retains independent identity when same label is recreated", () => {
+    const card = save();
+    store.renameSubject({ ...subject, name: "Biology renamed" });
+    expect(store.detail(card.id)!.subjectLabel).toBe("Biology renamed");
+    store.beginSubjectDeletion(subjectId, "keep", 1);
+    expect(() => save()).toThrow();
+    expect(store.get(card.id)).toBeNull();
+    expect(store.lookup({ practiceSubjectKey: subjectId, questionSha256: card.source.questionSha256, locator: card.source.locator })).toBeNull();
+    rmSync(subjectDir(paths, subjectId), { recursive: true });
+    store.close();
+    store = new PracticeStore(paths);
+    store.recoverSubjects([]);
+    expect(store.detail(card.id)).toMatchObject({ liveSubjectId: null, practiceSubjectKey: subjectId, subjectLabel: "Biology renamed" });
+    const next = snapshot();
+    const id = "1".repeat(32);
+    next.practiceSubjectKey = id;
+    next.liveSubjectId = id;
+    next.source.subjectId = id;
+    next.subjectLabel = "Biology renamed";
+    mkdirSync(subjectDir(paths, id), { recursive: true });
+    writeFileSync(subjectFile(paths, id), JSON.stringify({ ...subject, id, version: 1 }));
+    expect(store.save(next, next.source).card.id).not.toBe(card.id);
+    expect(store.list()).toHaveLength(2);
+  });
+  it("recovers deletion only after directory removal and checks preflight counts", () => {
+    const card = save();
+    expect(() => store.beginSubjectDeletion(subjectId, "delete", 0)).toThrow();
+    store.beginSubjectDeletion(subjectId, "delete", 1);
+    store.close();
+    store = new PracticeStore(paths);
+    store.recoverSubjects([subject]);
+    expect(store.detail(card.id)).not.toBeNull();
+    store.beginSubjectDeletion(subjectId, "delete", 1);
+    expect(() => store.finishSubjectDeletion(subjectId)).toThrow();
+    rmSync(subjectDir(paths, subjectId), { recursive: true });
+    store.close();
+    store = new PracticeStore(paths);
+    store.recoverSubjects([]);
+    expect(store.list()).toEqual([]);
+  });
+  it("fails closed when persisted image bytes are missing", () => {
+    const card = save();
+    const db = new DatabaseSync(practiceDatabaseFile(paths));
+    try { db.exec("DELETE FROM assets"); } finally { db.close(); }
+    expect(() => store.detail(card.id)).toThrow(/missing or damaged/);
+  });
+  it("recovers deletion when the manifest is gone but its directory survives", () => {
+    const card = save();
+    store.beginSubjectDeletion(subjectId, "keep", 1);
+    rmSync(subjectFile(paths, subjectId));
+    expect(existsSync(subjectDir(paths, subjectId))).toBe(true);
+    store.close();
+    store = new PracticeStore(paths);
+    store.recoverSubjects([]);
+    expect(store.detail(card.id)?.liveSubjectId).toBeNull();
+    expect(() => save()).toThrow(/no longer exists/);
+  });
+  it("retains an uncertain grade admission across restart without counting it", () => {
+    const card = save();
+    const r = { id: card.id, revision: 1, attemptId: "grade-1", answer: "answer" };
+    expect(() => store.grade(r, grade(2), "policy1")).toThrow(/admission/);
+    store.beginGrade(card.id, 1, r.attemptId);
+    store.close();
+    store = new PracticeStore(paths);
+    expect(store.detail(card.id)!.attemptCount).toBe(0);
+    expect(store.hasAttempt(card.id, 1, r.attemptId)).toBe(false);
+    expect(() => store.beginGrade(card.id, 1, r.attemptId)).toThrow(/already admitted/);
+    expect(() => review(card.id, 1, r.attemptId)).toThrow(/admission/);
+    const retry = { ...r, attemptId: "grade-2" };
+    store.beginGrade(card.id, 1, retry.attemptId);
+    expect(store.grade(retry, grade(2), "policy1").attemptCount).toBe(1);
+    expect(store.grade(retry, grade(2), "policy1").attemptCount).toBe(1);
+  });
+  it("rejects a late grade after archiving while preserving self-check", () => {
+    const card = save();
+    const r = { id: card.id, revision: 1, attemptId: "grade-1", answer: "answer" };
+    store.beginGrade(card.id, 1, r.attemptId);
+    store.beginSubjectDeletion(subjectId, "keep", 1);
+    rmSync(subjectDir(paths, subjectId), { recursive: true });
+    store.finishSubjectDeletion(subjectId);
+    expect(() => store.grade(r, grade(2), "policy1")).toThrow();
+    expect(review(card.id, 1, "self-check").attemptCount).toBe(1);
+  });
+  it("rolls back a replacement when blob insertion fails inside the transaction", () => {
+    const card = save();
+    review(card.id, 1, "prior");
+    const db = new DatabaseSync(practiceDatabaseFile(paths));
+    try { db.exec("CREATE TRIGGER fail_blob BEFORE INSERT ON assets BEGIN SELECT RAISE(ABORT, 'fixture failure'); END"); }
+    finally { db.close(); }
+    const changed = snapshot();
+    changed.unit.questionText = "Different question.";
+    expect(() => store.save(changed, { ...request, expected: { id: card.id, revision: card.revision } })).toThrow();
+    const restored = store.detail(card.id)!;
+    expect(restored.revision).toBe(1);
+    expect(restored.latest?.attemptId).toBe("prior");
+    expect(Buffer.from(restored.images[0]!.bytes)).toEqual(png);
+  });
+});

@@ -105,7 +105,7 @@ export function createGraderTask(live?: (input: GradeAttempt) => Live | undefine
 }
 export const GraderTask = createGraderTask();
 export type GradeHost = { grader: Grader; schemaId(subjectId: string): Promise<string | null> };
-type Job = { runId: string; retryUnitId?: string; controller: AbortController; stopped: boolean; done: Promise<GradingState> };
+type Job = { runId: string; retryUnitId?: string; expectedAnswerRevision?: number; controller: AbortController; stopped: boolean; done: Promise<GradingState> };
 type Paper = { manifest: ManifestDoc; pages: PageAnalysis[]; units: GradableUnit[]; schemaId: string; loaded: Awaited<ReturnType<Grader["load"]>> };
 
 /** A stopped slot is closed for a family only when its entire selection is
@@ -313,14 +313,18 @@ export class GradeService {
     this.#reads.add(work);
     return work.finally(() => this.#reads.delete(work));
   }
-  start(runId: string, retryUnitId?: string): Promise<GradingState> {
+  startUnit(runId: string, unitId: string, expectedAnswerRevision: number): Promise<GradingState> {
+    requireGrade(typeof unitId === "string" && !!unitId && Number.isSafeInteger(expectedAnswerRevision) && expectedAnswerRevision > 0);
+    return this.start(runId, unitId, expectedAnswerRevision);
+  }
+  start(runId: string, retryUnitId?: string, expectedAnswerRevision?: number): Promise<GradingState> {
     this.#check();
     if (this.#job) {
-      requireGrade(this.#job.runId === runId && this.#job.retryUnitId === retryUnitId, E.GRADE_BUSY);
+      requireGrade(this.#job.runId === runId && this.#job.retryUnitId === retryUnitId && this.#job.expectedAnswerRevision === expectedAnswerRevision, E.GRADE_BUSY);
       return this.#job.done;
     }
     requireGrade(this.deps.canStart(), E.GRADE_BUSY);
-    const job: Job = { runId, retryUnitId, controller: new AbortController(), stopped: false, done: undefined! };
+    const job: Job = { runId, retryUnitId, expectedAnswerRevision, controller: new AbortController(), stopped: false, done: undefined! };
     this.#job = job;
     job.done = this.#run(runId, job, retryUnitId).catch(error => { this.#notice(failure(error)); throw error; }).finally(() => { this.#job = undefined; });
     return job.done;
@@ -336,8 +340,10 @@ export class GradeService {
       if (retryUnitId && listed.unitId !== retryUnitId) continue;
       const paper = await this.#paper(runId);
       const unit = paper.units.find(u => u.unitId === listed.unitId);
+      if (job.expectedAnswerRevision !== undefined) requireGrade(unit);
       if (!unit) continue;
       const answer = (await this.#h.snapshot(AnswerDoc, answerKey(unit), ctx))?.current;
+      if (job.expectedAnswerRevision !== undefined) requireGrade(answer?.revision === job.expectedAnswerRevision);
       if (!answer) continue;
       let candidate: Candidate;
       try { candidate = await this.#candidate(paper, unit, answer); }
@@ -362,7 +368,7 @@ export class GradeService {
           const cell = await tx.doc(GradeDoc, gradeKey(i), i);
           if (cell.grade) return null;
           const uncertain = cell.state === "dispatched" || cell.state === "uncertain";
-          if (!retryUnitId && (uncertain || cell.state === "failed")) return { blocked: true as const, uncertain, code: cell.code ?? E.GRADE_INTERRUPTED };
+          if ((!retryUnitId || job.expectedAnswerRevision !== undefined) && (uncertain || cell.state === "failed")) return { blocked: true as const, uncertain, code: cell.code ?? E.GRADE_INTERRUPTED };
           cell.attempt = input;
           cell.state = "admitted";
           cell.code = null;

@@ -13,7 +13,7 @@ import {
   classifyValidationFailure,
   type ClassifiedFailure,
 } from "./page-errors.js";
-import type { PageCallInput, PageCallResult, PageModelCaller, PageModelTarget } from "./page-model-caller.js";
+import { boundedValidationFeedback, canonicalClosedUnitId, type PageCallInput, type PageCallResult, type PageModelCaller, type PageModelTarget } from "./page-model-caller.js";
 import { PlanTransportFault } from "../chatgpt-plan-transport.js";
 import { parseVisionPage, zeroAnchors, type PageNeighbours } from "./page-validation.js";
 import type { RolePrompt } from "./role-prompt.js";
@@ -124,8 +124,8 @@ export async function writePage(tx: Tx, page: PageDoc, modelCalled = false) {
   Object.assign(await tx.doc(PageAnalysisDoc, pageDocKey(page.runId, page.pageKey), page.pageKey), page);
 }
 
-/** Bytes, prompts and raw replies exist only on this invocation's stack. Only the next attempt
- * number survives a crash. The page result and terminal task state share one transaction. */
+/** Bytes, prompts and raw replies exist only on this invocation's stack. The next attempt
+ * number and safe attempt evidence survive a crash. The page result and terminal task state share one transaction. */
 const { defineTask } = await loadDefinitionHelpers();
 
 export function createAnalyzePageTask(host: (conversationId: string) => PageTaskDeps) {
@@ -159,7 +159,22 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
           return found?.runId === runId && found.slot === slot && found.pageNumber === n ? found : undefined;
         };
         const previous = await snapshot(pageNumber - 1);
+        const lastPreviousUnit = previous?.units.at(-1);
+        const previousClosedUnitId = previous?.status === "committed" &&
+          previous.pageKey === pageKeyFor(slot, pageNumber - 1) &&
+          previous.openUnitAtPageEnd === null && lastPreviousUnit && !lastPreviousUnit.provisionalFamily &&
+          !lastPreviousUnit.stimulusOnly ? canonicalClosedUnitId(lastPreviousUnit.unitId) : undefined;
         const prior = priorAttempts > 0 ? await snapshot(pageNumber) : undefined;
+        // Read only the immediately preceding durable attempt for this same page,
+        // including the terminal failure when an explicit failed-page retry starts.
+        const previousAttempt = attempt > 1
+          ? await runtime.snapshot(PageAttemptDocFamily, attemptDocKey(pageDocKey(runId, pageKey), attempt - 1), context)
+          : undefined;
+        const feedback = previousAttempt?.runId === runId && previousAttempt.pageKey === pageKey &&
+          previousAttempt.slot === slot && previousAttempt.pageNumber === pageNumber &&
+          previousAttempt.attempt === attempt - 1 && previousAttempt.modelCalled && previousAttempt.status === "failed" &&
+          (previousAttempt.errorCode === "malformed_output" || previousAttempt.errorCode === "empty_model_result")
+          ? boundedValidationFeedback(previousAttempt.validation) : undefined;
         const priorCalls = task.state.checkpoint.modelCalls ?? (task.input.priorModelCalls ?? prior?.modelCalls ?? priorAttempts) + (attempt - priorAttempts - 1);
         let page = { ...initialPage(task.input, attempt), modelCalls: priorCalls } as PageDoc;
         let modelCalled = false;
@@ -305,6 +320,7 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
                 pageNumber,
                 ...(slot === "question" && previous?.status === "failed" ? { previousPageFailed: true } : {}),
                 previousOpenUnitId: previous?.status === "committed" ? previous.openUnitAtPageEnd : null,
+                ...(previousClosedUnitId ? { previousClosedUnitId } : {}),
                 previousSectionHeading: previous?.status === "committed" ? previous.sectionHeading : null,
                 ...(slot === "question" && previous?.status === "committed" && previous.sectionInstruction !== undefined
                   ? { previousSectionInstruction: previous.sectionInstruction } : {}),
@@ -315,6 +331,7 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
                   pixelHeight: bitmap.pixelHeight,
                 },
                 ...(task.input.failedPageRepair ? { failedPageRepair: { neighbors: contextImages } } : {}),
+                ...(feedback ? { validationFeedback: feedback } : {}),
                 signal,
                 timeoutMs: config.timeoutMs,
                 slowWarnMs: config.slowEndpointWarnMs,

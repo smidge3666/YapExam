@@ -16,10 +16,12 @@ import { type FormatInput, FormatterTask, clearOperation } from "./formatter-tas
 import type { Formatter } from "./formatter-caller.js";
 import { speechEvidence } from "./language-policy.js";
 import { VOICE_CONFIG as C, CancelledStart, VoiceFault, asVoiceFault } from "./voice-config.js";
+import { HandwritingFault, validateInk } from "./handwriting.js";
 
 export type VoicePeer = {
   identity: object;
   live(): boolean;
+  onDeparture?(cancel: () => void): () => void;
   send(...event: ["voice:transcript", V.VoiceTranscript] | ["voice:state", V.VoiceState]): void;
 };
 export type VoicePolicy = { digest: string; medium: string } & (
@@ -55,6 +57,7 @@ export type VoiceHost = {
   acquireCapture(peer: VoicePeer, eligible: () => boolean): () => void;
   acquireFormat(): () => void;
   format: Formatter;
+  recognizeHandwriting?(subjectId: string, pngBytes: ArrayBuffer, signal: AbortSignal): Promise<V.HandwritingReading>;
   notify(fault: VoiceFault, context: V.VoiceFaultContext): void;
   socket?: OpenSpeechSocket;
 };
@@ -78,6 +81,14 @@ const address = ({ subjectId, sessionId, runId, unitId }: V.AnswerAddress): V.An
 const hashPayload = (r: V.SendAnswer) => createHash("sha256").update(JSON.stringify([
   r.draftId, r.expectedRevision, r.reviewId, r.finalText, r.formatId, r.proceedWrong,
 ])).digest("hex");
+type Submission = V.AnswerAddress & { submissionId: string; expectedRevision: number };
+type ReceiptCell = { receipts: { submissionId: string; digest: string; revision: number }[] };
+function submissionReceipt(cell: ReceiptCell | undefined, req: Submission, digest: string): V.AnswerReceipt | undefined {
+  const row = cell?.receipts.find(r => r.submissionId === req.submissionId);
+  if (!row) return;
+  if (row.digest !== digest) throw new VoiceFault(E.ANSWER_CONFLICT);
+  return { unitId: req.unitId, revision: row.revision, answered: true };
+}
 const stale = () => new VoiceFault(E.ANSWER_STALE);
 const busy = () => new VoiceFault(E.ANSWER_BUSY);
 const interrupted = () => new VoiceFault(E.VOICE_INTERRUPTED);
@@ -96,6 +107,7 @@ export class AnswerService {
   #capture?: Capture;
   #last?: Capture;
   #format?: Formatting;
+  #recognition?: { request: V.HandwritingCancel; owner: object; controller: AbortController };
   #invalidating?: Promise<void>;
   #closing = false;
   #socketUnsafe = false;
@@ -110,8 +122,9 @@ export class AnswerService {
 
   get busy() { return !!(this.#invalidating || this.#capture || this.#format || this.#short.size); }
   get capturing() { return !!this.#capture; }
-  latchDeparture() { this.#closing = true; }
+  latchDeparture() { this.#closing = true; this.#recognition?.controller.abort(); }
   discardIdleDraft(addr?: V.AnswerAddress) {
+    if (!addr || (this.#recognition && same(this.#recognition.request, addr))) this.#recognition?.controller.abort();
     if (!addr || (this.#draft && same(this.#draft.addr, addr))) this.#draft = undefined;
     if (!addr || (this.#last && same(this.#last.addr, addr))) this.#last = undefined;
   }
@@ -345,35 +358,87 @@ export class AnswerService {
       textRequired(req.finalText);
       await this.#unit(req);
       const key = answerKey(req), digest = hashPayload(req);
-      const receipt = (cell: { receipts: { submissionId: string; digest: string; revision: number }[] } | undefined): V.AnswerReceipt | undefined => {
-        const row = cell?.receipts.find(r => r.submissionId === req.submissionId);
-        if (!row) return;
-        if (row.digest !== digest) throw new VoiceFault(E.ANSWER_CONFLICT);
-        return { unitId: req.unitId, revision: row.revision, answered: true };
-      };
-      const duplicate = receipt(await this.harness.snapshot(AnswerDoc, key, ctx));
+      const duplicate = submissionReceipt(await this.harness.snapshot(AnswerDoc, key, ctx), req, digest);
       this.#available(peer);
       if (duplicate) return duplicate;
-      if (this.#format || this.#capture) throw busy();
+      if (this.#format || this.#capture || this.#recognition) throw busy();
       const d = this.#draftFor(peer, req);
       const { assessment } = await this.#policy(d);
-      return this.harness.commit(async tx => {
-        const manifest = await tx.doc(AnalysisManifestDoc);
-        if (manifest.runId !== req.runId || manifest.removedUnitIds?.includes(req.unitId)) throw stale();
-        const cell = await tx.doc(AnswerDoc, key, { runId: req.runId, unitId: req.unitId });
-        const retry = receipt(cell);
-        if (retry) return retry;
-        if ((cell.current?.revision ?? 0) !== req.expectedRevision) throw new VoiceFault(E.ANSWER_CONFLICT);
+      return this.#commitAnswer(peer, req, digest, () => {
         if (this.#draftFor(peer, req) !== d) throw stale();
         this.#review(d, req.reviewId, req.finalText, assessment);
         if (req.formatId !== (d.normalized?.formatId ?? null) || (assessment.status === "wrong" && !req.proceedWrong)) throw new VoiceFault(E.ANSWER_REVIEW);
-        const revision = req.expectedRevision + 1;
-        cell.current = { runId: req.runId, unitId: req.unitId, revision, submissionId: req.submissionId,
-          rawTranscript: d.raw, segments: d.segments, normalizedText: d.normalized?.normalizedText ?? null, finalText: req.finalText,
-          formatId: req.formatId, language: { ...assessment, proceeded: assessment.status === "wrong" && req.proceedWrong }, answered: true, committedAt: Date.now() };
-        cell.receipts.push({ submissionId: req.submissionId, digest, revision });
-        return { unitId: req.unitId, revision, answered: true };
-      }, ctx);
+        return { rawTranscript: d.raw, segments: d.segments, normalizedText: d.normalized?.normalizedText ?? null, finalText: req.finalText,
+          formatId: req.formatId, language: { ...assessment, proceeded: assessment.status === "wrong" && req.proceedWrong } };
+      });
+    });
+  }
+
+  #commitAnswer(peer: VoicePeer, req: Submission, digest: string, content: () => Pick<V.StoredAnswer, "rawTranscript" | "segments" | "normalizedText" | "finalText" | "formatId" | "language" | "inputBasis">): Promise<V.AnswerReceipt> {
+    return this.harness.commit(async tx => {
+      const manifest = await tx.doc(AnalysisManifestDoc);
+      if (manifest.runId !== req.runId || manifest.removedUnitIds?.includes(req.unitId)) throw stale();
+      const cell = await tx.doc(AnswerDoc, answerKey(req), { runId: req.runId, unitId: req.unitId });
+      this.#available(peer);
+      const retry = submissionReceipt(cell, req, digest);
+      if (retry) return retry;
+      if ((cell.current?.revision ?? 0) !== req.expectedRevision) throw new VoiceFault(E.ANSWER_CONFLICT);
+      const revision = req.expectedRevision + 1;
+      cell.current = { ...content(), runId: req.runId, unitId: req.unitId, revision, submissionId: req.submissionId, answered: true, committedAt: Date.now() };
+      cell.receipts.push({ submissionId: req.submissionId, digest, revision });
+      return { unitId: req.unitId, revision, answered: true };
+    }, ctx);
+  }
+
+  recognizeHandwriting(peer: VoicePeer, req: V.HandwritingRecognize): Promise<V.HandwritingReading> {
+    this.#available(peer);
+    validateInk(req.pngBytes);
+    if (this.busy || this.deps.visionBusy()) throw busy();
+    if (!this.host.recognizeHandwriting) throw new HandwritingFault("Configure an available Vision model that accepts images.");
+    const job = { request: { ...address(req), requestId: req.requestId }, owner: peer.identity, controller: new AbortController() };
+    this.#recognition = job;
+    const signal = job.controller.signal;
+    const unsubscribe = peer.onDeparture?.(() => job.controller.abort());
+    return this.#read(peer, async () => {
+      try {
+        await this.#unit(req);
+        this.#available(peer);
+        signal.throwIfAborted();
+        const result = await this.host.recognizeHandwriting!(req.subjectId, req.pngBytes, signal);
+        signal.throwIfAborted();
+        await this.#unit(req);
+        this.#available(peer);
+        signal.throwIfAborted();
+        return result;
+      } catch (error) {
+        if (signal.aborted) throw new CancelledStart();
+        throw error;
+      }
+    }).finally(() => {
+      unsubscribe?.();
+      if (this.#recognition === job) this.#recognition = undefined;
+    });
+  }
+  cancelHandwriting(peer: VoicePeer, req: V.HandwritingCancel) {
+    const job = this.#recognition;
+    if (job?.owner === peer.identity && same(job.request, req) && job.request.requestId === req.requestId) job.controller.abort();
+  }
+  saveHandwriting(peer: VoicePeer, req: V.HandwritingSave): Promise<V.AnswerReceipt> {
+    return this.#read(peer, async () => {
+      textRequired(req.text);
+      await this.#unit(req);
+      const digest = createHash("sha256").update(JSON.stringify(["handwriting", req.expectedRevision, req.text])).digest("hex");
+      const duplicate = submissionReceipt(await this.harness.snapshot(AnswerDoc, answerKey(req), ctx), req, digest);
+      this.#available(peer);
+      if (duplicate) return duplicate;
+      if (this.#format || this.#capture || this.#recognition || this.deps.visionBusy()) throw busy();
+      const policy = await this.host.policy(req.subjectId);
+      return this.#commitAnswer(peer, req, digest, () => {
+        if (this.#format || this.#capture || this.#recognition || this.deps.visionBusy()) throw busy();
+        return { inputBasis: "handwriting", rawTranscript: "", segments: [], normalizedText: null, finalText: req.text, formatId: null,
+          language: { status: "unassessed", basis: "typed_only", policyDigest: policy.digest, medium: policy.medium,
+            totalWords: 0, taggedWords: 0, exemptWords: 0, foreignWords: 0, proceeded: false } };
+      });
     });
   }
 
@@ -465,6 +530,7 @@ export class AnswerService {
   /** Disable new work immediately; close socket first, then abort/drain format and commits. */
   invalidate(closing = false): Promise<void> {
     this.#closing ||= closing;
+    this.#recognition?.controller.abort();
     if (this.#invalidating) return this.#invalidating;
     const c = this.#capture, f = this.#format;
     if (c) c.cancelled = true; // stop capture lease synchronously before touching transport

@@ -29,6 +29,46 @@ import { readStored, STORAGE_KEYS, writeStored } from "./storage.js";
 
 export type AppLanguage = "en" | "ms";
 
+export const DEBUG_STRINGS = {
+  en: {
+    title: "Debug", marking: "Show marking-scheme debug", speed: "Animation speed",
+    normal: " (normal)", suppress: "Suppress toast notifications", suppressHint: "Hides pop-ups only, including toast-only warnings.",
+    metrics: "Show PDF rendering metrics", reset: "Reset debug settings", metricsLabel: "PDF viewer metrics",
+  },
+  ms: {
+    title: "Nyahpepijat", marking: "Papar nyahpepijat skema pemarkahan", speed: "Kelajuan animasi",
+    normal: " (biasa)", suppress: "Senyapkan pemberitahuan timbul", suppressHint: "Sembunyikan pop timbul sahaja, termasuk amaran pop timbul.",
+    metrics: "Papar metrik pemaparan PDF", reset: "Tetapkan semula tetapan nyahpepijat", metricsLabel: "Metrik pemapar PDF",
+  },
+} as const;
+
+export const PRACTICE_STRINGS = {
+  en: {
+    nav: "PRACTICE", title: "Practice", description: "Review saved questions at your own pace.", subject: "Subject", allSubjects: "All subjects", archived: "Archived", search: "Search questions", filter: "Filter questions",
+    filters: { all: "All", wrong: "Wrong", unpractised: "Unpractised" }, statuses: { unpractised: "Unpractised", correct: "Correct", "needs-practice": "Needs practice" },
+    loading: "Loading saved questions…", empty: "No matching saved questions. Bookmark a question in a session to save it here.", choose: "Choose a saved question to review.", review: "Review question", figure: "Source image", scheme: "Marking scheme", noScheme: "No resolved marking scheme. You can still self-check.", marks: "marks",
+    groups: { joint: "Joint marks", alternatives: "Alternatives", capped: "Shared cap", unresolved: "Unresolved marks" },
+    previous: "Previous", next: "Next", shuffle: "Shuffle", answer: "Your practice answer", saveDraft: "Save draft", reveal: "Reveal scheme", hide: "Hide scheme", grade: "Grade", grading: "Grading…", known: "Known", again: "Try again", recent: "Latest review", attempts: "Attempts", best: "Best score", original: "Original exam grade",
+    captured: "Captured context", reviewedContext: "Manually reviewed context", selfReviewOnly: "Self-review only:", openOriginal: "Open original", sourceMissing: "The original paper is no longer available.", missing: "Saved question not found.", failed: "Practice operation failed.", remove: "Remove saved question", removeWarning: "Permanently remove this saved question and its practice results?", cancel: "Cancel",
+    bookmark: "Save to Practice", saved: "Saved in Practice", update: "Update saved card", keepVersion: "Keep existing version", resetWarning: "Changing the question or scheme may reset the card's current review results.", oldVersion: "Saved version", newVersion: "New version", notReady: "Wait for settled question context before saving.", subjectDelete: "Delete subject?", keepCards: "Keep in Practice", deleteCards: "Delete practice cards too", subjectDeleteBody: "This subject has saved questions. Keep an independent archived copy in Practice or delete its cards too.", conflict: "Confirm whether this is the same saved question.",
+    context: "Review context", contextBody: "Select all required source regions, including shared stimuli, and confirm they are complete.", contextSave: "Confirm and save", region: "Region", addRegion: "Add region", removeRegion: "Remove region", moveUp: "Move up", moveDown: "Move down", noRegions: "Select a rectangular region on the question paper.",
+    record: "Record answer", stopRecording: "Stop recording", normalize: "Format answer", recording: "Recording…", distinct: "Save as distinct question", formatting: "Formatting…", noPolicy: "A compatible live subject and schema are required for automatic grading.",
+    chooseMatch: "Choose a matching saved card", previewRegions: "Preview selected regions", contextFailed: "Could not preview these regions. Choose smaller, valid areas from the original question paper."
+  },
+  ms: {
+    nav: "LATIHAN", title: "Latihan", description: "Ulang kaji soalan yang disimpan mengikut keselesaan anda.", subject: "Subjek", allSubjects: "Semua subjek", archived: "Diarkib", search: "Cari soalan", filter: "Tapis soalan",
+    filters: { all: "Semua", wrong: "Salah", unpractised: "Belum dilatih" }, statuses: { unpractised: "Belum dilatih", correct: "Betul", "needs-practice": "Perlu latihan" },
+    loading: "Memuatkan soalan…", empty: "Tiada soalan sepadan. Simpan soalan daripada sesi untuk latihan di sini.", choose: "Pilih soalan untuk ulang kaji.", review: "Ulang kaji soalan", figure: "Imej sumber", scheme: "Skema pemarkahan", noScheme: "Tiada skema pemarkahan yang sah. Anda masih boleh menyemak sendiri.", marks: "markah",
+    groups: { joint: "Markah bersama", alternatives: "Pilihan", capped: "Had bersama", unresolved: "Markah belum diselesaikan" },
+    previous: "Sebelumnya", next: "Seterusnya", shuffle: "Rawak", answer: "Jawapan latihan anda", saveDraft: "Simpan draf", reveal: "Papar skema", hide: "Sembunyi skema", grade: "Markah", grading: "Memarkah…", known: "Tahu", again: "Cuba lagi", recent: "Ulasan terkini", attempts: "Percubaan", best: "Markah terbaik", original: "Markah peperiksaan asal",
+    captured: "Konteks disalin", reviewedContext: "Konteks disemak secara manual", selfReviewOnly: "Semakan sendiri sahaja:", openOriginal: "Buka asal", sourceMissing: "Kertas asal tidak lagi tersedia.", missing: "Soalan disimpan tidak dijumpai.", failed: "Operasi latihan gagal.", remove: "Buang soalan disimpan", removeWarning: "Buang soalan ini dan semua keputusan latihannya secara kekal?", cancel: "Batal",
+    bookmark: "Simpan ke Latihan", saved: "Disimpan dalam Latihan", update: "Kemas kini kad", keepVersion: "Kekalkan versi sedia ada", resetWarning: "Perubahan soalan atau skema mungkin menetapkan semula keputusan latihan semasa.", oldVersion: "Versi disimpan", newVersion: "Versi baharu", notReady: "Tunggu konteks soalan lengkap sebelum menyimpan.", subjectDelete: "Padam subjek?", keepCards: "Kekalkan dalam Latihan", deleteCards: "Padam kad latihan juga", subjectDeleteBody: "Subjek ini mempunyai soalan disimpan. Kekalkan salinan arkib bebas dalam Latihan atau padam kadnya juga.", conflict: "Sahkan sama ada ini soalan disimpan yang sama.",
+    context: "Semak konteks", contextBody: "Pilih semua kawasan sumber yang diperlukan, termasuk rangsangan bersama, dan sahkan ia lengkap.", contextSave: "Sahkan dan simpan", region: "Kawasan", addRegion: "Tambah kawasan", removeRegion: "Buang kawasan", moveUp: "Ke atas", moveDown: "Ke bawah", noRegions: "Pilih kawasan segi empat pada kertas soalan.",
+    record: "Rakam jawapan", stopRecording: "Hentikan rakaman", normalize: "Format jawapan", recording: "Merakam…", distinct: "Simpan sebagai soalan berasingan", formatting: "Memformat…", noPolicy: "Subjek aktif dan skema yang serasi diperlukan untuk pemarkahan automatik.",
+    chooseMatch: "Pilih kad simpanan yang sepadan", previewRegions: "Pratonton kawasan dipilih", contextFailed: "Kawasan tidak dapat dipratonton. Pilih kawasan yang lebih kecil dan sah daripada kertas soalan asal."
+  }
+} as const;
+
 export const APP_LANGUAGES: readonly AppLanguage[] = ["en", "ms"];
 export const APP_LANGUAGE_FALLBACK: AppLanguage = "en";
 
@@ -593,6 +633,26 @@ const VOICE_MS: typeof VOICE_EN = {
   },
 };
 export const VOICE_STRINGS: Readonly<Record<AppLanguage, typeof VOICE_EN>> = { en: VOICE_EN, ms: VOICE_MS };
+
+const HANDWRITING_EN = {
+  writeMode: "Write Mode", grade: "Grade", saveOnly: "Save without grading", reading: "Reading handwriting…",
+  saving: "Saving answer…", grading: "Grading…", cancel: "Cancel", whatRead: "What we read",
+  correct: "Correct & regrade", confirmGrade: "Confirm & grade", rewrite: "Rewrite", inkPreview: "Your handwriting",
+  uncertain: "The reading is uncertain. Correct the text before continuing.", visualOnly: "This drawing cannot be graded as text.",
+  failed: "Could not read or save handwriting. Your ink is retained.", savedNotGraded: "Answer saved; not graded",
+  discard: "Discard unsaved handwriting for this paper?", discardConfirm: "Discard handwriting",
+};
+export const HANDWRITING_STRINGS: Readonly<Record<AppLanguage, typeof HANDWRITING_EN>> = {
+  en: HANDWRITING_EN,
+  ms: {
+    writeMode: "Mod tulisan", grade: "Markah", saveOnly: "Simpan tanpa pemarkahan", reading: "Membaca tulisan tangan…",
+    saving: "Menyimpan jawapan…", grading: "Memarkah…", cancel: "Batal", whatRead: "Teks yang dibaca",
+    correct: "Betulkan & markah semula", confirmGrade: "Sahkan & markah", rewrite: "Tulis semula", inkPreview: "Tulisan tangan anda",
+    uncertain: "Bacaan tidak pasti. Betulkan teks sebelum meneruskan.", visualOnly: "Lukisan ini tidak boleh dinilai sebagai teks.",
+    failed: "Tulisan tangan tidak dapat dibaca atau disimpan. Dakwat anda dikekalkan.", savedNotGraded: "Jawapan disimpan; belum dimarkah",
+    discard: "Buang tulisan tangan yang belum disimpan untuk kertas ini?", discardConfirm: "Buang tulisan tangan",
+  },
+};
 
 const GRADING_EN = {
   panel: "Saved answers", start: "Grade saved answers", resume: "Continue grading", stop: "Stop", retry: "Retry",

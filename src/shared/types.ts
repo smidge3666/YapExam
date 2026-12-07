@@ -446,9 +446,9 @@ export interface SchemaRef {
   readonly source: "bundled" | "user";
 }
 
-/** Active Markdown prompt for one of the fixed worker roles. */
+/** Active Markdown prompt; handwriting shares the Vision route, not a new model role. */
 export interface AgentPromptRef {
-  readonly id: Role;
+  readonly id: Role | "handwriting";
   readonly fileName: string;
   readonly displayName: string;
   readonly source: "bundled" | "user";

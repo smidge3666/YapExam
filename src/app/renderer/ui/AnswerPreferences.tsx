@@ -18,7 +18,7 @@ export const AnswerPreferencesContext = createContext<ReturnType<typeof useAnswe
 
 export function AnswerPreferenceControls() {
   const t = VOICE_STRINGS[currentAppLanguage()];
-  const { shortcut, debugMode, bind, showDebug } = useContext(AnswerPreferencesContext);
+  const { shortcut, bind } = useContext(AnswerPreferencesContext);
   const [listening, setListening] = useState(false);
   const [feedback, setFeedback] = useState<"reserved" | "unsupported" | "bound" | null>(null);
   const modifier = useRef<HoldShortcut | null>(null);
@@ -57,9 +57,5 @@ export function AnswerPreferenceControls() {
       <div role="status">{feedback === "reserved" ? t.shortcutReserved : feedback === "unsupported" ? t.shortcutUnsupported :
         feedback === "bound" ? t.shortcutBound(label) : null}</div>
     </div>
-    <label className="field">
-      <span><input type="checkbox" checked={debugMode} onChange={event => showDebug(event.target.checked)} /> {t.debugMode}</span>
-      <span className="field-note">{t.debugHelp}</span>
-    </label>
   </div>;
 }

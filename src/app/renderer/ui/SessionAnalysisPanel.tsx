@@ -39,6 +39,8 @@ export interface SessionAnalysisPanelProps {
   readonly onError: (message: string) => void;
   /** Re-read the session summary after a slot or range change. */
   readonly onSessionChanged: () => Promise<void>;
+  /** Paper-local unsaved ink must be confirmed before invalidating a run. */
+  readonly beforeInvalidate?: (after: () => void) => void;
 }
 
 /** The two range drafts, kept as text because that is what the user types. */
@@ -165,6 +167,11 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
     finally { setSavingRange(false); }
   }, [session.subjectId, session.id, draft, props, analysis]);
 
+  const requestSaveRanges = () => {
+    if (props.beforeInvalidate) props.beforeInvalidate(() => void saveRanges());
+    else void saveRanges();
+  };
+
   const cancelScope = () => {
     if (savingRange) return;
     setDraft({ question: specToDraft(ranges.question), scheme: specToDraft(ranges.scheme) });
@@ -208,6 +215,12 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
     if (!result.ok) props.onError(result.error.message);
     await analysis.refresh();
   }, [session.subjectId, session.id, questionRange, schemeRange, disabledReason, estimate, analysis, props]);
+
+  const requestStart = (fresh = false) => {
+    setConfirming(null);
+    if (fresh && props.beforeInvalidate) props.beforeInvalidate(() => void start(true));
+    else void start(fresh);
+  };
 
   const stop = useCallback(async () => {
     if (retryLock.current) setStoppingRetry(true);
@@ -392,7 +405,7 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
         </fieldset>
         <div className="modal-actions">
           <button type="button" className="secondary-button" onClick={cancelScope} disabled={savingRange}>{t["session.pages.cancel"]}</button>
-          <button type="button" className="primary-button" onClick={() => void saveRanges()} disabled={savingRange || running || !scopeDirty}>{t["session.pages.save"]}</button>
+          <button type="button" className="primary-button" onClick={requestSaveRanges} disabled={savingRange || running || !scopeDirty}>{t["session.pages.save"]}</button>
         </div>
       </div>
     </div>}
@@ -406,7 +419,7 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
         notNowLabel={t["analysis.confirm.notNow"]}
         startLabel={t["analysis.start"]}
         onNotNow={() => setConfirming(null)}
-        onStart={() => void start(hasRun)}
+        onStart={() => requestStart(hasRun)}
       />
     ) : null}
   </>;

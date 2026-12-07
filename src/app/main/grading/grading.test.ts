@@ -29,6 +29,7 @@ import { parseSchemaText } from "../analysis/schema-parser.js";
 import { editSchemaBody, editSchemaField, inspectSchemaDraft } from "../../renderer/ui/schema-draft.js";
 import { writeSchema } from "../schema-service.js";
 import { createGrader, prepareGrade, validateGrade, type GradeInput } from "./grader.js";
+import { addSink } from "../logger.js";
 import type { RoleRoutingTable } from "@shared/types.js";
 import { callPlanResponses } from "../chatgpt-plan-transport.js";
 
@@ -75,6 +76,37 @@ describe("5a rubric validation", () => {
     expect(grade([1,1,0, 1,1,0, 0,2,0, 2])).toMatchObject({ finalMarks: 8, schemeMaxMarks: null });
     for (const invalid of [[1,1,1,0,0,0,0,0,0,0], [0,0,0,0,0,0,1,1,0,0], [0,0,0,0,0,0,0,0,0,1]])
       expect(() => grade(invalid)).toThrow(E.GRADE_RESPONSE);
+  });
+  it("enforces a count-only pool without inventing a maximum or counting unrelated rows", () => {
+    const g = { id: "range", scope: "parent", kind: "capped" as const, marks: null,
+      instruction: "Mana-mana dua daripada F3 – F5", rows: [3,4,5].map(n => ({ id: "F"+n, text: "Row "+n, marks: 1 })) };
+    const u = unit({ criteria: [{ id: "P", text: "Other", marks: 1 }], schemeMaxMarks: null, markGroups: [g] });
+    const p = prepareGrade(u, answer(), schema);
+    expect(validateGrade(p, reply(p, [], [1,1,0,1]))).toMatchObject({ finalMarks: 3, schemeMaxMarks: null });
+    expect(() => validateGrade(p, reply(p, [], [0,1,1,1]))).toThrow(E.GRADE_RESPONSE);
+    for (const instruction of ["Any two of F2-F4", "Any two of G3-F5", "Any two of F3-F5 unless ...", null])
+      expect(() => prepareGrade({ ...u, markGroups: [{ ...g, instruction }] }, answer(), schema)).toThrow(E.GRADE_GROUP);
+  });
+  it("admits an equivalent unit/group any-one instruction without stacking alternatives", () => {
+    const instruction = "(mana-mana satu)\n(any one)";
+    const g = { id: "choice", scope: "parent", marks: 1, kind: "alternatives" as const, instruction,
+      rows: ["x", "y"].map(id => ({ id, text: id, marks: null })) };
+    const u = unit({ scoringRule: "any_k_of_n", selectionInstruction: instruction, criteria: [], markGroups: [g] });
+    const p = prepareGrade(u, answer("x and y"), schema);
+    expect(validateGrade(p, reply(p, [], [1,0])).finalMarks).toBe(1);
+    expect(() => validateGrade(p, reply(p, [], [1,1]))).toThrow(E.GRADE_RESPONSE);
+    for (const invalid of [{ ...u, selectionInstruction: "(any one)\nany two" }, { ...u, criteria: unit().criteria }])
+      expect(() => prepareGrade(invalid, answer(), schema)).toThrow(E.GRADE_GROUP);
+  });
+  it("accepts a printed translation once without mistaking it for a hit on another language's anchor", () => {
+    const translation = "Hotter (or higher temperature)";
+    const row = { id: "x", marks: 1, text: "<b>Lebih panas</b>\n" + translation, translation };
+    const p = prepareGrade(unit({ criteria: [row] }), answer("Higher temperature."), schema);
+    expect(validateGrade(p, reply(p, [null], [1])).finalMarks).toBe(1);
+    expect(() => validateGrade(p, reply(p, ["Higher temperature"], [1]))).toThrow(E.GRADE_RESPONSE);
+    const legacy = prepareGrade(unit({ criteria: [{ ...row, translation: undefined }] }), answer("Higher temperature."), schema);
+    expect(() => validateGrade(legacy, reply(legacy, [null], [1]))).toThrow(E.GRADE_RESPONSE);
+    expect(() => prepareGrade(unit({ criteria: [{ ...row, translation: "Warm" }] }), answer(), schema)).toThrow(E.GRADE_RUBRIC);
   });
   it("preserves uncapped and nullable printed awards, using final text only", () => {
     for (const cap of [1, null]) {
@@ -188,6 +220,26 @@ describe("5a rubric validation", () => {
       ...[-1, Infinity, 2].map(points => ({ ...good, criteria: [{ ...good.criteria[0], points }, good.criteria[1]] }))])
       expect(() => validateGrade(p, r)).toThrow(E.GRADE_RESPONSE);
   });
+  it("distinguishes strict response checks without leaking rejected text or changing the public code", () => {
+    const p = prepareGrade(unit(), answer(), schema);
+    const good = reply(p, ["LIGHT   ENERGY", "chlorophyll"]);
+    const invalid = [
+      ["response_shape", { ...good, PRIVATE_REJECTED_KEY: "PRIVATE_REJECTED_VALUE" }],
+      ["criterion_evidence", { ...good, criteria: [{ ...good.criteria[0], evidence: "PRIVATE_REJECTED_VALUE" }, good.criteria[1]] }],
+      ["keyword_count", { ...good, criteria: [{ ...good.criteria[0], keywords: [] }, good.criteria[1]] }],
+      ["keyword_span", { ...good, criteria: [{ ...good.criteria[0], keywords: [{ id: "1", span: "LIGHT   ENERG" }] }, good.criteria[1]] }],
+      ["keyword_match", { ...good, criteria: [{ ...good.criteria[0], keywords: [{ id: "1", span: "chlorophyll" }] }, good.criteria[1]] }],
+      ["criterion_option", { ...good, criteria: [{ ...good.criteria[0], evidence: "chlorophyll" }, good.criteria[1]] }],
+      ["awarded_marks", { ...good, awardedMarks: 1 }],
+    ] as const;
+    for (const [validationCheck, value] of invalid) {
+      let caught: unknown;
+      try { validateGrade(p, value); } catch (error) { caught = error; }
+      expect(caught).toMatchObject({ code: E.GRADE_RESPONSE, message: E.GRADE_RESPONSE, validationCheck });
+      expect(JSON.stringify(caught)).not.toContain("PRIVATE_REJECTED");
+    }
+    expect(validateGrade(p, good).finalMarks).toBe(1);
+  });
 });
 
 const cleanup: (() => Promise<void>)[] = [];
@@ -254,8 +306,16 @@ describe("ChatGPT plan grading through Responses", () => {
     complete = false;
     await expect(invoke()).rejects.toMatchObject({ code: E.GRADE_RESPONSE });
     complete = true;
-    raw = "{}";
-    await expect(invoke()).rejects.toMatchObject({ code: E.GRADE_RESPONSE });
+    raw = '{"PRIVATE_REJECTED_KEY":"PRIVATE_REJECTED_VALUE"}';
+    const logs: string[] = [];
+    const detach = addSink({ write: line => { logs.push(line); } });
+    try {
+      await expect(invoke()).rejects.toMatchObject({ code: E.GRADE_RESPONSE, validationCheck: "response_shape" });
+    } finally { detach(); }
+    const diagnostics = logs.map(line => JSON.parse(line)).filter(row => row.scope === "grading.validation");
+    expect(diagnostics).toHaveLength(1);
+    expect(diagnostics[0].context).toEqual({ code: E.GRADE_RESPONSE, validationCheck: "response_shape" });
+    expect(JSON.stringify(diagnostics)).not.toMatch(/PRIVATE_REJECTED|chlorophyll|LIGHT/);
     const u = unit({ questionText: 'Explain <figure id="f1"/>', fragments: [{ pageKey: "question:1", box: [0, 0, 1, 1] }] });
     const bytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1cAAAAASUVORK5CYII=", "base64");
     await expect(invoke({ ...input, unit: u, diagrams: [{ figureId: "f1", pageKey: "question:1", bytes, mimeType: "image/png" }] })).rejects.toMatchObject({ code: E.GRADE_IMAGE });
@@ -494,6 +554,21 @@ async function durableSetup(diagram = false) {
   return { ...f, ...seeded, notify, grading, service: () => service, reopen, make };
 }
 describe("5b pinned SQLite grading lifecycle", () => {
+  it("starts only the requested answer revision and does not implicitly retry failed grading", async () => {
+    const f = await durableSetup();
+    await expect(f.grading().startUnit(ids.runId, "1(a)", 2)).rejects.toMatchObject({ code: E.GRADE_STALE });
+    expect(f.requests).toHaveLength(0);
+    const state = await f.grading().startUnit(ids.runId, "1(a)", 1);
+    expect(state.rows.map(r => [r.unitId, r.state])).toEqual([["1(a)", "committed"], ["1(b)", "ungraded"]]);
+    expect(f.requests).toHaveLength(1);
+    await f.grading().startUnit(ids.runId, "1(a)", 1);
+    expect(f.requests).toHaveLength(1);
+    f.setRaw("malformed");
+    await f.grading().startUnit(ids.runId, "1(b)", 1);
+    expect(f.requests).toHaveLength(2);
+    await f.grading().startUnit(ids.runId, "1(b)", 1);
+    expect(f.requests).toHaveLength(2);
+  });
   it("removes a question from grading and answer reads without deleting saved evidence or unrelated grades", async () => {
     const f = await durableSetup();
     const before = await f.grading().start(ids.runId);

@@ -10,9 +10,11 @@ import { labelHoldShortcut, matchesHoldShortcut, releasesHold, type HeldKey } fr
 import { AnswerPreferencesContext } from "./AnswerPreferences.js";
 import { MarkingSchemeDebug } from "./MarkingSchemeDebug.js";
 import { allocationLine, reviewCode, savedScore } from "./mark-display.js";
+import type { HandwritingController } from "./handwriting.js";
+import { HANDWRITING_STRINGS } from "../i18n.js";
 import "./answer-composer.css";
 
-export type PanelHandle = { requestDiscard(after: () => void): void };
+export type PanelHandle = { requestDiscard(after: () => void): void; cancelReading(): void; savingInk(): boolean };
 type Action = "re-record" | "retry";
 type Retry = { operation: "answer:normalize" | "answer:send"; id: string; run(): void };
 export type AnswerActions = {
@@ -122,12 +124,30 @@ export function useGrading(address: AnswerRun | null) {
       }
     } finally { if (visit.current === target) setTick(n => n + 1); }
   };
+  const runUnit = async (unitId: string, expectedAnswerRevision: number): Promise<string | null> => {
+    const target = visit.current;
+    if (!target || target.address !== address || target.pending || view?.state.running) return E.GRADE_BUSY;
+    target.pending = true; target.started = true; target.stopping = false;
+    setFailure(null); setTick(n => n + 1);
+    try {
+      const result = await window.harness["grading:startUnit"]({ ...target.address, unitId, expectedAnswerRevision });
+      if (!result.ok) return result.error.code;
+      const row = result.value.rows.find(row => row.unitId === unitId && row.revision === expectedAnswerRevision);
+      return row?.state === "committed" && row.grade ? null : row?.code ?? E.GRADE_RESPONSE;
+    } catch { return E.GRADE_RESPONSE; }
+    finally {
+      if (visit.current === target) {
+        target.pending = false; target.stopping = false;
+        setTick(n => n + 1);
+      }
+    }
+  };
   const current = visit.current?.address === address ? visit.current : null;
   const state = view?.address === address ? view.state : null;
   return { enabled: !!address, state,
     error: failure?.address === address ? failure.code : readFailure?.address === address ? readFailure.code : null,
     running: !!current?.pending || !!state?.running, stopping: !!current?.stopping,
-    started: !!current?.started, refresh, run, stop };
+    started: !!current?.started, refresh, run, runUnit, stop };
 }
 export type GradingView = ReturnType<typeof useGrading>;
 
@@ -198,9 +218,24 @@ export function GradeReview({ row, revision, language }: { row: GradeRow | undef
   </div>;
 }
 
-export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize, policyKey, close, ref, grading, onBusyChange, onSavedChange }: {
+type InkAttempt = { requestId: string; inkRevision: number | null; expectedRevision: number; grade: boolean; phase: "reading" | "review" | "saving" | "grading" };
+type InkReview = { text: string; reason?: string; visualOnly?: boolean; preview?: string };
+
+// Electron's existing CSP admits data images, not blob images. Keep the preview
+// in renderer memory only, and encode in chunks to avoid argument-count limits.
+export function inkPreviewUrl(bytes: ArrayBuffer): string {
+  const data = new Uint8Array(bytes);
+  let encoded = "data:image/png;base64,";
+  for (let offset = 0; offset < data.length; offset += 0x6000) {
+    encoded += btoa(String.fromCharCode(...data.subarray(offset, offset + 0x6000)));
+  }
+  return encoded;
+}
+
+export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize, policyKey, close, ref, grading, handwriting, onBusyChange, onSavedChange }: {
   address: AnswerAddress; unit: GradableUnit; hasFormatter: boolean; visionBlocksNormalize: boolean;
   policyKey: string; close(): void; ref?: Ref<PanelHandle>; grading: GradingView; onBusyChange?: (busy: boolean) => void;
+  handwriting?: HandwritingController;
   onSavedChange?: (address: AnswerAddress, saved: { revision: number; text: string } | null) => void;
 }) {
   const t = VOICE_STRINGS[currentAppLanguage()];
@@ -208,7 +243,29 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   const shortcutLabel = labelHoldShortcut(shortcut, t.shortcutKeys);
   const api = window.harness;
   const [capture, setCapture] = useState<CaptureView>({ phase: "idle", final: "", interim: "" });
-  const [saved, setSaved] = useState<{ revision: number; text: string } | null>(null);
+  const [saved, setSaved] = useState<{ revision: number; text: string; inputBasis?: "handwriting" } | null>(null);
+  const h = HANDWRITING_STRINGS[currentAppLanguage()];
+  const inkAttempt = useRef<InkAttempt | null>(null);
+  const [inkPhase, setInkPhase] = useState<InkAttempt["phase"] | null>(null);
+  const [inkReview, setInkReview] = useState<InkReview | null>(null);
+  const [inkError, setInkError] = useState<string | null>(null);
+  const cancelReading = useCallback(() => {
+    const attempt = inkAttempt.current;
+    if (!attempt || (attempt.phase !== "reading" && attempt.phase !== "review")) return;
+    inkAttempt.current = null;
+    if (attempt.phase === "reading") void api["handwriting:cancel"]({ ...address, requestId: attempt.requestId }).catch(() => {});
+    setInkReview(null); setInkPhase(null);
+  }, [api, address]);
+  const inkRevision = handwriting?.revision(address.unitId);
+  useLayoutEffect(() => {
+    const attempt = inkAttempt.current;
+    if (attempt && attempt.inkRevision !== null && attempt.inkRevision !== inkRevision) cancelReading();
+  }, [inkRevision, cancelReading]);
+  useLayoutEffect(() => () => {
+    const attempt = inkAttempt.current;
+    inkAttempt.current = null;
+    if (attempt?.phase === "reading") void api["handwriting:cancel"]({ ...address, requestId: attempt.requestId }).catch(() => {});
+  }, [api, address]);
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const [loaded, setLoaded] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -231,7 +288,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     void api["answer:get"](address).then(result => {
       if (!live.current || !result.ok) return;
       const answer = result.value.answer;
-      setSaved(answer ? { revision: answer.revision, text: answer.finalText } : null);
+      setSaved(answer ? { revision: answer.revision, text: answer.finalText, inputBasis: answer.inputBasis } : null);
       setLoaded(true);
     });
   }, [api, address]);
@@ -287,13 +344,14 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   // Only actual unsent wording or an active capture needs discard confirmation.
   const hasText = !!draft?.text.trim();
   const requestDiscard = useCallback((after: () => void) => {
-    if (lock.current || discard) return;
+    if (lock.current || discard || inkAttempt.current?.phase === "saving") return;
+    cancelReading();
     if (!hasText && capture.phase === "idle") after();
     else setDiscard({ after });
-  }, [hasText, capture.phase, discard]);
-  useImperativeHandle(ref, () => ({ requestDiscard }));
+  }, [hasText, capture.phase, discard, cancelReading]);
+  useImperativeHandle(ref, () => ({ requestDiscard, cancelReading, savingInk: () => inkAttempt.current?.phase === "saving" }));
   const startHold = useCallback((input: HeldKey | null) => {
-    if (!loaded || lock.current || discard || capturePhase.current !== "idle" || hold.current !== null) return false;
+    if (!loaded || lock.current || inkAttempt.current || discard || capturePhase.current !== "idle" || hold.current !== null) return false;
     if (hasText) {
       // Confirm first, then require a fresh explicit mic click or keyboard hold.
       requestDiscard(() => { setDraft(null); setRetry(undefined); revealMic(); });
@@ -347,7 +405,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   // and compares a fresh schema/medium before Normalize or Send. A changed assessment needs a new click.
   const run = async (kind: "normalize" | "send", previous?: { draft: ReviewedDraft; requestId?: string; send?: SendAnswer }) => {
     const candidate = previous?.draft ?? draft;
-    if (!loaded || discard || !candidate?.text.trim() || lock.current || capture.phase !== "idle" ||
+    if (!loaded || discard || !candidate?.text.trim() || lock.current || inkAttempt.current || capture.phase !== "idle" ||
         kind === "normalize" && (!hasFormatter || visionBlocksNormalize)) return;
     lock.current = true;
     setOperation(kind);
@@ -382,7 +440,56 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     } finally { lock.current = false; if (live.current) setOperation(null); }
   };
 
-  const busy = capture.phase !== "idle" || operation !== null || discard !== null;
+  const inkCurrent = (attempt: InkAttempt) => live.current && inkAttempt.current === attempt &&
+    (attempt.inkRevision === null || handwriting?.revision(address.unitId) === attempt.inkRevision);
+  const finishInk = (attempt: InkAttempt) => {
+    if (inkAttempt.current !== attempt) return;
+    inkAttempt.current = null; setInkPhase(null); setInkReview(null);
+  };
+  const saveInk = async (attempt: InkAttempt, text: string) => {
+    if (!inkCurrent(attempt) || !text.trim()) return;
+    attempt.phase = "saving"; setInkPhase("saving"); setInkReview(null);
+    try {
+      const result = await api["handwriting:save"]({ ...address, submissionId: crypto.randomUUID(), expectedRevision: attempt.expectedRevision, text });
+      if (!live.current || inkAttempt.current !== attempt) return;
+      if (!result.ok) {
+        setInkError(result.error.message); if (result.error.code === E.ANSWER_CONFLICT) { load(); grading.refresh(); }
+        return;
+      }
+      setSaved({ revision: result.value.revision, text, inputBasis: "handwriting" });
+      if (attempt.inkRevision !== null) handwriting?.clear(address.unitId, attempt.inkRevision);
+      grading.refresh();
+      if (attempt.grade) {
+        attempt.phase = "grading"; setInkPhase("grading");
+        const code = await grading.runUnit(address.unitId, result.value.revision);
+        if (live.current && inkAttempt.current === attempt && code) setInkError(`${h.savedNotGraded}: ${gradeFault(code, GRADING_STRINGS[currentAppLanguage()])}`);
+      }
+    } catch { if (live.current && inkAttempt.current === attempt) setInkError(attempt.phase === "grading" ? h.savedNotGraded : h.failed); }
+    finally { finishInk(attempt); }
+  };
+  const readInk = async (grade: boolean) => {
+    if (!handwriting?.hasInk(address.unitId) || !loaded || lock.current || inkAttempt.current || discard || capture.phase !== "idle" || (grade && (!grading.enabled || grading.running))) return;
+    const attempt: InkAttempt = { requestId: crypto.randomUUID(), inkRevision: handwriting.revision(address.unitId), expectedRevision: saved?.revision ?? 0, grade, phase: "reading" };
+    inkAttempt.current = attempt; setInkPhase("reading"); setInkError(null);
+    try {
+      const pngBytes = await handwriting.exportPng(address.unitId);
+      if (!inkCurrent(attempt)) { finishInk(attempt); return; }
+      const result = await api["handwriting:recognize"]({ ...address, requestId: attempt.requestId, pngBytes });
+      if (!inkCurrent(attempt)) { finishInk(attempt); return; }
+      if (!result.ok) { setInkError(result.error.message); finishInk(attempt); return; }
+      const reading = result.value;
+      if (reading.isVisualOnly || reading.unreadableReason || !reading.text.trim()) {
+        attempt.phase = "review"; setInkPhase("review");
+        setInkReview({ text: reading.text, reason: reading.unreadableReason || (reading.isVisualOnly ? h.visualOnly : h.uncertain), visualOnly: reading.isVisualOnly, preview: inkPreviewUrl(pngBytes) });
+      } else await saveInk(attempt, reading.text);
+    } catch { if (inkCurrent(attempt)) setInkError(h.failed); finishInk(attempt); }
+  };
+  const correctInk = () => {
+    if (!saved || inkAttempt.current || !grading.enabled || grading.running || lock.current || capture.phase !== "idle" || discard) return;
+    inkAttempt.current = { requestId: crypto.randomUUID(), inkRevision: null, expectedRevision: saved.revision, grade: true, phase: "review" };
+    setInkError(null); setInkReview({ text: saved.text }); setInkPhase("review");
+  };
+  const busy = capture.phase !== "idle" || operation !== null || discard !== null || inkPhase !== null;
   useLayoutEffect(() => { onBusyChange?.(busy); }, [busy, onBusyChange]);
   useLayoutEffect(() => () => onBusyChange?.(false), [onBusyChange]);
   const actions = useMemo((): AnswerActions => ({ address, captureId: capture.captureId, draftId: draft?.address?.draftId,
@@ -401,6 +508,8 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   const normalizeReason = !hasFormatter ? t.normalizeNeedsRole : visionBlocksNormalize ? t.normalizeWaitsForVision : undefined;
   const recording = capture.phase === "connecting" || capture.phase === "recording";
   const reviewReason = reviewCode(unit.marks, grading.state?.rows.find(row => row.unitId === unit.unitId));
+  const handwritingGrade = saved?.inputBasis === "handwriting" ? grading.state?.rows.find(row =>
+    row.unitId === address.unitId && row.revision === saved.revision && row.state === "committed")?.grade : null;
   // Grow only when the draft wraps; the empty composer remains a single row.
   useLayoutEffect(() => {
     const editor = editorRef.current;
@@ -440,7 +549,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
         }} /></label>
           <button type="button" className="composer-icon hold-to-talk" ref={holdButton}
             title={t.holdTooltip(shortcutLabel)} aria-label={recording ? t.stopMicLabel(shortcutLabel) : t.holdLabel(shortcutLabel)}
-            aria-pressed={recording} disabled={!loaded || operation !== null || discard !== null || capture.phase === "finishing"}
+            aria-pressed={recording} disabled={!loaded || operation !== null || discard !== null || inkPhase !== null || capture.phase === "finishing"}
             onClick={event => {
               if (!event.nativeEvent.isTrusted) return;
               if (capturePhase.current === "connecting" || capturePhase.current === "recording") finishHold(false);
@@ -459,10 +568,36 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
         <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>
         <span className="composer-sr-only">{t.send}</span>
       </button>
+      {handwriting && <button type="button" className="composer-icon write-mode" aria-label={h.writeMode} title={h.writeMode}
+        aria-pressed={handwriting.enabled} disabled={!!discard || !!operation || capture.phase !== "idle" || inkPhase === "saving"}
+        onClick={() => handwriting.setEnabled(!handwriting.enabled)}>
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m4 20 4-1 12-12-3-3L5 16zM14 7l3 3"/></svg>
+      </button>}
       <button type="button" className="composer-icon answer-close" title={t.close} aria-label={t.close} onClick={close}>
         <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg>
       </button>
       </div>
+      {handwriting?.hasInk(address.unitId) && !inkPhase && <div className="answer-actions handwriting-actions">
+        <button type="button" className="primary-button" disabled={busy || !loaded || !grading.enabled || grading.running} onClick={() => void readInk(true)}>{h.grade}</button>
+        <button type="button" className="secondary-button" disabled={busy || !loaded} onClick={() => void readInk(false)}>{h.saveOnly}</button>
+      </div>}
+      {inkPhase && inkPhase !== "review" && <div className="answer-actions handwriting-actions" role="status">
+        <span>{inkPhase === "reading" ? h.reading : inkPhase === "saving" ? h.saving : h.grading}</span>
+        {inkPhase === "reading" && <button type="button" className="secondary-button" onClick={cancelReading}>{h.cancel}</button>}
+      </div>}
+      {inkReview && <div className="handwriting-review" role="group" aria-label={h.whatRead}>
+        <strong>{h.whatRead}</strong>{inkReview.reason && <p role="status">{inkReview.reason}</p>}
+        {inkReview.preview && <img src={inkReview.preview} alt={h.inkPreview} />}
+        {!inkReview.visualOnly && <textarea aria-label={h.whatRead} value={inkReview.text} onChange={event => setInkReview({ ...inkReview, text: event.target.value })} />}
+        <div className="answer-actions"><button type="button" className="secondary-button" onClick={cancelReading}>{inkReview.preview ? h.rewrite : h.cancel}</button>
+          {!inkReview.visualOnly && <button type="button" className="primary-button" disabled={!inkReview.text.trim() || (inkAttempt.current?.grade && grading.running)} onClick={() => { const attempt = inkAttempt.current; if (attempt?.phase === "review") void saveInk(attempt, inkReview.text); }}>{inkAttempt.current?.grade ? h.confirmGrade : h.saveOnly}</button>}
+        </div>
+      </div>}
+      {inkError && <p className="field-note" role="alert">{inkError}</p>}
+      {saved && handwritingGrade && <div className="handwriting-review">
+        <strong>{h.whatRead} · {savedScore(handwritingGrade)}</strong><p className="handwriting-transcription">{saved.text}</p>
+        <button type="button" className="secondary-button" disabled={busy || grading.running} onClick={correctInk}>{h.correct}</button>
+      </div>}
       {draft && hasText && tone && <div className={`answer-warning ${tone}`} role="status">
         {status === "wrong" ? t.wrong : status === "minor_mix" ? t.minor_mix : t.unassessed}
         {status === "wrong" && <div className="answer-actions">

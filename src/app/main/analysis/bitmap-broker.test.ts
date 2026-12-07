@@ -247,6 +247,25 @@ describe("a reply is bound to the renderer that was asked (review finding 5)", (
     await analysisResult;
     expect(b.pendingCount).toBe(0);
   });
+  it("allows an uncommitted page only for a live practice capture permit", async () => {
+    let allowed = false;
+    const b = new BitmapBroker({imageBytesCap:1000,fallbackLongEdgePx:1024,requestTimeoutMs:5000,
+      isCommitted:async()=>false,isSelected:async()=>false,isGradeSelected:async()=>allowed,
+      isPracticeSelected:(run,key)=>allowed&&run==="run-1"&&key==="q:03"});
+    const request: BitmapRequest = {...REQUEST,purpose:"grading",slot:"question",pageKey:"q:03",pageNumber:3,requestId:"practice-1"};
+    await expect(b.request(request)).rejects.toMatchObject({code:"already_committed"});
+    allowed = true;
+    await expect(b.request({...request,pageKey:"q:04",pageNumber:4})).rejects.toMatchObject({code:"already_committed"});
+    const pending = b.request(request,17);
+    const rejection = expect(pending).rejects.toMatchObject({code:"unknown_run"});
+    await new Promise(resolve=>setTimeout(resolve,0));
+    const input = {...request,bytes:bytes(20),mimeType:"image/png",pixelWidth:100,pixelHeight:1600,senderId:17};
+    expect(await b.accept({...input,senderId:18})).toMatchObject({accepted:false});
+    allowed=false;
+    expect(await b.accept(input)).toMatchObject({accepted:false,code:"already_committed"});
+    b.abortAll("done");
+    await rejection;
+  });
 });
 
 describe("shutdown cannot be slipped past by an in-flight validation (review round 7)", () => {

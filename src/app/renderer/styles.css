@@ -120,7 +120,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .window-control.close:hover { color: var(--danger); border-color: var(--themed-danger-line, #5a3a3a); }
 .window-control:focus-visible, button:focus-visible, select:focus-visible, input:focus-visible { outline: 1px solid var(--themed-accent, #6f6f6f); outline-offset: 2px; }
 
-.app-shell { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--sidebar-width) minmax(0, 1fr); transition: grid-template-columns 220ms cubic-bezier(.2,.7,.25,1); }
+.app-shell { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--sidebar-width) minmax(0, 1fr); transition: grid-template-columns var(--panel-motion) var(--motion-ease); }
 .app-frame.rail-collapsed .app-shell { grid-template-columns: 0px minmax(0, 1fr); }
 .sidebar-clip { grid-column: 1; position: relative; min-width: 0; min-height: 0; overflow: hidden; }
 .sidebar-clip::after { content: ""; position: absolute; inset: 0 0 0 auto; width: 1px; background: var(--line); pointer-events: none; }
@@ -458,13 +458,8 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
   .split-layout { grid-template-columns: minmax(0, 1fr); }
 }
 
-/* ------------------------------------------------- Gate 4: session screen ---
- *
- * The session screen is the paper plus its analysis panel. The viewer keeps its own height chain
- * (pdf-viewer.css), so the panel is a bounded column beside it: an unbounded panel would push the
- * paper to the height of its own content and take the viewer's scroll away.
- */
-.session-screen-body{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:12px;flex:1;min-height:0;padding:0 12px 12px}
+/* Session screen: controls and scheme are bounded overlays above the full-width paper. */
+.session-screen-body{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);flex:1;min-height:0;padding:0 12px 12px;overflow:hidden}
 .session-screen-body .question-paper-host{min-width:0;min-height:0;display:flex}
 .answer-panel{display:grid;gap:8px;width:100%;max-height:min(44vh,360px);overflow:auto;padding:4px 2px;color:var(--text);font-size:12px}
 .answer-panel header,.answer-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
@@ -552,7 +547,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .status-dot{width:8px;height:8px;border-radius:50%;display:inline-block;flex:none}
 .status-dot.red{background:var(--themed-danger, #b45c5c)}
 .status-dot.grey{background:var(--themed-muted, #6f6f6f)}
-.status-dot.busy{background:var(--themed-muted, #8a8a8a);animation:status-pulse 1.4s ease-in-out infinite}
+.status-dot.busy{background:var(--themed-muted, #8a8a8a);animation:status-pulse calc(1.4s * var(--motion-factor)) ease-in-out infinite}
 @keyframes status-pulse{0%,100%{opacity:.35;transform:scale(.85)}50%{opacity:1;transform:scale(1.1)}}
 
 .banner{margin:0 12px 8px;padding:8px 12px;border:1px solid var(--line);border-radius:6px;background:var(--themed-panel, #171717);color:var(--themed-text, #b5b5b5);font-size:12px;line-height:1.5}
@@ -726,9 +721,6 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 .question-paper-page .page-bar h1 { font-family: var(--display-font); font-size: clamp(27px, 3vw, 46px); line-height: 1.08; font-weight: 400; letter-spacing: -.035em; overflow-wrap: anywhere; }
 .session-side-tabs button { font-family: var(--display-font); font-size: 19px; line-height: 1.1; }
 .session-side-tabs button[aria-selected="true"] { font-weight: 400; }
-.session-screen-body { grid-template-columns: minmax(0,1fr) clamp(240px, 26vw, 340px); }
-.session-screen-body.paper-controls-hidden { grid-template-columns: minmax(0,1fr); grid-template-rows: minmax(0,1fr); }
-.session-side-panel[hidden] { display: none; }
 .paper-controls-toggle { flex: none; }
 .settings-backdrop { background: #0009; backdrop-filter: blur(2px); }
 .settings-window { width: min(1080px, calc(100vw - 70px)); height: min(760px, calc(100vh - 60px)); display: flex; flex-direction: column; min-height: 0; background: var(--app-bg); color: var(--text); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 24px 80px #000a; }
@@ -778,3 +770,46 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 .pdf-filter-disclosure{padding:2px 8px;flex-shrink:0}
 .pdf-filter-disclosure summary{font-size:12px;font-weight:600;cursor:pointer}
 .pdf-filter-disclosure[open] summary{margin-bottom:8px}
+
+/* Unified shell motion: no document/canvas geometry is animated. */
+:root { --motion-factor: 1; --panel-motion: calc(260ms * var(--motion-factor)); --motion-ease: cubic-bezier(.22,.8,.24,1); }
+.app-frame.paper-view .app-shell { position: relative; grid-template-columns: minmax(0,1fr); transition: none; }
+.app-frame.paper-view .main-column { grid-column: 1; }
+.app-frame.paper-view .sidebar-clip {
+  position: absolute; inset: var(--chrome-height) auto 0 0; width: var(--sidebar-width);
+  z-index: 25; background: var(--app-bg); box-shadow: 8px 0 24px #0004;
+  transform: translateX(0); visibility: visible;
+  transition: transform var(--panel-motion) var(--motion-ease), visibility 0s;
+}
+.app-frame.paper-view.rail-collapsed .sidebar-clip {
+  transform: translateX(calc(-100% - 24px)); visibility: hidden; pointer-events: none;
+  transition: transform var(--panel-motion) var(--motion-ease), visibility 0s var(--panel-motion);
+}
+.paper-scheme-toggle { width: auto; padding: 0 10px; white-space: nowrap; }
+.paper-controls-toggle[aria-expanded="true"], .paper-scheme-toggle[aria-pressed="true"] { background: var(--raised); color: var(--text); }
+.session-side-panel.controls-pane { padding: 10px; background: var(--app-bg); border-left: 1px solid var(--line); box-shadow: -12px 0 28px #0004; }
+@keyframes sidebar-launch { from { translate: -100% 0; } to { translate: 0 0; } }
+.sidebar-clip { animation: sidebar-launch calc(380ms * var(--motion-factor)) var(--motion-ease) backwards; }
+@keyframes shell-enter { from { opacity: 0; transform: translateY(7px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes shell-fade { from { opacity: 0; } to { opacity: 1; } }
+.sidebar-header, .sidebar-main-nav, .sidebar-section-head, .sidebar-footer, .page-hero, .page-bar-heading {
+  animation: shell-enter calc(340ms * var(--motion-factor)) var(--motion-ease) backwards;
+}
+.sidebar-main-nav { animation-delay: calc(35ms * var(--motion-factor)); }
+.sidebar-section-head { animation-delay: calc(65ms * var(--motion-factor)); }
+.sidebar-footer { animation-delay: calc(95ms * var(--motion-factor)); }
+/* The backdrop and dialog use reversible compositor transitions. Initial
+ * style applies only on insertion, not whenever the Settings tab changes. */
+.settings-backdrop { opacity: 1; transition: opacity var(--panel-motion) var(--motion-ease); }
+.settings-window { opacity: 1; transform: translateY(0) scale(1); transition: transform var(--panel-motion) var(--motion-ease), opacity var(--panel-motion) var(--motion-ease); }
+.settings-backdrop[data-closing="true"] { opacity: 0; }
+.settings-backdrop[data-closing="true"] .settings-window { opacity: 0; transform: translateY(24px) scale(.96); }
+@starting-style {
+  .settings-backdrop { opacity: 0; }
+  .settings-window { opacity: 0; transform: translateY(24px) scale(.96); }
+}
+.session-tab-panel:not([hidden]) { animation: shell-fade calc(170ms * var(--motion-factor)) ease-out backwards; }
+@media (prefers-reduced-motion: reduce) {
+  .app-shell, .app-frame.paper-view .sidebar-clip, .app-frame.paper-view.rail-collapsed .sidebar-clip, .settings-backdrop, .settings-window { transition: none; }
+  .sidebar-clip, .sidebar-header, .sidebar-main-nav, .sidebar-section-head, .sidebar-footer, .page-hero, .page-bar-heading, .session-tab-panel:not([hidden]), .status-dot.busy { animation: none; }
+}

@@ -1,0 +1,188 @@
+import { createHash, randomUUID } from "node:crypto";
+import type { Box, PageAnalysis, PageUnit, StoredGrade } from "@shared/analysis.js";
+import type { GradableUnit } from "@shared/gradable-unit.js";
+import type { PracticeAsset, PracticeRegion, PracticeSnapshot } from "@shared/practice.js";
+import { assertGradeReview, type DiagramLink, type LinkedDiagram } from "../grading/grader.js";
+import { linksFor } from "../grading/grade-task.js";
+import { ANALYSIS_CONFIG } from "./analysis-config.js";
+import { repairError } from "./manual-scheme.js";
+import { pageKeyFor, parsePageKey } from "./run-manifest.js";
+import { orderedFigureIds } from "./figure-links.js";
+
+function check(ok: unknown, message: string): asserts ok { if (!ok) throw repairError(message); }
+const sha = (bytes: string | Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+const MAX_REGIONS = 24;
+const MAX_BYTES = 16_000_000;
+const incomplete = "Question context is incomplete. Review the original paper before saving.";
+
+/** Normalized boxes use [x,y,width,height]; keep all boundary pixels. */
+export function cropPixels(box: Box, width: number, height: number) {
+  check(Array.isArray(box) && box.length === 4 && box.every(Number.isFinite), incomplete);
+  const [x,y,w,h] = box;
+  check(x >= 0 && y >= 0 && w > 0 && h > 0 && x+w <= 1 && y+h <= 1 && !(x === 0 && y === 0 && w === 1 && h === 1), "Select a bounded source region, not the whole page.");
+  const left = Math.floor(x*width), top = Math.floor(y*height);
+  const right = Math.min(width, Math.ceil((x+w)*width)), bottom = Math.min(height, Math.ceil((y+h)*height));
+  check(Number.isSafeInteger(width) && Number.isSafeInteger(height) && width > 0 && height > 0 && right-left >= 2 && bottom-top >= 2, "Source region is too small.");
+  return { x: left, y: top, width: right-left, height: bottom-top };
+}
+
+type Source = { page: PageAnalysis; part: PageUnit; index: number };
+function source(pages: readonly PageAnalysis[], unit: GradableUnit, ref: {pageKey: string; partIndex?: number}, expected: string): Source {
+  const page = pages.find(p => p.pageKey === ref.pageKey && p.runId === unit.runId && p.status === "committed" && p.slot === "question");
+  check(page, incomplete);
+  const candidates = page.units.map((part,index) => ({part,index})).filter(x => x.part.unitId === expected);
+  const item = ref.partIndex === undefined ? (candidates.length === 1 ? candidates[0] : undefined) : candidates.find(x => x.index === ref.partIndex);
+  check(item && !item.part.provisionalFamily, incomplete);
+  return {page,...item};
+}
+
+export function stableQuestionLocator(unit: GradableUnit, pages: readonly PageAnalysis[]): string {
+  check(unit.fragments.length && !unit.driftFlags.includes("family_uncertain") && !unit.childCollisions?.length, incomplete);
+  const label = unit.printedUnitId ?? unit.unitId;
+  const first = source(pages,unit,unit.fragments[0]!,label);
+  check(!first.part.isContinuation && !first.part.stimulusOnly && first.part.identityEvidence !== "roman_collision" && first.part.identityEvidence !== "roman_fragment", incomplete);
+  // Physical page and occurrence within that label on that page are independent of
+  // scheme revisions, run IDs and unrelated labels appearing before the question.
+  const occurrence = first.page.units.slice(0,first.index+1).filter(p => p.unitId === label && !p.isContinuation && p.identityEvidence !== "roman_fragment").length;
+  check(occurrence > 0, incomplete);
+  return JSON.stringify([label,first.page.pageNumber,occurrence]);
+}
+
+export function captureEvidence(unit: GradableUnit, pages: readonly PageAnalysis[], questionKeys: readonly string[], schemeComplete: boolean, regions?: PracticeRegion[], manualPageCount?: number, partialQuestionRange = false) {
+  check(unit.fragments.length && unit.questionText.trim() && !unit.driftFlags.includes("family_uncertain") && !unit.childCollisions?.length, incomplete);
+  check(questionKeys.length && questionKeys.every(k => pages.some(p => p.pageKey === k && p.slot === "question" && p.runId === unit.runId && p.status === "committed")), incomplete);
+  const label = unit.printedUnitId ?? unit.unitId;
+  const own = unit.fragments.map(f => source(pages,unit,f,label));
+  const stem = (unit.stimulusSources ?? []).map(s => source(pages,unit,s,label.split("(")[0]!));
+  const first = own[0]!;
+  check(!first.part.isContinuation && !first.part.stimulusOnly && own.every(s => s.part.identityEvidence !== "roman_collision"), incomplete);
+  // A custom selected range can omit an earlier shared stem. For an automatic
+  // capture require the contiguous prefix or a preceding, independently printed
+  // family boundary in the committed range. Otherwise require local review.
+  if (partialQuestionRange && regions === undefined) {
+    const earliest = stem[0] ?? first;
+    let boundary = false;
+    const family = label.split("(")[0]!;
+    for (let n = earliest.page.pageNumber; n >= 1; n--) {
+      const p = pages.find(p => p.slot === "question" && p.pageNumber === n);
+      if (!p) break;
+      const earlier = n === earliest.page.pageNumber ? p.units.slice(0,earliest.index) : p.units;
+      if (n === 1 || earlier.some(part => !part.isContinuation && !part.provisionalFamily && part.unitId.split("(")[0] !== family)) { boundary = true; break; }
+    }
+    check(boundary,"Review context: the selected page range may omit an earlier shared stem.");
+  }
+  // Verify the exact stitched text. A fragment omitted from the projection because its
+  // overlay was missing must not silently disappear from a card.
+  const stitch = (parts: Source[]) => parts.map(s => s.part.questionText).filter(Boolean).join("\n");
+  const expectedText = stem.length ? stitch(stem) + "\n" + stitch(own) : stitch(own);
+  check(expectedText === unit.questionText, incomplete);
+  for (const group of [stem, own]) {
+    for (let i=0; i<group.length; i++) {
+      const s = group[i]!, prev = group[i-1];
+      check(questionKeys.includes(s.page.pageKey) && (s.part.questionText?.trim() || s.part.isContinuation && !s.part.figureRefs.length), incomplete);
+      if (prev) {
+        const gap = pages.filter(p => p.slot === "question" && p.pageNumber > prev.page.pageNumber && p.pageNumber < s.page.pageNumber);
+        const adjacent = s.page.pageNumber > prev.page.pageNumber && gap.length === s.page.pageNumber-prev.page.pageNumber-1 && gap.every(p => p.producer === "local_blank");
+        check((adjacent && prev.page.openUnitAtPageEnd === prev.part.unitId && s.part.isContinuation) || (s.part.identityEvidence === "roman_fragment" && (adjacent || s.page === prev.page && s.index > prev.index)), incomplete);
+      } else check(!s.part.isContinuation, incomplete);
+    }
+    const last = group.at(-1);
+    if (last?.page.openUnitAtPageEnd === last?.part.unitId && last) {
+      let n = last.page.pageNumber + 1;
+      let next = pages.find(p => p.slot === "question" && p.pageNumber === n);
+      while (next?.producer === "local_blank") { n += 1; next = pages.find(p => p.slot === "question" && p.pageNumber === n); }
+      check(next && next.units[0] && !next.units[0].isContinuation && next.units[0].unitId !== last.part.unitId, incomplete);
+    }
+  }
+  const locator = stableQuestionLocator(unit,pages);
+  const manual = regions !== undefined;
+  check(!manual || Array.isArray(regions) && regions.length > 0 && regions.length <= MAX_REGIONS, "Select at least one bounded context region.");
+  let linked: DiagramLink[];
+  try { linked = linksFor(unit,pages); } catch {
+    if (!manual) throw repairError("Review context: a question figure link is missing or ambiguous.");
+    // Explicitly reviewed regions may supply missing visuals. Keep other independently
+    // established links and never create fake figure IDs for the reviewed regions.
+    linked = [];
+    const seen = new Set<string>();
+    for (const {page,part} of [...stem,...own]) {
+      const figures = new Map(page.figures.map(f => [f.id,f]));
+      if (figures.size !== page.figures.length) continue;
+      for (const id of orderedFigureIds(part.questionText ?? "",part.figureRefs,figures) ?? []) {
+        const key = JSON.stringify([page.pageKey,id]);
+        if (!seen.has(key)) linked.push({pageKey:page.pageKey,figureId:id,box:figures.get(id)!.box});
+        seen.add(key);
+      }
+    }
+  }
+  const assets: {pageKey:string;figureId:string|null;box:Box}[] = [];
+  for (const l of linked) {
+    try {
+      check(l.box,incomplete);
+      cropPixels(l.box,1600,1600);
+      assets.push({pageKey:l.pageKey,figureId:l.figureId,box:l.box});
+    } catch (error) {
+      if (!manual) throw error;
+    }
+  }
+  for (const r of regions ?? []) {
+    const parsed = r && typeof r.pageKey === "string" && parsePageKey(r.pageKey);
+    check(parsed && parsed.slot === "question" && r.pageKey === pageKeyFor("question",parsed.pageNumber) && Number.isSafeInteger(manualPageCount) && parsed.pageNumber <= manualPageCount!, "Choose a valid page of the original question PDF.");
+    assets.push({pageKey:r.pageKey,figureId:null,box:r.box});
+  }
+  check(assets.length <= MAX_REGIONS, "Too many context regions.");
+  for (const a of assets) cropPixels(a.box,1600,1600);
+  let gradingBlock: string | null = manual ? "Manually reviewed context is not mapped to the grading figure contract." : null;
+  const maximum = unit.marks ? unit.marks.maximum : unit.schemeMaxMarks;
+  if (!gradingBlock && (!schemeComplete && !unit.manualScheme || !unit.criteria.length && !unit.markGroups?.length || typeof maximum !== "number" || !Number.isFinite(maximum) || maximum <= 0 || unit.driftFlags.includes("rubric_undercoverage") || unit.driftFlags.includes("question_only"))) gradingBlock = "The marking scheme or positive maximum is missing or incomplete.";
+  if (!gradingBlock) try { assertGradeReview(unit); } catch { gradingBlock = "The marking scheme or question identity requires review."; }
+  // The ordered passages are the rendering projection; the stitched unit question
+  // remains the grading projection. Each placeholder retains its source page.
+  const stimuli = [...stem,...own].map(s => ({pageKey:s.page.pageKey,text:s.part.questionText ?? ""}));
+  return {locator,assets,stimuli,gradingBlock,capture: manual ? "reviewed" as const : "automatic" as const};
+}
+
+/** The broker supplies original-theme full page pixels; crop before storage. */
+export async function captureAssets(regions: ReturnType<typeof captureEvidence>["assets"], images: readonly LinkedDiagram[]): Promise<PracticeAsset[]> {
+  check(regions.length === images.length, incomplete);
+  if (!regions.length) return [];
+  const { nativeImage } = await import("electron");
+  const out: PracticeAsset[] = [];
+  let total = 0;
+  for (const [i,r] of regions.entries()) {
+    const image = images[i]!;
+    check(image.pageKey === r.pageKey && image.figureId === (r.figureId ?? `practice-region-${i}`) && image.mimeType === "image/png", "Could not obtain raw question pixels.");
+    const page = nativeImage.createFromBuffer(Buffer.from(image.bytes));
+    check(!page.isEmpty(), "Could not decode the original question page.");
+    const {width,height} = page.getSize();
+    const rect = cropPixels(r.box,width,height);
+    const crop = page.crop(rect);
+    check(!crop.isEmpty() && crop.getSize().width === rect.width && crop.getSize().height === rect.height, "Could not crop the question region.");
+    const bytes = crop.toPNG();
+    total += bytes.length;
+    check(bytes.length > 0 && bytes.length <= ANALYSIS_CONFIG.imageBytesCap && total <= MAX_BYTES, "Saved question images exceed the storage limit.");
+    out.push({...r,id:randomUUID(),mimeType:"image/png",bytes:new Uint8Array(bytes),checksum:sha(bytes),visualDigest:sha(Buffer.concat([Buffer.from(`${rect.width}x${rect.height}:`),crop.toBitmap()]))});
+  }
+  return out;
+}
+
+/** Grade rows must already have passed the session's exact current input-digest check. */
+export function originalGradeSeed(grade: StoredGrade | null | undefined): PracticeSnapshot["originalGrade"] {
+  if (!grade) return null;
+  const max = grade.effectiveMaximum === undefined ? grade.schemeMaxMarks : grade.effectiveMaximum;
+  return typeof max === "number" && Number.isFinite(max) && max > 0 && Number.isFinite(grade.finalMarks) && grade.finalMarks >= 0 && grade.finalMarks <= max ? {score:grade.finalMarks,max} : null;
+}
+
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value !== null && typeof value === "object") return Object.fromEntries(Object.entries(value).filter(([,v]) => v !== undefined).sort(([a],[b])=>a<b?-1:a>b?1:0).map(([k,v])=>[k,canonical(v)]));
+  return value;
+}
+export function practiceDigest(snapshot: Omit<PracticeSnapshot,"digest">): string {
+  const {unit,stimuli,assets,settings,gradingBlock,capture} = snapshot;
+  return sha(JSON.stringify(canonical({
+    questionText:unit.questionText, sectionTag:unit.sectionTag, questionMarks:unit.questionMarks, questionScope:unit.questionScope,
+    marks:unit.marks, schemeMaxMarks:unit.schemeMaxMarks, schemeMaximumConflict:unit.schemeMaximumConflict, scoringRule:unit.scoringRule, selectionInstruction:unit.selectionInstruction,
+    criteria:unit.criteria, markGroups:unit.markGroups, stimuli, gradingBlock,capture, medium:settings.medium,schemaId:settings.schemaId,schemaDigest:snapshot.schemaDigest,
+    assets:assets.map(({pageKey,figureId,box,visualDigest})=>({pageKey,linked:figureId!==null,box,visualDigest})),
+  })));
+}

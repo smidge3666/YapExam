@@ -11,7 +11,7 @@ import type {
   VisionPage,
 } from "@shared/analysis.js";
 
-import { isChildLabel, repeatedTask, repeatedChildTasks, scopedRomanContinuation } from "./question-identity.js";
+import { isChildLabel, printedParentId, repeatedTask, repeatedChildTasks, scopedRomanContinuation } from "./question-identity.js";
 import { orderedFigureIds } from "./figure-links.js";
 
 export type ValidationFailureCode = "malformed_output" | "empty_model_result" | "null_mark_value";
@@ -105,7 +105,11 @@ function criterion(value: unknown, absentAllowed: boolean) {
     marks = mark(c.marks, "criterion.marks");
   if (marks === null && !absentAllowed) throw new Invalid("null_mark_value", "criterion.marks");
   check(c.scope === undefined || isCriterionScope(c.scope), "criterion.scope");
-  return { id: string(c.id, "criterion.id"), text: string(c.text, "criterion.text"), marks,
+  const text = string(c.text, "criterion.text");
+  if (c.translation !== undefined) check(typeof c.translation === "string" && c.translation.trim() &&
+    text.endsWith("\n" + c.translation) && text.slice(0, -c.translation.length - 1).trim(), "criterion.translation");
+  return { id: string(c.id, "criterion.id"), text, marks,
+    ...(typeof c.translation === "string" ? { translation: c.translation } : {}),
     ...(c.scope === undefined ? {} : { scope: c.scope }) };
 }
 function markGroup(value: unknown): MarkGroup {
@@ -192,6 +196,20 @@ function unit(value: unknown, slot: PaperSlot, figures: ReadonlyMap<string, Figu
   let unitId = string(u.unitId, "unit.unitId");
   check(u.stimulusOnly === undefined || slot === "question" && u.stimulusOnly === true && /^[1-9]\d*$/.test(unitId) && questionMarks === null, "unit.stimulusOnly");
   if (slot === "question") {
+    const printedParent = printedParentId(questionText);
+    if (printedParent) {
+      // A full printed next-question heading is stronger than a stale inherited
+      // family on a first lettered task. Never infer a root from a bare Roman.
+      const root = printedParent.split("(")[0]!;
+      const letter = printedParent.slice(root.length);
+      const compactId = unitId.replace(/^([1-9]\d*)[ \t]+(\([a-z]\))$/, "$1$2");
+      const leadingRoman = questionText?.trimStart().match(/^[1-9]\d*[ \t]*\([a-z]\)\s*(\([ivxlcdm]+\))/)?.[1];
+      const children = u.questionScope === undefined ? [] : questionScope(u.questionScope).children;
+      if (compactId === printedParent ||
+          (!u.isContinuation && family && root === String(BigInt(family) + 1n) && letter === "(a)" &&
+            (!leadingRoman || leadingRoman === "(i)") && (!children.length || children[0]!.label === "(i)") &&
+            (unitId === letter || compactId === family + letter))) unitId = printedParent;
+    }
     // Recover a fully qualified Roman-row ID only when its printed lead and its
     // scoped allocation independently agree. The stored address stays the parent.
     const hierarchical = /^([1-9]\d*\([a-z]\))(\([ivxlcdm]+\))$/.exec(unitId);

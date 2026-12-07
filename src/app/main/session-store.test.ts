@@ -197,4 +197,10 @@ describe("session creation", () => {
     expect(await store.list(subjectId)).toHaveLength(0);
     expect((await subjects.get(subjectId))?.sessionCount).toBe(0);
   });
+
+  it("does not recreate a deleted subject on a stale explorer read", async () => {
+    await subjects.remove(subjectId);
+    expect(await store.list(subjectId)).toEqual([]);
+    expect(await readdir(join(root, "subjects"))).not.toContain(subjectId);
+  });
 });

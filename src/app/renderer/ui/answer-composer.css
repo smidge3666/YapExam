@@ -63,7 +63,7 @@
   min-width: 1px;
   border-radius: 4px;
   background: currentColor;
-  transition: height 90ms ease-out;
+  transition: height calc(90ms * var(--motion-factor, 1)) ease-out;
 }
 .answer-island-panel .answer-waveform:not([data-phase="recording"]) { opacity: .5; }
 .answer-island-panel .answer-live .answer-preview { border: 0; padding: 0 3px; max-height: 5.5em; overflow: auto; font-size: 13px; line-height: 1.4; }
@@ -112,6 +112,17 @@
   border-color: var(--accent);
   color: var(--app-bg);
 }
+.answer-island-panel .write-mode[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+  outline: 1px solid var(--accent);
+}
+.answer-island-panel .handwriting-actions { padding: 3px 8px; flex-wrap: wrap; }
+.answer-island-panel .handwriting-review { display: grid; gap: 5px; padding: 4px 8px; min-width: 0; }
+.answer-island-panel .handwriting-review img { max-width: 100%; max-height: 140px; object-fit: contain; background: white; justify-self: start; }
+.answer-island-panel .handwriting-review textarea { width: 100%; min-height: 64px; box-sizing: border-box; resize: vertical; }
+.answer-island-panel .handwriting-transcription { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+.answer-island-panel .handwriting-review > button { justify-self: start; }
 .answer-island-panel .hold-to-talk[aria-pressed="true"] {
   outline: none;
   background: #b83d3d;

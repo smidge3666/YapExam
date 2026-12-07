@@ -12,6 +12,7 @@
 import type { AnalysisStatus, ActivePageKeys, RemainingPages, AnalysisEta, SettledPage, SlowPageKeys, PageRangeSpec, PaperSlot, PageAnalysis, GradingState, AgentLogRequest, AgentLogPage, PageMapState } from "./analysis.js";
 import type { PairingCoverage, PairingReason, PairingStatus } from "./pairing.js";
 import type * as V from "./voice.js";
+import type * as P from "./practice.js";
 import type { PdfRenderCachePage, PdfRenderCacheKey, PdfRenderCacheLookup, PdfRenderCacheUsage } from "./pdf-render-cache.js";
 import type {
   AppNotification,
@@ -102,8 +103,26 @@ export interface IpcContract {
     request: { subjectId: string; name: string };
     response: Subject;
   };
-  /** Deletes the subject folder and everything in it. No confirmation, no refusal. */
-  "subject:delete": { request: { subjectId: string }; response: void };
+  /** With saved cards, an explicit choice and matching preflight count are mandatory. */
+  "subject:delete": { request: { subjectId: string; choice?: P.PracticeDeleteChoice; expectedCount?: number }; response: void };
+
+  "practice:list": { request: void; response: P.PracticeCard[] };
+  "practice:detail": { request: { id: string }; response: P.PracticeDetail | null };
+  "practice:lookup": { request: V.AnswerAddress; response: P.PracticeCard | null };
+  "practice:save": { request: P.PracticeSaveRequest; response: P.PracticeSaveResult };
+  "practice:remove": { request: { id: string; revision: number }; response: void };
+  "practice:review": { request: P.PracticeReviewRequest; response: P.PracticeCard };
+  "practice:draft": { request: { id: string; revision: number; text: string }; response: P.PracticeCard };
+  "practice:subjectCount": { request: { subjectId: string }; response: number };
+  "practice:source": { request: { id: string }; response: {subjectId:string;sessionId:string} | null };
+  "practice:grade": { request: { id: string; revision: number; attemptId: string; answer: string }; response: P.PracticeCard };
+  "practice:cancelGrade": { request: { id: string }; response: void };
+  "practice:voiceStart": { request: P.PracticeVoiceAddress; response: V.VoiceStart };
+  "practice:voiceChunk": { request: P.PracticeVoiceAddress & { seq: number; pcm: ArrayBuffer }; response: { ackSeq: number } };
+  "practice:voiceStop": { request: P.PracticeVoiceStop; response: V.VoiceStopped };
+  "practice:voiceTranscript": { request: P.PracticeVoiceTranscript; response: void };
+  "practice:voiceState": { request: P.PracticeVoiceState; response: void };
+  "practice:normalize": { request: { id: string; revision: number; text: string }; response: string };
 
   // --- sessions (spec §7) -----------------------------------------------
   "session:list": {
@@ -364,10 +383,14 @@ export interface IpcContract {
   "answer:review": { request: V.ReviewAnswer; response: V.ReviewedAnswer };
   "answer:normalize": { request: V.NormalizeAnswer; response: V.NormalizedAnswer };
   "answer:send": { request: V.SendAnswer; response: V.AnswerReceipt };
+  "handwriting:recognize": { request: V.HandwritingRecognize; response: V.HandwritingReading };
+  "handwriting:cancel": { request: V.HandwritingCancel; response: void };
+  "handwriting:save": { request: V.HandwritingSave; response: V.AnswerReceipt };
   "agentLog:export": { request: Pick<AgentLogRequest, "subjectId" | "sessionId">; response: "saved" | "canceled" };
   "agentLog:read": { request: AgentLogRequest; response: AgentLogPage };
   "grading:state": { request: V.AnswerRun; response: GradingState };
   "grading:start": { request: V.AnswerRun; response: GradingState };
+  "grading:startUnit": { request: V.AnswerAddress & { expectedAnswerRevision: number }; response: GradingState };
   "grading:retry": { request: V.AnswerAddress; response: GradingState };
   "grading:stop": { request: V.AnswerRun; response: void };
   "schemeRepair:read": { request: import("./analysis.js").SchemeRead; response: import("./analysis.js").SchemePreview };
@@ -441,6 +464,9 @@ export const INVOKABLE_CHANNELS = [
   "subject:updateSettings",
   "subject:rename",
   "subject:delete",
+  "practice:list", "practice:detail", "practice:lookup", "practice:save", "practice:remove", "practice:review",
+  "practice:draft", "practice:subjectCount", "practice:source", "practice:grade", "practice:cancelGrade",
+  "practice:voiceStart", "practice:voiceChunk", "practice:voiceStop", "practice:normalize",
   "session:list",
   "session:pickPdf",
   "session:create",
@@ -458,8 +484,9 @@ export const INVOKABLE_CHANNELS = [
   "agent:list", "agent:read", "agent:write", "agent:restore",
   "voice:start", "voice:chunk", "voice:stop",
   "answer:get", "answer:listAnswered", "answer:review", "answer:normalize", "answer:send",
+  "handwriting:recognize", "handwriting:cancel", "handwriting:save",
   "agentLog:read", "agentLog:export",
-  "grading:state", "grading:start", "grading:retry", "grading:stop",
+  "grading:state", "grading:start", "grading:startUnit", "grading:retry", "grading:stop",
   "schemeRepair:read", "schemeRepair:apply", "schemeRepair:restore",
   "notify:dismiss",
   "renderer:log",
@@ -484,6 +511,7 @@ export const INVOKABLE_CHANNELS = [
 export const PUSH_CHANNELS = [
   "notify:push",
   "voice:transcript", "voice:state",
+  "practice:voiceTranscript", "practice:voiceState",
   "analysis:requestPage",
   "analysis:progress",
 ] as const satisfies readonly IpcChannel[];
@@ -516,4 +544,6 @@ export type HarnessApi = {
   onAnalysisProgress(listener: (progress: IpcRequest<"analysis:progress">) => void): () => void;
   onVoiceTranscript(listener: (event: V.VoiceTranscript) => void): () => void;
   onVoiceState(listener: (event: V.VoiceState) => void): () => void;
+  onPracticeTranscript(listener: (event: P.PracticeVoiceTranscript) => void): () => void;
+  onPracticeState(listener: (event: P.PracticeVoiceState) => void): () => void;
 };

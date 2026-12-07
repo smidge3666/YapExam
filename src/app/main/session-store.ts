@@ -47,11 +47,16 @@ export class SessionStore {
     return { selectionId, fileName: info.fileName, bytes: info.bytes };
   }
 
-  async list(subjectId: string): Promise<readonly SessionSummary[]> {    assertId(subjectId, "subjectId");
+  async list(subjectId: string): Promise<readonly SessionSummary[]> {
+    assertId(subjectId, "subjectId");
     const dir = sessionsDir(this.paths, subjectId);
-    await ensureDir(dir);
     const { readdir } = await import("node:fs/promises");
-    const entries = await readdir(dir, { withFileTypes: true });
+    // Explorer refreshes may outlive subject deletion. Reading must never
+    // recreate the deleted subject's directory or confuse journal recovery.
+    const entries = await readdir(dir, { withFileTypes: true }).catch(error => {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw error;
+    });
     const result: SessionSummary[] = [];
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;

@@ -130,6 +130,36 @@ describe("P1 source-layout contracts", () => {
     expect(extract(5,[part]).units[0]?.unitId).toBe("2(b)");
     expect(() => extract(5,[{...part,questionText:"Other text."}])).toThrow("unit.unitId");
   });
+  it("Putrajaya q:21 recovers the printed next root from a stale family and retains Roman children across q:22", () => {
+    const scope = (label: string, maxMarks: number) => ({ parentMaxMarks: null,
+      children: [{ label, maxMarks }], requirement: "required" as const, instruction: null });
+    const before = extract(20,[printed("9(c)","9(c) Previous essay task.",4)],undefined,{openUnitAtPageEnd:null});
+    const a1 = {...printed("9(a)","10   (a) Inspect the two diagrams.\n(i) Define the process.",2),questionScope:scope("(i)",2)};
+    const a2 = {...printed("10(a)","(ii) Identify the substances.",2,.4),questionScope:scope("(ii)",2)};
+    const q21 = extract(21,[a1,a2],before,{openUnitAtPageEnd:null});
+    expect(q21.units).toMatchObject([{unitId:"10(a)",questionMarks:4,
+      questionScope:{children:[{label:"(i)",maxMarks:2},{label:"(ii)",maxMarks:2}]}}]);
+    const a3 = {...printed("10(a)","(iii) Compare the observations.",8),questionScope:scope("(iii)",8)};
+    const q22 = extract(22,[a3],q21,{openUnitAtPageEnd:null});
+    expect(q22.units).toMatchObject([{unitId:"10(a)",isContinuation:true,identityEvidence:"roman_fragment"}]);
+    expect(project([before,q21,q22]).units.find(u=>u.unitId==="10(a)")).toMatchObject({
+      questionMarks:12, questionScope:{children:[{label:"(i)",maxMarks:2},{label:"(ii)",maxMarks:2},{label:"(iii)",maxMarks:8}]},
+    });
+    for (const row of [
+      {...a3,questionScope:undefined},
+      {...a3,questionScope:scope("(iii)",7)},
+      {...a3,questionText:"(iv) Compare the observations.",questionScope:scope("(iv)",8)},
+      {...a3,questionText:"(ii) Compare the observations.",questionScope:scope("(ii)",8)},
+      {...a3,questionText:"11 (a) (iii) Compare the observations."},
+    ]) expect(() => extract(22,[row],q21,{openUnitAtPageEnd:null}),JSON.stringify(row)).toThrow();
+    expect(parseVisionPage(JSON.stringify({...visionPage("question"),units:[a3],openUnitAtPageEnd:null}),
+      "question",{before:{page:q21,adjacent:false}}).ok).toBe(false);
+    expect(extract(21,[{...a1,unitId:"(a)"}],before).units[0]?.unitId).toBe("10(a)");
+    expect(extract(21,[{...a1,unitId:"10 (a)"}],before).units[0]?.unitId).toBe("10(a)");
+    expect(() => extract(21,[{...a1,questionText:"Refer to 10 (a).\n(i) Define the process."}],before)).toThrow();
+    expect(() => extract(21,[{...a1,questionText:"11 (a) Inspect the diagrams.\n(i) Define the process."}],before)).toThrow();
+    expect(() => extract(21,[{...a1,isContinuation:true}],before)).toThrow();
+  });
   it.each([16,28])("N9 q:%i keeps distinct tasks under stable source addresses, not the scheme's next letter", n => {
     const root = n === 16 ? "7" : "11", label = root+"(b)";
     const prior = extract(n-1,[printed(label, n === 16 ? "7(b)(i) State the names of K and L." : "11(b) Explain the effect of the habit.", n === 16 ? 2 : 4)]);

@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import type { AppNotification, Bootstrap, Result } from "@shared/types.js";
 import type { IpcChannel, IpcRequest, IpcResponse, InvokableChannel } from "@shared/ipc.js";
+
+import { suppressNotificationsPreference } from "../storage.js";
 
 type ToastEntry = { toast: AppNotification; firstAt: number; key: string; visible: boolean };
 const DEDUP_MS = 5_000;
@@ -17,14 +19,30 @@ export function addNotification(current: readonly ToastEntry[], toast: AppNotifi
   });
 }
 export function useNotifications(): [readonly AppNotification[], (id: string) => void] {
-  const [entries, setEntries] = useState<readonly ToastEntry[]>([]);
-  useEffect(() => window.harness.onNotification(notification => {
-    const now = performance.now();
-    setEntries(current => addNotification(current, notification, now));
-  }), []);
-  const dismiss = useCallback((id: string) => setEntries(current =>
-    current.map(entry => entry.toast.id === id ? { ...entry, visible: false } : entry)), []);
-  return [entries.filter(entry => entry.visible).map(({ toast }) => toast), dismiss];
+  const preference = suppressNotificationsPreference;
+  const [queue, setQueue] = useState<{ revision: number; entries: readonly ToastEntry[] }>(() => ({
+    revision: preference.getRevision(), entries: [],
+  }));
+  const muted = useSyncExternalStore(preference.subscribe, preference.getSnapshot);
+  useEffect(() => {
+    // Drop the entire presentation queue, including invisible dedup entries.
+    // The revision also prevents a queued React update from crossing a mute boundary.
+    const unsubscribeMute = preference.subscribe(() => setQueue({ revision: preference.getRevision(), entries: [] }));
+    const unsubscribeNotifications = window.harness.onNotification(notification => {
+      if (preference.getSnapshot()) return;
+      const revision = preference.getRevision();
+      const now = performance.now();
+      setQueue(current => {
+        if (revision !== preference.getRevision()) return current;
+        return { revision, entries: addNotification(current.revision === revision ? current.entries : [], notification, now) };
+      });
+    });
+    return () => { unsubscribeNotifications(); unsubscribeMute(); };
+  }, [preference]);
+  const dismiss = useCallback((id: string) => setQueue(current => ({
+    ...current, entries: current.entries.map(entry => entry.toast.id === id ? { ...entry, visible: false } : entry),
+  })), []);
+  return [muted || queue.revision !== preference.getRevision() ? [] : queue.entries.filter(entry => entry.visible).map(({ toast }) => toast), dismiss];
 }
 
 export function useIpc<C extends InvokableChannel>(channel: C) {

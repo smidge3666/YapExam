@@ -30,7 +30,7 @@ export type PageStatus = "committed" | "failed";
 export type Box = [number, number, number, number];
 export type ScoringRule = "any_k_of_n" | "sum_all" | "alternative_branches" | "banded_rubric" | "unknown";
 /** Omitted scope is legacy; null means inspected but unresolved. */
-export type Criterion = { id: string; text: string; marks: number; scope?: string | null };
+export type Criterion = { id: string; text: string; marks: number; scope?: string | null; translation?: string };
 /** A printed cell and its member rows; null is absent, never an inferred share. */
 export type MarkGroup = {
   id: string; kind: "joint" | "alternatives" | "capped" | "unresolved";

@@ -1,8 +1,14 @@
 import type { Criterion } from "@shared/analysis.js";
 import type { GradableUnit } from "@shared/gradable-unit.js";
-import { selectionFor } from "./rubric-selection.js";
+import { printedAnyOne, selectionFor } from "./rubric-selection.js";
 
-export type Pool = { kind: "capped" | "alternatives" | "joint"; ids: string[]; marks: number; count?: number };
+export type Pool = { kind: "capped" | "alternatives" | "joint"; ids: string[]; marks: number | null; count?: number };
+type PoolSource = Pick<GradableUnit, "markGroups" | "criteria" | "scoringRule" | "selectionInstruction">;
+export function soleAnyOnePool(u: PoolSource) {
+  const g = u.markGroups?.[0];
+  return u.criteria.length === 0 && u.markGroups?.length === 1 && g?.kind === "alternatives" &&
+    u.scoringRule === "any_k_of_n" && printedAnyOne(u.selectionInstruction) && printedAnyOne(g.instruction);
+}
 /** Compile only disjoint, source-allocated awards. Keep the original group evidence on the unit. */
 export function groupPlan(unit: GradableUnit) {
   const criteria = [...unit.criteria], pools: Pool[] = [];
@@ -10,8 +16,8 @@ export function groupPlan(unit: GradableUnit) {
   const ids = new Set(criteria.map(c => c.id));
   const groupIds = new Set<string>();
   for (const g of groups) {
-    if (groupIds.has(g.id) || g.kind === "unresolved" || g.marks === null || !g.rows.length ||
-        unit.scoringRule !== "sum_all" || unit.selectionInstruction !== null) return null;
+    if (groupIds.has(g.id) || g.kind === "unresolved" || !g.rows.length ||
+        ((unit.scoringRule !== "sum_all" || unit.selectionInstruction !== null) && !soleAnyOnePool(unit))) return null;
     groupIds.add(g.id);
     const { marks, scope } = g;
     let count: number | undefined;
@@ -32,8 +38,9 @@ export function groupPlan(unit: GradableUnit) {
             (rule.criterionIds && rule.criterionIds.length !== candidates.length)) return null;
           count = rule.limit;
         }
-      } else if (g.kind !== "alternatives" || !/^(?:or|atau)$/iu.test(g.instruction.trim())) return null;
+      } else if (g.kind !== "alternatives" || (!printedAnyOne(g.instruction) && !/^(?:or|atau)$/iu.test(g.instruction.trim()))) return null;
     }
+    if (marks === null && (g.kind !== "capped" || count === undefined)) return null;
     const rows: Criterion[] = [];
     for (const row of g.rows) {
       if (ids.has(row.id)) return null;
@@ -43,25 +50,25 @@ export function groupPlan(unit: GradableUnit) {
         if (allocation === undefined) return null;
         rows.push({ ...row, marks: allocation, scope });
       } else if (g.kind === "alternatives") {
-        if (row.marks !== null && row.marks !== marks) return null;
+        if (marks === null || row.marks !== null && row.marks !== marks) return null;
         rows.push({ ...row, marks, scope });
       } else if (row.marks !== null) return null; // individual and joint credit cannot be conflated
     }
     if (g.kind === "joint") {
-      if (ids.has(g.id)) return null;
+      if (marks === null || ids.has(g.id)) return null;
       ids.add(g.id);
       rows.push({ id: g.id, text: g.rows.map(r => r.text).join("\n"), marks, scope });
     }
-    if (g.kind === "capped" && poolCapacity(rows, marks, count) < marks) return null;
+    if (g.kind === "capped" && marks !== null && poolCapacity(rows, marks, count) < marks) return null;
     criteria.push(...rows);
     pools.push({ kind: g.kind, ids: rows.map(r => r.id), marks, ...(count === undefined ? {} : { count }) });
   }
   return { criteria, pools };
 }
 
-function poolCapacity(rows: Criterion[], cap: number, count?: number) {
+function poolCapacity(rows: Criterion[], cap: number | null, count?: number) {
   const ordered = rows.map(r => r.marks).sort((a,b) => b-a);
-  return Math.min(cap, ordered.slice(0,count ?? ordered.length).reduce((a,b) => a+b, 0));
+  return Math.min(cap ?? Infinity, ordered.slice(0,count ?? ordered.length).reduce((a,b) => a+b, 0));
 }
 
 export type RubricIssue = "rubric_undercoverage" | "group_unresolved";
@@ -75,7 +82,8 @@ export function rubricIssue(unit: GradableUnit): RubricIssue | null {
   const sum = (rows: Criterion[]) => rows.reduce((n, r) => n + r.marks, 0);
   const capacity = (rows: Criterion[]) => {
     let total = sum(rows);
-    const selection = parsed?.selection;
+    // A sole any-one pool already enforces the identical unit-wide limit below.
+    const selection = soleAnyOnePool(unit) ? null : parsed?.selection;
     if (selection?.kind === "count") {
       const selected = rows.filter(r => !selection.criterionIds || selection.criterionIds.includes(r.id));
       total -= sum(selected.sort((a, b) => b.marks - a.marks).slice(selection.limit));

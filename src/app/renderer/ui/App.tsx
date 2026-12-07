@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { flushSync } from "react-dom";
 import { QuestionPaper } from "./QuestionPaper.js";
+import { useHandwriting } from "./handwriting.js";
+import { HANDWRITING_STRINGS } from "../i18n.js";
 import { PdfDisplayFilter } from "./PdfDisplayFilter.js";
 import { AnalysisPageMap, PageMapColorSettings } from "./AnalysisPageMap.js";
 import { PageMapThemeContext } from "./page-map-palette.js";
@@ -31,8 +33,10 @@ import { AnalysisBridge } from "../analysis-bridge.js";
 import { DEFAULT_THEME, resolveTheme, themeMode, type Theme } from "./palette.js";
 import { ThemePresets } from "./ThemePresets.js";
 import { GeneralSettings } from "./GeneralSettings.js";
+import { DebugSettings } from "./DebugSettings.js";
+import { animationDuration, useAnimationSpeed } from "./animation-speed.js";
 import type { RoleRoutingTable } from "@shared/types.js";
-import { APP_STRINGS, VOICE_STRINGS, SCHEMA_EDITOR_STRINGS, AGENT_EDITOR_STRINGS, CHATGPT_PLAN_STRINGS, PI_CATALOG_STRINGS, PI_NATIVE_STRINGS, currentAppLanguage } from "../i18n.js";
+import { APP_STRINGS, DEBUG_STRINGS, VOICE_STRINGS, SCHEMA_EDITOR_STRINGS, AGENT_EDITOR_STRINGS, CHATGPT_PLAN_STRINGS, PI_CATALOG_STRINGS, PI_NATIVE_STRINGS, currentAppLanguage } from "../i18n.js";
 import { presentStatus } from "./session-status.js";
 import { overlayHiddenReason } from "../pdf/overlay-evidence.js";
 import type { ViewerOverlayInput } from "./PdfViewer.js";
@@ -46,14 +50,21 @@ import { stopSessionCapture } from "../voice/capture.js";
 import { AnswerPreferenceControls, AnswerPreferencesContext, useAnswerPreferences } from "./AnswerPreferences.js";
 import { OverlayAppearance, useOverlayAppearance } from "./OverlayAppearance.js";
 import type { AnswerAddress, VoiceCode } from "@shared/voice.js";
+import type { PracticeCard, PracticeRegion, PracticeSnapshot, PracticeDeleteChoice } from "@shared/practice.js";
+import { Practice, PracticeContextPreview, PracticeUpdatePreview } from "./Practice.js";
+import { PRACTICE_STRINGS } from "../i18n.js";
 
-type View = "welcome" | "explorer";
-type SettingsTab = "general" | "appearance" | "providers" | "models" | "schemas" | "agents";
+type View = "welcome" | "explorer" | "practice";
+type SettingsTab = "general" | "appearance" | "providers" | "models" | "schemas" | "agents" | "debug";
 type SchemaDeparture = { current: ((after: () => void) => void) | null };
 
 const VIEWER_MARGIN_KEY = STORAGE_KEYS.viewerMargin;
 
 export function App() {
+  const animationSpeed = useAnimationSpeed();
+  useLayoutEffect(() => {
+    document.documentElement.style.setProperty("--motion-factor", String(100 / animationSpeed));
+  }, [animationSpeed]);
   const bootstrap = useBootstrap();
   const [notifications, dismiss] = useNotifications();
 
@@ -141,8 +152,35 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
   };
   const [query, setQuery] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsClosing, setSettingsClosing] = useState(false);
+  const animationSpeed = useAnimationSpeed();
+  const showSettings = (tab: SettingsTab) => {
+    setSettingsClosing(false);
+    setSettingsTab(tab);
+    setSettingsOpen(true);
+  };
+  const finishSettingsClose = () => {
+    setSettingsOpen(false);
+    setSettingsClosing(false);
+    setSettingsTab("appearance");
+  };
+  useLayoutEffect(() => {
+    if (!settingsClosing) return;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+    if (reduced.matches) { finishSettingsClose(); return; }
+    // Keep the dialog mounted and the underlying shell inert through the exit.
+    const timer = window.setTimeout(finishSettingsClose, animationDuration(280, animationSpeed));
+    const onReduced = () => { if (reduced.matches) finishSettingsClose(); };
+    reduced.addEventListener("change", onReduced);
+    return () => {
+      window.clearTimeout(timer);
+      reduced.removeEventListener("change", onReduced);
+    };
+  }, [settingsClosing, animationSpeed]);
 
   const schemaDeparture = useRef<SchemaDeparture["current"]>(null);
+  const practiceDeparture = useRef<((after: () => void) => void) | null>(null);
+  const paperDeparture = useRef<((after: () => void) => void) | null>(null);
   const guardSchema = (after: () => void) => {
     if (settingsOpen && (settingsTab === "schemas" || settingsTab === "agents") && schemaDeparture.current) schemaDeparture.current(after);
     else after();
@@ -163,7 +201,11 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
 
   // Every path out of a session uses the same acknowledged departure. Disable screen I/O
   // before issuing close so a focus/progress refresh cannot reopen the old database behind it.
-  const leaveSession = (after: () => void, deleting = false) => guardSchema(() => { void requestDeparture(after, deleting); });
+  const leaveSession = (after: () => void, deleting = false) => guardSchema(() => {
+    if (view === "practice" && practiceDeparture.current) practiceDeparture.current(after);
+    else if (selectedSession && paperDeparture.current) paperDeparture.current(() => void requestDeparture(after, deleting));
+    else void requestDeparture(after, deleting);
+  });
   const requestDeparture = async (after: () => void, deleting: boolean) => {
     if (navigation.current || checkingDeparture.current || departurePrompt) return;
     if (!selectedSession) { after(); return; }
@@ -243,23 +285,28 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
     if (selectedSession?.id === session.id && selectedSession.subjectId === session.subjectId) return;
     void leaveSession(() => { bridge.allowSession(session.subjectId, session.id); setView("explorer"); setSelectedSubject(session.subjectId); setSelectedSession(session); setShowPaperSidebar(false); setConfigurationSubject(null); });
   };
+  // Practice already persisted its draft before invoking this source action.
+  const openPracticeSource = (session: SessionSummary) => {
+    bridge.allowSession(session.subjectId, session.id);
+    setView("explorer"); setSelectedSubject(session.subjectId); setSelectedSession(session); setShowPaperSidebar(false); setConfigurationSubject(null);
+  };
 
   const sessions = useSessions(subjects);
 
   // Display-only settings can be changed while a paper remains mounted. Keep
   // the existing acknowledged departure for model/provider/schema/agent edits.
   const openSettingsTab = (tab: SettingsTab) => {
-    if (selectedSession && tab !== "general" && tab !== "appearance") {
+    if (selectedSession && tab !== "general" && tab !== "appearance" && tab !== "debug") {
+      setSettingsClosing(false);
       setSettingsOpen(false);
-      void leaveSession(() => { setSelectedSession(null); setView("explorer"); setSettingsTab(tab); setSettingsOpen(true); });
+      void leaveSession(() => { setSelectedSession(null); setView("explorer"); showSettings(tab); });
     } else {
-      setSettingsTab(tab);
-      setSettingsOpen(true);
+      showSettings(tab);
     }
   };
 
   return <AnswerPreferencesContext.Provider value={answerPreferences}><AnswerActionsContext.Provider value={setVoiceActions}>
-    <div className={`app-frame ${sidebarCollapsed ? "rail-collapsed" : ""}`}>
+    <div className={`app-frame ${sidebarCollapsed ? "rail-collapsed" : ""} ${paperOpen ? "paper-view" : ""}`}>
       <div className="app-shell" inert={settingsOpen || checkingClose || departurePrompt !== null || leaving}>
         <aside className="sidebar-clip" id="app-sidebar" inert={sidebarCollapsed} aria-hidden={sidebarCollapsed}>
           <div className="sidebar">
@@ -268,8 +315,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
           </div>
           <div className="sidebar-main-nav">
             <button type="button" className={`nav-item ${view === "welcome" ? "active" : ""}`} onClick={openHome} title="Home"><span className="nav-glyph" aria-hidden="true">⌂</span><span>HOME</span></button>
-            {/* Practice is reserved: the space is kept in the menu, the action is not built yet. */}
-            <span className="nav-item reserved" aria-disabled="true" title="Practice — not available yet"><span className="nav-glyph" aria-hidden="true">∘</span><span>PRACTICE</span></span>
+            <button type="button" className={`nav-item ${view === "practice" ? "active" : ""}`} onClick={() => { if (view !== "practice") leaveSession(() => { setSelectedSession(null); setView("practice"); }); }} title={PRACTICE_STRINGS[currentAppLanguage()].title}><span className="nav-glyph" aria-hidden="true">☆</span><span>{PRACTICE_STRINGS[currentAppLanguage()].nav}</span></button>
           </div>
 
           <div className="sidebar-section-head">
@@ -287,18 +333,19 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
         </aside>
 
         <div className="main-column">
-          <WindowChrome collapsed={sidebarCollapsed} onToggleSidebar={toggleSidebar} onClose={() => guardSchema(() => { void window.harness["window:close"](undefined); })} />
+          <WindowChrome collapsed={sidebarCollapsed} onToggleSidebar={toggleSidebar} onClose={() => guardSchema(() => { const close = () => { void window.harness["window:close"](undefined); }; if (view === "practice" && practiceDeparture.current) practiceDeparture.current(close); else if (selectedSession && paperDeparture.current) paperDeparture.current(close); else close(); })} />
           <main className="main-content">
             {view === "welcome" && <RecentSessions rows={sessions} subjects={subjects} query={query} onOpenSubject={openSubject} onOpenSession={openSession} onBrowse={openSubjects} />}
-            {view === "explorer" && <ExplorerContent subjects={subjects} selectedSubject={selectedSubject} setSelectedSubject={id => { setSelectedSubject(id); setConfigurationSubject(null); }} configurationSubject={configurationSubject} setConfigurationSubject={setConfigurationSubject} selectedSession={selectedSession} setSelectedSession={setSelectedSession} onSubjects={refresh} reportPdfError={reportPdfError} roleRouting={roleRouting} leaving={leaving} readerRevision={readerRevision} onOpenSession={openSession} onConfigureModel={() => openSettingsTab("models")} refreshStatus={refreshStatus} onClose={() => void leaveSession(() => setSelectedSession(null))} onDelete={() => void leaveSession(() => { setSelectedSession(null); void refresh(); }, true)} />}
+            {view === "practice" && <Practice subjects={subjects} openSource={openPracticeSource} departure={practiceDeparture} />}
+            {view === "explorer" && <ExplorerContent subjects={subjects} selectedSubject={selectedSubject} setSelectedSubject={id => { setSelectedSubject(id); setConfigurationSubject(null); }} configurationSubject={configurationSubject} setConfigurationSubject={setConfigurationSubject} selectedSession={selectedSession} setSelectedSession={setSelectedSession} onSubjects={refresh} reportPdfError={reportPdfError} roleRouting={roleRouting} leaving={leaving} readerRevision={readerRevision} onOpenSession={openSession} onConfigureModel={() => openSettingsTab("models")} refreshStatus={refreshStatus} onClose={() => void leaveSession(() => setSelectedSession(null))} onDelete={() => void leaveSession(() => { setSelectedSession(null); void refresh(); }, true)} paperDeparture={paperDeparture} />}
 
           </main>
         </div>
       </div>
 
-      {settingsOpen && <Settings tab={settingsTab} schemaDeparture={schemaDeparture} setTab={tab => { if (tab !== settingsTab) guardSchema(() => openSettingsTab(tab)); }} theme={theme} setTheme={setTheme} viewerMargin={viewerMargin} setViewerMargin={setViewerMargin} overlayAppearance={overlayAppearance} providers={providers} models={models} onModels={onModels} onSaved={refresh} onDeleted={refresh} subjects={subjects} onSubjects={refresh} roleRouting={roleRouting} onRoleRouting={setRoleRouting} onClose={() => guardSchema(() => { setSettingsTab("appearance"); setSettingsOpen(false); })} />}
+      {settingsOpen && <Settings closing={settingsClosing} tab={settingsTab} schemaDeparture={schemaDeparture} setTab={tab => { if (tab !== settingsTab) guardSchema(() => openSettingsTab(tab)); }} theme={theme} setTheme={setTheme} viewerMargin={viewerMargin} setViewerMargin={setViewerMargin} overlayAppearance={overlayAppearance} providers={providers} models={models} onModels={onModels} onSaved={refresh} onDeleted={refresh} subjects={subjects} onSubjects={refresh} roleRouting={roleRouting} onRoleRouting={setRoleRouting} onClose={() => { if (!settingsClosing) guardSchema(() => setSettingsClosing(true)); }} />}
       <Toasts notifications={notifications} dismiss={dismiss} actions={leaving ? null : voiceActions}
-        openSettings={tab => { if (tab === "schemas" && selectedSubject) openSubject(selectedSubject, true); else void leaveSession(() => { setSelectedSession(null); setView("explorer"); setSettingsTab(tab); setSettingsOpen(true); }); }} />
+        openSettings={tab => { if (tab === "schemas" && selectedSubject) openSubject(selectedSubject, true); else void leaveSession(() => { setSelectedSession(null); setView("explorer"); showSettings(tab); }); }} />
       {departurePrompt && <div className="modal-backdrop" onClick={event => { if (event.target === event.currentTarget) setDeparturePrompt(null); }}>
         <div className="modal small-modal analysis-departure-dialog" role="alertdialog" aria-modal="true" aria-labelledby="analysis-departure-title" aria-describedby="analysis-departure-message" onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); setDeparturePrompt(null); } }}>
           <div className="modal-header"><h2 id="analysis-departure-title">{APP_STRINGS[currentAppLanguage()][departurePrompt.deleting ? "session.close.deleteWarning" : "session.close.warning"]}</h2></div>
@@ -451,7 +498,7 @@ function RecentSessions({ rows, subjects, query, onOpenSubject, onOpenSession, o
 
 /* ------------------------------------------------------------------ explorer */
 
-function ExplorerContent({ subjects, selectedSubject, setSelectedSubject, configurationSubject, setConfigurationSubject, selectedSession, setSelectedSession, onSubjects, reportPdfError, roleRouting, leaving, readerRevision, refreshStatus, onOpenSession, onConfigureModel, onClose, onDelete }: {
+function ExplorerContent({ subjects, selectedSubject, setSelectedSubject, configurationSubject, setConfigurationSubject, selectedSession, setSelectedSession, onSubjects, reportPdfError, roleRouting, leaving, readerRevision, refreshStatus, onOpenSession, onConfigureModel, onClose, onDelete, paperDeparture }: {
   subjects: readonly Subject[];
   selectedSubject: string | null;
   setSelectedSubject: (id: string) => void;
@@ -469,11 +516,15 @@ function ExplorerContent({ subjects, selectedSubject, setSelectedSubject, config
   onConfigureModel: () => void;
   onClose: () => void;
   onDelete: () => void;
+  paperDeparture: SchemaDeparture;
 }) {
   const [sessions, setSessions] = useState<readonly SessionSummary[]>([]);
   const [showSubject, setShowSubject] = useState(false);
   const [showSession, setShowSession] = useState(false);
   const [renaming, setRenaming] = useState<SessionSummary | null>(null);
+  const [practiceDelete, setPracticeDelete] = useState<{ subjectId: string; count: number } | null>(null);
+  const [subjectDeleteBusy, setSubjectDeleteBusy] = useState(false);
+  const [subjectDeleteError, setSubjectDeleteError] = useState<string | null>(null);
   const subject = subjects.find((value) => value.id === selectedSubject) ?? null;
 
   useEffect(() => {
@@ -508,13 +559,34 @@ function ExplorerContent({ subjects, selectedSubject, setSelectedSubject, config
 
   // This action is only rendered on the subject screen, with no selected viewer.
   const deleteSubject = async () => {
-    invalidatePdfRenderCache();
-    await window.harness["subject:delete"]({ subjectId: subject!.id });
-    await onSubjects();
+    if (!subject || subjectDeleteBusy) return;
+    setSubjectDeleteBusy(true); setSubjectDeleteError(null);
+    try {
+      const count = await window.harness["practice:subjectCount"]({ subjectId: subject.id });
+      if (!count.ok) { setSubjectDeleteError(count.error.message); return; }
+      if (count.value > 0) { setPracticeDelete({ subjectId: subject.id, count: count.value }); return; }
+      invalidatePdfRenderCache();
+      const result = await window.harness["subject:delete"]({ subjectId: subject.id, expectedCount: 0 });
+      if (result.ok) await onSubjects();
+      else setSubjectDeleteError(result.error.message);
+    } catch { setSubjectDeleteError(PRACTICE_STRINGS[currentAppLanguage()].failed); }
+    finally { setSubjectDeleteBusy(false); }
+  };
+  const confirmSubjectDelete = async (choice: PracticeDeleteChoice) => {
+    if (!practiceDelete || subjectDeleteBusy || practiceDelete.subjectId !== subject?.id) return;
+    setSubjectDeleteBusy(true); setSubjectDeleteError(null);
+    try {
+      invalidatePdfRenderCache();
+      const result = await window.harness["subject:delete"]({ subjectId: practiceDelete.subjectId, choice, expectedCount: practiceDelete.count });
+      setPracticeDelete(null);
+      if (result.ok) await onSubjects();
+      else setSubjectDeleteError(result.error.message);
+    } catch { setSubjectDeleteError(PRACTICE_STRINGS[currentAppLanguage()].failed); }
+    finally { setSubjectDeleteBusy(false); }
   };
 
   if (selectedSession && subject && selectedSession.subjectId === subject.id) {
-    return <SessionScreen key={`${selectedSession.subjectId}/${selectedSession.id}/${readerRevision}`} session={selectedSession} subject={subject} roleRouting={roleRouting} leaving={leaving} onClose={onClose} onDelete={onDelete} onSessionChanged={refreshOpenSession} reportPdfError={reportPdfError} onConfigureModel={onConfigureModel} />;
+    return <SessionScreen key={`${selectedSession.subjectId}/${selectedSession.id}/${readerRevision}`} session={selectedSession} subject={subject} roleRouting={roleRouting} leaving={leaving} onClose={onClose} onDelete={onDelete} onSessionChanged={refreshOpenSession} reportPdfError={reportPdfError} onConfigureModel={onConfigureModel} paperDeparture={paperDeparture} />;
   }
 
   if (subjects.length === 0) {
@@ -549,6 +621,16 @@ function ExplorerContent({ subjects, selectedSubject, setSelectedSubject, config
     <div className="page-actions">
       <button type="button" className="primary-button" onClick={() => setShowSession(true)}>＋ New session</button>
     </div>
+    {subjectDeleteError && <div className="banner error" role="alert">{subjectDeleteError}</div>}
+    {practiceDelete?.subjectId === subject.id && <div className="modal-backdrop"><div className="modal small-modal" role="alertdialog" aria-modal="true" aria-labelledby="practice-delete-subject-title" onKeyDown={event => { if (event.key === "Escape" && !subjectDeleteBusy) setPracticeDelete(null); }}>
+      <div className="modal-header"><h2 id="practice-delete-subject-title">{PRACTICE_STRINGS[currentAppLanguage()].subjectDelete}</h2></div>
+      <p>{PRACTICE_STRINGS[currentAppLanguage()].subjectDeleteBody} ({practiceDelete.count})</p>
+      <div className="modal-actions">
+        <button type="button" className="secondary-button" disabled={subjectDeleteBusy} onClick={() => setPracticeDelete(null)}>{PRACTICE_STRINGS[currentAppLanguage()].cancel}</button>
+        <button type="button" className="primary-button" autoFocus disabled={subjectDeleteBusy} onClick={() => void confirmSubjectDelete("keep")}>{PRACTICE_STRINGS[currentAppLanguage()].keepCards}</button>
+        <button type="button" className="danger-link" disabled={subjectDeleteBusy} onClick={() => void confirmSubjectDelete("delete")}>{PRACTICE_STRINGS[currentAppLanguage()].deleteCards}</button>
+      </div>
+    </div></div>}
 
     <div className={`subject-layout${configurationOpen ? " configuration-open" : ""}`}>
     <section className="page-section">
@@ -559,7 +641,7 @@ function ExplorerContent({ subjects, selectedSubject, setSelectedSubject, config
     </section>
     <div id="subject-configuration" hidden={!configurationOpen} inert={!configurationOpen}>
       <SubjectConfiguration key={subject.id} subject={subject} onSaved={onSubjects} />
-      <div className="subject-danger-zone"><button type="button" className="danger-link" onClick={() => void deleteSubject()}>Delete subject</button></div>
+      <div className="subject-danger-zone"><button type="button" className="danger-link" disabled={subjectDeleteBusy} onClick={() => void deleteSubject()}>Delete subject</button></div>
     </div>
     </div>
 
@@ -707,15 +789,15 @@ function PdfSlotButton({ label, value, onClick }: { label: string; value?: strin
 
 /* ------------------------------------------------------------------- settings */
 
-function Settings({ tab, setTab, schemaDeparture, theme, setTheme, viewerMargin, setViewerMargin, overlayAppearance, providers, models, onModels, onSaved, onDeleted, subjects, onSubjects, roleRouting, onRoleRouting, onClose }: { tab: SettingsTab; setTab: (tab: SettingsTab) => void; schemaDeparture: SchemaDeparture; theme: Theme; setTheme: (theme: Theme) => void; viewerMargin: number; setViewerMargin: (value: number) => void; overlayAppearance: ReturnType<typeof useOverlayAppearance>; providers: readonly ProviderSummary[]; models: Record<string, readonly DiscoveredModel[]>; onModels: (id: string, values: readonly DiscoveredModel[]) => void; onSaved: () => Promise<void>; onDeleted: () => Promise<void>; subjects: readonly Subject[]; onSubjects: () => Promise<void>; roleRouting: import("@shared/types.js").RoleRoutingTable; onRoleRouting: (routing: import("@shared/types.js").RoleRoutingTable) => void; onClose: () => void }) {
+function Settings({ closing, tab, setTab, schemaDeparture, theme, setTheme, viewerMargin, setViewerMargin, overlayAppearance, providers, models, onModels, onSaved, onDeleted, subjects, onSubjects, roleRouting, onRoleRouting, onClose }: { closing: boolean; tab: SettingsTab; setTab: (tab: SettingsTab) => void; schemaDeparture: SchemaDeparture; theme: Theme; setTheme: (theme: Theme) => void; viewerMargin: number; setViewerMargin: (value: number) => void; overlayAppearance: ReturnType<typeof useOverlayAppearance>; providers: readonly ProviderSummary[]; models: Record<string, readonly DiscoveredModel[]>; onModels: (id: string, values: readonly DiscoveredModel[]) => void; onSaved: () => Promise<void>; onDeleted: () => Promise<void>; subjects: readonly Subject[]; onSubjects: () => Promise<void>; roleRouting: import("@shared/types.js").RoleRoutingTable; onRoleRouting: (routing: import("@shared/types.js").RoleRoutingTable) => void; onClose: () => void }) {
   const update = (key: keyof Theme, value: string) => setTheme({ ...theme, name: "Custom", [key]: value });
   const closeRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     closeRef.current?.focus();
     return () => { document.querySelector<HTMLButtonElement>('.sidebar-footer button[title="Settings"]')?.focus(); };
   }, []);
-  return <div className="modal-backdrop settings-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
-    <section className="settings-window settings-page" role="dialog" aria-modal="true" aria-labelledby="settings-title" onKeyDown={event => {
+  return <div className="modal-backdrop settings-backdrop" data-closing={closing} onMouseDown={event => { if (!closing && event.target === event.currentTarget) onClose(); }}>
+    <section className="settings-window settings-page" inert={closing} role="dialog" aria-modal="true" aria-labelledby="settings-title" onKeyDown={event => {
       if (event.key === "Escape" && !event.defaultPrevented && !(event.target as HTMLElement).closest(".schema-discard-dialog, .provider-modal, .modal-backdrop:not(.settings-backdrop)")) { event.stopPropagation(); onClose(); }
     }}>
     <header className="page-bar">
@@ -724,11 +806,12 @@ function Settings({ tab, setTab, schemaDeparture, theme, setTheme, viewerMargin,
     </header>
     <div className="settings-layout">
     <div className="tabs settings-nav" role="tablist" aria-orientation="vertical" aria-label="Settings">
-      {(["general", "appearance", "models", "providers", "agents", "schemas"] as const).map((option) => <button type="button" role="tab" aria-selected={tab === option} key={option} className={tab === option ? "selected" : ""} onClick={() => setTab(option)}>{option[0]!.toUpperCase() + option.slice(1)}{option === "providers" ? <span className="tab-count">{providers.length}</span> : null}</button>)}
+      {(["general", "appearance", "models", "providers", "agents", "schemas", "debug"] as const).map((option) => <button type="button" role="tab" aria-selected={tab === option} key={option} className={tab === option ? "selected" : ""} onClick={() => setTab(option)}>{option === "debug" ? DEBUG_STRINGS[currentAppLanguage()].title : option[0]!.toUpperCase() + option.slice(1)}{option === "providers" ? <span className="tab-count">{providers.length}</span> : null}</button>)}
     </div>
 
-    <div className="settings-content" role="tabpanel" aria-label={tab}>
+    <div className="settings-content" role="tabpanel" aria-label={tab === "debug" ? DEBUG_STRINGS[currentAppLanguage()].title.toLowerCase() : tab}>
     {tab === "general" && <GeneralSettings />}
+    {tab === "debug" && <DebugSettings />}
     {tab === "appearance" && <section className="panel">
       <div className="panel-body">
         <h2>Appearance</h2>
@@ -1434,7 +1517,7 @@ function Toasts({ notifications, dismiss, actions, openSettings }: {
  * It holds no analysis state of its own, so there is exactly one place that can be wrong about
  * "which run is on screen".
  */
-function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRoutingSnapshot, leaving, onClose, onDelete, onSessionChanged, reportPdfError, onConfigureModel }: {
+function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRoutingSnapshot, leaving, onClose, onDelete, onSessionChanged, reportPdfError, onConfigureModel, paperDeparture }: {
   session: SessionSummary;
   subject: Subject;
   roleRouting: RoleRoutingTable;
@@ -1443,6 +1526,7 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
   onDelete: () => void;
   onSessionChanged: () => Promise<void>;
   onConfigureModel: () => void;
+  paperDeparture: SchemaDeparture;
   reportPdfError: (kind: import("@shared/types.js").PdfViewerErrorKind, message: string, page?: number) => void;
 }) {
   const t = APP_STRINGS[currentAppLanguage()];
@@ -1506,6 +1590,18 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
 
   const status = analysis.state?.stale ? "stale" : analysis.state?.status ?? null;
   const runId = analysis.state?.runId ?? null;
+  const handwriting = useHandwriting(JSON.stringify([session.subjectId, session.id, session.questionPdf?.sha256, runId]));
+  const [inkDeparture, setInkDeparture] = useState<{ after: () => void } | null>(null);
+  const guardInk = (after: () => void) => {
+    if (answerPanel.current?.savingInk() || inkDeparture) return;
+    answerPanel.current?.cancelReading();
+    if (handwriting.hasAnyInk()) setInkDeparture({ after });
+    else after();
+  };
+  useLayoutEffect(() => {
+    paperDeparture.current = guardInk;
+    return () => { paperDeparture.current = null; };
+  });
   // The overlay is hidden for a stale analysis (contract §10.2) and for a session with no run yet.
   // The reason is stated rather than left to the user to infer from a blank page.
   const hidden = overlayHiddenReason({
@@ -1534,6 +1630,57 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
   }, []);
   const selectedSavedAnswer = savedAnswer?.address === answerAddress ? savedAnswer : null;
   const visionActive = [status, analysis.progress?.status].some(value => value === "running" || value === "stopping");
+  const practiceT = PRACTICE_STRINGS[currentAppLanguage()];
+  const [practiceLookup, setPracticeLookup] = useState<{address: AnswerAddress; card: PracticeCard | null} | null>(null);
+  const [practiceBusy, setPracticeBusy] = useState(false);
+  const practiceLock = useRef(false);
+  const [practicePreview, setPracticePreview] = useState<{ card: PracticeCard; candidates: PracticeCard[]; preview: PracticeSnapshot; address: AnswerAddress; regions?: PracticeRegion[]; conflict: boolean } | null>(null);
+  const [practiceRemove, setPracticeRemove] = useState<PracticeCard | null>(null);
+  const [practiceError, setPracticeError] = useState<string | null>(null);
+  const [contextReview, setContextReview] = useState<{ address: AnswerAddress; regions: PracticeRegion[] } | null>(null);
+  const [contextPreview, setContextPreview] = useState(false);
+  const [practiceMenu, setPracticeMenu] = useState<{ card: PracticeCard; address: AnswerAddress } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    if (!answerAddress || visionActive) return;
+    void window.harness["practice:lookup"](answerAddress).then(result => {
+      if (!alive) return;
+      if (result.ok) setPracticeLookup({ address: answerAddress, card: result.value });
+      else setPracticeError(result.error.message);
+    }).catch(() => { if (alive) setPracticeError(practiceT.failed); });
+    return () => { alive = false; };
+  }, [answerAddress, visionActive, selected, practiceT]);
+  const practiceLoaded = !!answerAddress && practiceLookup?.address === answerAddress;
+  const existingPractice = practiceLoaded ? practiceLookup.card : null;
+  const practiceReady = !!answerAddress && !!selected?.questionText.trim() && !!selected.fragments.length && !selected.driftFlags.includes("family_uncertain") && !selected.childCollisions?.length && !visionActive &&
+    ["complete", "complete_with_failures", "stopped"].includes(status ?? "") && !leaving && practiceLoaded;
+  const savePractice = async (address: AnswerAddress, options: { expected?: {id:string;revision:number}; regions?: PracticeRegion[]; distinct?: boolean } = {}) => {
+    if (practiceLock.current || currentAnswerAddress.current !== address) return;
+    practiceLock.current = true; setPracticeBusy(true); setPracticeError(null); setPracticeMenu(null);
+    try {
+      const result = await window.harness["practice:save"]({ ...address, ...options });
+      if (!result.ok) { setPracticeError(result.error.message); return; }
+      const value = result.value;
+      if (value.kind === "update" || value.kind === "conflict") {
+        if (currentAnswerAddress.current === address) {
+          setContextPreview(false);
+          setPracticePreview({ card: value.card, candidates: value.kind === "conflict" ? value.candidates : [value.card], preview: value.preview, address, regions: options.regions, conflict: value.kind === "conflict" });
+        }
+      } else {
+        if (currentAnswerAddress.current === address) setPracticeLookup({ address, card: value.card });
+        setPracticePreview(null); setContextReview(null); setContextPreview(false);
+      }
+    } catch { setPracticeError(practiceT.failed); }
+    finally { practiceLock.current = false; setPracticeBusy(false); }
+  };
+  const togglePractice = () => {
+    if (!practiceReady || practiceBusy || !answerAddress) return;
+    if (existingPractice) setPracticeMenu({ card: existingPractice, address: answerAddress });
+    else void savePractice(answerAddress);
+  };
+  useEffect(() => {
+    setPracticeMenu(null); setPracticePreview(null); setPracticeRemove(null); setContextReview(null); setContextPreview(false); setPracticeError(null);
+  }, [answerAddress]);
   const gradingAddress = useMemo(() => hasQuestion && !leaving && !removingSlot && runId && !visionActive &&
     (status === "complete" || status === "complete_with_failures" || status === "stopped") ?
     { subjectId: session.subjectId, sessionId: session.id, runId } : null,
@@ -1562,6 +1709,7 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
     try {
       const result = await window.harness["analysis:removeUnit"]({ subjectId: session.subjectId, sessionId: session.id, ...target });
       if (!result.ok) { setActionError(result.error.message); return; }
+      handwriting.clear(target.unitId, handwriting.revision(target.unitId));
       setSelection(previous => previous?.runId === target.runId && previous.unitId === target.unitId ? null : previous);
       grading.refresh();
       await analysis.refreshUnits();
@@ -1574,7 +1722,9 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
       setRemovingQuestion(false);
     }
   };
-  const [sidePanelHidden, setSidePanelHidden] = useState(false);
+  const [paperPanel, setPaperPanel] = useState<"controls" | "scheme" | null>("controls");
+  const sidePanelHidden = paperPanel !== "controls";
+  const schemeOpen = paperPanel === "scheme" && !!session.schemePdf && removingSlot !== "scheme";
   const [viewerCounts, setViewerCounts] = useState<Partial<Record<PdfSlot, { hash: string; count: number }>>>({});
   const [pageNavigation, setPageNavigation] = useState<{ slot: PdfSlot; page: number; revision: number } | null>(null);
   const pageCounts: Partial<Record<PdfSlot, number>> = {};
@@ -1587,7 +1737,10 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
     const pdf = slot === "question" ? session.questionPdf : session.schemePdf;
     if (pdf) setViewerCounts(previous => ({ ...previous, [slot]: { hash: pdf.sha256, count } }));
   };
-  const navigatePage = (slot: PdfSlot, page: number) => setPageNavigation(previous => ({ slot, page, revision: (previous?.revision ?? 0) + 1 }));
+  const navigatePage = (slot: PdfSlot, page: number) => {
+    setPaperPanel(slot === "scheme" && session.schemePdf ? "scheme" : "controls");
+    setPageNavigation(previous => ({ slot, page, revision: (previous?.revision ?? 0) + 1 }));
+  };
   const [sideChoice, setSideChoice] = useState<{ key: string; tab: "analysis" | "grading" } | null>(null);
   const sideKey = JSON.stringify([session.id, runId, grading.enabled]);
   const sideTab = sideChoice?.key === sideKey ? sideChoice.tab : grading.enabled ? "grading" : "analysis";
@@ -1627,6 +1780,11 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
       runId,
       status,
       selectedUnitId: selectedUnit,
+      practiceBookmark: selectedUnit ? {
+        unitId: selectedUnit, saved: !!existingPractice, disabled: !practiceReady || practiceBusy,
+        label: !practiceReady ? practiceT.notReady : existingPractice ? practiceT.saved : practiceT.bookmark,
+        onClick: togglePractice,
+      } : undefined,
       onRemoveQuestion: canRemoveQuestion ? unitId => {
         if (analysis.units.some(unit => unit.runId === runId && unit.unitId === unitId)) setRemoveTarget({ runId, unitId });
       } : undefined,
@@ -1637,7 +1795,7 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
         else select();
       },
     };
-  }, [hidden, analysis.units, gradingAddress, grading.state?.rows, selectedSavedAnswer, runId, status, selectedUnit, leaving, removingSlot, visionBlocksNormalize, canRemoveQuestion]);
+  }, [hidden, analysis.units, gradingAddress, grading.state?.rows, selectedSavedAnswer, runId, status, selectedUnit, leaving, removingSlot, visionBlocksNormalize, canRemoveQuestion, existingPractice, practiceReady, practiceBusy, practiceT, answerAddress]);
 
   return <div className="question-paper-page">
     <header className="page-bar">
@@ -1646,7 +1804,8 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
       </div>
       <div className="page-bar-actions">
         <button type="button" className="danger-link" disabled={leaving || removingSlot !== null || removingQuestion} onClick={onDelete}>Delete session</button>
-        <button type="button" className="window-control paper-controls-toggle" aria-label={sidePanelHidden ? "Show paper controls" : "Hide paper controls"} title={sidePanelHidden ? "Show paper controls" : "Hide paper controls"} aria-expanded={!sidePanelHidden} aria-controls="paper-controls" onClick={() => setSidePanelHidden(value => !value)}>◫</button>
+        <button type="button" className="window-control paper-controls-toggle" aria-label={sidePanelHidden ? "Show paper controls" : "Hide paper controls"} title={sidePanelHidden ? "Show paper controls" : "Hide paper controls"} aria-expanded={!sidePanelHidden} aria-controls="paper-controls" onClick={() => setPaperPanel(value => value === "controls" ? null : "controls")}>◫</button>
+        {session.schemePdf && removingSlot !== "scheme" && <div className="pdf-pane-actions"><button type="button" className="window-control paper-scheme-toggle" aria-pressed={schemeOpen} aria-expanded={schemeOpen} aria-controls="paper-scheme" onClick={() => setPaperPanel(value => value === "scheme" ? null : "scheme")}>{schemeOpen ? t["viewer.closeScheme"] : t["viewer.openScheme"]}</button></div>}
         <button type="button" className="secondary-button" disabled={leaving || removingSlot !== null || removingQuestion} onClick={onClose}>Close</button>
       </div>
     </header>
@@ -1654,67 +1813,121 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
     {/* The reason a hidden overlay is hidden, stated once, above the paper. */}
     {hidden === "stale" ? <div className="banner" role="status">{t["overlay.hiddenStale"]}</div> : null}
     {actionError ? <div className="banner error" role="alert">{actionError}</div> : null}
+    {practiceError && <div className="banner error" role="alert">{practiceError} {practiceReady && answerAddress && !practiceBusy && !contextReview && <button type="button" className="secondary-button" onClick={() => setContextReview({ address: answerAddress, regions: [] })}>{practiceT.context}</button>}</div>}
+    {contextReview && <div className="practice-context">
+      <strong>{practiceT.context}</strong><p>{practiceT.contextBody}</p>
+      {contextReview.regions.map((region, index) => <div key={index} className="practice-actions">
+        <span>{practiceT.region} {index + 1} · {region.pageKey}</span>
+        <button type="button" className="secondary-button" disabled={practiceBusy || index === 0} aria-label={practiceT.moveUp} onClick={() => setContextReview(previous => { if (!previous) return null; const regions = [...previous.regions]; [regions[index-1], regions[index]] = [regions[index]!, regions[index-1]!]; return {...previous, regions}; })}>↑</button>
+        <button type="button" className="secondary-button" disabled={practiceBusy || index === contextReview.regions.length - 1} aria-label={practiceT.moveDown} onClick={() => setContextReview(previous => { if (!previous) return null; const regions = [...previous.regions]; [regions[index+1], regions[index]] = [regions[index]!, regions[index+1]!]; return {...previous, regions}; })}>↓</button>
+        <button type="button" className="secondary-button" disabled={practiceBusy} onClick={() => setContextReview(previous => previous && ({...previous, regions: previous.regions.filter((_, i) => i !== index)}))}>{practiceT.removeRegion}</button>
+      </div>)}
+      {!contextReview.regions.length && <span className="hint">{practiceT.noRegions}</span>}
+      <button type="button" className="secondary-button" disabled={practiceBusy} onClick={() => setContextReview(null)}>{practiceT.cancel}</button>
+      <button type="button" className="primary-button" disabled={practiceBusy || !contextReview.regions.length || contextReview.regions.length > 24} onClick={() => setContextPreview(true)}>{practiceT.previewRegions}</button>
+    </div>}
 
-    <div className={`session-screen-body ${sidePanelHidden ? "paper-controls-hidden" : ""}`} inert={leaving || removingQuestion}>
+    <div className="session-screen-body" inert={leaving || removingQuestion}>
       <div className="question-paper-host">
         <QuestionPaper
           subjectId={subject.id}
           session={session}
+          activePanel={schemeOpen ? "scheme" : sidePanelHidden ? null : "controls"}
+          onPanelChange={setPaperPanel}
           suspendedSlot={removingSlot}
           backgroundPaused={visionActive || grading.running || answerBusy || leaving || !!removingSlot}
           onError={reportPdfError}
           overlay={overlay}
+          handwriting={handwriting}
+          practiceSelection={contextReview ? {
+            enabled: !practiceBusy && !contextPreview && !practicePreview,
+            regions: contextReview.regions.map(region => ({ pageNumber: Number(region.pageKey.slice(2)), box: region.box })),
+            onSelect: regions => setContextReview(previous => previous && ({ ...previous, regions: [...previous.regions, ...regions.map(region => ({ pageKey: `q:${String(region.pageNumber).padStart(2, "0")}`, box: region.box }))] })),
+            onCancel: () => setContextReview(null),
+          } : undefined}
           onPageCount={recordPageCount}
           navigation={pageNavigation}
           onRepairChanged={async () => { grading.refresh(); await analysis.refreshUnits(); }}
           repairBlocked={!gradingAddress || status === "stopped" || grading.running}
+          controls={<aside id="paper-controls" className="session-side-panel paper-overlay controls-pane" data-open={!sidePanelHidden} inert={sidePanelHidden} aria-hidden={sidePanelHidden}>
+            <div className="session-side-tabs" role="tablist" aria-label={t["session.tabs.label"]}>
+              {(["analysis", "grading"] as const).map(tab => <button key={tab} type="button" role="tab" id={`session-tab-${tab}`}
+                aria-controls={`session-panel-${tab}`} aria-selected={sideTab === tab} tabIndex={sideTab === tab ? 0 : -1}
+                onClick={() => selectSideTab(tab)} onKeyDown={event => {
+                  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+                  event.preventDefault();
+                  const next = event.key === "Home" ? "analysis" : event.key === "End" ? "grading" : tab === "analysis" ? "grading" : "analysis";
+                  selectSideTab(next);
+                  document.getElementById(`session-tab-${next}`)?.focus();
+                }}>{t[`session.tabs.${tab}`]}</button>)}
+            </div>
+            <div className="session-tab-panel" role="tabpanel" id="session-panel-analysis" aria-labelledby="session-tab-analysis" hidden={sideTab !== "analysis"}>
+            <SessionAnalysisPanel
+              session={session}
+              analysis={analysis}
+              modelLabel={modelLabel}
+              blockReason={blockReason}
+              onConfigureModel={onConfigureModel}
+              hasProvider={true}
+              removingSlot={removingSlot}
+              onRemoveSlot={async slot => guardInk(() => void mutateSlot(slot))}
+              onSetSlot={async (slot, selectionId) => guardInk(() => void mutateSlot(slot, selectionId))}
+              beforeInvalidate={guardInk}
+              onError={setActionError}
+              onSessionChanged={async () => { setActionError(null); await onSessionChanged(); }}
+            />
+            </div>
+            <div className="session-tab-panel" role="tabpanel" id="session-panel-grading" aria-labelledby="session-tab-grading" hidden={sideTab !== "grading"}>
+              <GradingControls grading={grading} busy={!!answerAddress && answerBusy} units={analysis.units} />
+              {!grading.enabled && !visionActive && !removingSlot && <div className="inspector-recovery">
+                <button type="button" className="secondary-button" onClick={() => { selectSideTab("analysis"); document.getElementById("session-tab-analysis")?.focus(); }}>{t["analysis.open"]}</button>
+                {!modelLabel && <button type="button" className="secondary-button" onClick={onConfigureModel}>{t["analysis.configureModel"]}</button>}
+              </div>}
+            </div>
+            <hr className="paper-controls-divider" />
+            <PdfDisplayFilter />
+            <hr className="paper-controls-divider" />
+            <AnalysisPageMap session={session} analysis={analysis} pageCounts={pageCounts} onNavigate={navigatePage} />
+            {!leaving && analysis.state !== null && <AgentLogPanel subjectId={session.subjectId} sessionId={session.id} language={currentAppLanguage()} />}
+            </aside>}
           composer={answerAddress && selected ? <AnswerPanel ref={answerPanel} key={JSON.stringify(answerAddress)}
             address={answerAddress} unit={selected} hasFormatter={hasFormatter} visionBlocksNormalize={visionBlocksNormalize}
-            policyKey={JSON.stringify([subject.settings.schemaId, subject.settings.medium])} close={closeAnswer} grading={grading} onBusyChange={setAnswerBusy} onSavedChange={onSavedChange} />
+            policyKey={JSON.stringify([subject.settings.schemaId, subject.settings.medium])} close={closeAnswer} grading={grading} handwriting={handwriting} onBusyChange={setAnswerBusy} onSavedChange={onSavedChange} />
             : null}
         />
       </div>
-      <aside id="paper-controls" className="session-side-panel" hidden={sidePanelHidden} inert={sidePanelHidden}>
-      <div className="session-side-tabs" role="tablist" aria-label={t["session.tabs.label"]}>
-        {(["analysis", "grading"] as const).map(tab => <button key={tab} type="button" role="tab" id={`session-tab-${tab}`}
-          aria-controls={`session-panel-${tab}`} aria-selected={sideTab === tab} tabIndex={sideTab === tab ? 0 : -1}
-          onClick={() => selectSideTab(tab)} onKeyDown={event => {
-            if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-            event.preventDefault();
-            const next = event.key === "Home" ? "analysis" : event.key === "End" ? "grading" : tab === "analysis" ? "grading" : "analysis";
-            selectSideTab(next);
-            document.getElementById(`session-tab-${next}`)?.focus();
-          }}>{t[`session.tabs.${tab}`]}</button>)}
-      </div>
-      <div className="session-tab-panel" role="tabpanel" id="session-panel-analysis" aria-labelledby="session-tab-analysis" hidden={sideTab !== "analysis"}>
-      <SessionAnalysisPanel
-        session={session}
-        analysis={analysis}
-        modelLabel={modelLabel}
-        blockReason={blockReason}
-        onConfigureModel={onConfigureModel}
-        hasProvider={true}
-        removingSlot={removingSlot}
-        onRemoveSlot={slot => mutateSlot(slot)}
-        onSetSlot={(slot, selectionId) => mutateSlot(slot, selectionId)}
-        onError={setActionError}
-        onSessionChanged={async () => { setActionError(null); await onSessionChanged(); }}
-      />
-      </div>
-      <div className="session-tab-panel" role="tabpanel" id="session-panel-grading" aria-labelledby="session-tab-grading" hidden={sideTab !== "grading"}>
-        <GradingControls grading={grading} busy={!!answerAddress && answerBusy} units={analysis.units} />
-        {!grading.enabled && !visionActive && !removingSlot && <div className="inspector-recovery">
-          <button type="button" className="secondary-button" onClick={() => { selectSideTab("analysis"); document.getElementById("session-tab-analysis")?.focus(); }}>{t["analysis.open"]}</button>
-          {!modelLabel && <button type="button" className="secondary-button" onClick={onConfigureModel}>{t["analysis.configureModel"]}</button>}
-        </div>}
-      </div>
-      <hr className="paper-controls-divider" />
-      <PdfDisplayFilter />
-      <hr className="paper-controls-divider" />
-      <AnalysisPageMap session={session} analysis={analysis} pageCounts={pageCounts} onNavigate={navigatePage} />
-      {!leaving && analysis.state !== null && <AgentLogPanel subjectId={session.subjectId} sessionId={session.id} language={currentAppLanguage()} />}
-      </aside>
     </div>
+    {inkDeparture && <div className="modal-backdrop"><div className="modal small-modal" role="alertdialog" aria-modal="true" aria-label={HANDWRITING_STRINGS[currentAppLanguage()].discard} onKeyDown={event => { if (event.key === "Escape") setInkDeparture(null); }}>
+      <p>{HANDWRITING_STRINGS[currentAppLanguage()].discard}</p><div className="modal-actions">
+        <button type="button" className="secondary-button" autoFocus onClick={() => setInkDeparture(null)}>{HANDWRITING_STRINGS[currentAppLanguage()].cancel}</button>
+        <button type="button" className="danger-link" onClick={() => { const after = inkDeparture.after; setInkDeparture(null); handwriting.clearAll(); after(); }}>{HANDWRITING_STRINGS[currentAppLanguage()].discardConfirm}</button>
+      </div></div></div>}
+    {practiceMenu && <div className="modal-backdrop"><div className="modal small-modal" role="dialog" aria-modal="true" aria-label={practiceT.saved} onKeyDown={event => { if (event.key === "Escape") setPracticeMenu(null); }}>
+      <div className="modal-header"><h2>{practiceT.saved}</h2></div>
+      <button type="button" className="secondary-button" onClick={() => {
+        if (practiceMenu.card.capture === "reviewed") {
+          setContextReview({ address: practiceMenu.address, regions: practiceMenu.card.assets.filter(asset => asset.figureId === null).map(asset => ({pageKey: asset.pageKey, box: asset.box})) });
+          setPracticeMenu(null);
+        } else void savePractice(practiceMenu.address);
+      }}>{practiceT.update}</button>
+      <button type="button" className="secondary-button" onClick={() => { setContextReview({ address: practiceMenu.address, regions: practiceMenu.card.assets.filter(asset => asset.figureId === null).map(asset => ({pageKey: asset.pageKey, box: asset.box})) }); setPracticeMenu(null); }}>{practiceT.context}</button>
+      <div className="modal-actions"><button type="button" autoFocus className="secondary-button" onClick={() => setPracticeMenu(null)}>{practiceT.cancel}</button><button type="button" className="danger-link" onClick={() => { setPracticeRemove(practiceMenu.card); setPracticeMenu(null); }}>{practiceT.remove}</button></div>
+    </div></div>}
+    {contextPreview && contextReview && <PracticeContextPreview address={contextReview.address} regions={contextReview.regions} question={selected?.questionText ?? ""} busy={practiceBusy}
+      onClose={() => setContextPreview(false)} onConfirm={() => void savePractice(contextReview.address, {regions: contextReview.regions})} />}
+    {practicePreview && <PracticeUpdatePreview preview={practicePreview.preview} card={practicePreview.card} candidates={practicePreview.candidates} busy={practiceBusy}
+      onClose={() => setPracticePreview(null)} onConfirm={card => void savePractice(practicePreview.address, {expected: {id: card.id, revision: card.revision}, regions: practicePreview.regions})}
+      conflict={practicePreview.conflict} onDistinct={() => void savePractice(practicePreview.address, {distinct: true, regions: practicePreview.regions})} />}
+    {practiceRemove && <div className="modal-backdrop"><div className="modal small-modal" role="alertdialog" aria-modal="true" aria-label={practiceT.remove}>
+      <p>{practiceT.removeWarning}</p><div className="modal-actions"><button type="button" autoFocus className="secondary-button" disabled={practiceBusy} onClick={() => setPracticeRemove(null)}>{practiceT.cancel}</button><button type="button" className="danger-link" disabled={practiceBusy} onClick={async () => {
+        if (practiceLock.current) return; practiceLock.current = true; setPracticeBusy(true);
+        try { const result = await window.harness["practice:remove"]({id: practiceRemove.id, revision: practiceRemove.revision});
+          if (result.ok) setPracticeLookup(previous => previous?.card?.id === practiceRemove.id ? { ...previous, card: null } : previous);
+          else setPracticeError(result.error.message);
+        } catch { setPracticeError(practiceT.failed); }
+        finally { practiceLock.current = false; setPracticeBusy(false); setPracticeRemove(null); }
+      }}>{practiceT.remove}</button></div>
+    </div></div>}
     {removeTarget && <div className="modal-backdrop" onClick={event => { if (event.target === event.currentTarget) setRemoveTarget(null); }}>
       <div className="modal small-modal" role="alertdialog" aria-modal="true" aria-labelledby="remove-question-title" aria-describedby="remove-question-description" onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); setRemoveTarget(null); } }}>
         <div className="modal-header"><h2 id="remove-question-title">{currentAppLanguage() === "ms" ? `Buang soalan ${removeTarget.unitId}?` : `Remove question ${removeTarget.unitId}?`}</h2></div>

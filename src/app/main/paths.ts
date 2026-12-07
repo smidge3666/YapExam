@@ -135,3 +135,11 @@ export function piNativeAuthFile(paths: AppPaths, upstreamId: string): string {
   if (!/^[a-z][a-z0-9-]{0,63}$/.test(upstreamId)) throw new Error("Invalid native provider ID");
   return join(piNativeAuthDir(paths), `${upstreamId}.json`);
 }
+
+export function practiceDir(paths: AppPaths): string {
+  return join(paths.userData, "practice");
+}
+
+export function practiceDatabaseFile(paths: AppPaths): string {
+  return join(practiceDir(paths), "practice.sqlite");
+}

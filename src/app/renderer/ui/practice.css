@@ -1,0 +1,26 @@
+.practice-page{max-width:1200px}
+.practice-layout{display:grid;grid-template-columns:minmax(200px,290px) minmax(0,1fr);gap:24px;align-items:start}
+.practice-list,.practice-review{display:flex;flex-direction:column;gap:12px;min-width:0}
+.practice-list label,.practice-answer{display:grid;gap:5px}
+.practice-list select,.practice-list input,.practice-answer textarea{min-width:0;width:100%;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--text)}
+.practice-answer textarea{resize:vertical}
+.practice-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.practice-actions button[aria-pressed=true],.practice-card-choice[aria-pressed=true]{border-color:var(--accent)}
+.practice-card-choice{text-align:left;width:100%;min-width:0;overflow-wrap:anywhere}
+.practice-question-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.practice-question-head h2{margin:0}
+.practice-prompt,.practice-rubric,.practice-result{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px;display:grid;gap:12px;min-width:0;overflow-wrap:anywhere;user-select:text}
+.practice-passage,.practice-criterion{white-space:pre-wrap;line-height:1.55;overflow-wrap:anywhere}
+.practice-prompt figure{margin:12px 0;max-width:100%;display:grid;justify-items:start;gap:4px}
+.practice-prompt img{display:block;max-width:100%;height:auto;object-fit:contain;filter:none}
+.practice-prompt figcaption{font-size:11px;color:var(--muted)}
+.practice-rubric h3,.practice-rubric p,.practice-result p{margin:0}
+.practice-criterion{display:flex;justify-content:space-between;align-items:start;gap:12px}
+.practice-group{display:grid;gap:7px;border:1px solid var(--line);padding:10px;border-radius:5px}
+.practice-preview{max-height:85vh;overflow:auto;max-width:850px;width:min(850px,90vw)}
+.practice-overlay-bookmark{transform:translateY(-100%);font-size:14px;line-height:1.2;padding:1px 5px}
+.practice-overlay-bookmark[aria-pressed=true]{color:var(--accent);border-color:var(--accent)}
+.practice-overlay-bookmark:disabled{cursor:not-allowed;opacity:.65}
+.practice-context{display:flex;gap:8px;flex-wrap:wrap;padding:8px 12px;background:var(--panel);border-bottom:1px solid var(--line);align-items:center}
+.practice-context p{margin:0;flex-basis:100%}
+@media(max-width:760px){.practice-layout{grid-template-columns:1fr}}

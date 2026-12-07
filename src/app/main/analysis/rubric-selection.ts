@@ -14,8 +14,15 @@ function labelledCount(instruction: string, criteria: Criterion[]): Selection {
   return { kind: "count", ...resolved };
 }
 
+/** Only complete lines, optionally wrapped once. Never strip trailing conditions. */
+export function printedAnyOne(instruction: string | null) {
+  const lines = instruction?.trim().split(/\r?\n/u);
+  return !!lines?.length && lines.every(line => /^(?:any (?:one|1)|mana[- ]mana (?:satu|1))$/iu.test(
+    line.trim().replace(/^\(([^()]*)\)$/u, "$1").trim()));
+}
+
 function parseSelection(unit: GradableUnit): { selection: Selection; groups: (string | null)[] } {
-  const instruction = unit.selectionInstruction?.trim() ?? "";
+  let instruction = unit.selectionInstruction?.trim() ?? "";
   const groups = unit.criteria.map(() => null);
   if (unit.scoringRule === "sum_all") {
     // Unknown selection instructions cannot be silently treated as sum-all.
@@ -23,6 +30,17 @@ function parseSelection(unit: GradableUnit): { selection: Selection; groups: (st
     return { selection: null, groups };
   }
   if (unit.scoringRule === "any_k_of_n") {
+    // Only a group made up exactly of the explicit contiguous printed range.
+    const range = /^((?:any|mana[- ]mana)\s+[\p{L}\d]+)\s+(?:from|of|daripada)\s+([a-z])(\d+)\s*[-–—]\s*([a-z])(\d+)$/iu.exec(instruction);
+    if (range) {
+      const first = Number(range[3]), last = Number(range[5]), family = range[2]!.toUpperCase();
+      const ids = new Set(unit.criteria.map(c => c.id.toUpperCase()));
+      rubric(family === range[4]!.toUpperCase() && Number.isSafeInteger(first) && first > 0 && Number.isSafeInteger(last) &&
+        last >= first && last - first + 1 === ids.size && ids.size === unit.criteria.length &&
+        unit.criteria.every((_, i) => ids.has(family + (first + i))));
+      instruction = range[1]!;
+    }
+    if (printedAnyOne(instruction)) return { selection: { kind: "count", limit: 1 }, groups };
     const m = /^(any|mana[- ]mana|max(?:imum)?|maks(?:imum)?)(?:\s+)(\d+|one|two|three|four|five|six|seven|eight|nine|ten|satu|dua|tiga|empat|lima|enam|tujuh|lapan|sembilan|sepuluh)(?:\s*[x×]\s*(\d+(?:\.\d+)?))?(?:\s+(?:marks?|markah|points?|isi))?$/iu.exec(instruction);
     if (!m) return { selection: labelledCount(instruction, unit.criteria), groups };
     const words = ["one two three four five six seven eight nine ten", "satu dua tiga empat lima enam tujuh lapan sembilan sepuluh"];

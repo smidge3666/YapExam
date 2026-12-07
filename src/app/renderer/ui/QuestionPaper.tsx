@@ -4,11 +4,14 @@ import { useSchemeRepair } from "./scheme-selection.js";
 import type { PdfSlot, PdfViewerErrorKind, SessionSummary } from "@shared/types.js";
 import { questionPdfUrl, schemePdfUrl } from "@shared/pdf-viewer.js";
 import type { PdfViewerHandle, ViewerOverlayInput } from "./PdfViewer.js";
+import type { SchemeSelectionProps } from "./scheme-selection.js";
 import { PdfViewer } from "./PdfViewer.js";
 import { currentPdfViewerLanguage, PDF_VIEWER_STRINGS } from "./pdf-viewer-strings.js";
 import { readStoredNumber, STORAGE_KEYS, writeStored } from "../storage.js";
 import { APP_STRINGS, currentAppLanguage } from "../i18n.js";
 import "./pdf-viewer.css";
+import { animationDuration, useAnimationSpeed } from "./animation-speed.js";
+import type { HandwritingController } from "./handwriting.js";
 
 /** Persisted scheme-panel width; user preference, not session data. */
 const SCHEME_WIDTH_KEY = STORAGE_KEYS.schemePaneWidth;
@@ -24,7 +27,8 @@ function storedSchemeWidth(): number {
  * Centre question viewer plus an optional, lazily mounted scheme viewer.
  * The two viewers are independent instances and can be scrolled separately.
  */
-export function QuestionPaper({ subjectId, session, suspendedSlot, onError, headerEnd, composer, overlay, onRepairChanged, repairBlocked = false, onPageCount, navigation, backgroundPaused = false }: { subjectId: string; session: SessionSummary; suspendedSlot?: PdfSlot | null; onError: (kind: PdfViewerErrorKind, message: string, page?: number) => void; headerEnd?: React.ReactNode; composer?: React.ReactNode; overlay?: ViewerOverlayInput; onRepairChanged?: () => Promise<void>; repairBlocked?: boolean; onPageCount?: (slot: PdfSlot, count: number) => void; navigation?: { slot: PdfSlot; page: number; revision: number } | null; backgroundPaused?: boolean }) {
+export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, controls, suspendedSlot, onError, headerEnd, composer, overlay, handwriting, onRepairChanged, repairBlocked = false, onPageCount, navigation, backgroundPaused = false, practiceSelection }: { subjectId: string; session: SessionSummary; activePanel: "controls" | "scheme" | null; onPanelChange: (panel: "controls" | "scheme" | null) => void; controls: React.ReactNode; suspendedSlot?: PdfSlot | null; onError: (kind: PdfViewerErrorKind, message: string, page?: number) => void; headerEnd?: React.ReactNode; composer?: React.ReactNode; overlay?: ViewerOverlayInput; handwriting?: HandwritingController; onRepairChanged?: () => Promise<void>; repairBlocked?: boolean; onPageCount?: (slot: PdfSlot, count: number) => void; navigation?: { slot: PdfSlot; page: number; revision: number } | null; backgroundPaused?: boolean; practiceSelection?: SchemeSelectionProps }) {
+  const animationSpeed = useAnimationSpeed();
   const S = PDF_VIEWER_STRINGS[currentPdfViewerLanguage()];
   const questionRef = useRef<PdfViewerHandle>(null);
   const schemeRef = useRef<PdfViewerHandle>(null);
@@ -32,27 +36,53 @@ export function QuestionPaper({ subjectId, session, suspendedSlot, onError, head
   const questionPaneRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLDivElement>(null);
   const draggingRef = useRef(false);
-  const [schemeOpen, setSchemeOpen] = useState(false);
+  const [schemeRetained, setSchemeRetained] = useState(false);
+  const repairWasClosed = useRef(false);
   const [repairTarget, setRepairTarget] = useState<{ runId: string; unitId: string; revision: number } | null>(null);
   const [schemeWidth, setSchemeWidth] = useState<number>(storedSchemeWidth);
   const hasQuestion = Boolean(session.questionPdf) && suspendedSlot !== "question";
   const hasScheme = Boolean(session.schemePdf) && suspendedSlot !== "scheme";
   const hasComposer = !!composer;
-  const handledNavigation = useRef<number | undefined>(undefined);
+  const schemeOpen = activePanel === "scheme" && hasScheme;
+  // Keep the outgoing reader for one short compositor transition only. Slot
+  // removal bypasses this retention, so reader teardown barriers are unchanged.
   useLayoutEffect(() => {
-    if (!navigation || handledNavigation.current === navigation.revision) return;
-    handledNavigation.current = navigation.revision;
-    if (navigation.slot === "scheme" && hasScheme && !repairTarget) setSchemeOpen(true);
-    if (navigation.slot === "question" && !repairTarget) setSchemeOpen(false);
-  }, [navigation, hasScheme, repairTarget]);
+    if (!hasScheme) {
+      repairWasClosed.current = false;
+      setSchemeRetained(false);
+      setRepairTarget(null);
+      return;
+    }
+    if (schemeOpen) {
+      if (repairWasClosed.current) {
+        repairWasClosed.current = false;
+        setRepairTarget(null);
+      }
+      setSchemeRetained(true);
+      return;
+    }
+    repairWasClosed.current = !!repairTarget;
+    if (!schemeRetained) return;
+    const release = () => {
+      setSchemeRetained(false);
+      setRepairTarget(null);
+    };
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      release();
+      return;
+    }
+    const timer = window.setTimeout(release, animationDuration(280, animationSpeed));
+    return () => window.clearTimeout(timer);
+  }, [schemeOpen, hasScheme, schemeRetained, repairTarget, animationSpeed]);
   const repairUnit = hasScheme && repairTarget?.runId === overlay?.runId
     ? overlay?.units.find(unit => unit.unitId === repairTarget?.unitId && unit.runId === repairTarget?.runId) : undefined;
   const questionOverlay: ViewerOverlayInput | undefined = overlay && {
     ...overlay,
     onSchemeRepair: hasScheme && onRepairChanged ? unitId => {
       if (!overlay.runId || !overlay.units.some(unit => unit.unitId === unitId && unit.runId === overlay.runId)) return;
+      repairWasClosed.current = false;
       setRepairTarget(previous => ({ unitId, runId: overlay.runId!, revision: (previous?.revision ?? 0) + 1 }));
-      setSchemeOpen(true);
+      onPanelChange("scheme");
     } : undefined,
   };
   // Leave scrollable room below the final page so the floating composer cannot
@@ -97,32 +127,38 @@ export function QuestionPaper({ subjectId, session, suspendedSlot, onError, head
   };
 
   const selected = questionOverlay?.units.find(u => u.runId === questionOverlay.runId && u.unitId === questionOverlay.selectedUnitId);
+  const writingUnit = selected?.fragments.some(fragment => /^q:\d+$/.test(fragment.pageKey)) && questionOverlay?.status !== "stale" ? selected.unitId : null;
+  const ms = currentAppLanguage() === "ms";
   const stimulusPages = [...new Set(selected?.stimulusSources?.map(s => Number(s.pageKey.slice(2))))];
   const actions = <> {stimulusPages.map(n => <button type="button" key={n} className="secondary-button"
     onClick={() => questionRef.current?.scrollToPage(n)}>{currentAppLanguage() === "ms" ? "Rangsangan" : "Stimulus"} · {n}</button>)}</>;
-  const schemeToggle = hasScheme && <div className="pdf-pane-actions">
-    <button type="button" className="secondary-button" onClick={() => { if (schemeOpen) setRepairTarget(null); setSchemeOpen(open => !open); }} aria-pressed={schemeOpen}>{schemeOpen ? S.closeScheme : S.openScheme}</button>
-  </div>;
-
   const address = { subjectId, sessionId: session.id };
   // The question viewer is mounted whenever the session claims a question PDF — including one that
   // is missing or corrupt on disk. That is deliberate: the viewer is what detects and reports the
   // failure (one toast and one log line per cause, contract §16), and a "no file in this slot"
   // placeholder in its place would swallow the failure the user most needs to see. The session
   // screen's own slot list states the file's presence; this pane states whether it can be opened.
-  return <div className={`question-paper ${schemeOpen && hasScheme ? "with-scheme" : ""}`} ref={hostRef} style={{ "--scheme-width": `${schemeWidth}px` } as React.CSSProperties}>
+  return <div className="question-paper" data-active-panel={activePanel ?? "none"} ref={hostRef} style={{ "--scheme-width": `${schemeWidth}px` } as React.CSSProperties}>
     <div className="pdf-pane question-pane" ref={questionPaneRef}>
-      {hasQuestion ? <PdfViewer key={`question:${session.questionPdf?.sha256}`} ref={questionRef} documentKey={`${subjectId}/${session.id}/question`} url={questionPdfUrl(address)} label={S.questionPaper} session={session} onError={onError} backgroundPaused={backgroundPaused || !!repairTarget} actions={actions} endActions={<>{headerEnd}{!schemeOpen && schemeToggle}</>} overlay={questionOverlay} onPageCount={count => onPageCount?.("question", count)} targetPage={navigation?.slot === "question" ? navigation.page : undefined} navigationRevision={navigation?.revision} />
-        : <div className="pdf-toolbar">{APP_STRINGS[currentAppLanguage()]["session.slot.empty"]}{actions}<span className="pdf-toolbar-spacer" />{headerEnd}{!schemeOpen && schemeToggle}</div>}
+      {hasQuestion ? <PdfViewer key={`question:${session.questionPdf?.sha256}`} ref={questionRef} documentKey={`${subjectId}/${session.id}/question`} url={questionPdfUrl(address)} label={S.questionPaper} session={session} onError={onError} backgroundPaused={backgroundPaused || !!repairTarget} actions={actions} endActions={headerEnd} overlay={practiceSelection ? undefined : questionOverlay} handwriting={practiceSelection ? undefined : handwriting} schemeSelection={practiceSelection} onPageCount={count => onPageCount?.("question", count)} targetPage={navigation?.slot === "question" ? navigation.page : undefined} navigationRevision={navigation?.revision} />
+        : <div className="pdf-toolbar">{APP_STRINGS[currentAppLanguage()]["session.slot.empty"]}{actions}<span className="pdf-toolbar-spacer" />{headerEnd}</div>}
+      {hasQuestion && !practiceSelection && handwriting?.enabled && <div className="pdf-writing-toolbar" role="toolbar" aria-label={ms ? "Alat tulisan tangan" : "Handwriting tools"}>
+        <button type="button" className="secondary-button" aria-pressed={handwriting.tool === "pen"} disabled={!writingUnit} onClick={() => handwriting.setTool("pen")}>Pen</button>
+        <button type="button" className="secondary-button" aria-pressed={handwriting.tool === "eraser"} disabled={!writingUnit} onClick={() => handwriting.setTool("eraser")}>{ms ? "Pemadam" : "Eraser"}</button>
+        <button type="button" className="secondary-button" disabled={!writingUnit || !handwriting.canUndo(writingUnit)} onClick={() => writingUnit && handwriting.undo(writingUnit)}>{ms ? "Buat asal" : "Undo"}</button>
+        <button type="button" className="secondary-button" disabled={!writingUnit || !handwriting.hasInk(writingUnit)} onClick={() => writingUnit && handwriting.clear(writingUnit)}>{ms ? "Padam semua" : "Clear"}</button>
+        <span>{writingUnit ? `${ms ? "Menulis untuk" : "Writing for"}: ${writingUnit}` : ms ? "Pilih soalan" : "Select a question"}</span>
+      </div>}
       {composer && <div className="pdf-composer-island" ref={composerRef}>{composer}</div>}
     </div>
-    {schemeOpen && hasScheme && <div className="pdf-pane scheme-pane">
+    {controls}
+    {hasScheme && (schemeOpen || schemeRetained) && <div id="paper-scheme" className="pdf-pane scheme-pane paper-overlay" data-open={schemeOpen} inert={!schemeOpen} aria-hidden={!schemeOpen}>
       <div className="scheme-resize-handle" role="separator" aria-orientation="vertical" aria-label={S.resizeScheme} onPointerDown={startResize} />
       {repairUnit && repairTarget && onRepairChanged
         ? <SchemeRepairViewer key={JSON.stringify([repairUnit.runId, repairUnit.unitId, repairTarget.revision, session.schemePdf?.sha256])}
             subjectId={subjectId} session={session} unit={repairUnit} onError={onError}
-            onChanged={onRepairChanged} onClose={() => { setRepairTarget(null); setSchemeOpen(false); }} blocked={repairBlocked} onPageCount={count => onPageCount?.("scheme", count)} />
-        : <PdfViewer key={`scheme:${session.schemePdf?.sha256}`} ref={schemeRef} documentKey={`${subjectId}/${session.id}/scheme`} url={schemePdfUrl(address)} label={S.markingScheme} session={session} onError={onError} backgroundPaused={backgroundPaused} endActions={schemeToggle} onPageCount={count => onPageCount?.("scheme", count)} targetPage={navigation?.slot === "scheme" ? navigation.page : undefined} navigationRevision={navigation?.revision} />}
+            onChanged={onRepairChanged} onClose={() => onPanelChange(null)} blocked={repairBlocked || !schemeOpen} onPageCount={count => onPageCount?.("scheme", count)} />
+        : <PdfViewer key={`scheme:${session.schemePdf?.sha256}`} ref={schemeRef} documentKey={`${subjectId}/${session.id}/scheme`} url={schemePdfUrl(address)} label={S.markingScheme} session={session} onError={onError} backgroundPaused={backgroundPaused || !schemeOpen} onPageCount={count => onPageCount?.("scheme", count)} targetPage={navigation?.slot === "scheme" ? navigation.page : undefined} navigationRevision={navigation?.revision} />}
     </div>}
   </div>;
 }

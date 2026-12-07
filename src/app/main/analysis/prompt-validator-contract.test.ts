@@ -81,6 +81,25 @@ describe("benchmark extraction contracts", () => {
       questionMarks: 3, criteria: [{ id: "P1", marks: 1 }, { id: "P2", marks: 1 }] });
   });
 
+  it("disambiguates restarted page-local numeric row IDs only across connected distinct Roman scopes", () => {
+    const page = (n: number, scope: string) => ({ ...initialPage({ runId: "r", slot: "scheme", pageKey: `s:0${n}`, pageNumber: n }, 1),
+      ...visionPage("scheme", { unitId: "8(a)", isContinuation: n > 1, criteria: [{ id: "1", marks: 1, text: `row ${n}`, scope }] }), status: "committed" as const });
+    const a = page(1, "(i)"), b = page(2, "(ii)");
+    const ids = () => deriveAnalysis("r", { question: [], scheme: [a.pageKey,b.pageKey] }, [a,b]).units[0]!.criteria.map(r => r.id);
+    expect(ids()).toEqual(["(i):1", "(ii):1"]);
+    expect(a.units[0]!.criteria[0]!.id).toBe("1");
+    b.units[0]!.criteria[0]!.scope = "(i)";
+    expect(ids()).toEqual(["1", "1"]);
+    b.units[0]!.criteria[0]!.scope = "(ii)"; a.openUnitAtPageEnd = null;
+    expect(ids()).toEqual(["1", "1"]);
+  });
+  it("requires the supplied translation to be the exact complete suffix of the scored row", () => {
+    const row = { id: "a", marks: 1, text: "panas\n<b>hot</b>", translation: "<b>hot</b>" };
+    const parse = () => parseVisionPage(JSON.stringify(visionPage("scheme", { criteria: [row] })), "scheme");
+    expect(parse()).toMatchObject({ ok: true, value: { units: [{ criteria: [row] }] } });
+    row.translation = "hot";
+    expect(parse()).toMatchObject({ ok: false, checkName: "criterion.translation" });
+  });
   it("compares awardable capacity, not the raw sum of candidates or a copied cap", () => {
     const points = Array.from({length: 5}, (_,i) => ({id: "P"+i, text: "Aspect and reason "+i, marks: 1}));
     const u = { ...emptyUnit("9(b)"), criteria: points, scoringRule: "sum_all" as const, questionMarks: 10 };

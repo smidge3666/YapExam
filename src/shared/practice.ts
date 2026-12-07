@@ -1,0 +1,32 @@
+import type { Box, StoredGrade } from './analysis.js';
+import type { GradableUnit } from './gradable-unit.js';
+import type { SubjectSettings } from './types.js';
+import type { AnswerAddress } from './voice.js';
+
+export type PracticeStatus = 'unpractised' | 'correct' | 'needs-practice';
+export type PracticeAsset = { id: string; pageKey: string; figureId: string | null; box: Box; mimeType: 'image/png' | 'image/jpeg'; bytes: Uint8Array; checksum: string; visualDigest: string };
+export type PracticeRegion = { pageKey: string; box: Box };
+export type PracticeSnapshot = {
+  practiceSubjectKey: string; liveSubjectId: string | null; subjectLabel: string; settings: SubjectSettings; schemaDigest?: string | null;
+  source: AnswerAddress & { questionSha256: string; schemeSha256: string | null; sessionLabel: string; locator: string };
+  unit: GradableUnit; stimuli: { pageKey: string; text: string }[]; assets: PracticeAsset[];
+  capture: 'automatic' | 'reviewed'; gradingBlock: string | null;
+  originalGrade: { score: number; max: number } | null; digest: string;
+};
+export type PracticeAssessment = { attemptId: string; revision: number; answer: string; at: number; kind: 'known' | 'again' | 'grade'; grade: StoredGrade | null };
+export type PracticeCard = Omit<PracticeSnapshot, 'assets'> & {
+  id: string; revision: number; assessmentRevision: number; createdAt: number; updatedAt: number;
+  status: PracticeStatus; latest: PracticeAssessment | null; attemptCount: number; best: { score: number; max: number; policy: string } | null; draft: string;
+  assets: Omit<PracticeAsset, 'bytes'>[];
+};
+export type PracticeDetail = PracticeCard & { images: PracticeAsset[] };
+export type PracticeSaveRequest = AnswerAddress & { expected?: { id: string; revision: number }; regions?: PracticeRegion[]; distinct?: boolean };
+export type PracticeSaveResult = { kind: 'saved' | 'unchanged'; card: PracticeCard } | { kind: 'update'; card: PracticeCard; preview: PracticeSnapshot } | { kind: 'conflict'; card: PracticeCard; candidates: PracticeCard[]; preview: PracticeSnapshot };
+export type PracticeDeleteChoice = 'keep' | 'delete';
+export type PracticeReviewRequest = { id: string; revision: number; attemptId: string; answer: string; kind: 'known' | 'again' };
+
+export type PracticeVoiceAddress = { id: string; revision: number; captureId: string };
+export type PracticeVoiceEvent = PracticeVoiceAddress & { draftId: string; eventSeq: number };
+export type PracticeVoiceTranscript = PracticeVoiceEvent & import('./voice.js').SpokenSegment & { isFinal: boolean };
+export type PracticeVoiceState = PracticeVoiceEvent & Pick<import('./voice.js').VoiceState, 'state' | 'code'>;
+export type PracticeVoiceStop = PracticeVoiceAddress & Pick<import('./voice.js').VoiceStop, 'mode' | 'lastSeq' | 'reason'>;

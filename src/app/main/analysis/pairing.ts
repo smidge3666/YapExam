@@ -3,7 +3,7 @@ import { emptyUnit, type GradableUnit } from "@shared/gradable-unit.js";
 import type { PairingResult } from "@shared/pairing.js";
 import { sectionContext } from "./section-context.js";
 import { repeatedChildTasks } from "./question-identity.js";
-import { rubricIssue } from "./rubric-capacity.js";
+import { rubricIssue, soleAnyOnePool } from "./rubric-capacity.js";
 import { resolveLabelledCount } from "./labelled-count.js";
 import { isChildLabel } from "./page-validation.js";
 
@@ -135,6 +135,22 @@ function mergeQuestionScope(fragments: Fragment[], questionPages: PageAnalysis[]
  * Legacy runs keep their existing projection; scoped continuations must be connected. */
 function mergeScopedScheme(unit: GradableUnit, fragments: Fragment[], pages: readonly PageAnalysis[]) {
   if (!unit.questionScope && !fragments.some(f => f.part.criteria.some(c => c.scope !== undefined))) return;
+  // Generated numeric row IDs are page-local. Only repair when distinct scoped
+  // rows on connected pages prove a collision. A printed point code may also
+  // restart across Roman tasks, but never rewrite a selection's family labels.
+  if (fragments.length > 1 && !unit.markGroups?.length && !fragments[0]!.part.isContinuation &&
+      fragments.slice(1).every((f, i) => connected(fragments[i]!, f, pages))) {
+    const ids = new Set(unit.criteria.map(c => c.id));
+    for (const id of ids) {
+      if (!/^\d+$/u.test(id) && !(/^[a-z]\d+$/iu.test(id) && fragments.every(f =>
+        f.part.scoringRule === "sum_all" && f.part.selectionInstruction === null))) continue;
+      const rows = unit.criteria.filter(c => c.id === id);
+      if (rows.length < 2 || rows.length !== fragments.filter(f => f.part.criteria.some(c => c.id === id)).length ||
+          rows.some(c => !c.scope || !isChildLabel(c.scope) || ids.has(`${c.scope}:${id}`)) ||
+          new Set(rows.map(c => c.scope)).size !== rows.length) continue;
+      unit.criteria = unit.criteria.map(c => c.id === id ? { ...c, id: `${c.scope}:${id}` } : c);
+    }
+  }
   const explicit = new Set(fragments.flatMap(({ part }) => [part.schemeMaxMarks,
     ...(!part.unitId.includes("(") ? [part.trailingParentTotal] : [])].filter((v): v is number => v !== null)));
   if (explicit.size > 1) unit.schemeMaximumConflict = true;
@@ -268,7 +284,8 @@ export function deriveAnalysis(
           if (prior && row && prior.part.criteria.at(-1)?.id === row.id && !prior.part.markGroups?.length &&
             (!target || target === row.id) && printedIds.every(id => id === row.id) && connected(prior, { page: p, part }, committed)) {
             // Copy the row; the original committed page remains verbatim evidence.
-            unit.criteria[unit.criteria.length - 1] = { ...row, text: row.text + "\n" + part.continuedCriterionText };
+            unit.criteria[unit.criteria.length - 1] = { ...row, text: row.text + "\n" + part.continuedCriterionText,
+              ...(row.translation ? { translation: row.translation + "\n" + part.continuedCriterionText } : {}) };
           } else {
             // Keep unattached words (including a newly visible P3 label) reviewable.
             (unit.markGroups ??= []).push({ id: p.pageKey, kind: "unresolved", marks: null, scope: null, instruction: null,
@@ -310,6 +327,7 @@ export function deriveAnalysis(
     // Group-local instructions cannot override an incompatible unit-wide rule on
     // another fragment. A disconnected fragment is not proof of a complete pool.
     if (unit.markGroups?.length && !unit.driftFlags.includes("group_unresolved") &&
+        !(scheme.length === 1 && !scheme[0]!.part.isContinuation && soleAnyOnePool(unit)) &&
         (scheme[0]?.part.isContinuation || scheme.some((f,i) => f.part.scoringRule !== "sum_all" ||
           f.part.selectionInstruction !== null || (i > 0 && !connected(scheme[i-1]!, f, committed))))) {
       unit.driftFlags.push("group_unresolved");

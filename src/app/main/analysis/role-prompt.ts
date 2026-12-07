@@ -17,7 +17,7 @@ import { readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { AppPaths } from "../paths.js";
 import { ensureDir } from "../fs.js";
-import { ROLES, type Role, type AgentPromptRef } from "@shared/types.js";
+import { ROLES, type AgentPromptRef } from "@shared/types.js";
 import { E, appError } from "@shared/errors.js";
 
 export interface RolePrompt {
@@ -90,12 +90,14 @@ async function tryRead(path: string): Promise<string | null> {
 
 const MAX_PROMPT_BYTES = 512 * 1024;
 
-function assertRole(id: string): Role {
-  if (!ROLES.includes(id as Role)) throw appError(E.INVALID, "Unknown agent role.");
-  return id as Role;
+const PROMPT_IDS: readonly AgentPromptRef["id"][] = [...ROLES, "handwriting"];
+
+function assertRole(id: string): AgentPromptRef["id"] {
+  if (!PROMPT_IDS.includes(id as AgentPromptRef["id"])) throw appError(E.INVALID, "Unknown agent prompt.");
+  return id as AgentPromptRef["id"];
 }
 
-function promptRef(id: Role, source: AgentPromptRef["source"]): AgentPromptRef {
+function promptRef(id: AgentPromptRef["id"], source: AgentPromptRef["source"]): AgentPromptRef {
   return { id, fileName: `${id}.md`, displayName: id[0]!.toUpperCase() + id.slice(1), source };
 }
 
@@ -104,7 +106,7 @@ function checkSize(text: string): void {
 }
 
 export async function listAgentPrompts(paths: AppPaths, resourcesDir: string): Promise<readonly AgentPromptRef[]> {
-  return Promise.all(ROLES.map(async id => promptRef(id, (await loadRolePrompt(paths, resourcesDir, id)).source)));
+  return Promise.all(PROMPT_IDS.map(async id => promptRef(id, (await loadRolePrompt(paths, resourcesDir, id)).source)));
 }
 
 export async function readAgentPrompt(paths: AppPaths, resourcesDir: string, id: string): Promise<string> {

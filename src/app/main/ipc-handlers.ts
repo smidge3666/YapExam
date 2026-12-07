@@ -28,6 +28,8 @@ import { SessionAnalysisService } from "./analysis/session-analysis.js";
 import { analysisEncodingFromArgs } from "./analysis/analysis-config.js";
 import { registerAnalysisIpc } from "./analysis/analysis-ipc.js";
 import { resolveRole } from "./analysis/role-resolution.js";
+import { createHandwritingModelCaller } from "./analysis/page-model-caller.js";
+import { createHandwritingRecognizer } from "./voice/handwriting.js";
 import { ChatGPTPlanService, type PlanAuthBoundary } from "./chatgpt-plan-service.js";
 import { PlanTransportFault } from "./chatgpt-plan-transport.js";
 import { loadPiCatalog, validatePlanModelOptions } from "./pi-catalog.js";
@@ -37,6 +39,11 @@ import { PiNativeInteractionBroker } from "./pi-native-interaction.js";
 import { PiNativeFault } from "./pi-native-credentials.js";
 import { callNativeFormatter, NativeTransportFault } from "./pi-native-transport.js";
 import { PdfRenderCache } from "./pdf-render-cache.js";
+import { PracticeStore } from "./practice-store.js";
+import { PracticeVoice } from "./practice-voice.js";
+import { VOICE_CONFIG } from "./voice/voice-config.js";
+import { createHash } from "node:crypto";
+import type { StoredAnswer } from "@shared/voice.js";
 
 interface Services {
   readonly paths: AppPaths;
@@ -75,6 +82,30 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
       }
     }
   };
+
+  // Practice is independent of the session Harness. A damaged practice store must
+  // not prevent opening existing papers; deletion fails closed until it is readable.
+  let practice: PracticeStore | undefined;
+  try {
+    practice = new PracticeStore(paths);
+    await practice.recoverSubjects(await subjects.list());
+  } catch {
+    practice?.close();
+    practice = undefined;
+    log.warn("practice.store", "Practice storage could not be opened or recovered");
+    notify("Practice unavailable", "Saved questions could not be opened. Existing papers remain available.");
+  }
+  const getPractice = () => {
+    if (!practice) throw appError(E.INTERNAL, "Practice storage is unavailable. Restart after checking local storage.");
+    return practice;
+  };
+  const practiceGrades = new Map<string, AbortController>();
+  const practiceFormats = new Map<string, AbortController>();
+  app.once("will-quit", () => {
+    for (const controller of [...practiceGrades.values(), ...practiceFormats.values()]) controller.abort();
+    practiceVoice.cancel();
+    practice?.close();
+  });
 
   let lastCacheNotice = -Infinity;
   const pdfCache = new PdfRenderCache(paths, (operation, error) => {
@@ -152,6 +183,69 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
       code, context, action: kind ? { kind } : null, faultKey: JSON.stringify([code, operation, subjectId, sessionId, runId, unitId]),
     });
   };
+  const practiceVoice = new PracticeVoice({
+    current: address => {
+      const card = getPractice().get(address.id);
+      return !!card && card.assessmentRevision === address.revision && !practiceGrades.has(card.id) && !practiceFormats.has(card.id);
+    },
+    credential: () => deepgram.forStream(),
+    acquire: (owner, eligible) => acquire({ kind: "capture", owner, eligible }),
+    notify: fault => {
+      log.warn("practice.voice", "Practice recording failed", { code: fault.code });
+      notify("Practice recording", fault.message, "warning", { code: fault.code });
+    },
+  });
+  const formatter = createFormatterCaller({ paths, resourcesDir, global: () => settings.roleRouting,
+    subject: async id => (await subjects.get(id))?.settings, provider: roleProvider, credential: id => providers.readKey(id), dispatchPlan, dispatchNative, planFault });
+  const grader = createGrader({ paths, resourcesDir, global: () => settings.roleRouting,
+    subject: async id => (await subjects.get(id))?.settings, provider: roleProvider, credential: id => providers.readKey(id), dispatchPlan, planFault });
+  const resolveVisionTarget = async (subjectId?: string, requireKnownImage = false) => {
+      // Subject override, else global (decisions §7, contract §14). The subject is now
+      // threaded through: the first version passed `{}` and silently used global-only
+      // routing, which was a scope change rather than a decision.
+      const subject = subjectId ? await subjects.get(subjectId) : undefined;
+      const overrides = subject?.settings.roleOverrides ?? {};
+      const resolved = resolveRole("vision", settings.roleRouting, overrides);
+      if (!resolved.model) throw new Error("no vision model is assigned");
+      if (native.get(resolved.model.providerId)) throw appError(E.INVALID, "Native Vision dispatch is unavailable.");
+      const planProvider = plan.get(resolved.model.providerId);
+      if (planProvider) {
+        const model = planProvider.models.find(m => m.id === resolved.model!.modelId);
+        if (planProvider.connectionState !== "connected" || !model) throw new PlanTransportFault("route");
+        plan.assertAvailable(planProvider.id, model.id);
+        const planOptions = validatePlanModelOptions(model.id, resolved);
+        const common = { providerId: planProvider.id, modelId: model.id,
+          thinking: resolved.thinking.kind === "preset" ? resolved.thinking.level : "custom",
+          maxOutputTokens: resolved.maxOutputTokens, temperature: resolved.temperature };
+        return { ...common, target: { ...common, kind: "chatgpt-plan" as const, inputModalities: model.inputModalities, contextLength: model.contextLength, planOptions } };
+      }
+      const provider = providers.get(resolved.model.providerId);
+      if (!provider) throw new Error("the vision provider is not configured");
+      const discovered = provider.models.find((model) => model.id === resolved.model!.modelId);
+      if (requireKnownImage && !discovered?.inputModalities.includes("image")) throw appError(E.INVALID, "Vision model image support is not confirmed.");
+      return {
+        target: {
+          providerId: provider.id,
+          baseUrl: provider.baseUrl,
+          modelId: resolved.model.modelId,
+          inputModalities: discovered?.inputModalities ?? ["text", "image"],
+          contextLength: discovered?.contextLength ?? null,
+          thinking: resolved.thinking.kind === "preset" ? resolved.thinking.level : "off",
+          maxOutputTokens: resolved.maxOutputTokens,
+          temperature: resolved.temperature,
+        },
+        modelId: resolved.model.modelId,
+        providerId: provider.id,
+        thinking: resolved.thinking.kind === "preset" ? resolved.thinking.level : "off",
+        maxOutputTokens: resolved.maxOutputTokens,
+        temperature: resolved.temperature,
+      };
+  };
+  const handwriting = createHandwritingRecognizer({ paths, resourcesDir,
+    resolveTarget: async subjectId => (await resolveVisionTarget(subjectId, true)).target,
+    call: createHandwritingModelCaller(id => providers.readKey(id), dispatchPlan).call,
+    timeoutMs: () => settings.pageTimeoutSeconds * 1000,
+  });
   const analysis = new SessionAnalysisService(paths, {
     acquireCapture: (owner, eligible) => acquire({ kind: "capture", owner, eligible }),
     acquireFormat: () => acquire({ kind: "format" }),
@@ -161,15 +255,15 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
       if (!subject) throw new VoiceFault(E.ANSWER_STALE);
       return resolveVoicePolicy(subject.settings, id => readSchema(paths, resourcesDir, id));
     },
-    format: createFormatterCaller({ paths, resourcesDir, global: () => settings.roleRouting,
-      subject: async id => (await subjects.get(id))?.settings, provider: roleProvider, credential: id => providers.readKey(id), dispatchPlan, dispatchNative, planFault }),
+    format: formatter,
+    recognizeHandwriting: handwriting,
     notify: notifyVoice,
   }, {
-    grader: createGrader({ paths, resourcesDir, global: () => settings.roleRouting,
-      subject: async id => (await subjects.get(id))?.settings, provider: roleProvider, credential: id => providers.readKey(id), dispatchPlan, planFault }),
+    grader,
     schemaId: async id => (await subjects.get(id))?.settings.schemaId ?? null,
   }, analysisEncodingFromArgs(process.argv));
-  const invokeVoice = createVoiceIpc((subjectId, sessionId) => analysis.voice(subjectId, sessionId), notifyVoice);
+  const invokeVoice = createVoiceIpc((subjectId, sessionId) => analysis.voice(subjectId, sessionId), notifyVoice,
+    (message, code) => notify("Handwriting", message, "warning", { code }));
   for (const channel of VOICE_INVOKES) {
     ipcMain.handle(channel, (event, request: unknown) => {
       const sender = event.sender;
@@ -181,6 +275,19 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
       };
       const peer: VoicePeer | null = frame && live() ? {
         identity: frame, live,
+        onDeparture: cancel => {
+          const navigation = (_event: unknown, _url: string, inPlace: boolean, mainFrame: boolean) => {
+            if (mainFrame && !inPlace) cancel();
+          };
+          sender.once("destroyed", cancel);
+          sender.once("render-process-gone", cancel);
+          sender.on("did-start-navigation", navigation);
+          return () => {
+            sender.removeListener("destroyed", cancel);
+            sender.removeListener("render-process-gone", cancel);
+            sender.removeListener("did-start-navigation", navigation);
+          };
+        },
         send: (name, payload) => { if (live()) { try { frame.send(name, payload); } catch { /* frame went away */ } } },
       } : null;
       return invokeVoice(channel, peer, request);
@@ -203,12 +310,13 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
         const planSender = channel.startsWith("provider:chatgpt-");
         const nativeSender = channel.startsWith("provider:native-");
         const cacheSender = channel.startsWith("pdfCache:");
-        if ((channel.startsWith("deepgram:") || gradingSender || planSender || nativeSender || cacheSender) && (!window || window.isDestroyed() || event.sender.isDestroyed() || event.senderFrame !== event.sender.mainFrame ||
-            (gradingSender || planSender || nativeSender || cacheSender) && (!event.senderFrame || !services.trustedWindow(window, event.senderFrame.url)))) throw appError(E.INVALID,"Request denied.");
+        const practiceSender = channel.startsWith("practice:") || channel === "subject:delete";
+        if ((channel.startsWith("deepgram:") || gradingSender || planSender || nativeSender || cacheSender || practiceSender) && (!window || window.isDestroyed() || event.sender.isDestroyed() || event.senderFrame !== event.sender.mainFrame ||
+            (gradingSender || planSender || nativeSender || cacheSender || practiceSender) && (!event.senderFrame || !services.trustedWindow(window, event.senderFrame.url)))) throw appError(E.INVALID,"Request denied.");
         if (planSender && request !== undefined && request !== null) throw appError(E.INVALID, "Request denied.");
         const frame = event.senderFrame;
         const value = await fn(request as IpcRequest<C>, window, frame);
-        if ((channel.startsWith("agentLog:") || channel.startsWith("schemeRepair:") || channel === "analysis:removeUnit" || nativeSender || cacheSender) && (!window || window.isDestroyed() || event.sender.isDestroyed() || !frame || frame !== event.sender.mainFrame || !services.trustedWindow(window, frame.url)))
+        if ((channel.startsWith("agentLog:") || channel.startsWith("schemeRepair:") || channel === "analysis:removeUnit" || nativeSender || cacheSender || practiceSender) && (!window || window.isDestroyed() || event.sender.isDestroyed() || !frame || frame !== event.sender.mainFrame || !services.trustedWindow(window, frame.url)))
           throw appError(E.INVALID,"Request denied.");
         return { ok: true, value };
       } catch (error) {
@@ -216,7 +324,7 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
         // The log footer is an automatic bounded poll. A stale visit or a transient
         // log read error is already logged and shown inline by the panel; toasting it
         // on every poll (especially during departure) defeats the quiet log UI.
-        if (channel !== "agentLog:read" && !channel.startsWith("pdfCache:")) notify(`Could not complete ${channel}`, appErrorValue.message, appErrorValue.retryable ? "warning" : "error", { code: appErrorValue.code });
+        if (channel !== "agentLog:read" && channel !== "practice:lookup" && !channel.startsWith("pdfCache:")) notify(`Could not complete ${channel}`, appErrorValue.message, appErrorValue.retryable ? "warning" : "error", { code: appErrorValue.code });
         return { ok: false, error: appErrorValue };
       }
     });
@@ -239,6 +347,11 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
   };
   handle("grading:state", async request => gradingRequest(request).state(request.runId));
   handle("grading:start", async request => gradingRequest(request).start(request.runId));
+  handle("grading:startUnit", async request => {
+    if (typeof request?.unitId !== "string" || !/^[1-9]\d*(?:\([a-z]\)(?:@[1-9]\d*\.[1-9]\d*)?)?$/.test(request.unitId) ||
+        !Number.isSafeInteger(request.expectedAnswerRevision) || request.expectedAnswerRevision < 1) throw new GradeFault(E.GRADE_STALE);
+    return gradingRequest(request).startUnit(request.runId, request.unitId, request.expectedAnswerRevision);
+  });
   handle("grading:retry", async request => {
     if (typeof request?.unitId !== "string" || !/^[1-9]\d*(?:\([a-z]\)(?:@[1-9]\d*\.[1-9]\d*)?)?$/.test(request.unitId)) throw new GradeFault(E.GRADE_STALE);
     return gradingRequest(request).start(request.runId, request.unitId);
@@ -449,16 +562,185 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
 
   handle("subject:rename", async ({ subjectId, name }) => {
     if (!name.trim()) throw appError(E.INVALID, "Subject name is required");
-    return subjects.update(subjectId, { name: name.trim() });
+    const updated = await subjects.update(subjectId, { name: name.trim() });
+    if (practice) await practice.renameSubject(updated);
+    return updated;
   });
 
-  // Immediate, unconfirmed deletion (spec §7).
-  handle("subject:delete", async ({ subjectId }) => {
-    // Every session Harness under the subject must close first (§16b).
-    const subjectSessions = await sessions.list(subjectId);
-    await analysis.withSubjectDeletion(subjectId, subjectSessions.map(row => row.id), () =>
-      pdfCache.mutate({ subjectId }, () => subjects.remove(subjectId)));
-    log.info("subject.delete", "Subject deleted", { subjectId });
+  // Journal admission is synchronous in the store, before awaiting session teardown.
+  handle("subject:delete", async ({ subjectId, choice, expectedCount }) => {
+    assertId(subjectId, "subjectId");
+    const store = getPractice();
+    const subject = await subjects.get(subjectId);
+    if (!subject) throw appError(E.NOT_FOUND, "Subject no longer exists.");
+    const count = store.subjectCount(subjectId);
+    if (count && (choice !== "keep" && choice !== "delete" || expectedCount !== count))
+      throw appError(E.INVALID, "Saved questions changed. Review the deletion choices again.");
+    if (choice !== undefined && choice !== "keep" && choice !== "delete") throw appError(E.INVALID, "Invalid deletion choice.");
+    store.beginSubjectDeletion(subjectId, choice ?? "keep", expectedCount ?? count);
+    try {
+      for (const card of store.list().filter(row => row.practiceSubjectKey === subjectId)) {
+        practiceGrades.get(card.id)?.abort();
+        practiceFormats.get(card.id)?.abort();
+        practiceVoice.cancel(card.id);
+      }
+      const subjectSessions = await sessions.list(subjectId);
+      await analysis.withSubjectDeletion(subjectId, subjectSessions.map(row => row.id), () =>
+        pdfCache.mutate({ subjectId }, () => subjects.remove(subjectId)));
+      store.finishSubjectDeletion(subjectId);
+      log.info("subject.delete", "Subject deleted", { subjectId });
+    } catch (error) {
+      // A completed unlink must be reconciled even when later work fails.
+      store.cancelSubjectDeletion(subjectId);
+      throw error;
+    }
+  });
+
+  handle("practice:list", async () => getPractice().list());
+  handle("practice:detail", async ({ id }) => getPractice().detail(id));
+  handle("practice:lookup", async (request, window) => {
+    if (!window) throw appError(E.INVALID, "Request denied.");
+    // Bookmark state is a quiet, local check; unsettled source evidence isn't an error toast.
+    return analysis.withPracticeLocator(request, window.webContents.id, identity => getPractice().lookup(identity)).catch(() => null);
+  });
+  handle("practice:subjectCount", async ({ subjectId }) => getPractice().subjectCount(assertId(subjectId, "subjectId")));
+  handle("practice:save", async (request, window) => {
+    if (!window) throw appError(E.INVALID, "Request denied.");
+    if (request?.expected && (practiceGrades.has(request.expected.id) || practiceFormats.has(request.expected.id) || practiceVoice.isCard(request.expected.id))) throw appError(E.GRADE_BUSY, "Cancel the current grade first.");
+    const store = getPractice();
+    return analysis.withPracticeSnapshot(request, window.webContents.id, snapshot => store.save(snapshot, request));
+  });
+  handle("practice:remove", async ({ id, revision }) => {
+    if (practiceGrades.has(id) || practiceFormats.has(id) || practiceVoice.isCard(id)) throw appError(E.GRADE_BUSY, "Finish the current practice operation first.");
+    getPractice().remove(id, revision);
+  });
+  handle("practice:review", async request => {
+    if (practiceGrades.has(request?.id) || practiceFormats.has(request?.id) || practiceVoice.isCard(request?.id)) throw appError(E.GRADE_BUSY, "Finish the current practice operation first.");
+    return getPractice().review(request);
+  });
+  handle("practice:draft", async ({ id, revision, text }) => getPractice().draft(id, revision, text));
+  handle("practice:source", async ({ id }) => {
+    const card = getPractice().get(id);
+    if (!card?.liveSubjectId || !(await subjects.get(card.liveSubjectId))) return null;
+    const source = (await sessions.list(card.liveSubjectId)).find(row => row.id === card.source.sessionId && row.questionPdf?.sha256 === card.source.questionSha256);
+    return source ? { subjectId: card.liveSubjectId, sessionId: source.id } : null;
+  });
+  handle("practice:cancelGrade", async ({ id }) => { practiceGrades.get(id)?.abort(); practiceFormats.get(id)?.abort(); practiceVoice.cancel(id); });
+  const practicePeer = (window: BrowserWindow | null, frame: WebFrameMain | null) => {
+    if (!window || !frame) throw new VoiceFault(E.ANSWER_STALE);
+    const sender = window.webContents;
+    const live = () => {
+      try { return !window.isDestroyed() && !sender.isDestroyed() && frame === sender.mainFrame && services.trustedWindow(window, frame.url); }
+      catch { return false; }
+    };
+    const departure = (cancel: () => void) => {
+      const navigation = (details: {isMainFrame:boolean;isSameDocument:boolean}) => { if (details.isMainFrame && !details.isSameDocument) cancel(); };
+      window.on("blur", cancel); window.on("close", cancel);
+      sender.on("render-process-gone", cancel); sender.on("destroyed", cancel); sender.on("did-start-navigation", navigation);
+      return () => { window.removeListener("blur", cancel); window.removeListener("close", cancel); sender.removeListener("render-process-gone", cancel); sender.removeListener("destroyed", cancel); sender.removeListener("did-start-navigation", navigation); };
+    };
+    return { identity: frame, live, departure,
+      send: (() => {}) as VoicePeer["send"],
+      push: (...event: ["practice:voiceTranscript", import("@shared/practice.js").PracticeVoiceTranscript] | ["practice:voiceState", import("@shared/practice.js").PracticeVoiceState]) => {
+        if (live()) { try { frame.send(event[0], event[1]); } catch { /* frame departed */ } }
+      },
+    };
+  };
+  handle("practice:voiceStart", async (request, window, frame) => {
+    if (!window?.isFocused() || practiceGrades.size || practiceFormats.size) throw new VoiceFault(E.ANSWER_BUSY);
+    return practiceVoice.start(request, practicePeer(window, frame));
+  });
+  handle("practice:voiceChunk", async (request, window, frame) => practiceVoice.chunk(request, practicePeer(window, frame)));
+  handle("practice:voiceStop", async (request, window, frame) => practiceVoice.stop(request, practicePeer(window, frame)));
+  handle("practice:normalize", async (request, window, frame) => {
+    if (!request || typeof request.text !== "string" || !request.text.trim() || request.text.length > VOICE_CONFIG.maxText) throw new VoiceFault(E.ANSWER_REVIEW);
+    if (practiceFormats.size || practiceGrades.size || practiceVoice.busy) throw new VoiceFault(E.ANSWER_BUSY);
+    const store = getPractice();
+    const card = store.detail(request.id);
+    if (!card || card.assessmentRevision !== request.revision || !card.liveSubjectId) throw new VoiceFault(E.ANSWER_STALE);
+    const subject = await subjects.get(card.liveSubjectId);
+    if (!subject || subject.settings.schemaId !== card.settings.schemaId || subject.settings.medium !== card.settings.medium) throw new VoiceFault(E.ANSWER_SCHEMA);
+    const policy = await resolveVoicePolicy(subject.settings, id => readSchema(paths, resourcesDir, id));
+    const target = policy.schema?.language?.byMedium.get(policy.medium)?.normalizeTo;
+    if (!target || !card.schemaDigest || policy.digest !== card.schemaDigest) throw new VoiceFault(E.ANSWER_SCHEMA);
+    if (practiceFormats.size || practiceGrades.size || practiceVoice.busy) throw new VoiceFault(E.ANSWER_BUSY);
+    const peer = practicePeer(window, frame);
+    const controller = new AbortController();
+    const release = acquire({ kind: "format" });
+    practiceFormats.set(card.id, controller);
+    const detach = peer.departure(() => controller.abort());
+    const verify = () => {
+      const latest = store.get(card.id);
+      if (!peer.live() || controller.signal.aborted || !latest || latest.revision !== card.revision || latest.assessmentRevision !== card.assessmentRevision || latest.liveSubjectId !== card.liveSubjectId) throw new VoiceFault(E.ANSWER_STALE);
+    };
+    try {
+      verify();
+      const normalized = (await formatter(card.liveSubjectId, request.text, target, controller.signal, (phase, meta) => {
+        log.info("practice.format", "Practice formatter phase", { cardId: card.id, phase, providerId: meta.providerId, model: meta.model, ms: meta.ms, usage: meta.usage });
+      })).trim();
+      verify();
+      const current = await subjects.get(card.liveSubjectId);
+      if (!current || (await resolveVoicePolicy(current.settings, id => readSchema(paths, resourcesDir, id))).digest !== policy.digest || current.settings.medium !== policy.medium) throw new VoiceFault(E.ANSWER_SCHEMA);
+      verify();
+      if (!normalized || normalized.length > VOICE_CONFIG.maxText) throw new VoiceFault(E.ANSWER_FORMAT);
+      return normalized;
+    } finally { detach(); practiceFormats.delete(card.id); release(); }
+  });
+  handle("practice:grade", async (request, window, frame) => {
+    const store = getPractice();
+    if (!request || typeof request.id !== "string" || typeof request.attemptId !== "string" ||
+      !/^[a-f0-9-]{32,36}$/i.test(request.attemptId) || !Number.isSafeInteger(request.revision) ||
+      typeof request.answer !== "string" || !request.answer.trim() || Buffer.byteLength(request.answer) > 128 * 1024)
+      throw appError(E.INVALID, "A valid answer and review revision are required.");
+    const card = store.detail(request.id);
+    if (!card || card.assessmentRevision !== request.revision) throw new GradeFault(E.GRADE_STALE);
+    if (store.hasAttempt(request.id, request.revision, request.attemptId)) return card;
+    if (card.gradingBlock || !card.liveSubjectId || !card.settings.schemaId || !card.schemaDigest) throw new GradeFault(E.GRADE_UNCONFIRMED);
+    if (practiceGrades.size || practiceFormats.size || practiceVoice.busy) throw new GradeFault(E.GRADE_BUSY);
+    const controller = new AbortController();
+    const peer = practicePeer(window, frame);
+    practiceGrades.set(card.id, controller);
+    const detach = peer.departure(() => controller.abort());
+    const verify = async () => {
+      const latest = store.get(card.id);
+      if (controller.signal.aborted || !window || window.isDestroyed() || !frame || frame !== window.webContents.mainFrame || !services.trustedWindow(window, frame.url) ||
+        !latest || latest.assessmentRevision !== card.assessmentRevision || latest.revision !== card.revision || latest.liveSubjectId !== card.liveSubjectId || latest.gradingBlock)
+        throw new GradeFault(E.GRADE_INTERRUPTED);
+      const subject = await subjects.get(card.liveSubjectId!);
+      if (!subject || subject.settings.schemaId !== card.settings.schemaId || subject.settings.medium !== card.settings.medium) throw new GradeFault(E.GRADE_SCHEMA);
+      if (controller.signal.aborted) throw new GradeFault(E.GRADE_INTERRUPTED);
+    };
+    try {
+      await verify();
+      const schemaId = card.settings.schemaId;
+      const loaded = await grader.load(schemaId);
+      if (loaded.schemaDigest !== card.schemaDigest) throw new GradeFault(E.GRADE_SCHEMA);
+      const maximum = card.unit.marks?.maximum ?? card.unit.schemeMaxMarks ?? card.unit.questionMarks;
+      if (maximum === null || !Number.isFinite(maximum) || maximum <= 0) throw new GradeFault(E.GRADE_UNCONFIRMED);
+      const answer: StoredAnswer = { runId: card.unit.runId, unitId: card.unit.unitId, revision: 1,
+        submissionId: request.attemptId, rawTranscript: "", segments: [], normalizedText: null, finalText: request.answer,
+        formatId: null, language: { status: "unassessed", basis: "typed_only", policyDigest: loaded.schemaDigest,
+          medium: card.settings.medium, totalWords: request.answer.trim().split(/\s+/u).length, taggedWords: 0, exemptWords: 0, foreignWords: 0, proceeded: false },
+        answered: true, committedAt: Date.now() };
+      const diagrams = card.images.map(image => {
+        if (!image.figureId) throw new GradeFault(E.GRADE_IMAGE);
+        return { pageKey: image.pageKey, figureId: image.figureId, bytes: image.bytes, mimeType: image.mimeType, box: [0,0,1,1] as [number,number,number,number] };
+      });
+      const plan = await grader.prepare({ subjectId: card.liveSubjectId, schemaId, unit: card.unit, answer }, diagrams, card.digest, loaded);
+      const policy = createHash("sha256").update(JSON.stringify({ schemaId, schemaDigest: loaded.schemaDigest, medium: card.settings.medium, section: card.unit.sectionTag })).digest("hex");
+      await verify();
+      store.beginGrade(card.id, request.revision, request.attemptId);
+      log.info("practice.grading", "Practice grade admitted", { cardId: card.id, attemptId: request.attemptId });
+      const grade = await plan.invoke(diagrams, controller.signal, (phase, metadata) => {
+        log.info("practice.grading", "Practice grade phase", { cardId: card.id, phase, providerId: metadata.providerId, model: metadata.model, thinking: metadata.thinking, ms: metadata.ms, usage: metadata.usage });
+      }, verify);
+      await verify();
+      if ((await grader.load(schemaId)).schemaDigest !== loaded.schemaDigest) throw new GradeFault(E.GRADE_SCHEMA);
+      await verify();
+      const saved = store.grade(request, { ...grade, committedAt: Date.now() }, policy);
+      log.info("practice.grading", "Practice grade committed", { cardId: card.id, attemptId: request.attemptId });
+      return saved;
+    } finally { detach(); if (practiceGrades.get(card.id) === controller) practiceGrades.delete(card.id); }
   });
 
   handle("session:list", async ({ subjectId }) => sessions.list(subjectId));
@@ -582,47 +864,7 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
     dispatchPlan,
     // The effective vision model: subject override, else global (decisions §7). Main
     // resolves it at call time so a Settings change applies to the next page.
-    resolveVisionTarget: async (subjectId?: string) => {
-      // Subject override, else global (decisions §7, contract §14). The subject is now
-      // threaded through: the first version passed `{}` and silently used global-only
-      // routing, which was a scope change rather than a decision.
-      const subject = subjectId ? await subjects.get(subjectId) : undefined;
-      const overrides = subject?.settings.roleOverrides ?? {};
-      const resolved = resolveRole("vision", settings.roleRouting, overrides);
-      if (!resolved.model) throw new Error("no vision model is assigned");
-      if (native.get(resolved.model.providerId)) throw appError(E.INVALID, "Native Vision dispatch is unavailable.");
-      const planProvider = plan.get(resolved.model.providerId);
-      if (planProvider) {
-        const model = planProvider.models.find(m => m.id === resolved.model!.modelId);
-        if (planProvider.connectionState !== "connected" || !model) throw new PlanTransportFault("route");
-        plan.assertAvailable(planProvider.id, model.id);
-        const planOptions = validatePlanModelOptions(model.id, resolved);
-        const common = { providerId: planProvider.id, modelId: model.id,
-          thinking: resolved.thinking.kind === "preset" ? resolved.thinking.level : "custom",
-          maxOutputTokens: resolved.maxOutputTokens, temperature: resolved.temperature };
-        return { ...common, target: { ...common, kind: "chatgpt-plan", inputModalities: model.inputModalities, contextLength: model.contextLength, planOptions } };
-      }
-      const provider = providers.get(resolved.model.providerId);
-      if (!provider) throw new Error("the vision provider is not configured");
-      const discovered = provider.models.find((model) => model.id === resolved.model!.modelId);
-      return {
-        target: {
-          providerId: provider.id,
-          baseUrl: provider.baseUrl,
-          modelId: resolved.model.modelId,
-          inputModalities: discovered?.inputModalities ?? ["text", "image"],
-          contextLength: discovered?.contextLength ?? null,
-          thinking: resolved.thinking.kind === "preset" ? resolved.thinking.level : "off",
-          maxOutputTokens: resolved.maxOutputTokens,
-          temperature: resolved.temperature,
-        },
-        modelId: resolved.model.modelId,
-        providerId: provider.id,
-        thinking: resolved.thinking.kind === "preset" ? resolved.thinking.level : "off",
-        maxOutputTokens: resolved.maxOutputTokens,
-        temperature: resolved.temperature,
-      };
-    },
+    resolveVisionTarget,
     // The availability check must use the SAME subject-bound resolution as the model call,
     // or "a vision model is assigned" would be answered for a different subject than the one
     // about to run (review round 2, finding 3).
@@ -717,6 +959,13 @@ function toAppError(channel: IpcChannel, error: unknown): AppError {
   if (channel === "agentLog:read") {
     log.warn("agentLog.ipc", "Agent log read rejected", { code: E.INVALID });
     return appError(E.INVALID, "Agent log unavailable. Refresh the current paper.");
+  }
+  if (channel.startsWith("practice:")) {
+    const storeCode = (error as { code?: unknown } | null)?.code;
+    const code = error instanceof GradeFault || error instanceof VoiceFault ? error.code : isAppError(error) ? error.code : storeCode === E.CONFLICT || storeCode === E.NOT_FOUND || storeCode === E.INVALID ? storeCode : E.INTERNAL;
+    log.warn("practice.ipc", "Practice request rejected", { operation: channel, code });
+    const message = code === E.CONFLICT ? "This saved question or subject changed. Refresh and try again." : code === E.NOT_FOUND ? "This saved question is no longer available." : code === E.GRADE_SCHEMA ? "The saved question's grading policy has changed or is unavailable. Update the card from its original paper before grading." : channel === "practice:grade" ? "Practice grade did not complete. Check the card and model configuration." : "Could not complete the practice operation. Review the source or try again.";
+    return isAppError(error) ? error : error instanceof VoiceFault ? appError(error.code, error.message, { retryable: true }) : appError(code, message, { retryable: true });
   }
   if (channel.startsWith("grading:")) {
     const code = error instanceof GradeFault ? error.code : E.GRADE_RESPONSE;

@@ -119,6 +119,8 @@ export interface BitmapBrokerOptions {
   /** Is this page inside the run's selected range? */
   readonly isSelected: (runId: string, pageKey: string) => Promise<boolean>;
   readonly isGradeSelected?: (runId: string, pageKey: string) => Promise<boolean>;
+  /** Only an active practice capture can permit an unanalysed physical question page. */
+  readonly isPracticeSelected?: (runId: string, pageKey: string) => boolean;
   readonly isRepairContextSelected?: (request: BitmapRequest) => Promise<boolean>;
 }
 
@@ -174,7 +176,7 @@ export class BitmapBroker {
     check();
 
     const committed = await this.options.isCommitted(request.runId, request.pageKey);
-    if (request.purpose === "grading" ? !committed : committed && !request.contextForPageKey) {
+    if (request.purpose === "grading" ? !committed && !this.options.isPracticeSelected?.(request.runId,request.pageKey) : committed && !request.contextForPageKey) {
       throw new BitmapRejected("already_committed", "page is already committed");
     }
     // The committed/selected checks are awaited I/O: a close can land in between, so the
@@ -297,7 +299,7 @@ export class BitmapBroker {
         (pending.fallbackIssued ? "fallback_after_cap" : pending.request.reason) !== expectedPhase) {
       return { accepted: false, code: "unknown_page", message: "the outstanding request has changed" };
     }
-    if (input.purpose === "grading" ? !committed : committed && !pending.request.contextForPageKey) {
+    if (input.purpose === "grading" ? !committed && !this.options.isPracticeSelected?.(input.runId,input.pageKey) : committed && !pending.request.contextForPageKey) {
       return { accepted: false, code: "already_committed", message: "page commitment does not match request mode" };
     }
     // The render phase must match what main is waiting for: the initial size, or the one

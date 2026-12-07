@@ -124,11 +124,14 @@ describe("ChatGPT provider gateway and role dispatch (offline)", () => {
     expect(reopened.list()).toEqual(f.service.list());
     expect(f.fetcher).toHaveBeenCalledTimes(1);
     f.routing.grader = { ...f.routing.formatter!, model: { providerId: id, modelId: "gpt-6.1-terra" } };
-    const receipt = vi.fn();
-    await expect(createRoleChatCaller(f.deps, "grader")("subject", [{ type: "image", data: "AQID", mimeType: "image/png" }], new AbortController().signal, vi.fn(), undefined, receipt)).rejects.toMatchObject({ kind: "image" });
-    expect(receipt).not.toHaveBeenCalled();
+    f.routing.grader = { ...f.routing.grader!, thinking: { kind: "preset", level: "medium" } };
+    const receipt = vi.fn(async () => { expect(f.fetcher).toHaveBeenCalledTimes(1); });
+    const content = [{ type: "text" as const, text: "synthetic rubric" }, { type: "image" as const, data: "AQID", mimeType: "image/png" }];
+    await expect(createRoleChatCaller(f.deps, "grader")("subject", content, new AbortController().signal, vi.fn(), undefined, receipt)).resolves.toBe("normalized");
+    expect(receipt).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(f.fetcher.mock.calls[1]![1]!.body as string).input[0].content).toContainEqual({ type: "input_image", image_url: "data:image/png;base64,AQID", detail: "auto" });
     await expect(reopened.dispatch(id, { ...input(), model: "gpt-6.1-terra", options: { reasoningEffort: "minimal" } })).rejects.toMatchObject({ kind: "unsupported" });
-    expect(f.fetcher).toHaveBeenCalledTimes(1);
+    expect(f.fetcher).toHaveBeenCalledTimes(2);
     f.auth.state = { providerId: otherId, state: "connected" };
     expect(reopened.get(otherId)?.models).toEqual([]);
   });

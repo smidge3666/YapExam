@@ -1,4 +1,4 @@
-import { forwardRef, useLayoutEffect, useImperativeHandle, useRef, useState } from "react";
+import { forwardRef, useLayoutEffect, useImperativeHandle, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { GradeReview } from "./AnswerPanel.js";
 import type { PdfViewerErrorKind } from "@shared/types.js";
@@ -10,7 +10,7 @@ import { PDF_VIEWER_CONFIG as C } from "../pdf-viewer-config.js";
 import { PdfViewerController, type PageGeometry, type ViewerMetrics, type ViewOverlayBox, type FeedbackTarget } from "../pdf/controller.js";
 import { boxesByPage, overlayHiddenReason } from "../pdf/overlay-evidence.js";
 import { pdfSlotReaders } from "../pdf/slot-readers.js";
-import { APP_STRINGS, currentAppLanguage, GRADING_STRINGS, VOICE_STRINGS } from "../i18n.js";
+import { APP_STRINGS, DEBUG_STRINGS, currentAppLanguage, GRADING_STRINGS, VOICE_STRINGS } from "../i18n.js";
 import { overlayBoxLabel, overlayDriftTooltip } from "./session-status.js";
 import { allocationLine, reviewCode } from "./mark-display.js";
 import { currentPdfViewerLanguage, PDF_VIEWER_STRINGS } from "./pdf-viewer-strings.js";
@@ -19,6 +19,10 @@ import "./pdf-viewer.css";
 import { pdfDisplayFilterCss, usePdfDisplayPreferences } from "./pdf-display-filter.js";
 import "./pdf-display-filter.css";
 import { usePdfPreloadPages } from "./pdf-preload-preference.js";
+import { pdfMetricsPreference } from "../storage.js";
+import type { HandwritingController } from "./handwriting.js";
+import { bindPaperHandwriting } from "./paper-handwriting.js";
+import type { OverlayBox } from "../pdf/overlay-evidence.js";
 
 export interface PdfViewerHandle { scrollToPage(page: number): void; }
 
@@ -43,6 +47,7 @@ export interface ViewerOverlayInput {
   readonly selectedUnitId?: string | null;
   readonly onSchemeRepair?: (unitId: string) => void;
   readonly onRemoveQuestion?: (unitId: string) => void;
+  readonly practiceBookmark?: { unitId: string; saved: boolean; disabled: boolean; label: string; onClick: () => void };
 }
 
 interface PdfViewerProps {
@@ -54,6 +59,7 @@ interface PdfViewerProps {
   readonly actions?: React.ReactNode;
   /** Question-viewer overlay data; omit it entirely for the scheme viewer (contract §12). */
   readonly overlay?: ViewerOverlayInput;
+  readonly handwriting?: HandwritingController;
   /**
    * When provided, the page indicator and zoom control are published here (the
    * window chrome) instead of rendering a toolbar strip above the document
@@ -69,12 +75,14 @@ interface PdfViewerProps {
 }
 
 /** One generic, instance-scoped PDF viewer. Question and scheme never share controller state. */
-export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function PdfViewer({ documentKey, url, label, session, onError, actions, overlay, endActions, schemeSelection, targetPage, navigationRevision, onPageCount, backgroundPaused = false }, ref) {
+export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function PdfViewer({ documentKey, url, label, session, onError, actions, overlay, handwriting, endActions, schemeSelection, targetPage, navigationRevision, onPageCount, backgroundPaused = false }, ref) {
   const hostRef = useRef<HTMLDivElement>(null);
   const controllerRef = useRef<PdfViewerController | null>(null);
   const onSelectRef = useRef<ViewerOverlayInput["onSelect"]>(undefined);
   const onSchemeRepairRef = useRef<ViewerOverlayInput["onSchemeRepair"]>(undefined);
   const onRemoveQuestionRef = useRef<ViewerOverlayInput["onRemoveQuestion"]>(undefined);
+  const practiceBookmarkRef = useRef<ViewerOverlayInput["practiceBookmark"]>(undefined);
+  const inkSelection = useRef<{ selectedUnitId: string | null; boxes: ReadonlyMap<number, readonly OverlayBox[]> }>({ selectedUnitId: null, boxes: new Map() });
   const onPageCountRef = useRef(onPageCount);
   const [feedback, setFeedback] = useState<FeedbackTarget | null>(null);
   const [pages, setPages] = useState<readonly PageGeometry[]>([]);
@@ -82,6 +90,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   const [zoom, setZoom] = useState<number>(C.defaultZoom);
   const [current, setCurrent] = useState(1);
   const [metrics, setMetrics] = useState<ViewerMetrics | null>(null);
+  const showMetrics = useSyncExternalStore(pdfMetricsPreference.subscribe, pdfMetricsPreference.getSnapshot);
   const [errors, setErrors] = useState<Record<number, string>>({});
   const [documentFailed, setDocumentFailed] = useState(false);
   const [cancellationCount, setCancellationCount] = useState(0);
@@ -118,6 +127,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
       onOverlaySelect: (unitId) => onSelectRef.current?.(unitId),
       onSchemeRepair: (unitId) => onSchemeRepairRef.current?.(unitId),
       onRemoveQuestion: (unitId) => onRemoveQuestionRef.current?.(unitId),
+      onPracticeBookmark: (unitId) => { const bookmark = practiceBookmarkRef.current; if (bookmark?.unitId === unitId && !bookmark.disabled) bookmark.onClick(); },
       onError: (kind, message, page) => {
         if (kind === "cancelled") setCancellationCount(Number(message.match(/^(\d+)/)?.[1] ?? 0));
         else if (page) setErrors((previous) => ({ ...previous, [page]: message }));
@@ -143,7 +153,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   useLayoutEffect(() => { controllerRef.current?.setBackgroundPaused(backgroundPaused); }, [backgroundPaused, documentKey, url, session.id, sourceHash, onError]);
 
   const strings = APP_STRINGS[currentAppLanguage()];
-  const { units, gradeRows, savedAnswer, runId, status, onSelect, selectedUnitId, onSchemeRepair, onRemoveQuestion } = overlay ?? {};
+  const { units, gradeRows, savedAnswer, runId, status, onSelect, selectedUnitId, onSchemeRepair, onRemoveQuestion, practiceBookmark } = overlay ?? {};
   const currentSaved = savedAnswer && savedAnswer.address.subjectId === session.subjectId && savedAnswer.address.sessionId === session.id &&
     savedAnswer.address.runId === runId && savedAnswer.address.unitId === selectedUnitId ? savedAnswer : null;
   const voice = VOICE_STRINGS[currentAppLanguage()];
@@ -151,7 +161,8 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     onSelectRef.current = onSelect;
     onSchemeRepairRef.current = onSchemeRepair;
     onRemoveQuestionRef.current = onRemoveQuestion;
-  }, [onSelect, onSchemeRepair, onRemoveQuestion]);
+    practiceBookmarkRef.current = practiceBookmark;
+  }, [onSelect, onSchemeRepair, onRemoveQuestion, practiceBookmark]);
 
   /**
    * Push the overlay for every mounted page whenever the evidence, status or run changes.
@@ -190,21 +201,30 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
         schemeMenuLabel: onSchemeRepair || onRemoveQuestion ? schemeStrings(currentAppLanguage()).menu(box.unitId) : undefined,
         schemeRepairLabel: onSchemeRepair ? schemeStrings(currentAppLanguage()).open : undefined,
         removeQuestionLabel: onRemoveQuestion ? (currentAppLanguage() === "ms" ? "Buang soalan" : "Remove question") : undefined,
+        practiceBookmark: practiceBookmark?.unitId === box.unitId ? {saved: practiceBookmark.saved, disabled: practiceBookmark.disabled, label: practiceBookmark.label} : undefined,
       }));
       controller.setOverlay(page.pageNumber, viewBoxes);
     }
-  }, [documentKey, url, session.id, onError, units, gradeRows, strings, runId, status, pages, currentSaved, voice, onSchemeRepair, onRemoveQuestion]);
+  }, [documentKey, url, session.id, onError, units, gradeRows, strings, runId, status, pages, currentSaved, voice, onSchemeRepair, onRemoveQuestion, practiceBookmark]);
 
   useLayoutEffect(() => {
     controllerRef.current?.setSelectedUnit(selectedUnitId ?? null);
   }, [documentKey, url, session.id, onError, runId, selectedUnitId]);
 
+  useLayoutEffect(() => {
+    inkSelection.current = { selectedUnitId: selectedUnitId ?? null, boxes: boxesByPage(units ?? [], { runId: runId ?? null, hidden: overlayHiddenReason({ slot, status: status ?? null, hasRun: !!runId }) }) };
+  }, [units, runId, status, selectedUnitId, slot]);
+  useLayoutEffect(() => {
+    if (!hostRef.current || slot !== "question" || !handwriting || !pages.length) return;
+    return bindPaperHandwriting(hostRef.current, pages, handwriting, () => inkSelection.current);
+  }, [handwriting, pages, slot, selectedUnitId, documentKey, url]);
+
   const changeZoom = (next: number) => { setZoom(next); controllerRef.current?.setZoom(next); };
   const onScroll = () => controllerRef.current?.onScroll();
 
-  const controls = <div className="pdf-toolbar"><span className="pdf-page-indicator">{S.pageOf(current, pages.length || null)}</span>{actions}<select value={zoom} onChange={(event) => changeZoom(Number(event.target.value))} aria-label={S.zoom}>{C.zoomSteps.map((step) => <option key={step} value={step}>{Math.round(step * 100)}%</option>)}</select>{metrics && <span className="pdf-debug-metrics" aria-label="PDF viewer metrics" title={`Prepared ${metrics.warmPages} / ${metrics.documentPages} pages${metrics.warmFailedPages ? ` · ${metrics.warmFailedPages} unavailable` : ""}`}>{metrics.liveCanvases} canvases</span>}<span className="pdf-toolbar-spacer" aria-hidden="true" />{endActions}</div>;
+  const controls = <div className="pdf-toolbar"><span className="pdf-page-indicator">{S.pageOf(current, pages.length || null)}</span>{actions}<select value={zoom} onChange={(event) => changeZoom(Number(event.target.value))} aria-label={S.zoom}>{C.zoomSteps.map((step) => <option key={step} value={step}>{Math.round(step * 100)}%</option>)}</select>{showMetrics && metrics && <span className="pdf-debug-metrics" aria-label={DEBUG_STRINGS[currentAppLanguage()].metricsLabel} title={`Prepared ${metrics.warmPages} / ${metrics.documentPages} pages${metrics.warmFailedPages ? ` · ${metrics.warmFailedPages} unavailable` : ""}`}>{metrics.liveCanvases} canvases</span>}<span className="pdf-toolbar-spacer" aria-hidden="true" />{endActions}</div>;
 
-  return <div className="pdf-viewer" ref={hostRef} style={{ "--pdf-loading-label": JSON.stringify(S.loadingPage), "--pdf-display-filter": pdfDisplayFilterCss(displayPreferences) } as React.CSSProperties}>
+  return <div className="pdf-viewer" ref={hostRef} data-writing={handwriting?.enabled || undefined} data-pdf-inverted={displayPreferences.invert || undefined} style={{ "--pdf-loading-label": JSON.stringify(S.loadingPage), "--pdf-display-filter": pdfDisplayFilterCss(displayPreferences) } as React.CSSProperties}>
     {controls}
     {feedback && feedback.unitId === selectedUnitId && createPortal(
       feedback.kind === "grade" ? <GradeReview row={gradeRows?.find(row => row.unitId === feedback.unitId)} revision={feedback.revision} language={currentAppLanguage()} />

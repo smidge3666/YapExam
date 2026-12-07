@@ -10,7 +10,7 @@ import { PlanTransportFault, type PlanResponse, type PlanResponseInput } from ".
 import { validatePlanModelOptions } from "../pi-catalog.js";
 import { NativeTransportFault, type NativeFormatterInput, type NativeFormatterResponse } from "../pi-native-transport.js";
 
-type ProviderBase = { id: string; thinkingLevelMap: ThinkingLevelMap; models: readonly { id: string; contextLength: number | null; inputModalities?: readonly string[] }[] };
+type ProviderBase = { id: string; thinkingLevelMap: ThinkingLevelMap; models: readonly { id: string; contextLength: number | null; inputModalities?: readonly string[]; metadataSource?: "pi" }[] };
 type Provider = (ProviderBase & ({ kind?: "api-compatible"; baseUrl: string } | { kind: "chatgpt-plan"; connectionState: "connected" | "connecting" | "disconnected" | "reconnect-required" }))
   | { kind: "pi-native"; id: string; upstreamId: string; connectionState: "connected" | "connecting" | "disconnected" | "reconnect-required" };
 export type DispatchPlan = (providerId: string, input: Omit<PlanResponseInput, "accessToken" | "fetch">, beforeSend?: () => Promise<void>) => Promise<PlanResponse>;
@@ -98,7 +98,11 @@ export function createRoleChatCaller(deps: RoleChatDeps, roleName: "formatter" |
     if (provider.kind === "chatgpt-plan") {
       if (provider.connectionState !== "connected" || !deps.dispatchPlan || !provider.models.some(m => m.id === role.model!.modelId)) throw new RoleChatFault("route");
       const images = Array.isArray(content) && content.some(part => part.type === "image");
-      if (images) throw new RoleChatFault("image");
+      const model = provider.models.find(m => m.id === role.model!.modelId);
+      // Account listing is authoritative for access; only an exact pinned Pi
+      // Responses model match supplies the otherwise unknown image capability.
+      if (images && (roleName !== "grader" || model?.metadataSource !== "pi" ||
+          !model.inputModalities?.includes("image"))) throw new RoleChatFault("image");
       let options;
       try { options = validatePlanModelOptions(role.model.modelId, role); } catch (error) {
         if (error instanceof PlanTransportFault) deps.planFault?.(error);
