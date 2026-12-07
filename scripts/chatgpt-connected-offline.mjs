@@ -241,9 +241,9 @@ await withTestElectron("yapexam-plan-connected-", async (profile, launch) => {
     const diagramReview = await value("answer:review", { ...diagramAddress, draftId: null, text: "oxygen" });
     await value("answer:send", { ...diagramAddress, draftId: diagramReview.draftId, reviewId: diagramReview.reviewId, submissionId: "synthetic-diagram-answer", expectedRevision: 0, finalText: "oxygen", formatId: null, proceedWrong: false });
     await value("grading:start", run);
-    const grades = await eventually(async () => { const s = await value("grading:state", run); return !s.running && s.rows.some(row => row.grade) && s.rows.some(row => row.code === "E_GRADE_IMAGE") ? s : null; }, "text grade committed and diagram blocked", 15000);
+    const grades = await eventually(async () => { const s = await value("grading:state", run); return !s.running && s.rows.filter(row => row.grade).length === 2 ? s : null; }, "text and diagram grades committed", 15000);
     check("validated text grade committed through plan", grades.rows.some(row => row.unitId === "1(a)" && row.grade?.finalMarks === 1) && (await events()).some(e => e.kind === "grade" && e.imageCount === 0));
-    check("diagram guard blocks even a Pi-enriched image-capable plan model", grades.rows.some(row => row.unitId === "3(a)" && row.code === "E_GRADE_IMAGE") && (await events()).filter(e => e.kind === "grade").length === 1);
+    check("exact Pi image-capable plan model commits diagram grade", grades.rows.some(row => row.unitId === "3(a)" && row.grade?.finalMarks === 1) && (await events()).some(e => e.kind === "grade" && e.imageCount === 1) && (await events()).filter(e => e.kind === "grade").length === 2);
 
     // A new run explicitly confirmed by the user is the cancellation fixture.
     await writeFile(mode, "hold"); await click(action, "Analyze all again"); await click(modal, "Start analysis");

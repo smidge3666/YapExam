@@ -204,12 +204,17 @@ export async function faultAndVoiceChecks(ctx) {
 
   // 4c.5: bind F2 while keeping Debug OFF, persist a typed-only answer with no STT access.
   await ctx.evaluate(`document.querySelector('button[title="Settings"]').click()`);
+  await ctx.poll(`document.querySelector('.settings-nav')`, "settings navigation");
+  await ctx.evaluate(`[...document.querySelectorAll('.settings-nav [role=tab]')].find(b => b.textContent === 'Debug').click()`);
+  await ctx.poll(`document.querySelector('[data-testid=debug-marking-scheme]')`, "debug preferences");
+  check("Debug checkbox defaults OFF", await ctx.evaluate(`!document.querySelector('[data-testid=debug-marking-scheme]').checked`));
+  await ctx.evaluate(`[...document.querySelectorAll('.settings-nav [role=tab]')].find(b => b.textContent === 'Appearance').click()`);
   await ctx.poll(`document.querySelector('.answer-preferences')`, "appearance preferences");
-  check("Debug checkbox defaults OFF", await ctx.evaluate(`!document.querySelector('.answer-preferences input[type=checkbox]').checked`));
   await ctx.evaluate(`(() => { const button = document.querySelector('.answer-preferences button'); button.focus(); button.click(); })()`);
   await ctx.key("keyDown", "F2", 113); await ctx.key("keyUp", "F2", 113);
   await ctx.poll(`document.querySelector('.answer-preferences').textContent.includes('Current shortcut: F2')`, "binding set");
   await ctx.evaluate(`document.querySelector('button[title="Close settings"]').click()`);
+  await ctx.poll(`!document.querySelector('.settings-window')`, "settings modal closed");
   await ctx.openAnswer(B);
   const noVoice = loop.speech;
   await ctx.value("deepgram:deleteCredential");

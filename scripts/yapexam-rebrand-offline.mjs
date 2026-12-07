@@ -105,9 +105,53 @@ await withTestElectron("yapexam-rebrand-", async (overrideDir, launchOverride, s
     if (run.mode === "default") await stopDefault(run.child);
     else await stopOverride(run.child);
   }
+  const settingsTabs = ["General", "Appearance", "Models", "Providers", "Agents", "Schemas", "Debug"];
+  const debugIds = ["debug-marking-scheme", "animation-speed", "debug-suppress-notifications", "debug-pdf-metrics"];
+  const debugKeys = ["yapexam-debug-mode", "yapexam-animation-speed", "yapexam-suppress-notifications", "yapexam-pdf-metrics"];
+  const debugDefaults = [false, "100", false, false];
+  const debugChanged = [true, "10", true, true];
+  const storedDebug = run => run.page.evaluate(`${JSON.stringify(debugKeys)}.map(k=>localStorage.getItem(k))`);
+  const debugUi = run => run.page.evaluate(`${JSON.stringify(debugIds)}.map((id,i)=>{const e=document.querySelector('[data-testid="'+id+'"]');return i===1?e?.value:e?.checked})`);
+  async function tab(run, name) {
+    if (!await run.page.evaluate("!!document.querySelector('.settings-window')")) {
+      await run.page.evaluate("document.querySelector('button[title=Settings]').click()");
+    }
+    await run.poll("document.querySelectorAll('.settings-nav [role=tab]').length === 7", "seven settings tabs");
+    const index = settingsTabs.indexOf(name);
+    await run.page.evaluate(`document.querySelectorAll('.settings-nav [role=tab]')[${index}].click()`);
+    await run.poll(`document.querySelectorAll('.settings-nav [role=tab]')[${index}]?.getAttribute('aria-selected')==='true' && (${JSON.stringify(name === 'Debug' ? ['debug','nyahpepijat'] : [name.toLowerCase()])}).includes(document.querySelector('.settings-content')?.getAttribute('aria-label'))`, name + " selected");
+  }
   async function appearance(run) {
-    await run.page.evaluate("document.querySelector('button[title=Settings]').click()");
+    await tab(run, "Appearance");
     await run.poll("!!document.querySelector('.settings-page .presets')", "appearance settings");
+  }
+  async function debug(run) {
+    await tab(run, "Debug");
+    await run.poll(`${JSON.stringify(debugIds)}.every(id=>document.querySelector('[data-testid="'+id+'"]'))`, "Debug controls");
+  }
+  async function changeValue(run, selector, value) {
+    await run.page.evaluate(`(() => {const el=document.querySelector(${JSON.stringify(selector)}); const proto=el instanceof HTMLSelectElement?HTMLSelectElement.prototype:HTMLInputElement.prototype; Object.getOwnPropertyDescriptor(proto,'value').set.call(el,${JSON.stringify(value)}); el.dispatchEvent(new Event('input',{bubbles:true})); el.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+  }
+  async function setDebug(run, values) {
+    await debug(run);
+    for (let i=0; i<debugIds.length; i++) {
+      const selector = `[data-testid="${debugIds[i]}"]`;
+      if (i===1) await changeValue(run, selector, values[i]);
+      else if ((await debugUi(run))[i] !== values[i]) await run.page.evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+    }
+    await eventually(async()=>JSON.stringify(await debugUi(run))===JSON.stringify(values) && JSON.stringify(await storedDebug(run))===JSON.stringify(values.map(String)), "all debug preferences saved");
+  }
+  const independentKeys = ["yapexam-theme", "yapexam-theme-presets", "yapexam-overlay-palette", "yapexam-page-map-palette", "yapexam-viewer-margin", "yapexam-pdf-display-filter", "yapexam-hold-shortcut", "yapexam-language", "yapexam-pdf-preload-pages"];
+  const independentState = run => run.page.evaluate(`${JSON.stringify(independentKeys)}.map(k=>localStorage.getItem(k))`);
+  async function changeAppearance(run) {
+    await appearance(run);
+    await changeValue(run, '[data-testid="overlay-full-border-hex"]', '#123456');
+    await changeValue(run, '[data-testid="page-map-color-committed"]', '#654321');
+    await changeValue(run, '.settings-content label.field > .margin-row input[type=range]', '73');
+    await run.page.evaluate("(() => {const b=[...document.querySelectorAll('.answer-preferences button')][0];b.focus();b.click();})()");
+    await run.page.send("Input.dispatchKeyEvent", { type: "keyDown", key: "F2", code: "F2", windowsVirtualKeyCode: 113 });
+    await run.page.send("Input.dispatchKeyEvent", { type: "keyUp", key: "F2", code: "F2", windowsVirtualKeyCode: 113 });
+    await run.poll("JSON.parse(localStorage.getItem('yapexam-overlay-palette'))?.full?.border==='#123456' && JSON.parse(localStorage.getItem('yapexam-page-map-palette'))?.overrides?.committed==='#654321' && localStorage.getItem('yapexam-viewer-margin')==='73' && JSON.parse(localStorage.getItem('yapexam-hold-shortcut'))?.key==='F2'", "nondefault appearance preferences saved");
   }
   async function diskProfile(dir, label) {
     check(label + ": application log exists", await exists(join(dir, "logs", "main.log")));
@@ -142,27 +186,46 @@ await withTestElectron("yapexam-rebrand-", async (overrideDir, launchOverride, s
     const subjectFile = join(defaultDir, "subjects", subject.id, "subject.json");
     check("default subject persisted under lower-case yapexam", JSON.parse(await readFile(subjectFile, "utf8")).name === subject.name);
     await appearance(run);
-    const tabs = await run.page.evaluate("[...document.querySelectorAll('[role=tab]')].map(t => t.firstChild.textContent)");
-    assert.deepEqual(tabs, ["Appearance", "Providers", "Models", "Schemas", "Agents"]);
-    check("all five settings tabs present", true);
+    const tabs = await run.page.evaluate("[...document.querySelectorAll('.settings-nav [role=tab]')].map(t => t.firstChild.textContent)");
+    assert.deepEqual(tabs, settingsTabs);
+    check("all seven settings tabs present in order", true);
+    check("Appearance has no duplicate debug controls", await run.page.evaluate("!document.querySelector('.answer-preferences input[type=checkbox], [data-testid=animation-speed], [data-testid=debug-marking-scheme]')"));
     const selectPreset = (run, name) => run.page.evaluate(`(() => {const el=document.querySelector('[data-testid=theme-preset-select]');el.value=${JSON.stringify(name)};el.dispatchEvent(new Event('change',{bubbles:true}));})()`);
-    await selectPreset(run, "Sage");
-    await run.poll("JSON.parse(localStorage.getItem('yapexam-theme'))?.name === 'Sage'", "Sage preference saved");
-    await run.page.evaluate("(() => { const el=document.querySelector('[data-testid=theme-preset-name]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,'My Sage'); el.dispatchEvent(new Event('input',{bubbles:true})); })()");
+    await selectPreset(run, "Catppuccin Mocha");
+    await run.poll("JSON.parse(localStorage.getItem('yapexam-theme'))?.name === 'Catppuccin Mocha'", "Mocha preference saved");
+    await run.page.evaluate("(() => { const el=document.querySelector('[data-testid=theme-preset-name]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,'My Mocha'); el.dispatchEvent(new Event('input',{bubbles:true})); })()");
     await run.poll("!document.querySelector('[data-testid=theme-preset-save]').disabled", "custom preset name accepted");
     await run.page.evaluate("document.querySelector('[data-testid=theme-preset-save]').click()");
-    await run.poll("JSON.parse(localStorage.getItem('yapexam-theme-presets'))?.[0]?.name === 'My Sage'", "custom preset saved");
-    await selectPreset(run, "Reference");
-    await run.poll("JSON.parse(localStorage.getItem('yapexam-theme'))?.name === 'Reference'", "reference selected");
-    await selectPreset(run, "My Sage");
-    await run.poll("JSON.parse(localStorage.getItem('yapexam-theme'))?.name === 'My Sage'", "saved preset reselected");
-    await selectPreset(run, "Sage");
-    await run.poll("JSON.parse(localStorage.getItem('yapexam-theme'))?.name === 'Sage'", "Sage restored");
-    await run.page.evaluate("document.querySelector('.answer-preferences input[type=checkbox]').click()");
-    await run.poll("localStorage.getItem('yapexam-debug-mode') === 'true'", "debug preference saved");
+    await run.poll("JSON.parse(localStorage.getItem('yapexam-theme-presets'))?.[0]?.name === 'My Mocha'", "custom preset saved");
+    await selectPreset(run, "learnharness dark");
+    await run.poll("JSON.parse(localStorage.getItem('yapexam-theme'))?.name === 'learnharness dark'", "default selected");
+    await selectPreset(run, "My Mocha");
+    await run.poll("JSON.parse(localStorage.getItem('yapexam-theme'))?.name === 'My Mocha'", "saved preset reselected");
+    await selectPreset(run, "Catppuccin Mocha");
+    await run.poll("JSON.parse(localStorage.getItem('yapexam-theme'))?.name === 'Catppuccin Mocha'", "Mocha restored");
+    await tab(run, "General");
+    check("General no longer contains animation speed", await run.page.evaluate("!document.querySelector('[data-testid=animation-speed]')"));
+    await changeValue(run, '.settings-content select', '0');
+    await run.poll("localStorage.getItem('yapexam-pdf-preload-pages')==='0'", "nondefault preload saved");
+    const pageTimeout = await invoke(run, "settings:pageTimeout");
+    await debug(run);
+    assert.deepEqual(await debugUi(run), debugDefaults);
+    check("fresh profile has all four Debug defaults", true);
+    await setDebug(run, debugChanged);
+    await changeAppearance(run);
+    await run.page.evaluate("document.querySelector('[data-testid=overlay-reset-all]').click();document.querySelector('[data-testid=page-map-settings] .section-head button').click();document.querySelectorAll('.answer-preferences button')[1].click()");
+    await run.poll("JSON.parse(localStorage.getItem('yapexam-overlay-palette'))?.full?.border!=='#123456' && Object.keys(JSON.parse(localStorage.getItem('yapexam-page-map-palette'))?.overrides??{}).length===0 && JSON.parse(localStorage.getItem('yapexam-hold-shortcut'))?.key===' '", "Appearance resets applied");
+    await debug(run);
+    assert.deepEqual(await debugUi(run), debugChanged);
+    assert.deepEqual(await storedDebug(run), debugChanged.map(String));
+    check("Appearance overlay, page-map and shortcut resets preserve Debug settings", true);
+    await changeAppearance(run);
     // No current shell control calls setAppLanguage; write the documented key,
     // then verify actual localized controls after restarting the real app.
     await run.page.evaluate("localStorage.setItem('yapexam-language','ms')");
+    // The fresh-profile test has no paper; seed a valid nondefault filter for
+    // the next launch, where Debug reset must preserve it as well.
+    await run.page.evaluate("localStorage.setItem('yapexam-pdf-display-filter',JSON.stringify({invert:true,saturation:80,contrast:120}))");
     check("new preference keys written without old namespace", await run.page.evaluate(
       "Object.keys(localStorage).filter(k => /^spm[-.]/i.test(k)).length === 0"));
 
@@ -180,34 +243,56 @@ await withTestElectron("yapexam-rebrand-", async (overrideDir, launchOverride, s
     check("default subject survives restart", subjects.some(s => s.id === subject.id && s.name === subject.name));
     await appearance(run);
     check("appearance preference survives restart in UI", await run.page.evaluate(
-      "document.querySelector('[data-testid=theme-preset-select]')?.value === 'Sage' && getComputedStyle(document.documentElement).getPropertyValue('--app-bg').trim() === '#151a19'"));
-    check("custom theme preset survives restart", await run.page.evaluate("!!document.querySelector('[data-testid=theme-preset-select] option[value=\"My Sage\"]')"));
-    check("language and debug preferences survive restart in UI", await run.page.evaluate(
-      "localStorage.getItem('yapexam-language') === 'ms' && document.querySelector('.answer-preferences')?.textContent.includes('Pintasan tahan untuk bercakap') && document.querySelector('.answer-preferences input[type=checkbox]')?.checked"));
+      "document.querySelector('[data-testid=theme-preset-select]')?.value === 'Catppuccin Mocha' && getComputedStyle(document.documentElement).getPropertyValue('--app-bg').trim() === '#1e1e2e'"));
+    check("custom theme preset survives restart", await run.page.evaluate("!!document.querySelector('[data-testid=theme-preset-select] option[value=\"My Mocha\"]')"));
+    check("language preference survives restart in UI", await run.page.evaluate(
+      "localStorage.getItem('yapexam-language') === 'ms' && document.querySelector('.answer-preferences')?.textContent.includes('Pintasan tahan untuk bercakap')"));
+    await debug(run);
+    assert.deepEqual(await debugUi(run), debugChanged);
+    assert.deepEqual(await storedDebug(run), debugChanged.map(String));
+    check("all four Debug preferences survive restart in UI and storage", true);
+    const independentBeforeReset = await independentState(run);
+    await run.page.evaluate("document.querySelector('[data-testid=debug-reset]').click()");
+    await eventually(async()=>JSON.stringify(await debugUi(run))===JSON.stringify(debugDefaults) && JSON.stringify(await storedDebug(run))===JSON.stringify(debugDefaults.map(String)), "Debug reset applied");
+    assert.deepEqual(await independentState(run), independentBeforeReset);
+    assert.equal(await invoke(run, "settings:pageTimeout"), pageTimeout);
+    check("Debug reset changes only the four preferences and preserves unrelated settings", true);
 
     // A different explicit directory must be able to run even while the normal
     // profile owns its singleton. It must not see or write the default profile.
     const override = await boot("override");
     const clean = await invoke(override, "app:bootstrap");
     check("explicit override is independent and starts empty", clean.subjects.length === 0 && clean.providers.length === 0 &&
-      await override.page.evaluate("JSON.parse(localStorage.getItem('yapexam-theme'))?.name === 'Reference' && localStorage.getItem('yapexam-language') === null"));
+      await override.page.evaluate("JSON.parse(localStorage.getItem('yapexam-theme'))?.name === 'learnharness dark' && localStorage.getItem('yapexam-language') === null"));
+    await debug(override);
+    assert.deepEqual(await debugUi(override), debugDefaults);
+    check("override starts with independent Debug defaults", true);
     const other = await invoke(override, "subject:create", { name: "Offline override subject",
       settings: { medium: "BM", schemaId: null, roleOverrides: {}, customModels: [] } });
     check("override subject exists only in override directory", await exists(join(overrideDir, "subjects", other.id, "subject.json")) &&
       !await exists(join(defaultDir, "subjects", other.id, "subject.json")));
     await appearance(override);
-    await selectPreset(override, "Clay");
-    await override.poll("JSON.parse(localStorage.getItem('yapexam-theme'))?.name === 'Clay'", "override preference saved");
+    await selectPreset(override, "Ivory");
+    await override.poll("JSON.parse(localStorage.getItem('yapexam-theme'))?.name === 'Ivory'", "override preference saved");
     check("simultaneous override does not alter default preferences", await run.page.evaluate(
-      "JSON.parse(localStorage.getItem('yapexam-theme'))?.name === 'Sage'"));
+      "JSON.parse(localStorage.getItem('yapexam-theme'))?.name === 'Catppuccin Mocha'"));
     await quit(override);
     await diskProfile(overrideDir, "override");
     await quit(run);
     const reopened = await boot("override");
     await appearance(reopened);
-    check("override appearance survives restart", await reopened.page.evaluate("document.querySelector('[data-testid=theme-preset-select]')?.value === 'Clay'"));
+    check("override appearance survives restart", await reopened.page.evaluate("document.querySelector('[data-testid=theme-preset-select]')?.value === 'Ivory'"));
     check("override subject survives restart", (await invoke(reopened, "subject:list")).some(s => s.id === other.id));
     await quit(reopened);
+    run = await boot("default");
+    await debug(run);
+    assert.deepEqual(await debugUi(run), debugDefaults);
+    assert.deepEqual(await storedDebug(run), debugDefaults.map(String));
+    assert.deepEqual(await independentState(run), independentBeforeReset);
+    assert.equal(await invoke(run, "settings:pageTimeout"), pageTimeout);
+    check("Debug reset and preserved unrelated settings survive relaunch", true);
+    check("no old namespace keys after reset and relaunch", await run.page.evaluate("Object.keys(localStorage).filter(k=>/^spm[-.]/i.test(k)).length===0"));
+    await quit(run);
 
     assert.deepEqual(await snapshot(legacy), before, "synthetic old profile tree changed");
     check("legacy profile tree, file hashes and modification times unchanged", true);

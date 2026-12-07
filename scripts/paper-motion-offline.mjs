@@ -1,0 +1,157 @@
+// Built Electron regression for the shared animated paper panels. Synthetic PDFs;
+// disposable profile and blocked external requests. Run after npm run build.
+import assert from "node:assert/strict";
+import { mkdir, copyFile, writeFile, readFile, stat } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { dirname, join } from "node:path";
+import { connectTestPage, eventually, freePort, openSessionByName, withTestElectron } from "./test-electron.mjs";
+
+await withTestElectron("yapexam-paper-motion-", async (profile, launch) => {
+  const subjectId = "a".repeat(32), sessionId = "b".repeat(32);
+  const subject = join(profile, "subjects", subjectId);
+  const dir = join(subject, "sessions", sessionId);
+  const source = "fixtures/40-text.pdf";
+  await mkdir(dir, { recursive: true });
+  const bytes = (await stat(source)).size;
+  const sha256 = createHash("sha256").update(await readFile(source)).digest("hex");
+  for (const slot of ["question", "scheme"]) await copyFile(source, join(dir, slot + ".pdf"));
+  await writeFile(join(subject, "subject.json"), JSON.stringify({
+    version: 1, id: subjectId, name: "Motion subject", createdAt: new Date().toISOString(),
+    settings: { medium: "EN", schemaId: null, customModels: [] }, sessionCount: 1,
+  }));
+  await writeFile(join(dir, "session.json"), JSON.stringify({
+    version: 1, id: sessionId, subjectId, name: "Motion paper", createdAt: new Date().toISOString(),
+    questionPdf: { fileName: "question.pdf", bytes, sha256 },
+    schemePdf: { fileName: "scheme.pdf", bytes, sha256 }, pairing: "unknown", pairingNote: null,
+  }));
+  const entry = join(dirname(profile), "offline-main.mjs");
+  const blocked = join(dirname(profile), "blocked");
+  await writeFile(blocked, "");
+  await writeFile(entry, [
+    "import { app, session, shell } from 'electron';",
+    "import { appendFileSync } from 'node:fs';",
+    "const deny = kind => { appendFileSync(" + JSON.stringify(blocked) + ", kind + '\\n'); throw Error('Offline test: network denied'); };",
+    "app.commandLine.appendSwitch('disable-background-networking');",
+    "app.commandLine.appendSwitch('host-resolver-rules', 'MAP * ~NOTFOUND');",
+    "globalThis.fetch = async () => deny('fetch');",
+    "globalThis.WebSocket = new Proxy(WebSocket, { construct() { return deny('websocket'); } });",
+    "shell.openExternal = async () => deny('browser');",
+    "void app.whenReady().then(() => session.defaultSession.webRequest.onBeforeRequest(({ url }, callback) => { const cancel = /^(https?|wss?):/.test(url); if (cancel) appendFileSync(" + JSON.stringify(blocked) + ", 'chromium\\n'); callback({ cancel }); }));",
+    "await import(" + JSON.stringify(new URL("../out/main/index.mjs", import.meta.url).href) + ");",
+  ].join("\n"));
+  const port = await freePort();
+  const child = launch(port, ["ignore", "pipe", "pipe"], entry);
+  child.stdout.resume(); child.stderr.resume();
+  const page = await connectTestPage(port, child);
+  const { evaluate } = page;
+  const click = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+  const active = name => evaluate(`document.querySelector('.question-paper')?.dataset.activePanel === '${name}'`);
+  const waitPanel = name => eventually(() => active(name), name + " panel");
+  const geometry = () => evaluate(`(() => {
+    const pane = document.querySelector('.question-pane'), scroll = pane.querySelector('.pdf-scroll'), pdf = pane.querySelector('.pdf-page');
+    const r = pane.getBoundingClientRect();
+    return { x:r.x, y:r.y, width:r.width, height:r.height, pageWidth:pdf.clientWidth, pageHeight:pdf.clientHeight, scrollTop:scroll.scrollTop, scrollLeft:scroll.scrollLeft };
+  })()`);
+  const visible = selector => evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(selector)})).visibility === 'visible'`);
+  const rect = selector => evaluate(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return [r.x,r.y,r.width,r.height]; })()`);
+  const scheme = ".paper-scheme-toggle", controls = ".paper-controls-toggle", rail = ".sidebar-toggle";
+  try {
+    await evaluate(openSessionByName("Motion paper"));
+    await eventually(() => evaluate("!!document.querySelector('.question-pane canvas')"), "question paint", 30000);
+    await waitPanel("controls");
+    await eventually(() => evaluate("getComputedStyle(document.querySelector('.controls-pane')).transform === 'matrix(1, 0, 0, 1, 0, 0)'"), "controls enter");
+    assert.equal(await evaluate("document.querySelector('.question-pane .pdf-toolbar select').value"), "0.75");
+    await evaluate("document.querySelector('.question-pane .pdf-scroll').scrollTop = 600");
+    const original = await geometry(), controlsRect = await rect(".controls-pane");
+    await click(controls);
+    await waitPanel("none");
+    await eventually(async () => !(await visible(".controls-pane")), "controls exit");
+    assert.deepEqual(await geometry(), original, "closing controls must preserve PDF geometry");
+    await click(controls);
+    await waitPanel("controls");
+    await eventually(() => evaluate("getComputedStyle(document.querySelector('.controls-pane')).transform === 'matrix(1, 0, 0, 1, 0, 0)'"), "controls reopen");
+    await click(scheme);
+    await waitPanel("scheme");
+    assert.equal(await evaluate("document.querySelector('.controls-pane').inert"), true);
+    await eventually(() => evaluate("!!document.querySelector('.scheme-pane canvas')"), "scheme paint", 30000);
+    await eventually(() => evaluate("getComputedStyle(document.querySelector('.scheme-pane')).transform === 'matrix(1, 0, 0, 1, 0, 0)'"), "scheme enter");
+    assert.equal(await evaluate("document.querySelector('.scheme-pane .pdf-toolbar select').value"), "0.75");
+    assert.deepEqual(await rect(".scheme-pane"), controlsRect, "both overlays use same rectangle");
+    assert.deepEqual(await geometry(), original, "scheme must preserve question geometry");
+    await click(controls);
+    await waitPanel("controls");
+    await eventually(() => evaluate("!document.querySelector('.scheme-pane')"), "scheme release");
+    assert.deepEqual(await geometry(), original, "return to controls must preserve question geometry");
+    await click(rail);
+    await eventually(() => evaluate("getComputedStyle(document.querySelector('.sidebar-clip')).transform === 'matrix(1, 0, 0, 1, 0, 0)'"), "left sidebar enters");
+    assert.deepEqual(await geometry(), original, "left navigation must not resize the PDF");
+    await click(rail);
+    await eventually(async () => !(await visible(".sidebar-clip")), "left sidebar exits");
+    assert.deepEqual(await geometry(), original);
+    await click(scheme); await click(controls); await click(scheme);
+    await waitPanel("scheme");
+    await eventually(() => evaluate("!!document.querySelector('.scheme-pane[data-open=true] canvas')"), "rapid toggles recover");
+    assert.deepEqual(await geometry(), original);
+    await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+    assert.equal(await evaluate("getComputedStyle(document.querySelector('.scheme-pane')).transitionDuration"), "0s");
+    await click(controls);
+    await eventually(() => evaluate("!document.querySelector('.scheme-pane')"), "reduced-motion teardown");
+    assert.deepEqual(await geometry(), original);
+    // Animation playback speed is a separate setting from marking-scheme debug.
+    await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
+    await click(rail);
+    await eventually(() => visible(".sidebar-clip"), "navigation visible");
+    await click('button[title="Settings"]');
+    await eventually(() => evaluate("!!document.querySelector('.settings-nav')"), "session settings");
+    await evaluate("[...document.querySelectorAll('.settings-nav button')].find(b=>b.textContent==='Debug').click()");
+    await eventually(() => evaluate("!!document.querySelector('[data-testid=animation-speed]')"), "Debug animation preference");
+    assert.equal(await evaluate("!!document.querySelector('.question-pane canvas') && document.querySelector('.settings-content').getAttribute('aria-label') === 'debug'"), true, "Debug settings preserve the mounted paper");
+    assert.equal(await evaluate("document.querySelector('[data-testid=animation-speed]').value"), "100");
+    await eventually(() => evaluate("getComputedStyle(document.querySelector('.settings-window')).opacity === '1'"), "settings entrance settles");
+    const debugBefore = await evaluate("localStorage.getItem('yapexam-debug-mode')");
+    const setSpeed = speed => evaluate(`(() => {
+      const select = document.querySelector('[data-testid=animation-speed]');
+      select.value = '${speed}';
+      select.dispatchEvent(new Event('change', {bubbles:true}));
+    })()`);
+    await setSpeed(50);
+    await eventually(() => evaluate("getComputedStyle(document.querySelector('.settings-window')).transitionDuration === '0.52s, 0.52s'"), "50% settings animation");
+    await setSpeed(10);
+    await eventually(() => evaluate("getComputedStyle(document.querySelector('.settings-window')).transitionDuration === '2.6s, 2.6s'"), "10% settings animation");
+    assert.equal(await evaluate("localStorage.getItem('yapexam-debug-mode')"), debugBefore);
+    assert.equal(await evaluate("localStorage.getItem('yapexam-animation-speed')"), "10");
+    await click('button[title="Close settings"]');
+    await eventually(() => evaluate("document.querySelector('.settings-backdrop')?.dataset.closing === 'true'"), "settings exit starts");
+    await new Promise(resolve => setTimeout(resolve, 400));
+    assert.equal(await evaluate("document.querySelector('.settings-window').inert && document.querySelector('.app-shell').inert && !!document.querySelector('[data-testid=animation-speed]')"), true, "exit retains the selected tab and both interaction barriers");
+    assert.equal(await evaluate("Number(getComputedStyle(document.querySelector('.settings-window')).opacity) > 0 && Number(getComputedStyle(document.querySelector('.settings-window')).opacity) < 1"), true, "slow exit actually interpolates opacity");
+    await eventually(() => evaluate("!document.querySelector('.settings-window') && !document.querySelector('.app-shell').inert"), "close settings");
+    await click(scheme);
+    await waitPanel("scheme");
+    await eventually(() => evaluate("getComputedStyle(document.querySelector('.scheme-pane')).transform === 'matrix(1, 0, 0, 1, 0, 0)'"), "slow scheme enters");
+    assert.equal(await evaluate("getComputedStyle(document.querySelector('.scheme-pane')).transitionDuration"), "2.6s, 0s");
+    assert.deepEqual(await geometry(), original);
+    await click(controls);
+    await waitPanel("controls");
+    await new Promise(resolve => setTimeout(resolve, 400));
+    assert.equal(await evaluate("!!document.querySelector('.scheme-pane[data-open=false]')"), true, "outgoing scheme must survive beyond normal-speed duration");
+    await eventually(() => evaluate("!document.querySelector('.scheme-pane')"), "slow scheme release");
+    assert.deepEqual(await geometry(), original);
+    await page.send("Page.reload");
+    await eventually(() => evaluate("!!document.querySelector('.app-frame') && document.documentElement.style.getPropertyValue('--motion-factor') === '10'"), "saved animation preference after reload", 20000);
+    assert.equal(await evaluate("localStorage.getItem('yapexam-debug-mode')"), debugBefore);
+    assert.equal(await evaluate("getComputedStyle(document.querySelector('.sidebar-clip')).animationDuration"), "3.8s");
+    assert.equal(await evaluate("document.querySelector('.sidebar-clip').getAnimations().some(a => a.animationName === 'sidebar-launch' && a.playState === 'running')"), true, "startup sidebar slide running");
+    await eventually(() => evaluate("document.querySelector('.sidebar-clip').getAnimations().every(a => a.animationName !== 'sidebar-launch' || a.playState !== 'running')"), "startup sidebar slide finishes");
+    await click('button[title="Settings"]');
+    await eventually(() => evaluate("!!document.querySelector('.settings-window')"), "reopened settings");
+    await eventually(() => evaluate("Number(getComputedStyle(document.querySelector('.settings-window')).opacity) > 0 && Number(getComputedStyle(document.querySelector('.settings-window')).opacity) < 1"), "slow settings opening interpolates");
+    await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+    await click('button[title="Close settings"]');
+    await eventually(() => evaluate("!document.querySelector('.settings-window') && !document.querySelector('.app-shell').inert"), "reduced motion settings exit");
+    console.log("PASS startup sidebar slide, settings entrance and exit, modal barriers and reduced motion");
+    console.log("PASS independent speed control, 50%/10% timing, slow teardown, persisted speed");
+    assert.equal(await readFile(blocked, "utf8"), "", "no external network attempts");
+    console.log("PASS 75% defaults, shared overlay dimensions, left/right geometry and scroll stability, rapid toggles, reduced motion, scheme teardown, zero network attempts");
+  } finally { page.close(); }
+});
