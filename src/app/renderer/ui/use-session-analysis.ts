@@ -197,6 +197,13 @@ export function useSessionAnalysis(
     await read(target);
   }, [read]);
 
+  useEffect(() => {
+    if (!enabled) return;
+    const onSchemaChange = () => { void refresh(); };
+    window.addEventListener("yapexam:schema-change", onSchemaChange);
+    return () => window.removeEventListener("yapexam:schema-change", onSchemaChange);
+  }, [enabled, refresh]);
+
   const loadEstimate = useCallback(async (ranges: { question: string | null; scheme: string | null }, key: string) => {
     const target = identity.current;
     if (!target) return;

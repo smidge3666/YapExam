@@ -21,6 +21,9 @@
    - If implementation, package behavior, or user decisions conflict with the
      spec, record the conflict and update `master-spec.md` before continuing.
    - Keep supporting docs under `docs/` consistent with the spec.
+   - Follow the authorized single-language schema redesign in
+     `docs/schema-simplification-plan.md`; no legacy workspace conversion or
+     paid verification. Treat prose as reference data and preserve host validation.
 
    ## Working on the completed base
 

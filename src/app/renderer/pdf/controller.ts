@@ -16,8 +16,9 @@ import {
   registerCacheParticipant, signalCacheParticipant, subscribePdfRenderCache,
   acquireWarm, releaseWarm, cacheEncodingBusy, cacheHasBitmap, warmBlocked,
 } from "./render-cache.js";
+import { sameCounters } from "./viewer-counters.js";
 import type { PdfViewerErrorKind } from "@shared/types.js";
-import { bindOverlayActivation, type OverlayMark } from "./overlay-evidence.js";
+import { bindOverlayActivation, reanchorDisclosure, type DisclosureAnchor, type OverlayMark } from "./overlay-evidence.js";
 import type { Box } from "@shared/analysis.js";
 
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -84,6 +85,7 @@ export interface ViewOverlayBox {
   readonly warning: string | null;
   readonly mark: OverlayMark | null;
   readonly gradeRevision?: number;
+  readonly gradeIdentity?: string;
   readonly feedbackLabel?: string;
   readonly savedRevision?: number;
   readonly savedLabel?: string;
@@ -113,6 +115,7 @@ interface PageRecord {
   pendingCanvas: HTMLCanvasElement | null;
   task: RenderTask | null;
   taskGeneration: number;
+  cancellationRequested: boolean;
   renderedGeneration: number;
   pageProxy: PDFPageProxy | null;
   active: boolean;
@@ -170,7 +173,7 @@ export class PdfViewerController {
   readonly #overlayData = new Map<number, readonly ViewOverlayBox[]>();
   /** All fragments of the selected unit highlight together. */
   #selectedUnitId: string | null = null;
-  #feedback: { kind: FeedbackTarget["kind"]; page: number; button: HTMLButtonElement; host: HTMLDivElement } | null = null;
+  #feedback: (DisclosureAnchor & { page: number; host: HTMLDivElement }) | null = null;
   #preloadPages: PreloadPages = C.defaultPreloadPages;
   #resizeObserver: ResizeObserver | null = null;
   #loading: PDFDocumentLoadingTask | null = null;
@@ -188,6 +191,7 @@ export class PdfViewerController {
   #disposed = false;
   #disposePromise: Promise<void> | null = null;
   #pumpScheduled = false;
+  #lastMetrics: ViewerMetrics | null = null;
   #cleaning = false;
   #resizeTimer: ReturnType<typeof setTimeout> | null = null;
   #idleCleanupTimer: ReturnType<typeof setTimeout> | null = null;
@@ -311,6 +315,7 @@ export class PdfViewerController {
       pendingCanvas: null,
       task: null,
       taskGeneration: 0,
+      cancellationRequested: false,
       renderedGeneration: -1,
       pageProxy: null,
       active: false,
@@ -370,8 +375,9 @@ export class PdfViewerController {
    * Deliberately has no side effects on the canvas or the render queue: an overlay draw never
    * invalidates a render, so a box arriving cannot cause the page under it to repaint.
    */
-  #drawOverlay(record: PageRecord): void {
-    if (this.#feedback?.page === record.pageNumber) this.#closeFeedback();
+  #drawOverlay(record: PageRecord, reposition = true): void {
+    const open = this.#feedback?.page === record.pageNumber ? this.#feedback : null;
+    const replacement: { anchor: DisclosureAnchor | null } = { anchor: null };
     const layer = record.overlayLayer;
     // A page with no data draws nothing — the layer is emptied rather than hidden, so a later
     // draw cannot stack on top of a stale child list.
@@ -381,7 +387,10 @@ export class PdfViewerController {
     let restoreFocus: HTMLElement | undefined;
     layer.replaceChildren();
     const boxes = this.#overlayData.get(record.pageNumber);
-    if (!boxes || boxes.length === 0) return;
+    if (!boxes || boxes.length === 0) {
+      if (open) this.#closeFeedback();
+      return;
+    }
 
     const list = document.createElement("ol");
     list.className = "pdf-overlay-boxes";
@@ -423,7 +432,7 @@ export class PdfViewerController {
       entry.style.width = `${width * record.viewportWidth}px`;
       entry.style.height = `${height * record.viewportHeight}px`;
       fragment.append(entry);
-      const addDisclosure = (kind: FeedbackTarget["kind"], revision: number, label: string, text: string) => {
+      const addDisclosure = (kind: FeedbackTarget["kind"], revision: number, identity: string, label: string, text: string) => {
         const button = document.createElement("button");
         button.type = "button";
         button.className = `pdf-overlay-disclosure pdf-overlay-${kind === "grade" ? "score" : "saved"}-control`;
@@ -435,16 +444,18 @@ export class PdfViewerController {
         button.textContent = text;
         button.setAttribute("aria-label", label);
         button.setAttribute("aria-expanded", "false");
-        button.addEventListener("click", () => this.#toggleFeedback(record, item.unitId, button, kind, revision, label));
+        const anchor: DisclosureAnchor = { fragmentId: item.id, kind, revision, identity, button };
+        button.addEventListener("click", () => this.#toggleFeedback(record, item.unitId, anchor, label));
         fragment.append(button);
+        if (open && reanchorDisclosure(open, anchor)) replacement.anchor = anchor;
         if (focusedKind === kind && item.id === focusedId && !button.hidden) restoreFocus = button;
       };
       if (item.mark && item.gradeRevision !== undefined && item.feedbackLabel) {
-        addDisclosure("grade", item.gradeRevision, item.feedbackLabel, item.mark.label.split(" · ")[0]!);
+        addDisclosure("grade", item.gradeRevision, item.gradeIdentity ?? "", item.feedbackLabel, item.mark.label.split(" · ")[0]!);
       }
       if (item.savedRevision !== undefined && item.savedLabel && item.savedButtonText) {
         entry.dataset.saved = "true";
-        addDisclosure("saved", item.savedRevision, item.savedLabel, item.savedButtonText);
+        addDisclosure("saved", item.savedRevision, "", item.savedLabel, item.savedButtonText);
       }
       if (item.practiceBookmark) {
         const bookmark = document.createElement("button");
@@ -512,10 +523,17 @@ export class PdfViewerController {
       list.append(fragment);
     }
     layer.append(list);
+    if (open) {
+      if (replacement.anchor) {
+        this.#feedback = { ...open, ...replacement.anchor };
+        if (reposition) this.#positionFeedback();
+      } else this.#closeFeedback();
+    }
     restoreFocus?.focus({ preventScroll: true });
   }
 
-  #toggleFeedback(record: PageRecord, unitId: string, button: HTMLButtonElement, kind: FeedbackTarget["kind"], revision: number, label: string): void {
+  #toggleFeedback(record: PageRecord, unitId: string, anchor: DisclosureAnchor, label: string): void {
+    const { button, kind, revision } = anchor;
     if (this.#feedback?.button === button) { this.#closeFeedback(); return; }
     this.#closeFeedback();
     if (unitId !== this.#selectedUnitId || button.hidden) return;
@@ -525,7 +543,7 @@ export class PdfViewerController {
     host.setAttribute("role", "region");
     host.setAttribute("aria-label", label);
     this.#container.append(host);
-    this.#feedback = { kind, page: record.pageNumber, button, host };
+    this.#feedback = { ...anchor, page: record.pageNumber, host };
     button.setAttribute("aria-expanded", "true");
     button.setAttribute("aria-controls", host.id);
     if (!this.#positionFeedback()) return;
@@ -562,6 +580,10 @@ export class PdfViewerController {
   #positionFeedback(): boolean {
     const feedback = this.#feedback;
     if (!feedback) return false;
+    if (!feedback.button.isConnected || feedback.button.hidden) {
+      this.#closeFeedback();
+      return false;
+    }
     const anchor = feedback.button.getBoundingClientRect();
     const pane = this.#scroll.getBoundingClientRect();
     if (anchor.bottom <= pane.top || anchor.top >= pane.bottom || anchor.right <= pane.left || anchor.left >= pane.right) {
@@ -611,12 +633,13 @@ export class PdfViewerController {
     this.#resizeTimer = setTimeout(() => {
       this.#resizeTimer = null;
       // Horizontal overflow changes viewport height, not fit width. No second zoom pass.
-      if (this.#scroll.clientWidth === this.#measuredWidth) { this.#schedule(); return; }
+      if (this.#scroll.clientWidth === this.#measuredWidth) { this.#positionFeedback(); this.#schedule(); return; }
       const anchor = this.#captureAnchor();
       this.#invalidateRenders();
       this.#measure();
       this.#restoreAnchor(anchor);
       this.#centerHorizontally();
+      this.#positionFeedback();
       this.#refreshPriorities();
       this.#schedule();
     }, C.resizeDebounceMs);
@@ -632,6 +655,7 @@ export class PdfViewerController {
     this.#measure();
     this.#restoreAnchor(anchor);
     this.#centerHorizontally();
+    this.#positionFeedback();
     this.#refreshPriorities();
     this.#schedule();
   }
@@ -654,7 +678,7 @@ export class PdfViewerController {
       record.wrapper.style.height = `${record.viewportHeight}px`;
       // Zoom and resize both land here, so re-placing the overlay here is what makes boxes track
       // the paper through both (contract §12). The layer itself is never touched.
-      this.#drawOverlay(record);
+      this.#drawOverlay(record, false);
     }
     this.#callbacks.onScale(this.#scale);
   }
@@ -869,6 +893,7 @@ export class PdfViewerController {
     const pdf = this.#document;
     if (!pdf) return;
     const taskGeneration = ++record.taskGeneration;
+    record.cancellationRequested = false;
     let startedCacheGeneration = cacheGeneration();
     const target = this.#dimensions(record, warm);
     const stale = () => this.#isStale(record, generation, taskGeneration, warm);
@@ -1061,6 +1086,10 @@ export class PdfViewerController {
   }
 
   #cancelPending(record: PageRecord): void {
+    // Multiple scroll/resize callbacks can invalidate the same unsettled task.
+    // Only its first cancellation needs to invalidate the epoch and signal PDF.js.
+    if (record.cancellationRequested) return;
+    record.cancellationRequested = true;
     record.taskGeneration += 1;
     record.task?.cancel();
     // A pending decode/render owns its buffer until its finally block. A
@@ -1154,6 +1183,10 @@ export class PdfViewerController {
 
   #emitMetrics(): void {
     const metrics = this.metrics();
+    // Pumps and render-finally callbacks frequently observe identical counters.
+    // Avoid redundant React updates and event dispatch without hiding changes.
+    if (this.#lastMetrics && sameCounters(this.#lastMetrics, metrics)) return;
+    this.#lastMetrics = metrics;
     this.#callbacks.onMetrics(metrics);
     // Test harness hook. It carries counters only; no renderer state is shared
     // between viewer instances or exposed as a public application API.

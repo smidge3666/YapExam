@@ -9,7 +9,7 @@ async function runComposer(userData, launch, stop, check) {
   await seedVoicePaper(userData, address, await readFile('fixtures/40-text.pdf'), 'Composer check');
   await writeFile(join(userData, 'subjects', address.subjectId, 'subject.json'), JSON.stringify({
     version: 1, id: address.subjectId, name: 'Composer', createdAt: new Date().toISOString(), sessionCount: 1,
-    settings: { medium: 'DLP', schemaId: 'spm-science', roleOverrides: {}, customModels: [] },
+    settings: { schemaId: 'spm-science-en', roleOverrides: {}, customModels: [] },
   }));
   const entry = join(dirname(userData), 'composer-offline.mjs');
   await writeFile(entry, `globalThis.fetch = async () => { throw new Error('Network disabled for composer check'); }; await import(${JSON.stringify(pathToFileURL(resolve('out/main/index.mjs')).href)});`);
@@ -46,7 +46,7 @@ async function runRecentVoice(userData, launch, stop, check) {
   const dir = await seedVoicePaper(userData,address,voiceFixturePdf(),"Recent voice fixture");
   await writeFile(join(userData,"subjects",address.subjectId,"subject.json"),JSON.stringify({
     version:1,id:address.subjectId,name:"No schema fixture",createdAt:new Date().toISOString(),sessionCount:1,
-    settings:{medium:"DLP",schemaId:null,roleOverrides:{},customModels:[]},
+    settings:{schemaId:null,roleOverrides:{},customModels:[]},
   }));
   const logPath = join(dir,"agent-log.jsonl");
   const safeRow = (scope, pageKey, status) => JSON.stringify({
@@ -144,7 +144,7 @@ async function runUx(userData, launch, stop, check) {
   await mkdir(sessionDir,{recursive:true});
   await writeFile(join(subjectDir,"subject.json"), JSON.stringify({
     version:1,id:subjectId,name:"UX Physics",createdAt:new Date().toISOString(),sessionCount:1,
-    settings:{medium:"DLP",schemaId:null,roleOverrides:{},customModels:[]},
+    settings:{schemaId:null,roleOverrides:{},customModels:[]},
   }));
   await writeFile(join(sessionDir,"question.pdf"),pdf);
   await writeFile(join(sessionDir,"scheme.pdf"),pdf);
@@ -172,8 +172,23 @@ async function runUx(userData, launch, stop, check) {
     await poll("document.querySelector('.page-hero h1')?.textContent==='Subjects'","subjects index");
     check("Subjects index provides New subject",await evaluate(`Boolean(${button("New subject")})`));
     await click(".sidebar-main-nav button");
-    await poll("document.querySelector('.page-hero h1')?.textContent==='YapExam'","home navigation");
+    await poll("document.querySelector('.page-hero h1')?.getAttribute('aria-label')==='YapExam'","home navigation");
     check("Home opens dashboard, not subject detail",true);
+    check("Home wordmark is non-selectable and uses theme text color", await evaluate(`(() => {
+      const heading = document.querySelector('.home-hero h1');
+      const colorProbe = document.createElement('span');
+      colorProbe.style.color = 'var(--text)';
+      heading.append(colorProbe);
+      const expected = getComputedStyle(colorProbe).color;
+      colorProbe.remove();
+      return getComputedStyle(heading).userSelect === 'none'
+        && getComputedStyle(heading).color === expected
+        && [...heading.querySelectorAll('.wordmark-y, .wordmark-sum')].length === 2
+        && [...heading.querySelectorAll('.wordmark-y, .wordmark-sum')].every(glyph =>
+          glyph.textContent === '' && getComputedStyle(glyph).userSelect === 'none'
+          && getComputedStyle(glyph).backgroundColor === expected
+          && getComputedStyle(glyph).maskImage !== 'none');
+    })()`));
     await click(".session-entry");
     await poll("document.querySelector('.analysis-disabled-reason')?.textContent.includes('Assign a vision model')","missing vision model");
     check("PDF names are fully visible above separate actions",await evaluate(`[...document.querySelectorAll('.analysis-slot')].every(slot=>{

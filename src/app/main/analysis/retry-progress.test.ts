@@ -1,4 +1,4 @@
-import { visionPage } from "../test-support/vision-page.js";
+import { visionPage, visionReply } from "../test-support/vision-page.js";
 /**
  * Whole-run progress across a single-page repair (review round 2, finding 1).
  *
@@ -92,7 +92,7 @@ async function openRun(options: { readonly failing: () => Set<string> }) {
       const currentPage = pageKeyFor(input.slot, input.pageNumber);
       calls.push(currentPage);
       if (options.failing().has(currentPage)) return { text: "" };
-      return { text: JSON.stringify(visionPage(input.slot, { unitId: `${input.pageNumber}(a)` })) };
+      return { text: visionReply(visionPage(input.slot, { unitId: `${input.pageNumber}(a)` })) };
     }),
     requestBitmap: async (request) => {
       void (async () => {
@@ -112,7 +112,6 @@ async function openRun(options: { readonly failing: () => Set<string> }) {
       })();
       return broker.request(request);
     },
-    resolveSectionTag: async () => "A",
     logEvent: () => {},
     sleep: async () => {},
     now: () => 1_700_000_000_000,

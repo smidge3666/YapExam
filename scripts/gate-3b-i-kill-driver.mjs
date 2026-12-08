@@ -134,14 +134,12 @@ const modelServer = createHttp((req, res) => {
     const continuation = question && previousOpenUnitId === "1(a)";
     const distinctContext = mode === "two-lane" || twoLaneDeparture;
     const unitId = distinctContext ? `${question ? pageNumber : pageNumber + PAGE_COUNT}(a)` : "1(a)";
-    const answer = JSON.stringify({
+    const answer = JSON.stringify(question ? {
       pageKind: slot, confidence: 0.93, openUnitAtPageEnd: unitId, figures: [],
       sectionHeading: offlineLifecycle ? (question ? (pageNumber === 2 ? "Part I" : "Part II") : null) : distinctContext ? `Section ${slot} ${pageNumber}` : "Section A",
       units: [{ unitId, isContinuation: distinctContext ? false : continuation, questionText: question ? "State two." : null,
-        box: question ? [0.1,0.1,0.5,0.1] : null, questionMarks: question && !continuation ? 2 : null,
-        schemeMaxMarks: question ? null : offlineLifecycle ? 3 : 2, trailingParentTotal: null, scoringRule: question ? "unknown" : "sum_all",
-        selectionInstruction: null, criteria: question ? [] : [{id:"C1",text:"<b>two</b>",marks:2}],figureRefs:[] }]
-    });
+        box: question ? [0.1,0.1,0.5,0.1] : null, questionMarks: question && !continuation ? 2 : null, figureRefs:[] }]
+    } : {pageKind: "scheme", confidence: 0.95, sectionHeading: offlineLifecycle ? null : distinctContext ? `Section ${slot} ${pageNumber}` : "Section A", openUnitAtPageEnd: unitId, parentTotals: [], units: [{unitId, isContinuation: distinctContext ? false : continuation, schemeMaxMarks: offlineLifecycle ? 3 : 2, schemeText: "**two** [2]"}]});
     const respond = () => {
       call.phase = "answered";
       res.writeHead(200, { "content-type": "text/event-stream" });
@@ -164,6 +162,7 @@ const SUBJECT = "a".repeat(32);
 const SESSION = "b".repeat(32);
 const OTHER_SESSION = "d".repeat(32);
 const userData = await mkdtemp(join(tmpdir(), "spm-3bi-killdriver-"));
+await writeFile(join(userData, "workspace-version"), "3\n", { flag: "wx", mode: 0o600 });
 const liveApps = new Set();
 const sessionFolder = (sessionId = SESSION) => join(userData, "subjects", SUBJECT, "sessions", sessionId);
 const pageKey = (slot, n) => `${slot === "question" ? "q" : "s"}:${String(n).padStart(2, "0")}`;
@@ -266,7 +265,7 @@ async function seed() {
   await writeFile(join(dir, "scheme.pdf"), buildDistinctPdf(PAGE_COUNT, 7));
   await writeFile(
     join(userData, "subjects", SUBJECT, "subject.json"),
-    JSON.stringify({ version: 1, id: SUBJECT, name: "Kill driver", createdAt: new Date().toISOString(), settings: { medium: "BM", schemaId: null, customModels: [], roleOverrides: {} }, sessionCount: 1 }),
+    JSON.stringify({ version: 1, id: SUBJECT, name: "Kill driver", createdAt: new Date().toISOString(), settings: { schemaId: null, customModels: [], roleOverrides: {} }, sessionCount: 1 }),
   );
   // Hash the REAL bytes: a fake digest would make the resulting analysis permanently stale,
   // which is a seeding artefact rather than a product behaviour.
@@ -420,7 +419,7 @@ async function checkOfflineLifecycle(app) {
   assert.equal(bootstrap.providers.length, 0);
   await until(() => app.evaluate(`document.querySelectorAll('.session-status-action.red').length === 2`), "background rows loaded");
   assert.equal(await fileExists(join(folder, "analysis-v5.sqlite")), false, "explorer rows don't create a database");
-  const subject = await expectOk("subject:create", { name: "No-provider CRUD", settings: { medium: "BM", schemaId: null } });
+  const subject = await expectOk("subject:create", { name: "No-provider CRUD", settings: { schemaId: null, customModels: [], roleOverrides: {} } });
   await expectOk("subject:rename", { subjectId: subject.id, name: "Renamed offline" });
   await expectOk("subject:delete", { subjectId: subject.id });
   await until(openSession, "seeded session");
@@ -435,9 +434,9 @@ async function checkOfflineLifecycle(app) {
 
   const provider = await expectOk("provider:save", { id: null, label: "Gate 5 loopback", baseUrl: `http://127.0.0.1:${modelPort}/v1`, apiKey: "sk-offline-test-only", thinkingLevelMap: {}, manualModelIds: [], modelConfigs: [] });
   const schemaId = "gate-five-nonspm";
-  const schemaText = (first) => `---\nschema_id: ${schemaId}\ndisplay_name: Parts test\nsections:\n  - id: ${first}\n    heading_pattern: Part I\n  - id: second\n    heading_pattern: Part II\n---\n# Parts test\n`;
+  const schemaText = (body) => "---\nlanguage: en\n---\n# Parts test\n" + body + "\n";
   await expectOk("schema:write", { id: schemaId, text: schemaText("first") });
-  await expectOk("subject:updateSettings", { subjectId: SUBJECT, settings: { medium: "BM", schemaId, customModels: [], roleOverrides: { vision: { model: { providerId: provider.id, modelId: "fake-vision" }, thinking: { kind: "preset", level: "off" }, temperature: null, maxOutputTokens: null } } } });
+  await expectOk("subject:updateSettings", { subjectId: SUBJECT, settings: { schemaId, customModels: [], roleOverrides: { vision: { model: { providerId: provider.id, modelId: "fake-vision" }, thinking: { kind: "preset", level: "off" }, temperature: null, maxOutputTokens: null } } } });
   await until(openSession, "reopen with explicit loopback provider");
   await until(() => app.evaluate(`Boolean(document.querySelector('.analysis-panel .analysis-actions button.primary-button:not(:disabled)'))`), "Start enabled after local estimate");
   await until(() => click(".analysis-actions button", "Start analysis"), "Analyze control");
@@ -506,13 +505,14 @@ async function checkOfflineLifecycle(app) {
   console.log("PASS two question fragments, mark drift tooltip, shared selection, sibling survives release and placement matches rendered canvas");
   const pageKeys = ["q:02", "q:03", "s:02"];
   const tags = async () => Promise.all(pageKeys.map(async (key) => (await pageValue(key))?.sectionTag));
-  assert.deepEqual(await tags(), ["first", "second", "unspecified"]);
+  assert.deepEqual(await tags(), ["part i", "part ii", "unspecified"]);
   assert.equal(await pageValue("q:01"), null);
   assert.equal(await pageValue("s:01"), null);
-  await expectOk("schema:write", { id: schemaId, text: schemaText("retagged") });
-  assert.deepEqual(await tags(), ["retagged", "second", "unspecified"]);
+  await expectOk("schema:write", { id: schemaId, text: schemaText("edited prose") });
+  assert.deepEqual(await tags(), ["part i", "part ii", "unspecified"]);
   assert.equal(received, 3);
-  console.log("PASS independent Part I / Part II / absent tags, selection excludes q:01 and s:01, re-tag without new calls");
+  assert.equal((await state()).schemaContextChanged, true);
+  console.log("PASS printed section keys survive schema edit; stale context flagged without new calls");
 
   await until(() => app.evaluate(`(() => { const toggle = document.querySelector('[aria-label="Show sidebar"]'); if (!toggle) return false; toggle.click(); return true; })()`), "expand sidebar");
   await until(() => openSession("Switch target"), "switch to other session");

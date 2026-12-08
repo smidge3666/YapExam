@@ -132,8 +132,8 @@ export function captureEvidence(unit: GradableUnit, pages: readonly PageAnalysis
   check(assets.length <= MAX_REGIONS, "Too many context regions.");
   for (const a of assets) cropPixels(a.box,1600,1600);
   let gradingBlock: string | null = manual ? "Manually reviewed context is not mapped to the grading figure contract." : null;
-  const maximum = unit.marks ? unit.marks.maximum : unit.schemeMaxMarks;
-  if (!gradingBlock && (!schemeComplete && !unit.manualScheme || !unit.criteria.length && !unit.markGroups?.length || typeof maximum !== "number" || !Number.isFinite(maximum) || maximum <= 0 || unit.driftFlags.includes("rubric_undercoverage") || unit.driftFlags.includes("question_only"))) gradingBlock = "The marking scheme or positive maximum is missing or incomplete.";
+  const maximum = unit.marks?.status === "resolved" ? unit.marks.maximum : null;
+  if (!gradingBlock && (!schemeComplete && !unit.manualScheme || unit.rubric?.completeness !== "complete" || !unit.rubric?.schemeText.trim() || typeof maximum !== "number" || !Number.isFinite(maximum) || maximum <= 0 || unit.driftFlags.includes("rubric_undercoverage") || unit.driftFlags.includes("question_only"))) gradingBlock = "The marking scheme or positive maximum is missing or incomplete.";
   if (!gradingBlock) try { assertGradeReview(unit); } catch { gradingBlock = "The marking scheme or question identity requires review."; }
   // The ordered passages are the rendering projection; the stitched unit question
   // remains the grading projection. Each placeholder retains its source page.
@@ -181,8 +181,7 @@ export function practiceDigest(snapshot: Omit<PracticeSnapshot,"digest">): strin
   const {unit,stimuli,assets,settings,gradingBlock,capture} = snapshot;
   return sha(JSON.stringify(canonical({
     questionText:unit.questionText, sectionTag:unit.sectionTag, questionMarks:unit.questionMarks, questionScope:unit.questionScope,
-    marks:unit.marks, schemeMaxMarks:unit.schemeMaxMarks, schemeMaximumConflict:unit.schemeMaximumConflict, scoringRule:unit.scoringRule, selectionInstruction:unit.selectionInstruction,
-    criteria:unit.criteria, markGroups:unit.markGroups, stimuli, gradingBlock,capture, medium:settings.medium,schemaId:settings.schemaId,schemaDigest:snapshot.schemaDigest,
+    marks:unit.marks, schemeText:unit.rubric?.schemeText, completeness:unit.rubric?.completeness, stimuli, gradingBlock,capture, schemaId:settings.schemaId,schemaDigest:snapshot.schemaDigest,schemaLanguage:snapshot.schemaLanguage,
     assets:assets.map(({pageKey,figureId,box,visualDigest})=>({pageKey,linked:figureId!==null,box,visualDigest})),
   })));
 }

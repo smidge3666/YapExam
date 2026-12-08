@@ -1,4 +1,4 @@
-import { visionPage } from "../test-support/vision-page.js";
+import { visionPage, visionReply } from "../test-support/vision-page.js";
 /**
  * Behaviour suite for the scanned-page path inside a REAL Durable Harness over real
  * SQLite (contract §3, §5, §16, §19.2).
@@ -40,7 +40,7 @@ const PROMPT: RolePrompt = {
   path: "/synthetic/vision.md",
 };
 
-const reply = (overrides = {}) => JSON.stringify({ ...visionPage("scheme"), ...overrides });
+const reply = (overrides = {}) => visionReply({ ...visionPage("scheme"), ...overrides });
 
 /** A reply-producing script: one entry per model call, with per-call failure options. */
 interface ScriptedCall {
@@ -178,7 +178,6 @@ async function fixture(options: {
       })();
       return broker.request(request);
     },
-    resolveSectionTag: async (heading) => (heading === null ? "unspecified" : "A"),
     logEvent: (event) => logEvents.push(event),
     sleep: async (ms) => {
       options.sleepRecorder?.push(ms);
@@ -280,14 +279,14 @@ describe("structured-output retries (contract §5)", () => {
     }
   });
 
-  it("a printed mark with an unreadable value retries, then fails — never guesses", async () => {
+  it("a malformed scheme maximum retries, then fails — never guesses", async () => {
     const nullMark = reply({ units: [{ ...visionPage("scheme").units[0], schemeMaxMarks: "unreadable" }] });
     const f = await fixture({ script: [{ text: nullMark }], retryCap: 2 });
     try {
       await createPage(f, { runId: "r1", pageKey: "s:01", slot: "scheme", pageNumber: 1 });
       const page = await f.harness.snapshot(PageAnalysisDoc, pageDocKey("r1", "s:01"), ctx);
       expect(page!.status).toBe("failed");
-      expect(page!.error!.code).toBe("null_mark_value");
+      expect(page!.error!.code).toBe("malformed_output");
       // 1 + 2 retries = the cap, all three attempts spent on the same unreadable label.
       expect(page!.attempts).toBe(3);
       expect(f.calls).toBe(3);
@@ -298,7 +297,7 @@ describe("structured-output retries (contract §5)", () => {
   });
 
   it("the same null rule applies to the QUESTION slot (decisions §3 scope)", async () => {
-    const nullMark = JSON.stringify({ ...visionPage("question"), units: [{ ...visionPage("question").units[0], questionMarks: "unreadable" }] });
+    const nullMark = visionReply({ ...visionPage("question"), units: [{ ...visionPage("question").units[0]!, questionMarks: "unreadable" as unknown as number }] });
     const f = await fixture({ script: [{ text: nullMark }], retryCap: 1 });
     try {
       await createPage(f, { runId: "r1", pageKey: "q:01", slot: "question", pageNumber: 1 });
@@ -325,33 +324,6 @@ describe("structured-output retries (contract §5)", () => {
 });
 
 describe("two guardrails (owner §19.2/§19.3)", () => {
-  it("a scheme page with marks and zero anchors commits with zero_anchor_scheme", async () => {
-    const noAnchors = JSON.stringify(visionPage("scheme", { criteria: [] }));
-    const f = await fixture({ script: [{ text: noAnchors }] });
-    try {
-      await createPage(f, { runId: "r1", pageKey: "s:01", slot: "scheme", pageNumber: 1 });
-      const page = await f.harness.snapshot(PageAnalysisDoc, pageDocKey("r1", "s:01"), ctx);
-      expect(page!.status).toBe("committed");
-      expect(page!.flags).toContain("zero_anchor_scheme");
-      expect(page!.units[0]!.schemeMaxMarks).toBe(2);
-      expect(f.logEvents.map((e) => e.event)).toContain("analysis.page.zero_anchor");
-    } finally {
-      await f.close();
-    }
-  });
-
-  it("the same page in the QUESTION slot is not flagged (scheme-only guardrail)", async () => {
-    const noAnchors = JSON.stringify(visionPage("question"));
-    const f = await fixture({ script: [{ text: noAnchors }] });
-    try {
-      await createPage(f, { runId: "r1", pageKey: "q:01", slot: "question", pageNumber: 1 });
-      const page = await f.harness.snapshot(PageAnalysisDoc, pageDocKey("r1", "q:01"), ctx);
-      expect(page!.flags).not.toContain("zero_anchor_scheme");
-    } finally {
-      await f.close();
-    }
-  });
-
   it("a 401 settles as unauthorized with no retry", async () => {
     const f = await fixture({ script: [{ text: "", status: 401 }] });
     try {
@@ -538,7 +510,7 @@ describe("crash recovery: finished pages are never re-sent (contract §3.2, rule
       }),
       caller: createFakeModelCaller(() => {
         callCounter.calls += 1;
-        return { text: JSON.stringify(visionPage("question")) };
+        return { text: visionReply(visionPage("question")) };
       }),
     requestBitmap: async () => ({
         pageKey: "q:01",
@@ -548,7 +520,6 @@ describe("crash recovery: finished pages are never re-sent (contract §3.2, rule
         pixelHeight: 1,
         longEdgePx: 1600,
       }),
-      resolveSectionTag: async () => "A",
       logEvent: (event) => logEvents.push(event),
       sleep: async () => {},
       now: () => 1,
@@ -758,11 +729,13 @@ describe("independent scheme extraction (owner §21.2, contract §16h)", () => {
         "previousOpenUnitId",
         "previousSectionHeading",
         "promptText",
+        "schemaBody",
         "signal",
         "slot",
         "slowWarnMs",
         "timeoutMs",
       ]);
+      expect(captured!.schemaBody).toBeNull();
       expect(JSON.stringify(captured)).not.toMatch(/question_allocation|questionSha|allocation/);
     } finally {
       await f.close();
@@ -770,7 +743,7 @@ describe("independent scheme extraction (owner §21.2, contract §16h)", () => {
   });
 
   it("both slots store their own mark roles, never merged", async () => {
-    const questionMarks = JSON.stringify(visionPage("question")), schemeMarks = reply();
+    const questionMarks = visionReply(visionPage("question")), schemeMarks = reply();
 
     const f = await fixture({ script: [{ text: questionMarks }, { text: schemeMarks }] });
     try {

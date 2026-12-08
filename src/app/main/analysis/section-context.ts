@@ -1,3 +1,4 @@
+import { printedSectionTag } from "./schema-context.js";
 import type { PageAnalysis } from "@shared/analysis.js";
 
 // Verify the offered count in the transcribed instruction, not the number to
@@ -24,19 +25,16 @@ export function sectionContext(pages: readonly PageAnalysis[], selected: readonl
     if ((last && page.pageNumber !== last+1 && !fits) || (extent && roots.length && !fits)) {
       tag = "unspecified"; heading = null; extent = null; uncertain = true;
     }
-    // Preserve a legacy page's own verified tag, but do not treat it as a new
-    // printed heading or use it as an anchor on subsequent pages.
-    const ownTag = page.sectionTag !== "unspecified" ? page.sectionTag : null;
     if (page.sectionHeading !== null) {
-      const startsSection = heading !== page.sectionHeading;
+      const startsSection = printedSectionTag(heading) !== printedSectionTag(page.sectionHeading);
       if (startsSection) extent = null;
-      tag = page.sectionTag; heading = page.sectionHeading; uncertain = false;
+      tag = printedSectionTag(page.sectionHeading); heading = page.sectionHeading; uncertain = false;
       if (startsSection && page.sectionQuestionCount !== undefined && roots.length && !page.units[0]!.isContinuation && page.sectionInstruction &&
           printedCount(page.sectionInstruction) === page.sectionQuestionCount) {
         extent = { first: roots[0]!, last: roots[0]! + page.sectionQuestionCount - 1 };
       }
     }
-    result.set(key, { tag: ownTag ?? tag, uncertain: !ownTag && uncertain && tag === "unspecified" });
+    result.set(key, { tag, uncertain: uncertain && tag === "unspecified" });
     last = page.pageNumber;
   }
   return result;

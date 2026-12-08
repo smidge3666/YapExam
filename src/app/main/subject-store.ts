@@ -16,7 +16,6 @@ import { ensureDir, newId, readJson, writeJsonAtomic } from "./fs.js";
 interface StoredSubject extends Subject { version: 1; }
 
 const defaultSettings = (): SubjectSettings => ({
-  medium: "BM",
   schemaId: null,
   customModels: [],
   roleOverrides: {},
@@ -72,7 +71,7 @@ function normalizeRoleOverrides(value: unknown): Partial<Record<Role, RoleOverri
 function normalizeSettings(settings: SubjectSettings | undefined): SubjectSettings {
   const base = settings ?? defaultSettings();
   return {
-    ...base,
+    schemaId: base.schemaId,
     customModels: normalizeCustomModels(base.customModels),
     roleOverrides: normalizeRoleOverrides(base.roleOverrides),
   };

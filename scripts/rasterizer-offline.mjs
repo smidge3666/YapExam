@@ -208,15 +208,13 @@ async function runProfile(profile) {
       calls.push({pageKey,bytes:bytes.length,mime:match[1],decoded,previousOpenUnitId:prompt.previousOpenUnitId,previousSectionHeading:prompt.previousSectionHeading});
       const question = slot === "question";
       const unitId = `${pageNumber}(a)`;
-      const answer = JSON.stringify({
+      const answer = JSON.stringify(question ? {
         pageKind:slot, confidence:0.95, openUnitAtPageEnd:unitId, figures:[],
         sectionHeading:"Section A", units:[{
           unitId,isContinuation:false,questionText:question?"State one.":null,
-          box:question?[0.1,0.1,0.5,0.1]:null,questionMarks:question?1:null,
-          schemeMaxMarks:question?null:1,trailingParentTotal:null,scoringRule:question?"unknown":"sum_all",
-          selectionInstruction:null,criteria:question?[]:[{id:"C1",text:"<b>one</b>",marks:1}],figureRefs:[],
+          box:question?[0.1,0.1,0.5,0.1]:null,questionMarks:question?1:null, figureRefs:[],
         }],
-      });
+      } : {pageKind: "scheme", confidence: 0.95, sectionHeading: "Section A", openUnitAtPageEnd: unitId, parentTotals: [], units: [{unitId, isContinuation: false, schemeMaxMarks: 1, schemeText: "**one** [1]"}]});
       const respond = () => {
         const base={id:"c",object:"chat.completion.chunk",created:1,model:"fake-vision"};
         res.writeHead(200,{"content-type":"text/event-stream"});
@@ -268,7 +266,7 @@ async function runProfile(profile) {
         const nextInk=pagePdf(["0 g 300 200 12 12 re f\n"]);
         nextSession=await seedSession(userData,8,"Independent next session",nextInk,nextInk,["1","1"],[1,1]);
       }
-      await json(join(root,"subject.json"),{version:1,id:SUBJECT,name:"Raster offline",createdAt:new Date().toISOString(),settings:{medium:"BM",schemaId:null,customModels:[],roleOverrides:{}},sessionCount:sessions.length+closeSessions.length+Number(Boolean(capSession))+Number(Boolean(nextSession))});
+      await json(join(root,"subject.json"),{version:1,id:SUBJECT,name:"Raster offline",createdAt:new Date().toISOString(),settings:{schemaId:null,customModels:[],roleOverrides:{}},sessionCount:sessions.length+closeSessions.length+Number(Boolean(capSession))+Number(Boolean(nextSession))});
       const timestamp = new Date().toISOString(), baseUrl = `http://127.0.0.1:${modelPort}/v1`;
       await json(join(userData,"providers.json"),{version:1,providers:[{id:PROVIDER,label:"loopback",baseUrl,hasKey:true,manualModelIds:[],thinkingLevelMap:{},models:[{id:"fake-vision",ownedBy:null,contextLength:128000,inputModalities:["text","image"],reportedThinkingLevelMap:null}],modelConfigs:[],createdAt:timestamp,updatedAt:timestamp,lastDiscovery:null}]});
       await json(join(userData,"settings.json"),{version:1,roleRouting:{vision:{model:{providerId:PROVIDER,modelId:"fake-vision"},thinking:{kind:"preset",level:"medium"},temperature:null,maxOutputTokens:4096}}});

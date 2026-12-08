@@ -1,3 +1,4 @@
+import { printedSectionTag } from "./schema-context.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 import type { Tx } from "@earendil-works/pi-durable";
@@ -15,7 +16,7 @@ import {
 } from "./page-errors.js";
 import { boundedValidationFeedback, canonicalClosedUnitId, type PageCallInput, type PageCallResult, type PageModelCaller, type PageModelTarget } from "./page-model-caller.js";
 import { PlanTransportFault } from "../chatgpt-plan-transport.js";
-import { parseVisionPage, zeroAnchors, type PageNeighbours } from "./page-validation.js";
+import { parseVisionPage, type PageNeighbours } from "./page-validation.js";
 import type { RolePrompt } from "./role-prompt.js";
 import { attemptDocKey, pageDocKey, pageKeyFor, parsePageKey } from "./run-manifest.js";
 
@@ -86,7 +87,6 @@ export interface PageTaskDeps {
   /** Run-owned latch; not persisted and not used by ordinary Stop. */
   departureSignal?: AbortSignal;
   requestBitmap(request: BitmapRequest, signal?: AbortSignal): Promise<PageBitmap | { kind: "blank"; pageKey: string; pixelWidth: number; pixelHeight: number; longEdgePx: number }>;
-  resolveSectionTag(heading: string | null): Promise<string>;
   logEvent(event: PageLogEvent): void;
   sleep?(ms: number, signal: AbortSignal): Promise<void>;
   now?(): number;
@@ -151,6 +151,7 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
           if (!signal.aborted || name === "analysis.task.commit") deps.logEvent({ event: name, runId, pageKey, attempt, ...fields });
         };
         const manifest = await runtime.snapshot(AnalysisManifestDoc, context);
+        const pinnedSchema = manifest?.runId === runId ? manifest.schemaSnapshot : null;
         const selected = manifest?.runId === runId ? new Set(manifest.pageKeys) : new Set<string>();
         const snapshot = async (n: number) => {
           const key = pageKeyFor(slot, n);
@@ -236,7 +237,7 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
                 status: "committed",
                 pageKind: "cover_or_blank",
                 sectionHeading: predecessor?.sectionHeading ?? null,
-                sectionTag: predecessor?.sectionTag ?? await deps.resolveSectionTag(null),
+                sectionTag: printedSectionTag(predecessor?.sectionHeading ?? null),
                 openUnitAtPageEnd: predecessor?.openUnitAtPageEnd ?? null,
                 ...(slot === "question" && predecessor?.sectionInstruction !== undefined
                   ? { sectionInstruction: predecessor.sectionInstruction } : {}),
@@ -289,7 +290,8 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
             } catch {
               return classify("missing_role_prompt");
             }
-            page = { ...page, prompt: { promptHash: prompt.promptHash, promptSource: prompt.source } };
+            page = { ...page, prompt: { promptHash: prompt.promptHash, promptSource: prompt.source },
+              schemaId: pinnedSchema?.schemaId ?? null, schemaDigest: pinnedSchema?.digest ?? null };
             try {
               resolved = await deps.resolveTarget();
             } catch (cause) {
@@ -316,6 +318,7 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
               page = { ...page, modelCalls: priorCalls + 1 };
               reply = await deps.caller.call(resolved.target, {
                 promptText: prompt.text,
+                schemaBody: pinnedSchema?.body ?? null,
                 slot,
                 pageNumber,
                 ...(slot === "question" && previous?.status === "failed" ? { previousPageFailed: true } : {}),
@@ -389,10 +392,6 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
             }
             const content = parsed.value,
               flags: PageFlag[] = [];
-            if (zeroAnchors(content)) {
-              flags.push("zero_anchor_scheme");
-              event("analysis.page.zero_anchor");
-            }
             if (content.confidence < config.lowConfidenceThreshold) {
               flags.push("low_confidence");
               event("analysis.page.low_confidence");
@@ -402,9 +401,9 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
               ...content,
               flags,
               status: "committed",
-              sectionTag: await deps.resolveSectionTag(content.sectionHeading),
+              sectionTag: printedSectionTag(content.sectionHeading),
               transcript: content.units
-                .map((u) => u.questionText ?? [u.continuedCriterionText, ...u.criteria.map(c => c.text), ...(u.markGroups ?? []).flatMap(g => g.rows.map(r => r.text))].filter(Boolean).join("\n"))
+                .map((u) => u.questionText ?? u.schemeText ?? "")
                 .join("\n"),
             };
             return null;

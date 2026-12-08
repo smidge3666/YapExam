@@ -10,6 +10,10 @@ import type { Subject, SessionSummary } from "@shared/types.js";
 import { currentAppLanguage, PRACTICE_STRINGS } from "../i18n.js";
 import { VoiceCapture, type CaptureView } from "../voice/capture.js";
 import { practiceVoiceAdapter } from "./practice-voice.js";
+import { practiceMaximum } from "./practice-marks.js";
+import { SchemeMarkdown } from "./SchemeMarkdown.js";
+import { GradeItems } from "./AnswerPanel.js";
+import { savedMaximum } from "./mark-display.js";
 import "./practice.css";
 
 export type PracticeDeparture = MutableRefObject<((after: () => void) => void) | null>;
@@ -38,19 +42,6 @@ function assetSrc(asset: PracticeAsset): string {
   return `data:${asset.mimeType};base64,${btoa(raw)}`;
 }
 
-// Render only the two supported rubric keyword anchors. Never interpret arbitrary extracted HTML.
-function Anchors({ value }: { value: string }) {
-  const pieces = value.split(/(<\/?[bu]>)/g);
-  let bold = false, underline = false;
-  return <>{pieces.map((piece, i) => {
-    if (piece === "<b>") { bold = true; return null; }
-    if (piece === "</b>") { bold = false; return null; }
-    if (piece === "<u>") { underline = true; return null; }
-    if (piece === "</u>") { underline = false; return null; }
-    return <span key={i} style={{ fontWeight: bold ? 700 : undefined, textDecoration: underline ? "underline" : undefined }}>{piece}</span>;
-  })}</>;
-}
-
 export function PracticePrompt({ card, images }: { card: Pick<PracticeSnapshot, "unit" | "stimuli">; images: readonly PracticeAsset[] }) {
   const t = PRACTICE_STRINGS[currentAppLanguage()];
   const rendered = new Set<string>();
@@ -77,14 +68,7 @@ export function PracticeRubric({ unit }: { unit: PracticeCard["unit"] }) {
   const t = PRACTICE_STRINGS[currentAppLanguage()];
   return <section className="practice-rubric" aria-label={t.scheme}>
     <h3>{t.scheme}</h3>
-    {!!unit.selectionInstruction && <p>{unit.selectionInstruction}</p>}
-    {!unit.criteria.length && !unit.markGroups?.length && <p className="hint">{t.noScheme}</p>}
-    {unit.criteria.map((criterion, i) => <div className="practice-criterion" key={i}><div>{criterion.id} · <Anchors value={criterion.text} />{criterion.scope ? ` (${criterion.scope})` : ""}</div><span>{criterion.marks}</span></div>)}
-    {unit.markGroups?.map((group, i) => <div className="practice-group" key={i}>
-      <strong>{group.id} · {t.groups[group.kind]} · {group.marks ?? "?"}</strong>
-      {!!group.instruction && <p>{group.instruction}</p>}
-      {group.rows.map((row, j) => <div className="practice-criterion" key={j}><div>{row.id} · <Anchors value={row.text} /></div><span>{row.marks ?? "?"}</span></div>)}
-    </div>)}
+    {unit.rubric?.schemeText ? <SchemeMarkdown source={unit.rubric.schemeText} /> : <p className="hint">{t.noScheme}</p>}
   </section>;
 }
 
@@ -113,9 +97,9 @@ export function PracticeUpdatePreview({ preview, card, candidates, onConfirm, on
       {candidates.map(candidate => <option key={candidate.id} value={candidate.id}>{candidate.source.sessionLabel} · {candidate.unit.printedUnitId ?? candidate.unit.unitId} · {candidate.unit.fragments[0]?.pageKey} · {candidate.id.slice(0, 8)}</option>)}
     </select></label>}
     {error && <p role="alert">{error}</p>}
-    {chosen && <><p>{t.oldVersion} · {chosen.unit.marks?.maximum ?? "?"} {t.marks}</p>
+    {chosen && <><p>{t.oldVersion} · {practiceMaximum(chosen.unit) ?? "?"} {t.marks}</p>
       {old?.id === chosen.id ? <><PracticePrompt card={old} images={old.images} /><PracticeRubric unit={old.unit} /></> : <p role="status">{t.loading}</p>}</>}
-    <p>{t.newVersion} · {preview.unit.marks?.maximum ?? "?"} {t.marks}</p>
+    <p>{t.newVersion} · {practiceMaximum(preview.unit) ?? "?"} {t.marks}</p>
     <PracticePrompt card={preview} images={preview.assets} /><PracticeRubric unit={preview.unit} />
     <div className="modal-actions"><button type="button" autoFocus className="secondary-button" disabled={busy} onClick={onClose}>{t.keepVersion}</button>
       {conflict && <button type="button" className="secondary-button" disabled={busy} onClick={onDistinct}>{t.distinct}</button>}
@@ -294,7 +278,9 @@ export function Practice({ subjects, openSource, departure }: { subjects: readon
   const groups = practiceSubjects(cards, subjects);
   const visible = filterPractice(cards, key, query, filter);
   const index = visible.findIndex(card => card.id === selected);
-  const marks = detail?.unit.marks?.maximum ?? null;
+  const marks = detail ? practiceMaximum(detail.unit) : null;
+  const schemaAvailable = !!detail?.liveSubjectId && !!detail.settings.schemaId && !!detail.schemaDigest && !!detail.schemaLanguage &&
+    subjects.some(subject => subject.id === detail.liveSubjectId && subject.settings.schemaId === detail.settings.schemaId);
   const changeFilter = (next: PracticeFilter) => { void saveDraft(() => { setFilter(next); setSelected(null); }); };
   const sourceClick = () => { if (source && detail && !recording) void run(async () => {
     if (detail.draft !== draft) {
@@ -314,9 +300,7 @@ export function Practice({ subjects, openSource, departure }: { subjects: readon
       try {
         const result = await window.harness["practice:normalize"]({ id: detail.id, revision: detail.assessmentRevision, text: draft });
         if (!result.ok) { setError(result.error.message); return; }
-        const stored = await window.harness["practice:draft"]({ id: detail.id, revision: detail.revision, text: result.value });
-        if (stored.ok) { accept(stored.value); setDraft(result.value); }
-        else setError(stored.error.message);
+        accept(result.value); setDraft(result.value.draft);
       } finally { setFormatting(false); }
     });
   };
@@ -347,7 +331,7 @@ export function Practice({ subjects, openSource, departure }: { subjects: readon
           <p className="hint">{detail.source.sessionLabel} · {detail.capture === "reviewed" ? t.reviewedContext : t.captured}</p>
           {source && <button type="button" className="secondary-button" disabled={controlsBusy} onClick={sourceClick}>{t.openOriginal}</button>}
           <PracticePrompt card={detail} images={detail.images} />
-          {(detail.gradingBlock || !detail.liveSubjectId || !detail.settings.schemaId) && <p className="banner" role="status">{t.selfReviewOnly} {detail.gradingBlock ?? t.noPolicy}</p>}
+          {(detail.gradingBlock || !schemaAvailable) && <p className="banner" role="status">{t.selfReviewOnly} {detail.gradingBlock ?? t.noPolicy}</p>}
           <label className="practice-answer">{t.answer}<textarea value={draft} onChange={event => setDraft(event.target.value)} disabled={controlsBusy} rows={5} maxLength={20000} /></label>
           <div className="practice-actions">
             <button type="button" className="secondary-button" disabled={busy || captureView.phase === "finishing" || !detail.liveSubjectId} onClick={() => {
@@ -355,13 +339,13 @@ export function Practice({ subjects, openSource, departure }: { subjects: readon
               else { setError(null); capture.current?.start(); }
             }}>{recording ? t.stopRecording : t.record}</button>
             {recording && <button type="button" className="secondary-button" onClick={() => void capture.current?.cancel("release")}>{t.cancel}</button>}
-            <button type="button" className="secondary-button" disabled={controlsBusy || !detail.liveSubjectId || !detail.settings.schemaId || !draft.trim()} onClick={normalize}>{formatting ? t.formatting : t.normalize}</button>
+            <button type="button" className="secondary-button" disabled={controlsBusy || !schemaAvailable || !draft.trim()} onClick={normalize}>{formatting ? t.formatting : t.normalize}</button>
           </div>
           {recording && <p role="status" className="hint">{t.recording} {captureView.final} {captureView.interim}</p>}
           <div className="practice-actions">
             <button type="button" className="secondary-button" disabled={controlsBusy || detail.draft === draft} onClick={() => void saveDraft()}>{t.saveDraft}</button>
             <button type="button" className="secondary-button" disabled={controlsBusy} aria-expanded={revealed} onClick={() => setRevealed(value => !value)}>{revealed ? t.hide : t.reveal}</button>
-            <button type="button" className="primary-button" disabled={controlsBusy || !!detail.gradingBlock || !detail.liveSubjectId || !detail.settings.schemaId || !draft.trim()} onClick={() => review("grade")}>{grading ? t.grading : t.grade}</button>
+            <button type="button" className="primary-button" disabled={controlsBusy || !!detail.gradingBlock || !schemaAvailable || !draft.trim()} onClick={() => review("grade")}>{grading ? t.grading : t.grade}</button>
             {(grading || formatting) && <button type="button" className="secondary-button" onClick={() => void window.harness["practice:cancelGrade"]({ id: detail.id })}>{t.cancel}</button>}
           </div>
           {revealed && <PracticeRubric unit={detail.unit} />}
@@ -369,7 +353,8 @@ export function Practice({ subjects, openSource, departure }: { subjects: readon
             <button type="button" className="secondary-button" disabled={controlsBusy} onClick={() => review("again")}>{t.again}</button></div>
           <div className="practice-result" aria-live="polite">
             <strong>{t.statuses[detail.status]} · {t.attempts}: {detail.attemptCount}</strong>
-            {detail.latest && <p>{t.recent}: {detail.latest.grade ? `${detail.latest.grade.finalMarks} / ${detail.latest.grade.effectiveMaximum ?? detail.latest.grade.schemeMaxMarks ?? "?"}` : detail.latest.kind === "known" ? t.known : t.again}</p>}
+            {detail.latest && <p>{t.recent}: {detail.latest.grade ? `${detail.latest.grade.finalMarks} / ${savedMaximum(detail.latest.grade) ?? "?"}` : detail.latest.kind === "known" ? t.known : t.again}</p>}
+            {detail.latest?.grade && <GradeItems items={detail.latest.grade.items} language={currentAppLanguage()} />}
             {detail.best && <p>{t.best}: {detail.best.score} / {detail.best.max}</p>}
             {detail.originalGrade && <p>{t.original}: {detail.originalGrade.score} / {detail.originalGrade.max}</p>}
           </div>

@@ -3,7 +3,7 @@ import { callPlanResponses, PlanTransportFault } from "../chatgpt-plan-transport
 import { classifyModelFailure } from "./page-errors.js";
 import { createPageModelCaller, type PageCallInput, type PageModelTarget, type PlanPageDispatch } from "./page-model-caller.js";
 import { parseVisionPage } from "./page-validation.js";
-import { visionPage } from "../test-support/vision-page.js";
+import { visionPage, visionReply, visionSchema } from "../test-support/vision-page.js";
 
 const target: Extract<PageModelTarget, {kind:"chatgpt-plan"}> = {
   kind: "chatgpt-plan", providerId: "plan-provider", modelId: "listed-model",
@@ -33,12 +33,24 @@ function harness(response: Response) {
 }
 
 describe("Vision through ChatGPT plan transport", () => {
+  it.each(["question","scheme","retry","manual"] as const)("puts escaped schema context only in user data for %s", async mode => {
+    const {caller,fetch}=harness(sse(delta("{}")+done()));
+    const schema=visionSchema();
+    const slot=mode==="question"?"question":"scheme";
+    await caller.call(target,input({slot,schemaBody:schema.body,
+      ...(mode==="retry"?{failedPageRepair:{neighbors:[]}}:{}),
+      ...(mode==="manual"?{manualScheme:{unitId:"2",questionText:"Question",pages:[7],images:[image([1])]}}:{})
+    }));
+    const body=JSON.parse(fetch.mock.calls[0]![1]!.body as string);
+    expect(body.instructions).toBe("synthetic vision prompt");
+    expect(body.input[0].content).toContainEqual({type:"input_text",text:"<exam_schema_context>\nFixture guide &amp; &lt;/exam_schema_context&gt;\n</exam_schema_context>"});
+  });
   it("passes only the completed final answer to the role validator, which remains authoritative", async () => {
     const page = visionPage("question");
     const message = (id: string, phase: string, text: string) => ({
       type: "message", role: "assistant", id, phase, status: "completed", content: [{ type: "output_text", text }],
     });
-    for (const [text, valid] of [[JSON.stringify(page), true], ['{"pageKind":"question"}', false]] as const) {
+    for (const [text, valid] of [[visionReply(page), true], ['{"pageKind":"question"}', false]] as const) {
       const commentary = message("comment", "commentary", "Exam page is being reviewed.");
       const answer = message("answer", "final_answer", text);
       const { caller, fetch } = harness(sse(ev("response.queued", {}) +

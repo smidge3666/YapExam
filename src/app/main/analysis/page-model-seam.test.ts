@@ -1,4 +1,4 @@
-import { visionPage } from "../test-support/vision-page.js";
+import { visionPage, visionReply, visionSchema } from "../test-support/vision-page.js";
 /**
  * The real call seam against a **local** OpenAI-compatible endpoint (owner §21.1).
  *
@@ -21,7 +21,7 @@ import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context"
 import { createRegistry, Harness } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { ANALYSIS_CONFIG } from "./analysis-config.js";
-import { PageAnalysisDoc } from "./analysis-docs.js";
+import { AnalysisManifestDoc, PageAnalysisDoc } from "./analysis-docs.js";
 import { pageDocKey } from "./run-manifest.js";
 import { createPageModelCaller, type PageModelTarget } from "./page-model-caller.js";
 import { trackTempDir } from "../test-support/temp-dirs.js";
@@ -130,7 +130,7 @@ function targetFor(baseUrl: string): PageModelTarget {
   };
 }
 
-const goodReply = JSON.stringify(visionPage("scheme"));
+const goodReply = visionReply(visionPage("scheme"));
 
 const image = {
   bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
@@ -140,6 +140,24 @@ const image = {
 };
 
 describe("the real pi-ai call seam against 127.0.0.1", () => {
+  it.each(["question","scheme","retry","manual"] as const)("sends escaped schema reference on %s in data content", async mode => {
+    const endpoint = await startFakeEndpoint(() => ({status:200,text:goodReply}));
+    targets.push(endpoint);
+    const caller = createPageModelCaller(async () => "sk-synthetic-dummy-key");
+    const schema = visionSchema();
+    const slot = mode === "question" ? "question" : "scheme";
+    await caller.call(targetFor(endpoint.baseUrl), {
+      promptText:"synthetic prompt",schemaBody:schema.body,image,slot,pageNumber:2,
+      ...(mode === "retry" ? {failedPageRepair:{neighbors:[]}} : {}),
+      ...(mode === "manual" ? {manualScheme:{unitId:"2",questionText:"Question",pages:[2],images:[image]}} : {}),
+      signal:AbortSignal.timeout(5000),timeoutMs:60000,slowWarnMs:40000,
+    });
+    const messages=endpoint.requests[0]!.body.messages as {role:string;content:string|{type:string;text?:string}[]}[];
+    const user=messages.find(m=>m.role==="user")!;
+    expect(Array.isArray(user.content)).toBe(true);
+    expect(user.content).toContainEqual({type:"text",text:"<exam_schema_context>\nFixture guide &amp; &lt;/exam_schema_context&gt;\n</exam_schema_context>"});
+    expect(JSON.stringify(messages.filter(m=>m.role!=="user"))).not.toContain("Fixture guide");
+  });
   it("sends failed-page repair with distinct target/context labels, including a locally blank neighbor", async () => {
     const endpoint = await startFakeEndpoint(() => ({ status: 200, text: goodReply }));
     targets.push(endpoint);
@@ -350,7 +368,6 @@ describe("the page Task drives the real seam end to end", () => {
         })();
         return broker.request(request);
       },
-      resolveSectionTag: async () => "A",
       logEvent: () => {},
       sleep: async () => {},
       now: () => 1_700_000_000_000,
@@ -358,6 +375,10 @@ describe("the page Task drives the real seam end to end", () => {
 
     harness.resume();
     try {
+      const schema = visionSchema();
+      await root.commit(async tx => {
+        Object.assign(await tx.doc(AnalysisManifestDoc), { runId:"seam-run", schemaSnapshot:schema });
+      }, ctx);
       const id = await root.commit(
         async (tx) =>
           tx.createTask(
@@ -371,11 +392,13 @@ describe("the page Task drives the real seam end to end", () => {
 
       const page = await harness.snapshot(PageAnalysisDoc, pageDocKey("seam-run", "s:01"), ctx);
       expect(page?.status).toBe("committed");
-      expect(page?.transcript).toBe("<b>dua</b>");
+      expect(page?.transcript).toBe("**dua** [2]");
       expect(page?.units[0]?.schemeMaxMarks).toBe(2);
       expect(page?.usage?.inputTokens).toBe(1234);
       expect(page?.usage?.cost).toBeNull();
       expect(page?.modelId).toBe("synthetic-vision");
+      expect(page).toMatchObject({schemaId:schema.schemaId,schemaDigest:schema.digest});
+      expect(JSON.stringify(endpoint.requests[0]!.body)).toContain("Fixture guide &amp; &lt;/exam_schema_context&gt;");
       // One HTTP request for one page: the seam did not double-send.
       expect(endpoint.requests).toHaveLength(1);
     } finally {

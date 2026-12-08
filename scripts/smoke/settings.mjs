@@ -5,7 +5,7 @@ async function exercise(userData, launch, stop, check) {
   await withSpeechPage(userData, launch, async (page, speech) => {
     const { evaluate, send, poll, watchTracks, space, openPaper, openAnswer, startHeld,
       selectSettingsTab, openSettingsTab: openAnswerSettings, closeSettings, focusComposer, dispatchKey: dispatch } = pageHelpers(page);
-    await invoke(evaluate, "subject:create", { name: "Local folder", settings: { medium: "BM", schemaId: null, routing: {} } });
+    await invoke(evaluate, "subject:create", { name: "Local folder", settings: { schemaId: null, customModels: [], roleOverrides: {} } });
     await seedPapers(userData, evaluate);
     await configureSpeech(evaluate);
     await send("Page.reload");
@@ -14,26 +14,20 @@ async function exercise(userData, launch, stop, check) {
     await poll(`document.querySelector('.subject-settings-toggle')?.getAttribute('aria-expanded') === 'false'`, 'subject settings collapsed');
     check('subject settings are hidden by default and the gear reveals them', await evaluate(`(() => {const gear=document.querySelector('.subject-settings-toggle'), panel=document.querySelector('#subject-configuration'); if(!panel.hidden) return false; gear.click(); return true;})()`));
     await poll(`!document.querySelector('#subject-configuration').hidden`, 'subject settings revealed');
-    await poll(`document.querySelector('.subject-settings select option[value="spm-science"]') !== null`, 'subject schema choices');
+    await poll(`document.querySelector('.subject-settings select option[value="spm-science-en"]') !== null`, 'subject schema choices');
     await evaluate(`(() => {
-      const [medium] = document.querySelectorAll('.subject-settings select');
-      medium.value = 'DLP'; medium.dispatchEvent(new Event('change', { bubbles: true }));
+      const schema = document.querySelector('.subject-settings select');
+      schema.value = 'spm-science-en'; schema.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
-    await poll(`window.harness['subject:list']().then(r => r.value.some(s => s.name === 'Local folder' && s.settings.medium === 'DLP'))`, 'subject medium auto-saved');
-    await poll(`!document.querySelectorAll('.subject-settings select')[1]?.disabled`, 'subject schema ready');
-    await evaluate(`(() => {
-      const schema = document.querySelectorAll('.subject-settings select')[1];
-      schema.value = 'spm-science'; schema.dispatchEvent(new Event('change', { bubbles: true }));
-    })()`);
-    await poll(`window.harness['subject:list']().then(r => r.value.some(s => s.name === 'Local folder' && s.settings.schemaId === 'spm-science'))`, 'subject schema auto-saved');
-    await poll(`!document.querySelectorAll('.subject-settings select')[1]?.disabled`, 'subject save settled');
-    check('subject settings need no Save button', await evaluate(`!document.querySelector('.subject-settings button[type=submit]') && document.querySelector('.subject-settings option[value=DLP]').textContent === 'English'`));
+    await poll(`window.harness['subject:list']().then(r => r.value.some(s => s.name === 'Local folder' && s.settings.schemaId === 'spm-science-en'))`, 'subject schema auto-saved');
+    await poll(`!document.querySelector('.subject-settings select')?.disabled`, 'subject save settled');
+    check('subject settings need no Save button', await evaluate(`!document.querySelector('.subject-settings button[type=submit]') && document.querySelectorAll('.subject-settings select').length === 1 && document.querySelector('[data-testid=subject-answer-language]')?.textContent.includes('English')`));
     await evaluate(`document.querySelector('.subject-settings-toggle').click()`);
     await poll(`document.querySelector('#subject-configuration').hidden`, 'subject gear hides settings');
     await evaluate(`document.querySelector('[aria-label="Settings for Local folder"]').click()`);
     await poll(`!document.querySelector('#subject-configuration').hidden`, 'sidebar gear reopens settings');
     const configuredSubject = await evaluate(`window.harness['subject:list']().then(r => r.value.find(s => s.name === 'Local folder'))`);
-    check('Subject settings save the chosen schema and medium', configuredSubject?.settings?.schemaId === 'spm-science' && configuredSubject?.settings?.medium === 'DLP');
+    check('Subject settings save only the chosen schema', configuredSubject?.settings?.schemaId === 'spm-science-en' && !('medium' in configuredSubject.settings));
 
     await openPaper("Offline Voice Paper");
     await openAnswer();
@@ -189,20 +183,18 @@ async function exercise(userData, launch, stop, check) {
     await openPaper("Offline Second Paper");
     await openAnswer();
     await evaluate(`document.querySelector('.answer-debug summary').click()`);
-    check("debug mode handles a unit without linked criteria", await evaluate(`document.querySelector('.answer-debug').open && document.querySelector('.answer-debug').textContent.includes('No marking scheme criteria linked') && !document.querySelector('.answer-debug ol')`));
+    check("debug mode handles a unit without linked criteria", await evaluate(`document.querySelector('.answer-debug').open && document.querySelector('.answer-debug').textContent.includes('No marking scheme linked.') && !document.querySelector('.answer-debug ol')`));
     await openPaper("Offline Voice Paper");
     await openAnswer();
-    check("debug mode renders the ordered scheme projection and only allowlisted keyword markup", await evaluate(`(() => {
+    check("debug mode renders the ordered scheme projection, conflicting maxima and safe Markdown", await evaluate(`(() => {
       const details = document.querySelector('.answer-debug');
       if (!details || details.open) return false;
       details.querySelector('summary').click();
       const dd = [...details.querySelectorAll('dd')].map(el=>el.textContent);
-      const ids = [...details.querySelectorAll('li code')].map(el=>el.textContent);
       return details.open && details.querySelector('summary').textContent === 'Debug — Marking Scheme' &&
-        JSON.stringify(dd) === JSON.stringify(['1(a)', 'unspecified', '2', '3', 'any_k_of_n', 'Any two points', 'mark_mismatch']) &&
-        ids.join() === 'p2,p1' && details.querySelector('li').textContent.includes('2 marks') &&
-        details.querySelector('b')?.textContent === 'keyword' && details.querySelector('u')?.textContent === 'anchor' &&
-        details.querySelector('u b')?.textContent === 'both' && !details.querySelector('img') && details.textContent.includes('<img src="test">');
+        dd[0] === '1(a)' && dd[2] === '2' && dd[3] === '3' && dd[4].toLowerCase().includes('conflict') &&
+        details.querySelector('.scheme-markdown strong')?.textContent === 'keyword' && details.querySelector('u')?.textContent === 'anchor' &&
+        details.querySelector('u strong')?.textContent === 'both' && !details.querySelector('img') && details.textContent.includes('<img src="test">');
     })()`));
     const sttRestored = await evaluate(`window.harness['deepgram:setCredential']({credential:${JSON.stringify(canary)}}).then(r=>r.ok)`);
     if (!sttRestored) throw Error("could not restore the synthetic STT credential");

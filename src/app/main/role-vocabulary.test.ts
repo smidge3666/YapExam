@@ -110,8 +110,7 @@ describe("role vocabulary after the checker removal (v4.18, owner decision §32)
         createdAt: new Date().toISOString(),
         sessionCount: 0,
         settings: {
-          medium: "BM",
-          schemaId: "spm-science",
+          schemaId: "spm-science-ms",
           customModels: [],
           roleOverrides: {
             checker: { model: { providerId: "asai", modelId: "claude-opus-5.5" }, thinking: null, temperature: null, maxOutputTokens: null },

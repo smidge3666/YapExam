@@ -1,275 +1,188 @@
 import { readFile } from "node:fs/promises";
 import { connectTestPage, eventually, freePort } from "./harness.mjs";
 import { join, resolve } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 // A focused built-app schema editor acceptance, using the same disposable
 // profile and CDP infrastructure as the rest of this smoke script.
 async function runSchemaEditor(userData, launch, stop, check) {
-  const bundledPath = resolve("resources/schemas/spm-science.md");
-  const copyPath = join(userData, "schemas/spm-science.md");
+  const id = "spm-science-en", selector = '[data-schema-id="' + id + '"]';
+  const bundledPath = resolve("resources/schemas", id + ".md");
+  const copyPath = join(userData, "schemas", id + ".md");
   const original = await readFile(bundledPath, "utf8");
-  const port = await freePort();
-  const electron = launch(port, "ignore");
-  const page = await connectTestPage(port, electron);
-  const { evaluate, send } = page;
+  const language = '[data-testid="schema-answer-language"]';
+  const editor = ".schema-notebook .cm-content";
+  const source = ".schema-file-editor textarea";
+  const primary = ".schema-actions .primary-button";
+  const cancel = ".schema-actions .secondary-button";
+  const other = '[data-schema-id="spm-sejarah"]';
+  let electron, page;
+  const evaluate = expression => page.evaluate(expression);
   const poll = (expression, label) => eventually(() => evaluate(`Boolean(${expression})`), label);
   const click = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
-  const choose = async (selector, value) => {
-    await evaluate(`(() => {const el=document.querySelector(${JSON.stringify(selector)});el.value=${JSON.stringify(value)};el.dispatchEvent(new Event('change',{bubbles:true}));})()`);
-  };
+  const tab = name => evaluate(`[...document.querySelectorAll("[role=tab]")].find(b=>b.textContent===${JSON.stringify(name)}).click()`);
+  const value = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).value`);
+  const choose = (selector, value) => evaluate(`(() => { const el=document.querySelector(${JSON.stringify(selector)}); el.value=${JSON.stringify(value)}; el.dispatchEvent(new Event("change",{bubbles:true})); })()`);
+  const input = (selector, value) => evaluate(`(() => {const el=document.querySelector(${JSON.stringify(selector)}); const proto=el.tagName==="TEXTAREA"?HTMLTextAreaElement.prototype:HTMLInputElement.prototype; Object.getOwnPropertyDescriptor(proto,"value").set.call(el,${JSON.stringify(value)}); el.dispatchEvent(new Event("input",{bubbles:true}));})()`);
   const key = async (key, code, modifiers = 0) => {
-    await send("Input.dispatchKeyEvent", { type: "keyDown", key, code, modifiers });
-    await send("Input.dispatchKeyEvent", { type: "keyUp", key, code, modifiers });
-  };
-  const field = '[data-schema-field="matching_policy.bold_underline"]';
-  const editor = ".schema-notebook .cm-content";
-  const text = "\n\n## Underlining test\n\n- Underlined definitions need keywords.";
-  const finalText = text.slice(0, -1) + " and examples.";
-  const selectScience = async () => {
-    await click('[data-schema-id="spm-science"]');
-    await poll(`document.querySelector('[data-schema-id="spm-science"]').getAttribute("aria-pressed")==="true" && document.querySelector(${JSON.stringify(field)}) && document.querySelector(${JSON.stringify(editor)})`, "science schema detail");
+    await page.send("Input.dispatchKeyEvent", {type:"keyDown", key, code, modifiers});
+    await page.send("Input.dispatchKeyEvent", {type:"keyUp", key, code, modifiers});
   };
   const end = async () => {
     await evaluate(`document.querySelector(${JSON.stringify(editor)}).focus()`);
     await key("End", "End", 2);
   };
-  try {
-    await poll('Boolean(document.querySelector(".sidebar-footer .nav-item"))', "app startup");
-    const subject = await evaluate(`window.harness['subject:create']({name:'Schema editor subject',settings:{medium:'DLP',schemaId:'spm-science',routing:{}}})`);
-    check("subject already points to bundled schema", subject.ok);
+  const select = async item => {
+    await poll(`document.querySelector(${JSON.stringify(item)}) && !document.querySelector(${JSON.stringify(item)}).disabled`, "schema selection enabled");
+    await click(item);
+    await poll(`document.querySelector(${JSON.stringify(item)})?.getAttribute("aria-pressed")==="true" && (document.querySelector(${JSON.stringify(editor)}) || document.querySelector(${JSON.stringify(source)}))`, "selected schema");
+  };
+  const open = async () => {
+    const port = await freePort();
+    electron = launch(port, "ignore");
+    page = await connectTestPage(port, electron);
+    await poll('Boolean(document.querySelector(".sidebar-footer .nav-item"))', "startup");
+  };
+  const settings = async () => {
     await click(".sidebar-footer .nav-item");
-    await evaluate('[...document.querySelectorAll("[role=tab]")].find(b=>b.textContent==="Schemas").click()');
-    await poll(`Boolean(document.querySelector('[data-schema-id="spm-science"]'))`, "schema list");
-    await selectScience();
-    check("schema opens by filename with settings and a formatted read-only body", await evaluate(`(() => {
+    await tab("Schemas");
+    await poll(`Boolean(document.querySelector(${JSON.stringify(selector)}))`, "schema list");
+  };
+  const dirty = () => poll(`!document.querySelector(${JSON.stringify(primary)}).disabled`, "dirty draft");
+  const clean = () => poll(`document.querySelector(${JSON.stringify(primary)}).disabled`, "clean draft");
+  const save = async () => {
+    await click(primary);
+    await poll('document.querySelector(".schema-status")?.textContent==="Saved"', "schema saved");
+    await clean();
+  };
+  const paste = text => evaluate(`(() => {const data=new DataTransfer(); data.setData("text/plain",${JSON.stringify(text)}); document.querySelector(${JSON.stringify(editor)}).dispatchEvent(new ClipboardEvent("paste",{clipboardData:data,bubbles:true,cancelable:true}));})()`);
+  try {
+    await open();
+    const subject = await evaluate(`window.harness["subject:create"]({name:"Schema editor subject",settings:{schemaId:${JSON.stringify(id)},customModels:[],roleOverrides:{}}})`);
+    check("subject points to bundled schema with no medium override", subject.ok && !("medium" in subject.value.settings));
+    await settings();
+    const expectedIds = ["a-level-science", "generic-keyword-en", "generic-keyword-ms", "spm-science-en", "spm-science-ms", "spm-sejarah", "stpm-science-en", "stpm-science-ms"];
+    check("fresh profile lists exactly the eight new bundled schemas", await evaluate(`JSON.stringify([...document.querySelectorAll("[data-schema-id]")].map(e=>e.dataset.schemaId).sort())===${JSON.stringify(JSON.stringify(expectedIds))}`));
+    await select(selector);
+    check("schema opens by filename with one language setting and read-only formatted body", await evaluate(`(() => {
       const notebook=document.querySelector(${JSON.stringify(editor)});
-      return document.querySelector('[data-schema-id="spm-science"] strong').textContent==='spm-science.md' &&
-        document.querySelector('.schema-detail-title h2').textContent==='spm-science.md' &&
-        notebook.querySelector('.notebook-heading')?.textContent.includes('SPM Science (Paper 2)') &&
-        notebook.getAttribute('aria-readonly')==='true' && notebook.getAttribute('contenteditable')==='false' &&
-        Boolean(notebook.querySelector('.notebook-heading')) && !document.querySelector('.schema-file-editor textarea') &&
-        !notebook.textContent.includes('schema_id: spm-science');
+      return document.querySelector(${JSON.stringify(selector)}+" strong").textContent===${JSON.stringify(id+".md")} &&
+        document.querySelector(".schema-detail-title h2").textContent===${JSON.stringify(id+".md")} &&
+        document.querySelectorAll(".schema-settings select").length===1 &&
+        document.querySelector(${JSON.stringify(language)}).value==="en" &&
+        document.querySelector(".schema-settings").textContent.includes("Normalize uses the same language") &&
+        notebook.querySelector(".notebook-heading")?.textContent.includes("SPM Science (Paper 2)") &&
+        notebook.getAttribute("contenteditable")==="false" && !document.querySelector(${JSON.stringify(source)}) &&
+        !notebook.textContent.includes("language: en");
     })()`));
-    check("settings uses one title and dividers at the header and vertical tab boundary", await evaluate(`(() => {
-      const settings = document.querySelector(".settings-page"), bar = settings.querySelector(".page-bar"), tabs = settings.querySelector(".tabs");
-      return bar.querySelector("h1").textContent === "Settings" && !bar.querySelector(".section-label") &&
-        settings.querySelectorAll(".page-bar h1").length === 1 &&
-        tabs.getAttribute("aria-orientation") === "vertical" &&
-        getComputedStyle(bar).borderBottomWidth === "1px" &&
-        getComputedStyle(tabs).borderRightWidth === "1px" &&
-        getComputedStyle(tabs).borderBottomWidth === "0px" &&
-        tabs.getBoundingClientRect().top - bar.getBoundingClientRect().bottom < 30 &&
-        Math.abs(tabs.getBoundingClientRect().top - bar.getBoundingClientRect().bottom - parseFloat(getComputedStyle(settings).rowGap)) < 2 &&
-        Math.abs(tabs.getBoundingClientRect().right - settings.querySelector(".settings-content").getBoundingClientRect().left) < 2;
+    check("settings has one title, vertical navigation and footer actions in normal flow", await evaluate(`(() => {
+      const settings=document.querySelector(".settings-page"), bar=settings.querySelector(".page-bar"), tabs=settings.querySelector(".tabs");
+      const actions=document.querySelector(".schema-actions"), notebook=document.querySelector(".schema-notebook");
+      return bar.querySelector("h1").textContent==="Settings" && settings.querySelectorAll(".page-bar h1").length===1 &&
+        tabs.getAttribute("aria-orientation")==="vertical" && getComputedStyle(bar).borderBottomWidth==="1px" &&
+        getComputedStyle(tabs).borderRightWidth==="1px" && getComputedStyle(actions).position==="static" &&
+        actions.getBoundingClientRect().top>=notebook.getBoundingClientRect().bottom;
     })()`));
-    check("schema groups are unboxed and save actions follow the notebook in normal flow", await evaluate(`(() => {
-      const actions = document.querySelector(".schema-actions"), notebook = document.querySelector(".schema-notebook");
-      return [...document.querySelectorAll(".schema-settings-group")].every(g => getComputedStyle(g).borderTopWidth === "0px") &&
-        getComputedStyle(actions).position === "static" &&
-        actions.getBoundingClientRect().top >= notebook.getBoundingClientRect().bottom &&
-        !document.querySelector('[data-schema-field="matching_policy.alternative_separators"]');
-    })()`));
-    const allowed = '[data-schema-field="language.by_medium.DLP.allowed"]';
-    const normalize = '[data-schema-field="language.by_medium.DLP.normalize_to"]';
-    await click(allowed + " summary");
-    await poll(`document.querySelector(${JSON.stringify(allowed)}).open`, "allowed language dropdown");
-    check("allowed languages are a multi-select dropdown with readable names", await evaluate(`(() => {
-      const picker = document.querySelector(${JSON.stringify(allowed)});
-      return picker.querySelectorAll("input:checked").length === 2 && picker.querySelector("summary").textContent.includes("English") &&
-        picker.querySelector("summary").textContent.includes("Malay") && document.querySelector(${JSON.stringify(normalize)}).tagName === "SELECT";
-    })()`));
-    await click(allowed + ' input[value="ms"]');
-    await poll(`document.querySelector(${JSON.stringify(normalize)}).options.length === 1`, "normalization choices follow allowed languages");
-    check("unchecking a language changes the draft and normalization choices", await evaluate(`!document.querySelector(".schema-actions .primary-button").disabled &&
-      !document.querySelector(${JSON.stringify(allowed + ' input[value="ms"]')}).checked &&
-      document.querySelector(${JSON.stringify(normalize)}).value === "en"`));
-    await click(".schema-actions .secondary-button");
-    await poll(`document.querySelector(${JSON.stringify(normalize)}).options.length === 2 && document.querySelector(".schema-actions .primary-button").disabled`, "cancel language edit");
-    await choose(field, "required_exact");
+    await choose(language,"ms");
+    await dirty();
+    await click(cancel);
+    await clean();
+    check("Cancel restores the language without writing an override", await value(language)==="en" && await readFile(copyPath,"utf8").then(()=>false,e=>e.code==="ENOENT"));
+    await choose(language,"ms");
+    await dirty();
+    await click(".schema-source-toggle");
+    await poll(`Boolean(document.querySelector(${JSON.stringify(source)}))`, "source mode");
+    const expectedLanguage = original.replace("language: en",'language: "ms"');
+    check("language change preserves every other source byte", await value(source)===expectedLanguage);
+    await click(".schema-source-toggle");
+    await poll(`Boolean(document.querySelector(${JSON.stringify(editor)}))`, "formatted mode");
+    check("mode switch retains unsaved language", await value(language)==="ms");
     await click(".schema-pencil");
-    await poll(`document.querySelector(${JSON.stringify(editor)}).getAttribute('contenteditable') === 'true'`, "notebook editable");
     await end();
-    await key("Enter", "Enter");
-    await key("Enter", "Enter");
-    await send("Input.insertText", { text: "## Underlining test" });
-    await key("Enter", "Enter");
-    await key("Enter", "Enter");
-    await send("Input.insertText", { text: "- Underlined definitions need keywords." });
-    await poll(`document.querySelector(${JSON.stringify(editor)}).textContent.includes('Underlined definitions need keywords.')`, "inserted notebook text");
-    await key("Backspace", "Backspace");
-    await send("Input.insertText", { text: " and examples." });
+    const suffix="\n\n## Underlining test\n\n- Underlined definitions need keywords and examples.";
+    await paste(suffix);
+    await poll(`document.querySelector(${JSON.stringify(editor)}).textContent.includes("Underlined definitions need keywords and examples.")`, "notebook paste");
     await click(".schema-pencil");
-    await poll(`document.querySelector(${JSON.stringify(editor)}).textContent.includes('and examples.')`, "edited bullet");
-    check("heading and bullet appear formatted in the same notebook after in-place editing", await evaluate(`(() => {
+    check("heading and bullet display formatted after editing", await evaluate(`(() => {
       const notebook=document.querySelector(${JSON.stringify(editor)});
-      return [...notebook.querySelectorAll('.notebook-heading')].some(n=>n.textContent.includes('Underlining test')) &&
-        [...notebook.querySelectorAll('.cm-line')].some(n=>n.textContent.includes('Underlined definitions need keywords and examples.') && n.querySelector('.notebook-bullet'));
+      return [...notebook.querySelectorAll(".notebook-heading")].some(n=>n.textContent.includes("Underlining test")) &&
+        [...notebook.querySelectorAll(".cm-line")].some(n=>n.textContent.includes("Underlined definitions need keywords and examples.") && n.querySelector(".notebook-bullet"));
     })()`));
-    check("bundled editor offers Save as your copy", await evaluate('document.querySelector(".schema-actions .primary-button").textContent === "Save as your copy"'));
-    await click(".schema-actions .primary-button");
-    await poll('document.querySelector(".schema-status")?.textContent === "Saved"', "schema save");
-    const saved = await readFile(copyPath, "utf8");
-    const expected = original.replace("bold_underline: required_near_exact", 'bold_underline: "required_exact"') + finalText;
-    check("save changes only the selected setting and edited body, preserving all other bytes", saved === expected,
-      saved === expected ? "" : (() => { let i=0; while(i<saved.length&&i<expected.length&&saved[i]===expected[i]) i++; return `first difference at ${i}; actual ${JSON.stringify(saved.slice(Math.max(0,i-25),i+80))}; expected ${JSON.stringify(expected.slice(Math.max(0,i-25),i+80))}`; })());
-    if (saved !== expected) {
-      const expectedPath = join(userData, "expected-schema.md");
-      await writeFile(expectedPath, expected);
-      try { execFileSync("diff", ["-u", expectedPath, copyPath], { stdio: ["ignore", "pipe", "pipe"] }); }
-      catch (error) { console.log(String(error.stdout ?? "").split("\n").slice(2).join("\n")); }
-    }
-    check("bundled original is untouched", await readFile(bundledPath, "utf8") === original);
-    await click('[data-schema-id="spm-sejarah"]');
-    await poll(`document.querySelector('[data-schema-id="spm-sejarah"]').getAttribute("aria-pressed")==="true"`, "other schema");
-    await selectScience();
-    check("reopen shows the saved exact matching choice and still uses the same schema ID", await evaluate(`document.querySelector(${JSON.stringify(field)}).value === "required_exact" && document.querySelector(".schema-actions .primary-button").textContent==="Save"`) &&
-      (await evaluate(`window.harness['subject:list']().then(r=>r.value.find(s=>s.name==='Schema editor subject').settings.schemaId)`)) === "spm-science");
-    await choose(field, "required_near_exact");
-    await click(".schema-pencil");
-    await end();
-    await key("Home", "Home", 8);
-    await key("Backspace", "Backspace");
-    await poll(`!document.querySelector(${JSON.stringify(editor)}).textContent.includes('Underlined definitions need keywords and examples.')`, "removed bullet");
-    await evaluate('[...document.querySelectorAll("[role=tab]")].find(b=>b.textContent==="Appearance").click()');
-    await poll('Boolean(document.querySelector("[role=alertdialog]"))', "discard confirmation");
-    await click('[role=alertdialog] .secondary-button');
-    check("declining discard retains the dirty settings and body", await evaluate(`!document.querySelector('[role=alertdialog]') && document.querySelector(${JSON.stringify(field)}).value==="required_near_exact" && !document.querySelector(".schema-actions .primary-button").disabled`));
-    await click(".schema-actions .secondary-button");
-    await poll(`document.querySelector(${JSON.stringify(field)}).value === "required_exact" && document.querySelector(".schema-actions .primary-button").disabled`, "cancel restore");
-    check("Cancel restores both prior edits and disk bytes", await readFile(copyPath, "utf8") === saved);
-    await click('[data-schema-id="spm-sejarah"]');
-    await poll(`document.querySelector('[data-schema-id="spm-sejarah"]').getAttribute("aria-pressed")==="true"`, "switch after cancel");
-    await selectScience();
-    await click(".schema-pencil");
-    await end();
-    check("saved bullet survived cancel and reopen", await evaluate(`document.querySelector(${JSON.stringify(editor)}).textContent.includes("Underlined definitions need keywords and examples.")`));
-    const warningField='[data-schema-field="language.code_switch.mixed_above"]';
-    await evaluate(`(() => {const input=document.querySelector(${JSON.stringify(warningField)});Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'2');input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
-    await poll(`document.querySelector(${JSON.stringify(warningField)}).value==="2" && !document.querySelector(".schema-actions .primary-button").disabled`, "invalid draft");
-    await click(".schema-actions .primary-button");
-    await poll('Boolean(document.querySelector(".schema-status")?.textContent.includes("invalid policy"))', "invalid save status");
-    check("invalid policy is rejected without losing the draft or replacing a good copy", await readFile(copyPath,"utf8") === saved &&
-      await evaluate(`document.querySelector(${JSON.stringify(warningField)}).value==="2" && !document.querySelector(".schema-actions .primary-button").disabled`));
-    await click(".schema-actions .secondary-button");
-    await poll(`document.querySelector(".schema-actions .primary-button").disabled`, "cancel invalid draft");
+    check("bundled editor offers Save as your copy", await evaluate(`document.querySelector(${JSON.stringify(primary)}).textContent==="Save as your copy"`));
+    await save();
+    const saved=await readFile(copyPath,"utf8");
+    check("save preserves exact header and body bytes; bundled source unchanged", saved===expectedLanguage+suffix && await readFile(bundledPath,"utf8")===original);
+    await select(other);
+    await select(selector);
+    check("reopen retains saved language and stable subject selection", await value(language)==="ms" &&
+      (await evaluate('window.harness["subject:list"]().then(r=>r.value.find(s=>s.name==="Schema editor subject").settings.schemaId)'))===id);
+    await choose(language,"en");
+    await dirty();
+    await tab("Appearance");
+    await poll('Boolean(document.querySelector(".schema-discard-dialog"))', "discard guard");
+    await click(".schema-discard-dialog .secondary-button");
+    check("Keep editing preserves dirty draft", await value(language)==="en" && await evaluate(`!document.querySelector(${JSON.stringify(primary)}).disabled`));
+    await click(cancel);
+    await clean();
+    check("Cancel restores saved language and disk bytes", await value(language)==="ms" && await readFile(copyPath,"utf8")===saved);
     await click(".schema-source-toggle");
-    await poll('Boolean(document.querySelector(".schema-file-editor textarea"))', "whole-file source fallback");
-    check("source editor exposes the exact saved file for structural changes", await evaluate(`document.querySelector(".schema-file-editor textarea").value`) === saved);
-    await click(".schema-source-toggle");
-    await poll(`Boolean(document.querySelector(${JSON.stringify(editor)}))`, "return to settings");
+    await poll(`Boolean(document.querySelector(${JSON.stringify(source)}))`, "source editor");
+    const bad=saved.replace('language: "ms"',"language: [ms]");
+    await input(source,bad);
+    await dirty();
+    await click(primary);
+    await poll('Boolean(document.querySelector(".schema-status")?.textContent.includes("single valid BCP-47"))', "invalid save status");
+    check("invalid source cannot replace valid override and retains draft", await value(source)===bad && await readFile(copyPath,"utf8")===saved);
+    await click(cancel);
+    await clean();
+    await poll(`Boolean(document.querySelector(${JSON.stringify(editor)}))`, "restore formatted mode");
     await click(".schema-pencil");
     await end();
-    const pasted = "\n\n## Clipboard check\n\n- A pasted line.\n- A second line.";
-    const paste = () => evaluate(`(() => {
-      const transfer = new DataTransfer(); transfer.setData("text/plain", ${JSON.stringify(pasted)});
-      document.querySelector(${JSON.stringify(editor)}).dispatchEvent(new ClipboardEvent("paste", {clipboardData: transfer,bubbles:true,cancelable:true}));
-    })()`);
-    await paste();
-    await poll(`document.querySelector(${JSON.stringify(editor)}).textContent.includes("A second line.")`, "clipboard paste");
-    await key("z", "KeyZ", 2);
-    await poll('document.querySelector(".schema-actions .primary-button").disabled', "undo pasted body");
-    check("keyboard undo restores the source draft", await evaluate(`!document.querySelector(${JSON.stringify(editor)}).textContent.includes("A second line.")`));
-    await paste();
-    await poll('!document.querySelector(".schema-actions .primary-button").disabled', "paste again");
-    await click(".schema-actions .primary-button");
-    await poll('document.querySelector(".schema-status")?.textContent === "Saved" && document.querySelector(".schema-actions .primary-button").disabled', "save pasted source");
-    check("multiline clipboard paste preserves all other source bytes", await readFile(copyPath,"utf8") === saved + pasted);
-
-    // Existing aliases must stay intact while the UI offers a single section ID.
-    const sectionIds = 'input[data-schema-field^="sections."][data-schema-field$=".id"]';
-    const sectionId = index => `[data-schema-field="sections.${index}.id"]`;
-    const lengthField = index => `[data-schema-field="sections.${index}.length_limit"]`;
-    const removeSection = index => `button[aria-label="Remove section: Section ${index + 1}"]`;
-    const addSection = () => evaluate('[...document.querySelectorAll(".schema-settings button")].find(b=>b.textContent.includes("Add section")).click()');
-    const setInput = (selector, value) => evaluate(`(() => {
-      const input = document.querySelector(${JSON.stringify(selector)});
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(input,${JSON.stringify(value)});
-      input.dispatchEvent(new Event("input",{bubbles:true}));
-    })()`);
-    const { parse } = await import("yaml");
-    const header = source => parse(source.match(/^---\r?\n([\s\S]*?)\r?\n---/)[1]);
-    const scienceBefore = await readFile(copyPath, "utf8");
-    check("legacy sections show IDs and word-limit controls without a duplicate heading-pattern field",
-      await evaluate(`document.querySelectorAll(${JSON.stringify(sectionIds)}).length === 3 &&
-        !document.querySelector('[data-schema-field$=".heading_pattern"]') &&
-        document.querySelector(${JSON.stringify(sectionId(0))}).closest("label").textContent.includes("Edit source") &&
-        document.querySelector(${JSON.stringify(lengthField(0))}).value === "per_scheme"`));
-    await click(removeSection(0));
-    await poll(`document.querySelectorAll(${JSON.stringify(sectionIds)}).length === 2`, "legacy section removal");
-    await click(".schema-actions .secondary-button");
-    await poll(`document.querySelectorAll(${JSON.stringify(sectionIds)}).length === 3 && document.querySelector(".schema-actions .primary-button").disabled`, "cancel legacy section removal");
-    check("Cancel restores legacy section controls and preserves exact file bytes",
-      await readFile(copyPath,"utf8") === scienceBefore &&
-      await evaluate(`document.querySelector(${JSON.stringify(sectionId(0))}).value === "A"`));
-
-    const newId = "smoke-sectionless";
-    const newPath = join(userData,"schemas",newId+".md");
-    const newSelector = `[data-schema-id="${newId}"]`;
+    const pasted="\n\n## Clipboard check\n\n- A pasted line.\n- A second line.";
+    await paste(pasted);
+    await dirty();
+    await key("z","KeyZ",2);
+    await clean();
+    check("keyboard undo restores saved source", await evaluate(`!document.querySelector(${JSON.stringify(editor)}).textContent.includes("A second line.")`));
+    await paste(pasted);
+    await dirty();
+    await save();
+    check("multiline paste changes only body bytes", await readFile(copyPath,"utf8")===saved+pasted);
+    const newId="smoke-language-only", newSelector='[data-schema-id="'+newId+'"]', newPath=join(userData,"schemas",newId+".md");
     await click('button[aria-label="New schema"]');
-    await poll('Boolean(document.querySelector(".schema-file.creating"))', "new schema form");
-    check("new schema defaults to zero configured sections",
-      header(await evaluate('document.querySelector(".schema-file.creating textarea").value')).sections.length === 0);
-    await setInput(".schema-id-input",newId);
-    await poll('!document.querySelector(".schema-file.creating .primary-button").disabled', "new schema ID");
-    await click(".schema-file.creating .primary-button");
-    await poll(`Boolean(document.querySelector(${JSON.stringify(newSelector)}))`, "new schema created");
-    const emptyFile = await readFile(newPath,"utf8");
-    await click(newSelector);
-    await poll('Boolean(document.querySelector(".schema-settings"))', "open new schema");
-    check("sectionless schema saves and opens with an Add section control",
-      header(emptyFile).sections.length === 0 &&
-      await evaluate(`document.querySelectorAll(${JSON.stringify(sectionIds)}).length === 0 &&
-        [...document.querySelectorAll(".schema-settings button")].some(b=>b.textContent.includes("Add section"))`));
-
-    await addSection();
-    await poll(`Boolean(document.querySelector(${JSON.stringify(sectionId(0))}))`, "first section added");
-    await setInput(sectionId(0),"Part I");
-    await choose(lengthField(0),"max_words");
-    const maxWords = '.schema-length input[type="number"]';
-    await setInput(maxWords,"35");
-    await addSection();
-    await poll(`Boolean(document.querySelector(${JSON.stringify(sectionId(1))}))`, "second section added");
-    await setInput(sectionId(1),"Part II");
-    await choose(lengthField(1),"none");
-    check("added sections expose only ID and independent word-limit settings",
-      await evaluate(`document.querySelector(${JSON.stringify(sectionId(0))}).value === "Part I" &&
-        document.querySelector(${JSON.stringify(sectionId(1))}).value === "Part II" &&
-        document.querySelector(${JSON.stringify(maxWords)}).value === "35" &&
-        document.querySelector(${JSON.stringify(lengthField(1))}).value === "none" &&
-        !document.querySelector('[data-schema-field$=".heading_pattern"]') &&
-        document.querySelector(${JSON.stringify(sectionId(0))}).closest("label").textContent.includes("full heading printed")`));
-    await click(".schema-actions .primary-button");
-    await poll('document.querySelector(".schema-status")?.textContent === "Saved" && document.querySelector(".schema-actions .primary-button").disabled', "save section settings");
-    const twoSections = await readFile(newPath,"utf8");
-    const sections = header(twoSections).sections;
-    check("Save persists ID-only sections and independent word limits",
-      sections.length === 2 && sections[0].id === "Part I" && sections[0].length_limit?.max_words === 35 &&
-      sections[1].id === "Part II" && sections[1].length_limit === "none" &&
-      sections.every(section => !("heading_pattern" in section)));
-    await selectScience();
-    await click(newSelector);
-    await poll(`document.querySelector(${JSON.stringify(sectionId(1))})?.value === "Part II"`, "reopen saved sections");
-    await click(removeSection(0));
-    await poll(`document.querySelector(${JSON.stringify(sectionId(0))})?.value === "Part II" && !document.querySelector(${JSON.stringify(sectionId(1))})`, "remove first section");
-    await click(removeSection(0));
-    await poll(`document.querySelectorAll(${JSON.stringify(sectionIds)}).length === 0`, "remove final section");
-    await click(".schema-actions .secondary-button");
-    await poll(`document.querySelector(${JSON.stringify(sectionId(1))})?.value === "Part II"`, "cancel all section removals");
-    check("Cancel restores both saved sections after removing them", await readFile(newPath,"utf8") === twoSections &&
-      await evaluate(`document.querySelector(${JSON.stringify(sectionId(0))}).value === "Part I" && document.querySelector(".schema-actions .primary-button").disabled`));
-    await click(removeSection(1));
-    await poll(`!document.querySelector(${JSON.stringify(sectionId(1))})`, "remove second section again");
-    await click(removeSection(0));
-    await poll(`document.querySelectorAll(${JSON.stringify(sectionIds)}).length === 0`, "remove last section again");
-    await click(".schema-actions .primary-button");
-    await poll('document.querySelector(".schema-status")?.textContent === "Saved" && document.querySelector(".schema-actions .primary-button").disabled', "save zero sections");
-    await selectScience();
-    await click(newSelector);
-    await poll('Boolean(document.querySelector(".schema-settings"))', "reopen sectionless schema");
-    check("removing the final section saves and reopens a valid zero-section schema",
-      header(await readFile(newPath,"utf8")).sections.length === 0 &&
-      await evaluate(`document.querySelectorAll(${JSON.stringify(sectionIds)}).length === 0 && document.querySelector(".schema-actions .primary-button").disabled`));
-  } finally { page.close(); }
+    await poll('Boolean(document.querySelector(".schema-file.creating"))', "new schema");
+    const creating=".schema-file.creating";
+    check("new schema defaults to English and has a single language control", await value(creating+" "+language)==="en" &&
+      /^---\nlanguage: en\n---\n/.test(await value(creating+" textarea")));
+    await input(creating+" .schema-id-input",newId);
+    await choose(creating+" "+language,"ms");
+    await input(creating+" textarea","---\nlanguage: ms\n---\n");
+    await click(creating+" .primary-button");
+    await poll(`Boolean(document.querySelector(${JSON.stringify(newSelector)}))`, "created schema");
+    await select(newSelector);
+    check("language-only schema opens and persists without prose", await value(language)==="ms" && await readFile(newPath,"utf8")==="---\nlanguage: ms\n---\n");
+    await click(".schema-source-toggle");
+    await input(source,"---\nlanguage: zh-hant-tw\n---\n");
+    await dirty();
+    await save();
+    check("valid custom BCP-47 tag reopens in selector", await value(language)==="zh-Hant-TW");
+    // Reopen app to verify saved schema assignment and display language.
+    page.close(); page=null;
+    await stop(electron);
+    await open();
+    await poll('[...document.querySelectorAll(".folder-name")].some(el=>el.textContent.includes("Schema editor subject"))',"subject restored");
+    await evaluate('[...document.querySelectorAll(".folder-name")].find(el=>el.textContent.includes("Schema editor subject")).click()');
+    await poll('Boolean(document.querySelector(".subject-settings-toggle"))',"subject settings");
+    await click(".subject-settings-toggle");
+    await poll('document.querySelector("[data-testid=subject-answer-language]")?.textContent.includes("Malay")',"resolved language");
+    check("subject language is read-only and resolved from saved override", await evaluate('document.querySelectorAll(".subject-settings select").length===1 && document.querySelector(".subject-settings select").value==='+JSON.stringify(id)));
+    await settings();
+    await select(selector);
+    await click(".schema-actions .danger-link");
+    await poll(`document.querySelector(${JSON.stringify(selector)})?.getAttribute("aria-pressed")==="false"`,"restore bundled schema");
+    await select(selector);
+    check("deleting override restores original language and bytes", await value(language)==="en" &&
+      await readFile(copyPath,"utf8").then(()=>false,e=>e.code==="ENOENT") &&
+      await evaluate(`window.harness["schema:read"]({id:${JSON.stringify(id)}}).then(r=>r.value)`)===original);
+  } finally { page?.close(); }
 }
 
 async function runAgentEditor(userData, launch, stop, check) {
@@ -298,7 +211,7 @@ async function runAgentEditor(userData, launch, stop, check) {
   };
   try {
     await open();
-    check("Agents shows three role prompts and the handwriting prompt without schema controls", await page.evaluate(`[...document.querySelectorAll("[data-agent-id]")].map(e=>e.dataset.agentId).join(",")==="vision,grader,formatter,handwriting" && !document.querySelector("[data-schema-field]") && document.querySelector(".schema-notebook .cm-content").getAttribute("contenteditable")==="false"`));
+    check("Agents shows three role prompts and the handwriting prompt without schema controls", await page.evaluate(`[...document.querySelectorAll("[data-agent-id]")].map(e=>e.dataset.agentId).join(",")==="vision,grader,formatter,handwriting" && !document.querySelector("[data-testid=schema-answer-language]") && document.querySelector(".schema-notebook .cm-content").getAttribute("contenteditable")==="false"`));
     await click(".schema-pencil");
     await page.evaluate('document.querySelector(".schema-notebook .cm-content").focus()');
     await key("End", "End", 2);

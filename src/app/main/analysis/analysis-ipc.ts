@@ -1,3 +1,4 @@
+import { sameSchema } from "./schema-context.js";
 /**
  * The analysis IPC handlers (contract §9, §9.1).
  *
@@ -25,7 +26,7 @@ import { ANALYSIS_CONFIG, pageAnalysisConfig } from "./analysis-config.js";
 import { analysisBlockReason, type Clerk, type VisionTargetSource } from "./analysis-blocking.js";
 import { loadPagePrompt } from "./analysis-prompt.js";
 import { SessionAnalysisService, type PartialPageTaskDeps } from "./session-analysis.js";
-import { loadSchemaResult, resolveSectionTag } from "./schema-parser.js";
+import { loadSchemaResult } from "./schema-parser.js";
 import { parsePageRange } from "./page-range.js";
 import { countPdfPages, trustedPageCount } from "./pdf-page-count.js";
 import { buildEstimate } from "./estimate.js";
@@ -215,22 +216,10 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
   };
 
 
-  /**
-   * Give the read boundary the session's current schema, so a read re-derives a committed
-   * page's tag instead of returning whatever was stored at commit time (contract §16k).
-   *
-   * Review round 2 found this registered **only in tests**: `describe`-level seams existed and
-   * were exercised, but the product never called `setSchemaLoader`, so a schema edit changed no
-   * page on screen. It is registered here, at the same place the inspector and requester are,
-   * because this is the layer that owns the schema store.
-   *
-   * A schema that cannot be read yields `null` rather than throwing: displaying a page that was
-   * already committed must not depend on the schema file, and `#retagIfSchema` already treats a
-   * failed load as "keep the stored tag".
-   */
-  sessionService.setSchemaLoader(async (subjectId: string) => {
+  sessionService.setSchemaResolver(async subjectId => {
     const resolved = await schemaFor(subjectId);
-    return resolved.ok ? resolved.schema : null;
+    if (!resolved.ok) throw appError(E.INVALID, resolved.message);
+    return resolved.schema;
   });
   sessionService.setPromptHashLoader(async () => (await loadPagePrompt(paths, resourcesDir, "vision")).promptHash);
 
@@ -238,7 +227,6 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
   const buildDeps = async (
     subjectId: string,
     sessionId: string,
-    schema: Awaited<ReturnType<typeof schemaFor>>,
   ): Promise<PartialPageTaskDeps> => {
     return {
       config: pageAnalysisConfig(deps.pageTimeoutSeconds?.()),
@@ -246,10 +234,6 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
       // The subject is bound here, so the resolver can apply that subject's overrides.
       resolveTarget: () => resolveVisionTarget(subjectId),
       caller: modelCaller,
-      resolveSectionTag: async (heading: string | null) => {
-        if (!schema.ok || !schema.schema) return "unspecified";
-        return resolveSectionTag(heading, schema.schema.sections);
-      },
       logEvent: (event: PageLogEvent) => recordAnalysisPageEvent(clerk, subjectId, sessionId, event),
       // `caller` and `requestBitmap` are supplied by the session service: one live caller
       // per open session, with the key resolved inside its closure, and the broker that
@@ -263,14 +247,16 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
   });
   handle("schemeRepair:read", async (request, window) => {
     if (!window || window.isDestroyed()) throw appError(E.INVALID, "Request denied.");
-    return sessionService.readSchemeRepair(request, window.webContents.id, async (unit, signal) => {
+    return sessionService.readSchemeRepair(request, window.webContents.id, async (unit, signal, schemaSnapshot) => {
       const prompt = await loadPagePrompt(paths, resourcesDir, "vision");
       const resolved = await resolveVisionTarget(request.subjectId);
       const images = request.pieces.map(piece => ({ bytes: new Uint8Array(piece.bytes), mimeType: "image/png", pixelWidth: piece.pixelWidth, pixelHeight: piece.pixelHeight }));
+      const currentSchema = await schemaFor(request.subjectId);
+      if (!currentSchema.ok || !sameSchema(currentSchema.schema, schemaSnapshot)) throw appError(E.INVALID, "The schema context changed. Start a fresh analysis.");
       signal.throwIfAborted();
       log.info("schemeRepair.read", "Manual scheme Vision read", { subjectId: request.subjectId, sessionId: request.sessionId, runId: request.runId, imageCount: images.length });
       const result = await modelCaller.call(resolved.target, {
-        promptText: prompt.text, image: images[0]!, slot: "scheme", pageNumber: request.pieces[0]!.pageNumber,
+        promptText: prompt.text, schemaBody: schemaSnapshot?.body ?? null, image: images[0]!, slot: "scheme", pageNumber: request.pieces[0]!.pageNumber,
         manualScheme: { unitId: unit.unitId, questionText: unit.questionText, pages: request.pieces.map(p => p.pageNumber), images },
         signal, timeoutMs: ANALYSIS_CONFIG.timeoutMs, slowWarnMs: ANALYSIS_CONFIG.slowEndpointWarnMs,
       });
@@ -298,7 +284,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
     return sessionService.withLifecycle(subjectId, sessionId, async () => {
       const alreadyOpen = sessionService.isOpen(subjectId, sessionId);
       if (background === true && !alreadyOpen && !await sessionService.hasStoredAnalysis(subjectId, sessionId)) {
-        return { status: "not_started", runId: null, pagesTotal: 0, pagesDone: 0, pagesFailed: 0, modelCalls: 0, stale: false, staleReasons: [], promptChanged: false, failedPages: [], pageStates: [], pageProgressSeq: 0, activePageKeys: { question: null, scheme: null } };
+        return { status: "not_started", runId: null, pagesTotal: 0, pagesDone: 0, pagesFailed: 0, modelCalls: 0, stale: false, staleReasons: [], promptChanged: false, schemaContextChanged: false, failedPages: [], pageStates: [], pageProgressSeq: 0, activePageKeys: { question: null, scheme: null } };
       }
       // A background row only borrows an existing database. Do not retain a temporary open.
       try {
@@ -396,7 +382,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
     const schema = await schemaFor(subjectId);
     if (!schema.ok) throw appError(E.INVALID, "The active schema could not be read");
 
-    await openForWork(subjectId, sessionId, schema);
+    await openForWork(subjectId, sessionId);
 
     const [questionSha256, schemeSha256] = await Promise.all([
       sha256File(`${dir}/question.pdf`).catch(() => null),
@@ -408,6 +394,9 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
     // id lets the runner skip them (contract §3.2: a finished page is never re-sent).
     // Any other case is a **new** run, which keeps the old one in `previous` (§2.3).
     const manifest = await sessionService.manifest(subjectId, sessionId);
+    if (manifest?.runId && request.fresh !== true && !sameSchema(manifest.schemaSnapshot, schema.schema)) {
+      throw appError(E.INVALID, "The schema context changed. Start a fresh analysis.");
+    }
     const sameInputs =
       request.fresh !== true &&
       manifest !== null &&
@@ -424,6 +413,9 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
       scheme: request.schemePageRange,
     });
 
+    const currentSchema = await schemaFor(subjectId);
+    if (!currentSchema.ok || !sameSchema(currentSchema.schema, schema.schema)) throw appError(E.INVALID, "The schema context changed. Start a fresh analysis.");
+
     const runId = sameInputs && manifest?.runId
       ? manifest.runId
       : newRunId(Date.now(), () => Math.random().toString(16).slice(2, 10));
@@ -437,6 +429,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
         sessionId,
         runId,
         questionPages: questionRange.pages,
+        schemaSnapshot: schema.schema,
         schemePages: schemeRange.pages,
         questionSha256,
         schemeSha256,
@@ -508,7 +501,9 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
         const schema = await schemaFor(subjectId);
         checkDeparture();
         if (!schema.ok) throw appError(E.INVALID, "The active schema could not be read");
-        await openForWork(subjectId, sessionId, schema);
+        await openForWork(subjectId, sessionId);
+        const pinned = await sessionService.manifest(subjectId, sessionId);
+        if (!pinned || !sameSchema(pinned.schemaSnapshot, schema.schema)) throw appError(E.INVALID, "The schema context changed. Start a fresh analysis.");
         if ("pageKey" in target) expectedRun = (await sessionService.manifest(subjectId, sessionId))?.runId ?? undefined;
         checkDeparture();
         const shared = { subjectId, sessionId, stopRequested: () => pending.stopped };
@@ -705,9 +700,8 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
   async function openForWork(
     subjectId: string,
     sessionId: string,
-    schema: Awaited<ReturnType<typeof schemaFor>>,
   ): Promise<void> {
-    const taskDeps = await buildDeps(subjectId, sessionId, schema);
+    const taskDeps = await buildDeps(subjectId, sessionId);
     await sessionService.open({
       subjectId,
       sessionId,

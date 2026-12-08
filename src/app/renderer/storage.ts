@@ -17,6 +17,7 @@ export const STORAGE_KEYS = {
   overlayPalette: "yapexam-overlay-palette",
   /** Physical page-map status colors (JSON). */
   pageMapPalette: "yapexam-page-map-palette",
+  sessionHeatmap: "yapexam-session-heatmap",
   /** Viewer margin in px (number as string). */
   viewerMargin: "yapexam-viewer-margin",
   /** Display-only PDF inversion and saturation (JSON). */

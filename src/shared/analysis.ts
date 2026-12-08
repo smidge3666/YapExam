@@ -28,15 +28,6 @@ export type PageApproach = "vision" | "local_blank";
 export type PageStatus = "committed" | "failed";
 
 export type Box = [number, number, number, number];
-export type ScoringRule = "any_k_of_n" | "sum_all" | "alternative_branches" | "banded_rubric" | "unknown";
-/** Omitted scope is legacy; null means inspected but unresolved. */
-export type Criterion = { id: string; text: string; marks: number; scope?: string | null; translation?: string };
-/** A printed cell and its member rows; null is absent, never an inferred share. */
-export type MarkGroup = {
-  id: string; kind: "joint" | "alternatives" | "capped" | "unresolved";
-  marks: number | null; scope: string | null; instruction: string | null;
-  rows: { id: string; text: string; marks: number | null }[];
-};
 export type ValidationDiagnostic = { checkName: string; fieldPath: string; summary: string };
 export type ChildAllocation = { label: string; maxMarks: number | null };
 export type QuestionScope = {
@@ -45,35 +36,54 @@ export type QuestionScope = {
   requirement: "required" | "optional" | "unclear";
   instruction: string | null;
 };
-export type MaximumSource = "scheme" | "question" | "children" | "unknown";
-export type ResolvedMarks = {
+export type MaximumSource = "scheme" | "question" | "children" | "agreement" | "manual" | "unknown";
+export type MaximumResolution = {
+  status: "resolved" | "unknown" | "conflict";
   maximum: number | null;
   source: MaximumSource;
-  children: ChildAllocation[];
-  shared: boolean;
-  review: "scope" | "choice" | null;
-  /** Both totals are retained when the active scheme and question evidence disagree. */
-  questionMaximum?: number;
-  schemeMaximum?: number;
+  questionMaximum: number | null;
+  schemeMaximum: number | null;
+  childrenMaximum: number | null;
+};
+export type ResolvedMarks = MaximumResolution & { children: ChildAllocation[]; shared: boolean };
+export type StitchedRubric = {
+  contractVersion: 3;
+  unitId: string;
+  schemeText: string;
+  fragments: { pageKey: string; pageNumber: number; partIndex: number }[];
+  completeness: "complete" | "incomplete";
+  marks: MaximumResolution;
+};
+export type SchemePageUnit = {
+  unitId: string;
+  isContinuation: boolean;
+  schemeMaxMarks: number | null;
+  schemeText: string;
+};
+export type SchemeVisionPage = {
+  pageKind: "scheme" | "cover_or_blank";
+  sectionHeading: string | null;
+  openUnitAtPageEnd: string | null;
+  units: SchemePageUnit[];
+  parentTotals: { unitId: string; marks: number }[];
+  confidence: number;
 };
 /** Normalized rectangles in PDF page coordinates, ordered by physical page. */
 export type SchemeRegion = { pageNumber: number; box: Box };
-export type SchemeContent = { criteria: Criterion[]; scoringRule: ScoringRule; selectionInstruction: string | null; schemeMaxMarks: number | null };
-export type ManualScheme = { revision: string; regions: SchemeRegion[]; content: SchemeContent };
+export type SchemeContent = { schemeText: string; schemeMaxMarks: number | null };
+export type ManualScheme = { revision: string; regions: SchemeRegion[]; content: SchemeContent; confirmMaximumConflict?: boolean };
 export type SchemeRead = import("./voice.js").AnswerAddress & { pieces: (SchemeRegion & { bytes: ArrayBuffer; pixelWidth: number; pixelHeight: number })[] };
 export type SchemePreview = { previewId: string; content: SchemeContent };
-export type SchemeApply = import("./voice.js").AnswerAddress & { previewId: string; content: SchemeContent };
+export type SchemeApply = import("./voice.js").AnswerAddress & { previewId: string; content: SchemeContent; confirmMaximumConflict?: boolean };
 export type PageUnit = {
   unitId: string;
   isContinuation: boolean;
+  /** Verbatim page-local scheme transcription, present only for scheme units. */
+  schemeText?: string;
   questionText: string | null;
   box: Box | null;
   questionMarks: number | null;
   questionScope?: QuestionScope;
-  /** Scheme-only top-of-page remainder of the adjacent open unit's final criterion; no new marks. */
-  continuedCriterionText?: string;
-  continuedCriterionId?: string;
-  markGroups?: MarkGroup[];
   /** Host-only: a new sibling provisionally identified after a failed page. */
   provisionalFamily?: true;
   /** Printed unscored setup, not an answerable root. */
@@ -81,10 +91,6 @@ export type PageUnit = {
   /** Host-validated printed task collision or successive Roman fragment. */
   identityEvidence?: "new_occurrence" | "roman_fragment" | "roman_collision";
   schemeMaxMarks: number | null;
-  trailingParentTotal: number | null;
-  scoringRule: ScoringRule;
-  selectionInstruction: string | null;
-  criteria: Criterion[];
   figureRefs: string[];
 };
 export type Figure = { id: string; caption: string | null; box: Box; sharedAcrossUnits: boolean };
@@ -96,6 +102,7 @@ export type VisionPage = {
   /** At the printed heading only: number of whole questions offered, not required. */
   sectionQuestionCount?: number;
   openUnitAtPageEnd: string | null;
+  parentTotals?: { unitId: string; marks: number }[];
   figures: Figure[];
   units: PageUnit[];
   confidence: number;
@@ -132,7 +139,7 @@ export type UsageRecord = {
 };
 
 /** A non-blocking page flag (never a retry, never a failure). */
-export type PageFlag = "zero_anchor_scheme" | "low_confidence";
+export type PageFlag = "low_confidence";
 
 export type PageAnalysis = Omit<VisionPage, "confidence"> & {
   readonly confidence: number | null;
@@ -146,6 +153,8 @@ export type PageAnalysis = Omit<VisionPage, "confidence"> & {
   readonly status: PageStatus;
   readonly transcript: string;
   readonly sectionTag: string;
+  readonly schemaId?: string | null;
+  readonly schemaDigest?: string | null;
   readonly prompt: PromptProvenance | null;
   readonly modelId: string | null;
   readonly providerId: string | null;
@@ -254,10 +263,9 @@ export interface AnalysisEstimate {
 
 
 /** Durable grading results projected for the current saved answer revision. */
+export type MarkItem = { id: string; scope: string | null; availableMarks: number; awardedMarks: number; reason: string };
 export type GradeEvidence = {
-  criteria: { id: string; points: number; evidence: string | null; keywords: { id: string; expected: string; span: string | null }[] }[];
-  sectionPolicy: { sectionTag: string; lengthLimit: "none" | "per_scheme" | { maxWords: number } };
-  lengthDeduction: { evidence: string; maxWords: number; marks: number; wordCount: number; applied: number } | null;
+  items: MarkItem[];
   awardedMarks: number;
   finalMarks: number;
   schemeMaxMarks: number | null;
@@ -269,7 +277,7 @@ export type GradeEvidence = {
 export type GradingRoute = { providerId: string | null; model: string | null; thinking: string | null };
 export type StoredGrade = GradeEvidence & { gradingInputDigest: string; route: GradingRoute; committedAt: number };
 export type GradeAttemptState = "admitted" | "dispatched" | "failed" | "uncertain" | "committed";
-export type GradeRow = { unitId: string; revision: number; state: "ungraded" | GradeAttemptState; grade: StoredGrade | null; code: import("./errors.js").GradeCode | null };
+export type GradeRow = { unitId: string; revision: number; state: "ungraded" | GradeAttemptState; grade: StoredGrade | null; code: import("./errors.js").GradeCode | null; reviewReason?: string | null };
 export type GradingState = { running: boolean; rows: GradeRow[] };
 
 /** The only data the agent-log panel may receive. Missing metadata is omitted, not guessed. */

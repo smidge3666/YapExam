@@ -6,7 +6,7 @@ async function exercise(userData, launch, stop, check) {
   await withSpeechPage(userData, launch, async (page, speech, runtimeErrors) => {
     const { evaluate, send, poll, watchTracks, space, openPaper, openAnswer, startHeld,
       focusMic, focusComposer, dispatchKey: dispatch } = pageHelpers(page);
-    const subject = await invoke(evaluate, "subject:create", { name: "Biology (SPM)", settings: { medium: "DLP", schemaId: "spm-science", routing: {} } });
+    const subject = await invoke(evaluate, "subject:create", { name: "Biology (SPM)", settings: { schemaId: "spm-science-en", customModels: [], roleOverrides: {} } });
     const pdfBytes = voiceFixturePdf();
     // Phase 4b: actual built main + sandbox/preload, synthetic PCM and closed loopback socket.
     const address = { subjectId: subject.id, sessionId: "4".repeat(32), runId: "run-smoke", unitId: "1(a)" };
@@ -38,7 +38,7 @@ async function exercise(userData, launch, stop, check) {
         await invoke('analysis:state', address);
         const saved = await invoke('answer:get', address);
         await invoke('analysis:closeHarness', address);
-        return { ack, sent, late, saved, events };
+        return { ack, reviewed, sent, late, saved, events };
       } finally { unsubscribe(); }
     })()`);
     check("built Electron sends header auth, PCM and CloseStream only to loopback",
@@ -46,6 +46,11 @@ async function exercise(userData, launch, stop, check) {
     check("built preload receives final words and reloads exact committed answer after Close",
       voice.events.length === 1 && voice.events[0].isFinal && voice.sent.revision === 1 && voice.saved.answer?.rawTranscript === 'offline spoken sample' &&
       voice.saved.answer?.finalText === 'offline edited sample' && voice.late.error?.code === 'E_ANSWER_STALE');
+    check("spoken review and durable answer use the selected scalar language", voice.reviewed.assessment.language === "en" &&
+      voice.reviewed.assessment.status === "match" && voice.reviewed.formatId === null &&
+      voice.saved.answer.language.policyDigest === voice.reviewed.policyDigest &&
+      voice.saved.answer.language.language === "en" && !("medium" in voice.saved.answer.language) &&
+      !("exemptWords" in voice.saved.answer.language) && !("lengthHint" in voice.reviewed));
     // 4c: real built renderer with Chromium fake devices, real permissions, and only loopback speech.
     const otherAddress = { ...address, sessionId: "5".repeat(32) };
     const other = await seedVoicePaper(userData, otherAddress, pdfBytes, "Offline Second Paper", false);
@@ -78,7 +83,8 @@ async function exercise(userData, launch, stop, check) {
     await poll(`document.querySelector(${JSON.stringify(savedSelector)}) && document.querySelector(".hold-to-talk")?.disabled === false`, "saved panel");
     check("idle composer is a single compact row with direct microphone and hidden Normalize", await evaluate(`(() => {
       const panel = document.querySelector('.answer-panel'), editor = panel.querySelector('textarea');
-      return !panel.querySelector('header,.answer-saved') && editor.placeholder.includes('Question') && panel.getBoundingClientRect().height <= 52 &&
+      const composer = panel.querySelector('.answer-composer');
+      return !panel.querySelector('header,.answer-saved') && editor.placeholder.includes('Question') && composer.getBoundingClientRect().height <= 52 &&
         !panel.querySelector('.answer-more') && panel.querySelector('.hold-to-talk').getBoundingClientRect().width > 0 && panel.querySelector('.answer-normalize').hidden &&
         Math.abs(editor.getBoundingClientRect().bottom - panel.querySelector('.answer-send').getBoundingClientRect().bottom) <= 2;
     })()`));
@@ -115,7 +121,7 @@ async function exercise(userData, launch, stop, check) {
     const voiceLogs = await Promise.all([join(userData, 'logs/main.log'), join(dir, 'agent-log.jsonl')].map(path => readFile(path, 'utf8')));
     check("built-main logs omit answer text and credential", voiceLogs.every(log => !log.includes(canary) && !log.includes('offline spoken sample') && !log.includes('offline edited sample')));
     await watchTracks();
-    for (const [tone, tags] of [["orange", ["ms", "ms", "ms", "ms", "fr"]], ["red", ["fr"]], ["neutral", [null]]]) {
+    for (const [tone, tags] of [["orange", ["en", "en", "en", "en", "fr"]], ["red", ["fr"]], ["neutral", [null]]]) {
       speech.tags = tags;
       await startHeld();
       await sleep(130);
@@ -227,7 +233,7 @@ async function exercise(userData, launch, stop, check) {
     const typed = (await typedStatus()).value?.answer;
     check("Ctrl+Enter and Cmd+Enter show the final revision after reopening; typed evidence is unassessed", typed?.revision === 3 &&
       typed.finalText === "typed revision 3" && typed.rawTranscript === "" && typed.segments.length === 0 &&
-      typed.language.status === "unassessed" && typed.language.basis === "typed_only" && !typed.language.proceeded);
+      typed.language.status === "unassessed" && typed.language.language === "en" && typed.language.basis === "typed_only" && !typed.language.proceeded);
 
     await configureSpeech(evaluate);
     await openPaper("Offline Voice Paper");

@@ -29,7 +29,7 @@ export function bindPaperHandwriting(host: HTMLElement, pages: readonly PageGeom
     const page = Number(wrapper.dataset.page);
     const current = selection();
     if (current.selectedUnitId !== unitId) return undefined;
-    return current.boxes.get(page)?.find((box, i) => box.unitId === unitId && `${box.unitId}@${page}:${i}` === boxId);
+    return current.boxes.get(page)?.find(box => box.unitId === unitId && box.id === boxId);
   };
   const refresh = () => {
     if (active && (!active.gesture.active() || !store.enabled || !currentFragment(active.wrapper, active.boxId, active.unitId)?.box.every((v, i) => v === active?.box[i]))) finish();

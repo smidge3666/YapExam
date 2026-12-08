@@ -122,7 +122,7 @@ export interface IpcContract {
   "practice:voiceStop": { request: P.PracticeVoiceStop; response: V.VoiceStopped };
   "practice:voiceTranscript": { request: P.PracticeVoiceTranscript; response: void };
   "practice:voiceState": { request: P.PracticeVoiceState; response: void };
-  "practice:normalize": { request: { id: string; revision: number; text: string }; response: string };
+  "practice:normalize": { request: { id: string; revision: number; text: string }; response: P.PracticeCard };
 
   // --- sessions (spec §7) -----------------------------------------------
   "session:list": {
@@ -229,6 +229,7 @@ export interface IpcContract {
       readonly stale: boolean;
       readonly staleReasons: readonly string[];
       readonly promptChanged: boolean;
+      readonly schemaContextChanged?: boolean;
     };
   };
   /**
@@ -392,6 +393,7 @@ export interface IpcContract {
   "grading:start": { request: V.AnswerRun; response: GradingState };
   "grading:startUnit": { request: V.AnswerAddress & { expectedAnswerRevision: number }; response: GradingState };
   "grading:retry": { request: V.AnswerAddress; response: GradingState };
+  "grading:clear": { request: V.AnswerAddress & { expectedAnswerRevision: number; expectedGradingInputDigest: string; expectedCommittedAt: number }; response: GradingState };
   "grading:stop": { request: V.AnswerRun; response: void };
   "schemeRepair:read": { request: import("./analysis.js").SchemeRead; response: import("./analysis.js").SchemePreview };
   "schemeRepair:apply": { request: import("./analysis.js").SchemeApply; response: void };
@@ -486,7 +488,7 @@ export const INVOKABLE_CHANNELS = [
   "answer:get", "answer:listAnswered", "answer:review", "answer:normalize", "answer:send",
   "handwriting:recognize", "handwriting:cancel", "handwriting:save",
   "agentLog:read", "agentLog:export",
-  "grading:state", "grading:start", "grading:startUnit", "grading:retry", "grading:stop",
+  "grading:state", "grading:start", "grading:startUnit", "grading:retry", "grading:clear", "grading:stop",
   "schemeRepair:read", "schemeRepair:apply", "schemeRepair:restore",
   "notify:dismiss",
   "renderer:log",

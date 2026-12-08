@@ -174,12 +174,26 @@ export async function privacyIpcChecks(ctx) {
 
 export async function privacyUiCheck(ctx) {
   const { marks, check } = ctx;
-  const rendered = await ctx.evaluate(`(() => {
-    const panel = document.querySelector('.answer-panel');
-    const outside = document.body.cloneNode(true); outside.querySelector('.answer-panel')?.remove();
-    return { inside: panel?.textContent, outside: outside.textContent };
-  })()`);
-  check("saved wording is visible in authorized answer UI only; Debug defaults OFF",
-    rendered.inside?.includes(marks.typed) && !hits(rendered.outside, marks, [...secretNames, ...answerNames]).length &&
-    await ctx.evaluate(`!document.querySelector('.answer-debug') && !document.querySelector('.answer-panel').textContent.includes('keyword')`));
+  const closed = await ctx.evaluate("document.body.textContent");
+  await ctx.poll(`(() => {
+    const button = document.querySelector('.pdf-overlay-saved-control:not([hidden])');
+    if (!button) return false;
+    if (button.getAttribute('aria-expanded') !== 'true') button.click();
+    return document.querySelector('[data-testid=saved-answer-text]')?.textContent === ${JSON.stringify(marks.typed)};
+  })()`, "authorized saved answer popup");
+  try {
+    const rendered = await ctx.evaluate(`(() => {
+      const authorized = document.querySelector('[data-testid=saved-answer-review]');
+      const outside = document.body.cloneNode(true);
+      outside.querySelector('[data-testid=saved-answer-review]')?.remove();
+      return { inside: authorized?.textContent, outside: outside.textContent };
+    })()`);
+    check("saved wording is visible in authorized answer UI only; Debug defaults OFF",
+      rendered.inside?.includes(marks.typed) &&
+      !hits(closed, marks, [...secretNames, ...answerNames]).length &&
+      !hits(rendered.outside, marks, [...secretNames, ...answerNames]).length &&
+      await ctx.evaluate(`!document.querySelector('.answer-debug') && !document.querySelector('.answer-panel').textContent.includes('keyword')`));
+  } finally {
+    await ctx.evaluate(`document.querySelector('.pdf-overlay-saved-control[aria-expanded=true]')?.click()`);
+  }
 }

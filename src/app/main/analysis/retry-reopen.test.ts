@@ -1,4 +1,4 @@
-import { visionPage } from "../test-support/vision-page.js";
+import { visionPage, visionReply } from "../test-support/vision-page.js";
 /**
  * Retry after a reopen, through the service the product actually uses (review round 4, finding 2).
  *
@@ -127,9 +127,8 @@ async function setup(options?: { readonly openedForRead?: boolean; readonly resp
       contexts.push([input.previousOpenUnitId, input.previousSectionHeading]);
       sectionContexts.push(input.previousSectionInstruction);
       calls.push(`${input.slot}:${input.pageNumber}`);
-      return { text: options?.respond ? options.respond(input.slot, input.pageNumber) : failing ? "" : JSON.stringify(visionPage(input.slot, { unitId: `${input.pageNumber}(a)` })) };
+      return { text: options?.respond ? options.respond(input.slot, input.pageNumber) : failing ? "" : visionReply(visionPage(input.slot, { unitId: `${input.pageNumber}(a)` })) };
     }),
-    resolveSectionTag: async () => "A",
     logEvent: () => {},
     sleep: async () => {},
     now: () => 1_700_000_000_000,
@@ -224,7 +223,7 @@ describe("main-owned failed-page batch", () => {
   it("repairs only the current manifest failures in both lanes and preserves the whole-run totals", async () => {
     let repairing = false;
     const f = await setup({ respond: (slot, page) => !repairing && (page === 1 || page === 3) ? "" :
-      JSON.stringify(visionPage(slot === "question" ? "question" : "scheme", { unitId: `${page}(a)` })) });
+      visionReply(visionPage(slot === "question" ? "question" : "scheme", { unitId: `${page}(a)` })) });
     const ids = { subjectId: SUBJECT, sessionId: SESSION, runId: "batch" };
     try {
       await f.openForWork();
@@ -321,7 +320,7 @@ it.each([
 ] as const)("retries $slot physical page $target using only selected adjacent context", async ({ slot, target, selected, range, neighbors }) => {
   let repair = false;
   const f = await setup({ respond: (s, n) => s === slot && n === target && !repair ? "" :
-    JSON.stringify(visionPage(s === "question" ? "question" : "scheme", { unitId: `${n}(a)` })) });
+    visionReply(visionPage(s === "question" ? "question" : "scheme", { unitId: `${n}(a)` })) });
   const prefix = slot === "question" ? "q" : "s";
   const key = (n: number) => `${prefix}:0${n}`;
   try {
@@ -353,7 +352,7 @@ it("keeps the standalone Biology (b) and (c) with question 5", async () => {
   const f = await setup({ respond: (_slot, n) => {
     const unitId = ["5(a)", "1", "(c)"][n - 1]!;
     const questionText = ["5. Diagram 5.1 … (a)", "(b) Diagram 5.2 …", "(c) Diagram 5.3 …"][n - 1]!;
-    return JSON.stringify({ ...visionPage("question", { unitId, questionText }), openUnitAtPageEnd: null });
+    return visionReply({ ...visionPage("question", { unitId, questionText }), openUnitAtPageEnd: null });
   } });
   try {
     await f.openForWork();
@@ -371,10 +370,10 @@ it("keeps the standalone Biology (b) and (c) with question 5", async () => {
 it("settles Stop, resumes only pending pages after reopen, and finalizes a repair in the same run", async () => {
   let repair = false;
   const f = await setup({ respond: (slot, page) => slot === "scheme" && page === 2 && !repair ? "" :
-    JSON.stringify(visionPage(slot === "question" ? slot : "scheme", {
+    visionReply({ ...visionPage(slot === "question" ? slot : "scheme", {
       isContinuation: page === 2,
       ...(slot === "question" && page === 2 ? { questionMarks: null } : {}),
-    })) });
+    }), openUnitAtPageEnd: page === 2 ? null : "1(a)" }) });
   const input = { runId: "gate-3c-lifecycle", questionPages: [2, 1], schemePages: [2, 1], questionRange: "1-2", schemeRange: "1-2" };
   try {
     let stopOnce = true;
@@ -415,7 +414,7 @@ describe("retry after a read-only reopen (review round 4, finding 2)", () => {
   it("retains a removed question after reopen and same-run retry, and resets removals on a new run", async () => {
     let failing = true;
     const f = await setup({respond:(slot,page) => failing && slot === "scheme" && page === 2 ? "" :
-      JSON.stringify(visionPage(slot as "question" | "scheme",{unitId:`${page}(a)`}))});
+      visionReply(visionPage(slot as "question" | "scheme",{unitId:`${page}(a)`}))});
     const address = {subjectId:SUBJECT,sessionId:SESSION,runId:"remove-run",unitId:"1(a)"};
     try {
       await f.openForWork();
@@ -917,7 +916,7 @@ describe("two overlapping retries: exactly one wins, the loser changes nothing (
 });
 
 it("never jumps selection gaps or failed physical predecessors for context", async () => {
-  const f = await setup({ respond:(slot,n) => slot === "scheme" && n === 2 ? "" : JSON.stringify({
+  const f = await setup({ respond:(slot,n) => slot === "scheme" && n === 2 ? "" : visionReply({
     ...visionPage(slot === "question" ? slot : "scheme", { unitId: `${n}(a)` }),
     ...(slot === "question" ? { sectionInstruction: "Answer all questions." } : {}),
   }) });
@@ -937,9 +936,9 @@ it("never jumps selection gaps or failed physical predecessors for context", asy
 it("carries an instruction-only page's section evidence across committed question pages only", async () => {
   const instruction = "Answer all questions.";
   const f = await setup({ respond: (slot, n) => {
-    if (slot === "scheme") return JSON.stringify(visionPage("scheme", { unitId: `${n}(a)` }));
-    if (n === 1) return JSON.stringify({ ...visionPage("question"), pageKind: "cover_or_blank", units: [], openUnitAtPageEnd: null, sectionInstruction: instruction });
-    return JSON.stringify({ ...visionPage("question", { unitId: `${n-1}(a)` }), sectionInstruction: n === 2 ? instruction : null });
+    if (slot === "scheme") return visionReply(visionPage("scheme", { unitId: `${n}(a)` }));
+    if (n === 1) return visionReply({ ...visionPage("question"), pageKind: "cover_or_blank", units: [], openUnitAtPageEnd: null, sectionInstruction: instruction });
+    return visionReply({ ...visionPage("question", { unitId: `${n-1}(a)` }), sectionInstruction: n === 2 ? instruction : null });
   } });
   try {
     await f.openForWork();

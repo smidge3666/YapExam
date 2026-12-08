@@ -7,11 +7,11 @@
  * documents no cross-process storage locking (§4A.7).
  */
 
-import { app, BrowserWindow, protocol, session, shell } from "electron";
+import { app, BrowserWindow, dialog, protocol, session, shell } from "electron";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { mkdir } from "node:fs/promises";
-import { mkdirSync } from "node:fs";
+import { ensureWorkspaceVersion, WORKSPACE_REJECTION_MESSAGE } from "./workspace-version.js";
 
 import { appPaths } from "./paths.js";
 import { attachFileSink, log } from "./logger.js";
@@ -46,6 +46,9 @@ let quitDrained = false;
 const rendererFile = join(here, "..", "renderer", "index.html");
 const devUrl = isDev ? process.env.ELECTRON_RENDERER_URL : undefined;
 const rendererUrl = devUrl ? new URL(devUrl).href : pathToFileURL(rendererFile).href;
+const iconPath = devUrl
+  ? join(here, "..", "..", "src", "app", "renderer", "public", "icon.png")
+  : join(here, "..", "renderer", "icon.png");
 
 // Keep the application identity independent of the profile folder's spelling.
 // The old profile is deliberately not migrated. Tests can select their own
@@ -54,13 +57,22 @@ app.setName("YapExam");
 const profileOverride = app.commandLine.getSwitchValue("user-data-dir");
 const profileDir = profileOverride
   ? resolve(profileOverride)
-  : join(app.getPath("appData"), "yapexam");
-mkdirSync(profileDir, { recursive: true });
-app.setPath("userData", profileDir);
-app.setPath("sessionData", profileDir);
+  : join(app.getPath("appData"), "yapexam-v3");
+let workspaceReady = false;
+try {
+  ensureWorkspaceVersion(profileDir);
+  app.setPath("userData", profileDir);
+  app.setPath("sessionData", profileDir);
+  workspaceReady = true;
+} catch {
+  dialog.showErrorBox("YapExam workspace unavailable", WORKSPACE_REJECTION_MESSAGE);
+  app.exit(1);
+}
 
 // One writer per userData directory (§4A.7).
-if (!app.requestSingleInstanceLock()) {
+if (!workspaceReady) {
+  // No application services, Chromium session, or workspace lock is opened.
+} else if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on("second-instance", () => {
@@ -74,6 +86,7 @@ if (!app.requestSingleInstanceLock()) {
 
 async function start(): Promise<void> {
   await app.whenReady();
+  app.dock?.setIcon(iconPath);
 
   const paths = appPaths(app.getPath("userData"));
   await mkdir(paths.userData, { recursive: true });
@@ -136,6 +149,7 @@ async function createWindow(): Promise<void> {
     minWidth: 940,
     minHeight: 600,
     show: false,
+    icon: iconPath,
     backgroundColor: "#12141a",
     // Frameless: the renderer draws the window chrome (spec §7 v3.7). The
     // native frame is removed on every platform; macOS is the reference design.

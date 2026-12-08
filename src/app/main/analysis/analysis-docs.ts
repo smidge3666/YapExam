@@ -10,7 +10,7 @@ export type PageDoc = PageAnalysis;
 
 export const PageAnalysisDoc = defineDocFamily<PageDoc, string>({
   kind: "spm.analysis.page",
-  version: 1,
+  version: 2,
   scope: "session",
   family: true,
   initial: (seed: string): PageDoc => ({
@@ -154,7 +154,7 @@ export const RunStateDocToken = defineDoc<RunStateDoc>({
 
 export const GradableUnitDoc = defineDocFamily<GradableUnit, string>({
   kind: "spm.analysis.gradableUnit",
-  version: 1,
+  version: 2,
   scope: "session",
   family: true,
   initial: emptyUnit,
@@ -164,6 +164,7 @@ export const GradableUnitDoc = defineDocFamily<GradableUnit, string>({
 /** Which analysis is current, and what it was computed from (contract §2.3). */
 export type ManifestDoc = {
   readonly runId: string | null;
+  readonly schemaSnapshot: { schemaId: string; digest: string; body: string; language: string; source: "bundled" | "user" } | null;
   readonly status: AnalysisStatus;
   readonly questionSha256: string | null;
   readonly schemeSha256: string | null;
@@ -210,6 +211,7 @@ export type ManifestDoc = {
   /** Selected pages that did not commit, so the warning can name the missing evidence. */
   readonly pairingMissingPages: string[];
   readonly parentTotalMarks: Record<string, number>;
+  readonly parentMaximumConflicts: Record<string, { printed: number[]; childrenMaximum: number | null }>;
   /** Owner-excluded units of the current run; absent in pre-removal manifests. */
   readonly removedUnitIds?: string[];
   readonly pageKeys: string[];
@@ -218,10 +220,11 @@ export type ManifestDoc = {
 
 export const AnalysisManifestDoc = defineDoc<ManifestDoc>({
   kind: "spm.analysis.manifest",
-  version: 1,
+  version: 2,
   scope: "session",
   initial: (): ManifestDoc => ({
     runId: null,
+    schemaSnapshot: null,
     status: "not_started",
     questionSha256: null,
     schemeSha256: null,
@@ -233,6 +236,7 @@ export const AnalysisManifestDoc = defineDoc<ManifestDoc>({
     pairingCoverage: "none",
     pairingMissingPages: [],
     parentTotalMarks: {},
+    parentMaximumConflicts: {},
     removedUnitIds: [],
     pageKeys: [],
     previous: [],

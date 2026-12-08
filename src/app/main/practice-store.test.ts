@@ -3,7 +3,7 @@ import { mkdirSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { PracticeSnapshot, PracticeSaveRequest } from "@shared/practice.js";
-import type { StoredGrade } from "@shared/analysis.js";
+import type { ResolvedMarks, StoredGrade } from "@shared/analysis.js";
 import type { Subject } from "@shared/types.js";
 import { emptyUnit } from "@shared/gradable-unit.js";
 import { appPaths, practiceDatabaseFile, subjectDir, subjectFile, type AppPaths } from "./paths.js";
@@ -14,17 +14,19 @@ const subjectId = "a".repeat(32);
 const sessionId = "b".repeat(32);
 const runId = "c".repeat(32);
 const unitId = "3(c)";
-const settings = { medium: "DLP", schemaId: "spm-science", customModels: [], roleOverrides: {} } as const;
+const settings = { schemaId: "spm-science-en", customModels: [], roleOverrides: {} } as const;
 const subject: Subject = { id: subjectId, name: "Biology", createdAt: "", settings, sessionCount: 0 };
 const request: PracticeSaveRequest = { subjectId, sessionId, runId, unitId };
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aYtQAAAAASUVORK5CYII=", "base64");
 const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
 function snapshot(): PracticeSnapshot {
+  const marks: ResolvedMarks = { status: "resolved", maximum: 2, source: "agreement",
+    questionMaximum: 2, schemeMaximum: 2, childrenMaximum: null, children: [], shared: false };
+  const { children: _children, shared: _shared, ...resolution } = marks;
   return {
-    practiceSubjectKey: subjectId, liveSubjectId: subjectId, subjectLabel: "Biology", settings,
+    practiceSubjectKey: subjectId, liveSubjectId: subjectId, subjectLabel: "Biology", settings, schemaDigest: "a".repeat(64), schemaLanguage: "en",
     source: { ...request, questionSha256: "e".repeat(64), schemeSha256: "f".repeat(64), sessionLabel: "Paper", locator: "A/3(c)/q:02/1" },
-    unit: { ...emptyUnit(unitId), runId, questionText: "Explain.", questionMarks: 2, schemeMaxMarks: 2,
-      criteria: [{ id: "c1", text: "Evidence", marks: 2 }], scoringRule: "sum_all" },
+    unit: { ...emptyUnit(unitId), runId, questionText: "Explain.", questionMarks: 2, marks, rubric: { contractVersion: 3, unitId, schemeText: "**Evidence** [2]", completeness: "complete", fragments: [], marks: resolution } },
     stimuli: [{ pageKey: "q:01", text: "Shared stem" }],
     assets: [{ id: "asset-1", pageKey: "q:01", figureId: "fig1", box: [0.1,0.2,0.3,0.4],
       mimeType: "image/png", bytes: png, checksum: sha(png), visualDigest: sha(png) }],
@@ -32,7 +34,7 @@ function snapshot(): PracticeSnapshot {
   };
 }
 function grade(score: number): StoredGrade {
-  return { criteria: [], sectionPolicy: { sectionTag: "A", lengthLimit: "none" }, lengthDeduction: null,
+  return { items: [{ id: "P1", scope: null, availableMarks: 2, awardedMarks: score, reason: "Synthetic evidence" }],
     awardedMarks: score, finalMarks: score, schemeMaxMarks: 2, confidence: { source: "grader_estimate", value: 1 },
     gradingInputDigest: "x", route: { providerId: null, model: null, thinking: null }, committedAt: 1 };
 }
@@ -67,6 +69,20 @@ describe("PracticeStore", () => {
     expect(Buffer.from(store.detail(card.id)!.images[0]!.bytes)).toEqual(png);
     expect(store.detail(card.id)!.stimuli).toEqual(snapshot().stimuli);
   });
+  it("requires an explicit update for changed Markdown and blocks unresolved marks", () => {
+    const card = save();
+    const next = snapshot();
+    next.unit.rubric!.schemeText = "**Revised evidence** [2]";
+    expect(store.save(next, request).kind).toBe("update");
+    expect(store.get(card.id)!.unit.rubric!.schemeText).toBe("**Evidence** [2]");
+    next.unit.marks = { ...next.unit.marks!, status: "conflict", maximum: null };
+    next.unit.rubric!.marks = { ...next.unit.rubric!.marks, status: "conflict", maximum: null };
+    expect(() => store.save(next, request)).toThrow();
+    next.gradingBlock = "Conflicting printed marks";
+    const updated = store.save(next, { ...request, expected: { id: card.id, revision: card.revision } }).card;
+    expect(() => store.beginGrade(updated.id, updated.assessmentRevision, "conflict")).toThrow();
+    expect(review(updated.id, updated.assessmentRevision, "local")).toBeDefined();
+  });
   it("preserves current version on invalid update, resets material changes and rejects stale grades", () => {
     const card = save();
     const assessed = review(card.id, 1, "attempt-1");
@@ -83,6 +99,43 @@ describe("PracticeStore", () => {
     expect(changed).toMatchObject({ revision: 2, assessmentRevision: 2, latest: null, best: null, status: "unpractised", attemptCount: 1 });
     expect(() => review(card.id, 1, "attempt-2")).toThrow();
     expect(() => store.save(next, expected)).toThrow();
+  });
+  it("treats schema identity, raw digest and target language changes as explicit material updates", () => {
+    const card = save();
+    review(card.id, 1, "attempt-1");
+    const expected = { ...request, expected: { id: card.id, revision: card.revision } };
+    for (const changes of [
+      { settings: { ...settings, schemaId: "another-schema" } },
+      { schemaDigest: "b".repeat(64) },
+      { schemaLanguage: "ms" },
+    ]) {
+      expect(store.save({ ...snapshot(), ...changes }, request).kind).toBe("update");
+      expect(store.get(card.id)).toMatchObject({ schemaDigest: card.schemaDigest, schemaLanguage: card.schemaLanguage, latest: { attemptId: "attempt-1" } });
+    }
+    const updated = store.save({ ...snapshot(), schemaDigest: "b".repeat(64), schemaLanguage: "ms" }, expected).card;
+    expect(updated).toMatchObject({ revision: 2, assessmentRevision: 2, schemaDigest: "b".repeat(64), schemaLanguage: "ms", latest: null });
+    expect(updated.originalGrade).toEqual(card.originalGrade);
+    expect(() => store.beginGrade(card.id, 1, "stale")).toThrow();
+  });
+  it("permits local review with no usable schema but refuses AI grading and incomplete identities", () => {
+    expect(() => store.save({ ...snapshot(), schemaDigest: null }, request)).toThrow();
+    expect(() => store.save({ ...snapshot(), schemaLanguage: "EN" }, request)).toThrow();
+    expect(() => store.save({ ...snapshot(), settings: { ...settings, schemaId: null } }, request)).toThrow();
+    const saved = store.save({ ...snapshot(), settings: { ...settings, schemaId: null }, schemaDigest: null, schemaLanguage: null }, request).card;
+    expect(review(saved.id, saved.assessmentRevision, "local").status).toBe("correct");
+    expect(() => store.beginGrade(saved.id, saved.assessmentRevision, "grade")).toThrow();
+  });
+  it("rejects an older Practice database without upgrading its version", async () => {
+    const oldPaths = appPaths(await trackTempDir("practice-legacy-"));
+    const oldStore = new PracticeStore(oldPaths);
+    oldStore.close();
+    const oldDb = new DatabaseSync(practiceDatabaseFile(oldPaths));
+    oldDb.exec("PRAGMA user_version=3");
+    oldDb.close();
+    expect(() => new PracticeStore(oldPaths)).toThrow("fresh workspace");
+    const reopened = new DatabaseSync(practiceDatabaseFile(oldPaths));
+    expect(reopened.prepare("PRAGMA user_version").get()?.user_version).toBe(3);
+    reopened.close();
   });
   it("requires explicit identity reconciliation and keeps different subjects and PDFs distinct", () => {
     const card = save();

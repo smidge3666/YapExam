@@ -12,10 +12,9 @@ export type Assessment = {
   status: "match" | "minor_mix" | "wrong" | "unassessed";
   basis: "spoken_final" | "typed_only";
   policyDigest: string;
-  medium: string;
+  language: string | null;
   totalWords: number;
   taggedWords: number;
-  exemptWords: number;
   foreignWords: number;
   proceeded: boolean;
 };
@@ -46,7 +45,7 @@ export type ReviewAnswer = AnswerAddress & { draftId: string | null; text: strin
 export type ReviewedAnswer = {
   draftId: string;
   assessment: Assessment; policyDigest: string;
-  lengthHint: { wordCount: number; maxWords: number } | null;
+  formatId: string | null;
   reviewId: string;
 };
 export type NormalizeAnswer = DraftAddress & { text: string; requestId: string; reviewId: string };

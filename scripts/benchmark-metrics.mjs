@@ -43,28 +43,17 @@ const scope=v=>v?{parentMaxMarks:mark(v.parentMaxMarks),children:children(v.chil
   conflictingChildren:Array.isArray(v.conflictingChildren)?v.conflictingChildren.map(childLabel).filter(Boolean):null}:null;
 const box=v=>Array.isArray(v)&&v.length===4&&v.every(num)&&v[2]>0&&v[3]>0&&v[0]+v[2]<=1&&v[1]+v[3]<=1?v:null;
 const anchors=text=>typeof text==="string"?{
-  bold:[...text.matchAll(/<b>[^]+?<\/b>/g)].length,
+  bold:[...text.matchAll(/\*\*[^\n]+?\*\*/g)].length,
   underline:[...text.matchAll(/<u>[^]+?<\/u>/g)].length}:null;
-function criterionEvidence(u) {
-  if(!Array.isArray(u.criteria))return {criteria:null,criteriaCount:null,criteriaMarkSum:null,anchorCounts:null};
-  const criteria=u.criteria.map(c=>({id:safeId(c.id),scope:c.scope===undefined?undefined:c.scope==="parent"?c.scope:childLabel(c.scope),
-    marks:mark(c.marks),anchorCounts:anchors(c.text)}));
-  return {criteria,criteriaCount:criteria.length,
-    criteriaMarkSum:criteria.every(c=>num(c.marks))?sum(criteria.map(c=>c.marks)):null,
-    anchorCounts:criteria.every(c=>c.anchorCounts!==null)?{
-      bold:sum(criteria.map(c=>c.anchorCounts.bold)),underline:sum(criteria.map(c=>c.anchorCounts.underline)),
-      criteriaWithAnchors:criteria.filter(c=>c.anchorCounts.bold+c.anchorCounts.underline>0).length}:null};
-}
 function unitEvidence(u, sectionTag) {
-  const groups = (u.markGroups ?? []).map(g => ({id:safeId(g.id),kind:g.kind,marks:mark(g.marks),
-    scope:g.scope==='parent'?'parent':childLabel(g.scope),instructionPresent:!!g.instruction,
-    rows:g.rows.map(r=>({id:safeId(r.id),marks:mark(r.marks),anchorCounts:anchors(r.text)}))}));
-  return {...criterionEvidence(u),markGroups:groups,stimulusOnly:u.stimulusOnly===true,
-    provisionalFamily:u.provisionalFamily===true,identityEvidence:u.identityEvidence??null,sectionTag:safeId(sectionTag),questionScope:scope(u.questionScope),
-    scoringRule:["unknown","sum_all","any_k_of_n","alternative_branches","banded_rubric"].includes(u.scoringRule)?u.scoringRule:null,
-    selectionInstructionPresent:typeof u.selectionInstruction==="string"&&u.selectionInstruction.length>0,
-    trailingParentTotal:mark(u.trailingParentTotal),continuedCriterionTextPresent:typeof u.continuedCriterionText==="string"&&u.continuedCriterionText.trim().length>0,continuedCriterionAnchorCounts:anchors(u.continuedCriterionText),box:box(u.box),hasBox:!!box(u.box),
-    figureRefCount:Array.isArray(u.figureRefs)?u.figureRefs.length:null};
+  const text=u.rubric?.schemeText??u.schemeText;
+  return {schemeTextPresent:typeof text==="string"&&text.trim().length>0,
+    schemeTextBytes:typeof text==="string"?Buffer.byteLength(text):null,
+    anchorCounts:anchors(text),rubricCompleteness:u.rubric?.completeness??null,
+    rubricFragments:u.rubric?.fragments?.map(f=>({pageKey:f.pageKey,pageNumber:f.pageNumber,partIndex:f.partIndex}))??null,
+    stimulusOnly:u.stimulusOnly===true,provisionalFamily:u.provisionalFamily===true,
+    identityEvidence:u.identityEvidence??null,sectionTag:safeId(sectionTag),questionScope:scope(u.questionScope),
+    box:box(u.box),hasBox:!!box(u.box),figureRefCount:Array.isArray(u.figureRefs)?u.figureRefs.length:null};
 }
 function uniqueLatest(rows, key) {
   const latest = new Map();
@@ -271,15 +260,15 @@ export function report(m, manifestPath) {
     return [slot,{elapsedMs:num(terminal)&&terminal>=commonStart?terminal-commonStart:null,
       startAt:commonStart,terminalCommitAt:terminal,source:runStarts.length?"logged_run_start":num(state?.startedAt)?"durable_run_start":"manifest_start"}];
   }));
-  const unitRows=units.map(u=>({unitId:u.unitId,questionMarks:u.questionMarks,schemeMaxMarks:u.schemeMaxMarks,
+  const unitRows=units.map(u=>({unitId:u.unitId,questionMarks:u.marks?.questionMaximum??u.questionMarks??null,schemeMaxMarks:u.marks?.schemeMaximum??u.schemeMaxMarks??null,
     printedUnitId:u.printedUnitId??u.unitId,stimulusSources:(u.stimulusSources??[]).map(f=>({pageKey:f.pageKey,partIndex:f.partIndex})),
     childCollisions:(u.childCollisions??[]).map(c=>({pageKey:c.pageKey,label:childLabel(c.label),partIndex:c.partIndex,childIndex:c.childIndex,maxMarks:mark(c.maxMarks)})),
     driftFlags:u.driftFlags,questionPages:[...new Set((u.fragments??[]).map(f=>f.pageKey))],schemePages:[...new Set(u.schemePages??[])],
     ...unitEvidence(u,u.sectionTag),maximumConflict:u.schemeMaximumConflict??false,
     questionFragments:(u.fragments??[]).map(f=>({pageKey:f.pageKey,box:box(f.box)})),
-    resolvedMarks:u.marks?{maximum:mark(u.marks.maximum),source:safeId(u.marks.source),review:safeId(u.marks.review),
+    resolvedMarks:u.marks?{maximum:mark(u.marks.maximum),source:safeId(u.marks.source),status:safeId(u.marks.status),
       children:children(u.marks.children),shared:typeof u.marks.shared==="boolean"?u.marks.shared:null,
-      questionMaximum:mark(u.marks.questionMaximum),schemeMaximum:mark(u.marks.schemeMaximum)}:null}));
+      questionMaximum:mark(u.marks.questionMaximum),schemeMaximum:mark(u.marks.schemeMaximum),childrenMaximum:mark(u.marks.childrenMaximum)}:null}));
   return {
     source:'durable_and_log',label:m.label??runId,runId,status:manifest?.status??state?.status??null,
     timing:{startedAt:new Date(start).toISOString(),finishedAt:new Date(end).toISOString(),windowMs:end-start,
@@ -294,9 +283,9 @@ export function report(m, manifestPath) {
       attemptsWithoutMeasuredLatency:called.filter(a=>!num(latency(a))).length,slowWarnings:slow.length,slowAttempts:slowByAttempt.size,
       retryLatencyMs:stats(attemptRows.filter(a=>a.loggedRetry).map(a=>a.latencyMs))},
     recoveredMarks:{pageLocalQuestion:sumMarks(committed.filter(p=>p.slot==='question').flatMap(p=>(p.units??[]).map(u=>u.questionMarks))),
-      mergedQuestion:sumMarks(units.map(u=>u.questionMarks))},
+      mergedQuestion:sumMarks(units.map(u=>u.marks?.questionMaximum??u.questionMarks))},
     grading:{outcomes:docs.grade.filter(g=>g.runId===runId).map(g=>({unitId:g.unitId,answerRevision:g.answerRevision,state:g.state,code:g.code,
-      finalMarks:mark(g.grade?.finalMarks),maximum:mark(g.grade?.effectiveMaximum??g.grade?.schemeMaxMarks)})),
+      items:g.grade?.items?.map(i=>({id:safeId(i.id),scope:childLabel(i.scope),availableMarks:mark(i.availableMarks),awardedMarks:mark(i.awardedMarks)}))??null,finalMarks:mark(g.grade?.finalMarks),maximum:mark(g.grade?.effectiveMaximum??g.grade?.schemeMaxMarks)})),
       loggedDispatches:log.rows.filter(r=>r.scope==='grading.dispatch').length,
       logEvents:log.rows.filter(r=>r.scope.startsWith('grading.')).map(r=>({scope:r.scope,imageCount:mark(r.context.imageCount),code:r.context.code??null,status:r.status??null,
         latencyMs:mark(r.context.ms),inputTokens:mark(r.context.usage?.inputTokens),outputTokens:mark(r.context.usage?.outputTokens)}))},
@@ -334,7 +323,7 @@ export function report(m, manifestPath) {
       modelId:p.modelId,thinking:p.requestSettings?.thinking??null,promptHash:p.prompt?.promptHash??null,promptSource:p.prompt?.promptSource??null,
       render:p.renderSettings,latencyMs:p.latencyMs,sectionHeadingPresent:!!p.sectionHeading,sectionInstructionPresent:!!p.sectionInstruction,
       sectionQuestionCount:mark(p.sectionQuestionCount),sectionTag:safeId(p.sectionTag),openUnitAtPageEnd:safeId(p.openUnitAtPageEnd),
-      figureCount:Array.isArray(p.figures)?p.figures.length:null,
+      parentTotals:p.parentTotals??null,figureCount:Array.isArray(p.figures)?p.figures.length:null,
       figures:Array.isArray(p.figures)?p.figures.map(f=>({box:box(f.box),sharedAcrossUnits:typeof f.sharedAcrossUnits==="boolean"?f.sharedAcrossUnits:null})):null,
       units:(p.units??[]).map(u=>({unitId:u.unitId,continuation:u.isContinuation,
         questionMarks:u.questionMarks,schemeMaxMarks:u.schemeMaxMarks,...unitEvidence(u,p.sectionTag)})),

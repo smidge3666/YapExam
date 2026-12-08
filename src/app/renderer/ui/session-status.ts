@@ -98,6 +98,7 @@ export function overlayDriftTooltip({ drift, questionMarks, schemeMaxMarks }: {
 }, s: AppStrings): string | null {
   const messages: Record<DriftFlag, string> = {
     rubric_undercoverage: s["overlay.rubricUndercoverage"],
+    scheme_incomplete: s["overlay.schemeIncomplete"],
     group_unresolved: s["overlay.groupUnresolved"],
     identity_collision: s["overlay.identityCollision"],
     section_uncertain: s["overlay.sectionUncertain"],

@@ -1,13 +1,10 @@
 import type {
   Box,
-  Criterion,
   Figure,
-  MarkGroup,
   ValidationDiagnostic,
   PageUnit,
   PaperSlot,
   QuestionScope,
-  ScoringRule,
   VisionPage,
 } from "@shared/analysis.js";
 
@@ -31,8 +28,6 @@ function located<T>(path: string, raw: unknown, parse: () => T): T {
     const alias: Record<string, string> = {
       "question sibling without parent": "unitId", "question figure placeholders": "questionText",
       "dangling figure reference": "figureRefs", "duplicate figure reference": "figureRefs",
-      "duplicate criterion ID in unit": "criteria", "duplicate group row": "rows",
-      "duplicate mark group ID": "markGroups", "any_k_of_n requires selectionInstruction": "selectionInstruction",
     };
     const field = alias[error.checkName] ?? error.checkName.match(/^question slot: (\w+)$/)?.[1] ?? error.checkName.split(".").at(-1)!;
     const key = (error.checkName.includes(".") || field !== error.checkName) && /^[A-Za-z]+$/.test(field) && raw !== null && typeof raw === "object";
@@ -100,31 +95,6 @@ function questionScope(value: unknown): QuestionScope {
   check(scope.requirement === "required" || scope.requirement === "optional" || scope.requirement === "unclear", "questionScope.requirement");
   return { parentMaxMarks, children, requirement: scope.requirement, instruction: nullable(scope.instruction, "questionScope.instruction") };
 }
-function criterion(value: unknown, absentAllowed: boolean) {
-  const c = object(value, "criterion"),
-    marks = mark(c.marks, "criterion.marks");
-  if (marks === null && !absentAllowed) throw new Invalid("null_mark_value", "criterion.marks");
-  check(c.scope === undefined || isCriterionScope(c.scope), "criterion.scope");
-  const text = string(c.text, "criterion.text");
-  if (c.translation !== undefined) check(typeof c.translation === "string" && c.translation.trim() &&
-    text.endsWith("\n" + c.translation) && text.slice(0, -c.translation.length - 1).trim(), "criterion.translation");
-  return { id: string(c.id, "criterion.id"), text, marks,
-    ...(typeof c.translation === "string" ? { translation: c.translation } : {}),
-    ...(c.scope === undefined ? {} : { scope: c.scope }) };
-}
-function markGroup(value: unknown): MarkGroup {
-  const g = object(value, "markGroup");
-  check(g.kind === "joint" || g.kind === "alternatives" || g.kind === "capped" || g.kind === "unresolved", "markGroup.kind");
-  check(isCriterionScope(g.scope), "markGroup.scope");
-  check(Array.isArray(g.rows) && g.rows.length, "markGroup.rows");
-  const rows = g.rows.map((v, i) => located(`.rows[${i}]`, v, () => {
-    const row = object(v, "row");
-    return { id: string(row.id, "row.id"), text: string(row.text, "row.text"), marks: mark(row.marks, "row.marks") };
-  }));
-  unique(rows.map(r => r.id), "duplicate group row");
-  return { id: string(g.id, "markGroup.id"), kind: g.kind, scope: g.scope,
-    marks: mark(g.marks, "markGroup.marks"), instruction: nullable(g.instruction, "markGroup.instruction"), rows };
-}
 function figure(value: unknown): Figure {
   const f = object(value, "figure");
   check(typeof f.sharedAcrossUnits === "boolean", "figure.sharedAcrossUnits");
@@ -135,67 +105,23 @@ function figure(value: unknown): Figure {
     sharedAcrossUnits: f.sharedAcrossUnits,
   };
 }
-const rules: readonly ScoringRule[] = [
-  "unknown",
-  "sum_all",
-  "any_k_of_n",
-  "alternative_branches",
-  "banded_rubric",
-];
-function unit(value: unknown, slot: PaperSlot, figures: ReadonlyMap<string, Figure>, family: string | null): PageUnit {
+function unit(value: unknown, figures: ReadonlyMap<string, Figure>, family: string | null): PageUnit {
   const u = object(value, "unit");
   check(typeof u.isContinuation === "boolean", "unit.isContinuation");
   check(Array.isArray(u.figureRefs), "unit.figureRefs");
-  check(Array.isArray(u.criteria), "unit.criteria");
+  check(Object.keys(u).every(k => ["unitId", "isContinuation", "figureRefs", "questionText", "questionMarks", "box", "questionScope", "stimulusOnly"].includes(k)), "question unit fields");
   const figureRefs = u.figureRefs.map((ref) => string(ref, "unit.figureRefs[]"));
   unique(figureRefs, "duplicate figure reference");
   check(figureRefs.every((ref) => figures.has(ref)), "dangling figure reference");
-  const rawCriteria = u.criteria.map((c, i) => located(`.criteria[${i}]`, c, () => criterion(c, slot === "scheme")));
-  check(u.markGroups === undefined || slot === "scheme" && Array.isArray(u.markGroups), "unit.markGroups");
-  const markGroups = (u.markGroups ?? []).map((g: unknown, i: number) => located(`.markGroups[${i}]`, g, () => markGroup(g)));
-  unique(markGroups.map(g => g.id), "duplicate mark group ID");
-  check(u.continuedCriterionId === undefined || slot === "scheme" && typeof u.continuedCriterionText === "string", "unit.continuedCriterionId");
-  unique(rawCriteria.map(c => c.id), "duplicate criterion ID in unit");
-  const criteria: Criterion[] = [];
-  for (const row of rawCriteria) {
-    if (row.marks !== null) criteria.push({ ...row, marks: row.marks });
-    else {
-      // Older/shadow prompts can report the absent numeral without a group.
-      // Preserve a standalone unresolved row, never guess its pool or score.
-      markGroups.push({ id: row.id, scope: row.scope ?? null, kind: "unresolved", marks: null, instruction: null,
-        rows: [{ id: row.id, text: row.text, marks: null }] });
-    }
-  }
-  const questionText = nullable(u.questionText, "unit.questionText"),
-    questionMarks = mark(u.questionMarks, "unit.questionMarks"),
-    schemeMaxMarks = mark(u.schemeMaxMarks, "unit.schemeMaxMarks");
-  const trailingParentTotal = mark(u.trailingParentTotal, "unit.trailingParentTotal"),
-    selectionInstruction = nullable(u.selectionInstruction, "unit.selectionInstruction");
-  const scoringRule = u.scoringRule as ScoringRule;
-  check(rules.includes(scoringRule), "unit.scoringRule");
-  if (slot === "question") {
-    check(questionText !== null, "question slot: questionText");
+  const questionText = string(u.questionText, "unit.questionText");
+  const questionMarks = mark(u.questionMarks, "unit.questionMarks");
     // Match only a standalone invitation plus a handle, not references to social
     // media in legitimate exam questions. Retry rather than silently delete text.
     check(!/(?:^|\r?\n)\s*(?:sertai|join|follow|ikuti)\s+telegram\s+@[\w.]+\s*(?=\r?\n|$)/iu.test(questionText), "question promotional footer");
-    check(schemeMaxMarks === null, "question slot: schemeMaxMarks");
-    check(trailingParentTotal === null, "question slot: trailingParentTotal");
-    check(!criteria.length, "question slot: criteria");
-    check(scoringRule === "unknown", "question slot: scoringRule");
-    check(selectionInstruction === null, "question slot: selectionInstruction");
-    check(u.continuedCriterionText === undefined, "question slot: continuedCriterionText");
-    check(orderedFigureIds(questionText, figureRefs, figures), "question figure placeholders");
-  } else {
-    check(questionText === null, "scheme questionText must be null");
-    check(u.box === null, "scheme box must be null");
-    check(questionMarks === null, "scheme questionMarks must be null");
-    check(u.questionScope === undefined, "scheme questionScope must be absent");
-    // A choice is printed evidence, not permission to infer a maximum by adding criteria.
-    if (scoringRule === "any_k_of_n") check(selectionInstruction !== null, "any_k_of_n requires selectionInstruction");
-  }
+  check(orderedFigureIds(questionText, figureRefs, figures), "question figure placeholders");
   let unitId = string(u.unitId, "unit.unitId");
-  check(u.stimulusOnly === undefined || slot === "question" && u.stimulusOnly === true && /^[1-9]\d*$/.test(unitId) && questionMarks === null, "unit.stimulusOnly");
-  if (slot === "question") {
+  check(u.stimulusOnly === undefined || u.stimulusOnly === false || u.stimulusOnly === true && /^[1-9]\d*$/.test(unitId) && questionMarks === null, "unit.stimulusOnly");
+  {
     const printedParent = printedParentId(questionText);
     if (printedParent) {
       // A full printed next-question heading is stronger than a stale inherited
@@ -237,16 +163,9 @@ function unit(value: unknown, slot: PaperSlot, figures: ReadonlyMap<string, Figu
     isContinuation: u.isContinuation,
     questionText,
     questionMarks,
-    schemeMaxMarks,
-    trailingParentTotal,
-    box: slot === "question" ? box(u.box, "unit.box") : null,
-    selectionInstruction,
-    scoringRule,
-    criteria,
+    schemeMaxMarks: null,
+    box: box(u.box, "unit.box"),
     figureRefs,
-    ...(markGroups?.length ? { markGroups } : {}),
-    ...(u.continuedCriterionId === undefined ? {} : { continuedCriterionId: string(u.continuedCriterionId, "unit.continuedCriterionId") }),
-    ...(u.continuedCriterionText == null ? {} : { continuedCriterionText: string(u.continuedCriterionText, "unit.continuedCriterionText") }),
     ...(u.questionScope === undefined ? {} : { questionScope: located(".questionScope", u.questionScope, () => questionScope(u.questionScope)) }),
   };
 }
@@ -282,6 +201,54 @@ function mergeRomanFragments(rows: PageUnit[]): PageUnit[] {
 type PageBoundary = { page: Pick<VisionPage, "units" | "openUnitAtPageEnd">; adjacent: boolean };
 export type PageNeighbours = { before?: PageBoundary; after?: PageBoundary; singleFailedGap?: boolean };
 
+function exactFields(value: Record<string, unknown>, fields: string[], name: string) {
+  check(Object.keys(value).length === fields.length && fields.every(key => Object.hasOwn(value, key)), name);
+}
+
+function schemeMarks(value: unknown, name: string): number {
+  check(typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 1000, name);
+  return value;
+}
+
+function parseScheme(p: Record<string, unknown>, neighbours: PageNeighbours): VisionPage {
+  exactFields(p, ["pageKind", "sectionHeading", "openUnitAtPageEnd", "units", "parentTotals", "confidence"], "scheme page fields");
+  check(p.pageKind === "scheme" || p.pageKind === "cover_or_blank", "pageKind");
+  check(Array.isArray(p.units), "units");
+  check(Array.isArray(p.parentTotals), "parentTotals");
+  check(typeof p.confidence === "number" && Number.isFinite(p.confidence) && p.confidence >= 0 && p.confidence <= 1, "confidence");
+  const units: PageUnit[] = p.units.map((raw, i) => located(`units[${i}]`, raw, () => {
+    const u = object(raw, "unit");
+    exactFields(u, ["unitId", "isContinuation", "schemeMaxMarks", "schemeText"], "scheme unit fields");
+    const unitId = id(u.unitId, "unit.unitId");
+    check(unitId.length <= 128, "unit.unitId");
+    check(typeof u.isContinuation === "boolean", "unit.isContinuation");
+    const schemeText = string(u.schemeText, "unit.schemeText");
+    check(schemeText.length <= 64000 && Buffer.byteLength(schemeText) <= 256000, "unit.schemeText");
+    if (u.isContinuation) {
+      const before = neighbours.before;
+      check(i === 0 && before?.adjacent && before.page.openUnitAtPageEnd === unitId && before.page.units.at(-1)?.unitId === unitId, "scheme continuation identity");
+    }
+    return { unitId, isContinuation: u.isContinuation, schemeText,
+      schemeMaxMarks: u.schemeMaxMarks === null ? null : schemeMarks(u.schemeMaxMarks, "unit.schemeMaxMarks"),
+      questionText: null, questionMarks: null, box: null, figureRefs: [] };
+  }));
+  unique(units.map(u => u.unitId), "duplicate unit ID");
+  const parentTotals = p.parentTotals.map((raw, i) => located(`parentTotals[${i}]`, raw, () => {
+    const t = object(raw, "parent total");
+    exactFields(t, ["unitId", "marks"], "parent total fields");
+    const unitId = id(t.unitId, "parentTotals.unitId");
+    check(/^\d+$/.test(unitId) && unitId.length <= 128, "parentTotals.unitId");
+    return { unitId, marks: schemeMarks(t.marks, "parentTotals.marks") };
+  }));
+  check(p.pageKind === "cover_or_blank" ? !units.length && !parentTotals.length : units.length || parentTotals.length, "pageKind and unit count");
+  const openUnitAtPageEnd = p.openUnitAtPageEnd === null ? null : id(p.openUnitAtPageEnd, "openUnitAtPageEnd");
+  check(openUnitAtPageEnd === null || units.at(-1)?.unitId === openUnitAtPageEnd, "scheme open unit is not last unit");
+  const next = neighbours.after;
+  if (next?.adjacent && next.page.units[0]?.isContinuation) check(openUnitAtPageEnd === next.page.units[0].unitId, "scheme continuation identity");
+  return { pageKind: p.pageKind, sectionHeading: nullable(p.sectionHeading, "sectionHeading"), openUnitAtPageEnd,
+    units, parentTotals, confidence: p.confidence, figures: [] };
+}
+
 function rootOf(unit: PageUnit) { return unit.unitId.split("(")[0]!; }
 
 /** An equal printed ID needs either normal continuation evidence or separately
@@ -314,6 +281,7 @@ export function parseVisionPage(
     if (raw === null) throw new Invalid("empty_model_result", "empty reply");
     const p = object(raw, "page object");
     if (!Object.keys(p).length) throw new Invalid("empty_model_result", "empty reply");
+    if (slot === "scheme") return { ok: true, value: parseScheme(p, neighbours) };
     check(p.pageKind === slot || p.pageKind === "cover_or_blank", "pageKind");
     check(slot === "question" || p.sectionInstruction === undefined, "scheme sectionInstruction must be absent");
     check(Array.isArray(p.figures), "figures");
@@ -334,18 +302,12 @@ export function parseVisionPage(
         family = rootOf(previous);
         provisional = true;
       }
-      const parsed = located(`units[${i}]`, rawUnit, () => unit(rawUnit, slot, figuresById, family));
+      const parsed = located(`units[${i}]`, rawUnit, () => unit(rawUnit, figuresById, family));
       if (provisional && previous && rootOf(parsed) === rootOf(previous)) parsed.provisionalFamily = true;
       else provisional = false;
       family = rootOf(parsed);
       return parsed;
     });
-    for (const [i, part] of units.entries()) {
-      if (part.continuedCriterionText !== undefined) {
-        check(i === 0 && part.isContinuation && before?.adjacent && before.page.openUnitAtPageEnd === part.unitId &&
-          previous?.unitId === part.unitId && (previous.criteria.length > 0 || !!previous.markGroups?.length), "scheme continued criterion without adjacent row");
-      }
-    }
     if (slot === "question") for (const [i, part] of units.entries()) {
       const prior = i ? units[i-1] : before?.adjacent ? previous : undefined;
       const evidence = prior && repeatedTask(prior, part, i > 0);
@@ -408,13 +370,4 @@ export function parseVisionPage(
     if (e instanceof SyntaxError) return { ok: false, code: "malformed_output", checkName: "JSON syntax" };
     throw e;
   }
-}
-export function zeroAnchors(page: VisionPage) {
-  return (
-    page.pageKind === "scheme" &&
-    page.units.some(
-      (u) => u.schemeMaxMarks !== null || u.trailingParentTotal !== null || u.criteria.length || u.markGroups?.length || u.continuedCriterionText,
-    ) &&
-    !page.units.some((u) => [u.continuedCriterionText ?? "", ...u.criteria.map(c => c.text), ...(u.markGroups ?? []).flatMap(g => g.rows.map(r => r.text))].some(text => /<(b|u)>[^]+?<\/\1>/.test(text)))
-  );
 }

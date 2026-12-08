@@ -26,219 +26,90 @@ import type { StoredAnswer } from "@shared/voice.js";
 import { appPaths } from "../paths.js";
 import { trackTempDir } from "../test-support/temp-dirs.js";
 import { parseSchemaText } from "../analysis/schema-parser.js";
-import { editSchemaBody, editSchemaField, inspectSchemaDraft } from "../../renderer/ui/schema-draft.js";
 import { writeSchema } from "../schema-service.js";
 import { createGrader, prepareGrade, validateGrade, type GradeInput } from "./grader.js";
 import { addSink } from "../logger.js";
 import type { RoleRoutingTable } from "@shared/types.js";
 import { callPlanResponses } from "../chatgpt-plan-transport.js";
 
-const schemaText = await readFile(join(process.cwd(), "resources/schemas/spm-science.md"), "utf8");
-const schema = parseSchemaText(schemaText, "spm-science", "bundled");
+const schemaText = await readFile(join(process.cwd(), "resources/schemas/spm-science-en.md"), "utf8");
+const schema = parseSchemaText(schemaText, "spm-science-en", "bundled");
 const unit = (override: Partial<GradableUnit> = {}): GradableUnit => ({
   ...emptyUnit("1(a)"), runId: "run", sectionTag: "B", questionText: "Explain.",
-  scoringRule: "sum_all", schemeMaxMarks: 1,
-  criteria: [{ id: "P1", text: "<b>light energy</b>", marks: 1 }, { id: "P2", text: "<u>chlorophyll</u>", marks: 1 }],
+  marks: {status:"resolved", maximum:1, source:"agreement", children:[], shared:false, questionMaximum:1, schemeMaximum:1, childrenMaximum:null},
+  rubric: {contractVersion:3,unitId:"1(a)",schemeText:"P1: **light energy** [1]\nP2: chlorophyll [1]",fragments:[],completeness:"complete", marks:{status:"resolved", maximum:1, source:"agreement", questionMaximum:1, schemeMaximum:1, childrenMaximum:null}},
   ...override,
 });
 const answer = (finalText = "LIGHT   ENERGY and chlorophyll"): StoredAnswer => ({
   runId: "run", unitId: "1(a)", revision: 1, finalText, answered: true, submissionId: "submission",
   rawTranscript: "PRIVATE_RAW", normalizedText: "PRIVATE_NORMALIZED", segments: [], formatId: null,
-  committedAt: 1, language: { status: "unassessed", basis: "typed_only", policyDigest: "synthetic", medium: "DLP", totalWords: 0, taggedWords: 0, exemptWords: 0, foreignWords: 0, proceeded: false },
+  committedAt: 1, language: { status: "unassessed", basis: "typed_only", policyDigest: "synthetic", language: "en", totalWords: 0, taggedWords: 0, foreignWords: 0, proceeded: false },
 });
-const reply = (p: ReturnType<typeof prepareGrade>, spans: (string | null)[], points: number[] = spans.map(x => x ? 1 : 0)) => ({
-  criteria: p.criteria.map((c, i) => ({
-    id: c.id, points: points[i], evidence: points[i] ? p.text : null,
-    keywords: c.options.flatMap(o => o.anchors).map((a, j) => ({ id: a.id, span: j === 0 ? spans[i] : null })),
-  })),
-  sectionPolicy: p.sectionPolicy, lengthDeduction: p.lengthDeduction?.applied ?? 0,
-  awardedMarks: Math.max(0, points.reduce((a, b) => a + b, 0) - (p.lengthDeduction?.applied ?? 0)),
-  confidence: 0.8,
+const resolved = (maximum = 1, children: {label: string; maxMarks: number | null}[] = []) => ({
+  status: "resolved" as const, maximum, source: "agreement" as const, children, shared: false,
+  questionMaximum: maximum, schemeMaximum: maximum, childrenMaximum: null,
 });
-describe("5a rubric validation", () => {
-  it("uses a printed per-point multiplier but never divides a grouped cap by row count", () => {
-    const g = { id: "pool", kind: "capped" as const, scope: "parent", marks: 2, instruction: "Any 2 × 1",
-      rows: [1,2,3].map(n => ({ id: "P"+n, text: "Point "+n, marks: null })) };
-    const u = unit({ criteria: [], schemeMaxMarks: null, markGroups: [g] });
-    const p = prepareGrade(u, answer(), schema);
-    expect(validateGrade(p, reply(p, [], [1,0,1]))).toMatchObject({ finalMarks: 2, schemeMaxMarks: null });
-    expect(() => validateGrade(p, reply(p, [], [.5,.5,1]))).toThrow(E.GRADE_RESPONSE);
-    expect(() => prepareGrade({ ...u, markGroups: [{ ...g, instruction: "Any 2P" }] }, answer(), schema)).toThrow(E.GRADE_GROUP);
+const flatUnit = (schemeText = "P1: **light energy** [1]", maximum = 1, children: {label: string; maxMarks: number | null}[] = []) => {
+  const marks = resolved(maximum, children);
+  return unit({ marks, rubric: { contractVersion: 3, unitId: "1(a)", schemeText, fragments: [], completeness: "complete", marks } });
+};
+const item = (id: string, awardedMarks = 1, scope: string | null = null, availableMarks = 1) => ({ id, scope, availableMarks, awardedMarks, reason: "Equivalent notation or meaning" });
+const flatReply = (items = [item("P1")], totalAward = items.reduce((n, i) => n + i.awardedMarks, 0)) => ({ status: "graded", items, totalAward, confidence: 0.8 });
+const reply = (_p: ReturnType<typeof prepareGrade>, spans: (string | null)[], points: number[] = spans.map((x,i) => x && i === 0 ? 1 : 0)) => flatReply(points.map((n, i) => item("P" + (i + 1), n)));
+describe("contract 3 flat grading", () => {
+  const p = (u = flatUnit()) => prepareGrade(u, answer("normalized equivalent"), schema);
+  it("accepts equivalent reasoning and candidate points exceeding cap with net awards", () => {
+    expect(validateGrade(p(), flatReply([item("P1"), item("P2", 0)]))).toMatchObject({ finalMarks: 1, awardedMarks: 1, schemeMaxMarks: 1 });
+    expect(validateGrade(p(), flatReply([item("P1", 0)]))).toMatchObject({ finalMarks: 0 });
   });
-  it("enforces independently capped pools, a single alternative and joint credit before final clamping", () => {
-    const group = (id: string, kind: "capped" | "alternatives" | "joint") => ({
-      id, kind, scope: "parent", marks: 2, instruction: kind === "capped" ? "Max 2" : null,
-      rows: [1,2,3].map(n => ({ id: id+n, text: id+" row "+n, marks: kind === "capped" ? 1 : null })),
-    });
-    const p = prepareGrade(unit({ schemeMaxMarks: null, criteria: [],
-      markGroups: [group("low","capped"), group("high","capped"), group("method","alternatives"), group("pair","joint")] }), answer(), schema);
-    const grade = (points: number[]) => validateGrade(p, reply(p, [], points));
-    expect(grade([1,1,0, 1,1,0, 0,2,0, 2])).toMatchObject({ finalMarks: 8, schemeMaxMarks: null });
-    for (const invalid of [[1,1,1,0,0,0,0,0,0,0], [0,0,0,0,0,0,1,1,0,0], [0,0,0,0,0,0,0,0,0,1]])
-      expect(() => grade(invalid)).toThrow(E.GRADE_RESPONSE);
-  });
-  it("enforces a count-only pool without inventing a maximum or counting unrelated rows", () => {
-    const g = { id: "range", scope: "parent", kind: "capped" as const, marks: null,
-      instruction: "Mana-mana dua daripada F3 – F5", rows: [3,4,5].map(n => ({ id: "F"+n, text: "Row "+n, marks: 1 })) };
-    const u = unit({ criteria: [{ id: "P", text: "Other", marks: 1 }], schemeMaxMarks: null, markGroups: [g] });
-    const p = prepareGrade(u, answer(), schema);
-    expect(validateGrade(p, reply(p, [], [1,1,0,1]))).toMatchObject({ finalMarks: 3, schemeMaxMarks: null });
-    expect(() => validateGrade(p, reply(p, [], [0,1,1,1]))).toThrow(E.GRADE_RESPONSE);
-    for (const instruction of ["Any two of F2-F4", "Any two of G3-F5", "Any two of F3-F5 unless ...", null])
-      expect(() => prepareGrade({ ...u, markGroups: [{ ...g, instruction }] }, answer(), schema)).toThrow(E.GRADE_GROUP);
-  });
-  it("admits an equivalent unit/group any-one instruction without stacking alternatives", () => {
-    const instruction = "(mana-mana satu)\n(any one)";
-    const g = { id: "choice", scope: "parent", marks: 1, kind: "alternatives" as const, instruction,
-      rows: ["x", "y"].map(id => ({ id, text: id, marks: null })) };
-    const u = unit({ scoringRule: "any_k_of_n", selectionInstruction: instruction, criteria: [], markGroups: [g] });
-    const p = prepareGrade(u, answer("x and y"), schema);
-    expect(validateGrade(p, reply(p, [], [1,0])).finalMarks).toBe(1);
-    expect(() => validateGrade(p, reply(p, [], [1,1]))).toThrow(E.GRADE_RESPONSE);
-    for (const invalid of [{ ...u, selectionInstruction: "(any one)\nany two" }, { ...u, criteria: unit().criteria }])
-      expect(() => prepareGrade(invalid, answer(), schema)).toThrow(E.GRADE_GROUP);
-  });
-  it("accepts a printed translation once without mistaking it for a hit on another language's anchor", () => {
-    const translation = "Hotter (or higher temperature)";
-    const row = { id: "x", marks: 1, text: "<b>Lebih panas</b>\n" + translation, translation };
-    const p = prepareGrade(unit({ criteria: [row] }), answer("Higher temperature."), schema);
-    expect(validateGrade(p, reply(p, [null], [1])).finalMarks).toBe(1);
-    expect(() => validateGrade(p, reply(p, ["Higher temperature"], [1]))).toThrow(E.GRADE_RESPONSE);
-    const legacy = prepareGrade(unit({ criteria: [{ ...row, translation: undefined }] }), answer("Higher temperature."), schema);
-    expect(() => validateGrade(legacy, reply(legacy, [null], [1]))).toThrow(E.GRADE_RESPONSE);
-    expect(() => prepareGrade(unit({ criteria: [{ ...row, translation: "Warm" }] }), answer(), schema)).toThrow(E.GRADE_RUBRIC);
-  });
-  it("preserves uncapped and nullable printed awards, using final text only", () => {
-    for (const cap of [1, null]) {
-      const p = prepareGrade(unit({ schemeMaxMarks: cap }), answer(), schema);
-      expect(validateGrade(p, reply(p, ["LIGHT   ENERGY", "chlorophyll"]))).toMatchObject({
-        awardedMarks: 2, finalMarks: cap ?? 2, schemeMaxMarks: cap, confidence: { source: "grader_estimate", value: 0.8 },
-      });
+  it("ports the Johor Q2(d) retained literal, equivalent-math and final-only probes", () => {
+    // Source-backed minimal witness, not a complete transcription of the printed row.
+    // Historical diagnostic: tmp/schema-qa/closure/retained-validator.ts.
+    const u = flatUnit("M1: 72 / 24 = 3 [1]\nM2: 80 × (1/2)³ = **10 g** [1]\nM2 = 0 if M1 = 0", 2);
+    for (const text of ["72/24 = 3; 10 g", "72/24 = 3; 80×(1/2)^3 = 10 g"]) {
+      const prepared = prepareGrade(u, answer(text), schema);
+      expect(validateGrade(prepared, flatReply([item("M1"), item("M2")])).finalMarks).toBe(2);
     }
+    const finalOnly = prepareGrade(u, answer("10 g"), schema);
+    expect(validateGrade(finalOnly, flatReply([item("M1",0),item("M2",0)])).finalMarks).toBe(0);
+    expect(() => validateGrade(finalOnly, flatReply([item("M1",0),item("M2",1)]))).toThrow(E.GRADE_RESPONSE);
   });
-  it("rejects semantic substitutes, invented spans, substrings and missing mandatory anchors", () => {
-    const p = prepareGrade(unit(), answer("illumination and chlorophyllous"), schema);
-    for (const spans of [["illumination", null], ["light energy", null], [null, "chlorophyll"]])
-      expect(() => validateGrade(p, reply(p, spans))).toThrow(E.GRADE_RESPONSE);
-    expect(() => validateGrade(p, reply(p, [null, null], [1, 0]))).toThrow(E.GRADE_RESPONSE);
-    expect(validateGrade(p, reply(p, [null, null])).finalMarks).toBe(0);
+  it("accepts Any 2 of 4 net awards and rejects both overcap representations", () => {
+    const prepared = p(flatUnit("P1 [1]\nP2 [1]\nP3 [1]\nP4 [1]\nAny 2 [Max 2]",2));
+    const valid = [item("P1"),item("P2"),{...item("P3",0),reason:"Correct; cap reached"},{...item("P4",0),reason:"Correct; cap reached"}];
+    expect(validateGrade(prepared,flatReply(valid)).finalMarks).toBe(2);
+    const all = [item("P1"),item("P2"),item("P3"),item("P4")];
+    for (const total of [2,4]) expect(() => validateGrade(prepared,flatReply(all,total))).toThrow(E.GRADE_RESPONSE);
   });
-  it("allows explicit alternatives but does not award an unlisted synonym", () => {
-    const p = prepareGrade(unit({ criteria: [{ id: "P", text: "<b>light</b> or <u>radiation</u>", marks: 1 }] }), answer("radiation"), schema);
-    const r = reply(p, [null], [1]);
-    r.criteria[0]!.keywords[1]!.span = "radiation";
-    expect(validateGrade(p, r).finalMarks).toBe(1);
-    r.criteria[0]!.keywords[1]!.span = null;
-    expect(() => validateGrade(p, r)).toThrow(E.GRADE_RESPONSE);
+  it("accepts a mocked anchorless polymer answer and unknown answer, but refuses blank input", () => {
+    const u = flatUnit("P1: Recycle / Reuse plastic [1]\nP2: Reduce waste or new polymer production [1]",2);
+    expect(validateGrade(prepareGrade(u,answer("Reuse the plastic so less waste goes to landfill."),schema),flatReply([item("P1"),item("P2")])).finalMarks).toBe(2);
+    expect(validateGrade(prepareGrade(u,answer("I do not know."),schema),flatReply([item("P1",0),item("P2",0)])).finalMarks).toBe(0);
+    expect(() => prepareGrade(u,answer("   "),schema)).toThrow(E.GRADE_STALE);
   });
-  it("enforces exact mode from schema and rejects invalid grading policy", () => {
-    const exact = parseSchemaText(schemaText.replace("required_near_exact", "required_exact"), "spm-science", "user");
-    const p = prepareGrade(unit(), answer(), exact);
-    expect(() => validateGrade(p, reply(p, ["LIGHT   ENERGY", "chlorophyll"]))).toThrow(E.GRADE_RESPONSE);
-    expect(() => parseSchemaText(schemaText.replace("no_mark", "guess"), "spm-science", "user")).toThrow();
+  it("rejects invalid arithmetic, cap, duplicate IDs, fractional marks and extra keys", () => {
+    for (const r of [flatReply([item("P1"), item("P2")]), flatReply([item("P1")], 0), flatReply([item("P1", 2)]), flatReply([item("P1", .5)]), flatReply([item("P1"), item("P1", 0)]), {...flatReply(), confidence: NaN}, {...flatReply(), deduction: 0}])
+      expect(() => validateGrade(p(), r)).toThrow(E.GRADE_RESPONSE);
   });
-  it("rejects missing, duplicate, unknown and ambiguous rubric evidence before dispatch", () => {
-    for (const u of [unit({ criteria: [] }), unit({ scoringRule: "unknown" }), unit({ scoringRule: "alternative_branches" }),
-      unit({ scoringRule: "any_k_of_n", selectionInstruction: "some points" }), unit({ criteria: [...unit().criteria, unit().criteria[0]!] })])
-      expect(() => prepareGrade(u, answer(), schema)).toThrow(E.GRADE_RUBRIC);
-    expect(() => prepareGrade(unit(), { ...answer(), runId: "other" }, schema)).toThrow(E.GRADE_STALE);
+  it("enforces independently known child caps and rejects unknown or empty scope", () => {
+    const scoped = p(flatUnit("P1; P2", 3, [{label: "(i)", maxMarks: 1}, {label: "(ii)", maxMarks: 2}]));
+    expect(validateGrade(scoped, flatReply([item("P1", 1, "(i)"), item("P2", 1, "(ii)")])).childSubtotals).toEqual([{label:"(i)",marks:1},{label:"(ii)",marks:1}]);
+    for (const items of [[item("P1", 1, "")], [item("P1", 1, "(iii)")], [item("P1", 2, "(i)", 2)], [item("P1", 1, null)]]) expect(() => validateGrade(scoped, flatReply(items))).toThrow(E.GRADE_RESPONSE);
   });
-  it("does not exceed a printed selection count or combine branches/bands", () => {
-    const p = prepareGrade(unit({ scoringRule: "any_k_of_n", selectionInstruction: "Any one" }), answer(), schema);
-    expect(() => validateGrade(p, reply(p, ["LIGHT   ENERGY", "chlorophyll"]))).toThrow(E.GRADE_RESPONSE);
-    expect(validateGrade(p, reply(p, ["LIGHT   ENERGY", null])).finalMarks).toBe(1);
-    for (const [rule, prefix] of [["alternative_branches", "Method"], ["banded_rubric", "Band"]] as const) {
-      const q = prepareGrade(unit({ scoringRule: rule, criteria: unit().criteria.map((c, i) => ({ ...c, text: prefix + " " + (i + 1) + ": " + c.text })) }), answer(), schema);
-      expect(() => validateGrade(q, reply(q, ["LIGHT   ENERGY", "chlorophyll"]))).toThrow(E.GRADE_RESPONSE);
-      expect(validateGrade(q, reply(q, ["LIGHT   ENERGY", null])).finalMarks).toBe(1);
-    }
+  it("checks only clean literal mark dependencies", () => {
+    const source = "M1: working [1]\nM2: result [1]\nM2 = 0 if M1 = 0";
+    const dep = p(flatUnit(source, 2));
+    for (const [m1,m2] of [[0,0],[1,0],[1,1]]) expect(validateGrade(dep, flatReply([item("M1",m1),item("M2",m2)])).finalMarks).toBe(m1!+m2!);
+    expect(() => validateGrade(dep, flatReply([item("M1",0),item("M2")]))).toThrow(E.GRADE_RESPONSE);
+    expect(validateGrade(p(flatUnit(source + "\nM2: another method", 2)), flatReply([item("M1",0),item("M2")])).finalMarks).toBe(1);
+    expect(validateGrade(dep, flatReply([item("Method 1 M2")])).finalMarks).toBe(1);
   });
-  it("limits only the numbered family in a bilingual selection, not the separate part (i)", () => {
-    const criteria = ["i", "F1", "F2", "F3", "F4"].map(id => ({ id, marks: 1, text: "Criterion " + id }));
-    const scoped = (selectionInstruction: string, rows = criteria) => prepareGrade(unit({
-      criteria: rows, schemeMaxMarks: null, scoringRule: "any_k_of_n", selectionInstruction,
-    }), answer(), schema);
-    const p = scoped("Mana-mana 3F\nAny 3F");
-    expect(validateGrade(p, reply(p, [], [1, 1, 1, 1, 0]))).toMatchObject({ finalMarks: 4, schemeMaxMarks: null });
-    expect(() => validateGrade(p, reply(p, [], [0, 1, 1, 1, 1]))).toThrow(E.GRADE_RESPONSE);
-    for (const instruction of ["Any 3P", "Any 5F", "Any 3F\nMana-mana 2F", "Any 3F\nAny 3P", "Any 3F\nother condition"])
-      expect(() => scoped(instruction)).toThrow(E.GRADE_RUBRIC);
-    expect(() => scoped("Any 3F", [...criteria, { id: "F1a", marks: 1, text: "Unresolved row" }])).toThrow(E.GRADE_RUBRIC);
-  });
-  it("caps a complete 1+3 child breakdown and validates the continued labelled selection before capping", () => {
-    const criteria = ["i", "P1", "P2", "P3", "P4"].map((id, i) => ({ id, marks: 1, text: "Criterion " + id, scope: i === 0 ? "(i)" : "(ii)" }));
-    const p = prepareGrade(unit({ criteria, schemeMaxMarks: null, scoringRule: "any_k_of_n", selectionInstruction: "Mana-mana 3P\nAny 3P",
-      marks: { maximum: 4, source: "children", children: [{ label: "(i)", maxMarks: 1 }, { label: "(ii)", maxMarks: 3 }], shared: false, review: null } }), answer(), schema);
-    for (const [points, finalMarks] of [[[1, 0, 0, 0, 0], 1], [[0, 1, 1, 0, 1], 3], [[1, 1, 1, 0, 1], 4]] as const) {
-      expect(validateGrade(p, reply(p, [], [...points]))).toMatchObject({ finalMarks, effectiveMaximum: 4, maximumSource: "children", schemeMaxMarks: null,
-        childSubtotals: [{ label: "(i)", marks: points[0] }, { label: "(ii)", marks: points.slice(1).reduce<number>((a,b)=>a+b,0) }] });
-    }
-    expect(() => validateGrade(p, reply(p, [], [0, 1, 1, 1, 1]))).toThrow(E.GRADE_RESPONSE);
-    expect(() => prepareGrade({ ...p.unit, criteria: criteria.map(c => c.id === "P4" ? { ...c, scope: "(i)" } : c) }, answer(), schema)).toThrow(E.GRADE_SCOPE);
-    expect(() => prepareGrade({ ...p.unit, selectionInstruction: "Any 3" }, answer(), schema)).toThrow(E.GRADE_SCOPE);
-    expect(() => prepareGrade({ ...p.unit, scoringRule: "alternative_branches", selectionInstruction: null,
-      criteria: criteria.map((c, i) => ({ ...c, text: `Method ${i + 1}: ${c.text}` })) }, answer(), schema)).toThrow(E.GRADE_SCOPE);
-  });
-  it("caps children independently, counts parent points once, then deducts once and clamps the parent", () => {
-    const criteria = ["(i)", "(i)", "(ii)", "parent"].map((scope, i) => ({ id: String(i), marks: 1, text: "Row " + i, scope }));
-    const p = prepareGrade(unit({ criteria, schemeMaxMarks: 2, sectionTag: "A", selectionInstruction: "Maximum 2 words; deduct 1 mark",
-      marks: { maximum: 2, source: "scheme", children: [{ label: "(i)", maxMarks: 1 }, { label: "(ii)", maxMarks: 3 }], shared: false, review: null } }), answer(), schema);
-    expect(validateGrade(p, reply(p, [], [1, 1, 1, 1]))).toMatchObject({ awardedMarks: 3, finalMarks: 2, effectiveMaximum: 2, maximumSource: "scheme", childSubtotals: [{ label: "(i)", marks: 1 }, { label: "(ii)", marks: 1 }] });
-    expect(validateGrade(p, reply(p, [], [1, 1, 0, 0])).finalMarks).toBe(0);
-    const zero = prepareGrade({ ...p.unit, marks: { ...p.unit.marks!, maximum: 0, source: "question" } }, answer(), schema);
-    expect(validateGrade(zero, reply(zero, [], [1, 1, 1, 1])).finalMarks).toBe(0);
-  });
-  it("preserves unknown totals, zero allocations and legacy evidence shape; rejects review before grading", () => {
-    const legacy = prepareGrade(unit({ schemeMaxMarks: null }), answer(), schema);
-    expect(validateGrade(legacy, reply(legacy, ["LIGHT   ENERGY", "chlorophyll"]))).not.toHaveProperty("effectiveMaximum");
-    const scoped = unit({ schemeMaxMarks: null, criteria: unit().criteria.map((c, i) => ({ ...c, scope: i === 0 ? "(i)" : "(ii)" })),
-      marks: { maximum: null, source: "unknown", children: [{ label: "(i)", maxMarks: 0 }, { label: "(ii)", maxMarks: null }], shared: false, review: null } });
-    const p = prepareGrade(scoped, answer(), schema);
-    expect(validateGrade(p, reply(p, ["LIGHT   ENERGY", "chlorophyll"]))).toMatchObject({ awardedMarks: 2, finalMarks: 1, effectiveMaximum: null, maximumSource: "unknown", childSubtotals: [{ label: "(i)", marks: 0 }, { label: "(ii)", marks: 1 }] });
-    for (const [review, code] of [["scope", E.GRADE_SCOPE], ["choice", E.GRADE_CHOICE]] as const)
-      expect(() => prepareGrade({ ...scoped, marks: { ...scoped.marks!, review } }, answer(), schema)).toThrow(code);
-    expect(() => prepareGrade({ ...scoped, criteria: unit().criteria }, answer(), schema)).toThrow(E.GRADE_SCOPE);
-    const unallocated = prepareGrade({ ...scoped, criteria: unit().criteria, marks: { ...scoped.marks!, children: [{ label: "(i)", maxMarks: null }, { label: "(ii)", maxMarks: null }] } }, answer(), schema);
-    expect(validateGrade(unallocated, reply(unallocated, ["LIGHT   ENERGY", "chlorophyll"]))).toMatchObject({ finalMarks: 2, effectiveMaximum: null, childSubtotals: [] });
-  });
-  it("requires printed limit and deduction AND schema permission", () => {
-    const instruction = "Maximum 2 words; deduct 1 mark";
-    const p = prepareGrade(unit({ sectionTag: "A", selectionInstruction: instruction }), answer(), schema);
-    expect(validateGrade(p, reply(p, ["LIGHT   ENERGY", "chlorophyll"]))).toMatchObject({ awardedMarks: 1, lengthDeduction: { applied: 1 } });
-    for (const u of [unit({ sectionTag: "A" }), unit({ sectionTag: "B", selectionInstruction: instruction })]) {
-      const q = prepareGrade(u, answer(), schema);
-      const r = reply(q, ["LIGHT   ENERGY", "chlorophyll"]);
-      expect(validateGrade(q, r).lengthDeduction).toBeNull();
-      expect(() => validateGrade(q, { ...r, lengthDeduction: 1, awardedMarks: 1 })).toThrow(E.GRADE_RESPONSE);
-    }
-  });
-  it("rejects invalid points, totals, confidence, policy and extra keys", () => {
-    const p = prepareGrade(unit(), answer(), schema);
-    const good = reply(p, ["LIGHT   ENERGY", "chlorophyll"]);
-    for (const r of [{ ...good, awardedMarks: 3 }, { ...good, confidence: 1.1 }, { ...good, confidence: NaN },
-      { ...good, sectionPolicy: { ...good.sectionPolicy, lengthLimit: "per_scheme" } }, { ...good, probabilities: [] },
-      ...[-1, Infinity, 2].map(points => ({ ...good, criteria: [{ ...good.criteria[0], points }, good.criteria[1]] }))])
-      expect(() => validateGrade(p, r)).toThrow(E.GRADE_RESPONSE);
-  });
-  it("distinguishes strict response checks without leaking rejected text or changing the public code", () => {
-    const p = prepareGrade(unit(), answer(), schema);
-    const good = reply(p, ["LIGHT   ENERGY", "chlorophyll"]);
-    const invalid = [
-      ["response_shape", { ...good, PRIVATE_REJECTED_KEY: "PRIVATE_REJECTED_VALUE" }],
-      ["criterion_evidence", { ...good, criteria: [{ ...good.criteria[0], evidence: "PRIVATE_REJECTED_VALUE" }, good.criteria[1]] }],
-      ["keyword_count", { ...good, criteria: [{ ...good.criteria[0], keywords: [] }, good.criteria[1]] }],
-      ["keyword_span", { ...good, criteria: [{ ...good.criteria[0], keywords: [{ id: "1", span: "LIGHT   ENERG" }] }, good.criteria[1]] }],
-      ["keyword_match", { ...good, criteria: [{ ...good.criteria[0], keywords: [{ id: "1", span: "chlorophyll" }] }, good.criteria[1]] }],
-      ["criterion_option", { ...good, criteria: [{ ...good.criteria[0], evidence: "chlorophyll" }, good.criteria[1]] }],
-      ["awarded_marks", { ...good, awardedMarks: 1 }],
-    ] as const;
-    for (const [validationCheck, value] of invalid) {
-      let caught: unknown;
-      try { validateGrade(p, value); } catch (error) { caught = error; }
-      expect(caught).toMatchObject({ code: E.GRADE_RESPONSE, message: E.GRADE_RESPONSE, validationCheck });
-      expect(JSON.stringify(caught)).not.toContain("PRIVATE_REJECTED");
-    }
-    expect(validateGrade(p, good).finalMarks).toBe(1);
+  it("blocks incomplete and unresolved schemes and handles explicit review", () => {
+    const u = flatUnit();
+    expect(() => p({...u, rubric: {...u.rubric!, completeness: "incomplete"}})).toThrow(E.GRADE_RUBRIC);
+    expect(() => p({...u, marks: {...u.marks!, status: "conflict", maximum: null}})).toThrow(E.GRADE_MAXIMUM);
+    expect(() => validateGrade(p(), {status:"needs_review",reason:"Source unreadable"})).toThrow(E.GRADE_REVIEW);
+    expect(() => validateGrade(p(), {status:"needs_review",reason:""})).toThrow(E.GRADE_RESPONSE);
   });
 });
 
@@ -278,7 +149,7 @@ async function setup() {
     if (!String(input instanceof Request ? input.url : input).startsWith(url + "/")) throw new Error("external fetch forbidden");
     return fetch(input, init);
   } });
-  const input: GradeInput = { subjectId: "subject", unit: unit(), answer: answer(), schemaId: "spm-science" };
+  const input: GradeInput = { subjectId: "subject", unit: unit(), answer: answer(), schemaId: "spm-science-en" };
   const report = vi.fn();
   return { paths, requests, input, report, call, url, resourcesDir, invoke: (i = input) => call(i, new AbortController().signal, report),
     setRaw: (s: string) => { raw = s; }, setFinish: (s: string) => { finish = s; },
@@ -290,7 +161,10 @@ describe("ChatGPT plan grading through Responses", () => {
     const routing: RoleRoutingTable = { grader: { model: { providerId: "plan", modelId: "listed" }, thinking: { kind: "preset", level: "low" }, temperature: null, maxOutputTokens: null } };
     let raw = JSON.stringify(reply(prepareGrade(unit(), answer(), schema), ["LIGHT   ENERGY", "chlorophyll"]));
     let complete = true;
-    const send = vi.fn(async () => {
+    const send = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      expect(body.input[0].content[0].text).toContain("<exam_schema_context>");
+      expect(body.instructions).not.toContain(schema.body);
       const delta = `data: ${JSON.stringify({ type: "response.output_text.delta", delta: raw })}\n\n`;
       const end = `data: ${JSON.stringify({ type: "response.completed", response: { status: "completed" } })}\n\n`;
       return new Response(delta + (complete ? end : ""), { headers: { "content-type": "text/event-stream" } });
@@ -300,7 +174,7 @@ describe("ChatGPT plan grading through Responses", () => {
       subject: async () => ({ roleOverrides: {} }), provider: () => ({ id: "plan", kind: "chatgpt-plan", connectionState: "connected", thinkingLevelMap: {},
         models: [{ id: "listed", contextLength: null, inputModalities: [] }] }), credential,
       dispatchPlan: async (_id, input, beforeSend) => { await beforeSend?.(); return callPlanResponses({ ...input, accessToken: "synthetic-token", fetch: send }); } });
-    const input: GradeInput = { subjectId: "subject", unit: unit(), answer: answer(), schemaId: "spm-science" };
+    const input: GradeInput = { subjectId: "subject", unit: unit(), answer: answer(), schemaId: "spm-science-en" };
     const invoke = (i = input) => call(i, new AbortController().signal, vi.fn());
     expect((await invoke()).finalMarks).toBe(1);
     complete = false;
@@ -325,22 +199,17 @@ describe("ChatGPT plan grading through Responses", () => {
 });
 
 describe("5a single call on a loopback provider", () => {
-  it("changes grade identity for scoped caps and row membership and dispatches nothing for review", async () => {
+  it("changes grade identity for child allocations and scheme text; blocks unresolved maxima before dispatch", async () => {
     const f = await setup();
-    const legacy = await f.invoke();
-    const scoped = unit({ criteria: unit().criteria.map(c => ({ ...c, scope: "(i)" })),
-      marks: { maximum: 1, source: "scheme", children: [{ label: "(i)", maxMarks: 1 }], shared: false, review: null } });
-    const input = { ...f.input, unit: scoped };
+    const original = await f.invoke();
+    const scoped = flatUnit("P1: explanation", 1, [{label:"(i)",maxMarks:1}]);
+    const input = {...f.input,unit:scoped};
+    f.setRaw(JSON.stringify(flatReply([item("P1",1,"(i)")])));
     const first = await f.invoke(input);
-    const second = await f.invoke({ ...input, unit: { ...scoped, marks: { ...scoped.marks!, children: [{ label: "(i)", maxMarks: 0 }] } } });
-    const third = await f.invoke({ ...input, unit: { ...scoped, criteria: scoped.criteria.map((c, i) => ({ ...c, scope: i === 0 ? "(i)" : "parent" })) } });
-    expect(new Set([legacy.gradingInputDigest, first.gradingInputDigest, second.gradingInputDigest, third.gradingInputDigest]).size).toBe(4);
-    expect([first.finalMarks, second.finalMarks, third.finalMarks]).toEqual([1, 0, 1]);
-    for (const [review, code] of [["scope", E.GRADE_SCOPE], ["choice", E.GRADE_CHOICE]] as const)
-      await expect(f.invoke({ ...input, unit: { ...scoped, marks: { ...scoped.marks!, review } } })).rejects.toMatchObject({ code });
-    expect(f.requests).toHaveLength(4);
-    expect(legacy).not.toHaveProperty("effectiveMaximum");
-    expect(await f.invoke()).toMatchObject({ gradingInputDigest: legacy.gradingInputDigest });
+    const changed = await f.invoke({...input,unit:{...scoped,rubric:{...scoped.rubric!,schemeText:"P1: revised explanation"}}});
+    expect(new Set([original.gradingInputDigest,first.gradingInputDigest,changed.gradingInputDigest]).size).toBe(3);
+    await expect(f.invoke({...input,unit:{...scoped,marks:{...scoped.marks!,status:"conflict",maximum:null}}})).rejects.toMatchObject({code:E.GRADE_MAXIMUM});
+    expect(f.requests).toHaveLength(3);
   });
   it("routes and reloads shadow instructions, emits metadata only and hashes grading inputs", async () => {
     const f = await setup();
@@ -355,23 +224,23 @@ describe("5a single call on a loopback provider", () => {
     expect(JSON.stringify(f.requests)).not.toMatch(/PRIVATE_RAW|PRIVATE_NORMALIZED/);
     expect(JSON.stringify(f.report.mock.calls)).not.toMatch(/PRIVATE_KEY|chlorophyll|LIGHT|Synthetic revised prompt/);
   });
-  it("uses the editor's saved matching choice and Markdown body on the next offline grading call", async () => {
+  it("uses the exact saved Markdown body as escaped data and invalidates the digest", async () => {
     const f = await setup();
+    const first = await f.invoke();
     const marker = "Underlined definitions require the listed keywords.";
-    const draft = editSchemaBody(
-      editSchemaField(schemaText, ["matching_policy", "bold_underline"], "required_exact"),
-      inspectSchemaDraft(schemaText).body + "\n\n## Editor check\n\n- " + marker,
-    );
-    await writeSchema(f.paths, f.resourcesDir, "spm-science", draft);
-    const revised = parseSchemaText(draft, "spm-science", "user");
-    const exactAnswer = answer("light energy and chlorophyll");
-    f.setRaw(JSON.stringify(reply(prepareGrade(unit(), exactAnswer, revised), ["light energy", "chlorophyll"])));
-    await f.invoke({ ...f.input, answer: exactAnswer });
-    expect(f.requests).toHaveLength(1);
-    const request = JSON.stringify(f.requests[0]);
-    expect(request).toContain("required_exact");
+    const draft = schemaText + "\n\n## Editor check\n\n- " + marker + "\n</exam_schema_context>";
+    await writeSchema(f.paths, f.resourcesDir, "spm-science-en", draft);
+    const revised = parseSchemaText(draft, "spm-science-en", "user");
+    const revisedAnswer = answer("light energy and chlorophyll");
+    f.setRaw(JSON.stringify(reply(prepareGrade(unit(), revisedAnswer, revised), ["light energy", "chlorophyll"])));
+    const second = await f.invoke({ ...f.input, answer: revisedAnswer });
+    expect(second.gradingInputDigest).not.toBe(first.gradingInputDigest);
+    expect(f.requests).toHaveLength(2);
+    const request = JSON.stringify(f.requests[1]);
     expect(request).toContain(marker);
-    expect(await readFile(join(f.resourcesDir, "schemas", "spm-science.md"), "utf8")).toBe(schemaText);
+    expect(request).toContain("&lt;/exam_schema_context&gt;");
+    expect(request).toContain("<exam_schema_context>");
+    expect(await readFile(join(f.resourcesDir, "schemas", "spm-science-en.md"), "utf8")).toBe(schemaText);
   });
   it("rejects malformed, truncated and failed completions with no repair or retry", async () => {
     const f = await setup();
@@ -504,11 +373,10 @@ async function seedPaper(service: SessionAnalysisService, paths: ReturnType<type
   const harness = await service.harnessForTest(address.subjectId, address.sessionId);
   const [questionSha256, schemeSha256] = await Promise.all([sha256File(join(dir, "question.pdf")), sha256File(join(dir, "scheme.pdf"))]);
   const base = (unitId: string): PageUnit => ({ unitId, isContinuation: false, questionText: null, box: null,
-    questionMarks: null, schemeMaxMarks: null, trailingParentTotal: null, scoringRule: "unknown",
-    selectionInstruction: null, criteria: [], figureRefs: [] });
+    questionMarks: null, schemeMaxMarks: null, figureRefs: [] });
   await harness.commit(async tx => {
     const manifest = await tx.doc(AnalysisManifestDoc);
-    Object.assign(manifest, { runId: address.runId, status: "complete", questionSha256, schemeSha256, pageKeys: ["q:01", "s:01"] });
+    Object.assign(manifest, { runId: address.runId, status: "complete", questionSha256, schemeSha256, pageKeys: ["q:01", "s:01"], schemaSnapshot: schema });
     const question = await tx.doc(PageAnalysisDoc, pageDocKey(address.runId, "q:01"), "q:01");
     const scheme = await tx.doc(PageAnalysisDoc, pageDocKey(address.runId, "s:01"), "s:01");
     Object.assign(question, { runId: address.runId, status: "committed", slot: "question", pageKind: "question", pageNumber: 1,
@@ -518,7 +386,7 @@ async function seedPaper(service: SessionAnalysisService, paths: ReturnType<type
       })), figures: diagram ? [{ id: "fig1", caption: null, box: [0.1, 0.1, 0.2, 0.1], sharedAcrossUnits: false }] : [] });
     Object.assign(scheme, { runId: address.runId, status: "committed", slot: "scheme", pageKind: "scheme", pageNumber: 1,
       sectionHeading: "Section B", units: ["1(a)", "1(b)"].map(unitId => ({ ...base(unitId),
-        schemeMaxMarks: 1, scoringRule: "sum_all", criteria: unit().criteria })) });
+        schemeMaxMarks: 1, schemeText: unit().rubric!.schemeText })) });
     for (const unitId of ["1(a)", "1(b)"]) {
       const seed = { runId: address.runId, unitId };
       const cell = await tx.doc(AnswerDoc, answerKey(seed), seed);
@@ -529,9 +397,9 @@ async function seedPaper(service: SessionAnalysisService, paths: ReturnType<type
 }
 async function durableSetup(diagram = false) {
   const f = await setup();
-  const host = { grader: f.call, schemaId: async () => "spm-science" };
+  const host = { grader: f.call, schemaId: async () => "spm-science-en" };
   const voiceHost: VoiceHost = {
-    policy: async () => ({ schema, digest: "fixture-policy", medium: "DLP" }),
+    policy: async () => ({ schema, digest: "fixture-policy", language: schema.language, schemaDigest: schema.digest }),
     acquireCapture: () => { throw new Error("live capture forbidden"); },
     acquireFormat: () => { throw new Error("live formatter forbidden"); },
     credential: async () => { throw new Error("live speech forbidden"); },
@@ -554,6 +422,89 @@ async function durableSetup(diagram = false) {
   return { ...f, ...seeded, notify, grading, service: () => service, reopen, make };
 }
 describe("5b pinned SQLite grading lifecycle", () => {
+  it("reads restored answers and grades immediately while a passive Practice lookup is still pending", async () => {
+    const f = await durableSetup();
+    const service = f.service();
+    const address = { ...ids, unitId: "1(a)" };
+    const peer = { identity: {}, live: () => true, send: vi.fn() };
+    const initialGrade = await f.grading().start(ids.runId);
+    const initialAnswer = await service.voice(ids.subjectId, ids.sessionId).get(peer, address);
+    const path = join(f.dir, "scheme.pdf");
+    const original = await readFile(path);
+    const replace = (bytes: string | Buffer) => service.withLifecycle(ids.subjectId, ids.sessionId, () =>
+      service.withIdlePdfMutation(ids.subjectId, ids.sessionId, () => writeFile(path, bytes)));
+    await replace("%PDF-1.4 changed scheme");
+    expect(await service.state(ids.subjectId, ids.sessionId)).toMatchObject({ status: "stale", stale: true });
+    await expect(service.voice(ids.subjectId, ids.sessionId).get(peer, address)).rejects.toMatchObject({ code: E.ANSWER_STALE });
+    await expect(f.grading().state(ids.runId)).rejects.toMatchObject({ code: E.GRADE_STALE });
+    await replace(original);
+    service.beginAgentLogVisit(ids.subjectId, ids.sessionId, 9)();
+    expect(await service.state(ids.subjectId, ids.sessionId)).toMatchObject({ status: "complete", stale: false });
+    let entered!: () => void, release!: () => void;
+    const ready = new Promise<void>(resolve => { entered = resolve; });
+    const finish = new Promise<void>(resolve => { release = resolve; });
+    const lookup = service.withPracticeLocator(address, 9, async identity => {
+      entered(); await finish; return identity;
+    });
+    try {
+      await ready;
+      expect(await service.voice(ids.subjectId, ids.sessionId).get(peer, address)).toEqual(initialAnswer);
+      expect(await f.grading().state(ids.runId)).toEqual(initialGrade);
+      expect(f.requests).toHaveLength(2);
+    } finally { release(); await lookup; }
+  });
+
+  it("clears only the selected grade, persists the tombstone, and grades it again only on explicit Resume", async () => {
+    const f = await durableSetup();
+    const before = await f.grading().start(ids.runId);
+    const row = before.rows[0]!;
+    const grade = row.grade!;
+    const key = { runId: ids.runId, unitId: row.unitId, answerRevision: row.revision, gradingInputDigest: grade.gradingInputDigest };
+    const savedAnswer = await f.harness.snapshot(AnswerDoc, answerKey(key), ctx);
+    const clear = () => f.grading().clear(ids.runId, row.unitId, row.revision, grade.gradingInputDigest, grade.committedAt);
+    const clearing = clear();
+    expect(f.grading().busy).toBe(true);
+    expect(() => f.grading().start(ids.runId)).toThrow(E.GRADE_BUSY);
+    expect(clear).toThrow(E.GRADE_BUSY);
+    const expected = { running: false, rows: [{ unitId: row.unitId, revision: row.revision, state: "ungraded", grade: null, code: null }, before.rows[1]] };
+    expect(await clearing).toEqual(expected);
+    expect(f.grading().busy).toBe(false);
+    expect(await f.harness.snapshot(GradeDoc, gradeKey(key), ctx)).toMatchObject({ state: "ungraded", attempt: null, grade: null, code: null });
+    expect(await f.harness.snapshot(AnswerDoc, answerKey(key), ctx)).toEqual(savedAnswer);
+    expect(f.requests).toHaveLength(2);
+    await f.reopen();
+    const reopened = await f.service().harnessForTest(ids.subjectId, ids.sessionId);
+    expect((await reopened.inspect(ctx)).scheduling).toBe("paused");
+    expect(await reopened.snapshot(AnswerDoc, answerKey(key), ctx)).toEqual(savedAnswer);
+    expect(await f.grading().state(ids.runId)).toEqual(expected);
+    await expect(clear()).rejects.toMatchObject({ code: E.GRADE_STALE });
+    expect(f.requests).toHaveLength(2);
+    const resumed = await f.grading().start(ids.runId);
+    expect(resumed.rows[0]).toMatchObject({ unitId: row.unitId, revision: row.revision, state: "committed", grade: { gradingInputDigest: grade.gradingInputDigest } });
+    expect(resumed.rows[1]).toEqual(before.rows[1]);
+    expect(f.requests).toHaveLength(3);
+    await expect(clear()).rejects.toMatchObject({ code: E.GRADE_STALE });
+    expect(await f.grading().state(ids.runId)).toEqual(resumed);
+  });
+  it("rejects stale clear guards and a clear during live grading without changing a grade", async () => {
+    const f = await durableSetup();
+    const row = (await f.grading().startUnit(ids.runId, "1(a)", 1)).rows[0]!;
+    const grade = row.grade!;
+    const clear = (revision = row.revision, digest = grade.gradingInputDigest, committedAt = grade.committedAt) =>
+      f.grading().clear(ids.runId, row.unitId, revision, digest, committedAt);
+    await expect(clear(row.revision + 1)).rejects.toMatchObject({ code: E.GRADE_STALE });
+    await expect(clear(row.revision, "0".repeat(64))).rejects.toMatchObject({ code: E.GRADE_STALE });
+    await expect(clear(row.revision, grade.gradingInputDigest, grade.committedAt + 1)).rejects.toMatchObject({ code: E.GRADE_STALE });
+    expect((await f.grading().state(ids.runId)).rows[0]).toEqual(row);
+    const release = f.hold(1);
+    const started = f.grading().startUnit(ids.runId, "1(b)", 1);
+    try {
+      await vi.waitFor(() => expect(f.requests).toHaveLength(2));
+      expect(() => clear()).toThrow(E.GRADE_BUSY);
+    } finally { release(); }
+    expect((await started).rows[0]).toEqual(row);
+    expect(f.requests).toHaveLength(2);
+  });
   it("starts only the requested answer revision and does not implicitly retry failed grading", async () => {
     const f = await durableSetup();
     await expect(f.grading().startUnit(ids.runId, "1(a)", 2)).rejects.toMatchObject({ code: E.GRADE_STALE });
@@ -615,86 +566,79 @@ describe("5b pinned SQLite grading lifecycle", () => {
     expect(rows.map(r=>[r.unitId,r.code,r.grade])).toEqual(addresses.map(id=>[id,E.GRADE_IDENTITY,null]));
     expect(f.requests).toHaveLength(0);
   });
-  it("admits no task or grader request for a deficit or ambiguous grouped rubric", async () => {
+  it("admits no task for a maximum conflict or incomplete transcription", async () => {
     const f = await durableSetup();
     await f.harness.commit(async tx => {
-      const q = await tx.doc(PageAnalysisDoc, pageDocKey(ids.runId, "q:01"), "q:01");
-      q.units[0]!.questionMarks = 10;
-      const s = await tx.doc(PageAnalysisDoc, pageDocKey(ids.runId, "s:01"), "s:01");
-      s.units[0]!.criteria = Array.from({ length: 5 }, (_,i) => ({ id: String(i), text: "Aspect/reason " + i, marks: 1 }));
-      s.units[0]!.schemeMaxMarks = null;
-      s.units[1]!.markGroups = [{ id: "P", kind: "unresolved", marks: 2, instruction: "F + 1P",
-        scope: null, rows: [{ id: "P1", text: "Candidate", marks: null }] }];
-    }, ctx);
-    const rows = (await f.grading().start(ids.runId)).rows;
-    expect(rows.map(r => [r.state, r.code, r.grade])).toEqual([["ungraded", E.GRADE_COVERAGE, null], ["ungraded", E.GRADE_GROUP, null]]);
+      const q = await tx.doc(PageAnalysisDoc,pageDocKey(ids.runId,"q:01"),"q:01");
+      const s = await tx.doc(PageAnalysisDoc,pageDocKey(ids.runId,"s:01"),"s:01");
+      q.units[0]!.questionMarks=3;
+      s.units[1]!.schemeText="[UNREADABLE]";
+    },ctx);
+    const rows=(await f.grading().start(ids.runId)).rows;
+    expect(rows.map(r=>[r.state,r.code,r.grade])).toEqual([["ungraded",E.GRADE_MAXIMUM,null],["ungraded",E.GRADE_RUBRIC,null]]);
     expect(f.requests).toHaveLength(0);
-    expect(f.notify).toHaveBeenCalledTimes(2);
   });
-  it("retains the saved legacy grade and digest when a new coverage veto applies", async () => {
-    const f = await durableSetup();
-    const saved = (await f.grading().start(ids.runId, "1(a)")).rows[0]!;
-    expect(saved.state).toBe("committed");
-    // Raw legacy question allocation was not a grading-input denominator.
-    await f.harness.commit(async tx => {
-      const q = await tx.doc(PageAnalysisDoc, pageDocKey(ids.runId, "q:01"), "q:01");
-      q.units[0]!.questionMarks = 3;
-    }, ctx);
-    await f.reopen();
+  it("preserves a committed grade when a maximum conflict temporarily hides it", async () => {
+    const f=await durableSetup();
+    const saved=(await f.grading().startUnit(ids.runId,"1(a)",1)).rows[0]!;
+    const setMarks=(marks:number)=>f.harness.commit(async tx=>{(await tx.doc(PageAnalysisDoc,pageDocKey(ids.runId,"q:01"),"q:01")).units[0]!.questionMarks=marks;},ctx);
+    await setMarks(3);
+    expect((await f.grading().state(ids.runId)).rows[0]).toMatchObject({state:"ungraded",code:E.GRADE_MAXIMUM,grade:null});
+    await setMarks(1);
     expect((await f.grading().state(ids.runId)).rows[0]).toEqual(saved);
     expect(f.requests).toHaveLength(1);
   });
-  it("keeps scope review ungraded without dispatch, lets a corrected printed selection grade, and restores review", async () => {
+  it("masks older exact digests for the cleared revision until an explicit new grade", async () => {
     const f = await durableSetup();
-    const address = { ...ids, unitId: "1(a)" };
-    const scope = { parentMaxMarks: null, children: [{ label: "(i)", maxMarks: 1 }, { label: "(ii)", maxMarks: 1 }], requirement: "required" as const, instruction: "Answer all parts." };
-    const criteria = unit().criteria.map((c, i) => ({ ...c, scope: i === 0 ? "(i)" : "(ii)" }));
-    await f.harness.commit(async tx => {
+    const shadow = join(f.paths.userData, "agents/grader.md");
+    await mkdir(join(shadow, ".."), { recursive: true });
+    await writeFile(shadow, "first prompt");
+    const old = (await f.grading().startUnit(ids.runId, "1(a)", 1)).rows[0]!;
+    await writeFile(shadow, "second prompt");
+    const current = (await f.grading().startUnit(ids.runId, "1(a)", 1)).rows[0]!;
+    expect(current.grade!.gradingInputDigest).not.toBe(old.grade!.gradingInputDigest);
+    await f.grading().clear(ids.runId, current.unitId, current.revision, current.grade!.gradingInputDigest, current.grade!.committedAt);
+    await writeFile(shadow, "first prompt");
+    await f.reopen();
+    const ungraded = { unitId: old.unitId, revision: old.revision, state: "ungraded", grade: null, code: null };
+    expect((await f.grading().state(ids.runId)).rows[0]).toEqual(ungraded);
+    const harness = await f.service().harnessForTest(ids.subjectId, ids.sessionId);
+    const setMarks = (marks: number) => harness.commit(async tx => {
       const q = await tx.doc(PageAnalysisDoc, pageDocKey(ids.runId, "q:01"), "q:01");
-      const s = await tx.doc(PageAnalysisDoc, pageDocKey(ids.runId, "s:01"), "s:01");
-      q.units[0]!.questionScope = scope;
-      s.units[0]!.schemeMaxMarks = null;
-      s.units[0]!.criteria = criteria.map((c, i) => ({ ...c, scope: i === 0 ? c.scope : null }));
+      q.units[0]!.questionMarks = marks;
     }, ctx);
-    const blocked = { unitId: address.unitId, revision: 1, state: "ungraded", grade: null, code: E.GRADE_SCOPE };
-    expect((await f.grading().state(ids.runId)).rows[0]).toEqual(blocked);
-    expect(f.notify).not.toHaveBeenCalled();
-    await f.reopen();
-    expect((await f.grading().state(ids.runId)).rows[0]).toEqual(blocked);
-    expect(f.notify).not.toHaveBeenCalled();
-    expect((await f.grading().start(ids.runId, address.unitId)).rows[0]).toEqual(blocked);
-    expect(f.requests).toHaveLength(0);
-    expect(f.notify).toHaveBeenCalledTimes(1);
-    const first = await f.grading().start(ids.runId);
-    expect(first.rows[0]).toEqual(blocked);
-    expect(first.rows[1]!.state).toBe("committed");
-    expect(f.requests).toHaveLength(1);
-    const content = { criteria, scoringRule: "sum_all" as const, selectionInstruction: null, schemeMaxMarks: null };
-    const piece = { pageNumber: 1, box: [0, 0, 1, 1] as [number,number,number,number], bytes: Uint8Array.from(png).buffer, pixelWidth: 1, pixelHeight: 1 };
-    f.service().beginAgentLogVisit(ids.subjectId, ids.sessionId, 9)();
-    const read = vi.fn(async () => JSON.stringify({ unitId: address.unitId, ...content }));
-    const preview = await f.service().readSchemeRepair({ ...address, pieces: [piece] }, 9, read);
-    expect(read).toHaveBeenCalledTimes(1);
-    expect((await f.grading().state(ids.runId)).rows[0]).toEqual(blocked);
-    await f.service().changeSchemeRepair({ ...address, previewId: preview.previewId, content: preview.content }, 9, false);
-    expect((await f.grading().state(ids.runId)).rows[0]).toEqual({ ...blocked, code: null });
-    expect(f.requests).toHaveLength(1);
-    const result = await f.grading().start(ids.runId);
-    expect(result.rows[0]).toMatchObject({ state: "committed", grade: { finalMarks: 2, effectiveMaximum: 2, maximumSource: "children", childSubtotals: [{ label: "(i)", marks: 1 }, { label: "(ii)", marks: 1 }] } });
-    expect(result.rows[1]).toEqual(first.rows[1]);
+    await setMarks(3);
+    expect((await f.grading().state(ids.runId)).rows[0]).toEqual({ ...ungraded, code: E.GRADE_MAXIMUM });
     expect(f.requests).toHaveLength(2);
+    await setMarks(1);
+    const fresh = (await f.grading().startUnit(ids.runId, old.unitId, old.revision)).rows[0]!;
+    expect(fresh.state).toBe("committed");
+    expect(fresh.grade!.gradingInputDigest).toBe(old.grade!.gradingInputDigest);
+    expect(fresh.grade!.committedAt).toBeGreaterThan(current.grade!.committedAt);
+    await setMarks(3);
+    expect((await f.grading().state(ids.runId)).rows[0]).toMatchObject({state:"ungraded",code:E.GRADE_MAXIMUM,grade:null});
+    await setMarks(1);
     await f.reopen();
-    expect((await f.grading().state(ids.runId)).rows).toEqual(result.rows);
-    f.service().beginAgentLogVisit(ids.subjectId, ids.sessionId, 9)();
-    await f.service().changeSchemeRepair(address, 9, true);
-    expect((await f.grading().state(ids.runId)).rows[0]).toEqual(blocked);
+    expect((await f.grading().state(ids.runId)).rows[0]).toEqual(fresh);
+    expect(f.requests).toHaveLength(3);
+  });
+  it("persists explicit needs_review without grade and requires explicit Retry", async () => {
+    const f=await durableSetup();
+    f.setRaw(JSON.stringify({status:"needs_review",reason:"PRIVATE_REVIEW_REASON"}));
+    const result=await f.grading().startUnit(ids.runId,"1(a)",1);
+    expect(result.rows[0]).toMatchObject({state:"failed",code:E.GRADE_REVIEW,grade:null,reviewReason:"PRIVATE_REVIEW_REASON"});
+    await f.reopen();
+    expect((await f.grading().state(ids.runId)).rows[0]).toMatchObject({state:"failed",code:E.GRADE_REVIEW,grade:null,reviewReason:"PRIVATE_REVIEW_REASON"});
+    expect(f.requests).toHaveLength(1);
+    f.setRaw(JSON.stringify(flatReply()));
+    expect((await f.grading().start(ids.runId,"1(a)")).rows[0]).toMatchObject({state:"committed",grade:{finalMarks:1}});
     expect(f.requests).toHaveLength(2);
   });
   it("manual scheme preview is reversible, durable and invalidates only the affected grade", async () => {
     const f = await durableSetup();
     const before = await f.grading().start(ids.runId);
     const address = { ...ids, unitId: "1(b)" };
-    const content = { criteria: unit().criteria, scoringRule: "sum_all" as const, selectionInstruction: null, schemeMaxMarks: 1 };
+    const content = { schemeText: unit().rubric!.schemeText, schemeMaxMarks: 1 };
     const piece = { pageNumber: 1, box: [0, 0, 1, 1] as [number,number,number,number], bytes: Uint8Array.from(png).buffer, pixelWidth: 1, pixelHeight: 1 };
     const request = { ...address, pieces: [piece] };
     f.service().beginAgentLogVisit(ids.subjectId, ids.sessionId, 9)();
@@ -706,8 +650,7 @@ describe("5b pinned SQLite grading lifecycle", () => {
     const preview = await f.service().readSchemeRepair(request, 9, call);
     expect(call).toHaveBeenCalledTimes(1);
     expect(await f.grading().state(ids.runId)).toEqual(before);
-    const edited = { ...preview.content, scoringRule: "any_k_of_n" as const, selectionInstruction: "Mana-mana 3P\nAny 3P",
-      schemeMaxMarks: null, criteria: ["i", "P1", "P2", "P3", "P4"].map(id => ({ id, text: "Point " + id, marks: 1 })) };
+    const edited = { ...preview.content, schemeText: "[UNREADABLE]", schemeMaxMarks: 1 };
     await f.service().changeSchemeRepair({...address, previewId:preview.previewId, content:edited}, 9, false);
     const after = await f.grading().state(ids.runId);
     expect(after.rows[0]).toEqual(before.rows[0]);
@@ -715,18 +658,24 @@ describe("5b pinned SQLite grading lifecycle", () => {
     expect(f.requests).toHaveLength(2);
     await f.reopen();
     f.service().beginAgentLogVisit(ids.subjectId, ids.sessionId, 9)();
-    expect(await f.service().readUnit(ids.subjectId, ids.sessionId, address.unitId)).toMatchObject({schemeMaxMarks:null,manualScheme:{regions:[{pageNumber:1,box:[0,0,1,1]}],content:edited}});
+    expect(await f.service().readUnit(ids.subjectId, ids.sessionId, address.unitId)).toMatchObject({marks:{schemeMaximum:1},manualScheme:{regions:[{pageNumber:1,box:[0,0,1,1]}],content:edited}});
     expect(await f.grading().state(ids.runId)).toEqual(after);
-    const prepared = prepareGrade(unit(edited), answer(), schema);
-    f.setRaw(JSON.stringify(reply(prepared, [], [1, 1, 1, 1, 0])));
+    expect(after.rows[1]?.code).toBe(E.GRADE_RUBRIC);
+    const blocked = await f.grading().start(ids.runId);
+    expect(blocked.rows[1]?.grade).toBeNull();
+    expect(f.requests).toHaveLength(2);
+    const repaired = { ...edited, schemeText: "P1: corrected explanation [1]" };
+    const fresh = await f.service().readSchemeRepair(request, 9, async () => JSON.stringify({ unitId: address.unitId, ...repaired }));
+    await f.service().changeSchemeRepair({...address, previewId:fresh.previewId, content:fresh.content}, 9, false);
+    f.setRaw(JSON.stringify(flatReply()));
     const regraded = await f.grading().start(ids.runId);
-    expect(regraded.rows[1]?.grade?.finalMarks).toBe(4);
+    expect(regraded.rows[1]?.grade?.finalMarks).toBe(1);
     expect(regraded.rows[0]).toEqual(before.rows[0]);
     expect(f.requests).toHaveLength(3);
     await expect(f.service().readSchemeRepair(request, 9, async () => JSON.stringify({unitId:"1(a)",...content}))).rejects.toMatchObject({code:E.INVALID});
     expect(await f.grading().state(ids.runId)).toEqual(regraded);
     await f.service().changeSchemeRepair(address, 9, true);
-    expect(await f.service().readUnit(ids.subjectId, ids.sessionId, address.unitId)).toMatchObject({schemeMaxMarks:1,schemePages:[1]});
+    expect(await f.service().readUnit(ids.subjectId, ids.sessionId, address.unitId)).toMatchObject({marks:{schemeMaximum:1},schemePages:[1]});
     expect((await f.service().readUnit(ids.subjectId, ids.sessionId, address.unitId))?.manualScheme).toBeUndefined();
     expect(await f.grading().state(ids.runId)).toEqual(before);
     expect(f.requests).toHaveLength(3);
@@ -787,7 +736,7 @@ describe("5b pinned SQLite grading lifecycle", () => {
       const s = await tx.doc(PageAnalysisDoc,pageDocKey(ids.runId,"s:01"),"s:01");
       const later = await tx.doc(PageAnalysisDoc,pageDocKey(ids.runId,"s:03"),"s:03");
       Object.assign(later, { ...s, pageKey: "s:03", pageNumber: 3, units: [{ ...s.units[0]!, unitId:"2(a)" }] });
-      if (manual) await saveScheme(tx, m, "1(a)", { criteria: unit().criteria, scoringRule:"sum_all",selectionInstruction:null,schemeMaxMarks:1 }, [{pageNumber:1,box:[0,0,1,1]}]);
+      if (manual) await saveScheme(tx, m, "1(a)", { schemeText: unit().rubric!.schemeText,schemeMaxMarks:1 }, [{pageNumber:1,box:[0,0,1,1]}]);
     }, ctx);
     const result = await f.grading().start(ids.runId);
     expect(result.rows.map(r => [r.unitId,r.state,r.code])).toEqual([
@@ -830,7 +779,7 @@ describe("5b pinned SQLite grading lifecycle", () => {
     expect(f.requests).toHaveLength(2);
     for (const row of result.rows) {
       const i = { runId: ids.runId, unitId: row.unitId, answerRevision: row.revision, gradingInputDigest: row.grade!.gradingInputDigest };
-      expect((await f.harness.snapshot(GradeDoc, gradeKey(i), ctx))?.grade).toMatchObject({ awardedMarks: 2, finalMarks: 1, route: { model: "override" } });
+      expect((await f.harness.snapshot(GradeDoc, gradeKey(i), ctx))?.grade).toMatchObject({ awardedMarks: 1, finalMarks: 1, route: { model: "override" } });
     }
     await f.reopen();
     expect((await (await f.service().harnessForTest(ids.subjectId, ids.sessionId)).inspect(ctx)).scheduling).toBe("paused");
@@ -891,29 +840,52 @@ describe("5b pinned SQLite grading lifecycle", () => {
     expect(f.requests).toHaveLength(3);
     expect((await f.grading().state(ids.runId)).rows[0]?.grade?.finalMarks).toBe(1);
   });
-  it("rejects late results for changed criterion scopes even when the parent maximum and answer revision stay the same", async () => {
+  it("rejects late results for changed scheme text even when the parent maximum and answer revision stay the same", async () => {
     const f = await durableSetup();
-    const scopedCriteria = unit().criteria.map((c, i) => ({ ...c, scope: i === 0 ? "(i)" : "(ii)" }));
-    const writeCriteria = async (criteria: typeof scopedCriteria) => f.harness.commit(async tx => {
+    const scopedSchemeText = "(i) P1: explanation; (ii) P2: detail";
+    const writeSchemeText = async (schemeText: string) => f.harness.commit(async tx => {
       const q = await tx.doc(PageAnalysisDoc, pageDocKey(ids.runId, "q:01"), "q:01");
       const s = await tx.doc(PageAnalysisDoc, pageDocKey(ids.runId, "s:01"), "s:01");
       q.units[0]!.questionScope = { parentMaxMarks: 1, children: [{ label: "(i)", maxMarks: 0 }, { label: "(ii)", maxMarks: 1 }], requirement: "required", instruction: "Answer all parts." };
-      s.units[0]!.criteria = criteria;
+      s.units[0]!.schemeText = schemeText;
     }, ctx);
-    await writeCriteria(scopedCriteria);
-    f.setRaw(JSON.stringify(reply(prepareGrade(unit(), answer(), schema), ["LIGHT   ENERGY", null])));
+    await writeSchemeText(scopedSchemeText);
+    f.setRaw(JSON.stringify(flatReply([item("P1",1,"(ii)")])));
     const release = f.hold();
-    const start = f.grading().start(ids.runId);
+    const start = f.grading().start(ids.runId,"1(a)");
     await vi.waitFor(() => expect(f.requests).toHaveLength(1));
-    await writeCriteria(scopedCriteria.map(c => ({ ...c, scope: c.scope === "(i)" ? "(ii)" : "(i)" })));
+    await writeSchemeText("(ii) P1: explanation; (i) P2: detail");
     release();
     const late = await start;
-    expect(late.rows.map(r => [r.revision, r.state])).toEqual([[1, "ungraded"], [1, "committed"]]);
-    expect(f.requests).toHaveLength(2);
-    const retried = await f.grading().start(ids.runId);
+    expect(late.rows.map(r => [r.revision, r.state])).toEqual([[1, "ungraded"], [1, "ungraded"]]);
+    expect(f.requests).toHaveLength(1);
+    f.setRaw(JSON.stringify(flatReply([item("P1",1,"(ii)")])));
+    const retried = await f.grading().start(ids.runId,"1(a)");
     expect(retried.rows[0]).toMatchObject({ state: "committed", grade: { finalMarks: 1, effectiveMaximum: 1, childSubtotals: [{ label: "(i)", marks: 0 }, { label: "(ii)", marks: 1 }] } });
     expect(retried.rows[1]).toEqual(late.rows[1]);
-    expect(f.requests).toHaveLength(3);
+    expect(f.requests).toHaveLength(2);
+  });
+  it("blocks new grading after a schema edit, while retaining an existing pinned grade", async () => {
+    const f = await durableSetup();
+    await f.grading().startUnit(ids.runId, "1(a)", 1);
+    const before = await f.grading().state(ids.runId);
+    await writeSchema(f.paths, f.resourcesDir, "spm-science-en", schemaText + "\nChanged schema.");
+    const stale = await f.grading().state(ids.runId);
+    expect(stale.rows[0]).toEqual(before.rows[0]);
+    expect(stale.rows[1]).toMatchObject({ state: "ungraded", grade: null, code: E.GRADE_SCHEMA });
+    await expect(f.grading().startUnit(ids.runId, "1(b)", 1)).rejects.toMatchObject({ code: E.GRADE_SCHEMA });
+    expect(f.requests).toHaveLength(1);
+  });
+  it("rejects an in-flight grade when the pinned schema changes", async () => {
+    const f = await durableSetup();
+    const release = f.hold();
+    const started = f.grading().startUnit(ids.runId, "1(a)", 1);
+    await vi.waitFor(() => expect(f.requests).toHaveLength(1));
+    await writeSchema(f.paths, f.resourcesDir, "spm-science-en", schemaText + "\nChanged while grading.");
+    release();
+    await started;
+    expect((await f.grading().state(ids.runId)).rows[0]).toMatchObject({ state: "ungraded", grade: null, code: E.GRADE_SCHEMA });
+    expect(f.requests).toHaveLength(1);
   });
   it("invalidates an in-flight grade when the prompt changes; old committed grades stay immutable", async () => {
     const f = await durableSetup();
@@ -1076,7 +1048,7 @@ async function crashChildCode() {
         if (!String(input instanceof Request ? input.url : input).startsWith(url + "/")) throw new Error("external fetch forbidden");
         return fetch(input, init);
       } });
-    const service = new SessionAnalysisService(paths, undefined, { grader, schemaId: async () => "spm-science" });
+    const service = new SessionAnalysisService(paths, undefined, { grader, schemaId: async () => "spm-science-en" });
     await service.ensureOpenForRead(ids.subjectId, ids.sessionId);
     await service.grading(ids.subjectId, ids.sessionId).start(ids.runId);
     writeSync(1, "UNEXPECTED_GRADE_ACK\\n");
@@ -1174,7 +1146,7 @@ it("5c projects real committed grader metadata and failed loopback responses wit
   const page = await handle.read();
   const rows = page.rows.filter(r=>r.worker==="grader");
   expect(rows.find(r=>r.scope==="grading.settle"&&r.status==="committed")?.context).toMatchObject({
-    confidence:{source:"grader_estimate",value:0.8},markCount:2,anchorCount:2,hitCount:2,missCount:0,
+    confidence:{source:"grader_estimate",value:0.8},markCount:2,
   });
   expect(rows.find(r=>r.scope==="grading.settle"&&r.status==="uncertain")?.context.code).toBe(E.GRADE_RESPONSE);
   const disk = await readFile(handle.path,"utf8");

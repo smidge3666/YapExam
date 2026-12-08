@@ -18,6 +18,7 @@ import type { PartialPageTaskDeps } from "./session-analysis.js";
 import { AnalysisManifestDoc, PageAnalysisDoc, RunStateDocToken } from "./analysis-docs.js";
 import { pageDocKey } from "./run-manifest.js";
 import { trackTempDir } from "../test-support/temp-dirs.js";
+import { visionSchema } from "../test-support/vision-page.js";
 
 const SUBJECT = "a".repeat(32);
 const SESSION = "b".repeat(32);
@@ -43,7 +44,6 @@ function deps(): PartialPageTaskDeps {
     resolveTarget: async () => {
       throw new Error("no model in a staleness test");
     },
-    resolveSectionTag: async () => "unspecified",
     logEvent: () => {},
   };
 }
@@ -172,7 +172,7 @@ describe("staleness is computed by the product, not just a helper", () => {
     }
   });
 
-  it("a changed page range is stale; a schema edit is not a reason the product can produce", async () => {
+  it("a changed page range is PDF staleness, independent of schema context", async () => {
     const { root, sessionDirectory, service } = await openSession();
     try {
       await recordManifest(service, sessionDirectory);
@@ -191,14 +191,39 @@ describe("staleness is computed by the product, not just a helper", () => {
       expect(viaSession.stale).toBe(true);
       expect(viaSession.reasons).toContain("page_range_changed");
 
-      // Owner §15b.7: a schema edit re-tags locally with no model call. The reason union has
-      // no such member, so it cannot be reported even by accident.
+      // Schema identity is a separate admission flag, not a PDF-staleness reason.
       expect(changed.reasons).not.toContain("schema_changed");
       expect(["pdf_replaced_or_removed", "page_range_changed"]).toContain(changed.reasons[0]);
     } finally {
       await service.closeForDeletion(SUBJECT, SESSION);
       await rm(root, { recursive: true, force: true });
     }
+  });
+
+  it("detects a changed or unavailable schema without altering committed pages and blocks retry", async () => {
+    const {sessionDirectory, service} = await openSession();
+    try {
+      await recordManifest(service,sessionDirectory);
+      const harness=await service.harnessForTest(SUBJECT,SESSION);
+      const pinned=visionSchema("Original");
+      const runId="run-seeded";
+      await harness.commit(async tx=>{
+        Object.assign(await tx.doc(AnalysisManifestDoc),{schemaSnapshot:pinned,pageKeys:["q:01","q:02"]});
+        Object.assign(await tx.doc(PageAnalysisDoc,pageDocKey(runId,"q:01"),"q:01"),{runId,pageKey:"q:01",pageNumber:1,status:"committed",schemaId:pinned.schemaId,schemaDigest:pinned.digest,transcript:"Original evidence"});
+        Object.assign(await tx.doc(PageAnalysisDoc,pageDocKey(runId,"q:02"),"q:02"),{runId,pageKey:"q:02",pageNumber:2,status:"failed"});
+      },BACKGROUND_CONTEXT);
+      const before=await service.readPage(SUBJECT,SESSION,"q:01");
+      const resolve=vi.fn(async ()=>pinned);
+      service.setSchemaResolver(resolve);
+      expect(await service.state(SUBJECT,SESSION)).toMatchObject({stale:false,schemaContextChanged:false});
+      resolve.mockResolvedValue(visionSchema("Changed prose only"));
+      expect(await service.state(SUBJECT,SESSION)).toMatchObject({stale:false,schemaContextChanged:true,runId});
+      await expect(service.retryPage({subjectId:SUBJECT,sessionId:SESSION,runId,pageKey:"q:02"})).rejects.toThrow(/schema context changed/i);
+      resolve.mockRejectedValue(new Error("invalid selected schema"));
+      expect(await service.state(SUBJECT,SESSION)).toMatchObject({stale:false,schemaContextChanged:true,runId});
+      expect(await service.readPage(SUBJECT,SESSION,"q:01")).toEqual(before);
+      expect((await harness.snapshot(AnalysisManifestDoc,BACKGROUND_CONTEXT))?.schemaSnapshot).toEqual(pinned);
+    } finally { await service.closeForDeletion(SUBJECT,SESSION); }
   });
 
   it("analysis:state reports `stale` rather than the stored terminal status, keeping the run", async () => {

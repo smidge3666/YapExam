@@ -30,10 +30,7 @@ const words = {
   pagesTotal: ["Total pages", "Jumlah halaman"],
   imageCount: ["Images", "Imej"],
   imageBytes: ["Image bytes", "Bait imej"],
-  markCount: ["Marks count", "Bilangan markah"],
-  anchorCount: ["Anchors", "Penanda"],
-  hitCount: ["Keyword hits", "Padanan kata kunci"],
-  missCount: ["Keyword misses", "Kata kunci tidak sepadan"],
+  markCount: ["Mark items", "Butiran markah"],
   input: ["Input tokens", "Token input"],
   output: ["Output tokens", "Token output"],
   reasoning: ["Thinking tokens", "Token pemikiran"],
@@ -131,7 +128,7 @@ function errorLabel(code: AgentLogCode, language: AppLanguage): string {
 }
 
 const countFields = [
-  "attempt", "pagesDone", "pagesTotal", "imageCount", "imageBytes", "markCount", "anchorCount", "hitCount", "missCount",
+  "attempt", "pagesDone", "pagesTotal", "imageCount", "imageBytes", "markCount",
 ] as const;
 
 function LogRow({ row, language }: { row: AgentLogRow; language: AppLanguage }) {

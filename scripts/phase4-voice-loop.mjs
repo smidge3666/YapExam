@@ -68,6 +68,14 @@ export async function withLoopback(marks, run) {
     const body = JSON.parse(Buffer.concat(chunks).toString());
     if (body.model === "offline-vision") { loop.vision++; return res.writeHead(500).end(); }
     if (body.model !== "offline-formatter") { loop.other++; return res.writeHead(400).end(); }
+    const user = body.messages.find(message => message.role === "user");
+    const content = typeof user?.content === "string" ? user.content : user?.content?.find(part => part.type === "text")?.text;
+    let payload;
+    try { payload = JSON.parse(content); } catch { loop.other++; return res.writeHead(400).end(); }
+    if (!payload || Object.keys(payload).sort().join(",") !== "targetLanguage,text" ||
+        payload.targetLanguage !== "en" || typeof payload.text !== "string" || !payload.text.trim()) {
+      loop.other++; return res.writeHead(400).end();
+    }
     loop.format++;
     if (req.headers.authorization === `Bearer ${marks.providerKey}`) loop.formatAuth = (loop.formatAuth ?? 0) + 1;
     const status = loop.formatStatus ?? 200;
@@ -139,12 +147,18 @@ export async function faultAndVoiceChecks(ctx) {
   check("reopening after SQLITE_FULL restores the last valid answer", (await ctx.value("answer:get", A)).answer?.finalText === marks.post);
   const startStats = loop.counts();
   const schemaDir = join(userData, "schemas"), promptDir = join(userData, "agents");
-  const schema = join(schemaDir, "spm-science.md"), prompt = join(promptDir, "formatter.md");
+  const schema = join(schemaDir, "spm-science-en.md"), prompt = join(promptDir, "formatter.md");
   await mkdir(schemaDir, { recursive: true });
   await mkdir(promptDir, { recursive: true });
-  await writeFile(schema, "---\nsections: [not closed\n---\n");
-  try { assertFault(await ctx.invoke("voice:start", A), "E_ANSWER_SCHEMA"); }
-  finally { await rm(schema); }
+  await writeFile(schema, "---\nlanguage: [not closed\n---\n");
+  try {
+    const invalid = await ctx.value("answer:review", { ...A, draftId: null, text: marks.post });
+    check("invalid schema permits editing and unassessed review with no normalization target",
+      invalid.assessment.language === null && invalid.assessment.status === "unassessed" && invalid.formatId === null &&
+      !("lengthHint" in invalid));
+    assertFault(await ctx.invoke("answer:normalize", { ...A, draftId: invalid.draftId, reviewId: invalid.reviewId,
+      text: marks.post, requestId: "fault-schema" }), "E_ANSWER_SCHEMA");
+  } finally { await rm(schema); }
   const draft = await review(ctx, A, marks.post);
   const normalize = suffix => ctx.invoke("answer:normalize", { ...draft, requestId: `fault-${suffix}` });
   await ctx.value("settings:updateRoleRouting", { routing: { ...ctx.routes, formatter: { ...ctx.routes.formatter,
@@ -154,7 +168,7 @@ export async function faultAndVoiceChecks(ctx) {
   await writeFile(prompt, " \n");
   try { assertFault(await normalize("prompt"), "E_ANSWER_PROMPT"); }
   finally { await rm(prompt); }
-  check("malformed schema, route and prompt fail closed without transport calls", loop.speech === startStats.speech && loop.format === startStats.format);
+  check("malformed schema, route and prompt block Normalize without transport calls", loop.speech === startStats.speech && loop.format === startStats.format);
 
   for (const [status, code] of [[401, "E_VOICE_AUTH"], [429, "E_VOICE_QUOTA"], [503, "E_VOICE_SERVER"]]) {
     const before = loop.counts();
@@ -198,7 +212,7 @@ export async function faultAndVoiceChecks(ctx) {
   const spoken = readCell(ctx.dir(A)).current;
   check("fake mic → PCM → untagged speech → Normalize → Send saves exact provenance", spoken.revision === 3 &&
     spoken.rawTranscript === marks.spoken && spoken.normalizedText === marks.normalized && spoken.finalText === marks.normalized &&
-    spoken.language.status === "unassessed" && spoken.language.taggedWords === 0 && spoken.language.basis === "spoken_final" &&
+    spoken.language.status === "unassessed" && spoken.language.language === "en" && spoken.language.taggedWords === 0 && spoken.language.basis === "spoken_final" &&
     loop.sizes.has(3200) && loop.auth === loop.speech && loop.formatAuth === loop.format && loop.clients.size === 0);
   check("fake input tracks end on release", await ctx.tracksEnded());
 
@@ -226,7 +240,7 @@ export async function faultAndVoiceChecks(ctx) {
   await ctx.openAnswer(B);
   const typed = (await ctx.value("answer:get", B)).answer;
   check("typed-only answer and F2 survive app restart without STT or speech warning", typed.revision === 1 && typed.finalText === marks.typed &&
-    !typed.rawTranscript && !typed.segments.length && typed.language.status === "unassessed" && typed.language.basis === "typed_only" &&
+    !typed.rawTranscript && !typed.segments.length && typed.language.status === "unassessed" && typed.language.language === "en" && typed.language.basis === "typed_only" &&
     loop.speech === noVoice && await ctx.evaluate(`document.querySelector('.hold-to-talk').getAttribute('aria-label').includes('F2') && !document.querySelector('.answer-warning')`));
   await ctx.value("deepgram:setCredential", { credential: marks.credential });
 }

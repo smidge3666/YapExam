@@ -10,6 +10,17 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { withTestElectron, connectTestPage, eventually, freePort, openSessionByName } from "./test-electron.mjs";
 import { compareSource, independentAnswers, answerVariants } from "./paper-corpus-source-map.mjs";
 
+// Round 3 uses its own resumable, exact-route runner. Do not let the historical
+// sampled campaign admit live calls or retry uncertain grades.
+if (process.argv.includes("--round3") || process.argv.includes("--round3-plan")) {
+  const { runRound3 } = await import("./paper-corpus-round3.mjs");
+  await runRound3(process.argv.slice(2));
+  process.exit(process.exitCode ?? 0);
+}
+if (process.argv.includes("--live") || process.argv.includes("--probe")) {
+  throw Error("Historical live/probe admission retired. Use the round3 runner with its explicit configuration and budget guard.");
+}
+
 const args = new Set(process.argv.slice(2));
 const live = args.has("--live");
 const probe = args.has("--probe");
@@ -84,7 +95,7 @@ async function seed(profile,name,q,s,roleOverrides={}){
   const questionPdf=await copy(q,"question"),schemePdf=await copy(s,"scheme"), createdAt=new Date().toISOString();
   const json=(p,v)=>writeFile(p,JSON.stringify(v),{mode:0o600});
   await json(join(folder,"session.json"),{version:1,id:sessionId,subjectId,name,createdAt,questionPdf,schemePdf,pairing:"unknown",pairingNote:null,pageRanges:{question:q?"1-"+byName.get(q).pages:null,scheme:s?"1-"+byName.get(s).pages:null}});
-  await json(join(subjectDir,"subject.json"),{version:1,id:subjectId,name,createdAt,settings:{medium:"DLP",schemaId:"spm-science",customModels:[],roleOverrides},sessionCount:1});
+  await json(join(subjectDir,"subject.json"),{version:1,id:subjectId,name,createdAt,settings:{schemaId:"spm-science-en",customModels:[],roleOverrides},sessionCount:1});
   return {subjectId,sessionId,name,q,s,folder};
 }
 async function open(page,paper){
@@ -172,8 +183,8 @@ const positives={
 function fixtureFor(p,u,index){
   const independent=independentAnswers[p.label]?.[u.unitId]??positives[p.label]?.[u.unitId];
   if(independent)return {...independent,basis:"independent-source"};
-  if(smoke||index%3===0||!u.criteria.length)return {text:"I do not know.",expected:0,basis:"synthetic-negative"};
-  const text=u.criteria.slice(0,index%3===1?1:12).map(c=>c.text.replace(/<[^>]+>/g,"").trim()).filter(Boolean).join("; ");
+  if(smoke||index%3===0||!u.rubric?.schemeText)return {text:"I do not know.",expected:0,basis:"synthetic-negative"};
+  const text=u.rubric.schemeText.split(/\n\s*\n/).slice(0,index%3===1?1:12).join("; ");
   return text&&text.length<=3500?{text,expected:null,basis:"rubric-derived"}:{text:"I do not know.",expected:0,basis:"synthetic-negative"};
 }
 // Long running calls are polled via the actual preload, because CDP's individual
@@ -233,7 +244,8 @@ async function mainLog(profile,offset){
   return raw.slice(raw.length>=offset?offset:0).split("\n").filter(Boolean).flatMap(line=>{try{return [JSON.parse(line)]}catch{return []}});
 }
 async function existingProfile(){
-  const profile=join(process.env.XDG_CONFIG_HOME||join(homedir(),".config"),"yapexam");
+  const profile=join(process.env.XDG_CONFIG_HOME||join(homedir(),".config"),"yapexam-v3");
+  assert.equal(await readFile(join(profile,"workspace-version"),"utf8"),"3\n","Use a fresh initialized v3 profile; legacy profiles are not supported.");
   const settings=JSON.parse(await readFile(join(profile,"settings.json"),"utf8"));
   const roles=settings.roleRouting;
   if(!roles?.vision?.model)throw Error("No configured Vision model");
@@ -358,7 +370,7 @@ async function existingProfile(){
           const pg=await invoke(page,"analysis:page",{...addr,pageKey:ps.pageKey});
           if(pg)pageEvidence.push({pageKey:ps.pageKey,figures:pg.figures?.length??0,units:(pg.units??[]).map(u=>({id:u.unitId,continuation:u.isContinuation,stimulus:u.stimulusOnly??false,figureRefs:u.figureRefs?.length??0,marks:u.questionMarks??u.schemeMaxMarks??null}))});
         }
-        await emit({paper:p.label,stage:"analysis",pageEvidence,status:state.status,done:state.pagesDone,total:state.pagesTotal,failed:state.failedPages.map(f=>({pageKey:f.pageKey,error:safeCode(f.error)})),firstFailures,retries,modelCalls:state.modelCalls,units:units.map(u=>({id:u.unitId,questionMarks:u.questionMarks,schemeMaxMarks:u.schemeMaxMarks,maximum:u.marks?.maximum??null,criteria:u.criteria.length,flags:u.driftFlags,fragments:u.fragments.map(f=>f.pageKey),schemePages:u.schemePages??[],stimulusSources:(u.stimulusSources??[]).map(f=>f.pageKey)})),pass:state.status==="complete"&&state.pagesFailed===0&&units.length>0});
+        await emit({paper:p.label,stage:"analysis",pageEvidence,status:state.status,done:state.pagesDone,total:state.pagesTotal,failed:state.failedPages.map(f=>({pageKey:f.pageKey,error:safeCode(f.error)})),firstFailures,retries,modelCalls:state.modelCalls,units:units.map(u=>({id:u.unitId,questionMarks:u.marks?.questionMaximum??null,schemeMaxMarks:u.marks?.schemeMaximum??null,maximum:u.marks?.maximum??null,schemeTextPresent:!!u.rubric?.schemeText,flags:u.driftFlags,fragments:u.fragments.map(f=>f.pageKey),schemePages:u.schemePages??[],stimulusSources:(u.stimulusSources??[]).map(f=>f.pageKey)})),pass:state.status==="complete"&&state.pagesFailed===0&&units.length>0});
         const sourceAudit=!smoke?compareSource(p.label,units):null;
         if(sourceAudit)await emit({paper:p.label,stage:"source-audit",...sourceAudit});
         if(analysisOnly)continue;

@@ -6,6 +6,7 @@ import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { E } from "@shared/errors.js";
 import type { RoleRoutingTable, SubjectSettings } from "@shared/types.js";
 import { createFormatterCaller } from "./formatter-caller.js";
+import { VoiceFault } from "./voice-config.js";
 import { AnalyzePageTask } from "../analysis/page-task.js";
 import { AnalysisManifestDoc } from "../analysis/analysis-docs.js";
 import { OperationDoc } from "./answer-docs.js";
@@ -72,11 +73,21 @@ describe("Formatter on loopback and real Durable tasks", () => {
     expect(local.requests[0]).toMatchObject({ path: "/v1/chat/completions", auth: `Bearer ${SECRET}`,
       body: { model: "override-model", reasoning_effort: "medium", temperature: 0.2 } });
     expect(JSON.stringify(local.requests[0]?.body)).toContain(bundled);
-    expect(JSON.stringify(local.requests[0]?.body)).toContain(FINAL);
+    const messages = local.requests[0]?.body.messages as { role: string; content: string | { type: string; text: string }[] }[];
+    const user = messages.find(message => message.role === "user")!;
+    expect(JSON.parse(typeof user.content === "string" ? user.content : user.content[0]!.text)).toEqual({ text: FINAL, targetLanguage: "ms" });
     expect(report).toHaveBeenCalledWith("start", expect.objectContaining({ promptSource: "bundled", promptHash: sha256(bundled) }));
     expect(report).toHaveBeenCalledWith("response", expect.objectContaining({ usage: expect.objectContaining({ inputTokens: 4, outputTokens: 2 }) }));
     expect(JSON.stringify(report.mock.calls)).not.toContain(FINAL);
     expect(JSON.stringify(report.mock.calls)).not.toContain(SECRET);
+  });
+
+  it("preserves an explicit predispatch policy failure and sends no request", async () => {
+    const { caller, local } = await setup();
+    await expect(caller(IDS.subjectId, FINAL, "en", new AbortController().signal, () => {}, async () => {
+      throw new VoiceFault(E.ANSWER_SCHEMA);
+    })).rejects.toMatchObject({ code: E.ANSWER_SCHEMA });
+    expect(local.requests).toHaveLength(0);
   });
 
   it("rejects missing route, unsupported/custom settings, bad shadow, empty/truncated responses and a stalled connection", async () => {

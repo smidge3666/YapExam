@@ -6,7 +6,7 @@ import { access, readFile, readdir, readlink, rm, writeFile } from "node:fs/prom
 import { dirname, join } from "node:path";
 import { platform, release, arch } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
-import { seedVoicePaper } from "./smoke.mjs";
+import { seedVoicePaper } from "./smoke/harness.mjs";
 import { connectTestPage, eventually, freePort, openSessionByName, withTestElectron } from "./test-electron.mjs";
 import { recoveryChecks, writeGate } from "./phase4-recovery.mjs";
 import { privacyDiskChecks, privacyIpcChecks, privacyUiCheck } from "./phase4-privacy.mjs";
@@ -35,7 +35,7 @@ async function main(userData, launch, stop, loop) {
   const sessionDirs = { [A.sessionId]: dirA, [B.sessionId]: dirB };
   await writeFile(join(userData, "subjects", A.subjectId, "subject.json"), JSON.stringify({
     version: 1, id: A.subjectId, name: "Offline voices", createdAt: new Date().toISOString(), sessionCount: 2,
-    settings: { medium: "DLP", schemaId: "spm-science", roleOverrides: {}, customModels: [] },
+    settings: { schemaId: "spm-science-en", roleOverrides: {}, customModels: [] },
   }));
   const gateFile = join(root, "sqlite-gate.json"), signalFile = join(root, "sqlite-signal"),
     deleteFile = join(root, "delete-signal"), resumeDeleteFile = join(root, "delete-resume");

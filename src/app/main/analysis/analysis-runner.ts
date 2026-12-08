@@ -1,3 +1,5 @@
+import { sameSchema } from "./schema-context.js";
+import type { ParsedSchema } from "./schema-parser.js";
 /**
  * The run orchestrator: what actually starts, resumes and stops a paper analysis.
  *
@@ -49,6 +51,7 @@ export interface StartRunInput {
   readonly questionPages: readonly number[];
   readonly schemePages: readonly number[];
   readonly fingerprint: RecordedFingerprint;
+  readonly schemaSnapshot?: ParsedSchema | null;
   readonly context: Context;
   /**
    * Keep the run's totals as they are.
@@ -312,7 +315,12 @@ export class AnalysisRunner {
         manifest.runId && manifest.runId !== input.runId
           ? [manifest.runId, ...manifest.previous]
           : manifest.previous;
-      if (manifest.runId !== input.runId) manifest.removedUnitIds = [];
+      if (manifest.runId !== input.runId) {
+        manifest.removedUnitIds = [];
+        manifest.schemaSnapshot = input.schemaSnapshot ? { ...input.schemaSnapshot } : null;
+      } else if (!sameSchema(manifest.schemaSnapshot, input.schemaSnapshot ?? null)) {
+        throw new Error("The schema context changed. Start a fresh analysis.");
+      }
       manifest.runId = input.runId;
       manifest.previous = previous;
       manifest.pageKeys = [...run.pageKeys];

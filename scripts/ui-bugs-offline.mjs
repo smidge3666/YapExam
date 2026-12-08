@@ -69,7 +69,7 @@ try {
       const port = await freePort();
       child = launch(port, "ignore", entry, ["--password-store=basic"]);
       page = await connectTestPage(port, child);
-      await poll("document.querySelector('main h1')?.textContent === 'YapExam'", "welcome");
+      await poll("document.querySelector('main h1')?.getAttribute('aria-label') === 'YapExam'", "welcome");
     };
     const quit = async () => {
       await evaluate("document.querySelector('button[aria-label=\"Close window\"]').click(); true").catch(error => { if (!String(error).includes("CDP disconnected")) throw error; });
@@ -113,7 +113,7 @@ try {
       check("welcome no SPM-specific hero or redundant no-subject copy", await evaluate("!document.querySelector('.page-hero p') && !document.querySelector('main').textContent.includes('Practise SPM') && [...document.querySelectorAll('main .empty-block')].some(e => e.textContent.trim() === 'No subjectsCreate a subject')"));
       await button("main", "Create a subject");
       await poll("document.querySelector('main h1')?.textContent === 'Nothing here yet'", "empty subjects");
-      check("empty subjects retains useful text and create action, removes hero subtext and diamond", await evaluate("!document.querySelector('.page-hero p') && !document.querySelector('main .empty-icon') && document.querySelector('main').textContent.includes('Each subject holds its own sessions, papers and schemes.') && !document.querySelector('main').textContent.includes('Create your first subject')"));
+      check("empty subjects retains useful text and create action, removes hero subtext and diamond", await evaluate("!document.querySelector('.page-hero p') && !document.querySelector('main .empty-icon') && [...document.querySelectorAll('main .empty-block')].some(e=>e.textContent.includes('No subjects') && [...e.querySelectorAll('button')].some(b=>b.textContent.trim()==='Create subject'&&!b.disabled)) && !document.querySelector('main').textContent.includes('Create your first subject')"));
       await button("main", "Create subject");
       await fill(input, subjectName);
       await button(".modal", "Create subject");
@@ -123,20 +123,17 @@ try {
       await openSubject();
       await click("button[aria-label='Subject settings']");
       // Scope the two selects by their label, not their relative DOM position.
-      const mediumSelect = ".subject-settings label:nth-of-type(1) select";
-      const schemaSelect = ".subject-settings label:nth-of-type(2) select";
+      const schemaSelect = ".subject-settings select";
       await poll("!!document.querySelector(" + JSON.stringify(schemaSelect + ":not(:disabled)") + ") && document.querySelector(" + JSON.stringify(schemaSelect) + ").options.length > 1", "schemas loaded");
-      check("English label is exam-agnostic, no Save subject settings button", await evaluate("document.querySelector(" + JSON.stringify(mediumSelect) + ").querySelector('option[value=DLP]').textContent === 'English' && !document.querySelector('.subject-settings').textContent.includes('Save subject settings')"));
+      check("One schema selector, no Save subject settings button", await evaluate("document.querySelectorAll('.subject-settings select').length === 1 && !document.querySelector('.subject-settings').textContent.includes('Save subject settings')"));
       const schemaId = await evaluate("document.querySelector(" + JSON.stringify(schemaSelect) + ").options[1].value");
-      await choose(mediumSelect, "DLP");
-      await eventually(async () => (await invoke("subject:list"))[0].settings.medium === "DLP", "medium persisted automatically");
       await choose(schemaSelect, schemaId);
       await eventually(async () => (await invoke("subject:list"))[0].settings.schemaId === schemaId, "schema persisted automatically");
       const after = (await invoke("subject:list"))[0].settings;
-      check("medium + schema persisted together and other settings unchanged", after.medium === "DLP" && after.schemaId === schemaId && JSON.stringify(after.customModels) === JSON.stringify(subject.settings.customModels) && JSON.stringify(after.roleOverrides) === JSON.stringify(subject.settings.roleOverrides));
+      check("schema persists and other settings unchanged", !("medium" in after) && after.schemaId === schemaId && JSON.stringify(after.customModels) === JSON.stringify(subject.settings.customModels) && JSON.stringify(after.roleOverrides) === JSON.stringify(subject.settings.roleOverrides));
       await click("button[aria-label='Subject settings']");
       await click("button[aria-label='Subject settings']");
-      check("reopened subject settings reflect persisted selections", await evaluate("document.querySelector(" + JSON.stringify(mediumSelect) + ").value === 'DLP' && document.querySelector(" + JSON.stringify(schemaSelect) + ").value === " + JSON.stringify(schemaId)));
+      check("reopened subject settings reflect persisted selections", await evaluate("document.querySelector(" + JSON.stringify(schemaSelect) + ").value === " + JSON.stringify(schemaId)));
       await click("button[aria-label='Subject settings']");
       // First session: untouched automatic name follows a replacement question.
       await button("main", "＋ New session");
@@ -174,7 +171,7 @@ try {
       await openSubject();
       await click("button[aria-label='Subject settings']");
       await poll("document.querySelector(" + JSON.stringify(schemaSelect) + ")?.value === " + JSON.stringify(schemaId), "reopened schema after restart");
-      check("subject settings and renamed sessions survive application restart", await evaluate("document.querySelector(" + JSON.stringify(mediumSelect) + ").value === 'DLP'") && JSON.stringify((await sessionNames(subject.id)).sort()) === JSON.stringify([renamed, secondName].sort()));
+      check("subject settings and renamed sessions survive application restart", await evaluate("document.querySelectorAll('.subject-settings select').length === 1") && JSON.stringify((await sessionNames(subject.id)).sort()) === JSON.stringify([renamed, secondName].sort()));
       await click("button[title=Settings]");
       await button("[role=tablist]", "Models");
       const trigger = "document.querySelector('.routing-grid .model-picker-trigger')";
@@ -202,34 +199,25 @@ try {
       await poll("(" + trigger + ").dataset.value === " + JSON.stringify(provider.id + ":fixture-alpha"), "renderer reflects saved model");
       check("deliberate second click selects exact model", await evaluate("(" + trigger + ").dataset.value === " + JSON.stringify(provider.id + ":fixture-alpha")));
       check("no network or browser attempts outside synthetic discovery", (await readFile(blocked, "utf8")) === "" && requests.length === 1 && requests[0] === "GET /v1/models");
-      // Pi browsing is explicitly local, and adding a candidate must use the
-      // existing custom provider record, not an upstream route or credential.
+      // Custom endpoint configuration exposes only its own discovery and explicit manual IDs.
       await evaluate("[...document.querySelectorAll('[role=tab]')].find(b=>b.firstChild.textContent==='Providers').click()");
       await poll("[...document.querySelectorAll('.provider-list .row')].some(b=>b.textContent.includes('Offline models'))", "custom provider visible");
       await evaluate("[...document.querySelectorAll('.provider-list .row')].find(b=>b.textContent.includes('Offline models')).click()");
-      await button("dialog.provider-modal", "Browse Pi models");
-      await poll("document.querySelector('.pi-catalog-browser select')?.options.length > 1", "bundled catalog");
-      const upstream = await evaluate("document.querySelector('.pi-catalog-browser select').options[1].value");
-      await choose(".pi-catalog-browser select", upstream);
-      await click(".pi-catalog-browser .model-picker-trigger");
-      const candidate = await evaluate("document.querySelector('.pi-catalog-browser [role=option][data-value]:not([data-value=\"\"])')?.dataset.value");
-      assert.ok(candidate, "upstream candidate available");
-      await evaluate("document.querySelector('.pi-catalog-browser [role=option][data-value=' + CSS.escape(" + JSON.stringify(candidate) + ") + ']').click()");
-      await button(".pi-catalog-browser", "Add candidate ID");
-      check("Pi candidate added as manual ID without contacting the endpoint", await evaluate("document.querySelector('dialog.provider-modal').textContent.includes(" + JSON.stringify(candidate) + ")") && requests.length === 1);
+      await poll("!!document.querySelector('dialog.provider-modal[open]')", "custom provider modal");
+      check("custom provider has no bundled Pi catalog", await evaluate("!document.querySelector('.pi-catalog-browser') && !document.querySelector('dialog.provider-modal').textContent.includes('Browse Pi models')") && requests.length === 1);
       await fill("dialog.provider-modal input[placeholder=model-id]", "offline-typed-id");
       await button("dialog.provider-modal", "Add");
       await button("dialog.provider-modal", "Save provider");
       await poll("!document.querySelector('dialog.provider-modal')", "provider save closes modal");
       const retained = (await invoke("provider:list")).find(p => p.id === provider.id);
-      assert.ok(retained.manualModelIds.includes(candidate) && retained.manualModelIds.includes("offline-typed-id"));
+      assert.ok(retained.manualModelIds.includes("offline-typed-id"));
       assert.equal(retained.baseUrl, origin + "/v1");
       assert.ok(retained.models.every(m => m.metadataSource !== "pi"));
       check("custom discovery metadata and existing model assignment retained", Object.values((await invoke("app:bootstrap")).roleRouting).some(r => r.model?.providerId === provider.id && r.model?.modelId === "fixture-alpha"));
       await quit();
       await boot();
       const reopened = (await invoke("provider:list")).find(p => p.id === provider.id);
-      check("Pi candidate and typed ID survive reopen on the same custom provider", reopened.manualModelIds.includes(candidate) && reopened.manualModelIds.includes("offline-typed-id"));
+      check("Typed ID survives reopen on the same custom provider", reopened.manualModelIds.includes("offline-typed-id"));
       await click("button[title=Settings]");
       await button("[role=tablist]", "Models");
       await click("button[aria-label='Add model selection for " + subjectName + "']");

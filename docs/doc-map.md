@@ -15,6 +15,7 @@ Completion is not a claim that every historical acceptance target passed.
 |---|---|
 | [AGENTS.MD](../AGENTS.MD) | Working agreement, security and validation rules |
 | [Master spec](../master-spec.md) | Primary product and architecture contract; §23 records base completion and limits |
+| [Session heatmap plan](session-heatmap-plan.md) | Home wordmark and local session calendar, lifecycle and settings contract |
 | [Architecture](architecture.md) | Guide to the current desktop application |
 | [ChatGPT plan provider](chatgpt-plan-provider.md) | Local OAuth, provider compatibility and Steps 2–3 role dispatch; offline verification and a one-page live Vision check |
 | [Pi upgrade, model picker and ChatGPT Vision plan](pi-upgrade-chatgpt-vision-plan.md) | v5.65 implementation and verification record: 1.8.0 runtime, SQLite rehearsal, Vision stream repair and Pi catalog alongside custom providers; release gates recorded separately |
@@ -24,6 +25,8 @@ Completion is not a claim that every historical acceptance target passed.
 | [Practice saved questions plan](practice-plan.md) | Independent question cards, review, grading and deletion lifecycle; core implementation and offline baseline verified; see remaining acceptance gaps |
 | [Question-paper mark fallback plan](question-mark-fallback-plan.md) | Approved implementation and acceptance: recover missing maxima and enforce printed Roman-part allocations within one answer box |
 | [Schema editor](schema-editor-plan.md) | Implemented settings and source-preserving notebook editor; acceptance record |
+| [Schema simplification](schema-simplification-plan.md) | Authorized breaking single-language Markdown schema redesign; A–F implemented; release acceptance open; see [verification record](schema-simplification-implementation.md) |
+| [Marking-scheme redesign plan](marking-scheme-redesign-plan.md) | Approved and implemented minimal Vision envelope, verbatim Markdown stitching and semantic Grader; [offline validation](marking-scheme-redesign-validation.md) ready for owner review; live gate not authorized |
 | [Two-lane analysis plan](../two-lane-analysis-plan.md) | Owner-approved two-slot Vision scheduling, bounded rasterization and recovery verification |
 | [Two-lane verification](two-lane-analysis-verification.md) | Offline timing, recovery and departure results for spec v5.46 |
 | [Rasterizer upload plan](../rasterizer-upload-plan.md) | Exact-white local analysis and isolated WebP trial; paid gate separate |

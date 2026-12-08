@@ -1,6 +1,6 @@
 import type { GradeRow, ResolvedMarks, StoredGrade } from "@shared/analysis.js";
 import { E } from "@shared/errors.js";
-import { APP_STRINGS, GRADING_STRINGS, type AppLanguage } from "../i18n.js";
+import { GRADING_STRINGS, type AppLanguage } from "../i18n.js";
 
 /** A recorded null is an unknown maximum; only omitted evidence is legacy. */
 export function savedMaximum(grade: StoredGrade): number | null {
@@ -14,17 +14,25 @@ export function savedScore(grade: StoredGrade): string {
 
 export function allocationLine(marks: ResolvedMarks, language: AppLanguage): string {
   const t = GRADING_STRINGS[language];
-  const total = marks.maximum === null ? t.allocationUnknown : t.allocation(marks.maximum);
+  const total = marks.status === "conflict" ? t.allocationConflict : marks.maximum === null ? t.allocationUnknown : t.allocation(marks.maximum);
   const children = marks.shared ? "" : marks.children.map(child => `${child.label} ${child.maxMarks ?? "—"}`).join(", ");
-  const disagreement = marks.questionMaximum !== undefined && marks.schemeMaximum !== undefined
-    ? APP_STRINGS[language]["overlay.markMismatch"](marks.questionMaximum, marks.schemeMaximum) : "";
-  return [total + (marks.shared && marks.maximum !== null ? ` ${t.shared}` : ""), children, disagreement].filter(Boolean).join(" · ");
+  const evidence = [marks.questionMaximum, marks.schemeMaximum, marks.childrenMaximum];
+  const hasDisagreement = new Set(evidence.filter(value => value !== null)).size > 1;
+  const showEvidence = marks.status === "conflict" || marks.source === "manual" && hasDisagreement;
+  const observations = showEvidence ? [
+    `${language === "ms" ? "Soalan" : "Question"}: ${marks.questionMaximum ?? "—"}`,
+    `${language === "ms" ? "Skema" : "Scheme"}: ${marks.schemeMaximum ?? "—"}`,
+    `${t.childrenMaximum}: ${marks.childrenMaximum ?? "—"}`,
+  ].join(" · ") : "";
+  return [total + (marks.shared && marks.maximum !== null ? ` ${t.shared}` : ""), marks.source === "manual" ? t.allocationManual : "", children, observations].filter(Boolean).join(" · ");
 }
 
 export function reviewCode(marks?: ResolvedMarks, row?: GradeRow) {
-  if (row?.state === "ungraded" && (row.code === E.GRADE_COVERAGE || row.code === E.GRADE_GROUP || row.code === E.GRADE_IDENTITY || row.code === E.GRADE_FAMILY || row.code === E.GRADE_RUBRIC)) return row.code;
-  if (marks?.review === "scope" || row?.state === "ungraded" && row.code === E.GRADE_SCOPE) return E.GRADE_SCOPE;
-  if (marks?.review === "choice" || row?.state === "ungraded" && row.code === E.GRADE_CHOICE) return E.GRADE_CHOICE;
+  if (row && (row.state === "ungraded" || row.state === "failed") &&
+      (row.code === E.GRADE_REVIEW || row.code === E.GRADE_MAXIMUM || row.code === E.GRADE_RUBRIC ||
+       row.code === E.GRADE_IDENTITY || row.code === E.GRADE_FAMILY || row.code === E.GRADE_COVERAGE ||
+       row.code === E.GRADE_GROUP || row.code === E.GRADE_SCOPE || row.code === E.GRADE_CHOICE)) return row.code;
+  if (marks && marks.status !== "resolved") return E.GRADE_MAXIMUM;
   return null;
 }
 

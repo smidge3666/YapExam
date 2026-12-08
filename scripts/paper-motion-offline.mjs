@@ -17,7 +17,7 @@ await withTestElectron("yapexam-paper-motion-", async (profile, launch) => {
   for (const slot of ["question", "scheme"]) await copyFile(source, join(dir, slot + ".pdf"));
   await writeFile(join(subject, "subject.json"), JSON.stringify({
     version: 1, id: subjectId, name: "Motion subject", createdAt: new Date().toISOString(),
-    settings: { medium: "EN", schemaId: null, customModels: [] }, sessionCount: 1,
+    settings: { schemaId: null, customModels: [], roleOverrides: {} }, sessionCount: 1,
   }));
   await writeFile(join(dir, "session.json"), JSON.stringify({
     version: 1, id: sessionId, subjectId, name: "Motion paper", createdAt: new Date().toISOString(),
@@ -124,7 +124,7 @@ await withTestElectron("yapexam-paper-motion-", async (profile, launch) => {
     await eventually(() => evaluate("document.querySelector('.settings-backdrop')?.dataset.closing === 'true'"), "settings exit starts");
     await new Promise(resolve => setTimeout(resolve, 400));
     assert.equal(await evaluate("document.querySelector('.settings-window').inert && document.querySelector('.app-shell').inert && !!document.querySelector('[data-testid=animation-speed]')"), true, "exit retains the selected tab and both interaction barriers");
-    assert.equal(await evaluate("Number(getComputedStyle(document.querySelector('.settings-window')).opacity) > 0 && Number(getComputedStyle(document.querySelector('.settings-window')).opacity) < 1"), true, "slow exit actually interpolates opacity");
+    await eventually(() => evaluate("(() => { const window = document.querySelector('.settings-window'); if (!window) return false; const opacity = Number(getComputedStyle(window).opacity); return opacity > 0 && opacity < 1; })()"), "slow exit actually interpolates opacity", 1800);
     await eventually(() => evaluate("!document.querySelector('.settings-window') && !document.querySelector('.app-shell').inert"), "close settings");
     await click(scheme);
     await waitPanel("scheme");

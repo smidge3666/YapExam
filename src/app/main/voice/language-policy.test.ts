@@ -1,77 +1,37 @@
 import { describe, expect, it } from "vitest";
-import { parseSchema } from "../analysis/schema-parser.js";
-import { assessSpeech, parseLanguage, parseLengthLimit } from "./language-policy.js";
+import { assessSpeech, canonicalLanguage, speechEvidence } from "./language-policy.js";
 
-const source = {
-  by_medium: { study: { allowed: ["fr", "de"], normalize_to: "fr" } },
-  code_switch: { mixed_above: 0.05, wrong_at_or_above: 0.8, min_tagged_fraction: 0.8 },
-  exempt_terms: [{ for_medium: "study", language: "it", terms: ["energia", "energia solare"] }],
-};
-const policy = parseLanguage(source);
 const tagged = (n: number, language: string | null) =>
   Array.from({ length: n }, () => ({ text: "x", language }));
-const speech = (...sets: ReturnType<typeof tagged>[]) => assessSpeech(policy, "study", sets.flat());
 
-describe("spoken evidence only", () => {
-  it("uses strict mixed and inclusive wrong thresholds even with rounded binary fractions", () => {
-    expect(speech(tagged(19, "de"), tagged(1, "fr"))).toBe("match");
-    expect(speech(tagged(18, "de"), tagged(2, "fr"))).toBe("minor_mix");
-    expect(speech(tagged(5, "fr"), tagged(15, "et"))).toBe("minor_mix");
-    expect(speech(tagged(4, "fr"), tagged(16, "et"))).toBe("wrong");
-    expect(speech(tagged(1, "fr"), tagged(19, "et"))).toBe("wrong");
-    expect(speech(tagged(20, "de-AT"))).toBe("match");
+describe("scalar speech policy", () => {
+  it.each([["en", "en-GB"], ["ms", "ms-MY"], ["fr-CA", "fr-FR"]])("matches %s against %s by primary subtag", (target, tag) => {
+    expect(assessSpeech(target, tagged(10, tag))).toBe("match");
   });
-  it("does not fabricate missing evidence or normalize without a medium", () => {
-    expect(speech()).toBe("unassessed");
-    expect(speech(tagged(1, null))).toBe("unassessed");
-    expect(speech(tagged(4, "de"), tagged(1, null))).toBe("match");
-    expect(speech(tagged(3, "de"), tagged(2, null))).toBe("unassessed");
-    expect(assessSpeech(null, "unknown", tagged(2, "fr"))).toBe("unassessed");
-    expect(() => assessSpeech(policy, "unknown", [])).toThrow();
+  it("canonicalizes valid scalar tags and rejects invalid tags", () => {
+    expect(canonicalLanguage("EN-gb")).toBe("en-GB");
+    for (const invalid of [null, [], {}, "", "en_US", " en ", "invalid tag"]) expect(canonicalLanguage(invalid)).toBeNull();
   });
-  it("matches longest literal same-tag phrase; not substrings or missing tags", () => {
-    const phrase = "ENERGIA solare.".split(" ").map((text) => ({ text, language: "it" }));
-    expect(speech(phrase)).toBe("match");
-    expect(speech([{ text: "bioenergia", language: "it" }])).toBe("wrong");
-    expect(speech([phrase[0]!, { text: "solare", language: null }])).toBe("unassessed");
+  it("uses strict 5% mixing and inclusive 80% wrong thresholds", () => {
+    const status = (foreign: number) => assessSpeech("ms", [...tagged(100 - foreign, "ms"), ...tagged(foreign, "en")]);
+    expect(status(5)).toBe("match");
+    expect(status(6)).toBe("minor_mix");
+    expect(status(79)).toBe("minor_mix");
+    expect(status(80)).toBe("wrong");
   });
-});
-
-const schema = (fields: unknown) => parseSchema(`---\n${JSON.stringify(fields)}\n---\n`);
-it.each([
-  { ...source, extra: 1 },
-  { ...source, by_medium: {} },
-  { ...source, by_medium: { study: { allowed: ["de", "DE"], normalize_to: "de" } } },
-  { ...source, by_medium: { study: { allowed: ["not tag"], normalize_to: "de" } } },
-  { ...source, by_medium: { study: { allowed: ["de"], normalize_to: "fr" } } },
-  { ...source, code_switch: { ...source.code_switch, min_tagged_fraction: 0 } },
-  { ...source, code_switch: { ...source.code_switch, wrong_at_or_above: 0.03 } },
-  { ...source, exempt_terms: [{ for_medium: "wrong", language: "it", terms: ["word"] }] },
-  { ...source, exempt_terms: [{ for_medium: "study", language: "it", terms: [" Word ", "word"] }] },
-])("rejects invalid policy without including YAML in diagnostics", (language) => {
-  const r = schema({ language });
-  expect(r).toMatchObject({ ok: false, code: "invalid_policy" });
-  if (!r.ok) expect(r.message).toMatch(/line \d+, column \d+/);
-});
-it("rejects duplicate sections, duplicate YAML keys and unterminated headers; prose stays legal", () => {
-  expect(schema({ sections: [{ id: "custom" }, { id: "custom" }] })).toMatchObject({
-    ok: false,
-    code: "invalid_policy",
+  it("requires at least 80% tagged coverage and excludes invalid tags from the denominator", () => {
+    expect(assessSpeech("en", [...tagged(79, "ms"), ...tagged(21, null)])).toBe("unassessed");
+    expect(speechEvidence("en", [...tagged(80, "ms"), ...tagged(10, null), ...tagged(10, "bad tag")])).toEqual({
+      status: "wrong", totalWords: 100, taggedWords: 80, foreignWords: 80,
+    });
+    expect(assessSpeech("ms", [...tagged(16, "en"), ...tagged(4, "ms"), ...tagged(5, null)])).toBe("wrong");
+    expect(assessSpeech("ms", [...tagged(19, "ms"), ...tagged(1, "en"), ...tagged(5, null)])).toBe("match");
   });
-  for (const text of [
-    "---\nx: /private/canary\nx: /private/canary\n---\n",
-    "---\nlanguage: /private/canary",
-  ]) {
-    const r = parseSchema(text);
-    expect(r).toMatchObject({ ok: false, code: "invalid_yaml" });
-    expect(JSON.stringify(r)).not.toContain("canary");
-  }
-  expect(parseSchema("Just prose")).toMatchObject({ ok: true, schema: { language: null, sections: [] } });
-});
-it("interprets section limits without guessing a scheme maximum", () => {
-  expect(parseLengthLimit(undefined, [])).toBe("none");
-  expect(parseLengthLimit("per_scheme", [])).toBe("per_scheme");
-  expect(parseLengthLimit({ max_words: 40 }, [])).toEqual({ maxWords: 40 });
-  for (const bad of [null, 0, { max_words: -1 }, { max_words: 1.2 }, { max_words: 3, other: 0 }])
-    expect(() => parseLengthLimit(bad, [])).toThrow();
+  it("does not guess from text, including technical terms or empty evidence", () => {
+    expect(assessSpeech(null, tagged(5, "en"))).toBe("unassessed");
+    expect(assessSpeech("ms", [])).toBe("unassessed");
+    expect(assessSpeech("ms", tagged(5, null))).toBe("unassessed");
+    expect(assessSpeech("ms", [{ text: "deoxyribonucleic acid", language: "en" }])).toBe("wrong");
+    expect(assessSpeech("ms", [{ text: "deoxyribonucleic acid", language: "ms" }])).toBe("match");
+  });
 });

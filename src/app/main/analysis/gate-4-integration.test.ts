@@ -92,7 +92,6 @@ function deps(): PartialPageTaskDeps {
     resolveTarget: async () => {
       throw new Error("no model is resolved in a Gate 4 test");
     },
-    resolveSectionTag: async () => "unspecified",
     logEvent: () => {},
   };
 }

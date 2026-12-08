@@ -16,22 +16,22 @@ import type {
   SchemaRef,
   SessionSummary,
   Subject,
-  SubjectSettings,
+  AgentPromptRef,
   ThinkingLevelMap,
 } from "@shared/types.js";
-import { MEDIUMS, ROLES, THINKING_LEVELS } from "@shared/types.js";
+import { ROLES, THINKING_LEVELS } from "@shared/types.js";
 import { DeepgramSettings } from "./DeepgramSettings.js";
 import { ChatGPTPlanSettings } from "./ChatGPTPlanSettings.js";
 import { PiNativeSettings, nativeRoleAllowed, useNativeInventory } from "./PiNativeSettings.js";
 import { ModelPicker } from "./ModelPicker.js";
-import { PiCatalogBrowser } from "./PiCatalogBrowser.js";
 import { MarkdownNotebook } from "./SchemaEditor.js";
-import { inspectSchemaDraft, editSchemaField, editSchemaBody, editSchemaSections, editSchemaExemptions, type SchemaField } from "./schema-draft.js";
+import { inspectSchemaDraft, editSchemaLanguage, editSchemaBody } from "./schema-draft.js";
 import { useBootstrap, useNotifications } from "./hooks.js";
 import { readStored, readStoredNumber, STORAGE_KEYS, writeStored } from "../storage.js";
 import { AnalysisBridge } from "../analysis-bridge.js";
 import { DEFAULT_THEME, resolveTheme, themeMode, type Theme } from "./palette.js";
 import { ThemePresets } from "./ThemePresets.js";
+import { SessionHeatmap, SessionHeatmapSettings } from "./SessionHeatmap.js";
 import { GeneralSettings } from "./GeneralSettings.js";
 import { DebugSettings } from "./DebugSettings.js";
 import { animationDuration, useAnimationSpeed } from "./animation-speed.js";
@@ -474,11 +474,12 @@ function ExplorerStatusAction({ session, revision, onOpen }: { session: SessionS
 function RecentSessions({ rows, subjects, query, onOpenSubject, onOpenSession, onBrowse }: { rows: readonly SessionRow[]; subjects: readonly Subject[]; query: string; onOpenSubject: (id: string) => void; onOpenSession: (session: SessionSummary) => void; onBrowse: () => void }) {
   const recent = rows.filter((row) => matchesQuery(row, query)).sort(newestFirst).slice(0, 5);
 
-  return <div className="page">
-    <header className="page-hero">
-      <div className="section-label">WELCOME</div>
-      <h1>YapExam</h1>
+  return <div className="page home-page">
+    <header className="page-hero home-hero">
+      <h1 aria-label="YapExam"><span className="wordmark-y" aria-hidden="true" /><span aria-hidden="true">ap</span><span className="wordmark-sum" aria-hidden="true" /><span aria-hidden="true">xam</span></h1>
     </header>
+
+    <SessionHeatmap sessions={rows.map(row => row.session)} />
 
     <section className="page-section">
       <div className="section-head"><h2>Recent sessions</h2><span className="section-note">{recent.length > 0 ? `${recent.length}` : ""}</span></div>
@@ -615,7 +616,7 @@ function ExplorerContent({ subjects, selectedSubject, setSelectedSubject, config
           <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M10 2h4l.6 3 2.1 1.2 2.9-1 2 3.5-2.3 2v2.5l2.3 2-2 3.5-2.9-1-2.1 1.2-.6 3h-4l-.6-3-2.1-1.2-2.9 1-2-3.5 2.3-2v-2.5l-2.3-2 2-3.5 2.9 1L9.4 5z"/><circle cx="12" cy="12" r="3"/></svg>
         </button>
       </div>
-      <p>{sessions.length} session{sessions.length === 1 ? "" : "s"} · answer medium {mediumLabel(subject.settings.medium)}{subject.settings.schemaId ? ` · schema ${subject.settings.schemaId}` : " · no schema selected"}</p>
+      <p>{sessions.length} session{sessions.length === 1 ? "" : "s"}{subject.settings.schemaId ? ` · schema ${subject.settings.schemaId}` : " · no schema selected"}</p>
     </header>
 
     <div className="page-actions">
@@ -651,31 +652,35 @@ function ExplorerContent({ subjects, selectedSubject, setSelectedSubject, config
 }
 
 /** Assignment is independent of the Markdown editor and preserves unrelated settings. */
-function mediumLabel(medium: SubjectSettings["medium"]) { return medium === "DLP" ? "English" : "Bahasa Melayu"; }
+function languageLabel(tag: string): string {
+  try { return new Intl.DisplayNames([currentAppLanguage()], { type: "language" }).of(tag) ?? tag; }
+  catch { return tag; }
+}
 
 function SubjectConfiguration({ subject, onSaved }: { subject: Subject; onSaved: () => Promise<void> }) {
   const [schemas, setSchemas] = useState<readonly SchemaRef[] | null>(null);
-  const [medium, setMedium] = useState(subject.settings.medium);
   const [schemaId, setSchemaId] = useState(subject.settings.schemaId ?? "");
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   useEffect(() => {
     let active = true;
-    void window.harness["schema:list"](undefined).then(result => {
+    const reload = () => { void window.harness["schema:list"](undefined).then(result => {
       if (active) { if (result.ok) setSchemas(result.value); else setStatus("Could not load schemas."); }
-    });
-    return () => { active = false; };
+    }); };
+    reload();
+    window.addEventListener("yapexam:schema-change", reload);
+    return () => { active = false; window.removeEventListener("yapexam:schema-change", reload); };
   }, []);
   const missing = Boolean(schemaId && schemas && !schemas.some(schema => schema.id === schemaId));
   const pending = useRef(false);
-  const save = async (nextMedium: SubjectSettings["medium"], nextSchema: string) => {
+  const save = async (nextSchema: string) => {
     if (pending.current) return;
     pending.current = true;
     setBusy(true); setStatus("");
     try {
-      const result = await window.harness["subject:updateSettings"]({ subjectId: subject.id, settings: { ...subject.settings, medium: nextMedium, schemaId: nextSchema || null } });
+      const result = await window.harness["subject:updateSettings"]({ subjectId: subject.id, settings: { ...subject.settings, schemaId: nextSchema || null } });
       if (!result.ok) { setStatus("Could not save subject settings."); return; }
-      setMedium(result.value.settings.medium); setSchemaId(result.value.settings.schemaId ?? "");
+      setSchemaId(result.value.settings.schemaId ?? "");
       await onSaved();
     } catch { setStatus("Could not save subject settings."); }
     finally { pending.current = false; setBusy(false); }
@@ -683,15 +688,13 @@ function SubjectConfiguration({ subject, onSaved }: { subject: Subject; onSaved:
   return <section className="panel subject-settings">
     <div className="panel-body">
       <h2>Subject settings</h2>
-      <label className="field">Answer medium<select value={medium} disabled={busy} onChange={event => { const next = MEDIUMS.find(value => value === event.target.value); if (next) void save(next, schemaId); }}>
-        {MEDIUMS.map(value => <option key={value} value={value}>{mediumLabel(value)}</option>)}
-      </select></label>
-      <label className="field">Active schema<select value={schemaId} disabled={busy || !schemas} onChange={event => { void save(medium, event.target.value); }}>
+      <label className="field">Active schema<select value={schemaId} disabled={busy || !schemas} onChange={event => { void save(event.target.value); }}>
         <option value="">No schema selected</option>
         {schemaId && (!schemas || missing) && <option value={schemaId}>{schemaId}{missing ? " (missing)" : ""}</option>}
-        {schemas?.map(schema => <option key={schema.id} value={schema.id}>{schema.displayName} · {schema.fileName}</option>)}
+        {schemas?.map(schema => <option key={schema.id} value={schema.id}>{schema.fileName}{!schema.language ? " (invalid)" : ""}</option>)}
       </select></label>
-      {(!schemaId || missing) && <p className="field-note" role="status">A grading schema is optional for dictation and saving answers, but required for grading.</p>}
+      <p className="field-note" data-testid="subject-answer-language">Answer language: {schemas?.find(schema => schema.id === schemaId)?.language ? languageLabel(schemas.find(schema => schema.id === schemaId)!.language!) : "Not configured"}</p>
+      {(!schemaId || missing || schemas?.find(schema => schema.id === schemaId)?.language === null) && <p className="field-note" role="status">A grading schema is optional for dictation and saving answers, but required for grading.</p>}
       {busy && <span className="status-line" role="status">Saving…</span>}
       {status && <span className="status-line" role="alert">{status}</span>}
     </div>
@@ -706,7 +709,7 @@ function SubjectDialog({ close, onCreated }: { close: () => void; onCreated: () 
   const [busy, setBusy] = useState(false);
   const create = async () => {
     setBusy(true);
-    const result = await window.harness["subject:create"]({ name, settings: { medium: "BM", schemaId: null, customModels: [], roleOverrides: {} } });
+    const result = await window.harness["subject:create"]({ name, settings: { schemaId: null, customModels: [], roleOverrides: {} } });
     setBusy(false);
     if (result.ok) await onCreated();
     else setError(result.error.message);
@@ -831,6 +834,7 @@ function Settings({ closing, tab, setTab, schemaDeparture, theme, setTheme, view
         </label>
         <OverlayAppearance preferences={overlayAppearance} />
         <PageMapColorSettings />
+        <SessionHeatmapSettings />
         <AnswerPreferenceControls />
       </div>
     </section>}
@@ -854,7 +858,7 @@ function SchemaFiles({ departure, agents = false }: { departure: SchemaDeparture
   const language = currentAppLanguage();
   const schemaStrings = SCHEMA_EDITOR_STRINGS[language];
   const t = agents ? { ...schemaStrings, ...AGENT_EDITOR_STRINGS[language] } : schemaStrings;
-  const [files, setFiles] = useState<readonly SchemaRef[]>([]);
+  const [files, setFiles] = useState<readonly (SchemaRef | AgentPromptRef)[]>([]);
   const [open, setOpen] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [disk, setDisk] = useState("");
@@ -868,7 +872,6 @@ function SchemaFiles({ departure, agents = false }: { departure: SchemaDeparture
   const file = files.find(f => f.id === open);
   const dirty = open !== null && draft !== disk;
   const parsed = useMemo(() => agents || open === null ? null : inspectSchemaDraft(draft), [agents, draft, open]);
-  const originalFields = useMemo(() => agents ? [] : inspectSchemaDraft(disk).fields, [agents, disk]);
 
   const reload = useCallback(async () => {
     const result = await (agents ? window.harness["agent:list"](undefined) : window.harness["schema:list"](undefined));
@@ -938,6 +941,7 @@ function SchemaFiles({ departure, agents = false }: { departure: SchemaDeparture
       setEditing(false);
       setFiles(current => current.map(item => item.id === open ? result.value : item));
       await reload();
+      if (!agents) window.dispatchEvent(new Event("yapexam:schema-change"));
       setStatus(t.saved);
     });
   };
@@ -956,6 +960,7 @@ function SchemaFiles({ departure, agents = false }: { departure: SchemaDeparture
       if (!result.ok) { setStatus(result.error.message); return; }
       setOpen(null); setDraft(""); setDisk(""); setEditing(false);
       await reload();
+      window.dispatchEvent(new Event("yapexam:schema-change"));
       setStatus(t.deleted);
     }));
   };
@@ -966,6 +971,7 @@ function SchemaFiles({ departure, agents = false }: { departure: SchemaDeparture
       if (!result.ok) { setStatus(result.error.message); return; }
       setCreating(null);
       await reload();
+      window.dispatchEvent(new Event("yapexam:schema-change"));
       setStatus(t.created);
     });
   };
@@ -973,7 +979,7 @@ function SchemaFiles({ departure, agents = false }: { departure: SchemaDeparture
   return <div className="panel schema-workspace">
     <div className="panel-head">
       <h2>{t.files}</h2>
-      {!agents && <button type="button" className="icon-button" disabled={busy} onClick={() => requestLeave(() => { setOpen(null); setDraft(""); setDisk(""); setEditing(false); setCreating({ id: "", text: `---\nschema_id: my-schema\ndisplay_name: "My schema"\nsections: []\n---\n\n` }); setStatus(null); })} title={t.newFile} aria-label={t.newFile}>＋</button>}
+      {!agents && <button type="button" className="icon-button" disabled={busy} onClick={() => requestLeave(() => { setOpen(null); setDraft(""); setDisk(""); setEditing(false); setCreating({ id: "", text: `---\nlanguage: en\n---\n\n# Examination guide\n` }); setStatus(null); })} title={t.newFile} aria-label={t.newFile}>＋</button>}
     </div>
     <div className="panel-body tight">
       <div className="schema-layout">
@@ -988,10 +994,8 @@ function SchemaFiles({ departure, agents = false }: { departure: SchemaDeparture
           </div>
           <fieldset className="schema-edit-fields" disabled={busy || !!discard}>
             {(agents || parsed?.mode === "structured") && !rawMode ? <>
-              {!agents && parsed && <SchemaSettings fields={parsed.fields} originalFields={originalFields}
-                onChange={(field, value) => { try { setDraft(editSchemaField(draft, field.path, value)); setStatus(null); } catch { setRawMode(true); setEditing(false); setStatus(t.unsafeEdit); } }}
-                onSectionChange={(action, index) => { try { setDraft(editSchemaSections(draft, action, index)); setStatus(null); } catch { setRawMode(true); setEditing(false); setStatus(t.unsafeEdit); } }}
-                onExemptionChange={(action, index) => { try { setDraft(editSchemaExemptions(draft, action, index)); setStatus(null); } catch { setRawMode(true); setEditing(false); setStatus(t.unsafeEdit); } }} />}
+              {!agents && parsed?.mode === "structured" && <SchemaLanguageSetting value={parsed.language}
+                onChange={value => { try { setDraft(editSchemaLanguage(draft, value)); setStatus(null); } catch { setRawMode(true); setEditing(false); setStatus(t.unsafeEdit); } }} />}
               <div className="schema-notebook-head"><h3>{agents ? "" : t.instructions}</h3><button type="button" className="secondary-button schema-pencil" aria-label={t.edit} aria-pressed={editing} onClick={() => setEditing(value => !value)}><span aria-hidden="true">✎</span> {editing ? t.finishEdit : t.edit}</button></div>
               <MarkdownNotebook key={file.id} value={agents ? draft : parsed!.body} onChange={value => setDraft(current => agents ? value : editSchemaBody(current, value))} disabled={!editing || busy || !!discard} />
             </> : <div className="schema-file-editor">
@@ -1014,6 +1018,8 @@ function SchemaFiles({ departure, agents = false }: { departure: SchemaDeparture
           <span className="schema-file-meta">.md</span>
         </div>
         <div className="schema-file-editor">
+          {inspectSchemaDraft(creating.text).language && <SchemaLanguageSetting value={inspectSchemaDraft(creating.text).language!}
+            onChange={value => setCreating({ ...creating, text: editSchemaLanguage(creating.text, value) })} />}
           <textarea value={creating.text} spellCheck={false} aria-label="New schema contents" onChange={event => setCreating({ ...creating, text: event.target.value })} />
           <div className="inline-row">
             <button type="button" className="primary-button" disabled={busy || !/^[a-z0-9][a-z0-9._-]*$/i.test(creating.id)} onClick={create}>Create file</button>
@@ -1031,125 +1037,14 @@ function SchemaFiles({ departure, agents = false }: { departure: SchemaDeparture
   </div>;
 }
 
-function SchemaSettings({ fields, originalFields, onChange, onSectionChange, onExemptionChange }: { fields: readonly SchemaField[]; originalFields: readonly SchemaField[]; onChange: (field: SchemaField, value: SchemaField["value"]) => void; onSectionChange: (action: "add" | "remove", index?: number) => void; onExemptionChange: (action: "add" | "remove", index?: number) => void }) {
+function SchemaLanguageSetting({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const t = SCHEMA_EDITOR_STRINGS[currentAppLanguage()];
-  // Keep the original language choices available even when temporarily unchecked.
-  const languageTags = [...new Set([...originalFields, ...fields].flatMap(field =>
-    field.label === "allowed" && Array.isArray(field.value) ? field.value
-      : (field.label === "normalize_to" || field.label === "language") && typeof field.value === "string" ? [field.value] : [],
-  ))];
-  const names = new Intl.DisplayNames([currentAppLanguage()], { type: "language" });
-  const languageName = (tag: string) => {
-    try { return names.of(tag) ?? tag; } catch { return tag; }
-  };
-  const visible = fields.filter(field => field.label !== "alternative_separators" && field.label !== "heading_pattern" && field.label !== "display_name");
-  const groups = [...new Set(visible.map(field => field.group))];
-  const sectionGroup = (group: string) => group.startsWith("section:");
-  const addAfter = groups.reduce((last, group, index) => group === "general" || sectionGroup(group) ? index : last, -1);
-  const exemptionGroup = (group: string) => group.startsWith("exempt:");
-  const exemptionAfter = groups.reduce((last, group, index) => exemptionGroup(group) || group === "code_switch" || group.startsWith("medium:") ? index : last, -1);
-  const addExemption = <div className="inline-row"><button type="button" className="secondary-button" onClick={() => onExemptionChange("add")}>＋ {currentAppLanguage() === "ms" ? "Tambah pengecualian istilah" : "Add exempt terms"}</button></div>;
-  const addSection = <div className="inline-row"><button type="button" className="secondary-button" onClick={() => onSectionChange("add")}>＋ {t.addSection}</button></div>;
-  const localize = (label: string) => t.fieldLabels[label] ?? label;
-  const groupLabel = (group: string) => {
-    const colon = group.indexOf(":");
-    if (colon < 0) return localize(group);
-    const kind = group.slice(0, colon), name = group.slice(colon + 1);
-    return kind === "medium" ? name : `${localize(kind)} ${name}`;
-  };
-  return <div className="schema-settings">
-    {addAfter < 0 && addSection}
-    {groups.map((group, index) => <section key={group} className="schema-settings-group">
-      {group.startsWith("medium:") && !groups[index - 1]?.startsWith("medium:") && <h4 className="schema-language-title">{t.languages}</h4>}
-      {sectionGroup(group) ? <div className="inline-row"><h4>{groupLabel(group)}</h4><button type="button" className="danger-link" aria-label={t.removeSection + ": " + groupLabel(group)} onClick={() => onSectionChange("remove", Number(group.slice(8)) - 1)}>{t.removeSection}</button></div>
-        : exemptionGroup(group) ? <div className="inline-row"><h4>{groupLabel(group)}</h4><button type="button" className="danger-link" onClick={() => onExemptionChange("remove", Number(group.slice(7)) - 1)}>{currentAppLanguage() === "ms" ? "Buang" : "Remove"}</button></div>
-        : <h4 className={group.startsWith("medium:") ? "schema-medium-title" : undefined}>{groupLabel(group)}</h4>}
-      <div className="schema-settings-grid">
-        {visible.filter(field => field.group === group).map(field => {
-          const key = field.path.join(".");
-          const label = localize(field.label);
-          const data = { "data-schema-field": key };
-          const help = field.label === "id" && fields.some(f => f.group === field.group && f.label === "heading_pattern")
-            ? t.legacyIdHelp : t.fieldHelp[field.label];
-          if (field.kind === "length" && typeof field.value === "object" && !Array.isArray(field.value)) {
-            const length = field.value;
-            return <div key={key} className="schema-length">
-              <label className="field">{label}<select {...data} value={length.mode} onChange={event => onChange(field, { ...length, mode: event.target.value as typeof length.mode })}>
-                {(["omitted", "none", "per_scheme", "max_words"] as const).map(value => <option key={value} value={value}>{t.choices[value]}</option>)}
-              </select><small className="field-note">{help}</small></label>
-              {length.mode === "max_words" && <label className="field">{t.maxWords}<input type="number" min={1} step={1} value={length.maxWords} onChange={event => { const n = event.target.valueAsNumber; if (Number.isSafeInteger(n) && n > 0) onChange(field, { ...length, maxWords: n }); }} /><small className="field-note">{t.fieldHelp.max_words}</small></label>}
-            </div>;
-          }
-          if (field.label === "allowed" && Array.isArray(field.value)) {
-            return <SchemaLanguageDropdown key={key} fieldKey={key} label={label} help={help} selected={field.value}
-              options={languageTags} languageName={languageName} onChange={value => onChange(field, value)} />;
-          }
-          const choiceLabel = (value: string) => field.label === "normalize_to" ? languageName(value) : t.choices[value] ?? value;
-          return <label className="field" key={key}>{label}
-            {field.kind === "choice" ? <select {...data} value={String(field.value)} onChange={event => onChange(field, event.target.value)}>{!field.options?.includes(String(field.value)) && <option value={String(field.value)} disabled>{choiceLabel(String(field.value))}</option>}{field.options?.map(value => <option value={value} key={value}>{choiceLabel(value)}</option>)}</select>
-              : field.kind === "list" && Array.isArray(field.value) ? <textarea {...data} rows={Math.min(5, Math.max(2, field.value.length))} value={field.value.join("\n")} onChange={event => onChange(field, event.target.value === "" ? [] : event.target.value.split("\n"))} />
-              : field.kind === "number" ? <input {...data} type="number" min={0} max={1} step="any" value={String(field.value)} onChange={event => { const n = event.target.valueAsNumber; if (Number.isFinite(n)) onChange(field, n); }} />
-              : <input {...data} value={String(field.value)} onChange={event => onChange(field, event.target.value)} />}
-            {help && <small className="field-note">{help}</small>}
-          </label>;
-        })}
-      </div>
-      {index === addAfter && addSection}
-      {index === exemptionAfter && addExemption}
-    </section>)}
-  </div>;
-}
-
-/** Native disclosure with ordinary checkboxes: select more than one language
- * without exposing a free-text tag list or inventing a single-language policy. */
-function SchemaLanguageDropdown({ fieldKey, label, help, selected, options, languageName, onChange }: {
-  fieldKey: string; label: string; help?: string; selected: readonly string[]; options: readonly string[];
-  languageName: (tag: string) => string; onChange: (tags: string[]) => void;
-}) {
-  const t = SCHEMA_EDITOR_STRINGS[currentAppLanguage()];
-  const ref = useRef<HTMLDetailsElement>(null);
-  const [newTag, setNewTag] = useState("");
-  const [tagError, setTagError] = useState("");
-  const addLanguage = () => {
-    try {
-      const locale = new Intl.Locale(newTag.trim()).toString();
-      if (selected.some(tag => new Intl.Locale(tag).language === new Intl.Locale(locale).language)) throw new Error();
-      onChange([...selected, locale]);
-      setNewTag("");
-      setTagError("");
-    } catch {
-      setTagError(currentAppLanguage() === "ms" ? "Gunakan kod bahasa unik yang sah." : "Enter a valid, distinct language tag.");
-    }
-  };
-  useEffect(() => {
-    const closeOutside = (event: PointerEvent) => {
-      const el = ref.current;
-      if (el?.open && event.target instanceof Node && !el.contains(event.target)) el.open = false;
-    };
-    document.addEventListener("pointerdown", closeOutside);
-    return () => document.removeEventListener("pointerdown", closeOutside);
-  }, []);
-  return <div className="field schema-language-field">
-    <span>{label}</span>
-    <details ref={ref} className="schema-language-dropdown" data-schema-field={fieldKey}
-      onBlur={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false; }}
-      onKeyDown={event => { if (event.key === "Escape" && event.currentTarget.open) { event.preventDefault(); event.stopPropagation(); event.currentTarget.open = false; event.currentTarget.querySelector("summary")?.focus(); } }}>
-      <summary aria-label={label + ": " + (selected.map(languageName).join(", ") || t.chooseLanguages)}>
-        <span>{selected.map(languageName).join(", ") || t.chooseLanguages}</span>
-      </summary>
-      <div className="schema-language-options" role="group" aria-label={label}>
-        {options.map(tag => <label key={tag} className="schema-language-option">
-          <input type="checkbox" value={tag} checked={selected.includes(tag)} onChange={event => onChange(event.target.checked ? [...selected, tag] : selected.filter(value => value !== tag))} />
-          <span>{languageName(tag)}</span>
-        </label>)}
-        <div className="schema-language-add">
-          <input value={newTag} placeholder="e.g. ja, zh, fr" aria-label={currentAppLanguage() === "ms" ? "Kod bahasa baharu" : "New language tag"} onChange={event => { setNewTag(event.target.value); setTagError(""); }} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); addLanguage(); } }} />
-          <button type="button" className="secondary-button" disabled={!newTag.trim()} onClick={addLanguage}>{currentAppLanguage() === "ms" ? "Tambah" : "Add"}</button>
-        </div>
-        {tagError && <span className="field-note" role="alert">{tagError}</span>}
-      </div>
-    </details>
-    {help && <small className="field-note">{help}</small>}
+  const tags = [...new Set(["en", "ms", "zh", "ta", "ar", "ja", "fr", "de", "es", "id", "hi", "ko", value])];
+  return <div className="schema-settings"><label className="field">{t.answerLanguage}
+    <select data-testid="schema-answer-language" value={value} onChange={event => onChange(event.target.value)}>
+      {tags.map(tag => <option key={tag} value={tag}>{languageLabel(tag)} ({tag})</option>)}
+    </select></label>
+    <small className="field-note">{t.languageNote}</small>
   </div>;
 }
 
@@ -1175,7 +1070,7 @@ function Providers({ providers, models, onModels, onSaved, onDeleted }: { provid
   return <div className="split-layout providers-layout">
     <section className="panel provider-list">
       <div className="panel-head"><h2>Providers</h2><div ref={menu} className="provider-add-menu"><button type="button" className="icon-button" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)} title="Add provider" aria-label="Add provider">＋</button>
-        {menuOpen && <div className="provider-add-options"><button type="button" onClick={() => { setShowPlan(true); setMenuOpen(false); }}>{CHATGPT_PLAN_STRINGS[currentAppLanguage()].title}</button><button type="button" onClick={() => { setNative({ id: null }); setMenuOpen(false); }}>{PI_NATIVE_STRINGS[currentAppLanguage()].title}</button><button type="button" onClick={() => { setEditing({ id: null }); setMenuOpen(false); setNotice(""); }}>Custom Provider</button></div>}
+        {menuOpen && <div className="provider-add-options"><button type="button" onClick={() => { setNative({ id: null }); setMenuOpen(false); }}>{PI_NATIVE_STRINGS[currentAppLanguage()].title}</button><button type="button" onClick={() => { setEditing({ id: null }); setMenuOpen(false); setNotice(""); }}>Custom Provider</button></div>}
       </div></div>
       <div className="panel-body tight">
         {providers.filter(provider => provider.kind === "chatgpt-plan").map(provider => <button type="button" className="row chatgpt-plan-row" key={provider.id} onClick={() => setShowPlan(true)}>
@@ -1185,7 +1080,7 @@ function Providers({ providers, models, onModels, onSaved, onDeleted }: { provid
         </button>)}
         {providers.filter(provider => provider.kind === "pi-native").map(provider => <button type="button" className="row native-provider-row" key={provider.id} onClick={() => setNative({ id: provider.upstreamId })}>
           <span className="row-avatar">{provider.label.slice(0, 1).toUpperCase()}</span>
-          <span className="row-text"><strong>{provider.label}</strong><small>{PI_NATIVE_STRINGS[currentAppLanguage()].title} · {CHATGPT_PLAN_STRINGS[currentAppLanguage()][provider.connectionState]}</small></span>
+          <span className="row-text"><strong>{provider.label}</strong><small>{CHATGPT_PLAN_STRINGS[currentAppLanguage()][provider.connectionState]}</small></span>
           <span className="row-meta">{provider.models.length} models</span>
         </button>)}
         {custom.map((provider) => <button type="button" className="row" key={provider.id} onClick={() => { setEditing({ id: provider.id }); setNotice(""); }}>
@@ -1198,7 +1093,7 @@ function Providers({ providers, models, onModels, onSaved, onDeleted }: { provid
     </section>
     <DeepgramSettings />
     {showPlan && <ChatGPTPlanSettings providers={providers} onChanged={onSaved} onClose={() => setShowPlan(false)} />}
-    {native && <PiNativeSettings initialId={native.id} providers={providers} onChanged={onSaved} onClose={() => setNative(null)} />}
+    {native && <PiNativeSettings initialId={native.id} providers={providers} onChanged={onSaved} onClose={() => setNative(null)} onChatGPT={() => { setNative(null); setShowPlan(true); }} />}
     {editing && <ProviderForm key={editing.id ?? "new"} provider={selected} models={selected ? (models[selected.id] ?? selected.models) : []} onModels={onModels} onClose={() => setEditing(null)} onSaved={async (message) => { await onSaved(); setNotice(message); setEditing(null); }} onDeleted={async () => { await onDeleted(); setEditing(null); }} />}
   </div>;
 }
@@ -1264,7 +1159,6 @@ function ProviderForm({ provider, models, onModels, onSaved, onDeleted, onClose 
       <label className="field">Manual model ID
         <div className="inline-row"><input value={manualModelInput} onChange={(event) => setManualModelInput(event.target.value)} placeholder="model-id" /><button type="button" className="secondary-button" disabled={!manualModelInput.trim()} onClick={addManualModel}>Add</button></div>
       </label>
-      <PiCatalogBrowser onSelect={addCandidateId} />
       {manualOnly.length > 0 && <div className="panel-section"><div className="section-head"><h3>Manual models</h3><span className="section-note">{manualOnly.length}</span></div>{manualOnly.map((id) => <div className="line-row" key={id}><div><strong>{id}</strong><small>unverified manual ID</small></div><button type="button" className="danger-link" onClick={() => removeManualModel(id)}>Remove</button></div>)}</div>}
       <div className="inline-row"><button type="button" className="secondary-button" disabled={busy || !baseUrl} onClick={() => void test()}>{busy ? "Testing…" : "Test & discover"}</button>{status && <span className="status-line">{status}</span>}</div>
       {found.length > 0 && <div className="panel-section"><div className="section-head"><h3>Discovered models</h3><span className="section-note">{found.length}</span></div>{found.map((model) => <ModelThinkingRow key={model.id} model={model} value={policy(model.id)} onChange={(next) => setPolicy(model.id, next)} />)}</div>}
@@ -1578,6 +1472,18 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
    */
   const [subject, setSubject] = useState(subjectSnapshot);
   const [roleRouting, setRoleRouting] = useState(roleRoutingSnapshot);
+  const [schemaRefs, setSchemaRefs] = useState<readonly SchemaRef[]>([]);
+  useEffect(() => {
+    let alive = true;
+    const reload = () => { void window.harness["schema:list"](undefined).then(result => {
+      if (alive) setSchemaRefs(result.ok ? result.value : []);
+    }); };
+    reload();
+    window.addEventListener("focus", reload);
+    window.addEventListener("yapexam:schema-change", reload);
+    return () => { alive = false; window.removeEventListener("focus", reload); window.removeEventListener("yapexam:schema-change", reload); };
+  }, [subject.settings.schemaId]);
+  const activeSchema = schemaRefs.find(schema => schema.id === subject.settings.schemaId);
   useEffect(() => {
     let alive = true;
     void window.harness["subject:list"](undefined).then((result) => {
@@ -1774,7 +1680,7 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
   const overlay: ViewerOverlayInput | undefined = useMemo(() => {
     if (!runId || hidden !== null || leaving || removingSlot) return undefined;
     return {
-      units: visionBlocksNormalize ? analysis.units.map(unit => ({ ...unit, questionMarks: null, schemeMaxMarks: null, marks: undefined, driftFlags: [] })) : analysis.units,
+      units: visionBlocksNormalize ? analysis.units.map(unit => ({ ...unit, questionMarks: null, marks: undefined, rubric: undefined, driftFlags: [] })) : analysis.units,
       gradeRows: gradingAddress ? grading.state?.rows : undefined,
       savedAnswer: selectedSavedAnswer,
       runId,
@@ -1878,7 +1784,7 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
             />
             </div>
             <div className="session-tab-panel" role="tabpanel" id="session-panel-grading" aria-labelledby="session-tab-grading" hidden={sideTab !== "grading"}>
-              <GradingControls grading={grading} busy={!!answerAddress && answerBusy} units={analysis.units} />
+              <GradingControls grading={grading} busy={!!answerAddress && answerBusy || practiceBusy || removingQuestion} units={analysis.units} selectedUnitId={selectedUnit} runId={runId} />
               {!grading.enabled && !visionActive && !removingSlot && <div className="inspector-recovery">
                 <button type="button" className="secondary-button" onClick={() => { selectSideTab("analysis"); document.getElementById("session-tab-analysis")?.focus(); }}>{t["analysis.open"]}</button>
                 {!modelLabel && <button type="button" className="secondary-button" onClick={onConfigureModel}>{t["analysis.configureModel"]}</button>}
@@ -1892,7 +1798,7 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
             </aside>}
           composer={answerAddress && selected ? <AnswerPanel ref={answerPanel} key={JSON.stringify(answerAddress)}
             address={answerAddress} unit={selected} hasFormatter={hasFormatter} visionBlocksNormalize={visionBlocksNormalize}
-            policyKey={JSON.stringify([subject.settings.schemaId, subject.settings.medium])} close={closeAnswer} grading={grading} handwriting={handwriting} onBusyChange={setAnswerBusy} onSavedChange={onSavedChange} />
+            policyKey={JSON.stringify([subject.settings.schemaId, activeSchema?.digest ?? null])} policyLanguage={activeSchema?.language ?? null} close={closeAnswer} grading={grading} handwriting={handwriting} onBusyChange={setAnswerBusy} onSavedChange={onSavedChange} />
             : null}
         />
       </div>

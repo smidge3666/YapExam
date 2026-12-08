@@ -35,13 +35,15 @@ const server = createServer(async (req, res) => {
       result = reading;
     } else {
       assert.equal(request.model, "ink-grader");
-      const input = JSON.parse(typeof user.content === "string" ? user.content : user.content.find(p => p.type === "text").text);
-      requests.push({ type: "grade", text: input.finalText });
-      assert.equal(input.question, "Name the energy source.");
-      assert.ok([text, "light energy corrected"].includes(input.finalText));
-      const anchor = input.criteria[0].options[0].anchors[0];
-      result = { criteria: [{ id: "P1", points: 1, evidence: text, keywords: [{id: anchor.id, span: text}]}],
-        sectionPolicy: { sectionTag: "B", lengthLimit: "none" }, lengthDeduction: 0, awardedMarks: 1, confidence: 0.8 };
+      const content = typeof user.content === "string" ? user.content : user.content.find(p => p.type === "text").text;
+      const delimiter = "\n<exam_schema_context>";
+      assert.ok(content.includes(delimiter) && content.endsWith("</exam_schema_context>"));
+      const input = JSON.parse(content.slice(0, content.indexOf(delimiter)));
+      assert.ok(!("sectionPolicy" in input));
+      requests.push({ type: "grade", text: input.studentAnswer });
+      assert.equal(input.questionText, "Name the energy source.");
+      assert.ok([text, "light energy corrected"].includes(input.studentAnswer));
+      result = {status:"graded",items:[{id:"P1",scope:null,availableMarks:1,awardedMarks:1,reason:"Correct energy source"}],totalAward:1,confidence:0.8};
     }
     const finish = () => {
       if (res.destroyed) return;
@@ -60,10 +62,10 @@ const baseUrl = "http://127.0.0.1:" + server.address().port + "/v1";
 try {
   await withTestElectron("yapexam-handwriting-", async (userData, launch) => {
     const base = unitId => ({unitId, isContinuation: false, questionText: null, box: null, questionMarks: null, schemeMaxMarks: null,
-      trailingParentTotal: null, scoringRule: "unknown", selectionInstruction: null, criteria: [], figureRefs: []});
+      figureRefs: []});
     const pageEvidence = (slot, units) => ({ pageKind: slot, sectionHeading: "Section B", sectionTag: "B", figures: [], units });
     const question = (unitId, questionText, box) => ({...base(unitId), questionText, box, questionMarks: 1});
-    const scheme = (unitId, word) => ({...base(unitId), schemeMaxMarks: 1, scoringRule: "sum_all", criteria: [{id: "P1", text: "<b>"+word+"</b>", marks: 1}]});
+    const scheme = (unitId, word) => ({...base(unitId), schemeMaxMarks: 1, schemeText: "**"+word+"** [1]"});
     const bytes = voiceFixturePdf();
     await seedVoicePaper(userData, address, bytes, "Offline handwriting", true, {fixturePages: {
       "q:01": pageEvidence("question", [question(address.unitId, "Name the energy source.", [0.12,0.10,0.65,0.22]), question(other.unitId, "Name a gas.", [0.12,0.42,0.65,0.22])]),
@@ -72,7 +74,7 @@ try {
     }});
     await writeFile(join(userData, "subjects", address.subjectId, "subject.json"), JSON.stringify({
       version: 1, id: address.subjectId, name: "Offline handwriting", createdAt: new Date().toISOString(), sessionCount: 1,
-      settings: { medium: "DLP", schemaId: "spm-science", roleOverrides: {}, customModels: [] },
+      settings: { schemaId: "spm-science-en", roleOverrides: {}, customModels: [] },
     }));
     const entry = await loopbackMainEntry(userData);
     const port = await freePort();
@@ -91,7 +93,7 @@ try {
     })()`), "button " + label, 15000);
     const select = async i => {
       await evaluate(`document.querySelectorAll(".pdf-overlay-box")[${i}].scrollIntoView({block:"center",inline:"nearest"}); document.querySelectorAll(".pdf-overlay-box")[${i}].click()`);
-      await poll(`document.querySelector(".answer-panel")?.getAttribute("aria-label")?.includes(${JSON.stringify(i === 0 ? address.unitId : other.unitId)}) && !document.querySelector(".answer-editor textarea")?.readOnly`, "selected question");
+      await poll(`document.querySelector(".answer-panel")?.getAttribute("aria-label")?.includes(${JSON.stringify(i === 0 ? address.unitId : other.unitId)}) && !document.querySelector(".answer-editor textarea")?.readOnly && !document.querySelector(".answer-editor textarea")?.placeholder.startsWith("Loading") && !document.querySelector(".answer-panel .answer-mic")?.disabled`, "selected question loaded");
     };
     const draw = async (i, pen = false) => {
       const pt = await evaluate(`(() => { const r = document.querySelectorAll(".pdf-overlay-box")[${i}].getBoundingClientRect(); return {x:r.left+r.width*0.4,y:r.top+r.height*0.5}; })()`);
@@ -145,6 +147,7 @@ try {
       await key("b");
       check("custom pen hotkey selects Pen", await toolPressed("Pen"));
       const stylusStart = await draw(0, true);
+      await poll("document.querySelector('.pdf-handwriting-ink')", "initial stylus ink rendered");
       const samples = await evaluate(`(() => {
         const c=document.querySelector(".pdf-handwriting-ink"), r=c.getBoundingClientRect(), ctx=c.getContext("2d");
         const point=(x,y)=>[(x-r.left)*c.width/r.width,(y-r.top)*c.height/r.height];
@@ -169,7 +172,7 @@ try {
         return state.rows.some(r => r.unitId === address.unitId && r.state === "committed" && r.revision === 1);
       }, "first handwritten grade", 20000);
       const saved = (await value("answer:get",address)).answer;
-      check("one scan, one exact-revision grade and saved text", requests.length === 2 && requests[0].type === "read" && requests[1].text === text && saved.finalText === text && saved.inputBasis === "handwriting" && saved.revision === 1);
+      check("one scan, one exact-revision grade and saved text", requests.length === 2 && requests[0].type === "read" && requests[1].text === text && saved.finalText === text && saved.inputBasis === "handwriting" && saved.revision === 1 && saved.language.language === "en" && saved.language.status === "unassessed" && saved.language.basis === "typed_only");
       check("other unit was not graded", (await value("answer:get",other)).answer === null);
       await poll("document.querySelector('.handwriting-transcription')?.textContent === 'light energy'", "matching What we read");
       await button("Correct & regrade");
@@ -220,6 +223,20 @@ try {
       await button("Save without grading");
       await eventually(async () => (await value("answer:get",other)).answer?.revision===2, "save-only replacement", 15000);
       check("confirmed handwriting replaces typed answer without grading", requests.length===7 && requests[6].type==="read" && (await value("answer:get",other)).answer.finalText==="handwritten replacement");
+      await select(0);
+      await poll("!document.querySelector('.answer-editor textarea')?.placeholder.startsWith('Loading')", "saved handwritten answer loaded");
+      await draw(0);
+      await button("Continue drawing", ".handwriting-replace-dialog");
+      await draw(0);
+      const preserved = await value("answer:get", address);
+      const ink = await evaluate("document.querySelector('.pdf-handwriting-ink')?.toDataURL()");
+      assert.ok(ink, "unsaved ink is visible before clearing");
+      await button("Clear grade", "#session-panel-grading");
+      await button("Clear grade", "[role=alertdialog]");
+      await eventually(async () => (await value("grading:state",address)).rows.some(r=>r.unitId===address.unitId&&r.state==="ungraded"&&!r.grade), "handwritten grade cleared");
+      assert.deepEqual(await value("answer:get", address), preserved);
+      assert.equal(await evaluate("document.querySelector('.pdf-handwriting-ink')?.toDataURL()"), ink);
+      check("Clear grade preserves exact saved handwriting transcription and visible unsaved ink, with zero extra provider calls", requests.length===7);
       assert.deepEqual(errors, []);
     } finally { page.close(); }
   });

@@ -4,7 +4,7 @@ import { regionsBetween } from "../ui/scheme-selection.js";
 import { APP_STRINGS } from "../i18n.js";
 import { E } from "@shared/errors.js";
 import type { Box, GradeRow } from "@shared/analysis.js";
-import { bindOverlayActivation, boxesByPage, overlayHiddenReason } from "./overlay-evidence.js";
+import { bindOverlayActivation, boxesByPage, overlayHiddenReason, reanchorDisclosure, type DisclosureAnchor } from "./overlay-evidence.js";
 
 const top: Box = [0.15, 0.25, 0.4, 0.3];
 const bottom: Box = [0.15, 0.7, 0.4, 0.2];
@@ -12,7 +12,6 @@ const unit = {
   ...emptyUnit("1(a)"),
   runId: "current",
   questionMarks: 2,
-  schemeMaxMarks: 3,
   driftFlags: ["mark_mismatch"] as ["mark_mismatch"],
   fragments: [
     { pageKey: "q:02", box: bottom },
@@ -24,8 +23,8 @@ const unit = {
 
 const row = (finalMarks: number, schemeMaxMarks: number | null): GradeRow => ({
   unitId: unit.unitId, revision: 1, state: "committed", code: null,
-  grade: { finalMarks, awardedMarks: finalMarks, schemeMaxMarks, criteria: [], lengthDeduction: null,
-    sectionPolicy: { sectionTag: "B", lengthLimit: "none" }, confidence: { source: "grader_estimate", value: 1 },
+  grade: { finalMarks, awardedMarks: finalMarks, schemeMaxMarks, items: [],
+    confidence: { source: "grader_estimate", value: 1 },
     route: { providerId: null, model: null, thinking: null }, gradingInputDigest: "fixture", committedAt: 1 },
 });
 const project = (rows: GradeRow[], lang: "en" | "ms") =>
@@ -65,7 +64,7 @@ describe("saved grade on every fragment", () => {
     expect(project([previous], "en").get(3)?.[0]?.mark?.label).toBe("2/3 · Partial marks");
   });
   it("shows review instead of a stale saved score on every fragment", () => {
-    const blocked = { ...unit, marks: { maximum: 3, source: "question" as const, children: [], shared: false, review: "scope" as const } };
+    const blocked = { ...unit, marks: { maximum: null, status: "conflict" as const, source: "unknown" as const, children: [], shared: false, questionMaximum: 3, schemeMaximum: 4, childrenMaximum: null } };
     const index = boxesByPage([blocked], { runId: unit.runId, hidden: null }, { rows: [row(3, 3)], labels: APP_STRINGS.en["overlay.mark"] });
     expect([...index.values()].flat().map(box => box.mark)).toEqual(Array(3).fill({ kind: "review", label: "Needs review" }));
     expect(project([{ ...row(3, 3), grade: null, state: "ungraded", code: E.GRADE_CHOICE }], "ms").get(3)?.[0]?.mark)
@@ -74,6 +73,38 @@ describe("saved grade on every fragment", () => {
 });
 
 describe("question fragments", () => {
+  it("keeps fragment identities stable when unrelated boxes are inserted and changes them for a new run", () => {
+    const options = { runId: "current", hidden: null };
+    const neighbor = { ...unit, unitId: "2(a)", fragments: [{ pageKey: "q:02", box: top }] };
+    const initial = boxesByPage([unit], options).get(2)!.map(box => box.id);
+    const expanded = boxesByPage([neighbor, unit], options).get(2)!.filter(box => box.unitId === unit.unitId).map(box => box.id);
+    expect(expanded).toEqual(initial);
+    expect(new Set(initial).size).toBe(2);
+    expect(boxesByPage([{ ...unit, runId: "next" }], { ...options, runId: "next" }).get(2)!.map(box => box.id)).not.toEqual(initial);
+  });
+  it("transfers disclosure aria state to a matching replacement without replacing its region", () => {
+    const element = (id = "") => {
+      const attrs = new Map<string, string>();
+      return { id, hidden: false, setAttribute: (k: string, v: string) => attrs.set(k, v), removeAttribute: (k: string) => attrs.delete(k), getAttribute: (k: string) => attrs.get(k) ?? null };
+    };
+    const previous = element(), next = element(), region = element("feedback");
+    previous.setAttribute("aria-expanded", "true"); previous.setAttribute("aria-controls", "feedback");
+    next.setAttribute("aria-label", "Question 1(a): 1/2");
+    const anchor: DisclosureAnchor = { fragmentId: "run-fragment", kind: "grade", revision: 1, identity: "grade-commit-A", button: previous as unknown as HTMLButtonElement };
+    const open = { ...anchor, host: region as unknown as HTMLDivElement };
+    const replacement = { ...anchor, button: next as unknown as HTMLButtonElement };
+    for (const change of [{ fragmentId: "new-fragment" }, { revision: 2 }, { identity: "new-grade" }, { kind: "saved" as const }]) {
+      expect(reanchorDisclosure(open, { ...replacement, ...change })).toBe(false);
+      expect(previous.getAttribute("aria-expanded")).toBe("true");
+    }
+    next.hidden = true; expect(reanchorDisclosure(open, replacement)).toBe(false); next.hidden = false;
+    expect(reanchorDisclosure(open, replacement)).toBe(true);
+    expect(previous.getAttribute("aria-expanded")).toBe("false");
+    expect(previous.getAttribute("aria-controls")).toBeNull();
+    expect(next.getAttribute("aria-expanded")).toBe("true");
+    expect(next.getAttribute("aria-controls")).toBe("feedback");
+    expect(region.getAttribute("aria-label")).toBe("Question 1(a): 1/2");
+  });
   it("selects the same unit once per click, Enter or Space on each graded fragment", () => {
     const selected: string[] = [];
     for (const fragment of [...project([row(2, 3)], "en").values()].flat()) {
@@ -96,7 +127,7 @@ describe("question fragments", () => {
     expect([...index.keys()]).toEqual([2, 3]);
     expect(index.get(2)?.map(({ box }) => box)).toEqual([top, bottom]);
     expect(index.get(3)).toMatchObject([
-      { unitId: "1(a)", box: top, questionMarks: 2, schemeMaxMarks: 3, drift: ["mark_mismatch"] },
+      { unitId: "1(a)", box: top, questionMarks: 2, schemeMaxMarks: null, drift: ["mark_mismatch"] },
     ]);
   });
 

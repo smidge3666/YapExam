@@ -15,7 +15,7 @@ async function exercise(userData, launch, stop, check) {
     );
     check("no providers ship by default", bootstrap?.value?.providers?.length === 0);
     const localSubject = await evaluate(
-      `window.harness['subject:create']({ name: 'Local folder', settings: { medium: 'BM', schemaId: null, routing: {} } })`,
+      `window.harness['subject:create']({ name: 'Local folder', settings: { schemaId: null, customModels: [], roleOverrides: {} } })`,
     );
     check(
       "subject creation works without a provider",
@@ -24,10 +24,10 @@ async function exercise(userData, launch, stop, check) {
     );
     // --- subjects ---------------------------------------------------------
     const subject = await evaluate(
-      `window.harness['subject:create']({ name: 'Biology (SPM)', settings: { medium: 'DLP', schemaId: 'spm-science', routing: {} } })`,
+      `window.harness['subject:create']({ name: 'Biology (SPM)', settings: { schemaId: 'spm-science-en', customModels: [], roleOverrides: {} } })`,
     );
     check("subject creates", subject?.ok === true, subject?.error?.message ?? "");
-    check("subject settings round-trip", subject?.value?.settings?.medium === "DLP");
+    check("subject settings round-trip", subject?.value?.settings?.schemaId === "spm-science-en" && !("medium" in subject.value.settings));
 
     const listed = await evaluate("window.harness['subject:list'](undefined)");
     check("subject is listed", listed?.value?.some((s) => s.id === subject?.value?.id));

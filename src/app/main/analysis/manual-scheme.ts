@@ -8,14 +8,12 @@ import { loadDefinitionHelpers } from "../durable.js";
 import type { ManifestDoc } from "./analysis-docs.js";
 import { ANALYSIS_CONFIG } from "./analysis-config.js";
 import { pageKeyFor } from "./run-manifest.js";
-import { rubricIssue } from "./rubric-capacity.js";
 import { resolveMarks } from "./marks.js";
-import { isCriterionScope } from "./page-validation.js";
 
 const { defineDocFamily } = await loadDefinitionHelpers();
 type RepairDoc = { correction: ManualScheme | null; questionSha256: string | null; schemeSha256: string | null };
 export const ManualSchemeDoc = defineDocFamily<RepairDoc, string>({
-  kind: "spm.analysis.manualScheme", version: 1, scope: "session", family: true,
+  kind: "spm.analysis.manualScheme", version: 2, scope: "session", family: true,
   initial: () => ({ correction: null, questionSha256: null, schemeSha256: null }), checkpointWhen: () => true,
 });
 export const repairKey = (runId: string, unitId: string) => JSON.stringify([runId, unitId]);
@@ -25,40 +23,18 @@ export function isFinalAnalysis(manifest: Pick<ManifestDoc, "status"> | undefine
   return manifest?.status === "complete" || manifest?.status === "complete_with_failures";
 }
 function check(ok: unknown, message: string): asserts ok { if (!ok) throw repairError(message); }
-const isMark = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= 1000;
+const isMark = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0 && n <= 1000;
 const validText = (s: unknown, cap: number): s is string => typeof s === "string" && !!s.trim() && s.length <= cap;
 export function validateSchemeContent(raw: unknown): SchemeContent {
-  const message = "The selected area has no usable marking scheme. Check the criteria and printed marks.";
+  const message = "The selected area has no usable marking scheme. Check the Markdown and printed marks.";
   check(raw && typeof raw === "object", message);
   const v = raw as SchemeContent;
-  check(Array.isArray(v.criteria) && v.criteria.length > 0 && v.criteria.length <= 256, message);
-  check(["unknown", "sum_all", "any_k_of_n", "alternative_branches", "banded_rubric"].includes(v.scoringRule), message);
+  check(validText(v.schemeText, 128000) && Buffer.byteLength(v.schemeText) <= 512000, message);
   check(v.schemeMaxMarks === null || isMark(v.schemeMaxMarks), message);
-  check(v.selectionInstruction === null || validText(v.selectionInstruction, 16000), message);
-  check(v.scoringRule !== "any_k_of_n" || v.selectionInstruction !== null, message);
-  const ids = new Set<string>();
-  const criteria = v.criteria.map(c => {
-    check(c && validText(c.id, 128) && !ids.has(c.id) && validText(c.text, 16000) && isMark(c.marks), message);
-    check(c.scope === undefined || isCriterionScope(c.scope), message);
-    ids.add(c.id);
-    return { id: c.id, text: c.text, marks: c.marks, ...(c.scope === undefined ? {} : { scope: c.scope }) };
-  });
-  check(Buffer.byteLength(JSON.stringify(criteria)) <= 512_000, message);
-  return { criteria, scoringRule: v.scoringRule, selectionInstruction: v.selectionInstruction, schemeMaxMarks: v.schemeMaxMarks };
+  return { schemeText: v.schemeText, schemeMaxMarks: v.schemeMaxMarks };
 }
-/** Scope is source evidence, never an editable renderer field. A changed row is
- * unresolved because the host can no longer establish its printed identity. */
-export function validateEditedScheme(raw: unknown, preview: SchemeContent): SchemeContent {
-  const edited = validateSchemeContent(raw);
-  const scoped = preview.criteria.some(c => c.scope !== undefined);
-  return {
-    ...edited,
-    criteria: edited.criteria.map(({ id, text, marks }) => {
-      const original = preview.criteria.find(c => c.id === id && c.text === text && c.marks === marks);
-      const scope = original ? original.scope : scoped ? null : undefined;
-      return { id, text, marks, ...(scope === undefined ? {} : { scope }) };
-    }),
-  };
+export function validateEditedScheme(raw: unknown, _preview: SchemeContent): SchemeContent {
+  return validateSchemeContent(raw);
 }
 export function parseSchemeReply(text: string, unitId: string): SchemeContent {
   let raw: unknown;
@@ -92,17 +68,25 @@ export async function activeScheme(unit: GradableUnit, manifest: ManifestDoc, ha
   const doc = tx ? await tx.doc(ManualSchemeDoc, key, key) : await harness.snapshot(ManualSchemeDoc, key, context);
   if (!doc?.correction || doc.questionSha256 !== manifest.questionSha256 || doc.schemeSha256 !== manifest.schemeSha256) return resolveMarks(unit);
   const manualScheme = JSON.parse(JSON.stringify(doc.correction)) as ManualScheme;
-  const { markGroups: _groups, ...base } = unit;
-  const active: GradableUnit = { ...base, ...manualScheme.content, manualScheme,
+  const marks = unit.rubric?.marks ?? unit.marks ?? {
+    status: "unknown" as const, maximum: null, source: "unknown" as const,
+    questionMaximum: null, schemeMaximum: null, childrenMaximum: null,
+  };
+  const active: GradableUnit = { ...unit, manualScheme,
+    rubric: { contractVersion: 3, unitId: unit.unitId,
+      schemeText: manualScheme.content.schemeText, fragments: unit.rubric?.fragments ?? [],
+      completeness: /\[unreadable\]/i.test(manualScheme.content.schemeText) ? "incomplete" : "complete", marks },
     driftFlags: unit.driftFlags.filter(f => f !== "group_unresolved" && f !== "rubric_undercoverage") };
-  const issue = rubricIssue(active);
-  if (issue) active.driftFlags.push(issue);
-  return resolveMarks(active);
+  const resolved = resolveMarks(active);
+  if (resolved.rubric?.completeness === "complete" && resolved.marks?.status === "resolved") {
+    return { ...resolved, driftFlags: resolved.driftFlags.filter(f => f !== "scheme_incomplete" && f !== "mark_mismatch") };
+  }
+  return resolved;
 }
-export async function saveScheme(tx: Tx, manifest: ManifestDoc, unitId: string, content: SchemeContent | null, regions: SchemeRegion[]) {
+export async function saveScheme(tx: Tx, manifest: ManifestDoc, unitId: string, content: SchemeContent | null, regions: SchemeRegion[], confirmMaximumConflict = false) {
   const key = repairKey(manifest.runId!, unitId);
   const doc = await tx.doc(ManualSchemeDoc, key, key);
   doc.questionSha256 = manifest.questionSha256;
   doc.schemeSha256 = manifest.schemeSha256;
-  doc.correction = content ? { revision: randomUUID(), content, regions } : null;
+  doc.correction = content ? { revision: randomUUID(), content, regions, ...(confirmMaximumConflict ? { confirmMaximumConflict: true } : {}) } : null;
 }

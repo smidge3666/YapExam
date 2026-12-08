@@ -262,7 +262,7 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
   // user cannot start a second run by pressing the wrong control.
   const failedCount = analysis.state?.failedPages.length ?? 0;
   const unprocessed = (analysis.state?.pagesDone ?? 0) < (analysis.state?.pagesTotal ?? 0);
-  const recoverable = !scopeDirty && (status === "stopped" || status === "complete_with_failures");
+  const recoverable = !analysis.state?.schemaContextChanged && !scopeDirty && (status === "stopped" || status === "complete_with_failures");
   const canRetry = recoverable && failedCount > 0;
   const canResume = recoverable && (unprocessed || (status === "stopped" && !canRetry));
   const retryButton = (primary: boolean) => <button type="button" className={`${primary ? "primary-button" : "secondary-button"} analysis-retry-failed`} onClick={() => void retryFailed()} disabled={retryReason !== null} title={retryReason ?? undefined}>{t["analysis.retryFailed"](failedCount)}</button>;
@@ -305,6 +305,7 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
           </span>
         </div>
 
+        {analysis.state?.schemaContextChanged && !running && <p className="field-note" role="status">The schema context changed. Start a fresh analysis before continuing, retrying or grading.</p>}
         {analysis.state?.promptChanged && !analysis.state.stale && !running && (
           <p className="field-note" role="status">{t["analysis.promptChanged"]}</p>
         )}

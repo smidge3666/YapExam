@@ -1,13 +1,16 @@
+import { examSchemaContext } from "./schema-context.js";
 import { createModels, createProvider } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import type { Model, TextContent, ImageContent } from "@earendil-works/pi-ai";
 import type { UsageRecord } from "@shared/analysis.js";
 import { PlanTransportFault, type PlanTransportKind, type PlanOptions, type PlanResponse, type PlanResponseInput } from "../chatgpt-plan-transport.js";
+import { qaBudgetEnabled, qaBudgetFetch } from "../qa-budget.js";
 
 /** What one page call is given. No cross-slot material exists in this type (contract §16h). */
 export interface PageCallInput {
   /** The vision prompt bytes read for this invocation (contract §16e). */
   readonly promptText: string;
+  readonly schemaBody?: string | null;
   /** The page image, PNG bytes plus its pixel size. */
   readonly image: {
     readonly bytes: Uint8Array;
@@ -114,38 +117,22 @@ export type PlanPageDispatch = (providerId: string, input: Omit<PlanResponseInpu
 // Fixed labels emitted by page-validation.ts. Unknown future checks are omitted until
 // explicitly supported, so this boundary never serializes arbitrary persisted strings.
 const VALIDATION_CHECK_NAMES = new Set([
-  "JSON syntax", "empty reply", "page object", "pageKind", "figures", "units",
+  "JSON syntax", "empty reply", "page object", "pageKind", "figures", "units", "parentTotals",
   "duplicate figure ID", "duplicate unit ID", "pageKind and unit count", "confidence",
   "sectionHeading", "sectionInstruction", "sectionQuestionCount", "openUnitAtPageEnd",
-  "scheme sectionInstruction must be absent", "scheme continued criterion without adjacent row",
-  "question continuation without parent", "question open unit is not last unit",
-  "question continuation identity", "repeated or reversed question unit", "question number order",
-  "question sibling without parent", "inconsistent Roman fragment scope",
+  "scheme page fields", "scheme unit fields", "parent total fields", "parent total", "scheme continuation identity", "scheme open unit is not last unit", "question unit fields",
+  "question continuation without parent", "question open unit is not last unit", "question continuation identity",
+  "repeated or reversed question unit", "question number order", "question sibling without parent", "inconsistent Roman fragment scope",
   "figure", "figure.id", "figure.caption", "figure.box", "figure.sharedAcrossUnits",
-  "unit", "unit.unitId", "unit.isContinuation", "unit.figureRefs", "unit.figureRefs[]", "unit.criteria",
-  "unit.markGroups", "unit.continuedCriterionId", "unit.continuedCriterionText", "unit.questionText",
-  "unit.questionMarks", "unit.schemeMaxMarks", "unit.trailingParentTotal", "unit.selectionInstruction",
-  "unit.scoringRule", "unit.box", "unit.stimulusOnly", "unit.questionScope",
-  "questionScope.parentMaxMarks", "questionScope.children", "questionScope.child", "questionScope.child.label",
-  "questionScope.child.maxMarks", "questionScope.requirement", "questionScope.instruction",
-  "criterion", "criterion.id", "criterion.text", "criterion.marks", "criterion.scope",
-  "markGroup", "markGroup.id", "markGroup.kind", "markGroup.scope", "markGroup.rows",
-  "markGroup.marks", "markGroup.instruction", "row", "row.id", "row.text", "row.marks",
-  "duplicate figure reference", "dangling figure reference", "duplicate criterion ID in unit",
-  "duplicate group row", "duplicate mark group ID", "any_k_of_n requires selectionInstruction",
-  "question slot: questionText", "question slot: schemeMaxMarks", "question slot: trailingParentTotal",
-  "question slot: criteria", "question slot: scoringRule", "question slot: selectionInstruction",
-  "question slot: continuedCriterionText", "question promotional footer", "question figure placeholders",
-  "scheme questionText must be null", "scheme box must be null", "scheme questionMarks must be null",
-  "scheme questionScope must be absent",
+  "unit", "unit.unitId", "unit.isContinuation", "unit.figureRefs", "unit.figureRefs[]", "unit.questionText", "unit.questionMarks",
+  "unit.schemeMaxMarks", "unit.schemeText", "parentTotals.unitId", "parentTotals.marks", "unit.box", "unit.stimulusOnly", "unit.questionScope",
+  "questionScope.parentMaxMarks", "questionScope.children", "questionScope.child", "questionScope.child.label", "questionScope.child.maxMarks", "questionScope.requirement", "questionScope.instruction",
+  "duplicate figure reference", "dangling figure reference", "question promotional footer", "question figure placeholders",
 ]);
 const VALIDATION_PATH_FIELDS = new Set([
-  "pageKind", "figures", "units", "confidence", "sectionHeading", "sectionInstruction",
-  "sectionQuestionCount", "openUnitAtPageEnd", "id", "caption", "box", "sharedAcrossUnits",
-  "unitId", "isContinuation", "figureRefs", "criteria", "markGroups", "continuedCriterionId",
-  "continuedCriterionText", "questionText", "questionMarks", "schemeMaxMarks", "trailingParentTotal",
-  "selectionInstruction", "scoringRule", "stimulusOnly", "questionScope", "parentMaxMarks", "children",
-  "child", "label", "maxMarks", "requirement", "instruction", "text", "marks", "scope", "kind", "rows",
+  "pageKind", "figures", "units", "parentTotals", "confidence", "sectionHeading", "sectionInstruction", "sectionQuestionCount", "openUnitAtPageEnd",
+  "id", "caption", "box", "sharedAcrossUnits", "unitId", "isContinuation", "figureRefs", "questionText", "questionMarks", "schemeMaxMarks", "schemeText",
+  "stimulusOnly", "questionScope", "parentMaxMarks", "children", "child", "label", "maxMarks", "requirement", "instruction", "marks",
 ]);
 
 export function boundedValidationFeedback(feedback: PageCallInput["validationFeedback"]): PageCallInput["validationFeedback"] {
@@ -164,6 +151,7 @@ export function canonicalClosedUnitId(value: unknown): string | undefined {
 
 /** Preserve the same page-local framing and ordered, explicitly selected repair images on either transport. */
 function pageContent(input: PageCallInput): (TextContent | ImageContent)[] {
+  const contextParts: TextContent[] = input.schemaBody == null ? [] : [{ type: "text", text: examSchemaContext(input.schemaBody) }];
   const imagePart = (image: PageCallInput["image"]): ImageContent => ({
     type: "image", data: Buffer.from(image.bytes).toString("base64"), mimeType: image.mimeType,
   });
@@ -184,6 +172,7 @@ function pageContent(input: PageCallInput): (TextContent | ImageContent)[] {
         ...(input.slot === "question" && input.previousSectionInstruction !== undefined ? { previousSectionInstruction: input.previousSectionInstruction } : {}),
         targetPageNumber: input.pageNumber, contextPageNumbers: neighbors.map(n => n.pageNumber),
         ...validationContext }) },
+      ...contextParts,
       { type: "text", text: JSON.stringify({ role: "extraction_target", slot: input.slot, pageNumber: input.pageNumber }) },
       imagePart(input.image),
       ...neighbors.flatMap(({ pageNumber, image }): (TextContent | ImageContent)[] => [
@@ -207,6 +196,7 @@ function pageContent(input: PageCallInput): (TextContent | ImageContent)[] {
         ...validationContext,
       }),
     },
+    ...contextParts,
     ...(input.manualScheme?.images ?? [input.image]).map(imagePart),
   ];
 }
@@ -230,7 +220,13 @@ function createVisionCaller(resolveKey: ApiKeyResolver, dispatchPlan?: PlanPageD
     async call(target: PageModelTarget, input: VisionCallInput): Promise<PageCallResult> {
       const started = performance.now();
 
-      if (target.kind === "chatgpt-plan") return callPlanPage(target, input, dispatchPlan, started);
+      if (target.kind === "chatgpt-plan") {
+        if (qaBudgetEnabled()) return {
+          text: "", stopReason: "error", errorMessage: null, usage: null, planFailure: "route",
+          latencyMs: Math.round(performance.now() - started), status: null, retryAfterMs: null, timedOut: false,
+        };
+        return callPlanPage(target, input, dispatchPlan, started);
+      }
       if (target.kind === "pi-native") return {
         text: "", stopReason: "error", errorMessage: null, usage: null,
         nativeRouteBlocked: true, latencyMs: Math.round(performance.now() - started),
@@ -334,7 +330,8 @@ function createVisionCaller(resolveKey: ApiKeyResolver, dispatchPlan?: PlanPageD
               status = response.status;
             },
             fetch: async (input, init) => {
-              const response = await globalThis.fetch(input, { ...init, redirect: "error" });
+              const response = await qaBudgetFetch("vision", target.providerId, target.modelId,
+                globalThis.fetch, input, { ...init, redirect: "error" });
               status = response.status;
               retryAfterMs = parseRetryAfter(response.headers.get("retry-after"));
               return response;

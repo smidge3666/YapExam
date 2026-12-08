@@ -7,7 +7,7 @@ import { sha256File } from "../fs.js";
 import { AnalysisManifestDoc, PageAnalysisDoc } from "../analysis/analysis-docs.js";
 import { pageDocKey } from "../analysis/run-manifest.js";
 import { SessionAnalysisService } from "../analysis/session-analysis.js";
-import { parseSchema } from "../analysis/schema-parser.js";
+import type { ParsedSchema } from "../analysis/schema-parser.js";
 import type { VoiceHost, VoicePeer } from "../voice/answer-service.js";
 import type { OpenSpeechSocket } from "../voice/deepgram-stream.js";
 import { trackTempDir } from "./temp-dirs.js";
@@ -17,23 +17,7 @@ export const SECOND = { ...IDS, sessionId: "c".repeat(32) };
 export const RAW = "SYNTHETIC_SPOKEN_CANARY";
 export const SECRET = "SYNTHETIC_CREDENTIAL_CANARY";
 export const FINAL = "SYNTHETIC_EDIT_CANARY";
-const schemaFile = `---
-schema_id: offline
-sections:
-  - id: example
-    heading_pattern: [Example]
-    length_limit: {max_words: 4}
-language:
-  by_medium:
-    BM: {allowed: [ms], normalize_to: ms}
-    DLP: {allowed: [ms, en], normalize_to: en}
-  code_switch: {mixed_above: 0.05, wrong_at_or_above: 0.8, min_tagged_fraction: 0.8}
-  exempt_terms: []
----
-# Example`;
-const parsed = parseSchema(schemaFile);
-if (!parsed.ok) throw new Error(parsed.message);
-const schema = parsed.schema;
+const schema: ParsedSchema = { schemaId: "offline", language: "ms", body: "# Example", source: "bundled", digest: "synthetic-schema-digest" };
 
 export class FakeSpeech extends EventTarget {
   readyState = 0;
@@ -75,13 +59,13 @@ export async function voiceFixture(options: { host?: Partial<VoiceHost>; tag?: s
     return { ws: s as unknown as WebSocket, status: () => 101, terminate: () => s.terminate(), dispose() {} };
   };
   const build = () => new SessionAnalysisService(paths, {
-    policy: async () => { policy.onRead?.(); await policy.gate; return { schema, digest: policy.digest, medium: policy.medium }; },
+    policy: async () => { policy.onRead?.(); await policy.gate; return { schema: { ...schema, language: policy.language }, digest: policy.digest, language: policy.language, schemaDigest: schema.digest }; },
     credential: async () => ({ profile: "nova-3-multilingual", credential: SECRET }),
     acquireCapture: () => { order.push("lease:acquire"); return () => { order.push("lease:released"); }; },
     acquireFormat: () => () => {},
     format: formatter, socket: speech, notify, ...options.host,
   });
-  const policy: { digest: string; medium: string; gate?: Promise<void>; onRead?: () => void } = { digest: "synthetic-digest", medium: "BM" };
+  const policy: { digest: string; language: string; gate?: Promise<void>; onRead?: () => void } = { digest: "synthetic-digest", language: "ms" };
   const resourcesDir = join(paths.userData, "resources");
   const service = build();
   async function seed(ids = IDS) {
@@ -97,8 +81,8 @@ export async function voiceFixture(options: { host?: Partial<VoiceHost>; tag?: s
       for (const [i, key] of manifest.pageKeys.entries()) {
         const page = await tx.doc(PageAnalysisDoc, pageDocKey(ids.runId, key), key);
         Object.assign(page, { runId: ids.runId, status: "committed", pageKind: "question", pageNumber: i + 1, sectionTag: "example", units: [{
-          unitId: ids.unitId, isContinuation: i > 0, questionText: "synthetic question", box: { x: 0.1, y: 0.1, width: 0.3, height: 0.2 },
-          questionMarks: null, schemeMaxMarks: null, trailingParentTotal: null, scoringRule: "unknown", selectionInstruction: null, criteria: [], figureRefs: [],
+          unitId: ids.unitId, isContinuation: i > 0, questionText: "synthetic question", box: [0.1, 0.1, 0.3, 0.2],
+          questionMarks: null, schemeMaxMarks: null, figureRefs: [],
         }] });
       }
     }, ctx);

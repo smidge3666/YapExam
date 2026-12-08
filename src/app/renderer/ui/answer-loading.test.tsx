@@ -9,25 +9,27 @@ describe("answer composer loading", () => {
     vi.stubGlobal("window", { harness: {} });
     try {
       const grading: GradingView = { enabled: false, state: null, error: null, running: false,
-        stopping: false, started: false, refresh: () => {}, run: async () => {}, runUnit: async () => null, stop: async () => {} };
+        stopping: false, started: false, clearing: false, refresh: () => {}, run: async () => {}, runUnit: async () => null, stop: async () => {}, clear: async () => {} };
       const html = renderToStaticMarkup(<AnswerPanel
         address={{ subjectId: "subject", sessionId: "session", runId: "run", unitId: "1(a)" }}
         unit={emptyUnit("1(a)")} hasFormatter={false} visionBlocksNormalize={false}
-        policyKey="" close={() => {}} grading={grading} />);
+        policyLanguage={null} policyKey="" close={() => {}} grading={grading} />);
       expect(html).toContain('placeholder="Loading answer…"');
       expect(html).toContain('class="answer-status composer-sr-only">Loading answer…');
       expect(html).not.toContain('class="answer-status">');
       expect(html).toContain('rows="1"');
+      expect(html).toMatch(/class="composer-icon primary-button answer-send" disabled=""/);
+      expect(html).toMatch(/class="composer-icon hold-to-talk"[^>]*disabled=""/);
     } finally { vi.unstubAllGlobals(); }
   });
   it("places Write Mode beside the typed composer and exposes its pressed state", () => {
     vi.stubGlobal("window", { harness: {} });
     try {
       const grading: GradingView = { enabled: false, state: null, error: null, running: false,
-        stopping: false, started: false, refresh: () => {}, run: async () => {}, runUnit: async () => null, stop: async () => {} };
+        stopping: false, started: false, clearing: false, refresh: () => {}, run: async () => {}, runUnit: async () => null, stop: async () => {}, clear: async () => {} };
       const handwriting = new HandwritingController(); handwriting.setEnabled(true);
       const html = renderToStaticMarkup(<AnswerPanel address={{ subjectId: "subject", sessionId: "session", runId: "run", unitId: "1(a)" }}
-        unit={emptyUnit("1(a)")} hasFormatter={false} visionBlocksNormalize={false} policyKey="" close={() => {}} grading={grading} handwriting={handwriting} />);
+        unit={emptyUnit("1(a)")} hasFormatter={false} visionBlocksNormalize={false} policyLanguage={null} policyKey="" close={() => {}} grading={grading} handwriting={handwriting} />);
       expect(html).toContain('class="composer-icon write-mode" aria-label="Write Mode" title="Write Mode" aria-pressed="true"');
       expect(html).toContain('placeholder="Loading answer…"');
       expect(html).not.toContain('Save without grading');

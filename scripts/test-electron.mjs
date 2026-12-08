@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { access, mkdir, mkdtemp, rm, readdir, readFile, readlink } from "node:fs/promises";
+import { access, mkdir, mkdtemp, rm, readdir, readFile, readlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:net";
@@ -29,9 +29,12 @@ export async function withTestElectron(prefix, test) {
   };
   try {
     await mkdir(chromiumTemp);
+    await mkdir(userData);
+    await writeFile(join(userData, "workspace-version"), "3\n", { flag: "wx", mode: 0o600 });
     return await test(userData, (port, stdio = "ignore", entry = "out/main/index.mjs", flags = []) => {
       const electron = spawn("node_modules/electron/dist/electron", [
         entry, `--remote-debugging-port=${port}`, `--user-data-dir=${userData}`, ...flags,
+        ...(process.env.YAPEXAM_TEST_HEADLESS === "1" ? ["--ozone-platform=headless", "--disable-gpu", "--ozone-override-screen-size=1920,1080"] : []),
       ], {
         env: { ...process.env, NODE_ENV: "production", TMPDIR: chromiumTemp, TMP: chromiumTemp, TEMP: chromiumTemp },
         stdio,

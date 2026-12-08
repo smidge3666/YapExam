@@ -47,6 +47,7 @@ const passes = Number(option("passes", "3"));
 const subjectId = "a".repeat(32);
 const sessionId = "b".repeat(32);
 const userData = await mkdtemp(join(tmpdir(), "spm-overlay-"));
+await writeFile(join(userData, "workspace-version"), "3\n", { flag: "wx", mode: 0o600 });
 const cdpPort = await new Promise((resolve, reject) => {
   const server = createNetServer();
   server.once("error", reject);
@@ -62,7 +63,7 @@ await copyFile(fixture, join(sessionPath, "question.pdf"));
 const bytes = (await readFile(join(sessionPath, "question.pdf"))).length;
 await writeFile(join(userData, "subjects", subjectId, "subject.json"), JSON.stringify({
   version: 1, id: subjectId, name: "Overlay", createdAt: new Date().toISOString(),
-  settings: { medium: "BM", schemaId: null, customModels: [], roleOverrides: {} }, sessionCount: 1,
+  settings: { schemaId: null, customModels: [], roleOverrides: {} }, sessionCount: 1,
 }));
 await writeFile(join(sessionPath, "session.json"), JSON.stringify({
   version: 1, id: sessionId, subjectId, name: "Overlay", createdAt: new Date().toISOString(),

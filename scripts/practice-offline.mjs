@@ -17,8 +17,8 @@ const prompt = 'Name the structure shown. <figure id="f1"/>';
 const rubric = "chloroplast";
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");
 const base = {unitId, isContinuation:false, questionText:null, box:null, questionMarks:null,
-  schemeMaxMarks:null, trailingParentTotal:null, scoringRule:"unknown", selectionInstruction:null, criteria:[], figureRefs:[]};
-const page = (slot, unit, figures=[]) => ({pageKind:slot, producer:"vision", sectionTag:"B", sectionHeading:"Section B",
+  schemeMaxMarks:null, figureRefs:[]};
+const page = (slot, unit, figures=[]) => ({pageKind:slot, producer:"vision", sectionTag:"section b", sectionHeading:"Section B",
   openUnitAtPageEnd:null, figures, units:[unit]});
 
 // Exact one-page PDF, including a vector figure whose crop can be tested as PNG pixels.
@@ -49,13 +49,13 @@ async function seed(profile) {
     schemeBytes:scheme,fixturePages:{
       "q:01":page("question",{...base,questionText:prompt,questionMarks:1,box:[0.06,0.09,0.88,0.42],figureRefs:["f1"]},
         [{id:"f1",caption:"Cell structure",box,sharedAcrossUnits:false}]),
-      "s:01":page("scheme",{...base,schemeMaxMarks:1,scoringRule:"sum_all",criteria:[{id:"P1",text:rubric,marks:1}]}),
+      "s:01":page("scheme",{...base,schemeMaxMarks:1,schemeText:rubric}),
     },
   });
   await mkdir(join(profile,"subjects",subjectId),{recursive:true});
   await writeFile(join(profile,"subjects",subjectId,"subject.json"),JSON.stringify({
     version:1,id:subjectId,name:subjectName,createdAt:new Date().toISOString(),sessionCount:1,
-    settings:{medium:"DLP",schemaId:"spm-science",customModels:[],roleOverrides:{}},
+    settings:{schemaId:"spm-science-en",customModels:[],roleOverrides:{}},
   }));
   return folder;
 }
@@ -132,7 +132,9 @@ await withTestElectron("yapexam-practice-offline-", async (profile,launch,stop) 
     const cards=await list();
     assert.equal(cards.length,1);
     const card=cards[0], id=card.id;
-    check("bookmark persists one exact question and scheme",card.unit.questionText===prompt && card.unit.criteria.some(c=>c.text===rubric));
+    check("bookmark persists one exact question and scheme",card.unit.questionText===prompt && card.unit.rubric?.schemeText===rubric);
+    const schema=await call("schema:read",{id:"spm-science-en"});
+    check("bookmark pins raw schema digest and language",card.settings.schemaId==="spm-science-en" && card.schemaDigest===sha(schema) && card.schemaLanguage==="en" && !Object.hasOwn(card.settings,"medium"));
     const image=await pngDigest(id);
     const captured=await detail(id);
     check("page-linked crop is stored independently",captured.images.length===1 && captured.images[0].pageKey==="q:01" &&
@@ -141,6 +143,14 @@ await withTestElectron("yapexam-practice-offline-", async (profile,launch,stop) 
     check("stored crop checksum matches bytes",sha(Buffer.from(bytes))===image.checksum);
     const duplicate=await call("practice:save",address);
     check("repeated exact save is idempotent",duplicate.kind==="unchanged"&&duplicate.card.id===id&&(await list()).length===1);
+    // A source schema change must not silently recapture or alter the independent card.
+    await call("schema:write",{id:card.settings.schemaId,text:schema+"\nOffline source context change.\n"});
+    const stalePreview=await call("practice:save",address);
+    check("schema edit requires explicit card update and new analysis",stalePreview.kind==="update" &&
+      stalePreview.preview.schemaDigest===null && stalePreview.preview.schemaLanguage===null && !!stalePreview.preview.gradingBlock &&
+      (await detail(id)).schemaDigest===card.schemaDigest && (await detail(id)).revision===card.revision);
+    await call("schema:delete",{id:card.settings.schemaId});
+    check("restoring exact schema leaves original card unchanged",(await call("practice:save",address)).kind==="unchanged");
     await setMarkingDebug(true);
     await practiceNav();
     await poll("Boolean(document.querySelector('.practice-card-choice'))","saved card listed");
@@ -168,7 +178,7 @@ await withTestElectron("yapexam-practice-offline-", async (profile,launch,stop) 
     await poll("document.querySelector('.practice-result')?.textContent.includes('Attempts: 2')","second review");
     check("known review supersedes previous status",(await detail(id)).status==="correct");
     await click('button.nav-item[title="Home"]');
-    await poll("document.querySelector('.page-hero h1')?.textContent==='YapExam'","home after practice departure");
+    await poll("document.querySelector('.page-hero h1')?.getAttribute('aria-label')==='YapExam'","home after practice departure");
     assert.ok((await ev(openSessionByName(sessionName))).clicked);
     await button("Delete session");
     await eventually(()=>absent(sourceFolder),"source session deleted",20000);
@@ -196,7 +206,7 @@ await withTestElectron("yapexam-practice-offline-", async (profile,launch,stop) 
     check("restart preserves archived card, review and exact image",reopened.liveSubjectId===null &&
       reopened.attemptCount===2 && reopened.status==="correct" && (await pngDigest(id)).checksum===image.checksum);
     check("archive has no source link or enabled grade",await ev("!Array.from(document.querySelectorAll('.practice-review button')).some(b=>b.textContent.trim()==='Open original'||b.textContent.trim()==='Grade'&&!b.disabled) && Array.from(document.querySelectorAll('.practice-list option')).some(o=>o.textContent.includes('Archived'))"));
-    const recreated=await call("subject:create",{name:subjectName,settings:{medium:"DLP",schemaId:"spm-science",customModels:[],roleOverrides:{}}});
+    const recreated=await call("subject:create",{name:subjectName,settings:{schemaId:"spm-science-en",customModels:[],roleOverrides:{}}});
     check("same-name subject receives independent identity and no archived cards",recreated.id!==subjectId &&
       (await call("practice:subjectCount",{subjectId:recreated.id}))===0 && (await detail(id)).liveSubjectId===null);
     const log=await readFile(join(profile,"logs","main.log"),"utf8");

@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, writeFile, readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { withTestElectron, connectTestPage, eventually, freePort } from "../test-electron.mjs";
@@ -182,7 +182,7 @@ export function voiceFixturePdf() {
 }
 
 export async function seedVoicePaper(userData, address, pdfBytes, name = "Offline Voice Paper", linked = true,
-  { schemeBytes = pdfBytes, status = "complete", fixturePages = null } = {}) {
+  { schemeBytes = pdfBytes, status = "complete", fixturePages = null, schemaId = "spm-science-en" } = {}) {
   const { Harness, createRegistry, defineDoc, defineDocFamily } = await import("@earendil-works/pi-durable");
   const { openNodeSqliteStorage } = await import("@earendil-works/pi-durable/storage/sqlite/node");
   const { BACKGROUND_CONTEXT: context } = await import("@earendil-works/chord/context");
@@ -199,22 +199,24 @@ export async function seedVoicePaper(userData, address, pdfBytes, name = "Offlin
     pairing: "unknown", pairingNote: null, pageRanges: { question: null, scheme: null },
   }));
   const pageKeys = fixturePages ? Object.keys(fixturePages) : linked ? ["q:01", "q:02", "s:01"] : ["q:01", "q:02"];
-  const manifest = defineDoc({ kind: "spm.analysis.manifest", version: 1, scope: "session", initial: () => ({
-    runId, status, questionSha256: sha, schemeSha256: schemeSha, pageRanges: { question: null, scheme: null },
+  const source = schemaId ? await readFile(new URL("../../resources/schemas/" + schemaId + ".md", import.meta.url), "utf8") : null;
+  const split = source?.match(/^---\r?\nlanguage: ([^\r\n]+)\r?\n---\r?\n/);
+  const schemaSnapshot = source && split ? { schemaId, language: new Intl.Locale(split[1]).toString(),
+    digest: createHash("sha256").update(source).digest("hex"), source: "bundled", body: source.slice(split[0].length) } : null;
+  const manifest = defineDoc({ kind: "spm.analysis.manifest", version: 2, scope: "session", initial: () => ({
+    runId, status, schemaSnapshot, questionSha256: sha, schemeSha256: schemeSha, pageRanges: { question: null, scheme: null },
     selectedRanges: { question: null, scheme: null }, selectedRangesSaved: true,
     pageKeys: status === "running" ? [...pageKeys, "q:03"] : pageKeys, previous: [],
     pairing: "unknown", pairingReasons: [], pairingCoverage: "none", pairingMissingPages: [], parentTotalMarks: {},
   }), checkpointWhen: () => true });
-  const page = defineDocFamily({ kind: "spm.analysis.page", version: 1, scope: "session", family: true, initial: key => {
+  const page = defineDocFamily({ kind: "spm.analysis.page", version: 2, scope: "session", family: true, initial: key => {
     const scheme = key.startsWith("s:");
     return {
       runId, status: "committed", slot: scheme ? "scheme" : "question", pageNumber: Number(key.slice(2)),
-      pageKey: key, sectionTag: "unspecified", sectionHeading: null,
-      units: [{ unitId, questionText: scheme ? "" : "Synthetic Question", isContinuation: key === "q:02", box: scheme ? null : [0.1, 0.1, 0.5, 0.3],
-        questionMarks: key === "q:01" ? 2 : null, schemeMaxMarks: scheme ? 3 : null, trailingParentTotal: null,
-        scoringRule: scheme ? "any_k_of_n" : "unknown", selectionInstruction: scheme ? "Any two points" : null,
-        criteria: scheme ? [{ id: "p2", marks: 2, text: '<b>keyword</b> and <u>anchor</u> <img src="test">' },
-          { id: "p1", marks: 1, text: "<u><b>both</b></u>" }] : [], figureRefs: [] }],
+      pageKey: key, parentTotals: [], openUnitAtPageEnd: key === "q:01" && !fixturePages ? unitId : null, sectionTag: "unspecified", sectionHeading: null, schemaId: schemaSnapshot?.schemaId ?? null, schemaDigest: schemaSnapshot?.digest ?? null,
+      units: [{ unitId, questionText: scheme ? null : "Synthetic Question", isContinuation: key === "q:02", box: scheme ? null : [0.1, 0.1, 0.5, 0.3],
+        questionMarks: key === "q:01" ? 2 : null, schemeMaxMarks: scheme ? 3 : null,
+        ...(scheme ? {schemeText: 'Any two points\n\n**keyword** and <u>anchor</u> <img src="test"> [2]\n\n<u>**both**</u> [1]'} : {}), figureRefs: [] }],
       ...fixturePages?.[key],
     };
   }, checkpointWhen: () => true });
@@ -354,7 +356,7 @@ export async function configureSpeech(evaluate) {
 }
 
 export async function seedPapers(userData, evaluate, { second = true } = {}) {
-  const subject = await invoke(evaluate, "subject:create", { name: "Biology (SPM)", settings: { medium: "DLP", schemaId: "spm-science", routing: {} } });
+  const subject = await invoke(evaluate, "subject:create", { name: "Biology (SPM)", settings: { schemaId: "spm-science-en", customModels: [], roleOverrides: {} } });
   const address = { subjectId: subject.id, sessionId: "4".repeat(32), runId: "run-smoke", unitId: "1(a)" };
   const pdfBytes = voiceFixturePdf();
   const dir = await seedVoicePaper(userData, address, pdfBytes);

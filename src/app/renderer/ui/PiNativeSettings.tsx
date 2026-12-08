@@ -28,8 +28,8 @@ export function useNativeInventory(enabled: boolean) {
   return { inventory, failed };
 }
 
-export function PiNativeSettings({ initialId, providers, onChanged, onClose }: {
-  initialId: string | null; providers: readonly ProviderSummary[]; onChanged: () => Promise<void>; onClose: () => void;
+export function PiNativeSettings({ initialId, providers, onChanged, onClose, onChatGPT }: {
+  initialId: string | null; providers: readonly ProviderSummary[]; onChanged: () => Promise<void>; onClose: () => void; onChatGPT: () => void;
 }) {
   const [selected, setSelected] = useState(initialId);
   const [locked, setLocked] = useState(false);
@@ -40,35 +40,40 @@ export function PiNativeSettings({ initialId, providers, onChanged, onClose }: {
   const s = PI_NATIVE_STRINGS[language];
   useLayoutEffect(() => { if (dialog.current && !dialog.current.open) dialog.current.showModal(); }, []);
   const factory = inventory?.find(row => row.id === selected);
+  const search = query.trim().toLowerCase();
+  const browsing = !factory && !selected;
   return <dialog ref={dialog} className="modal provider-modal pi-native-modal" aria-labelledby="native-title" onCancel={event => { event.preventDefault(); if (!locked) onClose(); }}>
-    <div className="modal-header"><h2 id="native-title">{factory?.label ?? s.title}</h2><button type="button" className="close-button" disabled={locked} aria-label={s.close} onClick={onClose}>×</button></div>
+    <div className="modal-header"><h2 id="native-title">{factory?.label ?? s.title}</h2><div className="provider-header-actions">{(browsing || !factory && !!inventory) && <input className="provider-search" type="search" aria-label={s.filter} placeholder={s.filter} value={query} onChange={event => setQuery(event.target.value)} />}<button type="button" className="close-button" disabled={locked} aria-label={s.close} onClick={onClose}>×</button></div></div>
     <div className="panel-body">
-      {failed ? <p className="banner" role="alert">{s.inventoryError}</p> : !inventory ? <p role="status">{s.loading}</p> : selected && factory ? <>
+      {selected && factory ? <>
         <button type="button" className="secondary-button" disabled={locked} onClick={() => setSelected(null)}>{s.back}</button>
         <NativeConnection key={factory.id} factory={factory} providers={providers} language={language} onChanged={onChanged} onLocked={setLocked} />
       </> : <>
-        {selected && <p className="banner" role="alert">{s.missing}</p>}
-        <p className="panel-note">{s.inventoryNote}</p>
-        <label className="field">{s.filter}<input value={query} onChange={event => setQuery(event.target.value)} /></label>
-        <NativeInventoryRows inventory={inventory.filter(row => `${row.id} ${row.label}`.toLowerCase().includes(query.trim().toLowerCase()))} providers={providers} language={language} onSelect={setSelected} />
+        {failed ? <p className="banner" role="alert">{s.inventoryError}</p> : !inventory ? <p role="status">{s.loading}</p> : selected && <p className="banner" role="alert">{s.missing}</p>}
+        <NativeInventoryRows inventory={inventory ?? []} providers={providers} language={language} onSelect={setSelected} onChatGPT={onChatGPT} query={search} />
       </>}
     </div>
   </dialog>;
 }
 
-export function NativeInventoryRows({ inventory, providers, language, onSelect }: {
-  inventory: readonly PiNativeFactory[]; providers: readonly ProviderSummary[]; language: AppLanguage; onSelect: (id: string) => void;
+export function NativeInventoryRows({ inventory, providers, language, onSelect, onChatGPT, query = "" }: {
+  inventory: readonly PiNativeFactory[]; providers: readonly ProviderSummary[]; language: AppLanguage; onSelect: (id: string) => void; onChatGPT?: () => void; query?: string;
 }) {
   const s = PI_NATIVE_STRINGS[language];
   const states = CHATGPT_PLAN_STRINGS[language];
-  return <div className="panel-section">{inventory.length ? inventory.map(factory => {
+  const search = query.trim().toLowerCase();
+  const rows = inventory.filter(factory => (!onChatGPT || factory.id !== "openai-codex") && `${factory.id} ${factory.label}`.toLowerCase().includes(search));
+  const showChatGPT = !!onChatGPT && "chatgpt openai codex openai-codex".includes(search);
+  const chatgpt = providers.find(provider => provider.kind === "chatgpt-plan");
+  return <div className="panel-section">{showChatGPT && <button type="button" className="row native-factory-row" data-provider-id="chatgpt" onClick={onChatGPT}>
+    <span className="row-text"><strong>{states.title}</strong></span><span className="row-meta">{chatgpt?.kind === "chatgpt-plan" ? states[chatgpt.connectionState] : states.disconnected}</span>
+  </button>}{rows.map(factory => {
     const saved = providers.find(provider => provider.kind === "pi-native" && provider.upstreamId === factory.id);
-    const auth = [factory.oauth ? `${s.oauth} (${factory.oauthAvailable ? s.canConnect : s.blocked})` : null, factory.apiKey ? `${s.apiKey} (${factory.apiKeyAvailable ? s.canConnect : s.blocked})` : null].filter(Boolean).join(" / ") || s.otherAuth;
-    return <button type="button" className="row native-factory-row" key={factory.id} onClick={() => onSelect(factory.id)}>
-      <span className="row-text"><strong>{factory.label}</strong><small>{factory.id} · {auth}</small><small>{factory.available ? s.canConnect : factory.reason || s.blocked}</small></span>
+    return <button type="button" className="row native-factory-row" data-provider-id={factory.id} key={factory.id} onClick={() => onSelect(factory.id)}>
+      <span className="row-text"><strong>{factory.label}</strong></span>
       <span className="row-meta">{saved?.kind === "pi-native" ? states[saved.connectionState] : factory.available ? states.disconnected : s.blocked}</span>
     </button>;
-  }) : <p className="panel-note">{s.noMatches}</p>}</div>;
+  })}{!rows.length && !showChatGPT && <p className="panel-note">{s.noMatches}</p>}</div>;
 }
 
 type Action = "connect" | "cancel" | "disconnect" | "open" | "respond" | "save-key" | "refresh";
@@ -167,6 +172,7 @@ export function NativeConnectionControls({ factory, status, busy, error, provide
   return <section className="chatgpt-provider" aria-label={factory.label}>
     <p className="chatgpt-plan-status" role="status"><span className={`status-dot ${waiting ? "busy" : status?.state === "connected" ? "connected" : status?.state === "reconnect-required" ? "red" : "grey"}`} aria-hidden="true" />{waiting ? s.connecting : status ? states[status.state] : states.loading}</p>
     {factory.available && <p className="panel-note">{s.connectionNote}</p>}
+    <p className="panel-note">{[factory.oauth ? `${s.oauth} (${factory.oauthAvailable ? s.canConnect : s.blocked})` : null, factory.apiKey ? `${s.apiKey} (${factory.apiKeyAvailable ? s.canConnect : s.blocked})` : null].filter(Boolean).join(" / ") || s.otherAuth}</p>
     {(factory.reason || !factory.available) && <p className="panel-note">{factory.reason || s.blocked}</p>}
     {factory.available && <p className="panel-note">{s.roles}: {factory.roles.join(", ") || s.none}</p>}
     <div className="inline-row" style={{ flexWrap: "wrap" }}>

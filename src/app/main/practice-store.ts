@@ -40,13 +40,10 @@ const withoutBytes = ({ bytes: _bytes, ...metadata }: PracticeAsset) => metadata
 export function practiceContentDigest(s: PracticeSnapshot): string {
   const u = s.unit;
   return hash(json({
-    medium: s.settings.medium, schemaId: s.settings.schemaId, schemaDigest: s.schemaDigest,
+    schemaId: s.settings.schemaId, schemaDigest: s.schemaDigest, schemaLanguage: s.schemaLanguage,
     sectionTag: u.sectionTag, questionText: u.questionText,
     questionMarks: u.questionMarks, questionScope: u.questionScope,
-    marks: u.marks, schemeMaxMarks: u.schemeMaxMarks, schemeMaximumConflict: u.schemeMaximumConflict,
-    scoringRule: u.scoringRule, selectionInstruction: u.selectionInstruction,
-    // Printed criterion IDs can affect labelled selection, so retain them.
-    criteria: u.criteria, markGroups: u.markGroups,
+    marks: u.marks, schemeText: u.rubric?.schemeText, completeness: u.rubric?.completeness,
     stimuli: s.stimuli, assets: s.assets.map(a => ({
       pageKey: a.pageKey, box: a.box, visualDigest: a.visualDigest, linked: a.figureId !== null,
     })),
@@ -63,15 +60,39 @@ function validAsset(a: PracticeAsset): boolean {
     (a.mimeType === "image/png" && b.length >= 33 && Buffer.from(b.subarray(0, 8)).equals(Buffer.from([137,80,78,71,13,10,26,10])) ||
      a.mimeType === "image/jpeg" && b.length >= 4 && b[0] === 255 && b[1] === 216 && b.at(-2) === 255 && b.at(-1) === 217);
 }
+function validSchemaSnapshot(s: Pick<PracticeSnapshot, "settings" | "schemaDigest" | "schemaLanguage">): boolean {
+  if (!s.settings || Object.hasOwn(s.settings, "medium") ||
+      s.settings.schemaId !== null && (typeof s.settings.schemaId !== "string" || !s.settings.schemaId)) return false;
+  if (s.schemaDigest === null && s.schemaLanguage === null) return true;
+  if (!s.settings.schemaId || typeof s.schemaDigest !== "string" || !SHA.test(s.schemaDigest) || typeof s.schemaLanguage !== "string") return false;
+  try { return new Intl.Locale(s.schemaLanguage).toString() === s.schemaLanguage; }
+  catch { return false; }
+}
+function validRubric(s: Pick<PracticeSnapshot, "unit" | "gradingBlock">): boolean {
+  const { rubric, marks } = s.unit;
+  const mark = (v: unknown) => v === null || typeof v === "number" && Number.isSafeInteger(v) && v >= 0 && v <= 1000;
+  if (!marks || !["resolved", "unknown", "conflict"].includes(marks.status) ||
+      !["scheme", "question", "children", "agreement", "manual", "unknown"].includes(marks.source) ||
+      ![marks.maximum, marks.questionMaximum, marks.schemeMaximum, marks.childrenMaximum].every(mark) ||
+      (marks.status === "resolved" ? marks.maximum === null : marks.maximum !== null) ||
+      !Array.isArray(marks.children) || typeof marks.shared !== "boolean") return false;
+  const { children: _children, shared: _shared, ...resolution } = marks;
+  if (rubric && (rubric.contractVersion !== 3 || rubric.unitId !== s.unit.unitId ||
+      !bounded(rubric.schemeText, 512000) || rubric.schemeText.length > 128000 ||
+      !["complete", "incomplete"].includes(rubric.completeness) ||
+      !Array.isArray(rubric.fragments) || json(rubric.marks) !== json(resolution))) return false;
+  return !!s.gradingBlock || !!rubric && rubric.completeness === "complete" &&
+    !!rubric.schemeText.trim() && marks.status === "resolved" && marks.maximum! > 0;
+}
 function validatedSnapshot(s: PracticeSnapshot, r: PracticeSaveRequest): PracticeSnapshot {
   assertId(s.practiceSubjectKey, "subjectId");
   if (s.liveSubjectId !== s.practiceSubjectKey || s.source.subjectId !== s.practiceSubjectKey ||
       s.source.subjectId !== r.subjectId || s.source.sessionId !== r.sessionId ||
       s.source.runId !== r.runId || s.source.unitId !== r.unitId ||
       s.unit.runId !== r.runId || s.unit.unitId !== r.unitId ||
-      (s.schemaDigest != null && !SHA.test(s.schemaDigest)) || !SHA.test(s.source.questionSha256) || (s.source.schemeSha256 !== null && !SHA.test(s.source.schemeSha256)) ||
+      !validSchemaSnapshot(s) || !SHA.test(s.source.questionSha256) || (s.source.schemeSha256 !== null && !SHA.test(s.source.schemeSha256)) ||
       !bounded(s.source.locator, 4096) || !s.source.locator.trim() ||
-      !bounded(s.unit.questionText, MAX_CARD_BYTES) || !s.unit.questionText.trim() ||
+      !bounded(s.unit.questionText, MAX_CARD_BYTES) || !s.unit.questionText.trim() || !validRubric(s) ||
       !bounded(s.subjectLabel, 4096) || !s.subjectLabel.trim() ||
       !["automatic", "reviewed"].includes(s.capture) ||
       !Array.isArray(s.stimuli) || !s.stimuli.every(t => PAGE.test(t.pageKey) && bounded(t.text, MAX_CARD_BYTES)) ||
@@ -98,8 +119,9 @@ export class PracticeStore {
     mkdirSync(practiceDir(paths), { recursive: true, mode: 0o700 });
     this.db = new DatabaseSync(practiceDatabaseFile(paths));
     try {
-      this.db.exec("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON;");
       const version = this.db.prepare("PRAGMA user_version").get()?.user_version;
+      if (version !== 0 && version !== 4) fail("Unsupported practice database version. A fresh workspace is required.", E.INTERNAL);
+      this.db.exec("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON;");
       if (version === 0) this.tx(() => this.db.exec(`
         CREATE TABLE cards (
           id TEXT PRIMARY KEY, subjectKey TEXT NOT NULL, questionSha TEXT NOT NULL,
@@ -121,16 +143,8 @@ export class PracticeStore {
           cardId TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
           revision INTEGER NOT NULL, attemptId TEXT NOT NULL, PRIMARY KEY(cardId, revision, attemptId)
         ) STRICT;
-        PRAGMA user_version=2;
+        PRAGMA user_version=4;
       `));
-      else if (version === 1) this.tx(() => this.db.exec(`
-        CREATE TABLE grade_admissions (
-          cardId TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
-          revision INTEGER NOT NULL, attemptId TEXT NOT NULL, PRIMARY KEY(cardId, revision, attemptId)
-        ) STRICT;
-        PRAGMA user_version=2;
-      `));
-      else if (version !== 2) fail("Unsupported practice database version.", E.INTERNAL);
     } catch (error) {
       this.db.close();
       throw error;
@@ -157,8 +171,8 @@ export class PracticeStore {
     if (!card || card.id !== row.id || !Array.isArray(card.assets) ||
         typeof card.practiceSubjectKey !== "string" || (card.liveSubjectId !== null && card.liveSubjectId !== card.practiceSubjectKey) ||
         !card.source || !SHA.test(card.source.questionSha256) || !bounded(card.source.locator, 4096) ||
-        !card.unit || !bounded(card.unit.questionText, MAX_CARD_BYTES) || !Array.isArray(card.unit.criteria) ||
-        !card.settings || !Array.isArray(card.stimuli) ||
+        !card.unit || !bounded(card.unit.questionText, MAX_CARD_BYTES) || !validRubric(card) ||
+        !validSchemaSnapshot(card) || !Array.isArray(card.stimuli) ||
         !["unpractised", "correct", "needs-practice"].includes(card.status) ||
         !Number.isSafeInteger(card.revision) || card.revision < 1 ||
         !Number.isSafeInteger(card.assessmentRevision) || card.assessmentRevision < 1 ||
@@ -323,7 +337,7 @@ export class PracticeStore {
     this.tx(() => {
       const card = this.required(id);
       this.checkDeletion(card.practiceSubjectKey);
-      if (card.assessmentRevision !== revision || card.gradingBlock || !card.liveSubjectId || !this.subjectExists(card.liveSubjectId))
+      if (card.assessmentRevision !== revision || card.gradingBlock || !card.settings.schemaId || !card.schemaDigest || !card.schemaLanguage || !card.liveSubjectId || !this.subjectExists(card.liveSubjectId))
         return fail("Practice grade is no longer eligible.", E.CONFLICT);
       if (this.hasAttempt(id, revision, attemptId) || this.reserved(id, revision, attemptId))
         return fail("This grade attempt was already admitted. Start a new attempt to retry.", E.CONFLICT);
@@ -353,8 +367,8 @@ export class PracticeStore {
       if (!admitted) this.checkReceiptCapacity(r.id, r.revision);
       if (kind === "grade") {
         const max = grade!.effectiveMaximum ?? grade!.schemeMaxMarks;
-        const expected = card.unit.marks?.maximum ?? card.unit.schemeMaxMarks ?? card.unit.questionMarks;
-        if (card.gradingBlock || !card.liveSubjectId || !this.subjectExists(card.liveSubjectId) || max === null || expected !== max || !numericScore(grade!.finalMarks, max))
+        const expected = card.unit.marks?.status === "resolved" ? card.unit.marks.maximum : null;
+        if (card.gradingBlock || !card.settings.schemaId || !card.schemaDigest || !card.schemaLanguage || !card.liveSubjectId || !this.subjectExists(card.liveSubjectId) || max === null || expected !== max || !numericScore(grade!.finalMarks, max))
           return fail("Grade is incompatible with the saved question.", E.CONFLICT);
         card.status = grade!.finalMarks === max ? "correct" : "needs-practice";
         if (!card.best || card.best.policy !== policy || card.best.max !== max || grade!.finalMarks > card.best.score)

@@ -4,7 +4,7 @@ import type { Box, PageAnalysis, PageUnit, PaperSlot, VisionPage } from "@shared
 import { E } from "@shared/errors.js";
 import { linksFor } from "../grading/grade-task.js";
 import { assertGradeReview } from "../grading/grader.js";
-import { visionPage } from "../test-support/vision-page.js";
+import { visionPage, visionReply } from "../test-support/vision-page.js";
 import { initialPage } from "./page-task.js";
 import { deriveAnalysis } from "./pairing.js";
 import { parseVisionPage } from "./page-validation.js";
@@ -17,7 +17,7 @@ function printed(id: string, text: string, marks: number, y = .1, continuation =
 function extract(n: number, parts: PageUnit[], before?: PageAnalysis, fields: Partial<VisionPage> = {}): PageAnalysis {
   const pageKey = `q:${String(n).padStart(2,"0")}`;
   const raw = { ...visionPage("question"), units: parts, openUnitAtPageEnd: parts.at(-1)?.unitId ?? null, ...fields };
-  const r = parseVisionPage(JSON.stringify(raw), "question", before ? {before: {page:before,adjacent:true}} : {});
+  const r = parseVisionPage(visionReply(raw), "question", before ? {before: {page:before,adjacent:true}} : {});
   if (!r.ok) throw Error(r.checkName);
   return { ...initialPage({ runId, slot: "question", pageNumber: n, pageKey },1), ...r.value, status: "committed", sectionTag: "A" };
 }
@@ -71,7 +71,7 @@ describe("P1 source-layout contracts", () => {
     // provides the extra evidence needed to override a closed parent.
     for (const [row,adjacent] of [[a2,false],[{...a2,questionScope:undefined},true],
       [{...a2,questionText:"(a) (iii) Another task.",questionScope:scope("(iii)",2)},true]] as const) {
-      expect(parseVisionPage(JSON.stringify({...visionPage("question"),units:[row],openUnitAtPageEnd:null}),
+      expect(parseVisionPage(visionReply({...visionPage("question"),units:[row],openUnitAtPageEnd:null}),
         "question",{before:{page:first,adjacent}}).ok).toBe(false);
     }
   });
@@ -120,9 +120,9 @@ describe("P1 source-layout contracts", () => {
   });
   it("rejects an extracted promotional footer, not legitimate social-media questions", () => {
     const page = visionPage("question",{unitId:"2(a)",questionText:"(a)(i) Identify the bacteria.\nSERTAI TELEGRAM @exercise_students"});
-    expect(parseVisionPage(JSON.stringify(page),"question")).toMatchObject({ok:false,checkName:"question promotional footer"});
+    expect(parseVisionPage(visionReply(page),"question")).toMatchObject({ok:false,checkName:"question promotional footer"});
     page.units[0]!.questionText = "2(a) Explain why someone might join Telegram @example in a hypothetical situation.";
-    expect(parseVisionPage(JSON.stringify(page),"question").ok).toBe(true);
+    expect(parseVisionPage(visionReply(page),"question").ok).toBe(true);
   });
   it("normalizes a hierarchical ID only with matching printed Roman label and scoped allocation", () => {
     const part = printed("2(b)(i)", "2(b)(i) Name process X.", 1);
@@ -152,7 +152,7 @@ describe("P1 source-layout contracts", () => {
       {...a3,questionText:"(ii) Compare the observations.",questionScope:scope("(ii)",8)},
       {...a3,questionText:"11 (a) (iii) Compare the observations."},
     ]) expect(() => extract(22,[row],q21,{openUnitAtPageEnd:null}),JSON.stringify(row)).toThrow();
-    expect(parseVisionPage(JSON.stringify({...visionPage("question"),units:[a3],openUnitAtPageEnd:null}),
+    expect(parseVisionPage(visionReply({...visionPage("question"),units:[a3],openUnitAtPageEnd:null}),
       "question",{before:{page:q21,adjacent:false}}).ok).toBe(false);
     expect(extract(21,[{...a1,unitId:"(a)"}],before).units[0]?.unitId).toBe("10(a)");
     expect(extract(21,[{...a1,unitId:"10 (a)"}],before).units[0]?.unitId).toBe("10(a)");
@@ -198,8 +198,8 @@ describe("P1 source-layout contracts", () => {
     if (root === "10") pages.push(stem(22,["f1"],pages[0]));
     const tasks = [printed("(a)","(a) Identify.",3),printed("(b)","(b) Explain.",root === "10" ? 17 : 2,.6)];
     pages.push(extract(start+pages.length,tasks,pages.at(-1)));
-    const scheme = { ...initialPage({runId,slot:"scheme",pageNumber:1,pageKey:"s:01"},1), ...visionPage("scheme"), status:"committed" as const,sectionTag:"A",
-      units:tasks.map(p=>visionPage("scheme",{unitId:root+p.unitId,schemeMaxMarks:p.questionMarks,criteria:[{id:"p",text:"Answer",marks:p.questionMarks!}]}).units[0]!) };
+    const scheme = { ...initialPage({runId,slot:"scheme",pageNumber:1,pageKey:"s:01"},1), ...visionPage("scheme"), status:"committed" as const,sectionTag:"A",openUnitAtPageEnd:null,
+      units:tasks.map(p=>visionPage("scheme",{unitId:root+p.unitId,schemeMaxMarks:p.questionMarks,schemeText:`Answer [${p.questionMarks}]`}).units[0]!) };
     const {units,pairing} = project([...pages,scheme]);
     expect(pairing.status).toBe("paired");
     expect(units.map(u=>u.unitId)).toEqual([root+"(a)",root+"(b)"]);
@@ -214,12 +214,12 @@ describe("P1 source-layout contracts", () => {
   it("Terengganu q:25–27: printed extent on q:20 bridges exclusions, but not a failed selected page", () => {
     const numbers = [20,21,22,25,26,27];
     const pages = numbers.map((n,i) => ({ ...extract(n,[printed(n<25?`9(${'abc'[i]})`:`10(${'abc'[i-3]})`,"Task",1)],undefined, i ? {sectionHeading:null} :
-      {sectionHeading:"Bahagian B\nSection B",sectionInstruction:"This section contains two questions. Answer one question.",sectionQuestionCount:2}),sectionTag:i?"unspecified":"B" }));
-    expect(project(pages).units.map(u=>u.sectionTag)).toEqual(numbers.map(()=>"B"));
+      {sectionHeading:"Bahagian B\nSection B",sectionInstruction:"This section contains two questions. Answer one question.",sectionQuestionCount:2}),sectionTag:i?"unspecified":"bahagian b section b" }));
+    expect(project(pages).units.map(u=>u.sectionTag)).toEqual(numbers.map(()=>"bahagian b section b"));
     for (const result of [project(pages, [...pages.map(p=>p.pageKey),"q:24"]), project(pages.map(p=>({...p,sectionQuestionCount:undefined}))), project(pages.map(p=>({...p,sectionInstruction:"Answer two questions."})))]) {
       expect(result.units.slice(-3).every(u=>u.sectionTag==="unspecified" && u.driftFlags.includes("section_uncertain"))).toBe(true);
     }
-    const c = {...extract(30,[printed("11(a)","Next section",1)],undefined,{sectionHeading:"Bahagian C"}),sectionTag:"C"};
-    expect(project([...pages,c]).units.at(-1)!.sectionTag).toBe("C");
+    const c = {...extract(30,[printed("11(a)","Next section",1)],undefined,{sectionHeading:"Bahagian C"}),sectionTag:"bahagian c"};
+    expect(project([...pages,c]).units.at(-1)!.sectionTag).toBe("bahagian c");
   });
 });

@@ -4,14 +4,15 @@ import { emptyUnit } from "@shared/gradable-unit.js";
 import type { PracticeCard, PracticeAsset, PracticeAssessment, PracticeVoiceTranscript } from "@shared/practice.js";
 import type { Subject } from "@shared/types.js";
 import type { HarnessApi } from "@shared/ipc.js";
-import { filterPractice, practiceSubjects, PracticePrompt, PracticeRubric } from "./Practice.js";
+import { filterPractice, practiceSubjects, PracticePrompt, PracticeRubric, PracticeUpdatePreview } from "./Practice.js";
 import { practiceVoiceAdapter } from "./practice-voice.js";
+import { practiceMaximum } from "./practice-marks.js";
 
 function card(overrides: Partial<PracticeCard> = {}): PracticeCard {
   return {
     id: "saved", revision: 2, assessmentRevision: 1, createdAt: 0, updatedAt: 0,
     practiceSubjectKey: "old-bio", liveSubjectId: null, subjectLabel: "Biology",
-    settings: { medium: "DLP", schemaId: null, roleOverrides: {}, customModels: [] },
+    settings: { schemaId: null, roleOverrides: {}, customModels: [] }, schemaDigest: null, schemaLanguage: null,
     source: { subjectId: "old-bio", sessionId: "paper", runId: "run", unitId: "1(a)", questionSha256: "a".repeat(64), schemeSha256: null, sessionLabel: "Trial paper", locator: "first" },
     unit: { ...emptyUnit("1(a)"), questionText: "Explain photosynthesis." },
     stimuli: [], assets: [], capture: "automatic", gradingBlock: null, originalGrade: { score: 1, max: 2 }, digest: "b".repeat(64),
@@ -45,6 +46,23 @@ describe("Practice selection", () => {
 });
 
 describe("Practice rendering", () => {
+  const knownMarks = { maximum: 2, status: "resolved" as const, source: "agreement" as const, children: [], shared: false, questionMaximum: 2, schemeMaximum: 2, childrenMaximum: null };
+  it("uses only the resolved projection, including zero and manual conflict overrides", () => {
+    const unit = emptyUnit("3(b)");
+    expect(practiceMaximum({ ...unit, marks: knownMarks })).toBe(2);
+    expect(practiceMaximum({ ...unit, marks: { ...knownMarks, maximum: 0 } })).toBe(0);
+    expect(practiceMaximum({ ...unit, marks: { ...knownMarks, maximum: 3, source: "manual", schemeMaximum: 3 } })).toBe(3);
+    expect(practiceMaximum(unit)).toBeNull();
+    for (const status of ["unknown", "conflict"] as const)
+      expect(practiceMaximum({ ...unit, marks: { ...knownMarks, maximum: null, source: "unknown", status } })).toBeNull();
+  });
+  it("shows resolved and unknown maxima independently in the update preview", () => {
+    const saved = card({ unit: { ...emptyUnit("3(b)"), marks: knownMarks } });
+    const preview = { ...saved, assets: [], unit: { ...saved.unit, marks: { ...knownMarks, maximum: null, source: "unknown" as const, status: "unknown" as const } } };
+    const html = renderToStaticMarkup(<PracticeUpdatePreview card={saved} preview={preview} candidates={[]} onConfirm={() => {}} onClose={() => {}} onDistinct={() => {}} busy={false} conflict={false} />);
+    expect(html).toContain("Saved version · 2 marks");
+    expect(html).toContain("New version · ? marks");
+  });
   it("uses the page-qualified passage order, inserts same-named figures on their own page, and does not repeat the stitched stem", () => {
     const asset = (pageKey: string, id: string): PracticeAsset => ({
       id, pageKey, figureId: "F1", box: [0.1,0.1,0.5,0.4], mimeType: "image/png",
@@ -62,16 +80,17 @@ describe("Practice rendering", () => {
     expect(html.indexOf("after stem")).toBeLessThan(html.indexOf("Prompt "));
     expect(html).not.toContain("&lt;figure");
   });
-  it("renders supported rubric anchors as text and leaves unknown allocations unknown", () => {
-    const unit = { ...emptyUnit("1(a)"), criteria: [{ id: "P1", text: "Use <b>ATP</b> and <u>energy</u> <script>unsafe</script>", marks: 1 }], markGroups: [{ id: "G", kind: "unresolved" as const, marks: null, scope: null, instruction: "Either method", rows: [{ id: "P2", text: "Option", marks: null }] }] };
+  it("renders Markdown without activating raw HTML or remote images", () => {
+    const unit = { ...emptyUnit("1(a)"), rubric: { contractVersion: 3 as const, unitId: "1(a)", completeness: "complete" as const, fragments: [], marks: knownMarks, schemeText: "Use **ATP** and <u>energy</u> <script>unsafe</script>\nEither method\n![remote](https://example.com/a.png)" } };
     const html = renderToStaticMarkup(<PracticeRubric unit={unit}/>);
-    expect(html).toContain('font-weight:700">ATP');
-    expect(html).toContain('text-decoration:underline">energy');
+    expect(html).toContain("<strong>ATP</strong>");
+    expect(html).toContain("<u>energy</u>");
     expect(html).toContain("&lt;script&gt;unsafe&lt;/script&gt;");
     expect(html).not.toContain("<script>");
+    expect(html).not.toContain("<img");
     expect(html).toContain("Either method");
-    expect(html).toContain(">?</span>");
   });
+
 });
 
 describe("Practice voice adapter", () => {

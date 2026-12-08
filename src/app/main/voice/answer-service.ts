@@ -8,13 +8,13 @@ import type * as V from "@shared/voice.js";
 import { AnalysisManifestDoc } from "../analysis/analysis-docs.js";
 import { isFinalAnalysis } from "../analysis/manual-scheme.js";
 import { AnalyzePageTask } from "../analysis/page-task.js";
-import { parseSchema, type ParsedSchema } from "../analysis/schema-parser.js";
+import { SchemaParseError, type ParsedSchema } from "../analysis/schema-parser.js";
 import { log } from "../logger.js";
 import { AnswerDoc, OperationDoc, answerKey } from "./answer-docs.js";
 import { DeepgramStream, type OpenSpeechSocket } from "./deepgram-stream.js";
 import { type FormatInput, FormatterTask, clearOperation } from "./formatter-task.js";
 import type { Formatter } from "./formatter-caller.js";
-import { speechEvidence } from "./language-policy.js";
+import { SPEECH_POLICY_VERSION, speechEvidence } from "./language-policy.js";
 import { VOICE_CONFIG as C, CancelledStart, VoiceFault, asVoiceFault } from "./voice-config.js";
 import { HandwritingFault, validateInk } from "./handwriting.js";
 
@@ -24,31 +24,29 @@ export type VoicePeer = {
   onDeparture?(cancel: () => void): () => void;
   send(...event: ["voice:transcript", V.VoiceTranscript] | ["voice:state", V.VoiceState]): void;
 };
-export type VoicePolicy = { digest: string; medium: string } & (
-  { schema: ParsedSchema; unavailable?: never } |
-  { schema: null; unavailable: "absent" | "invalid" }
-);
+export type VoicePolicy =
+  | { schema: ParsedSchema; language: string; digest: string; schemaDigest: string; unavailable?: never }
+  | { schema: null; language: null; digest: string; schemaDigest: null; unavailable: "absent" | "invalid" };
 
-/** Voice can store wording even when there is no usable subject policy. The
- * digest distinguishes absence and invalid configuration from a valid policy. */
-export async function resolveVoicePolicy(settings: Pick<SubjectSettings, "schemaId" | "medium">,
-  read: (id: string) => Promise<string>): Promise<VoicePolicy> {
-  const { schemaId, medium } = settings;
-  const unavailable = (reason: "absent" | "invalid", sourceDigest?: string): VoicePolicy => ({
-    schema: null, unavailable: reason, medium,
-    digest: `unavailable:${createHash("sha256").update(JSON.stringify([reason, schemaId, sourceDigest])).digest("hex")}`,
+/** The policy identity is separate from the raw schema digest used by Practice. */
+export async function resolveVoicePolicy(settings: Pick<SubjectSettings, "schemaId">,
+  load: (id: string) => Promise<ParsedSchema>): Promise<VoicePolicy> {
+  const { schemaId } = settings;
+  const digest = (...parts: unknown[]) => createHash("sha256")
+    .update(JSON.stringify([SPEECH_POLICY_VERSION, ...parts])).digest("hex");
+  const unavailable = (reason: "absent" | "invalid", failureCode?: string): VoicePolicy => ({
+    schema: null, language: null, schemaDigest: null, unavailable: reason,
+    digest: digest("unavailable", reason, schemaId, failureCode),
   });
   if (!schemaId) return unavailable("absent");
-  let digest: string | undefined;
   try {
-    const raw = await read(schemaId);
-    digest = createHash("sha256").update(raw).digest("hex");
-    const parsed = parseSchema(raw);
-    if (parsed.ok && (!parsed.schema.language || parsed.schema.language.byMedium.has(medium))) {
-      return { schema: parsed.schema, digest, medium };
-    }
-  } catch { /* configured schema cannot be read or parsed; never include its error text */ }
-  return unavailable("invalid", digest);
+    const schema = await load(schemaId);
+    return { schema, language: schema.language, schemaDigest: schema.digest,
+      digest: digest("available", schema.schemaId, schema.digest, schema.language) };
+  } catch (error) {
+    // The loader exposes a bounded code, never raw schema text or filesystem paths.
+    return unavailable("invalid", error instanceof SchemaParseError ? error.code : "unreadable");
+  }
 }
 
 export type VoiceHost = {
@@ -92,8 +90,6 @@ function submissionReceipt(cell: ReceiptCell | undefined, req: Submission, diges
 const stale = () => new VoiceFault(E.ANSWER_STALE);
 const busy = () => new VoiceFault(E.ANSWER_BUSY);
 const interrupted = () => new VoiceFault(E.VOICE_INTERRUPTED);
-// A fixed segmentation locale (not the UI locale); ignore punctuation-only segments.
-const segmenter = new Intl.Segmenter("und", { granularity: "word" });
 const textRequired = (text: string) => {
   if (typeof text !== "string" || text.length > C.maxText || !text.trim()) throw new VoiceFault(E.ANSWER_REVIEW);
 };
@@ -101,7 +97,9 @@ const textRequired = (text: string) => {
 /** Per live Harness; includes unsent draft and the teardown barrier, not just storage. */
 export class AnswerService {
   readonly #epoch = randomUUID();
-  readonly #short = new Set<Promise<unknown>>();
+  readonly #reads = new Set<Promise<unknown>>();
+  readonly #mutations = new Set<Promise<unknown>>();
+  #readGeneration = 0;
   readonly #reported = new WeakSet<VoiceFault>();
   #draft?: Draft;
   #capture?: Capture;
@@ -120,10 +118,13 @@ export class AnswerService {
     visionBusy(): boolean;
   }) {}
 
-  get busy() { return !!(this.#invalidating || this.#capture || this.#format || this.#short.size); }
+  // Answer display reads must not contend with admission of a draft or other work.
+  get busy() { return !!(this.#invalidating || this.#capture || this.#format || this.#mutations.size); }
   get capturing() { return !!this.#capture; }
   latchDeparture() { this.#closing = true; this.#recognition?.controller.abort(); }
   discardIdleDraft(addr?: V.AnswerAddress) {
+    // Analysis admission and unit removal can change what a pending read describes.
+    this.#readGeneration++;
     if (!addr || (this.#recognition && same(this.#recognition.request, addr))) this.#recognition?.controller.abort();
     if (!addr || (this.#draft && same(this.#draft.addr, addr))) this.#draft = undefined;
     if (!addr || (this.#last && same(this.#last.addr, addr))) this.#last = undefined;
@@ -159,11 +160,23 @@ export class AnswerService {
     if (!unit) throw stale();
     return unit;
   }
-  #read<T>(peer: VoicePeer, fn: () => Promise<T>): Promise<T> {
+  #track<T>(peer: VoicePeer, pending: Set<Promise<unknown>>, fn: () => Promise<T>): Promise<T> {
     this.#available(peer);
     const work = Promise.resolve().then(fn);
-    this.#short.add(work);
-    return work.finally(() => this.#short.delete(work));
+    pending.add(work);
+    return work.finally(() => pending.delete(work));
+  }
+  #read<T>(peer: VoicePeer, fn: () => Promise<T>): Promise<T> {
+    const generation = this.#readGeneration;
+    return this.#track(peer, this.#reads, async () => {
+      const result = await fn();
+      this.#available(peer);
+      if (generation !== this.#readGeneration) throw stale();
+      return result;
+    });
+  }
+  #mutate<T>(peer: VoicePeer, fn: () => Promise<T>): Promise<T> {
+    return this.#track(peer, this.#mutations, fn);
   }
   get(peer: VoicePeer, addr: V.AnswerAddress) {
     return this.#read(peer, async () => {
@@ -309,52 +322,49 @@ export class AnswerService {
     return d;
   }
   async #policy(d: Draft) {
-    const { schema, digest, medium, unavailable } = await this.host.policy(d.addr.subjectId);
+    const { language, digest, unavailable } = await this.host.policy(d.addr.subjectId);
     if (unavailable === "invalid") {
-      const key = JSON.stringify([digest, medium]);
+      const key = digest;
       if (this.#warnedPolicy !== key) {
         this.#warnedPolicy = key;
         this.report(new VoiceFault(E.ANSWER_SCHEMA), "answer:policy", d.addr.runId);
       }
     } else this.#warnedPolicy = undefined;
-    const rule = schema?.language?.byMedium.get(medium);
-    if (d.assessment?.policyDigest !== digest || d.assessment.medium !== medium) {
+    if (d.assessment?.policyDigest !== digest || d.assessment.language !== language) {
       const evidence = d.basis === "spoken_final"
-        ? speechEvidence(schema?.language ?? null, medium, d.segments.flatMap(s => s.words))
-        : { status: "unassessed" as const, totalWords: 0, taggedWords: 0, exemptWords: 0, foreignWords: 0 };
-      d.assessment = { ...evidence, basis: d.basis, policyDigest: digest, medium, proceeded: false };
+        ? speechEvidence(language, d.segments.flatMap(s => s.words))
+        : { status: "unassessed" as const, totalWords: 0, taggedWords: 0, foreignWords: 0 };
+      d.assessment = { ...evidence, basis: d.basis, policyDigest: digest, language, proceeded: false };
       d.review = undefined;
+      d.normalized = undefined;
+      // Retain the previous request identity so a stale retry cannot dispatch again.
     }
-    return { schema, assessment: d.assessment, target: rule?.normalizeTo };
+    return { assessment: d.assessment, target: language };
   }
   review(peer: VoicePeer, req: V.ReviewAnswer): Promise<V.ReviewedAnswer> {
     const existing = req.draftId === null ? null : { ...req, draftId: req.draftId };
     this.#available(peer);
     if (!existing && this.busy) throw busy();
-    return this.#read(peer, async () => {
+    return this.#mutate(peer, async () => {
       textRequired(req.text);
       const d: Draft = existing ? this.#draftFor(peer, existing) : {
         addr: address(req), owner: peer.identity, draftId: randomUUID(), segments: [], raw: "", basis: "typed_only",
       };
-      const unit = await this.#unit(req);
-      const { schema, assessment } = await this.#policy(d);
+      await this.#unit(req);
+      const { assessment } = await this.#policy(d);
       this.#available(peer);
       if (existing) {
         if (this.#draftFor(peer, existing) !== d) throw stale();
       } else this.#draft = d;
-      const limit = schema?.sections.find(s => s.id === unit.sectionTag)?.lengthLimit;
       d.review = { id: randomUUID(), text: req.text, assessment };
-      return { draftId: d.draftId, assessment, policyDigest: assessment.policyDigest, reviewId: d.review.id,
-        lengthHint: typeof limit === "object" ? {
-          wordCount: [...segmenter.segment(req.text)].filter(word => word.isWordLike).length, maxWords: limit.maxWords,
-        } : null };
+      return { draftId: d.draftId, assessment, policyDigest: assessment.policyDigest, formatId: d.normalized?.formatId ?? null, reviewId: d.review.id };
     });
   }
   #review(d: Draft, id: string, text: string, assessment: V.Assessment) {
     if (d.review?.id !== id || d.review.text !== text || d.review.assessment !== assessment) throw new VoiceFault(E.ANSWER_REVIEW);
   }
   send(peer: VoicePeer, req: V.SendAnswer): Promise<V.AnswerReceipt> {
-    return this.#read(peer, async () => {
+    return this.#mutate(peer, async () => {
       textRequired(req.finalText);
       await this.#unit(req);
       const key = answerKey(req), digest = hashPayload(req);
@@ -364,7 +374,9 @@ export class AnswerService {
       if (this.#format || this.#capture || this.#recognition) throw busy();
       const d = this.#draftFor(peer, req);
       const { assessment } = await this.#policy(d);
-      return this.#commitAnswer(peer, req, digest, () => {
+      return this.#commitAnswer(peer, req, digest, async () => {
+        const current = await this.#policy(d);
+        if (current.assessment !== assessment) throw new VoiceFault(E.ANSWER_REVIEW);
         if (this.#draftFor(peer, req) !== d) throw stale();
         this.#review(d, req.reviewId, req.finalText, assessment);
         if (req.formatId !== (d.normalized?.formatId ?? null) || (assessment.status === "wrong" && !req.proceedWrong)) throw new VoiceFault(E.ANSWER_REVIEW);
@@ -374,7 +386,7 @@ export class AnswerService {
     });
   }
 
-  #commitAnswer(peer: VoicePeer, req: Submission, digest: string, content: () => Pick<V.StoredAnswer, "rawTranscript" | "segments" | "normalizedText" | "finalText" | "formatId" | "language" | "inputBasis">): Promise<V.AnswerReceipt> {
+  #commitAnswer(peer: VoicePeer, req: Submission, digest: string, content: () => Promise<Pick<V.StoredAnswer, "rawTranscript" | "segments" | "normalizedText" | "finalText" | "formatId" | "language" | "inputBasis">>): Promise<V.AnswerReceipt> {
     return this.harness.commit(async tx => {
       const manifest = await tx.doc(AnalysisManifestDoc);
       if (manifest.runId !== req.runId || manifest.removedUnitIds?.includes(req.unitId)) throw stale();
@@ -384,7 +396,9 @@ export class AnswerService {
       if (retry) return retry;
       if ((cell.current?.revision ?? 0) !== req.expectedRevision) throw new VoiceFault(E.ANSWER_CONFLICT);
       const revision = req.expectedRevision + 1;
-      cell.current = { ...content(), runId: req.runId, unitId: req.unitId, revision, submissionId: req.submissionId, answered: true, committedAt: Date.now() };
+      const current = await content();
+      this.#available(peer);
+      cell.current = { ...current, runId: req.runId, unitId: req.unitId, revision, submissionId: req.submissionId, answered: true, committedAt: Date.now() };
       cell.receipts.push({ submissionId: req.submissionId, digest, revision });
       return { unitId: req.unitId, revision, answered: true };
     }, ctx);
@@ -399,7 +413,7 @@ export class AnswerService {
     this.#recognition = job;
     const signal = job.controller.signal;
     const unsubscribe = peer.onDeparture?.(() => job.controller.abort());
-    return this.#read(peer, async () => {
+    return this.#mutate(peer, async () => {
       try {
         await this.#unit(req);
         this.#available(peer);
@@ -424,7 +438,7 @@ export class AnswerService {
     if (job?.owner === peer.identity && same(job.request, req) && job.request.requestId === req.requestId) job.controller.abort();
   }
   saveHandwriting(peer: VoicePeer, req: V.HandwritingSave): Promise<V.AnswerReceipt> {
-    return this.#read(peer, async () => {
+    return this.#mutate(peer, async () => {
       textRequired(req.text);
       await this.#unit(req);
       const digest = createHash("sha256").update(JSON.stringify(["handwriting", req.expectedRevision, req.text])).digest("hex");
@@ -432,12 +446,12 @@ export class AnswerService {
       this.#available(peer);
       if (duplicate) return duplicate;
       if (this.#format || this.#capture || this.#recognition || this.deps.visionBusy()) throw busy();
-      const policy = await this.host.policy(req.subjectId);
-      return this.#commitAnswer(peer, req, digest, () => {
+      return this.#commitAnswer(peer, req, digest, async () => {
+        const policy = await this.host.policy(req.subjectId);
         if (this.#format || this.#capture || this.#recognition || this.deps.visionBusy()) throw busy();
         return { inputBasis: "handwriting", rawTranscript: "", segments: [], normalizedText: null, finalText: req.text, formatId: null,
-          language: { status: "unassessed", basis: "typed_only", policyDigest: policy.digest, medium: policy.medium,
-            totalWords: 0, taggedWords: 0, exemptWords: 0, foreignWords: 0, proceeded: false } };
+          language: { status: "unassessed", basis: "typed_only", policyDigest: policy.digest, language: policy.language,
+            totalWords: 0, taggedWords: 0, foreignWords: 0, proceeded: false } };
       });
     });
   }
@@ -519,9 +533,20 @@ export class AnswerService {
         f.input.policyDigest !== input.policyDigest || this.#closing || this.#invalidating || !f.peer.live()) throw interrupted();
     const abort = AbortSignal.any([signal, f.controller.signal]);
     abort.throwIfAborted();
+    const beforeDispatch = async () => {
+      const d = this.#draft;
+      if (!d || d.draftId !== input.draftId) throw interrupted();
+      const policy = await this.#policy(d);
+      this.#available(f.peer);
+      abort.throwIfAborted();
+      if (policy.target !== f.target || policy.assessment.policyDigest !== input.policyDigest) throw new VoiceFault(E.ANSWER_REVIEW);
+    };
+    await beforeDispatch();
     const normalizedText = await this.host.format(this.deps.ids.subjectId, f.text, f.target, abort,
-      (phase, metadata) => log.info(`voice.format.${phase}`, "Formatter request metadata", { ...metadata, ...this.deps.ids, runId: input.runId, operation: "format", attempt: 1 }));
+      (phase, metadata) => log.info(`voice.format.${phase}`, "Formatter request metadata", { ...metadata, ...this.deps.ids, runId: input.runId, operation: "format", attempt: 1 }),
+      beforeDispatch);
     if (abort.aborted) throw interrupted();
+    await beforeDispatch();
     if (!normalizedText.trim() || normalizedText.length > C.maxText) throw new VoiceFault(E.ANSWER_FORMAT);
     f.result = { normalizedText, formatId: randomUUID() };
     return f.result.formatId;
@@ -543,7 +568,7 @@ export class AnswerService {
         try { await f.abortTask?.(); }
         finally { await f.done.catch(() => {}); }
       }
-      await Promise.allSettled([...this.#short]);
+      await Promise.allSettled([...this.#reads, ...this.#mutations]);
       if (this.#formatUnsafe) throw new VoiceFault(E.ANSWER_WRITE);
       this.#draft = this.#last = undefined;
     });

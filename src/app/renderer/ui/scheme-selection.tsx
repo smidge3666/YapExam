@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import type { Criterion, SchemeContent, SchemePreview, SchemeRead, SchemeRegion, ScoringRule } from "@shared/analysis.js";
+import type { SchemeContent, SchemePreview, SchemeRead, SchemeRegion } from "@shared/analysis.js";
 import type { GradableUnit } from "@shared/gradable-unit.js";
 import type { AnswerAddress } from "@shared/voice.js";
 import { schemePdfUrl } from "@shared/pdf-viewer.js";
@@ -7,15 +7,23 @@ import { AnalysisRasteriser } from "../analysis-rasteriser.js";
 import { RENDERER_ANALYSIS_CONFIG } from "../analysis-renderer-config.js";
 import { pdfSlotReaders } from "../pdf/slot-readers.js";
 import { currentAppLanguage, SCHEME_REPAIR_STRINGS, type AppLanguage } from "../i18n.js";
-import { scopeLabel } from "./mark-display.js";
+import { allocationLine } from "./mark-display.js";
+import { SchemeMarkdown } from "./SchemeMarkdown.js";
 
 export const schemeStrings = (language: AppLanguage) => SCHEME_REPAIR_STRINGS[language];
 
-/** Edited rows cannot retain a part assignment extracted for different content. */
-export function editCriterion(criterion: Criterion, update: Partial<Pick<Criterion, "text" | "marks">>): Criterion {
-  const next = { ...criterion, ...update };
-  if (next.text !== criterion.text || next.marks !== criterion.marks) delete next.scope;
-  return next;
+/** Match the main process's confirmation guard; an edit of the scheme's own transcription is allowed. */
+export function maximumConfirmationRequired(marks: GradableUnit["marks"], maximum: number | null | undefined): boolean {
+  return marks?.status === "conflict" || (maximum != null &&
+    [marks?.questionMaximum, marks?.childrenMaximum].some(value => value != null && value !== maximum));
+}
+
+export function validSchemeEdit(content: SchemeContent, conflict: boolean, confirmed: boolean): boolean {
+  const maximum = content.schemeMaxMarks;
+  return !!content.schemeText.trim() && content.schemeText.length <= 128000 &&
+    new TextEncoder().encode(content.schemeText).byteLength <= 512000 &&
+    (maximum === null || (Number.isSafeInteger(maximum) && maximum >= 0 && maximum <= 1000)) &&
+    (!conflict || (maximum !== null && confirmed));
 }
 
 type Corner = { page: number; x: number; y: number };
@@ -303,6 +311,7 @@ export function useSchemeRepair({
   const [regions, setRegions] = useState<SchemeRegion[] | null>(null);
   const [pieces, setPieces] = useState<Piece[]>([]);
   const [preview, setPreview] = useState<SchemePreview | null>(null);
+  const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState<"crop" | "read" | "save" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [changed, setChanged] = useState(false);
@@ -312,7 +321,7 @@ export function useSchemeRepair({
   const isCurrent = (id: number) => active.current && id === revision.current;
   const reset = () => {
     revision.current++;
-    setRegions(null); setPieces([]); setPreview(null); setBusy(null); setError(null); setSelecting(false);
+    setRegions(null); setPieces([]); setPreview(null); setConfirmed(false); setBusy(null); setError(null); setSelecting(false);
   };
   const select = () => {
     reset();
@@ -321,7 +330,7 @@ export function useSchemeRepair({
   };
   const onSelect = async (selected: SchemeRegion[]) => {
     const id = ++revision.current;
-    setSelecting(false); setRegions(selected); setPreview(null); setPieces([]); setError(null); setBusy("crop");
+    setSelecting(false); setRegions(selected); setPreview(null); setConfirmed(false); setPieces([]); setError(null); setBusy("crop");
     try {
       const rendered = await renderPieces(address, selected, () => !isCurrent(id));
       if (!isCurrent(id)) return;
@@ -340,7 +349,7 @@ export function useSchemeRepair({
   const read = async () => {
     if (blocked || busy || !pieces.length || pieces.length !== regions?.length) return;
     const id = ++revision.current;
-    setBusy("read"); setError(null); setPreview(null);
+    setBusy("read"); setError(null); setPreview(null); setConfirmed(false);
     try {
       const result = await window.harness["schemeRepair:read"]({ ...address, pieces });
       if (!isCurrent(id)) return;
@@ -352,12 +361,12 @@ export function useSchemeRepair({
       if (isCurrent(id)) setBusy(null);
     }
   };
-  const edit = (update: Partial<SchemeContent>) => setPreview(old => old ? { ...old, content: { ...old.content, ...update } } : null);
-  const validMark = (value: number) => Number.isFinite(value) && value >= 0 && value <= 1000;
-  const valid = !!preview && preview.content.criteria.length > 0 && preview.content.criteria.length <= 256 &&
-    preview.content.criteria.every(c => !!c.text.trim() && c.text.length <= 16000 && validMark(c.marks)) &&
-    (preview.content.schemeMaxMarks === null || validMark(preview.content.schemeMaxMarks)) &&
-    (preview.content.scoringRule !== "any_k_of_n" || !!preview.content.selectionInstruction?.trim());
+  const edit = (update: Partial<SchemeContent>) => {
+    setConfirmed(false);
+    setPreview(old => old ? { ...old, content: { ...old.content, ...update } } : null);
+  };
+  const conflict = maximumConfirmationRequired(unit.marks, preview?.content.schemeMaxMarks);
+  const valid = !!preview && validSchemeEdit(preview.content, conflict, confirmed);
   const save = async (restore: boolean) => {
     if (blocked || busy || (!restore && (!preview || !valid))) return;
     const id = ++revision.current;
@@ -365,7 +374,7 @@ export function useSchemeRepair({
     try {
       const result = restore
         ? await window.harness["schemeRepair:restore"](address)
-        : await window.harness["schemeRepair:apply"]({ ...address, previewId: preview!.previewId, content: preview!.content });
+        : await window.harness["schemeRepair:apply"]({ ...address, previewId: preview!.previewId, content: preview!.content, confirmMaximumConflict: confirmed });
       if (!result.ok) { if (isCurrent(id)) setError(result.error.message); return; }
       // The mutation was committed, so refresh the authoritative views even if this pane has closed.
       await onChanged();
@@ -386,7 +395,7 @@ export function useSchemeRepair({
     <header><strong>{t.title(unit.unitId)}</strong><span>{saved ? t.manual(pageLabel(sourcePages)) : sourcePages.length ? t.automatic(pageLabel(sourcePages)) : t.unlinked}</span></header>
     <div className="scheme-repair-actions">
       <button type="button" className="secondary-button" disabled={blocked || busy === "save" || selecting} onClick={select}>{regions ? t.redraw : t.select}</button>
-      <button type="button" className="secondary-button" disabled={blocked || !!busy || !pieces.length || !!preview} onClick={() => void read()}>{t.read}</button>
+      <button type="button" className="secondary-button" disabled={blocked || !!busy || !pieces.length} onClick={() => void read()}>{t.read}</button>
       {saved && <button type="button" className="secondary-button" disabled={blocked || !!busy} onClick={() => void save(true)}>{t.restore}</button>}
       <button type="button" className="secondary-button" disabled={busy === "save"} onClick={() => { reset(); onClose(); }}>{t.cancel}</button>
     </div>
@@ -399,29 +408,16 @@ export function useSchemeRepair({
       {!!pieces.length && <PiecePreviews pieces={pieces} label={t.selectionPage} />}
       {preview ? <fieldset className="scheme-edit-preview" disabled={!!busy || blocked}>
         <legend>{t.preview}</legend>
-        {(unit.questionScope || preview.content.criteria.some(c => c.scope !== undefined)) && <p className="field-note">{t.scopeNote}</p>}
-        {preview.content.criteria.map((criterion, index) => <div className="scheme-criterion-edit" key={index}>
-          <label>{t.criterion} {index + 1}{(unit.questionScope || criterion.scope !== undefined) && <span data-testid="criterion-scope" className="field-note"> · {t.scope}: {scopeLabel(criterion.scope, currentAppLanguage())}</span>}<textarea aria-label={`${t.criterion} ${index + 1}`} value={criterion.text} onChange={e => edit({ criteria: preview.content.criteria.map((c, i) => i === index ? editCriterion(c, { text: e.target.value }) : c) })} /></label>
-          <label>{t.criterionMarks}<input aria-label={`${t.criterionMarks} ${index + 1}`} type="number" min="0" max="1000" step="any" value={Number.isFinite(criterion.marks) ? criterion.marks : ""} onChange={e => edit({ criteria: preview.content.criteria.map((c, i) => i === index ? editCriterion(c, { marks: e.target.value === "" ? NaN : Number(e.target.value) }) : c) })} /></label>
-          <button type="button" className="secondary-button" aria-label={`${t.remove} ${index + 1}`} onClick={() => edit({ criteria: preview.content.criteria.filter((_, i) => i !== index) })}>×</button>
-        </div>)}
-        <button type="button" className="secondary-button" onClick={() => {
-          const used = new Set(preview.content.criteria.map(c => c.id));
-          let i = 1;
-          while (used.has(`manual-${i}`)) i++;
-          edit({ criteria: [...preview.content.criteria, { id: `manual-${i}`, text: "", marks: 1 }] });
-        }}>{t.add}</button>
-        <label>{t.rule}<select aria-label={t.rule} value={preview.content.scoringRule} onChange={e => edit({ scoringRule: e.target.value as ScoringRule })}>
-          {Object.entries(t.rules).map(([value, text]) => <option key={value} value={value}>{text}</option>)}
-        </select></label>
-        <label>{t.instruction}<textarea aria-label={t.instruction} value={preview.content.selectionInstruction ?? ""} onChange={e => edit({ selectionInstruction: e.target.value || null })} /></label>
-        <label>{t.maximum}<input aria-label={t.maximum} type="number" min="0" max="1000" step="any" value={preview.content.schemeMaxMarks ?? ""} onChange={e => edit({ schemeMaxMarks: e.target.value === "" ? null : Number(e.target.value) })} /></label>
+        <label>{t.markdown}<textarea aria-label={t.markdown} rows={10} value={preview.content.schemeText} onChange={e => edit({ schemeText: e.target.value })} /></label>
+        <SchemeMarkdown source={preview.content.schemeText} />
+        <label>{t.maximum}<input aria-label={t.maximum} type="number" min="0" max="1000" step="1" value={preview.content.schemeMaxMarks ?? ""} onChange={e => edit({ schemeMaxMarks: e.target.value === "" ? null : Number(e.target.value) })} /></label>
+        {unit.marks && <p>{allocationLine(unit.marks, currentAppLanguage())}</p>}
+        {conflict && <label><input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />{t.confirmConflict}</label>}
         <button type="button" className="primary-button" disabled={!valid} onClick={() => void save(false)}>{t.apply(unit.unitId)}</button>
         {!valid && <p role="status">{t.invalid}</p>}
       </fieldset> : !regions && <details open><summary>{t.current}</summary>
-        <p>{t.rules[unit.scoringRule]} · {t.maximum}: {unit.schemeMaxMarks ?? "—"}</p>
-        {unit.selectionInstruction && <p>{unit.selectionInstruction}</p>}
-        {unit.criteria.length ? <ul>{unit.criteria.map((criterion, i) => <li key={i}>{criterion.text} ({criterion.marks}){(unit.questionScope || criterion.scope !== undefined) && <> · {t.scope}: {scopeLabel(criterion.scope, currentAppLanguage())}</>}</li>)}</ul> : <p>{t.noCriteria}</p>}
+        {unit.marks && <p>{allocationLine(unit.marks, currentAppLanguage())}</p>}
+        {unit.rubric?.schemeText ? <SchemeMarkdown source={unit.rubric.schemeText} /> : <p>{t.noCriteria}</p>}
       </details>}
     </div>
   </section>;

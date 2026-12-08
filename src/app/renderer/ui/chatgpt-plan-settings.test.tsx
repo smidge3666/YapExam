@@ -58,7 +58,7 @@ describe("ChatGPT plan settings", () => {
     renderToStaticMarkup(createElement(ModelSelection, { subjects, providers, roleRouting, onRoleRouting: vi.fn(), onSubjects: async () => {} }));
 
   it("explains the provider prerequisite and exposes a model assignment affordance", () => {
-    const subject: Subject = { id: "physics", name: "Physics", createdAt: "", sessionCount: 0, settings: { medium: "BM", schemaId: null, roleOverrides: {}, customModels: [] } };
+    const subject: Subject = { id: "physics", name: "Physics", createdAt: "", sessionCount: 0, settings: { schemaId: null, roleOverrides: {}, customModels: [] } };
     const blocked = renderToStaticMarkup(createElement(ModelSelection, { subjects: [subject], providers: [], roleRouting: {}, onRoleRouting: vi.fn(), onSubjects: async () => {}, onConfigureProviders: vi.fn() }));
     expect(blocked).toContain("Add a provider before assigning models.");
     expect(blocked).toContain("Configure providers</button>");
@@ -116,7 +116,7 @@ describe("ChatGPT plan settings", () => {
   });
 
   it("includes available subject-curated plan selections with role warnings", () => {
-    const subject: Subject = { id: "physics", name: "Physics", createdAt: "", sessionCount: 0, settings: { medium: "BM", schemaId: null, roleOverrides: {}, customModels: [{ providerId: provider.id, modelId: model.id, thinkingLevel: "off" }] } };
+    const subject: Subject = { id: "physics", name: "Physics", createdAt: "", sessionCount: 0, settings: { schemaId: null, roleOverrides: {}, customModels: [{ providerId: provider.id, modelId: model.id, thinkingLevel: "off" }] } };
     const html = render([provider, legacy], {}, [subject]);
     expect(html).toContain("Physics / ChatGPT / exact-slug (image support unknown)");
     expect(html).toContain("Physics / ChatGPT / exact-slug (text-only grading)");

@@ -10,69 +10,40 @@ import { parsePageRange } from "./page-range.js";
 import { trackTempDir } from "../test-support/temp-dirs.js";
 
 // ---------------------------------------------------------------------------
-describe("public schema parser boundary (owner §21.3, contract §15)", () => {
-  it("returns ok:false with invalid_yaml instead of throwing", () => {
-    const result = parseSchema("---\nsections: [\n  - id: A\n---\nbody");
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.code).toBe("invalid_yaml");
-      expect(typeof result.message).toBe("string");
-    }
+describe("public schema parser boundary", () => {
+  it("returns invalid_yaml instead of throwing", () => {
+    expect(parseSchema("---\nlanguage: [\n---\nbody")).toMatchObject({ok:false,code:"invalid_yaml"});
   });
 
-  it("returns ok:true for a valid schema with sections", () => {
-    const result = parseSchema(
-      [
-        "---",
-        "schema_id: spm-science",
-        "display_name: SPM Science",
-        "sections:",
-        "  - id: A",
-        '    heading_pattern: ["Bahagian A", "Section A"]',
-        "---",
-        "Body prose.",
-      ].join("\n"),
-    );
-    expect(result.ok).toBe(true);
-    if (result.ok) {
-      expect(result.schema.schemaId).toBe("spm-science");
-      expect(result.schema.displayName).toBe("SPM Science");
-      expect(result.schema.sections).toHaveLength(1);
-      expect(result.schema.sections[0]!.headingPatterns).toEqual(["Bahagian A", "Section A"]);
-    }
+  it("returns a filename identity, canonical language, exact body and digest", () => {
+    const result = parseSchema("---\nlanguage: EN-us\n---\nBody prose.");
+    expect(result).toMatchObject({ok:true,schema:{schemaId:"inline",language:"en-US",body:"Body prose.",digest:expect.stringMatching(/^[a-f0-9]{64}$/)}});
   });
 
-  it("returns ok:true for a prose-only schema with no frontmatter", () => {
-    const result = parseSchema("Just prose, no frontmatter.");
-    expect(result.ok).toBe(true);
-    if (result.ok) expect(result.schema.sections).toHaveLength(0);
+  it("requires a language header and permits an empty body", () => {
+    expect(parseSchema("Just prose, no frontmatter.")).toMatchObject({ok:false,code:"invalid_yaml"});
+    expect(parseSchema("---\nlanguage: ms\n---")).toMatchObject({ok:true,schema:{language:"ms",body:""}});
   });
 
-  it("returns missing_field for a section without an id", () => {
-    const result = parseSchema("---\nsections:\n  - heading_pattern: Bahagian A\n---\n");
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.code).toBe("missing_field");
+  it("rejects unknown and legacy keys", () => {
+    expect(parseSchema("---\nlanguage: en\nsections: []\n---\n")).toMatchObject({ok:false,code:"missing_field"});
   });
 
   it("loadSchemaResult reports a missing file as a result, not a throw", async () => {
     const root = await trackTempDir("spm-schema-result-");
     const paths = appPaths(root);
-    const result = await loadSchemaResult(paths, join(root, "resources"), "does-not-exist");
-    expect(result.ok).toBe(false);
+    expect(await loadSchemaResult(paths, join(root, "resources"), "does-not-exist")).toMatchObject({ok:false,code:"missing_file"});
   });
 
-  it("a user copy that is invalid does NOT silently fall back to the bundled copy", async () => {
+  it("an invalid user copy does not fall back to the bundled copy", async () => {
     const root = await trackTempDir("spm-schema-shadow-");
     const paths = appPaths(root);
     const resourcesDir = join(root, "resources");
     await mkdir(paths.userSchemasDir, { recursive: true });
     await mkdir(join(resourcesDir, "schemas"), { recursive: true });
-    await writeFile(join(resourcesDir, "schemas", "spm-science.md"), "---\nsections:\n  - id: A\n---\n", "utf8");
-    await writeFile(join(paths.userSchemasDir, "spm-science.md"), "---\nsections: [\n---\n", "utf8");
-
-    const result = await loadSchemaResult(paths, resourcesDir, "spm-science");
-    // A broken user edit must be visible; a silent fallback would hide it.
-    expect(result.ok).toBe(false);
+    await writeFile(join(resourcesDir, "schemas", "spm-science-en.md"), "---\nlanguage: en\n---\n", "utf8");
+    await writeFile(join(paths.userSchemasDir, "spm-science-en.md"), "---\nlanguage: [\n---\n", "utf8");
+    expect(await loadSchemaResult(paths, resourcesDir, "spm-science-en")).toMatchObject({ok:false,code:"invalid_yaml"});
   });
 });
 

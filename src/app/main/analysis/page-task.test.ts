@@ -1,4 +1,4 @@
-import { visionPage } from "../test-support/vision-page.js";
+import { visionPage, visionReply } from "../test-support/vision-page.js";
 
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -33,8 +33,8 @@ const PROMPT: RolePrompt = {
 };
 
 /** The structure role prompt, as this fixture supplies it. */
-export const schemeReply = () => JSON.stringify(visionPage("scheme"));
-export const questionReply = () => JSON.stringify(visionPage("question"));
+export const schemeReply = () => visionReply(visionPage("scheme"));
+export const questionReply = () => visionReply(visionPage("question"));
 
 export interface HarnessFixture {
   readonly harness: Harness;
@@ -107,7 +107,7 @@ export async function openFixture(options?: {
         let call = 0;
         return (input: PageCallInput) => {
           options?.onCall?.(input);
-          const text = replies?.[Math.min(call, replies.length - 1)] ?? JSON.stringify(visionPage(input.slot));
+          const text = replies?.[Math.min(call, replies.length - 1)] ?? visionReply(visionPage(input.slot));
           call += 1;
           return { text };
         };
@@ -135,7 +135,6 @@ export async function openFixture(options?: {
       })();
       return broker.request(request);
     },
-    resolveSectionTag: async (heading) => (heading === null ? "unspecified" : "A"),
     logEvent: (event) => logEvents.push(event),
     sleep: options?.sleep ?? (async () => {}),
     now: () => 1_700_000_000_000,
@@ -210,8 +209,8 @@ describe("one Durable Task per page commits an immutable PageAnalysis", () => {
       expect(page!.runId).toBe("run-1");
       expect(page!.producer).toBe("vision");
       expect(page!.sectionHeading).toBe("BAHAGIAN A");
-      expect(page!.sectionTag).toBe("A");
-      expect(page!.transcript).toContain("<b>dua</b>");
+      expect(page!.sectionTag).toBe("bahagian a");
+      expect(page!.transcript).toContain("**dua**");
       expect(page!.units).toHaveLength(1);
       expect(page!.units[0]!.schemeMaxMarks).toBe(2);
       expect(page!.prompt?.promptHash).toBe(PROMPT.promptHash);
@@ -350,7 +349,7 @@ describe("benchmark P0 durable evidence", () => {
     const wrong = visionPage("question", { unitId: "(a)", questionText: "(a) (i) State the observation." });
     const next = visionPage("question", { unitId: "10(a)", questionText: "10 (a) (i) State the observation." });
     const calls: PageCallInput[] = [];
-    const f = await openFixture({ replies: [closed, wrong, next].map(p => JSON.stringify(p)),
+    const f = await openFixture({ replies: [closed, wrong, next].map(p => visionReply(p)),
       configOverrides: { retryCap: 1 }, onCall: i => calls.push(i) });
     const runId = "closed-q9";
     try {
@@ -371,15 +370,15 @@ describe("benchmark P0 durable evidence", () => {
 
   it("passes only the immediately preceding same-page validation check and path to an automatic retry", async () => {
     const bad = visionPage("scheme");
-    Object.assign(bad.units[0]!.criteria[0]!, { marks: "PRIVATE_REPLY", text: "PRIVATE_SPAN" });
+    Object.assign(bad.units[0]!, { schemeMaxMarks: "PRIVATE_REPLY", schemeText: "PRIVATE_SPAN" });
     const calls: PageCallInput[] = [];
-    const f = await openFixture({ replies: [JSON.stringify(bad), "", schemeReply(), schemeReply()],
+    const f = await openFixture({ replies: [visionReply(bad), "", schemeReply(), schemeReply()],
       configOverrides: { retryCap: 2 }, onCall: i => calls.push(i) });
     try {
       await runPage(f, { runId: "feedback", slot: "scheme", pageKey: "s:04", pageNumber: 4 });
       await runPage(f, { runId: "feedback", slot: "scheme", pageKey: "s:05", pageNumber: 5 });
       expect(calls.map(c => c.validationFeedback)).toEqual([
-        undefined, { checkName: "criterion.marks", fieldPath: "units[0].criteria[0].marks" },
+        undefined, { checkName: "unit.schemeMaxMarks", fieldPath: "units[0].schemeMaxMarks" },
         { checkName: "empty reply", fieldPath: "$" }, undefined,
       ]);
       expect(JSON.stringify(calls)).not.toContain("PRIVATE_");
@@ -425,7 +424,7 @@ describe("benchmark P0 durable evidence", () => {
     typo.units.push(...visionPage("question", { unitId: "(b)" }).units);
     const next = visionPage("question", { unitId: "(d)", questionText: "(d) Refer to Diagram 7.2." });
     const calls: PageCallInput[] = [];
-    const f = await openFixture({ replies: [first, typo, next].map(p => JSON.stringify(p)),
+    const f = await openFixture({ replies: [first, typo, next].map(p => visionReply(p)),
       configOverrides: { retryCap: 0 }, onCall: i => calls.push(i) });
     const runId = "n9";
     try {
@@ -441,12 +440,12 @@ describe("benchmark P0 durable evidence", () => {
 
   it("stores fixed field path and safe summary in the attempt, not the event stream", async () => {
     const bad = visionPage("scheme");
-    Object.assign(bad.units[0]!.criteria[0]!, { marks: "PRIVATE_REPLY", text: "PRIVATE_SPAN" });
-    const f = await openFixture({ replies: [JSON.stringify(bad)], configOverrides: { retryCap: 0 } });
+    Object.assign(bad.units[0]!, { schemeMaxMarks: "PRIVATE_REPLY", schemeText: "PRIVATE_SPAN" });
+    const f = await openFixture({ replies: [visionReply(bad)], configOverrides: { retryCap: 0 } });
     try {
       await runPage(f, { runId: "d", slot: "scheme", pageKey: "s:04", pageNumber: 4 });
       const record = await f.harness.snapshot(PageAttemptDocFamily, attemptDocKey(pageDocKey("d", "s:04"), 1), ctx);
-      expect(record?.validation).toEqual({ checkName: "criterion.marks", fieldPath: "units[0].criteria[0].marks", summary: "string" });
+      expect(record?.validation).toEqual({ checkName: "unit.schemeMaxMarks", fieldPath: "units[0].schemeMaxMarks", summary: "string" });
       expect(JSON.stringify([record, f.logEvents])).not.toContain("PRIVATE_");
       expect(JSON.stringify(f.logEvents)).not.toContain("fieldPath");
     } finally { await f.close(); }
@@ -460,10 +459,10 @@ describe("durable exact-white blank results", () => {
       const first = { ...visionPage(slot), ...(slot === "question" ? { sectionInstruction: "Answer all." } : {}) };
       const continuation = { ...visionPage(slot, { isContinuation: true,
         ...(slot === "question" ? { questionText: "(ii) State a reason." } : {
-          continuedCriterionText: "is <u>stronger</u>.", criteria: [], schemeMaxMarks: null, trailingParentTotal: 9,
-        }) }), openUnitAtPageEnd: null };
+          schemeText: "is <u>stronger</u>.", schemeMaxMarks: null,
+        }) }), openUnitAtPageEnd: null, ...(slot === "scheme" ? {parentTotals: [{unitId:"1",marks:9}]} : {}) };
       const fixture = await openFixture({
-        replies: [JSON.stringify(first), JSON.stringify(continuation)],
+        replies: [visionReply(first), visionReply(continuation)],
         onCall: input => calls.push(input),
         bitmapOverride: request => [2, 3].includes(request.pageNumber) ? blankBitmap(request) : null,
       });
@@ -480,7 +479,7 @@ describe("durable exact-white blank results", () => {
           const page = await fixture.harness.snapshot(PageAnalysisDoc, pageDocKey(runId, pageKey), ctx);
           expect(page).toMatchObject({
             producer: "local_blank", status: "committed", pageKind: "cover_or_blank",
-            sectionHeading: "BAHAGIAN A", sectionTag: "A", openUnitAtPageEnd: "1(a)",
+            sectionHeading: "BAHAGIAN A", sectionTag: "bahagian a", openUnitAtPageEnd: "1(a)",
             ...(slot === "question" ? { sectionInstruction: "Answer all." } : {}),
             transcript: "", units: [], figures: [], confidence: null, flags: [], attempts: 1, modelCalls: 0,
             prompt: null, modelId: null, providerId: null, renderSettings: null, requestSettings: null, usage: null, latencyMs: null,
@@ -494,7 +493,7 @@ describe("durable exact-white blank results", () => {
         const last = await fixture.harness.snapshot(PageAnalysisDoc, pageDocKey(runId, keys[3]!), ctx);
         expect(last).toMatchObject({ producer: "vision", status: "committed", modelCalls: 1 });
         if (slot === "scheme") expect(last).toMatchObject({ transcript: "is <u>stronger</u>.", flags: [],
-          units: [{ criteria: [], schemeMaxMarks: null, trailingParentTotal: 9 }] });
+          units: [{ schemeText: "is <u>stronger</u>.", schemeMaxMarks: null }], parentTotals: [{unitId:"1",marks:9}] });
       } finally { await fixture.close(); }
     });
   }
@@ -502,7 +501,7 @@ describe("durable exact-white blank results", () => {
   it.each(["unselected", "failed", "foreign", "ordinary-empty"] as const)("does not inherit adjacent unit evidence across a %s page", async boundary => {
     const calls: PageCallInput[] = [];
     const fixture = await openFixture({ onCall: i => calls.push(i), configOverrides: { retryCap: 0 },
-      replies: [questionReply(), JSON.stringify(visionPage("question", { isContinuation: true }))],
+      replies: [questionReply(), visionReply(visionPage("question", { isContinuation: true }))],
       bitmapOverride: request => request.pageNumber === 3 ? blankBitmap(request) : null });
     const runId = "boundary";
     try {
@@ -554,7 +553,7 @@ describe("durable exact-white blank results", () => {
     const first = { ...visionPage("question"), ...(instruction === undefined ? {} : { sectionInstruction: instruction }) };
     const calls: PageCallInput[] = [];
     const fixture = await openFixture({
-      replies: [JSON.stringify(first), JSON.stringify(visionPage("question", { isContinuation: true }))],
+      replies: [visionReply(first), visionReply(visionPage("question", { isContinuation: true }))],
       bitmapOverride: request => request.pageNumber === 2 ? blankBitmap(request) : null,
       onCall: i => calls.push(i),
     });
@@ -572,11 +571,11 @@ describe("durable exact-white blank results", () => {
 
   it("uses both full-manifest bounds across local blanks when retrying a failed page", async () => {
     const replies = [
-      JSON.stringify(visionPage("question", { unitId: "1(a)" })),
+      visionReply(visionPage("question", { unitId: "1(a)" })),
       "malformed",
-      JSON.stringify(visionPage("question", { unitId: "3(a)" })),
-      JSON.stringify(visionPage("question", { unitId: "1(b)" })),
-      JSON.stringify(visionPage("question", { unitId: "2(a)" })),
+      visionReply(visionPage("question", { unitId: "3(a)" })),
+      visionReply(visionPage("question", { unitId: "1(b)" })),
+      visionReply(visionPage("question", { unitId: "2(a)" })),
     ];
     const fixture = await openFixture({ replies, configOverrides: { retryCap: 0 },
       bitmapOverride: request => [2, 4].includes(request.pageNumber) ? blankBitmap(request) : null });

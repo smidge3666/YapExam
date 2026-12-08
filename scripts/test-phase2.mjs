@@ -38,7 +38,7 @@ async function seedSubject(userData, subjectId, subjectName, sessionId, sessionN
   await mkdir(dir, { recursive: true });
   await writeFile(join(userData, "subjects", subjectId, "subject.json"), JSON.stringify({
     version: 1, id: subjectId, name: subjectName, createdAt: new Date().toISOString(),
-    settings: { medium: "BM", schemaId: null, customModels: [] }, sessionCount: 1,
+    settings: { schemaId: null, customModels: [] }, sessionCount: 1,
   }));
   await writeFile(join(dir, "session.json"), JSON.stringify({
     version: 1, id: sessionId, subjectId, name: sessionName, createdAt: new Date().toISOString(),

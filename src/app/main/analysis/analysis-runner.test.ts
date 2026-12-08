@@ -1,4 +1,4 @@
-import { visionPage } from "../test-support/vision-page.js";
+import { visionPage, visionReply } from "../test-support/vision-page.js";
 /**
  * The runner end to end inside a real Harness (contract §3, §10.1).
  *
@@ -96,7 +96,7 @@ async function openRun(options?: {
       if (options?.failPages?.includes(currentPage)) {
         return { text: "" };
       }
-      return { text: JSON.stringify(visionPage(input.slot, { unitId: `${input.pageNumber}(a)` })) };
+      return { text: visionReply(visionPage(input.slot, { unitId: `${input.pageNumber}(a)` })) };
     }),
     requestBitmap: async (request, signal) => {
       void (async () => {
@@ -116,7 +116,6 @@ async function openRun(options?: {
       })();
       return broker.request(request, null, signal);
     },
-    resolveSectionTag: async () => "A",
     logEvent: () => {},
     sleep: async () => {},
     now: () => 1_700_000_000_000,
@@ -188,7 +187,7 @@ async function heldEndpoint(autoDelayMs?: number) {
         ...(input.slot === "question" ? { sectionInstruction: `question instruction ${input.pageNumber}` } : {}) };
       const base = { id: "chatcmpl-test", object: "chat.completion.chunk", created: 1, model: "m" };
       res.writeHead(200, { "content-type": "text/event-stream" });
-      res.write(`data: ${JSON.stringify({ ...base, choices: [{ index: 0, delta: { role: "assistant", content: fail ? "invalid" : JSON.stringify(page) }, finish_reason: null }] })}\n\n`);
+      res.write(`data: ${JSON.stringify({ ...base, choices: [{ index: 0, delta: { role: "assistant", content: fail ? "invalid" : visionReply(page) }, finish_reason: null }] })}\n\n`);
       res.write(`data: ${JSON.stringify({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\n`);
       res.end("data: [DONE]\n\n");
     },

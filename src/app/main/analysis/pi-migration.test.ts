@@ -62,13 +62,13 @@ it.skipIf(!mode)("rehearses the pinned Durable storage transition on synthetic a
         Object.assign(await tx.doc(PageAnalysisDoc, pageDocKey(runId, "q:01"), "q:01"), { runId, status: "committed", pageNumber: 1, transcript: "Synthetic question", committedAt: 1 });
         Object.assign(await tx.doc(PageAttemptDocFamily, attemptDocKey(pageDocKey(runId, "q:02"), 1), "q:02"), { runId, pageNumber: 2, attempt: 1, status: "failed", errorCode: "page_failed", committedAt: 2 });
         const repair = await tx.doc(ManualSchemeDoc, repairKey(runId, seed.unitId), seed.unitId);
-        repair.correction = { revision: "correction-1", regions: [], content: { criteria: [{ id: "P1", text: "Synthetic criterion", marks: 1 }], schemeMaxMarks: 1, scoringRule: "sum_all", selectionInstruction: null } };
+        repair.correction = { revision: "correction-1", regions: [], content: { schemeText: "Synthetic criterion [1]", schemeMaxMarks: 1 } };
         const answer = await tx.doc(AnswerDoc, answerKey(seed), seed);
-        answer.current = { ...seed, revision: 1, submissionId: "synthetic-submission", finalText: "Synthetic answer", rawTranscript: "", segments: [], normalizedText: null, formatId: null, answered: true, committedAt: 3, language: { status: "unassessed", basis: "typed_only", policyDigest: "synthetic", medium: "English", totalWords: 0, taggedWords: 0, exemptWords: 0, foreignWords: 0, proceeded: false } };
+        answer.current = { ...seed, revision: 1, submissionId: "synthetic-submission", finalText: "Synthetic answer", rawTranscript: "", segments: [], normalizedText: null, formatId: null, answered: true, committedAt: 3, language: { status: "unassessed", basis: "typed_only", policyDigest: "synthetic", language: "en", totalWords: 0, taggedWords: 0, foreignWords: 0, proceeded: false } };
         answer.receipts.push({ submissionId: "synthetic-submission", digest: "synthetic-digest", revision: 1 });
         const grade = await tx.doc(GradeDoc, gradeKey(gradeId), gradeId);
         grade.state = "committed";
-        grade.grade = { gradingInputDigest: gradeId.gradingInputDigest, committedAt: 4, route: { providerId: "synthetic", model: "synthetic", thinking: null }, criteria: [], sectionPolicy: { sectionTag: "A", lengthLimit: "none" }, lengthDeduction: null, awardedMarks: 1, finalMarks: 1, schemeMaxMarks: 1, confidence: { source: "grader_estimate", value: 1 } };
+        grade.grade = { gradingInputDigest: gradeId.gradingInputDigest, committedAt: 4, route: { providerId: "synthetic", model: "synthetic", thinking: null }, items: [{ id: "P1", scope: null, availableMarks: 1, awardedMarks: 1, reason: "Synthetic evidence" }], awardedMarks: 1, finalMarks: 1, schemeMaxMarks: 1, confidence: { source: "grader_estimate", value: 1 } };
         const uncertain = await tx.doc(GradeDoc, gradeKey(uncertainId), uncertainId);
         uncertain.state = "uncertain";
         uncertain.attempt = { ...uncertainId, epoch: "lost", attemptId: "synthetic-attempt" };

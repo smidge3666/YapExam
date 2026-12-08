@@ -14,14 +14,29 @@ const control = (selected: PiNativeFactory, state: PiNativeStatus["state"], prom
 }));
 
 describe("native provider inventory and connection controls", () => {
-  it("lists audited availability separately from upstream authentication support", () => {
+  it("lists provider names and concise availability; authentication details remain in the selected provider", () => {
     const html = renderToStaticMarkup(createElement(NativeInventoryRows, { inventory: [factory, blocked], providers: [], language: "en", onSelect: vi.fn() }));
     expect(html).toContain("OpenRouter");
-    expect(html).toContain("OAuth (Unavailable) / API key (Connection available)");
+    expect(html).not.toContain("OAuth (Unavailable)");
+    expect(html).toContain("Not connected");
     expect(html).toContain("Blocked provider");
-    expect(html).toContain("Client identity not approved");
+    expect(html).not.toContain("Client identity not approved");
     expect(html).toContain("Unavailable");
     expect(html).not.toContain("Sign in</button>");
+    expect(control(factory, "disconnected")).toContain("OAuth (Unavailable) / API key (Connection available)");
+  });
+
+  it("shows ChatGPT once through the existing adapter and searches by name or provider ID", () => {
+    const inventory = [factory, blocked, { ...blocked, id: "openai-codex", label: "OpenAI Codex" }, { ...blocked, id: "amazon-bedrock", label: "Amazon Bedrock" }];
+    const render = (query: string) => renderToStaticMarkup(createElement(NativeInventoryRows, { inventory, providers: [], language: "en", onSelect: vi.fn(), onChatGPT: vi.fn(), query }));
+    const all = render("");
+    expect(all.match(/data-provider-id="chatgpt"/g)).toHaveLength(1);
+    expect(all).not.toContain('data-provider-id="openai-codex"');
+    expect(all).toContain("Amazon Bedrock");
+    expect(render("  BEDROCK ")).toContain("Amazon Bedrock");
+    expect(render("  BEDROCK ")).not.toContain("OpenRouter");
+    expect(render("codex")).toContain("ChatGPT");
+    expect(render("no-such-provider")).toContain("No matching providers.");
   });
 
   it("only offers an explicit write-only key for the enabled method and never a blocked OAuth button", () => {
@@ -71,7 +86,7 @@ describe("native provider inventory and connection controls", () => {
 describe("native model routing choices", () => {
   const config = { model: { providerId: provider.id, modelId: model.id }, thinking: { kind: "preset" as const, level: "off" as const }, temperature: null, maxOutputTokens: null };
   const routing: RoleRoutingTable = { formatter: config, vision: config, grader: config };
-  const subject: Subject = { id: "chem", name: "Chemistry", createdAt: "", sessionCount: 0, settings: { medium: "BM", schemaId: null, roleOverrides: {}, customModels: [{ ...config.model, thinkingLevel: "off" }] } };
+  const subject: Subject = { id: "chem", name: "Chemistry", createdAt: "", sessionCount: 0, settings: { schemaId: null, roleOverrides: {}, customModels: [{ ...config.model, thinkingLevel: "off" }] } };
   const render = (factories: readonly PiNativeFactory[], p = provider, routes = routing) => renderToStaticMarkup(createElement(ModelSelection, { providers: [p], subjects: [subject], roleRouting: routes, nativeFactories: factories, onRoleRouting: vi.fn(), onSubjects: async () => {} }));
 
   it("permits only the explicitly audited formatter role, including subject selections", () => {

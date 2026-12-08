@@ -92,6 +92,8 @@ describe("explorer status — never colour alone", () => {
 describe("overlay drift tooltip", () => {
   const marks = { questionMarks: 2, schemeMaxMarks: 3 };
   it("shows both independent mark values in each language", () => {
+    expect(overlayDriftTooltip({ ...marks, drift: ["scheme_incomplete"] }, EN)).toBe("Marking scheme transcription is incomplete");
+    expect(overlayDriftTooltip({ ...marks, drift: ["scheme_incomplete"] }, MS)).toBe("Transkripsi skema pemarkahan tidak lengkap");
     expect(overlayDriftTooltip({ ...marks, drift: ["mark_mismatch"] }, EN)).toBe("Question: 2 marks · Scheme: 3 marks");
     expect(overlayDriftTooltip({ ...marks, drift: ["mark_mismatch"] }, MS)).toBe("Soalan: 2 markah · Skema: 3 markah");
   });

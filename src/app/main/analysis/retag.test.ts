@@ -1,140 +1,157 @@
-import { visionPage } from "../test-support/vision-page.js";
-/**
- * Re-tagging without a model call (owner §15b.7, contract §16k).
- *
- * The claim being tested is narrow and checkable: after a schema edit, the section tags of
- * **already committed** pages can be re-derived from what those pages recorded, with **no
- * model call and no re-payment**, and with everything else on the page unchanged.
- *
- * The schema here is authored in the test, with non-SPM headings, because the interpreter
- * must not know anyone's section names (spec §22 rules 3–4).
- */
-
 import { describe, expect, it } from "vitest";
 import type { PageAnalysis } from "@shared/analysis.js";
-import { parseSchema } from "./schema-parser.js";
-import { retagPage, retagPages } from "./retag.js";
+import { visionPage } from "../test-support/vision-page.js";
+import { initialPage } from "./page-task.js";
+import { compatiblePrintedSectionTags, printedSectionTag } from "./schema-context.js";
+import { sectionContext } from "./section-context.js";
+import { deriveAnalysis } from "./pairing.js";
 
-const SCHEMA_TEXT = `---
-id: test-schema
-name: Test Schema
-sections:
-  - id: A
-    heading_pattern: ["Bahagian A", "Section A"]
-  - id: B
-    heading_pattern: "Bahagian B"
----
-Body prose the parser must not interpret.
-`;
-
-function page(heading: string | null, tag: string): PageAnalysis {
-  return {
-    pageKey: "s:02",
-    runId: "run-1",
-    slot: "scheme",
-    pageNumber: 2,
-    ...visionPage("scheme"), producer: "vision", status: "committed",
-    transcript: "<b>BAHAGIAN A</b>\n(a)\n<b>dua</b>",
-    sectionHeading: heading,
-    sectionTag: tag,
-    prompt: { promptHash: "b".repeat(64), promptSource: "bundled" },
-    modelId: "fixture-model",
-    providerId: "fixture",
-    renderSettings: { longEdgePx: 0, pixelWidth: 0, pixelHeight: 0, mimeType: "image/png", encodedBytes: 0 },
-    requestSettings: { thinking: "off", maxOutputTokens: null, temperature: null },
-    usage: { inputTokens: 0, outputTokens: 0, reasoningTokens: 0, cost: null },
-    latencyMs: 1,
-    attempts: 1,
-    flags: [],
-    error: null,
-    committedAt: 1_000,
-  };
+const runId = "fixture-run";
+function page(n: number, heading: string | null, unitId = "1(a)", extra: Partial<PageAnalysis> = {}): PageAnalysis {
+  const pageKey = "q:" + String(n).padStart(2, "0");
+  return { ...initialPage({ runId, pageKey, slot:"question", pageNumber:n },1),
+    ...visionPage("question",{unitId}), status:"committed", sectionHeading:heading,
+    sectionTag:printedSectionTag(heading), ...extra };
 }
 
-const schema = () => {
-  const parsed = parseSchema(SCHEMA_TEXT);
-  if (!parsed.ok) throw new Error(`fixture schema did not parse: ${parsed.message}`);
-  return parsed.schema;
-};
-
-describe("re-tagging a committed page is local and deterministic", () => {
-  it("a stale tag is corrected from the page's own recorded heading", () => {
-    // The page was committed against an older schema and tagged `unspecified`; the new
-    // schema recognises its heading, so the tag changes with no model call.
-    const before = page("Bahagian A\nSection A", "unspecified");
-    const after = retagPage(before, schema());
-    expect(after.sectionTag).toBe("A");
+describe("section identity from printed evidence", () => {
+  it.each([
+    ["  Part   I  ","part i"],
+    ["Bahagian A\nSection A","bahagian a section a"],
+    ["SECTION Ｂ","section b"],
+    ["Other heading: instructions","other heading: instructions"],
+    [null,"unspecified"],["   ","unspecified"],
+  ])("normalizes %j to %s", (heading,tag) => expect(printedSectionTag(heading)).toBe(tag));
+  it("compares the full heading rather than matching one bilingual line", () => {
+    expect(printedSectionTag("Bahagian A\nSection A")).not.toBe(printedSectionTag("Section A"));
+    expect(printedSectionTag("Bahagian A\nSection A")).toBe(printedSectionTag(" BAHAGIAN A  SECTION A "));
   });
-
-  it("changes nothing on the page except the tag", () => {
-    const before = page("Bahagian A", "unspecified");
-    const after = retagPage(before, schema());
-    const changed = Object.keys(after).filter(
-      (field) => JSON.stringify((before as never)[field]) !== JSON.stringify((after as never)[field]),
-    );
-    expect(changed).toEqual(["sectionTag"]);
+  it.each([
+    ["Bahagian A\nSection A", "Bahagian A / Section A"],
+    ["Bahagian B\nSection B", "BAHAGIAN Ｂ/SECTION B"],
+    ["Bahagian C\nSection C", "Bahagian C ／ Section C"],
+    ["Part II\nTeil II", "Part II / Teil II"],
+    ["Parte 2\nPart 2", "Parte 2/Part 2"],
+  ])("matches the complete heading across newline and slash representations: %j", (lines, slash) => {
+    expect(printedSectionTag(slash)).toBe(printedSectionTag(lines));
   });
-
-  it("keeps the observations, boxes and provenance byte-identical", () => {
-    const before = page("Bahagian A", "unspecified");
-    const after = retagPage(before, schema());
-    expect(after.units).toBe(before.units);
-    expect(after.figures).toBe(before.figures);
-    expect(after.prompt).toBe(before.prompt);
+  it.each([
+    "Bahagian B / Section B",
+    "Bahagian A / Section B",
+    "Bahagian A / Section A / Section B",
+    "Bahagian A / Section A (60 marks)",
+    "Section A / Bahagian A",
+    "Section A",
+    "Bahagian A / Section",
+    "Bahagian A / Bahagian A",
+    "Bahagian A // Section A",
+  ])("does not equate distinct or ambiguous heading %j with the observed full heading", other => {
+    expect(printedSectionTag(other)).not.toBe(printedSectionTag("Bahagian A\nSection A"));
   });
-
-  it("is idempotent: re-tagging a re-tagged page changes nothing", () => {
-    const once = retagPage(page("Bahagian B", "unspecified"), schema());
-    const twice = retagPage(once, schema());
-    expect(twice.sectionTag).toBe(once.sectionTag);
-    // Identity, not just equality: an unchanged page is reused, so a caller can detect
-    // "nothing to do".
-    expect(twice).toBe(once);
+  it("does not fold a slash between conflicting identifiers or duplicate labels", () => {
+    expect(printedSectionTag("Part I / Section II")).not.toBe(printedSectionTag("Part I\nSection II"));
+    expect(printedSectionTag("Part I / Part I")).not.toBe(printedSectionTag("Part I\nPart I"));
   });
-
-  it("a page whose heading matches nothing is tagged unspecified, not guessed", () => {
-    const after = retagPage(page("Bahagian C", "A"), schema());
-    expect(after.sectionTag).toBe("unspecified");
+  it.each([
+    ["Bahagian A / Section A", false],
+    ["Bahagian A / Section B", true],
+    ["Bahagian B / Section B", true],
+    ["Section A", true],
+  ] as const)("uses derived section identity in actual pairing without changing raw headings: %j", (heading, mismatch) => {
+    const q = page(1,"Bahagian A\nSection A","1(a)",{openUnitAtPageEnd:null});
+    const s: PageAnalysis = {...initialPage({runId, pageKey:"s:01",slot:"scheme",pageNumber:1},1),
+      ...visionPage("scheme"),status:"committed",sectionHeading:heading,sectionTag:"legacy-stored-tag",openUnitAtPageEnd:null};
+    const before = structuredClone([q,s]);
+    const result = deriveAnalysis(runId,{question:["q:01"],scheme:["s:01"]},[q,s]);
+    expect(result.units).toHaveLength(1);
+    expect(result.units[0]!.driftFlags.includes("section_mismatch")).toBe(mismatch);
+    expect(result.pairing.status).toBe(mismatch ? "suspicious" : "paired");
+    expect([q,s]).toEqual(before);
   });
-
-  it("a page with no printed heading stays unspecified", () => {
-    const after = retagPage(page(null, "A"), schema());
-    expect(after.sectionTag).toBe("unspecified");
+  it("keeps a proved section extent across an equivalent slash heading, but not a distinct one", () => {
+    const first = page(1,"Bahagian B\nSection B","9(a)",{
+      sectionInstruction:"This section contains two questions. Answer one question.",sectionQuestionCount:2});
+    const same = page(2,"Bahagian B / Section B","9(b)");
+    const next = page(4,null,"10(a)");
+    const selected = [first.pageKey,same.pageKey,next.pageKey];
+    expect(sectionContext([first,same,next],selected).get(next.pageKey)).toEqual({tag:"bahagian b section b",uncertain:false});
+    const distinct = {...same,sectionHeading:"Bahagian B / Section C"};
+    expect(sectionContext([first,distinct,next],selected).get(next.pageKey)).toEqual({tag:"unspecified",uncertain:true});
+    expect(sectionContext([first,same,next],[first.pageKey,same.pageKey,"q:03",next.pageKey]).get(next.pageKey)).toEqual({tag:"unspecified",uncertain:true});
   });
-
-  it("re-tags a whole run's pages in order", () => {
-    const pages = [page("Bahagian A", "unspecified"), page("Bahagian B", "unspecified"), page(null, "A")];
-    const retagged = retagPages(pages, schema());
-    expect(retagged.map((entry) => entry.sectionTag)).toEqual(["A", "B", "unspecified"]);
-    expect(retagged.map((entry) => entry.pageKey)).toEqual(pages.map((entry) => entry.pageKey));
+  it.each([
+    ["Bahagian A", "BAHAGIAN A (60 MARKAH)", true],
+    ["Bahagian B", "BAHAGIAN B (20 MARKAH)", true],
+    ["Bahagian C", "BAHAGIAN C (20 MARKAH)", true],
+    ["Part II", "Part II (12 marks)", true],
+    ["Part 2", "Part 2 (1 mark)", true],
+    ["Bahagian A (60 markah)", "Bahagian A (20 markah)", false],
+    ["Bahagian A", "Bahagian B (60 markah)", false],
+    ["Bahagian A", "Section A (60 marks)", false],
+    ["Bahagian A", "Bahagian A (60)", false],
+    ["Bahagian A", "Bahagian A (60 markah / 20 marks)", false],
+    ["Bahagian A", "Bahagian A (60 markah) (20 marks)", false],
+    ["Bahagian A", "Bahagian A (60 markah) note", false],
+    ["Bahagian A", "Bahagian A (0 markah)", false],
+    ["Bahagian A", "Bahagian A (9007199254740992 markah)", false],
+    ["Bahagian A / Section B", "Bahagian A / Section B (60 markah)", false],
+    ["Bahagian A\nSection A", "Bahagian A\nSection A (60 markah)", false],
+  ] as const)("compares a single explicit printed mark annotation only: %j / %j", (a,b,compatible) => {
+    const left = printedSectionTag(a), right = printedSectionTag(b);
+    expect(left).not.toBe(right); // annotation never disappears from stored/comparison keys
+    expect(compatiblePrintedSectionTags(left,right)).toBe(compatible);
+    expect(compatiblePrintedSectionTags(right,left)).toBe(compatible);
   });
-
-  it("a schema with different section names re-tags the same pages differently", () => {
-    // The interpreter has no idea what a section is called: two schemas, two answers, one
-    // page, and no code that knows either name.
-    const other = parseSchema(`---
-id: other
-name: Other
-sections:
-  - id: one
-    heading_pattern: ["Part I", "Bahagian A"]
----
-`);
-    if (!other.ok) throw new Error("fixture schema did not parse");
-    const before = page("Bahagian A", "unspecified");
-    expect(retagPage(before, schema()).sectionTag).toBe("A");
-    expect(retagPage(before, other.schema).sectionTag).toBe("one");
+  it.each([
+    ["Bahagian A", "BAHAGIAN A (60 MARKAH)", false],
+    ["Bahagian B", "BAHAGIAN B (20 MARKAH)", false],
+    ["Bahagian C", "BAHAGIAN C (20 MARKAH)", false],
+    ["Bahagian A (60 markah)", "Bahagian A (20 markah)", true],
+    ["Bahagian A", "Bahagian B (60 markah)", true],
+    ["Bahagian A", "Bahagian A (60 markah / 20 marks)", true],
+  ] as const)("derives actual pairing with raw printed mark headings intact: %j / %j", (a,b,mismatch) => {
+    const q = page(1,a,"1(a)",{openUnitAtPageEnd:null});
+    const s: PageAnalysis = {...initialPage({runId,pageKey:"s:01",slot:"scheme",pageNumber:1},1),
+      ...visionPage("scheme"),status:"committed",sectionHeading:b,sectionTag:"legacy-stored-tag",openUnitAtPageEnd:null};
+    const before = structuredClone([q,s]);
+    const result = deriveAnalysis(runId,{question:["q:01"],scheme:["s:01"]},[q,s]);
+    expect(result.units[0]!.driftFlags.includes("section_mismatch")).toBe(mismatch);
+    expect(result.pairing.status).toBe(mismatch ? "suspicious" : "paired");
+    expect([q,s]).toEqual(before);
   });
-});
-
-it("re-tags carried headings on consecutive local blanks without mutating evidence", () => {
-  const blank = { ...page("Bahagian A", "unspecified"), producer: "local_blank" as const,
-    pageKind: "cover_or_blank" as const, units: [], figures: [], transcript: "", confidence: null,
-    openUnitAtPageEnd: "1(a)", modelCalls: 0, prompt: null, modelId: null, providerId: null,
-    renderSettings: null, requestSettings: null, usage: null, latencyMs: null };
-  const next = { ...blank, pageKey: "s:03", pageNumber: 3 };
-  const tagged = retagPages([blank, next], schema());
-  expect(tagged).toEqual([{ ...blank, sectionTag: "A" }, { ...next, sectionTag: "A" }]);
-  expect(retagPage(tagged[0]!, schema())).toBe(tagged[0]);
-  expect(blank.sectionTag).toBe("unspecified");
+  it.each(["Bahagian A", "Bahagian A (60 markah)"])("never lets a bare heading conceal incompatible explicit totals on fragments: %j", heading => {
+    const q = page(1,heading,"1(a)",{openUnitAtPageEnd:null});
+    const s1: PageAnalysis = {...initialPage({runId,pageKey:"s:01",slot:"scheme",pageNumber:1},1),
+      ...visionPage("scheme"),status:"committed",sectionHeading:"Bahagian A (60 markah)"};
+    const s2: PageAnalysis = {...initialPage({runId,pageKey:"s:02",slot:"scheme",pageNumber:2},1),
+      ...visionPage("scheme",{isContinuation:true,schemeMaxMarks:null}),status:"committed",sectionHeading:"Bahagian A (20 markah)",openUnitAtPageEnd:null};
+    const result = deriveAnalysis(runId,{question:["q:01"],scheme:["s:01","s:02"]},[q,s1,s2]);
+    expect(result.units[0]!.driftFlags).toContain("section_mismatch");
+  });
+  it("carries observed headings over adjacent pages without modifying evidence", () => {
+    const pages = [page(1,"Part I"),page(2,null,"1(b)"),page(3,"Part II","2(a)")];
+    const before=structuredClone(pages);
+    const result=sectionContext(pages,pages.map(p=>p.pageKey));
+    expect([...result.values()]).toEqual([
+      {tag:"part i",uncertain:false},{tag:"part i",uncertain:false},{tag:"part ii",uncertain:false},
+    ]);
+    expect(pages).toEqual(before);
+  });
+  it("does not invent an unknown section or reuse a stored legacy tag", () => {
+    const p=page(1,null,"1(a)",{sectionTag:"A"});
+    expect(sectionContext([p],[p.pageKey]).get(p.pageKey)).toEqual({tag:"unspecified",uncertain:false});
+    expect(p.sectionTag).toBe("A");
+  });
+  it("does not bridge excluded or failed selected pages without evidence", () => {
+    const pages=[page(1,"Part I"),page(3,null,"2(a)")];
+    for(const selected of [["q:01","q:03"],["q:01","q:02","q:03"]]){
+      expect(sectionContext(pages,selected).get("q:03")).toEqual({tag:"unspecified",uncertain:true});
+    }
+  });
+  it("keeps a positively observed heading across a local blank page", () => {
+    const first=page(1,"Part I");
+    const blank=page(2,"Part I","1(a)",{producer:"local_blank",pageKind:"cover_or_blank",units:[],figures:[],transcript:"",confidence:null});
+    const next=page(3,null,"1(b)");
+    expect(sectionContext([first,blank,next],["q:01","q:02","q:03"]).get("q:03")).toEqual({tag:"part i",uncertain:false});
+  });
 });

@@ -13,9 +13,9 @@ import { SessionAnalysisService } from "./session-analysis.js";
 const ids = { subjectId: "a".repeat(32), sessionId: "b".repeat(32), runId: "repair-run" };
 const address = { ...ids, unitId: "1(b)" };
 const sender = 41;
-const original: SchemeContent = { criteria: [{ id: "P", text: "Original", marks: 1 }], scoringRule: "sum_all", selectionInstruction: null, schemeMaxMarks: 1 };
-const corrected: SchemeContent = { criteria: [{ id: "P", text: "<b>Corrected</b>", marks: 2 }], scoringRule: "sum_all", selectionInstruction: null, schemeMaxMarks: 2 };
-const edited: SchemeContent = { ...corrected, criteria: [{ id: "P", text: "<b>Reviewed</b>", marks: 2 }] };
+const original: SchemeContent = { schemeText: "Original [1]", schemeMaxMarks: 1 };
+const corrected: SchemeContent = { schemeText: "**Corrected** [2]", schemeMaxMarks: 2 };
+const edited: SchemeContent = { ...corrected, schemeText: "**Reviewed** [2]" };
 const reply = (unitId = address.unitId) => JSON.stringify({ unitId, ...corrected });
 const png = Uint8Array.from(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1cAAAAASUVORK5CYII=", "base64")).buffer;
 const pieces: SchemeRead["pieces"] = [
@@ -43,7 +43,7 @@ async function fixture(matched = false) {
   const harness = await service.harnessForTest(ids.subjectId, ids.sessionId);
   const [questionSha256, schemeSha256] = await Promise.all([sha256File(join(dir,"question.pdf")), sha256File(join(dir,"scheme.pdf"))]);
   const part = (unitId: string): PageUnit => ({ unitId, isContinuation: false, questionText: null, box: null, questionMarks: null,
-    schemeMaxMarks: null, trailingParentTotal: null, scoringRule: "unknown", selectionInstruction: null, criteria: [], figureRefs: [] });
+    schemeMaxMarks: null, figureRefs: [] });
   await harness.commit(async tx => {
     Object.assign(await tx.doc(AnalysisManifestDoc), { runId: ids.runId, status: "complete_with_failures", questionSha256, schemeSha256, pageKeys: ["q:01", "s:01", "s:02"] });
     Object.assign(await tx.doc(PageAnalysisDoc,pageDocKey(ids.runId,"q:01"),"q:01"), {
@@ -74,10 +74,10 @@ describe("manual scheme repair session boundary", () => {
     }, ctx);
     const provisional = await f.service.deriveUnitsAndPairing(ids.subjectId, ids.sessionId, { quiet: true });
     expect(provisional.pairing).toMatchObject({ status: "unknown", coverage: "partial", missingPageKeys: [] });
-    expect(await f.read()).toMatchObject({ questionMarks: 2, schemeMaxMarks: 1, driftFlags: [] });
+    expect(await f.read()).toMatchObject({ questionMarks: 2, driftFlags: [] });
     expect((await f.read())?.marks).toBeUndefined();
     await h.commit(async tx => { (await tx.doc(AnalysisManifestDoc)).status = "complete"; }, ctx);
-    expect(await f.read()).toMatchObject({ marks: { maximum: 1, questionMaximum: 2, schemeMaximum: 1 }, driftFlags: ["mark_mismatch", "rubric_undercoverage"] });
+    expect(await f.read()).toMatchObject({ marks: { status: "conflict", maximum: null, questionMaximum: 2, schemeMaximum: 1 } });
   });
   it.each(["running", "stopping", "stopped"] as const)("refuses Read, Apply and Restore while analysis is %s", async status => {
     const f = await fixture();
@@ -91,31 +91,37 @@ describe("manual scheme repair session boundary", () => {
     await expect(f.service.changeSchemeRepair({...address,previewId:preview.previewId,content:edited},sender,false)).rejects.toBeDefined();
     await expect(f.service.changeSchemeRepair(address,sender,true)).rejects.toBeDefined();
     expect(invoke).not.toHaveBeenCalled();
+    const after = await f.read();
+    expect(after?.manualScheme).toBeUndefined();
+    expect(after?.questionText).toBe(before?.questionText);
+    await h.commit(async tx => { (await tx.doc(AnalysisManifestDoc)).status = "complete_with_failures"; }, ctx);
     expect(await f.read()).toEqual(before);
     expect((await h.inspect(ctx)).scheduling).toBe("paused");
   });
-  it("binds read-only scope to the exact preview row and rejects scope inheritance through edits", async () => {
+  it("preserves Markdown verbatim across preview and edits", async () => {
     const f = await fixture();
-    const scoped: SchemeContent = { ...corrected, criteria: [
-      { id: "P", text: "<b>Corrected</b>", marks: 1, scope: "(i)" },
-      { id: "Q", text: "Second", marks: 1, scope: "(ii)" },
-      { id: "R", text: "Unknown", marks: 1, scope: null },
-    ] };
-    const invoke = vi.fn(async () => JSON.stringify({ unitId: address.unitId, ...scoped }));
-    const preview = await f.service.readSchemeRepair(request, sender, invoke);
-    expect(preview.content).toEqual(scoped);
-    const criteria = [
-      { ...scoped.criteria[0]!, scope: "(ii)" },
-      { ...scoped.criteria[1]!, text: "Replaced", scope: "(ii)" },
-      { ...scoped.criteria[2]!, scope: "parent" },
-      { id: "New", text: "New", marks: 1, scope: "(i)" },
-    ];
-    await f.service.changeSchemeRepair({ ...address, previewId: preview.previewId, content: { ...scoped, criteria } }, sender, false);
-    expect((await f.read())?.manualScheme?.content.criteria).toEqual([
-      { ...criteria[0], scope: "(i)" }, { ...criteria[1], scope: null },
-      { ...criteria[2], scope: null }, { ...criteria[3], scope: null },
-    ]);
-    expect(invoke).toHaveBeenCalledTimes(1);
+    const content = { ...corrected, schemeText: "M1: **Corrected** [1]\nOR <u>Equivalent</u> [1]\nREJECT other answers." };
+    const preview = await f.service.readSchemeRepair(request, sender, async () => JSON.stringify({ unitId: address.unitId, ...content }));
+    expect(preview.content).toEqual(content);
+    await f.service.changeSchemeRepair({ ...address, previewId: preview.previewId, content }, sender, false);
+    expect((await f.read())?.manualScheme?.content).toEqual(content);
+    expect((await f.read())?.rubric?.schemeText).toBe(content.schemeText);
+  });
+  it("requires explicit confirmation for conflicting printed maxima and restores original evidence", async () => {
+    const f = await fixture(true);
+    const before = await f.read();
+    expect(before?.marks).toMatchObject({ status: "conflict", maximum: null, questionMaximum: 2, schemeMaximum: 1 });
+    const preview = await f.service.readSchemeRepair(request, sender, async () => reply());
+    const apply = { ...address, previewId: preview.previewId, content: edited };
+    await expect(f.service.changeSchemeRepair(apply, sender, false)).rejects.toThrow();
+    await expect(f.service.changeSchemeRepair({ ...apply, confirmMaximumConflict: false }, sender, false)).rejects.toThrow();
+    await expect(f.service.changeSchemeRepair({ ...apply, content: { ...edited, schemeMaxMarks: null }, confirmMaximumConflict: true }, sender, false)).rejects.toThrow();
+    expect(await f.read()).toEqual(before);
+    await f.service.changeSchemeRepair({ ...apply, confirmMaximumConflict: true }, sender, false);
+    expect(await f.read()).toMatchObject({ marks: { status: "resolved", maximum: 2, source: "manual" }, manualScheme: { confirmMaximumConflict: true } });
+    expect((await f.service.readPage(ids.subjectId, ids.sessionId, "s:01"))?.units.find(u => u.unitId === address.unitId)?.schemeMaxMarks).toBe(1);
+    await f.service.changeSchemeRepair(address, sender, true);
+    expect(await f.read()).toEqual(before);
   });
   it("previews once, saves reviewed edits separately, reopens and restores an unmatched question", async () => {
     const f = await fixture();
@@ -127,12 +133,12 @@ describe("manual scheme repair session boundary", () => {
     expect(preview.content).toEqual(corrected);
     expect(await f.read()).toEqual(before);
     await f.service.changeSchemeRepair({ ...address, previewId: preview.previewId, content: edited },sender,false);
-    expect(await f.read()).toMatchObject({ ...edited, manualScheme: { regions: pieces.map(({pageNumber,box}) => ({pageNumber,box})), content: edited } });
+    expect(await f.read()).toMatchObject({ rubric: { schemeText: edited.schemeText }, manualScheme: { regions: pieces.map(({pageNumber,box}) => ({pageNumber,box})), content: edited } });
     expect(await f.read("1(a)")).toEqual(neighbor);
     await expect(f.service.changeSchemeRepair({ ...address, previewId: preview.previewId, content: corrected },sender,false)).rejects.toBeDefined();
     await f.service.close(ids.subjectId,ids.sessionId);
     await f.open();
-    expect(await f.read()).toMatchObject(edited);
+    expect(await f.read()).toMatchObject({ rubric: { schemeText: edited.schemeText } });
     expect(await f.service.readPage(ids.subjectId,ids.sessionId,"s:02")).toMatchObject({status:"failed"});
     await f.service.changeSchemeRepair(address,sender,true);
     expect(await f.read()).toEqual(before);
@@ -151,7 +157,7 @@ describe("manual scheme repair session boundary", () => {
     expect(await f.read()).toEqual(before);
     const preview = await f.service.readSchemeRepair(request,sender,invoke);
     await expect(f.service.changeSchemeRepair({ ...address, unitId:"1(a)", previewId: preview.previewId, content: edited },sender,false)).rejects.toBeDefined();
-    await expect(f.service.changeSchemeRepair({ ...address, previewId: preview.previewId, content: { ...edited, criteria: [] } },sender,false)).rejects.toBeDefined();
+    await expect(f.service.changeSchemeRepair({ ...address, previewId: preview.previewId, content: { ...edited, schemeText: "" } },sender,false)).rejects.toBeDefined();
     await writeFile(join(f.dir,"scheme.pdf"),"%PDF-1.4 replaced fixture");
     await expect(f.service.changeSchemeRepair({ ...address, previewId: preview.previewId, content: edited },sender,false)).rejects.toBeDefined();
     expect(await f.read()).toEqual(before);
@@ -185,7 +191,7 @@ describe("manual scheme repair session boundary", () => {
       Object.assign(scheme, { status:"committed", pageKind:"scheme", units:[{ ...first.units[0]!, unitId:address.unitId }] });
     },ctx);
     await expect(f.service.changeSchemeRepair({ ...address, previewId:preview.previewId, content:edited },sender,false)).rejects.toBeDefined();
-    expect(await f.read()).toMatchObject(original);
+    expect(await f.read()).toMatchObject({ rubric: { schemeText: original.schemeText } });
     expect((await f.read())?.manualScheme).toBeUndefined();
   });
 });

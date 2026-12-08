@@ -48,7 +48,6 @@ function deps(): PartialPageTaskDeps {
     resolveTarget: async () => {
       throw new Error("no model in this lifecycle test");
     },
-    resolveSectionTag: async () => "unspecified",
     logEvent: () => {},
   };
 }
@@ -735,7 +734,6 @@ async function liveSession(options?: { readonly blockBitmap?: boolean; readonly 
         longEdgePx: request.longEdgePx,
       };
     },
-    resolveSectionTag: async () => "unspecified",
     logEvent: () => {},
     sleep: async () => {},
     now: () => 1_700_000_000_000,

@@ -101,11 +101,11 @@ async function syntheticBoundary(config) {
       assert.equal(body.model, config.model); assert.equal(body.store, false); assert.equal(body.stream, true); assert.deepEqual(body.tools, []);
       assert.equal(body.reasoning.effort, "high"); assert.ok(!("temperature" in body) && !("max_output_tokens" in body));
       const parts = body.input[0].content;
-      const input = JSON.parse(parts[0].text);
+      const input = JSON.parse(parts[0].text.split("\n<exam_schema_context>")[0]);
       const mode = readFileSync(config.mode, "utf8");
       if (input.slot) {
         const key = (input.slot === "question" ? "q" : "s") + ":0" + input.pageNumber;
-        const labels = parts.filter(p => p.type === "input_text").slice(1).map(p => JSON.parse(p.text));
+        const labels = parts.filter(p => p.type === "input_text" && p.text.startsWith("{")).slice(1).map(p => JSON.parse(p.text));
         const images = parts.filter(p => p.type === "input_image").map(p => {
           const [, mime, b64] = /^data:(image\/(?:png|webp|jpeg));base64,(.+)$/.exec(p.image_url) ?? [];
           assert.ok(mime); const bytes = Buffer.from(b64, "base64"); assert.ok(bytes.length > 1000, "real nonblank raster bytes");
@@ -121,17 +121,15 @@ async function syntheticBoundary(config) {
           await new Promise((_, reject) => init.signal.addEventListener("abort", () => { record({ kind: "cancelled" }); reject(init.signal.reason); }, { once: true }));
         }
         const q = input.slot === "question", unitId = input.pageNumber + "(a)", diagram = q && input.pageNumber === 3;
-        return response(JSON.stringify({ pageKind: input.slot, confidence: 0.95, openUnitAtPageEnd: unitId, sectionHeading: "Section B", figures: diagram ? [{ id: "f1", caption: null, box: [0.18, 0.28, 0.26, 0.08], sharedAcrossUnits: false }] : [], units: [{
+        return response(JSON.stringify(q ? { pageKind: input.slot, confidence: 0.95, openUnitAtPageEnd: unitId, sectionHeading: "Section B", figures: diagram ? [{ id: "f1", caption: null, box: [0.18, 0.28, 0.26, 0.08], sharedAcrossUnits: false }] : [], units: [{
           unitId, isContinuation: false, questionText: q ? "Name the gas released." + (diagram ? ' <figure id="f1"/>' : "") : null, box: q ? [0.06, 0.13, 0.8, diagram ? 0.25 : 0.14] : null,
-          questionMarks: q ? 1 : null, schemeMaxMarks: q ? null : 1, trailingParentTotal: null, scoringRule: q ? "unknown" : "sum_all", selectionInstruction: null,
-          criteria: q ? [] : [{ id: "C1", text: "<b>oxygen</b>", marks: 1 }], figureRefs: diagram ? ["f1"] : [] }] }));
+          questionMarks: q ? 1 : null,  figureRefs: diagram ? ["f1"] : [] }] } : {pageKind:"scheme",confidence:.95,openUnitAtPageEnd:unitId,sectionHeading:"Section B",parentTotals:[],units:[{unitId,isContinuation:false,schemeMaxMarks:1,schemeText:"**oxygen** [1]"}]}));
       }
       if ("targetLanguage" in input) { record({ kind: "normalize" }); return response("oxygen"); }
-      if (Array.isArray(input.criteria)) {
+      if (typeof input.schemeText === "string") {
         record({ kind: "grade", imageCount: parts.filter(p => p.type === "input_image").length });
-        assert.equal(input.finalText, "oxygen");
-        return response(JSON.stringify({ criteria: input.criteria.map(c => ({ id: c.id, points: 1, evidence: "oxygen", keywords: c.options.flatMap(o => o.anchors).map(a => ({ id: a.id, span: "oxygen" })) })),
-          sectionPolicy: input.sectionPolicy, lengthDeduction: input.lengthDeduction, awardedMarks: 1, confidence: 0.95 }));
+        assert.equal(input.studentAnswer, "oxygen");
+        return response(JSON.stringify({status:"graded",items:[{id:"C1",scope:null,availableMarks:1,awardedMarks:1,reason:"Correct gas"}],totalAward:1,confidence:.95}));
       }
       return denied("unknown-role");
     } catch (error) { if (!init?.signal?.aborted) record({ kind: "fixture-error", code: error.name }); throw error; }
@@ -149,7 +147,7 @@ await withTestElectron("yapexam-plan-connected-", async (profile, launch) => {
     fingerprints[slot + "Pdf"] = { fileName, bytes: pdf.length, sha256: sha(pdf) };
   }
   await writeFile(join(dir, "session.json"), JSON.stringify({ version: 1, id: sessionId, subjectId, name: "Connected plan fixture", createdAt: new Date().toISOString(), ...fingerprints, pairing: "unknown", pairingNote: null, pageRanges: { question: "1-3", scheme: "1-3" } }));
-  await writeFile(join(profile, "subjects", subjectId, "subject.json"), JSON.stringify({ version: 1, id: subjectId, name: "Plan offline", createdAt: new Date().toISOString(), sessionCount: 1, settings: { medium: "DLP", schemaId: "spm-science", roleOverrides: {}, customModels: [] } }));
+  await writeFile(join(profile, "subjects", subjectId, "subject.json"), JSON.stringify({ version: 1, id: subjectId, name: "Plan offline", createdAt: new Date().toISOString(), sessionCount: 1, settings: { schemaId: "spm-science-en", roleOverrides: {}, customModels: [] } }));
   await writeFile(join(profile, "chatgpt-plan-auth.json"), JSON.stringify({ encrypted: Buffer.from("synthetic-opaque-grant").toString("base64") }), { mode: 0o600 });
   await writeFile(entry, `await (${syntheticBoundary.toString()})(${JSON.stringify({ witness, mode, providerId, model, nativeMode, nativeModel, nativeKey, entry: new URL("../out/main/index.mjs", import.meta.url).href })});`);
   const port = await freePort(), child = launch(port, "ignore", entry, ["--password-store=basic"]);

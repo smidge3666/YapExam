@@ -24,12 +24,11 @@ function fixture(quoted,stopped) {
   doc('manifest','',{runId,status,pageKeys,pairing:stopped?'unknown':'paired'});
   const state=doc('runState','',{runId,status:'running',pagesDone:1,pagesFailed:0,modelCalls:stopped?3:2});
   revision(state,2,'delta',[['s',['status'],status]]);
-  const group={kind:'joint',id:'g',marks:2,scope:'parent',rows:[{id:'b',text:'<b>PRIVATE</b>',marks:null}]};
-  const unit={runId,unitId:'1(a)',markGroups:[group],questionMarks:2,criteria:[],sectionTag:'A',stimulusSources:[{pageKey,partIndex:0}]};
+  const unit={runId,unitId:'1(a)',rubric:{contractVersion:3,schemeText:'**PRIVATE** <u>hidden</u> [2]',completeness:'complete',fragments:[{pageKey:'s:01',pageNumber:1,partIndex:0}]},questionMarks:2,sectionTag:'A',stimulusSources:[{pageKey,partIndex:0}]};
   doc('gradableUnit','fixture/1(a)',unit);
   doc('page','fixture/'+pageKey,{runId,pageKey,slot:'question',status:'committed',attempts:2,modelCalls:2,producer:'vision',units:[unit]});
   const a={runId,pageKey,modelCalled:true,latencyMs:20,inputTokens:7,outputTokens:4};
-  const validation={checkName:'criterion.marks',fieldPath:'units[0].criteria[0].marks',summary:'null'};
+  const validation={checkName:'schemeText',fieldPath:'units[0].schemeText',summary:'null'};
   doc('pageAttempt','fixture/q:01#1',{...a,attempt:1,status:'failed',errorCode:'null_mark_value',validation});
   doc('pageAttempt','fixture/q:01#2',{...a,attempt:2,status:'committed'});
   if(stopped){doc('pageAttempt','fixture/s:01#1',{...a,pageKey:'s:01',attempt:1,status:'interrupted',latencyMs:null,inputTokens:null,outputTokens:null});
@@ -50,7 +49,7 @@ for(const quoted of [true,false])for(const stopped of [true,false])it(`replays $
   expect(r.calls).toMatchObject({durableAttemptDispatches:stopped?3:2,loggedRetries:1,transmitted:null,locallyBlockedRetries:null});
   expect(r.tokens).toMatchObject({input:14,output:8});expect(r.timing.attemptLatencyMs.n).toBe(2);
   expect(r.recoveredMarks.pageLocalQuestion).toBe(2);expect(r.attemptDetails[0].validation).toEqual(validation);
-  expect(r.pairing.units[0].markGroups[0].rows[0]).toMatchObject({marks:null,anchorCounts:{bold:1}});
+  expect(r.pairing.units[0]).toMatchObject({schemeTextPresent:true,rubricCompleteness:"complete",anchorCounts:{bold:1,underline:1}});
   expect(r.grading.outcomes.map(g=>g.code)).toEqual(['E_GRADE_IMAGE']);expect(JSON.stringify(r)).not.toContain('PRIVATE');
   expect(()=>report({...m,runId:'absent'},'.')).toThrow('No durable evidence');
 });

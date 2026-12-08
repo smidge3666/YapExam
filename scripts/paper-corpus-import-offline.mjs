@@ -49,7 +49,7 @@ await withTestElectron("yapexam-corpus-import-",async(profile,launch,stop)=>{
   };
   try{
     await start();
-    const subject=await invoke("subject:create",{name:"Corpus import",settings:{medium:"DLP",schemaId:"spm-science",customModels:[],roleOverrides:{}}});
+    const subject=await invoke("subject:create",{name:"Corpus import",settings:{schemaId:"spm-science-en",customModels:[],roleOverrides:{}}});
     const imported=[];
     for(const p of manifest.pairs){
       const q=await invoke("session:pickPdf",{slot:"question"}),s=await invoke("session:pickPdf",{slot:"scheme"});

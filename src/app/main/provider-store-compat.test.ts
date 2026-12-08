@@ -33,7 +33,7 @@ describe("provider kind compatibility", () => {
     const settings = JSON.stringify({ version: 1, roleRouting: { grader: route, formatter: route } });
     await writeFile(paths.settingsFile, settings);
     const override = { ...route, model: { providerId: id, modelId: "manual" } };
-    const subject = await new SubjectStore(paths).create("Legacy", { medium: "BM", schemaId: null, customModels: [], roleOverrides: { grader: override } });
+    const subject = await new SubjectStore(paths).create("Legacy", { schemaId: null, customModels: [], roleOverrides: { grader: override } });
     const subjectBytes = await readFile(subjectFile(paths, subject.id));
 
     async function reopen(label: string) {

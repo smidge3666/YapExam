@@ -14,22 +14,25 @@ import { connectTestPage, eventually, freePort, openSessionByName, withTestElect
 const recovery = process.argv.includes("--gate-8a") ? await import("./phase8-recovery.mjs") : null;
 const exportGate = process.argv.includes("--gate-8b");
 const viewerGate = process.argv.includes("--gate-8c");
+const clearGradeGate = process.argv.includes("--clear-grade");
+const popupRedrawGate = process.argv.includes("--popup-redraw");
 const nonce = randomUUID().replaceAll("-", "");
 const marks = {
   answer: "private-answer-" + nonce, prompt: "private-prompt-" + nonce,
   path: "/private/offline-" + nonce + "/paper.pdf", secret: "sk-offline-" + nonce,
 };
+const criterion = (id, text, tag = "b") => ({ id, text: `<${tag}>${text}</${tag}>`, marks: 1, options: [{ text, anchors: [text] }] });
 const units = [
   { id: "1(a)", question: "Name the energy source and pigment.", cap: 2,
-    criteria: [{ id: "P1", text: "<b>light energy</b>", marks: 1 }, { id: "P2", text: "<u>chlorophyll</u>", marks: 1 }],
+    criteria: [criterion("P1", "light energy"), criterion("P2", "chlorophyll", "u")],
     text: "light energy and green pigment. " + marks.answer, spans: ["light energy", null], award: 1, final: 1 },
   { id: "1(b)", question: "Name the gas released.", cap: 1,
-    criteria: [{ id: "P1", text: "<b>oxygen</b>", marks: 1 }],
+    criteria: [criterion("P1", "oxygen")],
     text: "oxygen " + "This explanatory wording is not limited in Section B. ".repeat(35) + marks.answer,
     spans: ["oxygen"], award: 1, final: 1 },
   { id: "1(c)", question: "Give any valid points, maximum one mark.", cap: 1,
-    criteria: [{ id: "P1", text: "<b>water</b>", marks: 1 }, { id: "P2", text: "<u>carbon dioxide</u>", marks: 1 }],
-    text: "water and carbon dioxide. " + marks.answer, spans: ["water", "carbon dioxide"], award: 2, final: 1 },
+    criteria: [criterion("P1", "water"), criterion("P2", "carbon dioxide", "u")],
+    text: "water and carbon dioxide. " + marks.answer, spans: ["water", "carbon dioxide"], award: 1, final: 1 },
 ];
 const papers = [
   { subjectId: "5".repeat(32), sessionId: "a".repeat(32), runId: "offline-grade-a", name: "Offline grading A", units },
@@ -76,14 +79,14 @@ async function seed(userData, paper) {
     ...(paper.continuation ? [[paper.continuation + " (continued)"]] : []));
   const scheme = longPaper ? await readFile("fixtures/40-text.pdf") : fixturePdf(["Section B", ...paper.units.flatMap(u => [u.id + " " + u.criteria.map(c => c.text.replace(/<[^>]+>/g, "")).join("; "), "Maximum: " + u.cap])]);
   const base = u => ({ unitId: u.id, isContinuation: false, questionText: null, box: null, questionMarks: null,
-    schemeMaxMarks: null, trailingParentTotal: null, scoringRule: "unknown", selectionInstruction: null, criteria: [], figureRefs: [] });
+    schemeMaxMarks: null, figureRefs: [] });
   const page = (slot, rows) => ({ pageKind: slot, sectionHeading: "Section B", sectionTag: "B", figures: [], units: rows });
   paper.dir = await seedVoicePaper(userData, { ...address(paper), unitId: paper.units[0].id }, question, paper.name, true, {
     schemeBytes: scheme, fixturePages: {
       "q:01": page("question", paper.units.map((u, i) => ({ ...base(u), questionText: u.question,
         questionMarks: u.cap, box: [0.06, 0.19 + i * 0.153, 0.86, 0.12] }))),
       ...(paper.continuation ? { "q:02": page("question", [{ ...base({ id: paper.continuation }), isContinuation: true, box: [0.06, 0.08, 0.86, 0.12] }]) } : {}),
-      "s:01": page("scheme", paper.units.map(u => ({ ...base(u), schemeMaxMarks: u.cap, scoringRule: "sum_all", criteria: u.criteria }))),
+      "s:01": page("scheme", paper.units.map(u => ({ ...base(u), schemeMaxMarks: u.cap, schemeText: (u.cap < u.criteria.length ? "Any 1 [Max 1]\n\n" : "") + u.criteria.map(c => c.id + ": " + c.text.replace(/<b>(.*?)<\/b>/g, "**$1**") + " [1]").join("\n\n") }))),
     },
   });
 }
@@ -97,27 +100,19 @@ async function withProvider(run) {
       let body = "";
       for await (const chunk of req) body += chunk;
       const request = JSON.parse(body);
-      const input = JSON.parse(request.messages.find(m => m.role === "user").content);
-      const unit = units.find(u => u.question === input.question);
-      loop.requests.push({ unitId: unit?.id, text: input.finalText });
+      const user = request.messages.find(m => m.role === "user").content;
+      assert.ok(user.includes("\n<exam_schema_context>"));
+      const input = JSON.parse(user.split("\n<exam_schema_context>")[0]);
+      const unit = units.find(u => u.question === input.questionText);
+      loop.requests.push({ unitId: unit?.id, text: input.studentAnswer });
       assert.equal(request.model, "offline-grader");
       assert.equal(req.headers.authorization, "Bearer " + marks.secret);
       assert.ok(JSON.stringify(request.messages).includes(marks.prompt), "fresh prompt marker was dispatched");
-      assert.ok(unit && input.finalText === unit.text, "grading uses the exact committed fixture answer");
-      assert.deepEqual(input.sectionPolicy, { sectionTag: "B", lengthLimit: "none" });
-      assert.equal(input.lengthDeduction, 0);
-      const reply = {
-        criteria: unit.criteria.map((c, i) => ({ id: c.id, points: unit.spans[i] ? 1 : 0,
-          evidence: unit.spans[i], keywords: [{ id: "1", span: unit.spans[i] }] })),
-        sectionPolicy: { sectionTag: "B", lengthLimit: "none" }, lengthDeduction: 0,
-        awardedMarks: unit.award, confidence: 0.8,
-      };
-      // Anchor identifiers are assigned per criterion, not inferred from student text.
-      for (const [i, criterion] of input.criteria.entries()) {
-        const anchors = criterion.options.flatMap(o => o.anchors);
-        assert.equal(anchors.length, 1);
-        reply.criteria[i].keywords[0].id = anchors[0].id;
-      }
+      assert.ok(unit && input.studentAnswer === unit.text, "grading uses the exact committed fixture answer");
+      assert.equal(input.sectionPolicy, undefined);
+      assert.equal(input.effectiveMaxMarks, unit.cap);
+      const reply = { status: "graded", items: unit.criteria.map((c, i) => ({ id: c.id, scope: null, availableMarks: 1,
+        awardedMarks: unit.spans[i] && i < unit.cap ? 1 : 0, reason: unit.spans[i] ? (i < unit.cap ? "Correct: " + unit.spans[i] : "Correct; cap reached") : "Missing: " + c.text.replace(/<[^>]+>/g, "") })), totalAward: unit.final, confidence: 0.8 };
       const finish = () => {
         if (res.destroyed) return;
         const prefix = { id: "offline-grade", object: "chat.completion.chunk", created: 1, model: request.model };
@@ -156,7 +151,7 @@ async function main(userData, launch, stop, loop) {
   const [A, B, C] = papers;
   await writeFile(join(userData, "subjects", A.subjectId, "subject.json"), JSON.stringify({
     version: 1, id: A.subjectId, name: "Offline grading", createdAt: new Date().toISOString(), sessionCount: 3,
-    settings: { medium: "DLP", schemaId: "spm-science", roleOverrides: {}, customModels: [] },
+    settings: { schemaId: "spm-science-en", roleOverrides: {}, customModels: [] },
   }));
   await mkdir(join(userData, "agents"), { recursive: true });
   await writeFile(join(userData, "agents", "grader.md"), (await readFile("resources/agents/grader.md", "utf8")) + "\n" + marks.prompt + "\n");
@@ -164,7 +159,12 @@ async function main(userData, launch, stop, loop) {
   const witness = join(dirname(userData), "grade-commit-witness");
   const destination = join(dirname(userData), "export.json"), speechKey = "offline-speech-" + nonce;
   await writeFile(entry, [
-    "import { app, dialog, session } from 'electron';",
+    "import { app, dialog, session, ipcMain } from 'electron';",
+    ...(popupRedrawGate ? [
+      // Hold only the selected-answer read reply after a committed setup grade. This creates
+      // a deterministic late saved-answer overlay update without changing production code.
+      "let graded = false; const register = ipcMain.handle.bind(ipcMain); ipcMain.handle = (channel, fn) => register(channel, async (event, request) => { const result = await fn(event, request); if (channel === 'grading:start' && result?.ok) graded = true; if (graded && channel === 'answer:get' && result?.ok && result.value?.answer) await new Promise(resolve => setTimeout(resolve, 3000)); return result; });",
+    ] : []),
     ...(exportGate ? [`const picks = ['', ${JSON.stringify(destination + '.blocked.json')}, ${JSON.stringify(destination)}];
       dialog.showSaveDialog = async () => { const filePath = picks.shift(); if (filePath === undefined) throw Error('Unexpected extra dialog'); return { canceled:!filePath, filePath }; };`] : []),
     "app.commandLine.appendSwitch('disable-background-networking');",
@@ -184,6 +184,16 @@ async function main(userData, launch, stop, loop) {
   ].join("\n"));
   let electron, page, debugPort;
   const runtimeErrors = [];
+  const headless = process.env.YAPEXAM_TEST_HEADLESS === "1";
+  // CDP tests renderer keyboard behavior, not native OS-level input delivery.
+  if (headless) console.log("HEADLESS: CDP keyboard input; native OS input is NOT certified");
+  const pressKey = async key => {
+    if (!headless) { execFileSync("xdotool", ["key", key]); return; }
+    const keys = { Return: ["Enter", "Enter", 13], space: [" ", "Space", 32], Escape: ["Escape", "Escape", 27] };
+    const [value, code, vk] = keys[key];
+    await page.send("Input.dispatchKeyEvent", {type:"keyDown", key:value, code, windowsVirtualKeyCode:vk, ...(key === "Return" ? {text:"\r"} : key === "space" ? {text:" "} : {})});
+    await page.send("Input.dispatchKeyEvent", {type:"keyUp", key:value, code, windowsVirtualKeyCode:vk});
+  };
   const evaluate = expression => page.evaluate(expression);
   const poll = (expression, label) => eventually(() => evaluate("Boolean(" + expression + ")"), label, 15000);
   const value = async (name, args) => {
@@ -232,7 +242,7 @@ async function main(userData, launch, stop, loop) {
       await page.send("Page.bringToFront");
       await evaluate(`document.querySelector(${q}).focus()`);
       await poll(`document.hasFocus() && document.activeElement === document.querySelector(${q})`, "native focus on saved-answer disclosure");
-      execFileSync("xdotool", ["key", key]);
+      await pressKey(key);
     } else if (pointer) {
       const point = await eventually(() => evaluate(`(() => {
         const b = document.querySelector(${q}); const box = b.parentElement.querySelector('.pdf-overlay-box');
@@ -240,7 +250,10 @@ async function main(userData, launch, stop, loop) {
         const x = (r.left + r.right) / 2, y = (r.top + r.bottom) / 2;
         if (Math.abs(r.right - br.right) > 1 || Math.abs(r.top - br.top) > 1 || !b.contains(document.elementFromPoint(x,y))) return null;
         return {x,y};
-      })()`), "top-right saved-answer button receives pointer");
+      })()`), "top-right saved-answer button receives pointer").catch(async error => {
+        const geometry = await evaluate(`(() => { const b=document.querySelector(${q}); if(!b)return {missing:true}; const box=b.parentElement.querySelector('.pdf-overlay-box'); const r=b.getBoundingClientRect(); const br=box.getBoundingClientRect(); const x=(r.left+r.right)/2,y=(r.top+r.bottom)/2; const hit=document.elementFromPoint(x,y); return {button:r.toJSON(),box:br.toJSON(),x,y,viewport:[innerWidth,innerHeight],screen:[screen.width,screen.height],hit:hit?.outerHTML.slice(0,300),hitInside:b.contains(hit),delta:[r.right-br.right,r.top-br.top]}; })()`);
+        throw Error(error.message + " geometry=" + JSON.stringify(geometry));
+      });
       await page.send("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", clickCount: 1, ...point });
       await page.send("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", clickCount: 1, ...point });
     } else await poll(`(() => { const b = document.querySelector(${q}); if (!b) return false;
@@ -272,7 +285,7 @@ async function main(userData, launch, stop, loop) {
       await poll("document.querySelector('.agent-log-toggle')", "agent log disclosure exists");
       await evaluate("document.querySelector('.agent-log-toggle').focus()");
       await poll("document.hasFocus() && document.activeElement === document.querySelector('.agent-log-toggle')", "native focus on summary");
-      execFileSync("xdotool", ["key", "Return"]);
+      await pressKey("Return");
       await poll("document.querySelector('.agent-log-panel')?.open", "keyboard-open agent log");
     }
   };
@@ -291,7 +304,7 @@ async function main(userData, launch, stop, loop) {
       await page.send("Page.bringToFront");
       await evaluate(`document.querySelector(${q}).focus()`);
       await poll(`document.hasFocus() && document.activeElement === document.querySelector(${q})`, "native focus on score disclosure");
-      execFileSync("xdotool", ["key", key]);
+      await pressKey(key);
     } else await evaluate(`(() => { const b = document.querySelector(${q}); if (b.getAttribute('aria-expanded') !== 'true') b.click(); })()`);
     await poll(`document.querySelector(${q})?.getAttribute('aria-expanded') === 'true' && document.querySelector('[data-testid=grade-review]')`, "score disclosure opens review");
   };
@@ -305,9 +318,8 @@ async function main(userData, launch, stop, loop) {
       const grade = s.rows.find(r => r.unitId === u.id)?.grade;
       assert.ok(grade, "missing grade " + u.id);
       assert.deepEqual([grade.awardedMarks, grade.finalMarks, grade.schemeMaxMarks], [u.award, u.final, u.cap]);
-      assert.deepEqual(grade.sectionPolicy, { sectionTag: "B", lengthLimit: "none" });
-      assert.equal(grade.lengthDeduction, null);
-      assert.deepEqual(grade.criteria.map(c => c.points), u.spans.map(span => span ? 1 : 0));
+      assert.equal(grade.sectionPolicy, undefined);
+      assert.deepEqual(grade.items.map(c => c.awardedMarks), u.spans.map((span,i) => span && i < u.cap ? 1 : 0));
       assert.deepEqual(grade.confidence, { source: "grader_estimate", value: 0.8 });
       await select(paper, i);
       await openFeedback();
@@ -324,28 +336,11 @@ async function main(userData, launch, stop, loop) {
   const review = async (paper, index, language) => {
     const unit = paper.units[index];
     const selector = `.pdf-overlay-box[data-unit-id="${unit.id}"]`;
-    const expected = unit.criteria.map(c => c.text.replace(/<[^>]+>/g, ""));
-    const fallback = language === "ms" ? "Tiada jawapan model disediakan." : "No model answer provided.";
-    const snapshot = `(() => {
-      const root = document.querySelector('[data-testid=grade-review]');
-      if (!root) return null;
-      const terms = id => [...root.querySelectorAll('[data-testid='+id+'] li')].map(e => e.textContent.trim());
-      return { score: root.querySelector('[data-testid=grade-score]')?.textContent.trim(),
-        hitHeading: root.querySelector('[data-testid=grade-keywords-hit] strong')?.textContent.trim(),
-        missedHeading: root.querySelector('[data-testid=grade-keywords-missed] strong')?.textContent.trim(),
-        hit: terms('grade-keywords-hit'), missed: terms('grade-keywords-missed'),
-        model: root.querySelector('[data-testid=grade-model-answer]')?.textContent.trim() };
-    })()`;
+    const snapshot = `(() => { const root = document.querySelector('[data-testid=grade-review]'); if (!root) return null; return {score:root.querySelector('[data-testid=grade-score]')?.textContent.trim(), items:[...root.querySelectorAll('.grade-items li')].map(e=>e.textContent.trim())}; })()`;
     const verify = async () => {
       await poll(`document.querySelector('.answer-panel')?.getAttribute('aria-label').includes(${JSON.stringify(unit.id)})`, "review selected unit");
-      const result = await eventually(async () => {
-        const s = await evaluate(snapshot);
-        return s?.score === `${unit.final}/${unit.cap}` && s.model?.includes(fallback) && s;
-      }, "saved review score and model answer");
-      assert.deepEqual(result.hit, expected.filter((_, i) => unit.spans[i]));
-      assert.deepEqual(result.missed, expected.filter((_, i) => !unit.spans[i]));
-      assert.equal(result.hitHeading, language === "ms" ? "Kata kunci tepat" : "Keywords hit");
-      assert.equal(result.missedHeading, language === "ms" ? "Kata kunci terlepas" : "Keywords missed");
+      const result = await eventually(async () => { const s = await evaluate(snapshot); return s?.score === `${unit.final}/${unit.cap}` && s.items.length === unit.criteria.length && s; }, "saved review score and mark items");
+      for (const [i,item] of result.items.entries()) assert.ok(item.includes(unit.criteria[i].id) && item.includes((unit.spans[i] && i < unit.cap ? 1 : 0) + "/1"));
       return result;
     };
     const before = loop.requests.length;
@@ -370,19 +365,19 @@ async function main(userData, launch, stop, loop) {
       await page.send("Page.bringToFront");
       await evaluate(`document.querySelector(${JSON.stringify(selector)}).focus()`);
       await poll(`document.hasFocus() && document.activeElement === document.querySelector(${JSON.stringify(selector)})`, "native focus on question box");
-      execFileSync("xdotool", ["key", key]);
+      await pressKey(key);
       await poll(`document.querySelector(${JSON.stringify(selector)})?.getAttribute('aria-pressed') === 'true'`, "keyboard selects question");
       await closeFeedback();
       await openFeedback(selector, key);
       assert.deepEqual(await verify(), clicked);
-      execFileSync("xdotool", ["key", "Escape"]);
+      await pressKey("Escape");
       await closeFeedback();
       await poll(`document.activeElement === document.querySelector(${JSON.stringify(feedbackButton(selector))})`, "Escape restores disclosure focus");
-      check(`${language}: native ${key} selects question and opens same saved feedback; Escape closes`, true);
+      check(`${language}: ${headless ? "CDP" : "native"} ${key} selects question and opens same saved feedback; Escape closes`, true);
     }
     for (const key of ["Return", "space"]) {
       await saved(unit.text, { selector, key, keepOpen: true });
-      execFileSync("xdotool", ["key", "Escape"]);
+      await pressKey("Escape");
       await poll(`!document.querySelector('.pdf-saved-answer') && document.activeElement === document.querySelector(${JSON.stringify(savedControl(selector))})`, "Escape restores saved-answer disclosure focus");
     }
     await saved(unit.text, { selector, keepOpen: true });
@@ -414,7 +409,9 @@ async function main(userData, launch, stop, loop) {
     const storage = () => evaluate("JSON.parse(localStorage.getItem('yapexam-overlay-palette'))");
     const settings = async () => {
       await evaluate("document.querySelector('button[title=Settings]').click()");
-      await poll("document.querySelector('[data-testid=overlay-palette]') && document.querySelector('[role=tab][aria-selected=true]')?.textContent === 'Appearance'", "Settings Appearance palette");
+      await poll("[...document.querySelectorAll('[role=tab]')].some(b=>b.textContent.trim()==='Appearance')", "Settings tabs");
+      await evaluate("[...document.querySelectorAll('.settings-nav [role=tab]')].find(b=>b.textContent.trim()==='Appearance').click()");
+      await poll("document.querySelector('[data-testid=overlay-palette]') && document.querySelector('.settings-nav [role=tab][aria-selected=true]')?.textContent === 'Appearance'", "Settings Appearance palette");
     };
     const reopen = async () => {
       await evaluate("document.querySelector('button[title=\"Close settings\"]').click()");
@@ -512,6 +509,62 @@ async function main(userData, launch, stop, loop) {
       apiKey: marks.secret, thinkingLevelMap: { off: "off", low: "low", medium: "medium", high: "high" } });
     await value("settings:updateRoleRouting", { routing: { grader: { model: { providerId: provider.id, modelId: "offline-grader" },
       thinking: { kind: "preset", level: "off" }, temperature: null, maxOutputTokens: 2048 } } });
+    if (popupRedrawGate) {
+      await open(C); await answerAll(C); await button("Grade saved answers", "#session-panel-grading"); await verifyScores(C);
+      const before = await state(C);
+      await button("Close", ".page-bar"); await poll("!document.querySelector('.question-paper-page')", "paper closed");
+      await open(C); await select(C, 0);
+      await poll("!document.querySelector('.pdf-overlay-saved-control:not([hidden])')", "saved-answer metadata still pending");
+      await openFeedback(); await score(1,2);
+      await evaluate(`window.popupWitness = {host:document.querySelector('.pdf-grade-feedback'),anchor:document.querySelector(${JSON.stringify(feedbackButton())})}`);
+      await poll("document.querySelector('.pdf-overlay-saved-control:not([hidden])')", "late saved-answer metadata arrived");
+      await poll(`document.querySelector(${JSON.stringify(feedbackButton())}) !== window.popupWitness.anchor && document.querySelector('.pdf-grade-feedback') === window.popupWitness.host && document.querySelector(${JSON.stringify(feedbackButton())})?.getAttribute('aria-expanded') === 'true'`, "replacement anchor retains open region");
+      await sleep(800); await score(1,2);
+      assert.equal(await evaluate("document.querySelector('.pdf-grade-feedback') === window.popupWitness.host"), true);
+      assert.deepEqual(await state(C), before);
+      check("actual late saved-answer overlay redraw preserves popup host, replacement anchor and durable grade for 800ms", loop.requests.length === 1);
+      await evaluate(`document.querySelector(${JSON.stringify(feedbackButton())}).focus()`);
+      await page.send("Input.dispatchKeyEvent", {type:"keyDown",key:"Escape",code:"Escape",windowsVirtualKeyCode:27});
+      await page.send("Input.dispatchKeyEvent", {type:"keyUp",key:"Escape",code:"Escape",windowsVirtualKeyCode:27});
+      await closeFeedback();
+      check("replacement score control still closes via Escape with no other requests", !loop.other && !loop.errors.length && !runtimeErrors.length && loop.requests.length === 1);
+      return;
+    }
+    if (clearGradeGate) {
+      await open(A); await answerAll(A); await button("Grade saved answers", "#session-panel-grading"); await verifyScores(A);
+      await select(A, 0); await progress(3, 3);
+      const addr = { ...address(A), unitId: A.units[0].id };
+      const answer = await value("answer:get", addr), original = await state(A), before = loop.requests.length;
+      const originalRow = original.rows.find(r => r.unitId === addr.unitId);
+      await button("Clear grade", "#session-panel-grading");
+      await poll("document.querySelector('[role=alertdialog][aria-label=\"Clear grade?\"]')", "clear confirmation");
+      await button("Cancel", "[role=alertdialog]");
+      assert.deepEqual(await state(A), original);
+      check("cancel preserves all grades and answer", loop.requests.length === before);
+      await button("Clear grade", "#session-panel-grading");
+      await button("Clear grade", "[role=alertdialog]");
+      const cleared = await waitState(A, s => !s.running && s.rows.some(r => r.unitId === addr.unitId && r.state === "ungraded" && !r.grade), "grade cleared");
+      await progress(2, 3);
+      assert.deepEqual(await value("answer:get", addr), answer);
+      assert.deepEqual(cleared.rows.filter(r => r.unitId !== addr.unitId), original.rows.filter(r => r.unitId !== addr.unitId));
+      await poll("!document.querySelector('.pdf-overlay-box[data-unit-id=\"1(a)\"][data-mark]') && !document.querySelector('.pdf-overlay-score-control:not([hidden])')", "cleared score removed");
+      await saved(A.units[0].text);
+      await noExtra(before, "clear removes only selected score and preserves saved answer without dispatch");
+      const exited = new Promise(resolve => electron.once("close", (code, signal) => resolve({code, signal})));
+      await evaluate("void window.harness['window:close']()").catch(error => { if (!/CDP disconnected/.test(error.message)) throw error; });
+      assert.deepEqual(await Promise.race([exited, sleep(10000, "timeout", {ref:false})]), {code:0,signal:null});
+      await stop(electron); page.close();
+      await boot(); await open(A); await select(A, 0); await progress(2, 3);
+      assert.deepEqual(await state(A), cleared); assert.deepEqual(await value("answer:get", addr), answer);
+      await noExtra(before, "restart preserves tombstone and makes no automatic grade call");
+      await button("Continue grading", "#session-panel-grading"); await verifyScores(A);
+      assert.equal(loop.requests.length, before + 1);
+      assert.deepEqual(await value("answer:get", addr), answer);
+      const stale = await evaluate("window.harness['grading:clear'](" + JSON.stringify({...addr, expectedAnswerRevision: originalRow.revision, expectedGradingInputDigest: originalRow.grade.gradingInputDigest, expectedCommittedAt: originalRow.grade.committedAt}) + ")");
+      assert.equal(stale.error?.code, "E_GRADE_STALE");
+      check("explicit Continue grades only cleared row; stale clear cannot delete new grade", !loop.other && !loop.errors.length && !runtimeErrors.length);
+      return;
+    }
     if (viewerGate) {
       await open(C); await answerAll(C); await button("Grade saved answers", "#session-panel-grading");
       await verifyScores(C);

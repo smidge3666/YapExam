@@ -9,6 +9,7 @@ import { VOICE_CONFIG as C, VoiceFault } from "./voice-config.js";
 import { PlanTransportFault, type PlanResponse, type PlanResponseInput } from "../chatgpt-plan-transport.js";
 import { validatePlanModelOptions } from "../pi-catalog.js";
 import { NativeTransportFault, type NativeFormatterInput, type NativeFormatterResponse } from "../pi-native-transport.js";
+import { qaBudgetEnabled, qaBudgetFetch } from "../qa-budget.js";
 
 type ProviderBase = { id: string; thinkingLevelMap: ThinkingLevelMap; models: readonly { id: string; contextLength: number | null; inputModalities?: readonly string[]; metadataSource?: "pi" }[] };
 type Provider = (ProviderBase & ({ kind?: "api-compatible"; baseUrl: string } | { kind: "chatgpt-plan"; connectionState: "connected" | "connecting" | "disconnected" | "reconnect-required" }))
@@ -18,7 +19,7 @@ export type DispatchNative = (providerId: string, input: NativeFormatterInput, b
 export type FormatterLog = { ms?: number; model?: string; providerId?: string; thinking?: string; promptHash?: string;
   promptSource?: "bundled" | "user"; usage?: { inputTokens: number; outputTokens: number; reasoningTokens: number | null; cost: number | null } };
 export type Formatter = (subjectId: string, text: string, targetLanguage: string, signal: AbortSignal,
-  log: (phase: "start" | "response", metadata: FormatterLog) => void) => Promise<string>;
+  log: (phase: "start" | "response", metadata: FormatterLog) => void, beforeDispatch?: () => Promise<void>) => Promise<string>;
 
 /** Only reasoning fields supported by this OpenAI-compatible adapter may be set via custom JSON. */
 function customThinking(json: string): Record<string, unknown> {
@@ -61,6 +62,7 @@ export function createRoleChatCaller(deps: RoleChatDeps, roleName: "formatter" |
     const role = resolveRole(roleName, deps.global(), subject.roleOverrides);
     const provider = role.model && deps.provider(role.model.providerId);
     if (!role.model || !provider) throw new RoleChatFault("route");
+    if (qaBudgetEnabled() && (provider.kind === "pi-native" || provider.kind === "chatgpt-plan")) throw new RoleChatFault("route");
     const preset = role.thinking.kind === "preset" ? role.thinking.level : null;
     if (provider.kind === "pi-native") {
       // Only the audited, text-only OpenRouter explicit-key mode is admitted.
@@ -179,7 +181,8 @@ export function createRoleChatCaller(deps: RoleChatDeps, roleName: "formatter" |
         ...(preset && preset !== "off" ? { reasoning: preset } : {}),
         ...(role.temperature !== null ? { temperature: role.temperature } : {}),
         ...(custom ? { onPayload: (payload: unknown) => ({ ...(payload as object), ...custom }) } : {}),
-        fetch: (input, init) => (deps.fetch ?? fetch)(input, { ...init, redirect: "error", signal: abort }),
+        fetch: (input, init) => qaBudgetFetch(roleName, provider.id, model.id, deps.fetch ?? fetch, input,
+          { ...init, redirect: "error", signal: abort }),
       });
       abort.throwIfAborted();
       report("response", { ...provenance, ms: Date.now() - startedAt, usage: { inputTokens: response.usage.input, outputTokens: response.usage.output,
@@ -195,9 +198,10 @@ export function createRoleChatCaller(deps: RoleChatDeps, roleName: "formatter" |
 
 export function createFormatterCaller(deps: RoleChatDeps): Formatter {
   const call = createRoleChatCaller(deps, "formatter");
-  return async (subjectId, text, targetLanguage, signal, report) => {
-    try { return await call(subjectId, JSON.stringify({ text, targetLanguage }), signal, report); }
+  return async (subjectId, text, targetLanguage, signal, report, beforeDispatch) => {
+    try { return await call(subjectId, JSON.stringify({ text, targetLanguage }), signal, report, undefined, beforeDispatch); }
     catch (error) {
+      if (error instanceof VoiceFault) throw error;
       const kind = error instanceof RoleChatFault ? error.kind : "response";
       throw new VoiceFault(kind === "route" || kind === "image" ? E.ANSWER_ROUTE :
         kind === "prompt" ? E.ANSWER_PROMPT : kind === "interrupted" ? E.VOICE_INTERRUPTED :

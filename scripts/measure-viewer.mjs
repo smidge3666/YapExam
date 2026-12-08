@@ -36,6 +36,7 @@ const passes = Number(option("passes", "3"));
 const subjectId = "a".repeat(32);
 const sessionId = "b".repeat(32);
 const userData = await mkdtemp(join(tmpdir(), "spm-measure-"));
+await writeFile(join(userData, "workspace-version"), "3\n", { flag: "wx", mode: 0o600 });
 const port = await new Promise((resolve, reject) => {
   const server = createServer();
   server.once("error", reject);
@@ -55,7 +56,7 @@ if (schemeFixture) await copyFile(schemeFixture, join(sessionPath, "scheme.pdf")
 const bytes = (await stat(join(sessionPath, "question.pdf"))).size;
 await writeFile(join(userData, "subjects", subjectId, "subject.json"), JSON.stringify({
   version: 1, id: subjectId, name: "Measure", createdAt: new Date().toISOString(),
-  settings: { medium: "BM", schemaId: null, customModels: [] }, sessionCount: 1,
+  settings: { schemaId: null, customModels: [] }, sessionCount: 1,
 }));
 await writeFile(join(sessionPath, "session.json"), JSON.stringify({
   version: 1, id: sessionId, subjectId, name: "Measure", createdAt: new Date().toISOString(),

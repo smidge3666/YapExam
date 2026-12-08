@@ -33,7 +33,7 @@ import { computeStaleness, pageDocKey, pageKeyFor, parsePageKey } from "./run-ma
 import { deriveAnalysis } from "./pairing.js";
 import type { GradableUnit } from "@shared/gradable-unit.js";
 import type { PairingCoverage, PairingReason, PairingResult, PairingStatus } from "@shared/pairing.js";
-import { retagPage } from "./retag.js";
+import { sameSchema } from "./schema-context.js";
 import type { ParsedSchema } from "./schema-parser.js";
 import { exists, readJson, sha256File } from "../fs.js";
 import type { PageTaskDeps } from "./page-task.js";
@@ -220,20 +220,19 @@ export class SessionAnalysisService {
       const {subjectId,sessionId,runId,unitId} = request;
       const {extras,visit} = this.#repairVisit(request,senderId);
       if (visit !== initial.visit || extras !== initial.extras || extras.runner.isRunning || extras.admissions || extras.grading?.busy || extras.voice?.busy) throw repairError("Finish the current paper operation before looking up a saved card.");
-      extras.admissions += 1; extras.admissionRevision += 1;
-      try {
-        const manifest = await extras.harness.snapshot(AnalysisManifestDoc,this.#context);
-        if (!manifest || manifest.runId !== runId || !manifest.questionSha256 || !isFinalAnalysis(manifest) || (await this.#staleVerdict(subjectId,sessionId)).stale) throw repairError("The selected question is not settled.");
-        const unit = await this.readUnit(subjectId,sessionId,unitId);
-        if (!unit || unit.runId !== runId) throw repairError("The selected question is unavailable.");
-        const pages: PageAnalysis[] = [];
-        for (const pageKey of new Set(unit.fragments.map(f => f.pageKey))) {
-          const page = await this.#readPageDoc(extras,runId,pageKey,this.#context);
-          if (page?.status === "committed" && page.runId === runId) pages.push(page);
-        }
-        if (this.#repairVisit(request,senderId).visit !== visit || (await this.#staleVerdict(subjectId,sessionId)).stale) throw repairError("The selected question changed.");
-        return await read({practiceSubjectKey:subjectId,questionSha256:manifest.questionSha256,locator:stableQuestionLocator(unit,pages)});
-      } finally { extras.admissions -= 1; extras.admissionRevision += 1; }
+      // This is a passive lookup. The lifecycle queue protects source identity
+      // without reserving exclusive work or rejecting concurrent answer/grade reads.
+      const manifest = await extras.harness.snapshot(AnalysisManifestDoc,this.#context);
+      if (!manifest || manifest.runId !== runId || !manifest.questionSha256 || !isFinalAnalysis(manifest) || (await this.#staleVerdict(subjectId,sessionId)).stale) throw repairError("The selected question is not settled.");
+      const unit = await this.readUnit(subjectId,sessionId,unitId);
+      if (!unit || unit.runId !== runId) throw repairError("The selected question is unavailable.");
+      const pages: PageAnalysis[] = [];
+      for (const pageKey of new Set(unit.fragments.map(f => f.pageKey))) {
+        const page = await this.#readPageDoc(extras,runId,pageKey,this.#context);
+        if (page?.status === "committed" && page.runId === runId) pages.push(page);
+      }
+      if (this.#repairVisit(request,senderId).visit !== visit || (await this.#staleVerdict(subjectId,sessionId)).stale) throw repairError("The selected question changed.");
+      return await read({practiceSubjectKey:subjectId,questionSha256:manifest.questionSha256,locator:stableQuestionLocator(unit,pages)});
     });
   }
 
@@ -272,7 +271,11 @@ export class SessionAnalysisService {
         this.#practiceRaster.set(key,{runId,pages:new Set(evidence.assets.map(a => a.pageKey))});
         const images = await this.#gradeBitmaps(extras,subjectId,sessionId,runId,evidence.assets.map((a,i) => ({pageKey:a.pageKey,figureId:a.figureId ?? `practice-region-${i}`,box:a.box})),new AbortController().signal);
         const assets = await captureAssets(evidence.assets,images);
-        const loadedSchema = subject.settings.schemaId && this.gradeHost ? await this.gradeHost.grader.load(subject.settings.schemaId).catch(() => null) : null;
+        const loadCurrentSchema = () => subject.settings.schemaId && this.gradeHost ? this.gradeHost.grader.load(subject.settings.schemaId).then(s => s.schema).catch(() => null) : Promise.resolve(null);
+        const loadedSchema = await loadCurrentSchema();
+        const pinned = manifest.schemaSnapshot;
+        const matchingSchema = !!pinned && !!loadedSchema && pinned.schemaId === subject.settings.schemaId &&
+          pinned.schemaId === loadedSchema.schemaId && pinned.digest === loadedSchema.digest && pinned.language === loadedSchema.language;
         // GradeService.state recomputes the exact current input digest without dispatch.
         // Permit only this read while the source reservation is held; canStart still refuses
         // all grade admissions during capture. No seed is copied from an unverifiable row.
@@ -281,15 +284,18 @@ export class SessionAnalysisService {
         try { gradeRow = extras.gradingReady ? await extras.grading?.state(runId).then(s => s.rows.find(r => r.unitId === unitId && r.state === "committed")).catch(() => undefined) : undefined; }
         finally { this.#practiceGradeReads.delete(key); }
         const answer = await extras.harness.snapshot(AnswerDoc,answerKey(request),this.#context);
-        const originalGrade = gradeRow && gradeRow.revision === answer?.current?.revision ? originalGradeSeed(gradeRow.grade) : null;
+        const originalGrade = matchingSchema && gradeRow && gradeRow.revision === answer?.current?.revision ? originalGradeSeed(gradeRow.grade) : null;
         const latestUnit = await this.readUnit(subjectId,sessionId,unitId);
+        if (JSON.stringify(latestUnit) !== JSON.stringify(unit) || (await this.#staleVerdict(subjectId,sessionId)).stale) throw repairError("The source changed during capture. Retry saving the card.");
+        const latestSchema = await loadCurrentSchema();
+        if (latestSchema?.digest !== loadedSchema?.digest || latestSchema?.language !== loadedSchema?.language || latestSchema?.schemaId !== loadedSchema?.schemaId) throw repairError("The schema changed during capture. Retry saving the card.");
         const latestSubject = await new SubjectStore(this.paths).get(subjectId);
-        if (JSON.stringify(latestUnit) !== JSON.stringify(unit) || JSON.stringify(latestSubject) !== JSON.stringify(subject) || (await this.#staleVerdict(subjectId,sessionId)).stale) throw repairError("The source changed during capture. Retry saving the card.");
+        if (JSON.stringify(latestSubject) !== JSON.stringify(subject)) throw repairError("The subject changed during capture. Retry saving the card.");
         ensureVisit();
         const snapshot: Omit<PracticeSnapshot,"digest"> = {
           practiceSubjectKey:subjectId,liveSubjectId:subjectId,subjectLabel:subject.name,settings:subject.settings,
           source:{subjectId,sessionId,runId,unitId,questionSha256:manifest.questionSha256,schemeSha256:manifest.schemeSha256,sessionLabel:session.name,locator:evidence.locator},
-          unit:structuredClone(unit),stimuli:evidence.stimuli,assets,capture:evidence.capture,schemaDigest:loadedSchema?.schemaDigest ?? null,gradingBlock:evidence.gradingBlock ?? (!loadedSchema ? "The grading schema is missing or unavailable." : null),originalGrade,
+          unit:structuredClone(unit),stimuli:evidence.stimuli,assets,capture:evidence.capture,schemaDigest:matchingSchema ? loadedSchema.digest : null,schemaLanguage:matchingSchema ? loadedSchema.language : null,gradingBlock:evidence.gradingBlock ?? (!matchingSchema ? "The analysis schema is missing, unavailable or changed. Reanalyse the paper and update this card." : null),originalGrade,
         };
         return await commit({...snapshot,digest:practiceDigest(snapshot)});
       } finally {
@@ -312,6 +318,7 @@ export class SessionAnalysisService {
     const current = this.#repairVisit(address, senderId);
     const manifest = await current.extras.harness.snapshot(AnalysisManifestDoc, this.#context);
     if (!manifest || manifest.runId !== address.runId || !manifest.questionSha256 || !manifest.schemeSha256 || !isFinalAnalysis(manifest) || current.extras.runner.isRunning || (await this.#staleVerdict(address.subjectId, address.sessionId)).stale) throw repairError("Finish analysis of the current source PDFs before editing the marking scheme.");
+    if (await this.#schemaChanged(address.subjectId, manifest.schemaSnapshot)) throw repairError("The schema context changed. Start a fresh analysis.");
     const unit = await this.readUnit(address.subjectId, address.sessionId, address.unitId);
     if (!unit?.fragments.length || unit.runId !== address.runId || this.#repairVisit(address, senderId).visit !== current.visit) throw repairError("The selected question is no longer available.");
     // A page Retry can change the target without changing the run ID or PDF hashes.
@@ -322,7 +329,7 @@ export class SessionAnalysisService {
     })).digest("hex");
     return { ...current, manifest, unit, binding };
   }
-  async readSchemeRepair(request: SchemeRead, senderId: number, invoke: (unit: GradableUnit, signal: AbortSignal) => Promise<string>): Promise<SchemePreview> {
+  async readSchemeRepair(request: SchemeRead, senderId: number, invoke: (unit: GradableUnit, signal: AbortSignal, schema: ParsedSchema | null) => Promise<string>): Promise<SchemePreview> {
     const initial = this.#repairVisit(request, senderId);
     if (this.#repairReads.has(initial.key)) throw repairError("A marking scheme read is already in progress.");
     const controller = new AbortController();
@@ -335,7 +342,7 @@ export class SessionAnalysisService {
         const regions = validatePieces(request.pieces, target.manifest);
         target.extras.admissions += 1; target.extras.admissionRevision += 1;
         try {
-          const content = parseSchemeReply(await invoke(target.unit, controller.signal), request.unitId);
+          const content = parseSchemeReply(await invoke(target.unit, controller.signal, target.manifest.schemaSnapshot), request.unitId);
           const latest = await this.#repairTarget(request, senderId);
           if (controller.signal.aborted || latest.visit !== target.visit || latest.binding !== target.binding) throw repairError("The marking scheme changed during this read.");
           const previewId = randomUUID();
@@ -355,12 +362,23 @@ export class SessionAnalysisService {
       const apply = request as SchemeApply;
       if (!restore && (!preview || preview.visit !== target.visit || preview.previewId !== apply.previewId || preview.address.runId !== request.runId || preview.address.unitId !== request.unitId || preview.binding !== target.binding)) throw repairError("Read the selected area again before applying.");
       const content = restore ? null : validateEditedScheme(apply.content, preview!.content);
+      if (!restore && apply.confirmMaximumConflict !== undefined && typeof apply.confirmMaximumConflict !== "boolean")
+        throw repairError("Invalid maximum confirmation.");
+      if (content) {
+        const evidence = target.unit.marks;
+        const differing = content.schemeMaxMarks !== null &&
+          [evidence?.questionMaximum, evidence?.childrenMaximum].some(n => n != null && n !== content.schemeMaxMarks);
+        if ((evidence?.status === "conflict" || differing) &&
+            (apply.confirmMaximumConflict !== true || content.schemeMaxMarks === null))
+          throw repairError("Confirm the printed maximum conflict and enter the reviewed maximum before applying.");
+      }
       target.extras.admissions += 1; target.extras.admissionRevision += 1;
       try {
         await target.extras.harness.commit(async tx => {
           const manifest = await tx.doc(AnalysisManifestDoc);
           if (this.#repairVisit(request, senderId).visit !== target.visit || !isFinalAnalysis(manifest) || target.extras.runner.isRunning || manifest.runId !== target.manifest.runId || manifest.questionSha256 !== target.manifest.questionSha256 || manifest.schemeSha256 !== target.manifest.schemeSha256 || JSON.stringify(manifest.selectedRanges) !== JSON.stringify(target.manifest.selectedRanges)) throw repairError("The source paper changed.");
-          await saveScheme(tx, manifest, request.unitId, content, restore ? [] : preview!.regions);
+          if (await this.#schemaChanged(request.subjectId, manifest.schemaSnapshot)) throw repairError("The schema context changed. Start a fresh analysis.");
+          await saveScheme(tx, manifest, request.unitId, content, restore ? [] : preview!.regions, !restore && apply.confirmMaximumConflict === true);
         }, this.#context);
         this.#repairPreviews.delete(target.key);
       } finally { target.extras.admissions -= 1; target.extras.admissionRevision += 1; }
@@ -846,7 +864,6 @@ export class SessionAnalysisService {
         resolveTarget: async () => {
           throw new Error("this harness is open for reading; analysis has not been started");
         },
-        resolveSectionTag: async () => "unspecified",
         logEvent: () => {},
       },
       resolveTarget: async () => {
@@ -1082,7 +1099,9 @@ export class SessionAnalysisService {
             "Needs review: the question family could not be confirmed after a failed page." : code === E.GRADE_SCOPE ?
             "Your answer is saved. The marking scheme does not establish which part each criterion marks. Open “View / fix answer scheme” to review the evidence." : code === E.GRADE_CHOICE ?
             "Your answer is saved. The choice of subparts is not supported for automatic grading." : code === E.GRADE_RUBRIC ?
-            "Your answer is saved. The grader could not use the marking scheme. Open “View / fix answer scheme” and check the criteria and selection instructions." :
+            "Your answer is saved. The grader could not use the complete marking scheme. Open “View / fix answer scheme” to review the transcription." : code === E.GRADE_MAXIMUM ?
+            "Your answer is saved. The printed maximum is unknown or conflicting. Review the marking scheme and confirm the maximum." : code === E.GRADE_REVIEW ?
+            "Your answer is saved. The grader requested review instead of awarding marks." :
             "The answer was not marked (" + code + "). Check the configuration or evidence and retry.", "warning"),
         });
         if (this.#departures.has(key)) extras.grading.latchDeparture();
@@ -1355,6 +1374,7 @@ export class SessionAnalysisService {
       readonly sessionId: string;
       readonly runId: string;
       readonly questionPages: readonly number[];
+      readonly schemaSnapshot?: ParsedSchema | null;
       readonly schemePages: readonly number[];
       readonly questionSha256: string | null;
       readonly schemeSha256: string | null;
@@ -1418,6 +1438,7 @@ export class SessionAnalysisService {
     readonly sessionId: string;
     readonly runId: string;
     readonly questionPages: readonly number[];
+      readonly schemaSnapshot?: ParsedSchema | null;
     readonly schemePages: readonly number[];
     readonly questionSha256: string | null;
     readonly schemeSha256: string | null;
@@ -1450,6 +1471,7 @@ export class SessionAnalysisService {
         conversationId: session.conversationId,
         runId: input.runId,
         questionPages: input.questionPages,
+        schemaSnapshot: input.schemaSnapshot ?? null,
         schemePages: input.schemePages,
         fingerprint: {
           questionSha256: input.questionSha256,
@@ -1633,6 +1655,8 @@ export class SessionAnalysisService {
     this.#assertStillAdmitting(input.subjectId, input.sessionId);
     const currentRunId = manifest?.runId;
     if (!manifest || !currentRunId) throw new Error("that page has never been analysed in the current run");
+    if (await this.#schemaChanged(input.subjectId, manifest.schemaSnapshot)) throw new Error("The schema context changed. Start a fresh analysis.");
+    this.#assertStillAdmitting(input.subjectId, input.sessionId);
     if (input.pageKey === undefined && currentRunId !== input.runId) throw new Error("the expected analysis run is no longer current");
 
     // Select only failed documents belonging to the current manifest. The read-side
@@ -1660,6 +1684,9 @@ export class SessionAnalysisService {
       ? "a PDF was replaced or removed since this run; start a new run instead of retrying"
       : "the page selection changed since this run; start a new run instead of retrying");
 
+    if (await this.#schemaChanged(input.subjectId, manifest.schemaSnapshot)) throw new Error("The schema context changed. Start a fresh analysis.");
+    this.#assertStillAdmitting(input.subjectId, input.sessionId);
+
     // Indivisible admission: the claim is still held and there are no awaits from
     // here through begin(). A Stop received before opening/claiming is carried in.
     if (!claim.isHeld) throw new Error("the analysis run slot was released during preflight");
@@ -1683,6 +1710,7 @@ export class SessionAnalysisService {
       },
       context,
       preserveRunTotals: true,
+      schemaSnapshot: manifest.schemaSnapshot,
     }, session.deps);
     return { running };
   }
@@ -1788,48 +1816,20 @@ export class SessionAnalysisService {
       context,
     );
     if (!page) return null;
-    const mapped: PageAnalysis = page;
-    // A schema edit must re-derive the tag LOCALLY on the read path (owner §15b.7,
-    // contract §16k). Until this call existed, `retagPage` was tested but never invoked, so a
-    // user's schema change had no effect on a committed page (review finding 4).
-    //
-    // It re-derives from the page's own recorded heading — no PDF read, no model call, no
-    // rewrite of committed evidence — and is skipped entirely when the session has no schema.
-    return this.#retagIfSchema(mapped, subjectId);
+    return page;
   }
 
-  /**
-   * Re-derive one page's section tag against the session's current schema, if there is one.
-   *
-   * A page whose tag cannot change is returned by identity, so a caller can tell that nothing
-   * happened. A schema problem is not fatal here: a page that was committed can still be
-   * displayed, and blocking a read on a broken schema file would hide evidence the user
-   * already paid for.
-   */
-  async #retagIfSchema(page: PageAnalysis, subjectId: string): Promise<PageAnalysis> {
-    const loadSchema = this.#loadSchemaForSubject;
-    if (!loadSchema) return page;
-    try {
-      const schema = await loadSchema(subjectId);
-      return schema ? retagPage(page, schema) : page;
-    } catch {
-      // A schema that cannot be read leaves the stored tag in place; analysis is what blocks
-      // on it (§15), not the display of pages that are already committed.
-      return page;
-    }
+  /** Compare current resolved schema against the pinned extraction context. */
+  setSchemaResolver(loader: (subjectId: string) => Promise<ParsedSchema | null>): void {
+    this.#resolveSchema = loader;
   }
+  #resolveSchema: ((subjectId: string) => Promise<ParsedSchema | null>) | null = null;
 
-  /**
-   * How a read derives the session's schema.
-   *
-   * Injected because the schema store belongs to the IPC layer, and because a read must not
-   * depend on the file system being reachable to show a committed page.
-   */
-  setSchemaLoader(loader: (subjectId: string) => Promise<ParsedSchema | null>): void {
-    this.#loadSchemaForSubject = loader;
+  async #schemaChanged(subjectId: string, pinned: ParsedSchema | null | undefined): Promise<boolean> {
+    if (!this.#resolveSchema) return false;
+    try { return !sameSchema(pinned, await this.#resolveSchema(subjectId)); }
+    catch { return true; }
   }
-
-  #loadSchemaForSubject: ((subjectId: string) => Promise<ParsedSchema | null>) | null = null;
 
   /** Read only: prompt changes offer a new run but never make evidence stale. */
   setPromptHashLoader(loader: () => Promise<string>): void {
@@ -1910,11 +1910,10 @@ export class SessionAnalysisService {
     // new analysis that superseded it.
     const keys = manifest!.pageKeys;
     const selected = { question: keys.filter(k => k.startsWith("q:")), scheme: keys.filter(k => k.startsWith("s:")) };
-    const schema = await this.#loadSchemaForSubject?.(subjectId);
     const pages: PageAnalysis[] = [];
     for (const pageKey of keys) {
       const page = await session.harness.snapshot(PageAnalysisDoc, pageDocKey(runId,pageKey), context);
-      if (page?.status === "committed") pages.push(schema ? retagPage(page,schema) : page);
+      if (page?.status === "committed") pages.push(page);
     }
 
     const finalized = isFinalAnalysis(manifest) && (!session.runner.isRunning || options?.expectedRunId === runId);
@@ -1924,7 +1923,7 @@ export class SessionAnalysisService {
         unit => unit.unitId === removal.unitId && unit.fragments.length > 0))
       throw repairError("The selected question is no longer available.");
     const removedUnitIds = removal ? [...existingRemovals, removal.unitId] : existingRemovals;
-    const { units, pairing, parentTotalMarks } = deriveAnalysis(runId, selected, pages, finalized, removedUnitIds);
+    const { units, pairing, parentTotalMarks, parentMaximumConflicts } = deriveAnalysis(runId, selected, pages, finalized, removedUnitIds);
     /**
      * A **quiet** derivation (a read) does not write at all.
      *
@@ -1935,14 +1934,12 @@ export class SessionAnalysisService {
      */
     if (options?.quiet === true) {
       const active = await Promise.all(units.map(unit => activeScheme(unit, manifest!, session.harness, context)));
-      // Keep the printed evidence intact. With partial coverage it cannot yet establish
-      // a final automatic maximum or a scope/choice blocker. A reviewed manual replacement
-      // remains authoritative after finalization, including a completed run with failures.
-      const visible = active.map(unit => {
-        if (pairing.coverage === "complete" || (finalized && unit.manualScheme)) return unit;
+      // Closed local evidence may resolve its maximum even with unrelated failed pages.
+      // Incomplete units retain explicit unknown/conflict instead of a fallback display.
+      const visible = !finalized && manifest!.status !== "stopped" ? active.map(unit => {
         const { marks: _provisional, ...raw } = unit;
-        return raw;
-      });
+        return { ...raw, driftFlags: raw.driftFlags.filter(f => f !== "mark_mismatch" && f !== "scheme_incomplete") };
+      }) : active;
       return { units: visible, pairing, persisted: false };
     }
 
@@ -1964,6 +1961,7 @@ export class SessionAnalysisService {
         Object.assign(doc, unit);
       }
       target.parentTotalMarks = parentTotalMarks;
+      target.parentMaximumConflicts = parentMaximumConflicts;
       target.pairing = pairing.status;
       target.pairingReasons = [...pairing.reasons];
       target.pairingCoverage = pairing.coverage;
@@ -2091,6 +2089,7 @@ export class SessionAnalysisService {
   /** The manifest as stored, or `null` when the session has never been analysed. */
   async manifest(subjectId: string, sessionId: string): Promise<{
     runId: string | null;
+    schemaSnapshot: ParsedSchema | null;
     status: AnalysisStatus;
     questionSha256: string | null;
     schemeSha256: string | null;
@@ -2101,6 +2100,7 @@ export class SessionAnalysisService {
     if (!manifest) return null;
     return {
       runId: manifest.runId,
+      schemaSnapshot: manifest.schemaSnapshot,
       status: manifest.status,
       questionSha256: manifest.questionSha256,
       schemeSha256: manifest.schemeSha256,
@@ -2183,6 +2183,7 @@ export class SessionAnalysisService {
     stale: boolean;
     staleReasons: readonly string[];
     promptChanged: boolean;
+    schemaContextChanged: boolean;
     pageStates: readonly PageMapState[];
     pageProgressSeq: number;
     activePageKeys: ActivePageKeys;
@@ -2247,6 +2248,8 @@ export class SessionAnalysisService {
       promptChanged = current !== null && [...promptHashes].some(hash => hash !== current);
     }
 
+    const schemaContextChanged = !!manifest?.runId && await this.#schemaChanged(subjectId, manifest.schemaSnapshot);
+
     // Never combine an earlier active-run snapshot with a later released claim: that
     // could expose Continue for a completed run and cause an unconfirmed new analysis.
     // Revisions also detect a full admission/start/finish cycle (idle -> idle) here.
@@ -2273,6 +2276,7 @@ export class SessionAnalysisService {
       stale: staleness.stale,
       staleReasons: staleness.reasons,
       promptChanged,
+      schemaContextChanged,
       failedPages,
       pageStates: staleness.stale ? [] : pageStates,
       pageProgressSeq: progress?.runId === manifest?.runId ? progress?.seq ?? 0 : 0,

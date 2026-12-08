@@ -7,7 +7,7 @@ export type PracticeStatus = 'unpractised' | 'correct' | 'needs-practice';
 export type PracticeAsset = { id: string; pageKey: string; figureId: string | null; box: Box; mimeType: 'image/png' | 'image/jpeg'; bytes: Uint8Array; checksum: string; visualDigest: string };
 export type PracticeRegion = { pageKey: string; box: Box };
 export type PracticeSnapshot = {
-  practiceSubjectKey: string; liveSubjectId: string | null; subjectLabel: string; settings: SubjectSettings; schemaDigest?: string | null;
+  practiceSubjectKey: string; liveSubjectId: string | null; subjectLabel: string; settings: SubjectSettings; schemaDigest: string | null; schemaLanguage: string | null;
   source: AnswerAddress & { questionSha256: string; schemeSha256: string | null; sessionLabel: string; locator: string };
   unit: GradableUnit; stimuli: { pageKey: string; text: string }[]; assets: PracticeAsset[];
   capture: 'automatic' | 'reviewed'; gradingBlock: string | null;

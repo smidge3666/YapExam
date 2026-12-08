@@ -1,4 +1,4 @@
-import type { Box, Criterion, ScoringRule, QuestionScope, ResolvedMarks } from "./analysis.js";
+import type { Box, QuestionScope, ResolvedMarks, StitchedRubric } from "./analysis.js";
 import type { DriftFlag } from "./pairing.js";
 export type GradableUnit = {
   unitId: string;
@@ -6,15 +6,13 @@ export type GradableUnit = {
   questionText: string;
   box: Box | null;
   questionMarks: number | null;
-  questionScope?: QuestionScope & { complete: boolean; conflictingChildren?: string[] };
+  /** Whole-unit printed allocation is established by connected, closed question evidence. */
+  questionClosed?: boolean;
+  questionScope?: QuestionScope & { complete: boolean; conflictingChildren?: string[]; conflictingParentMaxima?: number[] };
   /** Conflicting explicit maxima on automatic scheme fragments; a manual replacement supersedes them. */
   schemeMaximumConflict?: boolean;
   marks?: ResolvedMarks;
-  schemeMaxMarks: number | null;
-  scoringRule: ScoringRule;
-  selectionInstruction: string | null;
-  criteria: Criterion[];
-  markGroups?: import("./analysis.js").MarkGroup[];
+  rubric?: StitchedRubric;
   driftFlags: DriftFlag[];
   runId: string;
   fragments: { pageKey: string; box: Box; partIndex?: number }[];
@@ -32,10 +30,6 @@ export function emptyUnit(unitId: string): GradableUnit {
     questionText: "",
     box: null,
     questionMarks: null,
-    schemeMaxMarks: null,
-    scoringRule: "unknown",
-    selectionInstruction: null,
-    criteria: [],
     driftFlags: [],
     runId: "",
     fragments: [],

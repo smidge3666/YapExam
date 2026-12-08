@@ -133,8 +133,7 @@ export async function checkRecovery({ A, B, loop, witness, open, select, button,
     await progress(1, paper.units.length);
     await select(paper, 0);
     await openFeedback(); await score(1, 2);
-    await poll(`document.querySelector('[data-testid=grade-keywords-hit] li')?.textContent === 'light energy' &&
-      document.querySelector('[data-testid=grade-keywords-missed] li')?.textContent === 'chlorophyll'`, "saved keyword evidence");
+    await poll(`document.querySelector('.grade-items li:nth-child(1)')?.textContent.includes('Correct: light energy') && document.querySelector('.grade-items li:nth-child(2)')?.textContent.includes('Missing: chlorophyll')`, "saved mark-item evidence");
     await noExtra(start + atKill.length, "paused reopen: exact answers, A's score and evidence, and log read with zero calls");
     if (mid) await poll(`document.querySelector(${JSON.stringify(retryRow)})?.innerText.includes('Not marked') &&
       document.querySelector(${JSON.stringify(retryRow)}).innerText.includes('may already have been charged')`, "B unmarked with possible-charge warning");

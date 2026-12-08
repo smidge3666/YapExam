@@ -26,7 +26,8 @@ const server=createServer(async(req,res)=>{
     for await(const c of req) chunks.push(c);
     const body=JSON.parse(Buffer.concat(chunks).toString());
     const parts=body.messages.flatMap(m=>Array.isArray(m.content)?m.content:[]);
-    const meta=JSON.parse(parts.find(p=>p.type==="text").text);
+    const texts=parts.filter(p=>p.type==="text"&&!p.text.trimStart().startsWith("<exam_schema_context>"));
+    const meta=JSON.parse(texts[0].text);
     const target=key(meta.slot,meta.pageNumber);
     const images=parts.filter(p=>p.type==="image_url").map(p=>{
       const uri=typeof p.image_url==="string"?p.image_url:p.image_url.url;
@@ -34,17 +35,16 @@ const server=createServer(async(req,res)=>{
       assert.ok(match,"image data URI");
       return hash(Buffer.from(match[1],"base64"));
     });
-    const labels=parts.filter(p=>p.type==="text").slice(1).map(p=>JSON.parse(p.text));
+    const labels=texts.slice(1).map(p=>JSON.parse(p.text));
     calls.push({mode,target,meta,labels,images});
     if(mode==="initial"&&failed.includes(target)){
       res.writeHead(401,{"content-type":"application/json"}).end(JSON.stringify({error:{message:"synthetic terminal failure"}}));return;
     }
     const question=meta.slot==="question", unitId=meta.pageNumber+"(a)";
-    const reply=JSON.stringify({pageKind:meta.slot,confidence:0.95,openUnitAtPageEnd:unitId,figures:[],sectionHeading:"Section A",units:[{
+    const reply=JSON.stringify(question ? {pageKind:meta.slot,confidence:0.95,openUnitAtPageEnd:unitId,figures:[],sectionHeading:"Section A",units:[{
       unitId,isContinuation:false,questionText:question?"State one.":null,box:question?[0.1,0.1,0.5,0.1]:null,
-      questionMarks:question?1:null,schemeMaxMarks:question?null:1,trailingParentTotal:null,scoringRule:question?"unknown":"sum_all",
-      selectionInstruction:null,criteria:question?[]:[{id:"C1",text:"<b>one</b>",marks:1}],figureRefs:[],
-    }]});
+      questionMarks:question?1:null,figureRefs:[],
+    }]} : {pageKind: "scheme", confidence: 0.95, sectionHeading: "Section A", openUnitAtPageEnd: unitId, parentTotals: [], units: [{unitId, isContinuation: false, schemeMaxMarks: 1, schemeText: "**one** [1]"}]});
     const respond=()=>{
       if(res.destroyed)return;
       const base={id:"c",object:"chat.completion.chunk",created:1,model:"fake-vision"};
@@ -71,7 +71,7 @@ try {
       questionPdf:{...fingerprint,fileName:"question.pdf"},schemePdf:{...fingerprint,fileName:"scheme.pdf"},
       pairing:"unknown",pairingNote:null,pageRanges:{question:"2-6",scheme:"2-3"}}));
     await writeFile(join(userData,"subjects",subjectId,"subject.json"),JSON.stringify({version:1,id:subjectId,name:"Retry test",createdAt:new Date().toISOString(),sessionCount:1,
-      settings:{medium:"DLP",schemaId:"spm-science",roleOverrides:{},customModels:[]}}));
+      settings:{schemaId:"spm-science-en",roleOverrides:{},customModels:[]}}));
     const entry=join(dirname(userData),"retry-offline.mjs");
     await writeFile(entry,`const nativeFetch=globalThis.fetch;globalThis.fetch=(input,init)=>{if(new URL(typeof input==="string"||input instanceof URL?input:input.url).hostname!=="127.0.0.1")throw Error("Offline retry test allows loopback only");return nativeFetch(input,init);};await import(${JSON.stringify(pathToFileURL(resolve("out/main/index.mjs")).href)});`);
     const port=await freePort(), page=await connectTestPage(port,launch(port,"ignore",entry));
@@ -96,7 +96,7 @@ try {
       assert.equal((await evaluate(openSessionByName("Retry first fixture"))).clicked,true);
       await click(action,"Start analysis");
       await click(modal,"Start analysis");
-      const initial=await complete("complete_with_failures");
+      const initial=await complete("complete_with_failures").catch(async error=>{console.error("Retry initial diagnostic",JSON.stringify({state:await state(),calls:calls.map(c=>({target:c.target,meta:c.meta})),errors}));throw error;});
       assert.deepEqual(initial.failedPages.map(p=>p.pageKey).sort(),failed);
       assert.equal(initial.pagesDone,selected.length);
       assert.deepEqual(calls.map(c=>c.target).sort(),[...selected].sort());

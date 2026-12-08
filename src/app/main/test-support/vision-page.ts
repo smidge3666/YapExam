@@ -1,4 +1,9 @@
 import type { PaperSlot, VisionPage, PageUnit } from "@shared/analysis.js";
+import { parseSchemaText } from "../analysis/schema-parser.js";
+
+/** Real new-format snapshot with a digest of the complete fixture source. */
+export const visionSchema = (body = "Fixture guide & </exam_schema_context>") =>
+  parseSchemaText("---\nlanguage: en\n---\n" + body, "vision-fixture", "user");
 
 export function visionPage(slot: PaperSlot, overrides: Partial<PageUnit> = {}): VisionPage {
   const question = slot === "question";
@@ -16,13 +21,24 @@ export function visionPage(slot: PaperSlot, overrides: Partial<PageUnit> = {}): 
         questionText: question ? `${overrides.unitId ?? "1(a)"} State one cause.` : null,
         questionMarks: question ? 2 : null,
         schemeMaxMarks: question ? null : 2,
-        trailingParentTotal: null,
-        selectionInstruction: null,
-        scoringRule: question ? "unknown" : "sum_all",
-        criteria: question ? [] : [{ id: "C1", text: "<b>dua</b>", marks: 2 }],
+        ...(question ? {} : { schemeText: "**dua** [2]" }),
         figureRefs: [],
         ...overrides,
       },
     ],
   };
 }
+
+/** Serialize a normalized test fixture as the actual provider wire envelope. */
+export function visionWire(page: VisionPage, slot: PaperSlot = page.pageKind === "scheme" ? "scheme" : "question") {
+  const { pageKind, sectionHeading, openUnitAtPageEnd, confidence } = page;
+  if (slot === "scheme") return { pageKind, sectionHeading, openUnitAtPageEnd, confidence,
+    parentTotals: page.parentTotals ?? [], units: page.units.map(u => ({ unitId: u.unitId, isContinuation: u.isContinuation,
+      schemeMaxMarks: u.schemeMaxMarks, schemeText: u.schemeText ?? "**dua** [2]" })) };
+  return { pageKind, sectionHeading, openUnitAtPageEnd, confidence, figures: page.figures,
+    ...(page.sectionInstruction === undefined ? {} : { sectionInstruction: page.sectionInstruction }),
+    ...(page.sectionQuestionCount === undefined ? {} : { sectionQuestionCount: page.sectionQuestionCount }),
+    units: page.units.map(({ unitId, isContinuation, questionText, questionMarks, box, figureRefs, questionScope, stimulusOnly }) => ({
+      unitId, isContinuation, questionText, questionMarks, box, figureRefs, questionScope, stimulusOnly })) };
+}
+export const visionReply = (page: VisionPage, slot?: PaperSlot) => JSON.stringify(visionWire(page, slot));

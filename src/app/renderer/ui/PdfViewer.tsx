@@ -184,8 +184,8 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     const index = boxesByPage(units, { runId, hidden }, { rows: gradeRows ?? [], labels: strings["overlay.mark"] });
     for (const page of pages) {
       const boxes = index.get(page.pageNumber) ?? [];
-      const viewBoxes: ViewOverlayBox[] = boxes.map((box, indexInPage) => ({
-        id: `${box.unitId}@${page.pageNumber}:${indexInPage}`,
+      const viewBoxes: ViewOverlayBox[] = boxes.map(box => ({
+        id: box.id,
         unitId: box.unitId,
         box: box.box,
         label: box.marks ? `${strings["overlay.questionBoxNoMarks"](box.unitId)}, ${allocationLine(box.marks, currentAppLanguage())}`
@@ -194,6 +194,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
         warning: overlayDriftTooltip(box, strings),
         mark: box.mark,
         gradeRevision: box.mark && (box.mark.kind !== "review" || reviewCode(undefined, rows.get(box.unitId))) ? rows.get(box.unitId)?.revision : undefined,
+        gradeIdentity: box.mark ? JSON.stringify([box.mark.kind, rows.get(box.unitId)]) : undefined,
         feedbackLabel: box.mark ? GRADING_STRINGS[currentAppLanguage()].feedback(box.unitId, box.mark.label) : undefined,
         savedRevision: currentSaved?.address.unitId === box.unitId ? currentSaved.revision : undefined,
         savedLabel: currentSaved?.address.unitId === box.unitId ? `${voice.unit(box.unitId)}: ${voice.saved}` : undefined,

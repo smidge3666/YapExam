@@ -11,7 +11,6 @@ import { pageDocKey } from "../analysis/run-manifest.js";
 import { deriveAnalysis } from "../analysis/pairing.js";
 import { activeScheme, isFinalAnalysis } from "../analysis/manual-scheme.js";
 import { orderedFigureIds } from "../analysis/figure-links.js";
-import { retagPage } from "../analysis/retag.js";
 import { AnalyzePageTask } from "../analysis/page-task.js";
 import { AnswerDoc, answerKey } from "../voice/answer-docs.js";
 import { FormatterTask } from "../voice/formatter-task.js";
@@ -21,26 +20,37 @@ import { assertGradeReview, GradeFault, type GradeCode, type Grader, type Prepar
 const { defineDocFamily, defineTask } = await loadDefinitionHelpers();
 export type GradeIdentity = { runId: string; unitId: string; answerRevision: number; gradingInputDigest: string };
 export type GradeAttempt = GradeIdentity & { epoch: string; attemptId: string };
-type AttemptState = GradeAttemptState;
-type GradeCell = GradeIdentity & { attempt: GradeAttempt | null; state: AttemptState; code: GradeCode | null; grade: StoredGrade | null };
+type AttemptState = GradeAttemptState | "ungraded";
+type GradeCell = GradeIdentity & { attempt: GradeAttempt | null; state: AttemptState; code: GradeCode | null; grade: StoredGrade | null; clearGeneration?: number; reviewReason?: string | null };
 export const gradeKey = (i: GradeIdentity) => JSON.stringify([i.runId, i.unitId, i.answerRevision, i.gradingInputDigest]);
 const identity = (a: GradeIdentity): GradeIdentity => ({ runId: a.runId, unitId: a.unitId, answerRevision: a.answerRevision, gradingInputDigest: a.gradingInputDigest });
 export const GradeDoc = defineDocFamily<GradeCell, GradeIdentity>({
-  kind: "spm.grading.grade", version: 1, scope: "session", family: true,
+  kind: "spm.grading.grade", version: 2, scope: "session", family: true,
   initial: seed => ({ ...seed, attempt: null, state: "admitted", code: null, grade: null }), checkpointWhen: () => true,
 });
+type ClearAddress = Pick<GradeIdentity, "runId" | "unitId" | "answerRevision">;
+const clearKey = (i: ClearAddress) => JSON.stringify([i.runId, i.unitId, i.answerRevision]);
+// Legacy grade cells have generation zero. A clear advances the generation for
+// the entire answer revision, so restoring an older input digest cannot revive it.
+const GradeClearDoc = defineDocFamily<{ generation: number; lastCommittedAt: number }, ClearAddress>({
+  kind: "spm.grading.clear", version: 1, scope: "session", family: true,
+  initial: () => ({ generation: 0, lastCommittedAt: 0 }), checkpointWhen: () => true,
+});
+const visibleGrade = (cell: GradeCell | null | undefined, generation: number) =>
+  cell?.state === "committed" && (cell.clearGeneration ?? 0) === generation ? cell.grade : null;
 type GradeResult = { status: "committed" | "failed" | "uncertain"; code: GradeCode | null };
 const sameAttempt = (cell: GradeCell, a: GradeAttempt) => cell.attempt?.attemptId === a.attemptId && cell.attempt.epoch === a.epoch;
 const failure = (error: unknown): GradeCode => error instanceof GradeFault ? error.code : E.GRADE_RESPONSE;
 function requireGrade(ok: unknown, code: GradeCode = E.GRADE_STALE): asserts ok {
   if (!ok) throw new GradeFault(code);
 }
-async function settleFailure(tx: Tx, input: GradeAttempt, code: GradeCode): Promise<GradeResult> {
+async function settleFailure(tx: Tx, input: GradeAttempt, code: GradeCode, reviewReason?: string): Promise<GradeResult> {
   const cell = await tx.doc(GradeDoc, gradeKey(input), identity(input));
   if (!sameAttempt(cell, input) || cell.grade) return { status: "failed", code: E.GRADE_STALE };
   const uncertain = cell.state === "dispatched" && (code === E.GRADE_INTERRUPTED || code === E.GRADE_TIMEOUT || code === E.GRADE_RESPONSE);
   cell.state = uncertain ? "uncertain" : code === E.GRADE_INTERRUPTED && cell.state === "admitted" ? "admitted" : "failed";
   cell.code = code;
+  cell.reviewReason = code === E.GRADE_REVIEW ? reviewReason ?? null : null;
   return { status: uncertain ? "uncertain" : "failed", code };
 }
 type Candidate = { identity: GradeIdentity; plan: PreparedGrading; links: DiagramLink[]; pageKeys: string[] };
@@ -53,12 +63,13 @@ type Live = {
 };
 export function createGraderTask(live?: (input: GradeAttempt) => Live | undefined) {
   return defineTask<GradeAttempt, { phase: "grade" }, GradeResult>({
-    name: "spm.grading.grade", version: 1, initial: () => ({ phase: "grade" }),
+    name: "spm.grading.grade", version: 2, initial: () => ({ phase: "grade" }),
     phases: {
       grade: async ({ input }, runtime, context) => {
         const active = live?.(input);
         let result: StoredGrade | undefined;
         let code: GradeCode = E.GRADE_INTERRUPTED;
+        let reviewReason: string | undefined;
         if (active && !runtime.signal.aborted) {
           const signal = AbortSignal.any([runtime.signal, active.controller.signal]);
           try {
@@ -77,7 +88,10 @@ export function createGraderTask(live?: (input: GradeAttempt) => Live | undefine
             });
             signal.throwIfAborted();
             result = { ...grade, committedAt: Date.now() };
-          } catch (error) { code = signal.aborted ? E.GRADE_INTERRUPTED : failure(error); }
+          } catch (error) {
+            code = signal.aborted ? E.GRADE_INTERRUPTED : failure(error);
+            if (code === E.GRADE_REVIEW && error instanceof GradeFault) reviewReason = error.reviewReason;
+          }
         }
         if (runtime.signal.aborted) return;
         await runtime.commit(async tx => {
@@ -87,13 +101,20 @@ export function createGraderTask(live?: (input: GradeAttempt) => Live | undefine
               const cell = await tx.doc(GradeDoc, gradeKey(input), identity(input));
               requireGrade(sameAttempt(cell, input) && cell.state === "dispatched" && !cell.grade && !active.controller.signal.aborted);
               requireGrade(result.gradingInputDigest === input.gradingInputDigest);
-              cell.grade = { ...result, committedAt: Date.now() };
+              const marker = await tx.doc(GradeClearDoc, clearKey(input), input);
+              requireGrade((cell.clearGeneration ?? 0) === marker.generation);
+              // Keep the IPC's commit-time guard distinct even for an immediate
+              // regrade or a wall clock that has moved backward.
+              const committedAt = Math.max(Date.now(), marker.lastCommittedAt + 1);
+              marker.lastCommittedAt = committedAt;
+              cell.grade = { ...result, committedAt };
               cell.state = "committed";
               cell.code = null;
+              cell.reviewReason = null;
               return { status: "terminal", outcome: { status: "completed", result: { status: "committed", code: null } } };
             } catch (error) { code = failure(error); }
           }
-          return { status: "terminal", outcome: { status: "completed", result: await settleFailure(tx, input, code) } };
+          return { status: "terminal", outcome: { status: "completed", result: await settleFailure(tx, input, code, reviewReason) } };
         }, context);
       },
     },
@@ -106,7 +127,7 @@ export function createGraderTask(live?: (input: GradeAttempt) => Live | undefine
 export const GraderTask = createGraderTask();
 export type GradeHost = { grader: Grader; schemaId(subjectId: string): Promise<string | null> };
 type Job = { runId: string; retryUnitId?: string; expectedAnswerRevision?: number; controller: AbortController; stopped: boolean; done: Promise<GradingState> };
-type Paper = { manifest: ManifestDoc; pages: PageAnalysis[]; units: GradableUnit[]; schemaId: string; loaded: Awaited<ReturnType<Grader["load"]>> };
+type Paper = { manifest: ManifestDoc; pages: PageAnalysis[]; units: GradableUnit[]; schemaId: string | null; loaded: Awaited<ReturnType<Grader["load"]>> | null; schemaCurrent: boolean };
 
 /** A stopped slot is closed for a family only when its entire selection is
  * committed, or a later independently printed root closes it in a contiguous
@@ -197,6 +218,7 @@ export function linksFor(unit: GradableUnit, pages: readonly PageAnalysis[]): Di
 export class GradeService {
   readonly #epoch = randomUUID();
   #job?: Job;
+  #clearing?: Promise<GradingState>;
   #active?: { input: GradeAttempt; live: Live };
   #closing = false;
   #unsafe = false;
@@ -206,13 +228,14 @@ export class GradeService {
     available(): boolean; canStart(): boolean; stale(): Promise<boolean>; sourcesCurrent(manifest: ManifestDoc): Promise<boolean>; resolve(runId: string, links: DiagramLink[], signal: AbortSignal): Promise<LinkedDiagram[]>;
     notify(code: GradeCode, uncertain: boolean, unitId?: string): void;
   }) {}
-  get busy() { return !!this.#job; }
+  get busy() { return !!this.#job || !!this.#clearing; }
   get #h() { return this.deps.harness; }
   latchDeparture() { this.#closing = true; if (this.#job) this.#job.stopped = true; }
   cancel() { this.latchDeparture(); this.#job?.controller.abort(); }
   stop(runId: string) { if (this.#job?.runId === runId) this.#job.stopped = true; }
   async drain() {
     await this.#job?.done.catch(() => {});
+    await this.#clearing?.catch(() => {});
     await Promise.allSettled([...this.#reads]);
     requireGrade(!this.#unsafe, E.GRADE_INTERRUPTED);
   }
@@ -226,7 +249,7 @@ export class GradeService {
     this.deps.notify(code, uncertain, unitId);
   }
   #check() { requireGrade(!this.#closing && !this.#unsafe && this.deps.available()); }
-  async #paper(runId: string, tx?: Tx, knownKeys?: string[]): Promise<Paper> {
+  async #paper(runId: string, tx?: Tx, knownKeys?: string[], allowSchemaMismatch = false): Promise<Paper> {
     this.#check();
     const manifest = tx ? await tx.doc(AnalysisManifestDoc) : await this.#h.snapshot(AnalysisManifestDoc, ctx);
     requireGrade(manifest?.runId === runId && (isFinalAnalysis(manifest) || manifest.status === "stopped"));
@@ -234,20 +257,27 @@ export class GradeService {
       const inspection = await this.#h.inspect(ctx);
       requireGrade(!inspection.tasks.some(t => t.record.kind === AnalyzePageTask.definition.name || t.record.kind === FormatterTask.definition.name), E.GRADE_BUSY);
     }
-    const schemaId = await this.deps.host.schemaId(this.deps.ids.subjectId);
-    requireGrade(schemaId, E.GRADE_SCHEMA);
-    const loaded = await this.deps.host.grader.load(schemaId);
+    const currentId = await this.deps.host.schemaId(this.deps.ids.subjectId);
+    const current = currentId ? await this.deps.host.grader.load(currentId).catch(() => null) : null;
+    const pinned = manifest.schemaSnapshot;
+    const schemaCurrent = !!current && !!pinned && currentId === pinned.schemaId && current.schemaDigest === pinned.digest;
+    requireGrade(allowSchemaMismatch || schemaCurrent, E.GRADE_SCHEMA);
+    // A stale schema cannot authorize work; the pinned snapshot can still identify
+    // a previously committed grade for read-only display.
+    const schemaId = pinned?.schemaId ?? null;
+    const loaded = pinned ? { schema: pinned, schemaDigest: pinned.digest } : null;
     const pages: PageAnalysis[] = [];
     for (const key of manifest.pageKeys) {
       if (tx && !knownKeys?.includes(key)) continue;
       const page = tx ? await tx.doc(PageAnalysisDoc, pageDocKey(runId, key), key) : await this.#h.snapshot(PageAnalysisDoc, pageDocKey(runId, key), ctx);
-      if (page?.status === "committed" && page.runId === runId) pages.push(retagPage(JSON.parse(JSON.stringify(page)) as PageAnalysis, loaded.schema));
+      if (page?.status === "committed" && page.runId === runId) pages.push(JSON.parse(JSON.stringify(page)) as PageAnalysis);
     }
     const selected = { question: manifest.pageKeys.filter(k => k.startsWith("q:")), scheme: manifest.pageKeys.filter(k => k.startsWith("s:")) };
     const units = await Promise.all(deriveAnalysis(runId, selected, pages, true, manifest.removedUnitIds).units.filter(u => u.fragments.length > 0).map(u => activeScheme(u, manifest, this.#h, ctx, tx)));
-    return { manifest: JSON.parse(JSON.stringify(manifest)) as ManifestDoc, pages, units, schemaId, loaded };
+    return { manifest: JSON.parse(JSON.stringify(manifest)) as ManifestDoc, pages, units, schemaId, loaded, schemaCurrent };
   }
   #inputs(paper: Paper, unit: GradableUnit, answer: StoredAnswer) {
+    requireGrade(paper.schemaId && paper.loaded, E.GRADE_SCHEMA);
     assertGradeReview(unit);
     const links = linksFor(unit, paper.pages);
     const sourceDigest = hash({ question: paper.manifest.questionSha256, scheme: paper.manifest.schemeSha256,
@@ -275,34 +305,31 @@ export class GradeService {
   }
   async #rows(runId: string): Promise<GradeRow[]> {
     requireGrade(!await this.deps.stale());
-    const paper = await this.#paper(runId);
+    const paper = await this.#paper(runId, undefined, undefined, true);
     const rows: GradeRow[] = [];
     for (const unit of paper.units) {
       const answer = (await this.#h.snapshot(AnswerDoc, answerKey(unit), ctx))?.current;
       if (!answer) continue;
+      const generation = (await this.#h.snapshot(GradeClearDoc, clearKey({ runId, unitId: unit.unitId, answerRevision: answer.revision }), ctx))?.generation ?? 0;
       try {
         const candidate = await this.#candidate(paper, unit, answer);
         const cell = await this.#h.snapshot(GradeDoc, gradeKey(candidate.identity), ctx);
-        let state: GradeRow["state"] = cell?.state ?? "ungraded";
+        const grade = visibleGrade(cell, generation);
+        let state: GradeRow["state"] = cell?.state === "committed" && !grade ? "ungraded" : cell?.state ?? "ungraded";
         if (cell?.attempt?.epoch !== this.#epoch || cell?.attempt?.attemptId !== this.#active?.input.attemptId) {
           if (state === "dispatched") state = "uncertain";
           else if (state === "admitted") state = "ungraded";
         }
-        rows.push({ unitId: unit.unitId, revision: answer.revision, state, grade: cell?.grade ?? null,
-          code: state === "uncertain" ? cell?.code ?? E.GRADE_INTERRUPTED : cell?.code ?? null });
+        if (!paper.schemaCurrent && !grade) {
+          rows.push({ unitId: unit.unitId, revision: answer.revision, state: "ungraded", grade: null, code: E.GRADE_SCHEMA });
+        } else {
+          rows.push({ unitId: unit.unitId, revision: answer.revision, state, grade,
+            code: state === "uncertain" ? cell?.code ?? E.GRADE_INTERRUPTED : cell?.code ?? null,
+            ...(cell?.code === E.GRADE_REVIEW && cell.reviewReason ? { reviewReason: cell.reviewReason } : {}) });
+        }
       } catch (error) {
         const code = failure(error);
-        // New admission checks must not hide a grade saved against identical legacy inputs.
-        if (code === E.GRADE_COVERAGE && !unit.markGroups?.length) {
-          const digest = await this.deps.host.grader.historicalDigest(...this.#inputs(paper, unit, answer)).catch(() => null);
-          const cell = digest && await this.#h.snapshot(GradeDoc, gradeKey({ runId, unitId: unit.unitId,
-            answerRevision: answer.revision, gradingInputDigest: digest }), ctx);
-          if (cell && cell.grade) {
-            rows.push({ unitId: unit.unitId, revision: answer.revision, state: "committed", grade: cell.grade, code: null });
-            continue;
-          }
-        }
-        rows.push({ unitId: unit.unitId, revision: answer.revision, state: "ungraded", grade: null, code });
+        rows.push({ unitId: unit.unitId, revision: answer.revision, state: "ungraded", grade: null, code: paper.schemaCurrent ? code : E.GRADE_SCHEMA });
       }
     }
     return rows;
@@ -313,12 +340,55 @@ export class GradeService {
     this.#reads.add(work);
     return work.finally(() => this.#reads.delete(work));
   }
+  clear(runId: string, unitId: string, expectedAnswerRevision: number, expectedGradingInputDigest: string, expectedCommittedAt: number): Promise<GradingState> {
+    this.#check();
+    requireGrade(typeof unitId === "string" && !!unitId && Number.isSafeInteger(expectedAnswerRevision) && expectedAnswerRevision > 0 &&
+      typeof expectedGradingInputDigest === "string" && /^[a-f0-9]{64}$/.test(expectedGradingInputDigest) &&
+      Number.isSafeInteger(expectedCommittedAt) && expectedCommittedAt > 0);
+    requireGrade(!this.busy && this.deps.canStart(), E.GRADE_BUSY);
+    const work = this.#clear(runId, unitId, expectedAnswerRevision, expectedGradingInputDigest, expectedCommittedAt)
+      .finally(() => { this.#clearing = undefined; });
+    this.#clearing = work;
+    return work;
+  }
+  async #clear(runId: string, unitId: string, expectedAnswerRevision: number, expectedGradingInputDigest: string, expectedCommittedAt: number): Promise<GradingState> {
+    requireGrade(!await this.deps.stale());
+    const inspection = await this.#h.inspect(ctx);
+    requireGrade(!inspection.tasks.some(t => t.record.kind === AnalyzePageTask.definition.name || t.record.kind === FormatterTask.definition.name), E.GRADE_BUSY);
+    const initial = await this.#paper(runId, undefined, undefined, true);
+    await this.#h.commit(async tx => {
+      const paper = await this.#paper(runId, tx, initial.pages.map(p => p.pageKey), true);
+      const unit = paper.units.find(u => u.unitId === unitId);
+      requireGrade(unit && await this.deps.sourcesCurrent(paper.manifest));
+      const answer = (await tx.doc(AnswerDoc, answerKey(unit), { runId, unitId })).current;
+      requireGrade(answer?.revision === expectedAnswerRevision);
+      const savedAnswer = JSON.parse(JSON.stringify(answer)) as StoredAnswer;
+      const current = (await this.#candidate(paper, unit, savedAnswer)).identity;
+      requireGrade(current && current.gradingInputDigest === expectedGradingInputDigest);
+      const cell = await tx.doc(GradeDoc, gradeKey(current), current);
+      const marker = await tx.doc(GradeClearDoc, clearKey(current), current);
+      const grade = visibleGrade(cell, marker.generation);
+      requireGrade(grade?.gradingInputDigest === expectedGradingInputDigest &&
+        grade.committedAt === expectedCommittedAt && !this.#closing && this.deps.available());
+      marker.lastCommittedAt = Math.max(marker.lastCommittedAt, grade.committedAt);
+      marker.generation += 1;
+      cell.grade = null;
+      cell.attempt = null;
+      cell.code = null;
+      cell.reviewReason = null;
+      cell.state = "ungraded";
+      cell.clearGeneration = marker.generation;
+    }, ctx);
+    if (this.#closing) return { running: false, rows: [] };
+    return { running: false, rows: await this.#rows(runId) };
+  }
   startUnit(runId: string, unitId: string, expectedAnswerRevision: number): Promise<GradingState> {
     requireGrade(typeof unitId === "string" && !!unitId && Number.isSafeInteger(expectedAnswerRevision) && expectedAnswerRevision > 0);
     return this.start(runId, unitId, expectedAnswerRevision);
   }
   start(runId: string, retryUnitId?: string, expectedAnswerRevision?: number): Promise<GradingState> {
     this.#check();
+    requireGrade(!this.#clearing, E.GRADE_BUSY);
     if (this.#job) {
       requireGrade(this.#job.runId === runId && this.#job.retryUnitId === retryUnitId && this.#job.expectedAnswerRevision === expectedAnswerRevision, E.GRADE_BUSY);
       return this.#job.done;
@@ -366,12 +436,24 @@ export class GradeService {
           await live.verify(tx);
           if (job.stopped || signal.aborted) return null;
           const cell = await tx.doc(GradeDoc, gradeKey(i), i);
-          if (cell.grade) return null;
+          const marker = await tx.doc(GradeClearDoc, clearKey(i), i);
+          if (visibleGrade(cell, marker.generation)) return null;
+          if (cell.state === "committed" && cell.grade) {
+            // Explicit Resume may replace a formerly committed, masked grade.
+            marker.lastCommittedAt = Math.max(marker.lastCommittedAt, cell.grade.committedAt);
+            cell.grade = null;
+            cell.attempt = null;
+            cell.state = "ungraded";
+            cell.code = null;
+            cell.reviewReason = null;
+          }
           const uncertain = cell.state === "dispatched" || cell.state === "uncertain";
           if ((!retryUnitId || job.expectedAnswerRevision !== undefined) && (uncertain || cell.state === "failed")) return { blocked: true as const, uncertain, code: cell.code ?? E.GRADE_INTERRUPTED };
           cell.attempt = input;
+          cell.clearGeneration = marker.generation;
           cell.state = "admitted";
           cell.code = null;
+          cell.reviewReason = null;
           const taskId = await tx.createTask(GraderTask, input, { conversationId: this.deps.conversationId, ownership: { kind: "conversation" }, abandonOnRestart: true });
           return { blocked: false as const, taskId };
         }, ctx);
@@ -387,11 +469,9 @@ export class GradeService {
         const cell = await this.#h.snapshot(GradeDoc, gradeKey(i), ctx);
         const grade = cell?.grade;
         if (outcome.status === "completed" && outcome.result.status === "committed" && grade) {
-          const keywords = grade.criteria.flatMap(c => c.keywords);
           live.report("settle", { status: "committed", ms: Date.now() - admittedAt,
             model: grade.route.model, thinking: grade.route.thinking, confidence: grade.confidence,
-            markCount: grade.criteria.length, anchorCount: keywords.length,
-            hitCount: keywords.filter(k => k.span !== null).length, missCount: keywords.filter(k => k.span === null).length });
+            markCount: grade.items.length });
         } else {
           const uncertain = cell?.state === "uncertain" || cell?.state === "dispatched";
           const code = cell?.code ?? E.GRADE_INTERRUPTED;

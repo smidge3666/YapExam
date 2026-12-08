@@ -19,6 +19,7 @@ const bytes = await readFile(source);
 const digest = (buffer) => createHash("sha256").update(buffer).digest("hex");
 const initialDigest = digest(bytes);
 const profile = await mkdtemp(join(tmpdir(), "spm-gate5-remove-"));
+await writeFile(join(profile, "workspace-version"), "3\n", { flag: "wx", mode: 0o600 });
 const subjectId = "a".repeat(32);
 const sessionId = "b".repeat(32);
 const subject = join(profile, "subjects", subjectId);
@@ -54,7 +55,7 @@ try {
   const createdAt = new Date().toISOString();
   await writeFile(join(subject, "subject.json"), JSON.stringify({
     version: 1, id: subjectId, name: "Gate 5 local fixture", createdAt,
-    settings: { medium: "BM", schemaId: null, customModels: [], roleOverrides: {} }, sessionCount: 1,
+    settings: { schemaId: null, customModels: [], roleOverrides: {} }, sessionCount: 1,
   }));
   await writeFile(join(session, "session.json"), JSON.stringify({
     version: 1, id: sessionId, subjectId, name: "Gate 5 local session", createdAt, ...metadata,

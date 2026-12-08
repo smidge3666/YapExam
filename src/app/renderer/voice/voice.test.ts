@@ -198,7 +198,7 @@ describe("hold and departure", () => {
 });
 
 it("keeps one answer address for duplicate continuation boxes and excludes scheme or stale fragments", () => {
-  const unit = { runId: address.runId, unitId: address.unitId, questionMarks: null, schemeMaxMarks: null, sectionTag: "example", driftFlags: [],
+  const unit = { runId: address.runId, unitId: address.unitId, questionMarks: null, sectionTag: "example", driftFlags: [],
     fragments: ["q:01", "q:02", "s:01"].map(pageKey => ({ pageKey, box: [0, 0, 0.4, 0.4] })) } as unknown as Parameters<typeof boxesByPage>[0][number];
   const boxes = boxesByPage([unit], { hidden: null, runId: address.runId });
   expect([...boxes.keys()]).toEqual([1, 2]);
@@ -227,10 +227,10 @@ it("supports Alt alone or in a combo and ignores composition and AltGraph", () =
 });
 
 it("uses spoken-only warning states and a scoped override which resets on edit, retake or policy change", () => {
-  const assessment = (status: Assessment["status"]) => ({ status, medium: "BM", policyDigest: "v1", basis: "spoken_final", totalWords: 5,
-    taggedWords: 5, exemptWords: 0, foreignWords: 4, proceeded: false } as const);
+  const assessment = (status: Assessment["status"]) => ({ status, language: "ms", policyDigest: "v1", basis: "spoken_final", totalWords: 5,
+    taggedWords: 5, foreignWords: 4, proceeded: false } as const);
   const draft = (status: Assessment["status"]) => ({ address: draftAddress, text: "manual review", formatId: null, proceeded: false, policyChanged: false,
-    review: { text: "manual review", value: { draftId: draftAddress.draftId, assessment: assessment(status), policyDigest: "v1", lengthHint: null, reviewId: "review" } } });
+    review: { text: "manual review", value: { draftId: draftAddress.draftId, assessment: assessment(status), policyDigest: "v1", formatId: null, reviewId: "review" } } });
   expect(["match", "minor_mix", "wrong", "unassessed"].map(value => warningTone(value as Assessment["status"])))
     .toEqual([null, "orange", "red", "neutral"]);
   expect(canSendDraft(draft("minor_mix"))).toBe(true);
@@ -243,7 +243,8 @@ it("uses spoken-only warning states and a scoped override which resets on edit, 
   }
   for (const t of Object.values(VOICE_STRINGS)) {
     expect(Object.keys(t)).toEqual(Object.keys(VOICE_STRINGS.en));
-    expect(t.length(8, 6)).toMatch(/8.*6/);
+    expect(t.normalizeNeedsSchema).toBeTruthy();
+    expect(t).not.toHaveProperty("length");
     for (const code of Object.values(E).filter(code => /^E_(VOICE|ANSWER)_/.test(code))) expect(t.faults).toHaveProperty(code);
   }
   expect(VOICE_STRINGS.ms.hold).not.toBe(VOICE_STRINGS.en.hold);

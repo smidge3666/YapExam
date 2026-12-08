@@ -32,10 +32,6 @@ export const DEEPGRAM_PROFILES = ["nova-3-multilingual"] as const;
 export type DeepgramProfile = typeof DEEPGRAM_PROFILES[number];
 export type DeepgramStatus = {configured:boolean; storageAvailable:boolean; weakStorage:boolean; sttProfile:DeepgramProfile|null};
 
-/** Subject answer medium (spec §7). */
-export const MEDIUMS = ["BM", "DLP"] as const;
-export type Medium = (typeof MEDIUMS)[number];
-
 /**
  * Thinking levels, mirroring pi-ai's `ModelThinkingLevel` exactly.
  *
@@ -289,7 +285,6 @@ export interface ProviderTestResult {
 
 /** Subject-level settings (spec §7). */
 export interface SubjectSettings {
-  readonly medium: Medium;
   /** File stem of the selected schema, or null when none is selected. */
   readonly schemaId: string | null;
   /** Subject-local model IDs added through the Models settings page. */
@@ -441,8 +436,10 @@ export interface SchemaRef {
   /** File stem, e.g. `spm-science`. Validated as a file stem; stable key for `SubjectSettings.schemaId`. */
   readonly id: string;
   readonly fileName: string;
-  /** The frontmatter `display_name` when it has one, else a title-cased stem. */
-  readonly displayName: string;
+  /** Canonical answer language, or null when the selected file is invalid. */
+  readonly language: string | null;
+  /** SHA-256 of the exact resolved source, or null for an invalid file. */
+  readonly digest: string | null;
   readonly source: "bundled" | "user";
 }
 

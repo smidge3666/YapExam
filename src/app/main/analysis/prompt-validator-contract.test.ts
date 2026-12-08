@@ -1,12 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { visionPage } from "../test-support/vision-page.js";
-import { parseVisionPage, zeroAnchors } from "./page-validation.js";
-import { deriveAnalysis } from "./pairing.js";
-import { initialPage } from "./page-task.js";
-import { rubricIssue } from "./rubric-capacity.js";
-import { emptyUnit } from "@shared/gradable-unit.js";
-import type { MarkGroup, PageUnit } from "@shared/analysis.js";
+import { visionPage, visionReply } from "../test-support/vision-page.js";
+import { parseVisionPage } from "./page-validation.js";
 
 const prompt = readFileSync(new URL("../../../../resources/agents/vision.md", import.meta.url), "utf8");
 const figureTag = '<figure id="fig_1"/>';
@@ -24,15 +19,38 @@ function sharedPage() {
   return page;
 }
 
-const validate = (page: ReturnType<typeof sharedPage>) => parseVisionPage(JSON.stringify(page), "question");
+const validate = (page: ReturnType<typeof sharedPage>) => parseVisionPage(visionReply(page), "question");
 const placeholderError = { ok: false, code: "malformed_output", checkName: "question figure placeholders" };
 
 describe("benchmark extraction contracts", () => {
+  it("normalizes an explicit false stimulus flag but rejects a true flag on an answerable or marked unit", () => {
+    const page = visionPage("question", { unitId: "4(b)" });
+    const wire = JSON.parse(visionReply(page));
+    wire.units[0].stimulusOnly = false;
+    const result = parseVisionPage(JSON.stringify(wire), "question");
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.value.units[0]).not.toHaveProperty("stimulusOnly");
+    wire.units[0].stimulusOnly = true;
+    expect(parseVisionPage(JSON.stringify(wire), "question")).toMatchObject({ ok: false, checkName: "unit.stimulusOnly" });
+    const root = visionPage("question", { unitId: "4", questionMarks: null, stimulusOnly: true });
+    expect(parseVisionPage(visionReply(root), "question")).toMatchObject({ ok: true, value: { units: [{ stimulusOnly: true }] } });
+    root.units[0]!.questionMarks = 1;
+    expect(parseVisionPage(visionReply(root), "question")).toMatchObject({ ok: false, checkName: "unit.stimulusOnly" });
+  });
+
+  it("refuses an orphan sibling across multiple failed pages but admits one explicitly bounded gap provisionally", () => {
+    const prior = visionPage("question", { unitId: "4(a)" });
+    prior.openUnitAtPageEnd = null;
+    const reply = visionReply(visionPage("question", { unitId: "(b)" }));
+    const before = { page: prior, adjacent: false };
+    expect(parseVisionPage(reply, "question", { before })).toMatchObject({ ok: false, checkName: "question sibling without parent" });
+    expect(parseVisionPage(reply, "question", { before, singleFailedGap: true })).toMatchObject({ ok: true, value: { units: [{ unitId: "4(b)", provisionalFamily: true }] } });
+  });
   it("distinguishes a new sibling after a closed unit from a Roman continuation or duplicate printed label", () => {
     const prior = visionPage("question", { unitId: "11(b)" });
     prior.openUnitAtPageEnd = null;
     const read = (unitId: string, isContinuation = false, adjacent = true) => parseVisionPage(
-      JSON.stringify(visionPage("question", { unitId, isContinuation })), "question", { before: { page: prior, adjacent } });
+      visionReply(visionPage("question", { unitId, isContinuation })), "question", { before: { page: prior, adjacent } });
     expect(read("(c)")).toMatchObject({ ok: true, value: { units: [{ unitId: "11(c)" }] } });
     expect(read("(b)")).toMatchObject({ ok: false, checkName: "repeated or reversed question unit" });
     expect(read("(c)", false, false)).toMatchObject({ ok: false, checkName: "question sibling without parent" });
@@ -54,140 +72,13 @@ describe("benchmark extraction contracts", () => {
     ["N9 s:04", "3(c)", 2, [1,null,1,1], "F + 1P"],
     ["N9 s:09", "7(d)", 2, [1,1,1,null], "Mana-mana 2P / Any 2P"],
   ] as const)("retains %s merged/capped rows without guessing a split", (_page, unitId, marks, members, instruction) => {
-    const group: MarkGroup = { id: "cell", kind: "unresolved", marks, scope: null, instruction,
-      rows: members.map((n,i) => ({ id: "P"+(i+1), text: "Printed row "+i, marks: n })) };
-    const p = visionPage("scheme", { unitId, criteria: [], schemeMaxMarks: null, markGroups: [group] });
-    const parsed = parseVisionPage(JSON.stringify(p), "scheme");
-    expect(parsed).toMatchObject({ ok: true, value: p });
-    expect(rubricIssue({ ...emptyUnit(unitId), markGroups: [group], scoringRule: "sum_all", questionText: "Task" })).toBe("group_unresolved");
-    expect(prompt).toContain("Use unresolved when membership");
+    const schemeText = members.map((n,i) => `P${i+1} Printed row ${i}${n === null ? "" : ` [${n}]`}`).join("\n") + (instruction ? `\n${instruction}` : "");
+    const p = visionPage("scheme", { unitId, schemeText, schemeMaxMarks: marks });
+    expect(parseVisionPage(visionReply(p), "scheme")).toMatchObject({ ok: true, value: { units: [{ unitId, schemeText, schemeMaxMarks: marks }] } });
+
   });
 
-  it("flags Selangor 6(c) even on a finalized partial run when s:08 supplies words but not the third award", () => {
-    const make = (slot: "question" | "scheme", n: number, fields: Partial<PageUnit>) => {
-      const pageKey = (slot === "question" ? "q" : "s") + ":" + String(n).padStart(2,"0");
-      return { ...initialPage({ runId: "r", slot, pageNumber: n, pageKey }, 1),
-        ...visionPage(slot, { unitId: "6(c)", ...fields }), status: "committed" as const };
-    };
-    const q = make("question", 11, { questionMarks: 3 });
-    const start = make("scheme", 7, { schemeMaxMarks: 3, criteria: [
-      { id: "P1", text: "Reactivity", marks: 1 }, { id: "P2", text: "Radius", marks: 1 }] });
-    const tail = make("scheme", 8, { isContinuation: true, schemeMaxMarks: null, criteria: [],
-      continuedCriterionText: "Attraction is <u>stronger</u>." });
-    const selected = { question: [q.pageKey], scheme: ["s:03", start.pageKey, tail.pageKey] };
-    const result = deriveAnalysis("r", selected, [q,start,tail]);
-    expect(result.pairing).toMatchObject({ status: "unknown", coverage: "partial" });
-    expect(result.units[0]).toMatchObject({ driftFlags: ["rubric_undercoverage"], schemeMaxMarks: 3,
-      questionMarks: 3, criteria: [{ id: "P1", marks: 1 }, { id: "P2", marks: 1 }] });
-  });
 
-  it("disambiguates restarted page-local numeric row IDs only across connected distinct Roman scopes", () => {
-    const page = (n: number, scope: string) => ({ ...initialPage({ runId: "r", slot: "scheme", pageKey: `s:0${n}`, pageNumber: n }, 1),
-      ...visionPage("scheme", { unitId: "8(a)", isContinuation: n > 1, criteria: [{ id: "1", marks: 1, text: `row ${n}`, scope }] }), status: "committed" as const });
-    const a = page(1, "(i)"), b = page(2, "(ii)");
-    const ids = () => deriveAnalysis("r", { question: [], scheme: [a.pageKey,b.pageKey] }, [a,b]).units[0]!.criteria.map(r => r.id);
-    expect(ids()).toEqual(["(i):1", "(ii):1"]);
-    expect(a.units[0]!.criteria[0]!.id).toBe("1");
-    b.units[0]!.criteria[0]!.scope = "(i)";
-    expect(ids()).toEqual(["1", "1"]);
-    b.units[0]!.criteria[0]!.scope = "(ii)"; a.openUnitAtPageEnd = null;
-    expect(ids()).toEqual(["1", "1"]);
-  });
-  it("requires the supplied translation to be the exact complete suffix of the scored row", () => {
-    const row = { id: "a", marks: 1, text: "panas\n<b>hot</b>", translation: "<b>hot</b>" };
-    const parse = () => parseVisionPage(JSON.stringify(visionPage("scheme", { criteria: [row] })), "scheme");
-    expect(parse()).toMatchObject({ ok: true, value: { units: [{ criteria: [row] }] } });
-    row.translation = "hot";
-    expect(parse()).toMatchObject({ ok: false, checkName: "criterion.translation" });
-  });
-  it("compares awardable capacity, not the raw sum of candidates or a copied cap", () => {
-    const points = Array.from({length: 5}, (_,i) => ({id: "P"+i, text: "Aspect and reason "+i, marks: 1}));
-    const u = { ...emptyUnit("9(b)"), criteria: points, scoringRule: "sum_all" as const, questionMarks: 10 };
-    expect(rubricIssue(u)).toBe("rubric_undercoverage");
-    expect(u.schemeMaxMarks).toBeNull();
-    expect(rubricIssue({ ...u, criteria: points.map(p => ({ ...p, marks: 2 })) })).toBeNull();
-    expect(rubricIssue({ ...u, scoringRule: "any_k_of_n", selectionInstruction: "Any 3", questionMarks: 4 })).toBe("rubric_undercoverage");
-    expect(rubricIssue({ ...u, scoringRule: "any_k_of_n", selectionInstruction: "Any 3", questionMarks: 3 })).toBeNull();
-  });
-
-  it("keeps Selangor s:07's six translated anchors as one award, not six rows", () => {
-    const prev = visionPage("scheme", { unitId: "5(c)", criteria: [{ id: "rubber", text: "Rubber comparison", marks: 2, scope: "(iii)" }] });
-    const tail = visionPage("scheme", { unitId: "5(c)", isContinuation: true, criteria: [], schemeMaxMarks: null,
-      continuedCriterionText: Array.from({ length: 6 }, (_,i) => i < 3 ? "<b>Synthetic rubber</b>" : "<b>Natural rubber</b>").join("\n") });
-    const result = parseVisionPage(JSON.stringify(tail), "scheme", { before: { page: prev, adjacent: true } });
-    expect(result).toMatchObject({ ok: true, value: { units: [{ criteria: [], schemeMaxMarks: null }] } });
-    if (result.ok) expect(result.value.units[0]!.continuedCriterionText?.match(/<b>/g)).toHaveLength(6);
-  });
-
-  it("rejects each wrong-slot field by name without rejecting a total in the transcription", () => {
-    const q = visionPage("question", { unitId: "1(c)", questionText: "1(c) Explain. Total: 6" });
-    expect(parseVisionPage(JSON.stringify(q), "question").ok).toBe(true);
-    for (const [field, value] of Object.entries({ questionText: null, schemeMaxMarks: 6, trailingParentTotal: 6,
-      scoringRule: "sum_all", criteria: [{ id: "x", text: "answer", marks: 2 }], selectionInstruction: "Any 2" })) {
-      const page = structuredClone(q);
-      Object.assign(page.units[0]!, { [field]: value });
-      expect(parseVisionPage(JSON.stringify(page), "question")).toMatchObject({ ok: false, checkName: `question slot: ${field}` });
-    }
-    expect(prompt).toContain('`trailingParentTotal: null`, `scoringRule: "unknown"`, `selectionInstruction: null`');
-  });
-
-  it("keeps both credits per pair, distinguishes joint awards and never fabricates a parent cap", () => {
-    const aspects = Array.from({ length: 5 }, (_, i) => `Aspect ${i + 1}`);
-    const split = aspects.flatMap(a => [a, `Reason for ${a}`].map(text => ({ id: text, text, marks: 1 })));
-    const joint = aspects.map(text => ({ id: text, text: `${text} with justification`, marks: 2 }));
-    for (const criteria of [split, joint]) {
-      const p = visionPage("scheme", { unitId: "9(b)", schemeMaxMarks: null, criteria });
-      const read = parseVisionPage(JSON.stringify(p), "scheme");
-      expect(read).toMatchObject({ ok: true, value: p });
-      if (read.ok) expect(read.value.units[0]!.criteria.reduce((n, c) => n + c.marks, 0)).toBe(10);
-      Object.assign(p.units[0]!.criteria[0]!, { marks: null });
-      expect(parseVisionPage(JSON.stringify(p), "scheme")).toMatchObject({ ok: true, value: { units: [
-        { markGroups: [{ kind: "unresolved", marks: null }] },
-      ] } });
-      Object.assign(p.units[0]!.criteria[0]!, { marks: "unreadable" });
-      expect(parseVisionPage(JSON.stringify(p), "scheme")).toEqual({ ok: false, code: "null_mark_value", checkName: "criterion.marks" });
-    }
-    expect(prompt).toContain("five pairs = ten 1-mark points");
-  });
-
-  it("preserves a translated split row before the next family without a second award or child cap", () => {
-    const part = (n: number, overrides: Partial<PageUnit>) => ({
-      ...initialPage({ slot: "scheme", runId: "run", pageKey: `s:0${n}`, pageNumber: n }, 1),
-      ...visionPage("scheme", overrides), status: "committed" as const,
-    });
-    const prior = part(7, { unitId: "6(c)", schemeMaxMarks: 3, criteria: [{ id: "P3", text: "lebih kuat", marks: 1 }] });
-    const tail = "Attraction in <b>T</b> is <u>stronger</u>.";
-    const next = part(8, { unitId: "6(c)", isContinuation: true, continuedCriterionText: tail,
-      trailingParentTotal: 9, schemeMaxMarks: null, criteria: [] });
-    next.units.push(...visionPage("scheme", { unitId: "7(a)", criteria: [{ id: "P1", text: "Mercury", marks: 1 }] }).units);
-    next.openUnitAtPageEnd = null;
-    const parse = (adjacent: boolean) => parseVisionPage(JSON.stringify(next), "scheme", { before: { page: prior, adjacent } });
-    const read = parse(true);
-    expect(read.ok).toBe(true);
-    if (!read.ok) throw new Error(read.checkName);
-    expect(zeroAnchors(read.value)).toBe(false);
-    const result = deriveAnalysis("run", { question: [], scheme: [prior.pageKey, next.pageKey] }, [prior, { ...next, ...read.value }]);
-    expect(result.units[0]).toMatchObject({ unitId: "6(c)", criteria: [{ id: "P3", marks: 1, text: `lebih kuat\n${tail}` }], schemeMaxMarks: 3 });
-    expect(result.parentTotalMarks).toEqual({ "6": 9 });
-    expect(prior.units[0]!.criteria[0]!.text).toBe("lebih kuat");
-    expect(parse(false).ok).toBe(false);
-    expect(parseVisionPage(JSON.stringify(next), "scheme").ok).toBe(false);
-    prior.units[0]!.criteria[0]!.id = "P2";
-    next.units[0]!.continuedCriterionId = "P3";
-    const mismatch = deriveAnalysis("run", { question: [], scheme: [prior.pageKey, next.pageKey] }, [prior,next]);
-    expect(mismatch.units[0]).toMatchObject({ driftFlags: ["group_unresolved"], criteria: [{ id: "P2", text: "lebih kuat" }],
-      markGroups: [{ rows: [{ id: "P3", text: tail, marks: null }] }] });
-    prior.openUnitAtPageEnd = null;
-    expect(parse(true).ok).toBe(false);
-    prior.openUnitAtPageEnd = "6(c)";
-    next.units[0]!.isContinuation = false;
-    expect(parse(true).ok).toBe(false);
-    next.units[0]!.isContinuation = true;
-    prior.units[0]!.criteria = [];
-    expect(parse(true).ok).toBe(false);
-    expect(prompt).toContain("Do not skip a leading continuation");
-    expect(prompt).toContain("<u>stronger</u>");
-  });
 });
 
 describe("Vision prompt / figure validation contract", () => {
@@ -253,5 +144,56 @@ describe("Vision prompt / figure validation contract", () => {
     const duplicateRef = sharedPage();
     duplicateRef.units[2]!.figureRefs.push("fig_1");
     expect(validate(duplicateRef)).toEqual({ ok: false, code: "malformed_output", checkName: "duplicate figure reference" });
+  });
+});
+
+
+describe("v3 scheme continuation total contract", () => {
+  it("requires an exact adjacent open scheme identity, never a closed parent or another unit", () => {
+    const prior = visionPage("scheme", { unitId: "4(b)" });
+    const page = visionPage("scheme", { unitId: "4(b)", isContinuation: true });
+    const reply = visionReply(page);
+    expect(parseVisionPage(reply, "scheme", { before: { page: prior, adjacent: true } }).ok).toBe(true);
+    expect(parseVisionPage(reply, "scheme", { before: { page: prior, adjacent: false } })).toMatchObject({ ok: false, checkName: "scheme continuation identity" });
+    prior.openUnitAtPageEnd = null;
+    expect(parseVisionPage(reply, "scheme", { before: { page: prior, adjacent: true } })).toMatchObject({ ok: false, checkName: "scheme continuation identity" });
+    prior.openUnitAtPageEnd = "4(a)";
+    expect(parseVisionPage(reply, "scheme", { before: { page: prior, adjacent: true } })).toMatchObject({ ok: false, checkName: "scheme continuation identity" });
+  });
+
+  it("requires canonical non-null scheme IDs and a whole null reply for unresolved identity", () => {
+    const wire = JSON.parse(visionReply(visionPage("scheme", { unitId: "4(b)" })));
+    wire.openUnitAtPageEnd = null;
+    for (const id of [null, "(b)", "4 (b)", "4(b)(i)", "P1"]) {
+      wire.units[0].unitId = id;
+      expect(parseVisionPage(JSON.stringify(wire), "scheme")).toMatchObject({ ok: false, checkName: "unit.unitId" });
+    }
+    expect(parseVisionPage("null", "scheme")).toMatchObject({ ok: false, code: "empty_model_result" });
+  });
+
+  it("documents objective-only exclusion and accepts an empty scheme envelope without fabricating rows", () => {
+    expect(prompt).toContain("Exclude objective multiple-choice answer keys explicitly identified as belonging to a different paper");
+    const blank = { pageKind: "cover_or_blank", sectionHeading: null, openUnitAtPageEnd: null, units: [], parentTotals: [], confidence: 0.95 };
+    expect(parseVisionPage(JSON.stringify(blank), "scheme")).toMatchObject({ ok: true, value: { units: [], parentTotals: [] } });
+    const structured = visionPage("scheme", { unitId: "4(b)", schemeText: "A [1]" });
+    expect(parseVisionPage(visionReply(structured), "scheme")).toMatchObject({ ok: true, value: { units: [{ schemeText: "A [1]" }] } });
+  });
+  it("documents only the four unit fields and page-level root totals", () => {
+    expect(prompt).not.toContain("trailingParentTotal");
+    expect(prompt).toContain("Each scheme unit must contain exactly four fields: `unitId`, `isContinuation`, `schemeMaxMarks`, and `schemeText`");
+    expect(prompt).toContain("Whole-family totals belong only in the page-level `parentTotals` array");
+  });
+  it.each([["6(b)", "6", 3, 9], ["10(b)", "10", 2, 20]] as const)("accepts continued %s with separate root total", (unitId, root, maximum, total) => {
+    const prior = visionPage("scheme", { unitId });
+    const page = visionPage("scheme", { unitId, isContinuation: true, schemeMaxMarks: maximum, schemeText: "Printed continuation [1]" });
+    page.openUnitAtPageEnd = null;
+    page.parentTotals = [{ unitId: root, marks: total }];
+    const neighbours = { before: { page: prior, adjacent: true } };
+    const reply = visionReply(page);
+    expect(parseVisionPage(reply, "scheme", neighbours)).toMatchObject({ ok: true, value: { parentTotals: page.parentTotals, units: [{ unitId, schemeMaxMarks: maximum, isContinuation: true }] } });
+    const wire = JSON.parse(reply);
+    expect(Object.keys(wire.units[0]).sort()).toEqual(["isContinuation", "schemeMaxMarks", "schemeText", "unitId"]);
+    wire.units[0].trailingParentTotal = total;
+    expect(parseVisionPage(JSON.stringify(wire), "scheme", neighbours)).toMatchObject({ ok: false, checkName: "scheme unit fields" });
   });
 });

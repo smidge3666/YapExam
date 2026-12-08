@@ -104,7 +104,7 @@ export function compareSource(paper,units){
   if(!fixture)return null;
   const roots=fixture.roots.map(([root,q,s,expected])=>{
     const matched=units.filter(u=>rootOf(u.id??u.unitId)===root);
-    const maximum=u=>u.maximum??u.marks?.maximum??u.questionMarks??u.schemeMaxMarks??null;
+    const maximum=u=>u.marks ? (u.marks.status==="resolved" ? u.marks.maximum : null) : (u.maximum??u.questionMarks??u.schemeMaxMarks??null);
     const known=matched.map(maximum).filter(n=>Number.isFinite(n));
     const actual=known.length===matched.length&&matched.length?known.reduce((a,b)=>a+b,0):null;
     const questionPages=[...new Set(matched.flatMap(u=>(u.fragments??[]).map(f=>Number((typeof f==="string"?f:f.pageKey).slice(2)))))].sort((a,b)=>a-b);
@@ -113,7 +113,7 @@ export function compareSource(paper,units){
     const outOfRangeScheme=schemePages.filter(p=>!rangePages(s).has(p));
     const missingSchemePages=[...rangePages(s)].filter(p=>!schemePages.includes(p));
     const unitsWithoutScheme=matched.filter(u=>!u.schemePages?.length).map(u=>u.id??u.unitId);
-    return {root,expected,actual,missingSchemePages,unitsWithoutScheme,knownSourceConflict:fixture.sourceConflicts?.includes(root)??false,units:matched.length,unknownMarks:matched.length-known.length,questionPages,schemePages,outOfRangeQuestion,outOfRangeScheme,pass:actual===expected&&!outOfRangeQuestion.length&&!outOfRangeScheme.length&&!missingSchemePages.length&&!unitsWithoutScheme.length};
+    return {root,expected,actual,missingSchemePages,unitsWithoutScheme,knownSourceConflict:fixture.sourceConflicts?.includes(root)??false,units:matched.length,unknownMarks:matched.length-known.length,conflictingMarks:matched.filter(u=>u.marks?.status==="conflict").map(u=>u.id??u.unitId),questionPages,schemePages,outOfRangeQuestion,outOfRangeScheme,pass:actual===expected&&!outOfRangeQuestion.length&&!outOfRangeScheme.length&&!missingSchemePages.length&&!unitsWithoutScheme.length};
   });
   const extraRoots=[...new Set(units.map(u=>rootOf(u.id??u.unitId)))].filter(r=>!fixture.roots.some(x=>x[0]===r));
   return {roots,extraRoots,pass:roots.every(r=>r.pass)&&!extraRoots.length,notes:fixture.notes};

@@ -23,6 +23,26 @@ export interface OverlayMark {
   readonly label: string;
 }
 
+export interface DisclosureAnchor {
+  readonly fragmentId: string;
+  readonly kind: "grade" | "saved";
+  readonly revision: number;
+  readonly identity: string;
+  readonly button: HTMLButtonElement;
+}
+
+/** Transfer the open region to a replacement control only if its evidence is still current. */
+export function reanchorDisclosure(open: DisclosureAnchor & { host: HTMLDivElement }, next: DisclosureAnchor): boolean {
+  if (next.button.hidden || open.fragmentId !== next.fragmentId || open.kind !== next.kind ||
+      open.revision !== next.revision || open.identity !== next.identity) return false;
+  open.button.setAttribute("aria-expanded", "false");
+  open.button.removeAttribute("aria-controls");
+  next.button.setAttribute("aria-expanded", "true");
+  next.button.setAttribute("aria-controls", open.host.id);
+  open.host.setAttribute("aria-label", next.button.getAttribute("aria-label") ?? "");
+  return true;
+}
+
 function savedMark(row: GradeRow, labels: MarkLabels): OverlayMark | null {
   if (reviewCode(undefined, row)) return { kind: "review", label: labels.review };
   if (row.state !== "committed" || !row.grade) return null;
@@ -35,6 +55,8 @@ function savedMark(row: GradeRow, labels: MarkLabels): OverlayMark | null {
 
 /** One drawable box on one page of the question paper. */
 export interface OverlayBox {
+  /** Run-scoped fragment identity independent of neighboring boxes and sort order. */
+  readonly id: string;
   /** The stitched unit this box belongs to, e.g. `1(c)`. */
   readonly unitId: string;
   readonly box: Box;
@@ -78,19 +100,24 @@ export function boxesByPage(
     // The unit's own runId is stored evidence and must match the run being displayed. A unit
     // derived from a superseded run would otherwise draw a previous document's geometry.
     if (unit.runId !== options.runId) continue;
+    const occurrences = new Map<string, number>();
     for (const fragment of unit.fragments) {
       if (!/^q:\d+$/.test(fragment.pageKey)) continue;
       const pageNumber = Number(fragment.pageKey.slice(2));
       if (!Number.isSafeInteger(pageNumber) || pageNumber < 1) continue;
       const list = index.get(pageNumber) ?? [];
+      const key = JSON.stringify([unit.runId, unit.unitId, pageNumber, fragment.box, fragment.partIndex ?? null]);
+      const occurrence = occurrences.get(key) ?? 0;
+      occurrences.set(key, occurrence + 1);
       list.push({
+        id: `${key}:${occurrence}`,
         box: fragment.box,
         unitId: unit.unitId,
         questionMarks: unit.questionMarks,
-        schemeMaxMarks: unit.schemeMaxMarks,
+        schemeMaxMarks: unit.marks?.schemeMaximum ?? null,
         sectionTag: unit.sectionTag,
         drift: unit.driftFlags,
-        mark: unit.marks?.review && grades ? { kind: "review", label: grades.labels.review } : marks.get(unit.unitId) ?? null,
+        mark: (unit.marks && unit.marks.status !== "resolved" || unit.rubric?.completeness === "incomplete") && grades ? { kind: "review", label: grades.labels.review } : marks.get(unit.unitId) ?? null,
         ...(unit.marks ? { marks: unit.marks } : {}),
       });
       index.set(pageNumber, list);

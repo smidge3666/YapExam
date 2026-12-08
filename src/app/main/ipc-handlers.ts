@@ -11,6 +11,7 @@ import { SubjectStore } from "./subject-store.js";
 import { SessionStore } from "./session-store.js";
 import { SettingsStore } from "./settings-store.js";
 import { deleteSchema, listSchemas, readSchema, writeSchema } from "./schema-service.js";
+import { SCHEMA_ID, loadSchema } from "./analysis/schema-parser.js";
 import { listAgentPrompts, readAgentPrompt, writeAgentPrompt, restoreAgentPrompt } from "./analysis/role-prompt.js";
 import { createGrader, GradeFault } from "./grading/grader.js";
 import { assertId } from "./paths.js";
@@ -186,7 +187,7 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
   const practiceVoice = new PracticeVoice({
     current: address => {
       const card = getPractice().get(address.id);
-      return !!card && card.assessmentRevision === address.revision && !practiceGrades.has(card.id) && !practiceFormats.has(card.id);
+      return !!card?.liveSubjectId && card.assessmentRevision === address.revision && !practiceGrades.has(card.id) && !practiceFormats.has(card.id);
     },
     credential: () => deepgram.forStream(),
     acquire: (owner, eligible) => acquire({ kind: "capture", owner, eligible }),
@@ -253,7 +254,7 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
     policy: async subjectId => {
       const subject = await subjects.get(subjectId);
       if (!subject) throw new VoiceFault(E.ANSWER_STALE);
-      return resolveVoicePolicy(subject.settings, id => readSchema(paths, resourcesDir, id));
+      return resolveVoicePolicy(subject.settings, id => loadSchema(paths, resourcesDir, id));
     },
     format: formatter,
     recognizeHandwriting: handwriting,
@@ -355,6 +356,11 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
   handle("grading:retry", async request => {
     if (typeof request?.unitId !== "string" || !/^[1-9]\d*(?:\([a-z]\)(?:@[1-9]\d*\.[1-9]\d*)?)?$/.test(request.unitId)) throw new GradeFault(E.GRADE_STALE);
     return gradingRequest(request).start(request.runId, request.unitId);
+  });
+  handle("grading:clear", async request => {
+    if (typeof request?.unitId !== "string" || !/^[1-9]\d*(?:\([a-z]\))?(?:@[1-9]\d*\.[1-9]\d*)?$/.test(request.unitId)) throw new GradeFault(E.GRADE_STALE);
+    return gradingRequest(request).clear(request.runId, request.unitId, request.expectedAnswerRevision,
+      request.expectedGradingInputDigest, request.expectedCommittedAt);
   });
   handle("grading:stop", async request => { gradingRequest(request).stop(request.runId); });
 
@@ -551,13 +557,22 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
 
   handle("subject:list", async () => subjects.list());
 
+  const validateSubjectSettings = (value: SubjectSettings): SubjectSettings => {
+    if (!value || typeof value !== "object" || Array.isArray(value) ||
+        Object.keys(value).some(key => !["schemaId", "customModels", "roleOverrides"].includes(key)) ||
+        (value.schemaId !== null && (typeof value.schemaId !== "string" || !SCHEMA_ID.test(value.schemaId))) ||
+        !Array.isArray(value.customModels) || !value.roleOverrides || typeof value.roleOverrides !== "object" || Array.isArray(value.roleOverrides)) {
+      throw appError(E.INVALID, "Subject settings are not valid. Select a schema or leave it unset.");
+    }
+    return value;
+  };
   handle("subject:create", async ({ name, settings }) => {
     if (!name.trim()) throw appError(E.INVALID, "Subject name is required");
-    return subjects.create(name, settings);
+    return subjects.create(name, validateSubjectSettings(settings));
   });
 
   handle("subject:updateSettings", async ({ subjectId, settings }) => {
-    return subjects.update(subjectId, { settings });
+    return subjects.update(assertId(subjectId, "subjectId"), { settings: validateSubjectSettings(settings) });
   });
 
   handle("subject:rename", async ({ subjectId, name }) => {
@@ -652,17 +667,24 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
   });
   handle("practice:voiceChunk", async (request, window, frame) => practiceVoice.chunk(request, practicePeer(window, frame)));
   handle("practice:voiceStop", async (request, window, frame) => practiceVoice.stop(request, practicePeer(window, frame)));
+  const currentPracticePolicy = async (card: import("@shared/practice.js").PracticeCard) => {
+    if (!card.liveSubjectId || !card.settings.schemaId || !card.schemaDigest || !card.schemaLanguage) return null;
+    const subject = await subjects.get(card.liveSubjectId);
+    if (!subject || subject.settings.schemaId !== card.settings.schemaId) return null;
+    const policy = await resolveVoicePolicy(subject.settings, id => grader.load(id).then(loaded => loaded.schema));
+    const latestSubject = await subjects.get(card.liveSubjectId);
+    return latestSubject?.settings.schemaId === card.settings.schemaId && policy.schema?.schemaId === card.settings.schemaId &&
+      policy.schemaDigest === card.schemaDigest && policy.language === card.schemaLanguage ? policy : null;
+  };
   handle("practice:normalize", async (request, window, frame) => {
     if (!request || typeof request.text !== "string" || !request.text.trim() || request.text.length > VOICE_CONFIG.maxText) throw new VoiceFault(E.ANSWER_REVIEW);
     if (practiceFormats.size || practiceGrades.size || practiceVoice.busy) throw new VoiceFault(E.ANSWER_BUSY);
     const store = getPractice();
     const card = store.detail(request.id);
     if (!card || card.assessmentRevision !== request.revision || !card.liveSubjectId) throw new VoiceFault(E.ANSWER_STALE);
-    const subject = await subjects.get(card.liveSubjectId);
-    if (!subject || subject.settings.schemaId !== card.settings.schemaId || subject.settings.medium !== card.settings.medium) throw new VoiceFault(E.ANSWER_SCHEMA);
-    const policy = await resolveVoicePolicy(subject.settings, id => readSchema(paths, resourcesDir, id));
-    const target = policy.schema?.language?.byMedium.get(policy.medium)?.normalizeTo;
-    if (!target || !card.schemaDigest || policy.digest !== card.schemaDigest) throw new VoiceFault(E.ANSWER_SCHEMA);
+    const policy = await currentPracticePolicy(card);
+    const target = policy?.language;
+    if (!target) throw new VoiceFault(E.ANSWER_SCHEMA);
     if (practiceFormats.size || practiceGrades.size || practiceVoice.busy) throw new VoiceFault(E.ANSWER_BUSY);
     const peer = practicePeer(window, frame);
     const controller = new AbortController();
@@ -671,19 +693,22 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
     const detach = peer.departure(() => controller.abort());
     const verify = () => {
       const latest = store.get(card.id);
-      if (!peer.live() || controller.signal.aborted || !latest || latest.revision !== card.revision || latest.assessmentRevision !== card.assessmentRevision || latest.liveSubjectId !== card.liveSubjectId) throw new VoiceFault(E.ANSWER_STALE);
+      if (!peer.live() || controller.signal.aborted || !latest || latest.revision !== card.revision || latest.assessmentRevision !== card.assessmentRevision || latest.liveSubjectId !== card.liveSubjectId || latest.draft !== card.draft) throw new VoiceFault(E.ANSWER_STALE);
+    };
+    const verifyPolicy = async () => {
+      verify();
+      if ((await currentPracticePolicy(card))?.digest !== policy.digest) throw new VoiceFault(E.ANSWER_SCHEMA);
+      verify();
     };
     try {
-      verify();
+      await verifyPolicy();
       const normalized = (await formatter(card.liveSubjectId, request.text, target, controller.signal, (phase, meta) => {
         log.info("practice.format", "Practice formatter phase", { cardId: card.id, phase, providerId: meta.providerId, model: meta.model, ms: meta.ms, usage: meta.usage });
-      })).trim();
-      verify();
-      const current = await subjects.get(card.liveSubjectId);
-      if (!current || (await resolveVoicePolicy(current.settings, id => readSchema(paths, resourcesDir, id))).digest !== policy.digest || current.settings.medium !== policy.medium) throw new VoiceFault(E.ANSWER_SCHEMA);
+      }, verifyPolicy)).trim();
+      await verifyPolicy();
       verify();
       if (!normalized || normalized.length > VOICE_CONFIG.maxText) throw new VoiceFault(E.ANSWER_FORMAT);
-      return normalized;
+      return store.draft(card.id, card.revision, normalized);
     } finally { detach(); practiceFormats.delete(card.id); release(); }
   });
   handle("practice:grade", async (request, window, frame) => {
@@ -694,49 +719,63 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
       throw appError(E.INVALID, "A valid answer and review revision are required.");
     const card = store.detail(request.id);
     if (!card || card.assessmentRevision !== request.revision) throw new GradeFault(E.GRADE_STALE);
-    if (store.hasAttempt(request.id, request.revision, request.attemptId)) return card;
-    if (card.gradingBlock || !card.liveSubjectId || !card.settings.schemaId || !card.schemaDigest) throw new GradeFault(E.GRADE_UNCONFIRMED);
+    if (store.hasAttempt(request.id, request.revision, request.attemptId)) {
+      // The first grade returns PracticeCard, not PracticeDetail. A repeated
+      // receipt must return the same projection without retransmitting images.
+      const { images: _images, ...summary } = card;
+      return summary;
+    }
+    if (card.gradingBlock || !card.liveSubjectId || !card.settings.schemaId || !card.schemaDigest || !card.schemaLanguage) throw new GradeFault(E.GRADE_UNCONFIRMED);
     if (practiceGrades.size || practiceFormats.size || practiceVoice.busy) throw new GradeFault(E.GRADE_BUSY);
     const controller = new AbortController();
     const peer = practicePeer(window, frame);
     practiceGrades.set(card.id, controller);
     const detach = peer.departure(() => controller.abort());
-    const verify = async () => {
+    const verifyCard = () => {
       const latest = store.get(card.id);
       if (controller.signal.aborted || !window || window.isDestroyed() || !frame || frame !== window.webContents.mainFrame || !services.trustedWindow(window, frame.url) ||
-        !latest || latest.assessmentRevision !== card.assessmentRevision || latest.revision !== card.revision || latest.liveSubjectId !== card.liveSubjectId || latest.gradingBlock)
+        !latest || latest.assessmentRevision !== card.assessmentRevision || latest.revision !== card.revision || latest.liveSubjectId !== card.liveSubjectId || latest.gradingBlock || latest.draft !== card.draft)
         throw new GradeFault(E.GRADE_INTERRUPTED);
-      const subject = await subjects.get(card.liveSubjectId!);
-      if (!subject || subject.settings.schemaId !== card.settings.schemaId || subject.settings.medium !== card.settings.medium) throw new GradeFault(E.GRADE_SCHEMA);
-      if (controller.signal.aborted) throw new GradeFault(E.GRADE_INTERRUPTED);
+    };
+    const verify = async () => {
+      verifyCard();
+      const policy = await currentPracticePolicy(card);
+      if (!policy?.schema) throw new GradeFault(E.GRADE_SCHEMA);
+      verifyCard();
+      return policy;
     };
     try {
-      await verify();
+      const voicePolicy = await verify();
       const schemaId = card.settings.schemaId;
-      const loaded = await grader.load(schemaId);
-      if (loaded.schemaDigest !== card.schemaDigest) throw new GradeFault(E.GRADE_SCHEMA);
-      const maximum = card.unit.marks?.maximum ?? card.unit.schemeMaxMarks ?? card.unit.questionMarks;
+      const loaded = { schema: voicePolicy.schema!, schemaDigest: card.schemaDigest };
+      const maximum = card.unit.marks?.status === "resolved" ? card.unit.marks.maximum : null;
       if (maximum === null || !Number.isFinite(maximum) || maximum <= 0) throw new GradeFault(E.GRADE_UNCONFIRMED);
       const answer: StoredAnswer = { runId: card.unit.runId, unitId: card.unit.unitId, revision: 1,
         submissionId: request.attemptId, rawTranscript: "", segments: [], normalizedText: null, finalText: request.answer,
-        formatId: null, language: { status: "unassessed", basis: "typed_only", policyDigest: loaded.schemaDigest,
-          medium: card.settings.medium, totalWords: request.answer.trim().split(/\s+/u).length, taggedWords: 0, exemptWords: 0, foreignWords: 0, proceeded: false },
+        formatId: null, language: { status: "unassessed", basis: "typed_only", policyDigest: voicePolicy.digest,
+          language: card.schemaLanguage, totalWords: request.answer.trim().split(/\s+/u).length, taggedWords: 0, foreignWords: 0, proceeded: false },
         answered: true, committedAt: Date.now() };
       const diagrams = card.images.map(image => {
         if (!image.figureId) throw new GradeFault(E.GRADE_IMAGE);
         return { pageKey: image.pageKey, figureId: image.figureId, bytes: image.bytes, mimeType: image.mimeType, box: [0,0,1,1] as [number,number,number,number] };
       });
-      const plan = await grader.prepare({ subjectId: card.liveSubjectId, schemaId, unit: card.unit, answer }, diagrams, card.digest, loaded);
-      const policy = createHash("sha256").update(JSON.stringify({ schemaId, schemaDigest: loaded.schemaDigest, medium: card.settings.medium, section: card.unit.sectionTag })).digest("hex");
-      await verify();
+      const input = { subjectId: card.liveSubjectId, schemaId, unit: card.unit, answer };
+      const plan = await grader.prepare(input, diagrams, card.digest, loaded);
+      const policy = createHash("sha256").update(JSON.stringify({ schemaId, schemaDigest: loaded.schemaDigest, language: card.schemaLanguage })).digest("hex");
+      const verifyPlan = async () => {
+        const current = await verify();
+        if ((await grader.prepare(input, diagrams, card.digest, { schema: current.schema!, schemaDigest: card.schemaDigest! })).digest !== plan.digest)
+          throw new GradeFault(E.GRADE_STALE);
+        await verify();
+      };
+      await verifyPlan();
       store.beginGrade(card.id, request.revision, request.attemptId);
       log.info("practice.grading", "Practice grade admitted", { cardId: card.id, attemptId: request.attemptId });
       const grade = await plan.invoke(diagrams, controller.signal, (phase, metadata) => {
         log.info("practice.grading", "Practice grade phase", { cardId: card.id, phase, providerId: metadata.providerId, model: metadata.model, thinking: metadata.thinking, ms: metadata.ms, usage: metadata.usage });
-      }, verify);
-      await verify();
-      if ((await grader.load(schemaId)).schemaDigest !== loaded.schemaDigest) throw new GradeFault(E.GRADE_SCHEMA);
-      await verify();
+      }, verifyPlan);
+      await verifyPlan();
+      verifyCard();
       const saved = store.grade(request, { ...grade, committedAt: Date.now() }, policy);
       log.info("practice.grading", "Practice grade committed", { cardId: card.id, attemptId: request.attemptId });
       return saved;
@@ -964,8 +1003,9 @@ function toAppError(channel: IpcChannel, error: unknown): AppError {
     const storeCode = (error as { code?: unknown } | null)?.code;
     const code = error instanceof GradeFault || error instanceof VoiceFault ? error.code : isAppError(error) ? error.code : storeCode === E.CONFLICT || storeCode === E.NOT_FOUND || storeCode === E.INVALID ? storeCode : E.INTERNAL;
     log.warn("practice.ipc", "Practice request rejected", { operation: channel, code });
-    const message = code === E.CONFLICT ? "This saved question or subject changed. Refresh and try again." : code === E.NOT_FOUND ? "This saved question is no longer available." : code === E.GRADE_SCHEMA ? "The saved question's grading policy has changed or is unavailable. Update the card from its original paper before grading." : channel === "practice:grade" ? "Practice grade did not complete. Check the card and model configuration." : "Could not complete the practice operation. Review the source or try again.";
-    return isAppError(error) ? error : error instanceof VoiceFault ? appError(error.code, error.message, { retryable: true }) : appError(code, message, { retryable: true });
+    const schemaChanged = code === E.GRADE_SCHEMA || code === E.ANSWER_SCHEMA;
+    const message = code === E.CONFLICT ? "This saved question or subject changed. Refresh and try again." : code === E.NOT_FOUND ? "This saved question is no longer available." : schemaChanged ? "The saved question's schema has changed or is unavailable. Reanalyse the original paper and update the card before using AI on it." : channel === "practice:grade" ? "Practice grade did not complete. Check the card and model configuration." : "Could not complete the practice operation. Review the source or try again.";
+    return isAppError(error) ? error : error instanceof VoiceFault && !schemaChanged ? appError(error.code, error.message, { retryable: true }) : appError(code, message, { retryable: true });
   }
   if (channel.startsWith("grading:")) {
     const code = error instanceof GradeFault ? error.code : E.GRADE_RESPONSE;

@@ -37,6 +37,7 @@ function check(name, pass, detail = "") {
 }
 
 const userData = await mkdtemp(join(tmpdir(), "spm-gate4-app-"));
+await writeFile(join(userData, "workspace-version"), "3\n", { flag: "wx", mode: 0o600 });
 const subjectId = "a".repeat(32);
 const sessionId = "b".repeat(32);
 const schemeSessionId = "c".repeat(32);
@@ -102,7 +103,7 @@ await writeFile(join(userData, "subjects", subjectId, "subject.json"), JSON.stri
   id: subjectId,
   name: "Gate 4",
   createdAt: new Date().toISOString(),
-  settings: { medium: "BM", schemaId: null, customModels: [], roleOverrides: {} },
+  settings: { schemaId: null, customModels: [], roleOverrides: {} },
   sessionCount: 2,
 }));
 await seedSession(userData, sessionId, "Gate 4 session", true);

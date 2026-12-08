@@ -15,18 +15,19 @@ const name = "Offline scheme repair";
 const ids = ["3(a)", "3(b)", "3(c)"];
 const questions = ["Name the gas released.", "Name the pigment.", "Name two requirements."];
 const answers = ["oxygen", "chlorophyll", "water and light"];
-const criterion = (text, id = "P1") => ({ id, text: "<b>" + text + "</b>", marks: 1 });
-const content = (criteria, max = criteria.length) => ({ criteria, schemeMaxMarks: max, selectionInstruction: null, scoringRule: "sum_all" });
+const criterion = (text, id = "P1") => ({ id, text: "<b>" + text + "</b>", marks: 1, options: [{ text, anchors: [text] }] });
+const content = (criteria, max = criteria.length) => ({ schemeText: criteria.map(c => (c.scope ? c.scope + " " : "") + c.text.replace(/<b>(.*?)<\/b>/g, "**$1**") + " [1]").join("\n\n"), schemeMaxMarks: max });
 const automatic = [content([criterion("oxygen")]), content([criterion("carbon dioxide")])];
 const repaired = content([criterion("chlorophyll")]);
+const editedRepair = repaired;
 const across = content([{ ...criterion("water"), scope: "(i)" }, { ...criterion("light", "P2"), scope: "(ii)" }]);
 const fallbackRepair = { ...across, schemeMaxMarks: null };
 const scope = { parentMaxMarks: null, children: [{ label: "(i)", maxMarks: 1 }, { label: "(ii)", maxMarks: 1 }],
   requirement: "required", instruction: "Answer all the questions." };
 const base = unitId => ({ unitId, isContinuation: false, questionText: null, box: null, questionMarks: null,
-  schemeMaxMarks: null, trailingParentTotal: null, scoringRule: "unknown", selectionInstruction: null, criteria: [], figureRefs: [] });
-const visionPage = (slot, units) => ({ pageKind: units.length ? slot : "cover_or_blank", sectionHeading: "Section B",
-  openUnitAtPageEnd: null, confidence: .9, figures: [], units, ...(slot === "question" ? { sectionInstruction: scope.instruction } : {}) });
+  schemeMaxMarks: null, figureRefs: [] });
+const visionPage = (slot, units) => slot === "scheme" ? ({pageKind: units.length ? "scheme" : "cover_or_blank", sectionHeading:"Section B", openUnitAtPageEnd:null, confidence:.9, parentTotals:[], units:units.map(({unitId,isContinuation,schemeMaxMarks,schemeText})=>({unitId,isContinuation,schemeMaxMarks,schemeText}))}) : ({ pageKind: units.length ? slot : "cover_or_blank", sectionHeading: "Section B",
+  openUnitAtPageEnd: null, confidence: .9, figures: [], units: units.map(({unitId,isContinuation,questionText,questionMarks,box,figureRefs,questionScope})=>({unitId,isContinuation,questionText,questionMarks,box,figureRefs,...(questionScope?{questionScope}:{})})), ...(slot === "question" ? { sectionInstruction: scope.instruction } : {}) });
 const questionUnits = () => ids.map((id, i) => ({ ...base(id), questionText: questions[i], questionMarks: i === 2 ? 2 : 1,
   box: [.06, .15 + i * .152, .86, .12], ...(i === 2 ? { questionScope: scope } : {}) }));
 const address = unitId => ({ ...run, unitId });
@@ -95,7 +96,7 @@ async function seed(profile, paperRun = run, paperName = name) {
   } });
   await writeFile(join(profile, "subjects", run.subjectId, "subject.json"), JSON.stringify({
     version: 1, id: run.subjectId, name: "Offline repair", createdAt: new Date().toISOString(), sessionCount: 1,
-    settings: { medium: "DLP", schemaId: "spm-science", roleOverrides: {}, customModels: [] },
+    settings: { schemaId: "spm-science-en", roleOverrides: {}, customModels: [] },
   }));
   return dir;
 }
@@ -122,7 +123,8 @@ async function withProvider(test) {
         const text = user.filter(part => part.type === "text").map(part => part.text).join("\n");
         assert.ok(images.length > 0);
         assert.ok(images.every(url => url.startsWith("data:image/png;base64,")));
-        const metadata = JSON.parse(text);
+        assert.ok(text.includes("\n<exam_schema_context>"));
+        const metadata = JSON.parse(text.split("\n<exam_schema_context>")[0]);
         if (metadata.mode !== "manual_scheme_repair") {
           assert.ok(loop.rerun, "normal analysis requires a confirmed rerun");
           assert.equal(images.length, 1);
@@ -149,21 +151,15 @@ async function withProvider(test) {
         }
       } else {
         assert.equal(request.model, "offline-grader");
-        const input = JSON.parse(user);
-        const i = questions.indexOf(input.question);
+        assert.ok(user.includes("\n<exam_schema_context>"));
+        const input = JSON.parse(user.split("\n<exam_schema_context>")[0]);
+        const i = questions.indexOf(input.questionText);
         assert.ok(i >= 0);
-        assert.equal(input.finalText, answers[i]);
-        loop.grades.push({ unitId: ids[i], criteria: input.criteria });
-        const criteria = input.criteria.map(c => {
-          const anchors = c.options.flatMap(o => o.anchors);
-          // Fixture criteria always contain exactly one marked anchor.
-          assert.equal(anchors.length, 1);
-          const span = ["oxygen", "chlorophyll", "water", "light"].find(word =>
-            JSON.stringify(anchors[0]).includes(word) && input.finalText.includes(word)) ?? null;
-          return { id: c.id, points: span ? 1 : 0, evidence: span, keywords: [{ id: anchors[0].id, span }] };
-        });
-        reply = { criteria, sectionPolicy: { sectionTag: "B", lengthLimit: "none" }, lengthDeduction: 0,
-          awardedMarks: criteria.reduce((n, c) => n + c.points, 0), confidence: .8 };
+        assert.equal(input.studentAnswer, answers[i]);
+        loop.grades.push({ unitId: ids[i], schemeText: input.schemeText });
+        const words = ["oxygen", "carbon dioxide", "chlorophyll", "water", "light"].filter(word => input.schemeText.includes(word));
+        const items = words.map((word,j)=>({id:"P"+(j+1),scope:i===2?["(i)","(ii)"][j]:null,availableMarks:1,awardedMarks:input.studentAnswer.includes(word)?1:0,reason:input.studentAnswer.includes(word)?"Correct: "+word:"Missing: "+word}));
+        reply = {status:"graded",items,totalAward:items.reduce((n,c)=>n+c.awardedMarks,0),confidence:.8};
       }
       const prefix = { id: "repair-offline", object: "chat.completion.chunk", created: 1, model: request.model };
       const respond = () => {
@@ -275,11 +271,16 @@ async function main(profile, launch, stop, loop) {
     await select(id);
     await button("Question " + id + " actions");
     await button("View / fix answer scheme");
-    await poll("document.querySelectorAll('.pdf-scroll').length === 2", "scheme pane open");
+    await poll("document.querySelectorAll('.pdf-scroll').length === 2 && document.querySelector('#paper-scheme[data-open=true]') && !document.querySelector('#paper-scheme').getAnimations().some(a=>a.playState==='running') && document.querySelector('#paper-scheme').getBoundingClientRect().right <= innerWidth+1", "scheme pane open");
   };
   const schemeScroll = "document.querySelectorAll('.pdf-scroll')[1]";
   const questionScroll = "document.querySelectorAll('.pdf-scroll')[0]";
   const drag = async multi => {
+    await ev(`document.querySelectorAll('.toast button[aria-label="Dismiss notification"]').forEach(b=>b.click())`);
+    if (multi) {
+      await ev(`(()=>{const el=document.querySelector('#paper-scheme .pdf-toolbar select');if(!el)throw Error('Missing scheme zoom');el.value='2';el.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+      await poll(`${schemeScroll}?.querySelector('.pdf-page')?.offsetHeight>500`, 'zoomed scheme has genuine scroll range');
+    }
     await button("Select area");
     try {
       await poll(schemeScroll + "?.querySelectorAll('.pdf-page').length === 2 && " + schemeScroll + ".classList.contains('scheme-selecting')", "scheme page geometry and selection ready");
@@ -296,6 +297,10 @@ async function main(profile, launch, stop, loop) {
       (multi ? "Math.min(p.bottom-40,r.bottom-70)" : "Math.max(p.top+30,r.top+30)") +
       ";return y>r.top && y<r.bottom ? {x,y,edge:r.bottom-6,top:s.scrollTop}:null})()"), "drag start visible");
     const q = await ev(questionScroll + ".scrollTop");
+    if (multi) {
+      const feasible = await ev(`(()=>{const s=${schemeScroll};const r=s.getBoundingClientRect();const p=s.querySelector('.pdf-page[data-page="2"]').getBoundingClientRect();return s.scrollHeight-s.clientHeight>s.scrollTop && p.top-(s.scrollHeight-s.clientHeight-s.scrollTop)<(r.top+r.bottom)/2-65})()`);
+      assert.ok(feasible, "zoomed scheme has sufficient scroll range to reach page 2");
+    }
     await page.send("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", buttons: 1, clickCount: 1, x: start.x, y: start.y });
     if (multi) {
       await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", button: "left", buttons: 1, x: start.x + 100, y: start.edge });
@@ -543,13 +548,13 @@ async function main(profile, launch, stop, loop) {
     await poll("document.querySelector('.answer-editor textarea')?.value === 'Unsent fixture draft'", "opening repair preserves draft");
     await quiet(before, "opening unmatched scheme sends no calls");
     await read(ids[2], across, true);
-    await poll("[...document.querySelectorAll('[data-testid=criterion-scope]')].map(e=>e.textContent).join(' ').includes('(i)') && [...document.querySelectorAll('[data-testid=criterion-scope]')].map(e=>e.textContent).join(' ').includes('(ii)')", "extracted read-only part labels");
+    await poll("document.querySelector('.scheme-repair textarea')?.value.includes('(i)') && document.querySelector('.scheme-repair textarea')?.value.includes('(ii)')", "extracted part labels in Markdown");
     await poll("[...document.querySelectorAll('input')].some(e=>/Printed maximum/.test(e.getAttribute('aria-label')||'') && e.value==='2')", "last-page total displayed before apply");
     await apply(ids[2]);
     const manual = (await unit(ids[2])).manualScheme;
     assert.deepEqual(manual.regions.map(r => r.pageNumber), [1, 2]);
     assert.equal(manual.content.schemeMaxMarks, 2);
-    assert.deepEqual(manual.content.criteria.map(c => c.scope), ["(i)", "(ii)"]);
+    assert.equal(manual.content.schemeText, across.schemeText);
     check("cross-page selection preserves both ordered regions and last-page printed total");
     await restore(ids[2]);
     await poll("document.body.innerText.includes('No linked page')", "unmatched notice restored");
@@ -590,10 +595,13 @@ async function main(profile, launch, stop, loop) {
     await enter(ids[1]);
     // Vision intentionally makes a small transcription error. Correct it locally.
     await read(ids[1], content([criterion("chlorophyl")]));
-    await type('[aria-label="Criterion 1"]', "<b>chlorophyll</b>");
+    await type('.scheme-repair textarea', repaired.schemeText);
     await apply(ids[1]);
-    assert.deepEqual((await unit(ids[1])).manualScheme.content, repaired);
-    assert.equal((await row(ids[1])).grade, null);
+    assert.deepEqual((await unit(ids[1])).manualScheme.content, editedRepair);
+    assert.deepEqual(await row(ids[1]), { unitId: ids[1], revision: saved.revision, state: "ungraded", grade: null, code: null });
+    assert.equal((await unit(ids[1])).rubric.completeness, "complete");
+    assert.equal((await unit(ids[1])).marks.status, "resolved");
+    await quiet([firstCount[0] + 3, firstCount[1], firstCount[2]], "valid edited Markdown remains ungraded until explicit regrade");
     await poll("!document.querySelector('.pdf-overlay-box[data-unit-id=\"3(b)\"]')?.dataset.mark && document.querySelector('.pdf-overlay-box[data-unit-id=\"3(a)\"]')?.dataset.mark === 'full'", "target overlay loses obsolete score and sibling remains marked");
     assert.deepEqual(await row(ids[0]), sibling);
     assert.deepEqual(await answer(ids[1]), saved);
@@ -603,9 +611,12 @@ async function main(profile, launch, stop, loop) {
     await open();
     await enter(ids[1]);
     await poll("document.body.innerText.includes('Manually linked')", "saved manual link after reopen");
-    assert.deepEqual((await unit(ids[1])).manualScheme.content, repaired);
+    assert.deepEqual((await unit(ids[1])).manualScheme.content, editedRepair);
     assert.deepEqual(await answer(ids[1]), saved);
     await quiet(beforeReopen, "reopening saved repair issues no provider calls");
+    await read(ids[1], repaired);
+    await apply(ids[1]);
+    assert.deepEqual((await unit(ids[1])).manualScheme.content, repaired);
     const regrade = await grade("Continue grading", [[ids[0], 1], [ids[1], 1]]);
     assert.deepEqual(regrade.map(r => r.unitId), [ids[1]]);
     assert.deepEqual(await row(ids[0]), sibling);
@@ -616,14 +627,14 @@ async function main(profile, launch, stop, loop) {
     assert.deepEqual(await unit(ids[1]), original[1]);
     assert.deepEqual(await row(ids[0]), sibling);
     check("restore returns automatic match without affecting sibling");
-    assert.deepEqual(counts(), [4, 3, 0], "legacy repair retains its provider call budget");
+    assert.deepEqual(counts(), [5, 3, 0], "legacy repair retains its provider call budget");
     await button("Cancel");
     await select(ids[2]);
     await poll("document.querySelector('[data-testid=answer-allocation]')?.textContent === '2 marks · (i) 1, (ii) 1'", "question-child allocation");
     await type(".answer-editor textarea", answers[2]);
     await button("Send", ".answer-panel");
     await eventually(async () => (await answer(ids[2]))?.finalText === answers[2], "saved scoped answer");
-    await eventually(async () => (await row(ids[2]))?.code === "E_GRADE_SCOPE", "unresolved scope pre-dispatch review");
+    await eventually(async () => (await row(ids[2]))?.code === "E_GRADE_RUBRIC", "unresolved scope pre-dispatch review");
     await poll("document.querySelector('.pdf-overlay-box[data-unit-id=\\\"3(c)\\\"]')?.querySelector('.pdf-overlay-mark')?.textContent === 'Needs review' && !document.querySelector('.pdf-overlay-box[data-unit-id=\\\"3(c)\\\"]')?.dataset.mark", "neutral review badge");
     await poll("document.querySelector('[data-unit-id=\\\"3(c)\\\"][data-testid=grade-failure]')?.textContent.includes('Needs review')", "Grading tab typed review");
     const blockedCalls = counts();
@@ -634,8 +645,9 @@ async function main(profile, launch, stop, loop) {
     await read(ids[2], fallbackRepair, true);
     await apply(ids[2]);
     const fixed = await unit(ids[2]);
-    assert.deepEqual(fixed.marks, { maximum: 2, source: "children", children: scope.children, shared: false, review: null });
-    assert.deepEqual(fixed.criteria.map(c => c.scope), ["(i)", "(ii)"]);
+    assert.equal(fixed.marks.maximum, 2);
+    assert.deepEqual(fixed.marks.children, scope.children);
+    assert.equal(fixed.rubric.schemeText, fallbackRepair.schemeText);
     await grade("Continue grading", [[ids[0], 1], [ids[1], 0], [ids[2], 2]]);
     const scopedGrade = (await row(ids[2])).grade;
     assert.equal(scopedGrade.schemeMaxMarks, null);
@@ -673,8 +685,8 @@ async function main(profile, launch, stop, loop) {
     assert.deepEqual(loop.errors, []);
     assert.deepEqual(loop.other, []);
     assert.deepEqual(runtimeErrors, []);
-    assert.deepEqual(counts(), [5, 4, 3], "five explicit repair reads, four grades and three fresh page calls");
-    check("exactly five repair reads, four Grader calls, three analysis page calls, and " + loop.discovery + " model discovery requests");
+    assert.deepEqual(counts(), [6, 4, 3], "six explicit repair reads, four grades and three fresh page calls");
+    check("exactly six repair reads, four Grader calls, three analysis page calls, and " + loop.discovery + " model discovery requests");
     check("no extra provider routes or renderer exceptions");
   } finally { page?.close(); if (electron) await stop(electron); }
 }
