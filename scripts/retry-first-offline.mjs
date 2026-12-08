@@ -43,8 +43,8 @@ const server=createServer(async(req,res)=>{
     const question=meta.slot==="question", unitId=meta.pageNumber+"(a)";
     const reply=JSON.stringify(question ? {pageKind:meta.slot,confidence:0.95,openUnitAtPageEnd:unitId,figures:[],sectionHeading:"Section A",units:[{
       unitId,isContinuation:false,questionText:question?"State one.":null,box:question?[0.1,0.1,0.5,0.1]:null,
-      questionMarks:question?1:null,figureRefs:[],
-    }]} : {pageKind: "scheme", confidence: 0.95, sectionHeading: "Section A", openUnitAtPageEnd: unitId, parentTotals: [], units: [{unitId, isContinuation: false, schemeMaxMarks: 1, schemeText: "**one** [1]"}]});
+      questionMarks:question?1:null,figureRefs:[],requiresVisualGrading:false,
+    }]} : {pageKind: "scheme", confidence: 0.95, sectionHeading: "Section A", openUnitAtPageEnd: unitId, parentTotals: [], units: [{unitId, isContinuation: false, schemeMaxMarks: 1, box: [0.1,0.1,0.5,0.1], requiresVisualGrading: false, schemeText: "**one** [1]"}]});
     const respond=()=>{
       if(res.destroyed)return;
       const base={id:"c",object:"chat.completion.chunk",created:1,model:"fake-vision"};

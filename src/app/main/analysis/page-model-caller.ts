@@ -78,17 +78,6 @@ export interface PageCallResult {
   readonly timedOut: boolean;
 }
 
-/** The handwriting call shares transport and deadlines but carries only ink. */
-export type HandwritingCallInput = Pick<PageCallInput, "promptText" | "signal" | "timeoutMs" | "slowWarnMs" | "onSlow"> & {
-  handwritingPng: Uint8Array;
-};
-type VisionCallInput = PageCallInput | HandwritingCallInput;
-function visionContent(input: VisionCallInput): (TextContent | ImageContent)[] {
-  return "handwritingPng" in input
-    ? [{ type: "image", data: Buffer.from(input.handwritingPng).toString("base64"), mimeType: "image/png" }]
-    : pageContent(input);
-}
-
 /** The effective, resolved role model. Built by the caller, never hardcoded here. */
 interface PageTargetBase {
   readonly providerId: string;
@@ -125,7 +114,7 @@ const VALIDATION_CHECK_NAMES = new Set([
   "repeated or reversed question unit", "question number order", "question sibling without parent", "inconsistent Roman fragment scope",
   "figure", "figure.id", "figure.caption", "figure.box", "figure.sharedAcrossUnits",
   "unit", "unit.unitId", "unit.isContinuation", "unit.figureRefs", "unit.figureRefs[]", "unit.questionText", "unit.questionMarks",
-  "unit.schemeMaxMarks", "unit.schemeText", "parentTotals.unitId", "parentTotals.marks", "unit.box", "unit.stimulusOnly", "unit.questionScope",
+  "unit.schemeMaxMarks", "unit.schemeText", "unit.requiresVisualGrading", "parentTotals.unitId", "parentTotals.marks", "unit.box", "unit.stimulusOnly", "unit.questionScope",
   "questionScope.parentMaxMarks", "questionScope.children", "questionScope.child", "questionScope.child.label", "questionScope.child.maxMarks", "questionScope.requirement", "questionScope.instruction",
   "duplicate figure reference", "dangling figure reference", "question promotional footer", "question figure placeholders",
 ]);
@@ -209,15 +198,8 @@ function pageContent(input: PageCallInput): (TextContent | ImageContent)[] {
  * (contract §14, spec §22 rule 12).
  */
 export function createPageModelCaller(resolveKey: ApiKeyResolver, dispatchPlan?: PlanPageDispatch): PageModelCaller {
-  return createVisionCaller(resolveKey, dispatchPlan);
-}
-export function createHandwritingModelCaller(resolveKey: ApiKeyResolver, dispatchPlan?: PlanPageDispatch) {
-  const caller = createVisionCaller(resolveKey, dispatchPlan);
-  return { call: (target: PageModelTarget, input: HandwritingCallInput) => caller.call(target, input) };
-}
-function createVisionCaller(resolveKey: ApiKeyResolver, dispatchPlan?: PlanPageDispatch) {
   return {
-    async call(target: PageModelTarget, input: VisionCallInput): Promise<PageCallResult> {
+    async call(target: PageModelTarget, input: PageCallInput): Promise<PageCallResult> {
       const started = performance.now();
 
       if (target.kind === "chatgpt-plan") {
@@ -312,7 +294,7 @@ function createVisionCaller(resolveKey: ApiKeyResolver, dispatchPlan?: PlanPageD
             messages: [
               {
                 role: "user",
-                content: visionContent(input),
+                content: pageContent(input),
                 timestamp: Date.now(),
               },
             ],
@@ -375,7 +357,7 @@ function createVisionCaller(resolveKey: ApiKeyResolver, dispatchPlan?: PlanPageD
 // Keep the same caller deadlines for page extraction and explicit repair. The
 // main-owned gateway additionally binds the request to the connection generation.
 async function callPlanPage(
-  target: Extract<PageModelTarget, { kind: "chatgpt-plan" }>, input: VisionCallInput,
+  target: Extract<PageModelTarget, { kind: "chatgpt-plan" }>, input: PageCallInput,
   dispatch: PlanPageDispatch | undefined, started: number,
 ): Promise<PageCallResult> {
   const deadline = AbortSignal.timeout(input.timeoutMs);
@@ -388,9 +370,9 @@ async function callPlanPage(
     // Even a wrongly assembled target must not silently drop an explicitly set limit.
     if (target.temperature !== null || target.maxOutputTokens !== null) throw new PlanTransportFault("unsupported");
     const result = await dispatch(target.providerId, {
-      model: target.modelId, instructions: input.promptText, content: visionContent(input),
+      model: target.modelId, instructions: input.promptText, content: pageContent(input),
       options: target.planOptions, signal,
-      maxOutputBytes: "handwritingPng" in input ? 128_000 : input.manualScheme ? 512_000 : 2 * 1024 * 1024,
+      maxOutputBytes: input.manualScheme ? 512_000 : 2 * 1024 * 1024,
     });
     if (signal.aborted) throw new PlanTransportFault(deadline.aborted ? "timeout" : "interrupted");
     return { text: result.text, stopReason: "stop", errorMessage: null, usage: result.usage,

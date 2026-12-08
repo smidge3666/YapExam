@@ -4,7 +4,7 @@ import { emptyUnit } from "@shared/gradable-unit.js";
 import { visionPage } from "../test-support/vision-page.js";
 import { initialPage } from "./page-task.js";
 import { deriveAnalysis } from "./pairing.js";
-import { captureEvidence, cropPixels, originalGradeSeed, stableQuestionLocator } from "./practice-capture.js";
+import { captureEvidence, cleanQuestionHeight, cropPixels, originalGradeSeed, stableQuestionLocator } from "./practice-capture.js";
 
 const runId = "capture-test";
 function page(n: number, part: Partial<PageUnit>, open: string|null = null): PageAnalysis {
@@ -58,6 +58,35 @@ describe("practice capture evidence",()=>{
     expect(()=>cropPixels([0,0,1,1],100,100)).toThrow();
     expect(()=>cropPixels([.8,.8,.3,.3],100,100)).toThrow();
     expect(()=>cropPixels([.1,.1,.0001,.0001],100,100)).toThrow();
+    expect(cropPixels([0,0,1,1],100,100,true)).toEqual({x:0,y:0,width:100,height:100});
+  });
+  it("trims only a substantial exact-white trailing margin and preserves the last printed pixel",()=>{
+    const width = 80, height = 200;
+    const pixels = new Uint8Array(width*height*4).fill(255);
+    expect(cleanQuestionHeight(pixels,width,height)).toBe(height);
+    pixels[40*width*4] = 0;
+    expect(cleanQuestionHeight(pixels,width,height)).toBe(65);
+    pixels[160*width*4+1] = 254;
+    expect(cleanQuestionHeight(pixels,width,height)).toBe(height);
+    expect(cleanQuestionHeight(pixels.subarray(1),width,height)).toBe(height);
+  });
+  it("captures both ordered clean sources for classified or forced visual grading and uses only the active manual region",()=>{
+    const q = page(1,{unitId:"1(a)",requiresVisualGrading:true});
+    const s = {...initialPage({runId,pageKey:"s:01",pageNumber:1,slot:"scheme"},1),
+      ...visionPage("scheme",{unitId:"1(a)",requiresVisualGrading:false}),status:"committed" as const,openUnitAtPageEnd:null,sectionTag:"A"};
+    const derived = deriveAnalysis(runId,{question:[q.pageKey],scheme:[s.pageKey]},[q,s],true).units[0]!;
+    expect(derived.requiresVisualGrading).toBe(true);
+    const expected = [["q:01","question"],["s:01","scheme"]];
+    const links = captureEvidence(derived,[q,s],[q.pageKey],true);
+    expect(links.gradingBlock).toBeNull();
+    expect(links.assets.map(a=>[a.pageKey,a.evidenceKind])).toEqual(expected);
+    const forced = captureEvidence({...derived,requiresVisualGrading:false},[q,s],[q.pageKey],true,undefined,undefined,false,true);
+    expect(forced.assets.map(a=>[a.pageKey,a.evidenceKind])).toEqual(expected);
+    expect(captureEvidence({...derived,requiresVisualGrading:false},[q,s],[q.pageKey],true).assets).toEqual([]);
+    const regions = [{pageNumber:1,box:[0,0,1,1] as [number,number,number,number]}];
+    const manual = {...derived,schemeRegions:regions,manualScheme:{revision:"manual",regions,content:{schemeText:"Synthetic marking",schemeMaxMarks:2},requiresVisualGrading:true}};
+    expect(captureEvidence(manual,[q,s],[q.pageKey],true).assets.at(-1)).toMatchObject({pageKey:"s:01",box:regions[0]!.box,evidenceKind:"scheme"});
+    expect(()=>captureEvidence({...derived,schemeRegions:[]},[q,s],[q.pageKey],true)).toThrow();
   });
   it("seeds only a finite valid score with a known positive maximum",()=>{
     const grade = {finalMarks:2,schemeMaxMarks:3} as StoredGrade;

@@ -17,7 +17,7 @@ const prompt = 'Name the structure shown. <figure id="f1"/>';
 const rubric = "chloroplast";
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");
 const base = {unitId, isContinuation:false, questionText:null, box:null, questionMarks:null,
-  schemeMaxMarks:null, figureRefs:[]};
+  schemeMaxMarks:null, figureRefs:[],requiresVisualGrading:false};
 const page = (slot, unit, figures=[]) => ({pageKind:slot, producer:"vision", sectionTag:"section b", sectionHeading:"Section B",
   openUnitAtPageEnd:null, figures, units:[unit]});
 
@@ -47,9 +47,9 @@ const box = [0.2,0.24,0.43,0.2];
 async function seed(profile) {
   const folder = await seedVoicePaper(profile,address,question,sessionName,true,{
     schemeBytes:scheme,fixturePages:{
-      "q:01":page("question",{...base,questionText:prompt,questionMarks:1,box:[0.06,0.09,0.88,0.42],figureRefs:["f1"]},
+      "q:01":page("question",{...base,questionText:prompt,questionMarks:1,box:[0.06,0.09,0.88,0.42],figureRefs:["f1"],requiresVisualGrading:true},
         [{id:"f1",caption:"Cell structure",box,sharedAcrossUnits:false}]),
-      "s:01":page("scheme",{...base,schemeMaxMarks:1,schemeText:rubric}),
+      "s:01":page("scheme",{...base,schemeMaxMarks:1,schemeText:rubric,box:[0.06,0.09,0.88,0.25]}),
     },
   });
   await mkdir(join(profile,"subjects",subjectId),{recursive:true});
@@ -137,8 +137,11 @@ await withTestElectron("yapexam-practice-offline-", async (profile,launch,stop) 
     check("bookmark pins raw schema digest and language",card.settings.schemaId==="spm-science-en" && card.schemaDigest===sha(schema) && card.schemaLanguage==="en" && !Object.hasOwn(card.settings,"medium"));
     const image=await pngDigest(id);
     const captured=await detail(id);
-    check("page-linked crop is stored independently",captured.images.length===1 && captured.images[0].pageKey==="q:01" &&
+    check("page-linked crop is stored independently",captured.images.length===3 && captured.images[0].pageKey==="q:01" &&
       captured.images[0].figureId==="f1" && image.len>100 && image.head.join(",")==="137,80,78,71,13,10,26,10");
+    const visualAssets = captured.images.filter(a=>a.evidenceKind);
+    check("independent clean question and scheme crops are stored in physical order",card.unit.requiresVisualGrading===true &&
+      visualAssets.length===2 && visualAssets[0].evidenceKind==="question" && visualAssets[1].evidenceKind==="scheme");
     const bytes=await ev("(async()=>Array.from((await window.harness['practice:detail']({id:"+q(id)+"})).value.images[0].bytes))()");
     check("stored crop checksum matches bytes",sha(Buffer.from(bytes))===image.checksum);
     const duplicate=await call("practice:save",address);
@@ -159,7 +162,7 @@ await withTestElectron("yapexam-practice-offline-", async (profile,launch,stop) 
     await imageLoaded();
     check("saved prompt shows native text and decoded crop without scheme even with marking debug enabled",await ev("document.querySelector('.practice-prompt').textContent.includes('Name the structure shown.') && "+rubricHidden));
     await button("Reveal scheme",".practice-review");
-    check("reveal displays original rubric",await poll("document.querySelector('.practice-rubric')?.textContent.includes("+q(rubric)+")","revealed rubric"));
+    check("reveal displays original rubric and scheme crop",await poll("document.querySelector('.practice-rubric')?.textContent.includes("+q(rubric)+") && document.querySelector('.practice-rubric img')?.naturalWidth>0","revealed rubric"));
     await button("Hide scheme",".practice-review");
     check("explicit Hide scheme hides all criteria with marking debug enabled",await poll(rubricHidden,"hidden rubric"));
     await button("Reveal scheme",".practice-review");

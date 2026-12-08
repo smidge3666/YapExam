@@ -84,6 +84,7 @@ export interface ViewOverlayBox {
   readonly section: string;
   readonly warning: string | null;
   readonly mark: OverlayMark | null;
+  readonly stimulusUnitIds?: readonly string[];
   readonly gradeRevision?: number;
   readonly gradeIdentity?: string;
   readonly feedbackLabel?: string;
@@ -360,6 +361,7 @@ export class PdfViewerController {
     // Only the attribute changes: no re-layout, so a keyboard user does not lose their place.
     for (const record of this.#pages.values()) {
       for (const node of record.overlayLayer.querySelectorAll<HTMLElement>(".pdf-overlay-box")) {
+        if (node.dataset.stimulus === "true") continue;
         const selected = node.dataset.unitId === unitId;
         node.setAttribute("aria-pressed", String(selected));
         for (const button of node.parentElement?.querySelectorAll<HTMLButtonElement>(".pdf-overlay-disclosure:not(.pdf-scheme-menu)") ?? []) {
@@ -402,6 +404,19 @@ export class PdfViewerController {
       entry.dataset.boxId = item.id;
       entry.dataset.unitId = item.unitId;
       entry.dataset.page = String(record.pageNumber);
+      const [x, y, width, height] = item.box;
+      entry.style.left = `${x * record.viewportWidth}px`;
+      entry.style.top = `${y * record.viewportHeight}px`;
+      entry.style.width = `${width * record.viewportWidth}px`;
+      entry.style.height = `${height * record.viewportHeight}px`;
+      fragment.append(entry);
+      if (item.stimulusUnitIds) {
+        entry.dataset.stimulus = "true";
+        entry.setAttribute("aria-label", item.label);
+        entry.title = item.label;
+        list.append(fragment);
+        continue;
+      }
       // Keyboard-operable and named: a box is a real control, not a coloured rectangle.
       entry.tabIndex = 0;
       entry.setAttribute("role", "button");
@@ -426,12 +441,6 @@ export class PdfViewerController {
       }
       // The role=button list item needs explicit keyboard activation.
       bindOverlayActivation(entry, item.unitId, id => this.#callbacks.onOverlaySelect?.(id));
-      const [x, y, width, height] = item.box;
-      entry.style.left = `${x * record.viewportWidth}px`;
-      entry.style.top = `${y * record.viewportHeight}px`;
-      entry.style.width = `${width * record.viewportWidth}px`;
-      entry.style.height = `${height * record.viewportHeight}px`;
-      fragment.append(entry);
       const addDisclosure = (kind: FeedbackTarget["kind"], revision: number, identity: string, label: string, text: string) => {
         const button = document.createElement("button");
         button.type = "button";

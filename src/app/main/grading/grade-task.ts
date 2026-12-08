@@ -2,12 +2,12 @@ import { createHash, randomUUID } from "node:crypto";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import type { ConversationId, Harness, Tx } from "@earendil-works/pi-durable";
 import { E } from "@shared/errors.js";
-import type { PageAnalysis, PaperSlot, StoredGrade, GradeAttemptState, GradeRow, GradingState } from "@shared/analysis.js";
+import type { Box, PageAnalysis, PaperSlot, StoredGrade, GradeAttemptState, GradeRow, GradingState } from "@shared/analysis.js";
 import type { StoredAnswer } from "@shared/voice.js";
 import type { GradableUnit } from "@shared/gradable-unit.js";
 import { loadDefinitionHelpers } from "../durable.js";
 import { AnalysisManifestDoc, PageAnalysisDoc, type ManifestDoc } from "../analysis/analysis-docs.js";
-import { pageDocKey } from "../analysis/run-manifest.js";
+import { pageDocKey, pageKeyFor } from "../analysis/run-manifest.js";
 import { deriveAnalysis } from "../analysis/pairing.js";
 import { activeScheme, isFinalAnalysis } from "../analysis/manual-scheme.js";
 import { orderedFigureIds } from "../analysis/figure-links.js";
@@ -15,7 +15,7 @@ import { AnalyzePageTask } from "../analysis/page-task.js";
 import { AnswerDoc, answerKey } from "../voice/answer-docs.js";
 import { FormatterTask } from "../voice/formatter-task.js";
 import { log } from "../logger.js";
-import { assertGradeReview, GradeFault, type GradeCode, type Grader, type PreparedGrading, type DiagramLink, type LinkedDiagram } from "./grader.js";
+import { assertGradeReview, prepareGrade, visualGradeRequired, GradeFault, type GradeCode, type Grader, type PreparedGrading, type DiagramLink, type LinkedDiagram } from "./grader.js";
 
 const { defineDocFamily, defineTask } = await loadDefinitionHelpers();
 export type GradeIdentity = { runId: string; unitId: string; answerRevision: number; gradingInputDigest: string };
@@ -126,7 +126,7 @@ export function createGraderTask(live?: (input: GradeAttempt) => Live | undefine
 }
 export const GraderTask = createGraderTask();
 export type GradeHost = { grader: Grader; schemaId(subjectId: string): Promise<string | null> };
-type Job = { runId: string; retryUnitId?: string; expectedAnswerRevision?: number; controller: AbortController; stopped: boolean; done: Promise<GradingState> };
+type Job = { runId: string; retryUnitId?: string; expectedAnswerRevision?: number; explicitRetry: boolean; controller: AbortController; stopped: boolean; done: Promise<GradingState> };
 type Paper = { manifest: ManifestDoc; pages: PageAnalysis[]; units: GradableUnit[]; schemaId: string | null; loaded: Awaited<ReturnType<Grader["load"]>> | null; schemaCurrent: boolean };
 
 /** A stopped slot is closed for a family only when its entire selection is
@@ -214,6 +214,69 @@ export function linksFor(unit: GradableUnit, pages: readonly PageAnalysis[]): Di
   return links;
 }
 
+const regionValid = (b: Box | null | undefined): b is Box => Array.isArray(b) && b.length === 4 &&
+  b.every(x => typeof x === "number" && Number.isFinite(x)) && b[0] >= 0 && b[1] >= 0 &&
+  b[2] > 0 && b[3] > 0 && b[0] + b[2] <= 1 && b[1] + b[3] <= 1;
+const contains = (outer: Box, inner: Box) => outer[0] <= inner[0] && outer[1] <= inner[1] &&
+  outer[0] + outer[2] >= inner[0] + inner[2] && outer[1] + outer[3] >= inner[1] + inner[3];
+
+/** Original PDF rectangles for one unit. No renderer overlays, other units' ink,
+ *  or ad-hoc whole-page fallbacks. Crop resolution happens only on explicit Grade. */
+export function linksForVisual(unit: GradableUnit, pages: readonly PageAnalysis[]): DiagramLink[] {
+  const question: DiagramLink[] = [];
+  const seen = new Set<string>();
+  const append = (link: DiagramLink) => {
+    requireGrade(regionValid(link.box), E.GRADE_IMAGE);
+    const id = JSON.stringify([link.pageKey, link.box]);
+    if (!seen.has(id)) { question.push(link); seen.add(id); }
+  };
+  const sources = [
+    ...(unit.stimulusSources ?? []).map(s => ({ ...s, expected: (unit.printedUnitId ?? unit.unitId).split("(")[0]! })),
+    ...unit.fragments.map(f => ({ ...f, expected: unit.printedUnitId ?? unit.unitId })),
+  ];
+  const sourceText: string[] = [];
+  for (const ref of sources) {
+    const page = pages.find(p => p.pageKey === ref.pageKey && p.slot === "question" && p.runId === unit.runId && p.status === "committed");
+    requireGrade(page, E.GRADE_IMAGE);
+    const matching = page.units.map((part, index) => ({part, index})).filter(x => x.part.unitId === ref.expected);
+    const found = ref.partIndex === undefined ? (matching.length === 1 ? matching[0] : undefined) : matching.find(x => x.index === ref.partIndex);
+    requireGrade(found && !found.part.provisionalFamily && regionValid(found.part.box), E.GRADE_IMAGE);
+    append({ pageKey: ref.pageKey, figureId: `source-question-${found.index}`, box: found.part.box, evidenceKind: "question" });
+    if (found.part.questionText) sourceText.push(found.part.questionText);
+  }
+  // Every printed text fragment must have a corresponding admitted crop.
+  requireGrade(sourceText.join("\n") === unit.questionText, E.GRADE_IMAGE);
+  // Existing validated figure links may point beyond the tight printed prompt.
+  // Keep a separate clean crop only when none of the admitted source boxes
+  // already encloses the entire figure. Never silently cut a diagram.
+  for (const figure of linksFor(unit, pages)) {
+    const box = figure.box;
+    requireGrade(regionValid(box), E.GRADE_IMAGE);
+    if (!question.some(q => q.pageKey === figure.pageKey && q.box && contains(q.box, box)))
+      append({ ...figure, figureId: `source-figure-${figure.figureId}`, evidenceKind: "question" });
+  }
+  question.sort((a,b) => Number(a.pageKey.slice(2))-Number(b.pageKey.slice(2)) || a.box![1]-b.box![1] || a.box![0]-b.box![0]);
+  const regions = unit.schemeRegions;
+  requireGrade(question.length && regions?.length, E.GRADE_IMAGE);
+  const scheme = regions.map((r, index) => {
+    requireGrade(Number.isSafeInteger(r.pageNumber) && r.pageNumber > 0 && regionValid(r.box), E.GRADE_IMAGE);
+    const pageKey = pageKeyFor("scheme", r.pageNumber);
+    // An explicit manual selection may cover an unanalysed physical page; the
+    // revision and original scheme PDF are checked by the repair and raster paths.
+    if (!unit.manualScheme) {
+      const source = unit.rubric?.fragments[index];
+      if (unit.rubric?.fragments.length) requireGrade(source && source.pageKey === pageKey && unit.rubric.fragments.length === regions.length, E.GRADE_IMAGE);
+      requireGrade(pages.some(p => p.pageKey === pageKey && p.slot === "scheme" &&
+        p.runId === unit.runId && p.status === "committed" && p.units.some((part, partIndex) => part.box &&
+          (source ? partIndex === source.partIndex : part.unitId === (unit.printedUnitId ?? unit.unitId)) &&
+          JSON.stringify(part.box) === JSON.stringify(r.box))), E.GRADE_IMAGE);
+    }
+    return { pageKey, figureId: `source-scheme-${index}`, box: r.box, evidenceKind: "scheme" as const };
+  });
+  requireGrade(scheme.every((r,i) => i === 0 || Number(r.pageKey.slice(2)) >= Number(scheme[i-1]!.pageKey.slice(2))), E.GRADE_IMAGE);
+  return [...question, ...scheme];
+}
+
 /** One live orchestrator per existing Harness. Work is derived from documents, not a queue. */
 export class GradeService {
   readonly #epoch = randomUUID();
@@ -278,12 +341,16 @@ export class GradeService {
   }
   #inputs(paper: Paper, unit: GradableUnit, answer: StoredAnswer) {
     requireGrade(paper.schemaId && paper.loaded, E.GRADE_SCHEMA);
-    assertGradeReview(unit);
-    const links = linksFor(unit, paper.pages);
+    // Keep the existing rubric and maximum review precedence before crop admission.
+    prepareGrade(unit, answer, paper.loaded.schema);
+    const visual = visualGradeRequired(unit, answer, paper.loaded.schema);
+    const links = visual ? linksForVisual(unit, paper.pages) : [];
     const sourceDigest = hash({ question: paper.manifest.questionSha256, scheme: paper.manifest.schemeSha256,
       ranges: paper.manifest.pageRanges, selected: paper.manifest.pageKeys,
       ...(unit.manualScheme ? { manualSchemeRevision: unit.manualScheme.revision } : {}),
-      figures: links.map(l => ({ ...l, figure: paper.pages.find(p => p.pageKey === l.pageKey)?.figures.find(f => f.id === l.figureId) })) });
+      // A crop is a deterministic projection of these original, hashed PDFs
+      // and exact rectangles. Bump the contract if rendering/trimming changes.
+      cropContract: "clean-source-v1", links });
     return [{ subjectId: this.deps.ids.subjectId, schemaId: paper.schemaId, unit, answer }, links, sourceDigest, paper.loaded] as const;
   }
   async #candidate(paper: Paper, unit: GradableUnit, answer: StoredAnswer): Promise<Candidate> {
@@ -329,7 +396,8 @@ export class GradeService {
         }
       } catch (error) {
         const code = failure(error);
-        rows.push({ unitId: unit.unitId, revision: answer.revision, state: "ungraded", grade: null, code: paper.schemaCurrent ? code : E.GRADE_SCHEMA });
+        rows.push({ unitId: unit.unitId, revision: answer.revision, state: "ungraded", grade: null, code: paper.schemaCurrent ? code : E.GRADE_SCHEMA,
+          ...(paper.schemaCurrent && error instanceof GradeFault && error.reviewReason ? { reviewReason: error.reviewReason } : {}) });
       }
     }
     return rows;
@@ -386,15 +454,15 @@ export class GradeService {
     requireGrade(typeof unitId === "string" && !!unitId && Number.isSafeInteger(expectedAnswerRevision) && expectedAnswerRevision > 0);
     return this.start(runId, unitId, expectedAnswerRevision);
   }
-  start(runId: string, retryUnitId?: string, expectedAnswerRevision?: number): Promise<GradingState> {
+  start(runId: string, retryUnitId?: string, expectedAnswerRevision?: number, explicitRetry = !!retryUnitId && expectedAnswerRevision === undefined): Promise<GradingState> {
     this.#check();
     requireGrade(!this.#clearing, E.GRADE_BUSY);
     if (this.#job) {
-      requireGrade(this.#job.runId === runId && this.#job.retryUnitId === retryUnitId && this.#job.expectedAnswerRevision === expectedAnswerRevision, E.GRADE_BUSY);
+      requireGrade(this.#job.runId === runId && this.#job.retryUnitId === retryUnitId && this.#job.expectedAnswerRevision === expectedAnswerRevision && this.#job.explicitRetry === explicitRetry, E.GRADE_BUSY);
       return this.#job.done;
     }
     requireGrade(this.deps.canStart(), E.GRADE_BUSY);
-    const job: Job = { runId, retryUnitId, expectedAnswerRevision, controller: new AbortController(), stopped: false, done: undefined! };
+    const job: Job = { runId, retryUnitId, expectedAnswerRevision, explicitRetry, controller: new AbortController(), stopped: false, done: undefined! };
     this.#job = job;
     job.done = this.#run(runId, job, retryUnitId).catch(error => { this.#notice(failure(error)); throw error; }).finally(() => { this.#job = undefined; });
     return job.done;
@@ -448,7 +516,7 @@ export class GradeService {
             cell.reviewReason = null;
           }
           const uncertain = cell.state === "dispatched" || cell.state === "uncertain";
-          if ((!retryUnitId || job.expectedAnswerRevision !== undefined) && (uncertain || cell.state === "failed")) return { blocked: true as const, uncertain, code: cell.code ?? E.GRADE_INTERRUPTED };
+          if (!job.explicitRetry && (uncertain || cell.state === "failed")) return { blocked: true as const, uncertain, code: cell.code ?? E.GRADE_INTERRUPTED };
           cell.attempt = input;
           cell.clearGeneration = marker.generation;
           cell.state = "admitted";

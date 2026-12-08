@@ -53,10 +53,13 @@ export type RoleChatDeps = {
 export class RoleChatFault extends Error {
   constructor(readonly kind: "route" | "prompt" | "image" | "interrupted" | "timeout" | "response") { super(kind); }
 }
-export function createRoleChatCaller(deps: RoleChatDeps, roleName: "formatter" | "grader") {
+export function createRoleChatCaller(deps: RoleChatDeps, roleName: "formatter" | "grader" | "vision") {
   return async (subjectId: string, content: string | (TextContent | ImageContent)[], signal: AbortSignal,
     report: (phase: "start" | "response", metadata: FormatterLog) => void,
     preparedPrompt?: RolePrompt, beforeDispatch?: (metadata: FormatterLog) => Promise<void>) => {
+    // Vision is reused only as the explicitly configured visual grading route.
+    // Its extraction prompt must never be used by this grading transport.
+    if (roleName === "vision" && (!preparedPrompt || !Array.isArray(content) || !content.some(part => part.type === "image"))) throw new RoleChatFault("image");
     const subject = await deps.subject(subjectId);
     if (!subject || signal.aborted) throw new RoleChatFault(signal.aborted ? "interrupted" : "route");
     const role = resolveRole(roleName, deps.global(), subject.roleOverrides);
@@ -103,7 +106,7 @@ export function createRoleChatCaller(deps: RoleChatDeps, roleName: "formatter" |
       const model = provider.models.find(m => m.id === role.model!.modelId);
       // Account listing is authoritative for access; only an exact pinned Pi
       // Responses model match supplies the otherwise unknown image capability.
-      if (images && (roleName !== "grader" || model?.metadataSource !== "pi" ||
+      if (images && (roleName === "formatter" || model?.metadataSource !== "pi" ||
           !model.inputModalities?.includes("image"))) throw new RoleChatFault("image");
       let options;
       try { options = validatePlanModelOptions(role.model.modelId, role); } catch (error) {
@@ -164,7 +167,7 @@ export function createRoleChatCaller(deps: RoleChatDeps, roleName: "formatter" |
       api: "openai-completions", type: "chat", input: images ? ["text", "image"] : ["text"], reasoning: true,
       thinkingLevelMap: provider.thinkingLevelMap,
       contextWindow: discovered?.contextLength ?? 128_000,
-      maxTokens: roleName === "grader" ? Math.min(role.maxOutputTokens ?? 8192, 8192) : role.maxOutputTokens ?? 8192,
+      maxTokens: roleName !== "formatter" ? Math.min(role.maxOutputTokens ?? 8192, 8192) : role.maxOutputTokens ?? 8192,
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     };
     const models = createModels();
@@ -188,7 +191,7 @@ export function createRoleChatCaller(deps: RoleChatDeps, roleName: "formatter" |
       report("response", { ...provenance, ms: Date.now() - startedAt, usage: { inputTokens: response.usage.input, outputTokens: response.usage.output,
         reasoningTokens: response.usage.reasoning ?? 0, cost: response.usage.cost.totalFromProvider ? response.usage.cost.total : null } });
       const result = response.content.flatMap(part => part.type === "text" ? [part.text] : []).join("").trim();
-      if (response.stopReason !== "stop" || response.content.some(part => part.type === "toolCall") || !result || Buffer.byteLength(result) > (roleName === "grader" ? C.maxMessageBytes : Infinity) || roleName === "formatter" && result.length > C.maxText) throw new RoleChatFault("response");
+      if (response.stopReason !== "stop" || response.content.some(part => part.type === "toolCall") || !result || Buffer.byteLength(result) > (roleName !== "formatter" ? C.maxMessageBytes : Infinity) || roleName === "formatter" && result.length > C.maxText) throw new RoleChatFault("response");
       return result;
     } catch {
       throw new RoleChatFault(signal.aborted ? "interrupted" : deadline.aborted ? "timeout" : "response");

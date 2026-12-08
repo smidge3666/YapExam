@@ -1,6 +1,6 @@
 # Model selection and visual grading — proposal
 
-**Status:** Draft for owner review. Planning only; no implementation, live calls, or changes to the active v3 contract are authorized by this document.
+**Status:** Owner authorized implementation on an isolated worktree on 2026-12-08. Offline only; live evaluation remains separately gated.
 
 ## 1. Design principle
 

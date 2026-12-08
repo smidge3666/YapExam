@@ -8,6 +8,8 @@ export type InkStroke = { fragment: InkFragment; points: readonly InkPoint[]; ni
 type Gesture = { move(point: InkPoint): void; finish(): void; active(): boolean };
 type InkCanvas = Pick<HTMLCanvasElement, "width" | "height" | "getContext" | "toBlob">;
 type CanvasFactory = (width: number, height: number) => InkCanvas;
+export type InkSourcePage = { image: CanvasImageSource; width: number; height: number; dispose?: () => void };
+export type InkSourceRenderer = (pageNumber: number, longEdge: number) => Promise<InkSourcePage>;
 const MAX_EDGE = 2048;
 const MAX_BYTES = 4 * 1024 * 1024;
 const NIB = 0.0035;
@@ -82,7 +84,7 @@ export function inkPageSize(width: number, height: number, edge = MAX_EDGE) {
 }
 
 /** Render only ink and clip the entire nib to its originating question box. */
-export function paintInk(ctx: CanvasRenderingContext2D, strokes: readonly InkStroke[], width: number, height: number, mode: "normal" | "inverted" | "recognition" = "normal"): void {
+export function paintInk(ctx: CanvasRenderingContext2D, strokes: readonly InkStroke[], width: number, height: number, mode: "normal" | "inverted" = "normal"): void {
   const edge = Math.max(width, height);
   for (const stroke of strokes) {
     const { fragment, points } = stroke;
@@ -92,8 +94,7 @@ export function paintInk(ctx: CanvasRenderingContext2D, strokes: readonly InkStr
     ctx.save();
     ctx.beginPath(); ctx.rect(x * width, y * height, w * width, h * height); ctx.clip();
     const color = stroke.color ?? DEFAULT_PEN_PREFERENCES.color;
-    ctx.fillStyle = ctx.strokeStyle = mode === "recognition" ? "#111111" :
-      mode === "inverted" && (color === "#111111" || color === "#000000") ? "#eeeeee" : color;
+    ctx.fillStyle = ctx.strokeStyle = mode === "inverted" && (color === "#111111" || color === "#000000") ? "#eeeeee" : color;
     const nib = strokeNib(stroke, first) * edge;
     if (points.every(p => p.pressure === first.pressure)) {
       ctx.lineWidth = nib; ctx.lineCap = "round"; ctx.lineJoin = "round";
@@ -135,33 +136,24 @@ function defaultCanvas(width: number, height: number): HTMLCanvasElement {
   const canvas = document.createElement("canvas"); canvas.width = width; canvas.height = height; return canvas;
 }
 
-/** Calculate page-local crop only from the requested unit's surviving ink. */
-export async function exportInk(strokes: readonly InkStroke[], unitId: string, makeCanvas: CanvasFactory = defaultCanvas): Promise<ArrayBuffer> {
-  const pages = new Map<number, InkStroke[]>();
+/** Compose the complete ink-bearing source boxes in physical page and reading order. */
+export async function exportInk(strokes: readonly InkStroke[], unitId: string, renderSource: InkSourceRenderer, makeCanvas: CanvasFactory = defaultCanvas): Promise<ArrayBuffer> {
+  const boxes: InkStroke[][] = [];
   for (const stroke of strokes) {
-    if (stroke.fragment.unitId !== unitId) continue;
-    const list = pages.get(stroke.fragment.pageNumber) ?? [];
-    list.push(stroke); pages.set(stroke.fragment.pageNumber, list);
+    if (stroke.fragment.unitId !== unitId || !stroke.points.length) continue;
+    const list = boxes.find(list => sameFragment(list[0]!.fragment, stroke.fragment));
+    if (list) list.push(stroke);
+    else boxes.push([stroke]);
   }
-  if (!pages.size) throw new Error("No handwriting to read");
-  const crops = [...pages.entries()].sort(([a], [b]) => a - b).map(([, list]) => {
-    const { width, height } = inkPageSize(list[0]!.fragment.width, list[0]!.fragment.height);
-    let left = width, top = height, right = 0, bottom = 0;
-    const padding = Math.ceil(list.reduce((max, stroke) => Math.max(max, maxStrokeNib(stroke)), NIB) * Math.max(width, height) * 2);
-    for (const { fragment, points } of list) {
-      const [x, y, w, h] = fragment.box;
-      for (const p of points) {
-        left = Math.min(left, Math.max(x * width, p.x * width - padding));
-        top = Math.min(top, Math.max(y * height, p.y * height - padding));
-        right = Math.max(right, Math.min((x + w) * width, p.x * width + padding));
-        bottom = Math.max(bottom, Math.min((y + h) * height, p.y * height + padding));
-      }
-    }
-    // Preserve a white margin around boundary-clipped nibs as well.
-    left = Math.max(0, Math.floor(left) - padding); top = Math.max(0, Math.floor(top) - padding);
-    right = Math.min(width, Math.ceil(right) + padding); bottom = Math.min(height, Math.ceil(bottom) + padding);
-    return { list, width, height, left, top, w: Math.max(1, right - left), h: Math.max(1, bottom - top) };
+  if (!boxes.length) throw new Error("No handwriting to save");
+  const crops = boxes.map(list => {
+    const fragment = list[0]!.fragment;
+    const { width, height } = inkPageSize(fragment.width, fragment.height);
+    const [x, y, w, h] = fragment.box;
+    if (![x, y, w, h].every(Number.isFinite) || x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > 1 || y + h > 1) throw new Error("Invalid handwriting source box");
+    return { list, fragment, width, height, left: x * width, top: y * height, w: w * width, h: h * height };
   });
+  crops.sort((a, b) => a.fragment.pageNumber - b.fragment.pageNumber || a.top - b.top || a.left - b.left);
   const gap = 16;
   const stackWidth = Math.max(...crops.map(c => c.w));
   const stackHeight = crops.reduce((sum, c) => sum + c.h, 0) + gap * (crops.length - 1);
@@ -169,14 +161,26 @@ export async function exportInk(strokes: readonly InkStroke[], unitId: string, m
   const output = makeCanvas(Math.min(MAX_EDGE, Math.max(1, Math.ceil(stackWidth * scale))), Math.min(MAX_EDGE, Math.max(1, Math.ceil(stackHeight * scale))));
   const ctx = output.getContext("2d"); if (!ctx) throw new Error("Cannot render handwriting");
   ctx.fillStyle = "white"; ctx.fillRect(0, 0, output.width, output.height);
-  // Replay each page directly into its separate crop on the final canvas. No PDF pixels,
-  // intermediate full-page allocations, display filters, or other units ever enter the PNG.
   let y = 0;
-  for (const c of crops) {
-    ctx.save(); ctx.scale(scale, scale); ctx.translate(0, y);
-    ctx.beginPath(); ctx.rect(0, 0, c.w, c.h); ctx.clip();
-    ctx.translate(-c.left, -c.top); paintInk(ctx, c.list, c.width, c.height, "recognition"); ctx.restore();
-    y += c.h + gap;
+  let source: InkSourcePage | undefined, sourcePage = -1;
+  try {
+    for (const c of crops) {
+      if (sourcePage !== c.fragment.pageNumber) {
+        source?.dispose?.(); source = undefined;
+        source = await renderSource(c.fragment.pageNumber, MAX_EDGE);
+        sourcePage = c.fragment.pageNumber;
+        if (!source.width || !source.height || Math.abs(source.width / source.height - c.width / c.height) > .005) throw new Error("Invalid handwriting source page");
+      }
+      if (!source || c.w * scale < 1 || c.h * scale < 1) throw new Error("Handwriting source cannot fit in the image");
+      const [bx, by, bw, bh] = c.fragment.box;
+      ctx.save(); ctx.scale(scale, scale); ctx.translate(0, y);
+      ctx.beginPath(); ctx.rect(0, 0, c.w, c.h); ctx.clip();
+      ctx.drawImage(source.image, bx * source.width, by * source.height, bw * source.width, bh * source.height, 0, 0, c.w, c.h);
+      ctx.translate(-c.left, -c.top); paintInk(ctx, c.list, c.width, c.height); ctx.restore();
+      y += c.h + gap;
+    }
+  } finally {
+    source?.dispose?.();
   }
   const blob = await new Promise<Blob>((resolve, reject) => output.toBlob(blob => blob ? resolve(blob) : reject(new Error("Cannot encode handwriting")), "image/png"));
   if (blob.size > MAX_BYTES) throw new Error("Handwriting image exceeds 4 MiB");
@@ -196,6 +200,11 @@ export class HandwritingController {
   #gesture: symbol | null = null;
   #penAdmission: ((unitId: string) => boolean) | null = null;
   #replacementConsent = new Map<string, number>();
+  #exporter: ((strokes: readonly InkStroke[], unitId: string) => Promise<ArrayBuffer>) | null = null;
+  registerExporter = (exporter: (strokes: readonly InkStroke[], unitId: string) => Promise<ArrayBuffer>): (() => void) => {
+    this.#exporter = exporter;
+    return () => { if (this.#exporter === exporter) this.#exporter = null; };
+  };
   registerPenAdmission = (admit: (unitId: string) => boolean): (() => void) => {
     this.#penAdmission = admit;
     return () => { if (this.#penAdmission === admit) this.#penAdmission = null; };
@@ -237,7 +246,10 @@ export class HandwritingController {
     for (const [unitId, strokes] of this.#strokes) if (strokes.length) this.#revisions.set(unitId, this.revision(unitId) + 1);
     this.#strokes.clear(); this.#history.clear(); this.#replacementConsent.clear(); this.#notify();
   };
-  exportPng = (unitId: string): Promise<ArrayBuffer> => exportInk(this.#strokes.get(unitId) ?? [], unitId);
+  exportPng = (unitId: string): Promise<ArrayBuffer> => {
+    if (!this.#exporter) return Promise.reject(new Error("Question source unavailable"));
+    return this.#exporter(this.#strokes.get(unitId) ?? [], unitId);
+  };
   begin(fragment: InkFragment, point: InkPoint, eraser = this.tool === "eraser"): Gesture | null {
     if (!this.enabled || !insideBox(point, fragment.box) || this.#gesture) return null;
     if (!eraser && this.#penAdmission && !this.#penAdmission(fragment.unitId)) return null;

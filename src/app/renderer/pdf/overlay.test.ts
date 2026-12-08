@@ -4,7 +4,7 @@ import { regionsBetween } from "../ui/scheme-selection.js";
 import { APP_STRINGS } from "../i18n.js";
 import { E } from "@shared/errors.js";
 import type { Box, GradeRow } from "@shared/analysis.js";
-import { bindOverlayActivation, boxesByPage, overlayHiddenReason, reanchorDisclosure, type DisclosureAnchor } from "./overlay-evidence.js";
+import { admitsInk, bindOverlayActivation, boxesByPage, overlayHiddenReason, reanchorDisclosure, type DisclosureAnchor } from "./overlay-evidence.js";
 
 const top: Box = [0.15, 0.25, 0.4, 0.3];
 const bottom: Box = [0.15, 0.7, 0.4, 0.2];
@@ -129,6 +129,31 @@ describe("question fragments", () => {
     expect(index.get(3)).toMatchObject([
       { unitId: "1(a)", box: top, questionMarks: 2, schemeMaxMarks: null, drift: ["mark_mismatch"] },
     ]);
+  });
+
+  it("draws a linked stimulus once and never assigns its grade or selection to another unit", () => {
+    const shared = { pageKey: "q:01", box: [0.1, 0.1, 0.8, 0.4] as Box, partIndex: 0 };
+    const b = { ...unit, unitId: "1(b)", stimulusSources: [shared] };
+    const c = { ...emptyUnit("1(c)"), runId: "current", stimulusSources: [shared] };
+    const old = { ...c, runId: "old", unitId: "old" };
+    const index = boxesByPage([b, c, old], { runId: "current", hidden: null }, { rows: [{ ...row(2, 2), unitId: b.unitId }], labels: APP_STRINGS.en["overlay.mark"] });
+    const stimuli = index.get(1)!;
+    expect(stimuli).toHaveLength(1);
+    expect(stimuli[0]).toMatchObject({ box: shared.box, mark: null, stimulusUnitIds: ["1(b)", "1(c)"] });
+    expect(admitsInk(stimuli[0]!, b.unitId)).toBe(true);
+    expect(admitsInk(stimuli[0]!, c.unitId)).toBe(true);
+    expect(admitsInk(stimuli[0]!, "2(a)")).toBe(false);
+    expect(admitsInk(stimuli[0]!, "old")).toBe(false);
+    expect(index.get(2)![0]!.mark?.kind).toBe("full");
+    expect(admitsInk(index.get(2)![0]!, c.unitId)).toBe(false);
+  });
+
+  it("omits contradictory and overlapping stimulus geometry", () => {
+    const shared = { pageKey: "q:02", box: top, partIndex: 0 };
+    const b = { ...unit, unitId: "1(b)", stimulusSources: [shared] };
+    const c = { ...emptyUnit("1(c)"), runId: "current", stimulusSources: [{ ...shared, box: bottom }] };
+    expect(boxesByPage([b, c], { runId: "current", hidden: null }).get(2)?.every(box => !box.stimulusUnitIds)).toBe(true);
+    expect(boxesByPage([b], { runId: "current", hidden: null }).get(2)?.every(box => !box.stimulusUnitIds)).toBe(true);
   });
 
   it("does not draw without matching active evidence or in a stale or scheme view", () => {

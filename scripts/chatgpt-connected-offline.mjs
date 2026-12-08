@@ -123,7 +123,7 @@ async function syntheticBoundary(config) {
         const q = input.slot === "question", unitId = input.pageNumber + "(a)", diagram = q && input.pageNumber === 3;
         return response(JSON.stringify(q ? { pageKind: input.slot, confidence: 0.95, openUnitAtPageEnd: unitId, sectionHeading: "Section B", figures: diagram ? [{ id: "f1", caption: null, box: [0.18, 0.28, 0.26, 0.08], sharedAcrossUnits: false }] : [], units: [{
           unitId, isContinuation: false, questionText: q ? "Name the gas released." + (diagram ? ' <figure id="f1"/>' : "") : null, box: q ? [0.06, 0.13, 0.8, diagram ? 0.25 : 0.14] : null,
-          questionMarks: q ? 1 : null,  figureRefs: diagram ? ["f1"] : [] }] } : {pageKind:"scheme",confidence:.95,openUnitAtPageEnd:unitId,sectionHeading:"Section B",parentTotals:[],units:[{unitId,isContinuation:false,schemeMaxMarks:1,schemeText:"**oxygen** [1]"}]}));
+          questionMarks: q ? 1 : null,  figureRefs: diagram ? ["f1"] : [], requiresVisualGrading: diagram }] } : {pageKind:"scheme",confidence:.95,openUnitAtPageEnd:unitId,sectionHeading:"Section B",parentTotals:[],units:[{unitId,isContinuation:false,schemeMaxMarks:1,box:[0.06,0.13,0.8,0.14],requiresVisualGrading:false,schemeText:"**oxygen** [1]"}]}));
       }
       if ("targetLanguage" in input) { record({ kind: "normalize" }); return response("oxygen"); }
       if (typeof input.schemeText === "string") {
@@ -241,7 +241,7 @@ await withTestElectron("yapexam-plan-connected-", async (profile, launch) => {
     await value("grading:start", run);
     const grades = await eventually(async () => { const s = await value("grading:state", run); return !s.running && s.rows.filter(row => row.grade).length === 2 ? s : null; }, "text and diagram grades committed", 15000);
     check("validated text grade committed through plan", grades.rows.some(row => row.unitId === "1(a)" && row.grade?.finalMarks === 1) && (await events()).some(e => e.kind === "grade" && e.imageCount === 0));
-    check("exact Pi image-capable plan model commits diagram grade", grades.rows.some(row => row.unitId === "3(a)" && row.grade?.finalMarks === 1) && (await events()).some(e => e.kind === "grade" && e.imageCount === 1) && (await events()).filter(e => e.kind === "grade").length === 2);
+    check("exact Pi image-capable plan model commits diagram grade", grades.rows.some(row => row.unitId === "3(a)" && row.grade?.finalMarks === 1) && (await events()).some(e => e.kind === "grade" && e.imageCount === 2) && (await events()).filter(e => e.kind === "grade").length === 2);
 
     // A new run explicitly confirmed by the user is the cancellation fixture.
     await writeFile(mode, "hold"); await click(action, "Analyze all again"); await click(modal, "Start analysis");

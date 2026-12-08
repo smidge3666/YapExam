@@ -696,7 +696,7 @@ const GRADING_EN = {
     [E.GRADE_RUBRIC]: "The marking scheme is missing, incomplete or unsupported. View / fix the answer scheme.",
     [E.GRADE_SCOPE]: "The scheme does not reliably identify which part each criterion marks. View / fix the answer scheme to select the complete printed rows and part headings.",
     [E.GRADE_CHOICE]: "This question allows a choice of parts that grading does not yet support.",
-    [E.GRADE_IMAGE]: "A required diagram or image-capable model is unavailable.",
+    [E.GRADE_IMAGE]: "A required source or answer image, or an image-capable Vision model, is unavailable.",
     [E.GRADE_ROUTE]: "Choose a grader model and thinking settings in Providers.",
     [E.GRADE_PROMPT]: "The grader instructions are missing or invalid.",
     [E.GRADE_RESPONSE]: "The grader did not return a valid result.",
@@ -735,7 +735,7 @@ const GRADING_MS: typeof GRADING_EN = {
     [E.GRADE_RUBRIC]: "Skema pemarkahan tiada, tidak lengkap atau tidak disokong. Lihat / baiki skema jawapan.",
     [E.GRADE_SCOPE]: "Bahagian yang ditanda oleh setiap kriteria dalam skema tidak dapat dikenal pasti dengan yakin. Lihat / baiki skema jawapan untuk memilih baris bercetak dan tajuk bahagian yang lengkap.",
     [E.GRADE_CHOICE]: "Soalan ini membenarkan pilihan bahagian yang belum disokong oleh pemarkahan.",
-    [E.GRADE_IMAGE]: "Rajah yang diperlukan atau model yang menyokong imej tidak tersedia.",
+    [E.GRADE_IMAGE]: "Imej sumber atau jawapan yang diperlukan, atau model Vision yang menyokong imej, tidak tersedia.",
     [E.GRADE_ROUTE]: "Pilih model pemeriksa dan tetapan pemikiran dalam Pembekal.",
     [E.GRADE_PROMPT]: "Arahan pemeriksa tiada atau tidak sah.",
     [E.GRADE_RESPONSE]: "Pemeriksa tidak memberikan hasil yang sah.",
@@ -807,7 +807,7 @@ const SCHEMA_EDITOR_EN = {
   saved: "Saved", deleted: "Deleted", created: "Created", choose: "Choose a schema from the list.", empty: "No schema files.",
   discardTitle: "Discard unsaved schema changes?", discardNote: "Your settings and marking instructions have not been saved.",
   keepEditing: "Keep editing", discard: "Discard changes",
-  answerLanguage: "Answer language",
+  answerLanguage: "Answer language", forceVisionGrading: "Force vision grading",
   languageNote: "Normalize uses the same language. Other valid language tags can be entered in source mode.",
 };
 export const SCHEMA_EDITOR_STRINGS: Readonly<Record<AppLanguage, typeof SCHEMA_EDITOR_EN>> = {
@@ -824,7 +824,7 @@ export const SCHEMA_EDITOR_STRINGS: Readonly<Record<AppLanguage, typeof SCHEMA_E
     saved: "Disimpan", deleted: "Dipadam", created: "Dicipta", choose: "Pilih skema daripada senarai.", empty: "Tiada fail skema.",
     discardTitle: "Buang perubahan skema yang belum disimpan?", discardNote: "Tetapan dan arahan pemarkahan anda belum disimpan.",
     keepEditing: "Terus menyunting", discard: "Buang perubahan",
-    answerLanguage: "Bahasa jawapan",
+    answerLanguage: "Bahasa jawapan", forceVisionGrading: "Paksa pemarkahan visual",
     languageNote: "Normalisasi menggunakan bahasa yang sama. Kod bahasa lain yang sah boleh dimasukkan dalam mod sumber.",
   },
 };

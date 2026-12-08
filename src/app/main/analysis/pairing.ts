@@ -9,6 +9,11 @@ import { isChildLabel } from "./page-validation.js";
 
 type Fragment = { page: PageAnalysis; part: PageUnit };
 
+/** All applicable evidence must be classified before OR is meaningful. */
+export function visualRequirement(flags: readonly (boolean | undefined)[]): boolean | undefined {
+  return flags.length && flags.every(flag => typeof flag === 'boolean') ? flags.some(flag => flag === true) : undefined;
+}
+
 /** Only a numbered root made exclusively of linked figure placeholders and
  * their exact captions is safely identifiable without an explicit stimulus flag.
  * An unmarked prompt with other wording remains reviewable, not silently hidden. */
@@ -176,6 +181,8 @@ function stitchScheme(unit: GradableUnit, fragments: Fragment[], pages: readonly
     completeness,
     marks: { status: "unknown", maximum: null, source: "unknown", questionMaximum: null,
       schemeMaximum, childrenMaximum: null } };
+  if (linked.length && linked.every(({part}) => part.box !== null && part.box !== undefined))
+    unit.schemeRegions = linked.map(({page,part}) => ({pageNumber: page.pageNumber, box: part.box!}));
   if (completeness === "incomplete") unit.driftFlags.push("scheme_incomplete");
 }
 
@@ -266,7 +273,7 @@ export function deriveAnalysis(
       part.questionScope?.children.some(c => c.maxMarks !== null)) || g.scheme.length);
     if (!confirmedChildren && !(stem.scheme.length && stem.question.every(({part}) => part.stimulusOnly))) continue;
     for (const child of confirmedChildren ? children : []) {
-      child.unit.stimulusSources = stem.question.map(({page,part}) => ({ pageKey: page.pageKey, partIndex: page.units.indexOf(part) }));
+      child.unit.stimulusSources = stem.question.map(({page,part}) => ({ pageKey: page.pageKey, partIndex: page.units.indexOf(part), ...(part.box ? {box: part.box} : {}) }));
       child.unit.questionText = stem.unit.questionText + "\n" + child.unit.questionText;
     }
     if (stem.scheme.length) {
@@ -289,6 +296,16 @@ export function deriveAnalysis(
     const scope = mergeQuestionScope(question, committed.filter(p => p.slot === "question"));
     if (scope) unit.questionScope = scope;
     unit.questionClosed = closedFragments(question, committed, true);
+    const stimulus = (unit.stimulusSources ?? []).map(({pageKey,partIndex}) => committed.find(p => p.pageKey === pageKey)?.units[partIndex]);
+    const linkedFigureParts = question.flatMap(({page,part}) => page.units.filter(other => other !== part &&
+      other.figureRefs.some(id => part.figureRefs.includes(id) && page.figures.some(f => f.id === id && f.sharedAcrossUnits) &&
+        other.questionText?.includes(`<figure id="${id}"`))));
+    const questionFlag = question.length ? visualRequirement([...question.map(f => f.part.requiresVisualGrading),
+      ...stimulus.map(part => part?.requiresVisualGrading), ...linkedFigureParts.map(part => part.requiresVisualGrading)]) : undefined;
+    if (questionFlag !== undefined) unit.questionRequiresVisualGrading = questionFlag;
+    const schemeFlag = visualRequirement(scheme.map(f => f.part.requiresVisualGrading));
+    const visual = visualRequirement([questionFlag, schemeFlag]);
+    if (visual !== undefined) unit.requiresVisualGrading = visual;
     if (scheme.length) stitchScheme(unit, scheme, committed,
       families.has(unit.unitId) ? [] : [...(parentObservations.get(unit.unitId) ?? [])]);
     const resolved = resolveMarks(unit);

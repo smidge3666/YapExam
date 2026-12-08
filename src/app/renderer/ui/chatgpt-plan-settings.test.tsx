@@ -115,6 +115,23 @@ describe("ChatGPT plan settings", () => {
     expect(html).toContain("api:manual");
   });
 
+  it("shows the shared picker above closed individual settings, with only eligible image models", () => {
+    const exact: DiscoveredModel = { ...model, inputModalities: ["text", "image"], thinkingLevels: ["off", "low"], metadataSource: "pi" };
+    const providers = [{ ...provider, models: [exact, { ...model, id: "text-only", inputModalities: ["text"] }] }, legacy];
+    const empty = render(providers, {});
+    const shared = empty.split('<details class="individual-models">')[0]!;
+    expect(shared).toContain('aria-label="Shared model"');
+    expect(shared).toContain("Choose model…");
+    expect(shared).toContain('role="option" tabindex="-1" data-value="plan-old:exact-slug"');
+    expect(shared).not.toContain('data-value="plan-old:text-only"');
+    expect(shared).not.toContain('data-value="api:manual"');
+    expect(empty).toContain('<details class="individual-models"><summary>Individual models</summary>');
+    expect(render(providers, { vision: routing().vision })).toContain("Mixed assignments");
+    expect(render(providers, routing()).split('<details class="individual-models">')[0]).toContain("ChatGPT / Friendly name");
+    const subject: Subject = { id: "fixture", name: "Fixture", createdAt: "", sessionCount: 0, settings: { schemaId: null, customModels: [], roleOverrides: { grader: { ...routing().grader!, model: { providerId: legacy.id, modelId: "manual" } } } } };
+    expect(render(providers, routing(), [subject])).toContain("Fixture · Grading: API / manual");
+  });
+
   it("includes available subject-curated plan selections with role warnings", () => {
     const subject: Subject = { id: "physics", name: "Physics", createdAt: "", sessionCount: 0, settings: { schemaId: null, roleOverrides: {}, customModels: [{ providerId: provider.id, modelId: model.id, thinkingLevel: "off" }] } };
     const html = render([provider, legacy], {}, [subject]);

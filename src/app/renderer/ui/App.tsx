@@ -24,8 +24,9 @@ import { DeepgramSettings } from "./DeepgramSettings.js";
 import { ChatGPTPlanSettings } from "./ChatGPTPlanSettings.js";
 import { PiNativeSettings, nativeRoleAllowed, useNativeInventory } from "./PiNativeSettings.js";
 import { ModelPicker } from "./ModelPicker.js";
+import { assignModel, commonAssignment } from "./model-selection.js";
 import { MarkdownNotebook } from "./SchemaEditor.js";
-import { inspectSchemaDraft, editSchemaLanguage, editSchemaBody } from "./schema-draft.js";
+import { inspectSchemaDraft, editSchemaLanguage, editSchemaBody, editSchemaVisionGrading } from "./schema-draft.js";
 import { useBootstrap, useNotifications } from "./hooks.js";
 import { readStored, readStoredNumber, STORAGE_KEYS, writeStored } from "../storage.js";
 import { AnalysisBridge } from "../analysis-bridge.js";
@@ -44,7 +45,7 @@ import { SessionAnalysisPanel } from "./SessionAnalysisPanel.js";
 import { useSessionAnalysis } from "./use-session-analysis.js";
 import { pdfSlotReaders } from "../pdf/slot-readers.js";
 import { invalidatePdfRenderCache } from "../pdf/render-cache.js";
-import { AnswerActionsContext, AnswerPanel, GradingControls, useGrading, currentToastAction, type AnswerActions, type PanelHandle } from "./AnswerPanel.js";
+import { AnswerActionsContext, AnswerPanel, GradingControls, useGrading, currentToastAction, type AnswerActions, type PanelHandle, type SavedAnswerView } from "./AnswerPanel.js";
 import { AgentLogPanel } from "./AgentLogPanel.js";
 import { stopSessionCapture } from "../voice/capture.js";
 import { AnswerPreferenceControls, AnswerPreferencesContext, useAnswerPreferences } from "./AnswerPreferences.js";
@@ -994,8 +995,11 @@ function SchemaFiles({ departure, agents = false }: { departure: SchemaDeparture
           </div>
           <fieldset className="schema-edit-fields" disabled={busy || !!discard}>
             {(agents || parsed?.mode === "structured") && !rawMode ? <>
-              {!agents && parsed?.mode === "structured" && <SchemaLanguageSetting value={parsed.language}
-                onChange={value => { try { setDraft(editSchemaLanguage(draft, value)); setStatus(null); } catch { setRawMode(true); setEditing(false); setStatus(t.unsafeEdit); } }} />}
+              {!agents && parsed?.mode === "structured" && <>
+                <SchemaLanguageSetting value={parsed.language}
+                  onChange={value => { try { setDraft(editSchemaLanguage(draft, value)); setStatus(null); } catch { setRawMode(true); setEditing(false); setStatus(t.unsafeEdit); } }} />
+                <SchemaVisionGradingSetting value={parsed.visionGrading === true} onChange={value => { try { setDraft(editSchemaVisionGrading(draft, value)); setStatus(null); } catch { setRawMode(true); setEditing(false); setStatus(t.unsafeEdit); } }} />
+              </>}
               <div className="schema-notebook-head"><h3>{agents ? "" : t.instructions}</h3><button type="button" className="secondary-button schema-pencil" aria-label={t.edit} aria-pressed={editing} onClick={() => setEditing(value => !value)}><span aria-hidden="true">✎</span> {editing ? t.finishEdit : t.edit}</button></div>
               <MarkdownNotebook key={file.id} value={agents ? draft : parsed!.body} onChange={value => setDraft(current => agents ? value : editSchemaBody(current, value))} disabled={!editing || busy || !!discard} />
             </> : <div className="schema-file-editor">
@@ -1018,8 +1022,12 @@ function SchemaFiles({ departure, agents = false }: { departure: SchemaDeparture
           <span className="schema-file-meta">.md</span>
         </div>
         <div className="schema-file-editor">
-          {inspectSchemaDraft(creating.text).language && <SchemaLanguageSetting value={inspectSchemaDraft(creating.text).language!}
-            onChange={value => setCreating({ ...creating, text: editSchemaLanguage(creating.text, value) })} />}
+          {inspectSchemaDraft(creating.text).language && <>
+            <SchemaLanguageSetting value={inspectSchemaDraft(creating.text).language!}
+              onChange={value => setCreating({ ...creating, text: editSchemaLanguage(creating.text, value) })} />
+            <SchemaVisionGradingSetting value={inspectSchemaDraft(creating.text).visionGrading === true}
+              onChange={value => setCreating({ ...creating, text: editSchemaVisionGrading(creating.text, value) })} />
+          </>}
           <textarea value={creating.text} spellCheck={false} aria-label="New schema contents" onChange={event => setCreating({ ...creating, text: event.target.value })} />
           <div className="inline-row">
             <button type="button" className="primary-button" disabled={busy || !/^[a-z0-9][a-z0-9._-]*$/i.test(creating.id)} onClick={create}>Create file</button>
@@ -1035,6 +1043,11 @@ function SchemaFiles({ departure, agents = false }: { departure: SchemaDeparture
       <div className="modal-actions"><button type="button" className="secondary-button" autoFocus onClick={() => setDiscard(null)}>{t.keepEditing}</button><button type="button" className="primary-button" onClick={() => { const after = discard.after; setDiscard(null); reset(); setCreating(null); after(); }}>{t.discard}</button></div>
     </div></div>}
   </div>;
+}
+
+function SchemaVisionGradingSetting({value, onChange}: {value: boolean; onChange: (value: boolean) => void}) {
+  const t = SCHEMA_EDITOR_STRINGS[currentAppLanguage()];
+  return <label className="schema-settings"><input type="checkbox" data-testid="schema-vision-grading" checked={value} onChange={event => onChange(event.target.checked)} /> {t.forceVisionGrading}</label>;
 }
 
 function SchemaLanguageSetting({ value, onChange }: { value: string; onChange: (value: string) => void }) {
@@ -1187,6 +1200,9 @@ function ModelThinkingRow({ model, value, onChange }: { model: DiscoveredModel; 
 
 export function ModelSelection({ subjects, providers, roleRouting, onRoleRouting, onSubjects, nativeFactories, onConfigureProviders }: { subjects: readonly Subject[]; providers: readonly ProviderSummary[]; roleRouting: import("@shared/types.js").RoleRoutingTable; onRoleRouting: (routing: import("@shared/types.js").RoleRoutingTable) => void; onSubjects: () => Promise<void>; nativeFactories?: readonly import("@shared/types.js").PiNativeFactory[]; onConfigureProviders?: () => void }) {
   const [adding, setAdding] = useState<string | null>(null);
+  const savingRef = useRef(false);
+  const [saving, setSaving] = useState(false);
+  const [routingError, setRoutingError] = useState("");
   const [customModelValue, setCustomModelValue] = useState("");
   const [customThinking, setCustomThinking] = useState<import("@shared/types.js").ThinkingLevel>("off");
   const providerLabel = (providerId: string) => providers.find((provider) => provider.id === providerId)?.label ?? providerId;
@@ -1220,7 +1236,7 @@ export function ModelSelection({ subjects, providers, roleRouting, onRoleRouting
     if (provider?.kind === "pi-native") return model?.thinkingLevels ?? ["off"];
     return provider?.kind === "chatgpt-plan"
       ? model?.thinkingLevels ?? THINKING_LEVELS.filter(level => level !== "max")
-      : THINKING_LEVELS;
+      : THINKING_LEVELS.filter(level => provider?.kind !== "api-compatible" || provider.thinkingLevelMap?.[level] !== null);
   };
   const customThinkingAllowed = (() => {
     const [providerId, ...modelParts] = customModelValue.split(":");
@@ -1260,27 +1276,63 @@ export function ModelSelection({ subjects, providers, roleRouting, onRoleRouting
     return `${providerLabel(model.providerId)} / ${name}${isAvailable(model.providerId, model.modelId, role) ? "" : ` (${unavailableReason(model.providerId, role)})`}`;
   };
 
+  const sharedAvailable = (model: { providerId: string; modelId: string }) => {
+    const provider = providers.find(p => p.id === model.providerId);
+    const discovered = provider?.models.find(m => m.id === model.modelId);
+    return !!discovered?.inputModalities.includes("image") &&
+      (provider?.kind !== "chatgpt-plan" || discovered.metadataSource === "pi") &&
+      ROLES.every(role => isAvailable(model.providerId, model.modelId, role)) &&
+      allowedThinking(model.providerId, model.modelId).length > 0;
+  };
+  const sharedOptions = providerOptions.filter(sharedAvailable);
+  const common = commonAssignment(roleRouting);
+  const commonValue = common.kind === "common" ? `${common.model.providerId}:${common.model.modelId}` : "";
+  const commonLabel = common.kind === "mixed" ? "Mixed assignments" : common.kind === "empty" ? "Choose model…"
+    : modelLabel(common.model) + (sharedAvailable(common.model) ? "" : " (not eligible for shared assignment)");
+  const roleLabel = (role: import("@shared/types.js").Role) => ({ vision: "Vision", grader: "Grading", formatter: "Formatting" })[role];
+  const overrides = subjects.flatMap(subject => ROLES.flatMap(role => {
+    const override = subject.settings.roleOverrides?.[role];
+    return override?.model ? [{ subject, role, model: override.model }] : [];
+  }));
+
   const saveRouting = async (routing: import("@shared/types.js").RoleRoutingTable) => {
-    const result = await window.harness["settings:updateRoleRouting"]({ routing });
-    if (result.ok) onRoleRouting(result.value);
+    if (savingRef.current) return;
+    savingRef.current = true; setSaving(true); setRoutingError("");
+    try {
+      const result = await window.harness["settings:updateRoleRouting"]({ routing });
+      if (result.ok) onRoleRouting(result.value);
+      else setRoutingError(result.error.message);
+    } catch { setRoutingError("Unable to save model assignments."); }
+    finally { savingRef.current = false; setSaving(false); }
+  };
+  const setSharedModel = async (value: string) => {
+    const model = sharedOptions.find(option => option.value === value);
+    if (!model || !sharedAvailable(model)) return;
+    const routing = assignModel(roleRouting, ROLES, { providerId: model.providerId, modelId: model.modelId },
+      role => isAvailable(model.providerId, model.modelId, role), allowedThinking(model.providerId, model.modelId));
+    if (!routing) return;
+    if (providers.find(provider => provider.id === model.providerId)?.kind === "chatgpt-plan" && ROLES.some(role => {
+      const route = routing[role];
+      return route?.temperature != null || route?.maxOutputTokens != null;
+    })) {
+      setRoutingError("ChatGPT does not support the existing temperature or output limit settings. The shared assignment was not changed.");
+      return;
+    }
+    await saveRouting(routing);
   };
   const setRoleModel = async (role: import("@shared/types.js").Role, value: string) => {
     const routing = { ...roleRouting };
-    if (!value) delete routing[role];
-    else {
-      const [providerId, ...modelParts] = value.split(":");
-      const modelId = modelParts.join(":");
-      if (!providerId || !isAvailable(providerId, modelId, role)) return;
-      const prev = roleRouting[role];
-      const custom = customOptions.find((option) => `${option.providerId}:${option.modelId}` === value);
-      routing[role] = {
-        model: { providerId: providerId ?? "", modelId },
-        thinking: { kind: "preset", level: custom?.thinkingLevel ?? (prev?.thinking.kind === "preset" ? prev.thinking.level : "off") },
-        temperature: prev?.temperature ?? null,
-        maxOutputTokens: prev?.maxOutputTokens ?? null,
-      };
+    if (!value) {
+      delete routing[role];
+      await saveRouting(routing);
+      return;
     }
-    await saveRouting(routing);
+    const model = providerOptions.find(option => option.value === value);
+    if (!model) return;
+    const custom = customOptions.find(option => `${option.providerId}:${option.modelId}` === value);
+    const next = assignModel(roleRouting, [role], { providerId: model.providerId, modelId: model.modelId },
+      candidate => isAvailable(model.providerId, model.modelId, candidate), allowedThinking(model.providerId, model.modelId), custom?.thinkingLevel);
+    if (next) await saveRouting(next);
   };
   const setRoleThinking = async (role: import("@shared/types.js").Role, level: import("@shared/types.js").ThinkingLevel) => {
     const prev = roleRouting[role];
@@ -1313,7 +1365,13 @@ export function ModelSelection({ subjects, providers, roleRouting, onRoleRouting
         {providerOptions.length === 0 ? <div className="model-setup-note">
           <p className="field-note">{providers.length === 0 ? "Add a provider before assigning models." : "No selectable models yet. Connect a provider and refresh its models, or add a supported manual model in Providers."}</p>
           {onConfigureProviders && <button type="button" className="secondary-button" onClick={onConfigureProviders}>Configure providers</button>}
-        </div> : <p className="field-note">Choose a model from each role's dropdown. Assignments apply globally unless a subject overrides them.</p>}
+        </div> : null}
+        <div className="field"><span>Model</span><ModelPicker label="Shared model" value={commonValue} triggerLabel={commonLabel} disabled={saving || sharedOptions.length === 0} onChange={value => void setSharedModel(value)} options={sharedOptions.map(option => ({ key: option.value, value: option.value, label: option.label }))} /></div>
+        <p className="field-note">Applies to all three global roles. Subject overrides remain in effect. Each role keeps its supported thinking level; otherwise a supported level is selected.</p>
+        {providerOptions.length > 0 && sharedOptions.length === 0 && <p className="panel-note">No model with verified image support is available for all three roles. Individual models can still be assigned below.</p>}
+        {overrides.length > 0 && <div className="panel-note"><strong>Subject overrides</strong>{overrides.map(({ subject, role, model }) => <div key={`${subject.id}:${role}`}>{subject.name} · {roleLabel(role)}: {modelLabel(model, role)}</div>)}</div>}
+        {routingError && <p className="panel-note" role="alert">{routingError}</p>}
+        <details className="individual-models"><summary>Individual models</summary>
         <div className="routing-grid header"><span>Role</span><span>Model ID</span><span>Thinking</span></div>
         {ROLES.map((role) => {
           const routing = roleRouting[role];
@@ -1324,19 +1382,20 @@ export function ModelSelection({ subjects, providers, roleRouting, onRoleRouting
           const supportedLevels = selected ? allowedThinking(selected.providerId, selected.modelId) : THINKING_LEVELS;
           const hasRoleOptions = providerOptions.some(option => roleAllowed(option.providerId, role));
           return <div className="routing-grid" key={role}>
-            <span className="routing-role">{role[0]!.toUpperCase() + role.slice(1)}</span>
-            <ModelPicker label={`${role} model`} emptyTriggerLabel={hasRoleOptions ? "Choose model…" : "Unassigned"} value={current} onChange={value => void setRoleModel(role, value)} options={[
+            <span className="routing-role">{roleLabel(role)}</span>
+            <ModelPicker label={`${role} model`} emptyTriggerLabel={hasRoleOptions ? "Choose model…" : "Unassigned"} value={current} disabled={saving} onChange={value => void setRoleModel(role, value)} options={[
               { key: "unassigned", value: "", label: "Unassigned" },
               ...(selected && !isAvailable(selected.providerId, selected.modelId, role) ? [{ key: "unavailable", value: current, label: modelLabel(selected, role), disabled: true }] : []),
               ...providerOptions.filter(option => roleAllowed(option.providerId, role)).map(option => ({ key: `p:${option.value}`, value: option.value, label: optionLabel(option.label, role, option) })),
               ...customOptions.filter(option => isAvailable(option.providerId, option.modelId, role)).map(option => ({ key: `c:${option.label}`, value: `${option.providerId}:${option.modelId}`, label: optionLabel(option.label, role, option), group: "Subject selections" })),
             ]} />
-            <select value={thinking} disabled={!selected || !isAvailable(selected.providerId, selected.modelId, role)} onChange={(event) => void setRoleThinking(role, event.target.value as import("@shared/types.js").ThinkingLevel)}>{THINKING_LEVELS.map((level) => <option key={level} value={level} disabled={!supportedLevels.includes(level)}>{level}</option>)}</select>
+            <select value={thinking} disabled={saving || !selected || !isAvailable(selected.providerId, selected.modelId, role)} onChange={(event) => void setRoleThinking(role, event.target.value as import("@shared/types.js").ThinkingLevel)}>{THINKING_LEVELS.map((level) => <option key={level} value={level} disabled={!supportedLevels.includes(level)}>{level}</option>)}</select>
             {providerOptions.length > 0 && !hasRoleOptions && <p className="panel-note" style={{ gridColumn: "2 / -1", margin: 0 }}>No available models for this role. {onConfigureProviders && <button type="button" className="secondary-button" onClick={onConfigureProviders}>Configure providers</button>}</p>}
             {warning && <p className="panel-note" style={{ gridColumn: "2 / -1", margin: 0 }} role="status">{warning}</p>}
             {!supportedLevels.includes(thinking) && <p className="panel-note" style={{ gridColumn: "2 / -1", margin: 0 }} role="status">{PI_CATALOG_STRINGS[currentAppLanguage()].incompatible}</p>}
           </div>;
         })}
+        </details>
       </div>
     </section>
 
@@ -1529,10 +1588,21 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
   // memoized address/visit; a late callback from an old composer cannot replace it.
   const currentAnswerAddress = useRef(answerAddress);
   useLayoutEffect(() => { currentAnswerAddress.current = answerAddress; }, [answerAddress]);
-  const [savedAnswer, setSavedAnswer] = useState<{ address: AnswerAddress; revision: number; text: string } | null>(null);
-  const onSavedChange = useCallback((address: AnswerAddress, saved: { revision: number; text: string } | null) => {
+  const [savedAnswer, setSavedAnswer] = useState<(SavedAnswerView & { address: AnswerAddress }) | null>(null);
+  const [answerIndex, setAnswerIndex] = useState<{ runId: string; revisions: ReadonlyMap<string, number> } | null>(null);
+  useEffect(() => {
+    if (!runId) { setAnswerIndex(null); return; }
+    let active = true;
+    void window.harness["answer:listAnswered"]({ subjectId: session.subjectId, sessionId: session.id, runId }).then(result => {
+      if (active && result.ok) setAnswerIndex({ runId, revisions: new Map(result.value.map(row => [row.unitId, row.revision])) });
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [session.subjectId, session.id, runId]);
+  const onSavedChange = useCallback((address: AnswerAddress, saved: SavedAnswerView | null) => {
     if (address !== currentAnswerAddress.current) return;
     setSavedAnswer(saved ? { address, ...saved } : null);
+    if (saved) setAnswerIndex(index => index?.runId === address.runId
+      ? { runId: index.runId, revisions: new Map(index.revisions).set(address.unitId, saved.revision) } : index);
   }, []);
   const selectedSavedAnswer = savedAnswer?.address === answerAddress ? savedAnswer : null;
   const visionActive = [status, analysis.progress?.status].some(value => value === "running" || value === "stopping");
@@ -1700,6 +1770,17 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
         if (answerPanel.current) answerPanel.current.requestDiscard(select);
         else select();
       },
+      onDrawSelect: unitId => {
+        if (unitId === selectedUnit) return true;
+        if (!analysis.units.some(unit => unit.runId === runId && unit.unitId === unitId)) return false;
+        let switched = false;
+        flushSync(() => {
+          const select = () => { switched = true; setSelection({ runId, unitId }); };
+          if (answerPanel.current) answerPanel.current.requestDiscard(select);
+          else select();
+        });
+        return switched;
+      },
     };
   }, [hidden, analysis.units, gradingAddress, grading.state?.rows, selectedSavedAnswer, runId, status, selectedUnit, leaving, removingSlot, visionBlocksNormalize, canRemoveQuestion, existingPractice, practiceReady, practiceBusy, practiceT, answerAddress]);
 
@@ -1798,7 +1879,8 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
             </aside>}
           composer={answerAddress && selected ? <AnswerPanel ref={answerPanel} key={JSON.stringify(answerAddress)}
             address={answerAddress} unit={selected} hasFormatter={hasFormatter} visionBlocksNormalize={visionBlocksNormalize}
-            policyKey={JSON.stringify([subject.settings.schemaId, activeSchema?.digest ?? null])} policyLanguage={activeSchema?.language ?? null} close={closeAnswer} grading={grading} handwriting={handwriting} onBusyChange={setAnswerBusy} onSavedChange={onSavedChange} />
+            policyKey={JSON.stringify([subject.settings.schemaId, activeSchema?.digest ?? null])} policyLanguage={activeSchema?.language ?? null} close={closeAnswer} grading={grading} handwriting={handwriting} onBusyChange={setAnswerBusy} onSavedChange={onSavedChange}
+            initialAnswerRevision={answerIndex?.runId === runId ? answerIndex.revisions.get(answerAddress.unitId) ?? 0 : undefined} />
             : null}
         />
       </div>

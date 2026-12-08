@@ -138,8 +138,8 @@ const modelServer = createHttp((req, res) => {
       pageKind: slot, confidence: 0.93, openUnitAtPageEnd: unitId, figures: [],
       sectionHeading: offlineLifecycle ? (question ? (pageNumber === 2 ? "Part I" : "Part II") : null) : distinctContext ? `Section ${slot} ${pageNumber}` : "Section A",
       units: [{ unitId, isContinuation: distinctContext ? false : continuation, questionText: question ? "State two." : null,
-        box: question ? [0.1,0.1,0.5,0.1] : null, questionMarks: question && !continuation ? 2 : null, figureRefs:[] }]
-    } : {pageKind: "scheme", confidence: 0.95, sectionHeading: offlineLifecycle ? null : distinctContext ? `Section ${slot} ${pageNumber}` : "Section A", openUnitAtPageEnd: unitId, parentTotals: [], units: [{unitId, isContinuation: distinctContext ? false : continuation, schemeMaxMarks: offlineLifecycle ? 3 : 2, schemeText: "**two** [2]"}]});
+        box: question ? [0.1,0.1,0.5,0.1] : null, questionMarks: question && !continuation ? 2 : null, figureRefs:[], requiresVisualGrading:false }]
+    } : {pageKind: "scheme", confidence: 0.95, sectionHeading: offlineLifecycle ? null : distinctContext ? `Section ${slot} ${pageNumber}` : "Section A", openUnitAtPageEnd: unitId, parentTotals: [], units: [{unitId, isContinuation: distinctContext ? false : continuation, schemeMaxMarks: offlineLifecycle ? 3 : 2, box: [0.1,0.1,0.5,0.1], requiresVisualGrading: false, schemeText: "**two** [2]"}]});
     const respond = () => {
       call.phase = "answered";
       res.writeHead(200, { "content-type": "text/event-stream" });

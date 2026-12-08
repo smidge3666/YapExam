@@ -90,6 +90,19 @@ describe("Practice rendering", () => {
     expect(html).not.toContain("<img");
     expect(html).toContain("Either method");
   });
+  it("keeps clean scheme evidence out of the prompt until the rubric is rendered",()=>{
+    const q: PracticeAsset = {id:"q",pageKey:"q:01",figureId:"source-q",evidenceKind:"question",box:[.1,.1,.5,.4],
+      mimeType:"image/png",bytes:new Uint8Array([1,2,3]),checksum:"a".repeat(64),visualDigest:"b".repeat(64)};
+    const s: PracticeAsset = {...q,id:"s",pageKey:"s:02",figureId:"source-s",evidenceKind:"scheme",bytes:new Uint8Array([4,5,6])};
+    const saved = card();
+    const prompt = renderToStaticMarkup(<PracticePrompt card={saved} images={[q,s]}/>);
+    expect(prompt).toContain("q:01");
+    expect(prompt).not.toContain("s:02");
+    expect(prompt).not.toContain("BAUG");
+    const rubric = renderToStaticMarkup(<PracticeRubric unit={saved.unit} images={[q,s]}/>);
+    expect(rubric).toContain("s:02");
+    expect(rubric).not.toContain("q:01");
+  });
 
 });
 

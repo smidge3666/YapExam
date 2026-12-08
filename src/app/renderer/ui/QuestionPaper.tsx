@@ -133,17 +133,17 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
   const writingUnit = selected?.fragments.some(fragment => /^q:\d+$/.test(fragment.pageKey)) && questionOverlay?.status !== "stale" ? selected.unitId : null;
   const { drawingShortcuts, penPreferences, updatePen } = useContext(AnswerPreferencesContext);
   useLayoutEffect(() => { handwriting?.setPenPreferences(penPreferences); }, [handwriting, penPreferences]);
-  const writingEnabled = !!handwriting?.enabled && !!writingUnit && hasQuestion && !practiceSelection;
+  const writingEnabled = !!handwriting?.enabled && hasQuestion && !practiceSelection;
   useEffect(() => {
-    if (!writingEnabled || !handwriting || !writingUnit) return;
+    if (!writingEnabled || !handwriting) return;
     const keydown = (event: KeyboardEvent) => {
       const host = hostRef.current;
       if (!event.isTrusted || !handwriting.enabled || !host || drawingShortcutBlocked(event, host)) return;
       const action = drawingAction(event, drawingShortcuts);
-      if (!action || action === "undo" && !handwriting.canUndo(writingUnit)) return;
+      if (!action || action === "undo" && (!writingUnit || !handwriting.canUndo(writingUnit))) return;
       event.preventDefault();
       if (event.repeat) return;
-      if (action === "undo") handwriting.undo(writingUnit);
+      if (action === "undo") { if (writingUnit) handwriting.undo(writingUnit); }
       else handwriting.setTool(action);
     };
     window.addEventListener("keydown", keydown);
@@ -164,7 +164,7 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
       {hasQuestion ? <PdfViewer key={`question:${session.questionPdf?.sha256}`} ref={questionRef} documentKey={`${subjectId}/${session.id}/question`} url={questionPdfUrl(address)} label={S.questionPaper} session={session} onError={onError} backgroundPaused={backgroundPaused || !!repairTarget} actions={actions} endActions={headerEnd} overlay={practiceSelection ? undefined : questionOverlay} handwriting={practiceSelection ? undefined : handwriting} schemeSelection={practiceSelection} onPageCount={count => onPageCount?.("question", count)} targetPage={navigation?.slot === "question" ? navigation.page : undefined} navigationRevision={navigation?.revision} />
         : <div className="pdf-toolbar">{APP_STRINGS[currentAppLanguage()]["session.slot.empty"]}{actions}<span className="pdf-toolbar-spacer" />{headerEnd}</div>}
       {hasQuestion && !practiceSelection && handwriting?.enabled && <div className="pdf-writing-toolbar" role="toolbar" aria-label={ms ? "Alat tulisan tangan" : "Handwriting tools"}>
-        <button type="button" className="secondary-button" title={`Pen (${drawingShortcuts.pen.toUpperCase()})`} aria-keyshortcuts={drawingShortcuts.pen.toUpperCase()} aria-pressed={handwriting.tool === "pen"} disabled={!writingUnit} onClick={() => handwriting.setTool("pen")}>Pen</button>
+        <button type="button" className="secondary-button" title={`Pen (${drawingShortcuts.pen.toUpperCase()})`} aria-keyshortcuts={drawingShortcuts.pen.toUpperCase()} aria-pressed={handwriting.tool === "pen"} onClick={() => handwriting.setTool("pen")}>Pen</button>
         <button type="button" className="secondary-button" title={`${ms ? "Pemadam" : "Eraser"} (${drawingShortcuts.eraser.toUpperCase()})`} aria-keyshortcuts={drawingShortcuts.eraser.toUpperCase()} aria-pressed={handwriting.tool === "eraser"} disabled={!writingUnit} onClick={() => handwriting.setTool("eraser")}>{ms ? "Pemadam" : "Eraser"}</button>
         <button type="button" className="secondary-button" title={`${ms ? "Buat asal" : "Undo"} (Ctrl+Z)`} aria-keyshortcuts="Control+Z" disabled={!writingUnit || !handwriting.canUndo(writingUnit)} onClick={() => writingUnit && handwriting.undo(writingUnit)}>{ms ? "Buat asal" : "Undo"}</button>
         <button type="button" className="secondary-button" disabled={!writingUnit || !handwriting.hasInk(writingUnit)} onClick={() => writingUnit && handwriting.clear(writingUnit)}>{ms ? "Padam semua" : "Clear"}</button>

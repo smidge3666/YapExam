@@ -86,11 +86,11 @@ describe("loadRolePrompt — bundled default, user copy shadows", () => {
 });
 
 describe("Settings agent prompt editing", () => {
-  it("edits all four active prompts exactly, without touching bundled files, and restores defaults", async () => {
+  it("edits the three active prompts exactly, without touching bundled files, and restores defaults", async () => {
     const paths = appPaths(join(await tmpRoot(), "ud"));
     const resources = join(process.cwd(), "resources");
     const refs = await listAgentPrompts(paths, resources);
-    expect(refs.map(r => r.id)).toEqual(["vision", "grader", "formatter", "handwriting"]);
+    expect(refs.map(r => r.id)).toEqual(["vision", "grader", "formatter"]);
     for (const ref of refs) {
       const original = await readAgentPrompt(paths, resources, ref.id);
       const edited = original + "\n\n## Custom instructions\n\n- Preserve examples.\n";
@@ -109,7 +109,7 @@ describe("Settings agent prompt editing", () => {
     const paths = appPaths(join(await tmpRoot(), "ud"));
     const resources = join(process.cwd(), "resources");
     await writeAgentPrompt(paths, "vision", "Saved prompt");
-    for (const id of ["../vision", "checker", "vision.md"]) {
+    for (const id of ["../vision", "checker", "vision.md", "handwriting"]) {
       await expect(readAgentPrompt(paths, resources, id)).rejects.toMatchObject({ code: "E_INVALID" });
       await expect(writeAgentPrompt(paths, id, "text")).rejects.toMatchObject({ code: "E_INVALID" });
       await expect(restoreAgentPrompt(paths, resources, id)).rejects.toMatchObject({ code: "E_INVALID" });

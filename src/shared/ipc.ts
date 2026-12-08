@@ -384,15 +384,13 @@ export interface IpcContract {
   "answer:review": { request: V.ReviewAnswer; response: V.ReviewedAnswer };
   "answer:normalize": { request: V.NormalizeAnswer; response: V.NormalizedAnswer };
   "answer:send": { request: V.SendAnswer; response: V.AnswerReceipt };
-  "handwriting:recognize": { request: V.HandwritingRecognize; response: V.HandwritingReading };
-  "handwriting:cancel": { request: V.HandwritingCancel; response: void };
   "handwriting:save": { request: V.HandwritingSave; response: V.AnswerReceipt };
   "agentLog:export": { request: Pick<AgentLogRequest, "subjectId" | "sessionId">; response: "saved" | "canceled" };
   "agentLog:read": { request: AgentLogRequest; response: AgentLogPage };
   "grading:state": { request: V.AnswerRun; response: GradingState };
   "grading:start": { request: V.AnswerRun; response: GradingState };
   "grading:startUnit": { request: V.AnswerAddress & { expectedAnswerRevision: number }; response: GradingState };
-  "grading:retry": { request: V.AnswerAddress; response: GradingState };
+  "grading:retry": { request: V.AnswerAddress & { expectedAnswerRevision?: number }; response: GradingState };
   "grading:clear": { request: V.AnswerAddress & { expectedAnswerRevision: number; expectedGradingInputDigest: string; expectedCommittedAt: number }; response: GradingState };
   "grading:stop": { request: V.AnswerRun; response: void };
   "schemeRepair:read": { request: import("./analysis.js").SchemeRead; response: import("./analysis.js").SchemePreview };
@@ -486,7 +484,7 @@ export const INVOKABLE_CHANNELS = [
   "agent:list", "agent:read", "agent:write", "agent:restore",
   "voice:start", "voice:chunk", "voice:stop",
   "answer:get", "answer:listAnswered", "answer:review", "answer:normalize", "answer:send",
-  "handwriting:recognize", "handwriting:cancel", "handwriting:save",
+  "handwriting:save",
   "agentLog:read", "agentLog:export",
   "grading:state", "grading:start", "grading:startUnit", "grading:retry", "grading:clear", "grading:stop",
   "schemeRepair:read", "schemeRepair:apply", "schemeRepair:restore",

@@ -109,7 +109,8 @@ function unit(value: unknown, figures: ReadonlyMap<string, Figure>, family: stri
   const u = object(value, "unit");
   check(typeof u.isContinuation === "boolean", "unit.isContinuation");
   check(Array.isArray(u.figureRefs), "unit.figureRefs");
-  check(Object.keys(u).every(k => ["unitId", "isContinuation", "figureRefs", "questionText", "questionMarks", "box", "questionScope", "stimulusOnly"].includes(k)), "question unit fields");
+  check(typeof u.requiresVisualGrading === "boolean", "unit.requiresVisualGrading");
+  check(Object.keys(u).every(k => ["unitId", "isContinuation", "figureRefs", "questionText", "questionMarks", "box", "questionScope", "stimulusOnly", "requiresVisualGrading"].includes(k)), "question unit fields");
   const figureRefs = u.figureRefs.map((ref) => string(ref, "unit.figureRefs[]"));
   unique(figureRefs, "duplicate figure reference");
   check(figureRefs.every((ref) => figures.has(ref)), "dangling figure reference");
@@ -161,6 +162,7 @@ function unit(value: unknown, figures: ReadonlyMap<string, Figure>, family: stri
     unitId: id(unitId, "unit.unitId"),
     ...(u.stimulusOnly === true ? { stimulusOnly: true as const } : {}),
     isContinuation: u.isContinuation,
+    requiresVisualGrading: u.requiresVisualGrading,
     questionText,
     questionMarks,
     schemeMaxMarks: null,
@@ -190,6 +192,7 @@ function mergeRomanFragments(rows: PageUnit[]): PageUnit[] {
     merged[merged.length-1] = { ...prev, questionMarks: prev.questionMarks! + row.questionMarks!,
       questionText: prev.questionText + "\n" + row.questionText,
       figureRefs: [...new Set([...prev.figureRefs,...row.figureRefs])],
+      requiresVisualGrading: prev.requiresVisualGrading === true || row.requiresVisualGrading === true,
       box: [left,top,Math.max(x+w,a+c)-left,Math.max(y+h,b+d)-top],
       ...(first && second ? { questionScope: { ...first, parentMaxMarks: first.parentMaxMarks ?? second.parentMaxMarks,
         instruction: first.instruction ?? second.instruction, children: [...first.children,...second.children] } } : {}),
@@ -218,19 +221,20 @@ function parseScheme(p: Record<string, unknown>, neighbours: PageNeighbours): Vi
   check(typeof p.confidence === "number" && Number.isFinite(p.confidence) && p.confidence >= 0 && p.confidence <= 1, "confidence");
   const units: PageUnit[] = p.units.map((raw, i) => located(`units[${i}]`, raw, () => {
     const u = object(raw, "unit");
-    exactFields(u, ["unitId", "isContinuation", "schemeMaxMarks", "schemeText"], "scheme unit fields");
+    exactFields(u, ["unitId", "isContinuation", "schemeMaxMarks", "schemeText", "box", "requiresVisualGrading"], "scheme unit fields");
     const unitId = id(u.unitId, "unit.unitId");
     check(unitId.length <= 128, "unit.unitId");
     check(typeof u.isContinuation === "boolean", "unit.isContinuation");
+    check(typeof u.requiresVisualGrading === "boolean", "unit.requiresVisualGrading");
     const schemeText = string(u.schemeText, "unit.schemeText");
     check(schemeText.length <= 64000 && Buffer.byteLength(schemeText) <= 256000, "unit.schemeText");
     if (u.isContinuation) {
       const before = neighbours.before;
       check(i === 0 && before?.adjacent && before.page.openUnitAtPageEnd === unitId && before.page.units.at(-1)?.unitId === unitId, "scheme continuation identity");
     }
-    return { unitId, isContinuation: u.isContinuation, schemeText,
+    return { unitId, isContinuation: u.isContinuation, schemeText, requiresVisualGrading: u.requiresVisualGrading,
       schemeMaxMarks: u.schemeMaxMarks === null ? null : schemeMarks(u.schemeMaxMarks, "unit.schemeMaxMarks"),
-      questionText: null, questionMarks: null, box: null, figureRefs: [] };
+      questionText: null, questionMarks: null, box: box(u.box, "unit.box"), figureRefs: [] };
   }));
   unique(units.map(u => u.unitId), "duplicate unit ID");
   const parentTotals = p.parentTotals.map((raw, i) => located(`parentTotals[${i}]`, raw, () => {

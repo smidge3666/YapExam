@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import { build } from "esbuild";
 import { createHash } from "node:crypto";
+import { deflateSync } from "node:zlib";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { SessionAnalysisService } from "../analysis/session-analysis.js";
 import { AnalysisManifestDoc, PageAnalysisDoc } from "../analysis/analysis-docs.js";
@@ -13,7 +14,7 @@ import { sha256File } from "../fs.js";
 import { AnalyzePageTask, initialPage } from "../analysis/page-task.js";
 import { saveScheme } from "../analysis/manual-scheme.js";
 import { visionPage } from "../test-support/vision-page.js";
-import { GradeDoc, gradeKey, linksFor } from "./grade-task.js";
+import { GradeDoc, gradeKey, linksFor, linksForVisual } from "./grade-task.js";
 import type { VoiceHost } from "../voice/answer-service.js";
 import type { PageUnit } from "@shared/analysis.js";
 import type { IpcRequest } from "@shared/ipc.js";
@@ -27,7 +28,7 @@ import { appPaths } from "../paths.js";
 import { trackTempDir } from "../test-support/temp-dirs.js";
 import { parseSchemaText } from "../analysis/schema-parser.js";
 import { writeSchema } from "../schema-service.js";
-import { createGrader, prepareGrade, validateGrade, type GradeInput } from "./grader.js";
+import { createGrader, prepareGrade, validateGrade, type GradeInput, type LinkedDiagram } from "./grader.js";
 import { addSink } from "../logger.js";
 import type { RoleRoutingTable } from "@shared/types.js";
 import { callPlanResponses } from "../chatgpt-plan-transport.js";
@@ -35,7 +36,7 @@ import { callPlanResponses } from "../chatgpt-plan-transport.js";
 const schemaText = await readFile(join(process.cwd(), "resources/schemas/spm-science-en.md"), "utf8");
 const schema = parseSchemaText(schemaText, "spm-science-en", "bundled");
 const unit = (override: Partial<GradableUnit> = {}): GradableUnit => ({
-  ...emptyUnit("1(a)"), runId: "run", sectionTag: "B", questionText: "Explain.",
+  ...emptyUnit("1(a)"), runId: "run", sectionTag: "B", questionText: "Explain.", requiresVisualGrading: false,
   marks: {status:"resolved", maximum:1, source:"agreement", children:[], shared:false, questionMaximum:1, schemeMaximum:1, childrenMaximum:null},
   rubric: {contractVersion:3,unitId:"1(a)",schemeText:"P1: **light energy** [1]\nP2: chlorophyll [1]",fragments:[],completeness:"complete", marks:{status:"resolved", maximum:1, source:"agreement", questionMaximum:1, schemeMaximum:1, childrenMaximum:null}},
   ...override,
@@ -140,11 +141,12 @@ async function setup() {
   cleanup.push(() => new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()); }));
   const url = "http://127.0.0.1:" + (server.address() as { port: number }).port + "/v1";
   let image = true;
-  const routing: RoleRoutingTable = { grader: { model: { providerId: "local", modelId: "grader" }, thinking: { kind: "preset", level: "low" }, temperature: 0.2, maxOutputTokens: 512 } };
+  const routing: RoleRoutingTable = { grader: { model: { providerId: "local", modelId: "grader" }, thinking: { kind: "preset", level: "low" }, temperature: 0.2, maxOutputTokens: 512 }, vision: { model: { providerId: "local", modelId: "visual" }, thinking: { kind: "preset", level: "low" }, temperature: 0.1, maxOutputTokens: 512 } };
   const call = createGrader({ paths, resourcesDir, global: () => routing, subject: async () => ({ roleOverrides: {
     grader: { model: { providerId: "local", modelId: "override" }, thinking: null, temperature: null, maxOutputTokens: null },
   } }), provider: () => ({ id: "local", baseUrl: url, thinkingLevelMap: { low: "medium" }, models: [
     { id: "override", contextLength: 4096, inputModalities: image ? ["text", "image"] : ["text"] },
+    { id: "visual", contextLength: 4096, inputModalities: image ? ["text", "image"] : ["text"] },
   ] }), credential: async () => "PRIVATE_KEY", timeoutMs: 1000, fetch: (input, init) => {
     if (!String(input instanceof Request ? input.url : input).startsWith(url + "/")) throw new Error("external fetch forbidden");
     return fetch(input, init);
@@ -158,7 +160,8 @@ async function setup() {
 describe("ChatGPT plan grading through Responses", () => {
   it("validates text grades and blocks uncertain diagram capability before dispatch", async () => {
     const paths = appPaths(await trackTempDir("plan-grader-"));
-    const routing: RoleRoutingTable = { grader: { model: { providerId: "plan", modelId: "listed" }, thinking: { kind: "preset", level: "low" }, temperature: null, maxOutputTokens: null } };
+    const route = { model: { providerId: "plan", modelId: "listed" }, thinking: { kind: "preset" as const, level: "low" as const }, temperature: null, maxOutputTokens: null };
+    const routing: RoleRoutingTable = { grader: route, vision: route };
     let raw = JSON.stringify(reply(prepareGrade(unit(), answer(), schema), ["LIGHT   ENERGY", "chlorophyll"]));
     let complete = true;
     const send = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
@@ -190,15 +193,60 @@ describe("ChatGPT plan grading through Responses", () => {
     expect(diagnostics).toHaveLength(1);
     expect(diagnostics[0].context).toEqual({ code: E.GRADE_RESPONSE, validationCheck: "response_shape" });
     expect(JSON.stringify(diagnostics)).not.toMatch(/PRIVATE_REJECTED|chlorophyll|LIGHT/);
-    const u = unit({ questionText: 'Explain <figure id="f1"/>', fragments: [{ pageKey: "question:1", box: [0, 0, 1, 1] }] });
-    const bytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1cAAAAASUVORK5CYII=", "base64");
-    await expect(invoke({ ...input, unit: u, diagrams: [{ figureId: "f1", pageKey: "question:1", bytes, mimeType: "image/png" }] })).rejects.toMatchObject({ code: E.GRADE_IMAGE });
+    const u = unit({ requiresVisualGrading: true, questionText: 'Explain <figure id="f1"/>', fragments: [{ pageKey: "q:01", box: [.1,.1,.8,.8] }] });
+    const bytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC", "base64");
+    await expect(invoke({ ...input, unit: u, diagrams: [{ figureId: "source-q", pageKey: "q:01", bytes, mimeType: "image/png", evidenceKind: "question" }, { figureId: "source-s", pageKey: "s:01", bytes, mimeType: "image/png", evidenceKind: "scheme" }] })).rejects.toMatchObject({ code: E.GRADE_IMAGE });
     expect(send).toHaveBeenCalledTimes(3);
     expect(credential).not.toHaveBeenCalled();
   });
 });
 
 describe("5a single call on a loopback provider", () => {
+  it("forces visual grading for typed answers and refuses unclassified legacy units", async () => {
+    const f = await setup();
+    const baseline = await f.invoke();
+    const diagrams: LinkedDiagram[] = [
+      { pageKey: "q:01", figureId: "q", evidenceKind: "question", bytes: png, mimeType: "image/png" },
+      { pageKey: "s:01", figureId: "s", evidenceKind: "scheme", bytes: png, mimeType: "image/png" },
+    ];
+    await writeSchema(f.paths, f.resourcesDir, "spm-science-en", schemaText.replace("language: en", "language: en\nvisionGrading: true"));
+    await expect(f.invoke()).rejects.toMatchObject({code:E.GRADE_IMAGE});
+    await expect(f.invoke({...f.input, unit:unit({requiresVisualGrading:undefined}), diagrams})).rejects.toMatchObject({code:E.GRADE_REVIEW});
+    const forced = await f.invoke({...f.input, diagrams});
+    expect(forced.gradingInputDigest).not.toBe(baseline.gradingInputDigest);
+    expect(f.requests).toHaveLength(2);
+    expect(f.requests[1]).toMatchObject({model:"visual"});
+    expect(JSON.stringify(f.requests[1]).split(png.toString("base64"))).toHaveLength(3);
+    f.setImage(false);
+    await expect(f.invoke({...f.input, diagrams})).rejects.toMatchObject({code:E.GRADE_IMAGE});
+    expect(f.requests).toHaveLength(2);
+  });
+  it("sends the saved image as the sole answer, separately from both clean sources", async () => {
+    const f = await setup();
+    const diagrams: LinkedDiagram[] = [
+      { pageKey: "q:01", figureId: "q", evidenceKind: "question", bytes: png, mimeType: "image/png" },
+      { pageKey: "s:01", figureId: "s", evidenceKind: "scheme", bytes: png, mimeType: "image/png" },
+    ];
+    const ink = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgZGIGAAAOAAfXb+R4AAAAAElFTkSuQmCC", "base64");
+    const image = (bytes:Buffer):StoredAnswer => ({...answer(""), inputBasis:"handwriting", handwritingImage:{pngBase64:bytes.toString("base64"),sha256:createHash("sha256").update(bytes).digest("hex")}});
+    const submitted = image(ink);
+    const first = await f.invoke({...f.input, answer:submitted, diagrams});
+    expect(f.requests).toHaveLength(1);
+    expect(f.requests[0]).toMatchObject({model:"visual"});
+    const request = JSON.stringify(f.requests[0]);
+    expect(request.split(ink.toString("base64"))).toHaveLength(2);
+    expect(request.split(png.toString("base64"))).toHaveLength(3);
+    expect(request).toContain('Submitted student answer (composited paper and ink)');
+    expect(request).toContain('Clean question source');
+    expect(request).toContain('Clean scheme source');
+    expect(request).not.toMatch(/PRIVATE_RAW|PRIVATE_NORMALIZED/);
+    const second = await f.invoke({...f.input, answer:image(png), diagrams});
+    expect(second.gradingInputDigest).not.toBe(first.gradingInputDigest);
+    await expect(f.invoke({...f.input, answer:{...submitted, handwritingImage:undefined}, diagrams})).rejects.toMatchObject({code:E.GRADE_IMAGE});
+    await expect(f.invoke({...f.input, answer:{...submitted, handwritingImage:{...submitted.handwritingImage!,sha256:"0".repeat(64)}}, diagrams})).rejects.toMatchObject({code:E.GRADE_IMAGE});
+    await expect(f.invoke({...f.input, answer:submitted, diagrams:diagrams.slice(0,1)})).rejects.toMatchObject({code:E.GRADE_IMAGE});
+    expect(f.requests).toHaveLength(2);
+  });
   it("changes grade identity for child allocations and scheme text; blocks unresolved maxima before dispatch", async () => {
     const f = await setup();
     const original = await f.invoke();
@@ -269,10 +317,15 @@ describe("5a single call on a loopback provider", () => {
     for (const {unitId} of tasks) {
       const u = unit({unitId,questionText:[...stemPages.map(p=>p.units[0]!.questionText),"Explain."].join("\n"),
         fragments:[{pageKey:"q:23",box:tasks[0]!.box!}],stimulusSources:stemPages.map(p=>({pageKey:p.pageKey,partIndex:0}))});
-      const links = linksFor(u,[...stemPages,page]);
-      const plan = await f.call.prepare({...f.input,unit:u,answer:{...f.input.answer,unitId}},links,"fixture");
+      const visualUnit = {...u, requiresVisualGrading:true, schemeRegions:[{pageNumber:1,box:[.1,.2,.7,.3] as [number,number,number,number]}]};
+      const scheme = { ...initialPage({slot:"scheme",runId:"run",pageKey:"s:01",pageNumber:1},1),
+        ...visionPage("scheme",{unitId,box:visualUnit.schemeRegions[0]!.box}),status:"committed" as const };
+      const links = linksForVisual(visualUnit,[...stemPages,page,scheme]);
+      expect(links.filter(l=>l.evidenceKind === "question").map(l=>l.pageKey)).toEqual(expect.arrayContaining(["q:21","q:22","q:23"]));
+      expect(links.at(-1)?.evidenceKind).toBe("scheme");
+      const plan = await f.call.prepare({...f.input,unit:visualUnit,answer:{...f.input.answer,unitId}},links,"fixture");
       await plan.invoke(links.map(l=>({...l,bytes:png,mimeType:"image/png"})),new AbortController().signal,f.report);
-      expect(JSON.stringify(f.requests.at(-1)).split(png.toString("base64"))).toHaveLength(4);
+      expect(JSON.stringify(f.requests.at(-1)).split(png.toString("base64"))).toHaveLength(links.length+1);
     }
     const count = f.requests.length;
     for (const unitId of ["7(b)", "7(b)@16.2", "11(b)", "11(b)@28.1", "9(a)"]) {
@@ -295,8 +348,12 @@ describe("5a single call on a loopback provider", () => {
       questionText: pages.map(p => p.units[0]!.questionText).join("\n") });
     const links = linksFor(u, pages);
     expect(links.map(l => [l.pageKey, l.figureId])).toEqual([["q:01", "own"], ["q:01", "shared"], ["q:02", "shared"]]);
-    const plan = await f.call.prepare({ ...f.input, unit: u }, links, "fixture");
-    const diagrams = links.map(l => ({ ...l, bytes: png, mimeType: "image/png" as const }));
+    const visualUnit = {...u, requiresVisualGrading:true, schemeRegions:[{pageNumber:1,box:[.1,.2,.7,.3] as [number,number,number,number]}]};
+    const scheme = { ...initialPage({slot:"scheme",runId:"run",pageKey:"s:01",pageNumber:1},1),
+      ...visionPage("scheme",{box:visualUnit.schemeRegions[0]!.box}),status:"committed" as const };
+    const visualLinks = linksForVisual(visualUnit,[...pages,scheme]);
+    const plan = await f.call.prepare({ ...f.input, unit: visualUnit }, visualLinks, "fixture");
+    const diagrams = visualLinks.map(l => ({ ...l, bytes: png, mimeType: "image/png" as const }));
     const invoke = (images: typeof diagrams) => plan.invoke(images, new AbortController().signal, f.report);
     for (const bad of [diagrams.slice(0, 2), [...diagrams].reverse(), [...diagrams, diagrams[0]!],
       diagrams.map(d => ({ ...d, bytes: Buffer.alloc(0) })), diagrams.map(d => ({ ...d, bytes: Buffer.from("not an image") }))]) {
@@ -308,7 +365,7 @@ describe("5a single call on a loopback provider", () => {
     f.setImage(true);
     await invoke(diagrams);
     expect(f.requests).toHaveLength(1);
-    expect(JSON.stringify(f.requests[0]).split(png.toString("base64"))).toHaveLength(4);
+    expect(JSON.stringify(f.requests[0]).split(png.toString("base64"))).toHaveLength(visualLinks.length+1);
     const last = pages[1]!;
     expect(() => linksFor(u, pages.slice(0, 1))).toThrow(E.GRADE_IMAGE);
     for (const text of ['See <figure id="missing"/>', 'See <figure id="shared">']) {
@@ -347,11 +404,11 @@ describe("5a single call on a loopback provider", () => {
   });
   it("attaches the original linked bitmap to the single call, or sends nothing", async () => {
     const f = await setup();
-    const u = unit({ questionText: 'Explain <figure id="f1"/>', fragments: [{ pageKey: "question:1", box: [0, 0, 1, 1] }] });
+    const u = unit({ requiresVisualGrading: true, questionText: 'Explain <figure id="f1"/>', fragments: [{ pageKey: "q:01", box: [.1,.1,.8,.8] }] });
     const input = { ...f.input, unit: u };
     await expect(f.invoke(input)).rejects.toMatchObject({ code: E.GRADE_IMAGE });
-    const bytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1cAAAAASUVORK5CYII=", "base64");
-    const withImage: GradeInput = { ...input, diagrams: [{ figureId: "f1", pageKey: "question:1", bytes, mimeType: "image/png" }] };
+    const bytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC", "base64");
+    const withImage: GradeInput = { ...input, diagrams: [{ figureId: "source-q", pageKey: "q:01", bytes, mimeType: "image/png", evidenceKind: "question" }, { figureId: "source-s", pageKey: "s:01", bytes, mimeType: "image/png", evidenceKind: "scheme" }] };
     f.setImage(false);
     await expect(f.invoke(withImage)).rejects.toMatchObject({ code: E.GRADE_IMAGE });
     expect(f.requests).toHaveLength(0);
@@ -363,7 +420,20 @@ describe("5a single call on a loopback provider", () => {
 });
 
 const ids = { subjectId: "a".repeat(32), sessionId: "b".repeat(32), runId: "run" };
-const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1cAAAAASUVORK5CYII=", "base64");
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC", "base64");
+// Full-sized valid synthetic page for the strict raster broker boundary.
+function syntheticPagePng(width: number, height: number) {
+  const chunk = (kind: string, bytes: Buffer) => {
+    const data = Buffer.concat([Buffer.from(kind),bytes]);
+    let crc=0xffffffff;
+    for (const byte of data) { crc ^= byte; for(let i=0;i<8;i++) crc=(crc>>>1)^((crc&1)?0xedb88320:0); }
+    const header=Buffer.alloc(4), footer=Buffer.alloc(4); header.writeUInt32BE(bytes.length); footer.writeUInt32BE((crc^0xffffffff)>>>0);
+    return Buffer.concat([header,data,footer]);
+  };
+  const ihdr=Buffer.alloc(13);ihdr.writeUInt32BE(width,0);ihdr.writeUInt32BE(height,4);ihdr[8]=8;ihdr[9]=2;
+  return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk("IHDR",ihdr),chunk("IDAT",deflateSync(Buffer.alloc((1+width*3)*height))),chunk("IEND",Buffer.alloc(0))]);
+}
+const rawPage = syntheticPagePng(1200,1600);
 async function seedPaper(service: SessionAnalysisService, paths: ReturnType<typeof appPaths>, address = ids, diagram = false) {
   const dir = sessionDir(paths, address.subjectId, address.sessionId);
   await mkdir(dir, { recursive: true });
@@ -373,7 +443,7 @@ async function seedPaper(service: SessionAnalysisService, paths: ReturnType<type
   const harness = await service.harnessForTest(address.subjectId, address.sessionId);
   const [questionSha256, schemeSha256] = await Promise.all([sha256File(join(dir, "question.pdf")), sha256File(join(dir, "scheme.pdf"))]);
   const base = (unitId: string): PageUnit => ({ unitId, isContinuation: false, questionText: null, box: null,
-    questionMarks: null, schemeMaxMarks: null, figureRefs: [] });
+    questionMarks: null, schemeMaxMarks: null, figureRefs: [], requiresVisualGrading: false });
   await harness.commit(async tx => {
     const manifest = await tx.doc(AnalysisManifestDoc);
     Object.assign(manifest, { runId: address.runId, status: "complete", questionSha256, schemeSha256, pageKeys: ["q:01", "s:01"], schemaSnapshot: schema });
@@ -382,11 +452,11 @@ async function seedPaper(service: SessionAnalysisService, paths: ReturnType<type
     Object.assign(question, { runId: address.runId, status: "committed", slot: "question", pageKind: "question", pageNumber: 1,
       sectionHeading: "Section B", units: ["1(a)", "1(b)"].map((unitId, i) => ({
         ...base(unitId), questionText: diagram && i === 0 ? 'Explain <figure id="fig1"/>' : "Explain.",
-        questionMarks: 1, box: [0.1, 0.1 + i * 0.4, 0.3, 0.2], figureRefs: diagram && i === 0 ? ["fig1"] : [],
+        questionMarks: 1, box: [0.1, 0.1 + i * 0.4, 0.3, 0.2], figureRefs: diagram && i === 0 ? ["fig1"] : [], requiresVisualGrading: diagram && i === 0,
       })), figures: diagram ? [{ id: "fig1", caption: null, box: [0.1, 0.1, 0.2, 0.1], sharedAcrossUnits: false }] : [] });
     Object.assign(scheme, { runId: address.runId, status: "committed", slot: "scheme", pageKind: "scheme", pageNumber: 1,
-      sectionHeading: "Section B", units: ["1(a)", "1(b)"].map(unitId => ({ ...base(unitId),
-        schemeMaxMarks: 1, schemeText: unit().rubric!.schemeText })) });
+      sectionHeading: "Section B", units: ["1(a)", "1(b)"].map((unitId, i) => ({ ...base(unitId),
+        box: [0.1, 0.1 + i * 0.4, 0.3, 0.2], schemeMaxMarks: 1, schemeText: unit().rubric!.schemeText })) });
     for (const unitId of ["1(a)", "1(b)"]) {
       const seed = { runId: address.runId, unitId };
       const cell = await tx.doc(AnswerDoc, answerKey(seed), seed);
@@ -406,7 +476,12 @@ async function durableSetup(diagram = false) {
     format: async () => { throw new Error("live formatter forbidden"); },
     notify: vi.fn(),
   };
-  const make = () => new SessionAnalysisService(f.paths, voiceHost, host);
+  const cropCalls: {box: unknown; trimQuestion: boolean}[] = [];
+  const make = () => new SessionAnalysisService(f.paths, voiceHost, host, "png-default", async (_bytes, box, trimQuestion) => {
+    cropCalls.push({box, trimQuestion});
+    const checksum = createHash("sha256").update(png).digest("hex");
+    return { bytes: png, checksum, visualDigest: checksum };
+  });
   let service = make();
   const notify = vi.fn();
   service.setNotifier(notify);
@@ -419,7 +494,7 @@ async function durableSetup(diagram = false) {
     service.setNotifier(notify);
     await service.ensureOpenForRead(ids.subjectId, ids.sessionId);
   };
-  return { ...f, ...seeded, notify, grading, service: () => service, reopen, make };
+  return { ...f, ...seeded, notify, grading, service: () => service, reopen, make, cropCalls };
 }
 describe("5b pinned SQLite grading lifecycle", () => {
   it("reads restored answers and grades immediately while a passive Practice lookup is still pending", async () => {
@@ -519,6 +594,11 @@ describe("5b pinned SQLite grading lifecycle", () => {
     expect(f.requests).toHaveLength(2);
     await f.grading().startUnit(ids.runId, "1(b)", 1);
     expect(f.requests).toHaveLength(2);
+    f.setRaw(JSON.stringify(flatReply()));
+    await expect(f.grading().start(ids.runId, "1(b)", 2, true)).rejects.toMatchObject({code:E.GRADE_STALE});
+    expect(f.requests).toHaveLength(2);
+    expect((await f.grading().start(ids.runId, "1(b)", 1, true)).rows[1]).toMatchObject({state:"committed",revision:1});
+    expect(f.requests).toHaveLength(3);
   });
   it("removes a question from grading and answer reads without deleting saved evidence or unrelated grades", async () => {
     const f = await durableSetup();
@@ -642,7 +722,7 @@ describe("5b pinned SQLite grading lifecycle", () => {
     const piece = { pageNumber: 1, box: [0, 0, 1, 1] as [number,number,number,number], bytes: Uint8Array.from(png).buffer, pixelWidth: 1, pixelHeight: 1 };
     const request = { ...address, pieces: [piece] };
     f.service().beginAgentLogVisit(ids.subjectId, ids.sessionId, 9)();
-    const call = vi.fn(async () => JSON.stringify({ unitId: address.unitId, ...content }));
+    const call = vi.fn(async () => JSON.stringify({ unitId: address.unitId, ...content, requiresVisualGrading:false }));
     await expect(f.service().readSchemeRepair(request, 10, call)).rejects.toMatchObject({code:E.INVALID});
     expect(call).not.toHaveBeenCalled();
     await expect(f.service().readSchemeRepair({...request, pieces:[{...piece,pageNumber:2}]}, 9, call)).rejects.toMatchObject({code:E.INVALID});
@@ -665,7 +745,7 @@ describe("5b pinned SQLite grading lifecycle", () => {
     expect(blocked.rows[1]?.grade).toBeNull();
     expect(f.requests).toHaveLength(2);
     const repaired = { ...edited, schemeText: "P1: corrected explanation [1]" };
-    const fresh = await f.service().readSchemeRepair(request, 9, async () => JSON.stringify({ unitId: address.unitId, ...repaired }));
+    const fresh = await f.service().readSchemeRepair(request, 9, async () => JSON.stringify({ unitId: address.unitId, ...repaired, requiresVisualGrading:false }));
     await f.service().changeSchemeRepair({...address, previewId:fresh.previewId, content:fresh.content}, 9, false);
     f.setRaw(JSON.stringify(flatReply()));
     const regraded = await f.grading().start(ids.runId);
@@ -736,7 +816,7 @@ describe("5b pinned SQLite grading lifecycle", () => {
       const s = await tx.doc(PageAnalysisDoc,pageDocKey(ids.runId,"s:01"),"s:01");
       const later = await tx.doc(PageAnalysisDoc,pageDocKey(ids.runId,"s:03"),"s:03");
       Object.assign(later, { ...s, pageKey: "s:03", pageNumber: 3, units: [{ ...s.units[0]!, unitId:"2(a)" }] });
-      if (manual) await saveScheme(tx, m, "1(a)", { schemeText: unit().rubric!.schemeText,schemeMaxMarks:1 }, [{pageNumber:1,box:[0,0,1,1]}]);
+      if (manual) await saveScheme(tx, m, "1(a)", { schemeText: unit().rubric!.schemeText,schemeMaxMarks:1 }, [{pageNumber:1,box:[0,0,1,1]}],false,false);
     }, ctx);
     const result = await f.grading().start(ids.runId);
     expect(result.rows.map(r => [r.unitId,r.state,r.code])).toEqual([
@@ -963,6 +1043,7 @@ describe("5b pinned SQLite grading lifecycle", () => {
       const page = await tx.doc(PageAnalysisDoc, pageDocKey(ids.runId, "q:01"), "q:01");
       page.figures[0]!.sharedAcrossUnits = true;
       page.units[1]!.figureRefs = ["fig1"]; // placed in 1(a), needed to grade 1(b)
+      page.units[1]!.requiresVisualGrading = true;
     }, ctx);
     let request: IpcRequest<"analysis:requestPage"> | undefined;
     f.service().setPageRequester(r => { request = r; return 7; });
@@ -971,15 +1052,20 @@ describe("5b pinned SQLite grading lifecycle", () => {
     expect(f.requests).toHaveLength(0);
     const r = request!;
     expect(r.pageKey).toBe("q:01");
-    const input = { ...r, kind: "image" as const, mimeType: "image/png", bytes: png, pixelWidth: 1, pixelHeight: 1, senderId: 7,
-      sha256: createHash("sha256").update(png).digest("hex") };
+    const input = { ...r, kind: "image" as const, mimeType: "image/png", bytes: rawPage, pixelWidth: 1200, pixelHeight: 1600, senderId: 7,
+      sha256: createHash("sha256").update(rawPage).digest("hex") };
     expect((await f.service().submitBitmap({ ...input, requestId: "stale" })).accepted).toBe(false);
     expect((await f.service().submitBitmap({ ...input, senderId: 8 })).accepted).toBe(false);
     expect((await f.service().submitBitmap(input)).accepted).toBe(true);
+    await vi.waitFor(() => expect(request?.pageKey).toBe("s:01"));
+    expect(f.requests).toHaveLength(0);
+    expect((await f.service().submitBitmap({ ...input, ...request! })).accepted).toBe(true);
     expect((await start).rows.map(r => r.state)).toEqual([sharedOnly ? "ungraded" : "committed", "committed"]);
+    expect(f.cropCalls.map(c=>c.trimQuestion)).toEqual(sharedOnly ? [true,true,false] : [true,false]);
     expect(f.requests).toHaveLength(sharedOnly ? 1 : 2);
     expect(JSON.stringify(f.requests[0])).toContain(png.toString("base64"));
-    expect(JSON.stringify(f.requests[0])).toContain("fig1");
+    expect(JSON.stringify(f.requests[0])).toContain("Clean scheme source");
+    expect(f.requests[0]).toMatchObject({ model:"visual" });
   });
   it("deletion/switch drains bitmap waits without dispatch and rejects late work", async () => {
     const f = await durableSetup(true);

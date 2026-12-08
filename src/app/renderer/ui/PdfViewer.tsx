@@ -1,6 +1,6 @@
 import { forwardRef, useLayoutEffect, useImperativeHandle, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { GradeReview } from "./AnswerPanel.js";
+import { GradeReview, type SavedAnswerView } from "./AnswerPanel.js";
 import type { PdfViewerErrorKind } from "@shared/types.js";
 import type { SessionSummary } from "@shared/types.js";
 import type { GradeRow } from "@shared/analysis.js";
@@ -8,7 +8,7 @@ import type { AnswerAddress } from "@shared/voice.js";
 import type { GradableUnit } from "@shared/gradable-unit.js";
 import { PDF_VIEWER_CONFIG as C } from "../pdf-viewer-config.js";
 import { PdfViewerController, type PageGeometry, type ViewerMetrics, type ViewOverlayBox, type FeedbackTarget } from "../pdf/controller.js";
-import { boxesByPage, overlayHiddenReason } from "../pdf/overlay-evidence.js";
+import { admitsInk, boxesByPage, overlayHiddenReason } from "../pdf/overlay-evidence.js";
 import { pdfSlotReaders } from "../pdf/slot-readers.js";
 import { APP_STRINGS, DEBUG_STRINGS, currentAppLanguage, GRADING_STRINGS, VOICE_STRINGS } from "../i18n.js";
 import { overlayBoxLabel, overlayDriftTooltip } from "./session-status.js";
@@ -20,9 +20,11 @@ import { pdfDisplayFilterCss, usePdfDisplayPreferences } from "./pdf-display-fil
 import "./pdf-display-filter.css";
 import { usePdfPreloadPages } from "./pdf-preload-preference.js";
 import { pdfMetricsPreference } from "../storage.js";
-import type { HandwritingController } from "./handwriting.js";
+import { exportInk, type HandwritingController } from "./handwriting.js";
 import { bindPaperHandwriting } from "./paper-handwriting.js";
 import type { OverlayBox } from "../pdf/overlay-evidence.js";
+import { AnalysisRasteriser } from "../analysis-rasteriser.js";
+import { RENDERER_ANALYSIS_CONFIG } from "../analysis-renderer-config.js";
 
 export interface PdfViewerHandle { scrollToPage(page: number): void; }
 
@@ -37,13 +39,14 @@ export interface ViewerOverlayInput {
   /** The current run's stitched units, as read from `analysis:unit`/the unit list. */
   readonly units: readonly GradableUnit[];
   readonly gradeRows?: readonly GradeRow[];
-  readonly savedAnswer?: { address: AnswerAddress; revision: number; text: string } | null;
+  readonly savedAnswer?: (SavedAnswerView & { address: AnswerAddress }) | null;
   /** The run these units belong to; a unit from another run is dropped. */
   readonly runId: string | null;
   /** The session's analysis status, which decides whether the layer may draw at all. */
   readonly status: string | null;
   /** Called when a box is selected; Phase 3 scope is select/highlight only. */
   readonly onSelect?: (unitId: string) => void;
+  readonly onDrawSelect?: (unitId: string) => boolean;
   readonly selectedUnitId?: string | null;
   readonly onSchemeRepair?: (unitId: string) => void;
   readonly onRemoveQuestion?: (unitId: string) => void;
@@ -79,10 +82,12 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   const hostRef = useRef<HTMLDivElement>(null);
   const controllerRef = useRef<PdfViewerController | null>(null);
   const onSelectRef = useRef<ViewerOverlayInput["onSelect"]>(undefined);
+  const onDrawSelectRef = useRef<ViewerOverlayInput["onDrawSelect"]>(undefined);
   const onSchemeRepairRef = useRef<ViewerOverlayInput["onSchemeRepair"]>(undefined);
   const onRemoveQuestionRef = useRef<ViewerOverlayInput["onRemoveQuestion"]>(undefined);
   const practiceBookmarkRef = useRef<ViewerOverlayInput["practiceBookmark"]>(undefined);
   const inkSelection = useRef<{ selectedUnitId: string | null; boxes: ReadonlyMap<number, readonly OverlayBox[]> }>({ selectedUnitId: null, boxes: new Map() });
+  const inkRefresh = useRef<(() => void) | null>(null);
   const onPageCountRef = useRef(onPageCount);
   const [feedback, setFeedback] = useState<FeedbackTarget | null>(null);
   const [pages, setPages] = useState<readonly PageGeometry[]>([]);
@@ -153,16 +158,17 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   useLayoutEffect(() => { controllerRef.current?.setBackgroundPaused(backgroundPaused); }, [backgroundPaused, documentKey, url, session.id, sourceHash, onError]);
 
   const strings = APP_STRINGS[currentAppLanguage()];
-  const { units, gradeRows, savedAnswer, runId, status, onSelect, selectedUnitId, onSchemeRepair, onRemoveQuestion, practiceBookmark } = overlay ?? {};
+  const { units, gradeRows, savedAnswer, runId, status, onSelect, onDrawSelect, selectedUnitId, onSchemeRepair, onRemoveQuestion, practiceBookmark } = overlay ?? {};
   const currentSaved = savedAnswer && savedAnswer.address.subjectId === session.subjectId && savedAnswer.address.sessionId === session.id &&
     savedAnswer.address.runId === runId && savedAnswer.address.unitId === selectedUnitId ? savedAnswer : null;
   const voice = VOICE_STRINGS[currentAppLanguage()];
   useLayoutEffect(() => {
     onSelectRef.current = onSelect;
+    onDrawSelectRef.current = onDrawSelect;
     onSchemeRepairRef.current = onSchemeRepair;
     onRemoveQuestionRef.current = onRemoveQuestion;
     practiceBookmarkRef.current = practiceBookmark;
-  }, [onSelect, onSchemeRepair, onRemoveQuestion, practiceBookmark]);
+  }, [onSelect, onDrawSelect, onSchemeRepair, onRemoveQuestion, practiceBookmark]);
 
   /**
    * Push the overlay for every mounted page whenever the evidence, status or run changes.
@@ -184,7 +190,11 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     const index = boxesByPage(units, { runId, hidden }, { rows: gradeRows ?? [], labels: strings["overlay.mark"] });
     for (const page of pages) {
       const boxes = index.get(page.pageNumber) ?? [];
-      const viewBoxes: ViewOverlayBox[] = boxes.map(box => ({
+      const viewBoxes: ViewOverlayBox[] = boxes.map(box => box.stimulusUnitIds ? {
+        id: box.id, unitId: box.unitId, box: box.box, stimulusUnitIds: box.stimulusUnitIds,
+        label: currentAppLanguage() === "ms" ? "Rangsangan dikongsi" : "Shared stimulus",
+        section: "", warning: null, mark: null,
+      } : ({
         id: box.id,
         unitId: box.unitId,
         box: box.box,
@@ -214,22 +224,52 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
 
   useLayoutEffect(() => {
     inkSelection.current = { selectedUnitId: selectedUnitId ?? null, boxes: boxesByPage(units ?? [], { runId: runId ?? null, hidden: overlayHiddenReason({ slot, status: status ?? null, hasRun: !!runId }) }) };
+    inkRefresh.current?.();
   }, [units, runId, status, selectedUnitId, slot]);
   useLayoutEffect(() => {
     if (!hostRef.current || slot !== "question" || !handwriting || !pages.length) return;
-    return bindPaperHandwriting(hostRef.current, pages, handwriting, () => inkSelection.current, displayPreferences.invert);
-  }, [handwriting, pages, slot, selectedUnitId, documentKey, url, displayPreferences.invert]);
+    const binding = bindPaperHandwriting(hostRef.current, pages, handwriting, () => inkSelection.current,
+      unitId => onDrawSelectRef.current?.(unitId) ?? false, displayPreferences.invert);
+    inkRefresh.current = binding.refresh;
+    return () => { inkRefresh.current = null; binding.dispose(); };
+  }, [handwriting, pages, slot, documentKey, url, displayPreferences.invert]);
+  useLayoutEffect(() => {
+    if (slot !== "question" || !handwriting || !sourceHash) return;
+    let alive = true;
+    const unregister = handwriting.registerExporter(async (strokes, unitId) => {
+      const admitted = () => alive && inkSelection.current.selectedUnitId === unitId && strokes.every(({ fragment }) =>
+        fragment.unitId === unitId && inkSelection.current.boxes.get(fragment.pageNumber)?.some(box =>
+          admitsInk(box, unitId) && box.box.every((v, i) => v === fragment.box[i])));
+      if (!admitted()) throw new Error("Handwriting source is no longer current");
+      const raster = new AnalysisRasteriser({ maxImagePixels: RENDERER_ANALYSIS_CONFIG.pdfJsMaxImagePixels, canvasAreaBytes: RENDERER_ANALYSIS_CONFIG.pdfJsCanvasAreaBytes });
+      const close = pdfSlotReaders.register(documentKey, () => raster.dispose());
+      if (!close) throw new Error("Question source unavailable");
+      try {
+        const count = await raster.open(url);
+        const bytes = await exportInk(strokes, unitId, async (pageNumber, longEdge) => {
+          if (!admitted() || pageNumber < 1 || pageNumber > count) throw new Error("Handwriting source unavailable");
+          const page = await raster.renderPage(`q:${pageNumber}`, pageNumber, longEdge);
+          const image = await createImageBitmap(new Blob([new Uint8Array(page.bytes)], { type: page.mimeType }));
+          return { image, width: image.width, height: image.height, dispose: () => image.close() };
+        });
+        if (!admitted()) throw new Error("Handwriting source is no longer current");
+        return bytes;
+      } finally { await close(); }
+    });
+    return () => { alive = false; unregister(); };
+  }, [handwriting, sourceHash, slot, documentKey, url]);
 
   const changeZoom = (next: number) => { setZoom(next); controllerRef.current?.setZoom(next); };
   const onScroll = () => controllerRef.current?.onScroll();
 
-  const controls = <div className="pdf-toolbar"><span className="pdf-page-indicator">{S.pageOf(current, pages.length || null)}</span>{actions}<select value={zoom} onChange={(event) => changeZoom(Number(event.target.value))} aria-label={S.zoom}>{C.zoomSteps.map((step) => <option key={step} value={step}>{Math.round(step * 100)}%</option>)}</select>{showMetrics && metrics && <span className="pdf-debug-metrics" aria-label={DEBUG_STRINGS[currentAppLanguage()].metricsLabel} title={`Prepared ${metrics.warmPages} / ${metrics.documentPages} pages${metrics.warmFailedPages ? ` · ${metrics.warmFailedPages} unavailable` : ""}`}>{metrics.liveCanvases} canvases</span>}<span className="pdf-toolbar-spacer" aria-hidden="true" />{endActions}</div>;
+  const drawLabel = currentAppLanguage() === "ms" ? "Mod lukisan" : "Draw mode";
+  const controls = <div className="pdf-toolbar"><span className="pdf-page-indicator">{S.pageOf(current, pages.length || null)}</span>{actions}<select value={zoom} onChange={(event) => changeZoom(Number(event.target.value))} aria-label={S.zoom}>{C.zoomSteps.map((step) => <option key={step} value={step}>{Math.round(step * 100)}%</option>)}</select>{showMetrics && metrics && <span className="pdf-debug-metrics" aria-label={DEBUG_STRINGS[currentAppLanguage()].metricsLabel} title={`Prepared ${metrics.warmPages} / ${metrics.documentPages} pages${metrics.warmFailedPages ? ` · ${metrics.warmFailedPages} unavailable` : ""}`}>{metrics.liveCanvases} canvases</span>}<span className="pdf-toolbar-spacer" aria-hidden="true" />{handwriting && <button type="button" className="secondary-button write-mode" aria-label={drawLabel} aria-pressed={handwriting.enabled} disabled={!overlay || !pages.length} onClick={() => handwriting.setEnabled(!handwriting.enabled)}>{drawLabel}</button>}{endActions}</div>;
 
   return <div className="pdf-viewer" ref={hostRef} data-writing={handwriting?.enabled || undefined} data-pdf-inverted={displayPreferences.invert || undefined} style={{ "--pdf-loading-label": JSON.stringify(S.loadingPage), "--pdf-display-filter": pdfDisplayFilterCss(displayPreferences) } as React.CSSProperties}>
     {controls}
     {feedback && feedback.unitId === selectedUnitId && createPortal(
       feedback.kind === "grade" ? <GradeReview row={gradeRows?.find(row => row.unitId === feedback.unitId)} revision={feedback.revision} language={currentAppLanguage()} />
-        : currentSaved?.revision === feedback.revision && <div className="answer-saved" data-testid="saved-answer-review"><strong>{voice.saved}</strong><p data-testid="saved-answer-text">{currentSaved.text}</p></div>,
+        : currentSaved?.revision === feedback.revision && <div className="answer-saved" data-testid="saved-answer-review"><strong>{voice.saved}</strong>{currentSaved.imageBase64 ? <img data-testid="saved-answer-image" src={`data:image/png;base64,${currentSaved.imageBase64}`} alt={currentAppLanguage() === "ms" ? "Tulisan tangan anda" : "Your handwriting"} /> : <p data-testid="saved-answer-text">{currentSaved.text}</p>}</div>,
       feedback.host,
     )}
     <div className="pdf-scroll" onScroll={onScroll} role="document" aria-label={label} aria-busy={!pages.length && !documentFailed}>

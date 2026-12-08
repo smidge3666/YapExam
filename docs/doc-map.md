@@ -26,6 +26,7 @@ Completion is not a claim that every historical acceptance target passed.
 | [Question-paper mark fallback plan](question-mark-fallback-plan.md) | Approved implementation and acceptance: recover missing maxima and enforce printed Roman-part allocations within one answer box |
 | [Schema editor](schema-editor-plan.md) | Implemented settings and source-preserving notebook editor; acceptance record |
 | [Schema simplification](schema-simplification-plan.md) | Authorized breaking single-language Markdown schema redesign; A–F implemented; release acceptance open; see [verification record](schema-simplification-implementation.md) |
+| [Model selection and visual grading v3](model-selection-and-visual-grading-plan_3.md) | Owner-authorized isolated implementation; offline validation required; no live calls |
 | [Marking-scheme redesign plan](marking-scheme-redesign-plan.md) | Approved and implemented minimal Vision envelope, verbatim Markdown stitching and semantic Grader; [offline validation](marking-scheme-redesign-validation.md) ready for owner review; live gate not authorized |
 | [Two-lane analysis plan](../two-lane-analysis-plan.md) | Owner-approved two-slot Vision scheduling, bounded rasterization and recovery verification |
 | [Two-lane verification](two-lane-analysis-verification.md) | Offline timing, recovery and departure results for spec v5.46 |

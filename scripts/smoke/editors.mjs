@@ -211,7 +211,7 @@ async function runAgentEditor(userData, launch, stop, check) {
   };
   try {
     await open();
-    check("Agents shows three role prompts and the handwriting prompt without schema controls", await page.evaluate(`[...document.querySelectorAll("[data-agent-id]")].map(e=>e.dataset.agentId).join(",")==="vision,grader,formatter,handwriting" && !document.querySelector("[data-testid=schema-answer-language]") && document.querySelector(".schema-notebook .cm-content").getAttribute("contenteditable")==="false"`));
+    check("Agents shows three role prompts without schema controls", await page.evaluate(`[...document.querySelectorAll("[data-agent-id]")].map(e=>e.dataset.agentId).join(",")==="vision,grader,formatter" && !document.querySelector("[data-testid=schema-answer-language]") && document.querySelector(".schema-notebook .cm-content").getAttribute("contenteditable")==="false"`));
     await click(".schema-pencil");
     await page.evaluate('document.querySelector(".schema-notebook .cm-content").focus()');
     await key("End", "End", 2);

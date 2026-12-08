@@ -213,7 +213,7 @@ await withTestElectron("yapexam-viewer-offline-", async (profile, launch) => {
       assert.equal(await evaluate("document.querySelector('.settings-nav').getAttribute('aria-orientation') === 'vertical' && document.querySelector('.app-shell').inert"), true);
       assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.settings-nav button')).map(b=>b.firstChild.textContent)"), ["General","Appearance","Models","Providers","Agents","Schemas","Debug"]);
       await evaluate("[...document.querySelectorAll('.settings-nav button')].find(b=>b.textContent==='Agents').click()");
-      await eventually(() => evaluate("JSON.stringify([...document.querySelectorAll('.schema-list-item')].map(b=>b.textContent.trim()).sort()) === JSON.stringify(['formatter.md','grader.md','handwriting.md','vision.md'])"), "agent filename list");
+      await eventually(() => evaluate("JSON.stringify([...document.querySelectorAll('.schema-list-item')].map(b=>b.textContent.trim()).sort()) === JSON.stringify(['formatter.md','grader.md','vision.md'])"), "agent filename list");
       assert.equal(await evaluate("Array.from(document.querySelectorAll('.schema-list-item')).every(b=>b.textContent.trim().endsWith('.md') && !b.querySelector('small'))"), true);
       await evaluate("document.querySelector('button[title=\"Close settings\"]').click()");
       await eventually(() => evaluate("!document.querySelector('.settings-window') && !document.querySelector('.app-shell').inert"), "close settings without blocking shell");

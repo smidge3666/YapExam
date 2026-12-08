@@ -23,6 +23,15 @@ const validate = (page: ReturnType<typeof sharedPage>) => parseVisionPage(vision
 const placeholderError = { ok: false, code: "malformed_output", checkName: "question figure placeholders" };
 
 describe("benchmark extraction contracts", () => {
+  it("requires an explicit visual flag on new question fragments", () => {
+    const wire = JSON.parse(visionReply(visionPage('question')));
+    delete wire.units[0].requiresVisualGrading;
+    expect(parseVisionPage(JSON.stringify(wire), 'question')).toMatchObject({ok:false, checkName:'unit.requiresVisualGrading'});
+    wire.units[0].requiresVisualGrading = 'false';
+    expect(parseVisionPage(JSON.stringify(wire), 'question').ok).toBe(false);
+    wire.units[0].requiresVisualGrading = true;
+    expect(parseVisionPage(JSON.stringify(wire), 'question')).toMatchObject({ok:true,value:{units:[{requiresVisualGrading:true}]}});
+  });
   it("normalizes an explicit false stimulus flag but rejects a true flag on an answerable or marked unit", () => {
     const page = visionPage("question", { unitId: "4(b)" });
     const wire = JSON.parse(visionReply(page));
@@ -178,9 +187,9 @@ describe("v3 scheme continuation total contract", () => {
     const structured = visionPage("scheme", { unitId: "4(b)", schemeText: "A [1]" });
     expect(parseVisionPage(visionReply(structured), "scheme")).toMatchObject({ ok: true, value: { units: [{ schemeText: "A [1]" }] } });
   });
-  it("documents only the four unit fields and page-level root totals", () => {
+  it("documents only the six unit fields and page-level root totals", () => {
     expect(prompt).not.toContain("trailingParentTotal");
-    expect(prompt).toContain("Each scheme unit must contain exactly four fields: `unitId`, `isContinuation`, `schemeMaxMarks`, and `schemeText`");
+    expect(prompt).toContain("Each scheme unit must contain exactly six fields: `unitId`, `isContinuation`, `schemeMaxMarks`, `schemeText`, `box`, and `requiresVisualGrading`");
     expect(prompt).toContain("Whole-family totals belong only in the page-level `parentTotals` array");
   });
   it.each([["6(b)", "6", 3, 9], ["10(b)", "10", 2, 20]] as const)("accepts continued %s with separate root total", (unitId, root, maximum, total) => {
@@ -192,7 +201,7 @@ describe("v3 scheme continuation total contract", () => {
     const reply = visionReply(page);
     expect(parseVisionPage(reply, "scheme", neighbours)).toMatchObject({ ok: true, value: { parentTotals: page.parentTotals, units: [{ unitId, schemeMaxMarks: maximum, isContinuation: true }] } });
     const wire = JSON.parse(reply);
-    expect(Object.keys(wire.units[0]).sort()).toEqual(["isContinuation", "schemeMaxMarks", "schemeText", "unitId"]);
+    expect(Object.keys(wire.units[0]).sort()).toEqual(["box", "isContinuation", "requiresVisualGrading", "schemeMaxMarks", "schemeText", "unitId"]);
     wire.units[0].trailingParentTotal = total;
     expect(parseVisionPage(JSON.stringify(wire), "scheme", neighbours)).toMatchObject({ ok: false, checkName: "scheme unit fields" });
   });

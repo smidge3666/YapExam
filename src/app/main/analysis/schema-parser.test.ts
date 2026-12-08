@@ -25,6 +25,15 @@ describe("single-language schema parser", () => {
       schemaId:"actual-name",body,digest:createHash("sha256").update(Buffer.from(raw)).digest("hex"),
     });
   });
+  it("accepts only a boolean visual policy and pins it in the exact digest", () => {
+    const automatic = parseSchemaText(schema('en'), 'demo', 'user');
+    for (const value of [true,false]) {
+      const forced = parseSchemaText(schema('en\nvisionGrading: '+String(value)), 'demo', 'user');
+      expect(forced.visionGrading).toBe(value);
+      expect(forced.digest).not.toBe(automatic.digest);
+    }
+    for (const value of ['null','1','"true"','[true]','&x true','!custom true']) expect(parseSchema(schema('en\nvisionGrading: '+value)).ok).toBe(false);
+  });
   it("allows a closing delimiter at EOF", () => {
     expect(parseSchema("---\nlanguage: ms\n---")).toMatchObject({ok:true,schema:{language:"ms",body:""}});
   });

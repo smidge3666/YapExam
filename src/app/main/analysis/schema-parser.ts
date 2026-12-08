@@ -9,6 +9,7 @@ export type SchemaSource = "bundled" | "user";
 export interface ParsedSchema {
   readonly schemaId: string;
   readonly language: string;
+  readonly visionGrading?: boolean;
   readonly body: string;
   readonly source: SchemaSource;
   readonly digest: string;
@@ -46,10 +47,22 @@ export function parseSchemaText(text: string, schemaId: string, source: SchemaSo
   if (!split) return fail("invalid_yaml", "Schema must begin with a closed YAML frontmatter block.");
   const doc = parseDocument(split.frontmatter, { prettyErrors: false, uniqueKeys: true });
   if (doc.errors.length || doc.warnings.length) return fail("invalid_yaml", "Invalid YAML frontmatter.");
-  if (!isMap(doc.contents) || doc.contents.items.length !== 1) {
-    return fail("missing_field", "Schema frontmatter must contain exactly one language field.");
+  if (!isMap(doc.contents) || doc.contents.items.length < 1 || doc.contents.items.length > 2) {
+    return fail("missing_field", "Schema frontmatter must contain language and optionally visionGrading.");
   }
-  const { key, value } = doc.contents.items[0]!;
+  const languageField = doc.contents.items.find(({key}) => isScalar(key) && key.value === "language");
+  if (!languageField) return fail("missing_field", "Schema language is required.");
+  const { key, value } = languageField;
+  let visionGrading: boolean | undefined;
+  for (const field of doc.contents.items) {
+    if (field === languageField) continue;
+    const {key, value} = field;
+    if (!isScalar(key) || key.value !== "visionGrading" || key.tag || key.anchor)
+      return fail("missing_field", "Schema frontmatter contains an unsupported field.");
+    if (!isScalar(value) || typeof value.value !== "boolean" || value.tag || value.anchor)
+      return fail("invalid_policy", "Schema visionGrading must be a boolean.");
+    visionGrading = value.value;
+  }
   if (!isScalar(key) || key.value !== "language" || key.tag || key.anchor ||
       !isScalar(value) || typeof value.value !== "string" || value.tag || value.anchor ||
       !value.value || value.value.trim() !== value.value) {
@@ -60,6 +73,7 @@ export function parseSchemaText(text: string, schemaId: string, source: SchemaSo
   catch { return fail("invalid_policy", "Schema language must be a single valid BCP-47 language tag."); }
   return {
     schemaId, language, body: split.body, source,
+    ...(visionGrading === undefined ? {} : { visionGrading }),
     digest: createHash("sha256").update(text, "utf8").digest("hex"),
   };
 }

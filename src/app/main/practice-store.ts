@@ -3,6 +3,7 @@ import { mkdirSync, statSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import type { StoredGrade } from "@shared/analysis.js";
 import type { PracticeAssessment, PracticeAsset, PracticeCard, PracticeDeleteChoice, PracticeDetail, PracticeReviewRequest, PracticeSaveRequest, PracticeSaveResult, PracticeSnapshot } from "@shared/practice.js";
+import { practiceVisualEvidenceReady } from "@shared/practice.js";
 import type { Subject } from "@shared/types.js";
 import { E } from "@shared/errors.js";
 import { newId } from "./fs.js";
@@ -40,19 +41,21 @@ const withoutBytes = ({ bytes: _bytes, ...metadata }: PracticeAsset) => metadata
 export function practiceContentDigest(s: PracticeSnapshot): string {
   const u = s.unit;
   return hash(json({
-    schemaId: s.settings.schemaId, schemaDigest: s.schemaDigest, schemaLanguage: s.schemaLanguage,
+    schemaId: s.settings.schemaId, schemaDigest: s.schemaDigest, schemaLanguage: s.schemaLanguage, schemaVisionGrading: s.schemaVisionGrading,
     sectionTag: u.sectionTag, questionText: u.questionText,
     questionMarks: u.questionMarks, questionScope: u.questionScope,
-    marks: u.marks, schemeText: u.rubric?.schemeText, completeness: u.rubric?.completeness,
+    marks: u.marks, schemeText: u.rubric?.schemeText, completeness: u.rubric?.completeness, requiresVisualGrading: u.requiresVisualGrading, schemeRegions: u.schemeRegions,
     stimuli: s.stimuli, assets: s.assets.map(a => ({
-      pageKey: a.pageKey, box: a.box, visualDigest: a.visualDigest, linked: a.figureId !== null,
+      pageKey: a.pageKey, box: a.box, visualDigest: a.visualDigest, linked: a.figureId !== null, evidenceKind: a.evidenceKind,
     })),
     gradingBlock: s.gradingBlock, capture: s.capture,
   }));
 }
 function validAsset(a: PracticeAsset): boolean {
   const b = a.bytes;
-  return opaque(a.id) && PAGE.test(a.pageKey) && (a.figureId === null || opaque(a.figureId)) &&
+  return opaque(a.id) && (a.evidenceKind === "scheme" ? /^s:\d{2,}$/.test(a.pageKey) : PAGE.test(a.pageKey)) &&
+    (a.evidenceKind === undefined || a.evidenceKind === "question" || a.evidenceKind === "scheme") &&
+    (a.evidenceKind ? opaque(a.figureId) && a.mimeType === "image/png" : a.figureId === null || opaque(a.figureId)) &&
     Array.isArray(a.box) && a.box.length === 4 && a.box.every(v => Number.isFinite(v) && v >= 0 && v <= 1) &&
     a.box[2] > 0 && a.box[3] > 0 && a.box[0] + a.box[2] <= 1.000001 && a.box[1] + a.box[3] <= 1.000001 &&
     b instanceof Uint8Array && b.byteLength > 0 && b.byteLength <= MAX_ASSET_BYTES &&
@@ -98,6 +101,9 @@ function validatedSnapshot(s: PracticeSnapshot, r: PracticeSaveRequest): Practic
       !Array.isArray(s.stimuli) || !s.stimuli.every(t => PAGE.test(t.pageKey) && bounded(t.text, MAX_CARD_BYTES)) ||
       !Array.isArray(s.assets) || s.assets.length > MAX_ASSETS ||
       !s.assets.every(validAsset) || new Set(s.assets.map(a => a.id)).size !== s.assets.length ||
+      s.schemaVisionGrading !== undefined && typeof s.schemaVisionGrading !== "boolean" ||
+      s.assets.some(a => a.evidenceKind === "scheme") && !s.source.schemeSha256 ||
+      !s.gradingBlock && !practiceVisualEvidenceReady(s) ||
       s.assets.reduce((sum, a) => sum + a.bytes.byteLength, 0) > MAX_TOTAL_BYTES)
     return fail("Invalid or incomplete practice snapshot.");
   if (s.originalGrade && !numericScore(s.originalGrade.score, s.originalGrade.max)) return fail("Invalid original grade.");
@@ -337,7 +343,7 @@ export class PracticeStore {
     this.tx(() => {
       const card = this.required(id);
       this.checkDeletion(card.practiceSubjectKey);
-      if (card.assessmentRevision !== revision || card.gradingBlock || !card.settings.schemaId || !card.schemaDigest || !card.schemaLanguage || !card.liveSubjectId || !this.subjectExists(card.liveSubjectId))
+      if (card.assessmentRevision !== revision || card.gradingBlock || !practiceVisualEvidenceReady(card) || !card.settings.schemaId || !card.schemaDigest || !card.schemaLanguage || !card.liveSubjectId || !this.subjectExists(card.liveSubjectId))
         return fail("Practice grade is no longer eligible.", E.CONFLICT);
       if (this.hasAttempt(id, revision, attemptId) || this.reserved(id, revision, attemptId))
         return fail("This grade attempt was already admitted. Start a new attempt to retry.", E.CONFLICT);
@@ -368,7 +374,7 @@ export class PracticeStore {
       if (kind === "grade") {
         const max = grade!.effectiveMaximum ?? grade!.schemeMaxMarks;
         const expected = card.unit.marks?.status === "resolved" ? card.unit.marks.maximum : null;
-        if (card.gradingBlock || !card.settings.schemaId || !card.schemaDigest || !card.schemaLanguage || !card.liveSubjectId || !this.subjectExists(card.liveSubjectId) || max === null || expected !== max || !numericScore(grade!.finalMarks, max))
+        if (card.gradingBlock || !practiceVisualEvidenceReady(card) || !card.settings.schemaId || !card.schemaDigest || !card.schemaLanguage || !card.liveSubjectId || !this.subjectExists(card.liveSubjectId) || max === null || expected !== max || !numericScore(grade!.finalMarks, max))
           return fail("Grade is incompatible with the saved question.", E.CONFLICT);
         card.status = grade!.finalMarks === max ? "correct" : "needs-practice";
         if (!card.best || card.best.policy !== policy || card.best.max !== max || grade!.finalMarks > card.best.score)

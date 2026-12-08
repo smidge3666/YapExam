@@ -56,7 +56,7 @@ import type { PracticeSaveRequest, PracticeSnapshot } from "@shared/practice.js"
 import type { SessionSummary } from "@shared/types.js";
 import { SubjectStore } from "../subject-store.js";
 import { AnswerDoc, answerKey } from "../voice/answer-docs.js";
-import { captureEvidence, captureAssets, originalGradeSeed, practiceDigest, stableQuestionLocator } from "./practice-capture.js";
+import { captureEvidence, captureAssets, cropSourceImage, originalGradeSeed, practiceDigest, stableQuestionLocator } from "./practice-capture.js";
 import { countPdfPages } from "./pdf-page-count.js";
 import { matchesBitmapHeader } from "./bitmap-header.js";
 
@@ -209,8 +209,9 @@ export class SessionAnalysisService {
   // and arbitrary log reads must never select a paper or open its database.
   #logVisit?: { key: string; senderId: number; ready: boolean };
   #repairReads = new Map<string, AbortController>();
-  #repairPreviews = new Map<string, { visit: object; address: AnswerAddress; previewId: string; regions: SchemeRegion[]; binding: string; content: SchemeContent }>();
+  #repairPreviews = new Map<string, { visit: object; address: AnswerAddress; previewId: string; regions: SchemeRegion[]; binding: string; content: SchemeContent; requiresVisualGrading: boolean }>();
   #practiceRaster = new Map<string, {runId: string; pages: ReadonlySet<string>}>();
+  #gradeRaster = new Map<string, {runId: string; pages: ReadonlySet<string>}>();
   #practiceGradeReads = new Set<string>();
 
   /** Resolve the exact same saved-card identity without asking for page rasters. */
@@ -263,19 +264,20 @@ export class SessionAnalysisService {
         const schemeKeys = manifest.pageKeys.filter(k => k.startsWith("s:"));
         const schemeComplete = !!manifest.schemeSha256 && schemeKeys.length > 0 && schemeKeys.every(k => pages.some(p => p.pageKey === k && p.slot === "scheme"));
         const manualPageCount = request.regions === undefined ? undefined : await countPdfPages(join(sessionDir(this.paths,subjectId,sessionId),"question.pdf")) ?? undefined;
-        const evidence = captureEvidence(unit,pages,questionKeys,schemeComplete,request.regions,manualPageCount,manifest.pageRanges.question !== null);
         const subject = await new SubjectStore(this.paths).get(subjectId);
         const session = await readJson<SessionSummary|null>(sessionFile(this.paths,subjectId,sessionId),null);
         if (!subject || !session || session.id !== sessionId || session.subjectId !== subjectId) throw repairError("The original subject or session is unavailable.");
-        ensureVisit();
-        this.#practiceRaster.set(key,{runId,pages:new Set(evidence.assets.map(a => a.pageKey))});
-        const images = await this.#gradeBitmaps(extras,subjectId,sessionId,runId,evidence.assets.map((a,i) => ({pageKey:a.pageKey,figureId:a.figureId ?? `practice-region-${i}`,box:a.box})),new AbortController().signal);
-        const assets = await captureAssets(evidence.assets,images);
         const loadCurrentSchema = () => subject.settings.schemaId && this.gradeHost ? this.gradeHost.grader.load(subject.settings.schemaId).then(s => s.schema).catch(() => null) : Promise.resolve(null);
         const loadedSchema = await loadCurrentSchema();
         const pinned = manifest.schemaSnapshot;
         const matchingSchema = !!pinned && !!loadedSchema && pinned.schemaId === subject.settings.schemaId &&
           pinned.schemaId === loadedSchema.schemaId && pinned.digest === loadedSchema.digest && pinned.language === loadedSchema.language;
+        const schemaVisionGrading = pinned?.visionGrading === true;
+        const evidence = captureEvidence(unit,pages,questionKeys,schemeComplete,request.regions,manualPageCount,manifest.pageRanges.question !== null,schemaVisionGrading);
+        ensureVisit();
+        this.#practiceRaster.set(key,{runId,pages:new Set(evidence.assets.map(a => a.pageKey))});
+        const images = await this.#gradeBitmaps(extras,subjectId,sessionId,runId,evidence.assets.map((a,i) => ({pageKey:a.pageKey,figureId:a.figureId ?? `practice-region-${i}`,box:a.box,evidenceKind:a.evidenceKind})),new AbortController().signal);
+        const assets = await captureAssets(evidence.assets,images);
         // GradeService.state recomputes the exact current input digest without dispatch.
         // Permit only this read while the source reservation is held; canStart still refuses
         // all grade admissions during capture. No seed is copied from an unverifiable row.
@@ -295,7 +297,7 @@ export class SessionAnalysisService {
         const snapshot: Omit<PracticeSnapshot,"digest"> = {
           practiceSubjectKey:subjectId,liveSubjectId:subjectId,subjectLabel:subject.name,settings:subject.settings,
           source:{subjectId,sessionId,runId,unitId,questionSha256:manifest.questionSha256,schemeSha256:manifest.schemeSha256,sessionLabel:session.name,locator:evidence.locator},
-          unit:structuredClone(unit),stimuli:evidence.stimuli,assets,capture:evidence.capture,schemaDigest:matchingSchema ? loadedSchema.digest : null,schemaLanguage:matchingSchema ? loadedSchema.language : null,gradingBlock:evidence.gradingBlock ?? (!matchingSchema ? "The analysis schema is missing, unavailable or changed. Reanalyse the paper and update this card." : null),originalGrade,
+          unit:structuredClone(unit),stimuli:evidence.stimuli,assets,capture:evidence.capture,schemaDigest:matchingSchema ? loadedSchema.digest : null,schemaLanguage:matchingSchema ? loadedSchema.language : null,schemaVisionGrading,gradingBlock:evidence.gradingBlock ?? (!matchingSchema ? "The analysis schema is missing, unavailable or changed. Reanalyse the paper and update this card." : null),originalGrade,
         };
         return await commit({...snapshot,digest:practiceDigest(snapshot)});
       } finally {
@@ -342,13 +344,13 @@ export class SessionAnalysisService {
         const regions = validatePieces(request.pieces, target.manifest);
         target.extras.admissions += 1; target.extras.admissionRevision += 1;
         try {
-          const content = parseSchemeReply(await invoke(target.unit, controller.signal, target.manifest.schemaSnapshot), request.unitId);
+          const {requiresVisualGrading, ...content} = parseSchemeReply(await invoke(target.unit, controller.signal, target.manifest.schemaSnapshot), request.unitId);
           const latest = await this.#repairTarget(request, senderId);
           if (controller.signal.aborted || latest.visit !== target.visit || latest.binding !== target.binding) throw repairError("The marking scheme changed during this read.");
           const previewId = randomUUID();
           const { subjectId, sessionId, runId, unitId } = request;
-          this.#repairPreviews.set(target.key, { visit: target.visit, address: {subjectId,sessionId,runId,unitId}, previewId, regions, binding: target.binding, content: structuredClone(content) });
-          return { previewId, content };
+          this.#repairPreviews.set(target.key, { visit: target.visit, address: {subjectId,sessionId,runId,unitId}, previewId, regions, binding: target.binding, content: structuredClone(content), requiresVisualGrading });
+          return { previewId, content, requiresVisualGrading };
         } finally { target.extras.admissions -= 1; target.extras.admissionRevision += 1; }
       });
     } finally { if (this.#repairReads.get(initial.key) === controller) this.#repairReads.delete(initial.key); }
@@ -378,7 +380,7 @@ export class SessionAnalysisService {
           const manifest = await tx.doc(AnalysisManifestDoc);
           if (this.#repairVisit(request, senderId).visit !== target.visit || !isFinalAnalysis(manifest) || target.extras.runner.isRunning || manifest.runId !== target.manifest.runId || manifest.questionSha256 !== target.manifest.questionSha256 || manifest.schemeSha256 !== target.manifest.schemeSha256 || JSON.stringify(manifest.selectedRanges) !== JSON.stringify(target.manifest.selectedRanges)) throw repairError("The source paper changed.");
           if (await this.#schemaChanged(request.subjectId, manifest.schemaSnapshot)) throw repairError("The schema context changed. Start a fresh analysis.");
-          await saveScheme(tx, manifest, request.unitId, content, restore ? [] : preview!.regions, !restore && apply.confirmMaximumConflict === true);
+          await saveScheme(tx, manifest, request.unitId, content, restore ? [] : preview!.regions, !restore && apply.confirmMaximumConflict === true, restore ? undefined : preview!.requiresVisualGrading);
         }, this.#context);
         this.#repairPreviews.delete(target.key);
       } finally { target.extras.admissions -= 1; target.extras.admissionRevision += 1; }
@@ -523,28 +525,47 @@ export class SessionAnalysisService {
   async #gradeBitmaps(extras: SessionExtras, subjectId: string, sessionId: string, runId: string,
     links: DiagramLink[], signal: AbortSignal): Promise<LinkedDiagram[]> {
     if (!links.length) return [];
+    const key = this.#key(subjectId,sessionId);
     const result: LinkedDiagram[] = [];
     const pages = new Map<string, PageBitmap>();
-    if (extras.closing || signal.aborted || this.#departures.has(this.#key(subjectId, sessionId))) throw new GradeFault(E.GRADE_INTERRUPTED);
+    if (extras.closing || signal.aborted || this.#departures.has(key)) throw new GradeFault(E.GRADE_INTERRUPTED);
+    const practice = this.#practiceRaster.get(key);
+    if (!practice && !extras.grading?.busy || this.#gradeRaster.has(key)) throw new GradeFault(E.GRADE_INTERRUPTED);
+    for (const link of links) {
+      const parsed = parsePageKey(link.pageKey);
+      if (!parsed || (link.evidenceKind ?? "question") !== parsed.slot || link.evidenceKind && !link.box ||
+          practice && (practice.runId !== runId || !practice.pages.has(link.pageKey))) throw new GradeFault(E.GRADE_IMAGE);
+    }
+    if (!practice) this.#gradeRaster.set(key,{runId,pages:new Set(links.map(l => l.pageKey))});
+    try {
     extras.broker.reset();
     for (const link of links) {
-      if (extras.closing || signal.aborted || this.#departures.has(this.#key(subjectId, sessionId))) throw new GradeFault(E.GRADE_INTERRUPTED);
-      const parsed = parsePageKey(link.pageKey);
-      if (!parsed || parsed.slot !== "question") throw new GradeFault(E.GRADE_IMAGE);
+      if (extras.closing || signal.aborted || this.#departures.has(key)) throw new GradeFault(E.GRADE_INTERRUPTED);
+      const parsed = parsePageKey(link.pageKey)!;
       let page = pages.get(link.pageKey);
       if (!page) {
         const request = { runId, pageKey: link.pageKey, ...parsed, longEdgePx: ANALYSIS_CONFIG.renderLongEdgePx,
           reason: "initial" as const, purpose: "grading" as const, requestId: randomUUID() };
         try {
-          page = await extras.broker.request(request, () => this.#onRequestPage?.({ subjectId, sessionId, ...request }) ?? null);
+          page = await extras.broker.request(request, () => this.#onRequestPage?.({ subjectId, sessionId, ...request }) ?? null, signal);
         } catch { throw new GradeFault(E.GRADE_IMAGE); }
         pages.set(link.pageKey, page);
       }
       if (page.mimeType !== "image/png" && page.mimeType !== "image/jpeg") throw new GradeFault(E.GRADE_IMAGE);
-      if (this.#practiceRaster.has(this.#key(subjectId,sessionId)) && (page.mimeType !== "image/png" || Math.abs(Math.max(page.pixelWidth,page.pixelHeight)-page.longEdgePx) > 1 || !matchesBitmapHeader(page.bytes,page.mimeType,page.pixelWidth,page.pixelHeight))) throw new GradeFault(E.GRADE_IMAGE);
-      result.push({ ...link, bytes: page.bytes, mimeType: page.mimeType });
+      if ((practice || link.evidenceKind) && (page.mimeType !== "image/png" || Math.abs(Math.max(page.pixelWidth,page.pixelHeight)-page.longEdgePx) > 1 || !matchesBitmapHeader(page.bytes,page.mimeType,page.pixelWidth,page.pixelHeight))) throw new GradeFault(E.GRADE_IMAGE);
+      if (link.evidenceKind) {
+        try {
+          const cropped = await this.cropGradeSource(page.bytes,link.box!,link.evidenceKind === "question",link.evidenceKind === "scheme");
+          if (!cropped.bytes.length || cropped.bytes.length > ANALYSIS_CONFIG.imageBytesCap) throw new GradeFault(E.GRADE_IMAGE);
+          result.push({...link,bytes:cropped.bytes,mimeType:"image/png"});
+        } catch { throw new GradeFault(E.GRADE_IMAGE); }
+      } else result.push({ ...link, bytes: page.bytes, mimeType: page.mimeType });
     }
+    if (signal.aborted || extras.closing || this.#departures.has(key)) throw new GradeFault(E.GRADE_INTERRUPTED);
     return result;
+    } finally {
+      if (!practice) this.#gradeRaster.delete(key);
+    }
   }
 
   closeAll(permanent = false): Promise<void> {
@@ -792,7 +813,8 @@ export class SessionAnalysisService {
   }
 
   constructor(private readonly paths: AppPaths, private readonly voiceHost?: VoiceHost, private readonly gradeHost?: GradeHost,
-    private readonly analysisEncoding: AnalysisEncodingName = "png-default") {
+    private readonly analysisEncoding: AnalysisEncodingName = "png-default",
+    private readonly cropGradeSource: typeof cropSourceImage = cropSourceImage) {
     this.#guard = new SessionHarnessManager<Harness>(paths, {
       createHarness: async (storagePath, identity) => {
         const session = () => identity && this.#sessions.get(this.#key(identity.subjectId, identity.sessionId));
@@ -1005,14 +1027,14 @@ export class SessionAnalysisService {
         },
         isGradeSelected: async (runId, pageKey) => {
           const live = this.#sessions.get(key);
-          const practice = this.#practiceRaster.get(key);
-          if (!live || (!live.grading?.busy && !(practice?.runId === runId && practice.pages.has(pageKey))) || live.closing || this.#departures.has(key) || !pageKey.startsWith("q:")) return false;
+          const raster = this.#practiceRaster.get(key) ?? this.#gradeRaster.get(key);
+          if (!live || live.closing || this.#departures.has(key) || raster?.runId !== runId || !raster.pages.has(pageKey)) return false;
           const manifest = await harness.snapshot(AnalysisManifestDoc, context);
-          return manifest?.runId === runId && (manifest.pageKeys.includes(pageKey) || practice?.runId === runId && practice.pages.has(pageKey));
+          return manifest?.runId === runId && (manifest.pageKeys.includes(pageKey) || this.#practiceRaster.get(key)?.pages.has(pageKey) === true && pageKey.startsWith("q:"));
         },
         isPracticeSelected: (runId,pageKey) => {
-          const live = this.#sessions.get(key), practice = this.#practiceRaster.get(key);
-          return !!live && !live.closing && !this.#departures.has(key) && practice?.runId === runId && practice.pages.has(pageKey);
+          const live = this.#sessions.get(key), raster = this.#practiceRaster.get(key) ?? this.#gradeRaster.get(key);
+          return !!live && !live.closing && !this.#departures.has(key) && raster?.runId === runId && raster.pages.has(pageKey);
         },
       });
 
@@ -1958,6 +1980,9 @@ export class SessionAnalysisService {
       }
       for (const unit of units) {
         const doc = await tx.doc(GradableUnitDoc, `${runId}/${unit.unitId}`, unit.unitId);
+        // A retry can remove or replace evidence. Clear stale optional projections.
+        for (const field of ['requiresVisualGrading', 'questionRequiresVisualGrading', 'schemeRegions'] as const)
+          if (unit[field] === undefined) delete doc[field];
         Object.assign(doc, unit);
       }
       target.parentTotalMarks = parentTotalMarks;

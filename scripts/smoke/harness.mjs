@@ -214,7 +214,7 @@ export async function seedVoicePaper(userData, address, pdfBytes, name = "Offlin
     return {
       runId, status: "committed", slot: scheme ? "scheme" : "question", pageNumber: Number(key.slice(2)),
       pageKey: key, parentTotals: [], openUnitAtPageEnd: key === "q:01" && !fixturePages ? unitId : null, sectionTag: "unspecified", sectionHeading: null, schemaId: schemaSnapshot?.schemaId ?? null, schemaDigest: schemaSnapshot?.digest ?? null,
-      units: [{ unitId, questionText: scheme ? null : "Synthetic Question", isContinuation: key === "q:02", box: scheme ? null : [0.1, 0.1, 0.5, 0.3],
+      units: [{ unitId, questionText: scheme ? null : "Synthetic Question", isContinuation: key === "q:02", box: [0.1, 0.1, 0.5, 0.3], requiresVisualGrading: false,
         questionMarks: key === "q:01" ? 2 : null, schemeMaxMarks: scheme ? 3 : null,
         ...(scheme ? {schemeText: 'Any two points\n\n**keyword** and <u>anchor</u> <img src="test"> [2]\n\n<u>**both**</u> [1]'} : {}), figureRefs: [] }],
       ...fixturePages?.[key],

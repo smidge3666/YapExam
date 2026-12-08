@@ -22,7 +22,7 @@ describe("answer composer loading", () => {
       expect(html).toMatch(/class="composer-icon hold-to-talk"[^>]*disabled=""/);
     } finally { vi.unstubAllGlobals(); }
   });
-  it("places Write Mode beside the typed composer and exposes its pressed state", () => {
+  it("does not duplicate global Draw mode in the question composer", () => {
     vi.stubGlobal("window", { harness: {} });
     try {
       const grading: GradingView = { enabled: false, state: null, error: null, running: false,
@@ -30,7 +30,8 @@ describe("answer composer loading", () => {
       const handwriting = new HandwritingController(); handwriting.setEnabled(true);
       const html = renderToStaticMarkup(<AnswerPanel address={{ subjectId: "subject", sessionId: "session", runId: "run", unitId: "1(a)" }}
         unit={emptyUnit("1(a)")} hasFormatter={false} visionBlocksNormalize={false} policyLanguage={null} policyKey="" close={() => {}} grading={grading} handwriting={handwriting} />);
-      expect(html).toContain('class="composer-icon write-mode" aria-label="Write Mode" title="Write Mode" aria-pressed="true"');
+      expect(html).not.toContain('write-mode');
+      expect(html).not.toContain('Draw mode');
       expect(html).toContain('placeholder="Loading answer…"');
       expect(html).not.toContain('Save without grading');
     } finally { vi.unstubAllGlobals(); }

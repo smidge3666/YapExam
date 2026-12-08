@@ -5,7 +5,7 @@ import { mkdir, readFile, readdir, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { qaBudgetFetch } from "./qa-budget.js";
-import { createHandwritingModelCaller, createPageModelCaller, type PageModelTarget } from "./analysis/page-model-caller.js";
+import { createPageModelCaller, type PageModelTarget } from "./analysis/page-model-caller.js";
 import { createRoleChatCaller, type RoleChatDeps } from "./voice/formatter-caller.js";
 import { appPaths } from "./paths.js";
 import { trackTempDir } from "./test-support/temp-dirs.js";
@@ -286,9 +286,20 @@ describe("opt-in campaign transport admission", () => {
     expect(await redirectLedger.receipts()).toHaveLength(1);
     const otherLedger = await setup(baseUrl + "/chat/completions", 2, 20);
     status = 200;
-    const ink = createHandwritingModelCaller(async () => "synthetic-key");
-    expect((await ink.call(target, { handwritingPng: Uint8Array.of(1, 2), promptText: "fixture",
-      signal: new AbortController().signal, timeoutMs: 3000, slowWarnMs: 1000 })).stopReason).toBe("stop");
+    const visualGrader = createRoleChatCaller({
+      paths: appPaths(f.dir), resourcesDir: f.dir, global: () => ({ vision: {
+        model: { providerId: "synthetic-provider", modelId: "synthetic-vision" }, thinking: { kind: "preset", level: "off" },
+        temperature: null, maxOutputTokens: 64 } }), subject: async () => ({ roleOverrides: {} }),
+      provider: () => ({ id: "synthetic-provider", baseUrl, thinkingLevelMap: {}, models: [
+        { id: "synthetic-vision", contextLength: 128000, inputModalities: ["text", "image"] }] }),
+      credential: async () => "synthetic-key", timeoutMs: 3000,
+    }, "vision");
+    expect(await visualGrader("synthetic", [
+      { type: "text", text: "synthetic grade input" },
+      { type: "image", mimeType: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC" },
+    ], new AbortController().signal, () => {}, {
+      role: "grader", text: "fixture", promptHash: "synthetic", path: "synthetic", source: "bundled",
+    })).toBe("ok");
     const formatter = createRoleChatCaller({
       paths: appPaths(f.dir), resourcesDir: f.dir, global: () => ({ formatter: {
         model: { providerId: "synthetic-provider", modelId: "synthetic-formatter" }, thinking: { kind: "preset", level: "off" },
@@ -309,14 +320,14 @@ describe("opt-in campaign transport admission", () => {
     const model = { providerId: "synthetic-provider", modelId: "synthetic-vision", inputModalities: ["image"],
       contextLength: null, thinking: "off", maxOutputTokens: null, temperature: null };
     const vision = createPageModelCaller(credential, dispatch);
-    const ink = createHandwritingModelCaller(credential, dispatch);
     const target: PageModelTarget = { ...model, kind: "chatgpt-plan", planOptions: {} };
     const input = { promptText: "fixture", signal: new AbortController().signal, timeoutMs: 1000, slowWarnMs: 500 };
     expect((await vision.call(target, { ...input, image: { bytes: Uint8Array.of(1), mimeType: "image/png", pixelWidth: 1, pixelHeight: 1 },
       slot: "question", pageNumber: 1 })).planFailure).toBe("route");
-    expect((await ink.call(target, { ...input, handwritingPng: Uint8Array.of(1) })).planFailure).toBe("route");
-    expect((await ink.call({ ...model, kind: "pi-native", upstreamId: "openrouter" }, { ...input, handwritingPng: Uint8Array.of(1) })).nativeRouteBlocked).toBe(true);
-    for (const role of ["grader", "formatter"] as const) {
+    expect((await vision.call({ ...model, kind: "pi-native", upstreamId: "openrouter" }, { ...input,
+      image: { bytes: Uint8Array.of(1), mimeType: "image/png", pixelWidth: 1, pixelHeight: 1 },
+      slot: "question", pageNumber: 1 })).nativeRouteBlocked).toBe(true);
+    for (const role of ["grader", "formatter", "vision"] as const) {
       for (const kind of ["chatgpt-plan", "pi-native"] as const) {
         const deps: RoleChatDeps = { paths: appPaths(f.dir), resourcesDir: f.dir, global: () => ({
           [role]: { model: { providerId: model.providerId, modelId: model.modelId }, thinking: { kind: "preset", level: "off" }, temperature: null, maxOutputTokens: null }
@@ -324,7 +335,9 @@ describe("opt-in campaign transport admission", () => {
           provider: () => kind === "chatgpt-plan" ? { kind, id: model.providerId, connectionState: "connected", thinkingLevelMap: {}, models: [] }
             : { kind, id: model.providerId, upstreamId: "openrouter", connectionState: "connected" },
           credential, dispatchPlan: dispatch, dispatchNative: dispatch };
-        await expect(createRoleChatCaller(deps, role)("synthetic", "fixture", input.signal, () => {})).rejects.toMatchObject({ kind: "route" });
+        const content = role === "vision" ? [{ type: "image" as const, mimeType: "image/png" as const, data: "AQ==" }] : "fixture";
+        await expect(createRoleChatCaller(deps, role)("synthetic", content, input.signal, () => {},
+          { role: "grader", text: "fixture", promptHash: "synthetic", path: "synthetic", source: "bundled" })).rejects.toMatchObject({ kind: "route" });
       }
     }
     expect(credential).not.toHaveBeenCalled();

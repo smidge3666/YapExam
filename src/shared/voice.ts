@@ -23,6 +23,7 @@ export type StoredAnswer = {
   rawTranscript: string; segments: SpokenSegment[]; normalizedText: string | null;
   finalText: string; formatId: string | null; language: Assessment;
   inputBasis?: "handwriting";
+  handwritingImage?: { pngBase64: string; sha256: string };
   answered: true; committedAt: number;
 };
 export type VoiceStartRequest = AnswerAddress & { captureId?: string };
@@ -55,7 +56,4 @@ export type SendAnswer = DraftAddress & {
   formatId: string | null; proceedWrong: boolean;
 };
 export type AnswerReceipt = { unitId: string; revision: number; answered: true };
-export type HandwritingCancel = AnswerAddress & { requestId: string };
-export type HandwritingRecognize = HandwritingCancel & { pngBytes: ArrayBuffer };
-export type HandwritingReading = { text: string; unreadableReason?: string; isVisualOnly?: boolean };
-export type HandwritingSave = AnswerAddress & { submissionId: string; expectedRevision: number; text: string };
+export type HandwritingSave = AnswerAddress & { submissionId: string; expectedRevision: number; pngBytes: ArrayBuffer };

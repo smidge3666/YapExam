@@ -75,13 +75,13 @@ function pdf(text){
   const xref=Buffer.byteLength(data);
   return Buffer.from(data+`xref\n0 ${objects.length+1}\n0000000000 65535 f \n`+offsets.map(n=>String(n).padStart(10,"0")+" 00000 n \n").join("")+`trailer\n<< /Size ${objects.length+1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
 }
-const base={unitId,isContinuation:false,questionText:null,box:null,questionMarks:null,schemeMaxMarks:null,figureRefs:[]};
+const base={unitId,isContinuation:false,questionText:null,box:null,questionMarks:null,schemeMaxMarks:null,figureRefs:[],requiresVisualGrading:false};
 const pageFixture=(slot,unit)=>({pageKind:slot,producer:"vision",sectionTag:"section b",sectionHeading:"Section B",openUnitAtPageEnd:null,figures:[],units:[unit]});
 try {
   await withTestElectron("yapexam-practice-grade-offline-",async(profile,launch)=>{
     await seedVoicePaper(profile,address,pdf("1a Name the green pigment."),name,true,{schemeBytes:pdf("1a chlorophyll - 1 mark"),fixturePages:{
       "q:01":pageFixture("question",{...base,questionText:question,questionMarks:1,box:[.06,.09,.88,.25]}),
-      "s:01":pageFixture("scheme",{...base,schemeMaxMarks:1,schemeText:"**chlorophyll** [1]"}),
+      "s:01":pageFixture("scheme",{...base,schemeMaxMarks:1,schemeText:"**chlorophyll** [1]",box:[.06,.09,.88,.25]}),
     }});
     await writeFile(join(profile,"subjects",subjectId,"subject.json"),JSON.stringify({version:1,id:subjectId,name:"Practice Biology",createdAt:new Date().toISOString(),sessionCount:1,settings:{schemaId:"spm-science-en",roleOverrides:{},customModels:[]}}));
     const entry=join(dirname(profile),"practice-grade-main.mjs");
@@ -120,6 +120,7 @@ try {
       assert.equal(saved.kind,"saved"); const card=saved.card;
       assert.equal(card.gradingBlock,null); assert.deepEqual(card.originalGrade,{score:0,max:1}); assert.equal(card.attemptCount,0);
       assert.equal(card.schemaDigest,createHash("sha256").update(rawSchema).digest("hex")); assert.equal(card.schemaLanguage,"en");
+      assert.equal(card.schemaVisionGrading,false); assert.equal(card.unit.requiresVisualGrading,false); assert.equal(card.assets.length,0);
       assert.deepEqual(requests,[wrong]);
       console.log("PASS capture seeds original grade without dispatch");
       const attempt={id:card.id,revision:card.assessmentRevision,attemptId:randomUUID(),answer:correct};

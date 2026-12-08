@@ -66,6 +66,17 @@ export interface OverlayBox {
   readonly mark: OverlayMark | null;
   readonly marks?: GradableUnit["marks"];
   readonly drift: readonly DriftFlag[];
+  /** Existing shared source part, drawn once and admitted only for linked answering units. */
+  readonly stimulusUnitIds?: readonly string[];
+}
+
+export function admitsInk(box: OverlayBox, unitId: string): boolean {
+  return box.stimulusUnitIds ? box.stimulusUnitIds.includes(unitId) : box.unitId === unitId;
+}
+
+function overlaps(a: Box, b: Box): boolean {
+  return Math.min(a[0] + a[2], b[0] + b[2]) > Math.max(a[0], b[0]) &&
+    Math.min(a[1] + a[3], b[1] + b[3]) > Math.max(a[1], b[1]);
 }
 
 /**
@@ -96,10 +107,24 @@ export function boxesByPage(
   // grading:state is already scoped to this visit, saved revision and input digest.
   // Replace the whole snapshot on refresh; never merge historical rows by unit ID.
   const marks = new Map(grades?.rows.map(row => [row.unitId, savedMark(row, grades.labels)]));
+  const stimuli = new Map<string, { pageNumber: number; box: Box; linked: Set<string>; conflict: boolean }>();
   for (const unit of units) {
     // The unit's own runId is stored evidence and must match the run being displayed. A unit
     // derived from a superseded run would otherwise draw a previous document's geometry.
     if (unit.runId !== options.runId) continue;
+    for (const stimulus of unit.stimulusSources ?? []) {
+      if (!stimulus.box || !/^q:\d+$/.test(stimulus.pageKey)) continue;
+      const pageNumber = Number(stimulus.pageKey.slice(2));
+      const [x, y, w, h] = stimulus.box;
+      if (!Number.isSafeInteger(pageNumber) || pageNumber < 1 || !stimulus.box.every(Number.isFinite) ||
+          x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > 1 || y + h > 1) continue;
+      const id = JSON.stringify([unit.runId, "stimulus", pageNumber, stimulus.partIndex]);
+      const previous = stimuli.get(id);
+      if (previous) {
+        previous.conflict ||= !previous.box.every((value, i) => value === stimulus.box![i]);
+        previous.linked.add(unit.unitId);
+      } else stimuli.set(id, { pageNumber, box: stimulus.box, linked: new Set([unit.unitId]), conflict: false });
+    }
     const occurrences = new Map<string, number>();
     for (const fragment of unit.fragments) {
       if (!/^q:\d+$/.test(fragment.pageKey)) continue;
@@ -122,6 +147,16 @@ export function boxesByPage(
       });
       index.set(pageNumber, list);
     }
+  }
+
+  for (const [id, stimulus] of stimuli) {
+    if (stimulus.conflict || [...stimuli.entries()].some(([otherId, other]) => otherId !== id &&
+        other.pageNumber === stimulus.pageNumber && overlaps(stimulus.box, other.box))) continue;
+    const list = index.get(stimulus.pageNumber) ?? [];
+    if (list.some(box => overlaps(stimulus.box, box.box))) continue;
+    list.push({ id, box: stimulus.box, unitId: "", stimulusUnitIds: [...stimulus.linked].sort(),
+      questionMarks: null, schemeMaxMarks: null, sectionTag: "", drift: [], mark: null });
+    index.set(stimulus.pageNumber, list);
   }
 
   // Stable order so a re-render cannot reshuffle a keyboard user's tab sequence.

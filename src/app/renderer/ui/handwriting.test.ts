@@ -7,6 +7,11 @@ import { DEFAULT_PEN_PREFERENCES, resolvePenPreferences } from "./pen-preference
 const fragment = (unitId = "1(a)", pageNumber = 1, box: InkFragment["box"] = [0.1, 0.2, 0.3, 0.4]): InkFragment => ({ unitId, pageNumber, box, width: 600, height: 800 });
 const dot = (store: HandwritingController, region: InkFragment, point: InkPoint) => { const stroke = store.begin(region, point); expect(stroke).not.toBeNull(); stroke?.finish(); };
 const factory = (w: number, h: number) => createCanvas(w, h) as unknown as HTMLCanvasElement;
+const source = async (_pageNumber: number, longEdge: number) => {
+  const canvas = createCanvas(Math.round(longEdge * .75), longEdge);
+  const ctx = canvas.getContext("2d"); ctx.fillStyle = "white"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+  return { image: canvas as unknown as CanvasImageSource, width: canvas.width, height: canvas.height };
+};
 async function decode(bytes: ArrayBuffer) {
   const image = await loadImage(new Uint8Array(bytes));
   const canvas = createCanvas(image.width, image.height);
@@ -129,20 +134,28 @@ describe("paper handwriting", () => {
     expect(crossing.pressure).toBeCloseTo(.5);
   });
 
-  it("exports custom thick ink as dark on white and accounts for nib size in crop and erasing", async () => {
+  it("exports full source boxes with original colors, including printed content near the bottom and clipped ink", async () => {
     const store = new HandwritingController(); store.setEnabled(true);
     const box = fragment();
-    store.setPenPreferences({ size: 12, color: "#ffffff", pressure: true });
+    store.setPenPreferences({ size: 12, color: "#cc2222", pressure: true });
     dot(store, box, { x: .2, y: .3, pressure: 1 });
     const original = store.strokes()[0]!;
-    const bytes = await exportInk(store.strokes(), box.unitId, factory);
-    const blackBytes = await exportInk([{ ...original, color: "#111111" }], box.unitId, factory);
-    expect(new Uint8Array(bytes)).toEqual(new Uint8Array(blackBytes));
+    const bytes = await exportInk(store.strokes(), box.unitId, async (page, edge) => {
+      const rendered = await source(page, edge);
+      const canvas = rendered.image as unknown as ReturnType<typeof createCanvas>;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#0033cc"; ctx.fillRect(canvas.width * .15, canvas.height * .58, 30, 18);
+      ctx.fillStyle = "#00ff00"; ctx.fillRect(canvas.width * .7, canvas.height * .7, 30, 18);
+      return rendered;
+    }, factory);
     const { width, height, pixels } = await decode(bytes);
-    let black = 0;
-    for (let i = 0; i < pixels.length; i += 4) if (pixels[i]! < 30) black++;
-    expect(black).toBeGreaterThan(1000);
-    expect(width).toBeGreaterThan(52); expect(height).toBeGreaterThan(52);
+    const at = (x: number, y: number) => Array.from(pixels.slice((y * width + x) * 4, (y * width + x) * 4 + 4));
+    expect(at(154, 205)).toEqual([204, 34, 34, 255]);
+    expect(at(85, 785)).toEqual([0, 51, 204, 255]);
+    expect(width).toBe(461); expect(height).toBe(820);
+    let unrelatedGreen = false;
+    for (let i = 0; i < pixels.length; i += 4) if (pixels[i] === 0 && pixels[i + 1] === 255 && pixels[i + 2] === 0) unrelatedGreen = true;
+    expect(unrelatedGreen).toBe(false);
     store.setTool("eraser");
     dot(store, box, { x: .2, y: .327 });
     expect(store.hasInk(box.unitId)).toBe(false);
@@ -155,22 +168,24 @@ describe("paper handwriting", () => {
     const a2 = fragment("1(a)", 2), a1 = fragment("1(a)", 1);
     const line = store.begin(a2, { x: .15, y: .3 })!; line.move({ x: .35, y: .3 }); line.finish();
     dot(store, a1, { x: .15, y: .3 });
-    const before = await exportInk(store.strokes(), "1(a)", factory);
-    dot(store, fragment("1(b)", 1, [.6, .6, .3, .3]), { x: .8, y: .8 });
-    const after = await exportInk(store.strokes(), "1(a)", factory);
+    const before = await exportInk(store.strokes(), "1(a)", source, factory);
+    // Another unit owns a draft on the exact same shared stimulus box.
+    dot(store, fragment("1(b)", 1, a1.box), { x: .3, y: .4 });
+    const after = await exportInk(store.strokes(), "1(a)", source, factory);
     expect(new Uint8Array(after)).toEqual(new Uint8Array(before));
     expect(Array.from(new Uint8Array(after).slice(0, 8))).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
     const { width, height, pixels } = await decode(after);
     expect(Math.max(width, height)).toBeLessThanOrEqual(2048);
     expect(Array.from(pixels.slice(0, 4))).toEqual([255, 255, 255, 255]);
-    let topDark = 0, bottomDark = 0;
+    let topDark = 0, bottomDark = 0, opaque = true;
     for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
       const p = (y * width + x) * 4;
-      expect(pixels[p + 3]).toBe(255);
+      if (pixels[p + 3] !== 255) opaque = false;
       if (pixels[p]! < 100) { if (y < height / 2) topDark++; else bottomDark++; }
     }
+    expect(opaque).toBe(true);
     expect(topDark).toBeGreaterThan(0); expect(bottomDark).toBeGreaterThan(topDark * 3);
-    await expect(exportInk(store.strokes(), "unknown", factory)).rejects.toThrow("No handwriting");
+    await expect(exportInk(store.strokes(), "unknown", source, factory)).rejects.toThrow("No handwriting");
   });
 
   it("caps long multi-page crops at 2048 pixels", async () => {
@@ -179,16 +194,26 @@ describe("paper handwriting", () => {
       const gesture = store.begin(fragment("1(a)", page, [0, 0, 1, 1]), { x: .1, y: .1 })!;
       gesture.move({ x: .9, y: .9 }); gesture.finish();
     }
-    const png = await decode(await exportInk(store.strokes(), "1(a)", factory));
+    const png = await decode(await exportInk(store.strokes(), "1(a)", source, factory));
     expect(png.height).toBe(2048); expect(png.width).toBeLessThan(2048);
   });
 
   it("rejects an oversized encoded PNG before dispatch", async () => {
     const store = new HandwritingController(); store.setEnabled(true);
     dot(store, fragment(), { x: .2, y: .3 });
-    await expect(exportInk(store.strokes(), "1(a)", (w, h) => {
+    await expect(exportInk(store.strokes(), "1(a)", source, (w, h) => {
       const canvas = factory(w, h);
       return { width: w, height: h, getContext: canvas.getContext.bind(canvas), toBlob: callback => callback(new Blob([new Uint8Array(4 * 1024 * 1024 + 1)])) } as HTMLCanvasElement;
     })).rejects.toThrow("4 MiB");
+  });
+
+  it("rejects missing source pixels and retains the original draft", async () => {
+    const store = new HandwritingController(); store.setEnabled(true);
+    dot(store, fragment(), { x: .2, y: .3 });
+    const revision = store.revision("1(a)");
+    await expect(exportInk(store.strokes(), "1(a)", async () => { throw new Error("Source missing"); }, factory)).rejects.toThrow("Source missing");
+    expect(store.hasInk("1(a)")).toBe(true);
+    expect(store.revision("1(a)")).toBe(revision);
+    await expect(store.exportPng("1(a)")).rejects.toThrow("Question source unavailable");
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { editSchemaBody, editSchemaLanguage, inspectSchemaDraft } from "./schema-draft.js";
+import { editSchemaBody, editSchemaLanguage, inspectSchemaDraft, editSchemaVisionGrading } from "./schema-draft.js";
 
 describe("schema draft", () => {
   it("preserves exact prose, comments and CRLF during language edit", () => {
@@ -7,6 +7,16 @@ describe("schema draft", () => {
     const edited = editSchemaLanguage(source, "ms");
     expect(edited).toBe(source.replace("en #", '"ms" #'));
     expect(inspectSchemaDraft(edited)).toEqual({ mode: "structured", language: "ms", body: "\r\n# Guide\r\n" });
+  });
+  it("edits the visual checkbox without rewriting comments, prose or newline style", () => {
+    const source = '---\r\nlanguage: en # note\r\n---\r\n# guide\r\n';
+    const enabled = editSchemaVisionGrading(source,true);
+    expect(enabled).toBe(source.replace('# note\r\n','# note\r\nvisionGrading: true\r\n'));
+    expect(inspectSchemaDraft(enabled)).toMatchObject({mode:'structured',visionGrading:true});
+    const disabled = editSchemaVisionGrading(enabled,false);
+    expect(disabled).toBe(enabled.replace('true','false'));
+    expect(inspectSchemaDraft(disabled)).toMatchObject({mode:'structured',visionGrading:false});
+    expect(inspectSchemaDraft(enabled.replace('true','"true"')).mode).toBe('raw');
   });
   it("preserves header when editing prose", () => {
     expect(editSchemaBody("---\nlanguage: zh-Hant\n---", "# Guide")).toBe("---\nlanguage: zh-Hant\n---\n# Guide");

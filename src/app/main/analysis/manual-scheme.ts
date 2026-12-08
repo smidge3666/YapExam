@@ -9,6 +9,7 @@ import type { ManifestDoc } from "./analysis-docs.js";
 import { ANALYSIS_CONFIG } from "./analysis-config.js";
 import { pageKeyFor } from "./run-manifest.js";
 import { resolveMarks } from "./marks.js";
+import { visualRequirement } from "./pairing.js";
 
 const { defineDocFamily } = await loadDefinitionHelpers();
 type RepairDoc = { correction: ManualScheme | null; questionSha256: string | null; schemeSha256: string | null };
@@ -36,13 +37,15 @@ export function validateSchemeContent(raw: unknown): SchemeContent {
 export function validateEditedScheme(raw: unknown, _preview: SchemeContent): SchemeContent {
   return validateSchemeContent(raw);
 }
-export function parseSchemeReply(text: string, unitId: string): SchemeContent {
+export function parseSchemeReply(text: string, unitId: string): SchemeContent & { requiresVisualGrading: boolean } {
   let raw: unknown;
   try { check(text.length <= 512_000, "Vision result is too large."); raw = JSON.parse(text); }
   catch { throw repairError("Vision did not return a readable marking scheme."); }
   check(raw && typeof raw === "object" && (raw as {unitId?: unknown}).unitId === unitId,
     "The selected area could not be matched to this question.");
-  return validateSchemeContent(raw);
+  const classification = (raw as {requiresVisualGrading?: unknown}).requiresVisualGrading;
+  check(typeof classification === 'boolean', 'Vision did not classify the selected marking scheme. Read it again.');
+  return { ...validateSchemeContent(raw), requiresVisualGrading: classification };
 }
 export function validatePieces(pieces: SchemeRead["pieces"], manifest: ManifestDoc): SchemeRegion[] {
   const msg = "Select a continuous area inside the analysed scheme pages.";
@@ -72,21 +75,24 @@ export async function activeScheme(unit: GradableUnit, manifest: ManifestDoc, ha
     status: "unknown" as const, maximum: null, source: "unknown" as const,
     questionMaximum: null, schemeMaximum: null, childrenMaximum: null,
   };
-  const active: GradableUnit = { ...unit, manualScheme,
+  const active: GradableUnit = { ...unit, manualScheme, schemeRegions: manualScheme.regions,
     rubric: { contractVersion: 3, unitId: unit.unitId,
       schemeText: manualScheme.content.schemeText, fragments: unit.rubric?.fragments ?? [],
       completeness: /\[unreadable\]/i.test(manualScheme.content.schemeText) ? "incomplete" : "complete", marks },
     driftFlags: unit.driftFlags.filter(f => f !== "group_unresolved" && f !== "rubric_undercoverage") };
+  const visual = visualRequirement([unit.questionRequiresVisualGrading, manualScheme.requiresVisualGrading]);
+  if (visual === undefined) delete active.requiresVisualGrading;
+  else active.requiresVisualGrading = visual;
   const resolved = resolveMarks(active);
   if (resolved.rubric?.completeness === "complete" && resolved.marks?.status === "resolved") {
     return { ...resolved, driftFlags: resolved.driftFlags.filter(f => f !== "scheme_incomplete" && f !== "mark_mismatch") };
   }
   return resolved;
 }
-export async function saveScheme(tx: Tx, manifest: ManifestDoc, unitId: string, content: SchemeContent | null, regions: SchemeRegion[], confirmMaximumConflict = false) {
+export async function saveScheme(tx: Tx, manifest: ManifestDoc, unitId: string, content: SchemeContent | null, regions: SchemeRegion[], confirmMaximumConflict = false, requiresVisualGrading?: boolean) {
   const key = repairKey(manifest.runId!, unitId);
   const doc = await tx.doc(ManualSchemeDoc, key, key);
   doc.questionSha256 = manifest.questionSha256;
   doc.schemeSha256 = manifest.schemeSha256;
-  doc.correction = content ? { revision: randomUUID(), content, regions, ...(confirmMaximumConflict ? { confirmMaximumConflict: true } : {}) } : null;
+  doc.correction = content ? { revision: randomUUID(), content, regions, ...(requiresVisualGrading === undefined ? {} : {requiresVisualGrading}), ...(confirmMaximumConflict ? { confirmMaximumConflict: true } : {}) } : null;
 }

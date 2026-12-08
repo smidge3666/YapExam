@@ -16,7 +16,7 @@ const sender = 41;
 const original: SchemeContent = { schemeText: "Original [1]", schemeMaxMarks: 1 };
 const corrected: SchemeContent = { schemeText: "**Corrected** [2]", schemeMaxMarks: 2 };
 const edited: SchemeContent = { ...corrected, schemeText: "**Reviewed** [2]" };
-const reply = (unitId = address.unitId) => JSON.stringify({ unitId, ...corrected });
+const reply = (unitId = address.unitId) => JSON.stringify({ unitId, ...corrected, requiresVisualGrading: true });
 const png = Uint8Array.from(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1cAAAAASUVORK5CYII=", "base64")).buffer;
 const pieces: SchemeRead["pieces"] = [
   { pageNumber: 1, box: [0, 0.75, 1, 0.25], bytes: png, pixelWidth: 1, pixelHeight: 1 },
@@ -43,7 +43,7 @@ async function fixture(matched = false) {
   const harness = await service.harnessForTest(ids.subjectId, ids.sessionId);
   const [questionSha256, schemeSha256] = await Promise.all([sha256File(join(dir,"question.pdf")), sha256File(join(dir,"scheme.pdf"))]);
   const part = (unitId: string): PageUnit => ({ unitId, isContinuation: false, questionText: null, box: null, questionMarks: null,
-    schemeMaxMarks: null, figureRefs: [] });
+    schemeMaxMarks: null, figureRefs: [], requiresVisualGrading: false });
   await harness.commit(async tx => {
     Object.assign(await tx.doc(AnalysisManifestDoc), { runId: ids.runId, status: "complete_with_failures", questionSha256, schemeSha256, pageKeys: ["q:01", "s:01", "s:02"] });
     Object.assign(await tx.doc(PageAnalysisDoc,pageDocKey(ids.runId,"q:01"),"q:01"), {
@@ -52,7 +52,7 @@ async function fixture(matched = false) {
     });
     Object.assign(await tx.doc(PageAnalysisDoc,pageDocKey(ids.runId,"s:01"),"s:01"), {
       runId: ids.runId, status: "committed", slot: "scheme", pageKind: "scheme", pageNumber: 1,
-      units: ["1(a)", ...(matched ? ["1(b)"] : [])].map(unitId => ({ ...part(unitId), ...original })),
+      units: ["1(a)", ...(matched ? ["1(b)"] : [])].map(unitId => ({ ...part(unitId), ...original, box:[.1,.1,.8,.2] })),
     });
     Object.assign(await tx.doc(PageAnalysisDoc,pageDocKey(ids.runId,"s:02"),"s:02"), {
       runId: ids.runId, status: "failed", slot: "scheme", pageNumber: 2,
@@ -101,11 +101,29 @@ describe("manual scheme repair session boundary", () => {
   it("preserves Markdown verbatim across preview and edits", async () => {
     const f = await fixture();
     const content = { ...corrected, schemeText: "M1: **Corrected** [1]\nOR <u>Equivalent</u> [1]\nREJECT other answers." };
-    const preview = await f.service.readSchemeRepair(request, sender, async () => JSON.stringify({ unitId: address.unitId, ...content }));
+    const preview = await f.service.readSchemeRepair(request, sender, async () => JSON.stringify({ unitId: address.unitId, ...content, requiresVisualGrading: true }));
     expect(preview.content).toEqual(content);
+    expect(preview.requiresVisualGrading).toBe(true);
     await f.service.changeSchemeRepair({ ...address, previewId: preview.previewId, content }, sender, false);
     expect((await f.read())?.manualScheme?.content).toEqual(content);
     expect((await f.read())?.rubric?.schemeText).toBe(content.schemeText);
+  });
+  it("replaces automatic visual classification and regions only on Apply, then restores them", async () => {
+    const f = await fixture(true);
+    const h = await f.service.harnessForTest(ids.subjectId, ids.sessionId);
+    await h.commit(async tx => {
+      const s = await tx.doc(PageAnalysisDoc,pageDocKey(ids.runId,"s:01"),"s:01");
+      s.units[1]!.requiresVisualGrading = true;
+    },ctx);
+    const before = await f.read();
+    expect(before).toMatchObject({requiresVisualGrading:true,questionRequiresVisualGrading:false,schemeRegions:[{pageNumber:1,box:[.1,.1,.8,.2]}]});
+    await expect(f.service.readSchemeRepair(request,sender,async () => JSON.stringify({unitId:address.unitId,...corrected}))).rejects.toThrow();
+    const preview = await f.service.readSchemeRepair(request,sender,async () => JSON.stringify({unitId:address.unitId,...corrected,requiresVisualGrading:false}));
+    expect(await f.read()).toEqual(before);
+    await f.service.changeSchemeRepair({...address,previewId:preview.previewId,content:edited,confirmMaximumConflict:true},sender,false);
+    expect(await f.read()).toMatchObject({requiresVisualGrading:false,manualScheme:{requiresVisualGrading:false},schemeRegions:pieces.map(({pageNumber,box})=>({pageNumber,box}))});
+    await f.service.changeSchemeRepair(address,sender,true);
+    expect(await f.read()).toEqual(before);
   });
   it("requires explicit confirmation for conflicting printed maxima and restores original evidence", async () => {
     const f = await fixture(true);
@@ -133,7 +151,7 @@ describe("manual scheme repair session boundary", () => {
     expect(preview.content).toEqual(corrected);
     expect(await f.read()).toEqual(before);
     await f.service.changeSchemeRepair({ ...address, previewId: preview.previewId, content: edited },sender,false);
-    expect(await f.read()).toMatchObject({ rubric: { schemeText: edited.schemeText }, manualScheme: { regions: pieces.map(({pageNumber,box}) => ({pageNumber,box})), content: edited } });
+    expect(await f.read()).toMatchObject({ rubric: { schemeText: edited.schemeText }, requiresVisualGrading: true, schemeRegions: pieces.map(({pageNumber,box}) => ({pageNumber,box})), manualScheme: { requiresVisualGrading: true, regions: pieces.map(({pageNumber,box}) => ({pageNumber,box})), content: edited } });
     expect(await f.read("1(a)")).toEqual(neighbor);
     await expect(f.service.changeSchemeRepair({ ...address, previewId: preview.previewId, content: corrected },sender,false)).rejects.toBeDefined();
     await f.service.close(ids.subjectId,ids.sessionId);

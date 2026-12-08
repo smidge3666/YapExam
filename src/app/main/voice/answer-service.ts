@@ -16,7 +16,7 @@ import { type FormatInput, FormatterTask, clearOperation } from "./formatter-tas
 import type { Formatter } from "./formatter-caller.js";
 import { SPEECH_POLICY_VERSION, speechEvidence } from "./language-policy.js";
 import { VOICE_CONFIG as C, CancelledStart, VoiceFault, asVoiceFault } from "./voice-config.js";
-import { HandwritingFault, validateInk } from "./handwriting.js";
+import { hasAnswerContent, validateInk } from "./handwriting.js";
 
 export type VoicePeer = {
   identity: object;
@@ -55,7 +55,6 @@ export type VoiceHost = {
   acquireCapture(peer: VoicePeer, eligible: () => boolean): () => void;
   acquireFormat(): () => void;
   format: Formatter;
-  recognizeHandwriting?(subjectId: string, pngBytes: ArrayBuffer, signal: AbortSignal): Promise<V.HandwritingReading>;
   notify(fault: VoiceFault, context: V.VoiceFaultContext): void;
   socket?: OpenSpeechSocket;
 };
@@ -105,7 +104,6 @@ export class AnswerService {
   #capture?: Capture;
   #last?: Capture;
   #format?: Formatting;
-  #recognition?: { request: V.HandwritingCancel; owner: object; controller: AbortController };
   #invalidating?: Promise<void>;
   #closing = false;
   #socketUnsafe = false;
@@ -121,11 +119,10 @@ export class AnswerService {
   // Answer display reads must not contend with admission of a draft or other work.
   get busy() { return !!(this.#invalidating || this.#capture || this.#format || this.#mutations.size); }
   get capturing() { return !!this.#capture; }
-  latchDeparture() { this.#closing = true; this.#recognition?.controller.abort(); }
+  latchDeparture() { this.#closing = true; }
   discardIdleDraft(addr?: V.AnswerAddress) {
     // Analysis admission and unit removal can change what a pending read describes.
     this.#readGeneration++;
-    if (!addr || (this.#recognition && same(this.#recognition.request, addr))) this.#recognition?.controller.abort();
     if (!addr || (this.#draft && same(this.#draft.addr, addr))) this.#draft = undefined;
     if (!addr || (this.#last && same(this.#last.addr, addr))) this.#last = undefined;
   }
@@ -192,7 +189,7 @@ export class AnswerService {
       const answered: { unitId: string; revision: number }[] = [];
       for (const { unitId } of units) {
         const saved = await this.harness.snapshot(AnswerDoc, answerKey({ ...addr, unitId }), ctx);
-        if (saved?.current) answered.push({ unitId, revision: saved.current.revision });
+        if (saved?.current && hasAnswerContent(saved.current)) answered.push({ unitId, revision: saved.current.revision });
       }
       this.#available(peer);
       return answered;
@@ -371,7 +368,7 @@ export class AnswerService {
       const duplicate = submissionReceipt(await this.harness.snapshot(AnswerDoc, key, ctx), req, digest);
       this.#available(peer);
       if (duplicate) return duplicate;
-      if (this.#format || this.#capture || this.#recognition) throw busy();
+      if (this.#format || this.#capture) throw busy();
       const d = this.#draftFor(peer, req);
       const { assessment } = await this.#policy(d);
       return this.#commitAnswer(peer, req, digest, async () => {
@@ -386,7 +383,7 @@ export class AnswerService {
     });
   }
 
-  #commitAnswer(peer: VoicePeer, req: Submission, digest: string, content: () => Promise<Pick<V.StoredAnswer, "rawTranscript" | "segments" | "normalizedText" | "finalText" | "formatId" | "language" | "inputBasis">>): Promise<V.AnswerReceipt> {
+  #commitAnswer(peer: VoicePeer, req: Submission, digest: string, content: () => Promise<Pick<V.StoredAnswer, "rawTranscript" | "segments" | "normalizedText" | "finalText" | "formatId" | "language" | "inputBasis" | "handwritingImage">>): Promise<V.AnswerReceipt> {
     return this.harness.commit(async tx => {
       const manifest = await tx.doc(AnalysisManifestDoc);
       if (manifest.runId !== req.runId || manifest.removedUnitIds?.includes(req.unitId)) throw stale();
@@ -404,52 +401,22 @@ export class AnswerService {
     }, ctx);
   }
 
-  recognizeHandwriting(peer: VoicePeer, req: V.HandwritingRecognize): Promise<V.HandwritingReading> {
-    this.#available(peer);
-    validateInk(req.pngBytes);
-    if (this.busy || this.deps.visionBusy()) throw busy();
-    if (!this.host.recognizeHandwriting) throw new HandwritingFault("Configure an available Vision model that accepts images.");
-    const job = { request: { ...address(req), requestId: req.requestId }, owner: peer.identity, controller: new AbortController() };
-    this.#recognition = job;
-    const signal = job.controller.signal;
-    const unsubscribe = peer.onDeparture?.(() => job.controller.abort());
-    return this.#mutate(peer, async () => {
-      try {
-        await this.#unit(req);
-        this.#available(peer);
-        signal.throwIfAborted();
-        const result = await this.host.recognizeHandwriting!(req.subjectId, req.pngBytes, signal);
-        signal.throwIfAborted();
-        await this.#unit(req);
-        this.#available(peer);
-        signal.throwIfAborted();
-        return result;
-      } catch (error) {
-        if (signal.aborted) throw new CancelledStart();
-        throw error;
-      }
-    }).finally(() => {
-      unsubscribe?.();
-      if (this.#recognition === job) this.#recognition = undefined;
-    });
-  }
-  cancelHandwriting(peer: VoicePeer, req: V.HandwritingCancel) {
-    const job = this.#recognition;
-    if (job?.owner === peer.identity && same(job.request, req) && job.request.requestId === req.requestId) job.controller.abort();
-  }
   saveHandwriting(peer: VoicePeer, req: V.HandwritingSave): Promise<V.AnswerReceipt> {
     return this.#mutate(peer, async () => {
-      textRequired(req.text);
+      validateInk(req.pngBytes);
+      const bytes = Buffer.from(new Uint8Array(req.pngBytes));
+      const sha256 = createHash("sha256").update(bytes).digest("hex");
+      const handwritingImage = { pngBase64: bytes.toString("base64"), sha256 };
       await this.#unit(req);
-      const digest = createHash("sha256").update(JSON.stringify(["handwriting", req.expectedRevision, req.text])).digest("hex");
+      const digest = createHash("sha256").update(JSON.stringify(["handwriting-image", req.expectedRevision, sha256])).digest("hex");
       const duplicate = submissionReceipt(await this.harness.snapshot(AnswerDoc, answerKey(req), ctx), req, digest);
       this.#available(peer);
       if (duplicate) return duplicate;
-      if (this.#format || this.#capture || this.#recognition || this.deps.visionBusy()) throw busy();
+      if (this.#format || this.#capture || this.deps.visionBusy()) throw busy();
       return this.#commitAnswer(peer, req, digest, async () => {
         const policy = await this.host.policy(req.subjectId);
-        if (this.#format || this.#capture || this.#recognition || this.deps.visionBusy()) throw busy();
-        return { inputBasis: "handwriting", rawTranscript: "", segments: [], normalizedText: null, finalText: req.text, formatId: null,
+        if (this.#format || this.#capture || this.deps.visionBusy()) throw busy();
+        return { inputBasis: "handwriting", handwritingImage, rawTranscript: "", segments: [], normalizedText: null, finalText: "", formatId: null,
           language: { status: "unassessed", basis: "typed_only", policyDigest: policy.digest, language: policy.language,
             totalWords: 0, taggedWords: 0, foreignWords: 0, proceeded: false } };
       });
@@ -555,7 +522,6 @@ export class AnswerService {
   /** Disable new work immediately; close socket first, then abort/drain format and commits. */
   invalidate(closing = false): Promise<void> {
     this.#closing ||= closing;
-    this.#recognition?.controller.abort();
     if (this.#invalidating) return this.#invalidating;
     const c = this.#capture, f = this.#format;
     if (c) c.cancelled = true; // stop capture lease synchronously before touching transport

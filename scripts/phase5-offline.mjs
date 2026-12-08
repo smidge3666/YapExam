@@ -79,14 +79,14 @@ async function seed(userData, paper) {
     ...(paper.continuation ? [[paper.continuation + " (continued)"]] : []));
   const scheme = longPaper ? await readFile("fixtures/40-text.pdf") : fixturePdf(["Section B", ...paper.units.flatMap(u => [u.id + " " + u.criteria.map(c => c.text.replace(/<[^>]+>/g, "")).join("; "), "Maximum: " + u.cap])]);
   const base = u => ({ unitId: u.id, isContinuation: false, questionText: null, box: null, questionMarks: null,
-    schemeMaxMarks: null, figureRefs: [] });
+    schemeMaxMarks: null, figureRefs: [], requiresVisualGrading: false });
   const page = (slot, rows) => ({ pageKind: slot, sectionHeading: "Section B", sectionTag: "B", figures: [], units: rows });
   paper.dir = await seedVoicePaper(userData, { ...address(paper), unitId: paper.units[0].id }, question, paper.name, true, {
     schemeBytes: scheme, fixturePages: {
       "q:01": page("question", paper.units.map((u, i) => ({ ...base(u), questionText: u.question,
         questionMarks: u.cap, box: [0.06, 0.19 + i * 0.153, 0.86, 0.12] }))),
       ...(paper.continuation ? { "q:02": page("question", [{ ...base({ id: paper.continuation }), isContinuation: true, box: [0.06, 0.08, 0.86, 0.12] }]) } : {}),
-      "s:01": page("scheme", paper.units.map(u => ({ ...base(u), schemeMaxMarks: u.cap, schemeText: (u.cap < u.criteria.length ? "Any 1 [Max 1]\n\n" : "") + u.criteria.map(c => c.id + ": " + c.text.replace(/<b>(.*?)<\/b>/g, "**$1**") + " [1]").join("\n\n") }))),
+      "s:01": page("scheme", paper.units.map((u, i) => ({ ...base(u), box: [0.06,0.12+i*0.153,0.86,0.14], schemeMaxMarks: u.cap, schemeText: (u.cap < u.criteria.length ? "Any 1 [Max 1]\n\n" : "") + u.criteria.map(c => c.id + ": " + c.text.replace(/<b>(.*?)<\/b>/g, "**$1**") + " [1]").join("\n\n") }))),
     },
   });
 }

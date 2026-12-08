@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from "react";
 import type { PracticeAsset, PracticeCard, PracticeDetail, PracticeSnapshot } from "@shared/practice.js";
+import { practiceVisualEvidenceReady } from "@shared/practice.js";
 import type { PracticeRegion } from "@shared/practice.js";
 import type { AnswerAddress } from "@shared/voice.js";
 import { questionPdfUrl } from "@shared/pdf-viewer.js";
@@ -52,23 +53,24 @@ export function PracticePrompt({ card, images }: { card: Pick<PracticeSnapshot, 
   const passage = (value: string, pageKey?: string) => value.split(/(<figure\s+id="[^"]+"\s*\/>)/g).map((piece, i) => {
     const match = /^<figure\s+id="([^"]+)"\s*\/>$/.exec(piece);
     if (!match) return <Fragment key={i}>{piece}</Fragment>;
-    const matches = images.filter(asset => asset.figureId === match[1] && (!pageKey || asset.pageKey === pageKey));
+    const matches = images.filter(asset => !asset.evidenceKind && asset.figureId === match[1] && (!pageKey || asset.pageKey === pageKey));
     // Unqualified IDs may repeat across pages. Show each copied region in source order below.
     return <Fragment key={i}>{matches.length === 1 ? (rendered.has(matches[0]!.id) ? null : picture(matches[0]!)) : null}</Fragment>;
   });
   return <div className="practice-prompt">
     {card.stimuli.length ? card.stimuli.map((stimulus, i) => <div className="practice-passage" key={i}>{passage(stimulus.text, stimulus.pageKey)}</div>) : <div className="practice-passage">{passage(card.unit.questionText)}</div>}
-    {images.filter(asset => !rendered.has(asset.id)).map(picture)}
+    {images.filter(asset => asset.evidenceKind !== "scheme" && !rendered.has(asset.id)).map(picture)}
     {!!card.unit.questionScope?.instruction && <p>{card.unit.questionScope.instruction}</p>}
     {!!card.unit.marks?.children.length && <p>{card.unit.marks.children.map(child => `${child.label}: ${child.maxMarks ?? "?"}`).join(" · ")}</p>}
   </div>;
 }
 
-export function PracticeRubric({ unit }: { unit: PracticeCard["unit"] }) {
+export function PracticeRubric({ unit, images = [] }: { unit: PracticeCard["unit"]; images?: readonly PracticeAsset[] }) {
   const t = PRACTICE_STRINGS[currentAppLanguage()];
   return <section className="practice-rubric" aria-label={t.scheme}>
     <h3>{t.scheme}</h3>
     {unit.rubric?.schemeText ? <SchemeMarkdown source={unit.rubric.schemeText} /> : <p className="hint">{t.noScheme}</p>}
+    {images.filter(asset => asset.evidenceKind === "scheme").map(asset => <figure key={asset.id}><img src={assetSrc(asset)} alt={`${t.scheme} · ${asset.pageKey}`} /><figcaption>{asset.pageKey}</figcaption></figure>)}
   </section>;
 }
 
@@ -98,9 +100,9 @@ export function PracticeUpdatePreview({ preview, card, candidates, onConfirm, on
     </select></label>}
     {error && <p role="alert">{error}</p>}
     {chosen && <><p>{t.oldVersion} · {practiceMaximum(chosen.unit) ?? "?"} {t.marks}</p>
-      {old?.id === chosen.id ? <><PracticePrompt card={old} images={old.images} /><PracticeRubric unit={old.unit} /></> : <p role="status">{t.loading}</p>}</>}
+      {old?.id === chosen.id ? <><PracticePrompt card={old} images={old.images} /><PracticeRubric unit={old.unit} images={old.images} /></> : <p role="status">{t.loading}</p>}</>}
     <p>{t.newVersion} · {practiceMaximum(preview.unit) ?? "?"} {t.marks}</p>
-    <PracticePrompt card={preview} images={preview.assets} /><PracticeRubric unit={preview.unit} />
+    <PracticePrompt card={preview} images={preview.assets} /><PracticeRubric unit={preview.unit} images={preview.assets} />
     <div className="modal-actions"><button type="button" autoFocus className="secondary-button" disabled={busy} onClick={onClose}>{t.keepVersion}</button>
       {conflict && <button type="button" className="secondary-button" disabled={busy} onClick={onDistinct}>{t.distinct}</button>}
       <button type="button" className="primary-button" disabled={busy || !chosen || old?.id !== chosen.id || old.revision !== chosen.revision} onClick={() => { if (chosen) onConfirm(chosen); }}>{t.update}</button></div>
@@ -281,6 +283,7 @@ export function Practice({ subjects, openSource, departure }: { subjects: readon
   const marks = detail ? practiceMaximum(detail.unit) : null;
   const schemaAvailable = !!detail?.liveSubjectId && !!detail.settings.schemaId && !!detail.schemaDigest && !!detail.schemaLanguage &&
     subjects.some(subject => subject.id === detail.liveSubjectId && subject.settings.schemaId === detail.settings.schemaId);
+  const evidenceAvailable = !!detail && practiceVisualEvidenceReady(detail);
   const changeFilter = (next: PracticeFilter) => { void saveDraft(() => { setFilter(next); setSelected(null); }); };
   const sourceClick = () => { if (source && detail && !recording) void run(async () => {
     if (detail.draft !== draft) {
@@ -331,7 +334,7 @@ export function Practice({ subjects, openSource, departure }: { subjects: readon
           <p className="hint">{detail.source.sessionLabel} · {detail.capture === "reviewed" ? t.reviewedContext : t.captured}</p>
           {source && <button type="button" className="secondary-button" disabled={controlsBusy} onClick={sourceClick}>{t.openOriginal}</button>}
           <PracticePrompt card={detail} images={detail.images} />
-          {(detail.gradingBlock || !schemaAvailable) && <p className="banner" role="status">{t.selfReviewOnly} {detail.gradingBlock ?? t.noPolicy}</p>}
+          {(detail.gradingBlock || !schemaAvailable || !evidenceAvailable) && <p className="banner" role="status">{t.selfReviewOnly} {detail.gradingBlock ?? t.noPolicy}</p>}
           <label className="practice-answer">{t.answer}<textarea value={draft} onChange={event => setDraft(event.target.value)} disabled={controlsBusy} rows={5} maxLength={20000} /></label>
           <div className="practice-actions">
             <button type="button" className="secondary-button" disabled={busy || captureView.phase === "finishing" || !detail.liveSubjectId} onClick={() => {
@@ -345,10 +348,10 @@ export function Practice({ subjects, openSource, departure }: { subjects: readon
           <div className="practice-actions">
             <button type="button" className="secondary-button" disabled={controlsBusy || detail.draft === draft} onClick={() => void saveDraft()}>{t.saveDraft}</button>
             <button type="button" className="secondary-button" disabled={controlsBusy} aria-expanded={revealed} onClick={() => setRevealed(value => !value)}>{revealed ? t.hide : t.reveal}</button>
-            <button type="button" className="primary-button" disabled={controlsBusy || !!detail.gradingBlock || !schemaAvailable || !draft.trim()} onClick={() => review("grade")}>{grading ? t.grading : t.grade}</button>
+            <button type="button" className="primary-button" disabled={controlsBusy || !!detail.gradingBlock || !schemaAvailable || !evidenceAvailable || !draft.trim()} onClick={() => review("grade")}>{grading ? t.grading : t.grade}</button>
             {(grading || formatting) && <button type="button" className="secondary-button" onClick={() => void window.harness["practice:cancelGrade"]({ id: detail.id })}>{t.cancel}</button>}
           </div>
-          {revealed && <PracticeRubric unit={detail.unit} />}
+          {revealed && <PracticeRubric unit={detail.unit} images={detail.images} />}
           <div className="practice-actions"><button type="button" className="secondary-button" disabled={controlsBusy} onClick={() => review("known")}>{t.known}</button>
             <button type="button" className="secondary-button" disabled={controlsBusy} onClick={() => review("again")}>{t.again}</button></div>
           <div className="practice-result" aria-live="polite">

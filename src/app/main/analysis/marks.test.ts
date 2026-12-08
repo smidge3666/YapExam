@@ -31,6 +31,46 @@ function blank(slot: PaperSlot, n: number, producer: PageAnalysis["producer"] = 
     renderSettings: null, requestSettings: null, usage: null, latencyMs: null };
 }
 
+describe("visual evidence classification", () => {
+  it("ORs every continued question and scheme fragment and retains ordered rectangles", () => {
+    const a = page("question", 10, {requiresVisualGrading: false}, unitId);
+    const b = page("question", 11, {isContinuation:true,requiresVisualGrading:false});
+    const c = page("scheme", 12, {requiresVisualGrading:false,box:[.1,.6,.8,.3]}, unitId);
+    const d = page("scheme", 13, {isContinuation:true,requiresVisualGrading:true,box:[.1,.1,.8,.4]});
+    const result = joined([d,b,c,a]);
+    expect(result).toMatchObject({questionRequiresVisualGrading:false,requiresVisualGrading:true,schemeRegions:[{pageNumber:12,box:[.1,.6,.8,.3]},{pageNumber:13,box:[.1,.1,.8,.4]}]});
+    d.units[0]!.requiresVisualGrading = false;
+    expect(joined([a,b,c,d]).requiresVisualGrading).toBe(false);
+    b.units[0]!.requiresVisualGrading = true;
+    expect(joined([a,b,c,d]).requiresVisualGrading).toBe(true);
+    delete c.units[0]!.requiresVisualGrading;
+    expect(joined([a,b,c,d]).requiresVisualGrading).toBeUndefined();
+    delete a.units[0]!.requiresVisualGrading;
+    expect(joined([a,b,c,d]).questionRequiresVisualGrading).toBeUndefined();
+  });
+  it("includes a linked stem's classification, even across physical pages", () => {
+    const stem = page("question",2,{unitId:"1",stimulusOnly:true,questionText:"Shared stimulus",questionMarks:null,requiresVisualGrading:true});
+    const task = page("question",3,{unitId:"1(a)",questionMarks:2,requiresVisualGrading:false});
+    const matching = page("scheme",3,{unitId:"1(a)",schemeMaxMarks:2,requiresVisualGrading:false});
+    const read = () => derived([stem,task,matching]).units.find(u=>u.unitId==="1(a)")!;
+    expect(read()).toMatchObject({questionRequiresVisualGrading:true,requiresVisualGrading:true,stimulusSources:[{pageKey:"q:02",partIndex:0,box:stem.units[0]!.box}]});
+    delete stem.units[0]!.requiresVisualGrading;
+    expect(read().requiresVisualGrading).toBeUndefined();
+    stem.units[0]!.requiresVisualGrading = false;
+    expect(read().requiresVisualGrading).toBe(false);
+  });
+  it("includes the source fragment of an explicitly linked shared figure", () => {
+    const q1 = page("question",1,{unitId:"1(a)",questionText:'1(a) <figure id="f"/>',figureRefs:['f'],requiresVisualGrading:true});
+    q1.figures.push({id:'f',caption:null,box:[.1,.1,.2,.1],sharedAcrossUnits:true});
+    q1.units.push(...visionPage('question',{unitId:'1(b)',figureRefs:['f'],requiresVisualGrading:false}).units);
+    const s = page('scheme',1,{unitId:'1(b)',requiresVisualGrading:false});
+    const read = () => derived([q1,s]).units.find(u=>u.unitId==='1(b)')!;
+    expect(read()).toMatchObject({requiresVisualGrading:true,questionRequiresVisualGrading:true});
+    delete q1.units[0]!.requiresVisualGrading;
+    expect(read().requiresVisualGrading).toBeUndefined();
+  });
+});
+
 describe("verbatim Markdown stitching and independent printed maxima", () => {
   it("recovers required child maximum and preserves cross-page alternatives, emphasis and language", () => {
     const s1 = page("scheme", 9, { schemeMaxMarks: null, schemeText: firstText }, unitId);

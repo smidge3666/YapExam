@@ -2,6 +2,10 @@
 
 The base application provides a local Electron workspace, provider configuration, dual PDF viewers, Unified Vision analysis, answer capture and saved-answer grading. The owner declared the base complete on 2026-12-04; further changes are independently scoped. The [master spec](../master-spec.md) is authoritative. See the [Phase 3 contract](phase3.md#phase-3-runtime-contract) for interfaces and [Phase 1 recovery](phase1.md#pi-durable-recovery) and [Phase 2 viewer validation](phase2.md#pdf-viewer-regression-baseline) for reproduction and upgrade checks.
 
+## Adaptive visual grading (spec 6.6)
+
+The [visual grading plan v3](model-selection-and-visual-grading-plan_3.md) supersedes earlier descriptions of grading diagrams and handwriting recognition. All new analysis fragments explicitly classify visual evidence, and scheme fragments retain source rectangles. A schema can force the Vision role; otherwise the active fragment flags and image-answer type determine routing. Both routes use the same Grader prompt and v3 validator. Visual grading requires clean source crops from both PDFs, and handwriting saves the revision-bound composited PNG instead of a transcription. Practice snapshots preserve necessary source crops independently of their original session. Legacy records without explicit classification need reanalysis. The workspace version remains v3; no migration or provider fallback is introduced.
+
 ## Process boundary
 
 - **Main** owns filesystem access, credentials, provider requests, SQLite, the PDF protocol and validated IPC handlers. The React **renderer** is sandboxed, context-isolated and has no Node or filesystem access. **Preload** exposes only the typed allowlist in [`src/shared/ipc.ts`](../src/shared/ipc.ts), not raw `ipcRenderer`. Failed operations return a structured result and surface a safe notification and log entry.

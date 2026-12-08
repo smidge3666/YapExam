@@ -164,7 +164,7 @@ export const GradableUnitDoc = defineDocFamily<GradableUnit, string>({
 /** Which analysis is current, and what it was computed from (contract §2.3). */
 export type ManifestDoc = {
   readonly runId: string | null;
-  readonly schemaSnapshot: { schemaId: string; digest: string; body: string; language: string; source: "bundled" | "user" } | null;
+  readonly schemaSnapshot: { schemaId: string; digest: string; body: string; language: string; visionGrading?: boolean; source: "bundled" | "user" } | null;
   readonly status: AnalysisStatus;
   readonly questionSha256: string | null;
   readonly schemeSha256: string | null;

@@ -90,7 +90,7 @@ async function tryRead(path: string): Promise<string | null> {
 
 const MAX_PROMPT_BYTES = 512 * 1024;
 
-const PROMPT_IDS: readonly AgentPromptRef["id"][] = [...ROLES, "handwriting"];
+const PROMPT_IDS: readonly AgentPromptRef["id"][] = ROLES;
 
 function assertRole(id: string): AgentPromptRef["id"] {
   if (!PROMPT_IDS.includes(id as AgentPromptRef["id"])) throw appError(E.INVALID, "Unknown agent prompt.");

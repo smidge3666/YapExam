@@ -29,7 +29,7 @@ export function allocationLine(marks: ResolvedMarks, language: AppLanguage): str
 
 export function reviewCode(marks?: ResolvedMarks, row?: GradeRow) {
   if (row && (row.state === "ungraded" || row.state === "failed") &&
-      (row.code === E.GRADE_REVIEW || row.code === E.GRADE_MAXIMUM || row.code === E.GRADE_RUBRIC ||
+      (row.code === E.GRADE_REVIEW || row.code === E.GRADE_IMAGE || row.code === E.GRADE_MAXIMUM || row.code === E.GRADE_RUBRIC ||
        row.code === E.GRADE_IDENTITY || row.code === E.GRADE_FAMILY || row.code === E.GRADE_COVERAGE ||
        row.code === E.GRADE_GROUP || row.code === E.GRADE_SCOPE || row.code === E.GRADE_CHOICE)) return row.code;
   if (marks && marks.status !== "resolved") return E.GRADE_MAXIMUM;

@@ -17,7 +17,7 @@ const requests = [];
 const server = createServer((req, res) => {
   requests.push(req.method + " " + req.url);
   if (req.method !== "GET" || req.url !== "/v1/models") return res.writeHead(403).end();
-  res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: [{ id: "fixture-alpha" }, { id: "fixture-beta" }] }));
+  res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: [{ id: "fixture-alpha", input_modalities: ["text", "image"] }, { id: "fixture-beta", input_modalities: ["text"] }] }));
 });
 await new Promise((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
 const origin = "http://127.0.0.1:" + server.address().port;
@@ -174,6 +174,9 @@ try {
       check("subject settings and renamed sessions survive application restart", await evaluate("document.querySelectorAll('.subject-settings select').length === 1") && JSON.stringify((await sessionNames(subject.id)).sort()) === JSON.stringify([renamed, secondName].sort()));
       await click("button[title=Settings]");
       await button("[role=tablist]", "Models");
+      await poll("!!document.querySelector('.individual-models > summary')", "individual model controls");
+      check("shared model visible and individual models closed by default", await evaluate("!document.querySelector('.individual-models').open && !!document.querySelector('[aria-label=\"Shared model\"]')"));
+      await click(".individual-models > summary");
       const trigger = "document.querySelector('.routing-grid .model-picker-trigger')";
       const opt = "document.querySelector('.routing-grid .model-picker [role=option][data-value=" + JSON.stringify(provider.id + ":fixture-alpha") + "]')";
       await poll("!!(" + trigger + ") && !!(" + opt + ")", "model picker and fixture option");
@@ -198,6 +201,17 @@ try {
       await eventually(async () => Object.values((await invoke("app:bootstrap")).roleRouting).some(r => r.model?.modelId === "fixture-alpha" && r.model?.providerId === provider.id), "deliberate click persisted model");
       await poll("(" + trigger + ").dataset.value === " + JSON.stringify(provider.id + ":fixture-alpha"), "renderer reflects saved model");
       check("deliberate second click selects exact model", await evaluate("(" + trigger + ").dataset.value === " + JSON.stringify(provider.id + ":fixture-alpha")));
+      const sharedTrigger = 'button[aria-label="Shared model"]';
+      await poll("document.querySelector(" + JSON.stringify(sharedTrigger) + ").textContent.includes('Mixed assignments')", "partial assignment shown as mixed");
+      await click(sharedTrigger);
+      await click('[role=listbox][aria-label="Shared model"] [role=option][data-value="' + provider.id + ':fixture-alpha"]');
+      await eventually(async () => { const routes = (await invoke("app:bootstrap")).roleRouting; return Object.keys(routes).length === 3 && Object.values(routes).every(r => r.model?.providerId === provider.id && r.model?.modelId === "fixture-alpha"); }, "all role assignments persisted together");
+      await poll("document.querySelector(" + JSON.stringify(sharedTrigger) + ").dataset.value === " + JSON.stringify(provider.id + ":fixture-alpha"), "common assignment displayed");
+      check("shared picker excludes the text-only model", await evaluate("!document.querySelector('[role=listbox][aria-label=\"Shared model\"] [role=option][data-value=\"' + " + JSON.stringify(provider.id + ":fixture-beta") + " + '\"]')"));
+      await click('button[aria-label="grader model"]');
+      await click('[role=listbox][aria-label="grader model"] [role=option][data-value="' + provider.id + ':fixture-beta"]');
+      await eventually(async () => { const routes = (await invoke("app:bootstrap")).roleRouting; return routes.vision?.model?.modelId === "fixture-alpha" && routes.formatter?.model?.modelId === "fixture-alpha" && routes.grader?.model?.modelId === "fixture-beta"; }, "individual assignment changes one role only");
+      await poll("document.querySelector(" + JSON.stringify(sharedTrigger) + ").textContent.includes('Mixed assignments')", "individual edit shown as mixed");
       check("no network or browser attempts outside synthetic discovery", (await readFile(blocked, "utf8")) === "" && requests.length === 1 && requests[0] === "GET /v1/models");
       // Custom endpoint configuration exposes only its own discovery and explicit manual IDs.
       await evaluate("[...document.querySelectorAll('[role=tab]')].find(b=>b.firstChild.textContent==='Providers').click()");

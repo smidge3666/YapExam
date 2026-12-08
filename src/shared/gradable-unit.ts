@@ -1,4 +1,4 @@
-import type { Box, QuestionScope, ResolvedMarks, StitchedRubric } from "./analysis.js";
+import type { Box, QuestionScope, ResolvedMarks, StitchedRubric, SchemeRegion } from "./analysis.js";
 import type { DriftFlag } from "./pairing.js";
 export type GradableUnit = {
   unitId: string;
@@ -18,9 +18,16 @@ export type GradableUnit = {
   fragments: { pageKey: string; box: Box; partIndex?: number }[];
   printedUnitId?: string;
   childCollisions?: { pageKey: string; partIndex: number; childIndex: number; label: string; maxMarks: number | null }[];
-  stimulusSources?: { pageKey: string; partIndex: number }[];
+  /** Existing linked stem sources and their confirmed drawable rectangles. */
+  stimulusSources?: { pageKey: string; partIndex: number; box?: Box }[];
   /** Automatic source pages; manual correction retains independent provenance. */
   schemePages?: number[];
+  /** Active source rectangles in physical order. */
+  schemeRegions?: SchemeRegion[];
+  /** Absent when any applicable fragment is unclassified. */
+  requiresVisualGrading?: boolean;
+  /** Question and linked stimulus classification, retained for scheme repair. */
+  questionRequiresVisualGrading?: boolean;
   manualScheme?: import("./analysis.js").ManualScheme;
 };
 export function emptyUnit(unitId: string): GradableUnit {

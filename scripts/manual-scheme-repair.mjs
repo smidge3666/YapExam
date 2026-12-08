@@ -25,9 +25,9 @@ const fallbackRepair = { ...across, schemeMaxMarks: null };
 const scope = { parentMaxMarks: null, children: [{ label: "(i)", maxMarks: 1 }, { label: "(ii)", maxMarks: 1 }],
   requirement: "required", instruction: "Answer all the questions." };
 const base = unitId => ({ unitId, isContinuation: false, questionText: null, box: null, questionMarks: null,
-  schemeMaxMarks: null, figureRefs: [] });
-const visionPage = (slot, units) => slot === "scheme" ? ({pageKind: units.length ? "scheme" : "cover_or_blank", sectionHeading:"Section B", openUnitAtPageEnd:null, confidence:.9, parentTotals:[], units:units.map(({unitId,isContinuation,schemeMaxMarks,schemeText})=>({unitId,isContinuation,schemeMaxMarks,schemeText}))}) : ({ pageKind: units.length ? slot : "cover_or_blank", sectionHeading: "Section B",
-  openUnitAtPageEnd: null, confidence: .9, figures: [], units: units.map(({unitId,isContinuation,questionText,questionMarks,box,figureRefs,questionScope})=>({unitId,isContinuation,questionText,questionMarks,box,figureRefs,...(questionScope?{questionScope}:{})})), ...(slot === "question" ? { sectionInstruction: scope.instruction } : {}) });
+  schemeMaxMarks: null, figureRefs: [], requiresVisualGrading: false });
+const visionPage = (slot, units) => slot === "scheme" ? ({pageKind: units.length ? "scheme" : "cover_or_blank", sectionHeading:"Section B", openUnitAtPageEnd:null, confidence:.9, parentTotals:[], units:units.map(({unitId,isContinuation,schemeMaxMarks,schemeText,requiresVisualGrading},i)=>({unitId,isContinuation,schemeMaxMarks,schemeText,requiresVisualGrading,box:unitId===ids[2]?[.06,.04,.86,.1]:[.06,.15+i*.154,.86,.12]}))}) : ({ pageKind: units.length ? slot : "cover_or_blank", sectionHeading: "Section B",
+  openUnitAtPageEnd: null, confidence: .9, figures: [], units: units.map(({unitId,isContinuation,questionText,questionMarks,box,figureRefs,questionScope,requiresVisualGrading})=>({unitId,isContinuation,questionText,questionMarks,box,figureRefs,requiresVisualGrading,...(questionScope?{questionScope}:{})})), ...(slot === "question" ? { sectionInstruction: scope.instruction } : {}) });
 const questionUnits = () => ids.map((id, i) => ({ ...base(id), questionText: questions[i], questionMarks: i === 2 ? 2 : 1,
   box: [.06, .15 + i * .152, .86, .12], ...(i === 2 ? { questionScope: scope } : {}) }));
 const address = unitId => ({ ...run, unitId });
@@ -322,7 +322,7 @@ async function main(profile, launch, stop, loop) {
     const before = counts();
     await drag(multi);
     await quiet(before, "release of " + id + " selection sends nothing");
-    loop.next = { unitId: id, ...replacement };
+    loop.next = { unitId: id, ...replacement, requiresVisualGrading: false };
     await button("Read selected area");
     await eventually(() => loop.reads.length === before[0] + 1, "one Vision dispatch");
     try {
@@ -453,7 +453,7 @@ async function main(profile, launch, stop, loop) {
       await drag(false);
       if (cut === "read") {
         // A real UI request, valid region and finalized source; leave the HTTP response open.
-        loop.next = { unitId: ids[1], ...repaired };
+        loop.next = { unitId: ids[1], ...repaired, requiresVisualGrading: false };
         loop.holdRead = true;
         await button("Read selected area");
         await eventually(() => loop.heldRead && loop.reads.length === before[0] + 1, `${title} provider receipt`);

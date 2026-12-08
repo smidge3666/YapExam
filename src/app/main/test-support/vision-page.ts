@@ -17,7 +17,8 @@ export function visionPage(slot: PaperSlot, overrides: Partial<PageUnit> = {}): 
       {
         unitId: "1(a)",
         isContinuation: false,
-        box: question ? [0.1, 0.1, 0.4, 0.2] : null,
+        box: [0.1, 0.1, 0.4, 0.2],
+        requiresVisualGrading: false,
         questionText: question ? `${overrides.unitId ?? "1(a)"} State one cause.` : null,
         questionMarks: question ? 2 : null,
         schemeMaxMarks: question ? null : 2,
@@ -34,11 +35,11 @@ export function visionWire(page: VisionPage, slot: PaperSlot = page.pageKind ===
   const { pageKind, sectionHeading, openUnitAtPageEnd, confidence } = page;
   if (slot === "scheme") return { pageKind, sectionHeading, openUnitAtPageEnd, confidence,
     parentTotals: page.parentTotals ?? [], units: page.units.map(u => ({ unitId: u.unitId, isContinuation: u.isContinuation,
-      schemeMaxMarks: u.schemeMaxMarks, schemeText: u.schemeText ?? "**dua** [2]" })) };
+      schemeMaxMarks: u.schemeMaxMarks, schemeText: u.schemeText ?? "**dua** [2]", box: u.box, requiresVisualGrading: u.requiresVisualGrading })) };
   return { pageKind, sectionHeading, openUnitAtPageEnd, confidence, figures: page.figures,
     ...(page.sectionInstruction === undefined ? {} : { sectionInstruction: page.sectionInstruction }),
     ...(page.sectionQuestionCount === undefined ? {} : { sectionQuestionCount: page.sectionQuestionCount }),
-    units: page.units.map(({ unitId, isContinuation, questionText, questionMarks, box, figureRefs, questionScope, stimulusOnly }) => ({
-      unitId, isContinuation, questionText, questionMarks, box, figureRefs, questionScope, stimulusOnly })) };
+    units: page.units.map(({ unitId, isContinuation, questionText, questionMarks, box, figureRefs, questionScope, stimulusOnly, requiresVisualGrading }) => ({
+      unitId, isContinuation, questionText, questionMarks, box, figureRefs, questionScope, stimulusOnly, requiresVisualGrading })) };
 }
 export const visionReply = (page: VisionPage, slot?: PaperSlot) => JSON.stringify(visionWire(page, slot));

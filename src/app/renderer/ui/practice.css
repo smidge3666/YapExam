@@ -11,9 +11,9 @@
 .practice-question-head h2{margin:0}
 .practice-prompt,.practice-rubric,.practice-result{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px;display:grid;gap:12px;min-width:0;overflow-wrap:anywhere;user-select:text}
 .practice-passage,.practice-criterion{white-space:pre-wrap;line-height:1.55;overflow-wrap:anywhere}
-.practice-prompt figure{margin:12px 0;max-width:100%;display:grid;justify-items:start;gap:4px}
-.practice-prompt img{display:block;max-width:100%;height:auto;object-fit:contain;filter:none}
-.practice-prompt figcaption{font-size:11px;color:var(--muted)}
+.practice-prompt figure,.practice-rubric figure{margin:12px 0;max-width:100%;display:grid;justify-items:start;gap:4px}
+.practice-prompt img,.practice-rubric img{display:block;max-width:100%;height:auto;object-fit:contain;filter:none}
+.practice-prompt figcaption,.practice-rubric figcaption{font-size:11px;color:var(--muted)}
 .practice-rubric h3,.practice-rubric p,.practice-result p{margin:0}
 .practice-criterion{display:flex;justify-content:space-between;align-items:start;gap:12px}
 .practice-group{display:grid;gap:7px;border:1px solid var(--line);padding:10px;border-radius:5px}

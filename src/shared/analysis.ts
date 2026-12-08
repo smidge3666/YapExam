@@ -59,6 +59,8 @@ export type SchemePageUnit = {
   isContinuation: boolean;
   schemeMaxMarks: number | null;
   schemeText: string;
+  requiresVisualGrading?: boolean;
+  box?: Box;
 };
 export type SchemeVisionPage = {
   pageKind: "scheme" | "cover_or_blank";
@@ -71,13 +73,15 @@ export type SchemeVisionPage = {
 /** Normalized rectangles in PDF page coordinates, ordered by physical page. */
 export type SchemeRegion = { pageNumber: number; box: Box };
 export type SchemeContent = { schemeText: string; schemeMaxMarks: number | null };
-export type ManualScheme = { revision: string; regions: SchemeRegion[]; content: SchemeContent; confirmMaximumConflict?: boolean };
+export type ManualScheme = { revision: string; regions: SchemeRegion[]; content: SchemeContent; requiresVisualGrading?: boolean; confirmMaximumConflict?: boolean };
 export type SchemeRead = import("./voice.js").AnswerAddress & { pieces: (SchemeRegion & { bytes: ArrayBuffer; pixelWidth: number; pixelHeight: number })[] };
-export type SchemePreview = { previewId: string; content: SchemeContent };
+export type SchemePreview = { previewId: string; content: SchemeContent; requiresVisualGrading?: boolean };
 export type SchemeApply = import("./voice.js").AnswerAddress & { previewId: string; content: SchemeContent; confirmMaximumConflict?: boolean };
 export type PageUnit = {
   unitId: string;
   isContinuation: boolean;
+  /** Explicit for new Vision results; absent on old evidence that requires reanalysis. */
+  requiresVisualGrading?: boolean;
   /** Verbatim page-local scheme transcription, present only for scheme units. */
   schemeText?: string;
   questionText: string | null;

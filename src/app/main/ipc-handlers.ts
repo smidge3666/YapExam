@@ -29,8 +29,6 @@ import { SessionAnalysisService } from "./analysis/session-analysis.js";
 import { analysisEncodingFromArgs } from "./analysis/analysis-config.js";
 import { registerAnalysisIpc } from "./analysis/analysis-ipc.js";
 import { resolveRole } from "./analysis/role-resolution.js";
-import { createHandwritingModelCaller } from "./analysis/page-model-caller.js";
-import { createHandwritingRecognizer } from "./voice/handwriting.js";
 import { ChatGPTPlanService, type PlanAuthBoundary } from "./chatgpt-plan-service.js";
 import { PlanTransportFault } from "./chatgpt-plan-transport.js";
 import { loadPiCatalog, validatePlanModelOptions } from "./pi-catalog.js";
@@ -41,6 +39,7 @@ import { PiNativeFault } from "./pi-native-credentials.js";
 import { callNativeFormatter, NativeTransportFault } from "./pi-native-transport.js";
 import { PdfRenderCache } from "./pdf-render-cache.js";
 import { PracticeStore } from "./practice-store.js";
+import { practiceVisualEvidenceReady } from "@shared/practice.js";
 import { PracticeVoice } from "./practice-voice.js";
 import { VOICE_CONFIG } from "./voice/voice-config.js";
 import { createHash } from "node:crypto";
@@ -242,11 +241,6 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
         temperature: resolved.temperature,
       };
   };
-  const handwriting = createHandwritingRecognizer({ paths, resourcesDir,
-    resolveTarget: async subjectId => (await resolveVisionTarget(subjectId, true)).target,
-    call: createHandwritingModelCaller(id => providers.readKey(id), dispatchPlan).call,
-    timeoutMs: () => settings.pageTimeoutSeconds * 1000,
-  });
   const analysis = new SessionAnalysisService(paths, {
     acquireCapture: (owner, eligible) => acquire({ kind: "capture", owner, eligible }),
     acquireFormat: () => acquire({ kind: "format" }),
@@ -257,7 +251,6 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
       return resolveVoicePolicy(subject.settings, id => loadSchema(paths, resourcesDir, id));
     },
     format: formatter,
-    recognizeHandwriting: handwriting,
     notify: notifyVoice,
   }, {
     grader,
@@ -355,7 +348,8 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
   });
   handle("grading:retry", async request => {
     if (typeof request?.unitId !== "string" || !/^[1-9]\d*(?:\([a-z]\)(?:@[1-9]\d*\.[1-9]\d*)?)?$/.test(request.unitId)) throw new GradeFault(E.GRADE_STALE);
-    return gradingRequest(request).start(request.runId, request.unitId);
+    if (request.expectedAnswerRevision !== undefined && (!Number.isSafeInteger(request.expectedAnswerRevision) || request.expectedAnswerRevision < 1)) throw new GradeFault(E.GRADE_STALE);
+    return gradingRequest(request).start(request.runId, request.unitId, request.expectedAnswerRevision, true);
   });
   handle("grading:clear", async request => {
     if (typeof request?.unitId !== "string" || !/^[1-9]\d*(?:\([a-z]\))?(?:@[1-9]\d*\.[1-9]\d*)?$/.test(request.unitId)) throw new GradeFault(E.GRADE_STALE);
@@ -725,7 +719,8 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
       const { images: _images, ...summary } = card;
       return summary;
     }
-    if (card.gradingBlock || !card.liveSubjectId || !card.settings.schemaId || !card.schemaDigest || !card.schemaLanguage) throw new GradeFault(E.GRADE_UNCONFIRMED);
+    if (card.gradingBlock || !card.liveSubjectId || !card.settings.schemaId || !card.schemaDigest || !card.schemaLanguage ||
+        !practiceVisualEvidenceReady(card)) throw new GradeFault(E.GRADE_UNCONFIRMED);
     if (practiceGrades.size || practiceFormats.size || practiceVoice.busy) throw new GradeFault(E.GRADE_BUSY);
     const controller = new AbortController();
     const peer = practicePeer(window, frame);
@@ -734,7 +729,8 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
     const verifyCard = () => {
       const latest = store.get(card.id);
       if (controller.signal.aborted || !window || window.isDestroyed() || !frame || frame !== window.webContents.mainFrame || !services.trustedWindow(window, frame.url) ||
-        !latest || latest.assessmentRevision !== card.assessmentRevision || latest.revision !== card.revision || latest.liveSubjectId !== card.liveSubjectId || latest.gradingBlock || latest.draft !== card.draft)
+        !latest || latest.assessmentRevision !== card.assessmentRevision || latest.revision !== card.revision || latest.liveSubjectId !== card.liveSubjectId || latest.gradingBlock || latest.draft !== card.draft || latest.digest !== card.digest ||
+        JSON.stringify(latest.assets.map(a => a.checksum)) !== JSON.stringify(card.assets.map(a => a.checksum)))
         throw new GradeFault(E.GRADE_INTERRUPTED);
     };
     const verify = async () => {
@@ -748,6 +744,7 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
       const voicePolicy = await verify();
       const schemaId = card.settings.schemaId;
       const loaded = { schema: voicePolicy.schema!, schemaDigest: card.schemaDigest };
+      if ((loaded.schema.visionGrading === true) !== card.schemaVisionGrading) throw new GradeFault(E.GRADE_SCHEMA);
       const maximum = card.unit.marks?.status === "resolved" ? card.unit.marks.maximum : null;
       if (maximum === null || !Number.isFinite(maximum) || maximum <= 0) throw new GradeFault(E.GRADE_UNCONFIRMED);
       const answer: StoredAnswer = { runId: card.unit.runId, unitId: card.unit.unitId, revision: 1,
@@ -755,16 +752,22 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
         formatId: null, language: { status: "unassessed", basis: "typed_only", policyDigest: voicePolicy.digest,
           language: card.schemaLanguage, totalWords: request.answer.trim().split(/\s+/u).length, taggedWords: 0, foreignWords: 0, proceeded: false },
         answered: true, committedAt: Date.now() };
-      const diagrams = card.images.map(image => {
+      const visual = card.unit.requiresVisualGrading || card.schemaVisionGrading;
+      const diagrams = (visual ? card.images.filter(image => image.evidenceKind !== undefined) : []).map(image => {
         if (!image.figureId) throw new GradeFault(E.GRADE_IMAGE);
-        return { pageKey: image.pageKey, figureId: image.figureId, bytes: image.bytes, mimeType: image.mimeType, box: [0,0,1,1] as [number,number,number,number] };
+        return { pageKey: image.pageKey, figureId: image.figureId, bytes: image.bytes, mimeType: image.mimeType, box: image.box, evidenceKind: image.evidenceKind };
       });
+      if (visual && (!diagrams.some(d => d.evidenceKind === "question") || !diagrams.some(d => d.evidenceKind === "scheme"))) throw new GradeFault(E.GRADE_IMAGE);
       const input = { subjectId: card.liveSubjectId, schemaId, unit: card.unit, answer };
-      const plan = await grader.prepare(input, diagrams, card.digest, loaded);
+      const sourceDigest = createHash("sha256").update(JSON.stringify({
+        cardDigest:card.digest, source:card.source, manualRevision:card.unit.manualScheme?.revision,
+        assets:card.images.map(({pageKey,figureId,box,evidenceKind,checksum}) => ({pageKey,figureId,box,evidenceKind,checksum})),
+      })).digest("hex");
+      const plan = await grader.prepare(input, diagrams, sourceDigest, loaded);
       const policy = createHash("sha256").update(JSON.stringify({ schemaId, schemaDigest: loaded.schemaDigest, language: card.schemaLanguage })).digest("hex");
       const verifyPlan = async () => {
         const current = await verify();
-        if ((await grader.prepare(input, diagrams, card.digest, { schema: current.schema!, schemaDigest: card.schemaDigest! })).digest !== plan.digest)
+        if ((await grader.prepare(input, diagrams, sourceDigest, { schema: current.schema!, schemaDigest: card.schemaDigest! })).digest !== plan.digest)
           throw new GradeFault(E.GRADE_STALE);
         await verify();
       };

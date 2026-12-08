@@ -1,89 +1,102 @@
-import { describe, expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
+import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
+import { describe, expect, it } from "vitest";
 import { E } from "@shared/errors.js";
 import { IDS, voiceFixture } from "../test-support/voice-fixture.js";
-import { createVoiceIpc } from "./voice-ipc.js";
-import { parseHandwritingReading, validateInk } from "./handwriting.js";
-import { createHandwritingModelCaller, type PageModelTarget } from "../analysis/page-model-caller.js";
+import { AnswerDoc, answerKey } from "./answer-docs.js";
+import { createVoiceIpc, VOICE_INVOKES } from "./voice-ipc.js";
+import { decodeHandwritingImage, hasAnswerContent, validateInk } from "./handwriting.js";
 
-const ink = () => Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10, 1).buffer;
-describe("handwriting recognition and commit", () => {
-  it("checks PNG signature/size and parses only bounded literal reading objects", () => {
+// Two ordinary lossless RGB PNGs generated locally from distinct single pixels.
+const INK = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC";
+const OTHER = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgZGIGAAAOAAfXb+R4AAAAAElFTkSuQmCC";
+const ink = (base64 = INK) => Uint8Array.from(Buffer.from(base64, "base64")).buffer;
+const image = (base64 = INK) => ({ pngBase64: base64, sha256: createHash("sha256").update(Buffer.from(base64, "base64")).digest("hex") });
+
+describe("direct handwriting image submission", () => {
+  it("checks actual PNG integrity, extent and the exact stored hash", () => {
     expect(() => validateInk(ink())).not.toThrow();
     expect(() => validateInk(new ArrayBuffer(9))).toThrow();
     expect(() => validateInk(new ArrayBuffer(4 * 1024 * 1024 + 1))).toThrow();
-    expect(parseHandwritingReading('{"text":"10⁻¹ mol","unreadableReason":"sign unclear"}')).toEqual({ text: "10⁻¹ mol", unreadableReason: "sign unclear" });
-    expect(parseHandwritingReading('{"text":"","isVisualOnly":true}')).toEqual({ text: "", isVisualOnly: true });
-    expect(() => parseHandwritingReading('{"text":"answer","question":"extra"}')).toThrow();
-    expect(() => parseHandwritingReading('{"text":1}')).toThrow();
+    expect(() => validateInk(ink().slice(0, -1))).toThrow();
+    // Valid chunk CRCs do not excuse an excessive edge, bad scanline filter, or truncated decoded pixels.
+    expect(() => validateInk(ink("iVBORw0KGgoAAAANSUhEUgAACAEAAAABCAIAAAAqtLKbAAAAHElEQVR4nO3BAQ0AAADCoPdPbQ8HFAAAAAAA8GgYBAABAnBbPQAAAABJRU5ErkJggg=="))).toThrow();
+    expect(() => validateInk(ink("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNlYGAAAAAYAAY32LKtAAAAAElFTkSuQmCC"))).toThrow();
+    expect(() => validateInk(ink("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg=="))).toThrow();
+    const corrupted = new Uint8Array(ink());
+    corrupted[45] = corrupted[45]! ^ 1;
+    expect(() => validateInk(corrupted.buffer)).toThrow();
+    expect(decodeHandwritingImage(image())).toEqual(Buffer.from(INK, "base64"));
+    expect(() => decodeHandwritingImage({ ...image(), sha256: image(OTHER).sha256 })).toThrow();
+    expect(() => decodeHandwritingImage({ ...image(), pngBase64: INK + " " })).toThrow();
   });
-  it("sends only the unchanged ink and prompt through Vision plan transport", async () => {
-    const dispatch = vi.fn(async () => ({ text: '{"text":"10⁻¹ mol"}', usage: null }));
-    const caller = createHandwritingModelCaller(async () => null, dispatch);
-    const target = { kind: "chatgpt-plan", providerId: "fixture", modelId: "fixture", inputModalities: ["image", "text"],
-      contextLength: null, thinking: "off", temperature: null, maxOutputTokens: null, planOptions: {} } as PageModelTarget;
-    const png = new Uint8Array(ink());
-    await caller.call(target, { handwritingPng: png, promptText: "literal reading", signal: new AbortController().signal, timeoutMs: 1000, slowWarnMs: 1000 });
-    expect(dispatch).toHaveBeenCalledTimes(1);
-    expect(dispatch).toHaveBeenCalledWith("fixture", expect.objectContaining({
-      instructions: "literal reading", content: [{ type: "image", mimeType: "image/png", data: Buffer.from(png).toString("base64") }]
-    }));
-  });
-  it("keeps recognition stateless and drops cancelled replies; only the owning frame cancels", async () => {
-    let signal: AbortSignal | undefined;
-    let reply!: (value: { text: string }) => void;
-    const recognizeHandwriting = vi.fn(async (_subject: string, _png: ArrayBuffer, s: AbortSignal) => {
-      signal = s;
-      return new Promise<{ text: string }>(resolve => { reply = resolve; });
-    });
-    const f = await voiceFixture({ host: { recognizeHandwriting } });
-    await f.seed();
-    const invoke = createVoiceIpc((subjectId, sessionId) => f.service.voice(subjectId, sessionId), f.notify);
-    const peer = f.peer(), other = f.peer();
-    try {
-      const req = { ...IDS, requestId: "read", pngBytes: ink() };
-      expect(await invoke("handwriting:recognize", null, req)).toMatchObject({ ok: false });
-      expect(await invoke("handwriting:recognize", peer, { ...req, runId: "wrong" })).toMatchObject({ ok: false });
-      expect(await invoke("handwriting:recognize", peer, { ...req, pngBytes: new ArrayBuffer(9) })).toMatchObject({ ok: false });
-      expect(recognizeHandwriting).not.toHaveBeenCalled();
-      const pending = invoke("handwriting:recognize", peer, req);
-      await vi.waitFor(() => expect(recognizeHandwriting).toHaveBeenCalledTimes(1));
-      const cancel = { ...IDS, requestId: "read" };
-      await invoke("handwriting:cancel", other, cancel);
-      expect(signal?.aborted).toBe(false);
-      expect(await invoke("handwriting:recognize", peer, req)).toMatchObject({ ok: false, error: { code: E.ANSWER_BUSY } });
-      await invoke("handwriting:cancel", peer, cancel);
-      expect(signal?.aborted).toBe(true);
-      reply({ text: "late private reading" });
-      expect(await pending).toMatchObject({ ok: false });
-      expect(await invoke("answer:get", peer, IDS)).toEqual({ ok: true, value: { answer: null } });
-      const next = invoke("handwriting:recognize", peer, { ...req, requestId: "next" });
-      await vi.waitFor(() => expect(recognizeHandwriting).toHaveBeenCalledTimes(2));
-      reply({ text: "10⁻¹ mol" });
-      expect(await next).toEqual({ ok: true, value: { text: "10⁻¹ mol" } });
-      expect(await invoke("answer:get", peer, IDS)).toEqual({ ok: true, value: { answer: null } });
-    } finally { await f.service.closeAll(); }
-  });
-  it("shares idempotent revision commits, preserves a typed draft and reloads only final handwriting text", async () => {
+
+  it("only admits direct image saves from a live peer with the exact revision payload", async () => {
     const f = await voiceFixture();
     await f.seed();
+    const invoke = createVoiceIpc((subjectId, sessionId) => f.service.voice(subjectId, sessionId), f.notify);
+    const peer = f.peer(), req = { ...IDS, submissionId: "ink-save", expectedRevision: 0, pngBytes: ink() };
+    try {
+      expect(VOICE_INVOKES).not.toContain("handwriting:recognize");
+      expect(VOICE_INVOKES).not.toContain("handwriting:cancel");
+      expect(await invoke("handwriting:save", null, req)).toMatchObject({ ok: false });
+      expect(await invoke("handwriting:save", peer, { ...req, runId: "wrong" })).toMatchObject({ ok: false });
+      expect(await invoke("handwriting:save", peer, { ...req, pngBytes: new ArrayBuffer(9) })).toMatchObject({ ok: false });
+      expect(await invoke("handwriting:save", peer, { ...req, text: "obsolete OCR payload" })).toMatchObject({ ok: false });
+      expect(await invoke("answer:get", peer, IDS)).toEqual({ ok: true, value: { answer: null } });
+      expect(await invoke("handwriting:save", peer, req)).toMatchObject({ ok: true, value: { revision: 1 } });
+      expect(await invoke("answer:get", peer, IDS)).toMatchObject({ ok: true, value: { answer: { finalText: "", handwritingImage: image() } } });
+      expect(f.formatter).not.toHaveBeenCalled();
+      expect(f.sockets).toHaveLength(0);
+    } finally { await f.service.closeAll(); }
+  });
+
+  it("preserves the exact image across idempotent commits, restart and replacement revisions", async () => {
+    const f = await voiceFixture();
+    const { harness } = await f.seed();
     const peer = f.peer(), s = f.service.voice(IDS.subjectId, IDS.sessionId);
     try {
       const draft = await s.review(peer, { ...IDS, draftId: null, text: "typed draft" });
-      const req = { ...IDS, expectedRevision: 0, submissionId: "ink-submit", text: "10⁻¹ mol" };
+      const req = { ...IDS, expectedRevision: 0, submissionId: "ink-submit", pngBytes: ink() };
       expect(await s.saveHandwriting(peer, req)).toMatchObject({ revision: 1 });
       expect(await s.saveHandwriting(peer, req)).toMatchObject({ revision: 1 });
-      await expect(s.saveHandwriting(peer, { ...req, text: "wrong" })).rejects.toMatchObject({ code: E.ANSWER_CONFLICT });
+      await expect(s.saveHandwriting(peer, { ...req, pngBytes: ink(OTHER) })).rejects.toMatchObject({ code: E.ANSWER_CONFLICT });
       await expect(s.saveHandwriting(peer, { ...req, submissionId: "stale" })).rejects.toMatchObject({ code: E.ANSWER_CONFLICT });
-      expect(await s.get(peer, IDS)).toMatchObject({ answer: { finalText: req.text, inputBasis: "handwriting", rawTranscript: "", segments: [], normalizedText: null } });
+      const saved = (await s.get(peer, IDS)).answer!;
+      expect(saved).toMatchObject({ finalText: "", handwritingImage: image(), inputBasis: "handwriting", rawTranscript: "", segments: [], normalizedText: null });
+      expect(hasAnswerContent(saved)).toBe(true);
+      expect(hasAnswerContent({ ...saved, handwritingImage: undefined })).toBe(false);
+      expect(hasAnswerContent({ ...saved, handwritingImage: image(OTHER), finalText: "mixed evidence" })).toBe(false);
+      expect(hasAnswerContent({ ...saved, handwritingImage: undefined, finalText: "legacy handwriting reading" })).toBe(false);
+      expect(hasAnswerContent({ ...saved, handwritingImage: undefined, inputBasis: undefined, finalText: "typed answer" })).toBe(true);
+      const run = { subjectId: IDS.subjectId, sessionId: IDS.sessionId, runId: IDS.runId };
+      expect(await s.list(peer, run)).toEqual([{ unitId: IDS.unitId, revision: 1 }]);
       expect((await s.review(peer, { ...IDS, draftId: draft.draftId, text: "typed draft" })).draftId).toBe(draft.draftId);
+      // A corrupted image cannot make an empty revision eligible.
+      await harness.commit(async tx => {
+        const cell = await tx.doc(AnswerDoc, answerKey(IDS), IDS);
+        cell.current!.handwritingImage!.sha256 = "0".repeat(64);
+      }, ctx);
+      expect(await s.list(peer, run)).toEqual([]);
+      await harness.commit(async tx => {
+        const cell = await tx.doc(AnswerDoc, answerKey(IDS), IDS);
+        cell.current!.handwritingImage = image();
+      }, ctx);
       await f.service.close(IDS.subjectId, IDS.sessionId);
       const reopened = f.build();
       try {
         await reopened.ensureOpenForRead(IDS.subjectId, IDS.sessionId);
-        const after = reopened.voice(IDS.subjectId, IDS.sessionId);
-        expect(await after.get(f.peer(), IDS)).toMatchObject({ answer: { finalText: req.text, inputBasis: "handwriting", revision: 1 } });
-        expect(await after.saveHandwriting(f.peer(), req)).toMatchObject({ revision: 1 });
-        expect(await after.saveHandwriting(f.peer(), { ...req, submissionId: "correction", expectedRevision: 1, text: "10⁻² mol" })).toMatchObject({ revision: 2 });
+        const after = reopened.voice(IDS.subjectId, IDS.sessionId), otherPeer = f.peer();
+        expect(await after.get(otherPeer, IDS)).toMatchObject({ answer: { finalText: "", handwritingImage: image(), revision: 1 } });
+        expect(await after.saveHandwriting(otherPeer, req)).toMatchObject({ revision: 1 });
+        expect(await after.saveHandwriting(otherPeer, { ...req, submissionId: "replacement", expectedRevision: 1, pngBytes: ink(OTHER) })).toMatchObject({ revision: 2 });
+        expect(await after.get(otherPeer, IDS)).toMatchObject({ answer: { finalText: "", handwritingImage: image(OTHER), revision: 2 } });
+        const review = await after.review(otherPeer, { ...IDS, draftId: null, text: "typed replacement" });
+        expect(await after.send(otherPeer, { ...IDS, ...review, submissionId: "typed", expectedRevision: 2, finalText: "typed replacement", proceedWrong: false })).toMatchObject({ revision: 3 });
+        const typed = (await after.get(otherPeer, IDS)).answer!;
+        expect(typed.handwritingImage).toBeUndefined();
+        expect(typed.inputBasis).toBeUndefined();
+        expect(typed.finalText).toBe("typed replacement");
         expect(f.formatter).not.toHaveBeenCalled();
       } finally { await reopened.closeAll(); }
     } finally { await f.service.closeAll(); }

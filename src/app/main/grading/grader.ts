@@ -5,13 +5,13 @@ import type { StoredAnswer } from "@shared/voice.js";
 import type { Box, MarkItem, GradeEvidence, GradingRoute } from "@shared/analysis.js";
 import { E, type GradeCode } from "@shared/errors.js";
 import { ANALYSIS_CONFIG } from "../analysis/analysis-config.js";
-import { inlineFigureIds } from "../analysis/figure-links.js";
 import { dependencySatisfied } from "../analysis/scheme-rules.js";
 import { loadRolePrompt } from "../analysis/role-prompt.js";
 import { examSchemaContext } from "../analysis/schema-context.js";
 import { loadSchema, type ParsedSchema } from "../analysis/schema-parser.js";
 import { createRoleChatCaller, RoleChatFault, type RoleChatDeps, type FormatterLog } from "../voice/formatter-caller.js";
 import { log } from "../logger.js";
+import { decodeHandwritingImage, validateInk } from "../voice/handwriting.js";
 
 export type { GradeCode } from "@shared/errors.js";
 /** Host-defined structural checks only. Never include a response value, ID or quotation. */
@@ -51,9 +51,25 @@ function boundedText(x: unknown, max: number, reason: GradeResponseCheck): strin
   responseCheck(typeof x === "string" && x.trim() && x.length <= max, reason);
   return x;
 }
-export type LinkedDiagram = { figureId: string; pageKey: string; bytes: Uint8Array; mimeType: "image/png" | "image/jpeg" };
+export type SourceEvidenceKind = "question" | "scheme";
+// Reuse the existing ordered bitmap transport, with an explicit evidence role.
+export type LinkedDiagram = { figureId: string; pageKey: string; bytes: Uint8Array; mimeType: "image/png" | "image/jpeg"; evidenceKind?: SourceEvidenceKind };
 export type GradeInput = { subjectId: string; unit: GradableUnit; answer: StoredAnswer; schemaId: string; diagrams?: readonly LinkedDiagram[] };
-type Prepared = { unit: GradableUnit; text: string; schemeText: string; maximum: number; schemaBody: string };
+type Prepared = { unit: GradableUnit; text: string; schemeText: string; maximum: number; schemaBody: string; handwriting: Buffer | null };
+
+function answerImage(answer: StoredAnswer): Buffer | null {
+  if (answer.inputBasis !== "handwriting" && answer.handwritingImage === undefined) return null;
+  check(answer.inputBasis === "handwriting" && answer.finalText === "", E.GRADE_IMAGE);
+  try { return decodeHandwritingImage(answer.handwritingImage); }
+  catch { throw new GradeFault(E.GRADE_IMAGE); }
+}
+
+/** Old analysis is not silently interpreted as text-only evidence. */
+export function visualGradeRequired(unit: GradableUnit, answer: StoredAnswer, schema: ParsedSchema): boolean {
+  if (typeof unit.requiresVisualGrading !== "boolean") throw new GradeFault(E.GRADE_REVIEW, undefined,
+    "Visual evidence has not been classified for this question. Reanalyse the paper.");
+  return schema.visionGrading === true || unit.requiresVisualGrading || answer.inputBasis === "handwriting" || answer.handwritingImage !== undefined;
+}
 
 export function assertGradeReview(unit: GradableUnit): void {
   check(!unit.driftFlags.includes("identity_collision"), E.GRADE_IDENTITY);
@@ -61,7 +77,9 @@ export function assertGradeReview(unit: GradableUnit): void {
 }
 export function prepareGrade(unit: GradableUnit, answer: StoredAnswer, schema: ParsedSchema): Prepared {
   check(answer.answered && answer.runId === unit.runId && answer.unitId === unit.unitId &&
-    Number.isSafeInteger(answer.revision) && answer.revision > 0 && answer.finalText.trim(), E.GRADE_STALE);
+    Number.isSafeInteger(answer.revision) && answer.revision > 0, E.GRADE_STALE);
+  const handwriting = answerImage(answer);
+  check(handwriting || answer.finalText.trim(), E.GRADE_STALE);
   assertGradeReview(unit);
   const scheme = unit.rubric;
   check(unit.questionText.trim() && scheme?.contractVersion === 3 && scheme.schemeText.trim() &&
@@ -69,7 +87,7 @@ export function prepareGrade(unit: GradableUnit, answer: StoredAnswer, schema: P
   const marks = unit.marks;
   check(marks?.status === "resolved" && typeof marks.maximum === "number" &&
     Number.isSafeInteger(marks.maximum) && marks.maximum >= 0 && marks.maximum <= 1000, E.GRADE_MAXIMUM);
-  return { unit, text: answer.finalText, schemeText: scheme.schemeText, maximum: marks.maximum, schemaBody: schema.body };
+  return { unit, text: answer.finalText, schemeText: scheme.schemeText, maximum: marks.maximum, schemaBody: schema.body, handwriting };
 }
 
 export function validateGrade(prepared: Prepared, value: unknown): GradeEvidence {
@@ -116,27 +134,28 @@ export function validateGrade(prepared: Prepared, value: unknown): GradeEvidence
     maximumSource: marks.source, childSubtotals };
 }
 
-function diagramContent(unit: GradableUnit, diagrams: readonly LinkedDiagram[]): ImageContent[] {
-  // invoke checks the ordered (pageKey, figureId) pairs against the prepared links.
+function sourceContent(diagrams: readonly LinkedDiagram[]): ImageContent[] {
   check(diagrams.length <= C.maxImages, E.GRADE_IMAGE);
   const seen = new Set<string>();
   return diagrams.map(d => {
-    const key = JSON.stringify([d.pageKey, d.figureId]);
-    check((unit.fragments.some(f => f.pageKey === d.pageKey) || unit.stimulusSources?.some(s => s.pageKey === d.pageKey)) &&
+    const key = JSON.stringify([d.evidenceKind, d.pageKey, d.figureId]);
+    check((d.evidenceKind === "question" && d.pageKey.startsWith("q:") || d.evidenceKind === "scheme" && d.pageKey.startsWith("s:")) &&
       !seen.has(key) && d.bytes instanceof Uint8Array && d.bytes.byteLength > 0 &&
       d.bytes.byteLength <= ANALYSIS_CONFIG.imageBytesCap &&
-      (d.mimeType === "image/png" || d.mimeType === "image/jpeg"), E.GRADE_IMAGE);
+      d.mimeType === "image/png", E.GRADE_IMAGE);
     const b = Buffer.from(d.bytes);
-    check(d.mimeType === "image/png" ? b.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10])) :
-      b[0] === 255 && b[1] === 216 && b.at(-2) === 255 && b.at(-1) === 217, E.GRADE_IMAGE);
+    try { validateInk(Uint8Array.from(b).buffer); } catch { throw new GradeFault(E.GRADE_IMAGE); }
     seen.add(key);
     return { type: "image", data: b.toString("base64"), mimeType: d.mimeType };
   });
 }
 
-export type DiagramLink = { figureId: string; pageKey: string; box?: Box };
+export type DiagramLink = { figureId: string; pageKey: string; box?: Box; evidenceKind?: SourceEvidenceKind };
+const validBox = (box: Box | undefined): box is Box => !!box && box.length === 4 && box.every(x => Number.isFinite(x) && x >= 0 && x <= 1) && box[2] > 0 && box[3] > 0 && box[0] + box[2] <= 1 && box[1] + box[3] <= 1;
+
 export function createGrader(deps: RoleChatDeps) {
-  const call = createRoleChatCaller(deps, "grader");
+  const textCall = createRoleChatCaller(deps, "grader");
+  const visualCall = createRoleChatCaller(deps, "vision");
   const load = async (schemaId: string) => {
     try {
       const schema = await loadSchema(deps.paths, deps.resourcesDir, schemaId);
@@ -151,27 +170,39 @@ export function createGrader(deps: RoleChatDeps) {
     check(schema.schemaId === input.schemaId && schema.digest === schemaDigest, E.GRADE_SCHEMA);
     const prompt = await loadRolePrompt(deps.paths, deps.resourcesDir, "grader").catch(() => { throw new GradeFault(E.GRADE_PROMPT); });
     check(prompt.text.trim() && Buffer.byteLength(prompt.text) <= C.maxJsonBytes, E.GRADE_PROMPT);
-    check(links.length <= C.maxImages, E.GRADE_IMAGE);
     const prepared = prepareGrade(input.unit, input.answer, schema);
-    const diagramRefs = links.map(d => ({ pageKey: d.pageKey, figureId: d.figureId, box: d.box ?? null }));
+    const visual = visualGradeRequired(input.unit, input.answer, schema);
+    check(links.length + (prepared.handwriting ? 1 : 0) <= C.maxImages, E.GRADE_IMAGE);
+    if (visual) {
+      check(links.some(l => l.evidenceKind === "question") && links.some(l => l.evidenceKind === "scheme") &&
+        links.every(l => (l.evidenceKind === "question" && l.pageKey.startsWith("q:") ||
+          l.evidenceKind === "scheme" && l.pageKey.startsWith("s:")) && validBox(l.box)), E.GRADE_IMAGE);
+    } else check(links.length === 0, E.GRADE_IMAGE);
+    const diagramRefs = links.map(d => ({ pageKey: d.pageKey, figureId: d.figureId, box: d.box ?? null, evidenceKind: d.evidenceKind }));
     const body = JSON.stringify({ contractVersion: 3, unitId: input.unit.unitId,
-      questionText: input.unit.questionText, studentAnswer: prepared.text,
+      questionText: input.unit.questionText, studentAnswer: prepared.handwriting ? null : prepared.text,
+      answerKind: prepared.handwriting ? "image" : "text",
       schemeText: prepared.schemeText, effectiveMaxMarks: prepared.maximum,
       childAllocations: input.unit.marks!.children });
     check(Buffer.byteLength(body) <= C.maxJsonBytes, E.GRADE_RUBRIC);
     const digest = createHash("sha256").update(JSON.stringify({ contractVersion: 3, body,
       schemaContext: examSchemaContext(prepared.schemaBody), marks: input.unit.marks,
-      diagramRefs, schemaId: input.schemaId, schemaDigest, prompt: prompt.promptHash, sourceDigest })).digest("hex");
+      diagramRefs, visual, answerImageSha256: prepared.handwriting ? createHash("sha256").update(prepared.handwriting).digest("hex") : null,
+      schemaId: input.schemaId, schemaDigest, prompt: prompt.promptHash, sourceDigest })).digest("hex");
     return { digest, invoke: async (diagrams: readonly LinkedDiagram[], signal: AbortSignal,
       report: (phase: "start" | "response", metadata: FormatterLog) => void,
       beforeDispatch?: (metadata: FormatterLog) => Promise<void>) => {
       check(!signal.aborted, E.GRADE_INTERRUPTED);
       check(diagrams.length === diagramRefs.length && diagramRefs.every((ref, i) =>
-        diagrams[i]?.pageKey === ref.pageKey && diagrams[i]?.figureId === ref.figureId), E.GRADE_IMAGE);
-      const images = diagramContent(input.unit, diagrams);
-      const request = body + (diagramRefs.length ? "\nLinked diagrams in attachment order: " + JSON.stringify(diagramRefs) : "") + "\n" + examSchemaContext(prepared.schemaBody);
+        diagrams[i]?.pageKey === ref.pageKey && diagrams[i]?.figureId === ref.figureId && diagrams[i]?.evidenceKind === ref.evidenceKind), E.GRADE_IMAGE);
+      const images = sourceContent(diagrams);
+      const request = body + (diagramRefs.length ? "\nClean source evidence in attachment order: " + JSON.stringify(diagramRefs) : "") + "\n" + examSchemaContext(prepared.schemaBody);
       check(Buffer.byteLength(request) <= C.maxJsonBytes, E.GRADE_RUBRIC);
-      const content: string | (TextContent | ImageContent)[] = images.length ? [{ type: "text", text: request }, ...images] : request;
+      const content: string | (TextContent | ImageContent)[] = visual ? [{ type: "text", text: request },
+        ...(prepared.handwriting ? [{ type: "text" as const, text: "Submitted student answer (composited paper and ink):" },
+          { type: "image" as const, mimeType: "image/png", data: prepared.handwriting.toString("base64") }] : []),
+        ...images.flatMap((image, i): (TextContent | ImageContent)[] => [{ type: "text", text: `Clean ${diagramRefs[i]!.evidenceKind} source, ${diagramRefs[i]!.pageKey}, region ${i + 1}:` }, image])] : request;
+      const call = visual ? visualCall : textCall;
       let raw: string;
       let route: GradingRoute = { providerId: null, model: null, thinking: null };
       try { raw = await call(input.subjectId, content, signal, (phase, meta) => {
@@ -202,11 +233,10 @@ export function createGrader(deps: RoleChatDeps) {
     check(!signal.aborted, E.GRADE_INTERRUPTED);
     assertGradeReview(input.unit);
     const diagrams = input.diagrams ?? [];
-    // This standalone entry point has no committed page evidence for a shared-only
-    // link. Only the durable prepare path can authorize one, via linksFor().
-    const inline = inlineFigureIds(input.unit.questionText);
-    check(inline && inline.length === diagrams.length && inline.every((id, i) => id === diagrams[i]?.figureId), E.GRADE_IMAGE);
-    const plan = await prepare(input, diagrams, createHash("sha256").update(JSON.stringify(diagrams.map(d => createHash("sha256").update(d.bytes).digest("hex")))).digest("hex"));
+    // Standalone callers supply the same explicit, ordered source evidence as the
+    // durable paper/Practice paths. Full-image rectangle denotes a supplied crop.
+    const links = diagrams.map(d => ({ ...d, box: [0, 0, 1, 1] as Box }));
+    const plan = await prepare(input, links, createHash("sha256").update(JSON.stringify(diagrams.map(d => createHash("sha256").update(d.bytes).digest("hex")))).digest("hex"));
     return plan.invoke(diagrams, signal, report);
   }, { load, prepare });
 }

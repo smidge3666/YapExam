@@ -24,9 +24,9 @@ function snapshot(): PracticeSnapshot {
     questionMaximum: 2, schemeMaximum: 2, childrenMaximum: null, children: [], shared: false };
   const { children: _children, shared: _shared, ...resolution } = marks;
   return {
-    practiceSubjectKey: subjectId, liveSubjectId: subjectId, subjectLabel: "Biology", settings, schemaDigest: "a".repeat(64), schemaLanguage: "en",
+    practiceSubjectKey: subjectId, liveSubjectId: subjectId, subjectLabel: "Biology", settings, schemaDigest: "a".repeat(64), schemaLanguage: "en", schemaVisionGrading:false,
     source: { ...request, questionSha256: "e".repeat(64), schemeSha256: "f".repeat(64), sessionLabel: "Paper", locator: "A/3(c)/q:02/1" },
-    unit: { ...emptyUnit(unitId), runId, questionText: "Explain.", questionMarks: 2, marks, rubric: { contractVersion: 3, unitId, schemeText: "**Evidence** [2]", completeness: "complete", fragments: [], marks: resolution } },
+    unit: { ...emptyUnit(unitId), runId, questionText: "Explain.", questionMarks: 2, marks, requiresVisualGrading:false, rubric: { contractVersion: 3, unitId, schemeText: "**Evidence** [2]", completeness: "complete", fragments: [], marks: resolution } },
     stimuli: [{ pageKey: "q:01", text: "Shared stem" }],
     assets: [{ id: "asset-1", pageKey: "q:01", figureId: "fig1", box: [0.1,0.2,0.3,0.4],
       mimeType: "image/png", bytes: png, checksum: sha(png), visualDigest: sha(png) }],
@@ -53,6 +53,22 @@ describe("PracticeStore", () => {
   function review(id: string, revision: number, attemptId: string, kind: "known" | "again" = "known") {
     return store.review({ id, revision, attemptId, kind, answer: "answer" });
   }
+  it("requires a complete ordered visual source pair and preserves exact asset checksums across reopen",()=>{
+    const s = snapshot();
+    s.unit.requiresVisualGrading = true;
+    s.unit.schemeRegions = [{pageNumber:2,box:[.1,.2,.3,.4]}];
+    const base = s.assets[0]!;
+    s.assets = [{...base,id:"question",figureId:"source-question",evidenceKind:"question"}];
+    expect(()=>store.save(s,request)).toThrow();
+    s.assets.push({...base,id:"scheme",pageKey:"s:03",figureId:"source-scheme",evidenceKind:"scheme"});
+    expect(()=>store.save(s,request)).toThrow();
+    s.assets[1]!.pageKey = "s:02";
+    const saved = store.save(s,request).card;
+    store.close();
+    store = new PracticeStore(paths);
+    expect(store.detail(saved.id)!.images.map(a=>[a.evidenceKind,a.checksum])).toEqual([["question",sha(png)],["scheme",sha(png)]]);
+    expect(()=>store.beginGrade(saved.id,saved.assessmentRevision,"visual-grade")).not.toThrow();
+  });
   it("copies image blobs atomically, survives reopening, and deduplicates across sessions/runs", () => {
     const card = save();
     const next = snapshot();

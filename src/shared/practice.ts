@@ -4,15 +4,30 @@ import type { SubjectSettings } from './types.js';
 import type { AnswerAddress } from './voice.js';
 
 export type PracticeStatus = 'unpractised' | 'correct' | 'needs-practice';
-export type PracticeAsset = { id: string; pageKey: string; figureId: string | null; box: Box; mimeType: 'image/png' | 'image/jpeg'; bytes: Uint8Array; checksum: string; visualDigest: string };
+export type PracticeAsset = { id: string; pageKey: string; figureId: string | null; box: Box; evidenceKind?: 'question' | 'scheme'; mimeType: 'image/png' | 'image/jpeg'; bytes: Uint8Array; checksum: string; visualDigest: string };
 export type PracticeRegion = { pageKey: string; box: Box };
 export type PracticeSnapshot = {
   practiceSubjectKey: string; liveSubjectId: string | null; subjectLabel: string; settings: SubjectSettings; schemaDigest: string | null; schemaLanguage: string | null;
+  schemaVisionGrading?: boolean;
   source: AnswerAddress & { questionSha256: string; schemeSha256: string | null; sessionLabel: string; locator: string };
   unit: GradableUnit; stimuli: { pageKey: string; text: string }[]; assets: PracticeAsset[];
   capture: 'automatic' | 'reviewed'; gradingBlock: string | null;
   originalGrade: { score: number; max: number } | null; digest: string;
 };
+export function practiceVisualEvidenceReady(card: {
+  unit: GradableUnit; schemaVisionGrading?: boolean;
+  assets: readonly Pick<PracticeAsset, "evidenceKind" | "pageKey" | "box">[];
+}): boolean {
+  if (typeof card.unit.requiresVisualGrading !== "boolean" || typeof card.schemaVisionGrading !== "boolean") return false;
+  if (!card.unit.requiresVisualGrading && !card.schemaVisionGrading) return true;
+  const regions = card.unit.schemeRegions;
+  const schemes = card.assets.filter(a => a.evidenceKind === "scheme");
+  return Array.isArray(regions) && regions.length > 0 && card.assets.some(a => a.evidenceKind === "question") &&
+    schemes.length === regions.length && regions.every((r,i) =>
+      !!r && Number.isSafeInteger(r.pageNumber) && r.pageNumber > 0 &&
+      schemes[i]?.pageKey === `s:${String(r.pageNumber).padStart(2,"0")}` &&
+      JSON.stringify(schemes[i]?.box) === JSON.stringify(r.box));
+}
 export type PracticeAssessment = { attemptId: string; revision: number; answer: string; at: number; kind: 'known' | 'again' | 'grade'; grade: StoredGrade | null };
 export type PracticeCard = Omit<PracticeSnapshot, 'assets'> & {
   id: string; revision: number; assessmentRevision: number; createdAt: number; updatedAt: number;
