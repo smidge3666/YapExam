@@ -48,6 +48,8 @@ export interface ViewerOverlayInput {
   readonly onSelect?: (unitId: string) => void;
   readonly onDrawSelect?: (unitId: string) => boolean;
   readonly selectedUnitId?: string | null;
+  readonly onQuestionRepair?: (unitId: string) => void;
+  readonly onQuestionRestore?: (unitId: string) => void;
   readonly onSchemeRepair?: (unitId: string) => void;
   readonly onRemoveQuestion?: (unitId: string) => void;
   readonly practiceBookmark?: { unitId: string; saved: boolean; disabled: boolean; label: string; onClick: () => void };
@@ -83,6 +85,8 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   const controllerRef = useRef<PdfViewerController | null>(null);
   const onSelectRef = useRef<ViewerOverlayInput["onSelect"]>(undefined);
   const onDrawSelectRef = useRef<ViewerOverlayInput["onDrawSelect"]>(undefined);
+  const onQuestionRepairRef = useRef<ViewerOverlayInput["onQuestionRepair"]>(undefined);
+  const onQuestionRestoreRef = useRef<ViewerOverlayInput["onQuestionRestore"]>(undefined);
   const onSchemeRepairRef = useRef<ViewerOverlayInput["onSchemeRepair"]>(undefined);
   const onRemoveQuestionRef = useRef<ViewerOverlayInput["onRemoveQuestion"]>(undefined);
   const practiceBookmarkRef = useRef<ViewerOverlayInput["practiceBookmark"]>(undefined);
@@ -130,6 +134,8 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
       // call or write an answer.
       onFeedback: setFeedback,
       onOverlaySelect: (unitId) => onSelectRef.current?.(unitId),
+      onQuestionRepair: unitId => onQuestionRepairRef.current?.(unitId),
+      onQuestionRestore: unitId => onQuestionRestoreRef.current?.(unitId),
       onSchemeRepair: (unitId) => onSchemeRepairRef.current?.(unitId),
       onRemoveQuestion: (unitId) => onRemoveQuestionRef.current?.(unitId),
       onPracticeBookmark: (unitId) => { const bookmark = practiceBookmarkRef.current; if (bookmark?.unitId === unitId && !bookmark.disabled) bookmark.onClick(); },
@@ -158,17 +164,19 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   useLayoutEffect(() => { controllerRef.current?.setBackgroundPaused(backgroundPaused); }, [backgroundPaused, documentKey, url, session.id, sourceHash, onError]);
 
   const strings = APP_STRINGS[currentAppLanguage()];
-  const { units, gradeRows, savedAnswer, runId, status, onSelect, onDrawSelect, selectedUnitId, onSchemeRepair, onRemoveQuestion, practiceBookmark } = overlay ?? {};
+  const { units, gradeRows, savedAnswer, runId, status, onSelect, onDrawSelect, selectedUnitId, onSchemeRepair, onQuestionRepair, onQuestionRestore, onRemoveQuestion, practiceBookmark } = overlay ?? {};
   const currentSaved = savedAnswer && savedAnswer.address.subjectId === session.subjectId && savedAnswer.address.sessionId === session.id &&
     savedAnswer.address.runId === runId && savedAnswer.address.unitId === selectedUnitId ? savedAnswer : null;
   const voice = VOICE_STRINGS[currentAppLanguage()];
   useLayoutEffect(() => {
     onSelectRef.current = onSelect;
     onDrawSelectRef.current = onDrawSelect;
+    onQuestionRepairRef.current = onQuestionRepair;
+    onQuestionRestoreRef.current = onQuestionRestore;
     onSchemeRepairRef.current = onSchemeRepair;
     onRemoveQuestionRef.current = onRemoveQuestion;
     practiceBookmarkRef.current = practiceBookmark;
-  }, [onSelect, onDrawSelect, onSchemeRepair, onRemoveQuestion, practiceBookmark]);
+  }, [onSelect, onDrawSelect, onSchemeRepair, onQuestionRepair, onQuestionRestore, onRemoveQuestion, practiceBookmark]);
 
   /**
    * Push the overlay for every mounted page whenever the evidence, status or run changes.
@@ -186,6 +194,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
       controller.clearOverlay();
       return;
     }
+    const unitById = new Map(units.map(unit => [unit.unitId, unit]));
     const rows = new Map(gradeRows?.map(row => [row.unitId, row]));
     const index = boxesByPage(units, { runId, hidden }, { rows: gradeRows ?? [], labels: strings["overlay.mark"] });
     for (const page of pages) {
@@ -198,8 +207,9 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
         id: box.id,
         unitId: box.unitId,
         box: box.box,
-        label: box.marks ? `${strings["overlay.questionBoxNoMarks"](box.unitId)}, ${allocationLine(box.marks, currentAppLanguage())}`
-          : overlayBoxLabel({ unitId: box.unitId, marks: box.questionMarks, strings }),
+        label: box.marks ? `${strings["overlay.questionBoxNoMarks"](unitById.get(box.unitId)?.printedUnitId ?? box.unitId)}, ${allocationLine(box.marks, currentAppLanguage())}`
+          : overlayBoxLabel({ unitId: unitById.get(box.unitId)?.printedUnitId ?? box.unitId, marks: box.questionMarks, strings }),
+        manualLabel: unitById.get(box.unitId)?.manualQuestion ? (currentAppLanguage() === "ms" ? "Dipilih manual" : "Manually selected") : undefined,
         section: box.sectionTag === "unspecified" ? strings["overlay.unspecifiedSection"] : box.sectionTag,
         warning: overlayDriftTooltip(box, strings),
         mark: box.mark,
@@ -209,14 +219,16 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
         savedRevision: currentSaved?.address.unitId === box.unitId ? currentSaved.revision : undefined,
         savedLabel: currentSaved?.address.unitId === box.unitId ? `${voice.unit(box.unitId)}: ${voice.saved}` : undefined,
         savedButtonText: currentSaved?.address.unitId === box.unitId ? voice.savedShort : undefined,
-        schemeMenuLabel: onSchemeRepair || onRemoveQuestion ? schemeStrings(currentAppLanguage()).menu(box.unitId) : undefined,
+        schemeMenuLabel: onSchemeRepair || onRemoveQuestion || onQuestionRepair ? schemeStrings(currentAppLanguage()).menu(unitById.get(box.unitId)?.printedUnitId ?? box.unitId) : undefined,
+        questionRepairLabel: onQuestionRepair ? (currentAppLanguage() === "ms" ? "Betulkan soalan" : "Fix question") : undefined,
+        questionRestoreLabel: onQuestionRestore && unitById.get(box.unitId)?.manualQuestion ? (unitById.get(box.unitId)?.manualQuestion?.originalUnitId ? (currentAppLanguage() === "ms" ? "Pulihkan soalan automatik" : "Restore automatic question") : (currentAppLanguage() === "ms" ? "Buang soalan manual" : "Remove manual question")) : undefined,
         schemeRepairLabel: onSchemeRepair ? schemeStrings(currentAppLanguage()).open : undefined,
-        removeQuestionLabel: onRemoveQuestion ? (currentAppLanguage() === "ms" ? "Buang soalan" : "Remove question") : undefined,
+        removeQuestionLabel: onRemoveQuestion && !unitById.get(box.unitId)?.manualQuestion ? (currentAppLanguage() === "ms" ? "Buang soalan" : "Remove question") : undefined,
         practiceBookmark: practiceBookmark?.unitId === box.unitId ? {saved: practiceBookmark.saved, disabled: practiceBookmark.disabled, label: practiceBookmark.label} : undefined,
       }));
       controller.setOverlay(page.pageNumber, viewBoxes);
     }
-  }, [documentKey, url, session.id, onError, units, gradeRows, strings, runId, status, pages, currentSaved, voice, onSchemeRepair, onRemoveQuestion, practiceBookmark]);
+  }, [documentKey, url, session.id, onError, units, gradeRows, strings, runId, status, pages, currentSaved, voice, onSchemeRepair, onQuestionRepair, onQuestionRestore, onRemoveQuestion, practiceBookmark]);
 
   useLayoutEffect(() => {
     controllerRef.current?.setSelectedUnit(selectedUnitId ?? null);

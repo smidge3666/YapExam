@@ -393,6 +393,9 @@ export interface IpcContract {
   "grading:retry": { request: V.AnswerAddress & { expectedAnswerRevision?: number }; response: GradingState };
   "grading:clear": { request: V.AnswerAddress & { expectedAnswerRevision: number; expectedGradingInputDigest: string; expectedCommittedAt: number }; response: GradingState };
   "grading:stop": { request: V.AnswerRun; response: void };
+  "questionRepair:read": { request: import("./analysis.js").QuestionRead; response: import("./analysis.js").QuestionPreview };
+  "questionRepair:apply": { request: import("./analysis.js").QuestionApply; response: void };
+  "questionRepair:restore": { request: V.AnswerAddress; response: void };
   "schemeRepair:read": { request: import("./analysis.js").SchemeRead; response: import("./analysis.js").SchemePreview };
   "schemeRepair:apply": { request: import("./analysis.js").SchemeApply; response: void };
   "schemeRepair:restore": { request: V.AnswerAddress; response: void };
@@ -488,6 +491,7 @@ export const INVOKABLE_CHANNELS = [
   "agentLog:read", "agentLog:export",
   "grading:state", "grading:start", "grading:startUnit", "grading:retry", "grading:clear", "grading:stop",
   "schemeRepair:read", "schemeRepair:apply", "schemeRepair:restore",
+  "questionRepair:read", "questionRepair:apply", "questionRepair:restore",
   "notify:dismiss",
   "renderer:log",
   "analysis:state",

@@ -77,6 +77,13 @@ export type ManualScheme = { revision: string; regions: SchemeRegion[]; content:
 export type SchemeRead = import("./voice.js").AnswerAddress & { pieces: (SchemeRegion & { bytes: ArrayBuffer; pixelWidth: number; pixelHeight: number })[] };
 export type SchemePreview = { previewId: string; content: SchemeContent; requiresVisualGrading?: boolean };
 export type SchemeApply = import("./voice.js").AnswerAddress & { previewId: string; content: SchemeContent; confirmMaximumConflict?: boolean };
+export type QuestionRepairAddress = Omit<import("./voice.js").AnswerAddress, "unitId"> & { unitId: string | null };
+export type QuestionContent = { printedUnitId: string; questionText: string; questionMarks: number | null };
+export type QuestionRead = QuestionRepairAddress & { pieces: SchemeRead["pieces"]; stimulusPieces?: SchemeRead["pieces"] };
+export type QuestionPreview = { previewId: string; content: QuestionContent };
+export type QuestionApply = QuestionRepairAddress & { previewId: string; content: QuestionContent };
+export type QuestionRepairRecord = { runId: string; questionSha256: string; schemeSha256: string | null; revision: string; correction: ManualQuestion | null };
+export type ManualQuestion = { revision: string; unitId: string; originalUnitId: string | null; content: QuestionContent; regions: SchemeRegion[]; stimulusRegions: SchemeRegion[]; requiresVisualGrading: boolean; contextComplete: boolean };
 export type PageUnit = {
   unitId: string;
   isContinuation: boolean;

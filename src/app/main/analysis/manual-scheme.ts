@@ -47,12 +47,12 @@ export function parseSchemeReply(text: string, unitId: string): SchemeContent & 
   check(typeof classification === 'boolean', 'Vision did not classify the selected marking scheme. Read it again.');
   return { ...validateSchemeContent(raw), requiresVisualGrading: classification };
 }
-export function validatePieces(pieces: SchemeRead["pieces"], manifest: ManifestDoc): SchemeRegion[] {
-  const msg = "Select a continuous area inside the analysed scheme pages.";
+export function validatePieces(pieces: SchemeRead["pieces"], manifest: ManifestDoc, slot: "question" | "scheme" = "scheme"): SchemeRegion[] {
+  const msg = `Select a continuous area inside the analysed ${slot} pages.`;
   check(Array.isArray(pieces) && pieces.length > 0 && pieces.length <= manifest.pageKeys.length, msg);
   let bytes = 0;
   return pieces.map((p, i) => {
-    check(p && Number.isSafeInteger(p.pageNumber) && p.pageNumber > 0 && manifest.pageKeys.includes(pageKeyFor("scheme", p.pageNumber)), msg);
+    check(p && Number.isSafeInteger(p.pageNumber) && p.pageNumber > 0 && manifest.pageKeys.includes(pageKeyFor(slot, p.pageNumber)), msg);
     check(i === 0 || p.pageNumber === pieces[i - 1]!.pageNumber + 1, msg);
     check(Array.isArray(p.box) && p.box.length === 4 && p.box.every(Number.isFinite), msg);
     const [x,y,w,h] = p.box;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { PageAnalysis, PageUnit, StoredGrade } from "@shared/analysis.js";
+import type { ManualQuestion, PageAnalysis, PageUnit, StoredGrade } from "@shared/analysis.js";
 import { emptyUnit } from "@shared/gradable-unit.js";
 import { visionPage } from "../test-support/vision-page.js";
 import { initialPage } from "./page-task.js";
@@ -95,5 +95,20 @@ describe("practice capture evidence",()=>{
     expect(originalGradeSeed({...grade,effectiveMaximum:null})).toBeNull();
     expect(originalGradeSeed({...grade,schemeMaxMarks:null})).toBeNull();
     expect(originalGradeSeed({...grade,finalMarks:4})).toBeNull();
+  });
+  it("captures manual question and stimulus crops from physical pages, without automatic question evidence",()=>{
+    const q = page(1,{unitId:"1(a)",requiresVisualGrading:true});
+    const s = {...initialPage({runId,pageKey:"s:01",pageNumber:1,slot:"scheme"},1),
+      ...visionPage("scheme",{unitId:"1(a)",requiresVisualGrading:false}),status:"committed" as const,openUnitAtPageEnd:null,sectionTag:"A"};
+    const derived = deriveAnalysis(runId,{question:[q.pageKey],scheme:[s.pageKey]},[q,s],true).units[0]!;
+    const manualQuestion: ManualQuestion = {revision:"r1",unitId:"1(a)",originalUnitId:"1(a)",content:{printedUnitId:"1(a)",questionText:"Explain the pattern.",questionMarks:derived.questionMarks},regions:[{pageNumber:3,box:[.2,.2,.4,.3]}],stimulusRegions:[{pageNumber:2,box:[.1,.1,.5,.5]}],contextComplete:true,requiresVisualGrading:true};
+    const corrected = {...derived,manualQuestion,questionText:manualQuestion.content.questionText};
+    const got = captureEvidence(corrected,[s],["q:01","q:02","q:03"],true);
+    expect(got.gradingBlock).toBeNull();
+    expect(got.assets.map(a=>[a.pageKey,a.evidenceKind,a.figureId])).toEqual([["q:02","question","manual-stimulus-0"],["q:03","question","manual-question-0"],["s:01","scheme","source-scheme-0"]]);
+    expect(got.locator).toBe('["1(a)",3,1]');
+    const blocked = captureEvidence({...corrected,manualQuestion:{...manualQuestion,contextComplete:false}},[s],["q:01"],true);
+    expect(blocked.gradingBlock).toBeTruthy();
+    expect(blocked.assets.map(a=>[a.pageKey,a.evidenceKind])).toEqual([["q:02","question"],["q:03","question"]]);
   });
 });

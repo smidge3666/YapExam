@@ -178,3 +178,5 @@
 .scheme-edit-preview input,.scheme-edit-preview select,.scheme-edit-preview textarea{width:100%;min-width:0;box-sizing:border-box;color:var(--text);background:var(--raised);border:1px solid var(--line);padding:4px}
 .scheme-edit-preview textarea{resize:vertical;min-height:36px}
 .scheme-criterion-edit{display:grid;grid-template-columns:minmax(0,1fr) 60px auto;gap:6px;align-items:end}
+
+.pdf-manual-question-label{position:absolute;left:0;top:0;padding:2px 5px;background:var(--panel);color:var(--text);font-size:10px;pointer-events:none}

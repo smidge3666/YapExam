@@ -29,6 +29,8 @@ export type GradableUnit = {
   /** Question and linked stimulus classification, retained for scheme repair. */
   questionRequiresVisualGrading?: boolean;
   manualScheme?: import("./analysis.js").ManualScheme;
+  questionRepairRevision?: string;
+  manualQuestion?: import("./analysis.js").ManualQuestion;
 };
 export function emptyUnit(unitId: string): GradableUnit {
   return {

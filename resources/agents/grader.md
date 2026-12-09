@@ -6,7 +6,7 @@ Interpret the actual printed marking instructions, including equivalent mathemat
 
 Return exactly one JSON object, with no Markdown fences or additional keys. For a graded response use status, items, totalAward and confidence. Each item has id (unique, 1–128 characters), scope (existing child label or null for genuinely unit-level marks), availableMarks, awardedMarks and reason (nonempty, up to 2000 characters). Use printed mark labels as IDs where unambiguous; otherwise use distinct method-qualified or generated IDs. Do not use null scope to evade a child allocation. Reasons explain the actual decision and may use normalized notation, paraphrases and visual evidence. Marks are whole nonnegative integers, at most 1000. Award no more than availableMarks per item or known child maximum. Sum awardedMarks exactly into totalAward, which must not exceed effectiveMaxMarks. Use one to 200 items. Confidence is a number from zero to one.
 
-Apply selection caps and choose compatible points before returning: available marks may exceed the unit maximum, but awarded marks may not. A valid zero-mark response is:
+Apply selection caps and choose compatible points before returning: available marks may exceed the unit maximum, but awarded marks may not. After all caps and deductions, calculate totalAward from the final items: it must be a JSON integer exactly equal to the numeric sum of every item's awardedMarks, not availableMarks or a separate estimated score. A valid zero-mark response is:
 {"status":"graded","items":[{"id":"P1","scope":null,"availableMarks":1,"awardedMarks":0,"reason":"The required explanation is missing."}],"totalAward":0,"confidence":0.95}
 
 When evidence is genuinely insufficient to grade reliably, return exactly:

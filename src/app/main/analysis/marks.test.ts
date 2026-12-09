@@ -72,6 +72,38 @@ describe("visual evidence classification", () => {
 });
 
 describe("verbatim Markdown stitching and independent printed maxima", () => {
+  it("distinguishes a page-local child subtotal from the complete required parent maximum", () => {
+    const question = q(scope({children:[child("(i)",6),child("(ii)",5),child("(iii)",4)]}));
+    const a = page("scheme",9,{schemeText:"(i)\nFirst rubric row\n",schemeMaxMarks:6},unitId);
+    const b = page("scheme",10,{schemeText:"(ii)\nSecond rubric row\nMarkah: 5\n(iii)\nThird rubric row\nMarkah: 4",schemeMaxMarks:null,isContinuation:true});
+    const captures = structuredClone([a,b]);
+    expect(joined([question,a,b])).toMatchObject({marks:{status:"resolved",maximum:15,schemeMaximum:15,childrenMaximum:15},rubric:{completeness:"complete"}});
+    expect([a,b]).toEqual(captures);
+    for (const bad of [
+      {...b,units:[{...b.units[0]!,schemeMaxMarks:14}]},
+      {...b,units:[{...b.units[0]!,schemeText:b.units[0]!.schemeText!.replace("Markah: 4","Markah: 3")}]},
+      {...b,units:[{...b.units[0]!,schemeText:b.units[0]!.schemeText!+"\nTotal: 14"}]},
+    ]) expect(joined([question,a,bad]).marks).toMatchObject({status:"conflict",maximum:null});
+  });
+  it("links a closed adjacent repeated-label row only with a corroborated required partition", () => {
+    const question = q(scope({parentMaxMarks:10,children:[child("(i)",null),child("(ii)",null),child("(iii)",null)]}));
+    const a = page("scheme",9,{schemeText:"(b)(i)\nFirst row\n∑ Markah: 3\n(b)(ii)\nSecond row\n∑ Markah: 3",schemeMaxMarks:null});
+    const b = page("scheme",10,{schemeText:"(b)(ii)\nThird row",schemeMaxMarks:4,isContinuation:false});
+    const captures = structuredClone([a,b]);
+    const result = joined([question,a,b]);
+    expect(result).toMatchObject({marks:{status:"resolved",maximum:10,schemeMaximum:10},rubric:{completeness:"complete",schemeText:a.units[0]!.schemeText+"\n"+b.units[0]!.schemeText,fragments:[{pageKey:"s:09"},{pageKey:"s:10"}]}});
+    expect([a,b]).toEqual(captures);
+    const failed = joined([question,a,{...b,status:"failed" as const}]);
+    expect(failed.rubric?.fragments.map(f=>f.pageKey)).toEqual(["s:09"]);
+    expect(failed.marks?.schemeMaximum).toBeNull();
+    for (const invalid of [
+      [question,a,{...b,pageNumber:11,pageKey:"s:11"}],
+      [question,a,{...b,units:[{...b.units[0]!,schemeMaxMarks:5}]}],
+      [question,a,{...b,units:[{...b.units[0]!,schemeText:"(b)(ii)\nSecond row"}]}],
+      [question,{...a,units:[{...a.units[0]!,schemeText:a.units[0]!.schemeText!.replace("∑ Markah: 3", "P1 [3]")}]},b],
+    ]) expect(joined(invalid).rubric?.completeness).not.toBe("complete");
+    expect(joined([q(scope({parentMaxMarks:10,requirement:"optional",children:question.units[0]!.questionScope!.children})),a,b]).rubric?.completeness).toBe("incomplete");
+  });
   it("recovers required child maximum and preserves cross-page alternatives, emphasis and language", () => {
     const s1 = page("scheme", 9, { schemeMaxMarks: null, schemeText: firstText }, unitId);
     const s2 = page("scheme", 10, { isContinuation: true, schemeMaxMarks: null, schemeText: nextText });

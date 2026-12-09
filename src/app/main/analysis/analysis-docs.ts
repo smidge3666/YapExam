@@ -214,6 +214,7 @@ export type ManifestDoc = {
   readonly parentMaximumConflicts: Record<string, { printed: number[]; childrenMaximum: number | null }>;
   /** Owner-excluded units of the current run; absent in pre-removal manifests. */
   readonly removedUnitIds?: string[];
+  readonly questionRepairs?: Record<string, import("@shared/analysis.js").QuestionRepairRecord>;
   readonly pageKeys: string[];
   readonly previous: string[];
 } & JsonObject;

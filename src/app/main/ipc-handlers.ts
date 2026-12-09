@@ -299,7 +299,7 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
     ipcMain.handle(channel, async (event, request: unknown) => {
       const window = BrowserWindow.fromWebContents(event.sender);
       try {
-        const gradingSender = channel.startsWith("agent:") || channel.startsWith("agentLog:") || channel.startsWith("schemeRepair:") || channel === "analysis:removeUnit" || channel === "analysis:state" || channel.startsWith("grading:") || channel === "analysis:submitBitmap" &&
+        const gradingSender = channel.startsWith("agent:") || channel.startsWith("agentLog:") || (channel.startsWith("schemeRepair:") || channel.startsWith("questionRepair:")) || channel === "analysis:removeUnit" || channel === "analysis:state" || channel.startsWith("grading:") || channel === "analysis:submitBitmap" &&
           !!request && typeof request === "object" && "requestId" in request;
         const planSender = channel.startsWith("provider:chatgpt-");
         const nativeSender = channel.startsWith("provider:native-");
@@ -310,7 +310,7 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
         if (planSender && request !== undefined && request !== null) throw appError(E.INVALID, "Request denied.");
         const frame = event.senderFrame;
         const value = await fn(request as IpcRequest<C>, window, frame);
-        if ((channel.startsWith("agentLog:") || channel.startsWith("schemeRepair:") || channel === "analysis:removeUnit" || nativeSender || cacheSender || practiceSender) && (!window || window.isDestroyed() || event.sender.isDestroyed() || !frame || frame !== event.sender.mainFrame || !services.trustedWindow(window, frame.url)))
+        if ((channel.startsWith("agentLog:") || (channel.startsWith("schemeRepair:") || channel.startsWith("questionRepair:")) || channel === "analysis:removeUnit" || nativeSender || cacheSender || practiceSender) && (!window || window.isDestroyed() || event.sender.isDestroyed() || !frame || frame !== event.sender.mainFrame || !services.trustedWindow(window, frame.url)))
           throw appError(E.INVALID,"Request denied.");
         return { ok: true, value };
       } catch (error) {
@@ -988,6 +988,11 @@ function toAppError(channel: IpcChannel, error: unknown): AppError {
   if (channel.startsWith("agent:")) {
     log.warn("agent.ipc", "Agent prompt request failed", { operation: channel, code: isAppError(error) ? error.code : E.INTERNAL });
     return isAppError(error) ? error : appError(E.INTERNAL, "Could not access the agent prompt. Check your local files.", { retryable: true });
+  }
+  if (channel.startsWith("questionRepair:")) {
+    if (error instanceof PlanTransportFault) return appError(E.PROVIDER_ERROR,error.message,{retryable:error.kind === "network" || error.kind === "timeout"});
+    log.warn("questionRepair.ipc","Manual question repair request failed",{operation:channel,code:isAppError(error) ? error.code : E.INTERNAL});
+    return isAppError(error) ? error : appError(E.INTERNAL,"Could not complete the question repair.",{retryable:true});
   }
   if (channel.startsWith("schemeRepair:")) {
     if (error instanceof PlanTransportFault) return appError(E.PROVIDER_ERROR, error.message, { retryable: error.kind === "network" || error.kind === "timeout" });

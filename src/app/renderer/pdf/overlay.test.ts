@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { emptyUnit } from "@shared/gradable-unit.js";
+import { emptyUnit, type GradableUnit } from "@shared/gradable-unit.js";
 import { regionsBetween } from "../ui/scheme-selection.js";
 import { APP_STRINGS } from "../i18n.js";
 import { E } from "@shared/errors.js";
@@ -154,6 +154,15 @@ describe("question fragments", () => {
     const c = { ...emptyUnit("1(c)"), runId: "current", stimulusSources: [{ ...shared, box: bottom }] };
     expect(boxesByPage([b, c], { runId: "current", hidden: null }).get(2)?.every(box => !box.stimulusUnitIds)).toBe(true);
     expect(boxesByPage([b], { runId: "current", hidden: null }).get(2)?.every(box => !box.stimulusUnitIds)).toBe(true);
+  });
+
+  it("draws confirmed manual regions in place of automatic boxes and isolates the selected stimulus", () => {
+    const repaired: GradableUnit = {...unit, manualQuestion:{revision:"r",unitId:unit.unitId,originalUnitId:unit.unitId,content:{printedUnitId:unit.unitId,questionText:"Explain.",questionMarks:2},regions:[{pageNumber:5,box:top}],stimulusRegions:[{pageNumber:4,box:bottom}],contextComplete:true,requiresVisualGrading:true},stimulusSources:[{pageKey:"q:01",box:top,partIndex:0}]};
+    const index = boxesByPage([repaired], {runId:"current",hidden:null});
+    expect([...index.keys()]).toEqual([4,5]);
+    expect(index.get(5)![0]).toMatchObject({unitId:unit.unitId,box:top});
+    expect(index.get(4)![0]).toMatchObject({stimulusUnitIds:[unit.unitId],box:bottom});
+    expect(admitsInk(index.get(4)![0]!,"1(b)")).toBe(false);
   });
 
   it("does not draw without matching active evidence or in a stale or scheme view", () => {

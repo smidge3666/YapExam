@@ -186,6 +186,7 @@ export function GradingControls({ grading, busy = false, units = [], selectedUni
   useEffect(() => { if (!confirmCurrent || !grading.enabled) setConfirmation(null); }, [confirmCurrent, grading.enabled]);
   if (!grading.enabled) return <p className="field-note">{t.blocked}</p>;
   const rows = grading.state?.rows ?? [];
+  const displayId = (id: string) => units.find(unit => unit.unitId === id)?.printedUnitId ?? id;
   const marked = rows.filter(row => row.state === "committed" && row.grade !== null).length;
   const retryable = rows.filter(row => row.state === "failed" || row.state === "uncertain");
   const remaining = rows.some(row => row.code !== E.GRADE_UNCONFIRMED && (row.state !== "committed" || row.grade === null));
@@ -200,7 +201,7 @@ export function GradingControls({ grading, busy = false, units = [], selectedUni
           onClick={() => void grading.run()}>{continued ? t.resume : t.start}</button>}
     </div>
     {selected && <div className="grading-clear" data-testid="grade-clear-selected">
-      <span><strong>{t.unit(selected.unitId)}</strong> · {savedScore(selected.grade!)}</span>
+      <span><strong>{t.unit(displayId(selected.unitId))}</strong> · {savedScore(selected.grade!)}</span>
       <button type="button" className="secondary-button" disabled={busy || grading.running} onClick={() => setConfirmation({ row: selected, runId })}>{t.clear}</button>
     </div>}
     {confirmCurrent && confirmation && createPortal(<div className="modal-backdrop"><div className="modal small-modal" role="alertdialog" aria-modal="true" aria-labelledby="grade-clear-title" aria-describedby="grade-clear-message" aria-label={t.clearTitle}
@@ -214,7 +215,7 @@ export function GradingControls({ grading, busy = false, units = [], selectedUni
         }
       }}>
       <div className="modal-header"><h2 id="grade-clear-title">{t.clearTitle}</h2></div>
-      <p className="handwriting-replace-message" id="grade-clear-message">{t.clearMessage(confirmation.row.unitId)}</p>
+      <p className="handwriting-replace-message" id="grade-clear-message">{t.clearMessage(displayId(confirmation.row.unitId))}</p>
       <div className="modal-actions"><button type="button" className="secondary-button" autoFocus onClick={() => setConfirmation(null)}>{t.clearCancel}</button>
       <button type="button" className="danger-link" disabled={busy || grading.running} onClick={() => { const row = confirmation.row; setConfirmation(null); void grading.clear(row); }}>{t.clear}</button></div>
     </div></div>, document.body)}
@@ -230,7 +231,7 @@ export function GradingControls({ grading, busy = false, units = [], selectedUni
       const needsReview = reviewCode(undefined, row);
       return (
       <div key={row.unitId} className="grading-failure" data-testid="grade-failure" data-unit-id={row.unitId}>
-        <span><strong>{t.unit(row.unitId)}</strong> · {needsReview ? t.needsReview : t.ungraded}</span>
+        <span><strong>{t.unit(displayId(row.unitId))}</strong> · {needsReview ? t.needsReview : t.ungraded}</span>
         {marks && <span>{allocationLine(marks, currentAppLanguage())}</span>}
         {row.code && <span>{gradeFault(row.code, t)}</span>}
         {needsReview === E.GRADE_REVIEW && row.reviewReason && <p className="grade-review-reason">{row.reviewReason}</p>}
@@ -590,7 +591,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     editor.style.height = "auto";
     editor.style.height = `${draft?.text ? Math.min(120, Math.max(32, editor.scrollHeight)) : 32}px`;
   }, [draft?.text, address.unitId]);
-  return <section className="answer-panel answer-island-panel" aria-label={`${t.panel} — ${t.unit(address.unitId)}`}>
+  return <section className="answer-panel answer-island-panel" aria-label={`${t.panel} — ${t.unit(unit.printedUnitId ?? address.unitId)}`}>
     {unit.marks && <p className="field-note answer-allocation" data-testid="answer-allocation">{allocationLine(unit.marks, currentAppLanguage())}</p>}
     {reviewReason && <p className="field-note answer-allocation" role="status">
       <strong>{GRADING_STRINGS[currentAppLanguage()].needsReview}:</strong>{" "}
@@ -607,7 +608,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     </div>}
     <div className="answer-composer">
       <div className="composer-row">
-      <label className="answer-editor"><span className="composer-sr-only">{t.questionPlaceholder(address.unitId)}</span><textarea ref={editorRef} value={draft?.text ?? ""} placeholder={loaded ? t.questionPlaceholder(address.unitId) : t.loading} rows={1} readOnly={busy}
+      <label className="answer-editor"><span className="composer-sr-only">{t.questionPlaceholder(unit.printedUnitId ?? address.unitId)}</span><textarea ref={editorRef} value={draft?.text ?? ""} placeholder={loaded ? t.questionPlaceholder(unit.printedUnitId ?? address.unitId) : t.loading} rows={1} readOnly={busy}
         onChange={event => {
           const text = event.target.value;
           if (lock.current || capture.phase !== "idle") return;

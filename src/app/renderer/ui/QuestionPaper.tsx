@@ -1,5 +1,6 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { GradableUnit } from "@shared/gradable-unit.js";
+import { useQuestionRepair } from "./question-repair.js";
 import { useSchemeRepair } from "./scheme-selection.js";
 import type { PdfSlot, PdfViewerErrorKind, SessionSummary } from "@shared/types.js";
 import { questionPdfUrl, schemePdfUrl } from "@shared/pdf-viewer.js";
@@ -79,10 +80,15 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
   }, [schemeOpen, hasScheme, schemeRetained, repairTarget, animationSpeed]);
   const repairUnit = hasScheme && repairTarget?.runId === overlay?.runId
     ? overlay?.units.find(unit => unit.unitId === repairTarget?.unitId && unit.runId === repairTarget?.runId) : undefined;
+  const questionRepairAllowed = !!overlay?.runId && (overlay.status === "complete" || overlay.status === "complete_with_failures") && !repairBlocked && !practiceSelection && !!onRepairChanged;
+  const questionRepair = useQuestionRepair({ runId: overlay?.runId ?? null, subjectId, sessionId: session.id, sourceHash: session.questionPdf?.sha256, blocked: !questionRepairAllowed, onChanged: onRepairChanged });
   const questionOverlay: ViewerOverlayInput | undefined = overlay && {
     ...overlay,
+    onQuestionRepair: questionRepairAllowed ? unitId => { setRepairTarget(null); onPanelChange(null); questionRepair.start(unitId); } : undefined,
+    onQuestionRestore: questionRepairAllowed ? unitId => void questionRepair.restore(unitId) : undefined,
     onSchemeRepair: hasScheme && onRepairChanged ? unitId => {
       if (!overlay.runId || !overlay.units.some(unit => unit.unitId === unitId && unit.runId === overlay.runId)) return;
+      questionRepair.cancel();
       repairWasClosed.current = false;
       setRepairTarget(previous => ({ unitId, runId: overlay.runId!, revision: (previous?.revision ?? 0) + 1 }));
       onPanelChange("scheme");
@@ -133,7 +139,7 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
   const writingUnit = selected?.fragments.some(fragment => /^q:\d+$/.test(fragment.pageKey)) && questionOverlay?.status !== "stale" ? selected.unitId : null;
   const { drawingShortcuts, penPreferences, updatePen } = useContext(AnswerPreferencesContext);
   useLayoutEffect(() => { handwriting?.setPenPreferences(penPreferences); }, [handwriting, penPreferences]);
-  const writingEnabled = !!handwriting?.enabled && hasQuestion && !practiceSelection;
+  const writingEnabled = !!handwriting?.enabled && hasQuestion && !practiceSelection && !questionRepair.active;
   useEffect(() => {
     if (!writingEnabled || !handwriting) return;
     const keydown = (event: KeyboardEvent) => {
@@ -150,8 +156,8 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
     return () => window.removeEventListener("keydown", keydown);
   }, [writingEnabled, writingUnit, handwriting, drawingShortcuts]);
   const ms = currentAppLanguage() === "ms";
-  const stimulusPages = [...new Set(selected?.stimulusSources?.map(s => Number(s.pageKey.slice(2))))];
-  const actions = <> {stimulusPages.map(n => <button type="button" key={n} className="secondary-button"
+  const stimulusPages = [...new Set([...(selected?.stimulusSources?.map(s => Number(s.pageKey.slice(2))) ?? []), ...(selected?.manualQuestion?.stimulusRegions.map(r => r.pageNumber) ?? [])])];
+  const actions = <> {questionRepairAllowed && !questionRepair.active && <button type="button" className="secondary-button" onClick={() => { setRepairTarget(null); onPanelChange(null); questionRepair.start(null); }}>{ms ? "Pilih soalan" : "Select question"}</button>}{stimulusPages.map(n => <button type="button" key={n} className="secondary-button"
     onClick={() => questionRef.current?.scrollToPage(n)}>{currentAppLanguage() === "ms" ? "Rangsangan" : "Stimulus"} · {n}</button>)}</>;
   const address = { subjectId, sessionId: session.id };
   // The question viewer is mounted whenever the session claims a question PDF — including one that
@@ -161,9 +167,10 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
   // screen's own slot list states the file's presence; this pane states whether it can be opened.
   return <div className="question-paper" data-active-panel={activePanel ?? "none"} ref={hostRef} style={{ "--scheme-width": `${schemeWidth}px` } as React.CSSProperties}>
     <div className="pdf-pane question-pane" ref={questionPaneRef}>
-      {hasQuestion ? <PdfViewer key={`question:${session.questionPdf?.sha256}`} ref={questionRef} documentKey={`${subjectId}/${session.id}/question`} url={questionPdfUrl(address)} label={S.questionPaper} session={session} onError={onError} backgroundPaused={backgroundPaused || !!repairTarget} actions={actions} endActions={headerEnd} overlay={practiceSelection ? undefined : questionOverlay} handwriting={practiceSelection ? undefined : handwriting} schemeSelection={practiceSelection} onPageCount={count => onPageCount?.("question", count)} targetPage={navigation?.slot === "question" ? navigation.page : undefined} navigationRevision={navigation?.revision} />
+      {hasQuestion ? <PdfViewer key={`question:${session.questionPdf?.sha256}`} ref={questionRef} documentKey={`${subjectId}/${session.id}/question`} url={questionPdfUrl(address)} label={S.questionPaper} session={session} onError={onError} backgroundPaused={backgroundPaused || !!repairTarget} actions={actions} endActions={headerEnd} overlay={practiceSelection || questionRepair.active ? undefined : questionOverlay} handwriting={practiceSelection || questionRepair.active ? undefined : handwriting} schemeSelection={practiceSelection ?? questionRepair.selection} onPageCount={count => onPageCount?.("question", count)} targetPage={navigation?.slot === "question" ? navigation.page : undefined} navigationRevision={navigation?.revision} />
         : <div className="pdf-toolbar">{APP_STRINGS[currentAppLanguage()]["session.slot.empty"]}{actions}<span className="pdf-toolbar-spacer" />{headerEnd}</div>}
-      {hasQuestion && !practiceSelection && handwriting?.enabled && <div className="pdf-writing-toolbar" role="toolbar" aria-label={ms ? "Alat tulisan tangan" : "Handwriting tools"}>
+      {questionRepair.controls}
+      {hasQuestion && !practiceSelection && !questionRepair.active && handwriting?.enabled && <div className="pdf-writing-toolbar" role="toolbar" aria-label={ms ? "Alat tulisan tangan" : "Handwriting tools"}>
         <button type="button" className="secondary-button" title={`Pen (${drawingShortcuts.pen.toUpperCase()})`} aria-keyshortcuts={drawingShortcuts.pen.toUpperCase()} aria-pressed={handwriting.tool === "pen"} onClick={() => handwriting.setTool("pen")}>Pen</button>
         <button type="button" className="secondary-button" title={`${ms ? "Pemadam" : "Eraser"} (${drawingShortcuts.eraser.toUpperCase()})`} aria-keyshortcuts={drawingShortcuts.eraser.toUpperCase()} aria-pressed={handwriting.tool === "eraser"} disabled={!writingUnit} onClick={() => handwriting.setTool("eraser")}>{ms ? "Pemadam" : "Eraser"}</button>
         <button type="button" className="secondary-button" title={`${ms ? "Buat asal" : "Undo"} (Ctrl+Z)`} aria-keyshortcuts="Control+Z" disabled={!writingUnit || !handwriting.canUndo(writingUnit)} onClick={() => writingUnit && handwriting.undo(writingUnit)}>{ms ? "Buat asal" : "Undo"}</button>
@@ -178,7 +185,7 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
         </label>
         <span>{writingUnit ? `${ms ? "Menulis untuk" : "Writing for"}: ${writingUnit}` : ms ? "Pilih soalan" : "Select a question"}</span>
       </div>}
-      {composer && <div className="pdf-composer-island" ref={composerRef}>{composer}</div>}
+      {composer && <div className="pdf-composer-island" ref={composerRef} hidden={questionRepair.active}>{composer}</div>}
     </div>
     {controls}
     {hasScheme && (schemeOpen || schemeRetained) && <div id="paper-scheme" className="pdf-pane scheme-pane paper-overlay" data-open={schemeOpen} inert={!schemeOpen} aria-hidden={!schemeOpen}>

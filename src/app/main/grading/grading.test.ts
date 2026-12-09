@@ -16,7 +16,7 @@ import { saveScheme } from "../analysis/manual-scheme.js";
 import { visionPage } from "../test-support/vision-page.js";
 import { GradeDoc, gradeKey, linksFor, linksForVisual } from "./grade-task.js";
 import type { VoiceHost } from "../voice/answer-service.js";
-import type { PageUnit } from "@shared/analysis.js";
+import type { ManualQuestion, PageUnit } from "@shared/analysis.js";
 import type { IpcRequest } from "@shared/ipc.js";
 import { mkdir, readFile, writeFile, rm, readdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -58,6 +58,11 @@ const item = (id: string, awardedMarks = 1, scope: string | null = null, availab
 const flatReply = (items = [item("P1")], totalAward = items.reduce((n, i) => n + i.awardedMarks, 0)) => ({ status: "graded", items, totalAward, confidence: 0.8 });
 const reply = (_p: ReturnType<typeof prepareGrade>, spans: (string | null)[], points: number[] = spans.map((x,i) => x && i === 0 ? 1 : 0)) => flatReply(points.map((n, i) => item("P" + (i + 1), n)));
 describe("contract 3 flat grading", () => {
+  it("blocks even text grading when manual question context is incomplete", () => {
+    const manualQuestion: ManualQuestion = {revision:"r",unitId:"1(a)",originalUnitId:"1(a)",content:{printedUnitId:"1(a)",questionText:"Explain.",questionMarks:1},regions:[{pageNumber:2,box:[.1,.1,.5,.4]}],stimulusRegions:[],requiresVisualGrading:false,contextComplete:false};
+    expect(() => prepareGrade(unit({manualQuestion}), answer(), schema)).toThrow(E.GRADE_REVIEW);
+    expect(() => prepareGrade(unit({manualQuestion:{...manualQuestion,contextComplete:true}}), answer(), schema)).not.toThrow();
+  });
   const p = (u = flatUnit()) => prepareGrade(u, answer("normalized equivalent"), schema);
   it("accepts equivalent reasoning and candidate points exceeding cap with net awards", () => {
     expect(validateGrade(p(), flatReply([item("P1"), item("P2", 0)]))).toMatchObject({ finalMarks: 1, awardedMarks: 1, schemeMaxMarks: 1 });
@@ -91,6 +96,18 @@ describe("contract 3 flat grading", () => {
   it("rejects invalid arithmetic, cap, duplicate IDs, fractional marks and extra keys", () => {
     for (const r of [flatReply([item("P1"), item("P2")]), flatReply([item("P1")], 0), flatReply([item("P1", 2)]), flatReply([item("P1", .5)]), flatReply([item("P1"), item("P1", 0)]), {...flatReply(), confidence: NaN}, {...flatReply(), deduction: 0}])
       expect(() => validateGrade(p(), r)).toThrow(E.GRADE_RESPONSE);
+  });
+  it("distinguishes total format from arithmetic mismatch without relaxing cap or dependency checks", () => {
+    const prepared = p(flatUnit("M1: working [1]\nM2: result [1]\nM2 = 0 if M1 = 0", 2));
+    const items = [item("M1"),item("M2")];
+    expect(validateGrade(prepared,flatReply(items,2)).finalMarks).toBe(2);
+    for (const totalAward of ["2",null,1.5,-1,1001,NaN])
+      expect(() => validateGrade(prepared,{...flatReply(items),totalAward})).toThrow(expect.objectContaining({code:E.GRADE_RESPONSE,validationCheck:"total_award_format"}));
+    for (const total of [0,1,3])
+      expect(() => validateGrade(prepared,flatReply(items,total))).toThrow(expect.objectContaining({code:E.GRADE_RESPONSE,validationCheck:"total_award_sum_mismatch"}));
+    expect(() => validateGrade(p(),flatReply(items))).toThrow(expect.objectContaining({validationCheck:"unit_cap"}));
+    expect(() => validateGrade(p(flatUnit("P1 [2]",2,[{label:"(i)",maxMarks:1}])),flatReply([item("P1",2,"(i)",2)]))).toThrow(expect.objectContaining({validationCheck:"child_cap"}));
+    expect(() => validateGrade(prepared,flatReply([item("M1",0),item("M2")]))).toThrow(expect.objectContaining({validationCheck:"dependency"}));
   });
   it("enforces independently known child caps and rejects unknown or empty scope", () => {
     const scoped = p(flatUnit("P1; P2", 3, [{label: "(i)", maxMarks: 1}, {label: "(ii)", maxMarks: 2}]));
@@ -758,6 +775,39 @@ describe("5b pinned SQLite grading lifecycle", () => {
     expect(await f.service().readUnit(ids.subjectId, ids.sessionId, address.unitId)).toMatchObject({marks:{schemeMaximum:1},schemePages:[1]});
     expect((await f.service().readUnit(ids.subjectId, ids.sessionId, address.unitId))?.manualScheme).toBeUndefined();
     expect(await f.grading().state(ids.runId)).toEqual(before);
+    expect(f.requests).toHaveLength(3);
+  });
+  it("invalidates manual question grades on every repair and restore without changing the saved answer or neighboring grade", async () => {
+    const f = await durableSetup();
+    const before = await f.grading().start(ids.runId);
+    const unitId = "1(a)";
+    const address = {runId:ids.runId,unitId};
+    const saved = await f.harness.snapshot(AnswerDoc,answerKey(address),ctx);
+    const q = await f.harness.snapshot(PageAnalysisDoc,pageDocKey(ids.runId,"q:01"),ctx);
+    const part = q!.units[0]!;
+    const correction: ManualQuestion = {revision:"repair-1",unitId,originalUnitId:unitId,
+      content:{printedUnitId:unitId,questionText:part.questionText!,questionMarks:part.questionMarks},
+      regions:[{pageNumber:1,box:part.box!}],stimulusRegions:[],contextComplete:true,requiresVisualGrading:false};
+    const change = (revision: string, repair: ManualQuestion | null) => f.harness.commit(async tx => {
+      const manifest = await tx.doc(AnalysisManifestDoc);
+      manifest.questionRepairs = {[unitId]:{runId:ids.runId,questionSha256:manifest.questionSha256!,schemeSha256:manifest.schemeSha256,revision,correction:repair}};
+    },ctx);
+    await change(correction.revision,correction);
+    const after = await f.grading().state(ids.runId);
+    expect(after.rows[0]).toMatchObject({unitId,state:"ungraded",grade:null});
+    expect(after.rows[1]).toEqual(before.rows[1]);
+    expect(f.requests).toHaveLength(2);
+    const repaired = (await f.grading().startUnit(ids.runId,unitId,1)).rows[0]!;
+    expect(repaired.state).toBe("committed");
+    expect(repaired.grade!.gradingInputDigest).not.toBe(before.rows[0]!.grade!.gradingInputDigest);
+    await change("repair-2",{...correction,revision:"repair-2",regions:[{pageNumber:1,box:[.1,.1,.3,.3]}]});
+    expect((await f.grading().state(ids.runId)).rows[0]).toMatchObject({unitId,state:"ungraded",grade:null});
+    await change("restored",null);
+    expect(await f.harness.snapshot(AnswerDoc,answerKey(address),ctx)).toEqual(saved);
+    await f.reopen();
+    const restored = await f.grading().state(ids.runId);
+    expect(restored.rows[0]).toMatchObject({unitId,state:"ungraded",grade:null});
+    expect(restored.rows[1]).toEqual(before.rows[1]);
     expect(f.requests).toHaveLength(3);
   });
   it.each(["running", "stopping"] as const)("blocks Grade and Retry when the analysis is %s", async status => {

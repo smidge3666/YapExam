@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "re
 import type { SchemeContent, SchemePreview, SchemeRead, SchemeRegion } from "@shared/analysis.js";
 import type { GradableUnit } from "@shared/gradable-unit.js";
 import type { AnswerAddress } from "@shared/voice.js";
-import { schemePdfUrl } from "@shared/pdf-viewer.js";
+import { questionPdfUrl, schemePdfUrl } from "@shared/pdf-viewer.js";
 import { AnalysisRasteriser } from "../analysis-rasteriser.js";
 import { RENDERER_ANALYSIS_CONFIG } from "../analysis-renderer-config.js";
 import { pdfSlotReaders } from "../pdf/slot-readers.js";
@@ -245,16 +245,16 @@ const REPAIR_LONG_EDGE = 1600;
 const REPAIR_BYTES_CAP = 3_000_000;
 class SelectionTooLarge extends Error {}
 
-async function renderPieces(address: AnswerAddress, regions: SchemeRegion[], cancelled: () => boolean): Promise<Piece[]> {
+export async function renderPieces(address: Pick<AnswerAddress, "subjectId" | "sessionId">, regions: SchemeRegion[], cancelled: () => boolean, slot: "question" | "scheme" = "scheme"): Promise<Piece[]> {
   const rasteriser = new AnalysisRasteriser({
     maxImagePixels: RENDERER_ANALYSIS_CONFIG.pdfJsMaxImagePixels,
     canvasAreaBytes: RENDERER_ANALYSIS_CONFIG.pdfJsCanvasAreaBytes,
   });
   // Join the same PDF removal barrier as the visible viewer.
-  const close = pdfSlotReaders.register(`${address.subjectId}/${address.sessionId}/scheme`, () => rasteriser.dispose());
+  const close = pdfSlotReaders.register(`${address.subjectId}/${address.sessionId}/${slot}`, () => rasteriser.dispose());
   if (!close) throw new Error("Scheme reader unavailable");
   try {
-    await rasteriser.open(schemePdfUrl(address));
+    await rasteriser.open(slot === "question" ? questionPdfUrl(address) : schemePdfUrl(address));
     const result: Piece[] = [];
     let bytes = 0;
     for (const region of regions) {
@@ -275,7 +275,7 @@ function pageLabel(pages: readonly number[]) {
     ? `${pages[0]}–${pages[pages.length - 1]}` : pages.join(", ");
 }
 
-function PiecePreviews({ pieces, label }: { pieces: readonly Piece[]; label: (page: number) => string }) {
+export function PiecePreviews({ pieces, label }: { pieces: readonly Piece[]; label: (page: number) => string }) {
   const [urls, setUrls] = useState<string[]>([]);
   useEffect(() => {
     // The existing renderer CSP allows data images, not blob image URLs.

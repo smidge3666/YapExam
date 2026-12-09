@@ -60,6 +60,8 @@ export interface ViewerCallbacks {
   /** A fragment was activated (click or Enter/Space). Select its unit, never an answer input. */
   readonly onOverlaySelect?: (unitId: string) => void;
   readonly onFeedback?: (feedback: FeedbackTarget | null) => void;
+  readonly onQuestionRepair?: (unitId: string) => void;
+  readonly onQuestionRestore?: (unitId: string) => void;
   readonly onSchemeRepair?: (unitId: string) => void;
   readonly onRemoveQuestion?: (unitId: string) => void;
   readonly onPracticeBookmark?: (unitId: string) => void;
@@ -93,6 +95,9 @@ export interface ViewOverlayBox {
   readonly savedButtonText?: string;
   readonly schemeMenuLabel?: string;
   readonly schemeRepairLabel?: string;
+  readonly questionRepairLabel?: string;
+  readonly questionRestoreLabel?: string;
+  readonly manualLabel?: string;
   readonly removeQuestionLabel?: string;
   readonly practiceBookmark?: {saved: boolean; disabled: boolean; label: string};
 }
@@ -422,6 +427,13 @@ export class PdfViewerController {
       entry.setAttribute("role", "button");
       if (item.id === focusedId) restoreFocus = entry;
       entry.setAttribute("aria-label", item.mark ? `${item.label}. ${item.mark.label}` : item.label);
+      if (item.manualLabel) {
+        const badge = document.createElement("span");
+        badge.className = "pdf-manual-question-label";
+        badge.textContent = item.manualLabel;
+        entry.dataset.manual = "true";
+        entry.append(badge);
+      }
       if (item.mark) {
         if (item.mark.kind !== "review") entry.dataset.mark = item.mark.kind;
         const score = document.createElement("span");
@@ -484,7 +496,7 @@ export class PdfViewerController {
         fragment.append(bookmark);
         if (focusedKind === "practice-bookmark" && item.id === focusedId && !bookmark.hidden && !bookmark.disabled) restoreFocus = bookmark;
       }
-      if (item.schemeMenuLabel && (item.schemeRepairLabel || item.removeQuestionLabel)) {
+      if (item.schemeMenuLabel && (item.schemeRepairLabel || item.removeQuestionLabel || item.questionRepairLabel || item.questionRestoreLabel)) {
         const menu = document.createElement("button");
         menu.type = "button";
         menu.className = "pdf-overlay-disclosure pdf-scheme-menu";
@@ -515,6 +527,8 @@ export class PdfViewerController {
           buttons.push(action);
         };
         if (item.schemeRepairLabel) addAction(item.schemeRepairLabel, () => this.#callbacks.onSchemeRepair?.(item.unitId));
+        if (item.questionRepairLabel) addAction(item.questionRepairLabel, () => this.#callbacks.onQuestionRepair?.(item.unitId));
+        if (item.questionRestoreLabel) addAction(item.questionRestoreLabel, () => this.#callbacks.onQuestionRestore?.(item.unitId));
         if (item.removeQuestionLabel) addAction(item.removeQuestionLabel, () => this.#callbacks.onRemoveQuestion?.(item.unitId), true);
         menu.addEventListener("click", () => {
           if (!actions.hidden) { close(); return; }

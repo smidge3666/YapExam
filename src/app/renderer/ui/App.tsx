@@ -1834,8 +1834,8 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
           } : undefined}
           onPageCount={recordPageCount}
           navigation={pageNavigation}
-          onRepairChanged={async () => { grading.refresh(); await analysis.refreshUnits(); }}
-          repairBlocked={!gradingAddress || status === "stopped" || grading.running}
+          onRepairChanged={async () => { grading.refresh(); await analysis.refreshUnits(); await analysis.refresh(); }}
+          repairBlocked={!gradingAddress || status === "stopped" || grading.running || answerBusy || practiceBusy}
           controls={<aside id="paper-controls" className="session-side-panel paper-overlay controls-pane" data-open={!sidePanelHidden} inert={sidePanelHidden} aria-hidden={sidePanelHidden}>
             <div className="session-side-tabs" role="tablist" aria-label={t["session.tabs.label"]}>
               {(["analysis", "grading"] as const).map(tab => <button key={tab} type="button" role="tab" id={`session-tab-${tab}`}

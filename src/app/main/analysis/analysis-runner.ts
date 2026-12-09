@@ -317,6 +317,7 @@ export class AnalysisRunner {
           : manifest.previous;
       if (manifest.runId !== input.runId) {
         manifest.removedUnitIds = [];
+        manifest.questionRepairs = {};
         manifest.schemaSnapshot = input.schemaSnapshot ? { ...input.schemaSnapshot } : null;
       } else if (!sameSchema(manifest.schemaSnapshot, input.schemaSnapshot ?? null)) {
         throw new Error("The schema context changed. Start a fresh analysis.");

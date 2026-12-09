@@ -34,6 +34,7 @@ const address = unitId => ({ ...run, unitId });
 const source = { subjectId: run.subjectId, sessionId: run.sessionId };
 const checks = [];
 const departureOnly = process.argv.includes("--departure");
+const questionOnly = process.argv.includes("--question");
 function check(label, result = true) {
   assert.ok(result, label);
   checks.push(label);
@@ -125,7 +126,16 @@ async function withProvider(test) {
         assert.ok(images.every(url => url.startsWith("data:image/png;base64,")));
         assert.ok(text.includes("\n<exam_schema_context>"));
         const metadata = JSON.parse(text.split("\n<exam_schema_context>")[0]);
-        if (metadata.mode !== "manual_scheme_repair") {
+        if (metadata.mode === "manual_question_repair") {
+          manual = true;
+          loop.reads.push({images,text,metadata});
+          assert.equal(metadata.slot,"question");
+          const labels = user.filter(p=>p.type==="text").map(p=>{try{return JSON.parse(p.text)}catch{return null}}).filter(p=>p?.role);
+          assert.deepEqual(labels,[...metadata.questionPageNumbers.map(pageNumber=>({role:"question",pageNumber})),...metadata.stimulusPageNumbers.map(pageNumber=>({role:"stimulus",pageNumber}))]);
+          assert.equal(images.length,labels.length);
+          assert.ok(loop.next,"unexpected manual question read");
+          reply=loop.next; loop.next=null;
+        } else if (metadata.mode !== "manual_scheme_repair") {
           assert.ok(loop.rerun, "normal analysis requires a confirmed rerun");
           assert.equal(images.length, 1);
           assert.ok(["question", "scheme"].includes(metadata.slot));
@@ -539,6 +549,57 @@ async function main(profile, launch, stop, loop) {
     await boot();
     if (departureOnly) { await verifyDepartures(); return; }
     await open();
+    if (questionOnly) {
+      const dragQuestion = async (y0=.12,y1=.27) => {
+        await poll("document.querySelector('.pdf-scroll.scheme-selecting .pdf-page')","question selection ready");
+        await ev("document.querySelector('.pdf-scroll.scheme-selecting').scrollTop=0");
+        const points=await ev(`(()=>{const s=document.querySelector('.pdf-scroll.scheme-selecting'),p=s.querySelector('.pdf-page'),r=p.getBoundingClientRect(),v=s.getBoundingClientRect();return {start:{x:Math.max(v.left+15,r.left+r.width*.06),y:Math.max(v.top+15,r.top+r.height*${y0})},end:{x:Math.min(v.right-15,r.left+r.width*.75),y:Math.min(v.bottom-35,r.top+r.height*${y1})}}})()`);
+        assert.ok(points.end.y>points.start.y,"visible selection");
+        await page.send("Input.dispatchMouseEvent",{type:"mousePressed",button:"left",buttons:1,clickCount:1,...points.start});
+        await page.send("Input.dispatchMouseEvent",{type:"mouseMoved",button:"left",buttons:1,...points.end});
+        await page.send("Input.dispatchMouseEvent",{type:"mouseReleased",button:"left",buttons:0,clickCount:1,...points.end});
+        await poll("[...document.querySelectorAll('.question-repair button')].some(b=>b.textContent==='Read selected area'&&!b.disabled)","question crop ready");
+      };
+      const qreply = (id,text) => ({units:[{printedUnitId:id,questionText:text,questionMarks:1,requiresVisualGrading:false,contextComplete:true}]});
+      const start=counts();
+      await button("Select question"); await dragQuestion();
+      await button("Select stimulus",".question-repair"); await dragQuestion(.03,.10);
+      await quiet(start,"question and stimulus selections make no provider calls");
+      loop.next=qreply("4(a)","Name a colour.");
+      await button("Read selected area",".question-repair");
+      await poll("document.querySelector('.question-repair .scheme-edit-preview')","manual question preview");
+      assert.equal(loop.reads.length,1);
+      assert.deepEqual(loop.reads[0].metadata.questionPageNumbers,[1]);
+      assert.deepEqual(loop.reads[0].metadata.stimulusPageNumbers,[1]);
+      await button("Add question",".question-repair");
+      await poll("[...document.querySelectorAll('.pdf-overlay-box')].some(b=>b.innerText.includes('Manually selected'))","added manual question");
+      const added=(await value("analysis:units",source)).find(u=>u.printedUnitId==="4(a)");
+      assert.ok(added?.manualQuestion); assert.equal(added.manualQuestion.stimulusRegions.length,1);
+      await ev("document.querySelector("+JSON.stringify('.pdf-overlay-box[data-unit-id="'+added.unitId+'"]')+").click()");
+      await poll("document.querySelector('.answer-panel')?.getAttribute('aria-label').includes('4(a)')","manual answer box");
+      await type(".answer-editor textarea","blue");
+      await button("Send",".answer-panel");
+      await eventually(async()=>!!(await answer(added.unitId)),"manual answer saved");
+      await quiet([1,0,0],"apply and answer send no extra Vision or grading");
+      await close(); await ev("document.querySelector('button[title=\"Show sidebar\"]')?.click()"); assert.ok((await ev(openSessionByName(name))).clicked);
+      await poll("[...document.querySelectorAll('.pdf-overlay-box')].some(b=>b.innerText.includes('Manually selected'))","manual question reopened");
+      assert.ok(await answer(added.unitId));
+      await button("Question 4(a) actions"); await button("Remove manual question");
+      await poll("!document.querySelector("+JSON.stringify('.pdf-overlay-box[data-unit-id="'+added.unitId+'"]')+")","manual addition removed");
+      await quiet([1,0,0],"reopen and removal make no provider calls");
+      await select(ids[1]); await button("Question "+ids[1]+" actions"); await button("Fix question");
+      await dragQuestion(); loop.next=qreply("4(b)","Name a pigment."); await button("Read selected area",".question-repair");
+      await poll("document.querySelector('.question-repair .scheme-edit-preview')","fix preview"); await button("Apply correction",".question-repair");
+      await eventually(async()=> (await unit(ids[1])).printedUnitId==="4(b)","fix preserves identity");
+      await button("Question 4(b) actions"); await button("Restore automatic question");
+      await eventually(async()=> !(await unit(ids[1])).manualQuestion,"restored automatic question");
+      await quiet([2,0,0],"fix and restore only use explicit Read");
+      await button("Select question"); await dragQuestion(); await button("Cancel",".question-repair");
+      await quiet([2,0,0],"cancel makes no provider calls");
+      assert.deepEqual(loop.errors,[]); assert.deepEqual(loop.other,[]); assert.deepEqual(runtimeErrors,[]);
+      check("question repair desktop acceptance");
+      return;
+    }
     const original = await Promise.all(ids.map(unit));
     const before = counts();
     await select(ids[2]);

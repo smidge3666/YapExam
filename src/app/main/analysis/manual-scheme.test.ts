@@ -213,3 +213,77 @@ describe("manual scheme repair session boundary", () => {
     expect((await f.read())?.manualScheme).toBeUndefined();
   });
 });
+
+describe("manual question repair session boundary", () => {
+  const q = { ...ids, unitId: null };
+  const content = { printedUnitId: "2(a)", questionText: "State a property. [1]", questionMarks: 1 };
+  const questionReply = (c = content) => JSON.stringify({ units: [{ ...c, requiresVisualGrading: false, contextComplete: true }] });
+  const regions = pieces.map(({pageNumber,box}) => ({pageNumber,box}));
+  async function setup() {
+    const f = await fixture(true);
+    const h = await f.service.harnessForTest(ids.subjectId, ids.sessionId);
+    await h.commit(async tx => {
+      const m = await tx.doc(AnalysisManifestDoc);
+      m.pageKeys = ["q:01","q:02","s:01","s:02"];
+      Object.assign(await tx.doc(PageAnalysisDoc,pageDocKey(ids.runId,"q:02"),"q:02"), {runId:ids.runId,slot:"question",pageNumber:2,status:"failed"});
+      const scheme = await tx.doc(PageAnalysisDoc,pageDocKey(ids.runId,"s:01"),"s:01");
+      scheme.units.push({...scheme.units[0]!,unitId:"2(a)"});
+    },ctx);
+    return {...f,h};
+  }
+  it("adds a missed question across failed pages with optional stimulus, keeps source status, survives reopen and suppresses retry duplicates", async () => {
+    const f = await setup();
+    const invoke = vi.fn(async () => questionReply());
+    const request = {...q,pieces,stimulusPieces:[pieces[0]!]};
+    const before = await f.service.readPage(ids.subjectId,ids.sessionId,"q:01");
+    const preview = await f.service.readQuestionRepair(request,sender,invoke);
+    expect(await f.service.readPage(ids.subjectId,ids.sessionId,"q:01")).toEqual(before);
+    await f.service.changeQuestionRepair({...q,previewId:preview.previewId,content},sender,false);
+    const read = () => f.service.readUnits(ids.subjectId,ids.sessionId);
+    const added = (await read()).find(u=>u.manualQuestion)!;
+    expect(added).toMatchObject({printedUnitId:"2(a)",manualQuestion:{regions,stimulusRegions:[regions[0]]},rubric:{schemeText:original.schemeText},marks:{maximum:1}});
+    expect((await f.service.readPage(ids.subjectId,ids.sessionId,"q:02"))?.status).toBe("failed");
+    await f.service.close(ids.subjectId,ids.sessionId);
+    await f.open();
+    expect((await read()).find(u=>u.manualQuestion)).toEqual(added);
+    const h = await f.service.harnessForTest(ids.subjectId,ids.sessionId);
+    await h.commit(async tx => {
+      const first = await tx.doc(PageAnalysisDoc,pageDocKey(ids.runId,"q:01"),"q:01");
+      const recovered = await tx.doc(PageAnalysisDoc,pageDocKey(ids.runId,"q:02"),"q:02");
+      Object.assign(recovered,{status:"committed",pageKind:"question",units:["2(a)","2(b)"].map(unitId=>({...first.units[0]!,unitId}))});
+    },ctx);
+    expect((await read()).filter(u=>u.fragments.length).map(u=>u.printedUnitId??u.unitId)).toEqual(["1(a)","1(b)","2(a)","2(b)"]);
+    expect((await read()).find(u=>u.manualQuestion)?.unitId).toBe(added.unitId);
+    await f.service.changeQuestionRepair({...ids,unitId:added.unitId},sender,true);
+    expect((await read()).some(u=>u.manualQuestion)).toBe(false);
+    expect(invoke).toHaveBeenCalledTimes(1);
+  });
+  it("fixes the printed ID without replacing internal identity, then restores the original pairing", async () => {
+    const f = await setup();
+    const before = await f.read();
+    const neighbor = await f.read("1(a)");
+    const preview = await f.service.readQuestionRepair({...address,pieces},sender,async()=>questionReply());
+    await f.service.changeQuestionRepair({...address,previewId:preview.previewId,content},sender,false);
+    expect(await f.read()).toMatchObject({unitId:address.unitId,printedUnitId:"2(a)",marks:{maximum:1}});
+    expect(await f.read("1(a)")).toEqual(neighbor);
+    await f.service.changeQuestionRepair(address,sender,true);
+    expect(await f.read()).toMatchObject({unitId:address.unitId,questionText:before!.questionText,rubric:before!.rubric});
+    expect((await f.read())?.manualQuestion).toBeUndefined();
+    expect((await f.read())?.questionRepairRevision).toBeDefined();
+  });
+  it("rejects multiple units, duplicate IDs, edited collisions, invalid selections and stale previews", async () => {
+    const f = await setup();
+    const read = {...q,pieces};
+    const invoke = vi.fn(async()=>questionReply());
+    await expect(f.service.readQuestionRepair({...read,pieces:[pieces[1]!,pieces[0]!] },sender,invoke)).rejects.toBeDefined();
+    expect(invoke).not.toHaveBeenCalled();
+    await expect(f.service.readQuestionRepair(read,sender,async()=>JSON.stringify({units:[content,content]}))).rejects.toMatchObject({message:"Select one question at a time"});
+    await expect(f.service.readQuestionRepair(read,sender,async()=>questionReply({...content,printedUnitId:"1 (a)"}))).rejects.toMatchObject({message:"Question already exists — use Fix question on that question"});
+    const preview = await f.service.readQuestionRepair(read,sender,invoke);
+    await expect(f.service.changeQuestionRepair({...q,previewId:preview.previewId,content:{...content,printedUnitId:"1(b)"}},sender,false)).rejects.toBeDefined();
+    await f.h.commit(async tx => { (await tx.doc(AnalysisManifestDoc)).status = "running"; },ctx);
+    await expect(f.service.changeQuestionRepair({...q,previewId:preview.previewId,content},sender,false)).rejects.toBeDefined();
+    await expect(f.service.readQuestionRepair(read,sender,invoke)).rejects.toBeDefined();
+    expect(invoke).toHaveBeenCalledTimes(1);
+  });
+});

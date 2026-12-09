@@ -3,7 +3,7 @@ import type { Box, PageAnalysis, PageUnit, StoredGrade } from "@shared/analysis.
 import type { GradableUnit } from "@shared/gradable-unit.js";
 import type { PracticeAsset, PracticeRegion, PracticeSnapshot } from "@shared/practice.js";
 import { assertGradeReview, type DiagramLink, type LinkedDiagram } from "../grading/grader.js";
-import { linksFor, linksForVisual } from "../grading/grade-task.js";
+import { linksFor, linksForVisual, questionVisualLinks } from "../grading/grade-task.js";
 import { ANALYSIS_CONFIG } from "./analysis-config.js";
 import { repairError } from "./manual-scheme.js";
 import { pageKeyFor, parsePageKey } from "./run-manifest.js";
@@ -77,6 +77,11 @@ function source(pages: readonly PageAnalysis[], unit: GradableUnit, ref: {pageKe
 }
 
 export function stableQuestionLocator(unit: GradableUnit, pages: readonly PageAnalysis[]): string {
+  if (unit.manualQuestion) {
+    const first = unit.manualQuestion.regions[0];
+    check(first && Number.isSafeInteger(first.pageNumber) && first.pageNumber > 0, incomplete);
+    return JSON.stringify([unit.manualQuestion.content.printedUnitId,first.pageNumber,1]);
+  }
   check(unit.fragments.length && !unit.driftFlags.includes("family_uncertain") && !unit.childCollisions?.length, incomplete);
   const label = unit.printedUnitId ?? unit.unitId;
   const first = source(pages,unit,unit.fragments[0]!,label);
@@ -89,6 +94,27 @@ export function stableQuestionLocator(unit: GradableUnit, pages: readonly PageAn
 }
 
 export function captureEvidence(unit: GradableUnit, pages: readonly PageAnalysis[], questionKeys: readonly string[], schemeComplete: boolean, regions?: PracticeRegion[], manualPageCount?: number, partialQuestionRange = false, schemaVisionGrading = false) {
+  if (unit.manualQuestion) {
+    check(regions === undefined, "Use Fix question to change manually selected question context.");
+    check(unit.questionText.trim(), incomplete);
+    const locator = stableQuestionLocator(unit,pages);
+    const question = questionVisualLinks(unit,pages);
+    let gradingBlock: string | null = null;
+    const maximum = unit.marks?.status === "resolved" ? unit.marks.maximum : null;
+    if (!unit.manualQuestion.contextComplete) gradingBlock = "Review context: the manually selected question may be incomplete.";
+    if (!gradingBlock && (!schemeComplete && !unit.manualScheme || unit.rubric?.completeness !== "complete" || !unit.rubric?.schemeText.trim() || typeof maximum !== "number" || !Number.isFinite(maximum) || maximum <= 0 || unit.driftFlags.includes("rubric_undercoverage") || unit.driftFlags.includes("question_only"))) gradingBlock = "The marking scheme or positive maximum is missing or incomplete.";
+    if (!gradingBlock) try { assertGradeReview(unit); } catch { gradingBlock = "The marking scheme or question identity requires review."; }
+    if (!gradingBlock && typeof unit.requiresVisualGrading !== "boolean") gradingBlock = "Visual grading classification is missing. Fix the question and update this card.";
+    const visual = !gradingBlock && (unit.requiresVisualGrading || schemaVisionGrading);
+    const links = visual ? linksForVisual(unit,pages) : question;
+    check(links.length > 0 && links.length <= MAX_REGIONS, incomplete);
+    const assets = links.map(l => {
+      check(l.box, incomplete);
+      cropPixels(l.box,1600,1600,l.evidenceKind === "scheme" || l.figureId.startsWith("manual-"));
+      return {pageKey:l.pageKey,box:l.box,figureId:l.figureId,evidenceKind:l.evidenceKind};
+    });
+    return {locator,assets,stimuli:[{pageKey:pageKeyFor("question",unit.manualQuestion.regions[0]!.pageNumber),text:unit.questionText}],gradingBlock,capture:"automatic" as const};
+  }
   check(unit.fragments.length && unit.questionText.trim() && !unit.driftFlags.includes("family_uncertain") && !unit.childCollisions?.length, incomplete);
   check(questionKeys.length && questionKeys.every(k => pages.some(p => p.pageKey === k && p.slot === "question" && p.runId === unit.runId && p.status === "committed")), incomplete);
   const label = unit.printedUnitId ?? unit.unitId;

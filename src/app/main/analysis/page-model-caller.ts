@@ -19,6 +19,7 @@ export interface PageCallInput {
     readonly pixelHeight: number;
   };
   /** Explicit manual repair only; ordinary analysis keeps its single-image payload. */
+  readonly manualQuestion?: { question: readonly {pageNumber:number;image:PageCallInput["image"]}[]; stimulus: readonly {pageNumber:number;image:PageCallInput["image"]}[] };
   readonly manualScheme?: { unitId: string; questionText: string; pages: readonly number[]; images: readonly PageCallInput["image"][] };
   /** Explicit failed-page retry; neighbors are read-only context, never extraction targets. */
   readonly failedPageRepair?: { neighbors: readonly { pageNumber: number; image: PageCallInput["image"] | null }[] };
@@ -144,6 +145,13 @@ function pageContent(input: PageCallInput): (TextContent | ImageContent)[] {
   const imagePart = (image: PageCallInput["image"]): ImageContent => ({
     type: "image", data: Buffer.from(image.bytes).toString("base64"), mimeType: image.mimeType,
   });
+  if (input.manualQuestion) return [
+    {type:"text",text:JSON.stringify({slot:"question",mode:"manual_question_repair",questionPageNumbers:input.manualQuestion.question.map(p=>p.pageNumber),stimulusPageNumbers:input.manualQuestion.stimulus.map(p=>p.pageNumber)})},
+    ...contextParts,
+    ...(["question","stimulus"] as const).flatMap(role => input.manualQuestion![role].flatMap(({pageNumber,image}): (TextContent | ImageContent)[] => [
+      {type:"text",text:JSON.stringify({role,pageNumber})},imagePart(image),
+    ])),
+  ];
   // Only forward structural labels, never the rejected reply or its value summary.
   const feedback = !input.manualScheme && boundedValidationFeedback(input.validationFeedback);
   const validationContext = feedback ? { validationFeedback: feedback } : {};
@@ -372,7 +380,7 @@ async function callPlanPage(
     const result = await dispatch(target.providerId, {
       model: target.modelId, instructions: input.promptText, content: pageContent(input),
       options: target.planOptions, signal,
-      maxOutputBytes: input.manualScheme ? 512_000 : 2 * 1024 * 1024,
+      maxOutputBytes: input.manualScheme || input.manualQuestion ? 512_000 : 2 * 1024 * 1024,
     });
     if (signal.aborted) throw new PlanTransportFault(deadline.aborted ? "timeout" : "interrupted");
     return { text: result.text, stopReason: "stop", errorMessage: null, usage: result.usage,

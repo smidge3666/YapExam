@@ -50,7 +50,8 @@ import { VoiceFault } from "../voice/voice-config.js";
 import { createGraderTask, GradeService, type GradeHost } from "../grading/grade-task.js";
 import { GradeFault, type DiagramLink, type LinkedDiagram } from "../grading/grader.js";
 import { activeScheme, isFinalAnalysis, parseSchemeReply, repairError, saveScheme, validatePieces, validateEditedScheme } from "./manual-scheme.js";
-import type { SchemeApply, SchemeRead, SchemePreview, SchemeRegion, SchemeContent } from "@shared/analysis.js";
+import { activeQuestionRepairs, checkQuestionCollision, parseQuestionReply, printedId, questionRegions, validateQuestionContent } from "./manual-question.js";
+import type { QuestionApply, QuestionRead, QuestionPreview, QuestionRepairAddress, ManualQuestion, QuestionContent, SchemeApply, SchemeRead, SchemePreview, SchemeRegion, SchemeContent } from "@shared/analysis.js";
 import type { AnswerAddress } from "@shared/voice.js";
 import type { PracticeSaveRequest, PracticeSnapshot } from "@shared/practice.js";
 import type { SessionSummary } from "@shared/types.js";
@@ -209,6 +210,7 @@ export class SessionAnalysisService {
   // and arbitrary log reads must never select a paper or open its database.
   #logVisit?: { key: string; senderId: number; ready: boolean };
   #repairReads = new Map<string, AbortController>();
+  #questionPreviews = new Map<string, { visit: object; address: QuestionRepairAddress; previewId: string; binding: string; evidence: Pick<ManualQuestion, "regions" | "stimulusRegions" | "requiresVisualGrading" | "contextComplete">; content: QuestionContent }>();
   #repairPreviews = new Map<string, { visit: object; address: AnswerAddress; previewId: string; regions: SchemeRegion[]; binding: string; content: SchemeContent; requiresVisualGrading: boolean }>();
   #practiceRaster = new Map<string, {runId: string; pages: ReadonlySet<string>}>();
   #gradeRaster = new Map<string, {runId: string; pages: ReadonlySet<string>}>();
@@ -337,6 +339,7 @@ export class SessionAnalysisService {
     const controller = new AbortController();
     this.#repairReads.set(initial.key, controller);
     this.#repairPreviews.delete(initial.key);
+    this.#questionPreviews.delete(initial.key);
     try {
       return await this.withLifecycle(request.subjectId, request.sessionId, async () => {
         const target = await this.#repairTarget(request, senderId);
@@ -383,6 +386,105 @@ export class SessionAnalysisService {
           await saveScheme(tx, manifest, request.unitId, content, restore ? [] : preview!.regions, !restore && apply.confirmMaximumConflict === true, restore ? undefined : preview!.requiresVisualGrading);
         }, this.#context);
         this.#repairPreviews.delete(target.key);
+        this.#questionPreviews.delete(target.key);
+      } finally { target.extras.admissions -= 1; target.extras.admissionRevision += 1; }
+    });
+  }
+  #questionVisit(address: QuestionRepairAddress, senderId: number) {
+    if (!address || !(address.unitId === null || typeof address.unitId === "string")) throw repairError("Invalid question address.");
+    return this.#repairVisit({ ...address, unitId: address.unitId ?? "1" }, senderId);
+  }
+  async #questionTarget(address: QuestionRepairAddress, senderId: number) {
+    const current = this.#questionVisit(address, senderId);
+    const manifest = await current.extras.harness.snapshot(AnalysisManifestDoc, this.#context);
+    if (!manifest?.questionSha256 || manifest.runId !== address.runId || !isFinalAnalysis(manifest) ||
+        current.extras.runner.isRunning || (await this.#staleVerdict(address.subjectId, address.sessionId)).stale)
+      throw repairError("Finish analysis of the current question paper before repairing questions.");
+    if (await this.#schemaChanged(address.subjectId, manifest.schemaSnapshot)) throw repairError("The schema context changed. Start a fresh analysis.");
+    const units = await this.readUnits(address.subjectId, address.sessionId);
+    const unit = address.unitId === null ? undefined : units.find(u => u.unitId === address.unitId && u.fragments.length > 0);
+    if (address.unitId !== null && !unit || this.#questionVisit(address,senderId).visit !== current.visit) throw repairError("The selected question is no longer available.");
+    // Bind to all current source evidence, including pages that have no units.
+    const pages = await Promise.all(manifest.pageKeys.map(k => current.extras.harness.snapshot(PageAnalysisDoc,pageDocKey(address.runId,k),this.#context)));
+    const binding = createHash("sha256").update(JSON.stringify({ manifest, pages, units })).digest("hex");
+    return { ...current, manifest, units, unit, binding };
+  }
+  async readQuestionRepair(request: QuestionRead, senderId: number, invoke: (signal: AbortSignal, schema: ParsedSchema | null) => Promise<string>): Promise<QuestionPreview> {
+    const initial = this.#questionVisit(request,senderId);
+    if (this.#repairReads.has(initial.key)) throw repairError("A repair read is already in progress.");
+    const controller = new AbortController();
+    this.#repairReads.set(initial.key,controller);
+    this.#questionPreviews.delete(initial.key);
+    this.#repairPreviews.delete(initial.key);
+    try {
+      return await this.withLifecycle(request.subjectId,request.sessionId,async () => {
+        const target = await this.#questionTarget(request,senderId);
+        if (target.visit !== initial.visit || controller.signal.aborted || target.extras.admissions || target.extras.grading?.busy || target.extras.voice?.busy) throw repairError("Finish the current operation first.");
+        const regions = questionRegions(request,target.manifest);
+        target.extras.admissions += 1; target.extras.admissionRevision += 1;
+        try {
+          const { content, ...classification } = parseQuestionReply(await invoke(controller.signal,target.manifest.schemaSnapshot));
+          const latest = await this.#questionTarget(request,senderId);
+          if (controller.signal.aborted || latest.visit !== target.visit || latest.binding !== target.binding) throw repairError("The question changed during this read.");
+          checkQuestionCollision(latest.units,content.printedUnitId,request.unitId);
+          const previewId = randomUUID();
+          const { subjectId,sessionId,runId,unitId } = request;
+          this.#questionPreviews.set(target.key,{visit:target.visit,address:{subjectId,sessionId,runId,unitId},previewId,binding:target.binding,evidence:{...regions,...classification},content:structuredClone(content)});
+          return {previewId,content};
+        } finally { target.extras.admissions -= 1; target.extras.admissionRevision += 1; }
+      });
+    } finally { if (this.#repairReads.get(initial.key) === controller) this.#repairReads.delete(initial.key); }
+  }
+  async changeQuestionRepair(request: QuestionApply | AnswerAddress, senderId: number, restore: boolean): Promise<void> {
+    const initial = this.#questionVisit(request,senderId);
+    await this.withLifecycle(request.subjectId,request.sessionId,async () => {
+      const target = await this.#questionTarget(request,senderId);
+      if (target.visit !== initial.visit || target.extras.admissions || target.extras.grading?.busy || target.extras.voice?.busy || this.#repairReads.has(target.key)) throw repairError("Finish the current operation first.");
+      const preview = this.#questionPreviews.get(target.key);
+      const apply = request as QuestionApply;
+      if (!restore && (!preview || preview.visit !== target.visit || preview.previewId !== apply.previewId ||
+          preview.address.unitId !== request.unitId || preview.address.runId !== request.runId || preview.binding !== target.binding))
+        throw repairError("Read the selected area again before applying.");
+      if (restore && !target.unit?.manualQuestion) throw repairError("There is no manual question to restore.");
+      const content = restore ? null : validateQuestionContent(apply.content);
+      if (content) checkQuestionCollision(target.units,content.printedUnitId,request.unitId);
+      const records = activeQuestionRepairs(target.manifest);
+      const revision = randomUUID();
+      let unitId = request.unitId;
+      if (unitId === null) {
+        const firstPage = preview!.evidence.regions[0]!.pageNumber;
+        let ordinal = 1;
+        do { unitId = content!.printedUnitId + "@" + firstPage + "." + ordinal++; }
+        while (Object.hasOwn(records,unitId) || target.units.some(u => u.unitId === unitId));
+        if (unitId.length > 64) throw repairError("The printed question ID is too long.");
+      }
+      const originalUnitId = target.unit?.manualQuestion ? target.unit.manualQuestion.originalUnitId : request.unitId;
+      const correction: ManualQuestion | null = content ? {
+        revision,unitId,originalUnitId,content,...preview!.evidence,
+        // Edited uncertainty cannot be silently converted to reliable evidence.
+        contextComplete: preview!.evidence.contextComplete && !/\[unreadable\]/i.test(content.questionText),
+      } : null;
+      target.extras.admissions += 1; target.extras.admissionRevision += 1;
+      try {
+        await target.extras.harness.commit(async tx => {
+          const manifest = await tx.doc(AnalysisManifestDoc);
+          if (this.#questionVisit(request,senderId).visit !== target.visit || target.extras.runner.isRunning ||
+              !isFinalAnalysis(manifest) || manifest.runId !== target.manifest.runId ||
+              manifest.questionSha256 !== target.manifest.questionSha256 || manifest.schemeSha256 !== target.manifest.schemeSha256 ||
+              JSON.stringify(manifest.selectedRanges) !== JSON.stringify(target.manifest.selectedRanges) ||
+              JSON.stringify(activeQuestionRepairs(manifest)) !== JSON.stringify(records)) throw repairError("The source paper changed.");
+          if (await this.#schemaChanged(request.subjectId,manifest.schemaSnapshot)) throw repairError("The schema context changed. Start a fresh analysis.");
+          manifest.questionRepairs = { ...records,[unitId!]:{runId:request.runId,questionSha256:manifest.questionSha256!,schemeSha256:manifest.schemeSha256,revision,correction} };
+          // A manual scheme for the old printed identity cannot silently follow an ID correction.
+          const oldPrinted = target.unit && printedId(target.unit);
+          const restoredPrinted = originalUnitId?.split("@")[0];
+          if (oldPrinted && (content ? content.printedUnitId !== oldPrinted : restoredPrinted !== oldPrinted))
+            await saveScheme(tx,manifest,unitId!,null,[]);
+        },this.#context);
+        this.#questionPreviews.delete(target.key);
+        this.#repairPreviews.delete(target.key);
+        // Derive the same shared projection immediately; no model calls or page status changes.
+        await this.deriveUnitsAndPairing(request.subjectId,request.sessionId,{expectedRunId:request.runId});
       } finally { target.extras.admissions -= 1; target.extras.admissionRevision += 1; }
     });
   }
@@ -415,6 +517,7 @@ export class SessionAnalysisService {
         if (!result.persisted) throw repairError("The current analysis changed.");
         current.extras.voice?.discardIdleDraft(address);
         this.#repairPreviews.delete(current.key);
+        this.#questionPreviews.delete(current.key);
         log.info("analysis.unit.remove", "Question removed from current analysis", {
           subjectId: address.subjectId, sessionId: address.sessionId, runId: address.runId, unitId: address.unitId,
         });
@@ -428,6 +531,7 @@ export class SessionAnalysisService {
       if (this.#logVisit) {
         this.#repairReads.get(this.#logVisit.key)?.abort();
         this.#repairPreviews.delete(this.#logVisit.key);
+        this.#questionPreviews.delete(this.#logVisit.key);
       }
       this.#logVisit = { key, senderId, ready: false };
     }
@@ -483,6 +587,7 @@ export class SessionAnalysisService {
     if (this.#logVisit?.key === key) this.#logVisit = undefined;
     this.#repairReads.get(key)?.abort();
     this.#repairPreviews.delete(key);
+    this.#questionPreviews.delete(key);
     this.#sessions.get(key)?.voice?.latchDeparture();
     this.#sessions.get(key)?.grading?.latchDeparture();
     this.#sessions.get(key)?.runner.depart();
@@ -555,7 +660,7 @@ export class SessionAnalysisService {
       if ((practice || link.evidenceKind) && (page.mimeType !== "image/png" || Math.abs(Math.max(page.pixelWidth,page.pixelHeight)-page.longEdgePx) > 1 || !matchesBitmapHeader(page.bytes,page.mimeType,page.pixelWidth,page.pixelHeight))) throw new GradeFault(E.GRADE_IMAGE);
       if (link.evidenceKind) {
         try {
-          const cropped = await this.cropGradeSource(page.bytes,link.box!,link.evidenceKind === "question",link.evidenceKind === "scheme");
+          const cropped = await this.cropGradeSource(page.bytes,link.box!,link.evidenceKind === "question",link.evidenceKind === "scheme" || link.figureId.startsWith("manual-"));
           if (!cropped.bytes.length || cropped.bytes.length > ANALYSIS_CONFIG.imageBytesCap) throw new GradeFault(E.GRADE_IMAGE);
           result.push({...link,bytes:cropped.bytes,mimeType:"image/png"});
         } catch { throw new GradeFault(E.GRADE_IMAGE); }
@@ -1216,6 +1321,7 @@ export class SessionAnalysisService {
     extras.broker.abortAll("session closed");
     this.#repairReads.get(key)?.abort();
     this.#repairPreviews.delete(key);
+    this.#questionPreviews.delete(key);
     // A background status probe can have borrowed this handle before a real
     // paper visit arrived. Its serialized temporary close must not revoke the
     // queued, not-yet-ready foreground visit; explicit departure still does.
@@ -1938,14 +2044,15 @@ export class SessionAnalysisService {
       if (page?.status === "committed") pages.push(page);
     }
 
+    const questionRepairs = activeQuestionRepairs(manifest!);
     const finalized = isFinalAnalysis(manifest) && (!session.runner.isRunning || options?.expectedRunId === runId);
     const existingRemovals = manifest!.removedUnitIds ?? [];
     const removal = options?.removal;
-    if (removal && !deriveAnalysis(runId, selected, pages, finalized, existingRemovals).units.some(
+    if (removal && !deriveAnalysis(runId, selected, pages, finalized, existingRemovals, questionRepairs).units.some(
         unit => unit.unitId === removal.unitId && unit.fragments.length > 0))
       throw repairError("The selected question is no longer available.");
     const removedUnitIds = removal ? [...existingRemovals, removal.unitId] : existingRemovals;
-    const { units, pairing, parentTotalMarks, parentMaximumConflicts } = deriveAnalysis(runId, selected, pages, finalized, removedUnitIds);
+    const { units, pairing, parentTotalMarks, parentMaximumConflicts } = deriveAnalysis(runId, selected, pages, finalized, removedUnitIds, questionRepairs);
     /**
      * A **quiet** derivation (a read) does not write at all.
      *
@@ -1970,7 +2077,7 @@ export class SessionAnalysisService {
     const persisted = await session.harness.commit(async (tx) => {
       const target = await tx.doc(AnalysisManifestDoc);
       if (target.runId !== runId) return false;
-      if (JSON.stringify(target.removedUnitIds ?? []) !== JSON.stringify(existingRemovals)) return false;
+      if (JSON.stringify(target.removedUnitIds ?? []) !== JSON.stringify(existingRemovals) || JSON.stringify(activeQuestionRepairs(target)) !== JSON.stringify(questionRepairs)) return false;
       if (removal) {
         removal.validate();
         if (target.status !== manifest!.status || target.questionSha256 !== manifest!.questionSha256 ||
@@ -1981,7 +2088,7 @@ export class SessionAnalysisService {
       for (const unit of units) {
         const doc = await tx.doc(GradableUnitDoc, `${runId}/${unit.unitId}`, unit.unitId);
         // A retry can remove or replace evidence. Clear stale optional projections.
-        for (const field of ['requiresVisualGrading', 'questionRequiresVisualGrading', 'schemeRegions'] as const)
+        for (const field of ['requiresVisualGrading', 'questionRequiresVisualGrading', 'schemeRegions', 'manualQuestion', 'questionRepairRevision', 'printedUnitId', 'stimulusSources', 'rubric', 'questionScope', 'schemePages', 'schemeMaximumConflict', 'childCollisions'] as const)
           if (unit[field] === undefined) delete doc[field];
         Object.assign(doc, unit);
       }

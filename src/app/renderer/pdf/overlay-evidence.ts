@@ -112,7 +112,15 @@ export function boxesByPage(
     // The unit's own runId is stored evidence and must match the run being displayed. A unit
     // derived from a superseded run would otherwise draw a previous document's geometry.
     if (unit.runId !== options.runId) continue;
-    for (const stimulus of unit.stimulusSources ?? []) {
+    for (const [i, region] of (unit.manualQuestion?.stimulusRegions ?? []).entries()) {
+      const {pageNumber, box} = region;
+      const [x,y,w,h] = box;
+      if (!Number.isSafeInteger(pageNumber) || pageNumber < 1 || !box.every(Number.isFinite) || x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > 1 || y + h > 1) continue;
+      const list = index.get(pageNumber) ?? [];
+      list.push({id: JSON.stringify([unit.runId,unit.unitId,"manual-stimulus",unit.manualQuestion!.revision,i]),box,unitId:"",stimulusUnitIds:[unit.unitId],questionMarks:null,schemeMaxMarks:null,sectionTag:"",drift:[],mark:null});
+      index.set(pageNumber,list);
+    }
+    for (const stimulus of !unit.manualQuestion?.stimulusRegions.length ? unit.stimulusSources ?? [] : []) {
       if (!stimulus.box || !/^q:\d+$/.test(stimulus.pageKey)) continue;
       const pageNumber = Number(stimulus.pageKey.slice(2));
       const [x, y, w, h] = stimulus.box;
@@ -126,12 +134,13 @@ export function boxesByPage(
       } else stimuli.set(id, { pageNumber, box: stimulus.box, linked: new Set([unit.unitId]), conflict: false });
     }
     const occurrences = new Map<string, number>();
-    for (const fragment of unit.fragments) {
+    const fragments = unit.manualQuestion ? unit.manualQuestion.regions.map(({pageNumber,box}) => ({pageKey:`q:${String(pageNumber).padStart(2,"0")}`,box,partIndex:undefined})) : unit.fragments;
+    for (const fragment of fragments) {
       if (!/^q:\d+$/.test(fragment.pageKey)) continue;
       const pageNumber = Number(fragment.pageKey.slice(2));
       if (!Number.isSafeInteger(pageNumber) || pageNumber < 1) continue;
       const list = index.get(pageNumber) ?? [];
-      const key = JSON.stringify([unit.runId, unit.unitId, pageNumber, fragment.box, fragment.partIndex ?? null]);
+      const key = JSON.stringify([unit.runId, unit.unitId, pageNumber, fragment.box, fragment.partIndex ?? null, ...(unit.manualQuestion ? [unit.manualQuestion.revision] : [])]);
       const occurrence = occurrences.get(key) ?? 0;
       occurrences.set(key, occurrence + 1);
       list.push({

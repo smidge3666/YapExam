@@ -82,6 +82,9 @@ type AnalysisChannels = Pick<
     | "analysis:unit"
     | "analysis:units"
     | "analysis:removeUnit"
+    | "questionRepair:read"
+    | "questionRepair:apply"
+    | "questionRepair:restore"
     | "schemeRepair:read"
     | "schemeRepair:apply"
     | "schemeRepair:restore"
@@ -244,6 +247,36 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
   handle("agentLog:read", async (request, window) => {
     if (!window || window.isDestroyed()) throw appError(E.INVALID, "Request denied.");
     return sessionService.readAgentLog(request, window.webContents.id);
+  });
+  handle("questionRepair:read", async (request, window) => {
+    if (!window || window.isDestroyed()) throw appError(E.INVALID,"Request denied.");
+    return sessionService.readQuestionRepair(request,window.webContents.id,async (signal,schemaSnapshot) => {
+      const prompt = await loadPagePrompt(paths,resourcesDir,"vision");
+      const resolved = await resolveVisionTarget(request.subjectId);
+      const currentSchema = await schemaFor(request.subjectId);
+      if (!currentSchema.ok || !sameSchema(currentSchema.schema,schemaSnapshot)) throw appError(E.INVALID,"The schema context changed. Start a fresh analysis.");
+      const pieces = (items: typeof request.pieces) => items.map(p => ({pageNumber:p.pageNumber,image:{bytes:new Uint8Array(p.bytes),mimeType:"image/png",pixelWidth:p.pixelWidth,pixelHeight:p.pixelHeight}}));
+      const question = pieces(request.pieces), stimulus = pieces(request.stimulusPieces ?? []);
+      signal.throwIfAborted();
+      log.info("questionRepair.read","Manual question Vision read",{subjectId:request.subjectId,sessionId:request.sessionId,runId:request.runId,imageCount:question.length+stimulus.length});
+      const result = await modelCaller.call(resolved.target,{
+        promptText:prompt.text,schemaBody:schemaSnapshot?.body ?? null,image:question[0]!.image,slot:"question",pageNumber:question[0]!.pageNumber,
+        manualQuestion:{question,stimulus},signal,timeoutMs:ANALYSIS_CONFIG.timeoutMs,slowWarnMs:ANALYSIS_CONFIG.slowEndpointWarnMs,
+      });
+      if (signal.aborted || result.stopReason !== "stop" || result.timedOut || (result.status !== null && result.status >= 400)) {
+        const failure = classifyModelFailure({...result,thrown:null,aborted:signal.aborted});
+        throw appError(E.PROVIDER_ERROR,`${failure.message} The current question is unchanged.`,{retryable:failure.retryable});
+      }
+      return result.text;
+    });
+  });
+  handle("questionRepair:apply", async (request,window) => {
+    if (!window || window.isDestroyed()) throw appError(E.INVALID,"Request denied.");
+    await sessionService.changeQuestionRepair(request,window.webContents.id,false);
+  });
+  handle("questionRepair:restore", async (request,window) => {
+    if (!window || window.isDestroyed()) throw appError(E.INVALID,"Request denied.");
+    await sessionService.changeQuestionRepair(request,window.webContents.id,true);
   });
   handle("schemeRepair:read", async (request, window) => {
     if (!window || window.isDestroyed()) throw appError(E.INVALID, "Request denied.");

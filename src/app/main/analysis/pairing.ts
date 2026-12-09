@@ -1,10 +1,11 @@
 import { compatiblePrintedSectionTags, conflictingPrintedSectionTotals, printedSectionTag } from "./schema-context.js";
-import type { PageAnalysis, PageUnit, PaperSlot } from "@shared/analysis.js";
+import type { PageAnalysis, PageUnit, PaperSlot, QuestionRepairRecord } from "@shared/analysis.js";
 import { emptyUnit, type GradableUnit } from "@shared/gradable-unit.js";
 import type { PairingResult } from "@shared/pairing.js";
 import { sectionContext } from "./section-context.js";
 import { repeatedChildTasks } from "./question-identity.js";
 import { resolveMarks } from "./marks.js";
+import { pageKeyFor } from "./run-manifest.js";
 import { isChildLabel } from "./page-validation.js";
 
 type Fragment = { page: PageAnalysis; part: PageUnit };
@@ -160,19 +161,83 @@ function closedFragments(fragments: Fragment[], pages: readonly PageAnalysis[], 
         (prior.page === f.page || nextContent(prior.page, pages) === f.page));
     });
 }
+
+/** Recover a partition of a closed required unit, not a sum of rubric points.
+ * Require independent question allocation, standalone Roman headings and explicit
+ * child subtotals. At most one subtotal may come from a single-row page maximum.
+ * A repeated final heading is retained verbatim; only the page linkage is repaired. */
+function scopedSchemeTotal(unit: GradableUnit, fragments: Fragment[], pages: readonly PageAnalysis[], rootTotals: readonly number[]): number | null {
+  const scope = unit.questionScope;
+  const marks = resolveMarks(unit).marks;
+  const total = marks?.maximum;
+  if (fragments.length < 2 || !unit.questionClosed || !scope?.complete || scope.requirement !== "required" ||
+      !marks || marks.status !== "resolved" || total == null || scope.children.length < 2 ||
+      new Set(scope.children.map(c => c.label)).size !== scope.children.length ||
+      rootTotals.some(n => n !== total) || fragments[0]!.part.isContinuation) return null;
+  const sibling = unit.unitId.match(/\([a-z]\)$/)?.[0];
+  if (!sibling) return null;
+  const rows: { label: string; subtotal: number; explicit: boolean; body: string }[] = [];
+  const subtotalLine = /^(?:∑\s*)?(?:markah|marks?)\s*[:=]\s*(\d+)$/iu;
+  let repairedBoundary = false;
+  for (const [i, fragment] of fragments.entries()) {
+    const { page, part } = fragment;
+    const prior = fragments[i - 1];
+    if (prior && (nextContent(prior.page, pages) !== page || prior.page.units.at(-1) !== prior.part ||
+        page.units[0] !== part || !compatiblePrintedSectionTags(printedSectionTag(prior.page.sectionHeading), printedSectionTag(page.sectionHeading)))) return null;
+    const lines = (part.schemeText ?? "").split(/\r?\n/u).map(l => l.trim()).filter(Boolean);
+    if (!lines.length || lines.some(l => /\[UNREADABLE\]/iu.test(l) || /^(?:∑\s*)?(?:total|jumlah)\s*[:=]\s*\d+$/iu.test(l))) return null;
+    const headings = lines.flatMap((line, index) => {
+      const stripped = line.startsWith(sibling) ? line.slice(sibling.length).trim() : line;
+      return isChildLabel(stripped) ? [{ label: stripped, index }] : [];
+    });
+    if (!headings.length || headings[0]!.index !== 0) return null;
+    const anomaly = !!prior && !connected(prior, fragment, pages);
+    if (anomaly && (repairedBoundary || i !== fragments.length - 1 || part.isContinuation ||
+        prior.page.openUnitAtPageEnd !== null ||
+        page.pageNumber !== prior.page.pageNumber + 1 || headings.length !== 1 || rows.length < 2 ||
+        headings[0]!.label !== rows.at(-1)!.label || rows.some(r => !r.explicit) ||
+        part.schemeText === prior.part.schemeText)) return null;
+    for (const [j, heading] of headings.entries()) {
+      const expected = scope.children[rows.length];
+      if (!expected || (!anomaly && expected.label !== heading.label)) return null;
+      const body = lines.slice(heading.index + 1, headings[j + 1]?.index ?? lines.length);
+      const footers = body.flatMap(line => {
+        const m = subtotalLine.exec(line);
+        return m ? [Number(m[1])] : [];
+      });
+      const content = body.filter(line => !subtotalLine.test(line)).join("\n");
+      if (!content || (anomaly && rows.some(r => r.body === content)) || footers.length > 1 ||
+          (footers.length && !subtotalLine.test(body.at(-1)!))) return null;
+      const subtotal = footers[0] ?? (headings.length === 1 ? part.schemeMaxMarks : null);
+      if (subtotal == null || !Number.isSafeInteger(subtotal) || subtotal <= 0 ||
+          (expected.maxMarks !== null && subtotal !== expected.maxMarks) ||
+          (!footers.length && expected.maxMarks === null && !anomaly)) return null;
+      rows.push({ label: heading.label, subtotal, explicit: footers.length === 1, body: content });
+    }
+    if (part.schemeMaxMarks !== null && part.schemeMaxMarks !== total &&
+        !(headings.length === 1 && rows.at(-1)!.subtotal === part.schemeMaxMarks)) return null;
+    repairedBoundary ||= anomaly;
+  }
+  const last = fragments.at(-1)!;
+  if (last.page.openUnitAtPageEnd === last.part.unitId || rows.length !== scope.children.length ||
+      rows.filter(r => !r.explicit).length > 1 || rows.reduce((sum, r) => sum + r.subtotal, 0) !== total) return null;
+  return total;
+}
+
 function stitchScheme(unit: GradableUnit, fragments: Fragment[], pages: readonly PageAnalysis[], rootTotals: readonly number[]) {
+  const scopedTotal = scopedSchemeTotal(unit, fragments, pages, rootTotals);
   const linked: Fragment[] = [];
   let length = 0;
   for (const fragment of fragments) {
     const nextLength = length + (linked.length ? 1 : 0) + (fragment.part.schemeText?.length ?? 0);
-    if (nextLength > 128000 || (linked.length && !connected(linked.at(-1)!, fragment, pages))) break;
+    if (nextLength > 128000 || (linked.length && scopedTotal === null && !connected(linked.at(-1)!, fragment, pages))) break;
     linked.push(fragment);
     length = nextLength;
   }
   const schemeText = linked.map(f => f.part.schemeText ?? "").join("\n");
-  const maxima = new Set([...fragments.flatMap(f => f.part.schemeMaxMarks === null ? [] : [f.part.schemeMaxMarks]), ...rootTotals]);
+  const maxima = new Set(scopedTotal === null ? [...fragments.flatMap(f => f.part.schemeMaxMarks === null ? [] : [f.part.schemeMaxMarks]), ...rootTotals] : [scopedTotal]);
   const schemeMaximum = maxima.size === 1 ? [...maxima][0]! : null;
-  const completeness = closedFragments(fragments, pages) && linked.length === fragments.length &&
+  const completeness = (scopedTotal !== null || closedFragments(fragments, pages)) && linked.length === fragments.length &&
     linked.every(f => !!f.part.schemeText?.trim() && !/\[UNREADABLE\]/iu.test(f.part.schemeText)) &&
     schemeText.length <= 128000 ? "complete" : "incomplete";
   if (maxima.size > 1) unit.schemeMaximumConflict = true;
@@ -193,6 +258,7 @@ export function deriveAnalysis(
   pages: readonly PageAnalysis[],
   finalized = true,
   removedUnitIds: readonly string[] = [],
+  repairs: Readonly<Record<string, QuestionRepairRecord>> = {},
 ) {
   const committed = pages
     .filter((p) => p.runId === runId && p.status === "committed" && selected[p.slot].includes(p.pageKey))
@@ -331,13 +397,68 @@ export function deriveAnalysis(
     if (finalized && unit.marks?.status === "conflict" && question.length && scheme.length) unit.driftFlags.push("mark_mismatch");
     return unit;
   });
-  const units = sourceUnits.filter(unit => !removed.has(unit.unitId));
+  const activeRepairs = Object.values(repairs).flatMap(r => r.correction ? [r.correction] : []);
+  const label = (u: GradableUnit) => u.printedUnitId ?? u.unitId.split("@")[0]!;
+  const units = sourceUnits.filter(unit => !removed.has(unit.unitId) && !activeRepairs.some(r =>
+    r.originalUnitId === unit.unitId || r.unitId === unit.unitId || r.content.printedUnitId === label(unit)));
+  for (const unit of units) if (repairs[unit.unitId]) unit.questionRepairRevision = repairs[unit.unitId]!.revision;
+  for (const repair of activeRepairs) {
+    if (removed.has(repair.unitId)) continue;
+    const { content, regions, stimulusRegions } = repair;
+    const id = content.printedUnitId;
+    const original = sourceUnits.find(u => u.unitId === repair.originalUnitId);
+    const schemeParts = groups.get(id)?.scheme ?? [];
+    const first = regions[0]!;
+    const pageKey = pageKeyFor("question", first.pageNumber);
+    const section = sections.get(pageKey)?.tag ?? original?.sectionTag ?? "unspecified";
+    const unit: GradableUnit = {
+      ...emptyUnit(repair.unitId), runId, printedUnitId: id, sectionTag: section,
+      questionText: content.questionText, questionMarks: content.questionMarks, questionClosed: true,
+      box: first.box, fragments: regions.map(r => ({pageKey: pageKeyFor("question", r.pageNumber), box: r.box})),
+      manualQuestion: repair, questionRepairRevision: repair.revision,
+    };
+    const root = /^(\d+)\([a-z]\)$/.exec(id)?.[1];
+    const siblings = root ? sourceUnits.filter(u => label(u).startsWith(root + "(") && u.stimulusSources?.length && !u.driftFlags.includes("identity_collision")) : [];
+    const candidate = siblings[0]?.stimulusSources;
+    const verified = !stimulusRegions.length && candidate && siblings.every(u => JSON.stringify(u.stimulusSources) === JSON.stringify(candidate)) &&
+      candidate.every(s => {
+        const p = committed.find(p => p.pageKey === s.pageKey);
+        const part = p?.units[s.partIndex];
+        return p && part && part.unitId === root && (part.stimulusOnly || figureOnlyRoot({page:p,part})) && !!s.box;
+      }) ? candidate : undefined;
+    const inherited = verified?.map(s => committed.find(p => p.pageKey === s.pageKey)!.units[s.partIndex]!) ?? [];
+    if (verified) {
+      unit.stimulusSources = verified;
+      const stem = inherited.map(p => p.questionText ?? "").filter(Boolean).join("\n");
+      if (stem && !unit.questionText.startsWith(stem)) unit.questionText = stem + "\n" + unit.questionText;
+    }
+    const qVisual = visualRequirement([repair.requiresVisualGrading, ...inherited.map(p => p.requiresVisualGrading)]);
+    if (qVisual !== undefined) unit.questionRequiresVisualGrading = qVisual;
+    const visual = visualRequirement([qVisual, visualRequirement(schemeParts.map(f => f.part.requiresVisualGrading))]);
+    if (visual !== undefined) unit.requiresVisualGrading = visual;
+    if (schemeParts.length) {
+      unit.schemePages = schemeParts.map(f => f.page.pageNumber);
+      stitchScheme(unit, schemeParts, committed, families.has(id) ? [] : [...(parentObservations.get(id) ?? [])]);
+      const schemeSection = groups.get(id)?.tags.scheme ?? "unspecified";
+      if (!compatiblePrintedSectionTags(section, schemeSection) && section !== "unspecified" && schemeSection !== "unspecified") unit.driftFlags.push("section_mismatch");
+    } else if (canJudgePair) unit.driftFlags.push("question_only");
+    Object.assign(unit, resolveMarks(unit));
+    if (unit.marks?.status === "conflict") unit.driftFlags.push("mark_mismatch");
+    units.push(unit);
+  }
+  if (activeRepairs.length) units.sort((a,b) => {
+    const x = a.fragments[0], y = b.fragments[0];
+    return (x ? Number(x.pageKey.slice(2)) : Infinity) - (y ? Number(y.pageKey.slice(2)) : Infinity) ||
+      (x?.box[1] ?? 0) - (y?.box[1] ?? 0) || (x?.box[0] ?? 0) - (y?.box[0] ?? 0) || label(a).localeCompare(label(b), undefined, {numeric:true});
+  });
+  // Removal hides a unit, but does not erase the printed allocation evidence.
+  const parentUnits = activeRepairs.length ? [...units, ...sourceUnits.filter(u => removed.has(u.unitId) && !activeRepairs.some(r => r.originalUnitId === u.unitId || r.unitId === u.unitId || r.content.printedUnitId === label(u)))] : sourceUnits;
   for (const [root, values] of parentObservations) {
     if (!families.has(root)) continue;
-    const descendants = sourceUnits.filter(u => u.unitId.startsWith(root + "(") && u.questionClosed);
+    const descendants = parentUnits.filter(u => label(u).startsWith(root + "(") && u.questionClosed);
     const childrenMaximum = complete && descendants.length > 0 &&
       descendants.every(u => u.marks?.status === "resolved") &&
-      descendants.length === sourceUnits.filter(u => u.unitId.startsWith(root + "(")).length
+      descendants.length === parentUnits.filter(u => label(u).startsWith(root + "(")).length
       ? descendants.reduce((sum, u) => sum + u.marks!.maximum!, 0) : null;
     const printed = [...values];
     if (printed.length !== 1 || (childrenMaximum !== null && printed[0] !== childrenMaximum))

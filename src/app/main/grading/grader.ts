@@ -17,7 +17,7 @@ export type { GradeCode } from "@shared/errors.js";
 /** Host-defined structural checks only. Never include a response value, ID or quotation. */
 const GRADE_RESPONSE_CHECKS = [
   "json_syntax", "response_shape", "item_count", "item_shape", "item_id",
-  "item_scope", "item_marks", "item_reason", "total_award", "unit_cap",
+  "item_scope", "item_marks", "item_reason", "total_award_format", "total_award_sum_mismatch", "unit_cap",
   "child_cap", "confidence", "dependency", "review_reason",
 ] as const;
 export type GradeResponseCheck = typeof GRADE_RESPONSE_CHECKS[number];
@@ -74,6 +74,8 @@ export function visualGradeRequired(unit: GradableUnit, answer: StoredAnswer, sc
 export function assertGradeReview(unit: GradableUnit): void {
   check(!unit.driftFlags.includes("identity_collision"), E.GRADE_IDENTITY);
   check(!unit.driftFlags.includes("family_uncertain"), E.GRADE_FAMILY);
+  if (unit.manualQuestion && !unit.manualQuestion.contextComplete) throw new GradeFault(E.GRADE_REVIEW, undefined,
+    "The manually selected question may be missing required context. Fix the question before grading.");
 }
 export function prepareGrade(unit: GradableUnit, answer: StoredAnswer, schema: ParsedSchema): Prepared {
   check(answer.answered && answer.runId === unit.runId && answer.unitId === unit.unitId &&
@@ -114,8 +116,8 @@ export function validateGrade(prepared: Prepared, value: unknown): GradeEvidence
     responseCheck(awardedMarks <= availableMarks, "item_marks");
     return { id, scope, availableMarks, awardedMarks, reason: boundedText(row.reason, 2000, "item_reason") };
   });
-  const total = amount(r.totalAward, "total_award");
-  responseCheck(items.reduce((n, item) => n + item.awardedMarks, 0) === total, "total_award");
+  const total = amount(r.totalAward, "total_award_format");
+  responseCheck(items.reduce((n, item) => n + item.awardedMarks, 0) === total, "total_award_sum_mismatch");
   responseCheck(total <= maximum, "unit_cap");
   const childSubtotals = marks.children.map(child => {
     const subtotal = items.reduce((n, item) => n + (item.scope === child.label ? item.awardedMarks : 0), 0);

@@ -10,6 +10,7 @@ import { AnalysisManifestDoc, PageAnalysisDoc, type ManifestDoc } from "../analy
 import { pageDocKey, pageKeyFor } from "../analysis/run-manifest.js";
 import { deriveAnalysis } from "../analysis/pairing.js";
 import { activeScheme, isFinalAnalysis } from "../analysis/manual-scheme.js";
+import { activeQuestionRepairs } from "../analysis/manual-question.js";
 import { orderedFigureIds } from "../analysis/figure-links.js";
 import { AnalyzePageTask } from "../analysis/page-task.js";
 import { AnswerDoc, answerKey } from "../voice/answer-docs.js";
@@ -192,8 +193,8 @@ export function linksFor(unit: GradableUnit, pages: readonly PageAnalysis[]): Di
   const links: DiagramLink[] = [];
   const seen = new Set<string>();
   const sources = [
-    ...(unit.stimulusSources ?? []).map(s => ({ ...s, expected: unit.unitId.split("(")[0]! })),
-    ...unit.fragments.map(f => ({ ...f, expected: unit.printedUnitId ?? unit.unitId })),
+    ...(!unit.manualQuestion?.stimulusRegions.length ? unit.stimulusSources ?? [] : []).map(s => ({ ...s, expected: (unit.printedUnitId ?? unit.unitId).split("(")[0]! })),
+    ...(!unit.manualQuestion ? unit.fragments : []).map(f => ({ ...f, expected: unit.printedUnitId ?? unit.unitId })),
   ];
   for (const { pageKey, partIndex, expected } of sources) {
     const page = pages.find(p => p.pageKey === pageKey && p.slot === "question" && p.runId === unit.runId && p.status === "committed");
@@ -220,9 +221,8 @@ const regionValid = (b: Box | null | undefined): b is Box => Array.isArray(b) &&
 const contains = (outer: Box, inner: Box) => outer[0] <= inner[0] && outer[1] <= inner[1] &&
   outer[0] + outer[2] >= inner[0] + inner[2] && outer[1] + outer[3] >= inner[1] + inner[3];
 
-/** Original PDF rectangles for one unit. No renderer overlays, other units' ink,
- *  or ad-hoc whole-page fallbacks. Crop resolution happens only on explicit Grade. */
-export function linksForVisual(unit: GradableUnit, pages: readonly PageAnalysis[]): DiagramLink[] {
+/** Original question PDF evidence, with explicit repairs taking precedence over automatic parts. */
+export function questionVisualLinks(unit: GradableUnit, pages: readonly PageAnalysis[]): DiagramLink[] {
   const question: DiagramLink[] = [];
   const seen = new Set<string>();
   const append = (link: DiagramLink) => {
@@ -231,8 +231,8 @@ export function linksForVisual(unit: GradableUnit, pages: readonly PageAnalysis[
     if (!seen.has(id)) { question.push(link); seen.add(id); }
   };
   const sources = [
-    ...(unit.stimulusSources ?? []).map(s => ({ ...s, expected: (unit.printedUnitId ?? unit.unitId).split("(")[0]! })),
-    ...unit.fragments.map(f => ({ ...f, expected: unit.printedUnitId ?? unit.unitId })),
+    ...(!unit.manualQuestion?.stimulusRegions.length ? unit.stimulusSources ?? [] : []).map(s => ({ ...s, expected: (unit.printedUnitId ?? unit.unitId).split("(")[0]! })),
+    ...(!unit.manualQuestion ? unit.fragments : []).map(f => ({ ...f, expected: unit.printedUnitId ?? unit.unitId })),
   ];
   const sourceText: string[] = [];
   for (const ref of sources) {
@@ -245,7 +245,20 @@ export function linksForVisual(unit: GradableUnit, pages: readonly PageAnalysis[
     if (found.part.questionText) sourceText.push(found.part.questionText);
   }
   // Every printed text fragment must have a corresponding admitted crop.
-  requireGrade(sourceText.join("\n") === unit.questionText, E.GRADE_IMAGE);
+  if (unit.manualQuestion) {
+    const manual = unit.manualQuestion;
+    const stem = sourceText.join("\n");
+    const expectedText = stem && !manual.content.questionText.startsWith(stem) ? `${stem}\n${manual.content.questionText}` : manual.content.questionText;
+    requireGrade(manual.unitId === unit.unitId && manual.regions.length > 0 &&
+      manual.content.printedUnitId === (unit.printedUnitId ?? unit.unitId) &&
+      expectedText === unit.questionText, E.GRADE_IMAGE);
+    for (const [kind, regions] of [["stimulus", manual.stimulusRegions], ["question", manual.regions]] as const) {
+      for (const [i, r] of regions.entries()) {
+        requireGrade(Number.isSafeInteger(r.pageNumber) && r.pageNumber > 0, E.GRADE_IMAGE);
+        append({pageKey: pageKeyFor("question", r.pageNumber), figureId: `manual-${kind}-${i}`, box: r.box, evidenceKind: "question"});
+      }
+    }
+  } else requireGrade(sourceText.join("\n") === unit.questionText, E.GRADE_IMAGE);
   // Existing validated figure links may point beyond the tight printed prompt.
   // Keep a separate clean crop only when none of the admitted source boxes
   // already encloses the entire figure. Never silently cut a diagram.
@@ -256,6 +269,12 @@ export function linksForVisual(unit: GradableUnit, pages: readonly PageAnalysis[
       append({ ...figure, figureId: `source-figure-${figure.figureId}`, evidenceKind: "question" });
   }
   question.sort((a,b) => Number(a.pageKey.slice(2))-Number(b.pageKey.slice(2)) || a.box![1]-b.box![1] || a.box![0]-b.box![0]);
+  return question;
+}
+
+/** Original PDF rectangles for one unit. Crop resolution happens only on explicit Grade. */
+export function linksForVisual(unit: GradableUnit, pages: readonly PageAnalysis[]): DiagramLink[] {
+  const question = questionVisualLinks(unit, pages);
   const regions = unit.schemeRegions;
   requireGrade(question.length && regions?.length, E.GRADE_IMAGE);
   const scheme = regions.map((r, index) => {
@@ -336,7 +355,7 @@ export class GradeService {
       if (page?.status === "committed" && page.runId === runId) pages.push(JSON.parse(JSON.stringify(page)) as PageAnalysis);
     }
     const selected = { question: manifest.pageKeys.filter(k => k.startsWith("q:")), scheme: manifest.pageKeys.filter(k => k.startsWith("s:")) };
-    const units = await Promise.all(deriveAnalysis(runId, selected, pages, true, manifest.removedUnitIds).units.filter(u => u.fragments.length > 0).map(u => activeScheme(u, manifest, this.#h, ctx, tx)));
+    const units = await Promise.all(deriveAnalysis(runId, selected, pages, true, manifest.removedUnitIds, activeQuestionRepairs(manifest)).units.filter(u => u.fragments.length > 0).map(u => activeScheme(u, manifest, this.#h, ctx, tx)));
     return { manifest: JSON.parse(JSON.stringify(manifest)) as ManifestDoc, pages, units, schemaId, loaded, schemaCurrent };
   }
   #inputs(paper: Paper, unit: GradableUnit, answer: StoredAnswer) {
@@ -348,6 +367,8 @@ export class GradeService {
     const sourceDigest = hash({ question: paper.manifest.questionSha256, scheme: paper.manifest.schemeSha256,
       ranges: paper.manifest.pageRanges, selected: paper.manifest.pageKeys,
       ...(unit.manualScheme ? { manualSchemeRevision: unit.manualScheme.revision } : {}),
+      ...(unit.manualQuestion ? { manualQuestion: unit.manualQuestion } : {}),
+      ...(unit.questionRepairRevision ? { questionRepairRevision: unit.questionRepairRevision } : {}),
       // A crop is a deterministic projection of these original, hashed PDFs
       // and exact rectangles. Bump the contract if rendering/trimming changes.
       cropContract: "clean-source-v1", links });
