@@ -1,0 +1,73 @@
+# Development and testing
+
+Use [package.json](../package.json) and the lockfile as the dependency authority. The declared Node minimum is 22.19.0; recent integrated QA used Node 26.13.0. Electron/Pi/SQLite compatibility and native platform behavior require explicit verification rather than assumptions.
+
+## Local development
+
+```bash
+npm ci
+npm run dev
+```
+
+For a production bundle and local preview:
+
+```bash
+npm run build
+npm start
+```
+
+For application changes:
+
+```bash
+npm test
+npm run typecheck
+npm run build
+```
+
+Do not run a dependency installation or live provider tests as part of a documentation-only change. Use the existing pinned installation where available. Full application rebuilds are not required for documentation-only edits.
+
+## Focused offline acceptance
+
+Use disposable profiles, mocked provider responses and an isolated loopback-only environment when scripts might dispatch. Headless Electron can be enabled with YAPEXAM_TEST_HEADLESS=1 on supported scripts. Headless CDP input is not native keyboard/display acceptance. Do not disable Electron sandboxing or use an active account for test convenience.
+
+| Area | Script (under scripts/) |
+| --- | --- |
+| Viewer and raster recovery | pdf-viewer-offline.mjs, rasterizer-offline.mjs |
+| UI and composer | ui-bugs-offline.mjs, smoke.mjs |
+| Analysis retry | retry-first-offline.mjs |
+| Manual scheme repair | manual-scheme-repair.mjs (also --departure) |
+| Handwriting | handwriting-offline.mjs |
+| Practice | practice-offline.mjs, practice-grade-offline.mjs |
+| Providers | chatgpt-plan-offline.mjs, chatgpt-connected-offline.mjs |
+| Grade/review interaction | phase5-offline.mjs |
+| PDF regression | test-phase2.mjs |
+
+Historical script names are retained because they are executable entry points, not an active roadmap. See [scripts](../scripts). Focused Vitest suites live next to their source. Use src/app/main/test-support/temp-dirs.ts tracked helpers (trackTempDir, trackTempDirForSuite or trackTempDirSync) rather than bare mkdtemp for test fixtures; clean up disposable profiles after runs. The desktop harness is [test-electron.mjs](../scripts/test-electron.mjs).
+
+## Retained validation results
+
+These are historical measurements of specific builds, not a claim that the current dirty working tree has passed all gates.
+
+| Evidence | Measured outcome |
+| --- | --- |
+| Integrated v3 scheme redesign | 1,022 tests passed, 1 skipped; typecheck and build passed |
+| Scheme repair desktop | 29/29, departure 10/10 |
+| Practice desktop | 21/21; Practice grade 9/9 |
+| Handwriting desktop (pre-adaptive contract) | 26/26 |
+| Grade/review desktop | 40/40 |
+| Retry-first desktop | 5/5 |
+| Latest Round 9 v2 focused offline verification | 77/77 marks and grading tests; no fresh live extraction or grading |
+
+Round 8 historical live corpus: 237 physical pages across five paired papers, all settled after eligible retry; 179 assembled units, 14 maximum conflicts, 4 incomplete rubrics. 49 admitted grades attempted, 48 exact numeric scores and one uncertain receipt: 48/49 attempted, 48/48 scored. Putrajaya and Selangor had no attempted grades. The corpus includes 468 reference cases; neither page settlement nor admitted-subset exact scores establish full extraction or grading accuracy.
+
+The retained P0 offline reassembly left 177/179 units unchanged and corrected the two targeted chain/maximum outcomes. The split grading diagnostic is verified synthetically, not by a new live receipt. Round 9 v2 verified the 237-page/468-case inventory and ran the focused tests; live extraction, source review, admission and grading did not execute. No new live release verdict can be inferred.
+
+Full immutable report snapshots and the combined report are in [validation-reports](validation-reports/README.md). Original source evidence under tmp/schema-qa is outside this documentation cleanup. Historical relative links are retained as recorded, even when their original scratch files are unavailable.
+
+## Release evidence rules
+
+Report actual build/prompt identities, coverage denominators and what was independently reviewed. Keep page settlement, source fidelity, scope admission, exact/attempted, exact/scored, uncertain and untested separate. Do not promote historical digests across changed evidence or retry uncertain receipts. Live QA must follow [provider guard rules](providers.md). See [known issues](known-issues.md) for the outstanding validation limits.
+
+## Isolated fixture diagnostic
+
+The CoS diagnostic seam is a synthetic-text-only, process-local fixture utility, not a supported inference provider. It admits one immutable request, requires explicit matching approval before accepting a bounded fixture reply, and invalidates the request on cancellation, timeout or completion. It has no production IPC, account access, network, PDF image or real-answer input. Consumers still apply ordinary role validation. Run `node --test scripts/cos-fixture-diagnostic.node-check.mjs` for its focused contract checks. Never integrate browser chat automation as a production provider.

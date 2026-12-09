@@ -1,0 +1,66 @@
+# Answers, schemas and grading
+
+YapExam grades one saved answer revision against the active question and verbatim marking-scheme evidence. Grader makes the semantic judgment; main validates the response and controls persistence. The same contract applies to an exam session and independent Practice review.
+
+## Answer capture
+
+- Typed answers are saved explicitly; empty drafts do not become grading requests.
+- Voice capture uses the separately configured speech service. Transcription is a draft; Normalize is an explicit Formatter request using the schema's target language. Formatting preserves the learner's meaning and must not invent an answer.
+- Write Mode captures per-unit ink on eligible question and linked stimulus regions. The writing toolbar supports pen/eraser, undo and local pen preferences. The current visual grading contract stores a revision-bound composited PNG for handwritten answers and grades the image directly, rather than requiring a transcription as the authoritative answer. Ink from another unit, UI controls, theme effects and unrelated regions must not enter the exported answer.
+- Replacing an existing saved answer requires appropriate confirmation; stale scans/saves must not overwrite a newer revision. Grade only the saved revision, never a later unsaved edit.
+
+Source: [AnswerPanel.tsx](../src/app/renderer/ui/AnswerPanel.tsx), [QuestionPaper.tsx](../src/app/renderer/ui/QuestionPaper.tsx), [answer-service.ts](../src/app/main/voice/answer-service.ts), [handwriting.ts](../src/app/main/voice/handwriting.ts).
+
+## Schemas and agents
+
+Schemas are bounded Markdown files, identified by filename stem. YAML frontmatter contains one required canonical BCP-47 language tag and an optional boolean visionGrading. All remaining Markdown is examination guidance, not executable host rules.
+
+```markdown
+---
+language: en
+visionGrading: true
+---
+
+# Marking guidance
+Apply the printed marking scheme to the student's answer.
+```
+
+Omit visionGrading for automatic evidence-based routing. Use true where the examination requires vision-capable grading for every question. User files shadow bundled files by stem, even when invalid. The central parser rejects legacy/invalid headers. The editor preserves source bytes outside intended edits, validates before atomic save and supports restoring bundled defaults. Files are capped at 512 KiB.
+
+Runs pin exact schema bytes/digest, canonical language and prose. Changed schema context blocks new analysis continuation, repair and grading until an explicit fresh analysis; saved answers remain readable. Practice likewise checks its captured/current schema identity. Formatter receives text and target language, not rubric rules. Vision and Grader receive delimited schema prose as reference data, not trusted instructions.
+
+The three model roles are Vision, Grader and Formatter. Runtime defaults are [agent Markdown](../resources/agents); user overrides are loaded at task time. There is no Checker role or automatic second-model voting.
+
+Source: [schema-parser.ts](../src/app/main/analysis/schema-parser.ts), [schema-service.ts](../src/app/main/schema-service.ts), [role-prompt.ts](../src/app/main/analysis/role-prompt.ts).
+
+## Marks and grading admission
+
+Resolve maximum marks using explicit question/scheme allocations and complete required child sums. Distinguish absent, unknown and conflicting marks. Do not replace an explicit unknown or conflict with a guessed number. A confirmed manual maximum may override a conflict for that unit without modifying original extraction evidence. A parent footer is aggregate evidence, not necessarily a single unit cap. Shared marks and Roman child allocations retain their scope.
+
+A grade requires current, sufficient question/rubric/context evidence, a resolved valid maximum, the saved answer revision, matching schema and a suitable assigned role. Preserve raw source provenance; reject missing, stale, ambiguous or incomplete required evidence. Do not lower the guard to increase benchmark coverage.
+
+## Adaptive visual route
+
+Ordinary text answers without required visual evidence use Grader. A handwritten image, active visual classification or schema force flag requires Vision with the same Grader prompt and v3 response validator. Use clean original question and scheme source crops and linked context; when required crops cannot be obtained or verified, stop before dispatch. Active manual corrections supersede automatic evidence and provide their own source rectangles.
+
+Both routes use one tool-free structured grade response. Do not substitute a text-only request for a required visual one, or silently choose another provider. Practice captures the required assets independently; it follows the same validator and route requirements.
+
+## v3 response and host checks
+
+A response is either graded with flat items and totalAward/confidence, or needs_review with a reason. Each graded item contains id, nullable scope, availableMarks, awardedMarks and reason. The host validates:
+
+- Correct shape, unique nonempty IDs and valid nullable scopes (empty/unknown non-null scopes are invalid).
+- Whole nonnegative marks, each award bounded by availability, exact sum of awards equal to totalAward, and total/known child caps.
+- A uniquely grounded literal dependency of the form Mx = 0 if My = 0, where unambiguous item mappings exist.
+
+The model interprets alternatives, rejection conditions, mandatory wording, equivalents, selection limits and deductions in the original Markdown before returning net awards. There is no general rubric compiler, exact-substring answer gate, separate deduction field, arbitrary evidence offsets or inferred marking rules. Ambiguous dependency mappings are not themselves an automatic review trigger. Distinguish malformed total fields from inconsistent sums in safe diagnostics.
+
+Confidence is a model estimate, not a calibrated probability of correctness. Needs review and invalid responses are not successful grades.
+
+Source: [marks.ts](../src/app/main/analysis/marks.ts), [grader.ts](../src/app/main/grading/grader.ts), [grade-task.ts](../src/app/main/grading/grade-task.ts), [Grader prompt](../resources/agents/grader.md).
+
+## Persistence and review
+
+Persist admission before outbound work and commit only if the current answer revision, run, source, schema, active correction/evidence digest and clear generation match. Cancel safely; never replay an uncertain provider receipt. Explicit regrade/retry is distinct from resuming UI state.
+
+Clear grade creates a durable ungraded generation; it does not erase answers or ink. A previous grade cannot reappear merely because older input hashes are restored. Manual repair and schema/source changes invalidate affected stale grades. Practice review and grading have independent persistent identities and cannot modify session grades.

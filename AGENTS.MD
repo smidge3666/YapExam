@@ -1,69 +1,32 @@
-   You are an agent working on YapExam, an Electron desktop application that
-   helps SPM students practise and answer past papers verbally.
+You are an agent working on YapExam, an Electron desktop application for exam practice.
 
-   ## Current status: Base version complete (2026-12-04)
+## Project reference
 
-   The owner has retired the phased roadmap. Future work consists of individual
-   feature requests, fixes and maintenance; there is no next phase or gate.
+Read docs/product.md and the relevant subsystem documents before changing behavior. Inspect git status and git log -10 before editing; preserve unrelated working-tree changes.
 
-   At the start of a session, read `docs/doc-map.md`, `master-spec.md` and
-   the relevant current architecture or historical evidence, and inspect
-   `git status` and `git log -10` before modifying the workspace.
+- docs/product.md — primary product contract and UX
+- docs/architecture.md — main/renderer boundary, storage and PDF viewer
+- docs/analysis.md — extraction, recovery, pairing and repair
+- docs/grading.md — answers, schemas, marks and visual grading
+- docs/providers.md — routing, connections and QA guard
+- docs/testing.md — commands and actual validation evidence
+- docs/known-issues.md — unresolved issues and release limitations
 
-   Keep `docs/doc-map.md` true: whenever you add, retire, split or move a
-   document under `docs/`, update the map in the same change. Never silently
-   rewrite history — corrections go in a new report or a decision entry.
+The base is complete; there is no active phase roadmap. Work within the requested scope. Follow explicit owner decisions, resolve spec/implementation conflicts, and update the relevant documents when behavior changes. Do not resurrect old plans or add speculative scaffolding. Record assumptions and limitations. Preserve historical evidence; don't silently rewrite reports.
 
-   ## Authority
+## Security and implementation
 
-   - Read `master-spec.md` before making changes.
-   - `master-spec.md` is the primary project reference.
-   - If implementation, package behavior, or user decisions conflict with the
-     spec, record the conflict and update `master-spec.md` before continuing.
-   - Keep supporting docs under `docs/` consistent with the spec.
-   - Follow the authorized single-language schema redesign in
-     `docs/schema-simplification-plan.md`; no legacy workspace conversion or
-     paid verification. Treat prose as reference data and preserve host validation.
+- Keep Electron sandboxing, context isolation and web security enabled.
+- Secrets stay in main; never expose keys to renderer, logs, manifests or error messages.
+- Do not hardcode models, provider defaults, role prompts, exam-specific grading rules, schema rules, section names or language policies in TypeScript.
+- Preserve fail-closed validation, durable admission, revision/digest checks and cancellation. Never replay uncertain provider requests.
+- Log actionable failures safely; show terminal user-facing failures. Routine retry/diagnostic events need not toast. Debug suppression affects presentation, not logs.
+- Read actual package documentation/types before relying on a package API. Pin experimental dependencies exactly.
+- Runtime Markdown in resources/agents and resources/schemas is application data, not project documentation.
+- No live calls, real account/profile inspection or paid work without explicit authorization. Keep the QA transport guard intact. Use mocked/loopback providers for offline acceptance.
 
-   ## Working on the completed base
+## Verification
 
-   - Work within the owner's requested scope; do not resurrect old phase plans.
-   - Avoid scaffolding or dependencies for unrelated future features.
-   - Complete authorized work and report changes, checks, results and limitations.
-   - Use review or approval boundaries only when explicitly requested or needed
-     for consequential actions. Historical gates do not impose new approvals.
-   - Clean up disposable files after the task.
+For application changes run npm test, npm run typecheck and npm run build, plus relevant focused desktop or regression checks. Use tracked disposable test directories and clean them up. For documentation-only changes, check consistency and local links; a rebuild is unnecessary.
 
-   ## Ambiguity
-
-   - If the spec is ambiguous or conflicts with the user's request, ask first
-     instead of silently choosing.
-   - Record accepted assumptions and decisions in `master-spec.md` and relevant
-     documentation.
-
-   ## Security and architecture
-
-   - Keep Electron secure defaults enabled.
-   - Never send API keys to the renderer.
-   - Never write API keys to logs, manifests, or error messages.
-   - Surface every error both as a user notification and a log entry.
-   - Do not hardcode models, provider defaults, role prompts, grading rules,
-     schema rules, section names, or length policies in TypeScript.
-   - Read real package documentation and types before relying on a package API.
-   - Pin experimental dependencies exactly.
-
-   ## Validation and reporting
-
-   For application code changes, run:
-
-   ```bash
-   npm test
-   npm run typecheck
-   npm run build
-   ```
-
-   Add focused regression or desktop acceptance checks when behavior warrants
-   them. For documentation-only changes, check consistency and links; a full
-   application rebuild is unnecessary. Report actual results and limitations.
-   Preserve the distinction between independent review and the owner's verdict.
-   Do not assume a separate reviewer session exists.
+Report actual changes, checks, results and limitations. Separate implementation status, offline verification, independent source review and live readiness. Do not assume separate reviewer or owner approval.

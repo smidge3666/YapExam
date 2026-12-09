@@ -1,0 +1,44 @@
+# YapExam — product specification
+
+YapExam is a local-first Electron desktop application for practising examination papers with their original marking schemes. Students can type, speak or write answers, get AI-assisted marking and revisit questions independently. The application is not an exam-taking or official marking service.
+
+This file is the primary product reference. The subsystem documents define the implementation contracts. Describe what exists, not a roadmap; explicit owner decisions take precedence. The base application is complete, but [release validation](known-issues.md) is not complete.
+
+## Student workflow
+
+1. Create a subject and choose a schema. The schema defines the answer language and provides examination guidance.
+2. Create a session with separate question and marking-scheme PDFs. The editable session name defaults to the question filename without the extension.
+3. Open the session, review the page selection and model, and explicitly start Analysis. Detected question boxes make individual answer units selectable. Committed questions can be answered as they become available.
+4. Select a question and type an answer, dictate with the microphone or draw in Write Mode. Normalize is optional and does not submit or grade. Save/Send stores an answer; explicit Grade grades the applicable saved revision.
+5. Review the mark and feedback next to the question. Toggle the original marking scheme over the sidebar when desired. Clear grade removes the current assessment without deleting the answer.
+6. Save an interesting question to Practice. Review it independently, reveal the saved scheme, mark Known/Try again locally, or explicitly request AI grading.
+
+No provider is necessary to create subjects, import or read PDFs. AI operations require appropriate configured roles, usable evidence and explicit user action. Never silently widen the selected page range, substitute a different provider or infer missing marks.
+
+## Interface
+
+- Home: recent sessions, subject navigation and a configurable session-creation heatmap. Counts reflect existing session timestamps, not completed papers.
+- Subjects: searchable sessions, automatic subject schema persistence, editable session names and explicit deletion. Original imported files are never changed. Deleting a subject with saved Practice cards requires a keep/delete/cancel decision.
+- Paper: default 75% PDF zoom; question and marking-scheme panes; analysis and marking-scheme overlays share the side-panel space rather than resizing the paper. Question boxes select an answer unit. Linked stimuli are distinguished from answering boxes.
+- Composer: microphone, conditional Normalize and Send; loading uses the composer rather than changing its height. Voice is optional. Preserve drafts and require confirmation when replacing an existing saved answer with handwriting.
+- Settings: floating modal; General, Appearance, Models, Providers, Agents, Schemas and Debug. Theme presets, custom themes, PDF display filters, overlay appearance, writing preferences, reduced motion and independent animation speed are local preferences. App language is separate from the schema answer language.
+- Activity: show meaningful failures to the student and retain redacted diagnostic logs. Routine non-terminal events and retries belong in logs; debug toast suppression does not suppress logging.
+
+## Practice
+
+Saved questions are snapshots, not screenshots of the UI or links that require an existing session. They retain question text, rubric, marks, source context, required clean crops and schema identity. Duplicate captures do not silently replace a card. Explicit update is revision-checked. Archived cards can outlive the subject; a missing applicable route or incompatible schema blocks provider work rather than inventing a configuration.
+
+Practice has independent drafts, attempts and assessments. Local review/reveal makes no model request; a Practice grade never overwrites the exam-session answer or grade. See [architecture](architecture.md) and [grading](grading.md).
+
+## Scope and boundaries
+
+The app is exam-agnostic in presentation. SPM is the main tested corpus; other bundled schema guides are not evidence of full examination coverage. PDF analysis is model-assisted and may miss questions, misread text or encounter unresolved source evidence. Manual repair is a focused correction, not a general PDF editor. AI marks are advisory and must not be described as official, guaranteed or universally accurate.
+
+## Where to read next
+
+- [Architecture](architecture.md): process boundaries, storage, PDF rendering and Practice persistence.
+- [Analysis](analysis.md): extraction, continuation, pairing, repair and recovery.
+- [Grading](grading.md): saved answers, schemas, marks and visual evidence.
+- [Providers](providers.md): models, authentication, role routing and speech.
+- [Testing](testing.md): development commands and measured validation.
+- [Known issues](known-issues.md): unresolved limitations and release status.
