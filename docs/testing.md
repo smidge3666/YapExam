@@ -46,7 +46,7 @@ Historical script names are retained because they are executable entry points, n
 
 ## Retained validation results
 
-These are historical measurements of specific builds, not a claim that the current dirty working tree has passed all gates.
+These are historical measurements of specific builds, not a claim that the current codebase has passed all gates.
 
 | Evidence | Measured outcome |
 | --- | --- |
@@ -62,7 +62,7 @@ Round 8 historical live corpus: 237 physical pages across five paired papers, al
 
 The retained P0 offline reassembly left 177/179 units unchanged and corrected the two targeted chain/maximum outcomes. The split grading diagnostic is verified synthetically, not by a new live receipt. Round 9 v2 verified the 237-page/468-case inventory and ran the focused tests; live extraction, source review, admission and grading did not execute. No new live release verdict can be inferred.
 
-Full immutable report snapshots and the combined report are in [validation-reports](validation-reports/README.md). Original source evidence under tmp/schema-qa is outside this documentation cleanup. Historical relative links are retained as recorded, even when their original scratch files are unavailable.
+Full immutable report snapshots are in [validation-reports](validation-reports/README.md). Original source evidence under `tmp/schema-qa` is outside this repository. Historical relative links inside archived reports are retained as recorded, even when their original scratch files are unavailable.
 
 ## Release evidence rules
 
