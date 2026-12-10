@@ -3,7 +3,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { SessionSummary } from "@shared/types.js";
 import { SessionAnalysisPanel } from "./SessionAnalysisPanel.js";
-import type { AnalysisStateView, SessionAnalysisView } from "./use-session-analysis.js";
+import { structureAllowsUnits, type AnalysisStateView, type SessionAnalysisView } from "./use-session-analysis.js";
+import { emptyUnit, type GradableUnit } from "@shared/gradable-unit.js";
 
 const pdf = { fileName: "paper.pdf", bytes: 1000, sha256: "a".repeat(64) };
 const session: SessionSummary = { id: "b".repeat(32), subjectId: "a".repeat(32), name: "Paper", createdAt: "", questionPdf: pdf, schemePdf: pdf, pairing: "unknown", pairingNote: null, pageRanges: { question: null, scheme: null } };
@@ -11,9 +12,9 @@ const state: AnalysisStateView = { runId: "run-current", status: "complete_with_
   { pageKey: "q:04", pageNumber: 4, slot: "question", error: "timeout" },
   { pageKey: "s:06", pageNumber: 6, slot: "scheme", error: "malformed_output" },
 ] };
-function render(overrides: Partial<AnalysisStateView> = {}, blockReason: string | null = null, hasEstimate = true) {
-  const analysis: SessionAnalysisView = { state: { ...state, ...overrides }, progress: null, loading: false, units: [], isActive: () => true, refresh: vi.fn(async () => {}), refreshUnits: vi.fn(async () => {}), loadEstimate: vi.fn(async () => {}), estimate: hasEstimate ? { key: JSON.stringify([session.subjectId, session.id, pdf.sha256, pdf.sha256, null, null]), error: null, value: { question: { pagesTotal: 20, pagesSelected: 20 }, scheme: { pagesTotal: 20, pagesSelected: 20 }, modelCalls: 40, timeMs: null, tokens: null, cost: null, basis: "pages_only" } } : null };
-  return renderToStaticMarkup(createElement(SessionAnalysisPanel, { session, analysis, modelLabel: "test-model", blockReason, onConfigureModel: vi.fn(), hasProvider: true, removingSlot: null, onRemoveSlot: vi.fn(async () => {}), onSetSlot: vi.fn(async () => {}), onError: vi.fn(), onSessionChanged: vi.fn(async () => {}) }));
+function render(overrides: Partial<AnalysisStateView> = {}, blockReason: string | null = null, hasEstimate = true, units: GradableUnit[] = []) {
+  const analysis: SessionAnalysisView = { state: { ...state, ...overrides }, progress: null, loading: false, units, isActive: () => true, refresh: vi.fn(async () => {}), refreshUnits: vi.fn(async () => {}), loadEstimate: vi.fn(async () => {}), estimate: hasEstimate ? { key: JSON.stringify([session.subjectId, session.id, pdf.sha256, pdf.sha256, null, null]), error: null, value: { question: { pagesTotal: 20, pagesSelected: 20 }, scheme: { pagesTotal: 20, pagesSelected: 20 }, modelCalls: 40, timeMs: null, tokens: null, cost: null, basis: "pages_only" } } : null };
+  return renderToStaticMarkup(createElement(SessionAnalysisPanel, { session, analysis, modelLabel: "test-model", blockReason, onConfigureModel: vi.fn(), hasProvider: true, removingSlot: null, onRemoveSlot: vi.fn(async () => {}), onSetSlot: vi.fn(async () => {}), onError: vi.fn(), onSessionChanged: vi.fn(async () => {}), onSelectReviewUnit: vi.fn() }));
 }
 
 describe("retry-first analysis actions", () => {
@@ -47,5 +48,54 @@ describe("retry-first analysis actions", () => {
     expect(render({ stale: true })).not.toContain("analysis-retry-failed");
     expect(render({ status: "running" })).not.toContain("analysis-retry-failed");
     expect(render({}, "No model available")).toMatch(/class="primary-button analysis-retry-failed" disabled=""[^>]*>Retry 2 failed pages<\/button>/);
+  });
+});
+
+describe("v4 structure controls", () => {
+  const structure = (state: NonNullable<AnalysisStateView["structure"]>["state"], canRetry = false, code: string | null = null) => ({ state, canRetry, code, reviewRegions: [] });
+  it("distinguishes extraction and structuring and disables recovery while active", () => {
+    const extracting = render({ status: "running", structure: structure("extracting") });
+    const structuring = render({ status: "running", structure: structure("structuring") });
+    expect(extracting).toContain("Extracting pages");
+    expect(structuring).toContain("Structuring paper");
+    expect(structuring).toContain("after the paper structure is verified");
+    expect(structuring).not.toContain("Retry structuring");
+    expect(structuring).not.toContain("analysis-retry-failed");
+  });
+  it("offers explicit structuring retry from a durable retryable review, even without a Vision estimate", () => {
+    const review = render({ status: "complete", failedPages: [], structure: structure("review", true, "unknown_capacity") }, "No model available", false);
+    expect(review).toContain("Needs review");
+    expect(review).toContain("known context limit");
+    expect(review).toContain('class="primary-button">Retry structuring</button>');
+    expect(review).toContain("Configure model");
+    expect(render({ status: "complete", structure: structure("review", false, "oversize") })).not.toContain("Retry structuring");
+    expect(render({ status: "complete", structure: structure("review", false, "oversize") })).toContain("reduce the selected page scope");
+  });
+  it("does not offer ordinary resume for an interrupted all-settled v4 run", () => {
+    const interrupted = render({ status: "stopped", failedPages: [], structure: structure("interrupted", true, "interrupted") });
+    expect(interrupted).toContain("Retry structuring");
+    expect(interrupted).not.toContain("Continue analysis");
+    expect(render({ status: "stopped", pagesDone: 20, structure: structure("interrupted") })).toContain("Continue analysis");
+  });
+  it("masks provisional units, including a prior terminal projection during an accepted running push, while preserving legacy behavior", () => {
+    for (const phase of ["extracting", "structuring", "interrupted"] as const) {
+      expect(structureAllowsUnits({ ...state, structure: structure(phase) })).toBe(false);
+    }
+    for (const phase of ["ready", "review"] as const) {
+      const value = { ...state, structure: structure(phase) };
+      expect(structureAllowsUnits(value)).toBe(true);
+      expect(structureAllowsUnits(value, { runId: state.runId!, status: "running" })).toBe(false);
+      expect(structureAllowsUnits({ ...value, status: "stopping" })).toBe(false);
+    }
+    expect(structureAllowsUnits({ ...state, status: "running" })).toBe(true);
+    expect(structureAllowsUnits(null, { runId: state.runId!, status: "complete", structureState: "ready" })).toBe(false);
+    expect(structureAllowsUnits({ ...state, structure: structure("review") }, { runId: state.runId!, status: "complete", structureState: "structuring" })).toBe(false);
+  });
+  it("lists retained review units, including manually added units with no answer, by printed label", () => {
+    const units = [{ ...emptyUnit("opaque-id"), printedUnitId: "問 α", structureReview: "manual_scheme_required" }];
+    const review = render({ status: "complete", structure: structure("review") }, null, true, units);
+    expect(review).toContain("問 α · Scheme required");
+    expect(review).not.toContain("opaque-id");
+    expect(render({ status: "running", structure: structure("structuring") }, null, true, units)).not.toContain("Scheme required");
   });
 });

@@ -20,7 +20,7 @@
  */
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { ActivePageKeys, AnalysisEstimate, RemainingPages, AnalysisEta, SettledPage, SlowPageKeys } from "@shared/analysis.js";
+import type { ActivePageKeys, AnalysisEstimate, RemainingPages, AnalysisEta, SettledPage, SlowPageKeys, StructureState } from "@shared/analysis.js";
 import type { PairingStatus } from "@shared/pairing.js";
 import type { IpcRequest, IpcResponse } from "@shared/ipc.js";
 import type { GradableUnit } from "@shared/gradable-unit.js";
@@ -30,11 +30,21 @@ import { applyPageSettlements, type PageSettlement } from "./page-map-state.js";
 /** The status main reports plus the staleness reasons it derived on the same read. */
 export type AnalysisStateView = IpcResponse<"analysis:state">;
 
+/** A v4 run exposes units only after the verified structure is durable. */
+export function structureAllowsUnits(state: AnalysisStateView | null, progress?: Pick<RunProgressView, "runId" | "status" | "structureState"> | null): boolean {
+  const current = progress && (state?.runId == null || progress.runId === state.runId) ? progress : null;
+  if (!state?.structure) return !current?.structureState; // historical v3 behavior; a v4 push alone is not durable
+  return (state.structure.state === "ready" || state.structure.state === "review") &&
+    state.status !== "running" && state.status !== "stopping" &&
+    !(current && (current.status === "running" || current.status === "stopping" || current.structureState === "extracting" || current.structureState === "structuring" || current.structureState === "interrupted"));
+}
+
 /** One run's live progress, as last accepted. */
 export interface RunProgressView {
   readonly runId: string;
   readonly seq: number;
   readonly status: string;
+  readonly structureState?: StructureState;
   readonly pagesDone: number;
   readonly pagesTotal: number;
   readonly pagesFailed: number;
@@ -63,12 +73,15 @@ export interface SessionAnalysisView {
   readonly loading: boolean;
   /** The current run's stitched units, for the overlay (Gate 4). Empty until a run commits. */
   readonly units: readonly GradableUnit[];
+  readonly structureAction?: "extracting" | "structuring" | null;
+  /** Mask the prior projection immediately when an explicit action changes evidence. */
+  beginStructureAction?(phase: "extracting" | "structuring"): () => void;
   /** Is this screen still bound? Re-check after every awaited user action before starting another. */
   isActive(): boolean;
   /** Re-read `analysis:state` (after start/stop/retry/slot change). */
   refresh(): Promise<void>;
   /** Re-read the units — after a run settles or a schema edit re-tags them. */
-  refreshUnits(): Promise<void>;
+  refreshUnits(): Promise<void | readonly GradableUnit[]>;
   /** Ask main for a fresh estimate for these ranges. Starts nothing. */
   loadEstimate(ranges: { question: string | null; scheme: string | null }, key: string): Promise<void>;
 }
@@ -108,6 +121,13 @@ export function useSessionAnalysis(
   const unitsRevision = useRef(0);
   const [units, setUnits] = useState<readonly GradableUnit[]>([]);
   const [loading, setLoading] = useState(false);
+  const [structureAction, setStructureAction] = useState<"extracting" | "structuring" | null>(null);
+  const structureActionRevision = useRef(0);
+  const beginStructureAction = useCallback((phase: "extracting" | "structuring") => {
+    const revision = ++structureActionRevision.current;
+    setStructureAction(phase);
+    return () => { if (revision === structureActionRevision.current) setStructureAction(null); };
+  }, []);
 
   /**
    * The identity current at any moment, readable from an async continuation.
@@ -127,8 +147,11 @@ export function useSessionAnalysis(
    */
   const displayedRun = useRef<string | null>(null);
   const unitsSignature = useRef<string | null>(null);
+  const unitsAllowed = useRef(true);
   /** The last accepted progress event, so a stale or duplicated `seq` is dropped. */
   const lastProgress = useRef<ProgressMark | null>(null);
+  const lastStatus = useRef<string | null>(null);
+  const latestPush = useRef<Pick<RunProgressView, "runId" | "seq" | "status" | "structureState"> | null>(null);
   // Keep the latest accepted settlement per page. A durable state response may have
   // been issued before these events; replay only events beyond its snapshot sequence.
   const settlements = useRef(new Map<string, PageSettlement>());
@@ -144,11 +167,13 @@ export function useSessionAnalysis(
   const refreshUnits = useCallback(async () => {
     const target = identity.current;
     const runId = displayedRun.current;
-    if (!target || !runId) return;
+    if (!target || !runId || !unitsAllowed.current) return;
     const revision = ++unitsRevision.current;
     const result = await window.harness["analysis:units"](target);
-    if (!mounted.current || target !== identity.current || runId !== displayedRun.current || revision !== unitsRevision.current) return;
-    setUnits(result.ok ? result.value.filter((unit) => unit.runId === runId) : []);
+    if (!mounted.current || target !== identity.current || runId !== displayedRun.current || revision !== unitsRevision.current || !unitsAllowed.current) return;
+    const next = result.ok ? result.value.filter((unit) => unit.runId === runId) : [];
+    setUnits(next);
+    return next;
   }, []);
 
   const read = useCallback(async (target: { subjectId: string; sessionId: string }) => {
@@ -160,6 +185,13 @@ export function useSessionAnalysis(
     setLoading(false);
     if (!result.ok) return;
     const value = result.value;
+    const newer = latestPush.current?.runId === value.runId && latestPush.current.seq > value.pageProgressSeq ? latestPush.current : null;
+    unitsAllowed.current = !value.stale && structureAllowsUnits(value, newer);
+    if (!unitsAllowed.current) {
+      ++unitsRevision.current;
+      unitsSignature.current = null;
+      setUnits([]);
+    }
     setState(applyPageSettlements(value, settlements.current.values()));
     // The authoritative run for this session, used to reject a superseded run's late push. Only a
     // read sets it: a push can tell us a run exists, but not that it is still the current one.
@@ -176,14 +208,15 @@ export function useSessionAnalysis(
     if (value.runId && (lastProgress.current?.runId !== value.runId ||
         lastProgress.current.seq < value.pageProgressSeq)) {
       lastProgress.current = { runId: value.runId, seq: value.pageProgressSeq };
+      lastStatus.current = value.status;
     }
     setProgress(previous => previous?.runId === value.runId && !value.stale &&
-      previous.seq >= value.pageProgressSeq ? previous : null);
+      (previous.seq > value.pageProgressSeq || previous.seq === value.pageProgressSeq && (!value.structure || previous.status === value.status)) ? previous : null);
     for (const [pageKey, settlement] of settlements.current) {
       if (settlement.runId === value.runId && settlement.seq <= value.pageProgressSeq) settlements.current.delete(pageKey);
     }
-    if (value.runId && !value.stale) {
-      const signature = `${value.runId}:${value.status}:${value.pagesDone}:${value.pagesFailed}`;
+    if (value.runId && unitsAllowed.current) {
+      const signature = `${value.runId}:${value.status}:${value.pagesDone}:${value.pagesFailed}:${value.structure?.state ?? "v3"}:${value.structure ? value.pageProgressSeq : ""}`;
       if (unitsSignature.current !== signature) {
         unitsSignature.current = signature;
         void refreshUnits();
@@ -221,10 +254,14 @@ export function useSessionAnalysis(
   // Bind (or unbind) to one session. The identity is set BEFORE any read is issued, so a read can
   // never land against an identity it was not issued for.
   useLayoutEffect(() => {
+    ++structureActionRevision.current;
+    setStructureAction(null);
     if (!enabled || !subjectId || !sessionId) {
       identity.current = null;
       displayedRun.current = null;
       lastProgress.current = null;
+      lastStatus.current = null;
+      latestPush.current = null;
       settlements.current.clear();
       setState(null);
       setProgress(null);
@@ -235,9 +272,12 @@ export function useSessionAnalysis(
     const target = { subjectId, sessionId };
     identity.current = target;
     lastProgress.current = null;
+    lastStatus.current = null;
+    latestPush.current = null;
     settlements.current.clear();
     displayedRun.current = null;
     unitsSignature.current = null;
+    unitsAllowed.current = true;
     setState(null);
     setProgress(null);
     setEstimate(null);
@@ -264,6 +304,15 @@ export function useSessionAnalysis(
         const verdict = acceptProgress(event, { ...binding, runId: displayedRun.current }, lastProgress.current);
         if (!verdict.accept) return;
         lastProgress.current = verdict.mark;
+        const statusChanged = lastStatus.current !== event.status || latestPush.current?.structureState !== event.structureState;
+        lastStatus.current = event.status;
+        latestPush.current = { runId: event.runId, seq: event.seq, status: event.status, structureState: event.structureState };
+        if (event.structureState === "extracting" || event.structureState === "structuring" || event.structureState === "interrupted") {
+          unitsAllowed.current = false;
+          ++unitsRevision.current;
+          unitsSignature.current = null;
+          setUnits([]);
+        }
         if (event.settledPage) {
           const settlement = { runId: event.runId, seq: event.seq, page: event.settledPage };
           settlements.current.set(`${event.runId}/${event.settledPage.pageKey}`, settlement);
@@ -273,6 +322,7 @@ export function useSessionAnalysis(
           runId: event.runId,
           seq: event.seq,
           status: event.status,
+          structureState: event.structureState,
           pagesDone: event.pagesDone,
           pagesTotal: event.pagesTotal,
           pagesFailed: event.pagesFailed,
@@ -289,7 +339,7 @@ export function useSessionAnalysis(
         });
         // Only finalization publishes a full paired projection. Scheme settlements do not
         // trigger units reads while the run is active.
-        if ((event.status !== "running" && event.status !== "stopping") || displayedRun.current === null) void refresh();
+        if (statusChanged || (event.status !== "running" && event.status !== "stopping") || displayedRun.current === null || event.pagesDone === event.pagesTotal) void refresh();
       },
     );
     return unsubscribe;
@@ -305,5 +355,5 @@ export function useSessionAnalysis(
   }, [enabled, refresh]);
 
   const resolved = state ?? (enabled && subjectId && sessionId && loading ? EMPTY : null);
-  return { state: resolved, progress, estimate, loading, units, isActive: () => identity.current !== null, refresh, refreshUnits, loadEstimate };
+  return { state: resolved, progress, estimate, loading, structureAction, beginStructureAction, units: !structureAction && structureAllowsUnits(resolved, progress) ? units : [], isActive: () => identity.current !== null, refresh, refreshUnits, loadEstimate };
 }

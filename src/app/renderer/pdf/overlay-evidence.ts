@@ -1,5 +1,5 @@
 import type { AppStrings } from "../i18n.js";
-import type { Box, GradeRow } from "@shared/analysis.js";
+import type { Box, GradeRow, ReviewRegion, StructureSummary } from "@shared/analysis.js";
 import type { DriftFlag } from "@shared/pairing.js";
 import type { GradableUnit } from "@shared/gradable-unit.js";
 import { reviewCode, savedMaximum, savedScore } from "../ui/mark-display.js";
@@ -68,10 +68,28 @@ export interface OverlayBox {
   readonly drift: readonly DriftFlag[];
   /** Existing shared source part, drawn once and admitted only for linked answering units. */
   readonly stimulusUnitIds?: readonly string[];
+  /** Review evidence has no answer address. It can only open manual repair. */
+  readonly reviewRegion?: ReviewRegion;
+  /** Explicit source identity for v4 ink admission. */
+  readonly sourceId?: string;
 }
 
 export function admitsInk(box: OverlayBox, unitId: string): boolean {
-  return box.stimulusUnitIds ? box.stimulusUnitIds.includes(unitId) : box.unitId === unitId;
+  return !!unitId && !box.reviewRegion && (box.stimulusUnitIds ? box.stimulusUnitIds.includes(unitId) : box.unitId === unitId);
+}
+
+export function admitsStoredInk(box: OverlayBox, fragment: {unitId: string; box: Box; sourceId?: string}): boolean {
+  return admitsInk(box, fragment.unitId) && box.sourceId === fragment.sourceId &&
+    box.box.every((value, i) => value === fragment.box[i]);
+}
+
+export function structureAllowsUnits(structure?: StructureSummary): boolean {
+  return !structure || structure.state === "ready" || structure.state === "review";
+}
+
+function validBox(box: Box): boolean {
+  const [x, y, w, h] = box;
+  return box.every(Number.isFinite) && x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= 1 && y + h <= 1;
 }
 
 function overlaps(a: Box, b: Box): boolean {
@@ -98,7 +116,7 @@ export type OverlayHiddenReason =
  */
 export function boxesByPage(
   units: readonly GradableUnit[],
-  options: { readonly runId: string | null; readonly hidden: OverlayHiddenReason | null },
+  options: { readonly runId: string | null; readonly hidden: OverlayHiddenReason | null; readonly structure?: StructureSummary },
   grades?: { readonly rows: readonly GradeRow[]; readonly labels: MarkLabels },
 ): ReadonlyMap<number, readonly OverlayBox[]> {
   const index = new Map<number, OverlayBox[]>();
@@ -107,17 +125,20 @@ export function boxesByPage(
   // grading:state is already scoped to this visit, saved revision and input digest.
   // Replace the whole snapshot on refresh; never merge historical rows by unit ID.
   const marks = new Map(grades?.rows.map(row => [row.unitId, savedMark(row, grades.labels)]));
-  const stimuli = new Map<string, { pageNumber: number; box: Box; linked: Set<string>; conflict: boolean }>();
-  for (const unit of units) {
+  const stimuli = new Map<string, { pageNumber: number; box: Box; linked: Set<string>; conflict: boolean; sourceId?: string }>();
+  for (const unit of structureAllowsUnits(options.structure) ? units : []) {
     // The unit's own runId is stored evidence and must match the run being displayed. A unit
     // derived from a superseded run would otherwise draw a previous document's geometry.
-    if (unit.runId !== options.runId) continue;
+    if (unit.runId !== options.runId || unit.structureReview) continue;
+    const v4 = !!options.structure || unit.rubric?.contractVersion === 4 || !!unit.structureRevision;
+    if (v4 && !unit.manualQuestion && (!unit.fragments.length || unit.fragments.some(fragment => !fragment.fragmentId || !validBox(fragment.box)))) continue;
     for (const [i, region] of (unit.manualQuestion?.stimulusRegions ?? []).entries()) {
       const {pageNumber, box} = region;
       const [x,y,w,h] = box;
       if (!Number.isSafeInteger(pageNumber) || pageNumber < 1 || !box.every(Number.isFinite) || x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > 1 || y + h > 1) continue;
       const list = index.get(pageNumber) ?? [];
-      list.push({id: JSON.stringify([unit.runId,unit.unitId,"manual-stimulus",unit.manualQuestion!.revision,i]),box,unitId:"",stimulusUnitIds:[unit.unitId],questionMarks:null,schemeMaxMarks:null,sectionTag:"",drift:[],mark:null});
+      const id = JSON.stringify([unit.runId,unit.unitId,"manual-stimulus",unit.manualQuestion!.revision,i]);
+      list.push({id, ...(v4 ? {sourceId:id} : {}),box,unitId:"",stimulusUnitIds:[unit.unitId],questionMarks:null,schemeMaxMarks:null,sectionTag:"",drift:[],mark:null});
       index.set(pageNumber,list);
     }
     for (const stimulus of !unit.manualQuestion?.stimulusRegions.length ? unit.stimulusSources ?? [] : []) {
@@ -126,25 +147,29 @@ export function boxesByPage(
       const [x, y, w, h] = stimulus.box;
       if (!Number.isSafeInteger(pageNumber) || pageNumber < 1 || !stimulus.box.every(Number.isFinite) ||
           x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > 1 || y + h > 1) continue;
-      const id = JSON.stringify([unit.runId, "stimulus", pageNumber, stimulus.partIndex]);
+      if (v4 && !stimulus.fragmentId) continue;
+      const id = v4 ? stimulus.fragmentId! : JSON.stringify([unit.runId, "stimulus", pageNumber, stimulus.partIndex]);
       const previous = stimuli.get(id);
       if (previous) {
         previous.conflict ||= !previous.box.every((value, i) => value === stimulus.box![i]);
         previous.linked.add(unit.unitId);
-      } else stimuli.set(id, { pageNumber, box: stimulus.box, linked: new Set([unit.unitId]), conflict: false });
+      } else stimuli.set(id, { pageNumber, box: stimulus.box, linked: new Set([unit.unitId]), conflict: false, ...(v4 ? {sourceId:id} : {}) });
     }
     const occurrences = new Map<string, number>();
-    const fragments = unit.manualQuestion ? unit.manualQuestion.regions.map(({pageNumber,box}) => ({pageKey:`q:${String(pageNumber).padStart(2,"0")}`,box,partIndex:undefined})) : unit.fragments;
+    const fragments = unit.manualQuestion ? unit.manualQuestion.regions.map(({pageNumber,box}) => ({pageKey:`q:${String(pageNumber).padStart(2,"0")}`,box,partIndex:undefined,fragmentId:undefined})) : unit.fragments;
     for (const fragment of fragments) {
       if (!/^q:\d+$/.test(fragment.pageKey)) continue;
       const pageNumber = Number(fragment.pageKey.slice(2));
       if (!Number.isSafeInteger(pageNumber) || pageNumber < 1) continue;
       const list = index.get(pageNumber) ?? [];
+      if (v4 && !validBox(fragment.box)) continue;
       const key = JSON.stringify([unit.runId, unit.unitId, pageNumber, fragment.box, fragment.partIndex ?? null, ...(unit.manualQuestion ? [unit.manualQuestion.revision] : [])]);
       const occurrence = occurrences.get(key) ?? 0;
       occurrences.set(key, occurrence + 1);
+      const id = v4 && !unit.manualQuestion ? fragment.fragmentId! : `${key}:${occurrence}`;
       list.push({
-        id: `${key}:${occurrence}`,
+        id,
+        ...(v4 ? {sourceId:id} : {}),
         box: fragment.box,
         unitId: unit.unitId,
         questionMarks: unit.questionMarks,
@@ -163,9 +188,19 @@ export function boxesByPage(
         other.pageNumber === stimulus.pageNumber && overlaps(stimulus.box, other.box))) continue;
     const list = index.get(stimulus.pageNumber) ?? [];
     if (list.some(box => overlaps(stimulus.box, box.box))) continue;
-    list.push({ id, box: stimulus.box, unitId: "", stimulusUnitIds: [...stimulus.linked].sort(),
+    list.push({ id, ...(stimulus.sourceId ? {sourceId:stimulus.sourceId} : {}), box: stimulus.box, unitId: "", stimulusUnitIds: [...stimulus.linked].sort(),
       questionMarks: null, schemeMaxMarks: null, sectionTag: "", drift: [], mark: null });
     index.set(stimulus.pageNumber, list);
+  }
+
+  for (const region of options.structure?.reviewRegions ?? []) {
+    if (region.slot !== "question" || !/^q:\d+$/.test(region.pageKey) || !region.fragmentId || !validBox(region.box)) continue;
+    const pageNumber = Number(region.pageKey.slice(2));
+    if (!Number.isSafeInteger(pageNumber) || pageNumber < 1) continue;
+    const list = index.get(pageNumber) ?? [];
+    list.push({id: `review:${region.fragmentId}`, unitId:"", box:region.box, reviewRegion:region,
+      questionMarks:null, schemeMaxMarks:null, sectionTag:"", drift:[], mark:null});
+    index.set(pageNumber, list);
   }
 
   // Stable order so a re-render cannot reshuffle a keyboard user's tab sequence.

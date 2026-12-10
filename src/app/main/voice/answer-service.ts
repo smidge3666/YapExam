@@ -1,11 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
-import type { ConversationId, Harness, TaskId } from "@earendil-works/pi-durable";
+import type { ConversationId, Harness, TaskId, Tx } from "@earendil-works/pi-durable";
 import { E } from "@shared/errors.js";
 import type { GradableUnit } from "@shared/gradable-unit.js";
 import type { DeepgramProfile, SubjectSettings } from "@shared/types.js";
 import type * as V from "@shared/voice.js";
-import { AnalysisManifestDoc } from "../analysis/analysis-docs.js";
+import { AnalysisManifestDoc, PageAnalysisDoc, type ManifestDoc } from "../analysis/analysis-docs.js";
+import { pageDocKey } from "../analysis/run-manifest.js";
+import { projectCommittedUnits } from "../analysis/structure-projection.js";
 import { isFinalAnalysis } from "../analysis/manual-scheme.js";
 import { AnalyzePageTask } from "../analysis/page-task.js";
 import { SchemaParseError, type ParsedSchema } from "../analysis/schema-parser.js";
@@ -152,10 +154,26 @@ export class AnswerService {
   #available(peer: VoicePeer) {
     if (this.#invalidating || this.#closing || this.#socketUnsafe || this.#formatUnsafe || !peer.live()) throw stale();
   }
-  async #unit(addr: V.AnswerAddress) {
+  async #unit(addr: V.AnswerAddress, readOnly = false) {
     const unit = (await this.deps.units(addr.runId)).find(u => u.unitId === addr.unitId);
-    if (!unit) throw stale();
+    if (!unit || (!readOnly && unit.structureReview)) throw stale();
     return unit;
+  }
+  /** Recheck v4 admission against the same transaction that writes the answer
+   * or admits provider work. A repair/structure change cannot race a prior read. */
+  async #writableInTx(tx: Tx, manifest: ManifestDoc, addr: V.AnswerAddress, expected: GradableUnit) {
+    if (manifest.runId !== addr.runId || manifest.removedUnitIds?.includes(addr.unitId)) throw stale();
+    if (manifest.extractionVersion !== 4) return;
+    if (!isFinalAnalysis(manifest) || (manifest.structure?.state !== "ready" && manifest.structure?.state !== "review")) throw stale();
+    const pages = [];
+    for (const key of manifest.pageKeys) {
+      const page = await tx.doc(PageAnalysisDoc, pageDocKey(addr.runId, key), key);
+      if (page.runId === addr.runId && page.status === "committed") pages.push(page);
+    }
+    const { units } = await projectCommittedUnits(manifest, pages, this.harness, ctx, tx);
+    const current = units.find(u => u.unitId === addr.unitId);
+    if (!current || current.structureReview || !current.structureRevision ||
+        current.structureRevision !== expected.structureRevision) throw stale();
   }
   #track<T>(peer: VoicePeer, pending: Set<Promise<unknown>>, fn: () => Promise<T>): Promise<T> {
     this.#available(peer);
@@ -177,7 +195,7 @@ export class AnswerService {
   }
   get(peer: VoicePeer, addr: V.AnswerAddress) {
     return this.#read(peer, async () => {
-      await this.#unit(addr);
+      await this.#unit(addr, true);
       const saved = await this.harness.snapshot(AnswerDoc, answerKey(addr), ctx);
       this.#available(peer);
       return { answer: saved?.current ?? null };
@@ -240,12 +258,13 @@ export class AnswerService {
       this.#available(c.peer);
     }
     try {
-      await this.#unit(c.addr);
+      const unit = await this.#unit(c.addr);
       cancelled();
       const { credential, profile } = await this.host.credential();
       cancelled();
       await this.harness.commit(async tx => {
         cancelled();
+        await this.#writableInTx(tx, await tx.doc(AnalysisManifestDoc), c.addr, unit);
         const op = await tx.doc(OperationDoc);
         op.current = { runId: c.addr.runId, unitId: c.addr.unitId, id: c.captureId, kind: "capture", ownerEpoch: this.#epoch, state: "active", startedAt: Date.now() };
       }, ctx);
@@ -363,7 +382,7 @@ export class AnswerService {
   send(peer: VoicePeer, req: V.SendAnswer): Promise<V.AnswerReceipt> {
     return this.#mutate(peer, async () => {
       textRequired(req.finalText);
-      await this.#unit(req);
+      const unit = await this.#unit(req);
       const key = answerKey(req), digest = hashPayload(req);
       const duplicate = submissionReceipt(await this.harness.snapshot(AnswerDoc, key, ctx), req, digest);
       this.#available(peer);
@@ -371,7 +390,7 @@ export class AnswerService {
       if (this.#format || this.#capture) throw busy();
       const d = this.#draftFor(peer, req);
       const { assessment } = await this.#policy(d);
-      return this.#commitAnswer(peer, req, digest, async () => {
+      return this.#commitAnswer(peer, req, digest, unit, async () => {
         const current = await this.#policy(d);
         if (current.assessment !== assessment) throw new VoiceFault(E.ANSWER_REVIEW);
         if (this.#draftFor(peer, req) !== d) throw stale();
@@ -383,10 +402,10 @@ export class AnswerService {
     });
   }
 
-  #commitAnswer(peer: VoicePeer, req: Submission, digest: string, content: () => Promise<Pick<V.StoredAnswer, "rawTranscript" | "segments" | "normalizedText" | "finalText" | "formatId" | "language" | "inputBasis" | "handwritingImage">>): Promise<V.AnswerReceipt> {
+  #commitAnswer(peer: VoicePeer, req: Submission, digest: string, unit: GradableUnit, content: () => Promise<Pick<V.StoredAnswer, "rawTranscript" | "segments" | "normalizedText" | "finalText" | "formatId" | "language" | "inputBasis" | "handwritingImage">>): Promise<V.AnswerReceipt> {
     return this.harness.commit(async tx => {
       const manifest = await tx.doc(AnalysisManifestDoc);
-      if (manifest.runId !== req.runId || manifest.removedUnitIds?.includes(req.unitId)) throw stale();
+      await this.#writableInTx(tx, manifest, req, unit);
       const cell = await tx.doc(AnswerDoc, answerKey(req), { runId: req.runId, unitId: req.unitId });
       this.#available(peer);
       const retry = submissionReceipt(cell, req, digest);
@@ -407,13 +426,13 @@ export class AnswerService {
       const bytes = Buffer.from(new Uint8Array(req.pngBytes));
       const sha256 = createHash("sha256").update(bytes).digest("hex");
       const handwritingImage = { pngBase64: bytes.toString("base64"), sha256 };
-      await this.#unit(req);
+      const unit = await this.#unit(req);
       const digest = createHash("sha256").update(JSON.stringify(["handwriting-image", req.expectedRevision, sha256])).digest("hex");
       const duplicate = submissionReceipt(await this.harness.snapshot(AnswerDoc, answerKey(req), ctx), req, digest);
       this.#available(peer);
       if (duplicate) return duplicate;
       if (this.#format || this.#capture || this.deps.visionBusy()) throw busy();
-      return this.#commitAnswer(peer, req, digest, async () => {
+      return this.#commitAnswer(peer, req, digest, unit, async () => {
         const policy = await this.host.policy(req.subjectId);
         if (this.#format || this.#capture || this.deps.visionBusy()) throw busy();
         return { inputBasis: "handwriting", handwritingImage, rawTranscript: "", segments: [], normalizedText: null, finalText: "", formatId: null,
@@ -441,7 +460,7 @@ export class AnswerService {
   }
   async #normalize(f: Formatting, d: Draft, req: V.NormalizeAnswer) {
     textRequired(req.text);
-    await this.#unit(req);
+    const unit = await this.#unit(req);
     const { assessment, target } = await this.#policy(d);
     if (!target) throw new VoiceFault(E.ANSWER_SCHEMA);
     if (d.formatRequest?.id === req.requestId) {
@@ -463,7 +482,7 @@ export class AnswerService {
     const id = await this.harness.commit(async tx => {
       this.#draftFor(f.peer, req);
       const current = await tx.doc(AnalysisManifestDoc);
-      if (current.runId !== req.runId) throw stale();
+      await this.#writableInTx(tx, current, req, unit);
       const op = await tx.doc(OperationDoc);
       if (this.deps.visionBusy() || !isFinalAnalysis(current) || f.controller.signal.aborted || op.current) throw busy();
       op.current = { runId: req.runId, unitId: req.unitId, ownerEpoch: this.#epoch, id: req.requestId, kind: "format", startedAt: Date.now(), state: "active" };
@@ -503,6 +522,7 @@ export class AnswerService {
     const beforeDispatch = async () => {
       const d = this.#draft;
       if (!d || d.draftId !== input.draftId) throw interrupted();
+      await this.#unit(d.addr);
       const policy = await this.#policy(d);
       this.#available(f.peer);
       abort.throwIfAborted();

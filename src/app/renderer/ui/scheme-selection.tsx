@@ -391,8 +391,9 @@ export function useSchemeRepair({
     enabled: selecting && !blocked, regions: regions ?? saved?.regions ?? EMPTY_REGIONS,
     onSelect: selected => void onSelect(selected), onCancel: reset,
   };
-  const controls = <section className="scheme-repair" aria-label={t.title(unit.unitId)}>
-    <header><strong>{t.title(unit.unitId)}</strong><span>{saved ? t.manual(pageLabel(sourcePages)) : sourcePages.length ? t.automatic(pageLabel(sourcePages)) : t.unlinked}</span></header>
+  const displayLabel = unit.printedUnitId ?? unit.unitId;
+  const controls = <section className="scheme-repair" aria-label={t.title(displayLabel)}>
+    <header><strong>{t.title(displayLabel)}</strong><span>{saved ? t.manual(pageLabel(sourcePages)) : sourcePages.length ? t.automatic(pageLabel(sourcePages)) : t.unlinked}</span></header>
     <div className="scheme-repair-actions">
       <button type="button" className="secondary-button" disabled={blocked || busy === "save" || selecting} onClick={select}>{regions ? t.redraw : t.select}</button>
       <button type="button" className="secondary-button" disabled={blocked || !!busy || !pieces.length} onClick={() => void read()}>{t.read}</button>
@@ -413,7 +414,7 @@ export function useSchemeRepair({
         <label>{t.maximum}<input aria-label={t.maximum} type="number" min="0" max="1000" step="1" value={preview.content.schemeMaxMarks ?? ""} onChange={e => edit({ schemeMaxMarks: e.target.value === "" ? null : Number(e.target.value) })} /></label>
         {unit.marks && <p>{allocationLine(unit.marks, currentAppLanguage())}</p>}
         {conflict && <label><input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />{t.confirmConflict}</label>}
-        <button type="button" className="primary-button" disabled={!valid} onClick={() => void save(false)}>{t.apply(unit.unitId)}</button>
+        <button type="button" className="primary-button" disabled={!valid} onClick={() => void save(false)}>{t.apply(displayLabel)}</button>
         {!valid && <p role="status">{t.invalid}</p>}
       </fieldset> : !regions && <details open><summary>{t.current}</summary>
         {unit.marks && <p>{allocationLine(unit.marks, currentAppLanguage())}</p>}

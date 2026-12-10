@@ -2,6 +2,7 @@ import type { IpcRequest, IpcResponse } from "@shared/ipc.js";
 import type { VoiceFaultContext } from "@shared/voice.js";
 import type { Result } from "@shared/types.js";
 import { E, appError } from "@shared/errors.js";
+import { isUnitKey } from "@shared/gradable-unit.js";
 import { assertId } from "../paths.js";
 import { log } from "../logger.js";
 import type { AnswerService, VoicePeer } from "./answer-service.js";
@@ -37,7 +38,7 @@ export function validateVoiceRequest<K extends VoiceChannel>(channel: K, value: 
   if (Object.keys(v).length !== fields.length || fields.some(k => !Object.hasOwn(v, k))) throw invalid();
   if (typeof v.subjectId !== "string" || typeof v.sessionId !== "string" || !validOpaque(v.runId)) throw invalid();
   try { assertId(v.subjectId); assertId(v.sessionId); } catch { throw invalid(); }
-  if (fields.includes("unitId") && (typeof v.unitId !== "string" || !v.unitId.trim() || v.unitId.length > 128 || /[\p{Cc}]/u.test(v.unitId))) throw invalid();
+  if (fields.includes("unitId") && !isUnitKey(v.unitId)) throw invalid();
   for (const field of ["captureId", "draftId", "requestId", "reviewId", "submissionId"]) {
     if (channel === "answer:review" && field === "draftId" && v.draftId === null) continue;
     if (fields.includes(field) && !validOpaque(v[field])) throw invalid();

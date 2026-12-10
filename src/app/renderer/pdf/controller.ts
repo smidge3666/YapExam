@@ -61,6 +61,7 @@ export interface ViewerCallbacks {
   readonly onOverlaySelect?: (unitId: string) => void;
   readonly onFeedback?: (feedback: FeedbackTarget | null) => void;
   readonly onQuestionRepair?: (unitId: string) => void;
+  readonly onReviewRepair?: (fragmentId: string) => void;
   readonly onQuestionRestore?: (unitId: string) => void;
   readonly onSchemeRepair?: (unitId: string) => void;
   readonly onRemoveQuestion?: (unitId: string) => void;
@@ -87,6 +88,7 @@ export interface ViewOverlayBox {
   readonly warning: string | null;
   readonly mark: OverlayMark | null;
   readonly stimulusUnitIds?: readonly string[];
+  readonly reviewRegion?: { fragmentId: string; repairable: boolean };
   readonly gradeRevision?: number;
   readonly gradeIdentity?: string;
   readonly feedbackLabel?: string;
@@ -366,7 +368,7 @@ export class PdfViewerController {
     // Only the attribute changes: no re-layout, so a keyboard user does not lose their place.
     for (const record of this.#pages.values()) {
       for (const node of record.overlayLayer.querySelectorAll<HTMLElement>(".pdf-overlay-box")) {
-        if (node.dataset.stimulus === "true") continue;
+        if (node.dataset.stimulus === "true" || node.dataset.review === "true") continue;
         const selected = node.dataset.unitId === unitId;
         node.setAttribute("aria-pressed", String(selected));
         for (const button of node.parentElement?.querySelectorAll<HTMLButtonElement>(".pdf-overlay-disclosure:not(.pdf-scheme-menu)") ?? []) {
@@ -415,6 +417,22 @@ export class PdfViewerController {
       entry.style.width = `${width * record.viewportWidth}px`;
       entry.style.height = `${height * record.viewportHeight}px`;
       fragment.append(entry);
+      if (item.reviewRegion) {
+        entry.dataset.review = "true";
+        delete entry.dataset.unitId;
+        entry.setAttribute("aria-label", item.label);
+        entry.title = item.warning ?? item.label;
+        if (item.reviewRegion.repairable) {
+          entry.tabIndex = 0;
+          entry.setAttribute("role", "button");
+          bindOverlayActivation(entry, item.reviewRegion.fragmentId, id => this.#callbacks.onReviewRepair?.(id));
+          if (item.id === focusedId) restoreFocus = entry;
+        } else {
+          entry.dataset.reviewDisabled = "true";
+        }
+        list.append(fragment);
+        continue;
+      }
       if (item.stimulusUnitIds) {
         entry.dataset.stimulus = "true";
         entry.setAttribute("aria-label", item.label);

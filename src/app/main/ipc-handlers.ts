@@ -16,6 +16,8 @@ import { listAgentPrompts, readAgentPrompt, writeAgentPrompt, restoreAgentPrompt
 import { createGrader, GradeFault } from "./grading/grader.js";
 import { assertId } from "./paths.js";
 import { createFormatterCaller } from "./voice/formatter-caller.js";
+import { preparePaperStructureCaller } from "./analysis/paper-structure-caller.js";
+import { isUnitKey } from "@shared/gradable-unit.js";
 import type { VoiceFaultContext } from "@shared/voice.js";
 import { allowCaptureMedia, createVoiceIpc, VOICE_INVOKES } from "./voice/voice-ipc.js";
 import { VoiceFault } from "./voice/voice-config.js";
@@ -195,8 +197,9 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
       notify("Practice recording", fault.message, "warning", { code: fault.code });
     },
   });
-  const formatter = createFormatterCaller({ paths, resourcesDir, global: () => settings.roleRouting,
-    subject: async id => (await subjects.get(id))?.settings, provider: roleProvider, credential: id => providers.readKey(id), dispatchPlan, dispatchNative, planFault });
+  const roleChatDeps: import("./voice/formatter-caller.js").RoleChatDeps = { paths, resourcesDir, global: () => settings.roleRouting,
+    subject: async id => (await subjects.get(id))?.settings, provider: roleProvider, credential: id => providers.readKey(id), dispatchPlan, dispatchNative, planFault };
+  const formatter = createFormatterCaller(roleChatDeps);
   const grader = createGrader({ paths, resourcesDir, global: () => settings.roleRouting,
     subject: async id => (await subjects.get(id))?.settings, provider: roleProvider, credential: id => providers.readKey(id), dispatchPlan, planFault });
   const resolveVisionTarget = async (subjectId?: string, requireKnownImage = false) => {
@@ -299,7 +302,7 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
     ipcMain.handle(channel, async (event, request: unknown) => {
       const window = BrowserWindow.fromWebContents(event.sender);
       try {
-        const gradingSender = channel.startsWith("agent:") || channel.startsWith("agentLog:") || (channel.startsWith("schemeRepair:") || channel.startsWith("questionRepair:")) || channel === "analysis:removeUnit" || channel === "analysis:state" || channel.startsWith("grading:") || channel === "analysis:submitBitmap" &&
+        const gradingSender = channel.startsWith("agent:") || channel.startsWith("agentLog:") || (channel.startsWith("schemeRepair:") || channel.startsWith("questionRepair:")) || channel === "analysis:removeUnit" || channel === "analysis:retryStructure" || channel === "analysis:state" || channel.startsWith("grading:") || channel === "analysis:submitBitmap" &&
           !!request && typeof request === "object" && "requestId" in request;
         const planSender = channel.startsWith("provider:chatgpt-");
         const nativeSender = channel.startsWith("provider:native-");
@@ -342,17 +345,17 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
   handle("grading:state", async request => gradingRequest(request).state(request.runId));
   handle("grading:start", async request => gradingRequest(request).start(request.runId));
   handle("grading:startUnit", async request => {
-    if (typeof request?.unitId !== "string" || !/^[1-9]\d*(?:\([a-z]\)(?:@[1-9]\d*\.[1-9]\d*)?)?$/.test(request.unitId) ||
+    if (!isUnitKey(request?.unitId) ||
         !Number.isSafeInteger(request.expectedAnswerRevision) || request.expectedAnswerRevision < 1) throw new GradeFault(E.GRADE_STALE);
     return gradingRequest(request).startUnit(request.runId, request.unitId, request.expectedAnswerRevision);
   });
   handle("grading:retry", async request => {
-    if (typeof request?.unitId !== "string" || !/^[1-9]\d*(?:\([a-z]\)(?:@[1-9]\d*\.[1-9]\d*)?)?$/.test(request.unitId)) throw new GradeFault(E.GRADE_STALE);
+    if (!isUnitKey(request?.unitId)) throw new GradeFault(E.GRADE_STALE);
     if (request.expectedAnswerRevision !== undefined && (!Number.isSafeInteger(request.expectedAnswerRevision) || request.expectedAnswerRevision < 1)) throw new GradeFault(E.GRADE_STALE);
     return gradingRequest(request).start(request.runId, request.unitId, request.expectedAnswerRevision, true);
   });
   handle("grading:clear", async request => {
-    if (typeof request?.unitId !== "string" || !/^[1-9]\d*(?:\([a-z]\))?(?:@[1-9]\d*\.[1-9]\d*)?$/.test(request.unitId)) throw new GradeFault(E.GRADE_STALE);
+    if (!isUnitKey(request?.unitId)) throw new GradeFault(E.GRADE_STALE);
     return gradingRequest(request).clear(request.runId, request.unitId, request.expectedAnswerRevision,
       request.expectedGradingInputDigest, request.expectedCommittedAt);
   });
@@ -900,6 +903,7 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
   registerAnalysisIpc(handle as never, {
     paths,
     resourcesDir,
+    prepareStructure: subjectId => preparePaperStructureCaller(roleChatDeps, subjectId),
     pageTimeoutSeconds: () => settings.pageTimeoutSeconds,
     clerk: { notify: (title, message, severity) => notify(title, message, severity) },
     hasProvider: () => providers.count() > 0 || plan.status().state === "connected",

@@ -2,11 +2,16 @@ import { loadDefinitionHelpers } from "../durable.js";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import type { AnalysisStatus, PageError, PageStatus, PaperSlot } from "@shared/analysis.js";
 
-import type { PageAnalysis } from "@shared/analysis.js";
+import type { ExtractionVersion, PageAnalysis, StoredPageObservation } from "@shared/analysis.js";
 import { emptyUnit, type GradableUnit } from "@shared/gradable-unit.js";
 const { defineDoc, defineDocFamily } = await loadDefinitionHelpers();
 
-export type PageDoc = PageAnalysis;
+/** Additive tagged payload: absent version is historical v3, never reconstructed
+ * from merged legacy boxes. v4 has no legacy units; observation is null on failure. */
+export type PageDoc = PageAnalysis & {
+  extractionVersion?: ExtractionVersion;
+  observation?: StoredPageObservation | null;
+};
 
 export const PageAnalysisDoc = defineDocFamily<PageDoc, string>({
   kind: "spm.analysis.page",
@@ -66,6 +71,7 @@ export type PageAttemptDoc = {
   readonly pageNumber: number;
   /** 1-based attempt number within this run. Never rewritten. */
   readonly attempt: number;
+  readonly extractionVersion?: ExtractionVersion;
   readonly producer?: PageAnalysis["producer"];
   readonly modelCalled?: boolean;
   readonly status: PageStatus | "interrupted";
@@ -163,6 +169,9 @@ export const GradableUnitDoc = defineDocFamily<GradableUnit, string>({
 
 /** Which analysis is current, and what it was computed from (contract §2.3). */
 export type ManifestDoc = {
+  /** Absent on historical runs. Set once by the future v4 run admission. */
+  readonly extractionVersion?: ExtractionVersion;
+  readonly structure?: import("./structure-projection.js").StructureManifest;
   readonly runId: string | null;
   readonly schemaSnapshot: { schemaId: string; digest: string; body: string; language: string; visionGrading?: boolean; source: "bundled" | "user" } | null;
   readonly status: AnalysisStatus;

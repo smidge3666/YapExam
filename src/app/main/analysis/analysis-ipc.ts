@@ -30,7 +30,9 @@ import { loadSchemaResult } from "./schema-parser.js";
 import { parsePageRange } from "./page-range.js";
 import { countPdfPages, trustedPageCount } from "./pdf-page-count.js";
 import { buildEstimate } from "./estimate.js";
-import { newRunId } from "./run-manifest.js";
+import { extractionVersionOf, newRunId } from "./run-manifest.js";
+import { isUnitKey } from "@shared/gradable-unit.js";
+import type { PaperStructureCaller } from "./paper-structure-caller.js";
 import type { PageLogEvent, PageTaskDeps } from "./page-task.js";
 import { log } from "../logger.js";
 import type { AppPaths } from "../paths.js";
@@ -50,6 +52,7 @@ export interface AnalysisHandlerDeps {
   readonly resolveVisionModelId: (subjectId?: string) => string | null | Promise<string | null>;
   readonly resolveApiKey: (providerId: string) => Promise<string | null>;
   readonly dispatchPlan?: PlanPageDispatch;
+  readonly prepareStructure?: (subjectId: string) => Promise<PaperStructureCaller>;
   readonly hasProvider: () => boolean;
   /** Which schema is active for this session's subject, if any. */
   readonly activeSchemaId: (subjectId: string) => Promise<string | null>;
@@ -78,6 +81,7 @@ type AnalysisChannels = Pick<
     | "analysis:stop"
     | "analysis:retryPage"
     | "analysis:retryFailed"
+    | "analysis:retryStructure"
     | "analysis:page"
     | "analysis:unit"
     | "analysis:units"
@@ -93,9 +97,6 @@ type AnalysisChannels = Pick<
     | "analysis:closeHarness"
   >
 >;
-
-/** The longest question-unit key a request may name. Generous: a real id is under 10 chars. */
-const MAX_UNIT_ID_CHARS = 64;
 
 /** Intermediate diagnostics are useful in the session log, but only a terminal
  * failed page merits an intrusive notification. */
@@ -192,6 +193,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
         remainingPages: progress.remainingPages,
         eta: progress.eta,
         slowPages: progress.slowPages,
+        ...(progress.structureState ? { structureState: progress.structureState } : {}),
         pairing: progress.pairing,
         pairingReasons: progress.pairingReasons,
         pairingCoverage: progress.pairingCoverage,
@@ -224,7 +226,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
     if (!resolved.ok) throw appError(E.INVALID, resolved.message);
     return resolved.schema;
   });
-  sessionService.setPromptHashLoader(async () => (await loadPagePrompt(paths, resourcesDir, "vision")).promptHash);
+  sessionService.setPromptHashLoader(async version => (await loadPagePrompt(paths, resourcesDir, "vision", version)).promptHash);
 
   /** Build the page Task's host dependencies for this session. */
   const buildDeps = async (
@@ -233,7 +235,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
   ): Promise<PartialPageTaskDeps> => {
     return {
       config: pageAnalysisConfig(deps.pageTimeoutSeconds?.()),
-      loadPrompt: () => loadPagePrompt(paths, resourcesDir, "vision"),
+      loadPrompt: (version) => loadPagePrompt(paths, resourcesDir, "vision", version),
       // The subject is bound here, so the resolver can apply that subject's overrides.
       resolveTarget: () => resolveVisionTarget(subjectId),
       caller: modelCaller,
@@ -250,8 +252,8 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
   });
   handle("questionRepair:read", async (request, window) => {
     if (!window || window.isDestroyed()) throw appError(E.INVALID,"Request denied.");
-    return sessionService.readQuestionRepair(request,window.webContents.id,async (signal,schemaSnapshot) => {
-      const prompt = await loadPagePrompt(paths,resourcesDir,"vision");
+    return sessionService.readQuestionRepair(request,window.webContents.id,async (signal,schemaSnapshot,version) => {
+      const prompt = await loadPagePrompt(paths,resourcesDir,version === 4 ? "manual-repair-v4" : "vision");
       const resolved = await resolveVisionTarget(request.subjectId);
       const currentSchema = await schemaFor(request.subjectId);
       if (!currentSchema.ok || !sameSchema(currentSchema.schema,schemaSnapshot)) throw appError(E.INVALID,"The schema context changed. Start a fresh analysis.");
@@ -261,7 +263,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
       log.info("questionRepair.read","Manual question Vision read",{subjectId:request.subjectId,sessionId:request.sessionId,runId:request.runId,imageCount:question.length+stimulus.length});
       const result = await modelCaller.call(resolved.target,{
         promptText:prompt.text,schemaBody:schemaSnapshot?.body ?? null,image:question[0]!.image,slot:"question",pageNumber:question[0]!.pageNumber,
-        manualQuestion:{question,stimulus},signal,timeoutMs:ANALYSIS_CONFIG.timeoutMs,slowWarnMs:ANALYSIS_CONFIG.slowEndpointWarnMs,
+        extractionVersion:version,manualQuestion:{question,stimulus},signal,timeoutMs:ANALYSIS_CONFIG.timeoutMs,slowWarnMs:ANALYSIS_CONFIG.slowEndpointWarnMs,
       });
       if (signal.aborted || result.stopReason !== "stop" || result.timedOut || (result.status !== null && result.status >= 400)) {
         const failure = classifyModelFailure({...result,thrown:null,aborted:signal.aborted});
@@ -280,8 +282,8 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
   });
   handle("schemeRepair:read", async (request, window) => {
     if (!window || window.isDestroyed()) throw appError(E.INVALID, "Request denied.");
-    return sessionService.readSchemeRepair(request, window.webContents.id, async (unit, signal, schemaSnapshot) => {
-      const prompt = await loadPagePrompt(paths, resourcesDir, "vision");
+    return sessionService.readSchemeRepair(request, window.webContents.id, async (unit, signal, schemaSnapshot, version) => {
+      const prompt = await loadPagePrompt(paths, resourcesDir, version === 4 ? "manual-repair-v4" : "vision");
       const resolved = await resolveVisionTarget(request.subjectId);
       const images = request.pieces.map(piece => ({ bytes: new Uint8Array(piece.bytes), mimeType: "image/png", pixelWidth: piece.pixelWidth, pixelHeight: piece.pixelHeight }));
       const currentSchema = await schemaFor(request.subjectId);
@@ -290,7 +292,8 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
       log.info("schemeRepair.read", "Manual scheme Vision read", { subjectId: request.subjectId, sessionId: request.sessionId, runId: request.runId, imageCount: images.length });
       const result = await modelCaller.call(resolved.target, {
         promptText: prompt.text, schemaBody: schemaSnapshot?.body ?? null, image: images[0]!, slot: "scheme", pageNumber: request.pieces[0]!.pageNumber,
-        manualScheme: { unitId: unit.unitId, questionText: unit.questionText, pages: request.pieces.map(p => p.pageNumber), images },
+        extractionVersion: version,
+        manualScheme: { unitId: unit.unitId, ...(version === 4 ? { printedUnitId: unit.printedUnitId ?? null } : {}), questionText: unit.questionText, pages: request.pieces.map(p => p.pageNumber), images },
         signal, timeoutMs: ANALYSIS_CONFIG.timeoutMs, slowWarnMs: ANALYSIS_CONFIG.slowEndpointWarnMs,
       });
       if (signal.aborted || result.stopReason !== "stop" || result.timedOut || (result.status !== null && result.status >= 400)) {
@@ -467,6 +470,8 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
         questionSha256,
         schemeSha256,
         pageRanges: { question: request.questionPageRange, scheme: request.schemePageRange },
+        extractionVersion: sameInputs && manifest ? extractionVersionOf(manifest) : 4,
+        pageCounts: { question: questionCount.pages, scheme: schemeCount.pages },
         stopRequested: pending.stopped,
       })
       .then((progress) => {
@@ -514,8 +519,12 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
     if (!request || typeof request.runId !== "string" || !request.runId.length || request.runId.length > 256) throw appError(E.INVALID, "Invalid retry run.");
     return retryAnalysis(request.subjectId, request.sessionId, { runId: request.runId });
   });
+  handle("analysis:retryStructure", (request, window) => {
+    if (!window || window.isDestroyed() || !request || typeof request.runId !== "string" || !request.runId.length || request.runId.length > 256) throw appError(E.INVALID, "Invalid structuring retry.");
+    return retryAnalysis(request.subjectId, request.sessionId, { runId: request.runId, structure: true });
+  });
 
-  async function retryAnalysis(subjectId: string, sessionId: string, target: { pageKey: string } | { runId: string }): Promise<IpcResponse<"analysis:retryFailed">> {
+  async function retryAnalysis(subjectId: string, sessionId: string, target: { pageKey: string } | { runId: string; structure?: true }): Promise<IpcResponse<"analysis:retryFailed">> {
     if (!isId(subjectId) || !isId(sessionId)) throw appError(E.INVALID, "Invalid retry session.");
     const key = `${subjectId}/${sessionId}`;
     if (pendingStarts.has(key) || pendingRetries.has(key) || sessionService.hasActiveAnalysis(subjectId, sessionId)) throw appError(E.INVALID, "Analysis is already in progress.");
@@ -529,7 +538,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
       // waiting for the run so Stop/Close can signal the actual runner immediately.
       const { settled } = await sessionService.withLifecycle(subjectId, sessionId, async () => {
         checkDeparture();
-        if (await resolveVisionModelId(subjectId) === null) throw appError(E.INVALID, "The configured Vision model is unavailable.");
+        if (!("structure" in target) && await resolveVisionModelId(subjectId) === null) throw appError(E.INVALID, "The configured Vision model is unavailable.");
         checkDeparture();
         const schema = await schemaFor(subjectId);
         checkDeparture();
@@ -542,6 +551,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
         const shared = { subjectId, sessionId, stopRequested: () => pending.stopped };
         const settled = "pageKey" in target
           ? sessionService.retryPage({ ...shared, pageKey: target.pageKey, runId: expectedRun ?? newRunId(Date.now(), () => Math.random().toString(16).slice(2, 10)) })
+          : target.structure ? sessionService.retryStructure({ ...shared, runId: target.runId })
           : sessionService.retryFailed({ ...shared, runId: target.runId });
         void settled.catch(() => undefined);
         return { settled };
@@ -582,15 +592,8 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
     // Runtime validation of the wire shape, before the id is used as a document key. The check
     // deliberately does NOT try to parse a question identity: that is paper wording (spec §22
     // rules 3–4). It only refuses a value that could not be a key at all.
-    if (typeof unitId !== "string" || unitId.length === 0 || unitId.length > MAX_UNIT_ID_CHARS) {
+    if (!isUnitKey(unitId)) {
       log.warn("analysis.invalid_request", "Unit request failed validation", {
-        subjectId: typeof subjectId === "string" ? subjectId : "?",
-        reason: "unitId",
-      });
-      throw appError(E.INVALID, "The question unit id is not valid.");
-    }
-    if (/[\u0000-\u001f\u007f]/u.test(unitId)) {
-      log.warn("analysis.invalid_request", "Unit request contained control characters", {
         subjectId: typeof subjectId === "string" ? subjectId : "?",
         reason: "unitId",
       });
@@ -663,7 +666,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
     return buildEstimate({
       question: { pageCount: pageCounts.question, pages: selected.question },
       scheme: { pageCount: pageCounts.scheme, pages: selected.scheme },
-    });
+    }, true);
   }
 
   handle("analysis:submitBitmap", async (request, window) => {
@@ -741,6 +744,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
       deps: taskDeps,
       resolveTarget: () => resolveVisionTarget(subjectId),
       resolveApiKey,
+      ...(deps.prepareStructure ? { prepareStructure: () => deps.prepareStructure!(subjectId) } : {}),
     });
   }
 

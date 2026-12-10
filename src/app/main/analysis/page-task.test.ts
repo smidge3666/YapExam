@@ -13,12 +13,13 @@ import { ANALYSIS_CONFIG } from "./analysis-config.js";
 import { AnalysisManifestDoc, PageAnalysisDoc, PageAttemptDocFamily, RunStateDocToken } from "./analysis-docs.js";
 import { attemptDocKey, pageDocKey, pageKeyFor } from "./run-manifest.js";
 import { BitmapBroker, type BitmapRequest } from "./bitmap-broker.js";
-import { AnalyzePageTask, initialPage, type PageTaskDeps, type PageLogEvent } from "./page-task.js";
+import { AnalyzePageTask, initialPage, type PageTaskInput, type PageTaskDeps, type PageLogEvent } from "./page-task.js";
 import { createFakeModelCaller, type PageCallInput } from "./page-model-caller.js";
 import { __clearPageTaskDepsForTest, registerPageTaskDeps } from "./analysis-host.js";
 import type { RolePrompt } from "./role-prompt.js";
 import { parsePageRange } from "./page-range.js";
 import { trackTempDir } from "../test-support/temp-dirs.js";
+import type { PageObservation } from "@shared/analysis.js";
 
 const ctx: Context = BACKGROUND_CONTEXT;
 
@@ -179,7 +180,7 @@ export async function openFixture(options?: {
 /** Create one page task and wait for the terminal receipt. */
 export async function runPage(
   fixture: HarnessFixture,
-  page: { runId: string; pageKey: string; slot: "question" | "scheme"; pageNumber: number; priorAttempts?: number; failedPageRepair?: boolean },
+  page: PageTaskInput,
 ): Promise<unknown> {
   const root = await fixture.harness.root(ctx);
   const id = await root.commit(
@@ -193,6 +194,115 @@ export async function runPage(
   fixture.harness.resume();
   return fixture.harness.waitForTask(id as never, ctx);
 }
+
+describe("v4 physical extraction, durable evidence and historical compatibility", () => {
+  const question: PageObservation = {
+    version: 4, figures: [{id:"local",caption:null,box:[.15,.4,.3,.2]}],
+    fragments: [
+      {printedLabel:null,markdown:"Continuation of a printed paragraph.",kind:"text",box:[.1,.02,.8,.1],
+        marks:null,requiresVisualGrading:false,figureRefs:[]},
+      {printedLabel:"(ii)",markdown:'(ii) State the colour. <figure id="local"/>\n___\n[1]',
+        kind:"text",box:[.1,.2,.8,.4],marks:{text:"[1]",amounts:[1]},requiresVisualGrading:true,figureRefs:["local"]},
+      {printedLabel:"(ii)",markdown:"Nyatakan warna.",kind:"text",box:[.1,.65,.8,.1],
+        marks:{text:"[1]",amounts:[1]},requiresVisualGrading:false,figureRefs:[]},
+    ],
+  };
+  const scheme: PageObservation = {
+    version: 4, figures: [{id:"local",caption:null,box:[.3,.5,.3,.2]}],
+    fragments: [
+      {printedLabel:"II",markdown:"P1: Blue [1]\nP2: Round [1]\nMax 2",
+        kind:"table",box:[.1,.1,.8,.25],marks:{text:"[1] [1] Max 2",amounts:[1,1,2]},requiresVisualGrading:false,figureRefs:[]},
+      {printedLabel:"II",markdown:'Biru / Bulat <figure id="local"/>',kind:"table",box:[.1,.45,.8,.3],
+        marks:null,requiresVisualGrading:true,figureRefs:["local"]},
+    ],
+  };
+  const runId = "physical-run";
+  async function manifest(f: HarnessFixture, pageKeys: string[]) {
+    const root = await f.harness.root(ctx);
+    await root.commit(async tx => {
+      const m = await tx.doc(AnalysisManifestDoc);
+      m.runId = runId;
+      m.extractionVersion = 4;
+      m.pageKeys = pageKeys;
+      m.schemaSnapshot = {schemaId:"legacy",digest:"digest",body:"Semantic rules excluded from v4",language:"en",source:"bundled"};
+    },ctx);
+  }
+  it("persists both lanes and reopens the exact observations alongside an unchanged historical v3 page", async () => {
+    const calls: PageCallInput[] = [];
+    const f = await openFixture({replies:[questionReply(), JSON.stringify(question),JSON.stringify(scheme)],onCall:i=>calls.push(i)});
+    let closed = false;
+    try {
+      await runPage(f,{runId:"old-run",pageKey:"q:01",slot:"question",pageNumber:1});
+      const old = await f.harness.snapshot(PageAnalysisDoc,pageDocKey("old-run","q:01"),ctx);
+      expect(old?.units).toHaveLength(1);
+      expect(old).not.toHaveProperty("extractionVersion");
+      await manifest(f,["q:02","s:02"]);
+      await runPage(f,{runId,extractionVersion:4,pageKey:"q:02",slot:"question",pageNumber:2});
+      await runPage(f,{runId,extractionVersion:4,pageKey:"s:02",slot:"scheme",pageNumber:2});
+      const q = await f.harness.snapshot(PageAnalysisDoc,pageDocKey(runId,"q:02"),ctx);
+      const s = await f.harness.snapshot(PageAnalysisDoc,pageDocKey(runId,"s:02"),ctx);
+      for (const [record,source] of [[q,question],[s,scheme]] as const) {
+        expect(record).toMatchObject({extractionVersion:4,status:"committed",units:[],figures:[],confidence:null});
+        expect(record?.observation?.fragments.map(r=>r.box)).toEqual(source.fragments.map(r=>r.box));
+        expect(record?.observation?.fragments.map(r=>r.marks)).toEqual(source.fragments.map(r=>r.marks));
+        expect(record?.observation?.figures[0]?.localId).toBe("local");
+        expect(record?.observation?.fragments.every(r=>r.fragmentId.startsWith(record.observation!.pageRecordId))).toBe(true);
+      }
+      expect(q?.observation?.figures[0]?.id).not.toBe(s?.observation?.figures[0]?.id);
+      expect(calls).toHaveLength(3);
+      for (const call of calls.slice(1)) {
+        expect(call.extractionVersion).toBe(4);
+        for (const name of ["schemaBody","previousOpenUnitId","previousClosedUnitId","previousSectionHeading","previousSectionInstruction","previousPageFailed","failedPageRepair"])
+          expect(call).not.toHaveProperty(name);
+      }
+      expect(await f.harness.snapshot(PageAttemptDocFamily,attemptDocKey(pageDocKey(runId,"q:02"),1),ctx))
+        .toMatchObject({extractionVersion:4,status:"committed",modelCalled:true});
+      await f.close();
+      closed = true;
+      const reopened = await Harness.open(await openNodeSqliteStorage(f.storagePath),
+        {models:()=>({}) as never,registry:f.registry,onReport:()=>{}},ctx);
+      try {
+        expect(await reopened.snapshot(PageAnalysisDoc,pageDocKey("old-run","q:01"),ctx)).toEqual(old);
+        expect(await reopened.snapshot(PageAnalysisDoc,pageDocKey(runId,"q:02"),ctx)).toEqual(q);
+        expect(await reopened.snapshot(PageAnalysisDoc,pageDocKey(runId,"s:02"),ctx)).toEqual(s);
+        expect(await reopened.snapshot(AnalysisManifestDoc,ctx)).toMatchObject({extractionVersion:4,runId});
+        expect(calls).toHaveLength(3);
+      } finally { await reopened.close(ctx); }
+    } finally { if (!closed) await f.close(); }
+  });
+
+  it("retries only the failed target, keeping v4 validation feedback and original attempt evidence", async () => {
+    const calls: PageCallInput[] = [];
+    const f = await openFixture({replies:[JSON.stringify({...question,fragments:[]}), JSON.stringify(question)],
+      onCall:i=>calls.push(i), configOverrides:{retryCap:0}});
+    try {
+      await manifest(f,["q:01","q:02","q:03"]);
+      await runPage(f,{runId,extractionVersion:4,pageKey:"q:02",slot:"question",pageNumber:2});
+      const failed = await f.harness.snapshot(PageAnalysisDoc,pageDocKey(runId,"q:02"),ctx);
+      expect(failed).toMatchObject({extractionVersion:4,status:"failed",observation:null,error:{code:"malformed_output"}});
+      await runPage(f,{runId,extractionVersion:4,pageKey:"q:02",slot:"question",pageNumber:2,priorAttempts:1,failedPageRepair:true});
+      expect(f.bitmapRequests.map(r=>r.pageNumber)).toEqual([2,2]);
+      expect(calls[1]).not.toHaveProperty("failedPageRepair");
+      expect(calls[1]?.validationFeedback).toEqual({checkName:"observation empty nonblank",fieldPath:"$"});
+      expect(await f.harness.snapshot(PageAnalysisDoc,pageDocKey(runId,"q:02"),ctx)).toMatchObject({status:"committed",attempts:2,extractionVersion:4});
+      expect(await f.harness.snapshot(PageAttemptDocFamily,attemptDocKey(pageDocKey(runId,"q:02"),1),ctx)).toMatchObject({status:"failed",extractionVersion:4});
+      expect(await f.harness.snapshot(PageAttemptDocFamily,attemptDocKey(pageDocKey(runId,"q:02"),2),ctx)).toMatchObject({status:"committed",extractionVersion:4});
+    } finally { await f.close(); }
+  });
+
+  it("commits only locally proven blank pages with empty v4 evidence and zero model calls", async () => {
+    const calls: PageCallInput[] = [];
+    const f = await openFixture({onCall:i=>calls.push(i),bitmapOverride:request=>blankBitmap(request)});
+    try {
+      await manifest(f,["s:01"]);
+      await runPage(f,{runId,extractionVersion:4,pageKey:"s:01",slot:"scheme",pageNumber:1});
+      expect(await f.harness.snapshot(PageAnalysisDoc,pageDocKey(runId,"s:01"),ctx)).toMatchObject({
+        extractionVersion:4,status:"committed",producer:"local_blank",modelCalls:0,observation:{version:4,fragments:[],figures:[]},
+      });
+      expect(calls).toHaveLength(0);
+    } finally { await f.close(); }
+  });
+});
 
 // --- tests ------------------------------------------------------------------
 

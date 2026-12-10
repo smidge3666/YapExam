@@ -33,6 +33,22 @@ function harness(response: Response) {
 }
 
 describe("Vision through ChatGPT plan transport", () => {
+  it.each(["question","scheme"] as const)("v4 %s plan payload contains a single target and no legacy context", async slot => {
+    const {caller,fetch,resolveKey}=harness(sse(delta('{"version":4,"fragments":[],"figures":[]}')+done()));
+    const result=await caller.call(target,input({extractionVersion:4,slot,promptText:"physical-only prompt",
+      schemaBody:"LEGACY_SCHEMA",previousOpenUnitId:"5(c)",previousClosedUnitId:"5(b)",
+      previousSectionHeading:"LEGACY_SECTION",previousSectionInstruction:"LEGACY_INSTRUCTION",
+      failedPageRepair:{neighbors:[{pageNumber:6,image:image([4,5,6])}]},
+      validationFeedback:{checkName:"observation.box",fieldPath:"fragments[0].box"}}));
+    expect(result.stopReason).toBe("stop");
+    expect(resolveKey).not.toHaveBeenCalled();
+    const body=JSON.parse(fetch.mock.calls[0]![1]!.body as string);
+    expect(body.instructions).toBe("physical-only prompt");
+    expect(body.input[0].content).toEqual([
+      {type:"input_text",text:JSON.stringify({version:4,slot,pageNumber:7,validationFeedback:{checkName:"observation.box",fieldPath:"fragments[0].box"}})},
+      {type:"input_image",image_url:"data:image/png;base64,AQID",detail:"auto"},
+    ]);
+  });
   it.each(["question","scheme","retry","manual"] as const)("puts escaped schema context only in user data for %s", async mode => {
     const {caller,fetch}=harness(sse(delta("{}")+done()));
     const schema=visionSchema();

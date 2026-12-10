@@ -7,6 +7,7 @@ import type { AppLanguage } from "../i18n.js";
 import { GradeReview, resetDraftOverride } from "./AnswerPanel.js";
 import { maximumConfirmationRequired, validSchemeEdit } from "./scheme-selection.js";
 import { allocationLine } from "./mark-display.js";
+import { validPrintedLabel } from "./question-repair.js";
 
 const row: GradeRow = {
   unitId: "1(a)", revision: 4, state: "committed", code: null,
@@ -95,6 +96,15 @@ describe("saved grade review", () => {
 });
 
 describe("allocation and repair evidence", () => {
+  it("accepts bounded Unicode printed labels independently of internal question IDs", () => {
+    expect(validPrintedLabel("問題 α (ⅳ)")).toBe(true);
+    expect(validPrintedLabel("Section B · A.1")).toBe(true);
+    expect(validPrintedLabel(" ")).toBe(false);
+    expect(validPrintedLabel("a\n1")).toBe(false);
+    expect(validPrintedLabel("問".repeat(171))).toBe(false);
+    expect(validPrintedLabel("a".repeat(512))).toBe(true);
+    expect(validPrintedLabel("a".repeat(513))).toBe(false);
+  });
   const marks = { maximum: 4, source: "children" as const, children: [{ label: "(i)", maxMarks: 1 }, { label: "(ii)", maxMarks: 3 }], shared: false, status: "resolved" as const, questionMaximum: null, schemeMaximum: null, childrenMaximum: 4 };
   it("localises the known allocation and never guesses missing child marks", () => {
     expect(allocationLine(marks, "en")).toBe("4 marks · (i) 1, (ii) 3");

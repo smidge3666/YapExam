@@ -24,6 +24,7 @@ describe("static Pi chat catalog", () => {
     expect(enriched[0]).toEqual(raw[0]);
     expect(enriched[2]).toEqual(raw[2]);
     expect(enriched[1]).toMatchObject({ displayName: "Account name", inputModalities: ["text", "image"], metadataSource: "pi", thinkingLevels: ["off", "low", "medium", "high", "xhigh"] });
+    expect(enriched[1]?.maxOutputTokens).toBeGreaterThan(0);
     expect(raw[1]?.inputModalities).toEqual([]);
   });
   it("rejects unsupported explicit plan effort and maps supported off without silently substituting", async () => {

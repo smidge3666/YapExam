@@ -33,9 +33,11 @@ import {
 /** The registered task kind, read from the definition so it cannot drift. */
 const PAGE_TASK_KIND = AnalyzePageTask.definition.name;
 import { registerPageTaskDeps, unregisterPageTaskDeps } from "./analysis-host.js";
-import { pageDocKey, pageKeyFor, parsePageKey, type RecordedFingerprint } from "./run-manifest.js";
+import { extractionVersionOf, pageDocKey, pageKeyFor, parsePageKey, type RecordedFingerprint } from "./run-manifest.js";
+import { PaperStructureTask, createPaperStructureTask, type PaperStructureLive, type PaperStructureTaskInput } from "./paper-structure-task.js";
+import type { StructureManifest } from "./structure-projection.js";
 
-import type { ActivePageKeys, AnalysisStatus, PaperSlot, PageStatus, RemainingPages, AnalysisEta, SettledPage, SlowPageKeys } from "@shared/analysis.js";
+import type { ActivePageKeys, AnalysisStatus, PaperSlot, PageStatus, RemainingPages, AnalysisEta, SettledPage, SlowPageKeys, StructureState } from "@shared/analysis.js";
 import { log } from "../logger.js";
 import { estimateRemaining } from "./estimate.js";
 
@@ -60,6 +62,9 @@ export interface StartRunInput {
    * 1 would make a whole paper look like a one-page run. Set by `retryPage` only.
    */
   readonly preserveRunTotals?: boolean;
+  readonly extractionVersion?: 3 | 4;
+  readonly structure?: Pick<StructureManifest, "pageCounts" | "promptHash" | "routeHash" | "code">;
+  readonly retryStructure?: boolean;
 }
 
 export interface RunProgress {
@@ -76,6 +81,7 @@ export interface RunProgress {
   readonly remainingPages: RemainingPages;
   readonly eta: AnalysisEta | null;
   readonly slowPages: SlowPageKeys;
+  readonly structureState?: StructureState;
 }
 
 export interface AnalysisRunnerOptions {
@@ -83,7 +89,7 @@ export interface AnalysisRunnerOptions {
   readonly harness: Harness;
   /** Pushed to the renderer as `analysis:progress` (Gate 3c owns the channel). */
   readonly onProgress?: (progress: RunProgress) => void;
-  readonly onSettled?: (progress: RunProgress) => Promise<void>;
+  readonly onSettled?: (progress: RunProgress, signal: AbortSignal) => Promise<RunProgress | void>;
 }
 
 type RunPage = { pageKey: string; slot: PaperSlot; pageNumber: number };
@@ -116,6 +122,13 @@ export class AnalysisRunner {
   }
 
   get isStopping(): boolean { return this.#active?.stop ?? false; }
+
+  publishStructuring(progress: RunProgress): void {
+    if (!this.#active) return;
+    this.#active.interruptOnStop = true;
+    if (this.#active.stop) this.depart();
+    this.#publish({ ...progress, status: "running", structureState: "structuring" });
+  }
 
   /**
    * Claim the run slot SYNCHRONOUSLY, or throw.
@@ -159,9 +172,9 @@ export class AnalysisRunner {
   }
 
   /** The registry a Harness must be opened with, so the page task can be admitted. */
-  static registry(host?: () => PageTaskDeps): Registry {
+  static registry(host?: () => PageTaskDeps, structure?: (input: PaperStructureTaskInput) => PaperStructureLive | undefined): Registry {
     const registry = createRegistry();
-    registry.install({ name: "spm.analysis", tasks: [host ? createAnalyzePageTask(host) : AnalyzePageTask] as never });
+    registry.install({ name: "spm.analysis", tasks: [host ? createAnalyzePageTask(host) : AnalyzePageTask, structure ? createPaperStructureTask(structure) : PaperStructureTask] as never });
     return registry;
   }
 
@@ -195,10 +208,10 @@ export class AnalysisRunner {
     if (active.stop && active.interruptOnStop) this.depart();
     try {
       const { progress, failure } = await this.#run(active, input, deps);
-      await this.options.onSettled?.(progress);
-      this.#publish(progress);
+      const settled = await this.options.onSettled?.(progress, active.departure.signal) ?? progress;
+      this.#publish(settled);
       if (failure) throw failure.error;
-      return progress;
+      return settled;
     } finally {
       unregisterPageTaskDeps(String(input.conversationId));
       this._release(active);
@@ -262,13 +275,20 @@ export class AnalysisRunner {
     // Inspect and reserve while the scheduler is paused, before changing the manifest.
     // A conflicting Vision task is never safe to wake.
     const recovered = new Map<PaperSlot, { page: RunPage; id: TaskId }>();
+    const recoveredStructure: TaskId[] = [];
     const selected = new Map(pages.map(page => [page.pageKey, page]));
     for (const task of (await harness.inspect(context)).tasks) {
+      if (task.record.kind === PaperStructureTask.definition.name) {
+        // Recovery runs without a live structuring admission, so it can only
+        // settle its durable receipt, never dispatch again.
+        recoveredStructure.push(task.record.id);
+        continue;
+      }
       if (task.record.kind !== PAGE_TASK_KIND) continue;
-      const taskInput = task.record.input as { runId?: unknown; pageKey?: unknown; slot?: unknown; pageNumber?: unknown };
+      const taskInput = task.record.input as { runId?: unknown; pageKey?: unknown; slot?: unknown; pageNumber?: unknown; extractionVersion?: 3|4 };
       const page = typeof taskInput.pageKey === "string" ? selected.get(taskInput.pageKey) : undefined;
       if (task.record.conversationId !== input.conversationId || taskInput.runId !== input.runId ||
-          !page || taskInput.slot !== page.slot || taskInput.pageNumber !== page.pageNumber || recovered.has(page.slot)) {
+          !page || taskInput.slot !== page.slot || taskInput.pageNumber !== page.pageNumber || extractionVersionOf(taskInput) !== extractionVersionOf(input) || recovered.has(page.slot)) {
         throw new Error("Recovered Vision tasks conflict with the requested analysis; scheduling remains paused.");
       }
       const existing = await harness.snapshot(PageAnalysisDoc, pageDocKey(input.runId, page.pageKey), context);
@@ -316,11 +336,23 @@ export class AnalysisRunner {
           ? [manifest.runId, ...manifest.previous]
           : manifest.previous;
       if (manifest.runId !== input.runId) {
+        manifest.extractionVersion = input.extractionVersion;
+        manifest.structure = undefined;
         manifest.removedUnitIds = [];
         manifest.questionRepairs = {};
         manifest.schemaSnapshot = input.schemaSnapshot ? { ...input.schemaSnapshot } : null;
       } else if (!sameSchema(manifest.schemaSnapshot, input.schemaSnapshot ?? null)) {
         throw new Error("The schema context changed. Start a fresh analysis.");
+      }
+      if (extractionVersionOf(manifest) !== extractionVersionOf(input)) throw new Error("The extraction version changed. Start a fresh analysis.");
+      if (input.extractionVersion === 4) {
+        if (!input.structure) throw new Error("Paper structure configuration is missing.");
+        const prior = manifest.structure;
+        if (prior && ((prior.promptHash !== null && prior.promptHash !== input.structure.promptHash) || (!input.retryStructure && prior.routeHash !== null && prior.routeHash !== input.structure.routeHash) ||
+            prior.pageCounts.question !== input.structure.pageCounts.question || prior.pageCounts.scheme !== input.structure.pageCounts.scheme))
+          throw new Error("The paper structure configuration changed. Start a fresh analysis.");
+        manifest.structure = { ...input.structure, state: input.retryStructure ? "structuring" : "extracting", canRetry: false,
+          inputDigest: prior?.inputDigest ?? null, projection: prior?.projection ?? null };
       }
       manifest.runId = input.runId;
       manifest.previous = previous;
@@ -386,6 +418,7 @@ export class AnalysisRunner {
     for (const reserved of recovered.values()) this.#trackTask(active, reserved.id);
     const resumedAt = performance.now();
     harness.resume();
+    await Promise.all(recoveredStructure.map(id => harness.waitForTask(id, BACKGROUND_CONTEXT)));
     const settle = async (page: RunPage, id: TaskId, recovered: boolean, startedAt: number) => {
       let status: PageStatus | null;
       try {
@@ -529,7 +562,7 @@ export class AnalysisRunner {
     );
     if (existing?.status === "committed") return "committed";
 
-    const failed = initialPage({ ...page, runId: input.runId }, (existing?.attempts ?? 0)+1);
+    const failed = initialPage({ ...page, runId: input.runId, extractionVersion: input.extractionVersion }, (existing?.attempts ?? 0)+1);
     await harness.commit(tx => writePage(tx, { ...failed, modelCalls: existing?.modelCalls ?? existing?.attempts ?? 0, committedAt: Date.now(),
       error: { code: "page_failed", message: "The task did not settle; retry this page." } }), input.context);
     return "failed";
@@ -565,6 +598,7 @@ export class AnalysisRunner {
             pageNumber: page.pageNumber,
             priorAttempts,
             priorModelCalls,
+            ...(input.extractionVersion === 4 ? { extractionVersion: 4 as const } : {}),
             ...(input.preserveRunTotals ? { failedPageRepair: true } : {}),
           },
           { ownership: { kind: "conversation" }, conversationId: input.conversationId },
@@ -602,7 +636,7 @@ export class AnalysisRunner {
       run.status = status;
       (await tx.doc(AnalysisManifestDoc)).status = status;
     }, input.context);
-    this.#publish(progress);
+    this.#publish(input.extractionVersion === 4 ? { ...progress, structureState: input.retryStructure ? "structuring" : "extracting" } : progress);
   }
 
   /**
@@ -688,7 +722,7 @@ export class AnalysisRunner {
     await harness.commit(async (tx) => {
       const run = await tx.doc(RunStateDocToken, input.conversationId);
       run.runId = input.runId;
-      run.status = status;
+      run.status = input.extractionVersion === 4 && status !== "stopped" ? "running" : status;
       // Never shrink the recorded total: it belongs to the run, not to this call's selection.
       run.pagesTotal = Math.max(run.pagesTotal, totals.pagesTotal, pageCount);
       run.pagesDone = totals.pagesDone;
@@ -697,7 +731,10 @@ export class AnalysisRunner {
       run.finishedAt = Date.now();
 
       const manifest = await tx.doc(AnalysisManifestDoc);
-      manifest.status = status;
+      manifest.status = input.extractionVersion === 4 && status !== "stopped" ? "running" : status;
+      if (input.extractionVersion === 4 && manifest.structure && status === "stopped") {
+        manifest.structure = { ...manifest.structure, state: "interrupted", code: "interrupted", canRetry: false };
+      }
     }, input.context);
 
     const final: RunProgress = {

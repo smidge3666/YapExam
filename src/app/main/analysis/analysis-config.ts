@@ -33,6 +33,9 @@ export const ANALYSIS_CONFIG = Object.freeze({
 });
 export type AnalysisConfig = { [K in keyof typeof ANALYSIS_CONFIG]: typeof ANALYSIS_CONFIG[K] extends number ? number : typeof ANALYSIS_CONFIG[K] };
 
+/** Dedicated text-structuring limits; model-specific caps may reduce these. */
+export const STRUCTURE_CONFIG = Object.freeze({ inputBytes: 512 * 1024, outputTokens: 32_768, timeoutMs: 180_000, reasoningReserve: 8192 });
+
 export function pageAnalysisConfig(seconds: unknown): AnalysisConfig {
   const timeoutMs = validPageTimeoutSeconds(seconds) ? seconds * 1000 : ANALYSIS_CONFIG.timeoutMs;
   return { ...ANALYSIS_CONFIG, timeoutMs, slowEndpointWarnMs: Math.min(ANALYSIS_CONFIG.slowEndpointWarnMs, Math.floor(timeoutMs * 2 / 3)) };

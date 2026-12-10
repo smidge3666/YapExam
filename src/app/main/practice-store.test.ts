@@ -7,7 +7,7 @@ import type { ResolvedMarks, StoredGrade } from "@shared/analysis.js";
 import type { Subject } from "@shared/types.js";
 import { emptyUnit } from "@shared/gradable-unit.js";
 import { appPaths, practiceDatabaseFile, subjectDir, subjectFile, type AppPaths } from "./paths.js";
-import { PracticeStore } from "./practice-store.js";
+import { PracticeStore, practiceContentDigest } from "./practice-store.js";
 import { trackTempDir } from "./test-support/temp-dirs.js";
 
 const subjectId = "a".repeat(32);
@@ -53,6 +53,60 @@ describe("PracticeStore", () => {
   function review(id: string, revision: number, attemptId: string, kind: "known" | "again" = "known") {
     return store.review({ id, revision, attemptId, kind, answer: "answer" });
   }
+  function structuredSnapshot(): PracticeSnapshot {
+    const s = snapshot();
+    s.snapshotVersion = 4;
+    s.unit.structureRevision = "a".repeat(64);
+    s.unit.requiresVisualGrading = true;
+    const box = s.assets[0]!.box;
+    const q = {pageKey:"q:01",partIndex:0,fragmentId:"qfragment",box};
+    const region = {pageKey:"s:02",pageNumber:2,partIndex:0,fragmentId:"sfragment",box};
+    s.unit.fragments = [q];
+    s.unit.rubric = {...s.unit.rubric!,contractVersion:4,fragments:[region]};
+    s.unit.schemeRegions = [region];
+    s.stimuli = [{pageKey:"q:01",text:s.unit.questionText}];
+    const base = s.assets[0]!;
+    s.assets = [{...base,id:"question",figureId:"source-question-qfragment",evidenceKind:"question"},
+      {...base,id:"scheme",figureId:"source-scheme-0",pageKey:"s:02",evidenceKind:"scheme"}];
+    s.digest = practiceContentDigest(s);
+    return s;
+  }
+  it("keeps verified v4 cards independently gradeable and archived cards readable with exact v4 digest",()=>{
+    const s = structuredSnapshot();
+    const card = store.save(s,request).card;
+    store.close();
+    store = new PracticeStore(paths);
+    expect(store.detail(card.id)).toMatchObject({snapshotVersion:4,digest:s.digest,unit:{structureRevision:s.unit.structureRevision}});
+    expect(store.save(structuredSnapshot(),request).kind).toBe("unchanged");
+    store.beginGrade(card.id,card.assessmentRevision,"v4-grade");
+    expect(store.grade({id:card.id,revision:card.assessmentRevision,attemptId:"v4-grade",answer:"reason"},grade(2),"policy").status).toBe("correct");
+    store.beginSubjectDeletion(subjectId,"keep",1);
+    rmSync(subjectDir(paths,subjectId),{recursive:true});
+    store.finishSubjectDeletion(subjectId);
+    store.close();
+    store = new PracticeStore(paths);
+    expect(store.detail(card.id)).toMatchObject({liveSubjectId:null,snapshotVersion:4,digest:s.digest});
+    expect(()=>store.beginGrade(card.id,card.assessmentRevision,"archived-grade")).toThrow();
+    expect(review(card.id,card.assessmentRevision,"local").attemptCount).toBe(2);
+  });
+  it("fails closed on stale v4 digest, invalid canonical crop, unversioned rubric and persisted tampering",()=>{
+    const s = structuredSnapshot();
+    expect(()=>store.save({...s,unit:{...s.unit,structureRevision:"b".repeat(64)}},request)).toThrow();
+    expect(()=>store.save({...s,snapshotVersion:undefined},request)).toThrow();
+    const malformed = structuredSnapshot();
+    malformed.assets[1]!.figureId = "source-scheme-1";
+    malformed.digest = practiceContentDigest(malformed);
+    expect(()=>store.save(malformed,request)).toThrow();
+    const card = store.save(s,request).card;
+    const db = new DatabaseSync(practiceDatabaseFile(paths));
+    try {
+      const row = db.prepare("SELECT data FROM cards WHERE id=?").get(card.id)!;
+      const data = JSON.parse(row.data as string);
+      data.unit.structureRevision = "c".repeat(64);
+      db.prepare("UPDATE cards SET data=? WHERE id=?").run(JSON.stringify(data),card.id);
+    } finally { db.close(); }
+    expect(()=>store.detail(card.id)).toThrow(/verified practice card/);
+  });
   it("requires a complete ordered visual source pair and preserves exact asset checksums across reopen",()=>{
     const s = snapshot();
     s.unit.requiresVisualGrading = true;

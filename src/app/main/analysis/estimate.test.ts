@@ -13,3 +13,8 @@ it("uses the longer remaining lane, with fresh samples after Continue", () => {
   expect(estimateRemaining({ question: 4, scheme: 0 }, { question: [100, 200], scheme: [] })).toEqual({ remainingMs: 600, basis: "observed" });
   expect(estimateRemaining({ question: 0, scheme: 0 }, { question: [], scheme: [] }).remainingMs).toBe(0);
 });
+it("reports structuring separately from the Vision estimate", () => {
+  const input = { question: { pageCount: 4, pages: [1,3] }, scheme: { pageCount: 8, pages: [5] } };
+  expect(buildEstimate(input, true)).toMatchObject({ modelCalls: 3, structureCalls: { initial: 1, maxRepair: 1 } });
+  expect(buildEstimate(input).structureCalls).toBeUndefined();
+});

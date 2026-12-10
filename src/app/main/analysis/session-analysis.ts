@@ -20,7 +20,15 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
-import type { ConversationId, Harness } from "@earendil-works/pi-durable";
+import type { ConversationId, Harness, Tx } from "@earendil-works/pi-durable";
+import type { ExtractionVersion, StructureSummary } from "@shared/analysis.js";
+import { StructureCallFault, type PaperStructureCaller } from "./paper-structure-caller.js";
+import { canRetryStructureRecord, PaperStructureDoc, PaperStructureTask, paperStructureKey, type PaperStructureLive, type PaperStructureRecord } from "./paper-structure-task.js";
+import { buildStructureSnapshot } from "./paper-structure-snapshot.js";
+import { assembleStructure } from "./paper-structure-assembler.js";
+import { quarantineStructure } from "./paper-structure-validation.js";
+import type { AssembledStructure } from "./paper-structure-types.js";
+import { reconcileStructure, projectReviewRegions, type StructureManifest } from "./structure-projection.js";
 import type { AnalysisStatus, PageAnalysis, PaperSlot, AgentLogPage, PageMapState, ActivePageKeys } from "@shared/analysis.js";
 
 import { ANALYSIS_CONFIG, ANALYSIS_ENCODING_PROFILES, type AnalysisEncodingName } from "./analysis-config.js";
@@ -29,9 +37,10 @@ import { openSessionLog, validateAgentLogRequest, type SessionLog } from "./sess
 import { AnalysisManifestDoc, PageAnalysisDoc, GradableUnitDoc, RunStateDocToken } from "./analysis-docs.js";
 import { AnalysisRunner, type RunClaim, type RunProgress } from "./analysis-runner.js";
 import { BitmapBroker, type BitmapAcceptance, type PageBitmap } from "./bitmap-broker.js";
-import { computeStaleness, pageDocKey, pageKeyFor, parsePageKey } from "./run-manifest.js";
+import { computeStaleness, extractionVersionOf, pageDocKey, pageKeyFor, parsePageKey } from "./run-manifest.js";
 import { deriveAnalysis } from "./pairing.js";
-import type { GradableUnit } from "@shared/gradable-unit.js";
+import { projectCommittedUnits } from "./structure-projection.js";
+import { isUnitKey, type GradableUnit } from "@shared/gradable-unit.js";
 import type { PairingCoverage, PairingReason, PairingResult, PairingStatus } from "@shared/pairing.js";
 import { sameSchema } from "./schema-context.js";
 import type { ParsedSchema } from "./schema-parser.js";
@@ -50,14 +59,14 @@ import { VoiceFault } from "../voice/voice-config.js";
 import { createGraderTask, GradeService, type GradeHost } from "../grading/grade-task.js";
 import { GradeFault, type DiagramLink, type LinkedDiagram } from "../grading/grader.js";
 import { activeScheme, isFinalAnalysis, parseSchemeReply, repairError, saveScheme, validatePieces, validateEditedScheme } from "./manual-scheme.js";
-import { activeQuestionRepairs, checkQuestionCollision, parseQuestionReply, printedId, questionRegions, validateQuestionContent } from "./manual-question.js";
+import { activeQuestionRepairs, checkQuestionCollision, parseQuestionReply, printedId, questionRegions, sameQuestionScope, validateQuestionContent } from "./manual-question.js";
 import type { QuestionApply, QuestionRead, QuestionPreview, QuestionRepairAddress, ManualQuestion, QuestionContent, SchemeApply, SchemeRead, SchemePreview, SchemeRegion, SchemeContent } from "@shared/analysis.js";
 import type { AnswerAddress } from "@shared/voice.js";
 import type { PracticeSaveRequest, PracticeSnapshot } from "@shared/practice.js";
 import type { SessionSummary } from "@shared/types.js";
 import { SubjectStore } from "../subject-store.js";
 import { AnswerDoc, answerKey } from "../voice/answer-docs.js";
-import { captureEvidence, captureAssets, cropSourceImage, originalGradeSeed, practiceDigest, stableQuestionLocator } from "./practice-capture.js";
+import { assertPracticeStructure, captureEvidence, captureAssets, cropSourceImage, originalGradeSeed, practiceDigest, stableQuestionLocator } from "./practice-capture.js";
 import { countPdfPages } from "./pdf-page-count.js";
 import { matchesBitmapHeader } from "./bitmap-header.js";
 
@@ -85,6 +94,7 @@ export interface ProgressEvent {
   readonly remainingPages: RunProgress["remainingPages"];
   readonly eta: RunProgress["eta"];
   readonly slowPages: RunProgress["slowPages"];
+  readonly structureState?: RunProgress["structureState"];
   readonly pairing: PairingStatus;
   readonly pairingReasons: readonly PairingReason[];
   readonly pairingCoverage: PairingCoverage;
@@ -121,6 +131,7 @@ export interface OpenSessionInput {
   /** Main owns scheduling; the renderer never supplies a Context. */
   readonly context?: Context;
   readonly background?: boolean;
+  readonly prepareStructure?: () => Promise<PaperStructureCaller>;
 }
 
 /**
@@ -179,6 +190,10 @@ interface SessionExtras {
   shutdown?: Promise<void>;
   /** Replaced when a read-only open is upgraded to a real analysis host. */
   deps: PageTaskDeps;
+  prepareStructure?: () => Promise<PaperStructureCaller>;
+  structureCaller?: PaperStructureCaller;
+  structureLive?: PaperStructureLive;
+  explicitStructureRetry?: boolean;
   /** The private session log, attached per session (contract §20; decisions §20.7). */
   sessionLog: SessionLog;
   voice?: AnswerService;
@@ -229,11 +244,12 @@ export class SessionAnalysisService {
       if (!manifest || manifest.runId !== runId || !manifest.questionSha256 || !isFinalAnalysis(manifest) || (await this.#staleVerdict(subjectId,sessionId)).stale) throw repairError("The selected question is not settled.");
       const unit = await this.readUnit(subjectId,sessionId,unitId);
       if (!unit || unit.runId !== runId) throw repairError("The selected question is unavailable.");
-      const pages: PageAnalysis[] = [];
-      for (const pageKey of new Set(unit.fragments.map(f => f.pageKey))) {
+      const pages: import("./analysis-docs.js").PageDoc[] = [];
+      for (const pageKey of new Set(manifest.extractionVersion === 4 ? manifest.pageKeys : unit.fragments.map(f => f.pageKey))) {
         const page = await this.#readPageDoc(extras,runId,pageKey,this.#context);
-        if (page?.status === "committed" && page.runId === runId) pages.push(page);
+        if (page?.runId === runId && (page.status === "committed" || manifest.extractionVersion === 4)) pages.push(page);
       }
+      assertPracticeStructure(manifest,pages,unit);
       if (this.#repairVisit(request,senderId).visit !== visit || (await this.#staleVerdict(subjectId,sessionId)).stale) throw repairError("The selected question changed.");
       return await read({practiceSubjectKey:subjectId,questionSha256:manifest.questionSha256,locator:stableQuestionLocator(unit,pages)});
     });
@@ -257,11 +273,12 @@ export class SessionAnalysisService {
         if (!manifest || manifest.runId !== runId || !manifest.questionSha256 || !isFinalAnalysis(manifest) || (await this.#staleVerdict(subjectId,sessionId)).stale) throw repairError("Finish analysis of the current question paper before saving.");
         const unit = await this.readUnit(subjectId,sessionId,unitId);
         if (!unit || unit.runId !== runId) throw repairError("The selected question is no longer available.");
-        const pages: PageAnalysis[] = [];
+        const pages: import("./analysis-docs.js").PageDoc[] = [];
         for (const pageKey of manifest.pageKeys) {
           const page = await this.#readPageDoc(extras,runId,pageKey,this.#context);
-          if (page?.status === "committed" && page.runId === runId) pages.push(page);
+          if (page?.runId === runId && (page.status === "committed" || manifest.extractionVersion === 4)) pages.push(page);
         }
+        assertPracticeStructure(manifest,pages,unit);
         const questionKeys = manifest.pageKeys.filter(k => k.startsWith("q:"));
         const schemeKeys = manifest.pageKeys.filter(k => k.startsWith("s:"));
         const schemeComplete = !!manifest.schemeSha256 && schemeKeys.length > 0 && schemeKeys.every(k => pages.some(p => p.pageKey === k && p.slot === "scheme"));
@@ -275,7 +292,7 @@ export class SessionAnalysisService {
         const matchingSchema = !!pinned && !!loadedSchema && pinned.schemaId === subject.settings.schemaId &&
           pinned.schemaId === loadedSchema.schemaId && pinned.digest === loadedSchema.digest && pinned.language === loadedSchema.language;
         const schemaVisionGrading = pinned?.visionGrading === true;
-        const evidence = captureEvidence(unit,pages,questionKeys,schemeComplete,request.regions,manualPageCount,manifest.pageRanges.question !== null,schemaVisionGrading);
+        const evidence = captureEvidence(unit,pages,questionKeys,manifest.extractionVersion === 4 || schemeComplete,request.regions,manualPageCount,manifest.pageRanges.question !== null,schemaVisionGrading);
         ensureVisit();
         this.#practiceRaster.set(key,{runId,pages:new Set(evidence.assets.map(a => a.pageKey))});
         const images = await this.#gradeBitmaps(extras,subjectId,sessionId,runId,evidence.assets.map((a,i) => ({pageKey:a.pageKey,figureId:a.figureId ?? `practice-region-${i}`,box:a.box,evidenceKind:a.evidenceKind})),new AbortController().signal);
@@ -291,12 +308,17 @@ export class SessionAnalysisService {
         const originalGrade = matchingSchema && gradeRow && gradeRow.revision === answer?.current?.revision ? originalGradeSeed(gradeRow.grade) : null;
         const latestUnit = await this.readUnit(subjectId,sessionId,unitId);
         if (JSON.stringify(latestUnit) !== JSON.stringify(unit) || (await this.#staleVerdict(subjectId,sessionId)).stale) throw repairError("The source changed during capture. Retry saving the card.");
+        if (manifest.extractionVersion === 4) {
+          const latestManifest = await extras.harness.snapshot(AnalysisManifestDoc,this.#context);
+          if (!latestManifest || latestManifest.runId !== runId || !isFinalAnalysis(latestManifest) || latestManifest.structure?.inputDigest !== manifest.structure?.inputDigest) throw repairError("The source changed during capture. Retry saving the card.");
+        }
         const latestSchema = await loadCurrentSchema();
         if (latestSchema?.digest !== loadedSchema?.digest || latestSchema?.language !== loadedSchema?.language || latestSchema?.schemaId !== loadedSchema?.schemaId) throw repairError("The schema changed during capture. Retry saving the card.");
         const latestSubject = await new SubjectStore(this.paths).get(subjectId);
         if (JSON.stringify(latestSubject) !== JSON.stringify(subject)) throw repairError("The subject changed during capture. Retry saving the card.");
         ensureVisit();
         const snapshot: Omit<PracticeSnapshot,"digest"> = {
+          ...(manifest.extractionVersion === 4 ? {snapshotVersion:4 as const} : {}),
           practiceSubjectKey:subjectId,liveSubjectId:subjectId,subjectLabel:subject.name,settings:subject.settings,
           source:{subjectId,sessionId,runId,unitId,questionSha256:manifest.questionSha256,schemeSha256:manifest.schemeSha256,sessionLabel:session.name,locator:evidence.locator},
           unit:structuredClone(unit),stimuli:evidence.stimuli,assets,capture:evidence.capture,schemaDigest:matchingSchema ? loadedSchema.digest : null,schemaLanguage:matchingSchema ? loadedSchema.language : null,schemaVisionGrading,gradingBlock:evidence.gradingBlock ?? (!matchingSchema ? "The analysis schema is missing, unavailable or changed. Reanalyse the paper and update this card." : null),originalGrade,
@@ -311,7 +333,7 @@ export class SessionAnalysisService {
   }
 
   #repairVisit(address: AnswerAddress, senderId: number) {
-    if (!address || typeof address.runId !== "string" || !address.runId || address.runId.length > 128 || typeof address.unitId !== "string" || address.unitId.length > 64 || !/^[1-9]\d*(?:\([a-z]\))?(?:@[1-9]\d*\.[1-9]\d*)?$/.test(address.unitId)) throw repairError("Invalid question address.");
+    if (!address || typeof address.runId !== "string" || !address.runId || address.runId.length > 128 || !isUnitKey(address.unitId)) throw repairError("Invalid question address.");
     const key = this.#key(assertId(address.subjectId, "subjectId"), assertId(address.sessionId, "sessionId"));
     const visit = this.#logVisit;
     const extras = this.#sessions.get(key);
@@ -333,7 +355,7 @@ export class SessionAnalysisService {
     })).digest("hex");
     return { ...current, manifest, unit, binding };
   }
-  async readSchemeRepair(request: SchemeRead, senderId: number, invoke: (unit: GradableUnit, signal: AbortSignal, schema: ParsedSchema | null) => Promise<string>): Promise<SchemePreview> {
+  async readSchemeRepair(request: SchemeRead, senderId: number, invoke: (unit: GradableUnit, signal: AbortSignal, schema: ParsedSchema | null, version: ExtractionVersion) => Promise<string>): Promise<SchemePreview> {
     const initial = this.#repairVisit(request, senderId);
     if (this.#repairReads.has(initial.key)) throw repairError("A marking scheme read is already in progress.");
     const controller = new AbortController();
@@ -347,7 +369,8 @@ export class SessionAnalysisService {
         const regions = validatePieces(request.pieces, target.manifest);
         target.extras.admissions += 1; target.extras.admissionRevision += 1;
         try {
-          const {requiresVisualGrading, ...content} = parseSchemeReply(await invoke(target.unit, controller.signal, target.manifest.schemaSnapshot), request.unitId);
+          const version = extractionVersionOf(target.manifest);
+          const {requiresVisualGrading, ...content} = parseSchemeReply(await invoke(target.unit, controller.signal, target.manifest.schemaSnapshot, version), request.unitId, version);
           const latest = await this.#repairTarget(request, senderId);
           if (controller.signal.aborted || latest.visit !== target.visit || latest.binding !== target.binding) throw repairError("The marking scheme changed during this read.");
           const previewId = randomUUID();
@@ -366,13 +389,15 @@ export class SessionAnalysisService {
       const preview = this.#repairPreviews.get(target.key);
       const apply = request as SchemeApply;
       if (!restore && (!preview || preview.visit !== target.visit || preview.previewId !== apply.previewId || preview.address.runId !== request.runId || preview.address.unitId !== request.unitId || preview.binding !== target.binding)) throw repairError("Read the selected area again before applying.");
-      const content = restore ? null : validateEditedScheme(apply.content, preview!.content);
+      const content = restore ? null : validateEditedScheme(apply.content, preview!.content, extractionVersionOf(target.manifest));
       if (!restore && apply.confirmMaximumConflict !== undefined && typeof apply.confirmMaximumConflict !== "boolean")
         throw repairError("Invalid maximum confirmation.");
       if (content) {
         const evidence = target.unit.marks;
+        const manualQuestionMaximum = target.manifest.extractionVersion === 4 && target.unit.manualQuestion?.contextComplete
+          ? target.unit.manualQuestion.content.questionMarks : null;
         const differing = content.schemeMaxMarks !== null &&
-          [evidence?.questionMaximum, evidence?.childrenMaximum].some(n => n != null && n !== content.schemeMaxMarks);
+          [evidence?.questionMaximum ?? manualQuestionMaximum, evidence?.childrenMaximum].some(n => n != null && n !== content.schemeMaxMarks);
         if ((evidence?.status === "conflict" || differing) &&
             (apply.confirmMaximumConflict !== true || content.schemeMaxMarks === null))
           throw repairError("Confirm the printed maximum conflict and enter the reviewed maximum before applying.");
@@ -409,7 +434,7 @@ export class SessionAnalysisService {
     const binding = createHash("sha256").update(JSON.stringify({ manifest, pages, units })).digest("hex");
     return { ...current, manifest, units, unit, binding };
   }
-  async readQuestionRepair(request: QuestionRead, senderId: number, invoke: (signal: AbortSignal, schema: ParsedSchema | null) => Promise<string>): Promise<QuestionPreview> {
+  async readQuestionRepair(request: QuestionRead, senderId: number, invoke: (signal: AbortSignal, schema: ParsedSchema | null, version: ExtractionVersion) => Promise<string>): Promise<QuestionPreview> {
     const initial = this.#questionVisit(request,senderId);
     if (this.#repairReads.has(initial.key)) throw repairError("A repair read is already in progress.");
     const controller = new AbortController();
@@ -423,10 +448,10 @@ export class SessionAnalysisService {
         const regions = questionRegions(request,target.manifest);
         target.extras.admissions += 1; target.extras.admissionRevision += 1;
         try {
-          const { content, ...classification } = parseQuestionReply(await invoke(controller.signal,target.manifest.schemaSnapshot));
+          const { content, ...classification } = parseQuestionReply(await invoke(controller.signal,target.manifest.schemaSnapshot,extractionVersionOf(target.manifest)), target.manifest.extractionVersion);
           const latest = await this.#questionTarget(request,senderId);
           if (controller.signal.aborted || latest.visit !== target.visit || latest.binding !== target.binding) throw repairError("The question changed during this read.");
-          checkQuestionCollision(latest.units,content.printedUnitId,request.unitId);
+          checkQuestionCollision(latest.units,content.printedUnitId,request.unitId, target.manifest.extractionVersion);
           const previewId = randomUUID();
           const { subjectId,sessionId,runId,unitId } = request;
           this.#questionPreviews.set(target.key,{visit:target.visit,address:{subjectId,sessionId,runId,unitId},previewId,binding:target.binding,evidence:{...regions,...classification},content:structuredClone(content)});
@@ -446,12 +471,16 @@ export class SessionAnalysisService {
           preview.address.unitId !== request.unitId || preview.address.runId !== request.runId || preview.binding !== target.binding))
         throw repairError("Read the selected area again before applying.");
       if (restore && !target.unit?.manualQuestion) throw repairError("There is no manual question to restore.");
-      const content = restore ? null : validateQuestionContent(apply.content);
-      if (content) checkQuestionCollision(target.units,content.printedUnitId,request.unitId);
+      const v4 = target.manifest.extractionVersion === 4;
+      const content = restore ? null : validateQuestionContent(apply.content, target.manifest.extractionVersion);
+      if (content) checkQuestionCollision(target.units,content.printedUnitId,request.unitId, target.manifest.extractionVersion);
       const records = activeQuestionRepairs(target.manifest);
       const revision = randomUUID();
       let unitId = request.unitId;
-      if (unitId === null) {
+      if (unitId === null && v4) {
+        do { unitId = "unit_" + createHash("sha256").update(randomUUID()).digest("hex"); }
+        while (Object.hasOwn(records,unitId) || target.units.some(u => u.unitId === unitId));
+      } else if (unitId === null) {
         const firstPage = preview!.evidence.regions[0]!.pageNumber;
         let ordinal = 1;
         do { unitId = content!.printedUnitId + "@" + firstPage + "." + ordinal++; }
@@ -474,12 +503,22 @@ export class SessionAnalysisService {
               JSON.stringify(manifest.selectedRanges) !== JSON.stringify(target.manifest.selectedRanges) ||
               JSON.stringify(activeQuestionRepairs(manifest)) !== JSON.stringify(records)) throw repairError("The source paper changed.");
           if (await this.#schemaChanged(request.subjectId,manifest.schemaSnapshot)) throw repairError("The schema context changed. Start a fresh analysis.");
-          manifest.questionRepairs = { ...records,[unitId!]:{runId:request.runId,questionSha256:manifest.questionSha256!,schemeSha256:manifest.schemeSha256,revision,correction} };
+          const structureInputDigest = v4 ? manifest.structure?.inputDigest : null;
+          manifest.questionRepairs = { ...records,[unitId!]:{runId:request.runId,questionSha256:manifest.questionSha256!,schemeSha256:manifest.schemeSha256,revision,correction,
+            ...(structureInputDigest ? { structureInputDigest } : {})} };
           // A manual scheme for the old printed identity cannot silently follow an ID correction.
-          const oldPrinted = target.unit && printedId(target.unit);
-          const restoredPrinted = originalUnitId?.split("@")[0];
-          if (oldPrinted && (content ? content.printedUnitId !== oldPrinted : restoredPrinted !== oldPrinted))
-            await saveScheme(tx,manifest,unitId!,null,[]);
+          if (v4) {
+            // A saved manual rubric follows only a compatible explicit question selection.
+            const original = manifest.structure?.projection?.units.find(u => u.unitId === originalUnitId);
+            const compatible = correction && target.unit ? sameQuestionScope(target.unit, correction) :
+              original && target.unit?.manualQuestion ? sameQuestionScope(original, target.unit.manualQuestion) : false;
+            if (target.unit?.manualScheme && !compatible) await saveScheme(tx,manifest,unitId!,null,[]);
+          } else {
+            const oldPrinted = target.unit && printedId(target.unit);
+            const restoredPrinted = originalUnitId?.split("@")[0];
+            if (oldPrinted && (content ? content.printedUnitId !== oldPrinted : restoredPrinted !== oldPrinted))
+              await saveScheme(tx,manifest,unitId!,null,[]);
+          }
         },this.#context);
         this.#questionPreviews.delete(target.key);
         this.#repairPreviews.delete(target.key);
@@ -911,6 +950,7 @@ export class SessionAnalysisService {
       remainingPages: input.progress.remainingPages,
       eta: input.progress.eta,
       slowPages: input.progress.slowPages,
+      ...(input.progress.structureState ? { structureState: input.progress.structureState } : {}),
       pairing: pairing?.status ?? "unknown",
       pairingReasons: pairing ? [...pairing.reasons] : [],
       pairingCoverage: pairing?.coverage ?? "none",
@@ -927,7 +967,7 @@ export class SessionAnalysisService {
           const current = session();
           if (!current) throw new Error("No active analysis host");
           return current.deps;
-        });
+        }, () => session()?.structureLive);
         registry.install({ name: "spm.voice", tasks: [createFormatterTask((input, signal) => {
           const voice = session()?.voice;
           if (!voice) throw new VoiceFault(E.VOICE_INTERRUPTED);
@@ -1054,6 +1094,7 @@ export class SessionAnalysisService {
         // failed `missing_role_prompt` and a repair made zero model calls — precisely the
         // reviewer's finding, reproduced here before the fix.
         registerPageTaskDeps(String(existing.conversationId), existing.deps);
+        existing.prepareStructure = input.prepareStructure ?? existing.prepareStructure;
       }
       if (!input.background) await this.#recoverVoice(existing);
       return { opened: false };
@@ -1189,7 +1230,7 @@ export class SessionAnalysisService {
               currentRunId: this.#liveRun.get(key) ?? "",
             });
           },
-          onSettled: (progress) => this.#derivePairingAfterRun(input.subjectId, input.sessionId, progress),
+          onSettled: (progress, signal) => this.#derivePairingAfterRun(input.subjectId, input.sessionId, progress, signal),
         }),
         broker,
         analysisEncoding: "png-default",
@@ -1200,6 +1241,7 @@ export class SessionAnalysisService {
         admissionRevision: 0,
         closing: false,
         deps,
+        prepareStructure: input.prepareStructure,
         sessionLog,
       });
 
@@ -1509,6 +1551,8 @@ export class SessionAnalysisService {
       readonly pageRanges: { readonly question: string | null; readonly scheme: string | null };
       readonly context?: Context;
       readonly stopRequested?: boolean;
+      readonly extractionVersion?: ExtractionVersion;
+      readonly pageCounts?: Readonly<Record<PaperSlot, number>>;
     },
   ): Promise<RunProgress> {
     const session = this.#requireOpen(
@@ -1533,12 +1577,19 @@ export class SessionAnalysisService {
   }
 
   /** Finalize while the runner still owns its claim and shutdown still waits. */
-  async #derivePairingAfterRun(subjectId: string, sessionId: string, progress: RunProgress): Promise<void> {
+  async #derivePairingAfterRun(subjectId: string, sessionId: string, progress: RunProgress, signal: AbortSignal): Promise<RunProgress | void> {
     const sessionKey = this.#key(subjectId, sessionId);
     const { runId } = progress;
     try {
       if (this.#liveRun.get(sessionKey) !== runId) return;
+      const session = this.#sessions.get(sessionKey);
+      if (!session) return;
+      const manifest = await session.harness.snapshot(AnalysisManifestDoc, this.#context);
+      if (manifest?.runId === runId && extractionVersionOf(manifest) === 4) {
+        progress = await this.#finalizeStructure(session, progress, signal);
+      }
       await this.deriveUnitsAndPairing(subjectId, sessionId, { expectedRunId: runId });
+      return progress;
     } catch (error) {
       // Rule 14: an error is BOTH a log line and a user notification. Round 1 noted this branch
       // logged only, so a derivation fault was invisible to the user.
@@ -1552,7 +1603,136 @@ export class SessionAnalysisService {
         "The pages were analysed, but the question paper and scheme could not be compared. The session is still usable.",
         "warning",
       );
+    } finally {
+      const session = this.#sessions.get(sessionKey);
+      if (session) {
+        session.structureLive = undefined;
+        session.structureCaller = undefined;
+        session.explicitStructureRetry = false;
+      }
     }
+  }
+
+  async #prepareStructure(session: SessionExtras, pageCounts: Readonly<Record<PaperSlot, number>>,
+    prior?: StructureManifest): Promise<Pick<StructureManifest, "pageCounts" | "promptHash" | "routeHash" | "code">> {
+    session.structureCaller = undefined;
+    let code: string | null = null;
+    try {
+      if (!session.prepareStructure) throw new StructureCallFault("route");
+      const caller = await session.prepareStructure();
+      if (!/^[a-f0-9]{64}$/.test(caller.promptHash) || caller.promptHash !== caller.provenance.promptHash)
+        throw new StructureCallFault("prompt");
+      session.structureCaller = caller;
+    } catch (error) {
+      code = error instanceof StructureCallFault ? error.code : "route";
+    }
+    return { pageCounts: { ...pageCounts }, code,
+      promptHash: session.structureCaller?.promptHash ?? prior?.promptHash ?? null,
+      routeHash: session.structureCaller?.provenance.routeHash ?? prior?.routeHash ?? null };
+  }
+
+  /** The page claim remains held until the verified proposal and manifest commit together. */
+  async #finalizeStructure(session: SessionExtras, progress: RunProgress, signal: AbortSignal): Promise<RunProgress> {
+    const { harness, conversationId } = session;
+    const context = BACKGROUND_CONTEXT;
+    const manifest = await harness.snapshot(AnalysisManifestDoc, context);
+    if (manifest?.runId !== progress.runId || !manifest.structure) throw new Error("Missing current paper structure admission.");
+    const prior = manifest.structure;
+    if (progress.status === "stopped" || progress.pagesDone !== progress.pagesTotal) {
+      await harness.commit(async tx => {
+        const target = await tx.doc(AnalysisManifestDoc);
+        if (target.runId !== progress.runId || !target.structure) return;
+        target.structure = { ...target.structure, state: "interrupted", code: "interrupted", canRetry: false };
+        target.status = progress.status;
+        (await tx.doc(RunStateDocToken, conversationId)).status = progress.status;
+      }, context);
+      return { ...progress, structureState: "interrupted" };
+    }
+    session.runner.publishStructuring(progress);
+    const pages = (await Promise.all(manifest.pageKeys.map(key =>
+      harness.snapshot(PageAnalysisDoc, pageDocKey(progress.runId, key), context)))).filter(page => page !== undefined);
+    const caller = session.structureCaller;
+    let snapshot: ReturnType<typeof buildStructureSnapshot> | null = null;
+    if (prior.promptHash) {
+      try { snapshot = buildStructureSnapshot({ manifest, pages, pageCounts: prior.pageCounts, promptHash: prior.promptHash }); }
+      catch { /* The raw observations remain available as review regions. */ }
+    }
+    // This fallback digest binds the review-only projection. It cannot authorize
+    // a dispatch; only a validated snapshot digest can do that.
+    const inputDigest = snapshot?.input.inputDigest ?? createHash("sha256").update(JSON.stringify([
+      progress.runId, manifest.questionSha256, manifest.schemeSha256, manifest.pageKeys, pages,
+    ])).digest("hex");
+    const fallback = (code: string): AssembledStructure => snapshot
+      ? assembleStructure(snapshot, quarantineStructure(snapshot, code))
+      : { version: 4, inputDigest, units: [], groups: [], sourceToUnit: {}, pairing: "unknown",
+          reviewRegions: pages.flatMap(page => (page.observation?.fragments ?? []).map(fragment => ({
+            fragmentId: fragment.fragmentId, slot: page.slot, pageKey: page.pageKey, box: fragment.box,
+            reason: code, candidateUnitIds: [],
+          }))) };
+    const isCurrent = async (tx: Tx) => {
+      const target = await tx.doc(AnalysisManifestDoc);
+      return target.runId === progress.runId && target.structure?.state === "structuring" &&
+        target.structure.inputDigest === inputDigest && target.structure.promptHash === prior.promptHash &&
+        target.structure.routeHash === prior.routeHash;
+    };
+    const publish = async (tx: Tx, record: PaperStructureRecord | undefined, failureCode?: string) => {
+      if (!await isCurrent(tx)) throw new Error("Paper structure admission changed.");
+      const target = await tx.doc(AnalysisManifestDoc);
+      const code = signal.aborted ? "interrupted" : failureCode ?? record?.code ?? null;
+      // A task transaction passes a mutable Durable document proxy; detach its
+      // JSON projection before reconciliation (structuredClone rejects proxies).
+      const raw: AssembledStructure = signal.aborted || !record?.projection
+        ? fallback(code ?? "unverified") : JSON.parse(JSON.stringify(record.projection));
+      const projection = reconcileStructure(prior.projection, raw);
+      const canRetry = record && record.status !== "new" ? canRetryStructureRecord(record) :
+        ["oversize", "route", "prompt", "unknown_capacity", "interrupted"].includes(code ?? "");
+      const state = signal.aborted ? "interrupted" : record?.status === "ready" && !projection.reviewRegions.length &&
+        !projection.units.some(unit => unit.structureReview) ? "ready" : "review";
+      const status = signal.aborted ? "stopped" : progress.status;
+      target.structure = { ...prior, inputDigest, state, code, canRetry, projection };
+      target.pairing = state === "ready" ? projection.pairing : projection.pairing === "unknown" ? "unknown" : "suspicious";
+      target.status = status;
+      (await tx.doc(RunStateDocToken, conversationId)).status = status;
+    };
+    await harness.commit(async tx => {
+      const target = await tx.doc(AnalysisManifestDoc);
+      if (target.runId !== progress.runId || !target.structure) throw new Error("Paper structure admission changed.");
+      target.structure = { ...target.structure, state: "structuring", inputDigest };
+    }, context);
+    session.runner.publishStructuring(progress);
+    const identity = { runId: progress.runId, inputDigest };
+    const key = paperStructureKey(identity);
+    try {
+      const record = snapshot ? await harness.snapshot(PaperStructureDoc, key, context) : undefined;
+      const retry = session.explicitStructureRetry && canRetryStructureRecord(record);
+      if (record && record.status !== "new" && !retry) {
+        await harness.commit(tx => publish(tx, record, record.projection ? undefined : record.code ?? "interrupted"), context);
+      } else if (signal.aborted || !caller || !snapshot) {
+        await harness.commit(tx => publish(tx, undefined, signal.aborted ? "interrupted" : prior.code ?? "snapshot"), context);
+      } else {
+        session.structureLive = { snapshot, caller, signal, isCurrent, publish: (tx, record) => publish(tx, record) };
+        const id = await harness.commit(tx => tx.createTask(PaperStructureTask,
+          { ...identity, attemptId: randomUUID(), retryNotDispatched: retry },
+          { ownership: { kind: "conversation" }, conversationId }), context);
+        await harness.waitForTask(id, context);
+        // A task interrupted before its admission transaction may not have
+        // published. Settle review without manufacturing a receipt.
+        const current = await harness.snapshot(AnalysisManifestDoc, context);
+        if (current?.structure?.state === "structuring") {
+          const settled = await harness.snapshot(PaperStructureDoc, key, context);
+          await harness.commit(tx => publish(tx, settled, settled?.code ?? "interrupted"), context);
+        }
+      }
+    } catch (error) {
+      const current = await harness.snapshot(AnalysisManifestDoc, context);
+      if (current?.structure?.state === "structuring") {
+        const settled = snapshot ? await harness.snapshot(PaperStructureDoc, key, context) : undefined;
+        await harness.commit(tx => publish(tx, settled, "task_failed"), context);
+      }
+      log.error("analysis.structure.finalize", "Could not finalize paper structure", error, { runId: progress.runId });
+    } finally { session.structureLive = undefined; }
+    const final = await harness.snapshot(AnalysisManifestDoc, context);
+    return { ...progress, status: final?.status ?? progress.status, structureState: final?.structure?.state };
   }
 
   /**
@@ -1573,6 +1753,8 @@ export class SessionAnalysisService {
     readonly pageRanges: { readonly question: string | null; readonly scheme: string | null };
     readonly context?: Context;
     readonly stopRequested?: boolean;
+    readonly extractionVersion?: ExtractionVersion;
+    readonly pageCounts?: Readonly<Record<PaperSlot, number>>;
   }, session: SessionExtras): Promise<RunProgress> {
     this.#assertStillAdmitting(input.subjectId, input.sessionId);
     // Record which run this session is now on, so the runner's progress events can be filtered
@@ -1592,7 +1774,7 @@ export class SessionAnalysisService {
     const claim = session.runner.claim(input.runId);
     if (input.stopRequested) session.runner.stop();
     // The runner reserves recovered task identities before it enables scheduling.
-    return claim.begin(
+    const begin = (structure?: Pick<StructureManifest, "pageCounts" | "promptHash" | "routeHash" | "code">) => claim.begin(
       {
         subjectId: input.subjectId,
         sessionId: input.sessionId,
@@ -1607,9 +1789,19 @@ export class SessionAnalysisService {
           pageRanges: input.pageRanges,
         },
         context: input.context ?? this.#context,
+        extractionVersion: input.extractionVersion,
+        structure,
       },
       session.deps,
     );
+    if (input.extractionVersion !== 4) return begin();
+    return (async () => {
+      try {
+        if (!input.pageCounts) throw new Error("Physical page counts are required for v4.");
+        const structure = await this.#prepareStructure(session, input.pageCounts);
+        return await begin(structure);
+      } finally { session.runner.abandon(claim); }
+    })();
   }
   /**
    * Claim the right to admit work, synchronously.
@@ -1728,6 +1920,57 @@ export class SessionAnalysisService {
     return this.#retry(input);
   }
 
+  /** Reuse the selected, settled observations; never replay a dispatched receipt. */
+  async retryStructure(input: {
+    readonly subjectId: string;
+    readonly sessionId: string;
+    readonly runId: string;
+    readonly context?: Context;
+    readonly stopRequested?: () => boolean;
+  }): Promise<RunProgress> {
+    const context = input.context ?? this.#context;
+    const session = this.#requireOpen(input.subjectId, input.sessionId, context, { forWork: true });
+    const claim = session.runner.claim(input.runId);
+    let release: (() => void) | undefined;
+    try {
+      release = this.#reserveAdmission(input.subjectId, input.sessionId);
+      if (input.stopRequested?.()) session.runner.stop();
+      const manifest = await session.harness.snapshot(AnalysisManifestDoc, context);
+      const prior = manifest?.structure;
+      if (!manifest || manifest.runId !== input.runId || extractionVersionOf(manifest) !== 4 || !prior?.canRetry)
+        throw new Error("This paper structure is not eligible for retry.");
+      if (prior.inputDigest) {
+        const record = await session.harness.snapshot(PaperStructureDoc, paperStructureKey({runId: input.runId, inputDigest: prior.inputDigest}), context);
+        if (record && record.status !== "new" && !canRetryStructureRecord(record))
+          throw new Error("The paper structure request may already have been dispatched.");
+      }
+      if ((await this.#staleVerdict(input.subjectId, input.sessionId)).stale ||
+          await this.#schemaChanged(input.subjectId, manifest.schemaSnapshot))
+        throw new Error("The source evidence changed. Start a fresh analysis.");
+      const structure = await this.#prepareStructure(session, prior.pageCounts, prior);
+      this.#assertStillAdmitting(input.subjectId, input.sessionId);
+      if (input.stopRequested?.()) session.runner.stop();
+      session.explicitStructureRetry = true;
+      session.selected = new Set();
+      const key = this.#key(input.subjectId, input.sessionId);
+      this.#liveRun.set(key, input.runId);
+      this.#pairingByRun.delete(key);
+      const running = claim.begin({
+        subjectId: input.subjectId, sessionId: input.sessionId, conversationId: session.conversationId,
+        runId: input.runId, questionPages: [], schemePages: [], fingerprint: {
+          questionSha256: manifest.questionSha256, schemeSha256: manifest.schemeSha256, pageRanges: manifest.pageRanges,
+        }, context, preserveRunTotals: true, schemaSnapshot: manifest.schemaSnapshot,
+        extractionVersion: 4, structure, retryStructure: true,
+      }, session.deps);
+      release(); release = undefined;
+      return await running;
+    } finally {
+      release?.();
+      session.runner.abandon(claim);
+      session.explicitStructureRetry = false;
+    }
+  }
+
   async #retry(input: {
     readonly subjectId: string;
     readonly sessionId: string;
@@ -1815,6 +2058,10 @@ export class SessionAnalysisService {
     if (await this.#schemaChanged(input.subjectId, manifest.schemaSnapshot)) throw new Error("The schema context changed. Start a fresh analysis.");
     this.#assertStillAdmitting(input.subjectId, input.sessionId);
 
+    const structure = extractionVersionOf(manifest) === 4 && manifest.structure
+      ? await this.#prepareStructure(session, manifest.structure.pageCounts, manifest.structure) : undefined;
+    this.#assertStillAdmitting(input.subjectId, input.sessionId);
+
     // Indivisible admission: the claim is still held and there are no awaits from
     // here through begin(). A Stop received before opening/claiming is carried in.
     if (!claim.isHeld) throw new Error("the analysis run slot was released during preflight");
@@ -1839,6 +2086,8 @@ export class SessionAnalysisService {
       context,
       preserveRunTotals: true,
       schemaSnapshot: manifest.schemaSnapshot,
+      extractionVersion: extractionVersionOf(manifest),
+      structure,
     }, session.deps);
     return { running };
   }
@@ -1960,10 +2209,10 @@ export class SessionAnalysisService {
   }
 
   /** Read only: prompt changes offer a new run but never make evidence stale. */
-  setPromptHashLoader(loader: () => Promise<string>): void {
+  setPromptHashLoader(loader: (version: ExtractionVersion) => Promise<string>): void {
     this.#loadPromptHash = loader;
   }
-  #loadPromptHash: (() => Promise<string>) | null = null;
+  #loadPromptHash: ((version: ExtractionVersion) => Promise<string>) | null = null;
 
   /** Every committed page for the session, newest last. Gate 4 reads this. */
   async readPageStates(
@@ -2042,6 +2291,44 @@ export class SessionAnalysisService {
     for (const pageKey of keys) {
       const page = await session.harness.snapshot(PageAnalysisDoc, pageDocKey(runId,pageKey), context);
       if (page?.status === "committed") pages.push(page);
+    }
+
+    if (manifest!.extractionVersion === 4) {
+      // v4 reads project only the atomic, committed structure. In particular
+      // no quiet read, repair derivation, or reopened session schedules a task.
+      const removal = options?.removal;
+      const current = await projectCommittedUnits(manifest!, pages, session.harness, context);
+      if (removal && !current.units.some(unit => unit.unitId === removal.unitId && unit.fragments.length))
+        throw repairError("The selected question is no longer available.");
+      if (options?.quiet) return { ...current, persisted: false };
+      const next = removal ? { ...manifest!, removedUnitIds: [...new Set([...(manifest!.removedUnitIds ?? []), removal.unitId])] } : manifest!;
+      const persisted = await session.harness.commit(async tx => {
+        const target = await tx.doc(AnalysisManifestDoc);
+        if (target.runId !== runId || target.extractionVersion !== 4 ||
+            JSON.stringify(target.structure) !== JSON.stringify(manifest!.structure) ||
+            target.status !== manifest!.status ||
+            JSON.stringify(target.selectedRanges) !== JSON.stringify(manifest!.selectedRanges) ||
+            JSON.stringify(target.removedUnitIds ?? []) !== JSON.stringify(manifest!.removedUnitIds ?? []) ||
+            JSON.stringify(activeQuestionRepairs(target)) !== JSON.stringify(activeQuestionRepairs(manifest!))) return false;
+        removal?.validate();
+        if (removal) target.removedUnitIds = next.removedUnitIds;
+        const projected = await projectCommittedUnits(next, pages, session.harness, context, tx);
+        target.pairing = projected.pairing.status;
+        target.pairingCoverage = projected.pairing.coverage;
+        target.pairingReasons = [...projected.pairing.reasons];
+        target.pairingMissingPages = [...projected.pairing.missingPageKeys];
+        target.parentTotalMarks = {};
+        target.parentMaximumConflicts = {};
+        removal?.validate();
+        return true;
+      }, context);
+      const effective = persisted && removal ? await projectCommittedUnits(next, pages, session.harness, context) : current;
+      if (persisted) {
+        this.#pairingByRun.set(this.#key(subjectId,sessionId), { runId, pairing: effective.pairing });
+        await this.#mirrorPairing?.({ subjectId, sessionId, status: effective.pairing.status,
+          note: effective.pairing.status === "suspicious" ? effective.pairing.reasons.join(", ") : null }).catch(() => {});
+      }
+      return { units: effective.units, pairing: effective.pairing, persisted };
     }
 
     const questionRepairs = activeQuestionRepairs(manifest!);
@@ -2220,6 +2507,7 @@ export class SessionAnalysisService {
 
   /** The manifest as stored, or `null` when the session has never been analysed. */
   async manifest(subjectId: string, sessionId: string): Promise<{
+    extractionVersion?: ExtractionVersion;
     runId: string | null;
     schemaSnapshot: ParsedSchema | null;
     status: AnalysisStatus;
@@ -2231,6 +2519,7 @@ export class SessionAnalysisService {
     const manifest = await session.harness.snapshot(AnalysisManifestDoc, this.#context);
     if (!manifest) return null;
     return {
+      ...(manifest.extractionVersion !== undefined ? { extractionVersion: manifest.extractionVersion } : {}),
       runId: manifest.runId,
       schemaSnapshot: manifest.schemaSnapshot,
       status: manifest.status,
@@ -2316,6 +2605,7 @@ export class SessionAnalysisService {
     staleReasons: readonly string[];
     promptChanged: boolean;
     schemaContextChanged: boolean;
+    structure?: StructureSummary;
     pageStates: readonly PageMapState[];
     pageProgressSeq: number;
     activePageKeys: ActivePageKeys;
@@ -2376,7 +2666,7 @@ export class SessionAnalysisService {
     // A blank-only run has no prompt provenance and does not need a prompt read.
     let promptChanged = false;
     if (!staleness.stale && promptHashes.size && this.#loadPromptHash) {
-      const current = await this.#loadPromptHash().catch(() => null);
+      const current = await this.#loadPromptHash(extractionVersionOf(manifest ?? {})).catch(() => null);
       promptChanged = current !== null && [...promptHashes].some(hash => hash !== current);
     }
 
@@ -2397,6 +2687,16 @@ export class SessionAnalysisService {
     const recoveredIdle = Boolean(manifest?.runId) &&
       (stored === "running" || stored === "stopping") &&
       !session.runner.isRunning && session.admissions === 0;
+    const structure = manifest?.extractionVersion === 4 && manifest.structure ? {
+      state: recoveredIdle && (manifest.structure.state === "extracting" || manifest.structure.state === "structuring")
+        ? "interrupted" as const : manifest.structure.state,
+      code: recoveredIdle ? "interrupted" : manifest.structure.code,
+      canRetry: !staleness.stale && !session.runner.isRunning && manifest.structure.canRetry,
+      reviewRegions: !staleness.stale && (manifest.structure.state === "ready" || manifest.structure.state === "review")
+        ? projectReviewRegions(manifest, await this.readUnits(subjectId, sessionId, context)) : [],
+    } : undefined;
+    if (activityRevision !== session.runner.activityRevision || admissionRevision !== session.admissionRevision ||
+        progress !== this.#progressSeq.get(progressKey)) return this.state(subjectId, sessionId, context, comparePrompt);
     return {
       // Staleness still wins; only current evidence may resume under the existing run.
       status: staleness.stale ? "stale" : session.runner.isStopping ? "stopping" : session.runner.isRunning ? "running" : recoveredIdle ? "stopped" : stored,
@@ -2409,6 +2709,7 @@ export class SessionAnalysisService {
       staleReasons: staleness.reasons,
       promptChanged,
       schemaContextChanged,
+      ...(structure ? { structure } : {}),
       failedPages,
       pageStates: staleness.stale ? [] : pageStates,
       pageProgressSeq: progress?.runId === manifest?.runId ? progress?.seq ?? 0 : 0,

@@ -18,6 +18,30 @@ function deferred() {
 }
 
 describe("durable voice answers", () => {
+  it("keeps a quarantined unit's saved answer readable but blocks new capture and answer writes", async () => {
+    const f = await voiceFixture();
+    await f.seed();
+    const peer = f.peer(), s = f.service.voice(subjectId, sessionId);
+    try {
+      const review = await s.review(peer, {...IDS,draftId:null,text:FINAL});
+      const request = {...IDS,draftId:review.draftId,submissionId:"before-review",expectedRevision:0,
+        reviewId:review.reviewId,finalText:FINAL,formatId:null,proceedWrong:false};
+      await s.send(peer,request);
+      const readUnits = f.service.readUnits.bind(f.service);
+      const spy = vi.spyOn(f.service,"readUnits").mockImplementation(async (...args) =>
+        (await readUnits(...args)).map(u=>({...u,structureReview:"identity_conflict",structureRevision:"new"})));
+      try {
+        expect(await s.get(peer,IDS)).toMatchObject({answer:{revision:1,finalText:FINAL}});
+        expect(await s.list(peer,IDS)).toEqual([{unitId:IDS.unitId,revision:1}]);
+        await expect(s.review(peer,{...IDS,draftId:null,text:FINAL})).rejects.toMatchObject({code:E.ANSWER_STALE});
+        await expect(s.send(peer,{...request,submissionId:"after-review",expectedRevision:1})).rejects.toMatchObject({code:E.ANSWER_STALE});
+        await expect(s.start(peer,IDS)).rejects.toMatchObject({code:E.ANSWER_STALE});
+        expect(f.sockets).toHaveLength(0);
+        expect(f.formatter).not.toHaveBeenCalled();
+        expect(await s.get(peer,IDS)).toMatchObject({answer:{revision:1,finalText:FINAL}});
+      } finally {spy.mockRestore();}
+    } finally {await f.service.closeAll();}
+  });
   it("admits review, Normalize and Send while passive answer reads are pending, but excludes a second fresh draft", async () => {
     const f = await voiceFixture();
     await f.seed();

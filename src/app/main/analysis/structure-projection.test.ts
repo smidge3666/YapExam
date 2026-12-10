@@ -1,0 +1,178 @@
+import { describe, expect, it, vi } from "vitest";
+import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
+import type { Harness } from "@earendil-works/pi-durable";
+import type { Observation, PaperSlot, ManualQuestion, ManualScheme } from "@shared/analysis.js";
+import { type GradableUnit } from "@shared/gradable-unit.js";
+import { AnalysisManifestDoc, PageAnalysisDoc, type ManifestDoc, type PageDoc } from "./analysis-docs.js";
+import { bindPageObservation } from "./page-validation.js";
+import { buildStructureSnapshot } from "./paper-structure-snapshot.js";
+import { verifyStructure } from "./paper-structure-validation.js";
+import { assembleStructure } from "./paper-structure-assembler.js";
+import { projectCommittedUnits, projectReviewRegions, reconcileStructure } from "./structure-projection.js";
+import type { AssembledStructure, StructureOutput } from "./paper-structure-types.js";
+import { repairKey } from "./manual-scheme.js";
+import { pageKeyFor } from "./run-manifest.js";
+
+const runId="projection-run";
+const promptHash="a".repeat(64);
+function page(slot:PaperSlot,labels:string[],amounts:number[]):PageDoc{
+  const pageKey=pageKeyFor(slot,1);
+  const fragments:Observation[]=labels.map((label,i)=>({
+    printedLabel:label,markdown:slot==="question"?"Question "+label:"Rubric "+label,
+    box:[.12,.13+i*.2,.7,.1],kind:"text",marks:{text:"["+amounts[i]+"]",amounts:[amounts[i]!]},
+    requiresVisualGrading:false,figureRefs:[],
+  }));
+  return {...PageAnalysisDoc.definition.initial(pageKey),pageKey,slot,pageNumber:1,runId,attempts:1,
+    status:"committed",committedAt:100,producer:"vision",pageKind:slot,extractionVersion:4,error:null,
+    observation:bindPageObservation({version:4,fragments,figures:[]},{runId,slot,pageNumber:1,attempt:1})};
+}
+function fixture(){
+  const pages=[page("question",["A","B"],[1,2]),page("scheme",["A","B"],[1,2])];
+  const manifest:ManifestDoc={...AnalysisManifestDoc.definition.initial(),runId,status:"complete",extractionVersion:4,
+    pageKeys:pages.map(p=>p.pageKey),questionSha256:"qhash",schemeSha256:"shash"};
+  const snapshot=buildStructureSnapshot({manifest,pages,pageCounts:{question:1,scheme:1},promptHash});
+  const p:StructureOutput={version:4,inputDigest:snapshot.input.inputDigest,groups:[],units:["A","B"].map((l,i)=>({
+    key:l,displayLabel:l,parent:null,complete:true,uncertain:false,
+    allocation:{maximum:i+1,basis:"printed_total",sources:["Q1."+(i+1),"S1."+(i+1)]}
+  })),dispositions:[
+    {id:"Q1.1",kind:"task",unit:"A"},{id:"Q1.2",kind:"task",unit:"B"},
+    {id:"S1.1",kind:"rubric",unit:"A"},{id:"S1.2",kind:"rubric",unit:"B"}
+  ]};
+  const v=verifyStructure(snapshot,JSON.stringify(p));
+  expect(v.errors).toEqual([]);
+  const projection=reconcileStructure(null,assembleStructure(snapshot,v.verified));
+  const current:ManifestDoc={...manifest,structure:{state:"ready",code:null,canRetry:false,inputDigest:projection.inputDigest,
+    promptHash,routeHash:"rhash",pageCounts:{question:1,scheme:1},projection}};
+  const manual=new Map<string,{correction:ManualScheme;questionSha256:string;schemeSha256:string}>();
+  const snapshotDoc=vi.fn(async (_token:unknown,key:string)=>manual.get(key));
+  const harness={snapshot:snapshotDoc} as unknown as Harness;
+  return {pages,current,projection,snapshot,p,manual,harness,snapshotDoc};
+}
+const revised=(p:AssembledStructure,digest="b".repeat(64)):AssembledStructure=>({...structuredClone(p),inputDigest:digest});
+const markConflict=(u:GradableUnit)=>({...u,unitId:"merge",fragments:[...u.fragments]});
+describe("committed v4 projection and answer identity",()=>{
+  it("keeps exact canonical source association despite new structure/rubric revision; no provider or scheduler needed",async()=>{
+    const f=fixture(),before=await projectCommittedUnits(f.current,f.pages,f.harness,ctx);
+    const updated=revised(f.projection);
+    updated.units[0]!.unitId="new-key-from-proposal";
+    updated.units[0]!.rubric!.unitId="new-key-from-proposal";
+    updated.sourceToUnit[updated.units[0]!.fragments[0]!.fragmentId!]="new-key-from-proposal";
+    const reconciled=reconcileStructure(f.projection,updated);
+    expect(reconciled.units.map(u=>u.unitId)).toEqual(f.projection.units.map(u=>u.unitId));
+    expect(reconciled.units[0]!.rubric!.unitId).toBe(f.projection.units[0]!.unitId);
+    const current={...f.current,structure:{...f.current.structure!,inputDigest:updated.inputDigest,projection:reconciled}};
+    const after=await projectCommittedUnits(current,f.pages,f.harness,ctx);
+    expect(after.units[0]!.unitId).toBe(before.units[0]!.unitId);
+    expect(after.units[0]!.structureRevision).not.toBe(before.units[0]!.structureRevision);
+    expect(f.snapshotDoc).toHaveBeenCalledTimes(4);
+  });
+  it("keeps old answer IDs on ambiguous merge, prevents any new merged target, and retains review evidence across retries",()=>{
+    const {projection}=fixture(),[a,b]=projection.units;
+    const joined=markConflict(a!);joined.fragments.push(...b!.fragments);
+    const next=revised(projection);next.units=[joined];next.sourceToUnit=Object.fromEntries(joined.fragments.map(f=>[f.fragmentId!,joined.unitId]));
+    const result=reconcileStructure(projection,next);
+    expect(result.units.map(u=>u.unitId)).toEqual([a!.unitId,b!.unitId]);
+    expect(result.units.every(u=>u.structureReview==="identity_conflict"&&!u.rubric)).toBe(true);
+    expect(result.sourceToUnit).toEqual({});
+    expect(result.reviewRegions.filter(r=>r.slot==="question").map(r=>r.fragmentId).sort()).toEqual(joined.fragments.map(f=>f.fragmentId).sort());
+    expect(result.pairing).toBe("suspicious");
+    const again=reconcileStructure(result,revised(projection,"c".repeat(64)));
+    expect(again.units.every(u=>u.structureReview==="identity_conflict")).toBe(true);
+    expect(again.sourceToUnit).toEqual({});
+  });
+  it("preserves a joint old answer on a split rather than migrating it into either child",()=>{
+    const {projection}=fixture(),[a,b]=projection.units;
+    const previous=revised(projection,"d".repeat(64));
+    const combined={...a!,unitId:"old-joint",fragments:[...a!.fragments,...b!.fragments]};
+    previous.units=[combined];previous.sourceToUnit=Object.fromEntries(combined.fragments.map(f=>[f.fragmentId!,combined.unitId]));
+    const result=reconcileStructure(previous,revised(projection));
+    expect(result.units.map(u=>[u.unitId,u.structureReview])).toEqual([["old-joint","identity_conflict"]]);
+    expect(result.sourceToUnit).toEqual({});
+    expect(result.reviewRegions.filter(r=>r.slot==="question").every(r=>r.candidateUnitIds.includes("old-joint"))).toBe(true);
+  });
+  it("does not permanently poison an unchanged answer when a preflight failure temporarily yields only review",()=>{
+    const {projection}=fixture();
+    const failed=revised(projection);failed.units=[];failed.sourceToUnit={};failed.groups=[];
+    const review=reconcileStructure(projection,failed);
+    expect(review.units.every(u=>u.structureReview==="source_unverified")).toBe(true);
+    const recovered=reconcileStructure(review,revised(projection,"e".repeat(64)));
+    expect(recovered.units.map(u=>u.unitId)).toEqual(projection.units.map(u=>u.unitId));
+    expect(recovered.units.every(u=>!u.structureReview)).toBe(true);
+  });
+  it("withholds pending structure and refuses changed exact automatic source geometry on read",async()=>{
+    const f=fixture();
+    const pending={...f.current,status:"running" as const,structure:{...f.current.structure!,state:"structuring" as const}};
+    expect((await projectCommittedUnits(pending,f.pages,f.harness,ctx)).units).toEqual([]);
+    expect(f.snapshotDoc).not.toHaveBeenCalled();
+    const pages=structuredClone(f.pages);
+    pages[0]!.observation!.fragments[0]!.box[0]+=.001;
+    const {units}=await projectCommittedUnits(f.current,pages,f.harness,ctx);
+    expect(units[0]?.structureReview).toBe("stale_source");expect(units[0]?.rubric).toBeUndefined();
+    expect(units[1]?.structureReview).toBeUndefined();
+  });
+  it("keeps explicit manual correction authoritative without matching repeated printed labels",async()=>{
+    const f=fixture(),a=f.projection.units[0]!,b=f.projection.units[1]!;
+    const correction:ManualQuestion={revision:"fix1",unitId:a.unitId,originalUnitId:a.unitId,contextComplete:true,
+      content:{printedUnitId:b.printedUnitId!,questionText:"Edited wording",questionMarks:1},
+      regions:[{pageNumber:1,box:a.fragments[0]!.box}],stimulusRegions:[],requiresVisualGrading:false};
+    const manifest={...f.current,questionRepairs:{[a.unitId]:{runId,questionSha256:"qhash",schemeSha256:"shash",revision:"fix1",correction,structureInputDigest:f.projection.inputDigest}}};
+    const without=await projectCommittedUnits(manifest,f.pages,f.harness,ctx);
+    expect(without.units[0]).toMatchObject({unitId:a.unitId,printedUnitId:b.printedUnitId,questionText:"Edited wording",structureReview:"manual_scheme_required"});
+    expect(without.units[0]?.rubric).toBeUndefined();expect(without.units[1]?.unitId).toBe(b.unitId);
+    f.manual.set(repairKey(runId,a.unitId),{questionSha256:"qhash",schemeSha256:"shash",
+      correction:{revision:"ms1",content:{schemeText:"Explicit selected rubric.",schemeMaxMarks:1},
+        regions:[{pageNumber:1,box:f.projection.units[0]!.schemeRegions![0]!.box}],requiresVisualGrading:true}});
+    const repaired=await projectCommittedUnits(manifest,f.pages,f.harness,ctx);
+    expect(repaired.units[0]?.structureReview).toBeUndefined();
+    expect(repaired.units[0]?.unitId).toBe(a.unitId);
+    expect(repaired.units[0]?.rubric?.schemeText).toBe("Explicit selected rubric.");
+    expect(repaired.units[0]?.requiresVisualGrading).toBe(true);
+    expect(repaired.units[0]?.structureRevision).not.toBe(without.units[0]?.structureRevision);
+    expect(manifest.structure?.projection?.units[0]?.printedUnitId).toBe("A");
+  });
+  it("leaves an independently overlapping manual question in review even after applying a scheme",async()=>{
+    const f=fixture(),a=f.projection.units[0]!,b=f.projection.units[1]!;
+    const correction:ManualQuestion={revision:"fix1",unitId:a.unitId,originalUnitId:a.unitId,contextComplete:true,
+      content:{printedUnitId:"Different",questionText:"Edited wording",questionMarks:2},
+      regions:[{pageNumber:1,box:b.fragments[0]!.box}],stimulusRegions:[],requiresVisualGrading:false};
+    f.manual.set(repairKey(runId,a.unitId),{questionSha256:"qhash",schemeSha256:"shash",
+      correction:{revision:"ms1",content:{schemeText:"Manual scheme",schemeMaxMarks:2},regions:[{pageNumber:1,box:b.schemeRegions![0]!.box}],requiresVisualGrading:false}});
+    const manifest={...f.current,questionRepairs:{[a.unitId]:{runId,questionSha256:"qhash",schemeSha256:"shash",revision:"fix1",correction,structureInputDigest:f.projection.inputDigest}}};
+    const {units}=await projectCommittedUnits(manifest,f.pages,f.harness,ctx);
+    expect(units[0]?.structureReview).toBe("identity_conflict");expect(units[1]?.structureReview).toBeUndefined();
+  });
+  it("hides only review regions fully covered by a resolved explicit manual repair",()=>{
+    const f=fixture(),unit=f.projection.units[0]!;
+    const region={fragmentId:unit.fragments[0]!.fragmentId!,slot:"question" as const,pageKey:"q:01",box:unit.fragments[0]!.box,
+      reason:"identity_conflict",candidateUnitIds:[unit.unitId]};
+    const manifest={...f.current,structure:{...f.current.structure!,state:"review" as const,
+      projection:{...f.projection,reviewRegions:[region]}}};
+    expect(projectReviewRegions(manifest,[unit])).toEqual([region]);
+    const manualQuestion:ManualQuestion={revision:"fix",unitId:unit.unitId,originalUnitId:unit.unitId,contextComplete:true,
+      content:{printedUnitId:"A",questionText:"Fixed",questionMarks:1},regions:[{pageNumber:1,box:region.box}],
+      stimulusRegions:[],requiresVisualGrading:false};
+    expect(projectReviewRegions(manifest,[{...unit,manualQuestion}])).toEqual([]);
+    expect(projectReviewRegions(manifest,[{...unit,manualQuestion,structureReview:"manual_scheme_required"}])).toEqual([{...region,reason:"manual_scheme_required"}]);
+    expect(projectReviewRegions(manifest,[{...unit,unitId:"unrelated",manualQuestion}])).toEqual([region]);
+  });
+  it("blocks a newly verified address that overlaps a previously repaired manual question until the conflict is resolved",async()=>{
+    const f=fixture(),a=f.projection.units[0]!;
+    const manualId="manual-kept";
+    const correction:ManualQuestion={revision:"old-fix",unitId:manualId,originalUnitId:null,contextComplete:true,
+      content:{printedUnitId:"A",questionText:"Manually recovered question",questionMarks:1},
+      regions:[{pageNumber:1,box:a.fragments[0]!.box}],stimulusRegions:[],requiresVisualGrading:false};
+    f.manual.set(repairKey(runId,manualId),{questionSha256:"qhash",schemeSha256:"shash",
+      correction:{revision:"ms1",content:{schemeText:"Explicit rubric",schemeMaxMarks:1},
+        regions:[{pageNumber:1,box:a.schemeRegions![0]!.box}],requiresVisualGrading:false}});
+    const manifest={...f.current,questionRepairs:{[manualId]:{runId,questionSha256:"qhash",schemeSha256:"shash",
+      revision:"old-fix",correction,structureInputDigest:"previous-digest"}}};
+    const {units}=await projectCommittedUnits(manifest,f.pages,f.harness,ctx);
+    expect(units.find(u=>u.unitId===manualId)?.structureReview).toBe("identity_conflict");
+    expect(units.find(u=>u.unitId===a.unitId)?.structureReview).toBe("identity_conflict");
+    expect(projectReviewRegions(manifest,units).some(r=>r.candidateUnitIds.includes(a.unitId))).toBe(true);
+    const resolved=await projectCommittedUnits({...manifest,removedUnitIds:[a.unitId]},f.pages,f.harness,ctx);
+    expect(resolved.units.find(u=>u.unitId===manualId)?.structureReview).toBeUndefined();
+    expect(resolved.units.find(u=>u.unitId===manualId)?.rubric?.schemeText).toBe("Explicit rubric");
+    expect(resolved.units.some(u=>u.unitId===a.unitId)).toBe(false);
+  });
+});

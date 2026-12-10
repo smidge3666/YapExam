@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Harness, Tx } from "@earendil-works/pi-durable";
 import type { Context } from "@earendil-works/chord/context";
-import type { ManualScheme, SchemeContent, SchemeRead, SchemeRegion } from "@shared/analysis.js";
+import type { ExtractionVersion, ManualScheme, MaximumResolution, SchemeContent, SchemeRead, SchemeRegion } from "@shared/analysis.js";
 import type { GradableUnit } from "@shared/gradable-unit.js";
 import { E, appError } from "@shared/errors.js";
 import { loadDefinitionHelpers } from "../durable.js";
@@ -20,24 +20,27 @@ export const ManualSchemeDoc = defineDocFamily<RepairDoc, string>({
 export const repairKey = (runId: string, unitId: string) => JSON.stringify([runId, unitId]);
 export const repairError = (message: string) => appError(E.INVALID, message);
 /** Model-backed actions may only use a finalized analysis. Stopped work can still own paused tasks. */
-export function isFinalAnalysis(manifest: Pick<ManifestDoc, "status"> | undefined | null): boolean {
-  return manifest?.status === "complete" || manifest?.status === "complete_with_failures";
+export function isFinalAnalysis(manifest: Pick<ManifestDoc, "status" | "extractionVersion" | "structure"> | undefined | null): boolean {
+  if (manifest?.status !== "complete" && manifest?.status !== "complete_with_failures") return false;
+  return manifest.extractionVersion !== 4 || manifest.structure?.state === "ready" || manifest.structure?.state === "review";
 }
 function check(ok: unknown, message: string): asserts ok { if (!ok) throw repairError(message); }
 const isMark = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0 && n <= 1000;
 const validText = (s: unknown, cap: number): s is string => typeof s === "string" && !!s.trim() && s.length <= cap;
-export function validateSchemeContent(raw: unknown): SchemeContent {
+export function validateSchemeContent(raw: unknown, version: ExtractionVersion = 3): SchemeContent {
   const message = "The selected area has no usable marking scheme. Check the Markdown and printed marks.";
   check(raw && typeof raw === "object", message);
   const v = raw as SchemeContent;
   check(validText(v.schemeText, 128000) && Buffer.byteLength(v.schemeText) <= 512000, message);
+  if (version === 4 && typeof v.schemeMaxMarks === "number" && !isMark(v.schemeMaxMarks))
+    throw repairError("Manual grading currently supports whole-number maxima from 0 to 1000 marks only.");
   check(v.schemeMaxMarks === null || isMark(v.schemeMaxMarks), message);
   return { schemeText: v.schemeText, schemeMaxMarks: v.schemeMaxMarks };
 }
-export function validateEditedScheme(raw: unknown, _preview: SchemeContent): SchemeContent {
-  return validateSchemeContent(raw);
+export function validateEditedScheme(raw: unknown, _preview: SchemeContent, version: ExtractionVersion = 3): SchemeContent {
+  return validateSchemeContent(raw, version);
 }
-export function parseSchemeReply(text: string, unitId: string): SchemeContent & { requiresVisualGrading: boolean } {
+export function parseSchemeReply(text: string, unitId: string, version: ExtractionVersion = 3): SchemeContent & { requiresVisualGrading: boolean } {
   let raw: unknown;
   try { check(text.length <= 512_000, "Vision result is too large."); raw = JSON.parse(text); }
   catch { throw repairError("Vision did not return a readable marking scheme."); }
@@ -45,7 +48,7 @@ export function parseSchemeReply(text: string, unitId: string): SchemeContent & 
     "The selected area could not be matched to this question.");
   const classification = (raw as {requiresVisualGrading?: unknown}).requiresVisualGrading;
   check(typeof classification === 'boolean', 'Vision did not classify the selected marking scheme. Read it again.');
-  return { ...validateSchemeContent(raw), requiresVisualGrading: classification };
+  return { ...validateSchemeContent(raw, version), requiresVisualGrading: classification };
 }
 export function validatePieces(pieces: SchemeRead["pieces"], manifest: ManifestDoc, slot: "question" | "scheme" = "scheme"): SchemeRegion[] {
   const msg = `Select a continuous area inside the analysed ${slot} pages.`;
@@ -65,24 +68,53 @@ export function validatePieces(pieces: SchemeRead["pieces"], manifest: ManifestD
     return { pageNumber: p.pageNumber, box: [x,y,Math.min(w,1-x),Math.min(h,1-y)] };
   });
 }
+/** Reconcile only the explicit manual maximum against verified v4 evidence. */
+function resolveManualV4(unit: GradableUnit): GradableUnit {
+  const evidence = unit.marks ?? unit.rubric?.marks;
+  const questionMaximum = evidence?.questionMaximum ?? (unit.manualQuestion?.contextComplete ? unit.manualQuestion.content.questionMarks : null);
+  const childrenMaximum = evidence?.childrenMaximum ?? null;
+  const schemeMaximum = unit.manualScheme!.content.schemeMaxMarks;
+  // Verified v4 evidence may contain fractional maxima. Keep it in conflict
+  // checks even though the current manual grading UI accepts whole marks only.
+  const observations = [questionMaximum, childrenMaximum, schemeMaximum].filter((n): n is number =>
+    typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= Number.MAX_SAFE_INTEGER);
+  const conflict = evidence?.status === "conflict" || new Set(observations).size > 1;
+  const override = unit.manualScheme!.confirmMaximumConflict === true && isMark(schemeMaximum);
+  const maximum = conflict && !override ? null : override ? schemeMaximum : observations[0] ?? null;
+  const status = conflict && !override ? "conflict" : maximum === null ? "unknown" : "resolved";
+  const marks: MaximumResolution = { status, maximum, questionMaximum, schemeMaximum, childrenMaximum,
+    source: status !== "resolved" ? "unknown" : override ? "manual" : observations.length > 1 ? "agreement" :
+      schemeMaximum !== null ? "manual" : questionMaximum !== null ? "question" : "children" };
+  const active: GradableUnit = { ...unit, marks: { ...marks, children: unit.marks?.children ?? [], shared: unit.marks?.shared ?? false },
+    rubric: { ...unit.rubric!, marks } };
+  if (active.rubric?.completeness === "complete" && status === "resolved" && isMark(maximum)) {
+    active.driftFlags = active.driftFlags.filter(f => f !== "scheme_incomplete" && f !== "mark_mismatch");
+    if (active.structureReview === "manual_scheme_required" && active.manualQuestion?.contextComplete === true)
+      delete active.structureReview;
+  }
+  return active;
+}
 export async function activeScheme(unit: GradableUnit, manifest: ManifestDoc, harness: Harness, context: Context, tx?: Tx): Promise<GradableUnit> {
-  if (!unit.fragments.length) return resolveMarks(unit);
+  const v4 = manifest.extractionVersion === 4;
+  const unchanged = () => v4 ? unit : resolveMarks(unit);
+  if (!unit.fragments.length) return unchanged();
   const key = repairKey(unit.runId, unit.unitId);
   const doc = tx ? await tx.doc(ManualSchemeDoc, key, key) : await harness.snapshot(ManualSchemeDoc, key, context);
-  if (!doc?.correction || doc.questionSha256 !== manifest.questionSha256 || doc.schemeSha256 !== manifest.schemeSha256) return resolveMarks(unit);
+  if (!doc?.correction || doc.questionSha256 !== manifest.questionSha256 || doc.schemeSha256 !== manifest.schemeSha256) return unchanged();
   const manualScheme = JSON.parse(JSON.stringify(doc.correction)) as ManualScheme;
   const marks = unit.rubric?.marks ?? unit.marks ?? {
     status: "unknown" as const, maximum: null, source: "unknown" as const,
     questionMaximum: null, schemeMaximum: null, childrenMaximum: null,
   };
   const active: GradableUnit = { ...unit, manualScheme, schemeRegions: manualScheme.regions,
-    rubric: { contractVersion: 3, unitId: unit.unitId,
-      schemeText: manualScheme.content.schemeText, fragments: unit.rubric?.fragments ?? [],
+    rubric: { contractVersion: v4 ? 4 : 3, unitId: unit.unitId,
+      schemeText: manualScheme.content.schemeText, fragments: v4 ? [] : unit.rubric?.fragments ?? [],
       completeness: /\[unreadable\]/i.test(manualScheme.content.schemeText) ? "incomplete" : "complete", marks },
     driftFlags: unit.driftFlags.filter(f => f !== "group_unresolved" && f !== "rubric_undercoverage") };
   const visual = visualRequirement([unit.questionRequiresVisualGrading, manualScheme.requiresVisualGrading]);
   if (visual === undefined) delete active.requiresVisualGrading;
   else active.requiresVisualGrading = visual;
+  if (v4) return resolveManualV4(active);
   const resolved = resolveMarks(active);
   if (resolved.rubric?.completeness === "complete" && resolved.marks?.status === "resolved") {
     return { ...resolved, driftFlags: resolved.driftFlags.filter(f => f !== "scheme_incomplete" && f !== "mark_mismatch") };

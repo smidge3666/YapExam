@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
-import type { ManualQuestion, PageAnalysis, PageUnit, StoredGrade } from "@shared/analysis.js";
+import type { Box, ManualQuestion, Observation, PageAnalysis, PageUnit, PaperSlot, StoredGrade } from "@shared/analysis.js";
 import { emptyUnit } from "@shared/gradable-unit.js";
 import { visionPage } from "../test-support/vision-page.js";
 import { initialPage } from "./page-task.js";
 import { deriveAnalysis } from "./pairing.js";
 import { captureEvidence, cleanQuestionHeight, cropPixels, originalGradeSeed, stableQuestionLocator } from "./practice-capture.js";
+import { bindPageObservation } from "./page-validation.js";
 
 const runId = "capture-test";
 function page(n: number, part: Partial<PageUnit>, open: string|null = null): PageAnalysis {
@@ -20,6 +21,41 @@ const keys = pages.map(p=>p.pageKey);
 const unit = deriveAnalysis(runId,{question:keys,scheme:[]},pages,true).units.find(u=>u.unitId==="3(c)")!;
 
 describe("practice capture evidence",()=>{
+  it("captures v4 canonical cross-page text, explicit shared stimulus, aliases, figure and exact rubric regions",()=>{
+    const rect: Box = [.1,.1,.6,.2];
+    const observation = (markdown:string, patch:Partial<Observation> = {}):Observation =>
+      ({printedLabel:null,markdown,box:rect,kind:"text",marks:null,requiresVisualGrading:false,figureRefs:[],...patch});
+    const v4Page = (slot:PaperSlot,n:number,fragments:Observation[],figures:{id:string;caption:null;box:Box}[] = []) => {
+      const pageKey = `${slot === "question" ? "q" : "s"}:${String(n).padStart(2,"0")}`;
+      return {...initialPage({runId,pageKey,slot,pageNumber:n,extractionVersion:4},1),
+        status:"committed" as const,pageKind:slot,error:null,observation:bindPageObservation({version:4,fragments,figures},{runId,slot,pageNumber:n,attempt:1})};
+    };
+    const q1 = v4Page("question",1,[observation("Shared <figure id=\"fig_1\"/>",{figureRefs:["fig_1"],requiresVisualGrading:true}),observation("Explain."),observation("Translation",{box:[.1,.4,.6,.1]})],[{id:"fig_1",caption:null,box:[.1,.6,.3,.2]}]);
+    const q2 = v4Page("question",2,[observation("Give a reason.")]);
+    const s1 = v4Page("scheme",1,[observation("Evidence A")]);
+    const s2 = v4Page("scheme",2,[observation("Evidence B")]);
+    const ref = (p:typeof q1,index:number) => ({pageKey:p.pageKey,pageNumber:p.pageNumber,partIndex:index,fragmentId:p.observation.fragments[index]!.fragmentId,box:p.observation.fragments[index]!.box});
+    const marks = {status:"resolved" as const,maximum:2,source:"agreement" as const,questionMaximum:2,schemeMaximum:2,childrenMaximum:null};
+    const id = "unit_"+"a".repeat(64);
+    const u = {...emptyUnit(id),runId,printedUnitId:"5(c)(ii)",structureRevision:"b".repeat(64),requiresVisualGrading:true,
+      questionText:[q1.observation.fragments[0]!.markdown,"Explain.","Give a reason."].join("\n"),
+      fragments:[ref(q1,1),ref(q1,2),ref(q2,0)],stimulusSources:[ref(q1,0)],
+      duplicateSources:[{...ref(q1,2),slot:"question" as const,canonicalFragmentId:ref(q1,1).fragmentId,reason:"bilingual_alias" as const}],
+      marks:{...marks,children:[],shared:false},
+      rubric:{contractVersion:4 as const,unitId:id,schemeText:"Evidence A\nEvidence B",fragments:[ref(s1,0),ref(s2,0)],completeness:"complete" as const,marks},
+      schemeRegions:[ref(s1,0),ref(s2,0)]};
+    const pages = [q1,q2,s1,s2];
+    const got = captureEvidence(u,pages,[q1.pageKey,q2.pageKey],true);
+    expect(got.gradingBlock).toBeNull();
+    expect(got.locator).toBe('["5(c)(ii)",1,2]');
+    expect(got.stimuli.map(s=>s.text).join("\n")).toBe(u.questionText);
+    expect(got.assets.some(a=>a.figureId === q1.observation.figures[0]!.id && a.evidenceKind === undefined)).toBe(true);
+    expect(got.assets.filter(a=>a.evidenceKind === "scheme").map(a=>[a.figureId,a.pageKey,a.box])).toEqual([["source-scheme-0",s1.pageKey,rect],["source-scheme-1",s2.pageKey,rect]]);
+    expect(()=>captureEvidence({...u,structureReview:"ambiguous"},pages,[q1.pageKey,q2.pageKey],true)).toThrow();
+    expect(()=>captureEvidence({...u,structureRevision:undefined},pages,[q1.pageKey,q2.pageKey],true)).toThrow();
+    expect(()=>captureEvidence({...u,schemeRegions:[ref(s1,0),{...ref(s2,0),box:[.2,.2,.3,.3]}]},pages,[q1.pageKey,q2.pageKey],true)).toThrow();
+    expect(()=>captureEvidence(u,[q1,s1,s2],[q1.pageKey,q2.pageKey],true)).toThrow();
+  });
   it("keeps earlier shared stimulus, repeated page-local figure IDs and continuation in exact order",()=>{
     const got = captureEvidence(unit,pages,keys,false);
     expect(got.stimuli.map(s=>s.pageKey)).toEqual(["q:02","q:03","q:04"]);

@@ -38,9 +38,13 @@ const withoutBytes = ({ bytes: _bytes, ...metadata }: PracticeAsset) => metadata
 /** Material digest excludes provenance, generated asset IDs and raster encoding. The
  * capture service establishes the visual digest from the actual source pixels.
  * Geometry changes remain potentially material rather than guessing equivalence. */
-export function practiceContentDigest(s: PracticeSnapshot): string {
+export function practiceContentDigest(s: Omit<PracticeSnapshot,"digest"|"assets"> & {assets: readonly Omit<PracticeAsset,"bytes">[]}): string {
   const u = s.unit;
   return hash(json({
+    ...(s.snapshotVersion === 4 ? {
+      snapshotVersion:4, source:s.source, unit:u,
+      sourceAssets:s.assets.map(a=>({pageKey:a.pageKey,figureId:a.figureId,box:a.box,evidenceKind:a.evidenceKind,checksum:a.checksum,mimeType:a.mimeType})),
+    } : {}),
     schemaId: s.settings.schemaId, schemaDigest: s.schemaDigest, schemaLanguage: s.schemaLanguage, schemaVisionGrading: s.schemaVisionGrading,
     sectionTag: u.sectionTag, questionText: u.questionText,
     questionMarks: u.questionMarks, questionScope: u.questionScope,
@@ -71,8 +75,13 @@ function validSchemaSnapshot(s: Pick<PracticeSnapshot, "settings" | "schemaDiges
   try { return new Intl.Locale(s.schemaLanguage).toString() === s.schemaLanguage; }
   catch { return false; }
 }
-function validRubric(s: Pick<PracticeSnapshot, "unit" | "gradingBlock">): boolean {
+function validRubric(s: Pick<PracticeSnapshot, "unit" | "gradingBlock" | "snapshotVersion">): boolean {
   const { rubric, marks } = s.unit;
+  const v4 = s.snapshotVersion === 4;
+  if (s.snapshotVersion !== undefined && !v4 || v4 !== (rubric?.contractVersion === 4) ||
+      v4 !== (s.unit.structureRevision !== undefined) || s.unit.structureReview ||
+      v4 && (!SHA.test(s.unit.structureRevision!) || rubric?.completeness !== "complete" || marks?.status !== "resolved" ||
+        typeof s.unit.requiresVisualGrading !== "boolean")) return false;
   const mark = (v: unknown) => v === null || typeof v === "number" && Number.isSafeInteger(v) && v >= 0 && v <= 1000;
   if (!marks || !["resolved", "unknown", "conflict"].includes(marks.status) ||
       !["scheme", "question", "children", "agreement", "manual", "unknown"].includes(marks.source) ||
@@ -80,10 +89,21 @@ function validRubric(s: Pick<PracticeSnapshot, "unit" | "gradingBlock">): boolea
       (marks.status === "resolved" ? marks.maximum === null : marks.maximum !== null) ||
       !Array.isArray(marks.children) || typeof marks.shared !== "boolean") return false;
   const { children: _children, shared: _shared, ...resolution } = marks;
-  if (rubric && (rubric.contractVersion !== 3 || rubric.unitId !== s.unit.unitId ||
+  if (rubric && (rubric.contractVersion !== (v4 ? 4 : 3) || rubric.unitId !== s.unit.unitId ||
       !bounded(rubric.schemeText, 512000) || rubric.schemeText.length > 128000 ||
       !["complete", "incomplete"].includes(rubric.completeness) ||
       !Array.isArray(rubric.fragments) || json(rubric.marks) !== json(resolution))) return false;
+  if (v4) {
+    const regions = s.unit.schemeRegions;
+    if (!regions?.length || !s.unit.fragments.length || !rubric?.schemeText.trim()) return false;
+    if (s.unit.manualScheme) {
+      if (json(regions) !== json(s.unit.manualScheme.regions) || rubric.schemeText !== s.unit.manualScheme.content.schemeText) return false;
+    } else if (rubric.fragments.length !== regions.length || !regions.every((r,i) => {
+      const ref = rubric.fragments[i]!;
+      return !!ref.fragmentId && r.fragmentId === ref.fragmentId && r.pageNumber === ref.pageNumber &&
+        r.pageKey === ref.pageKey && r.partIndex === ref.partIndex && r.pageKey === `s:${String(r.pageNumber).padStart(2,"0")}`;
+    })) return false;
+  }
   return !!s.gradingBlock || !!rubric && rubric.completeness === "complete" &&
     !!rubric.schemeText.trim() && marks.status === "resolved" && marks.maximum! > 0;
 }
@@ -108,6 +128,8 @@ function validatedSnapshot(s: PracticeSnapshot, r: PracticeSaveRequest): Practic
     return fail("Invalid or incomplete practice snapshot.");
   if (s.originalGrade && !numericScore(s.originalGrade.score, s.originalGrade.max)) return fail("Invalid original grade.");
   const snapshot = { ...s, digest: practiceContentDigest(s) };
+  if (s.snapshotVersion === 4 && (s.digest !== snapshot.digest || s.stimuli.map(p=>p.text).join("\n") !== s.unit.questionText))
+    return fail("The verified practice snapshot changed during capture.");
   if (Buffer.byteLength(json({ ...snapshot, assets: snapshot.assets.map(withoutBytes) })) > MAX_CARD_BYTES)
     return fail("Practice snapshot is too large.");
   return snapshot;
@@ -186,6 +208,10 @@ export class PracticeStore {
         !bounded(card.draft, MAX_ANSWER_BYTES) || !SHA.test(card.digest) ||
         card.latest !== null && (!card.latest || card.latest.revision !== card.assessmentRevision || !bounded(card.latest.answer, MAX_ANSWER_BYTES)))
       return fail("Invalid stored practice card.", E.INTERNAL);
+    if (card.snapshotVersion === 4 && (card.digest !== practiceContentDigest(card) ||
+        card.stimuli.map(p=>p.text).join("\n") !== card.unit.questionText ||
+        !card.gradingBlock && !practiceVisualEvidenceReady(card)))
+      return fail("Invalid stored verified practice card.", E.INTERNAL);
     return card;
   }
   private read(id: string): PracticeCard | null {
@@ -273,7 +299,7 @@ export class PracticeStore {
           return fail("Review the existing manual context before replacing it.", E.CONFLICT);
         const material = old.digest !== s.digest;
         const card: PracticeCard = {
-          ...old, ...s, assets: s.assets.map(withoutBytes),
+          ...old, ...s, snapshotVersion:s.snapshotVersion, assets: s.assets.map(withoutBytes),
           originalGrade: old.originalGrade,
           revision: old.revision + 1, updatedAt: Date.now(),
           assessmentRevision: old.assessmentRevision + (material ? 1 : 0),

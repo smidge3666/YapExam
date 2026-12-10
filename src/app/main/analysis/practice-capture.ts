@@ -8,6 +8,9 @@ import { ANALYSIS_CONFIG } from "./analysis-config.js";
 import { repairError } from "./manual-scheme.js";
 import { pageKeyFor, parsePageKey } from "./run-manifest.js";
 import { orderedFigureIds } from "./figure-links.js";
+import type { ManifestDoc, PageDoc } from "./analysis-docs.js";
+import { buildStructureSnapshot } from "./paper-structure-snapshot.js";
+import { practiceContentDigest } from "../practice-store.js";
 
 function check(ok: unknown, message: string): asserts ok { if (!ok) throw repairError(message); }
 const sha = (bytes: string | Uint8Array) => createHash("sha256").update(bytes).digest("hex");
@@ -67,6 +70,47 @@ export function cropPixels(box: Box, width: number, height: number, allowWholePa
 }
 
 type Source = { page: PageAnalysis; part: PageUnit; index: number };
+type PhysicalRef = { pageKey: string; partIndex?: number; fragmentId?: string; box?: Box };
+const sameBox = (a: Box | undefined, b: Box | undefined) => !!a && !!b && JSON.stringify(a) === JSON.stringify(b);
+const physicalOrder = (a: {page: PageDoc; index: number}, b: {page: PageDoc; index: number}) =>
+  a.page.pageNumber - b.page.pageNumber || a.index - b.index;
+function v4Source(pages: readonly PageDoc[], unit: GradableUnit, ref: PhysicalRef, slot: "question" | "scheme") {
+  const matching = pages.filter(p => p.pageKey === ref.pageKey);
+  const page = matching[0];
+  check(matching.length === 1 && page?.extractionVersion === 4 && page.status === "committed" &&
+    page.runId === unit.runId && page.slot === slot && page.pageKey === pageKeyFor(slot,page.pageNumber) &&
+    page.observation?.version === 4 && Number.isSafeInteger(ref.partIndex) && ref.partIndex! >= 0, incomplete);
+  const part = page.observation.fragments[ref.partIndex!];
+  check(part && ref.fragmentId === part.fragmentId && (!ref.box || sameBox(ref.box,part.box)), incomplete);
+  return {page,part,index:ref.partIndex!};
+}
+function v4Ready(unit: GradableUnit) {
+  check(!unit.structureReview && /^[a-f0-9]{64}$/.test(unit.structureRevision ?? "") &&
+    unit.rubric?.contractVersion === 4 && unit.rubric.completeness === "complete" &&
+    unit.marks?.status === "resolved" && typeof unit.requiresVisualGrading === "boolean", incomplete);
+}
+/** Rebind the full selected extraction, including failed pages, before a
+ * verified unit can become an independent saved snapshot. Pure local work. */
+export function assertPracticeStructure(manifest: ManifestDoc, pages: readonly PageDoc[], unit: GradableUnit): void {
+  if (manifest.extractionVersion !== 4) {
+    check(unit.structureRevision === undefined && unit.rubric?.contractVersion !== 4,incomplete);
+    return;
+  }
+  v4Ready(unit);
+  const structure = manifest.structure;
+  check(structure && (structure.state === "ready" || structure.state === "review") && structure.promptHash &&
+    structure.projection?.inputDigest === structure.inputDigest,incomplete);
+  let digest: string;
+  try {
+    digest = buildStructureSnapshot({manifest,pages,pageCounts:structure.pageCounts,promptHash:structure.promptHash}).input.inputDigest;
+  } catch { throw repairError(incomplete); }
+  check(digest === structure.inputDigest && unit.structureRevision === sha(JSON.stringify([digest,unit.unitId,
+    unit.questionRepairRevision ?? null,unit.manualScheme?.revision ?? null,unit.structureReview ?? null])),incomplete);
+}
+function canonicalTasks(unit: GradableUnit) {
+  const duplicates = new Set((unit.duplicateSources ?? []).map(s => s.fragmentId));
+  return unit.fragments.filter(f => !duplicates.has(f.fragmentId!));
+}
 function source(pages: readonly PageAnalysis[], unit: GradableUnit, ref: {pageKey: string; partIndex?: number}, expected: string): Source {
   const page = pages.find(p => p.pageKey === ref.pageKey && p.runId === unit.runId && p.status === "committed" && p.slot === "question");
   check(page, incomplete);
@@ -76,11 +120,20 @@ function source(pages: readonly PageAnalysis[], unit: GradableUnit, ref: {pageKe
   return {page,...item};
 }
 
-export function stableQuestionLocator(unit: GradableUnit, pages: readonly PageAnalysis[]): string {
+export function stableQuestionLocator(unit: GradableUnit, pages: readonly PageDoc[]): string {
+  if (unit.structureRevision !== undefined || unit.rubric?.contractVersion === 4) v4Ready(unit);
   if (unit.manualQuestion) {
     const first = unit.manualQuestion.regions[0];
     check(first && Number.isSafeInteger(first.pageNumber) && first.pageNumber > 0, incomplete);
     return JSON.stringify([unit.manualQuestion.content.printedUnitId,first.pageNumber,1]);
+  }
+  if (unit.rubric?.contractVersion === 4) {
+    const tasks = canonicalTasks(unit).map(ref => v4Source(pages,unit,ref,"question")).sort(physicalOrder);
+    const first = tasks[0];
+    check(first && unit.printedUnitId, incomplete);
+    // The first canonical physical observation is independent of run IDs and
+    // Formatter-generated keys. Explicit duplicate aliases are not anchors.
+    return JSON.stringify([unit.printedUnitId,first.page.pageNumber,first.index+1]);
   }
   check(unit.fragments.length && !unit.driftFlags.includes("family_uncertain") && !unit.childCollisions?.length, incomplete);
   const label = unit.printedUnitId ?? unit.unitId;
@@ -93,7 +146,75 @@ export function stableQuestionLocator(unit: GradableUnit, pages: readonly PageAn
   return JSON.stringify([label,first.page.pageNumber,occurrence]);
 }
 
-export function captureEvidence(unit: GradableUnit, pages: readonly PageAnalysis[], questionKeys: readonly string[], schemeComplete: boolean, regions?: PracticeRegion[], manualPageCount?: number, partialQuestionRange = false, schemaVisionGrading = false) {
+function captureV4Evidence(unit: GradableUnit, pages: readonly PageDoc[], questionKeys: readonly string[], regions: PracticeRegion[] | undefined, schemaVisionGrading: boolean) {
+  v4Ready(unit);
+  check(regions === undefined, "Use Fix question to change verified question context.");
+  check(unit.questionText.trim() && unit.fragments.length && unit.rubric!.schemeText.trim(), incomplete);
+  const sources = [...canonicalTasks(unit),...(unit.stimulusSources ?? [])].map(ref => {
+    check(ref.box && questionKeys.includes(ref.pageKey),incomplete);
+    return v4Source(pages,unit,ref,"question");
+  }).sort(physicalOrder);
+  check(sources.length && new Set(sources.map(s => s.part.fragmentId)).size === sources.length, incomplete);
+  check(sources.map(s => s.part.markdown).join("\n") === unit.questionText,incomplete);
+  // Check every clickable alias and explicit figure source, even if it is
+  // not used as another displayed question passage.
+  for (const ref of unit.fragments) v4Source(pages,unit,ref,"question");
+  for (const ref of unit.figureSources ?? []) v4Source(pages,unit,ref,ref.slot);
+  if (!unit.manualScheme) {
+    const refs = unit.rubric!.fragments;
+    check(refs.length && refs.length === unit.schemeRegions?.length,incomplete);
+    const rubric = refs.map((ref,i) => {
+      const region = unit.schemeRegions![i]!;
+      const s = v4Source(pages,unit,ref,"scheme");
+      check(region.pageNumber === s.page.pageNumber && region.pageKey === ref.pageKey &&
+        region.partIndex === ref.partIndex && region.fragmentId === ref.fragmentId && sameBox(region.box,s.part.box),incomplete);
+      return s;
+    });
+    check(new Set(rubric.map(s => s.part.fragmentId)).size === rubric.length &&
+      rubric.every((s,i) => !i || physicalOrder(rubric[i-1]!,s) < 0) &&
+      rubric.map(s => s.part.markdown).join("\n") === unit.rubric!.schemeText,incomplete);
+  } else check(unit.manualScheme.content.schemeText === unit.rubric!.schemeText &&
+    JSON.stringify(unit.manualScheme.regions) === JSON.stringify(unit.schemeRegions),incomplete);
+  const assets: {pageKey:string;figureId:string|null;box:Box;evidenceKind?: "question" | "scheme"}[] = [];
+  const seen = new Set<string>();
+  const figureSources = (unit.figureSources ?? []).filter(f => f.slot === "question").map(ref => v4Source(pages,unit,ref,"question"));
+  for (const {page,part} of [...sources,...figureSources]) {
+    const figures = page.observation!.figures;
+    for (const id of part.figureRefs) {
+      const matching = figures.filter(f => f.id === id);
+      check(matching.length === 1,incomplete);
+      if (seen.has(id)) continue;
+      const figure = matching[0]!;
+      cropPixels(figure.box,1600,1600);
+      assets.push({pageKey:page.pageKey,figureId:id,box:figure.box});
+      seen.add(id);
+    }
+  }
+  let gradingBlock: string | null = null;
+  if (!(unit.marks!.maximum! > 0)) gradingBlock = "The marking scheme or positive maximum is missing or incomplete.";
+  if (!gradingBlock) try { assertGradeReview(unit); } catch { gradingBlock = "The marking scheme or question identity requires review."; }
+  if (!gradingBlock && (unit.requiresVisualGrading || schemaVisionGrading)) {
+    const visual = linksForVisual(unit,pages);
+    const scheme = visual.filter(l => l.evidenceKind === "scheme" && /^source-scheme-\d+$/.test(l.figureId));
+    check(visual.some(l => l.evidenceKind === "question") && scheme.length === unit.schemeRegions?.length &&
+      scheme.every((l,i) => l.figureId === `source-scheme-${i}` &&
+        l.pageKey === pageKeyFor("scheme",unit.schemeRegions![i]!.pageNumber) && sameBox(l.box,unit.schemeRegions![i]!.box)),incomplete);
+    for (const l of visual) {
+      check(l.box && l.evidenceKind,incomplete);
+      cropPixels(l.box,1600,1600,true);
+      assets.push({pageKey:l.pageKey,figureId:l.figureId,box:l.box,evidenceKind:l.evidenceKind});
+    }
+  }
+  check(assets.length <= MAX_REGIONS,"Too many context regions.");
+  return {locator:stableQuestionLocator(unit,pages),assets,
+    stimuli:sources.map(s => ({pageKey:s.page.pageKey,text:s.part.markdown})),gradingBlock,capture:"automatic" as const};
+}
+
+export function captureEvidence(unit: GradableUnit, pages: readonly PageDoc[], questionKeys: readonly string[], schemeComplete: boolean, regions?: PracticeRegion[], manualPageCount?: number, partialQuestionRange = false, schemaVisionGrading = false) {
+  if (unit.structureRevision !== undefined || unit.rubric?.contractVersion === 4) {
+    v4Ready(unit);
+    if (!unit.manualQuestion) return captureV4Evidence(unit,pages,questionKeys,regions,schemaVisionGrading);
+  }
   if (unit.manualQuestion) {
     check(regions === undefined, "Use Fix question to change manually selected question context.");
     check(unit.questionText.trim(), incomplete);
@@ -247,17 +368,6 @@ export function originalGradeSeed(grade: StoredGrade | null | undefined): Practi
   return typeof max === "number" && Number.isFinite(max) && max > 0 && Number.isFinite(grade.finalMarks) && grade.finalMarks >= 0 && grade.finalMarks <= max ? {score:grade.finalMarks,max} : null;
 }
 
-function canonical(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonical);
-  if (value !== null && typeof value === "object") return Object.fromEntries(Object.entries(value).filter(([,v]) => v !== undefined).sort(([a],[b])=>a<b?-1:a>b?1:0).map(([k,v])=>[k,canonical(v)]));
-  return value;
-}
 export function practiceDigest(snapshot: Omit<PracticeSnapshot,"digest">): string {
-  const {unit,stimuli,assets,settings,gradingBlock,capture} = snapshot;
-  return sha(JSON.stringify(canonical({
-    questionText:unit.questionText, sectionTag:unit.sectionTag, questionMarks:unit.questionMarks, questionScope:unit.questionScope,
-    marks:unit.marks, schemeText:unit.rubric?.schemeText, completeness:unit.rubric?.completeness, stimuli, gradingBlock,capture, schemaId:settings.schemaId,schemaDigest:snapshot.schemaDigest,schemaLanguage:snapshot.schemaLanguage,schemaVisionGrading:snapshot.schemaVisionGrading,
-    requiresVisualGrading:unit.requiresVisualGrading, schemeRegions:unit.schemeRegions,
-    assets:assets.map(({pageKey,figureId,box,visualDigest,evidenceKind})=>({pageKey,linked:figureId!==null,box,visualDigest,evidenceKind})),
-  })));
+  return practiceContentDigest(snapshot);
 }

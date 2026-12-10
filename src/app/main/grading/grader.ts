@@ -72,6 +72,8 @@ export function visualGradeRequired(unit: GradableUnit, answer: StoredAnswer, sc
 }
 
 export function assertGradeReview(unit: GradableUnit): void {
+  if (unit.structureReview) throw new GradeFault(E.GRADE_REVIEW, undefined,
+    "Question structure needs review. Fix the question before grading.");
   check(!unit.driftFlags.includes("identity_collision"), E.GRADE_IDENTITY);
   check(!unit.driftFlags.includes("family_uncertain"), E.GRADE_FAMILY);
   if (unit.manualQuestion && !unit.manualQuestion.contextComplete) throw new GradeFault(E.GRADE_REVIEW, undefined,
@@ -84,9 +86,12 @@ export function prepareGrade(unit: GradableUnit, answer: StoredAnswer, schema: P
   check(handwriting || answer.finalText.trim(), E.GRADE_STALE);
   assertGradeReview(unit);
   const scheme = unit.rubric;
-  check(unit.questionText.trim() && scheme?.contractVersion === 3 && scheme.schemeText.trim() &&
+  check(unit.questionText.trim() && (scheme?.contractVersion === 3 || scheme?.contractVersion === 4) && scheme.schemeText.trim() &&
     scheme.completeness === "complete", E.GRADE_RUBRIC);
   const marks = unit.marks;
+  if ((scheme.contractVersion === 4 || unit.structureRevision) && marks?.status === "resolved" &&
+      typeof marks.maximum === "number" && !Number.isSafeInteger(marks.maximum))
+    throw new GradeFault(E.GRADE_REVIEW, undefined, "Fractional maximum marks need review; the grading response currently supports whole marks only.");
   check(marks?.status === "resolved" && typeof marks.maximum === "number" &&
     Number.isSafeInteger(marks.maximum) && marks.maximum >= 0 && marks.maximum <= 1000, E.GRADE_MAXIMUM);
   return { unit, text: answer.finalText, schemeText: scheme.schemeText, maximum: marks.maximum, schemaBody: schema.body, handwriting };
@@ -190,7 +195,8 @@ export function createGrader(deps: RoleChatDeps) {
     const digest = createHash("sha256").update(JSON.stringify({ contractVersion: 3, body,
       schemaContext: examSchemaContext(prepared.schemaBody), marks: input.unit.marks,
       diagramRefs, visual, answerImageSha256: prepared.handwriting ? createHash("sha256").update(prepared.handwriting).digest("hex") : null,
-      schemaId: input.schemaId, schemaDigest, prompt: prompt.promptHash, sourceDigest })).digest("hex");
+      schemaId: input.schemaId, schemaDigest, prompt: prompt.promptHash, sourceDigest,
+      ...(input.unit.structureRevision ? { structureRevision: input.unit.structureRevision } : {}) })).digest("hex");
     return { digest, invoke: async (diagrams: readonly LinkedDiagram[], signal: AbortSignal,
       report: (phase: "start" | "response", metadata: FormatterLog) => void,
       beforeDispatch?: (metadata: FormatterLog) => Promise<void>) => {

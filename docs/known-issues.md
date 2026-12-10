@@ -16,6 +16,11 @@ Base application development is complete; **live release readiness remains unver
 | Provider availability | Native inventory is not equivalent to supported authentication/role routing. Real account entitlement, broader native routes and actual speech recognition are not certified by the offline suite. |
 | Distribution | The inspected package provides dev/build/preview scripts, not evidence of tested installer or cross-platform release packages. |
 
+## Known bugs
+
+- [Cross-page Roman-numeral subquestions cannot be selected](known-issues/BUG-cross-page-roman-subquestions.md) — Pahang 5(c); open, user-reported.
+- [Detached answer spaces in Mathematics papers](known-issues/BUG-detached-answer-spaces.md) — Mathematics and Additional Mathematics; open, design pending.
+
 ## Handling defects
 
 Keep only actionable unresolved problems or verification limitations here. When fixed, update the relevant system document and record real verification in [testing](testing.md); do not retain a permanent resolved-bug checklist. Historical reports remain under [validation-reports](validation-reports/README.md) and Git.

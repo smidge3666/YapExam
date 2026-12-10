@@ -249,7 +249,7 @@ export class PiNativeService {
             if (model.provider !== "openrouter" || model.api !== "openai-completions" || model.baseUrl !== OPENROUTER_BASE_URL ||
               model.id.startsWith("openrouter/") || !model.input.includes("text") || !allowed.has(model.id) || model.id.includes(auth.apiKey)) continue;
             exact.set(model.id, model);
-            models.push({ id: model.id, displayName: model.name, ownedBy: null, contextLength: model.contextWindow, inputModalities: [...model.input],
+            models.push({ id: model.id, displayName: model.name, ownedBy: null, contextLength: model.contextWindow, maxOutputTokens: model.maxTokens, inputModalities: [...model.input],
               thinkingLevels: getSupportedThinkingLevels(model), metadataSource: "pi", reportedThinkingLevelMap: null });
           }
           if (signal.aborted) throw new PiNativeFault("interrupted");

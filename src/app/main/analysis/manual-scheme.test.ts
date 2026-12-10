@@ -287,3 +287,54 @@ describe("manual question repair session boundary", () => {
     expect(invoke).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("v4 manual repair session boundary", () => {
+  it("adds independent same-label units from review, binds explicit scheme repair, preserves identity and reopens", async () => {
+    const f = await fixture();
+    const h = await f.service.harnessForTest(ids.subjectId, ids.sessionId);
+    const inputDigest = "d".repeat(64);
+    await h.commit(async tx => {
+      const m = await tx.doc(AnalysisManifestDoc);
+      Object.assign(m, { extractionVersion: 4, structure: {
+        state:"review",code:"structure_invalid",canRetry:false,inputDigest,promptHash:"a".repeat(64),routeHash:"b".repeat(64),
+        pageCounts:{question:1,scheme:2},projection:{version:4,inputDigest,units:[],groups:[],reviewRegions:[],sourceToUnit:{},pairing:"unknown"},
+      }});
+    },ctx);
+    const read = () => f.service.readUnits(ids.subjectId,ids.sessionId);
+    const content = {printedUnitId:"Ⅱ (甲)",questionText:"State the property",questionMarks:2};
+    const readReply = (c = content) => JSON.stringify({units:[{...c,requiresVisualGrading:false,contextComplete:true}]});
+    const first = {...pieces[0]!,box:[0,0,1,.25] as [number,number,number,number]};
+    const second = {...first,box:[0,.5,1,.25] as [number,number,number,number]};
+    const add = async (piece: typeof first) => {
+      const q = {...ids,unitId:null,pieces:[piece]};
+      const p = await f.service.readQuestionRepair(q,sender,async()=>readReply());
+      await f.service.changeQuestionRepair({...q,previewId:p.previewId,content},sender,false);
+    };
+    await add(first);
+    const added = (await read())[0]!;
+    expect(added.unitId).toMatch(/^unit_[a-f0-9]{64}$/);
+    expect(added.structureReview).toBe("manual_scheme_required");
+    await add(second);
+    const units = await read();
+    expect(units.map(u=>u.printedUnitId)).toEqual([content.printedUnitId,content.printedUnitId]);
+    expect(new Set(units.map(u=>u.unitId)).size).toBe(2);
+    const target = {...ids,unitId:added.unitId};
+    const preview = await f.service.readSchemeRepair({...target,pieces:[pieces[0]!]},sender,async()=>JSON.stringify({unitId:target.unitId,schemeText:"Explicit marking scheme",schemeMaxMarks:3,requiresVisualGrading:false}));
+    await expect(f.service.changeSchemeRepair({...target,previewId:preview.previewId,content:preview.content},sender,false)).rejects.toThrow();
+    await f.service.changeSchemeRepair({...target,previewId:preview.previewId,content:preview.content,confirmMaximumConflict:true},sender,false);
+    const graded = await f.read(added.unitId);
+    expect(graded).toMatchObject({unitId:added.unitId,rubric:{contractVersion:4,schemeText:"Explicit marking scheme"},marks:{status:"resolved",maximum:3,source:"manual"}});
+    expect(graded?.structureReview).toBeUndefined();
+    await f.service.close(ids.subjectId,ids.sessionId);
+    await f.open();
+    expect(await f.read(added.unitId)).toEqual(graded);
+    const changed = {...content,printedUnitId:"Ⅲ (乙)"};
+    const fix = await f.service.readQuestionRepair({...target,pieces:[first]},sender,async()=>readReply(changed));
+    await f.service.changeQuestionRepair({...target,previewId:fix.previewId,content:changed},sender,false);
+    expect(await f.read(added.unitId)).toMatchObject({unitId:added.unitId,printedUnitId:changed.printedUnitId,structureReview:"manual_scheme_required"});
+    expect((await f.read(added.unitId))?.manualScheme).toBeUndefined();
+    await f.service.changeQuestionRepair(target,sender,true);
+    expect((await read()).map(u=>u.unitId)).not.toContain(added.unitId);
+    expect((await read()).map(u=>u.printedUnitId)).toEqual([content.printedUnitId]);
+  });
+});

@@ -179,7 +179,8 @@ function gradeFault(code: string | null, t: typeof GRADING_STRINGS.en) {
 export function GradingControls({ grading, busy = false, units = [], selectedUnitId = null, runId = null }: { grading: GradingView; busy?: boolean; units?: readonly GradableUnit[]; selectedUnitId?: string | null; runId?: string | null }) {
   const t = GRADING_STRINGS[currentAppLanguage()];
   const [confirmation, setConfirmation] = useState<{ row: GradeRow; runId: string | null } | null>(null);
-  const selected = grading.state?.rows.find(row => row.unitId === selectedUnitId && row.state === "committed" && row.grade);
+  const blocked = (id: string) => !!units.find(unit => unit.unitId === id)?.structureReview;
+  const selected = grading.state?.rows.find(row => row.unitId === selectedUnitId && !blocked(row.unitId) && row.state === "committed" && row.grade);
   const confirmCurrent = !!confirmation && confirmation.runId === runId && !!selected && selected.unitId === confirmation.row.unitId &&
     selected.revision === confirmation.row.revision && selected.grade?.gradingInputDigest === confirmation.row.grade?.gradingInputDigest &&
     selected.grade?.committedAt === confirmation.row.grade?.committedAt;
@@ -189,7 +190,7 @@ export function GradingControls({ grading, busy = false, units = [], selectedUni
   const displayId = (id: string) => units.find(unit => unit.unitId === id)?.printedUnitId ?? id;
   const marked = rows.filter(row => row.state === "committed" && row.grade !== null).length;
   const retryable = rows.filter(row => row.state === "failed" || row.state === "uncertain");
-  const remaining = rows.some(row => row.code !== E.GRADE_UNCONFIRMED && (row.state !== "committed" || row.grade === null));
+  const remaining = rows.some(row => !blocked(row.unitId) && row.code !== E.GRADE_UNCONFIRMED && (row.state !== "committed" || row.grade === null));
   const continued = grading.started || marked > 0 || retryable.length > 0;
   return <div className="grading-controls" aria-label={t.panel}>
     <div className="answer-actions">
@@ -236,7 +237,7 @@ export function GradingControls({ grading, busy = false, units = [], selectedUni
         {row.code && <span>{gradeFault(row.code, t)}</span>}
         {needsReview === E.GRADE_REVIEW && row.reviewReason && <p className="grade-review-reason">{row.reviewReason}</p>}
         {row.state === "uncertain" ? <span>{t.uncertain}</span> : row.state === "failed" && !needsReview ? <span>{t.failed}</span> : null}
-        {(row.state === "failed" || row.state === "uncertain") && !needsReview && <button type="button" className="secondary-button"
+        {(row.state === "failed" || row.state === "uncertain") && !needsReview && !blocked(row.unitId) && <button type="button" className="secondary-button"
           disabled={busy || grading.running} onClick={() => void grading.run(row.unitId)}>{t.retry}</button>}
       </div>); })}
   </div>;
@@ -268,6 +269,33 @@ export function GradeItems({ items, language }: { items: import("@shared/analysi
 
 type InkAttempt = { inkRevision: number | null; expectedRevision: number; grade: boolean; phase: "draw" | "confirm" | "exporting" | "saving" | "grading" };
 export type SavedAnswerView = { revision: number; text: string; inputBasis?: "handwriting"; imageBase64?: string };
+
+/** A retained answer is readable while its source identity or scheme is under review.
+ * Do not mount capture, draft admission, grading, or shortcut handlers for this surface. */
+export function ReadOnlyAnswerPanel({ address, unit, close, onSavedChange }: { address: AnswerAddress; unit: GradableUnit; close(): void; onSavedChange?: (address: AnswerAddress, saved: SavedAnswerView | null) => void }) {
+  const t = VOICE_STRINGS[currentAppLanguage()];
+  const ms = currentAppLanguage() === "ms";
+  const [snapshot, setSnapshot] = useState<{ address: AnswerAddress; saved: SavedAnswerView | null; error: string | null } | null>(null);
+  const current = snapshot?.address === address ? snapshot : null;
+  const saved = current?.saved ?? null;
+  useEffect(() => {
+    let active = true;
+    void window.harness["answer:get"](address).then(result => {
+      if (!active) return;
+      const answer = result.ok ? result.value.answer : null;
+      setSnapshot({ address, saved: answer ? { revision: answer.revision, text: answer.finalText, inputBasis: answer.inputBasis, imageBase64: answer.handwritingImage?.pngBase64 } : null, error: result.ok ? null : result.error.message });
+    }).catch(() => { if (active) setSnapshot({ address, saved: null, error: ms ? "Jawapan tidak dapat dibaca." : "Could not read the saved answer." }); });
+    return () => { active = false; };
+  }, [address, ms]);
+  useLayoutEffect(() => { onSavedChange?.(address, saved); return () => onSavedChange?.(address, null); }, [address, saved, onSavedChange]);
+  return <section className="answer-panel answer-island-panel" aria-label={`${t.panel} — ${t.unit(unit.printedUnitId ?? address.unitId)}`}>
+    <p className="field-note" role="status">{unit.structureReview === "manual_scheme_required"
+      ? (ms ? "Pautkan skema pemarkahan melalui pembetulan skema sebelum menjawab atau memberi markah." : "Link the marking scheme using scheme repair before answering or grading.")
+      : (ms ? "Identiti soalan perlu disemak. Jawapan tersimpan dikekalkan dan hanya boleh dibaca." : "Question identity needs review. The saved answer is retained and read-only.")}</p>
+    {!current ? <p role="status">{t.loading}</p> : current.error ? <p role="alert">{current.error}</p> : saved?.imageBase64 ? <div className="handwriting-review"><strong>{t.saved}</strong><img src={`data:image/png;base64,${saved.imageBase64}`} alt={HANDWRITING_STRINGS[currentAppLanguage()].inkPreview} /></div> : saved ? <label className="answer-editor"><span>{t.saved}</span><textarea rows={3} readOnly value={saved.text} /></label> : <p className="field-note">{ms ? "Tiada jawapan tersimpan." : "No saved answer."}</p>}
+    <button type="button" className="secondary-button" onClick={close}>{t.close}</button>
+  </section>;
+}
 
 // Electron's existing CSP admits data images, not blob images. Keep the preview
 // in renderer memory only, and encode in chunks to avoid argument-count limits.

@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { emptyUnit } from "@shared/gradable-unit.js";
-import { AnswerPanel, inkPreviewUrl, type GradingView } from "./AnswerPanel.js";
+import { AnswerPanel, ReadOnlyAnswerPanel, GradingControls, inkPreviewUrl, type GradingView } from "./AnswerPanel.js";
 import { HandwritingController } from "./handwriting.js";
 
 describe("answer composer loading", () => {
@@ -41,5 +41,26 @@ describe("answer composer loading", () => {
     const url = inkPreviewUrl(bytes.buffer);
     expect(url.startsWith('data:image/png;base64,')).toBe(true);
     expect(Buffer.from(url.split(',')[1]!, 'base64')).toEqual(Buffer.from(bytes));
+  });
+  it("exposes a retained unit's arbitrary printed label and a read-only answer surface, without capture or send controls", () => {
+    const unit = { ...emptyUnit("opaque-123"), printedUnitId: "問題 α (ⅳ)", structureReview: "identity_conflict" };
+    const html = renderToStaticMarkup(<ReadOnlyAnswerPanel unit={unit} address={{ subjectId: "subject", sessionId: "session", runId: "run", unitId: unit.unitId }} close={() => {}} />);
+    expect(html).toContain("問題 α (ⅳ)");
+    expect(html).toContain("saved answer is retained and read-only");
+    expect(html).not.toContain("opaque-123");
+    expect(html).not.toContain("hold-to-talk");
+    expect(html).not.toContain("answer-send");
+    expect(html).not.toContain("answer-normalize");
+    const manual = renderToStaticMarkup(<ReadOnlyAnswerPanel unit={{ ...unit, structureReview: "manual_scheme_required" }} address={{ subjectId: "subject", sessionId: "session", runId: "run", unitId: unit.unitId }} close={() => {}} />);
+    expect(manual).toContain("Link the marking scheme using scheme repair");
+  });
+  it("disables the grading batch and removes per-unit retry when only a structure-blocked answer remains", () => {
+    const unit = { ...emptyUnit("opaque-123"), printedUnitId: "問題 α", structureReview: "identity_conflict" };
+    const grading: GradingView = { enabled: true, state: { running: false, rows: [{ unitId: unit.unitId, revision: 1, state: "failed", grade: null, code: null }] }, error: null, running: false,
+      stopping: false, started: false, clearing: false, refresh: () => {}, run: async () => {}, runUnit: async () => null, stop: async () => {}, clear: async () => {} };
+    const html = renderToStaticMarkup(<GradingControls grading={grading} units={[unit]} selectedUnitId={unit.unitId} runId="run" />);
+    expect(html).toContain("問題 α");
+    expect(html).toContain('class="primary-button" disabled=""');
+    expect(html).not.toContain('class="secondary-button"');
   });
 });

@@ -99,3 +99,67 @@ Transcribe only the target physical page, in reading order, preserving both prin
 
 ## Absent and unreadable question marks
 For question pages use null for absent marks and the literal string "unreadable" for a visibly printed but unreadable mark. Return empty units on cover_or_blank.
+
+<!-- yapexam:vision-contract-v4 -->
+# Physical page observation (protocol v4)
+
+You receive exactly one target physical page image from either the question or scheme slot.
+Return only a JSON object with this exact envelope, with no Markdown fences or explanation:
+
+```json
+{"version":4,"fragments":[{"printedLabel":"(ii)","markdown":"Printed text","box":[0.1,0.2,0.8,0.15],"kind":"text","marks":{"text":"[2 marks]","amounts":[2]},"requiresVisualGrading":false,"figureRefs":[]}],"figures":[]}
+```
+
+Observe only what is visible on this page. Use physical reading order, and the same
+contract for both slots. Do not infer question identities, parents, continuations,
+section inheritance, task ownership, answerability, shared marks or rubric alignment.
+Do not use exam numbering conventions to resolve a label. Do not return unit IDs,
+fragment IDs or logical roles. A label can be any literal printed label or null.
+Keep case, punctuation, spacing, all printed languages, equations, formatting and
+significant instructions. Unlabeled text at the top of a page is still an observation.
+
+Each fragment has exactly seven fields:
+- printedLabel: literal visible label or null, never a synthesized fully qualified label.
+- markdown: verbatim visible content, including tables, printed marks and labels as
+  appropriate. Empty string is allowed for purely spatial regions. Use [UNREADABLE]
+  for visible content that cannot be transcribed.
+- box: [x,y,width,height], normalized to the original physical image, positive and
+  within [0,1]. Enclose the complete contiguous printed region.
+- kind: text, table, figure, answer_space, heading, mark_badge or other. This describes
+  visible form, not its logical role.
+- marks: null when no mark text is visible; otherwise {"text":"verbatim local mark
+  text","amounts":[...]} with only explicitly printed readable nonnegative numeric
+  amounts in physical reading order. Preserve repeated amounts, ticks and totals
+  as printed; use an empty amounts array if no numeric amount is legible. Never
+  calculate sums, allocate marks, or infer an amount from a tick.
+- requiresVisualGrading: explicit boolean for visual evidence (e.g. a diagram,
+  layout-dependent table or answer grid that cannot be represented faithfully in text).
+- figureRefs: unique IDs of visible page-local figures referenced or placed in this
+  fragment. Never invent an off-page figure or infer its association with a task.
+
+Keep coarse boxes. On the question lane, group contiguous printed question text
+with immediately attached answer space and mark badge. On the scheme lane, group
+a contiguous rubric block (including its printed point codes, tick marks, and
+mark column); do not split each criterion, tick or mark badge. Split at distinct
+printed task labels, distinct rubric entries, or disjoint physical regions. Do not
+union disjoint boxes. A physically detached mark-only region can be a separate
+mark_badge fragment; never duplicate that mark text in another fragment. Do not
+deduplicate bilingual repetitions: preserve both physical observations and boxes.
+Do not decide which translation or repeated content is canonical.
+
+Figures are {"id":"f1","caption":null,"box":[0.1,0.2,0.3,0.2]} with distinct local
+IDs made of letters, digits, underscores, dots, colons or hyphens. Use
+<figure id="f1"/> in Markdown at the visible placement (at most once on the page),
+and list the ID in that fragment's figureRefs. Other visible references may list
+the same local ID without repeating its placement. Preserve a significant figure
+as a physical fragment, and keep the exact figure rectangle separately.
+Use null for an absent caption.
+
+Keep headings, instructions, reference material, answer spaces and significant
+nonblank intervening content even when no answer is apparent. Exclude obvious
+page furniture such as running page numbers, repeated publication headers,
+watermarks and promotional banners. Do not discard substantive content based
+on subject, label or inferred role. An empty fragment list on a nonblank target
+is suspicious; inspect the page again. Only the host can prove pixel blankness.
+If given bounded validationFeedback, correct the shape on this same target page
+without adding information from any other page. Return the entire observation.

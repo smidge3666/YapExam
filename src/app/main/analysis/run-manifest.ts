@@ -9,7 +9,15 @@
  * This module is pure. It decides; the caller writes the manifest and shows the icon.
  */
 
-import type { StalenessVerdict } from "@shared/analysis.js";
+import type { ExtractionVersion, StalenessVerdict } from "@shared/analysis.js";
+
+/** Missing discriminator is the historical protocol, not a migration to v4. */
+export function extractionVersionOf(record: { extractionVersion?: ExtractionVersion }): ExtractionVersion {
+  const version = record.extractionVersion;
+  if (version === undefined || version === 3) return 3;
+  if (version === 4) return 4;
+  throw new Error("Unsupported page extraction protocol.");
+}
 
 /** What the manifest recorded when the run started. */
 export interface RecordedFingerprint {

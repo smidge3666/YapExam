@@ -23,6 +23,9 @@ import { SessionAnalysisService, type PartialPageTaskDeps } from "./session-anal
 import { createFakeModelCaller, type PageCallInput } from "./page-model-caller.js";
 import { pageDocKey } from "./run-manifest.js";
 import { trackTempDir } from "../test-support/temp-dirs.js";
+import { StructureCallFault, type PaperStructureCaller } from "./paper-structure-caller.js";
+import { PaperStructureDoc, paperStructureKey } from "./paper-structure-task.js";
+import type { StructureInput, StructureOutput } from "./paper-structure-types.js";
 
 const ctx: Context = BACKGROUND_CONTEXT;
 const SUBJECT = "c".repeat(32);
@@ -65,7 +68,8 @@ function sha256(bytes: Buffer): string {
  * `openedForRead` reproduces the reviewer's case: the session was opened through the READ path
  * first, which installs dependencies that throw if a page call is ever attempted.
  */
-async function setup(options?: { readonly openedForRead?: boolean; readonly respond?: (slot: string, page: number) => string }) {
+async function setup(options?: { readonly openedForRead?: boolean; readonly respond?: (slot: string, page: number) => string;
+  readonly prepareStructure?: () => Promise<PaperStructureCaller>; readonly v4?: boolean }) {
   const root = await trackTempDir("spm-3bi-retry-");
   const paths = appPaths(root);
   const dir = join(paths.subjectsDir, SUBJECT, "sessions", SESSION);
@@ -183,6 +187,7 @@ async function setup(options?: { readonly openedForRead?: boolean; readonly resp
       questionSha256,
       schemeSha256,
       pageRanges: { question: input.questionRange, scheme: input.schemeRange ?? null },
+      ...(options?.v4 ? { extractionVersion: 4 as const, pageCounts: { question: 3, scheme: 3 } } : {}),
     });
   };
 
@@ -193,6 +198,7 @@ async function setup(options?: { readonly openedForRead?: boolean; readonly resp
       deps: runnableDeps(),
       resolveTarget: runnableDeps().resolveTarget,
       resolveApiKey: async () => "sk-synthetic-dummy-key",
+      prepareStructure: options?.prepareStructure,
     });
 
   if (options?.openedForRead) {
@@ -951,4 +957,130 @@ it("carries an instruction-only page's section evidence across committed questio
     const harness = await f.service.harnessForTest(SUBJECT, SESSION);
     expect(await harness.snapshot(PageAnalysisDoc, pageDocKey("section-context", "q:03"), ctx)).toMatchObject({sectionInstruction:null});
   } finally { await f.close(); }
+});
+
+const v4Observation = (slot: string, page: number) => JSON.stringify({
+  version: 4, fragments: [{ printedLabel: String(page), markdown: slot === "question" ? `${page} Name the colour. [1]` : `${page} Blue [1]`,
+    box: [.1,.1,.8,.1], kind: "text", marks: { text: "[1]", amounts: [1] }, requiresVisualGrading: false, figureRefs: [] }], figures: [],
+});
+function v4Proposal(input: StructureInput): StructureOutput {
+  const units: StructureOutput["units"] = [], dispositions: StructureOutput["dispositions"] = [];
+  for (const q of input.pages.filter(p => p.slot === "question")) {
+    const s = input.pages.find(p => p.slot === "scheme" && p.pageNumber === q.pageNumber);
+    if (!q.fragments.length || !s?.fragments.length) {
+      for (const fragment of [...q.fragments, ...s?.fragments ?? []]) dispositions.push({ id: fragment.id, kind: "unresolved", candidates: [], reason: "counterpart unavailable" });
+      continue;
+    }
+    const key = `unit-${q.pageNumber}`, qId = q.fragments[0]!.id, sId = s.fragments[0]!.id;
+    units.push({ key, displayLabel: String(q.pageNumber), parent: null, complete: true, uncertain: false,
+      allocation: { maximum: 1, basis: "printed_total", sources: [qId,sId] } });
+    dispositions.push({ id: qId, kind: "task", unit: key }, { id: sId, kind: "rubric", unit: key });
+  }
+  return { version: 4, inputDigest: input.inputDigest, groups: [], units, dispositions };
+}
+function structureFixture(options: { oversize?: () => boolean; call?: (signal: AbortSignal) => Promise<void>; beforeDispatch?: (signal: AbortSignal) => Promise<void>; routeHash?: () => string } = {}) {
+  const digests: string[] = [];
+  const promptHash = "a".repeat(64);
+  const prepareStructure = async (): Promise<PaperStructureCaller> => ({
+    promptHash, provenance: { providerId: "fake", modelId: "fake", routeHash: options.routeHash?.() ?? "route", promptHash,
+      promptSource: "bundled", contextLength: 128000, maxOutputTokens: 32768, maxOutputBytes: 131072, timeoutMs: 180000 },
+    preflight: () => {
+      if (options.oversize?.()) throw new StructureCallFault("oversize");
+      return { inputBytes: 1, inputTokensUpperBound: 1, requiredOutputTokens: 1, reasoningTokens: 0 };
+    },
+    async call(payload, signal, beforeDispatch) {
+      await options.beforeDispatch?.(signal);
+      await beforeDispatch();
+      const { input } = JSON.parse(payload) as {input: StructureInput};
+      digests.push(input.inputDigest);
+      await options.call?.(signal);
+      return JSON.stringify(v4Proposal(input));
+    },
+  });
+  return { prepareStructure, digests };
+}
+const v4Ids = { subjectId: SUBJECT, sessionId: SESSION, runId: "whole-paper" };
+const v4Selection = { runId: v4Ids.runId, questionPages: [1,2,3], schemePages: [1,2,3], questionRange: "1-3", schemeRange: "1-3" };
+
+describe("v4 whole-paper lifecycle", () => {
+  it("publishes only verified structure, re-extracts failed pages once and reads the same committed projection after reopen", async () => {
+    let fail = true;
+    const structure = structureFixture();
+    const f = await setup({ v4: true, ...structure, respond: (slot,page) => fail && slot === "question" && page === 2 ? "" : v4Observation(slot,page) });
+    try {
+      await f.openForWork();
+      expect(await f.startRun(v4Selection)).toMatchObject({ pagesDone: 6, pagesFailed: 1 });
+      expect(structure.digests).toHaveLength(1);
+      const old = await f.service.readUnits(SUBJECT,SESSION);
+      const offset = f.calls.length;
+      fail = false;
+      expect(await f.service.retryFailed(v4Ids)).toMatchObject({ pagesDone: 6, pagesFailed: 0, structureState: "ready" });
+      expect(f.calls.slice(offset)).toEqual(["question:2"]);
+      expect(structure.digests).toHaveLength(2);
+      expect(structure.digests[0]).not.toEqual(structure.digests[1]);
+      const units = await f.service.readUnits(SUBJECT,SESSION);
+      expect(units.filter(u => !u.structureReview)).toHaveLength(3);
+      for (const u of old.filter(u => !u.structureReview)) expect(units.some(n => n.unitId === u.unitId)).toBe(true);
+      await f.service.close(SUBJECT,SESSION);
+      await f.service.ensureOpenForRead(SUBJECT,SESSION);
+      expect(await f.service.readUnits(SUBJECT,SESSION)).toEqual(units);
+      expect((await f.service.state(SUBJECT,SESSION)).structure).toMatchObject({ state: "ready", canRetry: false });
+      expect(structure.digests).toHaveLength(2);
+      await expect(f.service.retryStructure(v4Ids)).rejects.toThrow(/not eligible/);
+    } finally { await f.close(); }
+  }, SUBJECT_TEST_TIMEOUT);
+
+  it("keeps oversize review regions and retries with a suitable route without any Vision reread", async () => {
+    let oversized = true;
+    const structure = structureFixture({ oversize: () => oversized, routeHash: () => oversized ? "small" : "large" });
+    const f = await setup({ v4: true, ...structure, respond: v4Observation });
+    try {
+      await f.openForWork();
+      expect(await f.startRun(v4Selection)).toMatchObject({structureState:"review"});
+      expect(structure.digests).toHaveLength(0);
+      expect(await f.service.readUnits(SUBJECT,SESSION)).toEqual([]);
+      const state = await f.service.state(SUBJECT,SESSION);
+      expect(state.structure).toMatchObject({state:"review",code:"oversize",canRetry:true});
+      expect(state.structure?.reviewRegions).toHaveLength(6);
+      const vision = [...f.calls];
+      await f.service.close(SUBJECT,SESSION);
+      await f.openForWork();
+      oversized = false;
+      expect(await f.service.retryStructure(v4Ids)).toMatchObject({structureState:"ready"});
+      expect(f.calls).toEqual(vision);
+      expect(structure.digests).toHaveLength(1);
+      const harness = await f.service.harnessForTest(SUBJECT,SESSION);
+      const record = await harness.snapshot(PaperStructureDoc,paperStructureKey({runId:v4Ids.runId,inputDigest:structure.digests[0]!}),ctx);
+      expect(record?.receipts).toHaveLength(1);
+      expect(await f.service.readUnits(SUBJECT,SESSION)).toHaveLength(3);
+    } finally { await f.close(); }
+  }, SUBJECT_TEST_TIMEOUT);
+
+  it("cancels structuring on Stop and does not replay its uncertain dispatch on Continue", async () => {
+    let started!: () => void;
+    const entered = new Promise<void>(resolve => { started = resolve; });
+    const structure = structureFixture({ call: async signal => {
+      started();
+      if (!signal.aborted) await new Promise<void>(resolve => signal.addEventListener("abort",() => resolve(),{once:true}));
+      signal.throwIfAborted();
+    } });
+    const f = await setup({ v4:true, ...structure, respond:v4Observation });
+    try {
+      await f.openForWork();
+      const running = f.startRun(v4Selection);
+      await entered;
+      expect((await f.service.state(SUBJECT,SESSION)).structure?.state).toBe("structuring");
+      expect(await f.service.readUnits(SUBJECT,SESSION)).toEqual([]);
+      f.service.stop(SUBJECT,SESSION);
+      expect(await running).toMatchObject({status:"stopped",structureState:"interrupted"});
+      expect((await f.service.state(SUBJECT,SESSION)).structure?.canRetry).toBe(false);
+      const vision = [...f.calls];
+      await f.service.close(SUBJECT,SESSION);
+      await f.openForWork();
+      expect(await f.startRun(v4Selection)).toMatchObject({structureState:"review"});
+      expect(f.calls).toEqual(vision);
+      expect(structure.digests).toHaveLength(1);
+      await expect(f.service.retryStructure(v4Ids)).rejects.toThrow(/not eligible/);
+    } finally { await f.close(); }
+  }, SUBJECT_TEST_TIMEOUT);
 });

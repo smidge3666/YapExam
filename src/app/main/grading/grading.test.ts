@@ -12,11 +12,13 @@ import { pageDocKey } from "../analysis/run-manifest.js";
 import { sessionDir } from "../paths.js";
 import { sha256File } from "../fs.js";
 import { AnalyzePageTask, initialPage } from "../analysis/page-task.js";
+import { bindPageObservation } from "../analysis/page-validation.js";
+import type { PageDoc } from "../analysis/analysis-docs.js";
 import { saveScheme } from "../analysis/manual-scheme.js";
 import { visionPage } from "../test-support/vision-page.js";
 import { GradeDoc, gradeKey, linksFor, linksForVisual } from "./grade-task.js";
 import type { VoiceHost } from "../voice/answer-service.js";
-import type { ManualQuestion, PageUnit } from "@shared/analysis.js";
+import type { Box, ManualQuestion, PageUnit, Observation } from "@shared/analysis.js";
 import type { IpcRequest } from "@shared/ipc.js";
 import { mkdir, readFile, writeFile, rm, readdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -56,6 +58,70 @@ const flatUnit = (schemeText = "P1: **light energy** [1]", maximum = 1, children
 };
 const item = (id: string, awardedMarks = 1, scope: string | null = null, availableMarks = 1) => ({ id, scope, availableMarks, awardedMarks, reason: "Equivalent notation or meaning" });
 const flatReply = (items = [item("P1")], totalAward = items.reduce((n, i) => n + i.awardedMarks, 0)) => ({ status: "graded", items, totalAward, confidence: 0.8 });
+describe("v4 verified source grading", () => {
+  const box = (y: number): Box => [.1, y, .5, .1];
+  const fragment = (markdown: string, y: number, figureRefs: string[] = []): Observation => ({
+    printedLabel: null, markdown, box: box(y), kind: "text", marks: null,
+    requiresVisualGrading: figureRefs.length > 0, figureRefs,
+  });
+  function page(slot: "question" | "scheme", pageNumber: number, fragments: Observation[], figure = false): PageDoc {
+    const pageKey = (slot === "question" ? "q:" : "s:") + String(pageNumber).padStart(2,"0");
+    return {...initialPage({slot,runId:"run",pageNumber,pageKey},1), extractionVersion:4, status:"committed",
+      observation:bindPageObservation({version:4,fragments,
+        figures:figure ? [{id:"diagram",caption:null,box:box(.7)}] : []}, {slot,runId:"run",pageNumber,attempt:1})};
+  }
+  const ref = (p: PageDoc, partIndex: number) => ({ pageKey:p.pageKey, pageNumber:p.pageNumber, partIndex,
+    fragmentId:p.observation!.fragments[partIndex]!.fragmentId, box:p.observation!.fragments[partIndex]!.box });
+  function fixture() {
+    const q1 = page("question",1,[fragment("Shared context",.1),fragment("Explain.",.3,["diagram"])],true);
+    const q2 = page("question",2,[fragment("Alternate language",.2),fragment("Give a reason.",.4)]);
+    const s1 = page("scheme",1,[fragment("First marking point",.1),fragment("Second marking point",.4)]);
+    const s2 = page("scheme",2,[fragment("Third marking point",.2,["diagram"])],true);
+    const fragments = [ref(q1,1),ref(q2,0),ref(q2,1)], schemeRegions = [ref(s1,0),ref(s1,1),ref(s2,0)];
+    const u = unit({printedUnitId:"Opaque label",structureRevision:"revision",questionText:"Shared context\nExplain.\nGive a reason.",
+      fragments, stimulusSources:[ref(q1,0)], schemeRegions, requiresVisualGrading:true,
+      duplicateSources:[{...ref(q2,0),canonicalFragmentId:ref(q1,1).fragmentId,slot:"question",reason:"bilingual_alias"}],
+      rubric:{...unit().rubric!,contractVersion:4,schemeText:"First marking point\nSecond marking point\nThird marking point",
+        fragments:schemeRegions.map(({box: _box,...r})=>r)}});
+    return {u,pages:[q1,q2,s1,s2]};
+  }
+  it("keeps canonical rubric order, explicit stimulus, alias crops and both lanes' linked figures", () => {
+    const {u,pages}=fixture();
+    const links=linksForVisual(u,pages);
+    expect(links.filter(l=>l.evidenceKind==="question").map(l=>l.pageKey)).toEqual(["q:01","q:01","q:01","q:02","q:02"]);
+    expect(links.filter(l=>l.evidenceKind==="scheme").map(l=>[l.pageKey,l.box])).toEqual([
+      ["s:01",box(.1)],["s:01",box(.4)],["s:02",box(.2)],["s:02",box(.7)]]);
+    expect(prepareGrade(u,answer(),schema).schemeText).toBe(u.rubric!.schemeText);
+    expect(()=>prepareGrade({...u,structureReview:"identity_conflict"},answer(),schema)).toThrow(E.GRADE_REVIEW);
+    expect(()=>prepareGrade({...u,marks:{...u.marks!,maximum:1.5}},answer(),schema)).toThrow(E.GRADE_REVIEW);
+  });
+  it("fails closed on wrong observation ID, index, box, lane and rubric order", () => {
+    for (const change of [
+      (u:GradableUnit)=>{u.fragments[0]!.fragmentId="wrong"},
+      (u:GradableUnit)=>{u.fragments[0]!.partIndex=0},
+      (u:GradableUnit)=>{u.stimulusSources![0]!.box=box(.2)},
+      (u:GradableUnit)=>{u.fragments[0]!.pageKey="s:01"},
+      (u:GradableUnit)=>{u.schemeRegions![0]!.partIndex=1},
+      (u:GradableUnit)=>{u.rubric!.fragments.reverse()},
+      (u:GradableUnit)=>{u.questionText="Invented"},
+    ]) {
+      const {u,pages}=fixture(); change(u);
+      expect(()=>linksForVisual(u,pages)).toThrow(E.GRADE_IMAGE);
+    }
+  });
+  it("uses explicit manual crop geometry without invented observation references", () => {
+    const {u,pages}=fixture();
+    const region={pageNumber:4,box:box(.1)};
+    const manualQuestion:ManualQuestion={revision:"r",unitId:u.unitId,originalUnitId:u.unitId,
+      regions:[region],stimulusRegions:[],contextComplete:true,requiresVisualGrading:true,
+      content:{printedUnitId:"Opaque label",questionText:"Corrected question",questionMarks:1}};
+    const corrected:GradableUnit={...u,manualQuestion,questionText:manualQuestion.content.questionText,
+      fragments:[{pageKey:"q:04",box:region.box}],duplicateSources:[],
+      manualScheme:{revision:"s",regions:[region],content:{schemeText:"Corrected scheme",schemeMaxMarks:1}},
+      schemeRegions:[region],rubric:{...u.rubric!,schemeText:"Corrected scheme",fragments:[]}};
+    expect(linksForVisual(corrected,pages).map(l=>l.pageKey)).toEqual(["q:01","q:04","s:04"]);
+  });
+});
 const reply = (_p: ReturnType<typeof prepareGrade>, spans: (string | null)[], points: number[] = spans.map((x,i) => x && i === 0 ? 1 : 0)) => flatReply(points.map((n, i) => item("P" + (i + 1), n)));
 describe("contract 3 flat grading", () => {
   it("blocks even text grading when manual question context is incomplete", () => {

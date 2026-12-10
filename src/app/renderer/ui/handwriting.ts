@@ -3,7 +3,7 @@ import type { Box } from "@shared/analysis.js";
 import { DEFAULT_PEN_PREFERENCES, resolvePenPreferences, type PenPreferences } from "./pen-preferences.js";
 
 export type InkPoint = { x: number; y: number; pressure?: number };
-export type InkFragment = { unitId: string; pageNumber: number; box: Box; width: number; height: number };
+export type InkFragment = { unitId: string; pageNumber: number; box: Box; width: number; height: number; sourceId?: string };
 export type InkStroke = { fragment: InkFragment; points: readonly InkPoint[]; nib?: number; color?: string };
 type Gesture = { move(point: InkPoint): void; finish(): void; active(): boolean };
 type InkCanvas = Pick<HTMLCanvasElement, "width" | "height" | "getContext" | "toBlob">;
@@ -36,7 +36,7 @@ export function boundaryPoint(from: InkPoint, to: InkPoint, box: Box): InkPoint 
 }
 
 function sameFragment(a: InkFragment, b: InkFragment): boolean {
-  return a.unitId === b.unitId && a.pageNumber === b.pageNumber && a.box.every((v, i) => v === b.box[i]);
+  return a.unitId === b.unitId && a.pageNumber === b.pageNumber && a.sourceId === b.sourceId && a.box.every((v, i) => v === b.box[i]);
 }
 
 function pointSegmentDistance(p: InkPoint, a: InkPoint, b: InkPoint): number {

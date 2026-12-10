@@ -7,7 +7,7 @@ export const ESTIMATE_SAMPLE = Object.freeze({
 });
 
 type Slot = { pageCount: number; pages: readonly number[] };
-export function buildEstimate(input: { question: Slot; scheme: Slot }): AnalysisEstimate {
+export function buildEstimate(input: { question: Slot; scheme: Slot }, includeStructure = false): AnalysisEstimate {
   const slot = (s: Slot) => ({ pagesTotal: s.pageCount, pagesSelected: s.pages.length });
   const modelCalls = input.question.pages.length + input.scheme.pages.length;
   // Calls and tokens are additive; the approximate elapsed time is the longer lane.
@@ -16,6 +16,7 @@ export function buildEstimate(input: { question: Slot; scheme: Slot }): Analysis
     question: slot(input.question),
     scheme: slot(input.scheme),
     modelCalls,
+    ...(includeStructure ? { structureCalls: { initial: 1, maxRepair: 1 } } : {}),
     timeMs: { p50: longestLane * ESTIMATE_SAMPLE.p50Ms, p95: longestLane * ESTIMATE_SAMPLE.p95Ms },
     tokens: {
       input: modelCalls * ESTIMATE_SAMPLE.inputTokensPerCall,

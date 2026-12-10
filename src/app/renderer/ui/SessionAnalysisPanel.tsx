@@ -19,6 +19,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { SessionSummary, PdfSlot } from "@shared/types.js";
 import type { PairingStatus } from "@shared/pairing.js";
+import type { StructureSummary } from "@shared/analysis.js";
 import { APP_STRINGS, currentAppLanguage } from "../i18n.js";
 import type { SessionAnalysisView } from "./use-session-analysis.js";
 import { presentStatus } from "./session-status.js";
@@ -41,6 +42,7 @@ export interface SessionAnalysisPanelProps {
   readonly onSessionChanged: () => Promise<void>;
   /** Paper-local unsaved ink must be confirmed before invalidating a run. */
   readonly beforeInvalidate?: (after: () => void) => void;
+  readonly onSelectReviewUnit?: (unitId: string) => void;
 }
 
 /** The two range drafts, kept as text because that is what the user types. */
@@ -69,6 +71,23 @@ function formatDuration(ms: number): string {
   return `${hours} h ${rest} min`;
 }
 
+export function structureMessage(structure: StructureSummary, ms: boolean): { label: string; detail: string } {
+  const labels = ms ? { extracting: "Mengekstrak halaman", structuring: "Menyusun kertas", ready: "Sedia", review: "Perlu semakan", interrupted: "Terhenti" }
+    : { extracting: "Extracting pages", structuring: "Structuring paper", ready: "Ready", review: "Needs review", interrupted: "Interrupted" };
+  const label = labels[structure.state];
+  if (structure.state === "extracting" || structure.state === "structuring") return { label, detail: ms ? "Soalan boleh dijawab selepas struktur disahkan." : "Questions become answerable after the paper structure is verified." };
+  if (structure.state === "ready") return { label, detail: "" };
+  const details: Record<string, [string, string]> = {
+    unknown_capacity: ["The Formatter model's context limit is unknown. Configure a model with a known context limit.", "Had konteks model Formatter tidak diketahui. Pilih model dengan had konteks yang diketahui."],
+    oversize: ["The paper is too large for this Formatter model. Choose a larger-context model or reduce the selected page scope and start a fresh analysis.", "Kertas terlalu besar untuk model Formatter ini. Pilih model dengan konteks lebih besar atau kecilkan julat halaman dan mulakan analisis baharu."],
+    route: ["Configure an available Formatter model and provider before structuring the paper.", "Tetapkan model dan penyedia Formatter yang tersedia sebelum menyusun kertas."],
+    prompt: ["The paper-structure prompt could not be loaded. Check the agent prompt settings.", "Arahan penyusunan kertas gagal dimuatkan. Semak tetapan arahan ejen."],
+    interrupted: ["Committed pages are retained. Continue extraction or retry structuring if available.", "Halaman yang disimpan dikekalkan. Sambung pengekstrakan atau cuba susun semula jika tersedia."],
+    timeout: ["Structuring did not finish. Review the retained source regions; retry only if offered.", "Penyusunan tidak selesai. Semak kawasan sumber yang dikekalkan; cuba lagi jika tersedia."],
+  };
+  return { label, detail: details[structure.code ?? ""]?.[ms ? 1 : 0] ?? (ms ? "Semak kawasan yang ditandakan dan gunakan pembetulan soalan atau skema." : "Review the marked source regions and use question or scheme repair where needed.") };
+}
+
 export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
   const t = APP_STRINGS[currentAppLanguage()];
   const { session, analysis } = props;
@@ -92,6 +111,12 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
   }, [ranges.question, ranges.scheme, session.id]);
 
   const status = analysis.state?.stale ? "stale" : analysis.state?.status ?? "not_started";
+  const structure = status !== "stale" ? analysis.state?.structure : undefined;
+  const ms = currentAppLanguage() === "ms";
+  const pushedStage = analysis.progress?.structureState;
+  const activeStage = pushedStage === "structuring" || pushedStage === "extracting" ? pushedStage : analysis.structureAction;
+  const presentedStructure = activeStage && structure?.state !== "structuring" ? { state: activeStage, code: null, canRetry: false, reviewRegions: [] } : structure;
+  const structurePresentation = presentedStructure ? structureMessage(presentedStructure, ms) : null;
   const hasRun = !!analysis.state?.runId;
   const progress = analysis.progress;
   const presented = presentStatus({
@@ -104,7 +129,7 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
   const hasQuestion = session.questionPdf !== null;
   const hasScheme = session.schemePdf !== null;
   const missingPdf = !hasQuestion || !hasScheme;
-  const running = retrying || status === "running" || status === "stopping" || progress?.status === "running" || progress?.status === "stopping";
+  const running = !!analysis.structureAction || retrying || status === "running" || status === "stopping" || progress?.status === "running" || progress?.status === "stopping";
 
   const questionRange = draftToSpec(draft.question);
   const schemeRange = draftToSpec(draft.scheme);
@@ -201,20 +226,23 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
   const start = useCallback(async (fresh = false) => {
     if (disabledReason !== null || !estimate) return;
     setConfirming(null);
-    const result = await window.harness["analysis:start"]({
-      subjectId: session.subjectId,
-      sessionId: session.id,
-      questionPageRange: questionRange,
-      schemePageRange: schemeRange,
-      // Main re-derives both counts from the files and refuses a mismatch; these are the values it
-      // is asked to verify, not values it trusts (contract §16g-ter).
-      questionPageCount: estimate.question.pagesTotal,
-      schemePageCount: estimate.scheme.pagesTotal,
-      ...(fresh ? { fresh: true } : {}),
-    });
-    if (!result.ok) props.onError(result.error.message);
-    await analysis.refresh();
-  }, [session.subjectId, session.id, questionRange, schemeRange, disabledReason, estimate, analysis, props]);
+    const finishAction = fresh || !hasRun || structure ? analysis.beginStructureAction?.("extracting") : undefined;
+    try {
+      const result = await window.harness["analysis:start"]({
+        subjectId: session.subjectId,
+        sessionId: session.id,
+        questionPageRange: questionRange,
+        schemePageRange: schemeRange,
+        // Main re-derives both counts from the files and refuses a mismatch; these are the values it
+        // is asked to verify, not values it trusts (contract §16g-ter).
+        questionPageCount: estimate.question.pagesTotal,
+        schemePageCount: estimate.scheme.pagesTotal,
+        ...(fresh ? { fresh: true } : {}),
+      });
+      if (!result.ok) props.onError(result.error.message);
+      await analysis.refresh();
+    } finally { finishAction?.(); }
+  }, [session.subjectId, session.id, questionRange, schemeRange, disabledReason, estimate, analysis, props, hasRun, structure]);
 
   const requestStart = (fresh = false) => {
     setConfirming(null);
@@ -241,6 +269,7 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
     retryLock.current = true;
     setRetrying(true);
     setStoppingRetry(false);
+    const finishAction = structure ? analysis.beginStructureAction?.("extracting") : undefined;
     try {
       const result = await window.harness["analysis:retryFailed"]({
         subjectId: session.subjectId,
@@ -252,11 +281,33 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
     } catch (error) {
       if (analysis.isActive()) props.onError(error instanceof Error ? error.message : String(error));
     } finally {
+      finishAction?.();
       retryLock.current = false;
       setRetrying(false);
       setStoppingRetry(false);
     }
-  }, [analysis, retryReason, session.subjectId, session.id, props]);
+  }, [analysis, retryReason, session.subjectId, session.id, props, structure]);
+
+  const retryStructure = async () => {
+    const runId = analysis.state?.runId;
+    if (!runId || !structure?.canRetry || retryLock.current || running || scopeDirty || analysis.state?.schemaContextChanged || missingPdf || !analysis.isActive()) return;
+    retryLock.current = true;
+    setRetrying(true);
+    setStoppingRetry(false);
+    const finishAction = analysis.beginStructureAction?.("structuring");
+    try {
+      const result = await window.harness["analysis:retryStructure"]({ subjectId: session.subjectId, sessionId: session.id, runId });
+      if (!result.ok && analysis.isActive()) props.onError(result.error.message);
+      await analysis.refresh();
+    } catch (error) {
+      if (analysis.isActive()) props.onError(error instanceof Error ? error.message : String(error));
+    } finally {
+      finishAction?.();
+      retryLock.current = false;
+      setRetrying(false);
+      setStoppingRetry(false);
+    }
+  };
 
   // The button per state (contract §10.1). Only one primary action is present at a time, so a
   // user cannot start a second run by pressing the wrong control.
@@ -264,7 +315,8 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
   const unprocessed = (analysis.state?.pagesDone ?? 0) < (analysis.state?.pagesTotal ?? 0);
   const recoverable = !analysis.state?.schemaContextChanged && !scopeDirty && (status === "stopped" || status === "complete_with_failures");
   const canRetry = recoverable && failedCount > 0;
-  const canResume = recoverable && (unprocessed || (status === "stopped" && !canRetry));
+  const canResume = recoverable && (unprocessed || (!structure && status === "stopped" && !canRetry));
+  const structureRetry = !running && !!structure?.canRetry && !analysis.state?.schemaContextChanged && !scopeDirty && !missingPdf;
   const retryButton = (primary: boolean) => <button type="button" className={`${primary ? "primary-button" : "secondary-button"} analysis-retry-failed`} onClick={() => void retryFailed()} disabled={retryReason !== null} title={retryReason ?? undefined}>{t["analysis.retryFailed"](failedCount)}</button>;
   const stopping = status === "stopping" || progress?.status === "stopping" || stoppingRetry;
   const actions = running ? (
@@ -284,6 +336,8 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
     <>{retryButton(true)}
     <p className="field-note analysis-retry-note">{t["analysis.retryNote"]}</p>
     <button type="button" className="secondary-button" onClick={() => setConfirming(estimateKey)} disabled={disabledReason !== null} title={disabledReason ?? undefined}>{t["analysis.rerun"]}</button></>
+  ) : structureRetry ? (
+    <button type="button" className="secondary-button" onClick={() => setConfirming(estimateKey)} disabled={disabledReason !== null} title={disabledReason ?? undefined}>{t["analysis.rerun"]}</button>
   ) : hasRun ? (
     <button type="button" className="primary-button" onClick={() => setConfirming(estimateKey)} disabled={disabledReason !== null} title={disabledReason ?? undefined}>
       {t["analysis.rerun"]}
@@ -299,11 +353,18 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
       <div className="panel-body">
         <div className="analysis-status-head">
           <span className={`status-dot ${presented.tone}`} aria-hidden="true" />
-          <strong>{presented.label}</strong>
+          <strong>{structurePresentation && !stopping ? structurePresentation.label : presented.label}</strong>
           <span className={`analysis-pairing ${pairingTone(progress?.pairing)}`}>
             {pairingLabel(progress?.pairing, t)}
           </span>
         </div>
+
+        {structurePresentation?.detail && <p className="field-note" role="status">{structurePresentation.detail}</p>}
+        {!running && structure && (structure.code === "route" || structure.code === "unknown_capacity" || structure.code === "oversize") && props.onConfigureModel && <button type="button" className="secondary-button" onClick={props.onConfigureModel}>{t["analysis.configureModel"]}</button>}
+        {!running && props.onSelectReviewUnit && analysis.units.some(unit => unit.structureReview) && <div className="analysis-actions" aria-label={ms ? "Soalan perlu semakan" : "Questions needing review"}>
+          <p className="field-note">{ms ? "Pilih soalan untuk semakan atau pembetulan." : "Select a question to review its retained answer or repair its evidence."}</p>
+          {analysis.units.filter(unit => unit.structureReview).map(unit => <button key={unit.unitId} type="button" className="secondary-button" onClick={() => props.onSelectReviewUnit?.(unit.unitId)}>{unit.printedUnitId ?? unit.unitId} · {unit.structureReview === "manual_scheme_required" ? (ms ? "Skema diperlukan" : "Scheme required") : (ms ? "Perlu semakan" : "Needs review")}</button>)}
+        </div>}
 
         {analysis.state?.schemaContextChanged && !running && <p className="field-note" role="status">The schema context changed. Start a fresh analysis before continuing, retrying or grading.</p>}
         {analysis.state?.promptChanged && !analysis.state.stale && !running && (
@@ -369,6 +430,7 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
         {estimateError ? <div className="inline-error">{estimateError}</div> : null}
 
         <div className="analysis-actions">
+          {structureRetry && <button type="button" className={canResume || canRetry ? "secondary-button" : "primary-button"} onClick={() => void retryStructure()}>{ms ? "Cuba susun semula" : "Retry structuring"}</button>}
           {actions}
           {(canRetry && !canResume && !running ? retryReason : disabledReason) ? <div className="analysis-disabled-reason"><p className="field-note" role="note">{canRetry && !canResume && !running ? retryReason : disabledReason}</p>
             {!running && props.onConfigureModel && (admissionReason === t["analysis.disabled.noVisionModel"] || admissionReason === t["analysis.disabled.noProvider"]) && <button type="button" className="secondary-button" onClick={props.onConfigureModel}>{t["analysis.configureModel"]}</button>}
@@ -491,6 +553,7 @@ function ConfirmDialog(props: {
         <li>{t["session.slot.question"]}: {t["analysis.estimate.pages"](props.estimate.question.pagesSelected, props.estimate.question.pagesTotal)}</li>
         <li>{t["session.slot.scheme"]}: {t["analysis.estimate.pages"](props.estimate.scheme.pagesSelected, props.estimate.scheme.pagesTotal)}</li>
         <li>{t["analysis.estimate.modelCalls"](props.estimate.modelCalls)}</li>
+        {props.estimate.structureCalls && <li>{currentAppLanguage() === "ms" ? `${props.estimate.structureCalls.initial} panggilan penyusunan dan sehingga ${props.estimate.structureCalls.maxRepair} pembetulan` : `${props.estimate.structureCalls.initial} structuring call and up to ${props.estimate.structureCalls.maxRepair} validation repair call`}</li>}
         {props.estimate.timeMs ? <li>{t["analysis.estimate.time"](formatDuration(props.estimate.timeMs.p50), formatDuration(props.estimate.timeMs.p95))}</li> : null}
         {props.estimate.tokens ? <li>{t["analysis.estimate.tokens"](props.estimate.tokens.input, props.estimate.tokens.output)}</li> : null}
         <li className="analysis-cost">{props.estimate.cost === null ? t["analysis.estimate.costUnknown"] : t["analysis.estimate.cost"](String(props.estimate.cost))}</li>

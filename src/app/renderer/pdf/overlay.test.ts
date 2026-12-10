@@ -3,8 +3,8 @@ import { emptyUnit, type GradableUnit } from "@shared/gradable-unit.js";
 import { regionsBetween } from "../ui/scheme-selection.js";
 import { APP_STRINGS } from "../i18n.js";
 import { E } from "@shared/errors.js";
-import type { Box, GradeRow } from "@shared/analysis.js";
-import { admitsInk, bindOverlayActivation, boxesByPage, overlayHiddenReason, reanchorDisclosure, type DisclosureAnchor } from "./overlay-evidence.js";
+import type { Box, GradeRow, StructureSummary } from "@shared/analysis.js";
+import { admitsInk, admitsStoredInk, bindOverlayActivation, boxesByPage, overlayHiddenReason, reanchorDisclosure, type DisclosureAnchor } from "./overlay-evidence.js";
 
 const top: Box = [0.15, 0.25, 0.4, 0.3];
 const bottom: Box = [0.15, 0.7, 0.4, 0.2];
@@ -69,6 +69,62 @@ describe("saved grade on every fragment", () => {
     expect([...index.values()].flat().map(box => box.mark)).toEqual(Array(3).fill({ kind: "review", label: "Needs review" }));
     expect(project([{ ...row(3, 3), grade: null, state: "ungraded", code: E.GRADE_CHOICE }], "ms").get(3)?.[0]?.mark)
       .toEqual({ kind: "review", label: "Perlu semakan" });
+  });
+});
+
+describe("verified v4 question structure", () => {
+  const structured: GradableUnit = {
+    ...unit, unitId: "opaque-unit", printedUnitId: "5(c)(ii)",
+    structureRevision: "digest",
+    fragments: [
+      {pageKey:"q:02",box:bottom,fragmentId:"task:2"},
+      {pageKey:"q:03",box:top,fragmentId:"task:3"},
+      {pageKey:"q:04",box:top,fragmentId:"bilingual:4"},
+    ],
+    stimulusSources: [{pageKey:"q:01",box:top,partIndex:0,fragmentId:"stem:1"}],
+    duplicateSources: [{slot:"question",pageKey:"q:04",pageNumber:4,partIndex:1,box:bottom,fragmentId:"redundant:4",canonicalFragmentId:"task:2",reason:"redundant_copy"}],
+    figureSources: [{slot:"question",pageKey:"q:05",pageNumber:5,partIndex:0,box:top,fragmentId:"figure:5"}],
+  };
+  const ready: StructureSummary = {state:"ready",code:null,canRetry:false,reviewRegions:[]};
+  const options = {runId:"current",hidden:null,structure:ready};
+  it("uses host fragment keys and the same answer address across continuation and bilingual regions", () => {
+    const index = boxesByPage([structured], options);
+    expect([...index.values()].flat().filter(box => box.unitId).map(box => [box.id,box.unitId])).toEqual([
+      ["task:2","opaque-unit"],["task:3","opaque-unit"],["bilingual:4","opaque-unit"],
+    ]);
+    expect(index.get(1)?.[0]).toMatchObject({id:"stem:1",stimulusUnitIds:["opaque-unit"],mark:null});
+    expect(index.has(5)).toBe(false); // a linked figure is evidence, not an ink/answer area
+    expect(admitsInk(index.get(1)![0]!, "opaque-unit")).toBe(true);
+    expect(admitsInk(index.get(1)![0]!, "other")).toBe(false);
+    const source = index.get(3)![0]!;
+    expect(admitsStoredInk(source,{unitId:"opaque-unit",box:top,sourceId:"task:3"})).toBe(true);
+    expect(admitsStoredInk(source,{unitId:"opaque-unit",box:top,sourceId:"task:old"})).toBe(false);
+    expect(admitsStoredInk(source,{unitId:"opaque-unit",box:top})).toBe(false);
+  });
+  it("does not fall back to legacy rectangles for v4 observations without identity", () => {
+    const missing = {...structured, fragments:[{pageKey:"q:02",box:top}]};
+    expect(boxesByPage([missing],options).size).toBe(0);
+    expect(boxesByPage([missing],{runId:"current",hidden:null}).size).toBe(0);
+  });
+  it.each(["extracting","structuring","interrupted"] as const)("keeps %s observations review-only without exposing previous answers or ink", state => {
+    const structure: StructureSummary = {...ready,state,reviewRegions:[
+      {slot:"question",pageKey:"q:02",box:bottom,fragmentId:"task:2",reason:"pending",candidateUnitIds:["opaque-unit"]},
+      {slot:"scheme",pageKey:"s:01",box:top,fragmentId:"rubric:1",reason:"pending",candidateUnitIds:["opaque-unit"]},
+    ]};
+    const index = boxesByPage([structured],{...options,structure},{rows:[{...row(2,2),unitId:"opaque-unit"}],labels:APP_STRINGS.en["overlay.mark"]});
+    expect([...index.keys()]).toEqual([2]);
+    expect(index.get(2)?.[0]).toMatchObject({unitId:"",mark:null,reviewRegion:{fragmentId:"task:2"}});
+    expect(admitsInk(index.get(2)![0]!, "opaque-unit")).toBe(false);
+  });
+  it("excludes a retained conflicted answer address but preserves independent verified units", () => {
+    const conflict = {...structured,structureReview:"identity_conflict"};
+    const other = {...structured,unitId:"independent",fragments:[{pageKey:"q:06",box:top,fragmentId:"independent:6"}],stimulusSources:[]};
+    const structure: StructureSummary = {...ready,state:"review",reviewRegions:[{slot:"question",pageKey:"q:02",box:bottom,fragmentId:"task:2",reason:"identity_conflict",candidateUnitIds:["opaque-unit"]}]};
+    const index = boxesByPage([conflict,other],{...options,structure});
+    expect([...index.keys()]).toEqual([6,2]);
+    expect(index.get(6)?.[0]).toMatchObject({unitId:"independent",id:"independent:6"});
+    expect(index.get(2)?.[0]).toMatchObject({unitId:"",mark:null});
+    expect(admitsInk(index.get(2)![0]!, "opaque-unit")).toBe(false);
   });
 });
 

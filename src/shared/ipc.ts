@@ -230,6 +230,7 @@ export interface IpcContract {
       readonly staleReasons: readonly string[];
       readonly promptChanged: boolean;
       readonly schemaContextChanged?: boolean;
+      readonly structure?: import("./analysis.js").StructureSummary;
     };
   };
   /**
@@ -268,6 +269,10 @@ export interface IpcContract {
   };
   /** Repair all failed pages in the expected current run under one main-owned claim. */
   "analysis:retryFailed": {
+    request: { subjectId: string; sessionId: string; runId: string };
+    response: { readonly runId: string; readonly status: AnalysisStatus };
+  };
+  "analysis:retryStructure": {
     request: { subjectId: string; sessionId: string; runId: string };
     response: { readonly runId: string; readonly status: AnalysisStatus };
   };
@@ -427,6 +432,7 @@ export interface IpcContract {
       readonly remainingPages: RemainingPages;
       readonly eta: AnalysisEta | null;
       readonly slowPages: SlowPageKeys;
+      readonly structureState?: import("./analysis.js").StructureState;
       /** The pair verdict, so a UI can show it without a second round trip. */
       readonly pairing: PairingStatus;
       readonly pairingReasons: readonly PairingReason[];
@@ -499,6 +505,7 @@ export const INVOKABLE_CHANNELS = [
   "analysis:stop",
   "analysis:retryPage",
   "analysis:retryFailed",
+  "analysis:retryStructure",
   "analysis:page",
   "analysis:unit",
   "analysis:units",

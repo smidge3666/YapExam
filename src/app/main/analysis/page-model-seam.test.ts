@@ -140,6 +140,26 @@ const image = {
 };
 
 describe("the real pi-ai call seam against 127.0.0.1", () => {
+  it.each(["question","scheme"] as const)("v4 %s sends only physical target data even with legacy hints supplied", async slot => {
+    const endpoint = await startFakeEndpoint(() => ({status:200,text:'{"version":4,"fragments":[],"figures":[]}'}));
+    targets.push(endpoint);
+    const caller = createPageModelCaller(async () => "sk-synthetic-dummy-key");
+    const result = await caller.call(targetFor(endpoint.baseUrl), {
+      extractionVersion:4,promptText:"physical-only prompt",image,slot,pageNumber:2,
+      schemaBody:"LEGACY_SCHEMA",previousClosedUnitId:"1(a)",previousOpenUnitId:"1(b)",previousPageFailed:true,
+      previousSectionHeading:"LEGACY_SECTION",previousSectionInstruction:"LEGACY_INSTRUCTION",
+      failedPageRepair:{neighbors:[{pageNumber:1,image}]},
+      validationFeedback:{checkName:"observation.box",fieldPath:"fragments[0].box"},
+      signal:AbortSignal.timeout(5000),timeoutMs:60000,slowWarnMs:40000,
+    });
+    expect(result.stopReason).toBe("stop");
+    const messages=endpoint.requests[0]!.body.messages as {role:string;content:string|{type:string;text?:string}[]}[];
+    const parts=messages.find(m=>m.role==="user")!.content as {type:string;text?:string}[];
+    expect(parts.map(p=>p.type)).toEqual(["text","image_url"]);
+    expect(JSON.parse(parts[0]!.text!)).toEqual({version:4,slot,pageNumber:2,
+      validationFeedback:{checkName:"observation.box",fieldPath:"fragments[0].box"}});
+    expect(JSON.stringify(messages)).not.toContain("LEGACY_");
+  });
   it.each(["question","scheme","retry","manual"] as const)("sends escaped schema reference on %s in data content", async mode => {
     const endpoint = await startFakeEndpoint(() => ({status:200,text:goodReply}));
     targets.push(endpoint);

@@ -6,6 +6,12 @@ import { currentAppLanguage } from "../i18n.js";
 type Piece = QuestionRead["pieces"][number];
 const EMPTY: SchemeRegion[] = [];
 
+/** Printed labels are display evidence, never storage addresses. Main applies the
+ * run-version-specific identity validation when committing the correction. */
+export function validPrintedLabel(value: string): boolean {
+  return !!value.trim() && value.length <= 512 && new TextEncoder().encode(value).length <= 512 && !/[\p{Cc}\p{Cs}]/u.test(value);
+}
+
 /** The same continuous PDF selection as scheme repair, with one optional stimulus band. */
 export function useQuestionRepair({ runId, subjectId, sessionId, sourceHash, blocked, onChanged }: {
   runId: string | null; subjectId: string; sessionId: string; sourceHash?: string; blocked: boolean;
@@ -65,7 +71,7 @@ export function useQuestionRepair({ runId, subjectId, sessionId, sourceHash, blo
     finally { if (id === epoch.current) setBusy(null); }
   };
   const edit = (change: Partial<QuestionContent>) => setPreview(old => old && ({ ...old, content: { ...old.content, ...change } }));
-  const valid = !!preview && !!preview.content.printedUnitId.trim() && !!preview.content.questionText.trim() &&
+  const valid = !!preview && validPrintedLabel(preview.content.printedUnitId) && !!preview.content.questionText.trim() &&
     (preview.content.questionMarks === null || Number.isSafeInteger(preview.content.questionMarks) && preview.content.questionMarks >= 0 && preview.content.questionMarks <= 1000);
   const save = async () => {
     if (!target || !preview || !valid || blocked || busy || !onChanged) return;
@@ -108,7 +114,8 @@ export function useQuestionRepair({ runId, subjectId, sessionId, sourceHash, blo
       {!!stimulusPieces.length && <PiecePreviews pieces={stimulusPieces} label={page => `${ms ? "Rangsangan" : "Stimulus"} · ${page}`} />}
       {preview && <fieldset className="scheme-edit-preview" disabled={blocked || !!busy}>
         <legend>{ms ? "Pratonton" : "Question preview"}</legend>
-        <label>{ms ? "Nombor soalan" : "Question ID"}<input value={preview.content.printedUnitId} onChange={e => edit({ printedUnitId: e.target.value })} /></label>
+        <label>{ms ? "Label soalan tercetak" : "Printed question label"}<input maxLength={512} value={preview.content.printedUnitId} onChange={e => edit({ printedUnitId: e.target.value })} /></label>
+        {!validPrintedLabel(preview.content.printedUnitId) && <p role="status">{ms ? "Masukkan satu label soalan tercetak yang sah." : "Enter one valid printed question label."}</p>}
         <label>{ms ? "Teks soalan" : "Question Markdown"}<textarea rows={5} value={preview.content.questionText} onChange={e => edit({ questionText: e.target.value })} /></label>
         <label>{ms ? "Markah tercetak" : "Printed marks"}<input type="number" min="0" max="1000" step="1" value={preview.content.questionMarks ?? ""} onChange={e => edit({ questionMarks: e.target.value === "" ? null : Number(e.target.value) })} /></label>
         <button type="button" className="primary-button" disabled={!valid} onClick={() => void save()}>{target.unitId ? (ms ? "Gunakan pembetulan" : "Apply correction") : (ms ? "Tambah soalan" : "Add question")}</button>

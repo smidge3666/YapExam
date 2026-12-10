@@ -42,10 +42,10 @@ import { presentStatus } from "./session-status.js";
 import { overlayHiddenReason } from "../pdf/overlay-evidence.js";
 import type { ViewerOverlayInput } from "./PdfViewer.js";
 import { SessionAnalysisPanel } from "./SessionAnalysisPanel.js";
-import { useSessionAnalysis } from "./use-session-analysis.js";
+import { useSessionAnalysis, structureAllowsUnits } from "./use-session-analysis.js";
 import { pdfSlotReaders } from "../pdf/slot-readers.js";
 import { invalidatePdfRenderCache } from "../pdf/render-cache.js";
-import { AnswerActionsContext, AnswerPanel, GradingControls, useGrading, currentToastAction, type AnswerActions, type PanelHandle, type SavedAnswerView } from "./AnswerPanel.js";
+import { AnswerActionsContext, AnswerPanel, ReadOnlyAnswerPanel, GradingControls, useGrading, currentToastAction, type AnswerActions, type PanelHandle, type SavedAnswerView } from "./AnswerPanel.js";
 import { AgentLogPanel } from "./AgentLogPanel.js";
 import { stopSessionCapture } from "../voice/capture.js";
 import { AnswerPreferenceControls, AnswerPreferencesContext, useAnswerPreferences } from "./AnswerPreferences.js";
@@ -1555,6 +1555,10 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
 
   const status = analysis.state?.stale ? "stale" : analysis.state?.status ?? null;
   const runId = analysis.state?.runId ?? null;
+  const structure = analysis.state?.structure;
+  const structureBlocked = !!analysis.structureAction || !structureAllowsUnits(analysis.state, analysis.progress);
+  const pushedStage = analysis.progress?.structureState;
+  const pendingStage = pushedStage === "structuring" || pushedStage === "extracting" ? pushedStage : analysis.structureAction;
   const handwriting = useHandwriting(JSON.stringify([session.subjectId, session.id, session.questionPdf?.sha256, runId]));
   const [inkDeparture, setInkDeparture] = useState<{ after: () => void } | null>(null);
   const guardInk = (after: () => void) => {
@@ -1574,11 +1578,11 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
     status,
     hasRun: runId !== null,
   });
-  const selected = hidden === null && selection?.runId === runId
+  const selected = !structureBlocked && hidden === null && selection?.runId === runId
     ? analysis.units.find(unit => unit.runId === runId && unit.unitId === selection.unitId) : undefined;
   const selectedUnit = selected?.unitId ?? null;
   const hasFormatter = !!(subject.settings.roleOverrides?.formatter?.model ?? roleRouting.formatter?.model);
-  const visionBlocksNormalize = [status, analysis.progress?.status].some(value =>
+  const visionBlocksNormalize = structureBlocked || [status, analysis.progress?.status].some(value =>
     value === "running" || value === "stopping" || value === "stopped");
   const hasQuestion = !!session.questionPdf;
   const answerAddress = useMemo(() => hasQuestion && !leaving && !removingSlot && runId && selectedUnit ?
@@ -1605,7 +1609,7 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
       ? { runId: index.runId, revisions: new Map(index.revisions).set(address.unitId, saved.revision) } : index);
   }, []);
   const selectedSavedAnswer = savedAnswer?.address === answerAddress ? savedAnswer : null;
-  const visionActive = [status, analysis.progress?.status].some(value => value === "running" || value === "stopping");
+  const visionActive = !!analysis.structureAction || [status, analysis.progress?.status].some(value => value === "running" || value === "stopping");
   const practiceT = PRACTICE_STRINGS[currentAppLanguage()];
   const [practiceLookup, setPracticeLookup] = useState<{address: AnswerAddress; card: PracticeCard | null} | null>(null);
   const [practiceBusy, setPracticeBusy] = useState(false);
@@ -1618,7 +1622,7 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
   const [practiceMenu, setPracticeMenu] = useState<{ card: PracticeCard; address: AnswerAddress } | null>(null);
   useEffect(() => {
     let alive = true;
-    if (!answerAddress || visionActive) return;
+    if (!answerAddress || visionActive || selected?.structureReview) return;
     void window.harness["practice:lookup"](answerAddress).then(result => {
       if (!alive) return;
       if (result.ok) setPracticeLookup({ address: answerAddress, card: result.value });
@@ -1628,10 +1632,10 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
   }, [answerAddress, visionActive, selected, practiceT]);
   const practiceLoaded = !!answerAddress && practiceLookup?.address === answerAddress;
   const existingPractice = practiceLoaded ? practiceLookup.card : null;
-  const practiceReady = !!answerAddress && !!selected?.questionText.trim() && !!selected.fragments.length && !selected.driftFlags.includes("family_uncertain") && !selected.childCollisions?.length && !visionActive &&
+  const practiceReady = !!answerAddress && !!selected?.questionText.trim() && !selected.structureReview && !!selected.fragments.length && !selected.driftFlags.includes("family_uncertain") && !selected.childCollisions?.length && !visionActive &&
     ["complete", "complete_with_failures", "stopped"].includes(status ?? "") && !leaving && practiceLoaded;
   const savePractice = async (address: AnswerAddress, options: { expected?: {id:string;revision:number}; regions?: PracticeRegion[]; distinct?: boolean } = {}) => {
-    if (practiceLock.current || currentAnswerAddress.current !== address) return;
+    if (practiceLock.current || currentAnswerAddress.current !== address || !practiceReady || structureBlocked || selected?.structureReview) return;
     practiceLock.current = true; setPracticeBusy(true); setPracticeError(null); setPracticeMenu(null);
     try {
       const result = await window.harness["practice:save"]({ ...address, ...options });
@@ -1656,11 +1660,11 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
   };
   useEffect(() => {
     setPracticeMenu(null); setPracticePreview(null); setPracticeRemove(null); setContextReview(null); setContextPreview(false); setPracticeError(null);
-  }, [answerAddress]);
-  const gradingAddress = useMemo(() => hasQuestion && !leaving && !removingSlot && runId && !visionActive &&
+  }, [answerAddress, selected?.structureReview]);
+  const gradingAddress = useMemo(() => hasQuestion && !leaving && !removingSlot && runId && !visionActive && !structureBlocked &&
     (status === "complete" || status === "complete_with_failures" || status === "stopped") ?
     { subjectId: session.subjectId, sessionId: session.id, runId } : null,
-    [session.subjectId, session.id, hasQuestion, leaving, removingSlot, runId, visionActive, status]);
+    [session.subjectId, session.id, hasQuestion, leaving, removingSlot, runId, visionActive, status, structureBlocked]);
   const grading = useGrading(gradingAddress);
   const [answerBusy, setAnswerBusy] = useState(false);
   const [removeTarget, setRemoveTarget] = useState<{ runId: string; unitId: string } | null>(null);
@@ -1750,13 +1754,14 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
   const overlay: ViewerOverlayInput | undefined = useMemo(() => {
     if (!runId || hidden !== null || leaving || removingSlot) return undefined;
     return {
-      units: visionBlocksNormalize ? analysis.units.map(unit => ({ ...unit, questionMarks: null, marks: undefined, rubric: undefined, driftFlags: [] })) : analysis.units,
+      units: structureBlocked ? [] : visionBlocksNormalize ? analysis.units.map(unit => ({ ...unit, questionMarks: null, marks: undefined, rubric: undefined, driftFlags: [] })) : analysis.units,
+      structure: pendingStage ? { state: pendingStage, code: null, canRetry: false, reviewRegions: [] } : structure,
       gradeRows: gradingAddress ? grading.state?.rows : undefined,
       savedAnswer: selectedSavedAnswer,
       runId,
       status,
       selectedUnitId: selectedUnit,
-      practiceBookmark: selectedUnit ? {
+      practiceBookmark: selectedUnit && !selected?.structureReview ? {
         unitId: selectedUnit, saved: !!existingPractice, disabled: !practiceReady || practiceBusy,
         label: !practiceReady ? practiceT.notReady : existingPractice ? practiceT.saved : practiceT.bookmark,
         onClick: togglePractice,
@@ -1771,8 +1776,8 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
         else select();
       },
       onDrawSelect: unitId => {
+        if (structureBlocked || !analysis.units.some(unit => unit.runId === runId && unit.unitId === unitId && !unit.structureReview)) return false;
         if (unitId === selectedUnit) return true;
-        if (!analysis.units.some(unit => unit.runId === runId && unit.unitId === unitId)) return false;
         let switched = false;
         flushSync(() => {
           const select = () => { switched = true; setSelection({ runId, unitId }); };
@@ -1782,7 +1787,7 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
         return switched;
       },
     };
-  }, [hidden, analysis.units, gradingAddress, grading.state?.rows, selectedSavedAnswer, runId, status, selectedUnit, leaving, removingSlot, visionBlocksNormalize, canRemoveQuestion, existingPractice, practiceReady, practiceBusy, practiceT, answerAddress]);
+  }, [hidden, analysis.units, pendingStage, structure, structureBlocked, gradingAddress, grading.state?.rows, selectedSavedAnswer, runId, status, selected, selectedUnit, leaving, removingSlot, visionBlocksNormalize, canRemoveQuestion, existingPractice, practiceReady, practiceBusy, practiceT, answerAddress]);
 
   return <div className="question-paper-page">
     <header className="page-bar">
@@ -1825,7 +1830,7 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
           backgroundPaused={visionActive || grading.running || answerBusy || leaving || !!removingSlot}
           onError={reportPdfError}
           overlay={overlay}
-          handwriting={handwriting}
+          handwriting={structureBlocked ? undefined : handwriting}
           practiceSelection={contextReview ? {
             enabled: !practiceBusy && !contextPreview && !practicePreview,
             regions: contextReview.regions.map(region => ({ pageNumber: Number(region.pageKey.slice(2)), box: region.box })),
@@ -1834,8 +1839,15 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
           } : undefined}
           onPageCount={recordPageCount}
           navigation={pageNavigation}
-          onRepairChanged={async () => { grading.refresh(); await analysis.refreshUnits(); await analysis.refresh(); }}
-          repairBlocked={!gradingAddress || status === "stopped" || grading.running || answerBusy || practiceBusy}
+          onRepairChanged={async () => {
+            const previousIds = new Set(analysis.units.map(unit => unit.unitId));
+            grading.refresh();
+            await analysis.refresh();
+            const next = await analysis.refreshUnits();
+            const added = next?.filter(unit => unit.runId === runId && unit.manualQuestion && !previousIds.has(unit.unitId));
+            if (runId && added?.length === 1 && analysis.isActive()) setSelection({ runId, unitId: added[0]!.unitId });
+          }}
+          repairBlocked={!runId || leaving || !!removingSlot || visionActive || status === "stale" || (!gradingAddress && structure?.state !== "interrupted") || (!structure && status === "stopped") || grading.running || answerBusy || practiceBusy}
           controls={<aside id="paper-controls" className="session-side-panel paper-overlay controls-pane" data-open={!sidePanelHidden} inert={sidePanelHidden} aria-hidden={sidePanelHidden}>
             <div className="session-side-tabs" role="tablist" aria-label={t["session.tabs.label"]}>
               {(["analysis", "grading"] as const).map(tab => <button key={tab} type="button" role="tab" id={`session-tab-${tab}`}
@@ -1860,6 +1872,12 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
               onRemoveSlot={async slot => guardInk(() => void mutateSlot(slot))}
               onSetSlot={async (slot, selectionId) => guardInk(() => void mutateSlot(slot, selectionId))}
               beforeInvalidate={guardInk}
+              onSelectReviewUnit={unitId => {
+                if (!overlay || structureBlocked) return;
+                overlay.onSelect?.(unitId);
+                const page = analysis.units.find(unit => unit.unitId === unitId)?.fragments.find(fragment => /^q:\d+$/.test(fragment.pageKey));
+                if (page) navigatePage("question", Number(page.pageKey.slice(2)));
+              }}
               onError={setActionError}
               onSessionChanged={async () => { setActionError(null); await onSessionChanged(); }}
             />
@@ -1877,7 +1895,7 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
             <AnalysisPageMap session={session} analysis={analysis} pageCounts={pageCounts} onNavigate={navigatePage} />
             {!leaving && analysis.state !== null && <AgentLogPanel subjectId={session.subjectId} sessionId={session.id} language={currentAppLanguage()} />}
             </aside>}
-          composer={answerAddress && selected ? <AnswerPanel ref={answerPanel} key={JSON.stringify(answerAddress)}
+          composer={answerAddress && selected ? selected.structureReview ? <ReadOnlyAnswerPanel key={JSON.stringify(answerAddress)} address={answerAddress} unit={selected} close={closeAnswer} onSavedChange={onSavedChange} /> : <AnswerPanel ref={answerPanel} key={JSON.stringify(answerAddress)}
             address={answerAddress} unit={selected} hasFormatter={hasFormatter} visionBlocksNormalize={visionBlocksNormalize}
             policyKey={JSON.stringify([subject.settings.schemaId, activeSchema?.digest ?? null])} policyLanguage={activeSchema?.language ?? null} close={closeAnswer} grading={grading} handwriting={handwriting} onBusyChange={setAnswerBusy} onSavedChange={onSavedChange}
             initialAnswerRevision={answerIndex?.runId === runId ? answerIndex.revisions.get(answerAddress.unitId) ?? 0 : undefined} />
@@ -1918,7 +1936,7 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
     </div></div>}
     {removeTarget && <div className="modal-backdrop" onClick={event => { if (event.target === event.currentTarget) setRemoveTarget(null); }}>
       <div className="modal small-modal" role="alertdialog" aria-modal="true" aria-labelledby="remove-question-title" aria-describedby="remove-question-description" onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); setRemoveTarget(null); } }}>
-        <div className="modal-header"><h2 id="remove-question-title">{currentAppLanguage() === "ms" ? `Buang soalan ${removeTarget.unitId}?` : `Remove question ${removeTarget.unitId}?`}</h2></div>
+        <div className="modal-header"><h2 id="remove-question-title">{currentAppLanguage() === "ms" ? "Buang soalan" : "Remove question"} {analysis.units.find(unit => unit.unitId === removeTarget.unitId)?.printedUnitId ?? removeTarget.unitId}?</h2></div>
         <p id="remove-question-description">{currentAppLanguage() === "ms" ? "Semua kotak soalan ini akan dibuang daripada analisis dan pemarkahan semasa. PDF asal tidak berubah." : "All boxes for this question will be removed from the current analysis and grading. The original PDF will not change."}</p>
         <div className="modal-actions">
           <button type="button" className="secondary-button" autoFocus onClick={() => setRemoveTarget(null)}>{currentAppLanguage() === "ms" ? "Batal" : "Cancel"}</button>

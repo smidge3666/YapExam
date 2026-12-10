@@ -102,6 +102,7 @@ export interface DiscoveredModel {
   readonly displayName?: string;
   readonly ownedBy: string | null;
   readonly contextLength: number | null;
+  readonly maxOutputTokens?: number | null;
   readonly inputModalities: readonly string[];
   /** Static Pi metadata, only on an exact account-catalog match. */
   readonly thinkingLevels?: readonly ThinkingLevel[];

@@ -16,6 +16,7 @@ import type { HandwritingController } from "./handwriting.js";
 import { AnswerPreferencesContext } from "./AnswerPreferences.js";
 import { drawingAction, drawingShortcutBlocked } from "./drawing-shortcuts.js";
 import { MIN_PEN_SIZE, MAX_PEN_SIZE } from "./pen-preferences.js";
+import { structureAllowsUnits } from "../pdf/overlay-evidence.js";
 
 /** Persisted scheme-panel width; user preference, not session data. */
 const SCHEME_WIDTH_KEY = STORAGE_KEYS.schemePaneWidth;
@@ -80,13 +81,19 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
   }, [schemeOpen, hasScheme, schemeRetained, repairTarget, animationSpeed]);
   const repairUnit = hasScheme && repairTarget?.runId === overlay?.runId
     ? overlay?.units.find(unit => unit.unitId === repairTarget?.unitId && unit.runId === repairTarget?.runId) : undefined;
-  const questionRepairAllowed = !!overlay?.runId && (overlay.status === "complete" || overlay.status === "complete_with_failures") && !repairBlocked && !practiceSelection && !!onRepairChanged;
+  const questionRepairAllowed = !!overlay?.runId && (overlay.status === "complete" || overlay.status === "complete_with_failures" || !!overlay.structure && overlay.structure.state === "interrupted" && overlay.status === "stopped") && (!overlay.structure || structureAllowsUnits(overlay.structure) || overlay.structure.state === "interrupted") && !repairBlocked && !practiceSelection && !!onRepairChanged;
   const questionRepair = useQuestionRepair({ runId: overlay?.runId ?? null, subjectId, sessionId: session.id, sourceHash: session.questionPdf?.sha256, blocked: !questionRepairAllowed, onChanged: onRepairChanged });
   const questionOverlay: ViewerOverlayInput | undefined = overlay && {
     ...overlay,
+    onReviewRepair: questionRepairAllowed ? fragmentId => {
+      const region = overlay.structure?.reviewRegions.find(item => item.fragmentId === fragmentId && item.slot === "question");
+      if (!region) return;
+      const candidate = region.candidateUnitIds.length === 1 && overlay.units.some(unit => unit.runId === overlay.runId && unit.unitId === region.candidateUnitIds[0]) ? region.candidateUnitIds[0]! : null;
+      setRepairTarget(null); onPanelChange(null); questionRepair.start(candidate);
+    } : undefined,
     onQuestionRepair: questionRepairAllowed ? unitId => { setRepairTarget(null); onPanelChange(null); questionRepair.start(unitId); } : undefined,
     onQuestionRestore: questionRepairAllowed ? unitId => void questionRepair.restore(unitId) : undefined,
-    onSchemeRepair: hasScheme && onRepairChanged ? unitId => {
+    onSchemeRepair: hasScheme && onRepairChanged && (questionRepairAllowed || !overlay.structure) ? unitId => {
       if (!overlay.runId || !overlay.units.some(unit => unit.unitId === unitId && unit.runId === overlay.runId)) return;
       questionRepair.cancel();
       repairWasClosed.current = false;
@@ -136,7 +143,7 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
   };
 
   const selected = questionOverlay?.units.find(u => u.runId === questionOverlay.runId && u.unitId === questionOverlay.selectedUnitId);
-  const writingUnit = selected?.fragments.some(fragment => /^q:\d+$/.test(fragment.pageKey)) && questionOverlay?.status !== "stale" ? selected.unitId : null;
+  const writingUnit = selected && !selected.structureReview && structureAllowsUnits(questionOverlay?.structure) && selected.fragments.some(fragment => /^q:\d+$/.test(fragment.pageKey)) && questionOverlay?.status !== "stale" ? selected.unitId : null;
   const { drawingShortcuts, penPreferences, updatePen } = useContext(AnswerPreferencesContext);
   useLayoutEffect(() => { handwriting?.setPenPreferences(penPreferences); }, [handwriting, penPreferences]);
   const writingEnabled = !!handwriting?.enabled && hasQuestion && !practiceSelection && !questionRepair.active;
@@ -156,9 +163,13 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
     return () => window.removeEventListener("keydown", keydown);
   }, [writingEnabled, writingUnit, handwriting, drawingShortcuts]);
   const ms = currentAppLanguage() === "ms";
-  const stimulusPages = [...new Set([...(selected?.stimulusSources?.map(s => Number(s.pageKey.slice(2))) ?? []), ...(selected?.manualQuestion?.stimulusRegions.map(r => r.pageNumber) ?? [])])];
-  const actions = <> {questionRepairAllowed && !questionRepair.active && <button type="button" className="secondary-button" onClick={() => { setRepairTarget(null); onPanelChange(null); questionRepair.start(null); }}>{ms ? "Pilih soalan" : "Select question"}</button>}{stimulusPages.map(n => <button type="button" key={n} className="secondary-button"
-    onClick={() => questionRef.current?.scrollToPage(n)}>{currentAppLanguage() === "ms" ? "Rangsangan" : "Stimulus"} · {n}</button>)}</>;
+  const stimulusPages = [...new Set([...(selected?.stimulusSources?.filter(s => /^q:\d+$/.test(s.pageKey)).map(s => Number(s.pageKey.slice(2))) ?? []), ...(selected?.manualQuestion?.stimulusRegions.map(r => r.pageNumber) ?? [])])];
+  const figurePages = [...new Set(selected?.figureSources?.filter(s => s.slot === "question").map(s => s.pageNumber) ?? [])];
+  const actions = <> {questionRepairAllowed && !questionRepair.active && <button type="button" className="secondary-button" onClick={() => { setRepairTarget(null); onPanelChange(null); questionRepair.start(null); }}>{ms ? "Pilih soalan" : "Select question"}</button>}{selected?.structureReview && !questionRepair.active && <ReviewUnitActions
+    unit={selected} blocked={!questionRepairAllowed} language={ms ? "ms" : "en"}
+    onFix={hasQuestion ? questionOverlay?.onQuestionRepair : undefined} onRestore={questionOverlay?.onQuestionRestore}
+    onScheme={questionOverlay?.onSchemeRepair} onRemove={questionOverlay?.onRemoveQuestion} />}{stimulusPages.map(n => <button type="button" key={n} className="secondary-button"
+    onClick={() => questionRef.current?.scrollToPage(n)}>{currentAppLanguage() === "ms" ? "Rangsangan" : "Stimulus"} · {n}</button>)}{figurePages.map(n => <button type="button" key={`figure:${n}`} className="secondary-button" onClick={() => questionRef.current?.scrollToPage(n)}>{ms ? "Rajah" : "Figure"} · {n}</button>)}</>;
   const address = { subjectId, sessionId: session.id };
   // The question viewer is mounted whenever the session claims a question PDF — including one that
   // is missing or corrupt on disk. That is deliberate: the viewer is what detects and reports the
@@ -183,7 +194,7 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
         <label className="pdf-pen-color" title={ms ? "Warna pen" : "Pen color"}>
           <input type="color" value={penPreferences.color} aria-label={ms ? "Warna pen" : "Pen color"} onChange={event => updatePen({ color: event.target.value })} />
         </label>
-        <span>{writingUnit ? `${ms ? "Menulis untuk" : "Writing for"}: ${writingUnit}` : ms ? "Pilih soalan" : "Select a question"}</span>
+        <span>{writingUnit ? `${ms ? "Menulis untuk" : "Writing for"}: ${selected?.printedUnitId ?? writingUnit}` : ms ? "Pilih soalan" : "Select a question"}</span>
       </div>}
       {composer && <div className="pdf-composer-island" ref={composerRef} hidden={questionRepair.active}>{composer}</div>}
     </div>
@@ -199,6 +210,23 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
   </div>;
 }
 
+
+/** Selected review units have repair actions without an answerable PDF hit area. */
+export function ReviewUnitActions({unit, blocked, language, onFix, onRestore, onScheme, onRemove}: {
+  unit: GradableUnit; blocked: boolean; language: "en" | "ms";
+  onFix?: (id: string) => void; onRestore?: (id: string) => void;
+  onScheme?: (id: string) => void; onRemove?: (id: string) => void;
+}) {
+  if (!unit.structureReview) return null;
+  const ms = language === "ms";
+  return <span role="group" aria-label={ms ? "Tindakan semakan" : "Review actions"} className="pdf-review-actions">
+    <span>{unit.printedUnitId ?? unit.unitId} · {ms ? "Perlu semakan" : "Needs review"}</span>
+    {onFix && <button type="button" className="secondary-button" disabled={blocked} onClick={() => onFix(unit.unitId)}>{ms ? "Betulkan soalan" : "Fix question"}</button>}
+    {unit.manualQuestion && onRestore && <button type="button" className="secondary-button" disabled={blocked} onClick={() => onRestore(unit.unitId)}>{unit.manualQuestion.originalUnitId ? (ms ? "Pulihkan soalan automatik" : "Restore automatic question") : (ms ? "Buang soalan manual" : "Remove manual question")}</button>}
+    {onScheme && <button type="button" className="secondary-button" disabled={blocked} onClick={() => onScheme(unit.unitId)}>{ms ? "Edit skema pemarkahan" : "Edit marking scheme"}</button>}
+    {!unit.manualQuestion && onRemove && <button type="button" className="secondary-button" disabled={blocked} onClick={() => onRemove(unit.unitId)}>{ms ? "Buang soalan" : "Remove question"}</button>}
+  </span>;
+}
 
 function SchemeRepairViewer({ subjectId, session, unit, onError, onChanged, onClose, blocked, onPageCount }: {
   subjectId: string; session: SessionSummary; unit: GradableUnit;

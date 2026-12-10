@@ -2,7 +2,7 @@ import { getSupportedThinkingLevels, type Model, type Api } from "@earendil-work
 import type { DiscoveredModel, PiCatalogModel, ThinkingLevel, ThinkingLevelMap, ThinkingSetting } from "@shared/types.js";
 import { PlanTransportFault, validatePlanOptions, type PlanOptions } from "./chatgpt-plan-transport.js";
 
-type PlanMetadata = { row: PiCatalogModel; map: ThinkingLevelMap };
+type PlanMetadata = { row: PiCatalogModel; map: ThinkingLevelMap; maxOutputTokens: number };
 type Catalog = { rows: readonly PiCatalogModel[]; openai: ReadonlyMap<string, PlanMetadata> };
 let loading: Promise<Catalog> | undefined;
 let loaded: Catalog | undefined;
@@ -30,7 +30,7 @@ export async function loadPiCatalog(): Promise<readonly PiCatalogModel[]> {
           const mapped = map[level];
           return mapped !== null && (level === "off" && mapped === undefined || validEffort(mapped ?? level));
         });
-        openai.set(row.id, { row: { ...row, thinkingLevels }, map });
+        openai.set(row.id, { row: { ...row, thinkingLevels }, map, maxOutputTokens: model.maxTokens });
       }
     }
     return loaded = { rows, openai };
@@ -43,7 +43,7 @@ export function enrichPlanCatalog(models: readonly DiscoveredModel[]): readonly 
   return models.map(model => {
     const match = loaded?.openai.get(model.id);
     return match ? { ...model, inputModalities: match.row.inputModalities, contextLength: match.row.contextLength,
-      thinkingLevels: match.row.thinkingLevels, metadataSource: "pi" } : model;
+      thinkingLevels: match.row.thinkingLevels, metadataSource: "pi", maxOutputTokens: match.maxOutputTokens } : model;
   });
 }
 

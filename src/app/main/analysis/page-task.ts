@@ -3,7 +3,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 import type { Tx } from "@earendil-works/pi-durable";
 import { loadDefinitionHelpers } from "../durable.js";
-import type { ValidationDiagnostic, PageApproach, PageFlag, PageStatus, PaperSlot, UsageRecord } from "@shared/analysis.js";
+import type { ExtractionVersion, ValidationDiagnostic, PageApproach, PageFlag, PageStatus, PaperSlot, UsageRecord } from "@shared/analysis.js";
 import { AnalysisManifestDoc, PageAnalysisDoc, PageAttemptDocFamily, PageAttemptCursorDoc, type PageDoc } from "./analysis-docs.js";
 import { pageTaskDeps, pageTaskDepartureSignal } from "./analysis-host.js";
 import type { AnalysisConfig } from "./analysis-config.js";
@@ -16,12 +16,14 @@ import {
 } from "./page-errors.js";
 import { boundedValidationFeedback, canonicalClosedUnitId, type PageCallInput, type PageCallResult, type PageModelCaller, type PageModelTarget } from "./page-model-caller.js";
 import { PlanTransportFault } from "../chatgpt-plan-transport.js";
-import { parseVisionPage, type PageNeighbours } from "./page-validation.js";
+import { bindPageObservation, parsePageObservation, parseVisionPage, type PageNeighbours } from "./page-validation.js";
 import type { RolePrompt } from "./role-prompt.js";
-import { attemptDocKey, pageDocKey, pageKeyFor, parsePageKey } from "./run-manifest.js";
+import { attemptDocKey, extractionVersionOf, pageDocKey, pageKeyFor, parsePageKey } from "./run-manifest.js";
 
 export interface PageTaskInput {
   runId: string;
+  /** A v4 task must bind to a matching v4 manifest; old task inputs remain v3. */
+  extractionVersion?: ExtractionVersion;
   pageKey: string;
   slot: PaperSlot;
   pageNumber: number;
@@ -81,7 +83,7 @@ export interface PageTaskDeps {
     | "backoffMaxMs"
     | "lowConfidenceThreshold"
   >;
-  loadPrompt(): Promise<RolePrompt>;
+  loadPrompt(version?: ExtractionVersion): Promise<RolePrompt>;
   resolveTarget(): Promise<ResolvedVisionTarget>;
   caller: PageModelCaller;
   /** Run-owned latch; not persisted and not used by ordinary Stop. */
@@ -92,8 +94,9 @@ export interface PageTaskDeps {
   now?(): number;
 }
 
-export function initialPage({ runId, pageKey, slot, pageNumber }: PageTaskInput, attempts: number): PageDoc {
-  return { ...PageAnalysisDoc.definition.initial(pageKey), runId, pageKey, slot, pageNumber, attempts };
+export function initialPage({ runId, pageKey, slot, pageNumber, extractionVersion }: PageTaskInput, attempts: number): PageDoc {
+  return { ...PageAnalysisDoc.definition.initial(pageKey), runId, pageKey, slot, pageNumber, attempts,
+    ...(extractionVersion === 4 ? { extractionVersion: 4, observation: null } : {}) };
 }
 async function writeAttempt(tx: Tx, page: PageDoc, modelCalled: boolean, state: "terminal" | "retry" | "interrupted" = "terminal") {
   const address = attemptDocKey(pageDocKey(page.runId, page.pageKey), page.attempts);
@@ -103,6 +106,7 @@ async function writeAttempt(tx: Tx, page: PageDoc, modelCalled: boolean, state: 
     slot: page.slot,
     pageNumber: page.pageNumber,
     attempt: page.attempts,
+    ...(page.extractionVersion === 4 ? { extractionVersion: 4 } : {}),
     status: state === "interrupted" ? "interrupted" : page.status,
     producer: page.producer,
     modelCalled,
@@ -120,8 +124,20 @@ async function writeAttempt(tx: Tx, page: PageDoc, modelCalled: boolean, state: 
   });
 }
 export async function writePage(tx: Tx, page: PageDoc, modelCalled = false) {
+  const target = await tx.doc(PageAnalysisDoc, pageDocKey(page.runId, page.pageKey), page.pageKey);
+  if (page.extractionVersion === 4) {
+    const manifest = await tx.doc(AnalysisManifestDoc);
+    if (manifest.runId !== page.runId || extractionVersionOf(manifest) !== 4 ||
+        !manifest.pageKeys.includes(page.pageKey) || target.status === "committed" ||
+        (target.runId && (extractionVersionOf(target) !== 4 || target.attempts >= page.attempts)) ||
+        (page.status === "committed" && !page.observation) ||
+        (page.status === "failed" && page.observation !== null))
+      throw new Error("Invalid v4 page evidence admission.");
+  } else if (target.extractionVersion === 4) {
+    throw new Error("Cannot replace v4 evidence with a legacy page.");
+  }
   await writeAttempt(tx, page, modelCalled);
-  Object.assign(await tx.doc(PageAnalysisDoc, pageDocKey(page.runId, page.pageKey), page.pageKey), page);
+  Object.assign(target, page);
 }
 
 /** Bytes, prompts and raw replies exist only on this invocation's stack. The next attempt
@@ -151,6 +167,11 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
           if (!signal.aborted || name === "analysis.task.commit") deps.logEvent({ event: name, runId, pageKey, attempt, ...fields });
         };
         const manifest = await runtime.snapshot(AnalysisManifestDoc, context);
+        const version = extractionVersionOf(task.input);
+        const physical = version === 4;
+        if ((manifest?.runId === runId && extractionVersionOf(manifest) !== version) ||
+            (physical && (manifest?.runId !== runId || !manifest.pageKeys.includes(pageKey) || pageKeyFor(slot, pageNumber) !== pageKey)))
+          throw new Error("Invalid v4 page task address.");
         const pinnedSchema = manifest?.runId === runId ? manifest.schemaSnapshot : null;
         const selected = manifest?.runId === runId ? new Set(manifest.pageKeys) : new Set<string>();
         const snapshot = async (n: number) => {
@@ -159,13 +180,18 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
           const found = await runtime.snapshot(PageAnalysisDoc, pageDocKey(runId, key), context);
           return found?.runId === runId && found.slot === slot && found.pageNumber === n ? found : undefined;
         };
-        const previous = await snapshot(pageNumber - 1);
+        const previous = physical ? undefined : await snapshot(pageNumber - 1);
         const lastPreviousUnit = previous?.units.at(-1);
         const previousClosedUnitId = previous?.status === "committed" &&
           previous.pageKey === pageKeyFor(slot, pageNumber - 1) &&
           previous.openUnitAtPageEnd === null && lastPreviousUnit && !lastPreviousUnit.provisionalFamily &&
           !lastPreviousUnit.stimulusOnly ? canonicalClosedUnitId(lastPreviousUnit.unitId) : undefined;
         const prior = priorAttempts > 0 ? await snapshot(pageNumber) : undefined;
+        if (physical) {
+          const existing = priorAttempts > 0 ? prior : await snapshot(pageNumber);
+          if (existing && (existing.status === "committed" || extractionVersionOf(existing) !== 4 || existing.attempts >= attempt))
+            throw new Error("Cannot re-extract a committed or legacy page in v4.");
+        }
         // Read only the immediately preceding durable attempt for this same page,
         // including the terminal failure when an explicit failed-page retry starts.
         const previousAttempt = attempt > 1
@@ -173,6 +199,7 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
           : undefined;
         const feedback = previousAttempt?.runId === runId && previousAttempt.pageKey === pageKey &&
           previousAttempt.slot === slot && previousAttempt.pageNumber === pageNumber &&
+          (!physical || previousAttempt.extractionVersion === 4) &&
           previousAttempt.attempt === attempt - 1 && previousAttempt.modelCalled && previousAttempt.status === "failed" &&
           (previousAttempt.errorCode === "malformed_output" || previousAttempt.errorCode === "empty_model_result")
           ? boundedValidationFeedback(previousAttempt.validation) : undefined;
@@ -249,6 +276,7 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
                 requestSettings: null,
                 usage: null,
                 latencyMs: null,
+                ...(physical ? { observation: bindPageObservation({ version: 4, fragments: [], figures: [] }, { runId, slot, pageNumber, attempt }) } : {}),
               };
               return null;
             }
@@ -263,7 +291,7 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
               },
             };
             const contextImages: NonNullable<PageCallInput["failedPageRepair"]>["neighbors"][number][] = [];
-            if (task.input.failedPageRepair) {
+            if (task.input.failedPageRepair && !physical) {
               for (const neighborNumber of [pageNumber - 1, pageNumber + 1]) {
                 if (neighborNumber < 1) continue;
                 const neighborKey = pageKeyFor(slot, neighborNumber);
@@ -286,7 +314,7 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
             }
             let prompt: RolePrompt, resolved: ResolvedVisionTarget;
             try {
-              prompt = await deps.loadPrompt();
+              prompt = await deps.loadPrompt(version);
             } catch {
               return classify("missing_role_prompt");
             }
@@ -318,22 +346,24 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
               page = { ...page, modelCalls: priorCalls + 1 };
               reply = await deps.caller.call(resolved.target, {
                 promptText: prompt.text,
-                schemaBody: pinnedSchema?.body ?? null,
+                ...(physical ? { extractionVersion: 4 as const } : { schemaBody: pinnedSchema?.body ?? null }),
                 slot,
                 pageNumber,
-                ...(slot === "question" && previous?.status === "failed" ? { previousPageFailed: true } : {}),
-                previousOpenUnitId: previous?.status === "committed" ? previous.openUnitAtPageEnd : null,
-                ...(previousClosedUnitId ? { previousClosedUnitId } : {}),
-                previousSectionHeading: previous?.status === "committed" ? previous.sectionHeading : null,
-                ...(slot === "question" && previous?.status === "committed" && previous.sectionInstruction !== undefined
-                  ? { previousSectionInstruction: previous.sectionInstruction } : {}),
+                ...(!physical ? {
+                  ...(slot === "question" && previous?.status === "failed" ? { previousPageFailed: true } : {}),
+                  previousOpenUnitId: previous?.status === "committed" ? previous.openUnitAtPageEnd : null,
+                  ...(previousClosedUnitId ? { previousClosedUnitId } : {}),
+                  previousSectionHeading: previous?.status === "committed" ? previous.sectionHeading : null,
+                  ...(slot === "question" && previous?.status === "committed" && previous.sectionInstruction !== undefined
+                    ? { previousSectionInstruction: previous.sectionInstruction } : {}),
+                } : {}),
                 image: {
                   bytes: bitmap.bytes,
                   mimeType: bitmap.mimeType,
                   pixelWidth: bitmap.pixelWidth,
                   pixelHeight: bitmap.pixelHeight,
                 },
-                ...(task.input.failedPageRepair ? { failedPageRepair: { neighbors: contextImages } } : {}),
+                ...(task.input.failedPageRepair && !physical ? { failedPageRepair: { neighbors: contextImages } } : {}),
                 ...(feedback ? { validationFeedback: feedback } : {}),
                 signal,
                 timeoutMs: config.timeoutMs,
@@ -355,6 +385,17 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
             if (reply.stopReason !== "stop" || (reply.status ?? 0) >= 400) {
               retryAfterMs = reply.status === 429 || reply.planFailure === "rate_limited" ? reply.retryAfterMs : null;
               return classifyModelFailure({ ...reply, thrown: null, aborted: runtime.signal.aborted });
+            }
+            if (physical) {
+              const parsed = parsePageObservation(reply.text, diagnostic => { validation = diagnostic; });
+              if (!parsed.ok) {
+                validationCheck = parsed.checkName;
+                return classifyValidationFailure(parsed.code);
+              }
+              const observation = bindPageObservation(parsed.value, { runId, slot, pageNumber, attempt });
+              page = { ...page, status: "committed", pageKind: slot, confidence: null,
+                observation, transcript: observation.fragments.map(f => f.markdown).join("\n") };
+              return null;
             }
             // Ordering bounds (unlike model context) survive selection gaps and failures.
             // Check the upper bound too: a retry may fill a hole between committed pages.

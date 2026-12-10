@@ -28,6 +28,36 @@ export type PageApproach = "vision" | "local_blank";
 export type PageStatus = "committed" | "failed";
 
 export type Box = [number, number, number, number];
+/** Extraction protocol, independent of the durable document storage version. */
+export type ExtractionVersion = 3 | 4;
+export type PhysicalKind = "text" | "table" | "figure" | "answer_space" | "heading" | "mark_badge" | "other";
+export type ObservedMarks = {
+  text: string;
+  amounts: number[];
+};
+/** One physical observation, identical on question and scheme pages. */
+export type Observation = {
+  printedLabel: string | null;
+  markdown: string;
+  box: Box;
+  kind: PhysicalKind;
+  marks: ObservedMarks | null;
+  requiresVisualGrading: boolean;
+  figureRefs: string[];
+};
+export type PageObservation = {
+  version: 4;
+  fragments: Observation[];
+  figures: { id: string; caption: string | null; box: Box }[];
+};
+/** Host-bound evidence. IDs are never accepted from the model as fragment IDs. */
+export type StoredPageObservation = {
+  readonly version: 4;
+  readonly pageRecordId: string;
+  readonly observationDigest: string;
+  fragments: (Observation & { readonly fragmentId: string })[];
+  figures: (PageObservation["figures"][number] & { readonly localId: string })[];
+};
 export type ValidationDiagnostic = { checkName: string; fieldPath: string; summary: string };
 export type ChildAllocation = { label: string; maxMarks: number | null };
 export type QuestionScope = {
@@ -47,10 +77,10 @@ export type MaximumResolution = {
 };
 export type ResolvedMarks = MaximumResolution & { children: ChildAllocation[]; shared: boolean };
 export type StitchedRubric = {
-  contractVersion: 3;
+  contractVersion: 3 | 4;
   unitId: string;
   schemeText: string;
-  fragments: { pageKey: string; pageNumber: number; partIndex: number }[];
+  fragments: { pageKey: string; pageNumber: number; partIndex: number; fragmentId?: string }[];
   completeness: "complete" | "incomplete";
   marks: MaximumResolution;
 };
@@ -71,7 +101,7 @@ export type SchemeVisionPage = {
   confidence: number;
 };
 /** Normalized rectangles in PDF page coordinates, ordered by physical page. */
-export type SchemeRegion = { pageNumber: number; box: Box };
+export type SchemeRegion = { pageNumber: number; box: Box; fragmentId?: string; pageKey?: string; partIndex?: number };
 export type SchemeContent = { schemeText: string; schemeMaxMarks: number | null };
 export type ManualScheme = { revision: string; regions: SchemeRegion[]; content: SchemeContent; requiresVisualGrading?: boolean; confirmMaximumConflict?: boolean };
 export type SchemeRead = import("./voice.js").AnswerAddress & { pieces: (SchemeRegion & { bytes: ArrayBuffer; pixelWidth: number; pixelHeight: number })[] };
@@ -82,7 +112,7 @@ export type QuestionContent = { printedUnitId: string; questionText: string; que
 export type QuestionRead = QuestionRepairAddress & { pieces: SchemeRead["pieces"]; stimulusPieces?: SchemeRead["pieces"] };
 export type QuestionPreview = { previewId: string; content: QuestionContent };
 export type QuestionApply = QuestionRepairAddress & { previewId: string; content: QuestionContent };
-export type QuestionRepairRecord = { runId: string; questionSha256: string; schemeSha256: string | null; revision: string; correction: ManualQuestion | null };
+export type QuestionRepairRecord = { runId: string; questionSha256: string; schemeSha256: string | null; revision: string; correction: ManualQuestion | null; structureInputDigest?: string };
 export type ManualQuestion = { revision: string; unitId: string; originalUnitId: string | null; content: QuestionContent; regions: SchemeRegion[]; stimulusRegions: SchemeRegion[]; requiresVisualGrading: boolean; contextComplete: boolean };
 export type PageUnit = {
   unitId: string;
@@ -221,6 +251,14 @@ export type AnalysisBlockCode =
 export type AnalysisStatus =
   "not_started" | "running" | "stopping" | "complete" | "complete_with_failures" | "stopped" | "stale";
 
+/** v4 finalization is a separate stage of the existing analysis lifecycle.
+ * Keep the legacy run status vocabulary for recovery and consumers. */
+export type StructureState = "extracting" | "structuring" | "ready" | "review" | "interrupted";
+export type ReviewRegion = { fragmentId: string; slot: PaperSlot; pageKey: string; box: Box;
+  reason: string; candidateUnitIds: string[] };
+export type StructureSummary = { state: StructureState; code: string | null; canRetry: boolean;
+  reviewRegions: ReviewRegion[] };
+
 /** Counters a run publishes. Small, monotone, cheap to rewrite. */
 export interface RunCounters {
   readonly runId: string;
@@ -265,6 +303,8 @@ export interface AnalysisEstimate {
   readonly scheme: SlotEstimate;
   /** One initial Vision call per selected physical page. */
   readonly modelCalls: number;
+  /** Separate whole-paper text call allowance; excludes Vision pages. */
+  readonly structureCalls?: { readonly initial: number; readonly maxRepair: number };
   /** Approximate elapsed time with overlapping slot lanes, based on the longer lane. */
   readonly timeMs: { readonly p50: number; readonly p95: number } | null;
   readonly tokens: { readonly input: number; readonly output: number } | null;

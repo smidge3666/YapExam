@@ -1,5 +1,5 @@
 import type { PageGeometry } from "../pdf/controller.js";
-import { admitsInk, type OverlayBox } from "../pdf/overlay-evidence.js";
+import { admitsInk, admitsStoredInk, type OverlayBox } from "../pdf/overlay-evidence.js";
 import { HandwritingController, inkPageSize, paintInk, type InkPoint, type InkStroke } from "./handwriting.js";
 
 type Selection = { selectedUnitId: string | null; boxes: ReadonlyMap<number, readonly OverlayBox[]> };
@@ -37,7 +37,7 @@ export function bindPaperHandwriting(host: HTMLElement, pages: readonly PageGeom
     const current = selection();
     for (const stroke of store.strokes()) {
       if (stroke.fragment.unitId !== current.selectedUnitId || !current.boxes.get(stroke.fragment.pageNumber)?.some(box =>
-        admitsInk(box, stroke.fragment.unitId) && box.box.every((v, i) => v === stroke.fragment.box[i]))) continue;
+        admitsStoredInk(box, stroke.fragment))) continue;
       const page = stroke.fragment.pageNumber;
       const list = byPage.get(page) ?? []; list.push(stroke); byPage.set(page, list);
     }
@@ -82,7 +82,7 @@ export function bindPaperHandwriting(host: HTMLElement, pages: readonly PageGeom
     const box = currentFragment(wrapper, boxId, unitId);
     const page = geometry.get(Number(wrapper.dataset.page));
     if (!box || !page) return;
-    const gesture = store.begin({ unitId, pageNumber: page.pageNumber, box: box.box, width: page.width, height: page.height }, point(event, wrapper), eraser);
+    const gesture = store.begin({ unitId, pageNumber: page.pageNumber, box: box.box, width: page.width, height: page.height, ...(box.sourceId ? {sourceId:box.sourceId} : {}) }, point(event, wrapper), eraser);
     if (!gesture) { event.preventDefault(); event.stopPropagation(); return; }
     active = { pointerId: event.pointerId, wrapper, unitId, boxId, box: box.box, gesture };
     // A real drawing gesture moves keyboard focus from the text composer to the paper.
@@ -116,7 +116,7 @@ export function bindPaperHandwriting(host: HTMLElement, pages: readonly PageGeom
     // rejected gesture (for example an eraser on a different unit) from
     // becoming a selection click. Preserve keyboard and touch activation.
     if (!store.enabled || !event.detail || (event as PointerEvent).pointerType === "touch") return;
-    if (event.target instanceof Element && event.target.closest(".pdf-overlay-box")) {
+    if (event.target instanceof Element && event.target.closest(".pdf-overlay-box:not([data-review])")) {
       event.preventDefault(); event.stopPropagation();
     }
   };

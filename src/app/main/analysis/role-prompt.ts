@@ -46,6 +46,17 @@ export function sha256(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
 }
 
+/** Keep legacy/manual bytes exactly as they were. Only the selected version's
+ * text is sent and hashed, never the other version's conflicting instructions. */
+const VISION_V4_DELIMITER = "\n<!-- yapexam:vision-contract-v4 -->\n";
+export function selectVisionPrompt(prompt: RolePrompt, version: 3 | 4): RolePrompt {
+  const parts = prompt.text.split(VISION_V4_DELIMITER);
+  const text = version === 3 ? parts[0] : parts[1];
+  if (parts.length > 2 || !text?.trim() || Buffer.byteLength(text, "utf8") > MAX_PROMPT_BYTES)
+    throw new Error("The Vision prompt does not contain the requested extraction contract.");
+  return { ...prompt, text, promptHash: sha256(text) };
+}
+
 /**
  * Load a role prompt, preferring the user copy.
  *

@@ -3,12 +3,12 @@ import { createPortal } from "react-dom";
 import { GradeReview, type SavedAnswerView } from "./AnswerPanel.js";
 import type { PdfViewerErrorKind } from "@shared/types.js";
 import type { SessionSummary } from "@shared/types.js";
-import type { GradeRow } from "@shared/analysis.js";
+import type { GradeRow, StructureSummary } from "@shared/analysis.js";
 import type { AnswerAddress } from "@shared/voice.js";
 import type { GradableUnit } from "@shared/gradable-unit.js";
 import { PDF_VIEWER_CONFIG as C } from "../pdf-viewer-config.js";
 import { PdfViewerController, type PageGeometry, type ViewerMetrics, type ViewOverlayBox, type FeedbackTarget } from "../pdf/controller.js";
-import { admitsInk, boxesByPage, overlayHiddenReason } from "../pdf/overlay-evidence.js";
+import { admitsStoredInk, boxesByPage, overlayHiddenReason, structureAllowsUnits } from "../pdf/overlay-evidence.js";
 import { pdfSlotReaders } from "../pdf/slot-readers.js";
 import { APP_STRINGS, DEBUG_STRINGS, currentAppLanguage, GRADING_STRINGS, VOICE_STRINGS } from "../i18n.js";
 import { overlayBoxLabel, overlayDriftTooltip } from "./session-status.js";
@@ -44,11 +44,13 @@ export interface ViewerOverlayInput {
   readonly runId: string | null;
   /** The session's analysis status, which decides whether the layer may draw at all. */
   readonly status: string | null;
+  readonly structure?: StructureSummary;
   /** Called when a box is selected; Phase 3 scope is select/highlight only. */
   readonly onSelect?: (unitId: string) => void;
   readonly onDrawSelect?: (unitId: string) => boolean;
   readonly selectedUnitId?: string | null;
   readonly onQuestionRepair?: (unitId: string) => void;
+  readonly onReviewRepair?: (fragmentId: string) => void;
   readonly onQuestionRestore?: (unitId: string) => void;
   readonly onSchemeRepair?: (unitId: string) => void;
   readonly onRemoveQuestion?: (unitId: string) => void;
@@ -86,6 +88,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   const onSelectRef = useRef<ViewerOverlayInput["onSelect"]>(undefined);
   const onDrawSelectRef = useRef<ViewerOverlayInput["onDrawSelect"]>(undefined);
   const onQuestionRepairRef = useRef<ViewerOverlayInput["onQuestionRepair"]>(undefined);
+  const onReviewRepairRef = useRef<ViewerOverlayInput["onReviewRepair"]>(undefined);
   const onQuestionRestoreRef = useRef<ViewerOverlayInput["onQuestionRestore"]>(undefined);
   const onSchemeRepairRef = useRef<ViewerOverlayInput["onSchemeRepair"]>(undefined);
   const onRemoveQuestionRef = useRef<ViewerOverlayInput["onRemoveQuestion"]>(undefined);
@@ -135,6 +138,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
       onFeedback: setFeedback,
       onOverlaySelect: (unitId) => onSelectRef.current?.(unitId),
       onQuestionRepair: unitId => onQuestionRepairRef.current?.(unitId),
+      onReviewRepair: fragmentId => onReviewRepairRef.current?.(fragmentId),
       onQuestionRestore: unitId => onQuestionRestoreRef.current?.(unitId),
       onSchemeRepair: (unitId) => onSchemeRepairRef.current?.(unitId),
       onRemoveQuestion: (unitId) => onRemoveQuestionRef.current?.(unitId),
@@ -164,7 +168,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   useLayoutEffect(() => { controllerRef.current?.setBackgroundPaused(backgroundPaused); }, [backgroundPaused, documentKey, url, session.id, sourceHash, onError]);
 
   const strings = APP_STRINGS[currentAppLanguage()];
-  const { units, gradeRows, savedAnswer, runId, status, onSelect, onDrawSelect, selectedUnitId, onSchemeRepair, onQuestionRepair, onQuestionRestore, onRemoveQuestion, practiceBookmark } = overlay ?? {};
+  const { units, gradeRows, savedAnswer, runId, status, structure, onSelect, onDrawSelect, selectedUnitId, onSchemeRepair, onQuestionRepair, onReviewRepair, onQuestionRestore, onRemoveQuestion, practiceBookmark } = overlay ?? {};
   const currentSaved = savedAnswer && savedAnswer.address.subjectId === session.subjectId && savedAnswer.address.sessionId === session.id &&
     savedAnswer.address.runId === runId && savedAnswer.address.unitId === selectedUnitId ? savedAnswer : null;
   const voice = VOICE_STRINGS[currentAppLanguage()];
@@ -172,11 +176,12 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     onSelectRef.current = onSelect;
     onDrawSelectRef.current = onDrawSelect;
     onQuestionRepairRef.current = onQuestionRepair;
+    onReviewRepairRef.current = onReviewRepair;
     onQuestionRestoreRef.current = onQuestionRestore;
     onSchemeRepairRef.current = onSchemeRepair;
     onRemoveQuestionRef.current = onRemoveQuestion;
     practiceBookmarkRef.current = practiceBookmark;
-  }, [onSelect, onDrawSelect, onSchemeRepair, onQuestionRepair, onQuestionRestore, onRemoveQuestion, practiceBookmark]);
+  }, [onSelect, onDrawSelect, onSchemeRepair, onQuestionRepair, onReviewRepair, onQuestionRestore, onRemoveQuestion, practiceBookmark]);
 
   /**
    * Push the overlay for every mounted page whenever the evidence, status or run changes.
@@ -196,10 +201,14 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     }
     const unitById = new Map(units.map(unit => [unit.unitId, unit]));
     const rows = new Map(gradeRows?.map(row => [row.unitId, row]));
-    const index = boxesByPage(units, { runId, hidden }, { rows: gradeRows ?? [], labels: strings["overlay.mark"] });
+    const index = boxesByPage(units, { runId, hidden, structure }, { rows: gradeRows ?? [], labels: strings["overlay.mark"] });
     for (const page of pages) {
       const boxes = index.get(page.pageNumber) ?? [];
-      const viewBoxes: ViewOverlayBox[] = boxes.map(box => box.stimulusUnitIds ? {
+      const viewBoxes: ViewOverlayBox[] = boxes.map(box => box.reviewRegion ? {
+        id: box.id, unitId: "", box: box.box, reviewRegion: {fragmentId:box.reviewRegion.fragmentId, repairable:!!onReviewRepair},
+        label: currentAppLanguage() === "ms" ? "Kawasan perlu semakan" : "Region needs review",
+        section:"", warning:null, mark:null,
+      } : box.stimulusUnitIds ? {
         id: box.id, unitId: box.unitId, box: box.box, stimulusUnitIds: box.stimulusUnitIds,
         label: currentAppLanguage() === "ms" ? "Rangsangan dikongsi" : "Shared stimulus",
         section: "", warning: null, mark: null,
@@ -215,9 +224,9 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
         mark: box.mark,
         gradeRevision: box.mark && (box.mark.kind !== "review" || reviewCode(undefined, rows.get(box.unitId))) ? rows.get(box.unitId)?.revision : undefined,
         gradeIdentity: box.mark ? JSON.stringify([box.mark.kind, rows.get(box.unitId)]) : undefined,
-        feedbackLabel: box.mark ? GRADING_STRINGS[currentAppLanguage()].feedback(box.unitId, box.mark.label) : undefined,
+        feedbackLabel: box.mark ? GRADING_STRINGS[currentAppLanguage()].feedback(unitById.get(box.unitId)?.printedUnitId ?? box.unitId, box.mark.label) : undefined,
         savedRevision: currentSaved?.address.unitId === box.unitId ? currentSaved.revision : undefined,
-        savedLabel: currentSaved?.address.unitId === box.unitId ? `${voice.unit(box.unitId)}: ${voice.saved}` : undefined,
+        savedLabel: currentSaved?.address.unitId === box.unitId ? `${voice.unit(unitById.get(box.unitId)?.printedUnitId ?? box.unitId)}: ${voice.saved}` : undefined,
         savedButtonText: currentSaved?.address.unitId === box.unitId ? voice.savedShort : undefined,
         schemeMenuLabel: onSchemeRepair || onRemoveQuestion || onQuestionRepair ? schemeStrings(currentAppLanguage()).menu(unitById.get(box.unitId)?.printedUnitId ?? box.unitId) : undefined,
         questionRepairLabel: onQuestionRepair ? (currentAppLanguage() === "ms" ? "Betulkan soalan" : "Fix question") : undefined,
@@ -228,16 +237,16 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
       }));
       controller.setOverlay(page.pageNumber, viewBoxes);
     }
-  }, [documentKey, url, session.id, onError, units, gradeRows, strings, runId, status, pages, currentSaved, voice, onSchemeRepair, onQuestionRepair, onQuestionRestore, onRemoveQuestion, practiceBookmark]);
+  }, [documentKey, url, session.id, onError, units, gradeRows, strings, runId, status, structure, pages, currentSaved, voice, onSchemeRepair, onQuestionRepair, onReviewRepair, onQuestionRestore, onRemoveQuestion, practiceBookmark]);
 
   useLayoutEffect(() => {
     controllerRef.current?.setSelectedUnit(selectedUnitId ?? null);
   }, [documentKey, url, session.id, onError, runId, selectedUnitId]);
 
   useLayoutEffect(() => {
-    inkSelection.current = { selectedUnitId: selectedUnitId ?? null, boxes: boxesByPage(units ?? [], { runId: runId ?? null, hidden: overlayHiddenReason({ slot, status: status ?? null, hasRun: !!runId }) }) };
+    inkSelection.current = { selectedUnitId: selectedUnitId ?? null, boxes: boxesByPage(units ?? [], { runId: runId ?? null, structure, hidden: overlayHiddenReason({ slot, status: status ?? null, hasRun: !!runId }) }) };
     inkRefresh.current?.();
-  }, [units, runId, status, selectedUnitId, slot]);
+  }, [units, runId, status, structure, selectedUnitId, slot]);
   useLayoutEffect(() => {
     if (!hostRef.current || slot !== "question" || !handwriting || !pages.length) return;
     const binding = bindPaperHandwriting(hostRef.current, pages, handwriting, () => inkSelection.current,
@@ -251,7 +260,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     const unregister = handwriting.registerExporter(async (strokes, unitId) => {
       const admitted = () => alive && inkSelection.current.selectedUnitId === unitId && strokes.every(({ fragment }) =>
         fragment.unitId === unitId && inkSelection.current.boxes.get(fragment.pageNumber)?.some(box =>
-          admitsInk(box, unitId) && box.box.every((v, i) => v === fragment.box[i])));
+          admitsStoredInk(box, fragment)));
       if (!admitted()) throw new Error("Handwriting source is no longer current");
       const raster = new AnalysisRasteriser({ maxImagePixels: RENDERER_ANALYSIS_CONFIG.pdfJsMaxImagePixels, canvasAreaBytes: RENDERER_ANALYSIS_CONFIG.pdfJsCanvasAreaBytes });
       const close = pdfSlotReaders.register(documentKey, () => raster.dispose());

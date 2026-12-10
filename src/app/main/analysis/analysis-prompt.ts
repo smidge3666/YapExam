@@ -8,9 +8,11 @@
  */
 
 import type { AppPaths } from "../paths.js";
-import { loadRolePrompt, type RolePrompt } from "./role-prompt.js";
+import { loadRolePrompt, selectVisionPrompt, type RolePrompt } from "./role-prompt.js";
+import type { ExtractionVersion } from "@shared/analysis.js";
 
 /** Read the prompt for a role fresh from disk. Throws `MissingRolePromptError` if absent. */
-export function loadPagePrompt(paths: AppPaths, resourcesDir: string, role: string): Promise<RolePrompt> {
-  return loadRolePrompt(paths, resourcesDir, role);
+export async function loadPagePrompt(paths: AppPaths, resourcesDir: string, role: string, version: ExtractionVersion = 3): Promise<RolePrompt> {
+  const prompt = await loadRolePrompt(paths, resourcesDir, role);
+  return role === "vision" ? selectVisionPrompt(prompt, version) : prompt;
 }

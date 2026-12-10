@@ -2,6 +2,9 @@ import type { Box, QuestionScope, ResolvedMarks, StitchedRubric, SchemeRegion } 
 import type { DriftFlag } from "./pairing.js";
 export type GradableUnit = {
   unitId: string;
+  /** v4 ambiguity retains the old answer address, but may not be graded or captured. */
+  structureReview?: string;
+  structureRevision?: string;
   sectionTag: string;
   questionText: string;
   box: Box | null;
@@ -15,11 +18,20 @@ export type GradableUnit = {
   rubric?: StitchedRubric;
   driftFlags: DriftFlag[];
   runId: string;
-  fragments: { pageKey: string; box: Box; partIndex?: number }[];
+  fragments: { pageKey: string; box: Box; partIndex?: number; fragmentId?: string }[];
   printedUnitId?: string;
   childCollisions?: { pageKey: string; partIndex: number; childIndex: number; label: string; maxMarks: number | null }[];
   /** Existing linked stem sources and their confirmed drawable rectangles. */
-  stimulusSources?: { pageKey: string; partIndex: number; box?: Box }[];
+  stimulusSources?: { pageKey: string; partIndex: number; box?: Box; fragmentId?: string }[];
+  /** Verified v4 structure metadata; no group-level scoring or answer address. */
+  parentGroupId?: string | null;
+  structureAllocation?: { maximum: number | null; basis: "printed_total" | "required_sum" | "unknown"; sources: string[] };
+  /** Alternate source evidence, including non-clickable and scheme duplicates. */
+  duplicateSources?: { fragmentId: string; canonicalFragmentId: string; slot: import("./analysis.js").PaperSlot;
+    pageKey: string; pageNumber: number; partIndex: number; box: Box; reason: "bilingual_alias" | "redundant_copy" }[];
+  /** Explicit figure-linked source evidence, separate from drawable answer regions. */
+  figureSources?: { fragmentId: string; slot: import("./analysis.js").PaperSlot; pageKey: string;
+    pageNumber: number; partIndex: number; box: Box }[];
   /** Automatic source pages; manual correction retains independent provenance. */
   schemePages?: number[];
   /** Active source rectangles in physical order. */
@@ -32,6 +44,11 @@ export type GradableUnit = {
   questionRepairRevision?: string;
   manualQuestion?: import("./analysis.js").ManualQuestion;
 };
+/** Opaque host-issued keys; membership is checked against the current committed run. */
+export function isUnitKey(value: unknown): value is string {
+  return typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9()._:@-]{0,127}$/.test(value);
+}
+
 export function emptyUnit(unitId: string): GradableUnit {
   return {
     unitId,

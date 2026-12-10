@@ -102,10 +102,13 @@ function parseModels(payload: unknown): readonly DiscoveredModel[] | null {
     if (item === null || typeof item !== "object") return null;
     const record = item as Record<string, unknown>;
     if (typeof record.id !== "string" || record.id.trim() === "") return null;
+    const topProvider = record.top_provider as Record<string, unknown> | null | undefined;
+    const outputLimit = numberOrNull(record.max_output_tokens ?? record.max_completion_tokens ?? topProvider?.max_completion_tokens);
     models.push({
       id: record.id,
       ownedBy: typeof record.owned_by === "string" ? record.owned_by : null,
       contextLength: numberOrNull(record.context_length ?? record.context_window),
+      ...(outputLimit !== null && Number.isSafeInteger(outputLimit) && outputLimit > 0 ? { maxOutputTokens: outputLimit } : {}),
       inputModalities: modalities(record),
       reportedThinkingLevelMap: reportedThinking(record),
     });

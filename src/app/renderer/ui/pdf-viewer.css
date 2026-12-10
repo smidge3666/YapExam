@@ -48,6 +48,7 @@
 .pdf-toolbar{display:flex;align-items:center;gap:10px;padding:7px 12px;min-height:36px;font-size:11px;color:var(--muted);background:var(--themed-panel,#171717);border-bottom:1px solid var(--line)}
 .pdf-toolbar .secondary-button{padding:4px 10px;font-size:11px}
 .pdf-toolbar .danger-link{padding:4px 10px;font-size:11px}
+.pdf-review-actions{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
 .pdf-toolbar-spacer{flex:1}
 .pdf-page-indicator{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--themed-text,#b5b5b5)}
 .pdf-toolbar select{background:var(--themed-panel,#222222);color:var(--text);border:1px solid var(--themed-line,#3a3a3a);border-radius:6px;padding:4px 6px;font-size:11px}
@@ -110,6 +111,9 @@
 .pdf-overlay-box[aria-pressed="true"]{border-style:dashed;box-shadow:inset 0 0 0 1px #262626}
 .pdf-overlay-box[data-stimulus="true"]{border:1px dashed #808080;background:transparent;box-shadow:none;pointer-events:none}
 .pdf-viewer[data-writing="true"] .pdf-overlay-box[data-stimulus="true"]{pointer-events:auto}
+.pdf-overlay-box[data-review="true"]{border:1px dotted #888;background:#8080800c;box-shadow:none;cursor:pointer}
+.pdf-viewer[data-writing="true"] .pdf-overlay-box[data-review="true"]{cursor:pointer}
+.pdf-overlay-box[data-review-disabled="true"]{pointer-events:none;cursor:default}
 .pdf-overlay-box[data-mark="full"]{
   --box-border:var(--grade-full-border,#166534);--box-fill:var(--grade-full-fill,#dcfce7);
   --box-border-opacity:var(--grade-full-border-opacity,100%);--box-fill-opacity:var(--grade-full-fill-opacity,15%);

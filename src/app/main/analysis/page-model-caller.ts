@@ -2,12 +2,14 @@ import { examSchemaContext } from "./schema-context.js";
 import { createModels, createProvider } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import type { Model, TextContent, ImageContent } from "@earendil-works/pi-ai";
-import type { UsageRecord } from "@shared/analysis.js";
+import type { ExtractionVersion, UsageRecord } from "@shared/analysis.js";
 import { PlanTransportFault, type PlanTransportKind, type PlanOptions, type PlanResponse, type PlanResponseInput } from "../chatgpt-plan-transport.js";
 import { qaBudgetEnabled, qaBudgetFetch } from "../qa-budget.js";
 
 /** What one page call is given. No cross-slot material exists in this type (contract §16h). */
 export interface PageCallInput {
+  /** Absent means the historical v3/manual protocol. */
+  readonly extractionVersion?: ExtractionVersion;
   /** The vision prompt bytes read for this invocation (contract §16e). */
   readonly promptText: string;
   readonly schemaBody?: string | null;
@@ -20,7 +22,7 @@ export interface PageCallInput {
   };
   /** Explicit manual repair only; ordinary analysis keeps its single-image payload. */
   readonly manualQuestion?: { question: readonly {pageNumber:number;image:PageCallInput["image"]}[]; stimulus: readonly {pageNumber:number;image:PageCallInput["image"]}[] };
-  readonly manualScheme?: { unitId: string; questionText: string; pages: readonly number[]; images: readonly PageCallInput["image"][] };
+  readonly manualScheme?: { unitId: string; printedUnitId?: string | null; questionText: string; pages: readonly number[]; images: readonly PageCallInput["image"][] };
   /** Explicit failed-page retry; neighbors are read-only context, never extraction targets. */
   readonly failedPageRepair?: { neighbors: readonly { pageNumber: number; image: PageCallInput["image"] | null }[] };
   /** Host validation metadata from the immediately preceding failed attempt on this page. */
@@ -107,6 +109,12 @@ export type PlanPageDispatch = (providerId: string, input: Omit<PlanResponseInpu
 // Fixed labels emitted by page-validation.ts. Unknown future checks are omitted until
 // explicitly supported, so this boundary never serializes arbitrary persisted strings.
 const VALIDATION_CHECK_NAMES = new Set([
+  "observation size", "observation page", "observation page fields", "observation.version", "observation.fragments",
+  "observation.figures", "observation empty nonblank", "observation figure", "observation figure fields",
+  "observation.id", "observation.caption", "observation.box", "observation fragment", "observation fragment fields",
+  "observation.printedLabel", "observation.markdown", "observation.kind", "observation.requiresVisualGrading",
+  "observation marks", "observation marks fields", "observation.text", "observation.amounts", "observation.marks",
+  "observation.figureRefs", "observation figure placeholders",
   "JSON syntax", "empty reply", "page object", "pageKind", "figures", "units", "parentTotals",
   "duplicate figure ID", "duplicate unit ID", "pageKind and unit count", "confidence",
   "sectionHeading", "sectionInstruction", "sectionQuestionCount", "openUnitAtPageEnd",
@@ -120,6 +128,7 @@ const VALIDATION_CHECK_NAMES = new Set([
   "duplicate figure reference", "dangling figure reference", "question promotional footer", "question figure placeholders",
 ]);
 const VALIDATION_PATH_FIELDS = new Set([
+  "version", "fragments", "printedLabel", "markdown", "kind", "text", "amounts", "requiresVisualGrading",
   "pageKind", "figures", "units", "parentTotals", "confidence", "sectionHeading", "sectionInstruction", "sectionQuestionCount", "openUnitAtPageEnd",
   "id", "caption", "box", "sharedAcrossUnits", "unitId", "isContinuation", "figureRefs", "questionText", "questionMarks", "schemeMaxMarks", "schemeText",
   "stimulusOnly", "questionScope", "parentMaxMarks", "children", "child", "label", "maxMarks", "requirement", "instruction", "marks",
@@ -141,12 +150,23 @@ export function canonicalClosedUnitId(value: unknown): string | undefined {
 
 /** Preserve the same page-local framing and ordered, explicitly selected repair images on either transport. */
 function pageContent(input: PageCallInput): (TextContent | ImageContent)[] {
-  const contextParts: TextContent[] = input.schemaBody == null ? [] : [{ type: "text", text: examSchemaContext(input.schemaBody) }];
   const imagePart = (image: PageCallInput["image"]): ImageContent => ({
     type: "image", data: Buffer.from(image.bytes).toString("base64"), mimeType: image.mimeType,
   });
+  if (input.extractionVersion === 4 && !input.manualQuestion && !input.manualScheme) {
+    const bounded = boundedValidationFeedback(input.validationFeedback);
+    const feedback = bounded && (bounded.checkName.startsWith("observation") ||
+      ["JSON syntax", "empty reply", "duplicate figure ID", "duplicate figure reference"].includes(bounded.checkName)) &&
+      (bounded.fieldPath === "$" || /^(?:fragments|figures)(?:\[\d+\])?(?:\.(?:printedLabel|markdown|box|kind|marks|text|amounts|requiresVisualGrading|figureRefs|id|caption))*$/.test(bounded.fieldPath)) ? bounded : undefined;
+    return [
+      { type: "text", text: JSON.stringify({ version: 4, slot: input.slot, pageNumber: input.pageNumber,
+        ...(feedback ? { validationFeedback: feedback } : {}) }) },
+      imagePart(input.image),
+    ];
+  }
+  const contextParts: TextContent[] = input.schemaBody == null ? [] : [{ type: "text", text: examSchemaContext(input.schemaBody) }];
   if (input.manualQuestion) return [
-    {type:"text",text:JSON.stringify({slot:"question",mode:"manual_question_repair",questionPageNumbers:input.manualQuestion.question.map(p=>p.pageNumber),stimulusPageNumbers:input.manualQuestion.stimulus.map(p=>p.pageNumber)})},
+    {type:"text",text:JSON.stringify({slot:"question",mode:"manual_question_repair",...(input.extractionVersion === 4 ? {version:4} : {}),questionPageNumbers:input.manualQuestion.question.map(p=>p.pageNumber),stimulusPageNumbers:input.manualQuestion.stimulus.map(p=>p.pageNumber)})},
     ...contextParts,
     ...(["question","stimulus"] as const).flatMap(role => input.manualQuestion![role].flatMap(({pageNumber,image}): (TextContent | ImageContent)[] => [
       {type:"text",text:JSON.stringify({role,pageNumber})},imagePart(image),
@@ -181,7 +201,7 @@ function pageContent(input: PageCallInput): (TextContent | ImageContent)[] {
   return [
     {
       type: "text",
-      text: JSON.stringify(input.manualScheme ? { slot: "scheme", mode: "manual_scheme_repair", unitId: input.manualScheme.unitId, questionText: input.manualScheme.questionText, pageNumbers: input.manualScheme.pages } : {
+      text: JSON.stringify(input.manualScheme ? { slot: "scheme", mode: "manual_scheme_repair", unitId: input.manualScheme.unitId, ...(input.extractionVersion === 4 ? { version: 4, printedUnitId: input.manualScheme.printedUnitId ?? null } : {}), questionText: input.manualScheme.questionText, pageNumbers: input.manualScheme.pages } : {
         slot: input.slot,
         pageNumber: input.pageNumber,
         previousOpenUnitId: input.previousOpenUnitId ?? null,

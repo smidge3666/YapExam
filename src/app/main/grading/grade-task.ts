@@ -4,13 +4,12 @@ import type { ConversationId, Harness, Tx } from "@earendil-works/pi-durable";
 import { E } from "@shared/errors.js";
 import type { Box, PageAnalysis, PaperSlot, StoredGrade, GradeAttemptState, GradeRow, GradingState } from "@shared/analysis.js";
 import type { StoredAnswer } from "@shared/voice.js";
-import type { GradableUnit } from "@shared/gradable-unit.js";
+import { isUnitKey, type GradableUnit } from "@shared/gradable-unit.js";
 import { loadDefinitionHelpers } from "../durable.js";
-import { AnalysisManifestDoc, PageAnalysisDoc, type ManifestDoc } from "../analysis/analysis-docs.js";
+import { AnalysisManifestDoc, PageAnalysisDoc, type ManifestDoc, type PageDoc } from "../analysis/analysis-docs.js";
 import { pageDocKey, pageKeyFor } from "../analysis/run-manifest.js";
-import { deriveAnalysis } from "../analysis/pairing.js";
-import { activeScheme, isFinalAnalysis } from "../analysis/manual-scheme.js";
-import { activeQuestionRepairs } from "../analysis/manual-question.js";
+import { isFinalAnalysis } from "../analysis/manual-scheme.js";
+import { projectCommittedUnits } from "../analysis/structure-projection.js";
 import { orderedFigureIds } from "../analysis/figure-links.js";
 import { AnalyzePageTask } from "../analysis/page-task.js";
 import { AnswerDoc, answerKey } from "../voice/answer-docs.js";
@@ -183,6 +182,9 @@ function closedSlot(paper: Paper, unit: GradableUnit, slot: PaperSlot): boolean 
 }
 
 function confirmedForGrading(paper: Paper, unit: GradableUnit): boolean {
+  if (paper.manifest.extractionVersion === 4) return isFinalAnalysis(paper.manifest) &&
+    (paper.manifest.structure?.state === "ready" || paper.manifest.structure?.state === "review") &&
+    !!unit.structureRevision && !!paper.manifest.structure.inputDigest;
   return isFinalAnalysis(paper.manifest) || (paper.manifest.status === "stopped" &&
     closedSlot(paper, unit, "question") && (!!unit.manualScheme || closedSlot(paper, unit, "scheme")));
 }
@@ -190,6 +192,7 @@ const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(valu
 
 /** Resolve page-local figure IDs from committed question evidence, in projected text order. */
 export function linksFor(unit: GradableUnit, pages: readonly PageAnalysis[]): DiagramLink[] {
+  if (isStructured(unit)) return structuredQuestionLinks(unit, pages).figures;
   const links: DiagramLink[] = [];
   const seen = new Set<string>();
   const sources = [
@@ -221,8 +224,120 @@ const regionValid = (b: Box | null | undefined): b is Box => Array.isArray(b) &&
 const contains = (outer: Box, inner: Box) => outer[0] <= inner[0] && outer[1] <= inner[1] &&
   outer[0] + outer[2] >= inner[0] + inner[2] && outer[1] + outer[3] >= inner[1] + inner[3];
 
+const isStructured = (unit: GradableUnit) => unit.rubric?.contractVersion === 4 || unit.structureRevision !== undefined;
+type StructuredRef = { pageKey?: string; pageNumber?: number; partIndex?: number; fragmentId?: string; box?: Box };
+function observedSource(unit: GradableUnit, pages: readonly PageAnalysis[], slot: PaperSlot, ref: StructuredRef) {
+  const page = pages.find(p => p.pageKey === ref.pageKey && p.slot === slot &&
+    p.runId === unit.runId && p.status === "committed") as PageDoc | undefined;
+  requireGrade(page && page.extractionVersion === 4 && page.observation?.version === 4 &&
+    page.pageKey === pageKeyFor(slot, page.pageNumber) &&
+    (ref.pageNumber === undefined || ref.pageNumber === page.pageNumber) &&
+    Number.isSafeInteger(ref.partIndex) && ref.partIndex! >= 0 && !!ref.fragmentId, E.GRADE_IMAGE);
+  const fragment = page.observation.fragments[ref.partIndex!];
+  requireGrade(fragment && fragment.fragmentId === ref.fragmentId && regionValid(fragment.box) &&
+    (ref.box === undefined || JSON.stringify(ref.box) === JSON.stringify(fragment.box)), E.GRADE_IMAGE);
+  return { page, fragment, index: ref.partIndex! };
+}
+type ObservedSource = ReturnType<typeof observedSource>;
+const physicalOrder = (a: ObservedSource, b: ObservedSource) => a.page.pageNumber - b.page.pageNumber || a.index - b.index;
+function observedFigures(sources: readonly ObservedSource[], slot: PaperSlot): DiagramLink[] {
+  const figures = new Map<string, DiagramLink>();
+  for (const { page, fragment } of sources) {
+    const byId = new Map(page.observation!.figures.map(f => [f.id, f]));
+    requireGrade(byId.size === page.observation!.figures.length, E.GRADE_IMAGE);
+    for (const id of fragment.figureRefs) {
+      const figure = byId.get(id);
+      requireGrade(figure && regionValid(figure.box), E.GRADE_IMAGE);
+      figures.set(JSON.stringify([page.pageKey, id]), { pageKey: page.pageKey, figureId: id, box: figure.box, evidenceKind: slot });
+    }
+  }
+  return [...figures.values()];
+}
+function structuredQuestionLinks(unit: GradableUnit, pages: readonly PageAnalysis[]) {
+  const source = (ref: StructuredRef) => {
+    requireGrade(regionValid(ref.box), E.GRADE_IMAGE);
+    return observedSource(unit, pages, "question", ref);
+  };
+  const manual = unit.manualQuestion;
+  const tasks = manual ? [] : unit.fragments.map(source);
+  const stimuli = manual?.stimulusRegions.length ? [] : (unit.stimulusSources ?? []).map(source);
+  const duplicates = unit.duplicateSources ?? [];
+  const aliases = new Set(duplicates.filter(d => d.slot === "question").map(d => d.fragmentId));
+  const canonicalIds = new Set([...tasks, ...stimuli].map(s => s.fragment.fragmentId).filter(id => !aliases.has(id)));
+  for (const d of duplicates.filter(d => d.slot === "question")) {
+    source(d);
+    requireGrade(canonicalIds.has(d.canonicalFragmentId) && (!tasks.some(t => t.fragment.fragmentId === d.fragmentId) ||
+      d.reason === "bilingual_alias"), E.GRADE_IMAGE);
+  }
+  const context = [...tasks, ...stimuli].sort(physicalOrder);
+  requireGrade(new Set(context.map(s => s.fragment.fragmentId)).size === context.length, E.GRADE_IMAGE);
+  const text = context.filter(s => !aliases.has(s.fragment.fragmentId)).map(s => s.fragment.markdown).join("\n");
+  if (!manual) requireGrade(tasks.length && text === unit.questionText, E.GRADE_IMAGE);
+  const question: DiagramLink[] = context.map(({page,fragment}) => ({
+    pageKey: page.pageKey, figureId: `source-question-${fragment.fragmentId}`, box: fragment.box, evidenceKind: "question",
+  }));
+  if (manual) {
+    requireGrade(manual.unitId === unit.unitId && manual.regions.length &&
+      manual.content.printedUnitId === (unit.printedUnitId ?? unit.unitId) && manual.contextComplete &&
+      manual.content.questionText === unit.questionText && manual.regions.length === unit.fragments.length &&
+      manual.regions.every((r,i) => unit.fragments[i]!.pageKey === pageKeyFor("question", r.pageNumber) &&
+        JSON.stringify(unit.fragments[i]!.box) === JSON.stringify(r.box)), E.GRADE_IMAGE);
+    for (const [kind, regions] of [["stimulus", manual.stimulusRegions], ["question", manual.regions]] as const) {
+      for (const [i, r] of regions.entries()) {
+        requireGrade(Number.isSafeInteger(r.pageNumber) && r.pageNumber > 0 && regionValid(r.box), E.GRADE_IMAGE);
+        question.push({ pageKey: pageKeyFor("question", r.pageNumber), figureId: `manual-${kind}-${i}`, box: r.box, evidenceKind: "question" });
+      }
+    }
+  }
+  const figureSources = (unit.figureSources ?? []).filter(f => f.slot === "question").map(source);
+  const figures = [...figureSources.map(({page,fragment}): DiagramLink => ({
+    pageKey: page.pageKey, figureId: `source-figure-${fragment.fragmentId}`, box: fragment.box, evidenceKind: "question",
+  })), ...observedFigures([...context, ...figureSources], "question")];
+  for (const f of figures) if (!question.some(q => q.pageKey === f.pageKey && contains(q.box!, f.box!))) question.push(f);
+  question.sort((a,b) => Number(a.pageKey.slice(2)) - Number(b.pageKey.slice(2)) || a.box![1] - b.box![1] || a.box![0] - b.box![0]);
+  return { question, figures };
+}
+
+function structuredSchemeLinks(unit: GradableUnit, pages: readonly PageAnalysis[]): DiagramLink[] {
+  const regions = unit.schemeRegions;
+  requireGrade(regions?.length, E.GRADE_IMAGE);
+  const manual = unit.manualScheme;
+  const rubric = unit.rubric;
+  if (manual) requireGrade(JSON.stringify(regions) === JSON.stringify(manual.regions) && rubric?.schemeText === manual.content.schemeText, E.GRADE_IMAGE);
+  else requireGrade(rubric?.contractVersion === 4 && rubric.fragments.length === regions.length, E.GRADE_IMAGE);
+  const sources: ObservedSource[] = [];
+  const scheme = regions.map((r, i): DiagramLink => {
+    requireGrade(Number.isSafeInteger(r.pageNumber) && r.pageNumber > 0 && regionValid(r.box), E.GRADE_IMAGE);
+    if (!manual) {
+      const ref = rubric!.fragments[i]!;
+      requireGrade(r.pageKey === ref.pageKey && r.pageNumber === ref.pageNumber &&
+        r.partIndex === ref.partIndex && r.fragmentId === ref.fragmentId, E.GRADE_IMAGE);
+      sources.push(observedSource(unit, pages, "scheme", r));
+    }
+    return { pageKey: pageKeyFor("scheme", r.pageNumber), figureId: `source-scheme-${i}`, box: r.box, evidenceKind: "scheme" };
+  });
+  if (!manual) {
+    requireGrade(sources.every((s,i) => !i || physicalOrder(sources[i-1]!, s) < 0) &&
+      sources.map(s => s.fragment.markdown).join("\n") === rubric!.schemeText, E.GRADE_IMAGE);
+    for (const duplicate of (unit.duplicateSources ?? []).filter(d => d.slot === "scheme")) {
+      requireGrade(regionValid(duplicate.box) && sources.some(s => s.fragment.fragmentId === duplicate.canonicalFragmentId), E.GRADE_IMAGE);
+      observedSource(unit, pages, "scheme", duplicate);
+    }
+    const figureSources = (unit.figureSources ?? []).filter(f => f.slot === "scheme").map(f => {
+      requireGrade(regionValid(f.box), E.GRADE_IMAGE);
+      return observedSource(unit, pages, "scheme", f);
+    });
+    const figures = [...figureSources.map(({page,fragment}): DiagramLink => ({
+      pageKey: page.pageKey, figureId: `source-figure-${fragment.fragmentId}`, box: fragment.box, evidenceKind: "scheme",
+    })), ...observedFigures([...sources, ...figureSources], "scheme")];
+    for (const f of figures) if (!scheme.some(s => s.pageKey === f.pageKey && contains(s.box!, f.box!))) scheme.push(f);
+  }
+  return scheme;
+}
+
 /** Original question PDF evidence, with explicit repairs taking precedence over automatic parts. */
 export function questionVisualLinks(unit: GradableUnit, pages: readonly PageAnalysis[]): DiagramLink[] {
+  if (isStructured(unit)) return structuredQuestionLinks(unit, pages).question;
   const question: DiagramLink[] = [];
   const seen = new Set<string>();
   const append = (link: DiagramLink) => {
@@ -275,6 +390,7 @@ export function questionVisualLinks(unit: GradableUnit, pages: readonly PageAnal
 /** Original PDF rectangles for one unit. Crop resolution happens only on explicit Grade. */
 export function linksForVisual(unit: GradableUnit, pages: readonly PageAnalysis[]): DiagramLink[] {
   const question = questionVisualLinks(unit, pages);
+  if (isStructured(unit)) return [...question, ...structuredSchemeLinks(unit, pages)];
   const regions = unit.schemeRegions;
   requireGrade(question.length && regions?.length, E.GRADE_IMAGE);
   const scheme = regions.map((r, index) => {
@@ -335,6 +451,8 @@ export class GradeService {
     this.#check();
     const manifest = tx ? await tx.doc(AnalysisManifestDoc) : await this.#h.snapshot(AnalysisManifestDoc, ctx);
     requireGrade(manifest?.runId === runId && (isFinalAnalysis(manifest) || manifest.status === "stopped"));
+    if (manifest.extractionVersion === 4) requireGrade(isFinalAnalysis(manifest) &&
+      (manifest.structure?.state === "ready" || manifest.structure?.state === "review"), E.GRADE_UNCONFIRMED);
     if (manifest.status === "stopped" && !tx) {
       const inspection = await this.#h.inspect(ctx);
       requireGrade(!inspection.tasks.some(t => t.record.kind === AnalyzePageTask.definition.name || t.record.kind === FormatterTask.definition.name), E.GRADE_BUSY);
@@ -354,27 +472,30 @@ export class GradeService {
       const page = tx ? await tx.doc(PageAnalysisDoc, pageDocKey(runId, key), key) : await this.#h.snapshot(PageAnalysisDoc, pageDocKey(runId, key), ctx);
       if (page?.status === "committed" && page.runId === runId) pages.push(JSON.parse(JSON.stringify(page)) as PageAnalysis);
     }
-    const selected = { question: manifest.pageKeys.filter(k => k.startsWith("q:")), scheme: manifest.pageKeys.filter(k => k.startsWith("s:")) };
-    const units = await Promise.all(deriveAnalysis(runId, selected, pages, true, manifest.removedUnitIds, activeQuestionRepairs(manifest)).units.filter(u => u.fragments.length > 0).map(u => activeScheme(u, manifest, this.#h, ctx, tx)));
-    return { manifest: JSON.parse(JSON.stringify(manifest)) as ManifestDoc, pages, units, schemaId, loaded, schemaCurrent };
+    const { units } = await projectCommittedUnits(manifest, pages, this.#h, ctx, tx);
+    return { manifest: JSON.parse(JSON.stringify(manifest)) as ManifestDoc, pages,
+      units: manifest.extractionVersion === 4 ? units : units.filter(u => u.fragments.length > 0), schemaId, loaded, schemaCurrent };
   }
   #inputs(paper: Paper, unit: GradableUnit, answer: StoredAnswer) {
     requireGrade(paper.schemaId && paper.loaded, E.GRADE_SCHEMA);
     // Keep the existing rubric and maximum review precedence before crop admission.
     prepareGrade(unit, answer, paper.loaded.schema);
     const visual = visualGradeRequired(unit, answer, paper.loaded.schema);
-    const links = visual ? linksForVisual(unit, paper.pages) : [];
+    const verifiedLinks = visual || paper.manifest.extractionVersion === 4 ? linksForVisual(unit, paper.pages) : [];
+    const links = visual ? verifiedLinks : [];
     const sourceDigest = hash({ question: paper.manifest.questionSha256, scheme: paper.manifest.schemeSha256,
       ranges: paper.manifest.pageRanges, selected: paper.manifest.pageKeys,
       ...(unit.manualScheme ? { manualSchemeRevision: unit.manualScheme.revision } : {}),
       ...(unit.manualQuestion ? { manualQuestion: unit.manualQuestion } : {}),
       ...(unit.questionRepairRevision ? { questionRepairRevision: unit.questionRepairRevision } : {}),
+      ...(unit.structureRevision ? { structureRevision: unit.structureRevision, verifiedLinks } : {}),
       // A crop is a deterministic projection of these original, hashed PDFs
       // and exact rectangles. Bump the contract if rendering/trimming changes.
       cropContract: "clean-source-v1", links });
     return [{ subjectId: this.deps.ids.subjectId, schemaId: paper.schemaId, unit, answer }, links, sourceDigest, paper.loaded] as const;
   }
   async #candidate(paper: Paper, unit: GradableUnit, answer: StoredAnswer): Promise<Candidate> {
+    assertGradeReview(unit);
     requireGrade(confirmedForGrading(paper, unit), E.GRADE_UNCONFIRMED);
     const inputs = this.#inputs(paper, unit, answer);
     const links = inputs[1];
@@ -431,7 +552,7 @@ export class GradeService {
   }
   clear(runId: string, unitId: string, expectedAnswerRevision: number, expectedGradingInputDigest: string, expectedCommittedAt: number): Promise<GradingState> {
     this.#check();
-    requireGrade(typeof unitId === "string" && !!unitId && Number.isSafeInteger(expectedAnswerRevision) && expectedAnswerRevision > 0 &&
+    requireGrade(isUnitKey(unitId) && Number.isSafeInteger(expectedAnswerRevision) && expectedAnswerRevision > 0 &&
       typeof expectedGradingInputDigest === "string" && /^[a-f0-9]{64}$/.test(expectedGradingInputDigest) &&
       Number.isSafeInteger(expectedCommittedAt) && expectedCommittedAt > 0);
     requireGrade(!this.busy && this.deps.canStart(), E.GRADE_BUSY);
@@ -472,11 +593,12 @@ export class GradeService {
     return { running: false, rows: await this.#rows(runId) };
   }
   startUnit(runId: string, unitId: string, expectedAnswerRevision: number): Promise<GradingState> {
-    requireGrade(typeof unitId === "string" && !!unitId && Number.isSafeInteger(expectedAnswerRevision) && expectedAnswerRevision > 0);
+    requireGrade(isUnitKey(unitId) && Number.isSafeInteger(expectedAnswerRevision) && expectedAnswerRevision > 0);
     return this.start(runId, unitId, expectedAnswerRevision);
   }
   start(runId: string, retryUnitId?: string, expectedAnswerRevision?: number, explicitRetry = !!retryUnitId && expectedAnswerRevision === undefined): Promise<GradingState> {
     this.#check();
+    requireGrade(retryUnitId === undefined || isUnitKey(retryUnitId));
     requireGrade(!this.#clearing, E.GRADE_BUSY);
     if (this.#job) {
       requireGrade(this.#job.runId === runId && this.#job.retryUnitId === retryUnitId && this.#job.expectedAnswerRevision === expectedAnswerRevision && this.#job.explicitRetry === explicitRetry, E.GRADE_BUSY);
