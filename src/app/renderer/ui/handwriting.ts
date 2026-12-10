@@ -2,7 +2,7 @@ import { useMemo, useSyncExternalStore } from "react";
 import type { Box } from "@shared/analysis.js";
 import { DEFAULT_PEN_PREFERENCES, resolvePenPreferences, type PenPreferences } from "./pen-preferences.js";
 
-import { compileStroke, paintCompiledStroke, strokeBounds } from "./ink-geometry.js";
+import { compileStroke, paintCompiledStroke, strokeBounds, strokeCenterline } from "./ink-geometry.js";
 export { pressureWidth } from "./ink-geometry.js";
 
 export type InkPoint = { x: number; y: number; pressure?: number };
@@ -57,8 +57,9 @@ function touches(stroke: InkStroke, from: InkPoint, to: InkPoint): boolean {
   if (Math.max(a.x, b.x) + eraser < bounds.minX || Math.min(a.x, b.x) - eraser > bounds.maxX ||
       Math.max(a.y, b.y) + eraser < bounds.minY || Math.min(a.y, b.y) - eraser > bounds.maxY) return false;
   const cross = (p: InkPoint, q: InkPoint, r: InkPoint) => (q.x-p.x)*(r.y-p.y)-(q.y-p.y)*(r.x-p.x);
-  let prev = compiled.centerline[0]!;
-  for (const next of compiled.centerline) {
+  const centerline = strokeCenterline(compiled);
+  let prev = centerline[0]!;
+  for (const next of centerline) {
     if (Math.min(pointSegmentDistance(a, prev, next), pointSegmentDistance(b, prev, next),
       pointSegmentDistance(prev, a, b), pointSegmentDistance(next, a, b)) <= radius) return true;
     if (cross(a,b,prev)*cross(a,b,next) < 0 && cross(prev,next,a)*cross(prev,next,b) < 0) return true;

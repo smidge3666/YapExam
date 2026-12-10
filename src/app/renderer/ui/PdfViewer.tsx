@@ -251,12 +251,12 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   useLayoutEffect(() => {
     if (!hostRef.current || slot !== "question" || !handwriting || !pages.length) return;
     const binding = bindPaperHandwriting(hostRef.current, pages, handwriting, () => inkSelection.current,
-      unitId => onDrawSelectRef.current?.(unitId) ?? false, displayPreferences.invert);
+      unitId => onDrawSelectRef.current?.(unitId) ?? false);
     inkRefresh.current = binding.refresh;
     inkInversion.current = binding.setInverted;
     return () => { inkRefresh.current = null; inkInversion.current = null; binding.dispose(); };
   }, [handwriting, pages, slot, documentKey, url]);
-  useLayoutEffect(() => { inkInversion.current?.(displayPreferences.invert); }, [displayPreferences.invert]);
+  useLayoutEffect(() => { inkInversion.current?.(displayPreferences.invert); }, [handwriting, pages, slot, documentKey, url, displayPreferences.invert]);
   useLayoutEffect(() => {
     if (slot !== "question" || !handwriting || !sourceHash) return;
     let alive = true;
