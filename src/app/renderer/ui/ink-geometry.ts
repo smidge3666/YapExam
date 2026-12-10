@@ -71,7 +71,10 @@ function appendSide(segments: PathSegment[], p: readonly Vec2[], radii: readonly
     segments.push(line(offset(v, normal(incoming), r)));
     if (i < p.length - 1) {
       const outgoing = direction(v, p[i + 1]!);
-      const turn = Math.atan2(incoming.x * outgoing.y - incoming.y * outgoing.x, incoming.x * outgoing.x + incoming.y * outgoing.y);
+      const cross = incoming.x * outgoing.y - incoming.y * outgoing.x;
+      const dot = incoming.x * outgoing.x + incoming.y * outgoing.y;
+      // At a reversal, signed zero must not choose the opposite cap winding.
+      const turn = Math.abs(cross) < 1e-9 && dot < 0 ? -Math.PI : Math.atan2(cross, dot);
       appendArc(segments, v, r, Math.atan2(incoming.y, incoming.x) + Math.PI / 2, turn);
     }
   }

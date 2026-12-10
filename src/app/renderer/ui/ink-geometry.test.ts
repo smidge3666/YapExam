@@ -38,6 +38,27 @@ describe("shared vector geometry", () => {
     expect(b.maxY-b.minY).toBeLessThan(30);
     expect(b.maxX-b.minX).toBeLessThan(205);
   });
+  it.each([
+    [120, 240, 300, 240],
+    [300, 240, 120, 240],
+    [240, 120, 240, 300],
+    [240, 300, 240, 120],
+  ])("fills the exact reversal tip from (%i,%i) to (%i,%i)", async (sx, sy, x, y) => {
+    const input = stroke([{x:sx/600,y:sy/800,pressure:0},
+      {x:x/600,y:y/800,pressure:.5},{x:sx/600,y:sy/800,pressure:1}],0);
+    const c = compileStroke(input);
+    const canvas = createCanvas(600,800), ctx = canvas.getContext("2d");
+    paintCompiledStroke(ctx as unknown as CanvasRenderingContext2D,c,"#111111");
+    const dx = Math.sign(x-sx), dy = Math.sign(y-sy);
+    const image = await loadImage(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="800"><path d="'+toSvgPathData(c)+'" fill="#111111"/></svg>'));
+    const svgCtx = createCanvas(600,800).getContext("2d");
+    svgCtx.drawImage(image,0,0);
+    for (const renderer of [ctx,svgCtx]) {
+      for (let d=-4;d<=4;d++) {
+        expect(renderer.getImageData(x+dx*d,y+dy*d,1,1).data[3], "tip offset "+d).toBeGreaterThan(128);
+      }
+    }
+  });
   it("preserves sparse pressure corners on both sides of the old turn threshold", () => {
     const canvas = createCanvas(600,800), ctx = canvas.getContext("2d");
     let previousArea: number | undefined;
