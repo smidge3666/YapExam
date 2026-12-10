@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createCanvas, loadImage } from "@napi-rs/canvas";
-import { boundaryPoint, exportInk, HandwritingController, insideBox, paintInk, pressureWidth, type InkFragment, type InkPoint } from "./handwriting.js";
+import { answerSheetFragment, boundaryPoint, exportInk, HandwritingController, insideBox, paintInk, pressureWidth, type InkFragment, type InkPoint } from "./handwriting.js";
 
 import { DEFAULT_PEN_PREFERENCES, resolvePenPreferences } from "./pen-preferences.js";
 
@@ -210,6 +210,66 @@ describe("paper handwriting", () => {
     expect(opaque).toBe(true);
     expect(topDark).toBeGreaterThan(0); expect(bottomDark).toBeGreaterThan(topDark * 3);
     await expect(exportInk(store.strokes(), "unknown", source, factory)).rejects.toThrow("No handwriting");
+  });
+
+  it("exports a virtual answer sheet without PDF rasterization, trims trailing space and keeps its lowest stroke", async () => {
+    const store = new HandwritingController(); store.setEnabled(true);
+    const sheet = answerSheetFragment("1(a)");
+    const pen = store.begin(sheet,{x:.2,y:.1})!; pen.move({x:.4,y:.25}); pen.finish();
+    dot(store,answerSheetFragment("1(b)"),{x:.8,y:.9});
+    const bytes = await exportInk(store.strokes(),"1(a)",async () => { throw new Error("Unexpected PDF raster"); },factory);
+    const {width,height,pixels} = await decode(bytes);
+    expect(width).toBe(1536);
+    expect(height).toBeGreaterThan(650);
+    expect(height).toBeLessThan(750);
+    let last = 0;
+    for(let y=0;y<height;y++) for(let x=0;x<width;x++) {
+      if(pixels[(y*width+x)*4]! < 100) last=y;
+    }
+    expect(last).toBeGreaterThan(500);
+    expect(height-last).toBeGreaterThan(150);
+    expect(bytes.byteLength).toBeLessThan(4*1024*1024);
+  });
+
+  it("stacks trimmed detached paper ink before virtual ink and preserves original printed pixels", async () => {
+    const store = new HandwritingController(); store.setEnabled(true);
+    const detached = {...fragment("1(a)",2,[0,0,1,1]),trimTrailing:true};
+    dot(store,answerSheetFragment("1(a)"),{x:.2,y:.1});
+    dot(store,detached,{x:.2,y:.2});
+    const pages:number[]=[];
+    const bytes = await exportInk(store.strokes(),"1(a)",async (page,edge) => {
+      pages.push(page);const rendered=await source(page,edge);
+      const canvas=rendered.image as unknown as ReturnType<typeof createCanvas>;
+      const ctx=canvas.getContext("2d");ctx.fillStyle="#0033cc";ctx.fillRect(0,0,30,30);
+      return rendered;
+    },factory);
+    const {width,height,pixels}=await decode(bytes);
+    expect(pages).toEqual([2]);
+    expect(width).toBe(1536);
+    expect(height).toBeLessThan(1100);
+    expect(Array.from(pixels.slice(0,4))).toEqual([0,51,204,255]);
+    let top=0,bottom=0;
+    for(let y=0;y<height;y++) for(let x=0;x<width;x++) {
+      const i=(y*width+x)*4;
+      if(pixels[i]! < 100 && pixels[i+2]! < 100) {if(y<height*.6)top++;else bottom++;}
+    }
+    expect(top).toBeGreaterThan(0);expect(bottom).toBeGreaterThan(0);
+    expect(Math.max(width,height)).toBeLessThanOrEqual(2048);
+  });
+
+  it("keeps bottom printed pixels for a visual answer region even when all ink is at the top", async () => {
+    const store = new HandwritingController(); store.setEnabled(true);
+    const graph = {...fragment("1(a)",2,[0,0,1,1]),trimTrailing:false};
+    dot(store,graph,{x:.2,y:.1});
+    const png = await decode(await exportInk(store.strokes(),"1(a)",async (page,edge) => {
+      const rendered=await source(page,edge);
+      const canvas=rendered.image as unknown as ReturnType<typeof createCanvas>;
+      const ctx=canvas.getContext("2d");ctx.fillStyle="#0033cc";ctx.fillRect(0,canvas.height-30,30,30);
+      return rendered;
+    },factory));
+    expect(png.height).toBe(2048);
+    const i=(png.height-1)*png.width*4;
+    expect(Array.from(png.pixels.slice(i,i+4))).toEqual([0,51,204,255]);
   });
 
   it("caps long multi-page crops at 2048 pixels", async () => {

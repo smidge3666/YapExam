@@ -36,7 +36,7 @@ function reportResponseRejection(error: unknown) {
     log.info("grading.validation", "Grader response validation rejected",
       { code: E.GRADE_RESPONSE, validationCheck: error.validationCheck });
 }
-const C = { maxJsonBytes: 128 * 1024, maxItems: 200, maxImages: 8 };
+const C = { maxJsonBytes: 128 * 1024, maxItems: 200, maxImages: 16 };
 const record = (x: unknown, keys: readonly string[], reason: GradeResponseCheck) => {
   responseCheck(x && typeof x === "object" && !Array.isArray(x), reason);
   const r = x as Record<string, unknown>;
@@ -68,7 +68,7 @@ function answerImage(answer: StoredAnswer): Buffer | null {
 export function visualGradeRequired(unit: GradableUnit, answer: StoredAnswer, schema: ParsedSchema): boolean {
   if (typeof unit.requiresVisualGrading !== "boolean") throw new GradeFault(E.GRADE_REVIEW, undefined,
     "Visual evidence has not been classified for this question. Reanalyse the paper.");
-  return schema.visionGrading === true || unit.requiresVisualGrading || answer.inputBasis === "handwriting" || answer.handwritingImage !== undefined;
+  return schema.visionGrading === true || unit.requiresVisualGrading || !!unit.answerSpaces?.some(s => s.requiresVisualGrading) || answer.inputBasis === "handwriting" || answer.handwritingImage !== undefined;
 }
 
 export function assertGradeReview(unit: GradableUnit): void {

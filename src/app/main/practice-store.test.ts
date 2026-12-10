@@ -107,6 +107,23 @@ describe("PracticeStore", () => {
     } finally { db.close(); }
     expect(()=>store.detail(card.id)).toThrow(/verified practice card/);
   });
+  it("requires independent clean coverage of every visual detached answer space",()=>{
+    const s = structuredSnapshot();
+    const box = s.assets[0]!.box;
+    s.unit.answerSpaces = [
+      {pageKey:"q:02",box,requiresVisualGrading:false},
+      {pageKey:"q:03",box,requiresVisualGrading:true},
+    ];
+    s.digest = practiceContentDigest(s);
+    expect(()=>store.save(s,request)).toThrow();
+    s.assets.push({...s.assets[0]!,id:"grid",pageKey:"q:03",figureId:"source-answer-space-grid",box:[.1,.2,.2,.2]});
+    s.digest = practiceContentDigest(s);
+    expect(()=>store.save(s,request)).toThrow();
+    s.assets.at(-1)!.box = box;
+    s.digest = practiceContentDigest(s);
+    const saved = store.save(s,request).card;
+    expect(()=>store.beginGrade(saved.id,saved.assessmentRevision,"grid-grade")).not.toThrow();
+  });
   it("requires a complete ordered visual source pair and preserves exact asset checksums across reopen",()=>{
     const s = snapshot();
     s.unit.requiresVisualGrading = true;

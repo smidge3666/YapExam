@@ -20,7 +20,7 @@ import { pdfDisplayFilterCss, usePdfDisplayPreferences } from "./pdf-display-fil
 import "./pdf-display-filter.css";
 import { usePdfPreloadPages } from "./pdf-preload-preference.js";
 import { pdfMetricsPreference } from "../storage.js";
-import { exportInk, type HandwritingController } from "./handwriting.js";
+import { exportInk, isAnswerSheetFragment, type HandwritingController } from "./handwriting.js";
 import { bindPaperHandwriting } from "./paper-handwriting.js";
 import type { OverlayBox } from "../pdf/overlay-evidence.js";
 import { AnalysisRasteriser } from "../analysis-rasteriser.js";
@@ -209,6 +209,10 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
         id: box.id, unitId: "", box: box.box, reviewRegion: {fragmentId:box.reviewRegion.fragmentId, repairable:!!onReviewRepair},
         label: currentAppLanguage() === "ms" ? "Kawasan perlu semakan" : "Region needs review",
         section:"", warning:null, mark:null,
+      } : box.isAnswerSpace ? {
+        id:box.id, unitId:box.unitId, box:box.box, isAnswerSpace:true,
+        label:`${currentAppLanguage() === "ms" ? "Ruang jawapan" : "Answer space"} · ${unitById.get(box.unitId)?.printedUnitId ?? box.unitId}`,
+        section:"", warning:null, mark:null,
       } : box.stimulusUnitIds ? {
         id: box.id, unitId: box.unitId, box: box.box, stimulusUnitIds: box.stimulusUnitIds,
         label: currentAppLanguage() === "ms" ? "Rangsangan dikongsi" : "Shared stimulus",
@@ -261,10 +265,17 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     if (slot !== "question" || !handwriting || !sourceHash) return;
     let alive = true;
     const unregister = handwriting.registerExporter(async (strokes, unitId) => {
-      const admitted = () => alive && inkSelection.current.selectedUnitId === unitId && strokes.every(({ fragment }) =>
-        fragment.unitId === unitId && inkSelection.current.boxes.get(fragment.pageNumber)?.some(box =>
-          admitsStoredInk(box, fragment)));
+      const admitted = () => alive && inkSelection.current.selectedUnitId === unitId &&
+        [...inkSelection.current.boxes.values()].some(boxes => boxes.some(box => box.unitId === unitId && !box.reviewRegion)) &&
+        strokes.every(({ fragment }) =>
+          fragment.unitId === unitId && (isAnswerSheetFragment(fragment) || inkSelection.current.boxes.get(fragment.pageNumber)?.some(box =>
+            admitsStoredInk(box, fragment))));
       if (!admitted()) throw new Error("Handwriting source is no longer current");
+      if (strokes.every(({fragment}) => isAnswerSheetFragment(fragment))) {
+        const bytes = await exportInk(strokes, unitId, async () => { throw new Error("Unexpected answer sheet raster"); });
+        if (!admitted()) throw new Error("Handwriting source is no longer current");
+        return bytes;
+      }
       const raster = new AnalysisRasteriser({ maxImagePixels: RENDERER_ANALYSIS_CONFIG.pdfJsMaxImagePixels, canvasAreaBytes: RENDERER_ANALYSIS_CONFIG.pdfJsCanvasAreaBytes });
       const close = pdfSlotReaders.register(documentKey, () => raster.dispose());
       if (!close) throw new Error("Question source unavailable");

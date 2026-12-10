@@ -138,7 +138,7 @@ export function bindPaperHandwriting(host: HTMLElement, pages: readonly PageGeom
     const box = currentFragment(wrapper, boxId, unitId);
     const page = geometry.get(Number(wrapper.dataset.page));
     if (!box || !page) return;
-    const gesture = store.begin({ unitId, pageNumber: page.pageNumber, box: box.box, width: page.width, height: page.height, ...(box.sourceId ? {sourceId:box.sourceId} : {}) }, point(event, wrapper), eraser);
+    const gesture = store.begin({ unitId, pageNumber: page.pageNumber, box: box.box, width: page.width, height: page.height, ...(box.sourceId ? {sourceId:box.sourceId} : {}), ...(box.isAnswerSpace ? {trimTrailing: !box.requiresVisualGrading} : {}) }, point(event, wrapper), eraser);
     if (!gesture) { event.preventDefault(); event.stopPropagation(); return; }
     active = { pointerId: event.pointerId, wrapper, unitId, boxId, box: box.box, gesture };
     // A real drawing gesture moves keyboard focus from the text composer to the paper.

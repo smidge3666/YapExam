@@ -20,7 +20,7 @@ export type StructureInput = {
   }[];
 };
 export type Disposition =
-  | { id: Alias; kind: "task" | "rubric"; unit: StructureKey }
+  | { id: Alias; kind: "task" | "rubric" | "answer_space"; unit: StructureKey }
   | { id: Alias; kind: "shared_rubric"; units: StructureKey[] }
   | { id: Alias; kind: "shared_rubric"; group: StructureKey }
   | { id: Alias; kind: "stimulus"; units: StructureKey[] }

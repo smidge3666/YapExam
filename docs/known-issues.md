@@ -21,7 +21,7 @@ Base application development is complete; **live release readiness remains unver
 Individual bug reports and feature tasks are tracked in [GitHub Issues](https://github.com/smidge3666/YapExam/issues):
 
 - [#2 — Cross-page Roman-numeral subquestions cannot be selected](https://github.com/smidge3666/YapExam/issues/2) (Pahang 5(c))
-- [#3 — Detached answer spaces in Mathematics papers](https://github.com/smidge3666/YapExam/issues/3) (Mathematics and Additional Mathematics)
+- [#3 — Detached answer spaces in Mathematics papers](https://github.com/smidge3666/YapExam/issues/3) (Mathematics and Additional Mathematics; implementation and synthetic checks complete, authentic paired-paper extraction/marking and native acceptance pending)
 
 ## Handling defects
 

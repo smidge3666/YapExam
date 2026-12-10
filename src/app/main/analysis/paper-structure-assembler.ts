@@ -45,10 +45,11 @@ export function assembleStructure(snapshot: StructureSnapshot, verified: Verifie
     }
     ancestors.set(unit.key, chain);
   }
-  type Bucket = { tasks: SourceFragment[]; rubrics: SourceFragment[]; stimuli: SourceFragment[] };
-  const buckets = new Map(proposal.units.map(u => [u.key, { tasks: [], rubrics: [], stimuli: [] } as Bucket]));
+  type Bucket = { tasks: SourceFragment[]; rubrics: SourceFragment[]; stimuli: SourceFragment[]; answerSpaces: SourceFragment[] };
+  const buckets = new Map(proposal.units.map(u => [u.key, { tasks: [], rubrics: [], stimuli: [], answerSpaces: [] } as Bucket]));
   for (const d of proposal.dispositions) {
     if (d.kind === "task") buckets.get(d.unit)!.tasks.push(get(d.id));
+    else if (d.kind === "answer_space") buckets.get(d.unit)!.answerSpaces.push(get(d.id));
     else if (d.kind === "rubric") buckets.get(d.unit)!.rubrics.push(get(d.id));
     else if (d.kind === "stimulus") for (const key of d.units) buckets.get(key)!.stimuli.push(get(d.id));
     else if (d.kind === "shared_rubric") {
@@ -75,6 +76,7 @@ export function assembleStructure(snapshot: StructureSnapshot, verified: Verifie
     const tasks = unique(bucket.tasks);
     const rubrics = unique(bucket.rubrics);
     const stimuli = unique(bucket.stimuli);
+    const answerSpaces = unique(bucket.answerSpaces);
     const marks = verified.marks[proposed.key];
     if (!rubrics.length || !marks) throw new Error("structure_rubric_missing");
     const taskIds = new Set(tasks.map(idOf));
@@ -82,7 +84,7 @@ export function assembleStructure(snapshot: StructureSnapshot, verified: Verifie
     const duplicates = duplicateDispositions.filter(d => canonicalIds.has(d.of));
     const clickable = unique([...tasks, ...duplicates.filter(d => d.reason === "bilingual_alias" && taskIds.has(d.of))
       .map(d => get(d.id)).filter(s => s.slot === "question")]);
-    for (const source of clickable) sourceToUnit[idOf(source)] = unitId;
+    for (const source of [...clickable, ...answerSpaces]) sourceToUnit[idOf(source)] = unitId;
     // References are page-namespaced in stored observations. A figure-bearing
     // fragment can contribute necessary visual classification without becoming
     // another task region or another scored rubric entry.
@@ -94,7 +96,7 @@ export function assembleStructure(snapshot: StructureSnapshot, verified: Verifie
         s.observation.figureRefs.some(ref => refs.has(ref) && (s.observation.kind === "figure" ||
           s.observation.markdown.includes(`<figure id="${ref}"`)))));
     };
-    const questionContext = unique([...clickable, ...stimuli]);
+    const questionContext = unique([...clickable, ...stimuli, ...answerSpaces]);
     const questionFigures = linkedFigures(questionContext);
     const schemeFigures = linkedFigures(rubrics);
     const questionVisual = visual([...questionContext, ...questionFigures]);
@@ -105,6 +107,7 @@ export function assembleStructure(snapshot: StructureSnapshot, verified: Verifie
       questionMarks: marks.questionMaximum, questionClosed: true,
       marks: { ...marks, children: [], shared: false }, driftFlags: [],
       fragments: clickable.map(region),
+      ...(answerSpaces.length ? { answerSpaces: answerSpaces.map(s => ({ ...region(s), requiresVisualGrading: s.observation.requiresVisualGrading })) } : {}),
       rubric: { contractVersion: 4, unitId, schemeText: rubrics.map(s => s.observation.markdown).join("\n"),
         fragments: rubrics.map(reference), completeness: "complete", marks: { ...marks } },
       schemeRegions: rubrics.map(region), schemePages: [...new Set(rubrics.map(s => s.pageNumber))],

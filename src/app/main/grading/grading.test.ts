@@ -30,7 +30,7 @@ import { appPaths } from "../paths.js";
 import { trackTempDir } from "../test-support/temp-dirs.js";
 import { parseSchemaText } from "../analysis/schema-parser.js";
 import { writeSchema } from "../schema-service.js";
-import { createGrader, prepareGrade, validateGrade, type GradeInput, type LinkedDiagram } from "./grader.js";
+import { createGrader, prepareGrade, validateGrade, visualGradeRequired, type GradeInput, type LinkedDiagram } from "./grader.js";
 import { addSink } from "../logger.js";
 import type { RoleRoutingTable } from "@shared/types.js";
 import { callPlanResponses } from "../chatgpt-plan-transport.js";
@@ -108,6 +108,25 @@ describe("v4 verified source grading", () => {
       const {u,pages}=fixture(); change(u);
       expect(()=>linksForVisual(u,pages)).toThrow(E.GRADE_IMAGE);
     }
+  });
+  it("excludes blank detached regions, retains verified visual answer regions and routes them through vision", () => {
+    const {u,pages}=fixture();
+    const q3 = page("question",3,[
+      {...fragment("Answer:",.1),kind:"answer_space"},
+      {...fragment("Printed graph grid",.4),kind:"answer_space",requiresVisualGrading:true},
+    ]);
+    const blank = {...ref(q3,0),requiresVisualGrading:false};
+    const grid = {...ref(q3,1),requiresVisualGrading:true};
+    u.answerSpaces = [blank,grid];
+    u.requiresVisualGrading = false;
+    expect(visualGradeRequired(u,answer(),schema)).toBe(true);
+    const links = linksForVisual(u,[...pages,q3]);
+    expect(links.filter(l=>l.pageKey===q3.pageKey)).toEqual([
+      {pageKey:q3.pageKey,figureId:`source-answer-space-${grid.fragmentId}`,box:grid.box,evidenceKind:"question"},
+    ]);
+    expect(()=>linksForVisual({...u,answerSpaces:[{...grid,requiresVisualGrading:false}]},[...pages,q3])).toThrow(E.GRADE_IMAGE);
+    expect(()=>linksForVisual(u,pages)).toThrow(E.GRADE_IMAGE);
+    expect(visualGradeRequired({...u,answerSpaces:[blank]},answer(),schema)).toBe(false);
   });
   it("uses explicit manual crop geometry without invented observation references", () => {
     const {u,pages}=fixture();
@@ -285,6 +304,23 @@ describe("ChatGPT plan grading through Responses", () => {
 });
 
 describe("5a single call on a loopback provider", () => {
+  it("admits up to sixteen total images, counting the submitted handwritten answer", async () => {
+    const f = await setup();
+    const diagrams: LinkedDiagram[] = Array.from({length:16},(_,i)=>({
+      pageKey:i===15 ? "s:01" : "q:01",figureId:`region-${i}`,
+      evidenceKind:i===15 ? "scheme" : "question",bytes:png,mimeType:"image/png",
+    }));
+    const input = {...f.input,unit:unit({requiresVisualGrading:true}),diagrams};
+    await expect(f.invoke(input)).resolves.toMatchObject({finalMarks:1});
+    expect(f.requests).toHaveLength(1);
+    await expect(f.invoke({...input,diagrams:[...diagrams,{...diagrams[0]!,figureId:"extra"}]})).rejects.toMatchObject({code:E.GRADE_IMAGE});
+    const handwritten:StoredAnswer = {...answer(""),inputBasis:"handwriting",handwritingImage:{
+      pngBase64:png.toString("base64"),sha256:createHash("sha256").update(png).digest("hex"),
+    }};
+    await expect(f.invoke({...input,answer:handwritten})).rejects.toMatchObject({code:E.GRADE_IMAGE});
+    await expect(f.invoke({...input,answer:handwritten,diagrams:diagrams.slice(1)})).resolves.toMatchObject({finalMarks:1});
+    expect(f.requests).toHaveLength(2);
+  });
   it("forces visual grading for typed answers and refuses unclassified legacy units", async () => {
     const f = await setup();
     const baseline = await f.invoke();

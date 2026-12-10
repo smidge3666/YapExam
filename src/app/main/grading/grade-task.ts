@@ -294,6 +294,21 @@ function structuredQuestionLinks(unit: GradableUnit, pages: readonly PageAnalysi
     pageKey: page.pageKey, figureId: `source-figure-${fragment.fragmentId}`, box: fragment.box, evidenceKind: "question",
   })), ...observedFigures([...context, ...figureSources], "question")];
   for (const f of figures) if (!question.some(q => q.pageKey === f.pageKey && contains(q.box!, f.box!))) question.push(f);
+  for (const [i, space] of (unit.answerSpaces ?? []).entries()) {
+    if (space.fragmentId !== undefined) {
+      const {fragment} = source(space);
+      requireGrade(fragment.kind === "answer_space" &&
+        fragment.requiresVisualGrading === space.requiresVisualGrading, E.GRADE_IMAGE);
+    } else {
+      requireGrade(regionValid(space.box) && manual?.answerSpaceRegions?.some(r =>
+        space.pageKey === pageKeyFor("question", r.pageNumber) &&
+        JSON.stringify(space.box) === JSON.stringify(r.box)), E.GRADE_IMAGE);
+    }
+    // A saved composite can contain ink on the separate answer sheet instead
+    // of this region; it cannot prove that a printed grid/table was included.
+    if (space.requiresVisualGrading && !question.some(q => q.pageKey === space.pageKey && contains(q.box!, space.box)))
+      question.push({pageKey:space.pageKey,figureId:`source-answer-space-${space.fragmentId ?? i}`,box:space.box,evidenceKind:"question"});
+  }
   question.sort((a,b) => Number(a.pageKey.slice(2)) - Number(b.pageKey.slice(2)) || a.box![1] - b.box![1] || a.box![0] - b.box![0]);
   return { question, figures };
 }
@@ -489,6 +504,7 @@ export class GradeService {
       ...(unit.manualQuestion ? { manualQuestion: unit.manualQuestion } : {}),
       ...(unit.questionRepairRevision ? { questionRepairRevision: unit.questionRepairRevision } : {}),
       ...(unit.structureRevision ? { structureRevision: unit.structureRevision, verifiedLinks } : {}),
+      ...(unit.answerSpaces?.some(s => s.requiresVisualGrading) ? { visualAnswerSpaces: unit.answerSpaces.filter(s => s.requiresVisualGrading) } : {}),
       // A crop is a deterministic projection of these original, hashed PDFs
       // and exact rectangles. Bump the contract if rendering/trimming changes.
       cropContract: "clean-source-v1", links });

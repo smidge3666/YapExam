@@ -6,8 +6,19 @@ import { compileStroke, paintCompiledStroke, strokeBounds, strokeCenterline } fr
 export { pressureWidth } from "./ink-geometry.js";
 
 export type InkPoint = { x: number; y: number; pressure?: number };
-export type InkFragment = { unitId: string; pageNumber: number; box: Box; width: number; height: number; sourceId?: string };
+export type InkFragment = { unitId: string; pageNumber: number; box: Box; width: number; height: number; sourceId?: string; trimTrailing?: boolean };
 export type InkStroke = { fragment: InkFragment; points: readonly InkPoint[]; nib?: number; color?: string; smoothing?: number };
+export function answerSheetFragment(unitId: string): InkFragment {
+  return {unitId, pageNumber:0, sourceId:"answer-sheet", box:[0,0,1,1], width:1200, height:1600, trimTrailing:true};
+}
+
+export function isAnswerSheetFragment(fragment: InkFragment): boolean {
+  const expected = answerSheetFragment(fragment.unitId);
+  return fragment.pageNumber === 0 && fragment.sourceId === expected.sourceId &&
+    fragment.width === expected.width && fragment.height === expected.height &&
+    fragment.box.every((v, i) => v === expected.box[i]);
+}
+
 type Gesture = { move(point: InkPoint): void; finish(): void; active(): boolean };
 type InkCanvas = Pick<HTMLCanvasElement, "width" | "height" | "getContext" | "toBlob">;
 type CanvasFactory = (width: number, height: number) => InkCanvas;
@@ -110,9 +121,16 @@ export async function exportInk(strokes: readonly InkStroke[], unitId: string, r
     const { width, height } = inkPageSize(fragment.width, fragment.height);
     const [x, y, w, h] = fragment.box;
     if (![x, y, w, h].every(Number.isFinite) || x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > 1 || y + h > 1) throw new Error("Invalid handwriting source box");
-    return { list, fragment, width, height, left: x * width, top: y * height, w: w * width, h: h * height };
+    if (fragment.pageNumber === 0 && !isAnswerSheetFragment(fragment)) throw new Error("Invalid answer sheet source");
+    // Keep the printed top and the entire nib, with breathing room below the last stroke.
+    // Visual answer spaces may have required printed axes/table content, so retain their full crop.
+    const trim = fragment.trimTrailing || isAnswerSheetFragment(fragment);
+    const lowest = trim ? list.reduce((max, stroke) =>
+      Math.max(max, strokeBounds(compileStroke(stroke)).maxY * height / stroke.fragment.height), 0) : 0;
+    const cropHeight = trim ? Math.min(h * height, Math.max(1, lowest - y * height + Math.max(48, h * height * .08))) : h * height;
+    return { list, fragment, width, height, left: x * width, top: y * height, w: w * width, h: cropHeight };
   });
-  crops.sort((a, b) => a.fragment.pageNumber - b.fragment.pageNumber || a.top - b.top || a.left - b.left);
+  crops.sort((a, b) => Number(a.fragment.pageNumber === 0) - Number(b.fragment.pageNumber === 0) || a.fragment.pageNumber - b.fragment.pageNumber || a.top - b.top || a.left - b.left);
   const gap = 16;
   const stackWidth = Math.max(...crops.map(c => c.w));
   const stackHeight = crops.reduce((sum, c) => sum + c.h, 0) + gap * (crops.length - 1);
@@ -124,17 +142,18 @@ export async function exportInk(strokes: readonly InkStroke[], unitId: string, r
   let source: InkSourcePage | undefined, sourcePage = -1;
   try {
     for (const c of crops) {
-      if (sourcePage !== c.fragment.pageNumber) {
+      const virtual = isAnswerSheetFragment(c.fragment);
+      if (!virtual && sourcePage !== c.fragment.pageNumber) {
         source?.dispose?.(); source = undefined;
         source = await renderSource(c.fragment.pageNumber, MAX_EDGE);
         sourcePage = c.fragment.pageNumber;
         if (!source.width || !source.height || Math.abs(source.width / source.height - c.width / c.height) > .005) throw new Error("Invalid handwriting source page");
       }
-      if (!source || c.w * scale < 1 || c.h * scale < 1) throw new Error("Handwriting source cannot fit in the image");
-      const [bx, by, bw, bh] = c.fragment.box;
+      if ((!virtual && !source) || c.w * scale < 1 || c.h * scale < 1) throw new Error("Handwriting source cannot fit in the image");
+      const [bx, by, bw] = c.fragment.box;
       ctx.save(); ctx.scale(scale, scale); ctx.translate(0, y);
       ctx.beginPath(); ctx.rect(0, 0, c.w, c.h); ctx.clip();
-      ctx.drawImage(source.image, bx * source.width, by * source.height, bw * source.width, bh * source.height, 0, 0, c.w, c.h);
+      if (!virtual && source) ctx.drawImage(source.image, bx * source.width, by * source.height, bw * source.width, c.h / c.height * source.height, 0, 0, c.w, c.h);
       ctx.translate(-c.left, -c.top); paintInk(ctx, c.list, c.width, c.height); ctx.restore();
       y += c.h + gap;
     }

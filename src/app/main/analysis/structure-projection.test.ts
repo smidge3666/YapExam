@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
-import type { Harness } from "@earendil-works/pi-durable";
+import type { Harness, Tx } from "@earendil-works/pi-durable";
 import type { Observation, PaperSlot, ManualQuestion, ManualScheme } from "@shared/analysis.js";
 import { type GradableUnit } from "@shared/gradable-unit.js";
 import { AnalysisManifestDoc, PageAnalysisDoc, type ManifestDoc, type PageDoc } from "./analysis-docs.js";
@@ -15,19 +15,22 @@ import { pageKeyFor } from "./run-manifest.js";
 
 const runId="projection-run";
 const promptHash="a".repeat(64);
-function page(slot:PaperSlot,labels:string[],amounts:number[]):PageDoc{
+function page(slot:PaperSlot,labels:string[],amounts:number[],extra:Observation[]=[]):PageDoc{
   const pageKey=pageKeyFor(slot,1);
-  const fragments:Observation[]=labels.map((label,i)=>({
+  const fragments:Observation[]=[...labels.map((label,i):Observation=>({
     printedLabel:label,markdown:slot==="question"?"Question "+label:"Rubric "+label,
     box:[.12,.13+i*.2,.7,.1],kind:"text",marks:{text:"["+amounts[i]+"]",amounts:[amounts[i]!]},
     requiresVisualGrading:false,figureRefs:[],
-  }));
+  })),...extra];
   return {...PageAnalysisDoc.definition.initial(pageKey),pageKey,slot,pageNumber:1,runId,attempts:1,
     status:"committed",committedAt:100,producer:"vision",pageKind:slot,extractionVersion:4,error:null,
     observation:bindPageObservation({version:4,fragments,figures:[]},{runId,slot,pageNumber:1,attempt:1})};
 }
-function fixture(){
-  const pages=[page("question",["A","B"],[1,2]),page("scheme",["A","B"],[1,2])];
+function fixture(withAnswerSpace=false){
+  const pages=[page("question",["A","B"],[1,2],withAnswerSpace?[{
+    printedLabel:null,markdown:"Answer:",box:[.12,.6,.7,.3],kind:"answer_space",marks:null,
+    requiresVisualGrading:true,figureRefs:[],
+  }]:[]),page("scheme",["A","B"],[1,2])];
   const manifest:ManifestDoc={...AnalysisManifestDoc.definition.initial(),runId,status:"complete",extractionVersion:4,
     pageKeys:pages.map(p=>p.pageKey),questionSha256:"qhash",schemeSha256:"shash"};
   const snapshot=buildStructureSnapshot({manifest,pages,pageCounts:{question:1,scheme:1},promptHash});
@@ -38,6 +41,7 @@ function fixture(){
     {id:"Q1.1",kind:"task",unit:"A"},{id:"Q1.2",kind:"task",unit:"B"},
     {id:"S1.1",kind:"rubric",unit:"A"},{id:"S1.2",kind:"rubric",unit:"B"}
   ]};
+  if(withAnswerSpace)p.dispositions.push({id:"Q1.3",kind:"answer_space",unit:"B"});
   const v=verifyStructure(snapshot,JSON.stringify(p));
   expect(v.errors).toEqual([]);
   const projection=reconcileStructure(null,assembleStructure(snapshot,v.verified));
@@ -65,6 +69,17 @@ describe("committed v4 projection and answer identity",()=>{
     expect(after.units[0]!.unitId).toBe(before.units[0]!.unitId);
     expect(after.units[0]!.structureRevision).not.toBe(before.units[0]!.structureRevision);
     expect(f.snapshotDoc).toHaveBeenCalledTimes(4);
+  });
+  it("projects the same writable evidence from a transaction document proxy",async()=>{
+    const f=fixture(true);
+    const before=await projectCommittedUnits(f.current,f.pages,f.harness,ctx);
+    const proxy=<T extends object>(value:T):T=>new Proxy(value,{get(target,key,receiver){
+      const child=Reflect.get(target,key,receiver);
+      return child!==null&&typeof child==="object"?proxy(child):child;
+    }});
+    const tx={doc:async()=>undefined} as unknown as Tx;
+    const after=await projectCommittedUnits(proxy(f.current),f.pages.map(proxy),f.harness,ctx,tx);
+    expect(after).toEqual(before);
   });
   it("keeps old answer IDs on ambiguous merge, prevents any new merged target, and retains review evidence across retries",()=>{
     const {projection}=fixture(),[a,b]=projection.units;
@@ -109,6 +124,56 @@ describe("committed v4 projection and answer identity",()=>{
     const {units}=await projectCommittedUnits(f.current,pages,f.harness,ctx);
     expect(units[0]?.structureReview).toBe("stale_source");expect(units[0]?.rubric).toBeUndefined();
     expect(units[1]?.structureReview).toBeUndefined();
+  });
+  it("checks automatic answer-space geometry and classification without including it in the answer identity",async()=>{
+    const f=fixture(true),b=f.projection.units[1]!;
+    const valid=await projectCommittedUnits(f.current,f.pages,f.harness,ctx);
+    expect(valid.units[1]?.answerSpaces).toEqual(b.answerSpaces);
+    expect(valid.units[1]?.requiresVisualGrading).toBe(true);
+    const without=revised(f.projection);delete without.units[1]!.answerSpaces;
+    expect(reconcileStructure(f.projection,without).units[1]?.unitId).toBe(b.unitId);
+    for(const change of [(p:PageDoc)=>{p.observation!.fragments[2]!.box[0]+=.001;},
+      (p:PageDoc)=>{p.observation!.fragments[2]!.requiresVisualGrading=false;}]){
+      const pages=structuredClone(f.pages);change(pages[0]!);
+      const {units}=await projectCommittedUnits(f.current,pages,f.harness,ctx);
+      expect(units[0]?.structureReview).toBeUndefined();
+      expect(units[1]?.structureReview).toBe("stale_source");
+      expect(units[1]?.answerSpaces).toBeUndefined();expect(units[1]?.rubric).toBeUndefined();
+    }
+  });
+  it("inherits an omitted manual answer space, clears an explicit empty selection, and projects a validated replacement",async()=>{
+    const f=fixture(true),b=f.projection.units[1]!;
+    const correction:ManualQuestion={revision:"fix1",unitId:b.unitId,originalUnitId:b.unitId,contextComplete:true,
+      content:{printedUnitId:b.printedUnitId!,questionText:"Corrected prompt",questionMarks:2},
+      regions:[{pageNumber:1,box:b.fragments[0]!.box}],stimulusRegions:[],requiresVisualGrading:false};
+    const project=async(answerSpaceRegions:ManualQuestion["answerSpaceRegions"])=>{
+      const manifest={...f.current,questionRepairs:{[b.unitId]:{runId,questionSha256:"qhash",schemeSha256:"shash",revision:"fix1",
+        correction:{...correction,...(answerSpaceRegions!==undefined?{answerSpaceRegions}:{})},structureInputDigest:f.projection.inputDigest}}};
+      return (await projectCommittedUnits(manifest,f.pages,f.harness,ctx)).units[1]!;
+    };
+    const inherited=await project(undefined);
+    expect(inherited.answerSpaces).toEqual(b.answerSpaces);expect(inherited.questionRequiresVisualGrading).toBe(true);
+    expect((await project([])).answerSpaces).toEqual([]);
+    const replaced=await project([{pageNumber:1,box:[.15,.65,.6,.2]}]);
+    expect(replaced.unitId).toBe(b.unitId);
+    expect(replaced.answerSpaces).toEqual([{pageKey:"q:01",pageNumber:1,box:[.15,.65,.6,.2],requiresVisualGrading:true}]);
+    expect(replaced.structureReview).toBeUndefined();
+    const overlap=await project([{pageNumber:1,box:f.projection.units[0]!.fragments[0]!.box}]);
+    expect(overlap.structureReview).toBe("identity_conflict");
+  });
+  it.each(["identity_conflict","stale_source","source_unverified"])("does not let an inactive automatic %s placeholder block a manual answer space",async structureReview=>{
+    const f=fixture(),a=f.projection.units[0]!,b=f.projection.units[1]!;
+    a.structureReview=structureReview;
+    const correction:ManualQuestion={revision:"fix1",unitId:b.unitId,originalUnitId:b.unitId,contextComplete:true,
+      content:{printedUnitId:b.printedUnitId!,questionText:"Corrected prompt",questionMarks:2},
+      regions:[{pageNumber:1,box:b.fragments[0]!.box}],stimulusRegions:[],requiresVisualGrading:false,
+      answerSpaceRegions:[{pageNumber:1,box:a.fragments[0]!.box}]};
+    const manifest={...f.current,questionRepairs:{[b.unitId]:{runId,questionSha256:"qhash",schemeSha256:"shash",
+      revision:"fix1",correction,structureInputDigest:f.projection.inputDigest}}};
+    const {units}=await projectCommittedUnits(manifest,f.pages,f.harness,ctx);
+    expect(units[0]?.structureReview).toBe(structureReview);
+    expect(units[1]?.structureReview).toBeUndefined();
+    expect(units[1]?.answerSpaces?.[0]?.box).toEqual(a.fragments[0]!.box);
   });
   it("keeps explicit manual correction authoritative without matching repeated printed labels",async()=>{
     const f=fixture(),a=f.projection.units[0]!,b=f.projection.units[1]!;

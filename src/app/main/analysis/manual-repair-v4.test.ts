@@ -4,7 +4,7 @@ import type { ManualQuestion, ManualScheme, MaximumResolution } from "@shared/an
 import type { GradableUnit } from "@shared/gradable-unit.js";
 import { describe, expect, it, vi } from "vitest";
 import type { ManifestDoc } from "./analysis-docs.js";
-import { checkQuestionCollision, normalizePrintedId, parseQuestionReply, sameQuestionScope } from "./manual-question.js";
+import { checkQuestionCollision, normalizePrintedId, parseQuestionReply, sameQuestionScope, validateAnswerSpaceRegions } from "./manual-question.js";
 import { activeScheme, isFinalAnalysis, validateSchemeContent } from "./manual-scheme.js";
 
 const maximum: MaximumResolution = { status: "resolved", maximum: 3, source: "scheme", questionMaximum: null, schemeMaximum: 3, childrenMaximum: null };
@@ -39,6 +39,33 @@ describe("v4 manual repair",()=>{
     expect(sameQuestionScope(unit,correction)).toBe(true);
     expect(sameQuestionScope(unit,{...correction,regions:[{pageNumber:2,box:[0,0,1,.2]}]})).toBe(false);
     expect(sameQuestionScope(unit,{...correction,stimulusRegions:[{pageNumber:1,box:[0,.2,1,.2]}]})).toBe(false);
+    const answerSpaceRegions = [{pageNumber:2,box:[0,0,1,.2] as [number,number,number,number]}];
+    expect(sameQuestionScope(unit,{...correction,answerSpaceRegions})).toBe(false);
+    const linked = {...unit,answerSpaces:[{pageKey:"q:02",box:answerSpaceRegions[0]!.box}]};
+    expect(sameQuestionScope(linked,{...correction,answerSpaceRegions})).toBe(true);
+    expect(sameQuestionScope(linked,correction)).toBe(true);
+    expect(sameQuestionScope(linked,{...correction,answerSpaceRegions:[]})).toBe(false);
+  });
+  it("validates metadata-only answer spaces and prevents conflicting ownership",()=>{
+    const m = {...manifest,pageKeys:["q:01","q:02","q:03","s:04"]};
+    const other = {...unit,unitId:"other",answerSpaces:[{pageKey:"q:02",box:[0,0,1,.2] as [number,number,number,number]}]};
+    const validate = (raw: unknown) => validateAnswerSpaceRegions(raw,m,[other],unitId);
+    expect(validate([{pageNumber:2,box:[0,.2,1,.8],fragmentId:"forged",pageKey:"s:04"},{pageNumber:3,box:[0,0,1,.2]}]))
+      .toEqual([{pageNumber:2,box:[0,.2,1,.8]},{pageNumber:3,box:[0,0,1,.2]}]);
+    expect(validate([])).toEqual([]);
+    expect(()=>validate([{pageNumber:1,box:[0,.1,1,.1]}])).toThrow(/overlaps/);
+    expect(()=>validate([{pageNumber:2,box:[0,.1,1,.2]}])).toThrow(/overlaps/);
+    expect(()=>validate([{pageNumber:4,box:[0,0,1,.2]}])).toThrow(/analysed/);
+    expect(()=>validate([{pageNumber:2,box:[0,.3,1,.8]}])).toThrow(/analysed/);
+    expect(()=>validate([{pageNumber:1,box:[0,.2,1,.2]},{pageNumber:3,box:[0,0,1,.2]}])).toThrow(/analysed/);
+    expect(validateAnswerSpaceRegions([{pageNumber:2,box:[0,0,1,.2]}],m,[other],other.unitId)).toHaveLength(1);
+  });
+  it.each(["identity_conflict","stale_source","source_unverified"])("ignores inactive automatic %s geometry but protects manual corrections",structureReview=>{
+    const m={...manifest,pageKeys:["q:01"]};
+    const other={...unit,unitId:"other",structureReview};
+    const selected=[{pageNumber:1,box:[0,0,1,.2]}];
+    expect(validateAnswerSpaceRegions(selected,m,[other],unitId)).toEqual(selected);
+    expect(()=>validateAnswerSpaceRegions(selected,m,[{...other,manualQuestion:correction}],unitId)).toThrow(/overlaps/);
   });
   it("does not resolve automatic v4 evidence through the legacy integer resolver",async()=>{
     const inconsistentLegacyFields={...unit,questionMarks:99};

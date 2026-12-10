@@ -74,7 +74,7 @@ function disposition(value:unknown,path:string):Disposition {
   const raw=value as Obj;
   const id=alias(raw.id,path+".id");
   switch(raw.kind) {
-    case "task": case "rubric":
+    case "task": case "rubric": case "answer_space":
       fields(raw,path,["id","kind","unit"]); return {id,kind:raw.kind,unit:key(raw.unit,path+".unit")};
     case "stimulus":
       fields(raw,path,["id","kind","units"]); return {id,kind:raw.kind,units:array(raw.units,path+".units",key)};
@@ -136,11 +136,22 @@ type MarkEvidence={kind:"none"|"ticks"|"ambiguous"}|{kind:"local"|"total";amount
 const totalCue=/(?:^|[^\p{L}\p{N}])(?:max(?:imum)?|total|jumlah|maks(?:imum)?|合計|总分|總分)\s*[:=]?\s*[\[(]?\s*(\d+(?:\.\d+)?)(?![\d.])/giu;
 const totalWord=/(?:^|[^\p{L}\p{N}])(?:max(?:imum)?|total|jumlah|maks(?:imum)?|合計|总分|總分)(?=$|[^\p{L}])/iu;
 const alternative=/(?:\b(?:or|atau|either|any|alternative)\b|mana-mana|\/|[<>≤≥])/iu;
+const codedTicks=/^(?:[\p{L}]+\d+(?:\.\d+)?|[✓✔])(?:[\s,;]+(?:[\p{L}]+\d+(?:\.\d+)?|[✓✔]))*$/u;
+const pointTicks=/^(?:[\[(]\s*1\s*[\])])(?:\s+[\[(]\s*1\s*[\])])+$/u;
 function markEvidence(f:SourceFragment):MarkEvidence {
   const m=f.observation.marks;
   if(!m)return {kind:"none"};
   const text=normal(m.text);
-  if(!m.amounts.length || /\[UNREADABLE\]|\?/iu.test(text) || alternative.test(text))return {kind:"ambiguous"};
+  if(/\[UNREADABLE\]|\?/iu.test(text) || alternative.test(text))return {kind:"ambiguous"};
+  // Literal letter-number point codes or checkmarks are evidence of ticks,
+  // never a maximum. Their numeric suffix may or may not be listed by Vision.
+  if(f.slot==="scheme" && !totalWord.test(text) && codedTicks.test(text)){
+    const codes=[...text.matchAll(/\d+(?:\.\d+)?/gu)].map(m=>Number(m[0]));
+    if(!m.amounts.length||m.amounts.length===codes.length&&m.amounts.every((n,i)=>n===codes[i]))
+      return {kind:"ticks"};
+    return {kind:"ambiguous"};
+  }
+  if(!m.amounts.length)return {kind:"ambiguous"};
   const numbers=[...text.matchAll(/(?<![\p{L}\p{N}])\d+(?:\.\d+)?(?![\d.])/gu)].map(x=>Number(x[0]));
   const available=[...numbers];
   for(const amount of m.amounts) {
@@ -183,9 +194,11 @@ function laneProof(fs:SourceFragment[],slot:"question"|"scheme"):LaneProof {
       labels.every(l=>l===labels[0]))
     return {kind:"total",amount:first.e.amount,sources:credible.map(x=>x.f.alias)};
   if(labels.every(l=>l!==null) && unique(labels) &&
+    // Literal nested labels do not establish independent additive maxima.
+    labels.every(l=>labels.every(other=>l===other||!other!.startsWith(l!)||! /^[([{.:-]/u.test(other!.slice(l!.length)))) &&
     credible.every((x,i)=>credible.slice(i+1).every(y=>!overlap(x.f,y.f))) &&
-    // Separate rubric entries must carry explicit totals, not mere criterion ticks.
-    (slot==="question" ? credible.every(x=>x.e.kind==="local") : credible.every(x=>x.e.kind==="total"))) {
+    // Clean local/total rubric badges can corroborate a sum across distinct entries.
+    (slot==="question" ? credible.every(x=>x.e.kind==="local") : evidence.length===credible.length)) {
     const amount=sumAmounts(credible.map(x=>x.e.amount));
     if(amount!==null)
       return {kind:"sum",amount,sources:credible.map(x=>x.f.alias)};
@@ -298,9 +311,11 @@ export function verifyStructure(snapshot:StructureSnapshot,text:string):Structur
     const path="dispositions["+i+"]";
     const f=source(d.id,path+".id");
     const list=ds.get(d.id)??[];list.push({d,path});ds.set(d.id,list);
-    if(d.kind==="task"||d.kind==="rubric"){
+    if(d.kind==="task"||d.kind==="rubric"||d.kind==="answer_space"){
       targets([d.unit],path+".unit",d.id);
-      if(f&&f.slot!==(d.kind==="task"?"question":"scheme"))error("slot_role",path+".kind",[d.id],[d.unit]);
+      if(f&&f.slot!==(d.kind==="rubric"?"scheme":"question"))error("slot_role",path+".kind",[d.id],[d.unit]);
+      if(f&&(d.kind==="answer_space"&&f.observation.kind!=="answer_space" || d.kind==="task"&&f.observation.kind==="answer_space"))
+        error("physical_role",path+".kind",[d.id],[d.unit]);
     }else if(d.kind==="stimulus"||d.kind==="shared_rubric"){
       if("units" in d)targets(d.units,path+".units",d.id);
       else{
@@ -343,7 +358,7 @@ export function verifyStructure(snapshot:StructureSnapshot,text:string):Structur
     const canonical=get(d.of),a=snapshot.sources.get(d.id),b=snapshot.sources.get(d.of);
     if(canonical?.kind==="duplicate")error("duplicate_chain_or_cycle",path+".of",[d.id,d.of],[],true);
     if(!canonical||!a||!b){error("invalid_duplicate_target",path+".of",[d.id,d.of]);continue;}
-    if(a.slot!==b.slot||canonical.kind==="unresolved"){
+    if(a.slot!==b.slot||canonical.kind==="unresolved"||canonical.kind==="answer_space"){
       error("invalid_duplicate_target",path+".of",[d.id,d.of]);continue;
     }
     const x=a.observation,y=b.observation;
@@ -374,7 +389,7 @@ export function verifyStructure(snapshot:StructureSnapshot,text:string):Structur
     const list=map.get(k)??[];list.push(f);map.set(k,list);
   };
   const owners=(d:Disposition):StructureKey[]=>{
-    if(d.kind==="task"||d.kind==="rubric")return [d.unit];
+    if(d.kind==="task"||d.kind==="rubric"||d.kind==="answer_space")return [d.unit];
     if(d.kind==="shared_rubric"||d.kind==="stimulus")return "units" in d?d.units:descendants.get(d.group)??[];
     return [];
   };
@@ -402,7 +417,7 @@ export function verifyStructure(snapshot:StructureSnapshot,text:string):Structur
   for(const f of allSources){
     const d=get(f.alias);
     const c=d?.kind==="duplicate"&&d.reason==="bilingual_alias"&&f.slot==="question"?get(d.of):d;
-    if(c?.kind!=="task"&&c?.kind!=="rubric")continue;
+    if(c?.kind!=="task"&&c?.kind!=="rubric"&&c?.kind!=="answer_space")continue;
     const list=directByPage.get(f.pageKey)??[];list.push({f,k:c.unit});directByPage.set(f.pageKey,list);
   }
   for(const list of directByPage.values())for(let i=0;i<list.length;i++)for(let j=i+1;j<list.length;j++){
@@ -471,9 +486,23 @@ export function verifyStructure(snapshot:StructureSnapshot,text:string):Structur
         (!known(qp)||supported(qp))&&(!known(sp)||supported(sp));
     }else{
       const selected=[qp,sp].find(proof=>proof.kind==="sum"&&supported(proof)&&equalSet(a.sources,proof.sources));
-      // Without separate total evidence, distinct local badges could still be
-      // alternatives or parent/child totals. Require positive other-lane corroboration.
-      admitted=!!selected&&a.sources.length>1&&supported(qp)&&supported(sp)&&(qp.kind==="total"||sp.kind==="total");
+      // Tick-only scheme evidence cannot corroborate numerically, but must not
+      // contradict a complete question-side sum. Mixed or absent evidence is
+      // not tick-only, and cannot take this exception.
+      const tickOnly=sp.kind==="unknown"&&s.some(f=>markEvidence(f).kind==="ticks")&&
+        s.every(f=>{
+          const e=markEvidence(f),text=normal(f.observation.marks?.text??"");
+          return e.kind==="none"||e.kind==="ticks"&&(codedTicks.test(text)||pointTicks.test(text));
+        });
+      const labelsCovered=(fs:SourceFragment[],proof:LaneProof)=>fs.every(f=>
+        f.observation.printedLabel===null||proof.sources.includes(f.alias)||
+        fs.some(other=>proof.sources.includes(other.alias)&&other.observation.printedLabel!==null&&
+          labelForm(other.observation.printedLabel)===labelForm(f.observation.printedLabel!)));
+      // Matching partial sums do not establish a complete maximum.
+      const completeSums=qp.kind!=="sum"||sp.kind!=="sum"||
+        labelsCovered(q,qp)&&labelsCovered(s,sp);
+      admitted=!!selected&&a.sources.length>1&&supported(qp)&&completeSums&&
+        (supported(sp)||qp.kind==="sum"&&tickOnly&&labelsCovered(q,qp));
     }
     if(!admitted||!validSources||!unique(a.sources)){
       error("unsupported_maximum",path+".allocation",a.sources,[u.key]);continue;
@@ -556,7 +585,7 @@ export function verifyStructure(snapshot:StructureSnapshot,text:string):Structur
   const finalMap=new Map(finalDispositions.map(d=>[d.id,d]));
   const projectionValid=finalDispositions.length===allSources.length&&finalMap.size===allSources.length&&
     finalDispositions.every(d=>{
-      if(d.kind==="task"||d.kind==="rubric")return readySet.has(d.unit);
+      if(d.kind==="task"||d.kind==="rubric"||d.kind==="answer_space")return readySet.has(d.unit);
       if(d.kind==="stimulus"||d.kind==="shared_rubric")return "units" in d?d.units.every(k=>readySet.has(k)):keptKeys.has(d.group);
       if(d.kind==="duplicate"){const c=finalMap.get(d.of);return !!c&&c.kind!=="duplicate"&&c.kind!=="unresolved";}
       return true;

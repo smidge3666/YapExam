@@ -417,6 +417,9 @@ export function deriveAnalysis(
       box: first.box, fragments: regions.map(r => ({pageKey: pageKeyFor("question", r.pageNumber), box: r.box})),
       manualQuestion: repair, questionRepairRevision: repair.revision,
     };
+    if (repair.answerSpaceRegions !== undefined) unit.answerSpaces = repair.answerSpaceRegions.map(r => ({
+      pageKey: pageKeyFor("question", r.pageNumber), pageNumber: r.pageNumber, box: r.box,
+    }));
     const root = /^(\d+)\([a-z]\)$/.exec(id)?.[1];
     const siblings = root ? sourceUnits.filter(u => label(u).startsWith(root + "(") && u.stimulusSources?.length && !u.driftFlags.includes("identity_collision")) : [];
     const candidate = siblings[0]?.stimulusSources;

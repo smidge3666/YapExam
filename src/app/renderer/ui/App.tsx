@@ -1702,7 +1702,7 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
       setRemovingQuestion(false);
     }
   };
-  const [paperPanel, setPaperPanel] = useState<"controls" | "scheme" | null>("controls");
+  const [paperPanel, setPaperPanel] = useState<"controls" | "scheme" | "sheet" | null>("controls");
   const sidePanelHidden = paperPanel !== "controls";
   const schemeOpen = paperPanel === "scheme" && !!session.schemePdf && removingSlot !== "scheme";
   const [viewerCounts, setViewerCounts] = useState<Partial<Record<PdfSlot, { hash: string; count: number }>>>({});
@@ -1824,7 +1824,7 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
         <QuestionPaper
           subjectId={subject.id}
           session={session}
-          activePanel={schemeOpen ? "scheme" : sidePanelHidden ? null : "controls"}
+          activePanel={paperPanel === "sheet" ? "sheet" : schemeOpen ? "scheme" : sidePanelHidden ? null : "controls"}
           onPanelChange={setPaperPanel}
           suspendedSlot={removingSlot}
           backgroundPaused={visionActive || grading.running || answerBusy || leaving || !!removingSlot}

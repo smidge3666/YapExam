@@ -72,6 +72,8 @@ export interface OverlayBox {
   readonly reviewRegion?: ReviewRegion;
   /** Explicit source identity for v4 ink admission. */
   readonly sourceId?: string;
+  readonly isAnswerSpace?: boolean;
+  readonly requiresVisualGrading?: boolean;
 }
 
 export function admitsInk(box: OverlayBox, unitId: string): boolean {
@@ -154,6 +156,21 @@ export function boxesByPage(
         previous.conflict ||= !previous.box.every((value, i) => value === stimulus.box![i]);
         previous.linked.add(unit.unitId);
       } else stimuli.set(id, { pageNumber, box: stimulus.box, linked: new Set([unit.unitId]), conflict: false, ...(v4 ? {sourceId:id} : {}) });
+    }
+    const spaces = unit.manualQuestion?.answerSpaceRegions !== undefined
+      ? unit.manualQuestion.answerSpaceRegions.map(({pageNumber, box}, i) => ({
+          pageKey: `q:${pageNumber}`, box, fragmentId: JSON.stringify([unit.runId, unit.unitId, "manual-answer-space", unit.manualQuestion!.revision, i]), requiresVisualGrading: unit.answerSpaces?.find(space => Number(space.pageKey.slice(2)) === pageNumber && space.box.every((value,j) => value === box[j]))?.requiresVisualGrading ?? unit.manualQuestion!.requiresVisualGrading,
+        }))
+      : unit.answerSpaces ?? [];
+    for (const [i, space] of spaces.entries()) {
+      if (!/^q:\d+$/.test(space.pageKey) || !validBox(space.box) || (v4 && !space.fragmentId)) continue;
+      const pageNumber = Number(space.pageKey.slice(2));
+      if (!Number.isSafeInteger(pageNumber) || pageNumber < 1) continue;
+      const id = space.fragmentId ?? JSON.stringify([unit.runId, unit.unitId, "answer-space", pageNumber, i, space.box]);
+      const list = index.get(pageNumber) ?? [];
+      list.push({id, sourceId:id, box:space.box, unitId:unit.unitId, isAnswerSpace:true, requiresVisualGrading:space.requiresVisualGrading,
+        questionMarks:null, schemeMaxMarks:null, sectionTag:"", drift:[], mark:null});
+      index.set(pageNumber,list);
     }
     const occurrences = new Map<string, number>();
     const fragments = unit.manualQuestion ? unit.manualQuestion.regions.map(({pageNumber,box}) => ({pageKey:`q:${String(pageNumber).padStart(2,"0")}`,box,partIndex:undefined,fragmentId:undefined})) : unit.fragments;
