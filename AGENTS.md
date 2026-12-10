@@ -16,7 +16,8 @@ Work within the requested scope. Prefer the simplest robust change that fits the
 
 ## Git workflow
 
-- Never commit or push directly to `main`. Create a short-lived branch (`feat/...`, `fix/...`, `docs/...`, `chore/...`), make focused commits, and open a PR for review.
+- Never commit or push directly to `main`. Create a short-lived branch (`feat/...`, `fix/...`, `docs/...`, `chore/...`) and make focused commits.
+- Once a branch's work and verification checks pass, push the branch and open a PR for review.
 - Never force-push, rewrite shared history, or discard unrelated user changes.
 
 ## Security and implementation
