@@ -161,6 +161,20 @@ describe("committed v4 projection and answer identity",()=>{
     const overlap=await project([{pageNumber:1,box:f.projection.units[0]!.fragments[0]!.box}]);
     expect(overlap.structureReview).toBe("identity_conflict");
   });
+  it.each(["identity_conflict","stale_source","source_unverified"])("does not let an inactive automatic %s placeholder block a manual answer space",async structureReview=>{
+    const f=fixture(),a=f.projection.units[0]!,b=f.projection.units[1]!;
+    a.structureReview=structureReview;
+    const correction:ManualQuestion={revision:"fix1",unitId:b.unitId,originalUnitId:b.unitId,contextComplete:true,
+      content:{printedUnitId:b.printedUnitId!,questionText:"Corrected prompt",questionMarks:2},
+      regions:[{pageNumber:1,box:b.fragments[0]!.box}],stimulusRegions:[],requiresVisualGrading:false,
+      answerSpaceRegions:[{pageNumber:1,box:a.fragments[0]!.box}]};
+    const manifest={...f.current,questionRepairs:{[b.unitId]:{runId,questionSha256:"qhash",schemeSha256:"shash",
+      revision:"fix1",correction,structureInputDigest:f.projection.inputDigest}}};
+    const {units}=await projectCommittedUnits(manifest,f.pages,f.harness,ctx);
+    expect(units[0]?.structureReview).toBe(structureReview);
+    expect(units[1]?.structureReview).toBeUndefined();
+    expect(units[1]?.answerSpaces?.[0]?.box).toEqual(a.fragments[0]!.box);
+  });
   it("keeps explicit manual correction authoritative without matching repeated printed labels",async()=>{
     const f=fixture(),a=f.projection.units[0]!,b=f.projection.units[1]!;
     const correction:ManualQuestion={revision:"fix1",unitId:a.unitId,originalUnitId:a.unitId,contextComplete:true,

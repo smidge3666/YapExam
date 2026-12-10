@@ -173,6 +173,43 @@ describe("v4 whole-paper verification and assembly acceptance",()=>{
     expect(verify(s,p).errors.some(e=>e.code==="allocation_scope")).toBe(true);
   });
 
+  it.each(["redundant_copy","bilingual_alias"] as const)("rejects %s targeting an answer space without losing fragments",reason=>{
+    const writing=obs("(a)","Answer:",box(2),null,{kind:"answer_space"});
+    const second=obs("(a)",reason==="redundant_copy"?"Answer:":"Answer here.",box(3),null,{kind:"answer_space"});
+    const s=snapshot([page("question",1,[obs("(a)","Prompt.",box(0),1),writing,second]),
+      page("scheme",1,[obs("(a)","Rubric.",box(0),1)])]);
+    const p=out(s,[leaf("a","(a)",total(1,"Q1.1"))],
+      [task("Q1.1","a"),{id:"Q1.2",kind:"answer_space",unit:"a"},{id:"Q1.3",kind:"duplicate",of:"Q1.2",reason},rubric("S1.1","a")]);
+    const v=verify(s,p);
+    expect(v.errors.some(e=>e.code==="invalid_duplicate_target")).toBe(true);
+    expect(v.verified.readyKeys).toEqual([]);conserved(s,v);
+  });
+
+  it.each(["question","scheme","both"] as const)("rejects matching sums missing a labelled %s allocation",missing=>{
+    const third=(lane:"question"|"scheme")=>missing===lane||missing==="both"?
+      [obs("(c)","Third entry.",box(4),null)]:[];
+    const s=snapshot([page("question",1,[obs("(a)","First prompt.",box(0),2),obs("(b)","Second prompt.",box(2),3),...third("question")]),
+      page("scheme",1,[obs("(a)","First rubric.",box(0),2),obs("(b)","Second rubric.",box(2),3),...third("scheme")])]);
+    for(const sources of [["Q1.1","Q1.2"],["S1.1","S1.2"]]){
+      const p=out(s,[leaf("joint","(a)(b)",sum(5,...sources))],
+        [...Array.from({length:2+third("question").length},(_,i)=>task("Q1."+(i+1),"joint")),
+          ...Array.from({length:2+third("scheme").length},(_,i)=>rubric("S1."+(i+1),"joint"))]);
+      const v=verify(s,p);
+      expect(v.errors.some(e=>e.code==="unsupported_maximum")).toBe(true);
+      expect(v.verified.readyKeys).toEqual([]);conserved(s,v);
+    }
+  });
+
+  it("permits same-label and unlabeled continuations in complete matching sums",()=>{
+    const s=snapshot([page("question",1,[obs("(a)","First prompt.",box(0),2),obs("(a)","Continuation.",box(1),null),
+      obs("(b)","Second prompt.",box(2),3),obs(null,"Continuation.",box(3),null)]),
+      page("scheme",1,[obs("(a)","First rubric.",box(0),2),obs("(b)","Second rubric.",box(2),3),obs(null,"Continuation.",box(3),null)])]);
+    const p=out(s,[leaf("joint","(a)(b)",sum(5,"Q1.1","Q1.3"))],
+      [task("Q1.1","joint"),task("Q1.2","joint"),task("Q1.3","joint"),task("Q1.4","joint"),
+        rubric("S1.1","joint"),rubric("S1.2","joint"),rubric("S1.3","joint")]);
+    expect(good(s,p).units[0]?.marks?.maximum).toBe(5);
+  });
+
   it.each(["failed","unselected"] as const)("quarantines a detached answer space across a %s page",state=>{
     const pages=[page("question",1,[obs("A","Prompt.",box(0),1)]),
       page("question",3,[obs(null,"",box(0),null,{kind:"answer_space"})]),page("scheme",1,[obs("A","Rubric.",box(0),1)])];

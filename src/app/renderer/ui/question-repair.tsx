@@ -44,6 +44,7 @@ export function useQuestionRepair({ runId, subjectId, sessionId, sourceHash, blo
     epoch.current++; setMode(kind); setPreview(null); setError(null);
     if (kind === "question") { setQuestion(EMPTY); setPieces([]); }
     else if (kind === "stimulus") { setStimulus(EMPTY); setStimulusPieces([]); }
+    else setAnswerSpaces(undefined);
   };
   const selected = async (regions: SchemeRegion[]) => {
     if (!target || !mode || blocked) return;
@@ -108,7 +109,7 @@ export function useQuestionRepair({ runId, subjectId, sessionId, sourceHash, blo
       <button type="button" className="secondary-button" disabled={blocked || !!busy || !pieces.length || !!mode} onClick={() => select("stimulus")}>{ms ? "Pilih rangsangan" : "Select stimulus"}</button>
       {stimulus.length > 0 && <button type="button" className="secondary-button" disabled={!!busy} onClick={() => { setStimulus(EMPTY); setStimulusPieces([]); setPreview(null); setMode(null); }}>{ms ? "Buang rangsangan" : "Clear stimulus"}</button>}
       <button type="button" className="secondary-button" disabled={blocked || !!busy || !pieces.length || !!mode} onClick={() => select("answer_space")}>{ms ? "Pilih ruang jawapan" : "Select answer space"}</button>
-      {(!!target.unitId || !!answerSpaces?.length) && answerSpaces?.length !== 0 && <button type="button" className="secondary-button" disabled={blocked || !!busy || !!mode} onClick={() => { setAnswerSpaces(EMPTY); setPreview(null); setError(null); }}>{ms ? "Buang ruang jawapan" : "Clear answer space"}</button>}
+      {(!!target.unitId || !!answerSpaces?.length) && answerSpaces?.length !== 0 && <button type="button" className="secondary-button" disabled={blocked || !!busy || !!mode} onClick={() => { setAnswerSpaces(target.unitId ? EMPTY : undefined); setPreview(null); setError(null); }}>{ms ? "Buang ruang jawapan" : "Clear answer space"}</button>}
       {answerSpaces !== undefined && !!target.unitId && <button type="button" className="secondary-button" disabled={blocked || !!busy || !!mode} onClick={() => { setAnswerSpaces(undefined); setPreview(null); setError(null); }}>{ms ? "Kekalkan ruang asal" : "Keep existing answer space"}</button>}
       <button type="button" className="secondary-button" disabled={blocked || !!busy || !!mode || !ready} onClick={() => void read()}>{ms ? "Baca kawasan dipilih" : "Read selected area"}</button>
       <button type="button" className="secondary-button" disabled={busy === "save"} onClick={cancel}>{ms ? "Batal" : "Cancel"}</button>

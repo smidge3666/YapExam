@@ -290,7 +290,7 @@ export async function projectCommittedUnits(manifest:ManifestDoc,pages:readonly 
     // cannot silently lose authority to a newly created answer address.
     // Block both, unless the old address was only an already retained
     // automatic review placeholder (never a live answer target).
-    if(a.structureReview==="identity_conflict"&&!a.manualQuestion||b.structureReview==="identity_conflict"&&!b.manualQuestion)continue;
+    if(a.structureReview&&!a.manualQuestion||b.structureReview&&!b.manualQuestion)continue;
     if(drawable(a).some(f=>drawable(b).some(g=>g.pageKey===f.pageKey&&intersects(g.box,f.box)))){
       if(a.manualQuestion&&b.manualQuestion){a.structureReview="identity_conflict";b.structureReview="identity_conflict";}
       else {

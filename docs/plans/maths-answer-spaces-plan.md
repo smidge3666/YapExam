@@ -171,7 +171,7 @@ Stage 2 cannot invent geometry; **Stage 1 (Vision)** observes boxes and **Stage 
 ## 4. Verification Plan
 
 ### Automated Offline Checks
-Run in `/home/psyop/Projects/yapexam`:
+Run from the repository root:
 ```bash
 npm test && npm run typecheck && npm run build
 ```

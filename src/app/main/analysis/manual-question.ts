@@ -46,7 +46,7 @@ export function parseQuestionReply(text: string, extractionVersion: ExtractionVe
 export function validateAnswerSpaceRegions(raw: unknown, manifest: ManifestDoc, units: readonly GradableUnit[], target: string | null): SchemeRegion[] {
   const message = "Select an answer space inside the analysed question pages.";
   if (!Array.isArray(raw) || raw.length > manifest.pageKeys.length) throw repairError(message);
-  const occupied = units.filter(u => u.unitId !== target).flatMap(u => [
+  const occupied = units.filter(u => u.unitId !== target && (!u.structureReview || u.manualQuestion)).flatMap(u => [
     ...u.fragments, ...(u.answerSpaces ?? []), ...(u.stimulusSources ?? []),
     ...(u.manualQuestion?.answerSpaceRegions ?? []).map(r => ({ pageKey: pageKeyFor("question", r.pageNumber), box: r.box })),
     ...(u.manualQuestion?.stimulusRegions ?? []).map(r => ({ pageKey: pageKeyFor("question", r.pageNumber), box: r.box })),

@@ -60,6 +60,13 @@ describe("v4 manual repair",()=>{
     expect(()=>validate([{pageNumber:1,box:[0,.2,1,.2]},{pageNumber:3,box:[0,0,1,.2]}])).toThrow(/analysed/);
     expect(validateAnswerSpaceRegions([{pageNumber:2,box:[0,0,1,.2]}],m,[other],other.unitId)).toHaveLength(1);
   });
+  it.each(["identity_conflict","stale_source","source_unverified"])("ignores inactive automatic %s geometry but protects manual corrections",structureReview=>{
+    const m={...manifest,pageKeys:["q:01"]};
+    const other={...unit,unitId:"other",structureReview};
+    const selected=[{pageNumber:1,box:[0,0,1,.2]}];
+    expect(validateAnswerSpaceRegions(selected,m,[other],unitId)).toEqual(selected);
+    expect(()=>validateAnswerSpaceRegions(selected,m,[{...other,manualQuestion:correction}],unitId)).toThrow(/overlaps/);
+  });
   it("does not resolve automatic v4 evidence through the legacy integer resolver",async()=>{
     const inconsistentLegacyFields={...unit,questionMarks:99};
     expect(await activeScheme(inconsistentLegacyFields,manifest,harnessFor(null),ctx)).toEqual(inconsistentLegacyFields);

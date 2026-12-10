@@ -358,7 +358,7 @@ export function verifyStructure(snapshot:StructureSnapshot,text:string):Structur
     const canonical=get(d.of),a=snapshot.sources.get(d.id),b=snapshot.sources.get(d.of);
     if(canonical?.kind==="duplicate")error("duplicate_chain_or_cycle",path+".of",[d.id,d.of],[],true);
     if(!canonical||!a||!b){error("invalid_duplicate_target",path+".of",[d.id,d.of]);continue;}
-    if(a.slot!==b.slot||canonical.kind==="unresolved"){
+    if(a.slot!==b.slot||canonical.kind==="unresolved"||canonical.kind==="answer_space"){
       error("invalid_duplicate_target",path+".of",[d.id,d.of]);continue;
     }
     const x=a.observation,y=b.observation;
@@ -494,11 +494,15 @@ export function verifyStructure(snapshot:StructureSnapshot,text:string):Structur
           const e=markEvidence(f),text=normal(f.observation.marks?.text??"");
           return e.kind==="none"||e.kind==="ticks"&&(codedTicks.test(text)||pointTicks.test(text));
         });
-      const questionLabelsCovered=q.every(f=>f.observation.printedLabel===null||qp.sources.includes(f.alias)||
-        q.some(other=>qp.sources.includes(other.alias)&&other.observation.printedLabel!==null&&
+      const labelsCovered=(fs:SourceFragment[],proof:LaneProof)=>fs.every(f=>
+        f.observation.printedLabel===null||proof.sources.includes(f.alias)||
+        fs.some(other=>proof.sources.includes(other.alias)&&other.observation.printedLabel!==null&&
           labelForm(other.observation.printedLabel)===labelForm(f.observation.printedLabel!)));
-      admitted=!!selected&&a.sources.length>1&&supported(qp)&&
-        (supported(sp)||qp.kind==="sum"&&tickOnly&&questionLabelsCovered);
+      // Matching partial sums do not establish a complete maximum.
+      const completeSums=qp.kind!=="sum"||sp.kind!=="sum"||
+        labelsCovered(q,qp)&&labelsCovered(s,sp);
+      admitted=!!selected&&a.sources.length>1&&supported(qp)&&completeSums&&
+        (supported(sp)||qp.kind==="sum"&&tickOnly&&labelsCovered(q,qp));
     }
     if(!admitted||!validSources||!unique(a.sources)){
       error("unsupported_maximum",path+".allocation",a.sources,[u.key]);continue;
