@@ -231,6 +231,28 @@ describe("manual question repair session boundary", () => {
     },ctx);
     return {...f,h};
   }
+  it("binds metadata-only answer spaces to a repair preview and persists them without source images",async()=>{
+    const f = await setup();
+    const invoke = vi.fn(async()=>questionReply());
+    const answerSpaceRegions = [{pageNumber:2,box:[0,.3,1,.4] as [number,number,number,number]}];
+    await expect(f.service.readQuestionRepair({...q,pieces,answerSpaceRegions:[{pageNumber:1,box:[0,.1,1,.1]}]},sender,invoke)).rejects.toBeDefined();
+    expect(invoke).not.toHaveBeenCalled();
+    const preview = await f.service.readQuestionRepair({...q,pieces,answerSpaceRegions},sender,invoke);
+    expect(preview.answerSpaceRegions).toEqual(answerSpaceRegions);
+    expect(invoke).toHaveBeenCalledTimes(1);
+    await expect(f.service.changeQuestionRepair({...q,previewId:preview.previewId,content,answerSpaceRegions:[]},sender,false)).rejects.toBeDefined();
+    await f.service.changeQuestionRepair({...q,previewId:preview.previewId,content,answerSpaceRegions},sender,false);
+    const added = (await f.service.readUnits(ids.subjectId,ids.sessionId)).find(u=>u.manualQuestion)!;
+    expect(added).toMatchObject({manualQuestion:{answerSpaceRegions},answerSpaces:[{pageKey:"q:02",pageNumber:2,box:answerSpaceRegions[0]!.box}]});
+    const address = {...q,unitId:added.unitId};
+    const retained = await f.service.readQuestionRepair({...address,pieces},sender,invoke);
+    expect(retained.answerSpaceRegions).toEqual(answerSpaceRegions);
+    await f.service.changeQuestionRepair({...address,previewId:retained.previewId,content},sender,false);
+    expect((await f.service.readUnits(ids.subjectId,ids.sessionId)).find(u=>u.unitId===added.unitId)?.answerSpaces).toEqual(added.answerSpaces);
+    const cleared = await f.service.readQuestionRepair({...address,pieces,answerSpaceRegions:[]},sender,invoke);
+    await f.service.changeQuestionRepair({...address,previewId:cleared.previewId,content},sender,false);
+    expect((await f.service.readUnits(ids.subjectId,ids.sessionId)).find(u=>u.unitId===added.unitId)?.answerSpaces).toEqual([]);
+  });
   it("adds a missed question across failed pages with optional stimulus, keeps source status, survives reopen and suppresses retry duplicates", async () => {
     const f = await setup();
     const invoke = vi.fn(async () => questionReply());

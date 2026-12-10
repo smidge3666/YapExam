@@ -11,6 +11,7 @@ const inventory = {
   "a-level-science":"en",
   "generic-keyword-en":"en","generic-keyword-ms":"ms",
   "spm-science-en":"en","spm-science-ms":"ms","spm-sejarah":"ms",
+  "spm-maths-en":"en","spm-maths-ms":"ms",
   "stpm-science-en":"en","stpm-science-ms":"ms",
 } as const;
 const resources = join(process.cwd(),"resources");
@@ -26,6 +27,7 @@ describe("bundled single-language guides", () => {
     expect(parsed).toMatchObject({schemaId:id,language,source:"bundled",digest:createHash("sha256").update(raw).digest("hex")});
     expect(parsed.body.trim()).toMatch(/^# /);
     expect(parsed.body).toContain("Marking conventions");
+    if (id.startsWith("spm-maths-")) expect(parsed.visionGrading).toBe(true);
     expect(parsed.body).not.toMatch(/by_medium|normalize_to|heading_pattern|matching_policy|schema_id|display_name|exempt_terms/);
     const root = await trackTempDir("schema-bundled-");
     const paths = appPaths(join(root,"profile"));

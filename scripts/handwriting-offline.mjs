@@ -273,6 +273,33 @@ try {
       assert.deepEqual(await value("answer:get", address), preserved);
       assert.equal(await evaluate("document.querySelector('.pdf-handwriting-ink')?.toDataURL()"), ink);
       check("Clear grade preserves exact saved handwriting image and visible unsaved ink, with zero extra provider calls", requests.length===3);
+      // A compact paper without a printed answer area still needs a drawable
+      // answer surface. Use the real toolbar and pointer input, not a save IPC shortcut.
+      await button("Clear", ".pdf-writing-toolbar");
+      await button("Answer sheet", "body");
+      await poll("!!document.querySelector('.answer-sheet-canvas')", "per-unit answer sheet opens");
+      const drawSheet = async () => {
+        const pt = await evaluate(`(() => { const c=document.querySelector('.answer-sheet-canvas'); c.scrollIntoView({block:'start'}); const r=c.getBoundingClientRect(); return {x:r.left+r.width*.3,y:r.top+Math.min(80,r.height*.2)}; })()`);
+        await send("Input.dispatchMouseEvent", {type:"mousePressed",button:"left",buttons:1,clickCount:1,...pt});
+        await send("Input.dispatchMouseEvent", {type:"mouseMoved",button:"left",buttons:1,x:pt.x+36,y:pt.y+14});
+        await send("Input.dispatchMouseEvent", {type:"mouseReleased",button:"left",buttons:0,clickCount:1,x:pt.x+36,y:pt.y+14});
+      };
+      await drawSheet();
+      if (await evaluate("!!document.querySelector('.handwriting-replace-dialog')")) {
+        await button("Continue drawing", ".handwriting-replace-dialog");
+        await drawSheet();
+      }
+      await button("Save without grading", ".handwriting-actions");
+      await eventually(async () => (await value("answer:get",address)).answer?.revision === 3, "virtual sheet saved", 15000);
+      const sheetSaved = (await value("answer:get",address)).answer;
+      const sheetPng = Buffer.from(sheetSaved.handwritingImage.pngBase64,"base64");
+      const sheetColors = await colorCounts("data:image/png;base64,"+sheetSaved.handwritingImage.pngBase64);
+      check("virtual sheet saves visible ink as bounded PNG without model calls", requests.length===3 && sheetColors.red>0 && Math.max(sheetPng.readUInt32BE(16),sheetPng.readUInt32BE(20))<=2048 && sheetPng.length<=4*1024*1024);
+      check("sheet export does not contain original PDF black source marks", sheetColors.black===0);
+      assert.deepEqual((await value("answer:get",other)).answer, otherSaved);
+      await button("Grade", ".handwriting-review");
+      await eventually(async () => (await value("grading:state",address)).rows.some(r=>r.unitId===address.unitId&&r.revision===3&&r.state==="committed"), "virtual sheet grading", 20000);
+      check("virtual sheet uses ordinary visual grading and exact saved image", requests.length===4 && requests[3].answer===sheetSaved.handwritingImage.pngBase64);
       assert.deepEqual(errors, []);
     } finally { page.close(); }
   });

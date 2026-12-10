@@ -19,9 +19,10 @@ export function useQuestionRepair({ runId, subjectId, sessionId, sourceHash, blo
 }) {
   const ms = currentAppLanguage() === "ms";
   const [target, setTarget] = useState<QuestionRepairAddress | null>(null);
-  const [mode, setMode] = useState<"question" | "stimulus" | null>(null);
+  const [mode, setMode] = useState<"question" | "stimulus" | "answer_space" | null>(null);
   const [question, setQuestion] = useState<SchemeRegion[]>(EMPTY);
   const [stimulus, setStimulus] = useState<SchemeRegion[]>(EMPTY);
+  const [answerSpaces, setAnswerSpaces] = useState<SchemeRegion[] | undefined>(undefined);
   const [pieces, setPieces] = useState<Piece[]>([]);
   const [stimulusPieces, setStimulusPieces] = useState<Piece[]>([]);
   const [preview, setPreview] = useState<QuestionPreview | null>(null);
@@ -29,7 +30,7 @@ export function useQuestionRepair({ runId, subjectId, sessionId, sourceHash, blo
   const [error, setError] = useState<string | null>(null);
   const epoch = useRef(0);
   const cancel = () => {
-    epoch.current++; setTarget(null); setMode(null); setQuestion(EMPTY); setStimulus(EMPTY);
+    epoch.current++; setTarget(null); setMode(null); setQuestion(EMPTY); setStimulus(EMPTY); setAnswerSpaces(undefined);
     setPieces([]); setStimulusPieces([]); setPreview(null); setBusy(null); setError(null);
   };
   useLayoutEffect(() => { cancel(); return () => { epoch.current++; }; }, [subjectId, sessionId, runId, sourceHash]);
@@ -38,16 +39,18 @@ export function useQuestionRepair({ runId, subjectId, sessionId, sourceHash, blo
     if (blocked || !runId || !onChanged) return;
     cancel(); setTarget({ subjectId, sessionId, runId, unitId }); setMode("question");
   };
-  const select = (kind: "question" | "stimulus") => {
+  const select = (kind: "question" | "stimulus" | "answer_space") => {
     if (blocked || busy) return;
     epoch.current++; setMode(kind); setPreview(null); setError(null);
     if (kind === "question") { setQuestion(EMPTY); setPieces([]); }
-    else { setStimulus(EMPTY); setStimulusPieces([]); }
+    else if (kind === "stimulus") { setStimulus(EMPTY); setStimulusPieces([]); }
   };
   const selected = async (regions: SchemeRegion[]) => {
     if (!target || !mode || blocked) return;
     const id = ++epoch.current, kind = mode;
-    setMode(null); setBusy("crop"); setPreview(null); setError(null);
+    setMode(null); setPreview(null); setError(null);
+    if (kind === "answer_space") { setAnswerSpaces(regions); return; }
+    setBusy("crop");
     if (kind === "question") { setQuestion(regions); setPieces([]); }
     else { setStimulus(regions); setStimulusPieces([]); }
     try {
@@ -64,7 +67,7 @@ export function useQuestionRepair({ runId, subjectId, sessionId, sourceHash, blo
     const id = ++epoch.current;
     setBusy("read"); setPreview(null); setError(null);
     try {
-      const result = await window.harness["questionRepair:read"]({ ...target, pieces, stimulusPieces });
+      const result = await window.harness["questionRepair:read"]({ ...target, pieces, stimulusPieces, ...(answerSpaces === undefined ? {} : {answerSpaceRegions:answerSpaces}) });
       if (id !== epoch.current) return;
       if (result.ok) setPreview(result.value); else setError(result.error.message);
     } catch { if (id === epoch.current) setError(ms ? "Bacaan gagal." : "Could not read the selection."); }
@@ -77,7 +80,8 @@ export function useQuestionRepair({ runId, subjectId, sessionId, sourceHash, blo
     if (!target || !preview || !valid || blocked || busy || !onChanged) return;
     const id = ++epoch.current; setBusy("save"); setError(null);
     try {
-      const result = await window.harness["questionRepair:apply"]({ ...target, previewId: preview.previewId, content: preview.content });
+      const result = await window.harness["questionRepair:apply"]({ ...target, previewId: preview.previewId, content: preview.content,
+        ...(preview.answerSpaceRegions === undefined ? {} : {answerSpaceRegions:preview.answerSpaceRegions}) });
       if (!result.ok) { if (id === epoch.current) setError(result.error.message); return; }
       await onChanged(); if (id === epoch.current) cancel();
     } catch { if (id === epoch.current) setError(ms ? "Pembetulan gagal." : "Could not save the question."); }
@@ -95,7 +99,7 @@ export function useQuestionRepair({ runId, subjectId, sessionId, sourceHash, blo
     finally { if (id === epoch.current) setBusy(null); }
   };
   const selection: SchemeSelectionProps | undefined = target ? {
-    enabled: !!mode && !blocked, regions: [...question, ...stimulus], onSelect: regions => void selected(regions), onCancel: cancel,
+    enabled: !!mode && !blocked, regions: [...question, ...stimulus, ...(answerSpaces ?? [])], onSelect: regions => void selected(regions), onCancel: cancel,
   } : undefined;
   const controls = target && <section className="scheme-repair question-repair" aria-label={ms ? "Pembetulan soalan" : "Question repair"}>
     <header><strong>{target.unitId ? (ms ? "Betulkan soalan" : "Fix question") : (ms ? "Tambah soalan" : "Add question")}</strong></header>
@@ -103,15 +107,19 @@ export function useQuestionRepair({ runId, subjectId, sessionId, sourceHash, blo
       <button type="button" className="secondary-button" disabled={blocked || !!busy || mode === "question"} onClick={() => select("question")}>{ms ? "Pilih soalan" : "Select question"}</button>
       <button type="button" className="secondary-button" disabled={blocked || !!busy || !pieces.length || !!mode} onClick={() => select("stimulus")}>{ms ? "Pilih rangsangan" : "Select stimulus"}</button>
       {stimulus.length > 0 && <button type="button" className="secondary-button" disabled={!!busy} onClick={() => { setStimulus(EMPTY); setStimulusPieces([]); setPreview(null); setMode(null); }}>{ms ? "Buang rangsangan" : "Clear stimulus"}</button>}
+      <button type="button" className="secondary-button" disabled={blocked || !!busy || !pieces.length || !!mode} onClick={() => select("answer_space")}>{ms ? "Pilih ruang jawapan" : "Select answer space"}</button>
+      {(!!target.unitId || !!answerSpaces?.length) && answerSpaces?.length !== 0 && <button type="button" className="secondary-button" disabled={blocked || !!busy || !!mode} onClick={() => { setAnswerSpaces(EMPTY); setPreview(null); setError(null); }}>{ms ? "Buang ruang jawapan" : "Clear answer space"}</button>}
+      {answerSpaces !== undefined && !!target.unitId && <button type="button" className="secondary-button" disabled={blocked || !!busy || !!mode} onClick={() => { setAnswerSpaces(undefined); setPreview(null); setError(null); }}>{ms ? "Kekalkan ruang asal" : "Keep existing answer space"}</button>}
       <button type="button" className="secondary-button" disabled={blocked || !!busy || !!mode || !ready} onClick={() => void read()}>{ms ? "Baca kawasan dipilih" : "Read selected area"}</button>
       <button type="button" className="secondary-button" disabled={busy === "save"} onClick={cancel}>{ms ? "Batal" : "Cancel"}</button>
     </div>
-    {mode && <p role="status">{mode === "question" ? (ms ? "Seret meliputi satu soalan lengkap dan markahnya." : "Drag over one complete question, including its marks.") : (ms ? "Seret meliputi rangsangan yang berkaitan." : "Drag over the separate shared passage or diagram.")}</p>}
+    {mode && <p role="status">{mode === "question" ? (ms ? "Seret meliputi satu soalan lengkap dan markahnya." : "Drag over one complete question, including its marks.") : mode === "stimulus" ? (ms ? "Seret meliputi rangsangan yang berkaitan." : "Drag over the separate shared passage or diagram.") : (ms ? "Seret meliputi ruang jawapan, termasuk halaman berikutnya jika perlu." : "Drag over the answer space, including following pages if needed.")}</p>}
     {busy && <p role="status">{busy === "crop" ? "Rendering selection…" : busy === "read" ? "Reading selection…" : "Saving question…"}</p>}
     {error && <p role="alert" className="scheme-repair-error">{error}</p>}
     <div className="scheme-repair-detail">
       {!!pieces.length && <PiecePreviews pieces={pieces} label={page => `${ms ? "Soalan" : "Question"} · ${page}`} />}
       {!!stimulusPieces.length && <PiecePreviews pieces={stimulusPieces} label={page => `${ms ? "Rangsangan" : "Stimulus"} · ${page}`} />}
+      {!!(preview?.answerSpaceRegions ?? answerSpaces)?.length && <p>{(preview?.answerSpaceRegions ?? answerSpaces)!.map(r => `${ms ? "Ruang jawapan" : "Answer space"} · ${r.pageNumber}`).join(", ")}</p>}
       {preview && <fieldset className="scheme-edit-preview" disabled={blocked || !!busy}>
         <legend>{ms ? "Pratonton" : "Question preview"}</legend>
         <label>{ms ? "Label soalan tercetak" : "Printed question label"}<input maxLength={512} value={preview.content.printedUnitId} onChange={e => edit({ printedUnitId: e.target.value })} /></label>

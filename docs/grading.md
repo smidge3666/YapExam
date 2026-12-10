@@ -6,7 +6,7 @@ YapExam grades one saved answer revision against the active question and verbati
 
 - Typed answers are saved explicitly; empty drafts do not become grading requests.
 - Voice capture uses the separately configured speech service. Transcription is a draft; Normalize is an explicit Formatter request using the schema's target language. Formatting preserves the learner's meaning and must not invent an answer.
-- Write Mode captures per-unit ink on eligible question and linked stimulus regions. The writing toolbar supports pen/eraser, undo and local pen preferences. The current visual grading contract stores a revision-bound composited PNG for handwritten answers and grades the image directly, rather than requiring a transcription as the authoritative answer. Ink from another unit, UI controls, theme effects and unrelated regions must not enter the exported answer.
+- Write Mode captures per-unit ink on eligible question, linked stimulus and owned detached answer-space regions, plus a per-unit virtual Answer sheet. Virtual ink uses a white canvas without PDF rasterization and is appended after on-paper ink. Unused trailing whitespace is trimmed from blank detached spaces and virtual sheets with a margin; visual graph/table backgrounds are retained. The writing toolbar supports pen/eraser, undo and local pen preferences. The current visual grading contract stores a revision-bound composited PNG for handwritten answers and grades the image directly, rather than requiring a transcription as the authoritative answer. Ink from another unit, UI controls, theme effects and unrelated regions must not enter the exported answer.
 - Replacing an existing saved answer requires appropriate confirmation; stale scans/saves must not overwrite a newer revision. Grade only the saved revision, never a later unsaved edit.
 
 Source: [AnswerPanel.tsx](../src/app/renderer/ui/AnswerPanel.tsx), [QuestionPaper.tsx](../src/app/renderer/ui/QuestionPaper.tsx), [answer-service.ts](../src/app/main/voice/answer-service.ts), [handwriting.ts](../src/app/main/voice/handwriting.ts).
@@ -29,6 +29,8 @@ Omit visionGrading for automatic evidence-based routing. Use true where the exam
 
 Runs pin exact schema bytes/digest, canonical language and prose. Changed schema context blocks new analysis continuation, repair and grading until an explicit fresh analysis; saved answers remain readable. Practice likewise checks its captured/current schema identity. Formatter receives text and target language, not rubric rules. Vision and Grader receive delimited schema prose as reference data, not trusted instructions.
 
+The bundled English and Malay SPM Mathematics schemas force Vision grading and describe method/accuracy marks, printed follow-through (ECF), equivalent forms, rounding, graph criteria and subpart matching. Apply the actual marking scheme; do not invent ECF rules or infer scores from point-code suffixes.
+
 The three configurable model roles are Vision, Grader and Formatter. Runtime prompt defaults live in [resources/agents](../resources/agents) (role prompts `vision.md`, `grader.md` and `formatter.md`, plus analysis task prompts `paper-structure.md` and `manual-repair-v4.md` that reuse the configured Formatter and Vision routes); user overrides are loaded at task time. There is no Checker role or automatic second-model voting.
 
 Source: [schema-parser.ts](../src/app/main/analysis/schema-parser.ts), [schema-service.ts](../src/app/main/schema-service.ts), [role-prompt.ts](../src/app/main/analysis/role-prompt.ts).
@@ -41,7 +43,7 @@ A grade requires current, sufficient question/rubric/context evidence, a resolve
 
 ## Adaptive visual route
 
-Ordinary text answers without required visual evidence use Grader. A handwritten image, active visual classification or schema force flag requires Vision with the same Grader prompt and v3 response validator. Use clean original question and scheme source crops and linked context; when required crops cannot be obtained or verified, stop before dispatch. Active manual corrections supersede automatic evidence and provide their own source rectangles.
+Ordinary text answers without required visual evidence use Grader. A handwritten image, active visual classification or schema force flag requires Vision with the same Grader prompt and v3 response validator. Use clean original question and scheme source crops and linked context; when required crops cannot be obtained or verified, stop before dispatch. Active manual corrections supersede automatic evidence and provide their own source rectangles. Blank answer spaces are excluded from clean grading and Practice crops; required printed graph/table backgrounds remain available as visual evidence, including when handwriting may have been written on the virtual sheet. The visual request permits up to 16 images including the submitted answer, subject to existing payload caps.
 
 Both routes use one tool-free structured grade response. Do not substitute a text-only request for a required visual one, or silently choose another provider. Practice captures the required assets independently; it follows the same validator and route requirements.
 

@@ -30,6 +30,7 @@ const anchors = (u: GradableUnit): string[] => {
   return [...new Set(u.fragments.flatMap(f => f.fragmentId && !duplicates.has(f.fragmentId) ? [f.fragmentId] : []))].sort();
 };
 const clickableIds = (u: GradableUnit) => u.fragments.flatMap(f => f.fragmentId ? [f.fragmentId] : []);
+const drawable = (u: GradableUnit) => [...u.fragments,...u.answerSpaces??[]];
 const equals = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((id,i) => id === b[i]);
 const unique = <T>(v: readonly T[]) => [...new Set(v)];
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -115,7 +116,7 @@ export function reconcileStructure(previous: AssembledStructure | null, next: As
   };
   for(const u of result.units.filter(u=>blockedNew.has(u.unitId))){
     const candidates=[...newToOld.get(u.unitId)??[]];
-    for(const f of u.fragments)if(f.fragmentId)addReview({fragmentId:f.fragmentId,slot:"question",pageKey:f.pageKey,box:[...f.box],reason:"identity_conflict",candidateUnitIds:[]},candidates);
+    for(const f of drawable(u))if(f.fragmentId)addReview({fragmentId:f.fragmentId,slot:"question",pageKey:f.pageKey,box:[...f.box],reason:"identity_conflict",candidateUnitIds:[]},candidates);
     // Shared rubric sources still used by another independent unit are not
     // reclassified as exclusively unresolved. Their original evidence remains.
     for(const f of u.schemeRegions??[])if(f.fragmentId && !result.units.some(other=>
@@ -123,7 +124,7 @@ export function reconcileStructure(previous: AssembledStructure | null, next: As
       addReview({fragmentId:f.fragmentId,slot:"scheme",pageKey:f.pageKey??pageKeyFor("scheme",f.pageNumber),box:[...f.box],reason:"identity_conflict",candidateUnitIds:[]},candidates);
   }
   for(const old of prior.filter(u=>blockedOld.has(u.unitId))){
-    for(const f of old.fragments)if(f.fragmentId)addReview({fragmentId:f.fragmentId,slot:"question",pageKey:f.pageKey,box:[...f.box],reason:actualConflict.has(old.unitId)?"identity_conflict":"source_unverified",candidateUnitIds:[]},[old.unitId]);
+    for(const f of drawable(old))if(f.fragmentId)addReview({fragmentId:f.fragmentId,slot:"question",pageKey:f.pageKey,box:[...f.box],reason:actualConflict.has(old.unitId)?"identity_conflict":"source_unverified",candidateUnitIds:[]},[old.unitId]);
   }
   const admitted=result.units.filter(u=>!blockedNew.has(u.unitId)).map(u=>{
     const unitId=remap.get(u.unitId)??u.unitId;
@@ -156,12 +157,19 @@ function questionOverlay(base: GradableUnit|undefined, record: ReturnType<typeof
   const correction=record.correction;
   if(!correction)return base?{...base,questionRepairRevision:record.revision}:undefined;
   const {content,regions,stimulusRegions}=correction;
+  // An omitted selection preserves verified original writing areas; an
+  // explicit empty selection clears them. Manual regions have no model IDs.
+  const answerSpaces=correction.answerSpaceRegions===undefined?structuredClone(base?.answerSpaces):
+    correction.answerSpaceRegions.map(r=>({pageKey:pageKeyFor("question",r.pageNumber),pageNumber:r.pageNumber,box:[...r.box] as Box,
+      requiresVisualGrading:base?.answerSpaces?.some(f=>f.pageKey===pageKeyFor("question",r.pageNumber)&&
+        intersects(r.box,f.box)&&f.requiresVisualGrading===true)??false}));
+  const correctionBoxes=[...regions.map(r=>({pageKey:pageKeyFor("question",r.pageNumber),box:r.box})),...answerSpaces??[]];
   // A correction may retain rubric linkage only if its explicit selected
   // original unit is still verified and the new crops cover all canonical
   // task regions, without borrowing an independent question's geometry.
   const canonical=base?.fragments.filter(f=>!base.duplicateSources?.some(d=>d.fragmentId===f.fragmentId))??[];
   const overlapsOther=all.some(u=>u.unitId!==correction.unitId && !u.structureReview &&
-    u.fragments.some(f=>regions.some(r=>pageKeyFor("question",r.pageNumber)===f.pageKey && intersects(r.box,f.box))));
+    drawable(u).some(f=>correctionBoxes.some(r=>r.pageKey===f.pageKey && intersects(r.box,f.box))));
   const coversCanonical=canonical.length>0 && canonical.every(f=>regions.some(r=>
     pageKeyFor("question",r.pageNumber)===f.pageKey && contained(f.box,r.box)));
   const retainsRubric=!!base && !base.structureReview && !!base.rubric && correction.originalUnitId===base.unitId &&
@@ -172,7 +180,8 @@ function questionOverlay(base: GradableUnit|undefined, record: ReturnType<typeof
     questionClosed:correction.contextComplete,questionMarks:content.questionMarks,
     box:regions[0]?.box??null,fragments:regions.map(r=>({pageKey:pageKeyFor("question",r.pageNumber),box:[...r.box]})),
     manualQuestion:correction,questionRepairRevision:record.revision,
-    questionRequiresVisualGrading:correction.requiresVisualGrading,
+    ...(answerSpaces!==undefined?{answerSpaces}:{}),
+    questionRequiresVisualGrading:correction.requiresVisualGrading||answerSpaces?.some(f=>f.requiresVisualGrading===true)===true,
     structureReview:overlapsOther||unresolvedIdentity?"identity_conflict":!correction.contextComplete?"manual_context_incomplete":"manual_scheme_required",
     ...(base?.parentGroupId!==undefined?{parentGroupId:base.parentGroupId}:{}),
   };
@@ -195,7 +204,7 @@ function questionOverlay(base: GradableUnit|undefined, record: ReturnType<typeof
       questionMaximum:q,schemeMaximum:s,childrenMaximum:null} as const;
     unit.rubric={...unit.rubric,marks};
     unit.marks={...marks,children:[],shared:false};
-    unit.requiresVisualGrading=correction.requiresVisualGrading||base!.requiresVisualGrading===true;
+    unit.requiresVisualGrading=unit.questionRequiresVisualGrading||base!.requiresVisualGrading===true;
     if(status==="resolved")delete unit.structureReview;
     else unit.structureReview="manual_scheme_required";
   }
@@ -235,15 +244,25 @@ export async function projectCommittedUnits(manifest:ManifestDoc,pages:readonly 
     const f=ref.partIndex===undefined?undefined:page?.observation?.fragments[ref.partIndex];
     return !!page&&page.extractionVersion===4&&page.slot===slot&&!!f&&f.fragmentId===ref.fragmentId&&(!ref.box||exactBox(ref.box,f.box));
   };
+  const checkAnswerSpace=(ref:NonNullable<GradableUnit["answerSpaces"]>[number])=>{
+    const page=pageMap.get(ref.pageKey);
+    const f=ref.partIndex===undefined?undefined:page?.observation?.fragments[ref.partIndex];
+    return checkSource(ref,"question")&&!!f&&f.kind==="answer_space"&&ref.pageNumber===page?.pageNumber&&
+      ref.requiresVisualGrading===f.requiresVisualGrading;
+  };
   const removed=new Set(manifest.removedUnitIds??[]);
-  const automatic=projection.units.filter(u=>!removed.has(u.unitId)).map(u=>structuredClone(u));
+  // Durable transaction documents are mutable proxies, not structured-cloneable.
+  // Detach the JSON-safe projection before editing or returning units.
+  const automatic=projection.units.filter(u=>!removed.has(u.unitId)).map(u=>JSON.parse(JSON.stringify(u)) as GradableUnit);
   const records=activeQuestionRepairs(manifest);
   const units:GradableUnit[]=[];
   for(const base of automatic){
     const original=base;
+    const invalidAnswerSpace=base.answerSpaces?.some(f=>!checkAnswerSpace(f))===true;
     if(!base.structureReview && (base.runId!==runId||!base.fragments.length||
       !base.fragments.every(f=>checkSource(f,"question"))||
       !base.stimulusSources?.every(f=>checkSource(f,"question"))&&!!base.stimulusSources?.length||
+      invalidAnswerSpace||
       !base.figureSources?.every(f=>checkSource(f,f.slot))&&!!base.figureSources?.length||
       !base.rubric||base.rubric.contractVersion!==4||base.rubric.fragments.length!==base.schemeRegions?.length||
       !base.rubric.fragments.every((f,i)=>{
@@ -253,6 +272,7 @@ export async function projectCommittedUnits(manifest:ManifestDoc,pages:readonly 
       base.structureReview="stale_source";
       delete base.rubric;delete base.marks;delete base.schemeRegions;
     }
+    if(invalidAnswerSpace)delete base.answerSpaces;
     const record=records[base.unitId];
     const effective=record?questionOverlay(base,record,runId,projection.inputDigest,automatic):original;
     if(effective)units.push(effective);
@@ -271,7 +291,7 @@ export async function projectCommittedUnits(manifest:ManifestDoc,pages:readonly 
     // Block both, unless the old address was only an already retained
     // automatic review placeholder (never a live answer target).
     if(a.structureReview==="identity_conflict"&&!a.manualQuestion||b.structureReview==="identity_conflict"&&!b.manualQuestion)continue;
-    if(a.fragments.some(f=>b.fragments.some(g=>g.pageKey===f.pageKey&&intersects(g.box,f.box)))){
+    if(drawable(a).some(f=>drawable(b).some(g=>g.pageKey===f.pageKey&&intersects(g.box,f.box)))){
       if(a.manualQuestion&&b.manualQuestion){a.structureReview="identity_conflict";b.structureReview="identity_conflict";}
       else {
         const manual=a.manualQuestion?a:b,automaticUnit=a.manualQuestion?b:a;
@@ -307,7 +327,7 @@ export function projectReviewRegions(manifest:ManifestDoc,units:readonly Gradabl
   const review=new Map((manifest.structure?.projection?.reviewRegions??[]).map(r=>[r.fragmentId,structuredClone(r)]));
   // Effective manual conflicts can add blocked automatic source regions
   // without modifying the immutable automatic proposal.
-  for(const u of units.filter(u=>u.structureReview))for(const f of u.fragments){
+  for(const u of units.filter(u=>u.structureReview))for(const f of drawable(u)){
     if(!f.fragmentId)continue;
     const existing=review.get(f.fragmentId);
     const candidates=unique([...(existing?.candidateUnitIds??[]),u.unitId]);
@@ -318,7 +338,7 @@ export function projectReviewRegions(manifest:ManifestDoc,units:readonly Gradabl
     // A disputed old address can only be resolved by an explicit correction
     // to that address (not by covering it with an unrelated new question).
     if(r.candidateUnitIds.length && !r.candidateUnitIds.includes(u.unitId))return false;
-    const pieces=r.slot==="question"?u.manualQuestion?.regions:u.manualScheme?.regions;
+    const pieces=r.slot==="question"?u.manualQuestion&&[...u.manualQuestion.regions,...u.manualQuestion.answerSpaceRegions??[]]:u.manualScheme?.regions;
     return !!pieces?.some(piece=>pageKeyFor(r.slot,piece.pageNumber)===r.pageKey&&contained(r.box,piece.box));
   })).map(r=>structuredClone(r));
 }

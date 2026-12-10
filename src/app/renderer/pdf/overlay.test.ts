@@ -101,6 +101,30 @@ describe("verified v4 question structure", () => {
     expect(admitsStoredInk(source,{unitId:"opaque-unit",box:top,sourceId:"task:old"})).toBe(false);
     expect(admitsStoredInk(source,{unitId:"opaque-unit",box:top})).toBe(false);
   });
+  it("admits detached answer spaces only for the owning unit without duplicating grade chrome", () => {
+    const withSpaces: GradableUnit = {...structured, answerSpaces:[{pageKey:"q:06",box:bottom,fragmentId:"space:6",requiresVisualGrading:true}]};
+    const index = boxesByPage([withSpaces],options,{rows:[{...row(2,2),unitId:structured.unitId}],labels:APP_STRINGS.en["overlay.mark"]});
+    const space = index.get(6)![0]!;
+    expect(space).toMatchObject({id:"space:6",sourceId:"space:6",unitId:structured.unitId,isAnswerSpace:true,mark:null,requiresVisualGrading:true});
+    expect(admitsInk(space,structured.unitId)).toBe(true);
+    expect(admitsInk(space,"other")).toBe(false);
+    expect(admitsStoredInk(space,{unitId:structured.unitId,box:bottom,sourceId:"space:6"})).toBe(true);
+    expect(admitsStoredInk(space,{unitId:structured.unitId,box:top,sourceId:"space:6"})).toBe(false);
+    expect(admitsStoredInk(space,{unitId:structured.unitId,box:bottom,sourceId:"stale"})).toBe(false);
+  });
+  it("uses manual answer regions in place of automatic space and admits only the current revision", () => {
+    const corrected: GradableUnit = {...structured, answerSpaces:[{pageKey:"q:06",box:bottom,fragmentId:"old"}],
+      manualQuestion:{revision:"r1",unitId:structured.unitId,originalUnitId:structured.unitId,
+        content:{printedUnitId:structured.printedUnitId!,questionText:"Explain.",questionMarks:2},
+        regions:[{pageNumber:2,box:top}],stimulusRegions:[],answerSpaceRegions:[{pageNumber:7,box:bottom}],contextComplete:true,requiresVisualGrading:false}};
+    const index = boxesByPage([corrected],options);
+    expect(index.has(6)).toBe(false);
+    const box = index.get(7)![0]!;
+    expect(box.isAnswerSpace).toBe(true);
+    expect(admitsStoredInk(box,{unitId:structured.unitId,box:bottom,sourceId:box.sourceId})).toBe(true);
+    const newer = boxesByPage([{...corrected,manualQuestion:{...corrected.manualQuestion!,revision:"r2"}}],options).get(7)![0]!;
+    expect(admitsStoredInk(newer,{unitId:structured.unitId,box:bottom,sourceId:box.sourceId})).toBe(false);
+  });
   it("does not fall back to legacy rectangles for v4 observations without identity", () => {
     const missing = {...structured, fragments:[{pageKey:"q:02",box:top}]};
     expect(boxesByPage([missing],options).size).toBe(0);

@@ -32,6 +32,10 @@ describe("practice capture evidence",()=>{
     };
     const q1 = v4Page("question",1,[observation("Shared <figure id=\"fig_1\"/>",{figureRefs:["fig_1"],requiresVisualGrading:true}),observation("Explain."),observation("Translation",{box:[.1,.4,.6,.1]})],[{id:"fig_1",caption:null,box:[.1,.6,.3,.2]}]);
     const q2 = v4Page("question",2,[observation("Give a reason.")]);
+    const q3 = v4Page("question",3,[
+      observation("Answer:",{kind:"answer_space"}),
+      observation("Printed graph grid",{kind:"answer_space",box:[.1,.4,.6,.4],requiresVisualGrading:true}),
+    ]);
     const s1 = v4Page("scheme",1,[observation("Evidence A")]);
     const s2 = v4Page("scheme",2,[observation("Evidence B")]);
     const ref = (p:typeof q1,index:number) => ({pageKey:p.pageKey,pageNumber:p.pageNumber,partIndex:index,fragmentId:p.observation.fragments[index]!.fragmentId,box:p.observation.fragments[index]!.box});
@@ -40,16 +44,20 @@ describe("practice capture evidence",()=>{
     const u = {...emptyUnit(id),runId,printedUnitId:"5(c)(ii)",structureRevision:"b".repeat(64),requiresVisualGrading:true,
       questionText:[q1.observation.fragments[0]!.markdown,"Explain.","Give a reason."].join("\n"),
       fragments:[ref(q1,1),ref(q1,2),ref(q2,0)],stimulusSources:[ref(q1,0)],
+      answerSpaces:[{...ref(q3,0),requiresVisualGrading:false},{...ref(q3,1),requiresVisualGrading:true}],
       duplicateSources:[{...ref(q1,2),slot:"question" as const,canonicalFragmentId:ref(q1,1).fragmentId,reason:"bilingual_alias" as const}],
       marks:{...marks,children:[],shared:false},
       rubric:{contractVersion:4 as const,unitId:id,schemeText:"Evidence A\nEvidence B",fragments:[ref(s1,0),ref(s2,0)],completeness:"complete" as const,marks},
       schemeRegions:[ref(s1,0),ref(s2,0)]};
-    const pages = [q1,q2,s1,s2];
-    const got = captureEvidence(u,pages,[q1.pageKey,q2.pageKey],true);
+    const pages = [q1,q2,q3,s1,s2];
+    const got = captureEvidence(u,pages,[q1.pageKey,q2.pageKey,q3.pageKey],true);
     expect(got.gradingBlock).toBeNull();
     expect(got.locator).toBe('["5(c)(ii)",1,2]');
     expect(got.stimuli.map(s=>s.text).join("\n")).toBe(u.questionText);
     expect(got.assets.some(a=>a.figureId === q1.observation.figures[0]!.id && a.evidenceKind === undefined)).toBe(true);
+    expect(got.assets.filter(a=>a.pageKey===q3.pageKey)).toEqual([
+      {pageKey:q3.pageKey,figureId:`source-answer-space-${ref(q3,1).fragmentId}`,box:ref(q3,1).box,evidenceKind:"question"},
+    ]);
     expect(got.assets.filter(a=>a.evidenceKind === "scheme").map(a=>[a.figureId,a.pageKey,a.box])).toEqual([["source-scheme-0",s1.pageKey,rect],["source-scheme-1",s2.pageKey,rect]]);
     expect(()=>captureEvidence({...u,structureReview:"ambiguous"},pages,[q1.pageKey,q2.pageKey],true)).toThrow();
     expect(()=>captureEvidence({...u,structureRevision:undefined},pages,[q1.pageKey,q2.pageKey],true)).toThrow();

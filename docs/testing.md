@@ -36,13 +36,18 @@ Use disposable profiles, mocked provider responses and an isolated loopback-only
 | UI and composer | ui-bugs-offline.mjs, smoke.mjs |
 | Analysis retry | retry-first-offline.mjs |
 | Manual scheme repair | manual-scheme-repair.mjs (also --departure) |
-| Handwriting | handwriting-offline.mjs |
+| Handwriting | handwriting-offline.mjs (including virtual Answer sheet) |
+| Detached answer spaces | maths-answer-spaces-offline.mjs (synthetic loopback; selected-page structure, ownership, ink, grading and Practice) |
 | Practice | practice-offline.mjs, practice-grade-offline.mjs |
 | Providers | chatgpt-plan-offline.mjs, chatgpt-connected-offline.mjs |
 | Grade/review interaction | phase5-offline.mjs |
 | PDF regression | test-phase2.mjs |
 
 Historical script names are retained because they are executable entry points, not an active roadmap. See [scripts](../scripts). Focused Vitest suites live next to their source. Use src/app/main/test-support/temp-dirs.ts tracked helpers (trackTempDir, trackTempDirForSuite or trackTempDirSync) rather than bare mkdtemp for test fixtures; clean up disposable profiles after runs. The desktop harness is [test-electron.mjs](../scripts/test-electron.mjs).
+
+## Mathematics answer-space feature verification
+
+On the feature branch, the built headless Electron loopback tests verified detached shared-region ownership, page jumps, grouped 5-mark submission, no blank clean grading/Practice crop, persistence without model calls on reopen, and the virtual Answer sheet save/grade workflow. The detached test also caught a v4 transaction-proxy cloning failure, now covered by a projection regression test. These synthetic fixtures do not establish authentic model extraction or marking accuracy; native manual repair interaction remains unverified.
 
 ## Retained validation results
 

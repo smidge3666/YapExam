@@ -138,7 +138,15 @@ Each fragment has exactly seven fields:
   fragment. Never invent an off-page figure or infer its association with a task.
 
 Keep coarse boxes. On the question lane, group contiguous printed question text
-with immediately attached answer space and mark badge. On the scheme lane, group
+with its own immediately attached answer space and mark badge. A detached or shared
+writing region must be its own `answer_space` fragment, never absorbed into the
+last subpart or discarded as page furniture. Observe the entire exact writing
+rectangle: labelled Answer/Jawapan areas, ruled or dotted lines, framed boxes,
+graph grids, and deliberate open writing areas (including next-page areas or
+areas beside examiner-use columns). Preserve any printed reference or header;
+empty Markdown is valid for unlabelled blank writing space. Set visual grading
+true for printed grids, axes or completion tables that are necessary evidence,
+not for ordinary blank or ruled space. On the scheme lane, group
 a contiguous rubric block (including its printed point codes, tick marks, and
 mark column); do not split each criterion, tick or mark badge. Split at distinct
 printed task labels, distinct rubric entries, or disjoint physical regions. Do not

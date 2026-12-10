@@ -19,6 +19,8 @@ export type GradableUnit = {
   driftFlags: DriftFlag[];
   runId: string;
   fragments: { pageKey: string; box: Box; partIndex?: number; fragmentId?: string }[];
+  /** Detached drawable writing areas; not canonical task anchors or prompt text. */
+  answerSpaces?: { pageKey: string; pageNumber?: number; partIndex?: number; box: Box; fragmentId?: string; requiresVisualGrading?: boolean }[];
   printedUnitId?: string;
   childCollisions?: { pageKey: string; partIndex: number; childIndex: number; label: string; maxMarks: number | null }[];
   /** Existing linked stem sources and their confirmed drawable rectangles. */

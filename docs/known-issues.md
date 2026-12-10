@@ -19,7 +19,7 @@ Base application development is complete; **live release readiness remains unver
 ## Known bugs
 
 - [Cross-page Roman-numeral subquestions cannot be selected](known-issues/BUG-cross-page-roman-subquestions.md) — Pahang 5(c); open, user-reported.
-- [Detached answer spaces in Mathematics papers](known-issues/BUG-detached-answer-spaces.md) — Mathematics and Additional Mathematics; open, design pending.
+- [Detached answer spaces in Mathematics papers](known-issues/BUG-detached-answer-spaces.md) — Mathematics and Additional Mathematics; detached-region ownership, grouped units, page jumps, virtual Answer sheet and manual selection implemented on the feature branch. Authentic paired-paper extraction/marking and native acceptance remain unverified.
 
 ## Handling defects
 

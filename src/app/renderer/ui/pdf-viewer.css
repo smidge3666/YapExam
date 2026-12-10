@@ -14,6 +14,12 @@
  */
 /* The host is flex: let the paper use the pane, not the toolbar's intrinsic width. */
 .question-paper{flex:1;min-width:0;display:grid;grid-template-columns:minmax(0,1fr);height:100%;position:relative}
+.question-paper[data-sheet-open="true"]{grid-template-columns:minmax(0,1fr) min(var(--scheme-width),55%);}
+.answer-sheet-pane{background:var(--themed-background,#0f0f0f);border-left:1px solid var(--line);z-index:16}
+.answer-sheet-header{display:flex;align-items:center;justify-content:space-between;padding:8px 12px;gap:6px;background:var(--themed-panel,#171717);border-bottom:1px solid var(--line)}
+.answer-sheet-scroll{flex:1;min-height:0;overflow:auto;padding:12px}
+.answer-sheet-canvas{display:block;width:100%;height:auto;aspect-ratio:3/4;background:white;box-shadow:0 1px 3px #0008;cursor:crosshair;touch-action:none;user-select:none}
+.answer-sheet-canvas:focus-visible{outline:2px solid var(--accent)}
 /* Scheme is out of flow: question canvas width, zoom and scroll never change. */
 .pdf-pane{position:relative;display:flex;flex-direction:column;min-width:0;min-height:0;height:100%}
 .pdf-pane-actions{display:flex;align-items:center;gap:10px}
@@ -109,6 +115,8 @@
 .pdf-overlay-warning{position:absolute;top:1px;right:1px;display:grid;place-items:center;min-width:14px;height:14px;border-radius:50%;background:#facc15;color:#302408;font:bold 11px/1 system-ui;pointer-events:none}
 /* Selection and focus do not override the customized colors or opacity. */
 .pdf-overlay-box[aria-pressed="true"]{border-style:dashed;box-shadow:inset 0 0 0 1px #262626}
+.pdf-overlay-box[data-answer-space="true"]{border:1px dashed #888;background:transparent;box-shadow:none}
+.pdf-overlay-box[data-answer-space="true"][aria-pressed="true"]{border:2px solid var(--box-border);box-shadow:none}
 .pdf-overlay-box[data-stimulus="true"]{border:1px dashed #808080;background:transparent;box-shadow:none;pointer-events:none}
 .pdf-viewer[data-writing="true"] .pdf-overlay-box[data-stimulus="true"]{pointer-events:auto}
 .pdf-overlay-box[data-review="true"]{border:1px dotted #888;background:#8080800c;box-shadow:none;cursor:pointer}

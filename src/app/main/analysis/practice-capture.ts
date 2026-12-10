@@ -160,6 +160,11 @@ function captureV4Evidence(unit: GradableUnit, pages: readonly PageDoc[], questi
   // not used as another displayed question passage.
   for (const ref of unit.fragments) v4Source(pages,unit,ref,"question");
   for (const ref of unit.figureSources ?? []) v4Source(pages,unit,ref,ref.slot);
+  for (const ref of unit.answerSpaces ?? []) {
+    check(questionKeys.includes(ref.pageKey),incomplete);
+    const {part} = v4Source(pages,unit,ref,"question");
+    check(part.kind === "answer_space" && part.requiresVisualGrading === ref.requiresVisualGrading,incomplete);
+  }
   if (!unit.manualScheme) {
     const refs = unit.rubric!.fragments;
     check(refs.length && refs.length === unit.schemeRegions?.length,incomplete);
@@ -193,7 +198,10 @@ function captureV4Evidence(unit: GradableUnit, pages: readonly PageDoc[], questi
   let gradingBlock: string | null = null;
   if (!(unit.marks!.maximum! > 0)) gradingBlock = "The marking scheme or positive maximum is missing or incomplete.";
   if (!gradingBlock) try { assertGradeReview(unit); } catch { gradingBlock = "The marking scheme or question identity requires review."; }
-  if (!gradingBlock && (unit.requiresVisualGrading || schemaVisionGrading)) {
+  // The shared visual-link builder excludes blank detached answer spaces.
+  // Keep a required printed grid or table as independent clean evidence for
+  // Practice, whose later text answer has no original paper background.
+  if (!gradingBlock && (unit.requiresVisualGrading || schemaVisionGrading || unit.answerSpaces?.some(s => s.requiresVisualGrading))) {
     const visual = linksForVisual(unit,pages);
     const scheme = visual.filter(l => l.evidenceKind === "scheme" && /^source-scheme-\d+$/.test(l.figureId));
     check(visual.some(l => l.evidenceKind === "question") && scheme.length === unit.schemeRegions?.length &&
@@ -226,12 +234,12 @@ export function captureEvidence(unit: GradableUnit, pages: readonly PageDoc[], q
     if (!gradingBlock && (!schemeComplete && !unit.manualScheme || unit.rubric?.completeness !== "complete" || !unit.rubric?.schemeText.trim() || typeof maximum !== "number" || !Number.isFinite(maximum) || maximum <= 0 || unit.driftFlags.includes("rubric_undercoverage") || unit.driftFlags.includes("question_only"))) gradingBlock = "The marking scheme or positive maximum is missing or incomplete.";
     if (!gradingBlock) try { assertGradeReview(unit); } catch { gradingBlock = "The marking scheme or question identity requires review."; }
     if (!gradingBlock && typeof unit.requiresVisualGrading !== "boolean") gradingBlock = "Visual grading classification is missing. Fix the question and update this card.";
-    const visual = !gradingBlock && (unit.requiresVisualGrading || schemaVisionGrading);
+    const visual = !gradingBlock && (unit.requiresVisualGrading || schemaVisionGrading || unit.answerSpaces?.some(s => s.requiresVisualGrading));
     const links = visual ? linksForVisual(unit,pages) : question;
     check(links.length > 0 && links.length <= MAX_REGIONS, incomplete);
     const assets = links.map(l => {
       check(l.box, incomplete);
-      cropPixels(l.box,1600,1600,l.evidenceKind === "scheme" || l.figureId.startsWith("manual-"));
+      cropPixels(l.box,1600,1600,l.evidenceKind === "scheme" || l.figureId.startsWith("manual-") || l.figureId.startsWith("source-answer-space-"));
       return {pageKey:l.pageKey,box:l.box,figureId:l.figureId,evidenceKind:l.evidenceKind};
     });
     return {locator,assets,stimuli:[{pageKey:pageKeyFor("question",unit.manualQuestion.regions[0]!.pageNumber),text:unit.questionText}],gradingBlock,capture:"automatic" as const};

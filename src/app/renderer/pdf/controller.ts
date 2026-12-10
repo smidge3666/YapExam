@@ -88,6 +88,7 @@ export interface ViewOverlayBox {
   readonly warning: string | null;
   readonly mark: OverlayMark | null;
   readonly stimulusUnitIds?: readonly string[];
+  readonly isAnswerSpace?: boolean;
   readonly reviewRegion?: { fragmentId: string; repairable: boolean };
   readonly gradeRevision?: number;
   readonly gradeIdentity?: string;
@@ -437,6 +438,18 @@ export class PdfViewerController {
         entry.dataset.stimulus = "true";
         entry.setAttribute("aria-label", item.label);
         entry.title = item.label;
+        list.append(fragment);
+        continue;
+      }
+      if (item.isAnswerSpace) {
+        entry.dataset.answerSpace = "true";
+        entry.tabIndex = 0;
+        entry.setAttribute("role", "button");
+        entry.setAttribute("aria-label", item.label);
+        entry.setAttribute("aria-pressed", String(item.unitId === this.#selectedUnitId));
+        entry.title = item.label;
+        bindOverlayActivation(entry, item.unitId, id => this.#callbacks.onOverlaySelect?.(id));
+        if (item.id === focusedId) restoreFocus = entry;
         list.append(fragment);
         continue;
       }

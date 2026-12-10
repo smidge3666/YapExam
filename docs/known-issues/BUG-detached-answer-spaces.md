@@ -1,6 +1,6 @@
 # Detached answer spaces in Mathematics papers
 
-- Status: Open (user-reported layout concern; reproduction and design pending)
+- Status: Implementation and synthetic desktop verification complete; authentic paired-paper/manual acceptance pending
 - Reported: 2026-12-10
 - Affected subjects: Mathematics and Additional Mathematics.
 
@@ -10,10 +10,8 @@ Some papers print all subquestions, such as (a), (b) and (c), together without a
 
 This layout may leave the drawing area disconnected from the selected question, or make it ambiguous which subquestion owns a shared answer space. Question text regions and actual writing regions need not coincide.
 
-## Future investigation
+## Implementation and remaining acceptance
 
-- Review representative original papers with detached or shared answer spaces.
-- Determine how students should select a subquestion and write in its intended answer space, including across pages.
-- Consider how to preserve question identity, answer ownership and grading context when several subquestions share one writing region.
+Verified ownership links detached answer regions to their task unit without changing the question text or canonical task anchors. Shared required subparts can use one gradable unit; compact papers retain separate units and can use the per-unit Answer sheet. Manual repair can attach or clear answer-space geometry without sending a blank crop to Vision.
 
-No solution has been selected. This entry records the issue for future design discussion only; no implementation or verification has been performed.
+Offline desktop tests pass grouped detached-space selection, writing, saving, visual grading, Practice capture and reopening, as well as virtual-sheet drawing, export and grading. Focused host tests cover validation, marks, manual repair and visual evidence. Authentic paired Mathematics and Additional Mathematics papers, native input and live grading accuracy have not been certified. Complete the remaining manual checks in the [implementation plan](../plans/maths-answer-spaces-plan.md) before closing this verification item.

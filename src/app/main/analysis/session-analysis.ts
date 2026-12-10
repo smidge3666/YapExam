@@ -225,7 +225,7 @@ export class SessionAnalysisService {
   // and arbitrary log reads must never select a paper or open its database.
   #logVisit?: { key: string; senderId: number; ready: boolean };
   #repairReads = new Map<string, AbortController>();
-  #questionPreviews = new Map<string, { visit: object; address: QuestionRepairAddress; previewId: string; binding: string; evidence: Pick<ManualQuestion, "regions" | "stimulusRegions" | "requiresVisualGrading" | "contextComplete">; content: QuestionContent }>();
+  #questionPreviews = new Map<string, { visit: object; address: QuestionRepairAddress; previewId: string; binding: string; evidence: Pick<ManualQuestion, "regions" | "stimulusRegions" | "answerSpaceRegions" | "requiresVisualGrading" | "contextComplete">; content: QuestionContent }>();
   #repairPreviews = new Map<string, { visit: object; address: AnswerAddress; previewId: string; regions: SchemeRegion[]; binding: string; content: SchemeContent; requiresVisualGrading: boolean }>();
   #practiceRaster = new Map<string, {runId: string; pages: ReadonlySet<string>}>();
   #gradeRaster = new Map<string, {runId: string; pages: ReadonlySet<string>}>();
@@ -445,7 +445,7 @@ export class SessionAnalysisService {
       return await this.withLifecycle(request.subjectId,request.sessionId,async () => {
         const target = await this.#questionTarget(request,senderId);
         if (target.visit !== initial.visit || controller.signal.aborted || target.extras.admissions || target.extras.grading?.busy || target.extras.voice?.busy) throw repairError("Finish the current operation first.");
-        const regions = questionRegions(request,target.manifest);
+        const regions = questionRegions(request,target.manifest,target.units);
         target.extras.admissions += 1; target.extras.admissionRevision += 1;
         try {
           const { content, ...classification } = parseQuestionReply(await invoke(controller.signal,target.manifest.schemaSnapshot,extractionVersionOf(target.manifest)), target.manifest.extractionVersion);
@@ -455,7 +455,7 @@ export class SessionAnalysisService {
           const previewId = randomUUID();
           const { subjectId,sessionId,runId,unitId } = request;
           this.#questionPreviews.set(target.key,{visit:target.visit,address:{subjectId,sessionId,runId,unitId},previewId,binding:target.binding,evidence:{...regions,...classification},content:structuredClone(content)});
-          return {previewId,content};
+          return {previewId,content,...(regions.answerSpaceRegions === undefined ? {} : {answerSpaceRegions:structuredClone(regions.answerSpaceRegions)})};
         } finally { target.extras.admissions -= 1; target.extras.admissionRevision += 1; }
       });
     } finally { if (this.#repairReads.get(initial.key) === controller) this.#repairReads.delete(initial.key); }
@@ -470,6 +470,9 @@ export class SessionAnalysisService {
       if (!restore && (!preview || preview.visit !== target.visit || preview.previewId !== apply.previewId ||
           preview.address.unitId !== request.unitId || preview.address.runId !== request.runId || preview.binding !== target.binding))
         throw repairError("Read the selected area again before applying.");
+      if (!restore && apply.answerSpaceRegions !== undefined &&
+          JSON.stringify(apply.answerSpaceRegions) !== JSON.stringify(preview!.evidence.answerSpaceRegions))
+        throw repairError("Read the selected answer space again before applying.");
       if (restore && !target.unit?.manualQuestion) throw repairError("There is no manual question to restore.");
       const v4 = target.manifest.extractionVersion === 4;
       const content = restore ? null : validateQuestionContent(apply.content, target.manifest.extractionVersion);
@@ -699,7 +702,7 @@ export class SessionAnalysisService {
       if ((practice || link.evidenceKind) && (page.mimeType !== "image/png" || Math.abs(Math.max(page.pixelWidth,page.pixelHeight)-page.longEdgePx) > 1 || !matchesBitmapHeader(page.bytes,page.mimeType,page.pixelWidth,page.pixelHeight))) throw new GradeFault(E.GRADE_IMAGE);
       if (link.evidenceKind) {
         try {
-          const cropped = await this.cropGradeSource(page.bytes,link.box!,link.evidenceKind === "question",link.evidenceKind === "scheme" || link.figureId.startsWith("manual-"));
+          const cropped = await this.cropGradeSource(page.bytes,link.box!,link.evidenceKind === "question",link.evidenceKind === "scheme" || link.figureId.startsWith("manual-") || link.figureId.startsWith("source-answer-space-"));
           if (!cropped.bytes.length || cropped.bytes.length > ANALYSIS_CONFIG.imageBytesCap) throw new GradeFault(E.GRADE_IMAGE);
           result.push({...link,bytes:cropped.bytes,mimeType:"image/png"});
         } catch { throw new GradeFault(E.GRADE_IMAGE); }

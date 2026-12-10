@@ -26,11 +26,15 @@ export function practiceVisualEvidenceReady(card: {
       v4 !== (card.unit.structureRevision !== undefined) || card.unit.structureReview) return false;
   if (v4 && !/^[a-f0-9]{64}$/.test(card.unit.structureRevision!)) return false;
   if (typeof card.unit.requiresVisualGrading !== "boolean" || typeof card.schemaVisionGrading !== "boolean") return false;
-  if (!card.unit.requiresVisualGrading && !card.schemaVisionGrading) return true;
+  const visualAnswerSpaces = (card.unit.answerSpaces ?? []).filter(s => s.requiresVisualGrading === true);
+  if (!card.unit.requiresVisualGrading && !card.schemaVisionGrading && !visualAnswerSpaces.length) return true;
   const regions = card.unit.schemeRegions;
   const schemes = card.assets.filter(a => a.evidenceKind === "scheme" &&
     (!v4 || /^source-scheme-\d+$/.test(a.figureId ?? "")));
   return Array.isArray(regions) && regions.length > 0 && card.assets.some(a => a.evidenceKind === "question") &&
+    visualAnswerSpaces.every(s => card.assets.some(a => a.evidenceKind === "question" && a.pageKey === s.pageKey &&
+      a.box[0] <= s.box[0] && a.box[1] <= s.box[1] &&
+      a.box[0] + a.box[2] >= s.box[0] + s.box[2] && a.box[1] + a.box[3] >= s.box[1] + s.box[3])) &&
     schemes.length === regions.length && regions.every((r,i) =>
       !!r && Number.isSafeInteger(r.pageNumber) && r.pageNumber > 0 &&
       (!v4 || schemes[i]?.figureId === `source-scheme-${i}`) &&

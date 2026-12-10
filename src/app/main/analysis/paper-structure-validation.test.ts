@@ -153,6 +153,76 @@ describe("v4 whole-paper verification and assembly acceptance",()=>{
     const v=verify(s,p);expect(v.verified.proposal.units[0]?.allocation.sources).toEqual([id(s,"Q1.1"),id(s,"Q1.2")]);
   });
 
+  it("attaches detached answer space without making its header a task or mark source",()=>{
+    const writing=obs(null,"Answer:",box(0),null,{kind:"answer_space",requiresVisualGrading:true});
+    const s=snapshot([page("question",1,[obs("(a)","First prompt.",box(0),2),obs("(b)","Second prompt.",box(2),3)]),
+      page("question",2,[writing]),page("scheme",1,[obs("(a)","First rubric.",box(0),2),obs("(b)","Second rubric.",box(2),3)])]);
+    const p=out(s,[leaf("joint","(a)(b)",sum(5,"Q1.1","Q1.2"))],
+      [task("Q1.1","joint"),task("Q1.2","joint"),{id:"Q2.1",kind:"answer_space",unit:"joint"},rubric("S1.1","joint"),rubric("S1.2","joint")]);
+    const result=good(s,p),unit=result.units[0]!;
+    expect(unit.marks).toMatchObject({maximum:5,questionMaximum:5,schemeMaximum:5,source:"agreement"});
+    expect(unit.questionText).toBe("First prompt.\nSecond prompt.");
+    expect(unit.fragments).toHaveLength(2);
+    expect(unit.answerSpaces).toEqual([{fragmentId:id(s,"Q2.1"),pageKey:"q:02",pageNumber:2,partIndex:0,box:writing.box,requiresVisualGrading:true}]);
+    expect(unit.requiresVisualGrading).toBe(true);
+    expect(result.sourceToUnit[id(s,"Q2.1")]).toBe(unit.unitId);
+    const without=structuredClone(p);
+    without.dispositions[2]={id:"Q2.1",kind:"non_task",reason:"rough_work"};
+    expect(good(s,without).units[0]!.unitId).toBe(unit.unitId);
+    p.units[0]!.allocation=sum(5,"Q1.1","Q2.1");
+    expect(verify(s,p).errors.some(e=>e.code==="allocation_scope")).toBe(true);
+  });
+
+  it.each(["failed","unselected"] as const)("quarantines a detached answer space across a %s page",state=>{
+    const pages=[page("question",1,[obs("A","Prompt.",box(0),1)]),
+      page("question",3,[obs(null,"",box(0),null,{kind:"answer_space"})]),page("scheme",1,[obs("A","Rubric.",box(0),1)])];
+    if(state==="failed")pages.push(page("question",2,null));
+    const s=snapshot(pages),p=out(s,[leaf("a","A",total(1,"Q1.1"))],
+      [task("Q1.1","a"),{id:"Q3.1",kind:"answer_space",unit:"a"},rubric("S1.1","a")]);
+    const v=verify(s,p);
+    expect(v.errors.some(e=>e.code==="unknown_coverage")).toBe(true);
+    expect(v.verified.readyKeys).toEqual([]);conserved(s,v);
+  });
+
+  it("rejects scheme-slot answer spaces and quarantines overlap with another unit's prompt",()=>{
+    const s=snapshot([page("question",1,[obs("A","Prompt A.",box(0),1),obs("B","Prompt B.",box(2),2),
+      obs(null,"",box(2),null,{kind:"answer_space"})]),page("scheme",1,[obs("A","Rubric A.",box(0),1),obs("B","Rubric B.",box(2),2),
+      obs(null,"",box(4),null,{kind:"answer_space"})])]);
+    const p=out(s,[leaf("a","A",total(1,"Q1.1")),leaf("b","B",total(2,"Q1.2"))],
+      [task("Q1.1","a"),task("Q1.2","b"),{id:"Q1.3",kind:"answer_space",unit:"a"},rubric("S1.1","a"),rubric("S1.2","b"),
+        {id:"S1.3",kind:"non_task",reason:"rough_work"}]);
+    const overlap=verify(s,p);expect(overlap.errors.some(e=>e.code==="overlapping_independent_regions")).toBe(true);
+    expect(overlap.verified.readyKeys).toEqual([]);conserved(s,overlap);
+    p.dispositions[2]={id:"Q1.3",kind:"non_task",reason:"rough_work"};
+    p.dispositions[5]={id:"S1.3",kind:"answer_space",unit:"a"};
+    const wrongSlot=verify(s,p);expect(wrongSlot.errors.some(e=>e.code==="slot_role")).toBe(true);
+    expect(wrongSlot.verified.readyKeys).toEqual(["b"]);conserved(s,wrongSlot);
+  });
+
+  it.each([{amounts:[]},{amounts:[1,1,1]}])("admits a question-side required sum with genuine tick-only scheme (%j)",({amounts})=>{
+    const s=snapshot([page("question",1,[obs("(a)","First prompt.",box(0),2),obs("(b)","Second prompt.",box(2),3)]),
+      page("scheme",1,[obs("(a)(b)","Joint assessment.",box(0),null,{marks:{text:"K1 N1 M1",amounts}})])]);
+    const p=out(s,[leaf("joint","(a)(b)",sum(5,"Q1.1","Q1.2"))],[task("Q1.1","joint"),task("Q1.2","joint"),rubric("S1.1","joint")]);
+    expect(good(s,p).units[0]?.marks).toMatchObject({maximum:5,questionMaximum:5,schemeMaximum:null,source:"question"});
+  });
+
+  it.each([
+    {text:"[6]",amounts:[6]}, {text:"[2] or [3]",amounts:[2,3]}, {text:"2 + 3",amounts:[2,3]},
+  ])("rejects a required sum when the scheme is contradictory or not tick-only (%j)",marks=>{
+    const s=snapshot([page("question",1,[obs("(a)","First prompt.",box(0),2),obs("(b)","Second prompt.",box(2),3)]),
+      page("scheme",1,[obs("(a)(b)","Joint assessment.",box(0),null,{marks})])]);
+    const p=out(s,[leaf("joint","(a)(b)",sum(5,"Q1.1","Q1.2"))],[task("Q1.1","joint"),task("Q1.2","joint"),rubric("S1.1","joint")]);
+    const v=verify(s,p);expect(v.verified.readyKeys).toEqual([]);conserved(s,v);
+  });
+
+  it("does not use tick-only schemes to admit a sum missing a separately labelled task allocation",()=>{
+    const s=snapshot([page("question",1,[obs("(a)","First prompt.",box(0),2),obs("(b)","Second prompt.",box(2),3),
+      obs("(c)","Third prompt.",box(4),null)]),page("scheme",1,[obs("(a)(b)(c)","Joint assessment.",box(0),null,{marks:{text:"K1 N1",amounts:[]}})])]);
+    const p=out(s,[leaf("joint","(a)(b)(c)",sum(5,"Q1.1","Q1.2"))],
+      [task("Q1.1","joint"),task("Q1.2","joint"),task("Q1.3","joint"),rubric("S1.1","joint")]);
+    expect(verify(s,p).verified.readyKeys).toEqual([]);
+  });
+
   it("mocked Pahang 5(c): independently marked (i)/(ii) remain separately selectable with the exact recorded question boxes",()=>{
     // Historical Round 8 question geometry only; harmless synthetic transcription and scheme regions.
     const first=obs("(i)","Compare the displayed values.",[.119,.693,.745,.152],2);

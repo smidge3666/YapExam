@@ -42,14 +42,44 @@ export function parseQuestionReply(text: string, extractionVersion: ExtractionVe
     throw repairError("Vision could not establish the selected question. Read it again.");
   return { content: validateQuestionContent(unit, extractionVersion), requiresVisualGrading: unit.requiresVisualGrading, contextComplete: unit.contextComplete };
 }
-export function questionRegions(request: QuestionRead, manifest: ManifestDoc): { regions: SchemeRegion[]; stimulusRegions: SchemeRegion[] } {
+/** Manual answer spaces are geometry only. Never accept client-supplied source IDs or images. */
+export function validateAnswerSpaceRegions(raw: unknown, manifest: ManifestDoc, units: readonly GradableUnit[], target: string | null): SchemeRegion[] {
+  const message = "Select an answer space inside the analysed question pages.";
+  if (!Array.isArray(raw) || raw.length > manifest.pageKeys.length) throw repairError(message);
+  const occupied = units.filter(u => u.unitId !== target).flatMap(u => [
+    ...u.fragments, ...(u.answerSpaces ?? []), ...(u.stimulusSources ?? []),
+    ...(u.manualQuestion?.answerSpaceRegions ?? []).map(r => ({ pageKey: pageKeyFor("question", r.pageNumber), box: r.box })),
+    ...(u.manualQuestion?.stimulusRegions ?? []).map(r => ({ pageKey: pageKeyFor("question", r.pageNumber), box: r.box })),
+  ]);
+  return raw.map((p, i) => {
+    if (!p || !Number.isSafeInteger(p.pageNumber) || p.pageNumber <= 0 ||
+        !manifest.pageKeys.includes(pageKeyFor("question", p.pageNumber)) ||
+        (i > 0 && p.pageNumber !== raw[i - 1].pageNumber + 1) ||
+        !Array.isArray(p.box) || p.box.length !== 4 || !p.box.every(Number.isFinite)) throw repairError(message);
+    const [x,y,w,h] = p.box as SchemeRegion["box"];
+    if (x < 0 || y < 0 || w <= 0 || h <= 0 || x+w > 1.000000001 || y+h > 1.000000001) throw repairError(message);
+    const box: SchemeRegion["box"] = [x,y,Math.min(w,1-x),Math.min(h,1-y)];
+    if (box[2] <= 0 || box[3] <= 0) throw repairError(message);
+    const pageKey = pageKeyFor("question", p.pageNumber);
+    if (occupied.some(r => r.pageKey === pageKey && r.box &&
+      Math.min(box[0]+box[2], r.box[0]+r.box[2])-Math.max(box[0],r.box[0]) > 1e-9 &&
+      Math.min(box[1]+box[3], r.box[1]+r.box[3])-Math.max(box[1],r.box[1]) > 1e-9))
+      throw repairError("The answer space overlaps another question's region.");
+    return {pageNumber:p.pageNumber,box};
+  });
+}
+export function questionRegions(request: QuestionRead, manifest: ManifestDoc, units: readonly GradableUnit[] = []): Pick<ManualQuestion, "regions" | "stimulusRegions" | "answerSpaceRegions"> {
   const regions = validatePieces(request.pieces, manifest, "question");
   const extra = request.stimulusPieces ?? [];
   if (!Array.isArray(extra)) throw repairError("Invalid stimulus selection.");
   const stimulusRegions = extra.length ? validatePieces(extra, manifest, "question") : [];
   if ([...request.pieces, ...extra].reduce((n, p) => n + p.bytes.byteLength, 0) > ANALYSIS_CONFIG.imageBytesCap)
     throw repairError("The selection is too large to read in one request. Select a smaller area.");
-  return { regions, stimulusRegions };
+  const selected = request.answerSpaceRegions === undefined
+    ? units.find(u => u.unitId === request.unitId)?.manualQuestion?.answerSpaceRegions
+    : request.answerSpaceRegions;
+  const answerSpaceRegions = selected === undefined ? undefined : validateAnswerSpaceRegions(selected, manifest, units, request.unitId);
+  return { regions, stimulusRegions, ...(answerSpaceRegions === undefined ? {} : {answerSpaceRegions}) };
 }
 export function checkQuestionCollision(units: readonly GradableUnit[], id: string, target: string | null, extractionVersion: ExtractionVersion = 3) {
   // A v4 label describes an occurrence; only the opaque source identity identifies it.
@@ -65,5 +95,6 @@ export function sameQuestionScope(unit: GradableUnit, correction: ManualQuestion
   const regions = (r: readonly SchemeRegion[]) => r.map(p => ({ pageKey: pageKeyFor("question", p.pageNumber), box: p.box }));
   return printedId(unit) === correction.content.printedUnitId &&
     key(unit.manualQuestion ? regions(unit.manualQuestion.regions) : unit.fragments) === key(regions(correction.regions)) &&
-    key(unit.manualQuestion ? regions(unit.manualQuestion.stimulusRegions) : unit.stimulusSources ?? []) === key(regions(correction.stimulusRegions));
+    key(unit.manualQuestion ? regions(unit.manualQuestion.stimulusRegions) : unit.stimulusSources ?? []) === key(regions(correction.stimulusRegions)) &&
+    (correction.answerSpaceRegions === undefined || key(unit.manualQuestion?.answerSpaceRegions !== undefined ? regions(unit.manualQuestion.answerSpaceRegions) : unit.answerSpaces ?? []) === key(regions(correction.answerSpaceRegions)));
 }
