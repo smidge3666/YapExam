@@ -64,7 +64,7 @@ export function AnswerSheet({ unitId, label, handwriting, language, onClose }: {
     canvas.addEventListener("pointerup", up);
     canvas.addEventListener("pointercancel", up);
     canvas.addEventListener("lostpointercapture", up);
-    const unsubscribe = handwriting.subscribe(refresh);
+    const unsubscribe = handwriting.subscribeInk(refresh);
     refresh();
     return () => {
       finish(); unsubscribe();

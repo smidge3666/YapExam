@@ -97,6 +97,11 @@ export function DrawingPreferenceControls() {
       <span><input type="checkbox" checked={penPreferences.pressure} onChange={event => updatePen({ pressure: event.target.checked })} /> {ms ? "Kepekaan tekanan pen" : "Pen pressure sensitivity"}</span>
       <span className="field-note">{ms ? "Ubah ketebalan mengikut tekanan stilus yang disokong. Tetikus sentiasa menggunakan ketebalan tetap." : "Vary stroke width with supported stylus pressure. Mouse strokes always use a fixed width."}</span>
     </label>
+    <label className="field drawing-smoothing-setting">
+      <span>{ms ? "Pelicinan garisan" : "Stroke smoothing"} — {penPreferences.smoothing}%</span>
+      <input type="range" min={0} max={100} step={1} aria-label={ms ? "Pelicinan garisan" : "Stroke smoothing"} value={penPreferences.smoothing} onChange={event => updatePen({ smoothing: Number(event.target.value) })} />
+      <span className="field-note">{ms ? "Licinkan getaran tangan dan stilus. 0% melukis input mentah; 50% seimbang untuk tulisan tangan." : "Smooth hand and stylus jitter. 0% draws raw input; 50% is balanced for handwriting."}</span>
+    </label>
     <p className="field-note">{ms ? "Ctrl+Z: Buat asal. Pintasan huruf dan nombor hanya aktif dalam Mod Tulis di luar medan teks." : "Ctrl+Z: Undo. Letter and number shortcuts only work in Write Mode outside text fields."}</p>
   </div>;
 }

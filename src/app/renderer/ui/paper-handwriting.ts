@@ -1,14 +1,21 @@
 import type { PageGeometry } from "../pdf/controller.js";
 import { admitsInk, admitsStoredInk, type OverlayBox } from "../pdf/overlay-evidence.js";
-import { HandwritingController, inkPageSize, paintInk, type InkPoint, type InkStroke } from "./handwriting.js";
+import { HandwritingController, inkColor, type InkPoint, type InkStroke } from "./handwriting.js";
 
+import { compileStroke, toSvgPathData } from "./ink-geometry.js";
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+let nextViewer = 0;
 type Selection = { selectedUnitId: string | null; boxes: ReadonlyMap<number, readonly OverlayBox[]> };
 
-/** Native pointer admission on the existing selection control; the ink canvas itself never
+/** Native pointer admission on the existing selection control; the ink overlay itself never
  * intercepts a click, wheel, touch gesture, or another question's selection. */
-export function bindPaperHandwriting(host: HTMLElement, pages: readonly PageGeometry[], store: HandwritingController, selection: () => Selection, selectUnit: (unitId: string) => boolean, inverted = false): { refresh: () => void; dispose: () => void } {
+export function bindPaperHandwriting(host: HTMLElement, pages: readonly PageGeometry[], store: HandwritingController, selection: () => Selection, selectUnit: (unitId: string) => boolean, inverted = false): { refresh: () => void; setInverted: (value: boolean) => void; dispose: () => void } {
   const geometry = new Map(pages.map(page => [page.pageNumber, page]));
-  const layers = new Map<number, { canvas: HTMLCanvasElement; strokes: readonly InkStroke[] }>();
+  const prefix = "ink-clip-" + ++nextViewer;
+  let nextClip = 0, frame: number | null = null, disposed = false;
+  type Layer = { svg: SVGSVGElement; defs: SVGDefsElement; clips: Map<string, SVGClipPathElement>; paths: Map<InkStroke, SVGPathElement> };
+  const layers = new Map<number, Layer>();
   let active: { pointerId: number; wrapper: HTMLElement; unitId: string; boxId: string; box: OverlayBox["box"]; gesture: NonNullable<ReturnType<HandwritingController["begin"]>> } | null = null;
   const wrapperFor = (page: number) => host.querySelector<HTMLElement>(`.pdf-page[data-page="${page}"]`);
   const point = (event: PointerEvent, wrapper: HTMLElement): InkPoint => {
@@ -19,11 +26,12 @@ export function bindPaperHandwriting(host: HTMLElement, pages: readonly PageGeom
     if (event.pointerType === "pen" && event.type !== "pointerup" && Number.isFinite(event.pressure)) p.pressure = event.pressure;
     return p;
   };
-  const finish = () => {
+  const finish = (flush = true) => {
     const old = active; active = null;
     if (!old) return;
     old.gesture.finish();
     if (old.wrapper.hasPointerCapture(old.pointerId)) old.wrapper.releasePointerCapture(old.pointerId);
+    if (!disposed && flush) refresh();
   };
   const currentFragment = (wrapper: HTMLElement, boxId: string, unitId: string) => {
     const page = Number(wrapper.dataset.page);
@@ -32,7 +40,9 @@ export function bindPaperHandwriting(host: HTMLElement, pages: readonly PageGeom
     return current.boxes.get(page)?.find(box => admitsInk(box, unitId) && box.id === boxId);
   };
   const refresh = () => {
-    if (active && (!active.gesture.active() || !store.enabled || !currentFragment(active.wrapper, active.boxId, active.unitId)?.box.every((v, i) => v === active?.box[i]))) finish();
+    if (frame !== null) { cancelAnimationFrame(frame); frame = null; }
+    if (disposed) return;
+    if (active && (!active.gesture.active() || !store.enabled || !currentFragment(active.wrapper, active.boxId, active.unitId)?.box.every((v, i) => v === active?.box[i]))) finish(false);
     const byPage = new Map<number, InkStroke[]>();
     const current = selection();
     for (const stroke of store.strokes()) {
@@ -42,26 +52,72 @@ export function bindPaperHandwriting(host: HTMLElement, pages: readonly PageGeom
       const list = byPage.get(page) ?? []; list.push(stroke); byPage.set(page, list);
     }
     for (const [page, layer] of layers) if (!byPage.has(page)) {
-      layer.canvas.width = layer.canvas.height = 0; layer.canvas.remove(); layers.delete(page);
+      layer.svg.remove(); layers.delete(page);
     }
     for (const [page, strokes] of byPage) {
       const size = geometry.get(page); const wrapper = wrapperFor(page);
       if (!size || !wrapper) continue;
       let layer = layers.get(page);
-      if (!layer || layer.canvas.parentElement !== wrapper) {
-        layer?.canvas.remove();
-        const canvas = document.createElement("canvas");
-        const dimensions = inkPageSize(size.width, size.height, 1600);
-        canvas.width = dimensions.width; canvas.height = dimensions.height;
-        canvas.className = "pdf-handwriting-ink"; canvas.setAttribute("aria-hidden", "true");
-        wrapper.append(canvas); layer = { canvas, strokes: [] }; layers.set(page, layer);
+      if (!layer || layer.svg.parentElement !== wrapper) {
+        layer?.svg.remove();
+        const svg = document.createElementNS(SVG_NS, "svg");
+        svg.setAttribute("class", "pdf-handwriting-ink");
+        svg.setAttribute("viewBox", `0 0 ${size.width} ${size.height}`);
+        svg.setAttribute("preserveAspectRatio", "none");
+        svg.setAttribute("aria-hidden", "true");
+        const defs = document.createElementNS(SVG_NS, "defs");
+        svg.append(defs); wrapper.append(svg);
+        layer = { svg, defs, clips: new Map(), paths: new Map() }; layers.set(page, layer);
       }
-      if (layer.strokes.length === strokes.length && layer.strokes.every((stroke, i) => stroke === strokes[i])) continue;
-      const ctx = layer.canvas.getContext("2d");
-      if (!ctx) continue;
-      ctx.clearRect(0, 0, layer.canvas.width, layer.canvas.height);
-      paintInk(ctx, strokes, layer.canvas.width, layer.canvas.height, inverted ? "inverted" : "normal"); layer.strokes = strokes;
+      const visible = new Set(strokes), usedClips = new Set<string>();
+      // A growing stroke replaces its immutable object. Reuse just its old path,
+      // while committed strokes retain both their geometry and DOM identity.
+      const stale = [...layer.paths].filter(([stroke]) => !visible.has(stroke));
+      for (const stroke of strokes) {
+        const key = stroke.fragment.box.join(",");
+        usedClips.add(key);
+        let clip = layer.clips.get(key);
+        if (!clip) {
+          clip = document.createElementNS(SVG_NS, "clipPath");
+          clip.id = prefix + "-" + page + "-" + ++nextClip;
+          const rect = document.createElementNS(SVG_NS, "rect");
+          const [x, y, w, h] = stroke.fragment.box;
+          rect.setAttribute("x", String(x * size.width)); rect.setAttribute("y", String(y * size.height));
+          rect.setAttribute("width", String(w * size.width)); rect.setAttribute("height", String(h * size.height));
+          clip.append(rect); layer.defs.append(clip); layer.clips.set(key, clip);
+        }
+        if (layer.paths.has(stroke)) continue;
+        const prior = stale.find(([old]) => old.fragment === stroke.fragment && old.points[0] === stroke.points[0] && old.points.length < stroke.points.length);
+        const path = prior?.[1] ?? document.createElementNS(SVG_NS, "path");
+        if (prior) { layer.paths.delete(prior[0]); stale.splice(stale.indexOf(prior), 1); }
+        const compiled = compileStroke(stroke), color = inkColor(stroke, inverted);
+        path.setAttribute("d", toSvgPathData(compiled));
+        path.setAttribute("clip-path", `url(#${clip.id})`);
+        path.setAttribute("fill", compiled.kind === "fixed" ? "none" : color);
+        path.setAttribute("stroke", compiled.kind === "fixed" ? color : "none");
+        if (compiled.kind === "fixed") {
+          path.setAttribute("stroke-width", String(compiled.width));
+          path.setAttribute("stroke-linecap", "round"); path.setAttribute("stroke-linejoin", "round");
+        } else {
+          path.removeAttribute("stroke-width"); path.removeAttribute("stroke-linecap"); path.removeAttribute("stroke-linejoin");
+          path.setAttribute("fill-rule", "nonzero");
+        }
+        if (!prior) layer.svg.append(path);
+        layer.paths.set(stroke, path);
+      }
+      for (const [stroke, path] of stale) { path.remove(); layer.paths.delete(stroke); }
+      for (const [key, clip] of layer.clips) if (!usedClips.has(key)) { clip.remove(); layer.clips.delete(key); }
+      // Undo may restore earlier strokes; preserve chronological paint order.
+      let previous: Element = layer.defs;
+      for (const stroke of strokes) {
+        const path = layer.paths.get(stroke)!;
+        if (previous.nextElementSibling !== path) previous.after(path);
+        previous = path;
+      }
     }
+  };
+  const scheduleRefresh = () => {
+    if (!disposed && frame === null) frame = requestAnimationFrame(refresh);
   };
   const down = (event: PointerEvent) => {
     if (!store.enabled || active || (event.pointerType !== "mouse" && event.pointerType !== "pen") || (event.button !== 0 && !(event.pointerType === "pen" && event.button === 5))) return;
@@ -120,7 +176,7 @@ export function bindPaperHandwriting(host: HTMLElement, pages: readonly PageGeom
       event.preventDefault(); event.stopPropagation();
     }
   };
-  const unsubscribe = store.subscribe(refresh);
+  const unsubscribe = store.subscribeInk(scheduleRefresh);
   host.addEventListener("pointerdown", down, true);
   host.addEventListener("pointermove", move, true);
   host.addEventListener("pointerup", up, true);
@@ -129,12 +185,22 @@ export function bindPaperHandwriting(host: HTMLElement, pages: readonly PageGeom
   host.addEventListener("click", click, true);
   refresh();
   const dispose = () => {
+    disposed = true;
     finish(); unsubscribe();
+    if (frame !== null) cancelAnimationFrame(frame);
     host.removeEventListener("pointerdown", down, true); host.removeEventListener("pointermove", move, true);
     host.removeEventListener("pointerup", up, true); host.removeEventListener("pointercancel", up, true);
     host.removeEventListener("lostpointercapture", up, true);
     host.removeEventListener("click", click, true);
-    for (const { canvas } of layers.values()) { canvas.width = canvas.height = 0; canvas.remove(); }
+    for (const { svg } of layers.values()) svg.remove();
+    layers.clear();
   };
-  return { refresh, dispose };
+  const setInverted = (value: boolean) => {
+    if (inverted === value) return;
+    inverted = value;
+    for (const layer of layers.values()) for (const [stroke, path] of layer.paths) {
+      path.setAttribute(compileStroke(stroke).kind === "fixed" ? "stroke" : "fill", inkColor(stroke, inverted));
+    }
+  };
+  return { refresh, setInverted, dispose };
 }

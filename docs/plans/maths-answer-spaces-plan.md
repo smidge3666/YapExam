@@ -2,7 +2,7 @@
 
 **Status:** Implemented on `feat/maths-answer-spaces` (2026-12-10). Automated offline acceptance passed; authentic paired-paper and native manual acceptance remain outstanding. Keep this plan until those checks are complete.
 
-References: [BUG-detached-answer-spaces.md](../known-issues/BUG-detached-answer-spaces.md), [analysis.md](../analysis.md), [grading.md](../grading.md), [architecture.md](../architecture.md), [product.md](../product.md).
+References: [GitHub issue #3](https://github.com/smidge3666/YapExam/issues/3), [analysis.md](../analysis.md), [grading.md](../grading.md), [architecture.md](../architecture.md), [product.md](../product.md).
 
 ---
 
@@ -198,4 +198,4 @@ New focused offline tests to add:
 4. **Manual repair fallback:** Use Fix question to attach a detached answer space on a subsequent page and confirm it becomes immediately drawable for that unit.
 
 ### Post-Implementation Docs Cleanup
-Once implemented and verified on a feature branch (per `AGENTS.md`), fold behavioral changes into [analysis.md](../analysis.md), [grading.md](../grading.md), [product.md](../product.md), and [known-issues.md](../known-issues.md) (closing [BUG-detached-answer-spaces.md](../known-issues/BUG-detached-answer-spaces.md)), then remove this plan file.
+Once implemented and verified on a feature branch (per `AGENTS.md`), fold behavioral changes into [analysis.md](../analysis.md), [grading.md](../grading.md), [product.md](../product.md), and [known-issues.md](../known-issues.md) (closing [GitHub issue #3](https://github.com/smidge3666/YapExam/issues/3)), then remove this plan file.

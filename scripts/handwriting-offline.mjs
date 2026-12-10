@@ -154,6 +154,12 @@ try {
       check("pressure setting persists when disabled", await evaluate('!document.querySelector(".drawing-pressure-setting input").checked'));
       await evaluate('document.querySelector(".drawing-pressure-setting input").click()');
       await poll('JSON.parse(localStorage.getItem("yapexam-pen-preferences")).pressure===true', "enable pressure setting");
+      check("smoothing defaults to 50%", await evaluate('document.querySelector(".drawing-smoothing-setting input").value==="50"'));
+      await evaluate(`(() => { const e=document.querySelector(".drawing-smoothing-setting input"); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(e,"75"); e.dispatchEvent(new Event("input",{bubbles:true})); e.dispatchEvent(new Event("change",{bubbles:true})); })()`);
+      await poll('JSON.parse(localStorage.getItem("yapexam-pen-preferences")).smoothing===75', "smoothing stored");
+      await closeSettings();
+      await openSettingsTab("General");
+      check("smoothing survives settings reopen", await evaluate('document.querySelector(".drawing-smoothing-setting input").value==="75"'));
       await closeSettings();
       await openPaper("Offline handwriting");
       await poll("document.querySelectorAll('.pdf-overlay-box').length >= 2", "question regions");
@@ -176,14 +182,17 @@ try {
       const stylusStart = await draw(0, true);
       await poll("document.querySelector('.pdf-handwriting-ink')", "initial stylus ink rendered");
       const samples = await evaluate(`(() => {
-        const c=document.querySelector(".pdf-handwriting-ink"), r=c.getBoundingClientRect(), ctx=c.getContext("2d");
+        const svg=document.querySelector(".pdf-handwriting-ink"), r=svg.getBoundingClientRect(), path=svg.querySelector("path");
+        const vb=svg.viewBox.baseVal, scale=1600/Math.max(vb.width,vb.height);
+        const c=document.createElement("canvas"); c.width=Math.round(vb.width*scale); c.height=Math.round(vb.height*scale);
+        const ctx=c.getContext("2d"); ctx.scale(c.width/vb.width,c.height/vb.height); ctx.fillStyle=path.getAttribute("fill"); ctx.fill(new Path2D(path.getAttribute("d")));
         const point=(x,y)=>[(x-r.left)*c.width/r.width,(y-r.top)*c.height/r.height];
         const sample=(x,y)=>{const [cx,cy]=point(x,y);return [...ctx.getImageData(Math.floor(cx),Math.floor(cy),1,1).data]};
         const count=(x,y)=>{const [cx,cy]=point(x,y);const pixels=ctx.getImageData(Math.round(cx),Math.round(cy)-40,1,81).data;return [...pixels].filter((v,i)=>i%4===3&&v>128).length};
         const x=${stylusStart.x}, y=${stylusStart.y};
-        return {color:sample(x+36,y+14),thin:count(x,y),thick:count(x+36,y+14)};
+        return {vector:svg instanceof SVGSVGElement && path.getAttribute("fill")==="#cc2222" && !!path.getAttribute("clip-path"),color:sample(x+36,y+14),thin:count(x,y),thick:count(x+36,y+14)};
       })()`);
-      check("native stylus events render chosen color and variable width", samples.color[0]===204 && samples.color[1]===34 && samples.color[2]===34 && samples.thick>samples.thin+3);
+      check("native stylus events render vector ink in chosen color and variable width", samples.vector && samples.color[0]===204 && samples.color[1]===34 && samples.color[2]===34 && samples.thick>samples.thin+3);
       await key("z", 2);
       await poll("!document.querySelector('.pdf-handwriting-ink')", "Ctrl+Z removes only stroke");
       check("Ctrl+Z undoes drawing without provider requests", requests.length === 0);
@@ -265,13 +274,13 @@ try {
       await button("Continue drawing", ".handwriting-replace-dialog");
       await draw(0);
       const preserved = await value("answer:get", address);
-      const ink = await evaluate("document.querySelector('.pdf-handwriting-ink')?.toDataURL()");
+      const ink = await evaluate("document.querySelector('.pdf-handwriting-ink')?.outerHTML");
       assert.ok(ink, "unsaved ink is visible before clearing");
       await button("Clear grade", "#session-panel-grading");
       await button("Clear grade", "[role=alertdialog]");
       await eventually(async () => (await value("grading:state",address)).rows.some(r=>r.unitId===address.unitId&&r.state==="ungraded"&&!r.grade), "handwritten grade cleared");
       assert.deepEqual(await value("answer:get", address), preserved);
-      assert.equal(await evaluate("document.querySelector('.pdf-handwriting-ink')?.toDataURL()"), ink);
+      assert.equal(await evaluate("document.querySelector('.pdf-handwriting-ink')?.outerHTML"), ink);
       check("Clear grade preserves exact saved handwriting image and visible unsaved ink, with zero extra provider calls", requests.length===3);
       // A compact paper without a printed answer area still needs a drawable
       // answer surface. Use the real toolbar and pointer input, not a save IPC shortcut.
@@ -282,13 +291,20 @@ try {
         const pt = await evaluate(`(() => { const c=document.querySelector('.answer-sheet-canvas'); c.scrollIntoView({block:'start'}); const r=c.getBoundingClientRect(); return {x:r.left+r.width*.3,y:r.top+Math.min(80,r.height*.2)}; })()`);
         await send("Input.dispatchMouseEvent", {type:"mousePressed",button:"left",buttons:1,clickCount:1,...pt});
         await send("Input.dispatchMouseEvent", {type:"mouseMoved",button:"left",buttons:1,x:pt.x+36,y:pt.y+14});
+        const live = await evaluate(`(() => {
+          const c=document.querySelector('.answer-sheet-canvas'), r=c.getBoundingClientRect();
+          const x=Math.round((${pt.x+36}-r.left)*c.width/r.width), y=Math.round((${pt.y+14}-r.top)*c.height/r.height);
+          return c.getContext('2d').getImageData(x-4,y-4,9,9).data.some((v,i)=>i%4===3&&v>0);
+        })()`);
         await send("Input.dispatchMouseEvent", {type:"mouseReleased",button:"left",buttons:0,clickCount:1,x:pt.x+36,y:pt.y+14});
+        return live;
       };
-      await drawSheet();
+      let sheetLive = await drawSheet();
       if (await evaluate("!!document.querySelector('.handwriting-replace-dialog')")) {
         await button("Continue drawing", ".handwriting-replace-dialog");
-        await drawSheet();
+        sheetLive = await drawSheet();
       }
+      check("virtual sheet redraws the moving stroke before pointer release", sheetLive);
       await button("Save without grading", ".handwriting-actions");
       await eventually(async () => (await value("answer:get",address)).answer?.revision === 3, "virtual sheet saved", 15000);
       const sheetSaved = (await value("answer:get",address)).answer;

@@ -20,6 +20,24 @@ async function decode(bytes: ArrayBuffer) {
 }
 
 describe("paper handwriting", () => {
+  it("batches UI notifications while preserving ink revisions and live notifications", () => {
+    const store = new HandwritingController(); store.setEnabled(true);
+    const box = fragment(); let ui = 0, ink = 0;
+    const offUi = store.subscribe(() => ui++), offInk = store.subscribeInk(() => ink++);
+    const g = store.begin(box, { x: .2, y: .3 })!;
+    const revision = store.revision(box.unitId);
+    g.move({ x: .25, y: .3 }); g.move({ x: .3, y: .3 });
+    expect(ui).toBe(1); expect(ink).toBe(3);
+    expect(store.revision(box.unitId)).toBeGreaterThan(revision);
+    expect(store.clear(box.unitId, revision)).toBe(false);
+    g.finish(); expect(ui).toBe(2); expect(ink).toBe(4);
+    const end = store.revision(box.unitId);
+    store.setTool("eraser"); dot(store, box, { x: .25, y: .3 });
+    expect(store.revision(box.unitId)).toBeGreaterThan(end);
+    store.undo(box.unitId); expect(store.hasInk(box.unitId)).toBe(true);
+    store.clear(box.unitId); expect(store.hasInk(box.unitId)).toBe(false);
+    offUi(); offInk();
+  });
   it("admits only inside an enabled box, terminates at its actual edge, and refuses re-entry", () => {
     const store = new HandwritingController(), box = fragment();
     expect(store.begin(box, { x: .2, y: .3 })).toBeNull();
@@ -81,9 +99,13 @@ describe("paper handwriting", () => {
 
   it("validates stored pen preferences and clamps size and pressure", () => {
     expect(resolvePenPreferences(null)).toEqual(DEFAULT_PEN_PREFERENCES);
-    expect(resolvePenPreferences({ size: 90, color: "#AB00CD", pressure: false })).toEqual({ size: 12, color: "#ab00cd", pressure: false });
-    expect(resolvePenPreferences({ size: -1, color: "invalid", pressure: "false" })).toEqual({ size: 1, color: "#111111", pressure: true });
+    expect(resolvePenPreferences({ size: 90, color: "#AB00CD", pressure: false })).toEqual({ size: 12, color: "#ab00cd", pressure: false, smoothing: 50 });
+    expect(resolvePenPreferences({ size: -1, color: "invalid", pressure: "false" })).toEqual({ size: 1, color: "#111111", pressure: true, smoothing: 50 });
     expect(resolvePenPreferences({ size: NaN }).size).toBe(3);
+    expect(resolvePenPreferences({ smoothing: -10 }).smoothing).toBe(0);
+    expect(resolvePenPreferences({ smoothing: 250 }).smoothing).toBe(100);
+    expect(resolvePenPreferences({ smoothing: 33.6 }).smoothing).toBe(34);
+    expect(resolvePenPreferences({ smoothing: NaN }).smoothing).toBe(50);
     expect(pressureWidth(undefined)).toBe(1);
     expect(pressureWidth(.5)).toBe(1);
     expect(pressureWidth(-2)).toBeCloseTo(.3);
@@ -93,10 +115,11 @@ describe("paper handwriting", () => {
   it("snapshots pen color and size across changes, undo, and inverted paper", () => {
     const store = new HandwritingController(); store.setEnabled(true);
     const box = fragment();
-    store.setPenPreferences({ size: 2, color: "#111111", pressure: false });
+    store.setPenPreferences({ size: 2, color: "#111111", pressure: false, smoothing: 0 });
     dot(store, box, { x: .2, y: .3 });
-    store.setPenPreferences({ size: 12, color: "#cc2222", pressure: true });
+    store.setPenPreferences({ size: 12, color: "#cc2222", pressure: true, smoothing: 100 });
     dot(store, box, { x: .3, y: .4 });
+    expect(store.strokes().map(s => s.smoothing)).toEqual([0, 100]);
     expect(store.strokes().map(s => [s.nib, s.color])).toEqual([[2/800, "#111111"], [12/800, "#cc2222"]]);
     const canvas = createCanvas(600, 800), ctx = canvas.getContext("2d");
     paintInk(ctx as unknown as CanvasRenderingContext2D, store.strokes(), 600, 800, "inverted");
@@ -107,12 +130,13 @@ describe("paper handwriting", () => {
     expect(ctx.getImageData(184, 320, 1, 1).data[3]).toBeGreaterThan(0);
     store.undo(box.unitId);
     expect(store.strokes()[0]?.color).toBe("#111111");
+    expect(store.strokes()[0]?.smoothing).toBe(0);
   });
 
   it("renders supported pressure as variable width, leaves mouse and disabled pressure fixed", () => {
     const store = new HandwritingController(); store.setEnabled(true);
     const box = fragment();
-    const settings = { size: 12, color: "#0000ff", pressure: true };
+    const settings = { size: 12, color: "#0000ff", pressure: true, smoothing: 50 };
     store.setPenPreferences(settings);
     const stroke = store.begin(box, { x: .15, y: .3, pressure: 0 })!;
     stroke.move({ x: .35, y: .3, pressure: 1 }); stroke.finish();
@@ -137,7 +161,7 @@ describe("paper handwriting", () => {
   it("exports full source boxes with original colors, including printed content near the bottom and clipped ink", async () => {
     const store = new HandwritingController(); store.setEnabled(true);
     const box = fragment();
-    store.setPenPreferences({ size: 12, color: "#cc2222", pressure: true });
+    store.setPenPreferences({ size: 12, color: "#cc2222", pressure: true, smoothing: 100 });
     dot(store, box, { x: .2, y: .3, pressure: 1 });
     const original = store.strokes()[0]!;
     const bytes = await exportInk(store.strokes(), box.unitId, async (page, edge) => {

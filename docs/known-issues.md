@@ -18,12 +18,14 @@ Base application development is complete; **live release readiness remains unver
 
 ## Known bugs
 
-- [Cross-page Roman-numeral subquestions cannot be selected](known-issues/BUG-cross-page-roman-subquestions.md) — Pahang 5(c); open, user-reported.
-- [Detached answer spaces in Mathematics papers](known-issues/BUG-detached-answer-spaces.md) — Mathematics and Additional Mathematics; detached-region ownership, grouped units, page jumps, virtual Answer sheet and manual selection implemented on the feature branch. Authentic paired-paper extraction/marking and native acceptance remain unverified.
+Individual bug reports and feature tasks are tracked in [GitHub Issues](https://github.com/smidge3666/YapExam/issues):
+
+- [#2 — Cross-page Roman-numeral subquestions cannot be selected](https://github.com/smidge3666/YapExam/issues/2) (Pahang 5(c))
+- [#3 — Detached answer spaces in Mathematics papers](https://github.com/smidge3666/YapExam/issues/3) (Mathematics and Additional Mathematics; implementation and synthetic checks complete, authentic paired-paper extraction/marking and native acceptance pending)
 
 ## Handling defects
 
-Keep only actionable unresolved problems or verification limitations here. When fixed, update the relevant system document and record real verification in [testing](testing.md); do not retain a permanent resolved-bug checklist. Historical reports remain under [validation-reports](validation-reports/README.md) and Git.
+Keep only high-level release limitations here; track individual bugs in GitHub Issues and close them via PRs (`Fixes #<issue>`). When a release limitation is resolved, update the relevant system document and record real verification in [testing](testing.md).
 
 Uncertain or missing source evidence must remain blocked for grading. Distinguish an implementation defect, an upstream model/transport failure, an unreviewed case and a missing measurement. Never present an untested path as a measured failure or success.
 
