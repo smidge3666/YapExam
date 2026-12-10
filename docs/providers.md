@@ -6,9 +6,9 @@ YapExam separates provider connections from models and role assignment. Provider
 
 | Role | Purpose |
 | --- | --- |
-| Vision | Page extraction, explicit manual repair reads and required visual grading |
-| Grader | Text-only marking against the active v3 scheme |
-| Formatter | Explicit answer normalization |
+| Vision | Page observation, explicit manual repair reads and required visual grading |
+| Grader | Text-only marking against the active marking scheme |
+| Formatter | Whole-paper structuring (Stage 2) and explicit answer normalization |
 
 Subject override takes precedence over the global assignment; Use global removes the override. Unassigned roles remain unassigned. The shared model picker can assign existing roles; a click-drag-release does not select a model. Thinking settings are separate from model identity; preserve the provider's default when no override is set. Display known incompatibility or missing connection; do not infer missing capabilities.
 

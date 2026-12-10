@@ -4,44 +4,37 @@ language: ms
 
 # SPM Science (Paper 2)
 
-This guide covers Malaysian SPM science-family structured and extended-response
-papers, including Biology, Chemistry and Physics. Use the particular question
-paper and marking scheme as the authority for question numbering, marks and
-instructions. Bilingual headings such as Bahagian A / Section A, B and C are
-printed in some papers; preserve the full observed heading and any printed
-choice instruction.
+A guide for Malaysian SPM science-family structured and extended-response
+papers, including Biology, Chemistry and Physics. Follow the specific paper
+and marking scheme for question numbering, marks and instructions; bilingual
+headings such as Bahagian A / Section A, B and C and printed choice rules vary
+by paper.
 
 ## Marking conventions
 
-- Preserve each explicit scoring point (including P1, P2 and similar printed
-  labels), its scope and its printed allocation. A label may restart within a
-  different Roman subpart. A family total closes a group; it is not itself a new
+- Respect each explicit scoring point (such as P1, P2 and similar labels), its
+  scope and its printed allocation. Point labels may restart within a different
+  Roman subpart, and a family total summarizes a group rather than adding a new
   scoring point.
-- Underlining or bold can identify mandatory words. For example, the audited
-  Selangor Chemistry scheme underlines the comparative word "stronger". Distinguish
-  actual mandatory answer wording from emphasized row labels, Reject column
-  headings and table rules. Preserve the visible emphasis verbatim; the Grader interprets mandatory wording.
-- Alternatives can be signaled by "or" / "atau" or other explicit scheme notation.
-  Preserve the exact alternatives and their mandatory phrases, rather than
-  treating them as extra marks. Bilingual translations can express the same
-  marking point; a line break alone does not establish a translation boundary.
-  A translation of a mandatory phrase must belong to its own printed alternative.
-- Respect any-one, any-two, maximum and paired-credit instructions. For example,
-  an audited Kelantan Physics scheme has separately credited aspect/reason
-  columns; do not collapse those into translations, or award a joint mark twice.
-  A Reject column is negative evidence, not an alternative answer.
-- A continuation may extend a scoring row on the next page without adding a mark.
-  Preserve its wording and link it only when the printed scope and adjacency
-  establish the continuation. Do not infer missing allocations from totals.
+- Underlining or bold can mark mandatory wording (for example, underlining a
+  comparative term like "stronger"). Distinguish mandatory answer wording from
+  emphasized row labels, Reject column headings and table rules.
+- Alternatives are often marked with "or" / "atau" or similar scheme notation.
+  Alternatives and bilingual translations of the same marking point do not add
+  extra marks; a line break alone does not imply a translation boundary, and a
+  translated mandatory phrase applies to its own alternative.
+- Follow any-one, any-two, maximum and paired-credit rules. Separately credited
+  aspect/reason columns are distinct scoring components rather than
+  translations, and a joint mark is awarded only once. A Reject column is
+  negative evidence, not an alternative answer.
+- A scoring row may continue onto the next page without adding a new mark.
+  Treat a continuation as part of the prior scoring point only when the printed
+  context supports it, and do not infer missing allocations from totals.
 
 ## Answer conventions
 
-Read printed requirements for calculations, units, scientific notation,
-comparison, diagrams and explanations. Preserve linked figures and shared
-stimuli. Apply only printed word limits and applicable printed deductions;
-a mark allocation does not imply a word limit.
-
-These examples are grounded in the existing SPM corpus audits, not a guarantee
-that every board, year or trial paper uses identical notation.
-
-For scheme transcription, preserve the printed Markdown, bilingual text, mark labels, emphasis, alternatives, restrictions and dependencies. Do not compile criteria or anchor arrays. The Grader interprets these instructions and returns flat net mark items with reasons.
+- Follow printed requirements for calculations, units, scientific notation,
+  comparisons, diagrams and explanations, together with linked figures and
+  shared stimuli.
+- Apply word limits and deductions only when explicitly printed; a mark
+  allocation alone does not imply a word limit.

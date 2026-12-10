@@ -8,7 +8,7 @@ This file is the primary product reference. The subsystem documents define the i
 
 1. Create a subject and choose a schema. The schema defines the answer language and provides examination guidance.
 2. Create a session with separate question and marking-scheme PDFs. The editable session name defaults to the question filename without the extension.
-3. Open the session, review the page selection and model, and explicitly start Analysis. Detected question boxes make individual answer units selectable. Committed questions can be answered as they become available.
+3. Open the session, review the page selection and models, and explicitly start Analysis. Once page extraction and whole-paper structuring are verified, detected question boxes become selectable and answerable (unresolved regions are marked for review).
 4. Select a question and type an answer, dictate with the microphone or draw in Write Mode. Normalize is optional and does not submit or grade. Save/Send stores an answer; explicit Grade grades the applicable saved revision.
 5. Review the mark and feedback next to the question. Toggle the original marking scheme over the sidebar when desired. Clear grade removes the current assessment without deleting the answer.
 6. Save an interesting question to Practice. Review it independently, reveal the saved scheme, mark Known/Try again locally, or explicitly request AI grading.

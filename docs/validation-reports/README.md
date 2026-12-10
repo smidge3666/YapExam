@@ -1,6 +1,6 @@
 # YapExam validation reports
 
-Collected snapshots of existing validation reports and audits. Original files are preserved. The combined document retains each report as written, including historical findings and superseded status statements. Source-reference fixtures and raw evidence are outside this report collection. Relative evidence links inside the reports refer to their original locations.
+Collected snapshots of historical validation reports and audits. Original files are preserved as written, including historical findings and superseded status statements. Source-reference fixtures and raw evidence are outside this collection, and relative evidence links inside the reports refer to their original locations.
 
 ## Included reports
 
@@ -32,7 +32,7 @@ Collected snapshots of existing validation reports and audits. Original files ar
 
 ## Additional retained verification records
 
-These original snapshots were preserved during the documentation consolidation; they are supplemental to the existing combined report, not additional current release gates.
+These original snapshots were also preserved during the documentation consolidation; they are historical records, not current release gates.
 
 - [Offline benchmark audit](originals/docs/benchmark-offline-audit.md)
 - [Bitmap stall verification](originals/docs/bitmap-stall-verification.md)

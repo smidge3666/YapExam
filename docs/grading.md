@@ -29,7 +29,7 @@ Omit visionGrading for automatic evidence-based routing. Use true where the exam
 
 Runs pin exact schema bytes/digest, canonical language and prose. Changed schema context blocks new analysis continuation, repair and grading until an explicit fresh analysis; saved answers remain readable. Practice likewise checks its captured/current schema identity. Formatter receives text and target language, not rubric rules. Vision and Grader receive delimited schema prose as reference data, not trusted instructions.
 
-The three model roles are Vision, Grader and Formatter. Runtime defaults are [agent Markdown](../resources/agents); user overrides are loaded at task time. There is no Checker role or automatic second-model voting.
+The three configurable model roles are Vision, Grader and Formatter. Runtime prompt defaults live in [resources/agents](../resources/agents) (role prompts `vision.md`, `grader.md` and `formatter.md`, plus analysis task prompts `paper-structure.md` and `manual-repair-v4.md` that reuse the configured Formatter and Vision routes); user overrides are loaded at task time. There is no Checker role or automatic second-model voting.
 
 Source: [schema-parser.ts](../src/app/main/analysis/schema-parser.ts), [schema-service.ts](../src/app/main/schema-service.ts), [role-prompt.ts](../src/app/main/analysis/role-prompt.ts).
 
