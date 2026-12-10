@@ -95,6 +95,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   const practiceBookmarkRef = useRef<ViewerOverlayInput["practiceBookmark"]>(undefined);
   const inkSelection = useRef<{ selectedUnitId: string | null; boxes: ReadonlyMap<number, readonly OverlayBox[]> }>({ selectedUnitId: null, boxes: new Map() });
   const inkRefresh = useRef<(() => void) | null>(null);
+  const inkInversion = useRef<((value: boolean) => void) | null>(null);
   const onPageCountRef = useRef(onPageCount);
   const [feedback, setFeedback] = useState<FeedbackTarget | null>(null);
   const [pages, setPages] = useState<readonly PageGeometry[]>([]);
@@ -250,10 +251,12 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   useLayoutEffect(() => {
     if (!hostRef.current || slot !== "question" || !handwriting || !pages.length) return;
     const binding = bindPaperHandwriting(hostRef.current, pages, handwriting, () => inkSelection.current,
-      unitId => onDrawSelectRef.current?.(unitId) ?? false, displayPreferences.invert);
+      unitId => onDrawSelectRef.current?.(unitId) ?? false);
     inkRefresh.current = binding.refresh;
-    return () => { inkRefresh.current = null; binding.dispose(); };
-  }, [handwriting, pages, slot, documentKey, url, displayPreferences.invert]);
+    inkInversion.current = binding.setInverted;
+    return () => { inkRefresh.current = null; inkInversion.current = null; binding.dispose(); };
+  }, [handwriting, pages, slot, documentKey, url]);
+  useLayoutEffect(() => { inkInversion.current?.(displayPreferences.invert); }, [handwriting, pages, slot, documentKey, url, displayPreferences.invert]);
   useLayoutEffect(() => {
     if (slot !== "question" || !handwriting || !sourceHash) return;
     let alive = true;

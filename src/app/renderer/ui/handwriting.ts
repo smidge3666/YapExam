@@ -2,9 +2,12 @@ import { useMemo, useSyncExternalStore } from "react";
 import type { Box } from "@shared/analysis.js";
 import { DEFAULT_PEN_PREFERENCES, resolvePenPreferences, type PenPreferences } from "./pen-preferences.js";
 
+import { compileStroke, paintCompiledStroke, strokeBounds, strokeCenterline } from "./ink-geometry.js";
+export { pressureWidth } from "./ink-geometry.js";
+
 export type InkPoint = { x: number; y: number; pressure?: number };
 export type InkFragment = { unitId: string; pageNumber: number; box: Box; width: number; height: number; sourceId?: string };
-export type InkStroke = { fragment: InkFragment; points: readonly InkPoint[]; nib?: number; color?: string };
+export type InkStroke = { fragment: InkFragment; points: readonly InkPoint[]; nib?: number; color?: string; smoothing?: number };
 type Gesture = { move(point: InkPoint): void; finish(): void; active(): boolean };
 type InkCanvas = Pick<HTMLCanvasElement, "width" | "height" | "getContext" | "toBlob">;
 type CanvasFactory = (width: number, height: number) => InkCanvas;
@@ -12,7 +15,6 @@ export type InkSourcePage = { image: CanvasImageSource; width: number; height: n
 export type InkSourceRenderer = (pageNumber: number, longEdge: number) => Promise<InkSourcePage>;
 const MAX_EDGE = 2048;
 const MAX_BYTES = 4 * 1024 * 1024;
-const NIB = 0.0035;
 const ERASER = 0.018;
 
 export function insideBox(point: InkPoint, box: Box): boolean {
@@ -45,37 +47,30 @@ function pointSegmentDistance(p: InkPoint, a: InkPoint, b: InkPoint): number {
   return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
 }
 
-/** A pressure of .5 (including unsupported devices) is the configured width. */
-export function pressureWidth(pressure?: number): number {
-  return Number.isFinite(pressure) ? .3 + 1.4 * Math.max(0, Math.min(1, pressure!)) : 1;
-}
-
-function strokeNib(stroke: InkStroke, point: InkPoint): number {
-  return (stroke.nib ?? NIB) * pressureWidth(point.pressure);
-}
-
-function maxStrokeNib(stroke: InkStroke): number {
-  return stroke.points.reduce((max, point) => Math.max(max, strokeNib(stroke, point)), 0);
-}
-
 /** Stroke eraser: an intersected pen stroke is removed as a whole; undo restores it. */
 function touches(stroke: InkStroke, from: InkPoint, to: InkPoint): boolean {
   const { width, height } = stroke.fragment;
-  const longest = Math.max(width, height);
-  const scale = (p: InkPoint) => ({ x: p.x * width / longest, y: p.y * height / longest });
-  const a = scale(from), b = scale(to);
-  const radius = ERASER + maxStrokeNib(stroke) / 2;
-  let previous = scale(stroke.points[0]!);
-  for (const point of stroke.points) {
-    const next = scale(point);
-    // Sample the moving eraser segment so a quick diagonal movement still hits a crossing stroke.
-    const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / radius));
-    for (let i = 0; i <= steps; i++) {
-      if (pointSegmentDistance({ x: a.x + (b.x - a.x) * i / steps, y: a.y + (b.y - a.y) * i / steps }, previous, next) <= radius) return true;
-    }
-    previous = next;
+  const scale = (p: InkPoint) => ({ x: p.x * width, y: p.y * height });
+  const a = scale(from), b = scale(to), compiled = compileStroke(stroke);
+  const eraser = ERASER * Math.max(width, height), radius = eraser + compiled.maxRadius;
+  const bounds = strokeBounds(compiled);
+  if (Math.max(a.x, b.x) + eraser < bounds.minX || Math.min(a.x, b.x) - eraser > bounds.maxX ||
+      Math.max(a.y, b.y) + eraser < bounds.minY || Math.min(a.y, b.y) - eraser > bounds.maxY) return false;
+  const cross = (p: InkPoint, q: InkPoint, r: InkPoint) => (q.x-p.x)*(r.y-p.y)-(q.y-p.y)*(r.x-p.x);
+  const centerline = strokeCenterline(compiled);
+  let prev = centerline[0]!;
+  for (const next of centerline) {
+    if (Math.min(pointSegmentDistance(a, prev, next), pointSegmentDistance(b, prev, next),
+      pointSegmentDistance(prev, a, b), pointSegmentDistance(next, a, b)) <= radius) return true;
+    if (cross(a,b,prev)*cross(a,b,next) < 0 && cross(prev,next,a)*cross(prev,next,b) < 0) return true;
+    prev = next;
   }
   return false;
+}
+
+export function inkColor(stroke: InkStroke, inverted = false): string {
+  const color = stroke.color ?? DEFAULT_PEN_PREFERENCES.color;
+  return inverted && (color === "#111111" || color === "#000000") ? "#eeeeee" : color;
 }
 
 export function inkPageSize(width: number, height: number, edge = MAX_EDGE) {
@@ -85,49 +80,13 @@ export function inkPageSize(width: number, height: number, edge = MAX_EDGE) {
 
 /** Render only ink and clip the entire nib to its originating question box. */
 export function paintInk(ctx: CanvasRenderingContext2D, strokes: readonly InkStroke[], width: number, height: number, mode: "normal" | "inverted" = "normal"): void {
-  const edge = Math.max(width, height);
   for (const stroke of strokes) {
-    const { fragment, points } = stroke;
-    const first = points[0];
-    if (!first) continue;
+    if (!stroke.points.length) continue;
+    const { fragment } = stroke;
     const [x, y, w, h] = fragment.box;
     ctx.save();
     ctx.beginPath(); ctx.rect(x * width, y * height, w * width, h * height); ctx.clip();
-    const color = stroke.color ?? DEFAULT_PEN_PREFERENCES.color;
-    ctx.fillStyle = ctx.strokeStyle = mode === "inverted" && (color === "#111111" || color === "#000000") ? "#eeeeee" : color;
-    const nib = strokeNib(stroke, first) * edge;
-    if (points.every(p => p.pressure === first.pressure)) {
-      ctx.lineWidth = nib; ctx.lineCap = "round"; ctx.lineJoin = "round";
-      ctx.beginPath(); ctx.arc(first.x * width, first.y * height, nib / 2, 0, Math.PI * 2); ctx.fill();
-      if (points.length > 1) {
-        ctx.beginPath(); ctx.moveTo(first.x * width, first.y * height);
-        for (const p of points.slice(1)) ctx.lineTo(p.x * width, p.y * height);
-        ctx.stroke();
-      }
-    } else {
-      // Build a continuous tapered stroke from rounded samples and connecting
-      // trapezoids. Fill in one pass to avoid alpha seams between samples.
-      ctx.beginPath();
-      let previous: { x: number; y: number; radius: number } | undefined;
-      for (const p of points) {
-        const current = { x: p.x * width, y: p.y * height, radius: strokeNib(stroke, p) * edge / 2 };
-        ctx.moveTo(current.x + current.radius, current.y);
-        ctx.arc(current.x, current.y, current.radius, 0, Math.PI * 2);
-        if (previous) {
-          const dx = current.x - previous.x, dy = current.y - previous.y, length = Math.hypot(dx, dy);
-          if (length) {
-            const nx = -dy / length, ny = dx / length;
-            ctx.moveTo(previous.x + nx * previous.radius, previous.y + ny * previous.radius);
-            ctx.lineTo(previous.x - nx * previous.radius, previous.y - ny * previous.radius);
-            ctx.lineTo(current.x - nx * current.radius, current.y - ny * current.radius);
-            ctx.lineTo(current.x + nx * current.radius, current.y + ny * current.radius);
-            ctx.closePath();
-          }
-        }
-        previous = current;
-      }
-      ctx.fill();
-    }
+    paintCompiledStroke(ctx, compileStroke(stroke), inkColor(stroke, mode === "inverted"), width / fragment.width, height / fragment.height);
     ctx.restore();
   }
 }
@@ -197,6 +156,7 @@ export class HandwritingController {
   #history = new Map<string, (readonly InkStroke[])[]>();
   #revisions = new Map<string, number>();
   #listeners = new Set<() => void>();
+  #inkListeners = new Set<() => void>();
   #gesture: symbol | null = null;
   #penAdmission: ((unitId: string) => boolean) | null = null;
   #replacementConsent = new Map<string, number>();
@@ -212,10 +172,15 @@ export class HandwritingController {
   allowsReplacement = (unitId: string, answerRevision: number): boolean => this.#replacementConsent.get(unitId) === answerRevision;
   allowReplacement = (unitId: string, answerRevision: number): void => { this.#replacementConsent.set(unitId, answerRevision); };
   subscribe = (listener: () => void) => { this.#listeners.add(listener); return () => { this.#listeners.delete(listener); }; };
+  subscribeInk = (listener: () => void) => { this.#inkListeners.add(listener); return () => { this.#inkListeners.delete(listener); }; };
+  #notifyInk() { for (const listener of this.#inkListeners) listener(); }
   getSnapshot = () => this.#version;
-  #notify() { this.#version++; for (const listener of this.#listeners) listener(); }
-  #change(unitId: string, next: readonly InkStroke[]) {
-    this.#strokes.set(unitId, next); this.#revisions.set(unitId, this.revision(unitId) + 1); this.#notify();
+  #notify() { this.#version++; for (const listener of this.#listeners) listener(); this.#notifyInk(); }
+  #change(unitId: string, next: readonly InkStroke[], inkOnly = false) {
+    this.#strokes.set(unitId, next);
+    // Even an in-flight export must become stale on a new pointer sample.
+    this.#revisions.set(unitId, this.revision(unitId) + 1);
+    if (inkOnly) this.#notifyInk(); else this.#notify();
   }
   #remember(unitId: string, previous: readonly InkStroke[]) {
     const history = this.#history.get(unitId) ?? [];
@@ -267,7 +232,14 @@ export class HandwritingController {
     let previous = normalize(point);
     let remembered = false;
     const active = () => this.#gesture === id;
-    const finish = () => { if (active()) this.#gesture = null; };
+    const finish = () => {
+      if (!active()) return;
+      this.#gesture = null;
+      if (!eraser && points.length > 1) {
+        this.#revisions.set(unit, this.revision(unit) + 1);
+        this.#notify();
+      }
+    };
     const move = (next: InkPoint) => {
       if (!active() || !Number.isFinite(next.x) || !Number.isFinite(next.y)) return;
       next = normalize(next, previous.pressure);
@@ -275,10 +247,10 @@ export class HandwritingController {
       const end = inside ? next : boundaryPoint(previous, next, fragment.box);
       const current = this.#strokes.get(unit) ?? [];
       if (!eraser && points.length && end.x === previous.x && end.y === previous.y && end.pressure === previous.pressure) { if (!inside) finish(); return; }
-      const updated = eraser ? current.filter(s => !sameFragment(s.fragment, fragment) || !touches(s, previous, end)) : [...original, { fragment, nib, color, points: points = [...points, end] }];
+      const updated = eraser ? current.filter(s => !sameFragment(s.fragment, fragment) || !touches(s, previous, end)) : [...original, { fragment, nib, color, smoothing: pen.smoothing, points: points = [...points, end] }];
       if (!eraser || updated.length !== current.length) {
         if (!remembered) { this.#remember(unit, original); remembered = true; }
-        this.#change(unit, updated);
+        this.#change(unit, updated, !eraser && points.length > 1);
       }
       previous = end;
       if (!inside) finish();
