@@ -9,7 +9,7 @@
 
 import { describe, expect, it } from "vitest";
 import { APP_STRINGS, type AppStrings } from "../i18n.js";
-import { advanceSidebarProgress, isLiveAnalysis, presentLiveAnalysis, overlayBoxLabel, overlayDriftTooltip, presentStatus, type SidebarProgress } from "./session-status.js";
+import { advanceSidebarProgress, isLiveAnalysis, presentLiveAnalysis, presentSidebarStatus, overlayBoxLabel, overlayDriftTooltip, presentStatus, type SidebarProgress } from "./session-status.js";
 
 const EN = APP_STRINGS.en;
 const MS = APP_STRINGS.ms;
@@ -141,6 +141,34 @@ describe("overlay box names", () => {
 
 describe("background sidebar progress", () => {
   const extracting: SidebarProgress = { runId: "A", seq: 1, status: "running", structureState: "extracting", pagesDone: 4, pagesTotal: 12, pagesFailed: 0 };
+  it.each(BOTH)("announces stopping ahead of extraction or structuring (%s)", (_, strings) => {
+    for (const structureState of ["extracting", "structuring"] as const) {
+      expect(presentLiveAnalysis({ ...extracting, status: "stopping", structureState }, strings)).toEqual({
+        tone: "busy", label: strings["analysis.stopping"], tooltip: strings["analysis.stopping"],
+      });
+    }
+  });
+
+  it.each(BOTH)("keeps terminal pushes busy until the matching authoritative read (%s)", (_, strings) => {
+    const live = advanceSidebarProgress(undefined, extracting)!;
+    const settled = advanceSidebarProgress(live, { ...extracting, status: "complete", structureState: "ready", seq: 2 })!;
+    const ready: import("@shared/analysis.js").StructureSummary = { state: "ready", code: null, canRetry: false, reviewRegions: [], unitCount: 1 };
+    for (const oldStatus of ["not_started", "complete"] as const) {
+      const old = { status: oldStatus, pagesDone: 0, pagesFailed: 0 };
+      expect(presentSidebarStatus(old, live.revision, settled.revision, settled.progress, strings)).toMatchObject({
+        tone: "busy", label: strings["analysis.status.settling"],
+      });
+      const current = { status: "complete", pagesDone: 12, pagesFailed: 0, structure: ready };
+      expect(presentSidebarStatus(current, settled.revision, settled.revision, settled.progress, strings)).toMatchObject({
+        tone: "grey", label: strings["analysis.status.complete"],
+      });
+      expect(presentSidebarStatus(current, settled.revision, settled.revision, extracting, strings).tone).toBe("busy");
+      expect(presentSidebarStatus({ ...current, structure: { ...ready, state: "review" } }, settled.revision, settled.revision, settled.progress, strings)).toMatchObject({
+        tone: "red", label: strings["analysis.status.needsReview"],
+      });
+    }
+  });
+
   it.each(BOTH)("shows live counters and structuring before authoritative row refresh (%s)", (_, strings) => {
     const first = advanceSidebarProgress(undefined, extracting)!;
     expect(first.revision).toBe(0);

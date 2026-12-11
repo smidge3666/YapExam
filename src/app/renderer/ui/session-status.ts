@@ -105,9 +105,21 @@ export function advanceSidebarProgress(previous: SidebarAnalysisRow | undefined,
 }
 
 export function presentLiveAnalysis(progress: SidebarProgress, strings: AppStrings): StatusPresentation {
-  const label = progress.structureState === "structuring" ? strings["analysis.status.structuring"]
+  const label = progress.status === "stopping" ? strings["analysis.stopping"]
+    : progress.structureState === "structuring" ? strings["analysis.status.structuring"]
     : `${strings["analysis.status.inProgress"]} — ${strings["analysis.progress"](progress.pagesDone, progress.pagesTotal)}`;
   return { tone: "busy", label, tooltip: label };
+}
+
+/** A terminal push invalidates the old status until the corresponding read succeeds. */
+export function presentSidebarStatus(status: Parameters<typeof presentStatus>[0], loadedRevision: number, revision: number,
+  progress: SidebarProgress | undefined, strings: AppStrings): StatusPresentation {
+  if (progress && isLiveAnalysis(progress)) return presentLiveAnalysis(progress, strings);
+  if (progress && loadedRevision !== revision) {
+    const label = strings["analysis.status.settling"];
+    return { tone: "busy", label, tooltip: label };
+  }
+  return presentStatus({ ...status, strings });
 }
 
 /**

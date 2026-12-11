@@ -27,6 +27,7 @@ function fixturePdf() {
 
 let holdVision = false;
 const held = [], errors = [], calls = [];
+let cancelledVision = 0;
 const server = createServer(async (req, res) => {
   try {
     assert.equal(req.socket.remoteAddress, "127.0.0.1");
@@ -59,7 +60,10 @@ const server = createServer(async (req, res) => {
       res.write("data: " + JSON.stringify({...base, choices:[{index:0, delta:{}, finish_reason:"stop"}],usage:{prompt_tokens:20,completion_tokens:20}}) + "\n\n");
       res.end("data: [DONE]\n\n");
     };
-    if (holdVision && meta.version === 4 && meta.slot) held.push(respond); else respond();
+    if (holdVision && meta.version === 4 && meta.slot) {
+      held.push(respond);
+      res.on("close", () => { if (!res.writableEnded) cancelledVision++; });
+    } else respond();
   } catch (error) { errors.push(String(error)); if (!res.headersSent) res.writeHead(500); res.end(); }
 });
 await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
@@ -120,17 +124,33 @@ try {
       console.log("PASS re-entry restores Stop and counters; detached completion updates only the settled row");
       await openPaper(names[0]); holdVision = true; await start("Analyze all again");
       await eventually(()=>held.length===2,"fresh A held",30000);
+      await openPaper(names[1]); await start("Analyze all again");
+      await eventually(()=>held.length===4,"both children held",30000);
       await click("Settings for Background subject");
+      await evaluate(`(() => {
+        window.closingFlashed = false;
+        window.closingObserver = new MutationObserver(() => {
+          if ([...document.querySelectorAll('.modal[role=status]')].some(m=>m.textContent.includes('Closing session'))) window.closingFlashed=true;
+        });
+        window.closingObserver.observe(document.body,{childList:true,subtree:true});
+      })()`);
       await click("Delete subject");
       await poll("document.querySelector('[role=alertdialog]')?.textContent.includes('active analysis')","subject deletion warning");
-      await click("Cancel","[role=alertdialog]");
+      assert.equal(await evaluate("window.closingObserver.disconnect();window.closingFlashed"),false,"read-only probe never shows Closing session");
+      await poll("document.activeElement?.textContent.trim()==='Cancel' && document.activeElement.closest('[role=alertdialog]')","Cancel focused");
+      await page.send("Input.dispatchKeyEvent",{type:"keyDown",key:"Escape",code:"Escape",windowsVirtualKeyCode:27});
+      await page.send("Input.dispatchKeyEvent",{type:"keyUp",key:"Escape",code:"Escape",windowsVirtualKeyCode:27});
+      await poll("!document.querySelector('[role=alertdialog]')","Escape dismisses warning");
       assert.equal((await state(a)).status,"running");
+      assert.equal((await state(b)).status,"running");
+      const cancelledBefore = cancelledVision;
       await click("Delete subject");
       await click("Stop and delete","[role=alertdialog]");
+      await eventually(()=>cancelledVision===cancelledBefore+4,"both children cancelled without provider replies",15000);
       await eventually(async()=> !(await value("subject:list",undefined)).some(s=>s.id===subjectId),"subject deleted after drain",20000);
       release();
       assert.equal(calls.filter(c=>c==="grade").length,1); assert.deepEqual(errors,[]);
-      console.log("PASS subject deletion warns, cancellation retains analysis, confirmation drains and deletes");
+      console.log("PASS subject deletion probe has no closing flash, Cancel has focus, Escape preserves both runs, confirmation drains both active children");
     } finally { page.close(); }
   });
 } finally { server.closeAllConnections(); await new Promise(resolve=>server.close(resolve)); }

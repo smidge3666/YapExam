@@ -38,7 +38,7 @@ import { animationDuration, useAnimationSpeed } from "./animation-speed.js";
 import type { RoleRoutingTable } from "@shared/types.js";
 import type { DraftFlushStatus, IpcRequest } from "@shared/ipc.js";
 import { APP_STRINGS, DEBUG_STRINGS, DRAFT_STRINGS, VOICE_STRINGS, SCHEMA_EDITOR_STRINGS, AGENT_EDITOR_STRINGS, PROVIDER_STRINGS, PI_CATALOG_STRINGS, PI_NATIVE_STRINGS, currentAppLanguage } from "../i18n.js";
-import { advanceSidebarProgress, isLiveAnalysis, presentLiveAnalysis, presentStatus, type SidebarAnalysisRow, type SidebarProgress } from "./session-status.js";
+import { advanceSidebarProgress, isLiveAnalysis, presentSidebarStatus, presentStatus, type SidebarAnalysisRow, type SidebarProgress } from "./session-status.js";
 import { overlayHiddenReason } from "../pdf/overlay-evidence.js";
 import type { ViewerOverlayInput } from "./PdfViewer.js";
 import { SessionAnalysisPanel } from "./SessionAnalysisPanel.js";
@@ -236,10 +236,6 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
       void bridge.releaseSession(event.subjectId, event.sessionId);
     }
   }), [bridge]);
-  const releaseSettledBackground = (subjectId: string, sessionId: string) => {
-    const row = analysisRowsRef.current.get(`${subjectId}/${sessionId}`);
-    if (row && !isLiveAnalysis(row.progress)) void bridge.releaseSession(subjectId, sessionId);
-  };
   const forgetAnalysis = (subjectId: string, sessionId?: string) => {
     const rows = new Map(analysisRowsRef.current);
     for (const key of rows.keys()) {
@@ -290,12 +286,16 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
     flushSync(() => setLeaving(true));
     try {
       const ids = { subjectId: previous.subjectId, sessionId: previous.id };
+      const rowBeforeLeave = analysisRowsRef.current.get(prefix);
       const closed = await window.harness["analysis:closeHarness"](deleting ? ids : { ...ids, keepActiveAnalysis: true });
       if (!closed.ok) return; // Main surfaced the error; keep the old screen.
       if (!deleting && !closed.value.closed && closed.value.analysisActive) {
         flushSync(() => { after(); });
         departed = true;
-        releaseSettledBackground(ids.subjectId, ids.sessionId);
+        const rowAfter = analysisRowsRef.current.get(prefix);
+        if (rowAfter && !isLiveAnalysis(rowAfter.progress) && rowAfter.revision !== (rowBeforeLeave?.revision ?? 0)) {
+          void bridge.releaseSession(ids.subjectId, ids.sessionId);
+        }
         return;
       }
       if (!closed.value.closed) return;
@@ -327,11 +327,11 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
 
   // The subject screen can have multiple detached child Harnesses and rasterisers.
   // Hold navigation and both slot barriers until main acknowledges deletion.
-  const deleteSubjectSessions = async (request: IpcRequest<"subject:delete">, confirmed: boolean): Promise<boolean> => {
+  const deleteSubjectSessions = async (request: IpcRequest<"subject:delete">, confirmed: boolean): Promise<{ deleted: true } | { deleted: false; active: boolean }> => {
     const { subjectId } = request;
-    if (navigation.current || subjectScreenId.current !== subjectId) throw new Error(PRACTICE_STRINGS[currentAppLanguage()].failed);
+    if (navigation.current || checkingDeparture.current || subjectScreenId.current !== subjectId) throw new Error(PRACTICE_STRINGS[currentAppLanguage()].failed);
     navigation.current = true;
-    flushSync(() => setLeaving(true));
+    if (!confirmed) setCheckingClose(true);
     let children: readonly SessionSummary[] = [];
     let blocked = false;
     let deleted = false;
@@ -340,18 +340,24 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
       if (!list.ok) throw new Error(list.error.message);
       children = list.value;
       if (!confirmed) {
+        let active = false;
         for (const child of children) {
           const status = await window.harness["analysis:closeHarness"]({ subjectId, sessionId: child.id, checkOnly: true });
           if (!status.ok) throw new Error(status.error.message);
-          if (status.value.analysisActive) return false;
+          active ||= status.value.analysisActive === true;
         }
+        if (active || (request.expectedCount ?? 0) > 0) return { deleted: false, active };
       }
+      flushSync(() => { setCheckingClose(false); setLeaving(true); });
       for (const child of children) bridge.blockSession(subjectId, child.id);
       blocked = true;
-      for (const child of children) {
+      const closes = await Promise.allSettled(children.map(async child => {
         const closed = await window.harness["analysis:closeHarness"]({ subjectId, sessionId: child.id });
         if (!closed.ok) throw new Error(closed.error.message);
         if (!closed.value.closed) throw new Error(APP_STRINGS[currentAppLanguage()]["session.close.teardownError"]);
+      }));
+      for (const close of closes) {
+        if (close.status === "rejected") throw close.reason;
       }
       await bridge.drain();
       const closeReaders = async (index: number): Promise<void> => {
@@ -370,13 +376,14 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
       };
       await closeReaders(0);
       await refresh();
-      return true;
+      return { deleted: true };
     } finally {
       if (blocked && !deleted) {
         for (const child of children) bridge.allowSession(subjectId, child.id);
         refreshStatus();
       }
       navigation.current = false;
+      setCheckingClose(false);
       setLeaving(false);
     }
   };
@@ -444,7 +451,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
             <label className="search-field"><span className="search-glyph" aria-hidden="true">⌕</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search sessions…" aria-label="Search sessions" /></label>
           </div>
 
-          <SessionList rows={sessions} subjects={subjects} query={query} selectedSubject={view === "explorer" ? selectedSubject : null} selectedSession={selectedSession} statusRevision={statusRevision} analysisRows={analysisRows} onSelectSession={openSession} onOpenSubject={openSubject} />
+          <SessionList rows={sessions} subjects={subjects} query={query} selectedSubject={view === "explorer" ? selectedSubject : null} selectedSession={selectedSession} statusRevision={statusRevision} analysisRows={analysisRows} statusReadPaused={leaving} onSelectSession={openSession} onOpenSubject={openSubject} />
 
           <div className="sidebar-footer">
             <button type="button" className={`nav-item ${settingsOpen ? "active" : ""}`} onClick={() => openSettingsTab(selectedSession ? "general" : "appearance")} title="Settings"><span className="nav-glyph" aria-hidden="true">⚙</span><span>SETTINGS</span></button>
@@ -509,7 +516,7 @@ function useSessions(subjects: readonly Subject[]): readonly SessionRow[] {
   return rows;
 }
 
-function SessionList({ rows, subjects, query, selectedSubject, selectedSession, statusRevision, analysisRows, onSelectSession, onOpenSubject }: { rows: readonly SessionRow[]; subjects: readonly Subject[]; query: string; selectedSubject: string | null; selectedSession: SessionSummary | null; statusRevision: number; analysisRows: ReadonlyMap<string, SidebarAnalysisRow>; onSelectSession: (session: SessionSummary) => void; onOpenSubject: (id: string, configure?: boolean) => void }) {
+function SessionList({ rows, subjects, query, selectedSubject, selectedSession, statusRevision, analysisRows, statusReadPaused, onSelectSession, onOpenSubject }: { rows: readonly SessionRow[]; subjects: readonly Subject[]; query: string; selectedSubject: string | null; selectedSession: SessionSummary | null; statusRevision: number; analysisRows: ReadonlyMap<string, SidebarAnalysisRow>; statusReadPaused: boolean; onSelectSession: (session: SessionSummary) => void; onOpenSubject: (id: string, configure?: boolean) => void }) {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const needle = query.trim().toLowerCase();
   return <div className="session-list">
@@ -533,7 +540,7 @@ function SessionList({ rows, subjects, query, selectedSubject, selectedSession, 
               <span className="session-entry-name">{row.session.name}</span>
 
             </button>
-            <ExplorerStatusAction session={row.session} revision={statusRevision + (analysisRows.get(`${subject.id}/${row.session.id}`)?.revision ?? 0)} liveProgress={analysisRows.get(`${subject.id}/${row.session.id}`)?.progress} onOpen={() => onSelectSession(row.session)} />
+            <ExplorerStatusAction session={row.session} paused={statusReadPaused} revision={statusRevision + (analysisRows.get(`${subject.id}/${row.session.id}`)?.revision ?? 0)} liveProgress={analysisRows.get(`${subject.id}/${row.session.id}`)?.progress} onOpen={() => onSelectSession(row.session)} />
           </div>)}
         </div>}
       </div>;
@@ -557,26 +564,28 @@ function formatDate(iso: string): string {
  * Harness per row (contract §16b's "do not open a Harness for every explorer row"): a single
  * `analysis:state` background read per visible row, with no retained handle.
  */
-function ExplorerStatusAction({ session, revision, liveProgress, onOpen }: { session: SessionSummary; revision: number; liveProgress?: SidebarProgress; onOpen: () => void }) {
+function ExplorerStatusAction({ session, revision, liveProgress, paused, onOpen }: { session: SessionSummary; revision: number; paused: boolean; liveProgress?: SidebarProgress; onOpen: () => void }) {
   const t = APP_STRINGS[currentAppLanguage()];
-  const [status, setStatus] = useState<Parameters<typeof presentStatus>[0]>({
-    status: null,
-    pagesDone: 0,
-    pagesFailed: 0,
+  const [loaded, setLoaded] = useState<{ revision: number; status: Parameters<typeof presentStatus>[0] }>({
+    revision: -1,
+    status: { status: null, pagesDone: 0, pagesFailed: 0 },
   });
 
   useEffect(() => {
+    // A departure latches main before terminal progress arrives. Do not start
+    // passive reads until teardown finishes; unchanged rows need no extra read.
+    if (paused || loaded.revision === revision) return;
     let alive = true;
     void window.harness["analysis:state"]({ subjectId: session.subjectId, sessionId: session.id, background: true }).then((result) => {
       if (!alive || !result.ok) return;
-      setStatus({ status: result.value.stale ? "stale" : result.value.status, pagesDone: result.value.pagesDone, pagesFailed: result.value.pagesFailed, structure: result.value.structure });
+      setLoaded({ revision, status: { status: result.value.stale ? "stale" : result.value.status, pagesDone: result.value.pagesDone, pagesFailed: result.value.pagesFailed, structure: result.value.structure } });
     });
     return () => {
       alive = false;
     };
-  }, [session.subjectId, session.id, revision]);
+  }, [session.subjectId, session.id, revision, paused, loaded.revision]);
 
-  const presented = liveProgress && isLiveAnalysis(liveProgress) ? presentLiveAnalysis(liveProgress, t) : presentStatus({ ...status, strings: t });
+  const presented = presentSidebarStatus(loaded.status, loaded.revision, revision, liveProgress, t);
   return <button
     type="button"
     className={`session-status-action ${presented.tone}`}
@@ -629,7 +638,7 @@ function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubj
   selectedSession: SessionSummary | null;
   setSelectedSession: Dispatch<SetStateAction<SessionSummary | null>>;
   onSubjects: () => Promise<void>;
-  onDeleteSubject: (request: IpcRequest<"subject:delete">, confirmed: boolean) => Promise<boolean>;
+  onDeleteSubject: (request: IpcRequest<"subject:delete">, confirmed: boolean) => Promise<{ deleted: true } | { deleted: false; active: boolean }>;
   reportPdfError: (kind: import("@shared/types.js").PdfViewerErrorKind, message: string, page?: number) => void;
   roleRouting: RoleRoutingTable;
   leaving: boolean;
@@ -646,7 +655,7 @@ function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubj
   const [showSubject, setShowSubject] = useState(false);
   const [showSession, setShowSession] = useState(false);
   const [renaming, setRenaming] = useState<SessionSummary | null>(null);
-  const [practiceDelete, setPracticeDelete] = useState<{ subjectId: string; count: number } | null>(null);
+  const [practiceDelete, setPracticeDelete] = useState<{ subjectId: string; count: number; active: boolean } | null>(null);
   const [subjectDeleteBusy, setSubjectDeleteBusy] = useState(false);
   const [subjectDeleteError, setSubjectDeleteError] = useState<string | null>(null);
   const subject = subjects.find((value) => value.id === selectedSubject) ?? null;
@@ -688,10 +697,8 @@ function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubj
     try {
       const count = await window.harness["practice:subjectCount"]({ subjectId: subject.id });
       if (!count.ok) { setSubjectDeleteError(count.error.message); return; }
-      if (count.value > 0) { setPracticeDelete({ subjectId: subject.id, count: count.value }); return; }
-      if (!await onDeleteSubject({ subjectId: subject.id, expectedCount: 0 }, false)) {
-        setPracticeDelete({ subjectId: subject.id, count: 0 });
-      }
+      const result = await onDeleteSubject({ subjectId: subject.id, expectedCount: count.value }, false);
+      if (!result.deleted) setPracticeDelete({ subjectId: subject.id, count: count.value, active: result.active });
     } catch (error) { setSubjectDeleteError(error instanceof Error ? error.message : PRACTICE_STRINGS[currentAppLanguage()].failed); }
     finally { setSubjectDeleteBusy(false); }
   };
@@ -700,9 +707,8 @@ function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubj
     setSubjectDeleteBusy(true); setSubjectDeleteError(null);
     try {
       await onDeleteSubject({ subjectId: practiceDelete.subjectId, choice, expectedCount: practiceDelete.count }, true);
-      setPracticeDelete(null);
     } catch (error) { setSubjectDeleteError(error instanceof Error ? error.message : PRACTICE_STRINGS[currentAppLanguage()].failed); }
-    finally { setSubjectDeleteBusy(false); }
+    finally { setPracticeDelete(null); setSubjectDeleteBusy(false); }
   };
 
   if (selectedSession && subject && selectedSession.subjectId === subject.id) {
@@ -745,13 +751,13 @@ function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubj
     {practiceDelete?.subjectId === subject.id && <div className="modal-backdrop"><div className="modal small-modal" role="alertdialog" aria-modal="true" aria-labelledby="practice-delete-subject-title" onKeyDown={event => { if (event.key === "Escape" && !subjectDeleteBusy) setPracticeDelete(null); }}>
       <div className="modal-header"><h2 id="practice-delete-subject-title">{PRACTICE_STRINGS[currentAppLanguage()].subjectDelete}</h2></div>
       {practiceDelete.count > 0 && <p>{PRACTICE_STRINGS[currentAppLanguage()].subjectDeleteBody} ({practiceDelete.count})</p>}
-      <p>{currentAppLanguage() === "ms" ? "Sebarang analisis aktif dalam subjek ini akan dihentikan sebelum subjek dipadamkan." : "Any active analysis in this subject will be stopped before the subject is deleted."}</p>
+      {practiceDelete.active && <p>{APP_STRINGS[currentAppLanguage()]["subject.delete.activeAnalysis"]}</p>}
       <div className="modal-actions">
-        <button type="button" className="secondary-button" disabled={subjectDeleteBusy} onClick={() => setPracticeDelete(null)}>{PRACTICE_STRINGS[currentAppLanguage()].cancel}</button>
+        <button type="button" className="secondary-button" autoFocus disabled={subjectDeleteBusy} onClick={() => setPracticeDelete(null)}>{PRACTICE_STRINGS[currentAppLanguage()].cancel}</button>
         {practiceDelete.count > 0 ? <>
           <button type="button" className="primary-button" disabled={subjectDeleteBusy} onClick={() => void confirmSubjectDelete("keep")}>{PRACTICE_STRINGS[currentAppLanguage()].keepCards}</button>
           <button type="button" className="danger-link" disabled={subjectDeleteBusy} onClick={() => void confirmSubjectDelete("delete")}>{PRACTICE_STRINGS[currentAppLanguage()].deleteCards}</button>
-        </> : <button type="button" className="danger-link" disabled={subjectDeleteBusy} onClick={() => void confirmSubjectDelete()}>{currentAppLanguage() === "ms" ? "Henti dan padam" : "Stop and delete"}</button>}
+        </> : <button type="button" className="danger-link" disabled={subjectDeleteBusy} onClick={() => void confirmSubjectDelete()}>{APP_STRINGS[currentAppLanguage()]["session.close.stopDelete"]}</button>}
       </div>
     </div></div>}
 

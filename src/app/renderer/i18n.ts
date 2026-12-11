@@ -121,6 +121,7 @@ export interface AppStrings {
   readonly "analysis.status.notAnalyzed": string;
   readonly "analysis.status.inProgress": string;
   readonly "analysis.status.structuring": string;
+  readonly "analysis.status.settling": string;
   readonly "analysis.status.complete": string;
   readonly "analysis.status.needsReview": string;
   readonly "analysis.status.stale": string;
@@ -154,6 +155,7 @@ export interface AppStrings {
   readonly "session.close.deleteWarning": string;
   readonly "session.close.deleteBody": string;
   readonly "session.close.stopDelete": string;
+  readonly "subject.delete.activeAnalysis": string;
   readonly "session.close.closing": string;
   readonly "session.slot.removeHint": string;
   readonly "session.slot.import": string;
@@ -276,6 +278,7 @@ const EN: AppStrings = {
   "analysis.status.notAnalyzed": "Not analysed",
   "analysis.status.inProgress": "Analysis in progress",
   "analysis.status.structuring": "Structuring paper",
+  "analysis.status.settling": "Finishing analysis…",
   "analysis.status.complete": "Analysis complete",
   "analysis.status.needsReview": "Needs review",
   "analysis.status.stale": "Analysis out of date",
@@ -307,6 +310,7 @@ const EN: AppStrings = {
   "session.close.deleteWarning": "Stop analysis and delete session?",
   "session.close.deleteBody": "Analysis is still running. Deleting will stop it and remove this session and its saved progress. Your original PDFs are not affected.",
   "session.close.stopDelete": "Stop and delete",
+  "subject.delete.activeAnalysis": "Any active analysis in this subject will be stopped before the subject is deleted.",
   "session.close.closing": "Closing session… Saving progress and finishing outstanding work.",
   "session.slot.removeHint": "Removes this session's copy only. Your original file is untouched. Analysis will need re-running.",
   "session.slot.import": "Choose file",
@@ -429,6 +433,7 @@ const MS: AppStrings = {
   "analysis.status.notAnalyzed": "Belum dianalisis",
   "analysis.status.inProgress": "Analisis sedang berjalan",
   "analysis.status.structuring": "Menyusun kertas",
+  "analysis.status.settling": "Menyelesaikan analisis…",
   "analysis.status.complete": "Analisis selesai",
   "analysis.status.needsReview": "Perlu semakan",
   "analysis.status.stale": "Analisis sudah lapuk",
@@ -460,6 +465,7 @@ const MS: AppStrings = {
   "session.close.deleteWarning": "Hentikan analisis dan padam sesi?",
   "session.close.deleteBody": "Analisis masih berjalan. Pemadaman akan menghentikan analisis dan membuang sesi serta kemajuannya. PDF asal anda tidak terjejas.",
   "session.close.stopDelete": "Henti dan padam",
+  "subject.delete.activeAnalysis": "Sebarang analisis aktif dalam subjek ini akan dihentikan sebelum subjek dipadamkan.",
   "session.close.closing": "Menutup sesi… Menyimpan kemajuan dan menyelesaikan kerja yang sedang berjalan.",
   "session.slot.removeHint": "Membuang salinan sesi ini sahaja. Fail asal anda tidak diusik. Analisis perlu dijalankan semula.",
   "session.slot.import": "Pilih fail",

@@ -32,7 +32,7 @@ Use disposable profiles, mocked provider responses and an isolated loopback-only
 
 | Area | Script (under scripts/) |
 | --- | --- |
-| Viewer and raster recovery | pdf-viewer-offline.mjs, rasterizer-offline.mjs |
+| Viewer and raster recovery | pdf-viewer-offline.mjs, rasterizer-offline.mjs (confirmed deletion teardown; `--close-only` uses synthetic PDFs) |
 | UI and composer | ui-bugs-offline.mjs, smoke.mjs |
 | Analysis retry | retry-first-offline.mjs |
 | Background paper analysis | background-analysis-offline.mjs (synthetic loopback; concurrent grading, re-entry, sidebar settlement and subject deletion) |
