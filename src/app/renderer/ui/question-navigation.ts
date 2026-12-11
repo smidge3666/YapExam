@@ -71,3 +71,8 @@ export function adjacentQuestion(targets: readonly QuestionTarget[], selected: s
   if (index < 0) return direction === "next" ? targets[0] : undefined;
   return targets[index + (direction === "next" ? 1 : -1)];
 }
+
+/** Place the top of a revealed question at the viewer midpoint while still clearing any top toolbar. */
+export function questionRevealTopOffset(viewportHeight: number, minTopOffset: number): number {
+  return Math.max(minTopOffset, viewportHeight > 0 ? viewportHeight / 2 : 0);
+}

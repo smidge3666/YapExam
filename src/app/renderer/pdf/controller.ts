@@ -204,6 +204,7 @@ export class PdfViewerController {
   #cleaning = false;
   #resizeTimer: ReturnType<typeof setTimeout> | null = null;
   #idleCleanupTimer: ReturnType<typeof setTimeout> | null = null;
+  #cancelScrollAnimation: (() => void) | null = null;
   #programmaticScrollDepth = 0;
 
 
@@ -689,6 +690,7 @@ export class PdfViewerController {
       this.#resizeTimer = null;
       // Horizontal overflow changes viewport height, not fit width. No second zoom pass.
       if (this.#scroll.clientWidth === this.#measuredWidth) { this.#positionFeedback(); this.#schedule(); return; }
+      this.#cancelScrollAnimation?.();
       const anchor = this.#captureAnchor();
       this.#invalidateRenders();
       this.#measure();
@@ -705,6 +707,7 @@ export class PdfViewerController {
     this.#zoom = zoom;
     // Remember a selection made while PDF.js is still reading the document geometry.
     if (this.#pages.size === 0) return;
+    this.#cancelScrollAnimation?.();
     const anchor = this.#captureAnchor();
     this.#invalidateRenders();
     this.#measure();
@@ -1160,11 +1163,45 @@ export class PdfViewerController {
     record.canvasHost.replaceChildren();
   }
 
-  scrollToPage(pageNumber: number, top?: number, topOffset = 16): boolean {
+  scrollToPage(pageNumber: number, top?: number, topOffset = 16, smoothDurationMs = 0): boolean {
     const record = this.#pages.get(pageNumber);
     if (!record || record.viewportHeight <= 0) return false;
-    this.#scroll.scrollTop = Math.max(0, record.wrapper.offsetTop + (top === undefined ? 0 : top * record.viewportHeight - topOffset));
-    this.onScroll();
+    this.#cancelScrollAnimation?.();
+    const target = () => Math.max(0, Math.min(this.scrollableHeight, record.wrapper.offsetTop + (top === undefined ? 0 : top * record.viewportHeight - topOffset)));
+    const start = this.#scroll.scrollTop;
+    const initialEnd = target();
+    const animate = smoothDurationMs > 0 && Math.abs(initialEnd - start) >= 1 &&
+      !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches && typeof requestAnimationFrame === "function";
+    if (!animate) {
+      this.#scroll.scrollTop = initialEnd;
+      this.onScroll();
+      return true;
+    }
+    const startedAt = performance.now();
+    let raf = 0;
+    const cancel = () => {
+      if (raf) cancelAnimationFrame(raf);
+      raf = 0;
+      this.#scroll.removeEventListener("wheel", cancel);
+      this.#scroll.removeEventListener("pointerdown", cancel);
+      this.#scroll.removeEventListener("touchstart", cancel);
+      if (this.#cancelScrollAnimation === cancel) this.#cancelScrollAnimation = null;
+    };
+    this.#cancelScrollAnimation = cancel;
+    this.#scroll.addEventListener("wheel", cancel, { passive: true, once: true });
+    this.#scroll.addEventListener("pointerdown", cancel, { passive: true, once: true });
+    this.#scroll.addEventListener("touchstart", cancel, { passive: true, once: true });
+    const step = (now: number) => {
+      if (this.#cancelScrollAnimation !== cancel) return;
+      if (this.#disposed || !record.wrapper.isConnected) { cancel(); return; }
+      const progress = Math.min(1, Math.max(0, (now - startedAt) / smoothDurationMs));
+      const eased = 1 - (1 - progress) ** 3;
+      this.#scroll.scrollTop = start + (target() - start) * eased;
+      this.onScroll();
+      if (progress < 1) raf = requestAnimationFrame(step);
+      else cancel();
+    };
+    raf = requestAnimationFrame(step);
     return true;
   }
 
@@ -1277,6 +1314,7 @@ export class PdfViewerController {
     this.#queue.length = 0;
     if (this.#resizeTimer) clearTimeout(this.#resizeTimer);
     if (this.#idleCleanupTimer) clearTimeout(this.#idleCleanupTimer);
+    this.#cancelScrollAnimation?.();
     this.#resizeObserver?.disconnect();
     this.#resizeObserver = null;
     for (const record of this.#pages.values()) this.#release(record);

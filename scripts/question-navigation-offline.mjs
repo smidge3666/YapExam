@@ -72,9 +72,11 @@ await withTestElectron("yapexam-question-nav-", async (profile, launch) => {
     await waitUnit(second.unitId);
     await eventually(async () => (await invoke(evaluate, "answer:draftGet", address)).text === "first unsent draft", "first draft flushed");
     await edit("second unsent draft");
+    await evaluate(`(() => { const s = document.querySelector('.question-pane .pdf-scroll'); window.__scrollSteps = []; s.addEventListener('scroll', () => window.__scrollSteps.push(s.scrollTop)); })()`);
     await evaluate("document.querySelector('.pdf-question-navigation button[aria-label=\"Next question\"]').click()");
     await waitUnit(third.unitId);
-    await poll(`(() => { const b = document.querySelector('.pdf-overlay-box[data-unit-id="${third.unitId}"]'); const s = document.querySelector('.question-pane .pdf-scroll'); const r = b?.getBoundingClientRect(), v = s?.getBoundingClientRect(); return r && v && r.top >= v.top - 2 && r.top < v.bottom; })()`, "next-page question revealed");
+    await poll(`(() => { const b = document.querySelector('.pdf-overlay-box[data-unit-id="${third.unitId}"]'); const s = document.querySelector('.question-pane .pdf-scroll'); const r = b?.getBoundingClientRect(), v = s?.getBoundingClientRect(); return r && v && Math.abs(r.top - (v.top + v.height / 2)) <= 4; })()`, "next-page question revealed at viewer midpoint");
+    assert.ok(await evaluate("new Set(window.__scrollSteps.map(Math.round)).size >= 3"), "question reveal animates smoothly across intermediate scroll positions");
     assert.equal(await evaluate("document.querySelector('.pdf-question-navigation button[aria-label=\"Next question\"]').disabled"), true);
     await edit("last unsent draft");
     await eventually(async () => (await invoke(evaluate, "answer:draftGet", third)).text === "last unsent draft", "last question autosaved without navigation");
