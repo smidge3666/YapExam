@@ -15,6 +15,7 @@ import { copyAtomic, ensureDir, newId, pdfInfo, readJson, writeJsonAtomic } from
 import { SubjectStore } from "./subject-store.js";
 import { parsePageRange } from "./analysis/page-range.js";
 import { countPdfPages } from "./analysis/pdf-page-count.js";
+import { CoverPreviewStore } from "./cover-preview-store.js";
 
 interface StoredSession extends SessionSummary { version: 1; }
 
@@ -30,7 +31,10 @@ const SELECTION_TTL_MS = 10 * 60 * 1000;
 
 export class SessionStore {
   readonly #pending = new Map<string, PendingSelection>();
-  constructor(private readonly paths: AppPaths, private readonly subjects: SubjectStore) {}
+  readonly covers: CoverPreviewStore;
+  constructor(private readonly paths: AppPaths, private readonly subjects: SubjectStore) {
+    this.covers = new CoverPreviewStore(paths);
+  }
 
   async pickPdf(window: BrowserWindow, slot: PdfSlot): Promise<{ selectionId: string; fileName: string; bytes: number } | null> {
     const result = await dialog.showOpenDialog(window, {
@@ -163,7 +167,12 @@ export class SessionStore {
     await writeJsonAtomic(path, { ...session, pairing: pairing.status, pairingNote: pairing.note });
   }
 
-  async remove(subjectId: string, sessionId: string): Promise<void> {    assertId(subjectId, "subjectId"); assertId(sessionId, "sessionId");
+  async remove(subjectId: string, sessionId: string): Promise<void> {
+    return this.covers.mutate(() => this.#remove(subjectId, sessionId));
+  }
+
+  async #remove(subjectId: string, sessionId: string): Promise<void> {
+    assertId(subjectId, "subjectId"); assertId(sessionId, "sessionId");
     const old = await readJson<StoredSession | null>(sessionFile(this.paths, subjectId, sessionId), null);
     await import("node:fs/promises").then(({ rm }) => rm(sessionDir(this.paths, subjectId, sessionId), { recursive: true, force: true }));
     const subject = await this.subjects.get(subjectId);
@@ -199,6 +208,10 @@ export class SessionStore {
    * working session rather than a session with no paper in it.
    */
   async setPdf(input: { subjectId: string; sessionId: string; slot: PdfSlot; selectionId: string }): Promise<SessionSummary> {
+    return this.covers.mutate(() => this.#setPdf(input));
+  }
+
+  async #setPdf(input: { subjectId: string; sessionId: string; slot: PdfSlot; selectionId: string }): Promise<SessionSummary> {
     assertId(input.subjectId, "subjectId");
     assertId(input.sessionId, "sessionId");
     const path = sessionFile(this.paths, input.subjectId, input.sessionId);
@@ -220,6 +233,8 @@ export class SessionStore {
     await copyAtomic(selection.path, target);
 
     const ref: PdfRef = { fileName: `${input.slot}.pdf`, bytes: info.bytes, sha256: info.sha256 };
+    if (input.slot === "question")
+      await this.covers.invalidate(input.subjectId, input.sessionId);
     const updated: StoredSession = input.slot === "question"
       ? { ...session, questionPdf: ref }
       : { ...session, schemePdf: ref };
@@ -245,6 +260,10 @@ export class SessionStore {
    * establish release (Gate 5).
    */
   async removePdf(input: { subjectId: string; sessionId: string; slot: PdfSlot }): Promise<SessionSummary> {
+    return this.covers.mutate(() => this.#removePdf(input));
+  }
+
+  async #removePdf(input: { subjectId: string; sessionId: string; slot: PdfSlot }): Promise<SessionSummary> {
     assertId(input.subjectId, "subjectId");
     assertId(input.sessionId, "sessionId");
     const path = sessionFile(this.paths, input.subjectId, input.sessionId);
@@ -257,6 +276,7 @@ export class SessionStore {
     const fileName = input.slot === "question" ? "question.pdf" : "scheme.pdf";
     const target = `${sessionDir(this.paths, input.subjectId, input.sessionId)}/${fileName}`;
     await import("node:fs/promises").then(({ rm }) => rm(target, { force: true }));
+    if (input.slot === "question") await this.covers.invalidate(input.subjectId, input.sessionId);
 
     const updated: StoredSession = input.slot === "question"
       ? { ...session, questionPdf: null }

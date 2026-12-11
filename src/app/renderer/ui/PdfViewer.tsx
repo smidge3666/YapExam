@@ -10,6 +10,7 @@ import { PDF_VIEWER_CONFIG as C } from "../pdf-viewer-config.js";
 import { PdfViewerController, type PageGeometry, type ViewerMetrics, type ViewOverlayBox, type FeedbackTarget } from "../pdf/controller.js";
 import { admitsStoredInk, boxesByPage, overlayHiddenReason, reviewRegionRepairable, structureAllowsUnits } from "../pdf/overlay-evidence.js";
 import { pdfSlotReaders } from "../pdf/slot-readers.js";
+import { captureCoverThumb } from "../pdf/cover-thumb-queue.js";
 import { APP_STRINGS, DEBUG_STRINGS, currentAppLanguage, GRADING_STRINGS, VOICE_STRINGS } from "../i18n.js";
 import { overlayBoxLabel, overlayDriftTooltip } from "./session-status.js";
 import { allocationLine, reviewCode } from "./mark-display.js";
@@ -22,6 +23,7 @@ import { usePdfPreloadPages } from "./pdf-preload-preference.js";
 import { pdfMetricsPreference } from "../storage.js";
 import { exportInk, isAnswerSheetFragment, type HandwritingController } from "./handwriting.js";
 import { bindPaperHandwriting } from "./paper-handwriting.js";
+import type { CoverInkController } from "./cover-ink.js";
 import type { OverlayBox } from "../pdf/overlay-evidence.js";
 import { AnalysisRasteriser } from "../analysis-rasteriser.js";
 import { RENDERER_ANALYSIS_CONFIG } from "../analysis-renderer-config.js";
@@ -67,6 +69,10 @@ interface PdfViewerProps {
   /** Question-viewer overlay data; omit it entirely for the scheme viewer (contract §12). */
   readonly overlay?: ViewerOverlayInput;
   readonly handwriting?: HandwritingController;
+  readonly coverInk?: CoverInkController;
+  readonly drawingAllowed?: boolean;
+  readonly onDrawTarget?: (target: "cover" | "question") => void;
+  readonly onCurrentPage?: (page: number) => void;
   /**
    * When provided, the page indicator and zoom control are published here (the
    * window chrome) instead of rendering a toolbar strip above the document
@@ -82,7 +88,7 @@ interface PdfViewerProps {
 }
 
 /** One generic, instance-scoped PDF viewer. Question and scheme never share controller state. */
-export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function PdfViewer({ documentKey, url, label, session, onError, actions, overlay, handwriting, endActions, schemeSelection, targetPage, navigationRevision, onPageCount, backgroundPaused = false }, ref) {
+export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function PdfViewer({ documentKey, url, label, session, onError, actions, overlay, handwriting, coverInk, drawingAllowed = true, onDrawTarget, onCurrentPage, endActions, schemeSelection, targetPage, navigationRevision, onPageCount, backgroundPaused = false }, ref) {
   const hostRef = useRef<HTMLDivElement>(null);
   const controllerRef = useRef<PdfViewerController | null>(null);
   const onSelectRef = useRef<ViewerOverlayInput["onSelect"]>(undefined);
@@ -97,6 +103,8 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   const inkRefresh = useRef<(() => void) | null>(null);
   const inkInversion = useRef<((value: boolean) => void) | null>(null);
   const onPageCountRef = useRef(onPageCount);
+  const onDrawTargetRef = useRef(onDrawTarget);
+  const onCurrentPageRef = useRef(onCurrentPage);
   const [feedback, setFeedback] = useState<FeedbackTarget | null>(null);
   const [pages, setPages] = useState<readonly PageGeometry[]>([]);
   const [scale, setScale] = useState(1);
@@ -115,6 +123,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
 
   useImperativeHandle(ref, () => ({ scrollToPage: (page, top, topOffset) => controllerRef.current?.scrollToPage(page, top, topOffset) ?? false }), []);
   useLayoutEffect(() => { onPageCountRef.current = onPageCount; }, [onPageCount]);
+  useLayoutEffect(() => { onDrawTargetRef.current = onDrawTarget; onCurrentPageRef.current = onCurrentPage; }, [onDrawTarget, onCurrentPage]);
   useSchemeSelection(hostRef, schemeSelection, pages);
   useLayoutEffect(() => {
     if (targetPage && pages.length) controllerRef.current?.scrollToPage(targetPage);
@@ -132,7 +141,10 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
         if (loadedPages.length) onPageCountRef.current?.(loadedPages.length);
       },
       onScale: setScale,
-      onCurrentPage: setCurrent,
+      onCurrentPage: page => { setCurrent(page); onCurrentPageRef.current?.(page); },
+      onPagePainted: (page, canvas) => {
+        if (slot === "question" && page === 1 && sourceHash) captureCoverThumb({ subjectId: session.subjectId, sessionId: session.id, sha256: sourceHash }, canvas);
+      },
       onMetrics: setMetrics,
       // A box activation is select/highlight only (contract §12): nothing here can start a model
       // call or write an answer.
@@ -253,14 +265,14 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     inkRefresh.current?.();
   }, [units, runId, status, structure, selectedUnitId, slot]);
   useLayoutEffect(() => {
-    if (!hostRef.current || slot !== "question" || !handwriting || !pages.length) return;
+    if (!hostRef.current || slot !== "question" || (!handwriting && !coverInk) || !pages.length) return;
     const binding = bindPaperHandwriting(hostRef.current, pages, handwriting, () => inkSelection.current,
-      unitId => onDrawSelectRef.current?.(unitId) ?? false);
+      unitId => onDrawSelectRef.current?.(unitId) ?? false, false, coverInk, target => onDrawTargetRef.current?.(target), drawingAllowed);
     inkRefresh.current = binding.refresh;
     inkInversion.current = binding.setInverted;
     return () => { inkRefresh.current = null; inkInversion.current = null; binding.dispose(); };
-  }, [handwriting, pages, slot, documentKey, url]);
-  useLayoutEffect(() => { inkInversion.current?.(displayPreferences.invert); }, [handwriting, pages, slot, documentKey, url, displayPreferences.invert]);
+  }, [handwriting, coverInk, drawingAllowed, pages, slot, documentKey, url]);
+  useLayoutEffect(() => { inkInversion.current?.(displayPreferences.invert); }, [handwriting, coverInk, drawingAllowed, pages, slot, documentKey, url, displayPreferences.invert]);
   useLayoutEffect(() => {
     if (slot !== "question" || !handwriting || !sourceHash) return;
     let alive = true;
@@ -298,9 +310,11 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   const onScroll = () => controllerRef.current?.onScroll();
 
   const drawLabel = currentAppLanguage() === "ms" ? "Mod lukisan" : "Draw mode";
-  const controls = <div className="pdf-toolbar"><span className="pdf-page-indicator">{S.pageOf(current, pages.length || null)}</span><select value={zoom} onChange={(event) => changeZoom(Number(event.target.value))} aria-label={S.zoom}>{C.zoomSteps.map((step) => <option key={step} value={step}>{Math.round(step * 100)}%</option>)}</select>{handwriting && <button type="button" className="secondary-button write-mode" aria-label={drawLabel} title={drawLabel} aria-pressed={handwriting.enabled} disabled={!overlay || !pages.length} onClick={() => handwriting.setEnabled(!handwriting.enabled)}><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m16 3 5 5-12 12-6 1 1-6L16 3Z"/><path d="m13 6 5 5"/></svg></button>}{actions}{showMetrics && metrics && <span className="pdf-debug-metrics" aria-label={DEBUG_STRINGS[currentAppLanguage()].metricsLabel} title={`Prepared ${metrics.warmPages} / ${metrics.documentPages} pages${metrics.warmFailedPages ? ` · ${metrics.warmFailedPages} unavailable` : ""}`}>{metrics.liveCanvases} canvases</span>}<span className="pdf-toolbar-spacer" aria-hidden="true" />{endActions}</div>;
+  const writing = drawingAllowed && (coverInk?.drawing.enabled ?? handwriting?.enabled ?? false);
+  const toggleWriting = () => { coverInk?.drawing.setEnabled(!writing); handwriting?.setEnabled(!writing); };
+  const controls = <div className="pdf-toolbar"><span className="pdf-page-indicator">{S.pageOf(current, pages.length || null)}</span><select value={zoom} onChange={(event) => changeZoom(Number(event.target.value))} aria-label={S.zoom}>{C.zoomSteps.map((step) => <option key={step} value={step}>{Math.round(step * 100)}%</option>)}</select>{drawingAllowed && (handwriting || coverInk) && <button type="button" className="secondary-button write-mode" aria-label={drawLabel} title={drawLabel} aria-pressed={writing} disabled={!pages.length} onClick={toggleWriting}><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m16 3 5 5-12 12-6 1 1-6L16 3Z"/><path d="m13 6 5 5"/></svg></button>}{actions}{showMetrics && metrics && <span className="pdf-debug-metrics" aria-label={DEBUG_STRINGS[currentAppLanguage()].metricsLabel} title={`Prepared ${metrics.warmPages} / ${metrics.documentPages} pages${metrics.warmFailedPages ? ` · ${metrics.warmFailedPages} unavailable` : ""}`}>{metrics.liveCanvases} canvases</span>}<span className="pdf-toolbar-spacer" aria-hidden="true" />{endActions}</div>;
 
-  return <div className="pdf-viewer" ref={hostRef} data-writing={handwriting?.enabled || undefined} data-pdf-inverted={displayPreferences.invert || undefined} style={{ "--pdf-loading-label": JSON.stringify(S.loadingPage), "--pdf-display-filter": pdfDisplayFilterCss(displayPreferences) } as React.CSSProperties}>
+  return <div className="pdf-viewer" ref={hostRef} data-writing={writing || undefined} data-cover-drawing={coverInk?.ready || undefined} data-pdf-inverted={displayPreferences.invert || undefined} style={{ "--pdf-loading-label": JSON.stringify(S.loadingPage), "--pdf-display-filter": pdfDisplayFilterCss(displayPreferences) } as React.CSSProperties}>
     {controls}
     {feedback && feedback.unitId === selectedUnitId && createPortal(
       feedback.kind === "grade" ? <GradeReview row={gradeRows?.find(row => row.unitId === feedback.unitId)} revision={feedback.revision} language={currentAppLanguage()} />

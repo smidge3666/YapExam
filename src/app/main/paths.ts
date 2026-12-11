@@ -92,6 +92,18 @@ export function sessionPdfFile(paths: AppPaths, subjectId: string, sessionId: st
   return join(sessionDir(paths, subjectId, sessionId), slot + ".pdf");
 }
 
+export function coverInkFile(paths: AppPaths, subjectId: string, sessionId: string): string {
+  return join(sessionDir(paths, subjectId, sessionId), "cover-ink.json");
+}
+
+export function coverThumbFile(paths: AppPaths, subjectId: string, sessionId: string): string {
+  return join(sessionDir(paths, subjectId, sessionId), "cover-thumb.png");
+}
+
+export function coverThumbIdentityFile(paths: AppPaths, subjectId: string, sessionId: string): string {
+  return join(sessionDir(paths, subjectId, sessionId), "cover-thumb.json");
+}
+
 export function pdfRenderCacheFile(paths: AppPaths, key: PdfRenderCacheKey): string {
   if (key.slot !== "question" && key.slot !== "scheme" ||
       !/^[a-f0-9]{64}$/.test(key.sha256) || key.signature !== PDF_RENDER_CACHE_SIGNATURE ||

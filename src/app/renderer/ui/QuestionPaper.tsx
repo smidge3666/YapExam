@@ -1,4 +1,4 @@
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { GradableUnit } from "@shared/gradable-unit.js";
 import { useQuestionRepair } from "./question-repair.js";
 import { useSchemeRepair } from "./scheme-selection.js";
@@ -9,10 +9,11 @@ import type { SchemeSelectionProps } from "./scheme-selection.js";
 import { PdfViewer } from "./PdfViewer.js";
 import { currentPdfViewerLanguage, PDF_VIEWER_STRINGS } from "./pdf-viewer-strings.js";
 import { readStoredNumber, STORAGE_KEYS, writeStored } from "../storage.js";
-import { APP_STRINGS, currentAppLanguage } from "../i18n.js";
+import { APP_STRINGS, COVER_PREVIEW_STRINGS, currentAppLanguage } from "../i18n.js";
 import "./pdf-viewer.css";
 import { animationDuration, useAnimationSpeed } from "./animation-speed.js";
 import type { HandwritingController } from "./handwriting.js";
+import { COVER_UNIT_ID, type CoverInkController } from "./cover-ink.js";
 import { AnswerSheet } from "./AnswerSheet.js";
 import { AnswerPreferencesContext } from "./AnswerPreferences.js";
 import { drawingAction, drawingShortcutBlocked } from "./drawing-shortcuts.js";
@@ -22,6 +23,8 @@ import { adjacentQuestion, consumeQuestionShortcut, questionKeyLabel, questionTa
 import { structuredGradingNeedsReview } from "./mark-display.js";
 
 /** Persisted scheme-panel width; user preference, not session data. */
+const emptySubscribe = () => () => {};
+const emptySnapshot = () => 0;
 const SCHEME_WIDTH_KEY = STORAGE_KEYS.schemePaneWidth;
 const SCHEME_DEFAULT_WIDTH = 420;
 const SCHEME_MIN_WIDTH = 280;
@@ -69,8 +72,17 @@ export function bindPanelResize(host: Pick<HTMLElement, "getBoundingClientRect">
  * Centre question viewer plus an optional, lazily mounted scheme viewer.
  * The two viewers are independent instances and can be scrolled separately.
  */
-export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, controls, suspendedSlot, onError, headerEnd, composer, overlay, handwriting, onRepairChanged, repairBlocked = false, onPageCount, navigation, backgroundPaused = false, practiceSelection }: { subjectId: string; session: SessionSummary; activePanel: "controls" | "scheme" | "sheet" | null; onPanelChange: (panel: "controls" | "scheme" | "sheet" | null) => void; controls: React.ReactNode; suspendedSlot?: PdfSlot | null; onError: (kind: PdfViewerErrorKind, message: string, page?: number) => void; headerEnd?: React.ReactNode; composer?: React.ReactNode; overlay?: ViewerOverlayInput; handwriting?: HandwritingController; onRepairChanged?: () => Promise<void>; repairBlocked?: boolean; onPageCount?: (slot: PdfSlot, count: number) => void; navigation?: { slot: PdfSlot; page: number; revision: number } | null; backgroundPaused?: boolean; practiceSelection?: SchemeSelectionProps }) {
+export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, controls, suspendedSlot, onError, headerEnd, composer, overlay, handwriting, coverInk, onRepairChanged, repairBlocked = false, onPageCount, navigation, backgroundPaused = false, practiceSelection }: { subjectId: string; session: SessionSummary; activePanel: "controls" | "scheme" | "sheet" | null; onPanelChange: (panel: "controls" | "scheme" | "sheet" | null) => void; controls: React.ReactNode; suspendedSlot?: PdfSlot | null; onError: (kind: PdfViewerErrorKind, message: string, page?: number) => void; headerEnd?: React.ReactNode; composer?: React.ReactNode; overlay?: ViewerOverlayInput; handwriting?: HandwritingController; coverInk?: CoverInkController; onRepairChanged?: () => Promise<void>; repairBlocked?: boolean; onPageCount?: (slot: PdfSlot, count: number) => void; navigation?: { slot: PdfSlot; page: number; revision: number } | null; backgroundPaused?: boolean; practiceSelection?: SchemeSelectionProps }) {
   const animationSpeed = useAnimationSpeed();
+  const coverDrawing = coverInk?.drawing;
+  useSyncExternalStore(coverDrawing?.subscribe ?? emptySubscribe, coverDrawing?.getSnapshot ?? emptySnapshot, coverDrawing?.getSnapshot ?? emptySnapshot);
+  useSyncExternalStore(coverInk?.subscribe ?? emptySubscribe, coverInk?.getSnapshot ?? emptySnapshot, coverInk?.getSnapshot ?? emptySnapshot);
+  const [drawTarget, setDrawTarget] = useState<"cover" | "question">("question");
+  const [currentPage, setCurrentPage] = useState(1);
+  useLayoutEffect(() => { void coverInk?.load(); return () => coverDrawing?.setEnabled(false); }, [coverInk, coverDrawing]);
+  useLayoutEffect(() => {
+    if (handwriting && coverDrawing) { handwriting.setEnabled(coverDrawing.enabled); handwriting.setTool(coverDrawing.tool); }
+  }, [handwriting, coverDrawing]);
   const S = PDF_VIEWER_STRINGS[currentPdfViewerLanguage()];
   const questionRef = useRef<PdfViewerHandle>(null);
   const schemeRef = useRef<PdfViewerHandle>(null);
@@ -173,7 +185,12 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
     hidden: overlayHiddenReason({ slot: "question", status: overlay.status, hasRun: !!overlay.runId }),
   })) : [], [overlay?.units, overlay?.runId, overlay?.structure, overlay?.status]);
   const navigationEnabled = hasQuestion && !!overlay?.onSelect && !practiceSelection && !questionRepair.active && !repairTarget;
-  const writingEnabled = !!handwriting?.enabled && hasQuestion && !practiceSelection && !questionRepair.active;
+  const writingEnabled = !!(coverDrawing?.enabled ?? handwriting?.enabled) && hasQuestion && !practiceSelection && !questionRepair.active;
+  useLayoutEffect(() => { if (writingUnit) setDrawTarget("question"); }, [writingUnit]);
+  const coverTarget = !!coverInk?.ready && (drawTarget === "cover" || currentPage === 1 && !writingUnit);
+  const targetDrawing = coverTarget ? coverDrawing : handwriting;
+  const targetUnit = coverTarget ? COVER_UNIT_ID : writingUnit;
+  const setTool = (tool: "pen" | "eraser") => { coverDrawing?.setTool(tool); handwriting?.setTool(tool); };
   const previous = navigationEnabled ? adjacentQuestion(targets, overlay?.selectedUnitId, "previous") : undefined;
   const next = navigationEnabled ? adjacentQuestion(targets, overlay?.selectedUnitId, "next") : undefined;
   const questionPosition = targets.findIndex(target => target.unitId === selected?.unitId) + 1;
@@ -229,26 +246,26 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
   }, [navigationEnabled, previous, next, questionShortcuts, overlay?.onSelect]);
-  useLayoutEffect(() => { handwriting?.setPenPreferences(penPreferences); }, [handwriting, penPreferences]);
+  useLayoutEffect(() => { handwriting?.setPenPreferences(penPreferences); coverDrawing?.setPenPreferences(penPreferences); }, [handwriting, coverDrawing, penPreferences]);
   const sheetOpen = activePanel === "sheet" && writingEnabled && !!writingUnit;
   useLayoutEffect(() => {
     if (activePanel === "sheet" && !sheetOpen) onPanelChange(null);
   }, [activePanel, sheetOpen, onPanelChange]);
   useEffect(() => {
-    if (!writingEnabled || !handwriting) return;
+    if (!writingEnabled) return;
     const keydown = (event: KeyboardEvent) => {
       const host = hostRef.current;
-      if (!event.isTrusted || !handwriting.enabled || !host || drawingShortcutBlocked(event, host)) return;
+      if (!event.isTrusted || !host || drawingShortcutBlocked(event, host)) return;
       const action = drawingAction(event, drawingShortcuts);
-      if (!action || action === "undo" && (!writingUnit || !handwriting.canUndo(writingUnit))) return;
+      if (!action || action === "undo" && (!targetUnit || !targetDrawing?.canUndo(targetUnit))) return;
       event.preventDefault();
       if (event.repeat) return;
-      if (action === "undo") { if (writingUnit) handwriting.undo(writingUnit); }
-      else handwriting.setTool(action);
+      if (action === "undo") { if (targetUnit) targetDrawing?.undo(targetUnit); }
+      else setTool(action);
     };
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
-  }, [writingEnabled, writingUnit, handwriting, drawingShortcuts]);
+  }, [writingEnabled, targetUnit, targetDrawing, handwriting, coverDrawing, drawingShortcuts]);
   const ms = currentAppLanguage() === "ms";
   const stimulusPages = [...new Set([...(selected?.stimulusSources?.filter(s => /^q:\d+$/.test(s.pageKey)).map(s => Number(s.pageKey.slice(2))) ?? []), ...(selected?.manualQuestion?.stimulusRegions.map(r => r.pageNumber) ?? [])])];
   const figurePages = [...new Set(selected?.figureSources?.filter(s => s.slot === "question").map(s => s.pageNumber) ?? [])];
@@ -276,14 +293,14 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
   // screen's own slot list states the file's presence; this pane states whether it can be opened.
   return <div className="question-paper" data-active-panel={activePanel ?? "none"} data-sheet-open={sheetOpen || undefined} ref={hostRef} style={{ "--scheme-width": `${schemeWidth}px` } as React.CSSProperties}>
     <div className="pdf-pane question-pane" ref={questionPaneRef}>
-      {hasQuestion ? <PdfViewer key={`question:${session.questionPdf?.sha256}`} ref={questionRef} documentKey={`${subjectId}/${session.id}/question`} url={questionPdfUrl(address)} label={S.questionPaper} session={session} onError={onError} backgroundPaused={backgroundPaused || !!repairTarget} actions={actions} endActions={headerEnd} overlay={practiceSelection || questionRepair.active ? undefined : questionOverlay} handwriting={practiceSelection || questionRepair.active ? undefined : handwriting} schemeSelection={practiceSelection ?? questionRepair.selection} onPageCount={count => onPageCount?.("question", count)} targetPage={navigation?.slot === "question" ? navigation.page : undefined} navigationRevision={navigation?.revision} />
+      {hasQuestion ? <PdfViewer key={`question:${session.questionPdf?.sha256}`} ref={questionRef} documentKey={`${subjectId}/${session.id}/question`} url={questionPdfUrl(address)} label={S.questionPaper} session={session} onError={onError} backgroundPaused={backgroundPaused || !!repairTarget} actions={actions} endActions={headerEnd} overlay={practiceSelection || questionRepair.active ? undefined : questionOverlay} handwriting={practiceSelection || questionRepair.active ? undefined : handwriting} coverInk={coverInk} drawingAllowed={!practiceSelection && !questionRepair.active} onDrawTarget={target => { setDrawTarget(target); if (target === "cover" && sheetOpen) onPanelChange(null); }} onCurrentPage={page => { setCurrentPage(page); if (page !== 1) setDrawTarget("question"); }} schemeSelection={practiceSelection ?? questionRepair.selection} onPageCount={count => onPageCount?.("question", count)} targetPage={navigation?.slot === "question" ? navigation.page : undefined} navigationRevision={navigation?.revision} />
         : <div className="pdf-toolbar">{APP_STRINGS[currentAppLanguage()]["session.slot.empty"]}{actions}<span className="pdf-toolbar-spacer" />{headerEnd}</div>}
       {questionRepair.controls}
-      {hasQuestion && !practiceSelection && !questionRepair.active && handwriting?.enabled && <div className="pdf-writing-toolbar" ref={writingToolbarRef} role="toolbar" aria-label={ms ? "Alat tulisan tangan" : "Handwriting tools"}>
-        <button type="button" className="secondary-button" title={`Pen (${drawingShortcuts.pen.toUpperCase()})`} aria-keyshortcuts={drawingShortcuts.pen.toUpperCase()} aria-pressed={handwriting.tool === "pen"} onClick={() => handwriting.setTool("pen")}>Pen</button>
-        <button type="button" className="secondary-button" title={`${ms ? "Pemadam" : "Eraser"} (${drawingShortcuts.eraser.toUpperCase()})`} aria-keyshortcuts={drawingShortcuts.eraser.toUpperCase()} aria-pressed={handwriting.tool === "eraser"} disabled={!writingUnit} onClick={() => handwriting.setTool("eraser")}>{ms ? "Pemadam" : "Eraser"}</button>
-        <button type="button" className="secondary-button" title={`${ms ? "Buat asal" : "Undo"} (Ctrl+Z)`} aria-keyshortcuts="Control+Z" disabled={!writingUnit || !handwriting.canUndo(writingUnit)} onClick={() => writingUnit && handwriting.undo(writingUnit)}>{ms ? "Buat asal" : "Undo"}</button>
-        <button type="button" className="secondary-button" disabled={!writingUnit || !handwriting.hasInk(writingUnit)} onClick={() => writingUnit && handwriting.clear(writingUnit)}>{ms ? "Padam semua" : "Clear"}</button>
+      {writingEnabled && <div className="pdf-writing-toolbar" ref={writingToolbarRef} role="toolbar" aria-label={ms ? "Alat tulisan tangan" : "Handwriting tools"}>
+        <button type="button" className="secondary-button" title={`Pen (${drawingShortcuts.pen.toUpperCase()})`} aria-keyshortcuts={drawingShortcuts.pen.toUpperCase()} aria-pressed={(coverDrawing ?? handwriting)?.tool === "pen"} onClick={() => setTool("pen")}>Pen</button>
+        <button type="button" className="secondary-button" title={`${ms ? "Pemadam" : "Eraser"} (${drawingShortcuts.eraser.toUpperCase()})`} aria-keyshortcuts={drawingShortcuts.eraser.toUpperCase()} aria-pressed={(coverDrawing ?? handwriting)?.tool === "eraser"} disabled={!targetUnit} onClick={() => setTool("eraser")}>{ms ? "Pemadam" : "Eraser"}</button>
+        <button type="button" className="secondary-button" title={`${ms ? "Buat asal" : "Undo"} (Ctrl+Z)`} aria-keyshortcuts="Control+Z" disabled={!targetUnit || !targetDrawing?.canUndo(targetUnit)} onClick={() => targetUnit && targetDrawing?.undo(targetUnit)}>{ms ? "Buat asal" : "Undo"}</button>
+        <button type="button" className="secondary-button" disabled={!targetUnit || !targetDrawing?.hasInk(targetUnit)} onClick={() => targetUnit && targetDrawing?.clear(targetUnit)}>{ms ? "Padam semua" : "Clear"}</button>
         <label className="pdf-pen-size" title={ms ? "Saiz pen" : "Pen size"}>
           <span>{ms ? "Saiz" : "Size"}</span>
           <input type="range" min={MIN_PEN_SIZE} max={MAX_PEN_SIZE} step={0.5} value={penPreferences.size} aria-label={ms ? "Saiz pen" : "Pen size"} onChange={event => updatePen({ size: Number(event.target.value) })} />
@@ -292,8 +309,8 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
         <label className="pdf-pen-color" title={ms ? "Warna pen" : "Pen color"}>
           <input type="color" value={penPreferences.color} aria-label={ms ? "Warna pen" : "Pen color"} onChange={event => updatePen({ color: event.target.value })} />
         </label>
-        <button type="button" className="secondary-button" disabled={!writingUnit} aria-pressed={sheetOpen} onClick={() => onPanelChange(sheetOpen ? null : "sheet")}>{ms ? "Helaian jawapan" : "Answer sheet"}</button>
-        <span>{writingUnit ? `${ms ? "Menulis untuk" : "Writing for"}: ${selected?.printedUnitId ?? writingUnit}` : ms ? "Pilih soalan" : "Select a question"}</span>
+        <button type="button" className="secondary-button" disabled={!writingUnit} aria-pressed={sheetOpen} onClick={() => { setDrawTarget("question"); onPanelChange(sheetOpen ? null : "sheet"); }}>{ms ? "Helaian jawapan" : "Answer sheet"}</button>
+        <span>{coverTarget ? COVER_PREVIEW_STRINGS[currentAppLanguage()].coverPage : writingUnit ? `${ms ? "Menulis untuk" : "Writing for"}: ${selected?.printedUnitId ?? writingUnit}` : ms ? "Pilih soalan" : "Select a question"}</span>
       </div>}
       {composer && <div className="pdf-composer-island" ref={composerRef} hidden={questionRepair.active}>{composer}</div>}
     </div>

@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from "react";
 import { flushSync } from "react-dom";
 import { QuestionPaper } from "./QuestionPaper.js";
+import { SessionCoverPreview } from "./SessionCoverPreview.js";
+import { getCoverInkController, forgetCoverInk } from "./cover-ink.js";
+import { forgetCoverThumb } from "../pdf/cover-thumb-queue.js";
 import { useHandwriting } from "./handwriting.js";
 import { AnswerDrafts } from "./answer-drafts.js";
 import { PdfDisplayFilter } from "./PdfDisplayFilter.js";
@@ -37,7 +40,7 @@ import { DebugSettings } from "./DebugSettings.js";
 import { animationDuration, useAnimationSpeed } from "./animation-speed.js";
 import type { RoleRoutingTable } from "@shared/types.js";
 import type { DraftFlushStatus, IpcRequest } from "@shared/ipc.js";
-import { APP_STRINGS, DEBUG_STRINGS, DRAFT_STRINGS, VOICE_STRINGS, SCHEMA_EDITOR_STRINGS, AGENT_EDITOR_STRINGS, PROVIDER_STRINGS, PI_CATALOG_STRINGS, PI_NATIVE_STRINGS, currentAppLanguage } from "../i18n.js";
+import { APP_STRINGS, COVER_PREVIEW_STRINGS, DEBUG_STRINGS, DRAFT_STRINGS, VOICE_STRINGS, SCHEMA_EDITOR_STRINGS, AGENT_EDITOR_STRINGS, PROVIDER_STRINGS, PI_CATALOG_STRINGS, PI_NATIVE_STRINGS, currentAppLanguage } from "../i18n.js";
 import { advanceSidebarProgress, isLiveAnalysis, presentSidebarStatus, presentStatus, type SidebarAnalysisRow, type SidebarProgress } from "./session-status.js";
 import { overlayHiddenReason } from "../pdf/overlay-evidence.js";
 import type { ViewerOverlayInput } from "./PdfViewer.js";
@@ -61,6 +64,8 @@ type SettingsTab = "general" | "appearance" | "providers" | "models" | "schemas"
 type PaperFlush = { current: (() => Promise<DraftFlushStatus>) | null };
 type SchemaDeparture = { current: ((after: () => void) => void) | null };
 const draftUnitRevision = (unit: GradableUnit) => JSON.stringify([unit.structureRevision, unit.questionRepairRevision, unit.manualQuestion?.revision]);
+const emptyCoverSubscribe = () => () => {};
+const emptyCoverSnapshot = () => 0;
 
 const VIEWER_MARGIN_KEY = STORAGE_KEYS.viewerMargin;
 
@@ -308,6 +313,8 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
             invalidatePdfRenderCache();
             if (!(await window.harness["session:delete"](ids)).ok) return;
             forgetAnalysis(ids.subjectId, ids.sessionId);
+            forgetCoverInk(ids.subjectId, ids.sessionId);
+            forgetCoverThumb(ids.subjectId, ids.sessionId);
           }
           flushSync(() => { after(); refreshStatus(); });
           departed = true;
@@ -372,6 +379,8 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
           if (!result.ok) throw new Error(result.error.message);
           deleted = true;
           forgetAnalysis(subjectId);
+          forgetCoverInk(subjectId);
+          forgetCoverThumb(subjectId);
         }
       };
       await closeReaders(0);
@@ -451,7 +460,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
             <label className="search-field"><span className="search-glyph" aria-hidden="true">⌕</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search sessions…" aria-label="Search sessions" /></label>
           </div>
 
-          <SessionList rows={sessions} subjects={subjects} query={query} selectedSubject={view === "explorer" ? selectedSubject : null} selectedSession={selectedSession} statusRevision={statusRevision} analysisRows={analysisRows} statusReadPaused={leaving} onSelectSession={openSession} onOpenSubject={openSubject} />
+          <SessionList rows={sessions} subjects={subjects} query={query} selectedSubject={view === "explorer" ? selectedSubject : null} selectedSession={selectedSession} statusRevision={statusRevision} analysisRows={analysisRows} statusReadPaused={leaving} previewPaused={sidebarCollapsed} onSelectSession={openSession} onOpenSubject={openSubject} />
 
           <div className="sidebar-footer">
             <button type="button" className={`nav-item ${settingsOpen ? "active" : ""}`} onClick={() => openSettingsTab(selectedSession ? "general" : "appearance")} title="Settings"><span className="nav-glyph" aria-hidden="true">⚙</span><span>SETTINGS</span></button>
@@ -516,7 +525,7 @@ function useSessions(subjects: readonly Subject[]): readonly SessionRow[] {
   return rows;
 }
 
-function SessionList({ rows, subjects, query, selectedSubject, selectedSession, statusRevision, analysisRows, statusReadPaused, onSelectSession, onOpenSubject }: { rows: readonly SessionRow[]; subjects: readonly Subject[]; query: string; selectedSubject: string | null; selectedSession: SessionSummary | null; statusRevision: number; analysisRows: ReadonlyMap<string, SidebarAnalysisRow>; statusReadPaused: boolean; onSelectSession: (session: SessionSummary) => void; onOpenSubject: (id: string, configure?: boolean) => void }) {
+function SessionList({ rows, subjects, query, selectedSubject, selectedSession, statusRevision, analysisRows, statusReadPaused, previewPaused, onSelectSession, onOpenSubject }: { rows: readonly SessionRow[]; subjects: readonly Subject[]; query: string; selectedSubject: string | null; selectedSession: SessionSummary | null; statusRevision: number; analysisRows: ReadonlyMap<string, SidebarAnalysisRow>; statusReadPaused: boolean; previewPaused: boolean; onSelectSession: (session: SessionSummary) => void; onOpenSubject: (id: string, configure?: boolean) => void }) {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const needle = query.trim().toLowerCase();
   return <div className="session-list">
@@ -536,7 +545,8 @@ function SessionList({ rows, subjects, query, selectedSubject, selectedSession, 
         {expanded && <div className="subject-folder-children">
           {children.length === 0 && <span className="session-list-empty">No sessions</span>}
           {children.map(row => <div key={row.session.id} className={`session-row ${selectedSession?.id === row.session.id && selectedSession.subjectId === subject.id ? "selected" : ""}`}>
-            <button type="button" className="session-entry" onClick={() => onSelectSession(row.session)}>
+            <button type="button" className="session-entry" aria-current={selectedSession?.id === row.session.id && selectedSession.subjectId === subject.id ? "page" : undefined} onClick={() => onSelectSession(row.session)}>
+              <SessionCoverPreview session={row.session} paused={previewPaused} />
               <span className="session-entry-name">{row.session.name}</span>
 
             </button>
@@ -1600,6 +1610,8 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
   const [actionError, setActionError] = useState<string | null>(null);
   const [removingSlot, setRemovingSlot] = useState<PdfSlot | null>(null);
   const removal = useRef(false);
+  const coverInk = getCoverInkController(session);
+  useSyncExternalStore(coverInk?.subscribe ?? emptyCoverSubscribe, coverInk?.getSnapshot ?? emptyCoverSnapshot, coverInk?.getSnapshot ?? emptyCoverSnapshot);
 
   const mutateSlot = async (slot: PdfSlot, selectionId?: string) => {
     if (removal.current) return;
@@ -1608,6 +1620,11 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
     flushSync(() => setRemovingSlot(slot));
     setActionError(null);
     try {
+      coverInk?.finishGesture();
+      if (coverInk && !await coverInk.flush()) {
+        setActionError(COVER_PREVIEW_STRINGS[currentAppLanguage()].saveFailed);
+        return;
+      }
       const result = await pdfSlotReaders.withClosed(`${session.subjectId}/${session.id}/${slot}`, async () => {
         invalidatePdfRenderCache();
         const address = { subjectId: session.subjectId, sessionId: session.id, slot };
@@ -1615,6 +1632,10 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
           ? await window.harness["session:setPdf"]({ ...address, selectionId })
           : await window.harness["session:removePdf"](address);
         if (outcome.ok) {
+          if (slot === "question") {
+            forgetCoverInk(session.subjectId, session.id);
+            forgetCoverThumb(session.subjectId, session.id);
+          }
           await analysis.refresh();
           await onSessionChanged();
         }
@@ -1692,12 +1713,17 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
   const [draftDeparture, setDraftDeparture] = useState<{ after: () => void } | null>(null);
   const [draftInvalidate, setDraftInvalidate] = useState<{ after: () => void } | null>(null);
   const flushingDeparture = useRef(false);
+  const flushDrafts = async () => {
+    handwriting.finishGesture();
+    coverInk?.finishGesture();
+    const [answersSaved, coverSaved] = await Promise.all([drafts.flushAll(), coverInk?.flush() ?? true]);
+    return answersSaved && coverSaved;
+  };
   const guardInk = (after: () => void) => {
     if (answerPanel.current?.savingInk() || flushingDeparture.current || draftDeparture || draftInvalidate) return;
     answerPanel.current?.cancelReading();
-    handwriting.finishGesture();
     flushingDeparture.current = true;
-    void drafts.flushAll().then(ok => {
+    void flushDrafts().then(ok => {
       if (ok) after();
       else setDraftDeparture({ after });
     }).finally(() => { flushingDeparture.current = false; });
@@ -1716,9 +1742,8 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
   useLayoutEffect(() => {
     paperDeparture.current = guardInk;
     paperFlush.current = async () => {
-      handwriting.finishGesture();
       // Finalized speech is already a draft; an active capture/submission must not be silently discarded.
-      if (!await drafts.flushAll()) return "failed";
+      if (!await flushDrafts()) return "failed";
       return answerPanel.current?.draftWorkPending() || draftInvalidate || draftDeparture || flushingDeparture.current ? "busy" : "saved";
     };
     return () => { paperDeparture.current = null; paperFlush.current = null; };
@@ -1979,6 +2004,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
     {hidden === "stale" ? <div className="banner" role="status">{t["overlay.hiddenStale"]}</div> : null}
     {actionError ? <div className="banner error" role="alert">{actionError}</div> : null}
     {drafts.hasSaveError && <div className="banner error" role="alert">{draftT.saveFailed} <button type="button" className="secondary-button" onClick={() => void drafts.flushAll()}>{draftT.retry}</button></div>}
+    {coverInk?.hasSaveError && <div className="banner error" role="alert">{COVER_PREVIEW_STRINGS[currentAppLanguage()].saveFailed} <button type="button" className="secondary-button" onClick={() => void coverInk.flush()}>{draftT.retry}</button></div>}
     {practiceError && <div className="banner error" role="alert">{practiceError} {practiceReady && answerAddress && !practiceBusy && !contextReview && <button type="button" className="secondary-button" onClick={() => setContextReview({ address: answerAddress, regions: [] })}>{practiceT.context}</button>}</div>}
     {contextReview && <div className="practice-context">
       <strong>{practiceT.context}</strong><p>{practiceT.contextBody}</p>
@@ -2005,6 +2031,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
           onError={reportPdfError}
           overlay={overlay}
           handwriting={structureBlocked ? undefined : handwriting}
+          coverInk={coverInk}
           practiceSelection={contextReview ? {
             enabled: !practiceBusy && !contextPreview && !practicePreview,
             regions: contextReview.regions.map(region => ({ pageNumber: Number(region.pageKey.slice(2)), box: region.box })),

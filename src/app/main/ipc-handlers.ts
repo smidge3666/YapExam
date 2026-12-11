@@ -300,12 +300,13 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
           !!request && typeof request === "object" && "requestId" in request;
         const nativeSender = channel.startsWith("provider:native-");
         const cacheSender = channel.startsWith("pdfCache:");
+        const coverSender = channel === "session:getCoverPreview" || channel === "session:saveCoverInk" || channel === "session:saveCoverThumb";
         const practiceSender = channel.startsWith("practice:") || channel === "subject:delete";
-        if ((channel.startsWith("deepgram:") || gradingSender || nativeSender || cacheSender || practiceSender) && (!window || window.isDestroyed() || event.sender.isDestroyed() || event.senderFrame !== event.sender.mainFrame ||
-            (gradingSender || nativeSender || cacheSender || practiceSender) && (!event.senderFrame || !services.trustedWindow(window, event.senderFrame.url)))) throw appError(E.INVALID,"Request denied.");
+        if ((channel.startsWith("deepgram:") || gradingSender || nativeSender || cacheSender || coverSender || practiceSender) && (!window || window.isDestroyed() || event.sender.isDestroyed() || event.senderFrame !== event.sender.mainFrame ||
+            (gradingSender || nativeSender || cacheSender || coverSender || practiceSender) && (!event.senderFrame || !services.trustedWindow(window, event.senderFrame.url)))) throw appError(E.INVALID,"Request denied.");
         const frame = event.senderFrame;
         const value = await fn(request as IpcRequest<C>, window, frame);
-        if ((channel.startsWith("agentLog:") || (channel.startsWith("schemeRepair:") || channel.startsWith("questionRepair:")) || channel === "analysis:removeUnit" || nativeSender || cacheSender || practiceSender) && (!window || window.isDestroyed() || event.sender.isDestroyed() || !frame || frame !== event.sender.mainFrame || !services.trustedWindow(window, frame.url)))
+        if ((channel.startsWith("agentLog:") || (channel.startsWith("schemeRepair:") || channel.startsWith("questionRepair:")) || channel === "analysis:removeUnit" || nativeSender || cacheSender || coverSender || practiceSender) && (!window || window.isDestroyed() || event.sender.isDestroyed() || !frame || frame !== event.sender.mainFrame || !services.trustedWindow(window, frame.url)))
           throw appError(E.INVALID,"Request denied.");
         return { ok: true, value };
       } catch (error) {
@@ -313,7 +314,7 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
         // The log footer is an automatic bounded poll. A stale visit or a transient
         // log read error is already logged and shown inline by the panel; toasting it
         // on every poll (especially during departure) defeats the quiet log UI.
-        if (channel !== "agentLog:read" && channel !== "practice:lookup" && !channel.startsWith("pdfCache:")) notify(`Could not complete ${channel}`, appErrorValue.message, appErrorValue.retryable ? "warning" : "error", { code: appErrorValue.code });
+        if (channel !== "agentLog:read" && channel !== "practice:lookup" && !channel.startsWith("pdfCache:") && channel !== "session:getCoverPreview" && channel !== "session:saveCoverInk" && channel !== "session:saveCoverThumb") notify(`Could not complete ${channel}`, appErrorValue.message, appErrorValue.retryable ? "warning" : "error", { code: appErrorValue.code });
         return { ok: false, error: appErrorValue };
       }
     });
@@ -586,7 +587,7 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
       }
       const subjectSessions = await sessions.list(subjectId);
       await analysis.withSubjectDeletion(subjectId, subjectSessions.map(row => row.id), () =>
-        pdfCache.mutate({ subjectId }, () => subjects.remove(subjectId)));
+        pdfCache.mutate({ subjectId }, () => sessions.covers.mutate(() => subjects.remove(subjectId))));
       store.finishSubjectDeletion(subjectId);
       log.info("subject.delete", "Subject deleted", { subjectId });
     } catch (error) {
@@ -777,6 +778,9 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
   });
 
   handle("session:list", async ({ subjectId }) => sessions.list(subjectId));
+  handle("session:getCoverPreview", request => sessions.covers.get(request));
+  handle("session:saveCoverInk", request => sessions.covers.saveInk(request));
+  handle("session:saveCoverThumb", request => sessions.covers.saveThumb(request));
 
   handle("session:pickPdf", async ({ slot }, window) => {
     if (!window) throw appError(E.INTERNAL, "No window available for the file dialog");
@@ -847,7 +851,11 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
   handle("pdfCache:write", request => pdfCache.write(request));
   handle("pdfCache:discard", request => pdfCache.discard(request));
   handle("pdfCache:usage", request => pdfCache.usage(request));
-  handle("pdfCache:clear", request => pdfCache.clear(request));
+  handle("pdfCache:clear", async request => {
+    const result = await pdfCache.clear(request);
+    if (request === undefined || request === null) await sessions.covers.clearThumbs();
+    return result;
+  });
 
   handle("session:setPageRanges", async ({ subjectId, sessionId, question, scheme }) => {
     const updated = await analysis.withLifecycle(subjectId, sessionId, () =>
