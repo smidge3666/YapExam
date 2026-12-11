@@ -62,7 +62,7 @@ await withTestElectron("yapexam-paper-motion-", async (profile, launch) => {
     await eventually(() => evaluate("getComputedStyle(document.querySelector('.controls-pane')).transform === 'matrix(1, 0, 0, 1, 0, 0)'"), "controls enter");
     assert.equal(await evaluate("document.querySelector('.question-pane .pdf-toolbar select').value"), "0.75");
     await evaluate("document.querySelector('.question-pane .pdf-scroll').scrollTop = 600");
-    const original = await geometry();
+    let original = await geometry();
     for (const tab of ["analysis", "grading"]) {
       await click("#session-tab-" + tab);
       const handle = ".controls-pane > .scheme-resize-handle";
@@ -96,12 +96,30 @@ await withTestElectron("yapexam-paper-motion-", async (profile, launch) => {
     await eventually(() => evaluate("!document.querySelector('.scheme-pane')"), "scheme release");
     assert.deepEqual(await geometry(), original, "return to controls must preserve question geometry");
     await click(rail);
-    await eventually(() => evaluate("getComputedStyle(document.querySelector('.sidebar-clip')).transform === 'matrix(1, 0, 0, 1, 0, 0)'"), "left sidebar enters");
-    assert.deepEqual(await geometry(), original, "left navigation must not resize the PDF");
+    await eventually(() => evaluate("document.querySelector('.sidebar-clip').clientWidth > 200 && getComputedStyle(document.querySelector('.sidebar-clip')).position === 'relative'"), "left sidebar expands in grid");
+    await eventually(async () => {
+      const g = await geometry(), sidebar = await rect(".sidebar-clip");
+      return Math.abs(g.x - original.x - sidebar[2]) < 2 && Math.abs(g.width + sidebar[2] - original.width) < 2 && g.pageWidth < original.pageWidth;
+    }, "left navigation pushes paper without changing zoom");
     await click(rail);
-    await eventually(async () => !(await visible(".sidebar-clip")), "left sidebar exits");
-    assert.deepEqual(await geometry(), original);
-    await click(scheme); await click(controls); await click(scheme);
+    await eventually(async () => {
+      const g = await geometry();
+      return g.x === original.x && g.width === original.width && g.pageWidth === original.pageWidth;
+    }, "left sidebar collapses and paper refits");
+    assert.equal(await evaluate("document.querySelector('.question-pane .pdf-toolbar select').value"), "0.75");
+    assert.ok(Math.abs((await geometry()).scrollTop - original.scrollTop) < 8, "left sidebar retains approximate scroll anchor");
+    original = await geometry();
+    assert.equal(await evaluate("!document.querySelector('.page-bar .danger-link') && !document.querySelector('.page-bar .paper-scheme-toggle')"), true, "delete and scheme removed from direct header actions");
+    await click(".paper-session-menu-toggle");
+    assert.equal(await evaluate("document.querySelector('.paper-session-options .danger-link').textContent.trim() === 'Delete session'"), true);
+    assert.equal(await evaluate("(() => { const b=document.querySelector('.paper-session-options .danger-link'), r=b.getBoundingClientRect(); return b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)); })()"), true, "delete menu is above the paper");
+    await click(".paper-session-options .danger-link");
+    await eventually(() => evaluate("!!document.querySelector('.analysis-departure-dialog')"), "delete still requires confirmation");
+    await click(".analysis-departure-dialog .secondary-button");
+    await eventually(() => evaluate("!document.querySelector('.analysis-departure-dialog') && !document.querySelector('.paper-session-options')"), "cancel leaves paper intact");
+    await click(scheme); await waitPanel("scheme");
+    await click(".paper-scheme-close"); await waitPanel("controls");
+    await click(scheme);
     await waitPanel("scheme");
     await eventually(() => evaluate("!!document.querySelector('.scheme-pane[data-open=true] canvas')"), "rapid toggles recover");
     assert.deepEqual(await geometry(), original);
@@ -113,7 +131,7 @@ await withTestElectron("yapexam-paper-motion-", async (profile, launch) => {
     // Animation playback speed is a separate setting from marking-scheme debug.
     await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
     await click(rail);
-    await eventually(() => visible(".sidebar-clip"), "navigation visible");
+    await eventually(() => evaluate("document.querySelector('.sidebar-clip').clientWidth > 200"), "navigation visible");
     await click('button[title="Settings"]');
     await eventually(() => evaluate("!!document.querySelector('.settings-nav')"), "session settings");
     await evaluate("[...document.querySelectorAll('.settings-nav button')].find(b=>b.textContent==='Debug').click()");
@@ -139,6 +157,9 @@ await withTestElectron("yapexam-paper-motion-", async (profile, launch) => {
     assert.equal(await evaluate("document.querySelector('.settings-window').inert && document.querySelector('.app-shell').inert && !!document.querySelector('[data-testid=animation-speed]')"), true, "exit retains the selected tab and both interaction barriers");
     await eventually(() => evaluate("(() => { const window = document.querySelector('.settings-window'); if (!window) return false; const opacity = Number(getComputedStyle(window).opacity); return opacity > 0 && opacity < 1; })()"), "slow exit actually interpolates opacity", 1800);
     await eventually(() => evaluate("!document.querySelector('.settings-window') && !document.querySelector('.app-shell').inert"), "close settings");
+    await click(rail);
+    await eventually(async () => { const g = await geometry(); return g.x === original.x && g.width === original.width && g.pageWidth === original.pageWidth; }, "slow left sidebar collapses");
+    original = await geometry();
     await click(scheme);
     await waitPanel("scheme");
     await eventually(() => evaluate("getComputedStyle(document.querySelector('.scheme-pane')).transform === 'matrix(1, 0, 0, 1, 0, 0)'"), "slow scheme enters");

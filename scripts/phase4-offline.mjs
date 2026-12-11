@@ -225,7 +225,7 @@ async function main(userData, launch, stop, loop) {
       return true;
     }), "selected session removed"),
     dualScroll: async () => {
-      await evaluate(`document.querySelector('.pdf-pane-actions button[aria-pressed="false"]').click()`);
+      await evaluate(`document.querySelector('.paper-scheme-toggle').click()`);
       await poll(`document.querySelectorAll('.pdf-scroll').length === 2 && [...document.querySelectorAll('.pdf-scroll')].every(el=>el.querySelectorAll('.pdf-page').length === 40)`, "dual 40-page viewers");
       for (const n of [1, 20, 40, 1]) {
         const selector = `.pdf-page[data-page="${n}"]`;

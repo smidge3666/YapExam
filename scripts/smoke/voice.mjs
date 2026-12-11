@@ -248,6 +248,7 @@ async function exercise(userData, launch, stop, check) {
         await evaluate(`document.querySelector('.window-control[title="Show sidebar"]')?.click()`);
         await openPaper("Offline Second Paper");
       } else {
+        if (action === "Delete session") await evaluate("document.querySelector('.paper-session-menu-toggle').click()");
         await evaluate(`[...document.querySelectorAll(".page-bar button")].find(b=>b.textContent===${JSON.stringify(action)}).click()`);
         if (action === "Delete session") {
           await poll(`Boolean(document.querySelector(".analysis-departure-dialog .danger-link"))`, "delete confirmation");

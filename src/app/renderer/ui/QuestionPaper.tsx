@@ -240,6 +240,9 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
     </div>}
     {hasScheme && (schemeOpen || schemeRetained) && <div id="paper-scheme" className="pdf-pane scheme-pane paper-overlay" data-open={schemeOpen} inert={!schemeOpen} aria-hidden={!schemeOpen}>
       <div className="scheme-resize-handle" role="separator" aria-orientation="vertical" aria-label={S.resizeScheme} onPointerDown={startResize} />
+      <div className="scheme-panel-navigation">
+        <button type="button" className="secondary-button paper-scheme-close" onClick={() => onPanelChange("controls")}>{APP_STRINGS[currentAppLanguage()]["viewer.closeScheme"]}</button>
+      </div>
       {repairUnit && repairTarget && onRepairChanged
         ? <SchemeRepairViewer key={JSON.stringify([repairUnit.runId, repairUnit.unitId, repairTarget.revision, session.schemePdf?.sha256])}
             subjectId={subjectId} session={session} unit={repairUnit} onError={onError}

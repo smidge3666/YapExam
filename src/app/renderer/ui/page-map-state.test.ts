@@ -1,3 +1,4 @@
+import { emptyUnit } from "@shared/gradable-unit.js";
 import { describe, expect, it } from "vitest";
 import { applyPageSettlements, projectPageMap } from "./page-map-state.js";
 import type { AnalysisStateView, RunProgressView } from "./use-session-analysis.js";
@@ -32,6 +33,18 @@ describe("physical page map", () => {
       "unselected", "committed", "unselected", "active", "pending", "unselected",
     ]);
     expect(statuses(projectPageMap("scheme", 2, null, state, progress))).toEqual(["active", "unselected"]);
+  });
+  it("distinguishes Vision success from fully paired question pages without promoting failed, stale or unresolved pages", () => {
+    const complete = { ...state, status: "complete" as const, activePageKeys: { question: null, scheme: null } };
+    const marks = { status: "resolved" as const, maximum: 2, source: "agreement" as const, questionMaximum: 2, schemeMaximum: 2, childrenMaximum: null, children: [], shared: false };
+    const unit = { ...emptyUnit("1"), runId: "current", marks, fragments: [{ pageKey: "q:02", box: [0, 0, .5, .5] as [number, number, number, number] }],
+      rubric: { contractVersion: 3 as const, unitId: "1", schemeText: "Example", fragments: [{pageKey: "s:01", pageNumber: 1, partIndex: 0}], completeness: "complete" as const, marks } };
+    expect(statuses(projectPageMap("question", 6, null, complete, null, [unit]))[1]).toBe("paired");
+    expect(statuses(projectPageMap("question", 6, null, complete, null, [unit, {...unit, unitId: "2", rubric: undefined}]))[1]).toBe("committed");
+    expect(statuses(projectPageMap("question", 6, null, complete, null, [{...unit, runId: "old"}]))[1]).toBe("committed");
+    expect(statuses(projectPageMap("question", 6, null, state, null, [unit]))[1]).toBe("committed");
+    expect(statuses(projectPageMap("question", 6, null, {...complete, stale: true}, null, [unit]))[1]).toBe("pending");
+    expect(statuses(projectPageMap("question", 6, null, complete, null, [{...unit, fragments: [{...unit.fragments[0]!, pageKey: "q:04"}]}]))[3]).toBe("failed");
   });
   it("replays newer settlements, ignores old runs, old sequences and unselected pages", () => {
     const merged = applyPageSettlements(state, [
@@ -68,15 +81,15 @@ describe("physical page map", () => {
 describe("theme-aware page status colors", () => {
   const mocha = { name: "Catppuccin Mocha", ...THEME_PRESETS["Catppuccin Mocha"]! };
   const latte = { name: "Catppuccin Latte", ...THEME_PRESETS["Catppuccin Latte"]! };
-  it("uses five distinct theme colors for all eleven presets", () => {
+  it("uses six distinct theme colors for all eleven presets", () => {
     for (const [name, palette] of Object.entries(THEME_PRESETS)) {
       const colors = themePageMapPalette({ name, ...palette });
-      expect(new Set(Object.values(colors)).size).toBe(5);
+      expect(new Set(Object.values(colors)).size).toBe(6);
       expect(colors.pending).toBe(palette.muted);
       expect(colors.unselected).toBe(palette.panel);
     }
-    expect(themePageMapPalette(mocha)).toMatchObject({ committed: "#a6e3a1", failed: "#f38ba8", active: "#f9e2af" });
-    expect(themePageMapPalette(latte)).toMatchObject({ committed: "#40a02b", failed: "#d20f39", active: "#df8e1d" });
+    expect(themePageMapPalette(mocha)).toMatchObject({ paired: "#a6e3a1", failed: "#f38ba8", active: "#f9e2af" });
+    expect(themePageMapPalette(latte)).toMatchObject({ paired: "#40a02b", failed: "#d20f39", active: "#df8e1d" });
   });
   it("preserves explicit overrides on theme change and resets to current theme", () => {
     const custom = readPageMapOverrides({ version: 2, overrides: { committed: "#2563eb" } });

@@ -221,11 +221,13 @@ async function run(userData, launch) {
   const beforeSessionDelete = await clickSession("Deletable session", "Delete session fixture");
   const deleteClick = `[...document.querySelectorAll(".page-bar button")].find(button => button.textContent?.trim() === "Delete session").click()`;
   const deleteDialog = ".analysis-departure-dialog";
+  await evaluate("document.querySelector('.paper-session-menu-toggle').click()");
   await evaluate(deleteClick);
   await sleep(700);
   check("delete session requires explicit confirmation", await evaluate(`Boolean(document.querySelector('${deleteDialog}')) && Boolean(document.querySelector('.pdf-viewer'))`));
   await evaluate(`document.querySelector('${deleteDialog} .secondary-button').click()`);
   check("cancel leaves the session and PDF viewer intact", await evaluate(`!document.querySelector('${deleteDialog}') && Boolean(document.querySelector('.pdf-viewer'))`));
+  await evaluate("document.querySelector('.paper-session-menu-toggle').click()");
   await evaluate(deleteClick);
   await sleep(700);
   await evaluate(`document.querySelector('${deleteDialog} .danger-link').click()`);
