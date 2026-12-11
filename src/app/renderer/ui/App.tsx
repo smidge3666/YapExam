@@ -1710,7 +1710,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
     void drafts.preload({ subjectId: session.subjectId, sessionId: session.id, runId }, () => active);
     return () => { active = false; };
   }, [drafts, session.subjectId, session.id, session.questionPdf?.sha256, runId, structureBlocked, analysis.units, structure]);
-  const [draftDeparture, setDraftDeparture] = useState<{ after: () => void } | null>(null);
+  const [draftDeparture, setDraftDeparture] = useState<{ after: () => void; retry?: () => void } | null>(null);
   const [draftInvalidate, setDraftInvalidate] = useState<{ after: () => void } | null>(null);
   const flushingDeparture = useRef(false);
   const flushDrafts = async () => {
@@ -1719,8 +1719,8 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
     const [answersSaved, coverSaved] = await Promise.all([drafts.flushAll(), coverInk?.flush() ?? true]);
     return answersSaved && coverSaved;
   };
-  const guardInk = (after: () => void) => {
-    if (answerPanel.current?.savingInk() || flushingDeparture.current || draftDeparture || draftInvalidate) return;
+  const guardInk = (after: () => void, retry = false) => {
+    if (answerPanel.current?.savingInk() || flushingDeparture.current || (!retry && draftDeparture) || draftInvalidate) return;
     answerPanel.current?.cancelReading();
     flushingDeparture.current = true;
     void flushDrafts().then(ok => {
@@ -2110,6 +2110,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
           composer={answerAddress && selected ? selected.structureReview ? <ReadOnlyAnswerPanel key={JSON.stringify(answerAddress)} address={answerAddress} unit={selected} close={closeAnswer} onSavedChange={onSavedChange} /> : <AnswerPanel ref={answerPanel} key={JSON.stringify([answerAddress, draftUnitRevision(selected)])}
             address={answerAddress} unit={selected} hasFormatter={hasFormatter} visionBlocksNormalize={visionBlocksNormalize}
             policyKey={JSON.stringify([subject.settings.schemaId, activeSchema?.digest ?? null])} policyLanguage={activeSchema?.language ?? null} close={closeAnswer} grading={grading} handwriting={handwriting} drafts={drafts} onBusyChange={setAnswerBusy} onSavedChange={onSavedChange}
+            onNavigateSaveFailed={after => setDraftDeparture({ after, retry: () => answerPanel.current?.requestNavigate(after) })}
             initialAnswerRevision={answerIndex?.runId === runId ? answerIndex.revisions.get(answerAddress.unitId) ?? 0 : undefined} />
             : null}
         />
@@ -2120,7 +2121,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
       <p id="draft-departure-message">{draftT.leaveMessage}</p>
       <div className="modal-actions">
         <button type="button" className="secondary-button" autoFocus onClick={() => setDraftDeparture(null)}>{draftT.cancel}</button>
-        <button type="button" className="secondary-button" onClick={() => { const after = draftDeparture.after; setDraftDeparture(null); guardInk(after); }}>{draftT.retry}</button>
+        <button type="button" className="secondary-button" onClick={() => { const { after, retry } = draftDeparture; setDraftDeparture(null); if (retry) retry(); else guardInk(after, true); }}>{draftT.retry}</button>
         <button type="button" className="danger-link" onClick={() => { const after = draftDeparture.after; setDraftDeparture(null); after(); }}>{draftT.leaveAnyway}</button>
       </div>
     </div></div>}

@@ -308,12 +308,13 @@ export function inkPreviewUrl(bytes: ArrayBuffer): string {
   return encoded;
 }
 
-export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize, policyKey, policyLanguage, close, ref, grading, handwriting, drafts, onBusyChange, onSavedChange, initialAnswerRevision }: {
+export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize, policyKey, policyLanguage, close, ref, grading, handwriting, drafts, onBusyChange, onSavedChange, onNavigateSaveFailed, initialAnswerRevision }: {
   address: AnswerAddress; unit: GradableUnit; hasFormatter: boolean; visionBlocksNormalize: boolean;
   policyKey: string; policyLanguage: string | null; close(): void; ref?: Ref<PanelHandle>; grading: GradingView; onBusyChange?: (busy: boolean) => void;
   handwriting?: HandwritingController;
   drafts?: AnswerDrafts;
   onSavedChange?: (address: AnswerAddress, saved: SavedAnswerView | null) => void;
+  onNavigateSaveFailed?: (after: () => void) => void;
   /** A fresh paper-level answer index admits the first stroke before the selected composer loads. */
   initialAnswerRevision?: number;
 }) {
@@ -377,6 +378,9 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   const live = useRef(false);
   const controller = useRef<VoiceCapture | null>(null);
   const lock = useRef(false);
+  const passiveReview = useRef<Promise<void> | null>(null);
+  const pendingNavRef = useRef<(() => void) | null>(null);
+  const [navigationPending, setNavigationPending] = useState(false);
   const hold = useRef<HeldKey | null>(null);
   const capturePhase = useRef<CaptureView["phase"]>("idle");
   const holdButton = useRef<HTMLButtonElement>(null);
@@ -431,12 +435,19 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     }, (draftAddress, text) => {
       const d: Draft = { address: draftAddress, text, formatId: null, proceeded: false, policyChanged: false, spoken: true };
       setDraft(d);
+      // Leaving needs the finalized evidence and text, not a language review.
+      // A later explicit Normalize/Send reviews the restored draft afresh.
+      if (pendingNavRef.current) return;
       lock.current = true;
       setOperation("review");
-      void review(d).finally(() => { lock.current = false; if (live.current) setOperation(null); });
+      passiveReview.current = review(d).then(() => {}, () => {}).finally(() => {
+        passiveReview.current = null;
+        lock.current = false;
+        if (live.current) setOperation(null);
+      });
     });
     controller.current = mic;
-    return () => { live.current = false; clearHeldInput(); capturePhase.current = "idle"; controller.current = null; mic.dispose(); };
+    return () => { live.current = false; pendingNavRef.current = null; passiveReview.current = null; clearHeldInput(); capturePhase.current = "idle"; controller.current = null; mic.dispose(); };
   }, [address, api, review, clearHeldInput, setDraft]);
   useEffect(load, [load]);
   useLayoutEffect(hydrateDraft, [hydrateDraft]);
@@ -490,31 +501,69 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   }, [hasText, capture.phase, discard, cancelReading]);
   const requestNavigate = useCallback((after: () => void) => {
     if (!drafts) { requestDiscard(after); return; }
+    if (pendingNavRef.current) {
+      pendingNavRef.current = after;
+      return;
+    }
     if (discard) return;
-    if (lock.current || inkAttempt.current?.phase === "saving") {
+    if (lock.current && !passiveReview.current || inkAttempt.current?.phase === "saving") {
       setSwitchBlocked(true);
       return;
     }
     setSwitchBlocked(false);
     cancelReading();
     handwriting?.finishGesture();
-    const leave = () => {
-      // Cache keeps the edit even if a local write fails; paper-level departure drains all writes.
-      void drafts.flush(address);
-      after();
+    const leave = (cancelCapture = false) => {
+      const phase = capturePhase.current;
+      const mic = controller.current;
+      if (phase === "idle" && !passiveReview.current && !drafts.hasPendingFor(address) && !drafts.hasErrorFor(address)) {
+        after();
+        return;
+      }
+      pendingNavRef.current = after;
+      setNavigationPending(true);
+      void (async () => {
+        let saveFailed = false;
+        let proceed = false;
+        try {
+          if (phase !== "idle" && mic) {
+            const settled = mic.whenSettled();
+            if (cancelCapture && (phase === "connecting" || phase === "recording")) finishHold(true);
+            const outcome = await settled;
+            if (outcome === "failed") return;
+          }
+          await passiveReview.current;
+          if (!live.current || controller.current !== mic) return;
+          saveFailed = !await drafts.flush(address);
+          proceed = !saveFailed;
+        } catch {
+          saveFailed = true;
+        } finally {
+          if (live.current && controller.current === mic) {
+            const target = pendingNavRef.current;
+            pendingNavRef.current = null;
+            setNavigationPending(false);
+            if (target && proceed) target();
+            else if (target && saveFailed) onNavigateSaveFailed?.(() => {
+              if (live.current && controller.current === mic) target();
+            });
+          }
+        }
+      })();
     };
-    if (capture.phase === "idle") leave();
-    else setDiscard({ after: leave });
-  }, [drafts, address, handwriting, capture.phase, discard, cancelReading, requestDiscard]);
+    if (capturePhase.current === "connecting" || capturePhase.current === "recording") {
+      setDiscard({ after: () => leave(true) });
+    } else leave();
+  }, [drafts, address, handwriting, discard, cancelReading, requestDiscard, finishHold, onNavigateSaveFailed]);
   useImperativeHandle(ref, () => ({
     requestDiscard, requestNavigate, cancelReading,
     savingInk: () => inkAttempt.current?.phase === "saving",
-    draftWorkPending: () => capturePhase.current !== "idle" || lock.current || !!discard ||
+    draftWorkPending: () => capturePhase.current !== "idle" || lock.current || !!discard || !!pendingNavRef.current ||
       (!!inkAttempt.current && inkAttempt.current.phase !== "grading"),
     hasDraftText: () => !!draftRef.current?.text.trim(),
   }));
   const startHold = useCallback((input: HeldKey | null) => {
-    if (!loaded || !draftLoaded || lock.current || inkAttempt.current || discard || capturePhase.current !== "idle" || hold.current !== null) return false;
+    if (!loaded || !draftLoaded || lock.current || inkAttempt.current || discard || pendingNavRef.current || capturePhase.current !== "idle" || hold.current !== null) return false;
     if (hasText) {
       // Confirm first, then require a fresh explicit mic click or keyboard hold.
       requestDiscard(() => { setDraft(null); setRetry(undefined); revealMic(); });
@@ -570,7 +619,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   // and compares a fresh schema policy before Normalize or Send. A changed assessment needs a new click.
   const run = async (kind: "normalize" | "send", previous?: { draft: ReviewedDraft; requestId?: string; send?: SendAnswer }) => {
     const candidate = previous?.draft ?? draft;
-    if (!loaded || !draftLoaded || discard || !candidate?.text.trim() || lock.current || inkAttempt.current || capture.phase !== "idle" ||
+    if (!loaded || !draftLoaded || discard || pendingNavRef.current || !candidate?.text.trim() || lock.current || inkAttempt.current || capture.phase !== "idle" ||
         kind === "normalize" && (!hasFormatter || visionBlocksNormalize || !policyLanguage)) return;
     lock.current = true;
     setOperation(kind);
@@ -620,13 +669,13 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
 
   useLayoutEffect(() => {
     if (!handwriting) return;
-    return handwriting.registerEditAdmission(unitId => unitId === address.unitId && draftLoaded && !lock.current && !discard &&
+    return handwriting.registerEditAdmission(unitId => unitId === address.unitId && draftLoaded && !lock.current && !discard && !pendingNavRef.current &&
       capturePhase.current === "idle" && !inkAttempt.current);
   }, [handwriting, address, draftLoaded, discard]);
   useLayoutEffect(() => {
     if (!handwriting) return;
     return handwriting.registerPenAdmission(unitId => {
-      if (unitId !== address.unitId || !draftLoaded || lock.current || discard || capturePhase.current !== "idle") return false;
+      if (unitId !== address.unitId || !draftLoaded || lock.current || discard || pendingNavRef.current || capturePhase.current !== "idle") return false;
       const revision = loaded ? saved?.revision ?? 0 : initialAnswerRevision;
       if (revision === undefined) return false;
       const pending = inkAttempt.current;
@@ -680,7 +729,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     } catch { if (inkCurrent(attempt)) setInkError(h.failed); finishInk(attempt); }
   };
   const readInk = (grade: boolean) => {
-    if (!handwriting?.hasInk(address.unitId) || !loaded || !draftLoaded || lock.current || inkAttempt.current || discard || capture.phase !== "idle" || (grade && (gradeBlocked || !grading.enabled || grading.running))) return;
+    if (!handwriting?.hasInk(address.unitId) || !loaded || !draftLoaded || lock.current || inkAttempt.current || discard || pendingNavRef.current || capture.phase !== "idle" || (grade && (gradeBlocked || !grading.enabled || grading.running))) return;
     const needsConsent = !!saved && !handwriting.allowsReplacement(address.unitId, saved.revision);
     const attempt: InkAttempt = { inkRevision: handwriting.revision(address.unitId), expectedRevision: saved?.revision ?? 0, grade, phase: needsConsent ? "confirm" : "exporting" };
     inkAttempt.current = attempt; setInkError(null);
@@ -688,7 +737,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     else void submitInk(attempt);
   };
   const regradeInk = async () => {
-    if (!saved?.imageBase64 || inkAttempt.current || gradeBlocked || !grading.enabled || grading.running || lock.current || capture.phase !== "idle" || discard) return;
+    if (!saved?.imageBase64 || inkAttempt.current || gradeBlocked || !grading.enabled || grading.running || lock.current || capture.phase !== "idle" || discard || pendingNavRef.current) return;
     const attempt: InkAttempt = { inkRevision: null, expectedRevision: saved.revision, grade: true, phase: "grading" };
     inkAttempt.current = attempt; setInkError(null); setInkPhase("grading");
     try {
@@ -697,7 +746,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     } catch { if (live.current && inkAttempt.current === attempt) setInkError(h.savedNotGraded); }
     finally { finishInk(attempt); }
   };
-  const busy = capture.phase !== "idle" || operation !== null || discard !== null || inkPhase !== null;
+  const busy = capture.phase !== "idle" || operation !== null || discard !== null || inkPhase !== null || navigationPending;
   useLayoutEffect(() => { onBusyChange?.(busy); }, [busy, onBusyChange]);
   useLayoutEffect(() => () => onBusyChange?.(false), [onBusyChange]);
   const actions = useMemo((): AnswerActions => ({ address, captureId: capture.captureId, draftId: draft?.address?.draftId,
@@ -744,7 +793,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
       <label className="answer-editor"><span className="composer-sr-only">{t.questionPlaceholder(unit.printedUnitId ?? address.unitId)}</span><textarea ref={editorRef} value={draft?.text ?? ""} placeholder={loaded && draftLoaded ? t.questionPlaceholder(unit.printedUnitId ?? address.unitId) : t.loading} rows={1} readOnly={busy || !draftLoaded}
         onChange={event => {
           const text = event.target.value;
-          if (!draftLoaded || lock.current || capture.phase !== "idle") return;
+          if (!draftLoaded || lock.current || pendingNavRef.current || capture.phase !== "idle") return;
           setRetry(undefined);
           if (!text && !draft?.address) setDraft(null);
           else setDraft(draft ? resetDraftOverride(draft, { text }) :
@@ -756,7 +805,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
         }} /></label>
           <button type="button" className="composer-icon hold-to-talk" ref={holdButton}
             title={t.holdTooltip(shortcutLabel)} aria-label={recording ? t.stopMicLabel(shortcutLabel) : t.holdLabel(shortcutLabel)}
-            aria-pressed={recording} disabled={!loaded || !draftLoaded || operation !== null || discard !== null || inkPhase !== null || capture.phase === "finishing"}
+            aria-pressed={recording} disabled={!loaded || !draftLoaded || operation !== null || discard !== null || inkPhase !== null || navigationPending || capture.phase === "finishing"}
             onClick={event => {
               if (!event.nativeEvent.isTrusted) return;
               if (capturePhase.current === "connecting" || capturePhase.current === "recording") finishHold(false);

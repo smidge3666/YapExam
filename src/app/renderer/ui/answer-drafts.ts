@@ -41,6 +41,14 @@ export class AnswerDrafts {
   get hasError() { return this.#loadErrors.size > 0 || [...this.#entries.values()].some(e => e.error); }
   get hasSaveError() { return [...this.#pendingEdits.keys()].some(key => this.#loadErrors.has(key)) || [...this.#entries.values()].some(e => e.error); }
   get hasPending() { return this.#pendingEdits.size > 0 || [...this.#entries.values()].some(e => e.dirty || !!e.saving); }
+  hasPendingFor(address: AnswerAddress) {
+    const key = this.#key(address), e = this.#entries.get(key);
+    return this.#pendingEdits.has(key) || !!(e?.dirty || e?.saving);
+  }
+  hasErrorFor(address: AnswerAddress) {
+    const key = this.#key(address);
+    return this.#loadErrors.has(key) || !!this.#entries.get(key)?.error;
+  }
   get hasAnyDraft() {
     if (this.#persistedDraftUnits.size > 0 || this.#pendingEdits.size > 0) return true;
     return [...this.#entries.values()].some(e => entryHasDraft(e.value));
@@ -131,7 +139,7 @@ export class AnswerDrafts {
     return pending;
   }
   /** Refresh a unit's metadata/leases from disk without clobbering newer local edits. */
-  async reload(address: AnswerAddress, isActive: () => boolean = () => true): Promise<AnswerDraft | undefined> {
+  async reload(address: AnswerAddress, isActive: () => boolean = () => true, preserveLocalVoice = false): Promise<AnswerDraft | undefined> {
     const key = this.#key(address);
     const existing = this.#entries.get(key);
     if (!existing) return this.load(address);
@@ -145,19 +153,24 @@ export class AnswerDrafts {
       const fresh = result.value;
       if (current.value.revision !== revision || (!current.dirty && !current.saving && current.version !== version) || fresh.revision < current.value.revision) return current.value;
       const structureChanged = current.value.structureRevision !== fresh.structureRevision;
-      const voiceChanged = current.value.voice?.draftId !== fresh.voice?.draftId;
+      const previousVoiceId = current.value.voice?.draftId;
       if (current.dirty || current.saving) {
         current.value = {
           ...current.value,
           revision: fresh.revision,
           structureRevision: fresh.structureRevision,
           ink: structureChanged ? fresh.ink : current.value.ink,
-          voice: current.value.voice ? fresh.voice : undefined,
+          // A revision conflict says nothing about a local speech lease.
+          // Refresh a stale lease only when the caller is recovering from
+          // staleness, retaining the take across structure-only changes.
+          voice: preserveLocalVoice || structureChanged || current.version !== version
+            ? current.value.voice : current.value.voice ? fresh.voice : undefined,
         };
       } else {
         current.value = fresh;
         current.error = false;
       }
+      const voiceChanged = previousVoiceId !== current.value.voice?.draftId;
       if (entryHasDraft(fresh)) this.#persistedDraftUnits.add(key);
       else this.#persistedDraftUnits.delete(key);
       this.#loadErrors.delete(key);
@@ -231,7 +244,7 @@ export class AnswerDrafts {
           return true;
         }
         if (result.error.code === E.ANSWER_STALE || result.error.code === E.ANSWER_CONFLICT) {
-          const refreshed = await this.reload(address);
+          const refreshed = await this.reload(address, undefined, result.error.code === E.ANSWER_CONFLICT);
           if (refreshed && this.#entries.get(key) === e) {
             const retryVersion = e.version;
             const retryResult = await this.api["answer:draftSave"](buildRequest(e.value));

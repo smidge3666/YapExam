@@ -40,7 +40,7 @@ Use disposable profiles, mocked provider responses and an isolated loopback-only
 | Handwriting | handwriting-offline.mjs (including virtual Answer sheet) |
 | Cover drawings and sidebar previews | cover-preview-offline.mjs (generate fixtures with `npm run fixtures`; pre-analysis rendering, live vector overlay, autosave and clean source integrity) |
 | Draft autosave and native shutdown | draft-close-offline.mjs |
-| Question navigation and shortcuts | question-navigation-offline.mjs (W/S, toolbar controls, remapping/conflicts, arrow boundaries and side panes, composer and Write Mode reveal clearance, unsent drafts) |
+| Question navigation and shortcuts | question-navigation-offline.mjs (W/S, toolbar controls, remapping/conflicts, arrow boundaries and side panes, composer and Write Mode reveal clearance, unsent drafts, delayed saves, latest target and failed-save retry); speech-navigation-offline.mjs (delayed loopback finalization and passive review, both directions, toolbar and remapped shortcuts, active capture discard confirmation, failed capture, persisted speech evidence and unchanged submitted answer/grade) |
 | Detached answer spaces | maths-answer-spaces-offline.mjs (synthetic loopback; selected-page structure, ownership, ink, grading and Practice) |
 | Practice | practice-offline.mjs, practice-grade-offline.mjs |
 | Providers | Focused Vitest suites: pi-native-service, pi-native-openai-e2e, pi-native-interaction, pi-native-role, pi-native-settings, pi-catalog, provider-store-compat and qa-budget |
