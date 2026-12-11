@@ -51,20 +51,27 @@
 .pdf-viewer{display:flex;flex-direction:column;height:100%;min-height:0;flex:1}
 .pdf-pane-footer{flex:none;display:flex;align-items:center;gap:10px;padding:6px 10px;border-top:1px solid var(--line);background:var(--themed-panel,#171717)}
 
-.pdf-toolbar{display:flex;align-items:center;gap:10px;padding:7px 12px;min-height:36px;font-size:11px;color:var(--muted);background:var(--themed-panel,#171717);border-bottom:1px solid var(--line)}
+.pdf-toolbar{display:grid;grid-template-columns:minmax(max-content,1fr) auto minmax(0,1fr);align-items:center;gap:10px;padding:7px 12px;min-height:36px;font-size:11px;color:var(--muted);background:var(--themed-panel,#171717);border-bottom:1px solid var(--line)}
+.pdf-toolbar-start,.pdf-toolbar-center,.pdf-toolbar-end{display:flex;align-items:center;gap:10px;min-width:0}
+.pdf-toolbar-start{justify-self:start}
+.pdf-toolbar-center{justify-self:center;gap:6px}
+.pdf-toolbar-end{justify-self:end}
 .pdf-toolbar .secondary-button{padding:4px 10px;font-size:11px}
 .pdf-question-navigation{display:inline-flex;align-items:center;gap:4px}
 .pdf-question-position{font-variant-numeric:tabular-nums}
 .pdf-toolbar .danger-link{padding:4px 10px;font-size:11px}
 .pdf-review-actions{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
 /* The paper stays full width; only its toolbar avoids the right overlay. */
+.question-pane > .pdf-viewer > .pdf-toolbar,
+.question-pane > .pdf-toolbar{
+  margin-right:0;transition:margin-right var(--panel-motion) var(--motion-ease)
+}
 .question-paper:is([data-active-panel="controls"],[data-active-panel="scheme"]) .question-pane > .pdf-viewer > .pdf-toolbar,
 .question-paper:is([data-active-panel="controls"],[data-active-panel="scheme"]) .question-pane > .pdf-toolbar{
   margin-right:min(var(--scheme-width),calc(100% - 120px));overflow-x:auto;white-space:nowrap;flex-shrink:0
 }
 .question-pane .pdf-toolbar > *{flex-shrink:0}
-.question-pane .pdf-toolbar > .pdf-toolbar-spacer{flex:1}
-.pdf-toolbar-spacer{flex:1}
+.pdf-toolbar-start > *,.pdf-toolbar-center > *,.pdf-toolbar-end > *{flex-shrink:0}
 .pdf-page-indicator{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--themed-text,#b5b5b5)}
 .pdf-toolbar select{background:var(--themed-panel,#222222);color:var(--text);border:1px solid var(--themed-line,#3a3a3a);border-radius:6px;padding:4px 6px;font-size:11px}
 .pdf-debug-metrics{color:var(--themed-muted,#6f6f6f);font:10px ui-monospace,SFMono-Regular,Menlo,monospace}
@@ -81,9 +88,23 @@
 .pdf-page .pdf-handwriting-ink{position:absolute;inset:0;display:block;width:100%;height:100%;pointer-events:none;z-index:1}
 .pdf-viewer[data-writing="true"] .pdf-overlay-box{cursor:crosshair;user-select:none}
 .pdf-viewer[data-writing="true"][data-cover-drawing="true"] .pdf-page[data-page="1"]{cursor:crosshair;user-select:none}
-.pdf-toolbar .write-mode{display:inline-grid;place-items:center;width:29px;height:27px;padding:0}
+.pdf-bottom-bar{position:absolute;left:16px;right:16px;bottom:16px;z-index:6;display:flex;align-items:flex-end;gap:12px;pointer-events:none;transition:right var(--panel-motion) var(--motion-ease)}
+.question-paper:is([data-active-panel="controls"],[data-active-panel="scheme"]) .pdf-bottom-bar{right:calc(16px + min(var(--scheme-width),calc(100% - 120px)))}
+.question-paper[data-resizing="true"] .pdf-bottom-bar,
+.question-paper[data-resizing="true"] .question-pane > .pdf-viewer > .pdf-toolbar,
+.question-paper[data-resizing="true"] .question-pane > .pdf-toolbar{transition:none}
+.pdf-bottom-left{flex:1 0 0;display:flex;align-items:flex-end;justify-content:flex-start}
+.pdf-bottom-center{flex:0 1 auto;min-width:0;max-width:100%;display:flex;align-items:flex-end;justify-content:center;gap:10px}
+.pdf-bottom-center:has(.pdf-composer-island){flex:0 1 694px;width:694px}
+.pdf-bottom-right{flex:1 1 0;min-width:0}
+.pdf-select-question{pointer-events:auto;background:var(--panel);border-radius:999px;padding:7px 14px;box-shadow:0 8px 24px #0004}
+.pdf-select-question:hover:not(:disabled){background:var(--raised)}
+.pdf-draw-toggle{pointer-events:auto;flex:none;display:inline-grid;place-items:center;width:44px;height:44px;padding:0;border-radius:50%;border:1px solid var(--accent);background:var(--accent);color:var(--app-bg);box-shadow:0 10px 28px #0005;transition:transform 120ms ease,box-shadow 120ms ease,filter 120ms ease}
+.pdf-draw-toggle:hover:not(:disabled){filter:brightness(1.06)}
+.pdf-draw-toggle[aria-pressed="true"]{box-shadow:0 0 0 2px var(--app-bg),0 0 0 4px var(--accent),0 10px 28px #0005}
+.pdf-draw-toggle:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+@media(prefers-reduced-motion:reduce){.pdf-draw-toggle,.pdf-bottom-bar,.question-pane > .pdf-viewer > .pdf-toolbar,.question-pane > .pdf-toolbar{transition:none}}
 .scheme-panel-navigation{display:flex;justify-content:flex-end;padding:6px 10px;border-bottom:1px solid var(--line);background:var(--panel);flex:none}
-.pdf-toolbar .write-mode[aria-pressed="true"]{border-color:var(--accent);background:var(--raised)}
 .pdf-writing-toolbar{position:absolute;z-index:12;top:46px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:5px;max-width:calc(100% - 24px);padding:6px;border:1px solid var(--line);background:var(--panel);border-radius:8px;box-shadow:0 4px 14px #0004;font-size:11px;white-space:nowrap}
 .pdf-writing-toolbar{flex-wrap:wrap;justify-content:center}
 .pdf-writing-toolbar .pdf-pen-size{display:flex;align-items:center;gap:3px}

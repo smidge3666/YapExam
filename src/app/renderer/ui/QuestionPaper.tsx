@@ -77,8 +77,10 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
   const coverDrawing = coverInk?.drawing;
   useSyncExternalStore(coverDrawing?.subscribe ?? emptySubscribe, coverDrawing?.getSnapshot ?? emptySnapshot, coverDrawing?.getSnapshot ?? emptySnapshot);
   useSyncExternalStore(coverInk?.subscribe ?? emptySubscribe, coverInk?.getSnapshot ?? emptySnapshot, coverInk?.getSnapshot ?? emptySnapshot);
+  useSyncExternalStore(handwriting?.subscribe ?? emptySubscribe, handwriting?.getSnapshot ?? emptySnapshot, handwriting?.getSnapshot ?? emptySnapshot);
   const [drawTarget, setDrawTarget] = useState<"cover" | "question">("question");
   const [currentPage, setCurrentPage] = useState(1);
+  const [questionPageCount, setQuestionPageCount] = useState<{ hash: string | undefined; count: number }>({ hash: undefined, count: 0 });
   useLayoutEffect(() => { void coverInk?.load(); return () => coverDrawing?.setEnabled(false); }, [coverInk, coverDrawing]);
   useLayoutEffect(() => {
     if (handwriting && coverDrawing) { handwriting.setEnabled(coverDrawing.enabled); handwriting.setTool(coverDrawing.tool); }
@@ -88,6 +90,7 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
   const schemeRef = useRef<PdfViewerHandle>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const questionPaneRef = useRef<HTMLDivElement>(null);
+  const bottomBarRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLDivElement>(null);
   const writingToolbarRef = useRef<HTMLDivElement>(null);
   const pendingReveal = useRef<{ runId: string | null; sourceHash: string | undefined; unitId: string } | null>(null);
@@ -97,6 +100,7 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
   const repairWasClosed = useRef(false);
   const [repairTarget, setRepairTarget] = useState<{ runId: string; unitId: string; revision: number } | null>(null);
   const [schemeWidth, setSchemeWidth] = useState<number>(storedSchemeWidth);
+  const [resizingPanel, setResizingPanel] = useState(false);
   const hasQuestion = Boolean(session.questionPdf) && suspendedSlot !== "question";
   const hasScheme = Boolean(session.schemePdf) && suspendedSlot !== "scheme";
   const hasComposer = !!composer;
@@ -154,18 +158,18 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
       onPanelChange("scheme");
     } : undefined,
   };
-  // Leave scrollable room below the final page so the floating composer cannot
-  // permanently cover a question at the bottom of the document.
+  // Leave scrollable room below the final page so the floating bottom bar and
+  // composer cannot permanently cover a question at the bottom of the document.
   useLayoutEffect(() => {
     const pane = questionPaneRef.current;
-    const island = composerRef.current;
-    if (!pane || !island || !hasComposer) return;
-    const update = () => pane.style.setProperty("--composer-clearance", `${Math.ceil(island.getBoundingClientRect().height + 28)}px`);
+    const dock = composerRef.current ?? bottomBarRef.current;
+    if (!pane || !dock) return;
+    const update = () => pane.style.setProperty("--composer-clearance", `${Math.ceil(dock.getBoundingClientRect().height + 28)}px`);
     update();
     const observer = new ResizeObserver(update);
-    observer.observe(island);
+    observer.observe(dock);
     return () => { observer.disconnect(); pane.style.removeProperty("--composer-clearance"); };
-  }, [hasComposer, overlay?.selectedUnitId]);
+  }, [hasComposer, overlay?.selectedUnitId, questionRepair.active, hasQuestion]);
 
   /** Drag the scheme panel's left edge; the width persists across sessions. */
   const startResize = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -174,7 +178,11 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
     const host = hostRef.current;
     if (!host) return;
     resizeCleanup.current?.();
-    resizeCleanup.current = bindPanelResize(host, event.pointerId, schemeWidth, activePanel === "sheet", setSchemeWidth, () => { resizeCleanup.current = null; });
+    setResizingPanel(true);
+    resizeCleanup.current = bindPanelResize(host, event.pointerId, schemeWidth, activePanel === "sheet", setSchemeWidth, () => {
+      resizeCleanup.current = null;
+      setResizingPanel(false);
+    });
   };
 
   const selected = questionOverlay?.units.find(u => u.runId === questionOverlay.runId && u.unitId === questionOverlay.selectedUnitId);
@@ -280,25 +288,32 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
     ? selected.manualQuestion.answerSpaceRegions.map(r => r.pageNumber)
     : selected?.answerSpaces?.filter(f => /^q:\d+$/.test(f.pageKey)).map(f => Number(f.pageKey.slice(2))) ?? [])];
   const detachedPages = answerPages.filter(n => !questionPages.includes(n));
-  const actions = <>{navigationEnabled && targets.length > 0 && <div className="pdf-question-navigation" role="group" aria-label={ms ? "Navigasi soalan" : "Question navigation"}>
+  const drawAllowed = hasQuestion && !practiceSelection && !questionRepair.active && Boolean(handwriting || coverInk);
+  const questionPagesLoaded = hasQuestion && questionPageCount.hash === session.questionPdf?.sha256 && questionPageCount.count > 0;
+  const drawLabel = ms ? "Mod lukisan" : "Draw mode";
+  const toggleWriting = () => { coverDrawing?.setEnabled(!writingEnabled); handwriting?.setEnabled(!writingEnabled); };
+  const actions = navigationEnabled && targets.length > 0 ? <div className="pdf-question-navigation" role="group" aria-label={ms ? "Navigasi soalan" : "Question navigation"}>
     <button type="button" className="secondary-button" disabled={!previous} aria-keyshortcuts={questionShortcuts.previous.length === 1 ? questionShortcuts.previous.toUpperCase() : questionShortcuts.previous} aria-label={ms ? "Soalan sebelumnya" : "Previous question"} title={`${ms ? "Soalan sebelumnya" : "Previous question"} (${questionKeyLabel(questionShortcuts.previous)})`} onClick={() => previous && selectTarget(previous)}>↑</button>
     <button type="button" className="secondary-button" disabled={!next} aria-keyshortcuts={questionShortcuts.next.length === 1 ? questionShortcuts.next.toUpperCase() : questionShortcuts.next} aria-label={ms ? "Soalan seterusnya" : "Next question"} title={`${ms ? "Soalan seterusnya" : "Next question"} (${questionKeyLabel(questionShortcuts.next)})`} onClick={() => next && selectTarget(next)}>↓</button>
     <span className="pdf-question-position">{questionPosition || "–"}/{targets.length}</span>
-  </div>}{questionRepairAllowed && !questionRepair.active && <button type="button" className="secondary-button" onClick={() => { setRepairTarget(null); onPanelChange(null); questionRepair.start(null); }}>{ms ? "Pilih soalan" : "Select question"}</button>}{selected && structuredGradingNeedsReview(selected) && !questionRepair.active && <ReviewUnitActions
+  </div> : null;
+  const centerActions = <>{selected && structuredGradingNeedsReview(selected) && !questionRepair.active && <ReviewUnitActions
     unit={selected} blocked={!questionRepairAllowed} language={ms ? "ms" : "en"}
     onFix={hasQuestion ? questionOverlay?.onQuestionRepair : undefined} onRestore={questionOverlay?.onQuestionRestore}
     onScheme={questionOverlay?.onSchemeRepair} onRemove={questionOverlay?.onRemoveQuestion} />}{stimulusPages.map(n => <button type="button" key={n} className="secondary-button"
     onClick={() => questionRef.current?.scrollToPage(n)}>{currentAppLanguage() === "ms" ? "Rangsangan" : "Stimulus"} · {n}</button>)}{figurePages.map(n => <button type="button" key={`figure:${n}`} className="secondary-button" onClick={() => questionRef.current?.scrollToPage(n)}>{ms ? "Rajah" : "Figure"} · {n}</button>)}{detachedPages.map(n => <button type="button" key={`answer:${n}`} className="secondary-button" onClick={() => questionRef.current?.scrollToPage(n)}>{ms ? "Ruang jawapan" : "Answer space"} · {n}</button>)}{detachedPages.length > 0 && questionPages.map(n => <button type="button" key={`question:${n}`} className="secondary-button" onClick={() => questionRef.current?.scrollToPage(n)}>{ms ? "Soalan" : "Question"} · {n}</button>)}</>;
+  const showSelectQuestion = questionRepairAllowed && !questionRepair.active;
+  const showBottomBar = !questionRepair.active && (showSelectQuestion || drawAllowed || hasComposer);
   const address = { subjectId, sessionId: session.id };
   // The question viewer is mounted whenever the session claims a question PDF — including one that
   // is missing or corrupt on disk. That is deliberate: the viewer is what detects and reports the
   // failure (one toast and one log line per cause, contract §16), and a "no file in this slot"
   // placeholder in its place would swallow the failure the user most needs to see. The session
   // screen's own slot list states the file's presence; this pane states whether it can be opened.
-  return <div className="question-paper" data-active-panel={activePanel ?? "none"} data-sheet-open={sheetOpen || undefined} ref={hostRef} style={{ "--scheme-width": `${schemeWidth}px` } as React.CSSProperties}>
+  return <div className="question-paper" data-active-panel={activePanel ?? "none"} data-sheet-open={sheetOpen || undefined} data-resizing={resizingPanel || undefined} ref={hostRef} style={{ "--scheme-width": `${schemeWidth}px` } as React.CSSProperties}>
     <div className="pdf-pane question-pane" ref={questionPaneRef}>
-      {hasQuestion ? <PdfViewer key={`question:${session.questionPdf?.sha256}`} ref={questionRef} documentKey={`${subjectId}/${session.id}/question`} url={questionPdfUrl(address)} label={S.questionPaper} session={session} onError={onError} backgroundPaused={backgroundPaused || !!repairTarget} actions={actions} endActions={headerEnd} overlay={practiceSelection || questionRepair.active ? undefined : questionOverlay} handwriting={practiceSelection || questionRepair.active ? undefined : handwriting} coverInk={coverInk} drawingAllowed={!practiceSelection && !questionRepair.active} onDrawTarget={target => { setDrawTarget(target); if (target === "cover" && sheetOpen) onPanelChange(null); }} onCurrentPage={page => { setCurrentPage(page); if (page !== 1) setDrawTarget("question"); }} schemeSelection={practiceSelection ?? questionRepair.selection} onPageCount={count => onPageCount?.("question", count)} targetPage={navigation?.slot === "question" ? navigation.page : undefined} navigationRevision={navigation?.revision} />
-        : <div className="pdf-toolbar">{APP_STRINGS[currentAppLanguage()]["session.slot.empty"]}{actions}<span className="pdf-toolbar-spacer" />{headerEnd}</div>}
+      {hasQuestion ? <PdfViewer key={`question:${session.questionPdf?.sha256}`} ref={questionRef} documentKey={`${subjectId}/${session.id}/question`} url={questionPdfUrl(address)} label={S.questionPaper} session={session} onError={onError} backgroundPaused={backgroundPaused || !!repairTarget} actions={actions} centerActions={centerActions} endActions={headerEnd} overlay={practiceSelection || questionRepair.active ? undefined : questionOverlay} handwriting={practiceSelection || questionRepair.active ? undefined : handwriting} coverInk={coverInk} drawingAllowed={!practiceSelection && !questionRepair.active} onDrawTarget={target => { setDrawTarget(target); if (target === "cover" && sheetOpen) onPanelChange(null); }} onCurrentPage={page => { setCurrentPage(page); if (page !== 1) setDrawTarget("question"); }} schemeSelection={practiceSelection ?? questionRepair.selection} onPageCount={count => { setQuestionPageCount({ hash: session.questionPdf?.sha256, count }); onPageCount?.("question", count); }} targetPage={navigation?.slot === "question" ? navigation.page : undefined} navigationRevision={navigation?.revision} />
+        : <div className="pdf-toolbar"><div className="pdf-toolbar-start">{APP_STRINGS[currentAppLanguage()]["session.slot.empty"]}{actions}</div><div className="pdf-toolbar-center">{centerActions}</div><div className="pdf-toolbar-end">{headerEnd}</div></div>}
       {questionRepair.controls}
       {writingEnabled && <div className="pdf-writing-toolbar" ref={writingToolbarRef} role="toolbar" aria-label={ms ? "Alat tulisan tangan" : "Handwriting tools"}>
         <button type="button" className="secondary-button" title={`Pen (${drawingShortcuts.pen.toUpperCase()})`} aria-keyshortcuts={drawingShortcuts.pen.toUpperCase()} aria-pressed={(coverDrawing ?? handwriting)?.tool === "pen"} onClick={() => setTool("pen")}>Pen</button>
@@ -316,7 +331,16 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
         <button type="button" className="secondary-button" disabled={!writingUnit} aria-pressed={sheetOpen} onClick={() => { setDrawTarget("question"); onPanelChange(sheetOpen ? null : "sheet"); }}>{ms ? "Helaian jawapan" : "Answer sheet"}</button>
         <span>{coverTarget ? COVER_PREVIEW_STRINGS[currentAppLanguage()].coverPage : writingUnit ? `${ms ? "Menulis untuk" : "Writing for"}: ${selected?.printedUnitId ?? writingUnit}` : ms ? "Pilih soalan" : "Select a question"}</span>
       </div>}
-      {composer && <div className="pdf-composer-island" ref={composerRef} hidden={questionRepair.active}>{composer}</div>}
+      {showBottomBar && <div className="pdf-bottom-bar" ref={bottomBarRef}>
+        <div className="pdf-bottom-left">
+          {showSelectQuestion && <button type="button" className="secondary-button pdf-select-question" onClick={() => { setRepairTarget(null); onPanelChange(null); questionRepair.start(null); }}>{ms ? "Pilih soalan" : "Select question"}</button>}
+        </div>
+        <div className="pdf-bottom-center">
+          {drawAllowed && <button type="button" className="write-mode pdf-draw-toggle" aria-label={drawLabel} title={drawLabel} aria-pressed={writingEnabled} disabled={!questionPagesLoaded} onClick={toggleWriting}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="m16 3 5 5-12 12-6 1 1-6L16 3Z"/><path d="m13 6 5 5"/></svg></button>}
+          {composer && <div className="pdf-composer-island" ref={composerRef}>{composer}</div>}
+        </div>
+        <div className="pdf-bottom-right" aria-hidden="true" />
+      </div>}
     </div>
     <aside id="paper-controls" className="paper-overlay controls-pane" data-open={activePanel === "controls"} inert={activePanel !== "controls"} aria-hidden={activePanel !== "controls"}>
       <div className="scheme-resize-handle" role="separator" aria-orientation="vertical" aria-label={S.resizeControls} onPointerDown={startResize} />
