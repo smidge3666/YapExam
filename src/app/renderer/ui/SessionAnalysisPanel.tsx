@@ -16,7 +16,8 @@
  *    selection that is currently typed — never the whole paper.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import type { SessionSummary, PdfSlot } from "@shared/types.js";
 import type { PairingStatus } from "@shared/pairing.js";
 import type { StructureSummary } from "@shared/analysis.js";
@@ -91,6 +92,11 @@ export function structureMessage(structure: StructureSummary, ms: boolean): { la
     timeout: ["Structuring did not finish. Review the retained source regions; retry only if offered.", "Penyusunan tidak selesai. Semak kawasan sumber yang dikekalkan; cuba lagi jika tersedia."],
   };
   return { label, detail: details[structure.code ?? ""]?.[ms ? 1 : 0] ?? (ms ? "Semak kawasan yang ditandakan dan gunakan pembetulan soalan atau skema." : "Review the marked source regions and use question or scheme repair where needed.") };
+}
+
+// Fixed-position dialogs must escape the transformed paper overlay.
+function analysisDialog(content: ReactNode) {
+  return typeof document === "undefined" ? content : createPortal(content, document.body);
 }
 
 export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
@@ -452,7 +458,7 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
       </div>
     </section>
 
-    {scopeOpen && <div className="modal-backdrop" role="presentation" onClick={event => { if (event.target === event.currentTarget) cancelScope(); }}>
+    {scopeOpen && analysisDialog(<div className="modal-backdrop" role="presentation" onClick={event => { if (event.target === event.currentTarget) cancelScope(); }}>
       <form className="modal small-modal" role="dialog" aria-modal="true" aria-label={t["session.pages.scope"]} onSubmit={event => { event.preventDefault(); if (!savingRange && !running && !props.removingSlot && scopeDirty) requestSaveRanges(); }} onKeyDown={event => {
           if (event.key === "Escape") cancelScope();
           else if (event.key === "Enter" && event.target instanceof HTMLInputElement && !event.nativeEvent.isComposing) {
@@ -490,9 +496,9 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
           <button type="submit" className="primary-button" disabled={savingRange || running || !!props.removingSlot || !scopeDirty}>{t["session.pages.save"]}</button>
         </div>
       </form>
-    </div>}
+    </div>)}
 
-    {confirming === estimateKey && estimate && disabledReason === null ? (
+    {confirming === estimateKey && estimate && disabledReason === null ? analysisDialog(
       <ConfirmDialog
         title={t["analysis.confirm.title"]}
         body={hasRun ? t["analysis.confirm.fresh"] : t["analysis.confirm.body"]}
@@ -561,7 +567,7 @@ function ConfirmDialog(props: {
 }) {
   const t = APP_STRINGS[currentAppLanguage()];
   return <div className="modal-backdrop" role="presentation" onClick={(event) => { if (event.target === event.currentTarget) props.onNotNow(); }}>
-    <div className="modal small-modal" role="dialog" aria-modal="true" aria-label={props.title}>
+    <div className="modal small-modal" role="dialog" aria-modal="true" aria-label={props.title} onKeyDown={event => { if (event.key === "Escape") props.onNotNow(); }}>
       <div className="modal-header">
         <h2>{props.title}</h2>
         <button type="button" className="close-button" onClick={props.onNotNow} aria-label={props.notNowLabel}>×</button>

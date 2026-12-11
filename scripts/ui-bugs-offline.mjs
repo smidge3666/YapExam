@@ -167,7 +167,25 @@ try {
       const rangeSession = (await invoke("session:list", { subjectId: subject.id })).find(s => s.name === renamed);
       await evaluate(`[...document.querySelectorAll(".session-entry-name")].find(e=>e.textContent===${JSON.stringify(renamed)}).closest("button").click()`);
       await poll("document.querySelector('.page-bar h1')?.textContent === " + JSON.stringify(renamed), "range fixture open");
+      // Narrow the sidebar and viewport before opening the range dialog.
+      await page.send("Emulation.setDeviceMetricsOverride", {width: 640, height: 300, deviceScaleFactor: 1, mobile: false});
       await click(".analysis-scope-button");
+      check("page selection is portaled directly to body", await evaluate("document.querySelector('.analysis-ranges').closest('.modal-backdrop').parentElement === document.body && !document.querySelector('.paper-overlay .modal-backdrop')"));
+      check("range dialog stays within viewport", await evaluate(`(() => { const m = document.querySelector('.analysis-ranges').closest('.modal'); const r = m.getBoundingClientRect(); return r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight && m.scrollHeight > m.clientHeight; })()`));
+      check("range inputs and actions fit horizontally", await evaluate(`(() => { const m = document.querySelector('.analysis-ranges').closest('.modal'); return m.scrollWidth <= m.clientWidth && [...m.querySelectorAll('input, .modal-actions button')].every(e => e.getBoundingClientRect().width > 0); })()`));
+      await fill(".analysis-ranges input:first-of-type", "2-4");
+      await page.send("Input.dispatchKeyEvent", {type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27});
+      await page.send("Input.dispatchKeyEvent", {type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27});
+      await poll("!document.querySelector('.analysis-ranges')", "Escape cancels range selection");
+      await click(".analysis-scope-button");
+      await evaluate("document.querySelector('.analysis-ranges').closest('.modal-backdrop').click()");
+      await poll("!document.querySelector('.analysis-ranges')", "backdrop cancels range selection");
+      await click(".analysis-scope-button");
+      await fill(".analysis-ranges label:nth-child(2) input", "3-5");
+      await button(".modal", "Cancel");
+      await poll("!document.querySelector('.analysis-ranges')", "Cancel button closes range selection");
+      await click(".analysis-scope-button");
+      check("cancel restores both persisted inputs", await evaluate("[...document.querySelectorAll('.analysis-ranges input')].every(e=>e.value==='')"));
       const rangeInput = ".analysis-ranges input:first-of-type";
       const noRangeError = () => evaluate("!document.querySelector('.analysis-ranges [aria-invalid=true], .analysis-ranges .inline-error, .analysis-panel .inline-error, .toast.error')");
       for (const draft of ["1", "1-", "1-8"]) {
@@ -192,8 +210,14 @@ try {
       await enter();
       await poll("!document.querySelector('.analysis-ranges')", "valid range submitted via Enter");
       check("valid range persisted without changing other slot", (await readRanges()).question === "1-8" && (await readRanges()).scheme === rangeSession.pageRanges.scheme);
+      await page.send("Emulation.clearDeviceMetricsOverride");
       await button(".page-bar", "Close");
       await poll("!document.querySelector('.question-paper-page')", "range fixture closed");
+      if (process.argv.includes("--page-selection")) {
+        check("page-selection regression made no network attempts", (await readFile(blocked, "utf8")) === "" && requests.length === 0);
+        await quit();
+        return;
+      }
       // Seed only the synthetic discovery endpoint; role assignment itself is exercised via UI.
       const provider = await invoke("provider:save", { id: null, label: "Offline models", baseUrl: origin + "/v1", apiKey: null, thinkingLevelMap: {}, modelConfigs: [], manualModelIds: [] });
       check("synthetic provider returns both fixture models", provider.models.length === 2 && requests.length === 1);
