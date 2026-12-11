@@ -18,6 +18,7 @@ Work within the requested scope. Prefer the simplest robust change that fits the
 
 - Whenever starting work on a new task, run `git checkout main && git pull` first so your new branch starts from the latest `main` (if the current working tree has unrelated in-progress work, branch from `origin/main` in a clean worktree instead).
 - Never commit or push directly to `main`. Create a short-lived branch (`feat/...`, `fix/...`, `docs/...`, `chore/...`) and make focused commits.
+- When fixing a GitHub issue, keep its native issue status up to date (In progress, In review, Done), not its labels.
 - Once a branch's work and verification checks pass, push the branch and open a PR for review.
 - Never force-push, rewrite shared history, or discard unrelated user changes.
 
