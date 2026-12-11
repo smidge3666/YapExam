@@ -57,6 +57,7 @@ export interface ViewerCallbacks {
   readonly onError: (kind: PdfViewerErrorKind, message: string, pageNumber?: number) => void;
   readonly onMetrics: (metrics: ViewerMetrics) => void;
   readonly onCurrentPage: (page: number) => void;
+  readonly onPagePainted?: (page: number, canvas: HTMLCanvasElement) => void;
   /** A fragment was activated (click or Enter/Space). Select its unit, never an answer input. */
   readonly onOverlaySelect?: (unitId: string) => void;
   readonly onFeedback?: (feedback: FeedbackTarget | null) => void;
@@ -914,6 +915,7 @@ export class PdfViewerController {
     if (sharp) record.renderedGeneration = generation;
     record.paintedAt = performance.now();
     record.error = null;
+    this.#callbacks.onPagePainted?.(record.pageNumber, canvas);
   }
 
   #cacheCanvas(record: PageRecord, canvas: HTMLCanvasElement, epoch: number | null): Promise<boolean> | null {

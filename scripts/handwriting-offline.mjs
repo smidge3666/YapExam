@@ -336,7 +336,7 @@ try {
         sheetLive = await drawSheet();
       }
       check("virtual sheet redraws the moving stroke before pointer release", sheetLive);
-      await eventually(async()=> (await value("answer:draftGet",address)).ink.length===1, "virtual sheet draft autosaved");
+      await eventually(async()=> { const { ink } = await value("answer:draftGet",address); return ink.length===1 && ink[0].fragment.sourceId === "answer-sheet"; }, "virtual sheet draft autosaved");
       const sheetDraft = (await value("answer:draftGet",address)).ink;
       await select(1);
       await select(0);

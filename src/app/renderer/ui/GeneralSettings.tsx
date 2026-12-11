@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { PRELOAD_PAGE_OPTIONS, resolvePreloadPages } from "../pdf/preload-window.js";
 import { updatePdfPreload, usePdfPreloadPages } from "./pdf-preload-preference.js";
 import { clearPdfRenderCache, pdfRenderCacheUsage } from "../pdf/render-cache.js";
+import { suspendCoverThumbs, clearCoverThumbs } from "../pdf/cover-thumb-queue.js";
 import { PAGE_TIMEOUT_DEFAULT_SECONDS, PAGE_TIMEOUT_MIN_SECONDS, PAGE_TIMEOUT_MAX_SECONDS, validPageTimeoutSeconds } from "@shared/analysis-preferences.js";
 import { DrawingPreferenceControls } from "./AnswerPreferences.js";
 
@@ -28,10 +29,11 @@ export function GeneralSettings() {
     setCacheBusy(true);
     setCacheError(null);
     try {
+      await suspendCoverThumbs();
       await clearPdfRenderCache();
       setCacheUsage(await pdfRenderCacheUsage());
     } catch { setCacheError("Could not clear PDF cache. Try again."); }
-    finally { setCacheBusy(false); }
+    finally { clearCoverThumbs(); setCacheBusy(false); }
   };
   useEffect(() => {
     let live = true;

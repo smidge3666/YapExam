@@ -14,6 +14,7 @@ import type { PairingCoverage, PairingReason, PairingStatus } from "./pairing.js
 import type * as V from "./voice.js";
 import type * as P from "./practice.js";
 import type { PdfRenderCachePage, PdfRenderCacheKey, PdfRenderCacheLookup, PdfRenderCacheUsage } from "./pdf-render-cache.js";
+import type { CoverAddress, CoverInk, CoverInkSave, CoverPreview, CoverThumbSave } from "./cover-preview.js";
 import type {
   AppNotification,
   PdfRendererLog,
@@ -134,6 +135,9 @@ export interface IpcContract {
   };
   "session:create": { request: CreateSessionInput; response: SessionSummary };
   "session:rename": { request: { subjectId: string; sessionId: string; name: string }; response: SessionSummary };
+  "session:getCoverPreview": { request: CoverAddress; response: CoverPreview };
+  "session:saveCoverInk": { request: CoverInkSave; response: CoverInk };
+  "session:saveCoverThumb": { request: CoverThumbSave; response: boolean };
   "session:delete": {
     request: { subjectId: string; sessionId: string };
     response: void;
@@ -474,6 +478,9 @@ export const INVOKABLE_CHANNELS = [
   "session:pickPdf",
   "session:create",
   "session:rename",
+  "session:getCoverPreview",
+  "session:saveCoverInk",
+  "session:saveCoverThumb",
   "session:delete",
   "session:setPdf",
   "session:removePdf",

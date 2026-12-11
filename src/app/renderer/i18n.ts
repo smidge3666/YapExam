@@ -29,6 +29,11 @@ import { readStored, STORAGE_KEYS, writeStored } from "./storage.js";
 
 export type AppLanguage = "en" | "ms";
 
+export const COVER_PREVIEW_STRINGS = {
+  en: { coverPage: "Cover page", loading: "Loading cover…", unavailable: "No preview", saveFailed: "Cover drawing could not be saved." },
+  ms: { coverPage: "Halaman muka", loading: "Memuatkan muka depan…", unavailable: "Tiada pratonton", saveFailed: "Lukisan muka depan tidak dapat disimpan." },
+} as const;
+
 export const DEBUG_STRINGS = {
   en: {
     title: "Debug", marking: "Show marking-scheme debug", speed: "Animation speed",

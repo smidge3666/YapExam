@@ -549,6 +549,17 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .session-row:hover{background:var(--themed-panel, #1b1b1b)}
 .session-row.selected{background:var(--raised)}
 .session-row .session-entry{width:auto}
+.session-row .session-entry{min-width:0;align-items:center;gap:7px}
+.session-row .session-entry:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.session-row .session-entry-name{align-self:stretch;overflow-wrap:anywhere}
+.session-row .session-status-action{align-self:end;margin-bottom:3px}
+.session-cover-preview{display:block;width:100%;max-width:156px;margin:2px auto;pointer-events:none}
+.session-cover-paper{position:relative;display:block;width:100%;aspect-ratio:210/297;overflow:hidden;background:white;border-radius:3px;box-shadow:0 2px 5px #0004}
+.session-cover-paper:has(.session-cover-image){aspect-ratio:auto}
+.session-cover-image{display:block;width:100%;height:auto}
+.session-cover-ink{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none}
+.session-cover-placeholder{display:grid;place-items:center;width:100%;aspect-ratio:210/297;min-height:70px;box-sizing:border-box;background:var(--panel);border:1px solid var(--line);border-radius:3px;color:var(--muted);font-size:11px;text-align:center;padding:8px}
+.session-cover-loading{opacity:.65}
 .session-status-action{
   display:flex;align-items:center;justify-content:center;
   background:transparent;border:0;border-radius:6px;cursor:pointer;
