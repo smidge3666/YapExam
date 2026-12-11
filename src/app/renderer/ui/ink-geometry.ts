@@ -3,11 +3,19 @@ import { DEFAULT_PEN_PREFERENCES } from "./pen-preferences.js";
 
 export type Vec2 = { readonly x: number; readonly y: number };
 type PathSegment = (Vec2 & { readonly kind: "line" }) | (Vec2 & { readonly kind: "quad"; readonly cx: number; readonly cy: number });
+type DiskPrimitive = { readonly kind: "disk"; readonly x: number; readonly y: number; readonly r: number };
+type CapsulePrimitive = {
+  readonly kind: "capsule";
+  readonly ax: number; readonly ay: number; readonly ra: number;
+  readonly bx: number; readonly by: number; readonly rb: number;
+  readonly theta: number; readonly alpha: number;
+};
+type OutlinePrimitive = DiskPrimitive | CapsulePrimitive;
 type Common = { readonly maxRadius: number };
 export type CompiledStroke = Common & (
   | { readonly kind: "dot"; readonly x: number; readonly y: number; readonly radius: number }
   | { readonly kind: "fixed"; readonly width: number; readonly start: Vec2; readonly segments: readonly PathSegment[] }
-  | { readonly kind: "outline"; readonly start: Vec2; readonly segments: readonly PathSegment[]; readonly spine: readonly Vec2[] }
+  | { readonly kind: "outline"; readonly primitives: readonly OutlinePrimitive[]; readonly spine: readonly Vec2[] }
 );
 type Sample = Vec2 & { pressure?: number };
 type Bounds = { minX: number; minY: number; maxX: number; maxY: number };
@@ -20,9 +28,6 @@ const lerp = (a: Vec2, b: Vec2, t: number): Vec2 => ({ x: a.x + (b.x - a.x) * t,
 const mid = (a: Vec2, b: Vec2) => lerp(a, b, .5);
 const line = (end: Vec2): PathSegment => ({ kind: "line", x: end.x, y: end.y });
 const quad = (control: Vec2, end: Vec2): PathSegment => ({ kind: "quad", cx: control.x, cy: control.y, x: end.x, y: end.y });
-const direction = (a: Vec2, b: Vec2): Vec2 => { const d = dist(a, b); return d ? { x: (b.x - a.x) / d, y: (b.y - a.y) / d } : { x: 1, y: 0 }; };
-const normal = (t: Vec2): Vec2 => ({ x: -t.y, y: t.x });
-const offset = (p: Vec2, n: Vec2, r: number): Vec2 => ({ x: p.x + n.x * r, y: p.y + n.y * r });
 export function pressureWidth(pressure?: number): number {
   return Number.isFinite(pressure) ? .3 + 1.4 * clamp(pressure!, 0, 1) : 1;
 }
@@ -53,31 +58,41 @@ export function stabilizeStroke(stroke: InkStroke): Sample[] {
   }
   return result;
 }
-// Round caps and joins use short quadratic arcs. Long spans remain straight:
-// midpoint fitting across an entire sparse outline corner would cut off the ink.
-function unit(angle: number): Vec2 { return { x: Math.cos(angle), y: Math.sin(angle) }; }
-function appendArc(segments: PathSegment[], p: Vec2, r: number, start: number, sweep: number): void {
-  if (Math.abs(sweep) < 1e-9) return;
-  const steps = Math.ceil(Math.abs(sweep) / (Math.PI / 8));
-  for (let i = 0; i < steps; i++) {
-    const a = start + sweep * i / steps, b = start + sweep * (i + 1) / steps;
-    const control = offset(p, unit((a + b) / 2), r / Math.cos((b - a) / 2));
-    segments.push(quad(control, offset(p, unit(b), r)));
-  }
-}
-function appendSide(segments: PathSegment[], p: readonly Vec2[], radii: readonly number[]): void {
-  for (let i = 1; i < p.length; i++) {
-    const v = p[i]!, r = radii[i]!, incoming = direction(p[i - 1]!, v);
-    segments.push(line(offset(v, normal(incoming), r)));
-    if (i < p.length - 1) {
-      const outgoing = direction(v, p[i + 1]!);
-      const cross = incoming.x * outgoing.y - incoming.y * outgoing.x;
-      const dot = incoming.x * outgoing.x + incoming.y * outgoing.y;
-      // At a reversal, signed zero must not choose the opposite cap winding.
-      const turn = Math.abs(cross) < 1e-9 && dot < 0 ? -Math.PI : Math.atan2(cross, dot);
-      appendArc(segments, v, r, Math.atan2(incoming.y, incoming.x) + Math.PI / 2, turn);
+// Each convex subpath has the same winding, so overlapping ink cannot cancel.
+const CONTAIN_EPS = 1e-4;
+const MIN_TANGENT_CHORD = .02;
+function buildOutlinePrimitives(p: readonly Vec2[], radii: readonly number[]): OutlinePrimitive[] {
+  const primitives: OutlinePrimitive[] = [];
+  const covered = new Uint8Array(p.length), needed = new Uint8Array(p.length);
+  for (let i = 0; i < p.length - 1; i++) {
+    const a = p[i]!, b = p[i + 1]!, ra = radii[i]!, rb = radii[i + 1]!;
+    const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
+    if (d <= Math.abs(ra - rb) + CONTAIN_EPS) {
+      needed[ra >= rb ? i : i + 1] = 1;
+      continue;
     }
+    const alpha = Math.acos(clamp((ra - rb) / d, -1, 1));
+    // Only discard a near-contained sliver. A very small nib alone is not containment.
+    if (Math.min(ra, rb) * Math.sin(alpha) < MIN_TANGENT_CHORD &&
+        d - Math.abs(ra - rb) < MIN_TANGENT_CHORD) {
+      needed[ra >= rb ? i : i + 1] = 1;
+      continue;
+    }
+    primitives.push({ kind: "capsule", ax: a.x, ay: a.y, ra, bx: b.x, by: b.y, rb, theta: Math.atan2(dy, dx), alpha });
+    covered[i] = covered[i + 1] = 1;
   }
+  for (let i = 0; i < p.length; i++) {
+    if (needed[i] && !covered[i] && radii[i]! > 0)
+      primitives.push({ kind: "disk", ...p[i]!, r: radii[i]! });
+  }
+  if (!primitives.length) {
+    const i = radii.reduce((largest, r, j) => r > radii[largest]! ? j : largest, 0);
+    primitives.push({ kind: "disk", ...p[i]!, r: radii[i]! });
+  }
+  return primitives;
+}
+function circlePoint(x: number, y: number, r: number, angle: number): Vec2 {
+  return { x: x + r * Math.cos(angle), y: y + r * Math.sin(angle) };
 }
 // Flatten fixed midpoint curves only when an eraser actually needs them.
 function flatten(start: Vec2, segments: readonly PathSegment[]): Vec2[] {
@@ -115,16 +130,7 @@ export function compileStroke(stroke: InkStroke): CompiledStroke {
       : p.slice(1).map(line);
     compiled = { kind: "fixed", width: radii[0]! * 2, start: first, segments, maxRadius };
   } else {
-    // Sweep the stabilized centerline with a tapered ribbon. Each vertex has
-    // a round join for its actual turn angle, without a sharp angle threshold.
-    const firstT = direction(first, p[1]!), lastT = direction(p[p.length - 2]!, last);
-    const start = offset(first, normal(firstT), radii[0]!);
-    const segments: PathSegment[] = [];
-    appendSide(segments, p, radii);
-    appendArc(segments, last, radii.at(-1)!, Math.atan2(lastT.y, lastT.x) + Math.PI / 2, -Math.PI);
-    appendSide(segments, [...p].reverse(), [...radii].reverse());
-    appendArc(segments, first, radii[0]!, Math.atan2(firstT.y, firstT.x) - Math.PI / 2, -Math.PI);
-    compiled = { kind: "outline", start, segments, spine: p, maxRadius };
+    compiled = { kind: "outline", primitives: buildOutlinePrimitives(p, radii), spine: p, maxRadius };
   }
   cache.set(stroke, compiled);
   return compiled;
@@ -144,8 +150,16 @@ export function strokeBounds(compiled: CompiledStroke): Bounds {
     result.maxX = Math.max(result.maxX, p.x + pad); result.maxY = Math.max(result.maxY, p.y + pad);
   };
   if (compiled.kind === "dot") include(compiled, compiled.radius);
-  else {
-    const pad = compiled.kind === "fixed" ? compiled.maxRadius : 0;
+  else if (compiled.kind === "outline") {
+    for (const pr of compiled.primitives) {
+      if (pr.kind === "disk") include(pr, pr.r);
+      else {
+        include({ x: pr.ax, y: pr.ay }, pr.ra);
+        include({ x: pr.bx, y: pr.by }, pr.rb);
+      }
+    }
+  } else {
+    const pad = compiled.maxRadius;
     // A quadratic is contained by its control hull. No flattening for AABB rejection.
     include(compiled.start, pad);
     for (const q of compiled.segments) {
@@ -157,26 +171,67 @@ export function strokeBounds(compiled: CompiledStroke): Bounds {
 }
 const fmt = (n: number) => String(Number(n.toFixed(2)));
 const xy = (p: Vec2) => fmt(p.x) + " " + fmt(p.y);
+function svgDisk(x: number, y: number, radius: number): string {
+  const l = xy({ x: x - radius, y }), r = xy({ x: x + radius, y });
+  const arc = " A " + fmt(radius) + " " + fmt(radius) + " 0 1 0 ";
+  return "M " + l + arc + r + arc + l + " Z";
+}
+const outlineFmt = (n: number) => String(Number(n.toFixed(4)));
+const outlineXY = (p: Vec2) => outlineFmt(p.x) + " " + outlineFmt(p.y);
+function svgArc(x: number, y: number, r: number, start: number, sweep: number): string {
+  // Split near-semicircles and long arcs to avoid rounded endpoints collapsing
+  // a nearly full circle or ambiguously choosing its center.
+  const steps = Math.abs(sweep) > Math.PI * .99 ? 2 : 1;
+  let path = "";
+  for (let i = 1; i <= steps; i++)
+    path += " A " + outlineFmt(r) + " " + outlineFmt(r) + " 0 0 0 " + outlineXY(circlePoint(x, y, r, start + sweep * i / steps));
+  return path;
+}
 export function toSvgPathData(c: CompiledStroke): string {
-  if (c.kind === "dot") {
-    const l = xy({ x: c.x - c.radius, y: c.y }), r = xy({ x: c.x + c.radius, y: c.y });
-    const arc = " A " + fmt(c.radius) + " " + fmt(c.radius) + " 0 1 0 ";
-    return "M " + l + arc + r + arc + l + " Z";
-  }
-  return "M " + xy(c.start) + c.segments.map(q => q.kind === "line" ? " L " + xy(q) : " Q " + fmt(q.cx) + " " + fmt(q.cy) + " " + xy(q)).join("") + (c.kind === "outline" ? " Z" : "");
+  if (c.kind === "dot") return svgDisk(c.x, c.y, c.radius);
+  if (c.kind === "outline") return c.primitives.map(pr => {
+    if (pr.kind === "disk") return "M " + outlineXY(circlePoint(pr.x, pr.y, pr.r, 0)) +
+      svgArc(pr.x, pr.y, pr.r, 0, -Math.PI) +
+      svgArc(pr.x, pr.y, pr.r, -Math.PI, -Math.PI) + " Z";
+    const plus = pr.theta + pr.alpha, minus = pr.theta - pr.alpha;
+    return "M " + outlineXY(circlePoint(pr.ax, pr.ay, pr.ra, plus)) +
+      " L " + outlineXY(circlePoint(pr.bx, pr.by, pr.rb, plus)) +
+      svgArc(pr.bx, pr.by, pr.rb, plus, -2 * pr.alpha) +
+      " L " + outlineXY(circlePoint(pr.ax, pr.ay, pr.ra, minus)) +
+      svgArc(pr.ax, pr.ay, pr.ra, minus, 2 * pr.alpha - 2 * Math.PI) + " Z";
+  }).join(" ");
+  return "M " + xy(c.start) + c.segments.map(q => q.kind === "line" ? " L " + xy(q) : " Q " + fmt(q.cx) + " " + fmt(q.cy) + " " + xy(q)).join("");
 }
 export function paintCompiledStroke(ctx: CanvasRenderingContext2D, c: CompiledStroke, color: string, scaleX = 1, scaleY = 1): void {
   ctx.save(); ctx.scale(scaleX, scaleY); ctx.fillStyle = ctx.strokeStyle = color;
   ctx.beginPath();
   if (c.kind === "dot") { ctx.arc(c.x, c.y, c.radius, 0, 2 * Math.PI); ctx.fill(); }
-  else {
+  else if (c.kind === "outline") {
+    for (const pr of c.primitives) {
+      if (pr.kind === "disk") {
+        ctx.moveTo(pr.x + pr.r, pr.y);
+        ctx.arc(pr.x, pr.y, pr.r, 0, -2 * Math.PI, true);
+      } else {
+        const plus = pr.theta + pr.alpha, minus = pr.theta - pr.alpha;
+        const a = circlePoint(pr.ax, pr.ay, pr.ra, plus);
+        const b = circlePoint(pr.bx, pr.by, pr.rb, plus);
+        const end = circlePoint(pr.ax, pr.ay, pr.ra, minus);
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.arc(pr.bx, pr.by, pr.rb, plus, minus, true);
+        ctx.lineTo(end.x, end.y);
+        ctx.arc(pr.ax, pr.ay, pr.ra, minus, plus - 2 * Math.PI, true);
+      }
+      ctx.closePath();
+    }
+    ctx.fill("nonzero");
+  } else {
     ctx.moveTo(c.start.x, c.start.y);
     for (const q of c.segments) {
       if (q.kind === "line") ctx.lineTo(q.x, q.y);
       else ctx.quadraticCurveTo(q.cx, q.cy, q.x, q.y);
     }
-    if (c.kind === "fixed") { ctx.lineWidth = c.width; ctx.lineCap = ctx.lineJoin = "round"; ctx.stroke(); }
-    else { ctx.closePath(); ctx.fill("nonzero"); }
+    ctx.lineWidth = c.width; ctx.lineCap = ctx.lineJoin = "round"; ctx.stroke();
   }
   ctx.restore();
 }
