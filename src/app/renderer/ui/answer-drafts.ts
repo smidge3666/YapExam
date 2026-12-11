@@ -3,6 +3,7 @@ import type { AnswerAddress, AnswerDraft, AnswerDraftSave, AnswerRun, DraftInkSt
 
 type DraftTransport = Pick<Window["harness"], "answer:draftGet" | "answer:draftSave"> &
   Partial<Pick<Window["harness"], "answer:listDrafts">>;
+type PendingEdit = { address: AnswerAddress; patch: Partial<Pick<AnswerDraft, "text" | "voice" | "ink">> };
 type Entry = {
   address: AnswerAddress;
   value: AnswerDraft;
@@ -21,6 +22,7 @@ const entryHasDraft = (draft: AnswerDraft) =>
 /** One coordinator per paper run. Never infer a write address from current selection. */
 export class AnswerDrafts {
   #entries = new Map<string, Entry>();
+  #pendingEdits = new Map<string, PendingEdit>();
   #loads = new Map<string, Promise<AnswerDraft | undefined>>();
   #listeners = new Set<() => void>();
   #syncListeners = new Set<DraftSyncListener>();
@@ -37,10 +39,10 @@ export class AnswerDrafts {
   subscribeSync = (listener: DraftSyncListener) => { this.#syncListeners.add(listener); return () => { this.#syncListeners.delete(listener); }; };
   getSnapshot = () => this.#version;
   get hasError() { return this.#loadErrors.size > 0 || [...this.#entries.values()].some(e => e.error); }
-  get hasSaveError() { return [...this.#entries.values()].some(e => e.error); }
-  get hasPending() { return [...this.#entries.values()].some(e => e.dirty || !!e.saving); }
+  get hasSaveError() { return [...this.#pendingEdits.keys()].some(key => this.#loadErrors.has(key)) || [...this.#entries.values()].some(e => e.error); }
+  get hasPending() { return this.#pendingEdits.size > 0 || [...this.#entries.values()].some(e => e.dirty || !!e.saving); }
   get hasAnyDraft() {
-    if (this.#persistedDraftUnits.size > 0) return true;
+    if (this.#persistedDraftUnits.size > 0 || this.#pendingEdits.size > 0) return true;
     return [...this.#entries.values()].some(e => entryHasDraft(e.value));
   }
   peek(address: AnswerAddress) { return this.#entries.get(this.#key(address))?.value; }
@@ -72,6 +74,7 @@ export class AnswerDrafts {
         continue;
       }
       if (this.#loads.has(key)) continue;
+      if (this.#pendingEdits.has(key)) { prefetch.push(address); continue; }
       if (row.hasDraft) prefetch.push(address);
       else {
         this.#entries.set(key, {
@@ -86,6 +89,13 @@ export class AnswerDrafts {
       if (entry.address.runId === run.runId && !presentKeys.has(key)) {
         clearTimeout(entry.timer);
         this.#entries.delete(key);
+        this.#loadErrors.delete(key);
+        changed = true;
+      }
+    }
+    for (const [key, edit] of this.#pendingEdits) {
+      if (edit.address.runId === run.runId && !presentKeys.has(key)) {
+        this.#pendingEdits.delete(key);
         this.#loadErrors.delete(key);
         changed = true;
       }
@@ -105,11 +115,15 @@ export class AnswerDrafts {
         const result = await this.api["answer:draftGet"](address);
         if (!result.ok) throw new Error("draft read failed");
         this.#loadErrors.delete(key);
-        this.#entries.set(key, { address, value: result.value, dirty: false, version: 0, error: false });
+        const edit = this.#pendingEdits.get(key);
+        this.#pendingEdits.delete(key);
+        const entry: Entry = { address, value: { ...result.value, ...edit?.patch }, dirty: false, version: 0, error: false };
+        this.#entries.set(key, entry);
+        if (edit) this.#changed(entry);
         if (entryHasDraft(result.value)) this.#persistedDraftUnits.add(key);
         else this.#persistedDraftUnits.delete(key);
-        this.#notifySync(address.unitId, result.value, "hydrated");
-        return result.value;
+        this.#notifySync(address.unitId, entry.value, "hydrated");
+        return entry.value;
       } catch { this.#loadErrors.add(key); return undefined; }
       finally { this.#loads.delete(key); this.#notify(); }
     })();
@@ -121,12 +135,15 @@ export class AnswerDrafts {
     const key = this.#key(address);
     const existing = this.#entries.get(key);
     if (!existing) return this.load(address);
+    const version = existing.version;
+    const revision = existing.value.revision;
     try {
       const result = await this.api["answer:draftGet"](address);
       if (!result.ok || !isActive()) return undefined;
       const current = this.#entries.get(key);
-      if (!current) return undefined;
+      if (current !== existing) return undefined;
       const fresh = result.value;
+      if (current.value.revision !== revision || (!current.dirty && !current.saving && current.version !== version) || fresh.revision < current.value.revision) return current.value;
       const structureChanged = current.value.structureRevision !== fresh.structureRevision;
       const voiceChanged = current.value.voice?.draftId !== fresh.voice?.draftId;
       if (current.dirty || current.saving) {
@@ -146,20 +163,28 @@ export class AnswerDrafts {
       this.#loadErrors.delete(key);
       if (structureChanged) this.#notifySync(address.unitId, current.value, "structure_changed");
       else if (voiceChanged) this.#notifySync(address.unitId, current.value, "voice_refreshed");
-      else if (!current.dirty) this.#notifySync(address.unitId, current.value, "hydrated");
+      if (!structureChanged && !current.dirty && !current.saving) this.#notifySync(address.unitId, current.value, "hydrated");
       this.#notify();
       return current.value;
     } catch { return undefined; }
   }
+  #queueEdit(address: AnswerAddress, patch: PendingEdit["patch"]) {
+    const key = this.#key(address);
+    this.#pendingEdits.set(key, { address, patch: { ...this.#pendingEdits.get(key)?.patch, ...patch } });
+    this.#notify();
+    void this.load(address);
+  }
   setText(address: AnswerAddress, text: string, voiceDraftId?: string) {
     const e = this.#entries.get(this.#key(address));
-    if (!e || e.value.text === text && e.value.voice?.draftId === voiceDraftId) return;
+    if (!e) { this.#queueEdit(address, { text, voice: voiceDraftId ? { draftId: voiceDraftId } : undefined }); return; }
+    if (e.value.text === text && e.value.voice?.draftId === voiceDraftId) return;
     e.value = { ...e.value, text, voice: voiceDraftId ? { draftId: voiceDraftId } : undefined };
     this.#changed(e);
   }
   setInk(address: AnswerAddress, ink: readonly DraftInkStroke[]) {
     const e = this.#entries.get(this.#key(address));
-    if (!e || e.value.ink.length === ink.length && e.value.ink.every((stroke, i) => stroke === ink[i])) return;
+    if (!e) { this.#queueEdit(address, { ink: [...ink] }); return; }
+    if (e.value.ink.length === ink.length && e.value.ink.every((stroke, i) => stroke === ink[i])) return;
     e.value = { ...e.value, ink: [...ink] };
     this.#changed(e);
   }
@@ -172,7 +197,10 @@ export class AnswerDrafts {
   async flush(address: AnswerAddress): Promise<boolean> {
     const key = this.#key(address);
     const e = this.#entries.get(key);
-    if (!e) return true;
+    if (!e) {
+      if (!this.#pendingEdits.has(key)) return true;
+      return !!await this.load(address) && await this.flush(address);
+    }
     clearTimeout(e.timer);
     if (e.saving && !await e.saving) return false;
     if (e.saving) return this.flush(address);
@@ -224,7 +252,8 @@ export class AnswerDrafts {
     return ok && (!e.dirty || await this.flush(address));
   }
   async flushAll(): Promise<boolean> {
-    const results = await Promise.all([...this.#entries.values()].map(e => this.flush(e.address)));
+    const addresses = [...this.#entries.values(), ...this.#pendingEdits.values()].map(e => e.address);
+    const results = await Promise.all(addresses.map(address => this.flush(address)));
     return results.every(Boolean);
   }
   /** Submission has already atomically cleared this modality in main. */
@@ -242,6 +271,6 @@ export class AnswerDrafts {
   forget(address: AnswerAddress) {
     const key = this.#key(address), e = this.#entries.get(key);
     if (e) clearTimeout(e.timer);
-    this.#entries.delete(key); this.#loadErrors.delete(key); this.#persistedDraftUnits.delete(key); this.#notify();
+    this.#entries.delete(key); this.#pendingEdits.delete(key); this.#loadErrors.delete(key); this.#persistedDraftUnits.delete(key); this.#notify();
   }
 }

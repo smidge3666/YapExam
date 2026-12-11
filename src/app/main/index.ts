@@ -21,6 +21,7 @@ import { SessionStore } from "./session-store.js";
 import { SettingsStore } from "./settings-store.js";
 import type { SessionAnalysisService } from "./analysis/session-analysis.js";
 import { loadDurable } from "./durable.js";
+import { DraftCloseHandshake } from "./draft-close-handshake.js";
 import { registerQuestionProtocol } from "./question-protocol.js";
 
 protocol.registerSchemesAsPrivileged([
@@ -39,8 +40,12 @@ const resourcesDir = app.isPackaged
 
 let mainWindow: BrowserWindow | null = null;
 let analysis: SessionAnalysisService | undefined;
-let quitting: Promise<void> | undefined;
+let shuttingDown: Promise<void> | undefined;
+let quitRequested = false;
 let quitDrained = false;
+let drainedWindow: BrowserWindow | null = null;
+let loadedWindow: BrowserWindow | null = null;
+const draftClose = new DraftCloseHandshake<BrowserWindow>();
 const rendererFile = join(here, "..", "renderer", "index.html");
 const devUrl = isDev ? process.env.ELECTRON_RENDERER_URL : undefined;
 const rendererUrl = devUrl ? new URL(devUrl).href : pathToFileURL(rendererFile).href;
@@ -109,6 +114,7 @@ async function start(): Promise<void> {
 
   const { registerIpc } = await import("./ipc-handlers.js");
   analysis = await registerIpc({ paths, providers, subjects, sessions, settings, resourcesDir,
+    acknowledgeDraftFlush: (window, id, status) => { draftClose.acknowledge(window, id, status); },
     trustedWindow: (window, url) => window === mainWindow && url === rendererUrl });
   registerQuestionProtocol(paths);
 
@@ -184,40 +190,104 @@ async function createWindow(): Promise<void> {
   });
 
   const window = mainWindow;
-  let drained = false;
-  let closing: Promise<void> | undefined;
   window.on("close", event => {
-    if (drained || quitDrained || !analysis) return;
+    if (drainedWindow === window || quitDrained || !analysis) return;
     event.preventDefault();
-    closing ??= analysis.closeAll().then(() => {
-      drained = true;
-      if (!window.isDestroyed()) window.close();
-    }, () => { log.warn("voice.teardown", "Window close refused: session work could not be released"); })
-      .finally(() => { closing = undefined; });
+    requestShutdown(window, false);
   });
   const invalidateRenderer = () => {
     void analysis?.closeAll().catch(() => log.warn("voice.teardown", "Could not release session after renderer departure"));
   };
-  window.webContents.on("render-process-gone", invalidateRenderer);
-  let loaded = false;
-  window.webContents.on("did-finish-load", () => { loaded = true; });
-  window.webContents.on("did-start-navigation", details => {
-    if (loaded && details.isMainFrame && !details.isSameDocument) invalidateRenderer();
+  window.webContents.on("render-process-gone", () => {
+    if (loadedWindow === window) loadedWindow = null;
+    invalidateRenderer();
   });
-  window.on("closed", () => { if (mainWindow === window) mainWindow = null; });
+  window.webContents.on("did-finish-load", () => { loadedWindow = window; });
+  window.webContents.on("did-start-navigation", details => {
+    if (loadedWindow === window && details.isMainFrame && !details.isSameDocument) {
+      loadedWindow = null;
+      invalidateRenderer();
+    }
+  });
+  window.on("closed", () => { if (mainWindow === window) mainWindow = null; if (drainedWindow === window) drainedWindow = null; if (loadedWindow === window) loadedWindow = null; });
 
   if (devUrl) await window.loadURL(devUrl);
   else await window.loadFile(rendererFile);
 }
 
+/** Do not close SQLite/session resources until draft writes have been acknowledged. */
+function canFlushRenderer(window: BrowserWindow): boolean {
+  return loadedWindow === window && !window.isDestroyed() && !window.webContents.isDestroyed() &&
+    !window.webContents.isCrashed() && !window.webContents.isLoadingMainFrame() &&
+    window.webContents.mainFrame.url === rendererUrl;
+}
+
+async function flushBeforeShutdown(window: BrowserWindow): Promise<boolean> {
+  if (!canFlushRenderer(window)) return true;
+  const outcome = await draftClose.request(window, requestId => {
+    window.webContents.send("window:prepareClose", { requestId });
+  });
+  if (outcome === "saved") return true;
+  if (!canFlushRenderer(window)) return true;
+  // Default to keeping the window open. A timeout or a failed write never implies consent to discard.
+  const choice = await dialog.showMessageBox(window, {
+    type: "warning", title: "Closing YapExam",
+    message: outcome === "timeout" ? "The window did not confirm that answer drafts were saved."
+      : outcome === "busy" ? "An answer submission, voice capture, or confirmation is still in progress." : "Some answer drafts could not be saved.",
+    detail: outcome === "busy" ? "Keep the window open to finish the pending work, or close without saving any unfinished changes."
+      : "Keep the window open to retry, or close without saving the latest changes.",
+    buttons: ["Keep open", "Close without saving"], defaultId: 0, cancelId: 0, noLink: true,
+  });
+  return choice.response === 1;
+}
+
+function requestShutdown(window: BrowserWindow | null, quit: boolean): void {
+  quitRequested ||= quit;
+  if (shuttingDown) return;
+  shuttingDown = (async () => {
+    let proceed = false;
+    let permanent = false;
+    try {
+      if (window && !window.isDestroyed() && !await flushBeforeShutdown(window)) return;
+      permanent = quitRequested;
+      await analysis?.closeAll(permanent);
+      // A native Quit can arrive while the window-close drain is running.
+      if (quitRequested && !permanent) {
+        permanent = true;
+        await analysis?.closeAll(true);
+      }
+      proceed = true;
+    } catch {
+      if (permanent) {
+        log.warn("voice.teardown", "Permanent shutdown could not release all session work; proceeding with quit");
+        proceed = true;
+      } else {
+        log.warn("voice.teardown", "Shutdown refused: drafts or session work could not be released");
+      }
+    } finally {
+      shuttingDown = undefined;
+      if (!proceed) {
+        quitRequested = false;
+        if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) {
+          try { window.webContents.send("window:closeCancelled"); } catch { /* renderer departed */ }
+        }
+      }
+    }
+    if (!proceed) return;
+    if (quitRequested) {
+      quitDrained = true;
+      app.quit();
+    } else if (window && !window.isDestroyed()) {
+      drainedWindow = window;
+      window.close();
+    }
+  })();
+}
+
 app.on("before-quit", event => {
   if (!analysis || quitDrained) return;
   event.preventDefault();
-  quitting ??= analysis.closeAll(true).then(() => {
-    quitDrained = true;
-    app.quit();
-  }, () => { log.warn("voice.teardown", "Quit refused: session work could not be released"); })
-    .finally(() => { quitting = undefined; });
+  requestShutdown(mainWindow, true);
 });
 
 app.on("window-all-closed", () => {
