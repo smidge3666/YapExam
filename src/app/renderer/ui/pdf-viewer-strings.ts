@@ -34,6 +34,7 @@ export interface PdfViewerStrings {
   readonly openScheme: string;
   readonly closeScheme: string;
   readonly resizeScheme: string;
+  readonly resizeControls: string;
 }
 
 function viewerStrings(language: PdfViewerLanguage): PdfViewerStrings {
@@ -54,6 +55,7 @@ function viewerStrings(language: PdfViewerLanguage): PdfViewerStrings {
     openScheme: translate(language, "viewer.openScheme"),
     closeScheme: translate(language, "viewer.closeScheme"),
     resizeScheme: translate(language, "viewer.resizeScheme"),
+    resizeControls: translate(language, "viewer.resizeControls"),
   };
 }
 

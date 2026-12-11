@@ -114,6 +114,7 @@ export interface AppStrings {
   readonly "viewer.openScheme": string;
   readonly "viewer.closeScheme": string;
   readonly "viewer.resizeScheme": string;
+  readonly "viewer.resizeControls": string;
 
   // ── explorer session analysis status (spec §7, Phase 3) ───────────────────
   /** Accessible label + tooltip; never colour alone. */
@@ -269,6 +270,7 @@ const EN: AppStrings = {
   "viewer.openScheme": "Open marking scheme",
   "viewer.closeScheme": "Close marking scheme",
   "viewer.resizeScheme": "Resize marking scheme panel",
+  "viewer.resizeControls": "Resize Analysis and Grading panel",
 
   "analysis.status.notAnalyzed": "Not analysed",
   "analysis.status.inProgress": "Analysis in progress",
@@ -420,6 +422,7 @@ const MS: AppStrings = {
   "viewer.openScheme": "Buka skema pemarkahan",
   "viewer.closeScheme": "Tutup skema pemarkahan",
   "viewer.resizeScheme": "Ubah saiz panel skema pemarkahan",
+  "viewer.resizeControls": "Ubah saiz panel Analisis dan Pemarkahan",
 
   "analysis.status.notAnalyzed": "Belum dianalisis",
   "analysis.status.inProgress": "Analisis sedang berjalan",

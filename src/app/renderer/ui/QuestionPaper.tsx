@@ -30,6 +30,40 @@ function storedSchemeWidth(): number {
   return readStoredNumber(SCHEME_WIDTH_KEY, SCHEME_DEFAULT_WIDTH, SCHEME_MIN_WIDTH, 4000);
 }
 
+/** Bind one pointer drag; the caller cancels it when unmounting. */
+export function bindPanelResize(host: Pick<HTMLElement, "getBoundingClientRect">, pointerId: number, initialWidth: number, sheet: boolean, setWidth: (width: number) => void, onEnd: () => void): () => void {
+  const previousCursor = document.body.style.cursor;
+  const previousSelection = document.body.style.userSelect;
+  document.body.style.cursor = "col-resize";
+  document.body.style.userSelect = "none";
+  let latest = initialWidth;
+  let ended = false;
+  const move = (event: PointerEvent) => {
+    if (event.pointerId !== pointerId) return;
+    const bounds = host.getBoundingClientRect();
+    const max = Math.max(0, sheet ? bounds.width * .55 : bounds.width - QUESTION_VISIBLE_EDGE);
+    const min = Math.min(SCHEME_MIN_WIDTH, max);
+    latest = Math.round(Math.min(max, Math.max(min, bounds.right - event.clientX)));
+    setWidth(latest);
+  };
+  const end = () => {
+    if (ended) return;
+    ended = true;
+    document.body.style.cursor = previousCursor;
+    document.body.style.userSelect = previousSelection;
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", finish);
+    window.removeEventListener("pointercancel", finish);
+    writeStored(SCHEME_WIDTH_KEY, String(latest));
+    onEnd();
+  };
+  const finish = (event: PointerEvent) => { if (event.pointerId === pointerId) end(); };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", finish);
+  window.addEventListener("pointercancel", finish);
+  return end;
+}
+
 /**
  * Centre question viewer plus an optional, lazily mounted scheme viewer.
  * The two viewers are independent instances and can be scrolled separately.
@@ -42,7 +76,8 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
   const hostRef = useRef<HTMLDivElement>(null);
   const questionPaneRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLDivElement>(null);
-  const draggingRef = useRef(false);
+  const resizeCleanup = useRef<(() => void) | null>(null);
+  useEffect(() => () => resizeCleanup.current?.(), []);
   const [schemeRetained, setSchemeRetained] = useState(false);
   const repairWasClosed = useRef(false);
   const [repairTarget, setRepairTarget] = useState<{ runId: string; unitId: string; revision: number } | null>(null);
@@ -119,30 +154,12 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
 
   /** Drag the scheme panel's left edge; the width persists across sessions. */
   const startResize = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
     event.preventDefault();
     const host = hostRef.current;
     if (!host) return;
-    const bounds = host.getBoundingClientRect();
-    draggingRef.current = true;
-    document.body.style.cursor = "col-resize";
-    document.body.style.userSelect = "none";
-    let latest = schemeWidth;
-    const move = (moveEvent: PointerEvent) => {
-      if (!draggingRef.current) return;
-      const max = Math.max(SCHEME_MIN_WIDTH, activePanel === "sheet" ? bounds.width * .55 : bounds.width - QUESTION_VISIBLE_EDGE);
-      latest = Math.round(Math.min(max, Math.max(SCHEME_MIN_WIDTH, bounds.right - moveEvent.clientX)));
-      setSchemeWidth(latest);
-    };
-    const end = () => {
-      draggingRef.current = false;
-      document.body.style.cursor = "";
-      document.body.style.userSelect = "";
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", end);
-      writeStored(SCHEME_WIDTH_KEY, String(latest));
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", end);
+    resizeCleanup.current?.();
+    resizeCleanup.current = bindPanelResize(host, event.pointerId, schemeWidth, activePanel === "sheet", setSchemeWidth, () => { resizeCleanup.current = null; });
   };
 
   const selected = questionOverlay?.units.find(u => u.runId === questionOverlay.runId && u.unitId === questionOverlay.selectedUnitId);
@@ -213,7 +230,10 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
       </div>}
       {composer && <div className="pdf-composer-island" ref={composerRef} hidden={questionRepair.active}>{composer}</div>}
     </div>
-    {controls}
+    <aside id="paper-controls" className="paper-overlay controls-pane" data-open={activePanel === "controls"} inert={activePanel !== "controls"} aria-hidden={activePanel !== "controls"}>
+      <div className="scheme-resize-handle" role="separator" aria-orientation="vertical" aria-label={S.resizeControls} onPointerDown={startResize} />
+      <div className="session-side-panel controls-scroll">{controls}</div>
+    </aside>
     {sheetOpen && handwriting && writingUnit && <div className="pdf-pane answer-sheet-pane">
       <div className="scheme-resize-handle" role="separator" aria-orientation="vertical" aria-label={ms ? "Ubah saiz helaian jawapan" : "Resize answer sheet"} onPointerDown={startResize} />
       <AnswerSheet key={writingUnit} unitId={writingUnit} label={selected?.printedUnitId ?? writingUnit} handwriting={handwriting} language={ms ? "ms" : "en"} onClose={() => onPanelChange(null)} />

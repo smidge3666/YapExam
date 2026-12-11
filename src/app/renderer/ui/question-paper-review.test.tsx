@@ -5,7 +5,8 @@ import { emptyUnit } from "@shared/gradable-unit.js";
 import type { ReviewRegion } from "@shared/analysis.js";
 import type { SessionSummary } from "@shared/types.js";
 import type { ViewerOverlayInput } from "./PdfViewer.js";
-import { QuestionPaper } from "./QuestionPaper.js";
+import { bindPanelResize, QuestionPaper } from "./QuestionPaper.js";
+import { STORAGE_KEYS } from "../storage.js";
 
 const mocked = vi.hoisted(() => ({ start: vi.fn(), viewer: vi.fn() }));
 vi.mock("./question-repair.js", () => ({ useQuestionRepair: () => ({ active: false, start: mocked.start, selection: undefined, cancel: vi.fn(), restore: vi.fn() }) }));
@@ -55,5 +56,43 @@ describe("question paper review activation", () => {
     expect(onPanelChange).not.toHaveBeenCalled();
     props.overlay.onReviewRepair?.("conflict");
     expect(mocked.start).toHaveBeenCalledExactlyOnceWith(unit.unitId);
+  });
+});
+
+describe("paper controls overlay resize", () => {
+  it.each(["Analysis", "Grading"])("renders a pinned separator outside the %s scroll container", tab => {
+    const html = renderToStaticMarkup(<QuestionPaper subjectId={session.subjectId} session={session} activePanel="controls" onPanelChange={vi.fn()} controls={<div role="tabpanel">{tab}</div>} onError={vi.fn()} />);
+    expect(html).toContain('class="paper-overlay controls-pane" data-open="true"');
+    expect(html).toMatch(/<aside[^>]+><div class="scheme-resize-handle" role="separator" aria-orientation="vertical" aria-label="Resize Analysis and Grading panel"><\/div><div class="session-side-panel controls-scroll">/);
+    expect(html).toContain(tab);
+    expect(html).toContain('class="pdf-pane question-pane"');
+  });
+  it.each([[1000, 880, 280], [350, 230, 230]])("clamps a %dpx host and persists the last width on cancellation", (width, max, min) => {
+    const events = new EventTarget();
+    const style = {cursor: "", userSelect: ""};
+    const setItem = vi.fn();
+    vi.stubGlobal("window", events);
+    vi.stubGlobal("document", {body: {style}});
+    vi.stubGlobal("localStorage", {setItem});
+    try {
+      const change = vi.fn();
+      const ended = vi.fn();
+      const host = {getBoundingClientRect: () => ({width, right: width}) as DOMRect};
+      const dispatch = (type: string, clientX: number, pointerId = 1) => events.dispatchEvent(Object.assign(new Event(type), {clientX, pointerId}));
+      const stop = bindPanelResize(host, 1, 420, false, change, ended);
+      dispatch("pointermove", 0, 2);
+      expect(change).not.toHaveBeenCalled();
+      dispatch("pointermove", 0);
+      expect(change).toHaveBeenLastCalledWith(max);
+      dispatch("pointermove", width);
+      expect(change).toHaveBeenLastCalledWith(min);
+      dispatch("pointercancel", width);
+      expect(setItem).toHaveBeenCalledWith(STORAGE_KEYS.schemePaneWidth, String(min));
+      expect(style).toEqual({cursor: "", userSelect: ""});
+      dispatch("pointermove", 0);
+      stop();
+      expect(change).toHaveBeenCalledTimes(2);
+      expect(ended).toHaveBeenCalledTimes(1);
+    } finally { vi.unstubAllGlobals(); }
   });
 });
