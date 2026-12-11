@@ -778,7 +778,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
               if (!event.nativeEvent.isTrusted) return;
               if (capturePhase.current === "connecting" || capturePhase.current === "recording") finishHold(false);
               else if (capturePhase.current === "idle") startHold(null);
-            }} onBlur={() => { if (hold.current) finishHold(true); }}>
+            }}>
             <svg aria-hidden="true" viewBox="0 0 24 24">{recording ? <rect x="7" y="7" width="10" height="10" rx="1"/> : <><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-3 0h6"/></>}</svg>
             <span className="composer-tool-label">{t.hold}</span><kbd className="composer-sr-only">{shortcutLabel}</kbd>
           </button>

@@ -107,7 +107,7 @@ await withTestElectron("yapexam-question-nav-", async (profile, launch) => {
     await edit("first unsent draft");
     // A blocked retake consumes the physical key all the way through release,
     // even if focus changes to the newly mounted discard confirmation.
-    for (const selector of ['.pdf-overlay-box[data-unit-id="1(b)"]', '.pdf-question-navigation button[aria-label="Next question"]']) {
+    for (const selector of ['.pdf-overlay-box[data-unit-id="1(b)"]', '.pdf-question-navigation button[aria-label="Next question"]', '.question-paper-page .page-bar-actions > button.secondary-button']) {
       await focusControl(selector);
       await evaluate("window.__spaceAudit = []");
       await dispatchKey("keyDown", " ", "Space", 32, 0, " ");
@@ -118,6 +118,7 @@ await withTestElectron("yapexam-question-nav-", async (profile, launch) => {
       await poll("window.__spaceAudit.length === 3", "repeat and release audited");
       assert.deepEqual(await evaluate("window.__spaceAudit"), [["keydown",true,false],["keydown",true,true],["keyup",true,false]]);
       assert.equal(await evaluate(selected(address.unitId)), true, "Space must not select another question");
+      assert.equal(await evaluate("document.querySelector('.question-paper-page .page-bar h1')?.textContent"), "Navigation paper", "Space must not close the paper");
       assert.equal(await evaluate("document.querySelector('.answer-editor textarea').value"), "first unsent draft");
       assert.equal(await evaluate("!!document.querySelector('.discard-confirm')"), true, "Space release must not confirm discard");
       await nativeKey("Escape", "Escape", 27);

@@ -122,6 +122,25 @@ async function exercise(userData, launch, stop, check) {
     const afterRelease = await evaluate(`navigator.mediaDevices.getUserMedia({audio:true}).then(s=>{s.getTracks().forEach(t=>t.stop());return false;}, e=>e.name==="NotAllowedError")`);
     check("Send shows committed answer and release revokes audio permission", afterRelease);
 
+    // A deferred pointer-focus release can blur the mic during a keyboard hold.
+    // Only physical key release (or window-level abandonment) should end it.
+    await watchTracks();
+    const beforeBlur = speech.takes;
+    await focusMic();
+    await space("keyDown");
+    await poll(`document.querySelector('.answer-status')?.textContent.includes('Listening')`, "focused microphone starts keyboard hold");
+    await evaluate(`(() => {
+      const mic = document.querySelector('.hold-to-talk');
+      if (document.activeElement !== mic) throw Error("microphone lost focus before regression");
+      mic.blur();
+    })()`);
+    await sleep(180);
+    check("keyboard hold survives microphone button blur", await evaluate(`document.querySelector('.hold-to-talk')?.getAttribute('aria-pressed') === 'true' && window.__fakeAudioTracks.at(-1)?.readyState === 'live'`));
+    await space("keyUp");
+    await poll(`document.querySelector('.answer-editor textarea')?.value === 'offline spoken sample' && !document.querySelector('.answer-editor textarea')?.readOnly`, "blurred microphone hold finishes on key release");
+    check("blurred keyboard hold returns a single transcript and releases the track", speech.takes === beforeBlur + 1 &&
+      await evaluate(`window.__fakeAudioTracks.at(-1)?.readyState === 'ended'`));
+
     const voiceLogs = await Promise.all([join(userData, 'logs/main.log'), join(dir, 'agent-log.jsonl')].map(path => readFile(path, 'utf8')));
     check("built-main logs omit answer text and credential", voiceLogs.every(log => !log.includes(canary) && !log.includes('offline spoken sample') && !log.includes('offline edited sample')));
     await watchTracks();
