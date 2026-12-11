@@ -829,7 +829,7 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 .home-tile-preview .session-cover-paper, .home-tile-preview .session-cover-placeholder { border-radius: 5px; }
 .home-new-session-box { border: 1.5px dashed var(--line); background: var(--app-bg); color: var(--muted); }
 .home-new-session-tile:hover .home-new-session-box { border-color: var(--accent); color: var(--text); }
-.home-tile-label { font-size: 13px; font-weight: 600; line-height: 1.3; color: var(--text); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.home-tile-label { font-size: 13px; font-weight: 600; line-height: 1.3; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .home-tile-meta { font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: auto; }
 .home-manage-subjects { display: flex; justify-content: center; }
 @media (prefers-reduced-motion: reduce) { .home-tile { transition: none; } .home-tile:hover { transform: none; } }
