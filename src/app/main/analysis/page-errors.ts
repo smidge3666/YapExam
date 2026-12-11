@@ -17,7 +17,7 @@
 
 import type { AnalysisErrorCode } from "@shared/analysis.js";
 import type { ValidationFailureCode } from "./page-validation.js";
-import { PlanTransportFault, type PlanTransportKind } from "../chatgpt-plan-transport.js";
+import { NativeTransportFault } from "../pi-native-transport.js";
 
 /** A settled attempt outcome: either a code plus retry permission, or success. */
 export interface ClassifiedFailure {
@@ -35,10 +35,10 @@ export interface ClassifiedFailure {
 
 const FIXED_MESSAGES: Readonly<Record<AnalysisErrorCode, string>> = {
   unauthorized: "The provider rejected the credential.",
-  plan_allowance: "The ChatGPT plan allowance is exhausted. Check ChatGPT Settings → Usage.",
-  plan_entitlement: "ChatGPT plan use is unavailable for this account or workspace.",
-  plan_unsupported: "The ChatGPT plan or model does not support these options. Leave temperature and max output tokens unset.",
-  plan_interrupted: "The ChatGPT connection was interrupted. Check the connection before continuing.",
+  plan_allowance: "The provider allowance is exhausted. Check your account usage.",
+  plan_entitlement: "The model is unavailable for this account or workspace.",
+  plan_unsupported: "The provider or model does not support the requested options or input. Check the assigned model.",
+  plan_interrupted: "The provider connection was interrupted. Check the connection before continuing.",
   rate_limited: "The provider asked us to slow down.",
   server_error: "The provider returned a server error.",
   timeout: "The model call exceeded the configured time limit.",
@@ -124,29 +124,23 @@ export function classifyModelFailure(input: {
   /** The caller's own deadline ended the call (distinct from a stopped run). */
   readonly timedOut?: boolean;
   readonly status: number | null;
-  readonly planFailure?: PlanTransportKind;
-  readonly nativeRouteBlocked?: boolean;
+  readonly nativeFailure?: NativeTransportFault["kind"];
 }): ClassifiedFailure {
   // The configured deadline is the product's timeout, so it is reported as one. A plain
   // task cancellation is the user stopping the run; it is also retryable in principle but
   // is never reached because the runner stops admitting pages.
   if (input.timedOut) return classify("timeout", input.status);
-  if (input.nativeRouteBlocked) return { ...classify("missing_model"), message: "This native provider route is unavailable." };
-  const planFailure = input.planFailure ?? (input.thrown instanceof PlanTransportFault ? input.thrown.kind : undefined);
-  if (planFailure !== undefined) {
-    const codes: Record<PlanTransportKind, AnalysisErrorCode> = {
+  const nativeFailure = input.nativeFailure ?? (input.thrown instanceof NativeTransportFault ? input.thrown.kind : undefined);
+  if (nativeFailure !== undefined) {
+    // Retain historical persisted codes while applying them to all native providers.
+    const codes: Record<NativeTransportFault["kind"], AnalysisErrorCode> = {
       permission: "unauthorized", entitlement: "plan_entitlement", allowance: "plan_allowance",
       unsupported: "plan_unsupported", model: "missing_model", route: "missing_model",
       interrupted: "plan_interrupted", timeout: "timeout", network: "network",
-      server: "server_error", rate_limited: "rate_limited", bad_response: "malformed_output",
+      server: "server_error", rate_limited: "rate_limited", response: "malformed_output",
     };
-    const status = input.status ?? (input.thrown instanceof PlanTransportFault ? input.thrown.status ?? null : null);
-    const failure = classify(codes[planFailure], status);
-    // Preserve the retry policy and persisted code while distinguishing a
-    // transport failure from a completed response rejected by page validation.
-    if (planFailure === "bad_response") return { ...failure,
-      message: "ChatGPT did not deliver a complete valid response. Retry the failed page; if it persists, check the connection and logs." };
-    return failure;
+    const status = input.status ?? (input.thrown instanceof NativeTransportFault ? input.thrown.status ?? null : null);
+    return classify(codes[nativeFailure], status);
   }
   if (input.aborted) return classify("timeout", input.status);
 

@@ -1,10 +1,10 @@
-import { randomBytes } from "node:crypto";
-import { renameSync } from "node:fs";
+import { randomBytes, randomUUID } from "node:crypto";
+import { lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { lstat, mkdir, open, readFile, rm } from "node:fs/promises";
 import type { AuthOperationOptions, Credential, CredentialInfo, CredentialStore } from "@earendil-works/pi-ai";
 import type { SafeStorageInfo } from "@shared/types.js";
 import { newId } from "./fs.js";
-import { piNativeAuthDir, piNativeAuthFile, type AppPaths } from "./paths.js";
+import { chatGPTPlanHostFile, piNativeAuthDir, piNativeAuthFile, piNativeDeviceIdFile, type AppPaths } from "./paths.js";
 
 export interface PiNativeStorageAdapter {
   describe(): Promise<SafeStorageInfo>;
@@ -32,6 +32,39 @@ const validDate = (x: unknown): x is string => typeof x === "string" && Number.i
 const validKey = (x: unknown): x is string => typeof x === "string" && x.length > 0 && x.length <= 16384 && !/[\s\u0000-\u001f\u007f]/u.test(x);
 export function assertNativeKey(x: unknown): asserts x is string {
   if (!validKey(x)) throw new PiNativeFault("permission");
+}
+
+const uuidV4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+/** Pi's login callback is synchronous. The profile lock and atomic rename protect
+ * this non-secret installation identity; the legacy file is read only. */
+export function nativeDeviceId(paths: AppPaths): string {
+  const file = piNativeDeviceIdFile(paths);
+  try {
+    const st = lstatSync(file);
+    if (!st.isFile() || st.size > 64) throw new PiNativeFault("storage");
+    const id = readFileSync(file, "utf8");
+    if (!uuidV4.test(id)) throw new PiNativeFault("storage");
+    return id;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw new PiNativeFault("storage");
+  }
+  let id = randomUUID();
+  try {
+    const legacy = chatGPTPlanHostFile(paths);
+    const st = lstatSync(legacy);
+    if (st.isFile() && st.size <= 128) {
+      const value: unknown = JSON.parse(readFileSync(legacy, "utf8"));
+      if (typeof value === "string" && value.startsWith("urn:uuid:") && uuidV4.test(value.slice(9))) id = value.slice(9) as ReturnType<typeof randomUUID>;
+    }
+  } catch { /* A missing or invalid legacy identity is not required. */ }
+  const temporary = file + "." + randomBytes(12).toString("hex") + ".tmp";
+  try {
+    writeFileSync(temporary, id, { flag: "wx", mode: 0o600 });
+    renameSync(temporary, file);
+    return id;
+  } catch { throw new PiNativeFault("storage"); }
+  finally { try { rmSync(temporary, { force: true }); } catch { /* temporary file cleanup */ } }
 }
 
 function validateCredential(x: unknown): Credential {
@@ -203,7 +236,7 @@ export class PiNativeCredentialStore implements CredentialStore {
       check();
       if (value === undefined) return current;
       const credential = validateCredential(value);
-      const at = new Date().toISOString();
+      const at = new Date(Math.max(Date.now(), row ? Date.parse(row.updatedAt) + 1 : 0)).toISOString();
       const metadata: Metadata = row ? { id: row.id, upstreamId: id, createdAt: row.createdAt, updatedAt: at } :
         { id: newId(), upstreamId: id, createdAt: at, updatedAt: at };
       let encrypted: Buffer;

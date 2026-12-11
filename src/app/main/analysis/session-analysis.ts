@@ -1265,7 +1265,9 @@ export class SessionAnalysisService {
           },
           resolve: (runId, links, signal) => this.#gradeBitmaps(extras, input.subjectId, input.sessionId, runId, links, signal),
           notify: (code, uncertain, unitId) => this.#notify?.(unitId ? `Grading incomplete: ${unitId}` : "Grading incomplete", uncertain ?
-            "This attempt may already have been charged. Retry explicitly to mark it again." : code === E.GRADE_COVERAGE ?
+            (code === E.GRADE_RESPONSE ? "Check provider usage allowance and rate limits. This attempt may already have been charged; retry explicitly to mark it again." :
+              "This attempt may already have been charged. Retry explicitly to mark it again.") : code === E.GRADE_ROUTE ?
+            "Check the grading provider connection, account model access and thinking setting in Providers." : code === E.GRADE_COVERAGE ?
             "Needs review: the rubric cannot award the printed allocation. Check for missing rows or multipliers." : code === E.GRADE_GROUP ?
             "Needs review: the group allocation or membership is unclear. Check the printed rubric." : code === E.GRADE_IDENTITY ?
             "Needs review: distinct tasks share the same printed label. No grader was called." : code === E.GRADE_FAMILY ?

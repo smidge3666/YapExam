@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PiNativeFactory, PiNativePrompt, PiNativeStatus, ProviderSummary, Role } from "@shared/types.js";
 import { E } from "@shared/errors.js";
-import { CHATGPT_PLAN_STRINGS, PI_NATIVE_STRINGS, currentAppLanguage, type AppLanguage } from "../i18n.js";
+import { PROVIDER_STRINGS, PI_NATIVE_STRINGS, currentAppLanguage, type AppLanguage } from "../i18n.js";
 
 /** Static audited inventory; never infer permission from a catalog or a connection alone. */
 export function nativeRoleAllowed(provider: ProviderSummary, factories: readonly PiNativeFactory[], role?: Role): boolean {
@@ -28,8 +28,8 @@ export function useNativeInventory(enabled: boolean) {
   return { inventory, failed };
 }
 
-export function PiNativeSettings({ initialId, providers, onChanged, onClose, onChatGPT }: {
-  initialId: string | null; providers: readonly ProviderSummary[]; onChanged: () => Promise<void>; onClose: () => void; onChatGPT: () => void;
+export function PiNativeSettings({ initialId, providers, onChanged, onClose }: {
+  initialId: string | null; providers: readonly ProviderSummary[]; onChanged: () => Promise<void>; onClose: () => void;
 }) {
   const [selected, setSelected] = useState(initialId);
   const [locked, setLocked] = useState(false);
@@ -50,33 +50,29 @@ export function PiNativeSettings({ initialId, providers, onChanged, onClose, onC
         <NativeConnection key={factory.id} factory={factory} providers={providers} language={language} onChanged={onChanged} onLocked={setLocked} />
       </> : <>
         {failed ? <p className="banner" role="alert">{s.inventoryError}</p> : !inventory ? <p role="status">{s.loading}</p> : selected && <p className="banner" role="alert">{s.missing}</p>}
-        <NativeInventoryRows inventory={inventory ?? []} providers={providers} language={language} onSelect={setSelected} onChatGPT={onChatGPT} query={search} />
+        <NativeInventoryRows inventory={inventory ?? []} providers={providers} language={language} onSelect={setSelected} query={search} />
       </>}
     </div>
   </dialog>;
 }
 
-export function NativeInventoryRows({ inventory, providers, language, onSelect, onChatGPT, query = "" }: {
-  inventory: readonly PiNativeFactory[]; providers: readonly ProviderSummary[]; language: AppLanguage; onSelect: (id: string) => void; onChatGPT?: () => void; query?: string;
+export function NativeInventoryRows({ inventory, providers, language, onSelect, query = "" }: {
+  inventory: readonly PiNativeFactory[]; providers: readonly ProviderSummary[]; language: AppLanguage; onSelect: (id: string) => void; query?: string;
 }) {
   const s = PI_NATIVE_STRINGS[language];
-  const states = CHATGPT_PLAN_STRINGS[language];
+  const states = PROVIDER_STRINGS[language];
   const search = query.trim().toLowerCase();
-  const rows = inventory.filter(factory => (!onChatGPT || factory.id !== "openai-codex") && `${factory.id} ${factory.label}`.toLowerCase().includes(search));
-  const showChatGPT = !!onChatGPT && "chatgpt openai codex openai-codex".includes(search);
-  const chatgpt = providers.find(provider => provider.kind === "chatgpt-plan");
-  return <div className="panel-section">{showChatGPT && <button type="button" className="row native-factory-row" data-provider-id="chatgpt" onClick={onChatGPT}>
-    <span className="row-text"><strong>{states.title}</strong></span><span className="row-meta">{chatgpt?.kind === "chatgpt-plan" ? states[chatgpt.connectionState] : states.disconnected}</span>
-  </button>}{rows.map(factory => {
+  const rows = inventory.filter(factory => `${factory.id} ${factory.label} ${factory.oauthLabel ?? ""} ${factory.apiKeyLabel ?? ""}`.toLowerCase().includes(search));
+  return <div className="panel-section">{rows.map(factory => {
     const saved = providers.find(provider => provider.kind === "pi-native" && provider.upstreamId === factory.id);
     return <button type="button" className="row native-factory-row" data-provider-id={factory.id} key={factory.id} onClick={() => onSelect(factory.id)}>
       <span className="row-text"><strong>{factory.label}</strong></span>
       <span className="row-meta">{saved?.kind === "pi-native" ? states[saved.connectionState] : factory.available ? states.disconnected : s.blocked}</span>
     </button>;
-  })}{!rows.length && !showChatGPT && <p className="panel-note">{s.noMatches}</p>}</div>;
+  })}{!rows.length && <p className="panel-note">{s.noMatches}</p>}</div>;
 }
 
-type Action = "connect" | "cancel" | "disconnect" | "open" | "respond" | "save-key" | "refresh";
+type Action = "connect" | "cancel" | "disconnect" | "open" | "copy" | "respond" | "save-key";
 
 function NativeConnection({ factory, providers, language, onChanged, onLocked }: {
   factory: PiNativeFactory; providers: readonly ProviderSummary[]; language: AppLanguage; onChanged: () => Promise<void>; onLocked: (locked: boolean) => void;
@@ -97,7 +93,7 @@ function NativeConnection({ factory, providers, language, onChanged, onLocked }:
     const prev = last.current;
     last.current = next;
     setStatus(next);
-    return !!prev && (prev.state !== next.state || prev.providerId !== next.providerId) && next.state !== "connecting";
+    return !!prev && (prev.state !== next.state || prev.providerId !== next.providerId || prev.authType !== next.authType) && next.state !== "connecting";
   }
 
   function statusFailure() {
@@ -143,17 +139,18 @@ function NativeConnection({ factory, providers, language, onChanged, onLocked }:
     try {
       const api = window.harness;
       const result = action === "open" && interactionId ? await api["provider:native-open"]({ ...request, interactionId })
+        : action === "copy" && interactionId ? await api["provider:native-copy"]({ ...request, interactionId })
         : action === "respond" && interactionId && value !== undefined ? await api["provider:native-respond"]({ ...request, interactionId, value })
         : action === "save-key" && value !== undefined ? await api["provider:native-save-key"]({ ...request, key: value })
-        : action === "connect" || action === "cancel" || action === "disconnect" || action === "refresh" ? await api[`provider:native-${action}`](request) : null;
+        : action === "connect" || action === "cancel" || action === "disconnect" ? await api[`provider:native-${action}`](request) : null;
       if (!alive.current || ticket !== generation.current) return;
-      if (!result?.ok) setError(result && !result.ok && result.error.code === E.KEY_STORE_UNAVAILABLE ? CHATGPT_PLAN_STRINGS[language].storage : s.error);
-      if (result?.ok && action === "connect") present({ state: "connecting", providerId: last.current?.providerId ?? null, prompt: null });
+      if (!result?.ok) setError(result && !result.ok && result.error.code === E.KEY_STORE_UNAVAILABLE ? PROVIDER_STRINGS[language].storage : s.error);
+      if (result?.ok && action === "connect") present({ state: "connecting", providerId: last.current?.providerId ?? null, authType: last.current?.authType ?? null, prompt: null });
       const local = await api["provider:native-status"](request);
       if (!alive.current || ticket !== generation.current) return;
       const stateChanged = local.ok ? present(local.value) : false;
       if (!local.ok) statusFailure();
-      if (stateChanged || (result?.ok && (action === "refresh" || action === "save-key" || action === "disconnect"))) await changed.current();
+      if (stateChanged || (result?.ok && (action === "save-key" || action === "disconnect"))) await changed.current();
     } catch { if (alive.current && ticket === generation.current) statusFailure(); }
     finally { if (alive.current && ticket === generation.current) { busyRef.current = false; setBusy(null); } }
   }
@@ -165,38 +162,37 @@ export function NativeConnectionControls({ factory, status, busy, error, provide
   factory: PiNativeFactory; status: PiNativeStatus | null; busy: Action | null; error: string; providers: readonly ProviderSummary[]; language: AppLanguage; onAction: (action: Action, interactionId?: string, value?: string) => void;
 }) {
   const s = PI_NATIVE_STRINGS[language];
-  const states = CHATGPT_PLAN_STRINGS[language];
+  const states = PROVIDER_STRINGS[language];
   const waiting = busy === "connect" || status?.state === "connecting";
   const hasConnection = status?.state === "connected" || status?.state === "reconnect-required";
   const provider = providers.find(row => row.kind === "pi-native" && row.id === status?.providerId && row.upstreamId === factory.id);
-  return <section className="chatgpt-provider" aria-label={factory.label}>
-    <p className="chatgpt-plan-status" role="status"><span className={`status-dot ${waiting ? "busy" : status?.state === "connected" ? "connected" : status?.state === "reconnect-required" ? "red" : "grey"}`} aria-hidden="true" />{waiting ? s.connecting : status ? states[status.state] : states.loading}</p>
+  return <section className="native-provider" aria-label={factory.label}>
+    <p className="native-provider-status" role="status"><span className={`status-dot ${waiting ? "busy" : status?.state === "connected" ? "connected" : status?.state === "reconnect-required" ? "red" : "grey"}`} aria-hidden="true" />{waiting ? s.connecting : status ? states[status.state] : states.loading}{hasConnection && status?.authType && <> · {status.authType === "oauth" ? s.oauth : s.apiKey}</>}</p>
     {factory.available && <p className="panel-note">{s.connectionNote}</p>}
     <p className="panel-note">{[factory.oauth ? `${s.oauth} (${factory.oauthAvailable ? s.canConnect : s.blocked})` : null, factory.apiKey ? `${s.apiKey} (${factory.apiKeyAvailable ? s.canConnect : s.blocked})` : null].filter(Boolean).join(" / ") || s.otherAuth}</p>
     {(factory.reason || !factory.available) && <p className="panel-note">{factory.reason || s.blocked}</p>}
     {factory.available && <p className="panel-note">{s.roles}: {factory.roles.join(", ") || s.none}</p>}
     <div className="inline-row" style={{ flexWrap: "wrap" }}>
       {waiting ? <button type="button" className="secondary-button" disabled={busy !== null} onClick={() => onAction("cancel")}>{states.cancel}</button> : <>
-        {factory.available && factory.oauthAvailable && status && status.state !== "connected" && <button type="button" className="primary-button" disabled={busy !== null} onClick={() => onAction("connect")}>{hasConnection ? states.reconnect : s.connect}</button>}
-        {factory.available && factory.apiKeyAvailable && status?.state === "connected" && <button type="button" className="secondary-button" disabled={busy !== null} onClick={() => onAction("refresh")}>{states.refresh}</button>}
+        {factory.available && factory.oauthAvailable && status && <button type="button" className="primary-button" disabled={busy !== null} onClick={() => onAction("connect")}>{status.state === "reconnect-required" ? states.reconnect : factory.oauthLabel ?? s.connect}</button>}
         {hasConnection && <button type="button" className="danger-link" disabled={busy !== null} onClick={() => onAction("disconnect")}>{states.disconnect}</button>}
       </>}
     </div>
-    {!waiting && status && factory.available && factory.apiKeyAvailable && <NativeKeyInput busy={busy !== null} language={language} onSave={key => onAction("save-key", undefined, key)} />}
+    {!waiting && status && factory.available && factory.apiKeyAvailable && <NativeKeyInput busy={busy !== null} language={language} label={factory.apiKeyLabel ?? s.apiKey} onSave={key => onAction("save-key", undefined, key)} />}
     {hasConnection && <p className="panel-note">{s.disconnectNote}</p>}
     {waiting && status?.prompt && <NativePrompt key={status.prompt.id} prompt={status.prompt} busy={busy !== null} language={language} onAction={onAction} />}
     {error && <p className="banner" role="alert">{error}</p>}
-    {status?.state === "connected" && <div className="panel-section">
+    {hasConnection && <div className="panel-section">
       <div className="section-head"><h3>{s.models}</h3><span className="section-note">{provider?.models.length ?? 0}</span></div>
       {provider?.models.length ? provider.models.map(model => <div className="line-row" key={model.id}><div><strong>{model.displayName ?? model.id}</strong><small>{model.id}</small></div></div>) : <p className="panel-note">{s.empty}</p>}
     </div>}
   </section>;
 }
 
-function NativeKeyInput({ busy, language, onSave }: { busy: boolean; language: AppLanguage; onSave: (key: string) => void }) {
+function NativeKeyInput({ busy, language, label, onSave }: { busy: boolean; language: AppLanguage; label: string; onSave: (key: string) => void }) {
   const s = PI_NATIVE_STRINGS[language];
   const [key, setKey] = useState("");
-  return <div className="panel-section"><label className="field">{s.apiKey}<input type="password" autoComplete="new-password" value={key} disabled={busy} onChange={event => setKey(event.target.value)} /></label>
+  return <div className="panel-section"><label className="field">{label}<input type="password" autoComplete="new-password" value={key} disabled={busy} onChange={event => setKey(event.target.value)} /></label>
     <button type="button" className="primary-button" disabled={busy || !key.trim()} onClick={() => { const value = key; setKey(""); onSave(value); }}>{s.saveKey}</button></div>;
 }
 
@@ -205,17 +201,17 @@ export function NativePrompt({ prompt, busy, language, onAction }: {
 }) {
   const s = PI_NATIVE_STRINGS[language];
   const [value, setValue] = useState("");
-  const browser = prompt.kind === "browser" || prompt.kind === "device";
+  const input = prompt.kind === "manual" || prompt.kind === "select" || prompt.kind === "text" || prompt.kind === "secret";
   return <div className="panel-section">
     <p>{prompt.message}</p>
-    {prompt.kind === "device" && prompt.userCode && <p><strong>{s.userCode}: <code>{prompt.userCode}</code></strong></p>}
-    {(browser || prompt.canOpenBrowser) && <button type="button" className="secondary-button" disabled={busy} onClick={() => onAction("open", prompt.id)}>{s.openBrowser}</button>}
-    {!browser && <>
-      <label className="field">{prompt.kind === "select" ? s.choose : s.enterCode}
-        {prompt.kind === "select" ? <select value={value} onChange={event => setValue(event.target.value)}><option value="">{s.choose}</option>{prompt.options?.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}</select>
-          : <input type="password" autoComplete="off" value={value} onChange={event => setValue(event.target.value)} />}
+    {prompt.kind === "device" && prompt.userCode && <div className="inline-row"><strong>{s.userCode}: <code>{prompt.userCode}</code></strong>{prompt.canCopyCode && <button type="button" className="secondary-button" disabled={busy} onClick={() => onAction("copy", prompt.id)}>{s.copyCode}</button>}</div>}
+    {prompt.canOpenBrowser && <button type="button" className="secondary-button" disabled={busy} onClick={() => onAction("open", prompt.id)}>{s.openBrowser}</button>}
+    {input && <>
+      <label className="field">{prompt.kind === "select" ? s.choose : prompt.kind === "text" ? s.enterText : prompt.kind === "secret" ? s.enterSecret : s.enterCode}
+        {prompt.kind === "select" ? <select value={value} disabled={busy} onChange={event => setValue(event.target.value)}><option value="">{s.choose}</option>{prompt.options?.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}</select>
+          : <input type={prompt.kind === "text" ? "text" : "password"} autoComplete="off" value={value} disabled={busy} onChange={event => setValue(event.target.value)} />}
       </label>
-      <button type="button" className="primary-button" disabled={busy || !value.trim()} onClick={() => { const response = value; setValue(""); onAction("respond", prompt.id, response); }}>{s.continue}</button>
+      <button type="button" className="primary-button" disabled={busy || (!prompt.allowEmpty && !value.trim())} onClick={() => { const response = value; setValue(""); onAction("respond", prompt.id, response); }}>{s.continue}</button>
     </>}
   </div>;
 }

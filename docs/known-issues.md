@@ -14,7 +14,7 @@ Base application development is complete; **live release readiness remains unver
 | Answer draft durability | App-control departures flush pending typed and handwritten drafts, but abrupt process termination or an OS kill within the 250 ms save debounce interval may lose the latest un-flushed edit. |
 | Viewer/native platforms | Large scanned-page blanking was fixed and checked offline on the original N9 pair; owner hardware retest and broader GPU/display/Windows file-lock behavior remain unverified. |
 | Subject/corpus coverage | The five-paper corpus does not certify authentic paired Mathematics, Biology, rotated papers or broader non-SPM workflows. |
-| Provider availability | Native inventory is not equivalent to supported authentication/role routing. Real account entitlement, broader native routes and actual speech recognition are not certified by the offline suite. |
+| Provider availability | Pi-native supports standard API-key and OAuth chat providers; five cloud/environment providers and classifier-only Typesafe remain unavailable. Real account entitlement, live native authentication and model responses, and actual speech recognition are not certified by offline tests. |
 | Distribution | The inspected package provides dev/build/preview scripts, not evidence of tested installer or cross-platform release packages. |
 
 ## Known bugs

@@ -15,7 +15,7 @@ import {
   type ClassifiedFailure,
 } from "./page-errors.js";
 import { boundedValidationFeedback, canonicalClosedUnitId, type PageCallInput, type PageCallResult, type PageModelCaller, type PageModelTarget } from "./page-model-caller.js";
-import { PlanTransportFault } from "../chatgpt-plan-transport.js";
+import { NativeTransportFault } from "../pi-native-transport.js";
 import { bindPageObservation, parsePageObservation, parseVisionPage, type PageNeighbours } from "./page-validation.js";
 import type { RolePrompt } from "./role-prompt.js";
 import { attemptDocKey, extractionVersionOf, pageDocKey, pageKeyFor, parsePageKey } from "./run-manifest.js";
@@ -323,7 +323,7 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
             try {
               resolved = await deps.resolveTarget();
             } catch (cause) {
-              if (cause instanceof PlanTransportFault) return classifyModelFailure({
+              if (cause instanceof NativeTransportFault) return classifyModelFailure({
                 thrown: cause, errorMessage: null, status: null, aborted: runtime.signal.aborted,
               });
               return classify("missing_model");
@@ -383,7 +383,7 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
             reportedUsage = true;
             if (signal.aborted) return null;
             if (reply.stopReason !== "stop" || (reply.status ?? 0) >= 400) {
-              retryAfterMs = reply.status === 429 || reply.planFailure === "rate_limited" ? reply.retryAfterMs : null;
+              retryAfterMs = reply.status === 429 || reply.nativeFailure === "rate_limited" ? reply.retryAfterMs : null;
               return classifyModelFailure({ ...reply, thrown: null, aborted: runtime.signal.aborted });
             }
             if (physical) {

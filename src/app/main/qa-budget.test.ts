@@ -313,32 +313,27 @@ describe("opt-in campaign transport admission", () => {
     expect(requests.slice(-2)).toEqual(["synthetic-vision", "synthetic-formatter"]);
     expect(await otherLedger.receipts()).toHaveLength(2);
   });
-  it("blocks Plan and native model paths before credential resolution or auth dispatch", async () => {
+  it("blocks native model paths before credential resolution or auth dispatch", async () => {
     const f = await setup();
     const credential = vi.fn(async () => "synthetic-key");
     const dispatch = vi.fn(async () => { throw Error("unexpected dispatch"); });
-    const model = { providerId: "synthetic-provider", modelId: "synthetic-vision", inputModalities: ["image"],
-      contextLength: null, thinking: "off", maxOutputTokens: null, temperature: null };
+    const model = { providerId: "synthetic-provider", modelId: "synthetic-vision", inputModalities: ["text", "image"],
+      contextLength: null, thinking: "off" as const, maxOutputTokens: null, temperature: null };
     const vision = createPageModelCaller(credential, dispatch);
-    const target: PageModelTarget = { ...model, kind: "chatgpt-plan", planOptions: {} };
+    const target: PageModelTarget = { ...model, kind: "pi-native", upstreamId: "openai" };
     const input = { promptText: "fixture", signal: new AbortController().signal, timeoutMs: 1000, slowWarnMs: 500 };
     expect((await vision.call(target, { ...input, image: { bytes: Uint8Array.of(1), mimeType: "image/png", pixelWidth: 1, pixelHeight: 1 },
-      slot: "question", pageNumber: 1 })).planFailure).toBe("route");
-    expect((await vision.call({ ...model, kind: "pi-native", upstreamId: "openrouter" }, { ...input,
-      image: { bytes: Uint8Array.of(1), mimeType: "image/png", pixelWidth: 1, pixelHeight: 1 },
-      slot: "question", pageNumber: 1 })).nativeRouteBlocked).toBe(true);
+      slot: "question", pageNumber: 1 })).nativeFailure).toBe("route");
     for (const role of ["grader", "formatter", "vision"] as const) {
-      for (const kind of ["chatgpt-plan", "pi-native"] as const) {
-        const deps: RoleChatDeps = { paths: appPaths(f.dir), resourcesDir: f.dir, global: () => ({
-          [role]: { model: { providerId: model.providerId, modelId: model.modelId }, thinking: { kind: "preset", level: "off" }, temperature: null, maxOutputTokens: null }
-        }), subject: async () => ({ roleOverrides: {} }),
-          provider: () => kind === "chatgpt-plan" ? { kind, id: model.providerId, connectionState: "connected", thinkingLevelMap: {}, models: [] }
-            : { kind, id: model.providerId, upstreamId: "openrouter", connectionState: "connected" },
-          credential, dispatchPlan: dispatch, dispatchNative: dispatch };
-        const content = role === "vision" ? [{ type: "image" as const, mimeType: "image/png" as const, data: "AQ==" }] : "fixture";
-        await expect(createRoleChatCaller(deps, role)("synthetic", content, input.signal, () => {},
-          { role: "grader", text: "fixture", promptHash: "synthetic", path: "synthetic", source: "bundled" })).rejects.toMatchObject({ kind: "route" });
-      }
+      const deps: RoleChatDeps = { paths: appPaths(f.dir), resourcesDir: f.dir, global: () => ({
+        [role]: { model: { providerId: model.providerId, modelId: model.modelId }, thinking: { kind: "preset", level: "off" }, temperature: null, maxOutputTokens: null }
+      }), subject: async () => ({ roleOverrides: {} }),
+        provider: () => ({ kind: "pi-native", id: model.providerId, upstreamId: "openai", connectionState: "connected",
+          models: [{ id: model.modelId, contextLength: 128000, inputModalities: model.inputModalities, metadataSource: "pi", thinkingLevels: ["off"] }] }),
+        credential, dispatchNative: dispatch };
+      const content = role === "vision" ? [{ type: "image" as const, mimeType: "image/png" as const, data: "AQ==" }] : "fixture";
+      await expect(createRoleChatCaller(deps, role)("synthetic", content, input.signal, () => {},
+        { role: "grader", text: "fixture", promptHash: "synthetic", path: "synthetic", source: "bundled" })).rejects.toMatchObject({ kind: "route" });
     }
     expect(credential).not.toHaveBeenCalled();
     expect(dispatch).not.toHaveBeenCalled();

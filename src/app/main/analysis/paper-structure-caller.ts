@@ -1,6 +1,5 @@
 import { createRoleChatCaller, prepareRoleChatRoute, customThinking, RoleChatFault, type RoleChatDeps, type FormatterLog } from "../voice/formatter-caller.js";
 import { loadRolePrompt, sha256 } from "./role-prompt.js";
-import { validatePlanModelOptions } from "../pi-catalog.js";
 import { qaBudgetEnabled } from "../qa-budget.js";
 import { STRUCTURE_CONFIG } from "./analysis-config.js";
 
@@ -32,10 +31,7 @@ export async function preparePaperStructureCaller(deps: RoleChatDeps, subjectId:
   if (role.maxOutputTokens !== null && (!Number.isSafeInteger(role.maxOutputTokens) || role.maxOutputTokens <= 0) ||
       role.temperature !== null && (!Number.isFinite(role.temperature) || role.temperature < 0 || role.temperature > 2)) throw new StructureCallFault("route");
   if (provider.kind === "pi-native") {
-    if (qaBudgetEnabled() || role.thinking.kind !== "preset" || provider.upstreamId !== "openrouter" || provider.connectionState !== "connected" || !deps.dispatchNative || model?.metadataSource !== "pi" || !model.inputModalities?.includes("text") || !model.thinkingLevels?.includes(role.thinking.level)) throw new StructureCallFault("route");
-  } else if (provider.kind === "chatgpt-plan") {
-    if (qaBudgetEnabled() || role.thinking.kind !== "preset" || provider.connectionState !== "connected" || !deps.dispatchPlan || !model) throw new StructureCallFault("route");
-    try { validatePlanModelOptions(modelId, role); } catch { throw new StructureCallFault("route"); }
+    if (qaBudgetEnabled() || role.thinking.kind !== "preset" || provider.connectionState !== "connected" || !deps.dispatchNative || model?.metadataSource !== "pi" || !model.inputModalities?.includes("text") || !model.thinkingLevels?.includes(role.thinking.level)) throw new StructureCallFault("route");
   } else {
     if (role.thinking.kind === "preset" && provider.thinkingLevelMap[role.thinking.level] === null) throw new StructureCallFault("route");
     if (role.thinking.kind === "custom") {
@@ -44,7 +40,7 @@ export async function preparePaperStructureCaller(deps: RoleChatDeps, subjectId:
     if (!await deps.credential(provider.id).catch(() => null)) throw new StructureCallFault("route");
   }
   const maxOutputTokens = Math.min(role.maxOutputTokens ?? OUTPUT_TOKENS, OUTPUT_TOKENS, outputLimit ?? OUTPUT_TOKENS);
-  // Plan cannot set a server output cap; enforce the same bounded local byte ceiling.
+  // Enforce a bounded local response even if the upstream cannot set a server output cap.
   const maxOutputBytes = maxOutputTokens * 4;
   const prompt = await loadRolePrompt(deps.paths, deps.resourcesDir, "paper-structure").catch(() => { throw new StructureCallFault("prompt"); });
   if (!prompt.text.trim() || Buffer.byteLength(prompt.text) >= INPUT_BYTES) throw new StructureCallFault("prompt");
@@ -79,7 +75,7 @@ export async function preparePaperStructureCaller(deps: RoleChatDeps, subjectId:
         signal.throwIfAborted();
       }); }
       catch (error) {
-        if (error instanceof RoleChatFault) throw new StructureCallFault(error.kind === "image" ? "route" : error.kind);
+        if (error instanceof RoleChatFault) throw new StructureCallFault(error.kind === "image" ? "route" : error.kind, error.nativeFault?.message);
         throw error;
       }
     } };

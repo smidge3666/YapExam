@@ -6,17 +6,26 @@ import type { AppPaths } from "../paths.js";
 import { loadRolePrompt, type RolePrompt } from "../analysis/role-prompt.js";
 import { resolveRole, type ResolvedRole } from "../analysis/role-resolution.js";
 import { VOICE_CONFIG as C, VoiceFault } from "./voice-config.js";
-import { PlanTransportFault, type PlanResponse, type PlanResponseInput } from "../chatgpt-plan-transport.js";
-import { validatePlanModelOptions } from "../pi-catalog.js";
-import { NativeTransportFault, type NativeFormatterInput, type NativeFormatterResponse } from "../pi-native-transport.js";
+import { NativeTransportFault, type NativeModelInput, type NativeModelResponse } from "../pi-native-transport.js";
 import { qaBudgetEnabled, qaBudgetFetch } from "../qa-budget.js";
 
 type RoleModelMetadata = { id: string; contextLength: number | null; maxOutputTokens?: number | null; inputModalities?: readonly string[]; metadataSource?: "pi"; thinkingLevels?: readonly import("@shared/types.js").ThinkingLevel[] };
 type ProviderBase = { id: string; thinkingLevelMap: ThinkingLevelMap; models: readonly RoleModelMetadata[] };
-type Provider = (ProviderBase & ({ kind?: "api-compatible"; baseUrl: string } | { kind: "chatgpt-plan"; connectionState: "connected" | "connecting" | "disconnected" | "reconnect-required" }))
+type Provider = (ProviderBase & { kind?: "api-compatible"; baseUrl: string })
   | { kind: "pi-native"; id: string; upstreamId: string; connectionState: "connected" | "connecting" | "disconnected" | "reconnect-required"; models?: readonly RoleModelMetadata[] };
-export type DispatchPlan = (providerId: string, input: Omit<PlanResponseInput, "accessToken" | "fetch">, beforeSend?: () => Promise<void>) => Promise<PlanResponse>;
-export type DispatchNative = (providerId: string, input: NativeFormatterInput, beforeSend?: () => Promise<void>) => Promise<NativeFormatterResponse>;
+export type DispatchNative = (providerId: string, input: NativeModelInput, beforeSend?: () => Promise<void>) => Promise<NativeModelResponse>;
+
+/** Preserve the association between ordered image attachments and their preceding labels. */
+export function nativeContent(content: string | readonly (TextContent | ImageContent)[]): Pick<NativeModelInput, "content" | "images"> {
+  if (typeof content === "string") return { content };
+  const images: { data: string; mimeType: string }[] = [];
+  const text = content.map(part => {
+    if (part.type === "text") return part.text;
+    images.push({ data: part.data, mimeType: part.mimeType });
+    return `[Attached image ${images.length}]`;
+  }).join("\n");
+  return { content: text, ...(images.length ? { images } : {}) };
+}
 export type FormatterLog = { ms?: number; model?: string; providerId?: string; thinking?: string; promptHash?: string;
   promptSource?: "bundled" | "user"; usage?: { inputTokens: number; outputTokens: number; reasoningTokens: number | null; cost: number | null } };
 export type Formatter = (subjectId: string, text: string, targetLanguage: string, signal: AbortSignal,
@@ -45,14 +54,12 @@ export type RoleChatDeps = {
   subject(id: string): Promise<Pick<SubjectSettings, "roleOverrides"> | undefined>;
   provider(id: string): Provider | undefined;
   credential(id: string): Promise<string | null>;
-  dispatchPlan?: DispatchPlan;
   dispatchNative?: DispatchNative;
-  planFault?: (fault: PlanTransportFault) => void;
   fetch?: typeof fetch;
   timeoutMs?: number;
 };
 export class RoleChatFault extends Error {
-  constructor(readonly kind: "route" | "prompt" | "image" | "interrupted" | "timeout" | "response") { super(kind); }
+  constructor(readonly kind: "route" | "prompt" | "image" | "interrupted" | "timeout" | "response", readonly nativeFault?: NativeTransportFault) { super(nativeFault?.message ?? kind); }
 }
 /** Optional text-analysis policy; ordinary voice formatting and grading retain their limits. */
 export type RoleChatPolicy = {
@@ -91,12 +98,15 @@ export function createRoleChatCaller(deps: RoleChatDeps, roleName: "formatter" |
     const role = policy?.route.role ?? resolved;
     const provider = policy?.route.provider ?? currentProvider;
     if (!role.model || !provider) throw new RoleChatFault("route");
-    if (qaBudgetEnabled() && (provider.kind === "pi-native" || provider.kind === "chatgpt-plan")) throw new RoleChatFault("route");
+    if (qaBudgetEnabled() && provider.kind === "pi-native") throw new RoleChatFault("route");
     const preset = role.thinking.kind === "preset" ? role.thinking.level : null;
     if (provider.kind === "pi-native") {
-      // Only the audited, text-only OpenRouter explicit-key mode is admitted.
-      if (roleName !== "formatter" || provider.upstreamId !== "openrouter" || provider.connectionState !== "connected" ||
-        !deps.dispatchNative || typeof content !== "string" || preset === null) throw new RoleChatFault("route");
+      const model = provider.models?.find(m => m.id === role.model!.modelId);
+      if (provider.connectionState !== "connected" || !deps.dispatchNative || preset === null ||
+        model?.metadataSource !== "pi" || !model.inputModalities?.includes("text") ||
+        !model.thinkingLevels?.includes(preset)) throw new RoleChatFault("route");
+      const payload = nativeContent(content);
+      if (payload.images?.length && (roleName === "formatter" || !model.inputModalities.includes("image"))) throw new RoleChatFault("image");
       const prompt = preparedPrompt ?? await loadRolePrompt(deps.paths, deps.resourcesDir, roleName).catch(() => { throw new RoleChatFault("prompt"); });
       if (!prompt.text.trim() || Buffer.byteLength(prompt.text) > maxMessageBytes) throw new RoleChatFault("prompt");
       const deadline = AbortSignal.timeout(timeoutMs);
@@ -105,7 +115,7 @@ export function createRoleChatCaller(deps: RoleChatDeps, roleName: "formatter" |
         ...(label(provider.id) ? { providerId: provider.id } : {}), thinking: preset, promptHash: prompt.promptHash, promptSource: prompt.source };
       let startedAt = Date.now(), boundaryError: unknown;
       try {
-        const result = await deps.dispatchNative(provider.id, { model: role.model.modelId, instructions: prompt.text, content,
+        const result = await deps.dispatchNative(provider.id, { model: role.model.modelId, instructions: prompt.text, ...payload,
           thinking: preset, maxOutputTokens: policy?.maxOutputTokens ?? role.maxOutputTokens, temperature: role.temperature, signal: abort, maxOutputBytes }, async () => {
           abort.throwIfAborted();
           if (beforeDispatch) try { await beforeDispatch(provenance); } catch (error) { boundaryError = error; throw error; }
@@ -115,56 +125,16 @@ export function createRoleChatCaller(deps: RoleChatDeps, roleName: "formatter" |
         });
         abort.throwIfAborted();
         const text = result.text.trim();
-        if (!text || Buffer.byteLength(text) > maxOutputBytes || !policy && text.length > C.maxText) throw new RoleChatFault("response");
+        if (!text || Buffer.byteLength(text) > maxOutputBytes || !policy && roleName === "formatter" && text.length > C.maxText) throw new RoleChatFault("response");
         report("response", { ...provenance, ms: Date.now() - startedAt, usage: result.usage });
         return text;
       } catch (error) {
         if (boundaryError !== undefined && error === boundaryError) throw error;
         if (error instanceof RoleChatFault) throw error;
-        throw new RoleChatFault(signal.aborted ? "interrupted" : deadline.aborted ? "timeout" :
-          error instanceof NativeTransportFault && error.kind === "route" ? "route" :
-          error instanceof NativeTransportFault && error.kind === "interrupted" ? "interrupted" : "response");
-      }
-    }
-    if (provider.kind === "chatgpt-plan") {
-      if (provider.connectionState !== "connected" || !deps.dispatchPlan || !provider.models.some(m => m.id === role.model!.modelId)) throw new RoleChatFault("route");
-      const images = Array.isArray(content) && content.some(part => part.type === "image");
-      const model = provider.models.find(m => m.id === role.model!.modelId);
-      // Account listing is authoritative for access; only an exact pinned Pi
-      // Responses model match supplies the otherwise unknown image capability.
-      if (images && (roleName === "formatter" || model?.metadataSource !== "pi" ||
-          !model.inputModalities?.includes("image"))) throw new RoleChatFault("image");
-      let options;
-      try { options = validatePlanModelOptions(role.model.modelId, role); } catch (error) {
-        if (error instanceof PlanTransportFault) deps.planFault?.(error);
-        throw new RoleChatFault("route");
-      }
-      const prompt = preparedPrompt ?? await loadRolePrompt(deps.paths, deps.resourcesDir, roleName).catch(() => { throw new RoleChatFault("prompt"); });
-      if (!prompt.text.trim() || Buffer.byteLength(prompt.text) > maxMessageBytes) throw new RoleChatFault("prompt");
-      const deadline = AbortSignal.timeout(timeoutMs);
-      const abort = AbortSignal.any([deadline, signal]);
-      const provenance: FormatterLog = { ...(label(role.model.modelId) ? { model: role.model.modelId } : {}),
-        ...(label(provider.id) ? { providerId: provider.id } : {}), thinking: preset ?? "custom", promptHash: prompt.promptHash, promptSource: prompt.source };
-      let startedAt = Date.now();
-      let boundaryError: unknown;
-      try {
-        const result = await deps.dispatchPlan(provider.id, { model: role.model.modelId, instructions: prompt.text, content, options, signal: abort, maxOutputBytes }, async () => {
-          abort.throwIfAborted();
-          if (beforeDispatch) try { await beforeDispatch(provenance); } catch (error) { boundaryError = error; throw error; }
-          abort.throwIfAborted();
-          startedAt = Date.now();
-          report("start", provenance);
-        });
-        abort.throwIfAborted();
-        const text = result.text.trim();
-        if (!text || Buffer.byteLength(text) > maxOutputBytes || !policy && roleName === "formatter" && text.length > C.maxText) throw new RoleChatFault("response");
-        // Missing usage is not a zero-token measurement; the log projector retains only available counts.
-        report("response", { ...provenance, ms: Date.now() - startedAt, ...(result.usage ? { usage: result.usage } : {}) });
-        return text;
-      } catch (error) {
-        if (boundaryError !== undefined && error === boundaryError) throw error;
-        if (error instanceof RoleChatFault) throw error;
-        throw new RoleChatFault(signal.aborted ? "interrupted" : deadline.aborted ? "timeout" : error instanceof PlanTransportFault && error.kind === "interrupted" ? "interrupted" : error instanceof PlanTransportFault && ["permission", "model", "route", "unsupported", "entitlement"].includes(error.kind) ? "route" : "response");
+        if (signal.aborted || deadline.aborted) throw new RoleChatFault(signal.aborted ? "interrupted" : "timeout");
+        const fault = error instanceof NativeTransportFault ? error : undefined;
+        throw new RoleChatFault(fault && ["permission", "model", "route", "unsupported", "entitlement"].includes(fault.kind) ? "route" :
+          fault?.kind === "interrupted" ? "interrupted" : fault?.kind === "timeout" ? "timeout" : "response", fault);
       }
     }
     if (preset !== null && provider.thinkingLevelMap[preset] === null) throw new RoleChatFault("route");
@@ -234,7 +204,7 @@ export function createFormatterCaller(deps: RoleChatDeps): Formatter {
       const kind = error instanceof RoleChatFault ? error.kind : "response";
       throw new VoiceFault(kind === "route" || kind === "image" ? E.ANSWER_ROUTE :
         kind === "prompt" ? E.ANSWER_PROMPT : kind === "interrupted" ? E.VOICE_INTERRUPTED :
-        kind === "timeout" ? E.VOICE_TIMEOUT : E.ANSWER_FORMAT);
+        kind === "timeout" ? E.VOICE_TIMEOUT : E.ANSWER_FORMAT, error instanceof RoleChatFault ? error.nativeFault : undefined);
     }
   };
 }
