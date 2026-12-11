@@ -381,6 +381,14 @@ export interface IpcContract {
 
   // --- notifications (spec §19) -----------------------------------------
   /** Main -> renderer push. Not request/response. */
+  "voice:sessionOpen": { request: V.VoiceSessionOpenRequest; response: V.VoiceSessionOpen };
+  "voice:holdStart": { request: V.VoiceHoldStart; response: void };
+  "voice:holdChunk": { request: V.VoiceHoldChunk; response: { ackSeq: number } };
+  "voice:holdCut": { request: V.VoiceHoldCut; response: V.VoiceHoldCutResult };
+  "voice:sessionClose": { request: V.VoiceSessionClose; response: void };
+  "voice:sessionState": { request: V.VoiceSessionEvent; response: void };
+  "voice:utteranceTranscript": { request: V.VoiceUtteranceTranscript; response: void };
+  "voice:pipeline": { request: V.VoicePipelineEvent; response: void };
   "voice:start": { request: V.VoiceStartRequest; response: V.VoiceStart };
   "voice:chunk": { request: V.VoiceChunk; response: { ackSeq: number } };
   "voice:stop": { request: V.VoiceStop; response: V.VoiceStopped };
@@ -492,6 +500,7 @@ export const INVOKABLE_CHANNELS = [
   "schema:write",
   "schema:delete",
   "agent:list", "agent:read", "agent:write", "agent:restore",
+  "voice:sessionOpen", "voice:holdStart", "voice:holdChunk", "voice:holdCut", "voice:sessionClose",
   "voice:start", "voice:chunk", "voice:stop",
   "answer:get", "answer:draftGet", "answer:draftSave", "answer:listDrafts", "answer:listAnswered", "answer:review", "answer:normalize", "answer:send",
   "handwriting:save",
@@ -524,6 +533,7 @@ export const INVOKABLE_CHANNELS = [
 export const PUSH_CHANNELS = [
   "notify:push",
   "window:prepareClose", "window:closeCancelled",
+  "voice:sessionState", "voice:utteranceTranscript", "voice:pipeline",
   "voice:transcript", "voice:state",
   "practice:voiceTranscript", "practice:voiceState",
   "analysis:requestPage",
@@ -558,6 +568,9 @@ export type HarnessApi = {
    * cannot leave a handler writing into a dead tree.
    */
   onAnalysisProgress(listener: (progress: IpcRequest<"analysis:progress">) => void): () => void;
+  onVoiceSessionState(listener: (event: V.VoiceSessionEvent) => void): () => void;
+  onVoiceUtteranceTranscript(listener: (event: V.VoiceUtteranceTranscript) => void): () => void;
+  onVoicePipeline(listener: (event: V.VoicePipelineEvent) => void): () => void;
   onVoiceTranscript(listener: (event: V.VoiceTranscript) => void): () => void;
   onVoiceState(listener: (event: V.VoiceState) => void): () => void;
   onPracticeTranscript(listener: (event: P.PracticeVoiceTranscript) => void): () => void;

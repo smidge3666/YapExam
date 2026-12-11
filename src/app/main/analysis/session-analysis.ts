@@ -237,7 +237,7 @@ export class SessionAnalysisService {
     return this.withLifecycle(request.subjectId,request.sessionId,async () => {
       const {subjectId,sessionId,runId,unitId} = request;
       const {extras,visit} = this.#repairVisit(request,senderId);
-      if (visit !== initial.visit || extras !== initial.extras || extras.runner.isRunning || extras.admissions || extras.grading?.busy || extras.voice?.busy) throw repairError("Finish the current paper operation before looking up a saved card.");
+      if (visit !== initial.visit || extras !== initial.extras || extras.runner.isRunning || extras.admissions || extras.grading?.busy) throw repairError("Finish the current paper operation before looking up a saved card.");
       // This is a passive lookup. The lifecycle queue protects source identity
       // without reserving exclusive work or rejecting concurrent answer/grade reads.
       const manifest = await extras.harness.snapshot(AnalysisManifestDoc,this.#context);
@@ -600,6 +600,8 @@ export class SessionAnalysisService {
     return this.withLifecycle(subjectId, sessionId, async () => {
       const key = this.#key(subjectId, sessionId);
       const extras = this.#sessions.get(key);
+      // The voice busy flag includes finalized utterance writes and queued or
+      // active auto-send work; a detached Harness must not close under them.
       if (!extras || this.isForeground(subjectId, sessionId) || this.hasActiveAnalysis(subjectId, sessionId) ||
           hasPendingWork?.() || extras.admissions !== 0 || extras.grading?.busy || extras.voice?.busy ||
           this.#repairReads.has(key) || this.#pdfMutations.has(key)) return false;
@@ -1319,6 +1321,11 @@ export class SessionAnalysisService {
             if (await this.#currentRunId(extras, context) !== runId) throw new VoiceFault(E.ANSWER_STALE);
             return units.filter(u => u.runId === runId && u.fragments.length > 0);
           },
+          // A cut admitted before departure may still checkpoint its raw draft
+          // while the Harness is draining. Recheck source files without opening
+          // new work or bypassing the durable run/structure admission.
+          sourcesCurrent: async runId => await this.#currentRunId(extras, context) === runId &&
+            !(await this.#staleVerdict(input.subjectId, input.sessionId)).stale,
           visionBusy: () => extras.closing || extras.runner.isRunning || extras.admissions > 0 || !!extras.grading?.busy || this.#pdfMutations.has(key),
         });
         if (this.#departures.has(key)) extras.voice.latchDeparture();

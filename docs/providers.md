@@ -8,7 +8,7 @@ YapExam separates provider connections from models and role assignment. Provider
 | --- | --- |
 | Vision | Page observation, explicit manual repair reads and required visual grading |
 | Grader | Text-only marking against the active marking scheme |
-| Formatter | Whole-paper structuring (Stage 2) and explicit answer normalization |
+| Formatter | Whole-paper structuring (Stage 2), explicit answer normalization and automatic paper dictation formatting |
 
 Subject override takes precedence over the global assignment; Use global removes the override. Unassigned roles remain unassigned. The shared model picker can assign existing roles; a click-drag-release does not select a model. Thinking settings are separate from model identity; preserve the provider's default when no override is set. Display known incompatibility or missing connection; do not infer missing capabilities.
 
@@ -26,7 +26,7 @@ Source: [provider-service.ts](../src/app/main/provider-service.ts), [provider-st
 
 Main stores keys through Electron async safeStorage; summaries expose presence/status only. Blank Custom Provider key updates retain the existing key. Native API-key entry trims surrounding whitespace, rejects empty keys, internal whitespace and control characters, and accepts at most 16,384 characters after trimming. Weak Linux basic_text storage is disclosed where permitted; routes requiring protected OS storage must refuse unavailable protection. Never send secrets to the renderer, logs, manifests or benchmark reports. Do not inspect real credential blobs or active profiles for offline tests.
 
-Deepgram is a separately configured speech-to-text connection, not an LLM role. Test/recording actions are explicit. Main owns the authenticated bounded transport and microphone session lifecycle; language follows the active answer schema. Speech availability does not prevent typing or local PDF use.
+Deepgram is a separately configured speech-to-text connection, not an LLM role. Test/recording actions are explicit. Main owns the authenticated bounded transport and microphone session lifecycle; language follows the active answer schema. Paper dictation keeps a session-scoped live WebSocket warm between holds: idle frames are dropped locally and only KeepAlive messages are sent every five seconds (no idle PCM); Finalize cuts utterances without closing the socket, with FIFO result routing and a bounded drain. After 180 seconds idle the connection sleeps; paper departure, window blur/hide, device loss and close release microphone tracks. Microphone permission, device and renderer PCM faults produce a redacted warning; normal sleep/departure does not. A new recording requested during close waits for the existing lease to drain and starts only if still wanted. Capture and Formatter have independent exclusive leases so formatting can run while the microphone is warm or streaming; capture alone locks Deepgram credential edits. Practice continues to use the single-take transport. Speech availability does not prevent typing or local PDF use.
 
 Source: [safe-storage.ts](../src/app/main/safe-storage.ts), [pi-native-credentials.ts](../src/app/main/pi-native-credentials.ts), [pi-native-interaction.ts](../src/app/main/pi-native-interaction.ts), [Deepgram stream](../src/app/main/voice/deepgram-stream.ts).
 

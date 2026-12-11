@@ -1,23 +1,36 @@
 // Built renderer, sandboxed preload, synthetic microphone and loopback speech.
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { readFile, writeFile } from "node:fs/promises";
-import { withTestElectron } from "./test-electron.mjs";
+import { eventually, withTestElectron } from "./test-electron.mjs";
 import { configureSpeech, invoke, pageHelpers, seedVoicePaper, sleep, voiceFixturePdf, startFakeSpeech, withPage } from "./smoke/harness.mjs";
 
 let gradeRequests = 0;
-// One explicit baseline grade, then no further provider calls during navigation.
+const formatted = [];
+// One explicit baseline grade; subsequent provider calls must be Formatter only.
 const grader = createServer(async (req, res) => {
-  if (req.url === "/v1/models") return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: [{ id: "offline-grader", context_length: 128000 }] }));
+  if (req.url === "/v1/models") return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
+    data: ["offline-grader", "offline-formatter"].map(id => ({ id, context_length: 128000 })),
+  }));
   if (req.url !== "/v1/chat/completions") return res.writeHead(404).end();
-  gradeRequests++;
   let body = "";
   for await (const chunk of req) body += chunk;
   const request = JSON.parse(body);
   const prefix = { id: "offline-grade", object: "chat.completion.chunk", created: 1, model: request.model };
-  const reply = { status: "graded", items: [{ id: "M1", scope: null, availableMarks: 1, awardedMarks: 1, reason: "Synthetic fixture" }], totalAward: 1, confidence: 0.8 };
+  let reply;
+  if (request.model === "offline-formatter") {
+    const user = request.messages.find(message => message.role === "user");
+    const content = typeof user?.content === "string" ? user.content : user?.content?.find(part => part.type === "text")?.text;
+    const payload = JSON.parse(content);
+    if (payload.targetLanguage !== "en" || typeof payload.text !== "string") return res.writeHead(400).end();
+    formatted.push(payload.text);
+    if (payload.text.includes("format failure")) return res.writeHead(500).end("Synthetic Formatter failure");
+    reply = payload.text;
+  } else if (request.model === "offline-grader") {
+    gradeRequests++;
+    reply = JSON.stringify({ status: "graded", items: [{ id: "M1", scope: null, availableMarks: 1, awardedMarks: 1, reason: "Synthetic fixture" }], totalAward: 1, confidence: 0.8 });
+  } else return res.writeHead(400).end();
   res.writeHead(200, { "content-type": "text/event-stream" });
-  res.write("data: " + JSON.stringify({ ...prefix, choices: [{ index: 0, delta: { role: "assistant", content: JSON.stringify(reply) }, finish_reason: null }] }) + "\n\n");
+  res.write("data: " + JSON.stringify({ ...prefix, choices: [{ index: 0, delta: { role: "assistant", content: reply }, finish_reason: null }] }) + "\n\n");
   res.write("data: " + JSON.stringify({ ...prefix, choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 80, completion_tokens: 20 } }) + "\n\n");
   res.end("data: [DONE]\n\n");
 });
@@ -27,25 +40,8 @@ await withTestElectron("yapexam-speech-nav-", async (profile, launch) => {
   const fixture = await startFakeSpeech(profile);
   const speech = fixture.stats;
   try {
-  // Delay only a specific passive review, without changing the production
-  // IPC handler, its validation, or the renderer.
-  const wrapper = await readFile(fixture.entry, "utf8");
-  await writeFile(fixture.entry, `
-    import { ipcMain } from "electron";
-    const handle = ipcMain.handle.bind(ipcMain);
-    ipcMain.handle = (channel, fn) => handle(channel, async (event, request) => {
-      if (channel === "answer:review" && request.text === "passive review sample")
-        await new Promise(resolve => setTimeout(resolve, 1000));
-      if (channel === "voice:stop" && request.mode === "cancel" && request.unitId === "2(a)") {
-        await fn(event, request);
-        return {ok:false,error:{code:"E_VOICE_CAPTURE",message:"Synthetic cancel acknowledgement failure",detail:null,retryable:false}};
-      }
-      return fn(event, request);
-    });
-    ${wrapper}
-  `);
   await withPage(launch, async (page, runtimeErrors) => {
-    const { evaluate, send, poll, openPaper, startHeld, space, dispatchKey, openSettingsTab, closeSettings } = pageHelpers(page);
+    const { evaluate, send, poll, openPaper, startHeld, space, dispatchKey, openSettingsTab, closeSettings, watchTracks } = pageHelpers(page);
     const subject = await invoke(evaluate, "subject:create", { name: "Speech navigation", settings: { schemaId: "spm-science-en", roleOverrides: {}, customModels: [] } });
     const first = { subjectId: subject.id, sessionId: "4".repeat(32), runId: "offline-speech-nav", unitId: "1(a)" };
     const second = { ...first, unitId: "1(b)" };
@@ -63,10 +59,13 @@ await withTestElectron("yapexam-speech-nav-", async (profile, launch) => {
     await configureSpeech(evaluate);
     const provider = await invoke(evaluate, "provider:save", { id: null, label: "Offline grader", baseUrl: "http://127.0.0.1:" + grader.address().port + "/v1",
       apiKey: "sk-offline-test-only", thinkingLevelMap: { off: "off", low: "low", medium: "medium", high: "high" } });
-    await invoke(evaluate, "settings:updateRoleRouting", { routing: { grader: { model: { providerId: provider.id, modelId: "offline-grader" },
-      thinking: { kind: "preset", level: "off" }, temperature: null, maxOutputTokens: 2048 } } });
+    const route = modelId => ({ model: { providerId: provider.id, modelId },
+      thinking: { kind: "preset", level: "off" }, temperature: null, maxOutputTokens: 2048 });
+    await invoke(evaluate, "settings:updateRoleRouting", { routing: { grader: route("offline-grader"), formatter: route("offline-formatter") } });
     await send("Page.reload");
     await openPaper("Speech navigation paper");
+    await watchTracks();
+    await evaluate(`window.__speechPipeline = []; window.harness.onVoicePipeline(e => window.__speechPipeline.push(e))`);
     const selected = id => `document.querySelector('.pdf-overlay-box[aria-pressed="true"]')?.dataset.unitId === ${JSON.stringify(id)}`;
     const ready = id => poll(`${selected(id)} && !!document.querySelector('.answer-editor textarea') && !document.querySelector('.answer-editor textarea').readOnly && document.querySelector('.hold-to-talk')?.disabled === false`, "ready " + id);
     const select = async address => {
@@ -81,18 +80,31 @@ await withTestElectron("yapexam-speech-nav-", async (profile, launch) => {
     const draft = address => invoke(evaluate, "answer:draftGet", address);
     const answer = address => invoke(evaluate, "answer:get", address);
     const gradeState = () => invoke(evaluate, "grading:state", first);
-    const noDiscard = () => evaluate("!document.querySelector('.answer-discard')");
-    const take = async (text, empty = false) => {
+    const waitSaved = (address, text) => eventually(async () => {
+      const saved = (await answer(address)).answer;
+      return saved?.finalText === text ? saved : null;
+    }, "saved " + address.unitId);
+    const waitFrames = after => eventually(() => speech.frameSizes.length > after, "PCM after utterance start");
+    const waitCut = after => eventually(() => speech.finalizes === after + 1, "Finalize boundary");
+    const live = id => poll(`${selected(id)} && document.querySelector('.hold-to-talk')?.getAttribute('aria-pressed') === 'true' && !document.querySelector('.answer-discard')`, "live " + id);
+    const warm = () => poll("document.querySelector('.hold-to-talk')?.dataset.warm === 'true' && document.querySelector('.hold-to-talk')?.getAttribute('aria-pressed') === 'false'", "warm idle");
+    const begin = async (text, empty = false) => {
       speech.finalText = text;
       speech.emptyFinal = empty;
-      speech.finalDelayMs = 750;
+      const before = speech.frameSizes.length;
       await startHeld();
-      await sleep(240);
+      await waitFrames(before);
+    };
+    const release = async () => {
+      const before = speech.finalizes;
       await space("keyUp");
+      await waitCut(before);
+      await warm();
     };
 
     await select(second);
-    // Persist an existing submitted answer; navigation must never replace it.
+    // Persist and grade an existing answer. Warm dictation should append and
+    // save a new revision without making another grading request.
     const review = await invoke(evaluate, "answer:review", { ...second, draftId: null, text: "Prior submitted answer" });
     await invoke(evaluate, "answer:send", { ...second, draftId: review.draftId, reviewId: review.reviewId,
       submissionId: "speech-nav-prior", expectedRevision: 0, finalText: "Prior submitted answer", formatId: null, proceedWrong: false });
@@ -101,111 +113,124 @@ await withTestElectron("yapexam-speech-nav-", async (profile, launch) => {
     const beforeGrades = await gradeState();
     assert.ok(beforeGrades.rows.some(row => row.unitId === second.unitId && row.state === "committed" && row.grade));
     assert.equal(gradeRequests, 1);
-    await take("spoken on second");
+    speech.finalDelayMs = 750;
+    await begin("spoken on second");
+    const initialCut = speech.finalizes;
     await press("s");
-    await press("w");
-    assert.equal(await evaluate(selected(second.unitId)), true, "remain on source until delayed final arrives");
-    assert.equal(await noDiscard(), true, "released speech must not prompt discard");
-    await ready(first.unitId);
-    const secondDraft = await draft(second);
-    assert.equal(secondDraft.text, "spoken on second");
-    assert.ok(secondDraft.voice?.draftId, "speech evidence persisted");
+    await live(third.unitId);
+    await waitCut(initialCut);
+    // The prior boundary is delayed; the next unit is already capturing on
+    // the very same socket. Configure its distinct synthetic response.
+    speech.finalText = "spoken on third";
+    await waitFrames(speech.frameSizes.length);
+    await release();
+    const secondText = "Prior submitted answer spoken on second";
+    const thirdText = "spoken on third";
+    const savedSecond = await waitSaved(second, secondText);
+    const savedThird = await waitSaved(third, thirdText);
+    assert.equal(savedSecond.revision, before.answer.revision + 1);
+    assert.equal(savedSecond.rawTranscript, "spoken on second");
+    assert.equal(savedThird.rawTranscript, thirdText);
+    assert.deepEqual(savedSecond.segments.map(s => s.text), ["spoken on second"]);
+    assert.deepEqual(savedThird.segments.map(s => s.text), [thirdText]);
     assert.equal((await draft(first)).text, "");
-    assert.equal((await draft(third)).text, "");
-    assert.deepEqual(await answer(second), before, "submitted answer unchanged");
-    assert.deepEqual((await gradeState()).rows, beforeGrades.rows, "grading rows unchanged");
-    console.log("PASS delayed final, latest rapid W/S target, outgoing-only draft and unchanged submitted answer/grade rows");
-
-    await take("spoken on first");
-    await evaluate("document.querySelector('.pdf-question-navigation button[aria-label=\"Next question\"]').click()");
-    await ready(second.unitId);
-    assert.equal((await draft(first)).text, "spoken on first");
-    await poll("document.querySelector('.answer-editor textarea').value === 'spoken on second'", "restored second transcript");
-    await press("s");
-    await ready(third.unitId);
+    assert.equal(speech.takes, 1, "both utterances use one warm connection");
+    assert.equal(speech.closeStreams, 0);
+    assert.equal(gradeRequests, 1);
+    const frameCount = speech.frameSizes.length;
+    await sleep(250);
+    assert.equal(speech.frameSizes.length, frameCount, "no PCM crosses IPC/loopback during warm idle");
+    assert.equal(await evaluate("window.__fakeAudioTracks.length === 1 && window.__fakeAudioTracks[0].readyState === 'live'"), true);
+    console.log("PASS delayed FIFO W/S cut, immediate new-unit capture, durable isolated speech, auto-save, and warm idle PCM gate");
 
     await openSettingsTab();
     await evaluate(`(() => { const el = document.querySelectorAll('[aria-label="Question shortcuts"] select')[0]; el.value = 'b'; el.dispatchEvent(new Event('change',{bubbles:true})); })()`);
     await closeSettings();
-    await take("spoken on third");
-    await press("b");
-    await ready(second.unitId);
-    assert.equal((await draft(third)).text, "spoken on third");
-    console.log("PASS delayed final with toolbar navigation, both directions and custom binding");
-
-    // A take with no final text must not navigate away and hide the fault.
-    await take("", true);
-    await press("s");
-    await poll("document.querySelector('.toasts')?.textContent.includes('No final speech was received')", "no speech fault");
-    await ready(second.unitId);
-    assert.equal(await noDiscard(), true);
-    assert.equal((await draft(third)).text, "spoken on third");
-    assert.deepEqual(await answer(second), before);
-    assert.deepEqual((await gradeState()).rows, beforeGrades.rows);
-    assert.equal(gradeRequests, 1, "navigation did not dispatch grading");
-    console.log("PASS speech failure cancels pending navigation without modifying saved answer or grades");
-
-    await take("passive review sample");
-    await poll("document.querySelector('.answer-status')?.textContent.includes('Checking spoken language')", "passive review in flight");
-    await press("s");
-    assert.equal(await evaluate(selected(second.unitId)), true, "wait for in-flight passive review");
-    assert.equal(await noDiscard(), true, "passive review must not prompt discard");
+    // Settings must preserve the saved wording; if it takes the native window
+    // out of focus, the normal departure path may legitimately close capture.
     await ready(third.unitId);
-    assert.equal((await draft(second)).text, "passive review sample");
-    assert.ok((await draft(second)).voice?.draftId);
-    console.log("PASS navigation during passive language review waits and persists outgoing transcript");
+    const connectionsBeforeRevisit = speech.takes;
+    await begin("third appended");
+    const revisitConnections = speech.takes;
+    assert.ok(revisitConnections === connectionsBeforeRevisit || revisitConnections === connectionsBeforeRevisit + 1);
+    let boundary = speech.finalizes;
+    await press("b");
+    await live(second.unitId);
+    await waitCut(boundary);
+    speech.finalText = "second appended";
+    await waitFrames(speech.frameSizes.length);
+    boundary = speech.finalizes;
+    await evaluate("document.querySelector('.pdf-question-navigation button[aria-label=\"Previous question\"]').click()");
+    await live(first.unitId);
+    await waitCut(boundary);
+    speech.finalText = "spoken on first";
+    await waitFrames(speech.frameSizes.length);
+    await release();
+    const secondRevisit = secondText + " second appended";
+    const thirdRevisit = thirdText + " third appended";
+    const firstText = "spoken on first";
+    assert.equal((await waitSaved(second, secondRevisit)).revision, savedSecond.revision + 1);
+    assert.equal((await waitSaved(third, thirdRevisit)).revision, savedThird.revision + 1);
+    await waitSaved(first, firstText);
+    assert.equal(speech.takes, revisitConnections, "remapped and toolbar cuts stay on the warm connection");
+    console.log("PASS append on revisit, remapped reverse navigation and toolbar cut without reconnect");
+
+    // Escape cancels only the active take, does not discard earlier cuts or
+    // change the selection, and leaves the microphone available for reuse.
+    speech.finalDelayMs = 0;
+    await begin("cancelled sample");
+    const beforeCancel = speech.finalizes;
+    const formattedBeforeCancel = formatted.length;
+    await dispatchKey("keyDown", "Escape", "Escape", 27);
+    await dispatchKey("keyUp", "Escape", "Escape", 27);
+    await space("keyUp");
+    await waitCut(beforeCancel);
+    await warm();
+    assert.equal(await evaluate(selected(first.unitId)), true);
+    assert.equal((await answer(first)).answer.finalText, firstText);
+    assert.equal((await draft(first)).text, "");
+    assert.equal(formatted.length, formattedBeforeCancel);
+
+    await begin("", true);
+    await release();
+    assert.equal((await answer(first)).answer.finalText, firstText);
+    assert.equal((await draft(first)).text, "");
+    assert.equal(formatted.length, formattedBeforeCancel);
+    assert.equal(speech.takes, revisitConnections);
+    console.log("PASS Escape cancels only its utterance; empty cut makes no submission");
+
+    // A Formatter fault preserves the outgoing raw draft, including speech
+    // evidence, and never changes the current submitted answer revision.
+    speech.finalDelayMs = 750;
+    const beforeFailure = await answer(first);
+    await begin("format failure");
+    await release();
+    await press("s");
+    await ready(second.unitId);
+    await poll(`window.__speechPipeline.some(e => e.unitId === ${JSON.stringify(first.unitId)} && e.state === "failed")`, "outgoing Formatter failure");
+    const failedDraft = await draft(first);
+    assert.equal(failedDraft.text, firstText + " format failure");
+    assert.ok(failedDraft.voice?.draftId, "raw speech evidence survives formatting failure");
+    assert.deepEqual(await answer(first), beforeFailure, "failed Formatter cannot replace saved answer");
+    assert.equal(gradeRequests, 1, "automatic voice saves and navigation never grade");
+    console.log("PASS failed background Formatter preserves original unit draft and existing saved revision");
 
     // Departure and reopening force reads from the durable session store.
     await evaluate("[...document.querySelectorAll('.page-bar-actions button')].find(b=>b.textContent==='Close').click()");
     await poll("!document.querySelector('.question-paper-page')", "paper closed");
     await openPaper("Speech navigation paper");
     await select(first);
-    await poll("document.querySelector('.answer-editor textarea').value === 'spoken on first'", "first durable spoken draft");
+    await poll(`document.querySelector('.answer-editor textarea').value === ${JSON.stringify(failedDraft.text)}`, "first durable spoken draft");
     await select(second);
-    await poll("document.querySelector('.answer-editor textarea').value === 'passive review sample'", "second durable spoken draft");
+    await waitSaved(second, secondRevisit);
     await select(third);
-    await poll("document.querySelector('.answer-editor textarea').value === 'spoken on third'", "third durable spoken draft");
+    await waitSaved(third, thirdRevisit);
     assert.ok((await draft(first)).voice?.draftId);
-    assert.ok((await draft(third)).voice?.draftId);
-    assert.deepEqual(await answer(second), before);
-    assert.deepEqual((await gradeState()).rows, beforeGrades.rows);
-    assert.equal(speech.takes, 5, "exactly five mocked speech takes");
+    assert.deepEqual(await answer(first), beforeFailure);
+    assert.equal(await evaluate("window.__fakeAudioTracks.every(track => track.readyState === 'ended')"), true);
     assert.equal(gradeRequests, 1, "no additional model grading calls after reopen");
-    console.log("PASS durable reopen and no implicit submission or grading");
-
-    // While the key is still held, leaving is a deliberate discard decision.
-    speech.emptyFinal = false;
-    await startHeld();
-    await press("b");
-    await poll("!!document.querySelector('.discard-confirm')", "active hold navigation confirmation");
-    assert.equal(await evaluate(selected(third.unitId)), true);
-    await evaluate("document.querySelector('.discard-cancel').click()");
-    await poll("!document.querySelector('.answer-discard') && document.querySelector('.answer-status')?.textContent.includes('Listening')", "cancel keeps live capture");
-    await press("b");
-    await poll("!!document.querySelector('.discard-confirm')", "active hold second confirmation");
-    await evaluate("document.querySelector('.discard-confirm').click()");
-    await ready(second.unitId);
-    await space("keyUp");
-    assert.equal((await draft(second)).text, "passive review sample");
-    assert.equal(speech.takes, 6);
-    assert.equal(gradeRequests, 1);
     assert.deepEqual(runtimeErrors, []);
-    console.log("PASS active hold retains discard confirmation, Cancel preserves capture and confirmed departure proceeds despite failed cancel acknowledgement");
-
-    await take("cancelled pending navigation");
-    await press("s");
-    assert.equal(await evaluate(selected(second.unitId)), true);
-    await dispatchKey("keyDown", "Escape", "Escape", 27);
-    await dispatchKey("keyUp", "Escape", "Escape", 27);
-    await ready(second.unitId);
-    await sleep(1000);
-    assert.equal(await evaluate(selected(second.unitId)), true, "Escape cancels the pending navigation as well as capture");
-    await press("s");
-    await ready(third.unitId);
-    assert.equal(speech.takes, 7);
-    assert.equal(gradeRequests, 1);
-    assert.deepEqual(runtimeErrors, []);
-    console.log("PASS Escape cancels pending speech navigation and a subsequent explicit navigation still works");
+    console.log("PASS durable saved answers and failed raw draft after reopen; departure releases microphone without grading");
   }, { entry: fixture.entry });
   } finally { await fixture.close(); }
 });

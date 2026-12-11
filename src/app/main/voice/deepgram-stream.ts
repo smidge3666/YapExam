@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { channel } from "node:diagnostics_channel";
 import { E } from "@shared/errors.js";
 import type { DeepgramProfile } from "@shared/types.js";
-import type { SpokenSegment } from "@shared/voice.js";
+import type { SpokenSegment, VoiceCode } from "@shared/voice.js";
 import { listenUrl, VOICE_CONFIG as C, VoiceFault } from "./voice-config.js";
 
 type Transport = { ws: WebSocket; status(): number | undefined; terminate(): void; dispose(): void; released?(): boolean };
@@ -247,5 +247,337 @@ export class DeepgramStream {
       }
       this.events.transcript(segment, frame.is_final);
     } catch { this.fail(protocol()); }
+  };
+}
+
+export type UtteranceResult = { state: "finished"; segments: SpokenSegment[] } | { state: "empty" } |
+  { state: "cancelled" } | { state: "failed"; fault: VoiceFault };
+type WarmLimits = {
+  connectMs: number; drainMs: number; closeMs: number; keepAliveMs: number;
+  idleSleepMs: number; maxUtteranceMs: number; maxSessionMs: number;
+};
+type WarmEvents = {
+  transcript(id: string, segment: SpokenSegment, isFinal: boolean): void;
+  sessionState(state: "warm" | "streaming" | "sleeping" | "disconnected", code: VoiceCode | null): void;
+};
+type UtteranceRecord = {
+  id: string;
+  state: "active" | "finalizing" | "cancelled" | "settled";
+  finals: Map<string, SpokenSegment>;
+  textLen: number;
+  wordCount: number;
+  bytes: number;
+  started: number;
+  seq: number;
+  drainTimer?: ReturnType<typeof setTimeout>;
+  result: Promise<UtteranceResult>;
+  resolve(result: UtteranceResult): void;
+};
+
+/** One socket for a paper visit. PCM is admitted only for the current utterance.
+ * Finalize boundaries are processed in send order, including cancelled takes. */
+export class WarmDeepgramStream {
+  readonly ready: Promise<boolean>;
+  readonly closed: Promise<boolean>;
+  #ready!: (ok: boolean) => void;
+  #closed!: (ok: boolean) => void;
+  readonly #transport: Transport;
+  readonly #limits: WarmLimits;
+  #phase: "connecting" | "idle_warm" | "streaming" | "closing" | "closed" = "connecting";
+  #active?: UtteranceRecord;
+  #finalizing: UtteranceRecord[] = [];
+  #fault?: VoiceFault;
+  #closeFault?: VoiceFault;
+  #opened = false;
+  #connectTimer?: ReturnType<typeof setTimeout>;
+  #sessionTimer?: ReturnType<typeof setTimeout>;
+  #keepAliveTimer?: ReturnType<typeof setInterval>;
+  #idleTimer?: ReturnType<typeof setTimeout>;
+  #utteranceTimer?: ReturnType<typeof setTimeout>;
+  #closeTimer?: ReturnType<typeof setTimeout>;
+  #force?: ReturnType<typeof setTimeout>;
+
+  constructor(profile: DeepgramProfile, credential: string, private readonly events: WarmEvents,
+    open: OpenSpeechSocket = openSpeechSocket, limits: Partial<WarmLimits> = C) {
+    if (!/^[\x21-\x7e]{1,4096}$/.test(credential)) throw new VoiceFault(E.VOICE_AUTH);
+    const url = listenUrl(profile);
+    try { this.#transport = open(url, { Authorization: `Token ${credential}` }); }
+    catch { throw new VoiceFault(E.VOICE_NETWORK); }
+    this.#limits = { ...C, ...limits };
+    this.ready = new Promise(resolve => { this.#ready = resolve; });
+    this.closed = new Promise(resolve => { this.#closed = resolve; });
+    const { ws } = this.#transport;
+    ws.addEventListener("open", this.#onOpen);
+    ws.addEventListener("message", this.#onMessage);
+    ws.addEventListener("error", this.#onError);
+    ws.addEventListener("close", this.#onClose);
+    this.#connectTimer = setTimeout(() => this.#fail(new VoiceFault(E.VOICE_TIMEOUT)), this.#limits.connectMs);
+  }
+
+  get active() { return this.#phase === "streaming"; }
+  get fault() { return this.#closeFault ?? this.#fault; }
+
+  startUtterance(id: string): Promise<UtteranceResult> {
+    if (this.#phase !== "idle_warm" || this.#finalizing.some(u => u.id === id)) throw new VoiceFault(E.ANSWER_STALE);
+    return this.#start(id);
+  }
+
+  resultFor(id: string): Promise<UtteranceResult> {
+    const u = this.#active?.id === id ? this.#active : this.#finalizing.find(u => u.id === id);
+    if (!u) throw new VoiceFault(E.ANSWER_STALE);
+    return u.result;
+  }
+
+  #start(id: string): Promise<UtteranceResult> {
+    this.#clearIdle();
+    let resolve!: UtteranceRecord["resolve"];
+    const result = new Promise<UtteranceResult>(r => { resolve = r; });
+    this.#active = { id, state: "active", finals: new Map(), textLen: 0, wordCount: 0, bytes: 0,
+      started: performance.now(), seq: 0, result, resolve };
+    this.#phase = "streaming";
+    this.#utteranceTimer = setTimeout(() => {
+      const u = this.#active;
+      if (u) {
+        try { this.cutUtterance(u.id, u.seq ? u.seq - 1 : null, "commit"); }
+        catch (error) { this.#fail(error instanceof VoiceFault ? error : protocol()); }
+      }
+    }, this.#limits.maxUtteranceMs);
+    this.events.sessionState("streaming", null);
+    return result;
+  }
+
+  push(id: string, seq: number, pcm: ArrayBuffer): void {
+    const u = this.#active;
+    if (!this.active || !u || u.id !== id) throw new VoiceFault(E.ANSWER_STALE);
+    if (!(pcm instanceof ArrayBuffer) || !pcm.byteLength || pcm.byteLength % 2 || pcm.byteLength > C.maxChunkBytes || seq !== u.seq) {
+      const fault = new VoiceFault(E.VOICE_PCM); this.#fail(fault); throw fault;
+    }
+    if (u.bytes + pcm.byteLength > this.#limits.maxUtteranceMs * bytesPerMs ||
+        u.bytes + pcm.byteLength > (performance.now() - u.started + C.backlogMs) * bytesPerMs ||
+        this.#transport.ws.bufferedAmount + pcm.byteLength > C.backlogMs * bytesPerMs) {
+      const fault = new VoiceFault(E.VOICE_BACKPRESSURE); this.#fail(fault); throw fault;
+    }
+    try { this.#transport.ws.send(pcm); }
+    catch { const fault = new VoiceFault(E.VOICE_NETWORK); this.#fail(fault); throw fault; }
+    u.seq++; u.bytes += pcm.byteLength;
+  }
+
+  cutUtterance(id: string, lastSeq: number | null, mode: "commit" | "cancel", nextId?: string): Promise<UtteranceResult> {
+    const u = this.#active;
+    if (!this.active || !u || u.id !== id || nextId === id ||
+        nextId !== undefined && this.#finalizing.some(pending => pending.id === nextId)) throw new VoiceFault(E.ANSWER_STALE);
+    if (mode === "commit" && lastSeq !== (u.seq ? u.seq - 1 : null)) {
+      const fault = new VoiceFault(E.VOICE_PCM); this.#fail(fault); throw fault;
+    }
+    clearTimeout(this.#utteranceTimer);
+    this.#active = undefined;
+    if (mode === "cancel") {
+      u.state = "cancelled";
+      u.finals.clear();
+      u.resolve({ state: "cancelled" });
+    }
+    if (!u.bytes) {
+      if (mode === "commit") this.#settle(u, { state: "empty" });
+    } else {
+      if (this.#finalizing.length >= C.maxSegments) {
+        const fault = new VoiceFault(E.VOICE_BACKPRESSURE);
+        this.#settle(u, { state: "failed", fault }); this.#fail(fault); throw fault;
+      }
+      if (mode === "commit") u.state = "finalizing";
+      // Even cancelled audio needs a boundary. Keep its discard record until
+      // the marker arrives so none of its delayed results enter another unit.
+      this.#finalizing.push(u);
+      try { this.#transport.ws.send('{"type":"Finalize"}'); }
+      catch { const fault = new VoiceFault(E.VOICE_NETWORK); this.#fail(fault); throw fault; }
+      u.drainTimer = setTimeout(() => {
+        if (!this.#finalizing.includes(u)) return;
+        if (this.#finalizing[0] === u) {
+          this.#finalizing.shift();
+          this.#settle(u, this.#collected(u));
+        }
+        // A missing marker makes subsequent frames ambiguous. Preserve the
+        // confirmed finals, but never attribute late audio to the next unit.
+        this.#fail(new VoiceFault(E.VOICE_TIMEOUT));
+      }, this.#limits.drainMs);
+    }
+    if (nextId !== undefined) this.#start(nextId);
+    else this.#idle();
+    return u.result;
+  }
+
+  #collected(u: UtteranceRecord): UtteranceResult {
+    if (u.state === "cancelled") return { state: "cancelled" };
+    const segments = [...u.finals.values()].sort((a, b) => Number(a.segmentId) - Number(b.segmentId));
+    return segments.length ? { state: "finished", segments } : { state: "empty" };
+  }
+
+  #settle(u: UtteranceRecord, result: UtteranceResult) {
+    clearTimeout(u.drainTimer);
+    if (u.state !== "cancelled" && u.state !== "settled") u.resolve(result);
+    u.state = "settled";
+    u.finals.clear();
+  }
+
+  #clearIdle() { clearInterval(this.#keepAliveTimer); clearTimeout(this.#idleTimer); }
+
+  #idle() {
+    this.#phase = "idle_warm";
+    this.#clearIdle();
+    this.#keepAliveTimer = setInterval(() => {
+      try { this.#transport.ws.send('{"type":"KeepAlive"}'); }
+      catch { this.#fail(new VoiceFault(E.VOICE_NETWORK)); }
+    }, this.#limits.keepAliveMs);
+    this.#idleTimer = setTimeout(() => this.close("idle"), this.#limits.idleSleepMs);
+    this.events.sessionState("warm", null);
+  }
+
+  #onOpen = () => {
+    if (this.#phase !== "connecting") return;
+    this.#opened = true;
+    clearTimeout(this.#connectTimer);
+    this.#sessionTimer = setTimeout(() => this.close("session_limit"), this.#limits.maxSessionMs);
+    this.#idle();
+    this.#ready(true);
+  };
+
+  #transportFault() {
+    const status = this.#transport.status();
+    return new VoiceFault(status === 401 || status === 403 ? E.VOICE_AUTH : status === 429 ? E.VOICE_QUOTA :
+      status !== undefined && status >= 500 ? E.VOICE_SERVER : E.VOICE_NETWORK);
+  }
+
+  #onError = () => {
+    // Closing a pending upgrade deliberately can emit an error instead of
+    // a close event. Keep release verification armed without inventing a fault.
+    if (this.#phase === "closing" && !this.#opened) return;
+    this.#fail(this.#transportFault());
+  };
+  #onClose = (event: { code: number }) => {
+    if (this.#phase !== "closing" || this.#opened && event.code !== 1000) this.#fault ??= this.#transportFault();
+    this.#complete(true);
+  };
+
+  close(reason?: "idle" | "leave" | "session_limit" | "mic_denied" | "device_lost" | "error"): void {
+    if (this.#phase === "closed" || this.#phase === "closing") return;
+    const code = reason === "mic_denied" ? E.VOICE_PERMISSION :
+      reason === "device_lost" ? E.VOICE_DEVICE : reason === "error" ? E.VOICE_PCM : null;
+    if (code) this.#closeFault = new VoiceFault(code);
+    this.#beginClose();
+    if (this.#active) {
+      this.#settle(this.#active, this.#closeFault ? { state: "failed", fault: this.#closeFault } : { state: "cancelled" });
+      this.#active = undefined;
+    }
+    if (this.#opened && this.#transport.ws.readyState === 1) {
+      try { this.#transport.ws.send('{"type":"CloseStream"}'); }
+      catch { this.#fail(new VoiceFault(E.VOICE_NETWORK)); return; }
+      this.#closeTimer = setTimeout(() => this.#release(), this.#limits.drainMs);
+    } else this.#release();
+  }
+
+  #beginClose() {
+    this.#phase = "closing";
+    clearTimeout(this.#connectTimer); clearTimeout(this.#sessionTimer); clearTimeout(this.#utteranceTimer);
+    this.#clearIdle();
+    this.#ready(false);
+  }
+
+  #fail(fault: VoiceFault) {
+    if (this.#phase === "closed") return;
+    this.#fault ??= fault;
+    this.#beginClose();
+    if (this.#active) this.#settle(this.#active, { state: "failed", fault });
+    this.#active = undefined;
+    for (const u of this.#finalizing.splice(0)) this.#settle(u, { state: "failed", fault });
+    this.#release();
+  }
+
+  #release() {
+    clearTimeout(this.#closeTimer);
+    if (this.#phase === "closed" || this.#force !== undefined) return;
+    const { ws } = this.#transport;
+    if (ws.readyState === 3) { this.#complete(true); return; }
+    try { if (ws.readyState < 2) ws.close(); } catch { /* force release below */ }
+    if (!this.#opened) this.#transport.terminate();
+    if ((this.#phase as string) === "closed") return;
+    this.#force = setTimeout(() => {
+      this.#transport.terminate();
+      if ((this.#phase as string) !== "closed") this.#force = setTimeout(() => {
+        this.#complete(ws.readyState === 3 || !this.#opened && this.#transport.released?.() === true);
+      }, this.#limits.closeMs);
+    }, this.#limits.closeMs);
+  }
+
+  #complete(released: boolean) {
+    if (this.#phase === "closed") return;
+    this.#beginClose();
+    this.#phase = "closed";
+    clearTimeout(this.#closeTimer); clearTimeout(this.#force);
+    const fault = this.#fault ?? this.#closeFault ?? new VoiceFault(E.VOICE_NETWORK);
+    if (this.#active) this.#settle(this.#active, { state: "failed", fault });
+    this.#active = undefined;
+    // Only the FIFO head has safely attributable finals if CloseStream ends
+    // the connection before all explicit markers arrive.
+    const head = this.#finalizing.shift();
+    if (head) this.#settle(head, this.#fault ? { state: "failed", fault } : this.#collected(head));
+    for (const u of this.#finalizing.splice(0)) this.#settle(u, { state: "failed", fault });
+    const { ws } = this.#transport;
+    ws.removeEventListener("open", this.#onOpen);
+    ws.removeEventListener("message", this.#onMessage);
+    ws.removeEventListener("error", this.#onError);
+    ws.removeEventListener("close", this.#onClose);
+    this.#transport.dispose();
+    if (!released) this.#fault ??= new VoiceFault(E.VOICE_TIMEOUT);
+    this.#closed(released);
+    this.events.sessionState(this.fault ? "disconnected" : "sleeping", this.fault?.code ?? null);
+  }
+
+  #onMessage = (event: MessageEvent) => {
+    if (this.#phase === "closed" || this.#fault) return;
+    try {
+      if (typeof event.data !== "string" || Buffer.byteLength(event.data) > C.maxMessageBytes) throw protocol();
+      const frame = record(JSON.parse(event.data));
+      if (["Metadata", "UtteranceEnd", "SpeechStarted"].includes(frame.type as string)) return;
+      if (frame.type !== "Results" || typeof frame.is_final !== "boolean" ||
+          frame.from_finalize !== undefined && typeof frame.from_finalize !== "boolean") throw protocol();
+      if (frame.from_finalize === true && (!this.#finalizing.length || !frame.is_final)) throw protocol();
+      const sessionTime = (v: unknown) => {
+        if (typeof v !== "number" || !Number.isFinite(v) || v < 0 || v > this.#limits.maxSessionMs / 1000 + 1) throw protocol();
+        return Math.round(v * 1000);
+      };
+      const segmentId = String(sessionTime(frame.start));
+      const alternatives = record(frame.channel).alternatives;
+      if (!Array.isArray(alternatives) || !alternatives.length) throw protocol();
+      const a = record(alternatives[0]);
+      if (typeof a.transcript !== "string" || a.transcript.length > C.maxText || !Array.isArray(a.words) || a.words.length > C.maxWords) throw protocol();
+      const text = a.transcript.trim();
+      const u = this.#finalizing[0] ?? this.#active;
+      if (u && u.state !== "cancelled" && text) {
+        const languages = Array.isArray(a.languages) ? [...new Set(a.languages.slice(0, 16).map(languageTag).filter((x): x is string => x !== null))] : [];
+        const words = a.words.map(value => {
+          const w = record(value);
+          if (typeof w.word !== "string" || !w.word.trim() || w.word.length > 256) throw protocol();
+          const startMs = sessionTime(w.start), endMs = sessionTime(w.end);
+          if (endMs < startMs) throw protocol();
+          return { text: w.word, startMs, endMs, language: languageTag(w.language) };
+        });
+        const language = words[0]?.language ?? null;
+        const segment = { segmentId, text, languages, words, language: words.every(w => w.language === language) ? language : null };
+        const prior = u.finals.get(segmentId);
+        if (prior) {
+          if (frame.is_final && JSON.stringify(prior) !== JSON.stringify(segment)) throw protocol();
+        } else if (frame.is_final) {
+          u.textLen += text.length + 1; u.wordCount += words.length;
+          if (u.textLen > C.maxText || u.wordCount > C.maxWords || u.finals.size >= C.maxSegments) throw protocol();
+          u.finals.set(segmentId, segment);
+          this.events.transcript(u.id, segment, true);
+        } else if (u.state === "active") this.events.transcript(u.id, segment, false);
+      } else if (u?.state === "active" && frame.is_final && !text) {
+        this.events.transcript(u.id, { segmentId, text: "", words: [], languages: [], language: null }, true);
+      }
+      if (frame.from_finalize === true) {
+        const head = this.#finalizing.shift()!;
+        this.#settle(head, this.#collected(head));
+      }
+    } catch { this.#fail(protocol()); }
   };
 }

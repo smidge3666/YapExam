@@ -34,11 +34,33 @@ await withTestElectron("yapexam-question-nav-", async (profile, launch) => {
   const port = await freePort();
   const entry = await loopbackMainEntry(profile);
   const wrapper = await readFile(entry, "utf8");
+  // Gate the synthetic open acknowledgement so the focus/keyup assertions
+  // exercise a pending warm capture without a microphone or speech server.
+  const openGate = join(profile, "navigation-voice-open-gate");
+  const openCount = join(profile, "navigation-voice-open-count");
+  const closeCount = join(profile, "navigation-voice-close-count");
+  await writeFile(openGate, "0");
+  await writeFile(openCount, "0");
+  await writeFile(closeCount, "0");
   await writeFile(entry, `
     import { ipcMain } from "electron";
+    import { readFile, writeFile } from "node:fs/promises";
     const handle = ipcMain.handle.bind(ipcMain);
     let failed = false;
+    let opens = 0, closes = 0;
     ipcMain.handle = (channel, fn) => handle(channel, async (event, request) => {
+      if (channel === "voice:sessionOpen") {
+        const attempt = ++opens;
+        await writeFile(${JSON.stringify(openCount)}, String(attempt));
+        const deadline = Date.now() + 15000;
+        while (Number(await readFile(${JSON.stringify(openGate)}, "utf8")) < attempt && Date.now() < deadline)
+          await new Promise(resolve => setTimeout(resolve, 20));
+        return {ok:false,error:{code:"E_VOICE_NETWORK",message:"Synthetic offline speech connection rejection",detail:null,retryable:true}};
+      }
+      if (channel === "voice:sessionClose") {
+        await writeFile(${JSON.stringify(closeCount)}, String(++closes));
+        return {ok:true,value:undefined};
+      }
       if (channel === "answer:draftSave") {
         if (request.text === "coalesced navigation draft") await new Promise(resolve => setTimeout(resolve, 1500));
         if (request.text === "navigation save failure") {
@@ -90,7 +112,27 @@ await withTestElectron("yapexam-question-nav-", async (profile, launch) => {
   };
   try {
     await openPaper("Navigation paper");
-    await evaluate(`window.__spaceAudit = []; for (const type of ["keydown", "keyup"]) window.addEventListener(type, e => { if (!e.isTrusted) return; const spaceAudit = window.__spaceAudit; setTimeout(() => { if (type === "keydown") window.__navKeyAudit = {key:e.key, prevented:e.defaultPrevented}; if(e.code === "Space") spaceAudit.push([type,e.defaultPrevented,e.repeat]); }, 0); }, true)`);
+    await evaluate(`(() => {
+      window.__spaceAudit = [];
+      const seen = new WeakSet();
+      const audit = e => {
+        if (!e.isTrusted || !["keydown", "keyup"].includes(e.type) || seen.has(e)) return;
+        seen.add(e);
+        const spaceAudit = window.__spaceAudit;
+        setTimeout(() => {
+          if (e.type === "keydown") window.__navKeyAudit = {key:e.key, prevented:e.defaultPrevented};
+          if (e.code === "Space") spaceAudit.push([e.type,e.defaultPrevented,e.repeat]);
+        }, 0);
+      };
+      for (const type of ["keydown", "keyup"]) window.addEventListener(type, audit, true);
+      // The paper's earlier window listener can stop immediate propagation
+      // before this audit listener runs. Observe that same event once.
+      const stop = Event.prototype.stopImmediatePropagation;
+      Event.prototype.stopImmediatePropagation = function () {
+        audit(this);
+        return stop.call(this);
+      };
+    })()`);
     await poll("document.querySelector('.pdf-question-navigation button[aria-label=\"Next question\"]')?.disabled === false", "navigation available");
     await evaluate("document.activeElement.blur()");
     await press("s");
@@ -126,14 +168,17 @@ await withTestElectron("yapexam-question-nav-", async (profile, launch) => {
     await nativeKey(" ", "Space", 32, " ");
     await poll("document.querySelector('.answer-editor textarea').value === 's '", "Space remains ordinary typing in the composer");
     await edit("first unsent draft");
-    // A blocked retake consumes the physical key all the way through release,
-    // even if focus changes to the newly mounted discard confirmation.
+    // Existing text is the append base, not a retake confirmation. The
+    // physical Space press remains consumed if focus moves during capture.
+    let attempt = 0;
     for (const selector of ['.pdf-overlay-box[data-unit-id="1(b)"]', '.pdf-question-navigation button[aria-label="Next question"]', '.question-paper-page .page-bar-actions > button.secondary-button']) {
+      attempt++;
       await focusControl(selector);
       await evaluate("window.__spaceAudit = []");
       await dispatchKey("keyDown", " ", "Space", 32, 0, " ");
-      await poll("!!document.querySelector('.discard-confirm')", "Space opens retake prompt rather than activating " + selector);
-      await focusControl(".discard-confirm");
+      await eventually(async () => Number(await readFile(openCount, "utf8")) === attempt, "warm capture attempted from " + selector);
+      await poll("document.querySelector('.answer-waveform')?.dataset.phase === 'connecting' && !!document.querySelector('.answer-append-label') && document.querySelector('.answer-preview')?.textContent.includes('first unsent draft') && !document.querySelector('.answer-discard')", "Space shows append preview rather than activating " + selector);
+      await focusControl(".hold-to-talk");
       await page.send("Input.dispatchKeyEvent", {type:"keyDown", key:" ", code:"Space", windowsVirtualKeyCode:32, text:" ", autoRepeat:true});
       await dispatchKey("keyUp", " ", "Space", 32);
       await poll("window.__spaceAudit.length === 3", "repeat and release audited");
@@ -141,9 +186,10 @@ await withTestElectron("yapexam-question-nav-", async (profile, launch) => {
       assert.equal(await evaluate(selected(address.unitId)), true, "Space must not select another question");
       assert.equal(await evaluate("document.querySelector('.question-paper-page .page-bar h1')?.textContent"), "Navigation paper", "Space must not close the paper");
       assert.equal(await evaluate("document.querySelector('.answer-editor textarea').value"), "first unsent draft");
-      assert.equal(await evaluate("!!document.querySelector('.discard-confirm')"), true, "Space release must not confirm discard");
-      await nativeKey("Escape", "Escape", 27);
-      await poll("!document.querySelector('.discard-confirm')", "retake prompt dismissed");
+      await poll("!document.querySelector('.answer-discard') && !document.querySelector('.answer-live') && document.querySelector('.hold-to-talk').getAttribute('aria-pressed') === 'false'", "Space release stops the hold without toggling the focused mic");
+      await writeFile(openGate, String(attempt));
+      await eventually(async () => Number(await readFile(closeCount, "utf8")) === attempt, "synthetic connection released");
+      assert.equal(Number(await readFile(openCount, "utf8")), attempt, "no duplicate connection from repeat or release");
     }
     await openSettingsTab();
     await focusControl('button[title="Close settings"]');
@@ -154,9 +200,10 @@ await withTestElectron("yapexam-question-nav-", async (profile, launch) => {
     await evaluate(`(() => { const d = document.createElement('dialog'); d.id = 'shortcut-test-dialog'; const b = document.createElement('button'); b.textContent = 'Test dialog action'; b.type = 'button'; b.onclick = () => { d.dataset.clicked = 'true'; }; d.append(b); document.querySelector('.question-paper-page').append(d); d.showModal(); b.focus(); })()`);
     await nativeKey(" ", "Space", 32, " ");
     await poll("document.querySelector('#shortcut-test-dialog').dataset.clicked === 'true'", "native dialog Space activation");
-    assert.equal(await evaluate("!!document.querySelector('.discard-confirm')"), false, "native dialog never triggers mic retake");
+    assert.equal(await evaluate("!!document.querySelector('.answer-discard') || !!document.querySelector('.answer-live')"), false, "native dialog never starts capture");
+    assert.equal(Number(await readFile(openCount, "utf8")), attempt, "modal Space never opens a speech session");
     await evaluate("document.querySelector('#shortcut-test-dialog').close(); document.querySelector('#shortcut-test-dialog').remove()");
-    console.log("PASS paper pointer blur, expanded menu focus, Tab/Enter, editable/modal Space, and blocked retake repeat/release");
+    console.log("PASS paper pointer blur, expanded menu focus, Tab/Enter, editable/modal Space, and warm append hold repeat/release");
     await evaluate("document.activeElement.blur()");
     await press("s");
     await waitUnit(second.unitId);
@@ -193,10 +240,11 @@ await withTestElectron("yapexam-question-nav-", async (profile, launch) => {
     await poll("window.__spaceAudit.length === 3", "pending navigation Space audited");
     assert.deepEqual(await evaluate("window.__spaceAudit"), [["keydown",true,false],["keydown",true,true],["keyup",true,false]]);
     assert.equal(await evaluate(selected(second.unitId)), true, "Space retains the pending source until persistence");
-    assert.equal(await evaluate("!!document.querySelector('.answer-editor textarea') && document.querySelector('.answer-editor textarea').readOnly && !document.querySelector('.discard-confirm') && !document.querySelector('.answer-live')"), true, "no retake or capture during pending save");
+    assert.equal(await evaluate("!!document.querySelector('.answer-editor textarea') && document.querySelector('.answer-editor textarea').readOnly && !document.querySelector('.answer-discard') && !document.querySelector('.answer-live')"), true, "no capture during pending save");
     assert.equal(await evaluate("document.querySelector('.question-paper-page .page-bar h1')?.textContent"), "Navigation paper", "Space does not close the paper");
     await waitUnit(address.unitId);
     assert.equal((await invoke(evaluate, "answer:draftGet", second)).text, "coalesced navigation draft");
+    assert.equal(Number(await readFile(openCount, "utf8")), attempt, "a released Space press cannot start capture after navigation saves");
     await press("s");
     await waitUnit(second.unitId);
     assert.equal(await evaluate("document.querySelector('.answer-editor textarea').value"), "coalesced navigation draft");
@@ -220,6 +268,31 @@ await withTestElectron("yapexam-question-nav-", async (profile, launch) => {
     await waitUnit(second.unitId);
     assert.equal(await evaluate("document.querySelector('.answer-editor textarea').value"), "navigation save failure");
     console.log("PASS coalesced navigation waits for outgoing draft; pending Space cannot activate Close; failed save retains source, Retry persists and navigates");
+
+    // Begin a hold before navigation, while its outgoing text is still dirty.
+    // The hold's draft preparation and navigation share the delayed write.
+    await edit("coalesced navigation draft");
+    await evaluate("document.activeElement.blur()");
+    await dispatchKey("keyDown", " ", "Space", 32, 0, " ");
+    await press("w");
+    assert.equal(await evaluate(selected(second.unitId)), true, "held navigation retains outgoing unit until its draft saves");
+    assert.equal(await evaluate("!document.querySelector('.answer-live')"), true, "no outgoing capture while draft save is pending");
+    assert.equal(Number(await readFile(openCount, "utf8")), attempt, "no session opens on the outgoing unit");
+    attempt++;
+    await poll(`${selected(address.unitId)} && document.querySelector('.answer-waveform')?.dataset.phase === 'connecting' && !!document.querySelector('.answer-append-label') && document.querySelector('.answer-preview')?.textContent.includes('first unsent draft') && !document.querySelector('.answer-discard')`, "pending hold follows committed navigation target and its append base");
+    await eventually(async () => Number(await readFile(openCount, "utf8")) === attempt, "exactly one retargeted warm connection opens");
+    assert.equal((await invoke(evaluate, "answer:draftGet", second)).text, "coalesced navigation draft");
+    await dispatchKey("keyUp", " ", "Space", 32);
+    await poll("!document.querySelector('.answer-live') && document.querySelector('.hold-to-talk').getAttribute('aria-pressed') === 'false'", "retargeted hold released");
+    await writeFile(openGate, String(attempt));
+    await eventually(async () => Number(await readFile(closeCount, "utf8")) === attempt, "retargeted synthetic connection released");
+    assert.equal(Number(await readFile(openCount, "utf8")), attempt, "no duplicate connection on release");
+    await waitUnit(address.unitId);
+    assert.equal(await evaluate("document.querySelector('.answer-editor textarea').value"), "first unsent draft");
+    await press("s");
+    await waitUnit(second.unitId);
+    console.log("PASS held Space during delayed draft save retargets after committed W/S navigation");
+
     await openSettingsTab();
     await evaluate(`(() => { const group = document.querySelector('[aria-label="Question shortcuts"]'); const [prev,next] = group.querySelectorAll('select'); if (!prev.querySelector('option[value=p]').disabled || !next.querySelector('option[value=w]').disabled) throw Error('collision not disabled'); next.value='n'; next.dispatchEvent(new Event('change',{bubbles:true})); })()`);
     await evaluate(`(() => { const button = [...document.querySelectorAll('.answer-preferences button')].find(b => b.textContent === 'Change shortcut'); button.focus(); button.click(); })()`);

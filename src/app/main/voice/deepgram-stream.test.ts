@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage } from "node:http";
 import type { Socket } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { E } from "@shared/errors.js";
-import { DeepgramStream, openSpeechSocket } from "./deepgram-stream.js";
+import { DeepgramStream, WarmDeepgramStream, openSpeechSocket } from "./deepgram-stream.js";
 import { VOICE_CONFIG as C } from "./voice-config.js";
 
 function frame(op: number, data: Buffer | string, fin = true) {
@@ -68,6 +68,241 @@ const close1000 = frame(8, Buffer.from([3, 232]));
 const limits = { ...C, connectMs: 500, drainMs: 80, closeMs: 80 };
 const events = () => ({ transcript: vi.fn(), state: vi.fn() });
 const code = (stream: DeepgramStream, code: string) => expect(stream.result).resolves.toMatchObject({ state: "failed", fault: { code } });
+
+/** Deterministic peer for timer and ordering tests; no provider traffic. */
+class FakeSpeechSocket extends EventTarget {
+  readyState = 0;
+  bufferedAmount = 0;
+  send = vi.fn<(data: string | ArrayBuffer) => void>();
+  close = vi.fn(() => { this.readyState = 2; });
+  open() { this.readyState = 1; this.dispatchEvent(new Event("open")); }
+  peerClose(code = 1000) {
+    this.readyState = 3;
+    this.dispatchEvent(Object.assign(new Event("close"), { code }));
+  }
+  message(data: string) { this.dispatchEvent(new MessageEvent("message", { data })); }
+}
+
+const markedFinal = (start: number, text: string) => JSON.stringify({
+  ...JSON.parse(final(start, text, ["en"], text ? ["en"] : [])),
+  from_finalize: true,
+});
+const warmLimits = { ...limits, keepAliveMs: 50, idleSleepMs: 500, maxUtteranceMs: 200, maxSessionMs: 2000 };
+function warm(overrides: Partial<Record<keyof typeof warmLimits, number>> = {}) {
+  const ws = new FakeSpeechSocket();
+  const events = { transcript: vi.fn(), sessionState: vi.fn() };
+  const dispose = vi.fn();
+  const terminate = vi.fn();
+  const stream = new WarmDeepgramStream("nova-3-multilingual", "synthetic", events,
+    () => ({ ws: ws as unknown as WebSocket, status: () => undefined, dispose, terminate }), { ...warmLimits, ...overrides });
+  return { stream, ws, events, dispose, terminate };
+}
+
+describe("session-warm Deepgram stream", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("sends only KeepAlive while idle, pauses it while streaming, then sleeps and verifies release", async () => {
+    vi.useFakeTimers();
+    const { stream, ws, events, dispose } = warm();
+    ws.open();
+    expect(await stream.ready).toBe(true);
+    vi.advanceTimersByTime(100);
+    expect(ws.send.mock.calls).toEqual([['{"type":"KeepAlive"}'], ['{"type":"KeepAlive"}']]);
+    const result = stream.startUtterance("a");
+    const pcm = new ArrayBuffer(4);
+    stream.push("a", 0, pcm);
+    vi.advanceTimersByTime(100);
+    expect(ws.send.mock.calls.at(-1)).toEqual([pcm]);
+    expect(stream.cutUtterance("a", 0, "commit")).toBe(result);
+    expect(ws.send.mock.calls.at(-1)).toEqual(['{"type":"Finalize"}']);
+    ws.message(markedFinal(0, "one"));
+    expect(await result).toMatchObject({ state: "finished", segments: [{ text: "one" }] });
+    expect(ws.readyState).toBe(1);
+    vi.advanceTimersByTime(500);
+    expect(ws.send.mock.calls.at(-1)).toEqual(['{"type":"CloseStream"}']);
+    ws.peerClose();
+    expect(await stream.closed).toBe(true);
+    expect(events.sessionState.mock.calls).toEqual([["warm", null], ["streaming", null], ["warm", null], ["sleeping", null]]);
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("routes multiple outstanding Finalize boundaries in FIFO order while next PCM streams immediately", async () => {
+    vi.useFakeTimers();
+    const { stream, ws, events } = warm({ maxSessionMs: C.maxSessionMs });
+    ws.open();
+    const a = stream.startUtterance("a");
+    stream.push("a", 0, new ArrayBuffer(4));
+    stream.cutUtterance("a", 0, "commit", "b");
+    const b = stream.resultFor("b");
+    stream.push("b", 0, new ArrayBuffer(4));
+    stream.cutUtterance("b", 0, "commit", "c");
+    const c = stream.resultFor("c");
+    stream.push("c", 0, new ArrayBuffer(4));
+    ws.message(final(121, "first", ["en"], ["en"]));
+    ws.message(markedFinal(121.2, ""));
+    ws.message(markedFinal(122, "second"));
+    ws.message(final(123, "third", ["en"], ["en"], false));
+    stream.cutUtterance("c", 0, "commit");
+    ws.message(markedFinal(123, "third"));
+    expect(await a).toMatchObject({ state: "finished", segments: [{ text: "first" }] });
+    expect(await b).toMatchObject({ state: "finished", segments: [{ text: "second" }] });
+    expect(await c).toMatchObject({ state: "finished", segments: [{ text: "third" }] });
+    expect(events.transcript.mock.calls.map(([id, segment, isFinal]) => [id, segment.text, isFinal])).toEqual([
+      ["a", "first", true], ["b", "second", true], ["c", "third", false], ["c", "third", true],
+    ]);
+    expect(ws.send.mock.calls.filter(([data]) => data === '{"type":"Finalize"}')).toHaveLength(3);
+    stream.close("leave");
+    ws.peerClose();
+  });
+
+  it("discards delayed cancelled audio until its marker and handles empty takes without a boundary", async () => {
+    vi.useFakeTimers();
+    const { stream, ws, events } = warm();
+    ws.open();
+    const empty = stream.startUtterance("empty");
+    stream.cutUtterance("empty", null, "commit");
+    expect(await empty).toEqual({ state: "empty" });
+    expect(ws.send).not.toHaveBeenCalled();
+    const a = stream.startUtterance("a");
+    stream.push("a", 0, new ArrayBuffer(4));
+    stream.cutUtterance("a", 0, "cancel");
+    expect(await a).toEqual({ state: "cancelled" });
+    const b = stream.startUtterance("b");
+    stream.push("b", 0, new ArrayBuffer(4));
+    ws.message(final(0, "discard", ["en"], ["en"]));
+    ws.message(markedFinal(0.1, ""));
+    stream.cutUtterance("b", 0, "commit");
+    ws.message(markedFinal(0.2, "keep"));
+    expect(await b).toMatchObject({ state: "finished", segments: [{ text: "keep" }] });
+    expect(events.transcript.mock.calls.map(([id, segment]) => [id, segment.text])).toEqual([["b", "keep"]]);
+    stream.close();
+    ws.peerClose();
+  });
+
+  it("preserves confirmed finals on drain timeout and refuses ambiguous later frames", async () => {
+    vi.useFakeTimers();
+    const { stream, ws, events } = warm();
+    ws.open();
+    const a = stream.startUtterance("a");
+    stream.push("a", 0, new ArrayBuffer(4));
+    stream.cutUtterance("a", 0, "commit", "b");
+    const b = stream.resultFor("b");
+    stream.push("b", 0, new ArrayBuffer(4));
+    ws.message(final(0, "confirmed", ["en"], ["en"]));
+    vi.advanceTimersByTime(limits.drainMs);
+    expect(await a).toMatchObject({ state: "finished", segments: [{ text: "confirmed" }] });
+    expect(await b).toMatchObject({ state: "failed", fault: { code: E.VOICE_TIMEOUT } });
+    ws.message(markedFinal(0.1, "late"));
+    expect(events.transcript).toHaveBeenCalledOnce();
+    ws.peerClose();
+    expect(await stream.closed).toBe(true);
+    expect(events.sessionState).toHaveBeenLastCalledWith("disconnected", E.VOICE_TIMEOUT);
+  });
+
+  it("auto-cuts long holds, fails pending takes on unexpected drops, and never reports unverified release", async () => {
+    vi.useFakeTimers();
+    const { stream, ws, events, terminate } = warm();
+    ws.open();
+    const a = stream.startUtterance("a");
+    stream.push("a", 0, new ArrayBuffer(4));
+    vi.advanceTimersByTime(warmLimits.maxUtteranceMs);
+    expect(ws.send.mock.calls.at(-1)).toEqual(['{"type":"Finalize"}']);
+    expect(stream.active).toBe(false);
+    ws.message(markedFinal(0, "done"));
+    expect(await a).toMatchObject({ state: "finished" });
+    const b = stream.startUtterance("b");
+    stream.push("b", 0, new ArrayBuffer(4));
+    stream.cutUtterance("b", 0, "commit", "c");
+    const c = stream.resultFor("c");
+    ws.dispatchEvent(new Event("error"));
+    expect(await b).toMatchObject({ state: "failed", fault: { code: E.VOICE_NETWORK } });
+    expect(await c).toMatchObject({ state: "failed", fault: { code: E.VOICE_NETWORK } });
+    vi.advanceTimersByTime(2 * limits.closeMs);
+    expect(terminate).toHaveBeenCalledOnce();
+    expect(await stream.closed).toBe(false);
+    expect(events.sessionState).toHaveBeenLastCalledWith("disconnected", E.VOICE_NETWORK);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("settles a failed automatic cut and bounds the maximum session duration", async () => {
+    vi.useFakeTimers();
+    const { stream, ws } = warm();
+    ws.open();
+    const a = stream.startUtterance("a");
+    stream.push("a", 0, new ArrayBuffer(4));
+    ws.send.mockImplementationOnce(() => { throw new Error("synthetic send failure"); });
+    vi.advanceTimersByTime(warmLimits.maxUtteranceMs);
+    expect(await a).toMatchObject({ state: "failed", fault: { code: E.VOICE_NETWORK } });
+    ws.peerClose();
+    expect(await stream.closed).toBe(true);
+    const second = warm({ maxSessionMs: 150 });
+    second.ws.open();
+    const b = second.stream.startUtterance("b");
+    vi.advanceTimersByTime(150);
+    expect(await b).toEqual({ state: "cancelled" });
+    expect(second.ws.send).toHaveBeenLastCalledWith('{"type":"CloseStream"}');
+    second.ws.peerClose();
+    expect(await second.stream.closed).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each([
+    ["mic_denied", E.VOICE_PERMISSION],
+    ["device_lost", E.VOICE_DEVICE],
+    ["error", E.VOICE_PCM],
+  ] as const)("maps %s to a typed fault while preserving earlier committed cuts", async (reason, code) => {
+    vi.useFakeTimers();
+    const { stream, ws, events } = warm();
+    ws.open();
+    const a = stream.startUtterance("a");
+    stream.push("a", 0, new ArrayBuffer(4));
+    stream.cutUtterance("a", 0, "commit", "b");
+    const b = stream.resultFor("b");
+    stream.push("b", 0, new ArrayBuffer(4));
+    stream.close(reason);
+    expect(await b).toMatchObject({ state: "failed", fault: { code } });
+    expect(stream.fault?.code).toBe(code);
+    expect(ws.send.mock.calls.at(-1)).toEqual(['{"type":"CloseStream"}']);
+    ws.message(markedFinal(0, "committed"));
+    ws.message(final(1, "abandoned", ["en"], ["en"]));
+    expect(await a).toMatchObject({ state: "finished", segments: [{ text: "committed" }] });
+    expect(events.transcript).toHaveBeenCalledTimes(1);
+    ws.peerClose();
+    expect(await stream.closed).toBe(true);
+    expect(events.sessionState).toHaveBeenLastCalledWith("disconnected", code);
+    expect(events.sessionState.mock.calls.filter(([state]) => state === "disconnected")).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("does not report a deliberately aborted handshake as a provider fault", async () => {
+    vi.useFakeTimers();
+    const { stream, ws, events } = warm();
+    stream.close("leave");
+    ws.dispatchEvent(new Event("error"));
+    ws.peerClose(1006);
+    expect(await stream.ready).toBe(false);
+    expect(await stream.closed).toBe(true);
+    expect(stream.fault).toBeUndefined();
+    expect(events.sessionState.mock.calls).toEqual([["sleeping", null]]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("retains the initiating device fault if socket shutdown also fails", async () => {
+    vi.useFakeTimers();
+    const { stream, ws, events } = warm();
+    ws.open();
+    const result = stream.startUtterance("a");
+    stream.close("device_lost");
+    const fault = stream.fault;
+    expect(await result).toMatchObject({ state: "failed", fault: { code: E.VOICE_DEVICE } });
+    ws.dispatchEvent(new Event("error"));
+    ws.peerClose(1006);
+    expect(await stream.closed).toBe(true);
+    expect(stream.fault).toBe(fault);
+    expect(events.sessionState).toHaveBeenLastCalledWith("disconnected", E.VOICE_DEVICE);
+  });
+});
 
 describe("Deepgram stream on loopback (native main-process WebSocket)", () => {
   it("sends header auth, explicit PCM profile and binary/control; keeps final evidence once across fragmented frames", async () => {

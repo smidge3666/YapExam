@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from "react";
 import { flushSync } from "react-dom";
 import { QuestionPaper } from "./QuestionPaper.js";
 import { SessionCoverPreview } from "./SessionCoverPreview.js";
@@ -51,6 +51,8 @@ import { invalidatePdfRenderCache } from "../pdf/render-cache.js";
 import { AnswerActionsContext, AnswerPanel, ReadOnlyAnswerPanel, GradingControls, useGrading, currentToastAction, type AnswerActions, type PanelHandle, type SavedAnswerView } from "./AnswerPanel.js";
 import { AgentLogPanel } from "./AgentLogPanel.js";
 import { stopSessionCapture } from "../voice/capture.js";
+import { SessionVoiceController } from "../voice/session-voice.js";
+import { consumeHoldKeyDown, consumeHoldKeyUp, wasHoldKeyConsumed, forgetConsumedHoldKey, prepareHeldUnit, matchesHoldShortcut, releasesHold, type HeldKey } from "../voice/shortcut.js";
 import { AnswerPreferenceControls, AnswerPreferencesContext, QuestionPreferenceControls, useAnswerPreferences } from "./AnswerPreferences.js";
 import { OverlayAppearance, useOverlayAppearance } from "./OverlayAppearance.js";
 import type { AnswerAddress, VoiceCode } from "@shared/voice.js";
@@ -1742,7 +1744,9 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
   useLayoutEffect(() => {
     paperDeparture.current = guardInk;
     paperFlush.current = async () => {
-      // Finalized speech is already a draft; an active capture/submission must not be silently discarded.
+      // Stop the microphone immediately, then allow an admitted finalization to checkpoint.
+      heldVoice.current = null;
+      await sessionVoice?.close("leave");
       if (!await flushDrafts()) return "failed";
       return answerPanel.current?.draftWorkPending() || draftInvalidate || draftDeparture || flushingDeparture.current ? "busy" : "saved";
     };
@@ -1781,15 +1785,22 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
     if (!runId) { setAnswerIndex(null); return; }
     let active = true;
     void window.harness["answer:listAnswered"]({ subjectId: session.subjectId, sessionId: session.id, runId }).then(result => {
-      if (active && result.ok) setAnswerIndex({ runId, revisions: new Map(result.value.map(row => [row.unitId, row.revision])) });
+      if (active && result.ok) setAnswerIndex(previous => {
+        const revisions = new Map(result.value.map(row => [row.unitId, row.revision]));
+        if (previous?.runId === runId) for (const [unitId, revision] of previous.revisions)
+          revisions.set(unitId, Math.max(revision, revisions.get(unitId) ?? 0));
+        return { runId, revisions };
+      });
     }).catch(() => {});
     return () => { active = false; };
   }, [session.subjectId, session.id, runId]);
   const onSavedChange = useCallback((address: AnswerAddress, saved: SavedAnswerView | null) => {
     if (address !== currentAnswerAddress.current) return;
-    setSavedAnswer(saved ? { address, ...saved } : null);
+    setSavedAnswer(previous => saved
+      ? previous?.address === address && previous.revision > saved.revision ? previous : { address, ...saved }
+      : previous?.address === address ? previous : null);
     if (saved) setAnswerIndex(index => index?.runId === address.runId
-      ? { runId: index.runId, revisions: new Map(index.revisions).set(address.unitId, saved.revision) } : index);
+      ? { runId: index.runId, revisions: new Map(index.revisions).set(address.unitId, Math.max(saved.revision, index.revisions.get(address.unitId) ?? 0)) } : index);
   }, []);
   const selectedSavedAnswer = savedAnswer?.address === answerAddress ? savedAnswer : null;
   const visionActive = !!analysis.structureAction || [status, analysis.progress?.status].some(value => value === "running" || value === "stopping");
@@ -1849,6 +1860,125 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
     { subjectId: session.subjectId, sessionId: session.id, runId } : null,
     [session.subjectId, session.id, hasQuestion, leaving, removingSlot, runId, visionActive, status, structureBlocked]);
   const grading = useGrading(gradingAddress);
+  const { shortcut: voiceShortcut } = useContext(AnswerPreferencesContext);
+  const freshUnits = useRef(new Set<string>());
+  const [, setFreshVersion] = useState(0);
+  const onVoiceFreshChange = useCallback((unitId: string, fresh: boolean) => {
+    const changed = fresh ? !freshUnits.current.has(unitId) : freshUnits.current.has(unitId);
+    if (!changed) return;
+    if (fresh) freshUnits.current.add(unitId); else freshUnits.current.delete(unitId);
+    setFreshVersion(version => version + 1);
+  }, []);
+  const sessionVoice = useMemo(() => runId ? new SessionVoiceController(
+    { subjectId: session.subjectId, sessionId: session.id, runId }, window.harness, {
+      onUnitSaved: (unitId, revision, finalText) => {
+        setAnswerIndex(index => ({
+          runId, revisions: new Map(index?.runId === runId ? index.revisions : []).set(unitId, Math.max(revision, index?.runId === runId ? index.revisions.get(unitId) ?? 0 : 0)),
+        }));
+        const current = currentAnswerAddress.current;
+        if (current?.runId === runId && current.unitId === unitId) {
+          setSavedAnswer(previous => previous?.address === current && previous.revision > revision
+            ? previous : { address: current, revision, text: finalText });
+        }
+        onVoiceFreshChange(unitId, false);
+        grading.refresh();
+      },
+      onPipeline: event => {
+        if (event.state === "queued" || event.state === "failed" || event.state === "handwriting_conflict" || event.state === "saved") {
+          void drafts.reload({ subjectId: event.subjectId, sessionId: event.sessionId, runId: event.runId, unitId: event.unitId });
+          if (event.state === "queued" || event.state === "handwriting_conflict") onVoiceFreshChange(event.unitId, false);
+        }
+      },
+    }) : undefined, [runId, session.subjectId, session.id, drafts, grading.refresh, onVoiceFreshChange]);
+  useEffect(() => {
+    freshUnits.current.clear();
+    return sessionVoice?.attach();
+  }, [sessionVoice]);
+  const heldVoice = useRef<HeldKey | null>(null);
+  const consumedVoiceKeys = useRef(new Set<string>());
+  const voiceContext = useRef({ address: answerAddress, readOnly: !!selected?.structureReview, leaving, handwriting });
+  useLayoutEffect(() => {
+    voiceContext.current = { address: answerAddress, readOnly: !!selected?.structureReview, leaving, handwriting };
+  }, [answerAddress, selected?.structureReview, leaving, handwriting]);
+  useEffect(() => {
+    if (!sessionVoice) return;
+    const release = (cancel: boolean) => {
+      heldVoice.current = null;
+      void sessionVoice.stopStreaming(cancel ? "cancel" : "commit", "release");
+    };
+    const voiceBlocked = () => {
+      const composer = document.querySelector(".pdf-composer-island");
+      return !!document.querySelector('[aria-modal="true"], dialog[open], .answer-discard') ||
+        !composer || composer.hasAttribute("hidden") || !!composer.closest("[inert]");
+    };
+    const keyup = (event: KeyboardEvent) => {
+      if (!event.isTrusted) return;
+      const consumed = consumeHoldKeyUp(event, consumedVoiceKeys.current);
+      if (heldVoice.current && releasesHold(event, heldVoice.current)) {
+        if (!consumed) { event.preventDefault(); event.stopImmediatePropagation(); }
+        release(false);
+      }
+    };
+    const keydown = (event: KeyboardEvent) => {
+      if (!event.isTrusted) return;
+      // A consumed physical press stays consumed even if focus or the selected unit changes.
+      if (event.repeat && wasHoldKeyConsumed(event, consumedVoiceKeys.current)) {
+        consumeHoldKeyDown(event, consumedVoiceKeys.current);
+        return;
+      }
+      if (!event.repeat) forgetConsumedHoldKey(event, consumedVoiceKeys.current);
+      if (event.defaultPrevented || voiceBlocked()) return;
+      if (event.key === "Escape" && (heldVoice.current || sessionVoice.isStreaming)) {
+        event.preventDefault(); event.stopImmediatePropagation(); release(true); return;
+      }
+      const context = voiceContext.current;
+      if (!context.address || context.readOnly || context.leaving) return;
+      // Paper dictation owns the shortcut on all focused paper controls, including overlay boxes.
+      if (!matchesHoldShortcut(event, voiceShortcut)) return;
+      if (context.handwriting.enabled && event.key === "Control" && voiceShortcut.key === "Control") return;
+      consumeHoldKeyDown(event, consumedVoiceKeys.current);
+      if (event.repeat || heldVoice.current || sessionVoice.isStreaming || answerPanel.current?.draftWorkPending()) return;
+      const held = { code: event.code, shortcut: voiceShortcut };
+      heldVoice.current = held;
+      const current = () => {
+        const context = voiceContext.current;
+        return heldVoice.current === held && !context.readOnly && !context.leaving && !voiceBlocked() &&
+          !answerPanel.current?.draftWorkPending() ? context.address : null;
+      };
+      void prepareHeldUnit(current, async address => {
+        const ready = drafts.peek(address) && !drafts.hasPendingFor(address) ||
+          !!await drafts.load(address) && await drafts.flush(address);
+        // Ordinary navigation may be flushing this same outgoing draft. Let
+        // it commit its latest target before prepareHeldUnit rechecks selection.
+        const navigation = answerPanel.current?.whenNavigationSettled();
+        return !!ready && (!navigation || await navigation);
+      }, address => {
+        void sessionVoice.startStreaming(address, "hold", freshUnits.current.has(address.unitId));
+      }).catch(() => { if (heldVoice.current === held) heldVoice.current = null; });
+    };
+    const abandon = () => { consumedVoiceKeys.current.clear(); heldVoice.current = null; void sessionVoice.close("leave"); };
+    const hide = () => { if (document.hidden) abandon(); };
+    window.addEventListener("keydown", keydown, true);
+    window.addEventListener("keyup", keyup, true);
+    window.addEventListener("blur", abandon);
+    window.addEventListener("pagehide", abandon);
+    document.addEventListener("visibilitychange", hide);
+    return () => {
+      heldVoice.current = null;
+      window.removeEventListener("keydown", keydown, true);
+      window.removeEventListener("keyup", keyup, true);
+      window.removeEventListener("blur", abandon);
+      window.removeEventListener("pagehide", abandon);
+      document.removeEventListener("visibilitychange", hide);
+    };
+  }, [sessionVoice, voiceShortcut, drafts]);
+  useEffect(() => {
+    if (leaving || removingSlot || structureBlocked) {
+      heldVoice.current = null;
+      void sessionVoice?.close("leave");
+    }
+  }, [leaving, removingSlot, structureBlocked, sessionVoice]);
+
   const [answerBusy, setAnswerBusy] = useState(false);
   const [removeTarget, setRemoveTarget] = useState<{ runId: string; unitId: string } | null>(null);
   const [removingQuestion, setRemovingQuestion] = useState(false);
@@ -1920,6 +2050,8 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
   const sideTab = sideChoice?.key === sideKey ? sideChoice.tab : grading.enabled ? "grading" : "analysis";
   const selectSideTab = (tab: "analysis" | "grading") => setSideChoice({ key: sideKey, tab });
   const closeAnswer = () => {
+    heldVoice.current = null;
+    if (sessionVoice?.isStreaming) void sessionVoice.stopStreaming("commit", "release");
     const close = () => setSelection(null);
     if (answerPanel.current) answerPanel.current.requestNavigate(close);
     else close();
@@ -1964,9 +2096,22 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
         if (analysis.units.some(unit => unit.runId === runId && unit.unitId === unitId)) setRemoveTarget({ runId, unitId });
       } : undefined,
       onSelect: (unitId, onAccepted) => {
-        if (unitId === selectedUnit || !analysis.units.some(unit => unit.runId === runId && unit.unitId === unitId)) return;
-        const select = () => { onAccepted?.(); setSelection({ runId, unitId }); };
-        if (answerPanel.current) answerPanel.current.requestNavigate(select);
+        const nextUnit = analysis.units.find(unit => unit.runId === runId && unit.unitId === unitId);
+        if (unitId === selectedUnit || !nextUnit) return;
+        const select = () => {
+          if (nextUnit.structureReview) heldVoice.current = null;
+          if (sessionVoice?.isStreaming) {
+            handwriting.finishGesture();
+            if (nextUnit.structureReview) {
+              void sessionVoice.stopStreaming("commit", "release");
+            } else {
+              void sessionVoice.switchUnit({ subjectId: session.subjectId, sessionId: session.id, runId, unitId }, freshUnits.current.has(unitId));
+            }
+          }
+          onAccepted?.(); setSelection({ runId, unitId });
+        };
+        if (sessionVoice?.isStreaming) select();
+        else if (answerPanel.current) answerPanel.current.requestNavigate(select);
         else select();
       },
       onDrawSelect: unitId => {
@@ -1974,14 +2119,21 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
         if (unitId === selectedUnit) return true;
         let switched = false;
         flushSync(() => {
-          const select = () => { switched = true; setSelection({ runId, unitId }); };
-          if (answerPanel.current) answerPanel.current.requestNavigate(select, { drawSwitch: true });
+          const select = () => {
+            // A drawing gesture changes modality: finish the outgoing take
+            // rather than recording over the first stroke in the new unit.
+            heldVoice.current = null;
+            if (sessionVoice?.isStreaming) void sessionVoice.stopStreaming("commit", "release");
+            switched = true; setSelection({ runId, unitId });
+          };
+          if (sessionVoice?.isStreaming) select();
+          else if (answerPanel.current) answerPanel.current.requestNavigate(select, { drawSwitch: true });
           else select();
         });
         return switched;
       },
     };
-  }, [hidden, analysis.units, pendingStage, structure, structureBlocked, gradingAddress, grading.state?.rows, selectedSavedAnswer, runId, status, selected, selectedUnit, leaving, removingSlot, visionBlocksNormalize, canRemoveQuestion, existingPractice, practiceReady, practiceBusy, practiceT, answerAddress]);
+  }, [hidden, analysis.units, pendingStage, structure, structureBlocked, gradingAddress, grading.state?.rows, selectedSavedAnswer, runId, status, selected, selectedUnit, leaving, removingSlot, visionBlocksNormalize, canRemoveQuestion, existingPractice, practiceReady, practiceBusy, practiceT, answerAddress, sessionVoice, session.subjectId, session.id, handwriting]);
 
   return <div className="question-paper-page" onClickCapture={event => {
     // Pointer use should not leave a paper control primed for the next shortcut.
@@ -2130,6 +2282,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
           composer={answerAddress && selected ? selected.structureReview ? <ReadOnlyAnswerPanel key={JSON.stringify(answerAddress)} address={answerAddress} unit={selected} close={closeAnswer} onSavedChange={onSavedChange} /> : <AnswerPanel ref={answerPanel} key={JSON.stringify([answerAddress, draftUnitRevision(selected)])}
             address={answerAddress} unit={selected} hasFormatter={hasFormatter} visionBlocksNormalize={visionBlocksNormalize}
             policyKey={JSON.stringify([subject.settings.schemaId, activeSchema?.digest ?? null])} policyLanguage={activeSchema?.language ?? null} close={closeAnswer} grading={grading} handwriting={handwriting} drafts={drafts} onBusyChange={setAnswerBusy} onSavedChange={onSavedChange}
+            sessionVoice={sessionVoice} voiceFresh={freshUnits.current.has(answerAddress.unitId)} onVoiceFreshChange={onVoiceFreshChange}
             onNavigateSaveFailed={after => setDraftDeparture({ after, retry: () => answerPanel.current?.requestNavigate(after) })}
             initialAnswerRevision={answerIndex?.runId === runId ? answerIndex.revisions.get(answerAddress.unitId) ?? 0 : undefined} />
             : null}

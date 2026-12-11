@@ -5,7 +5,7 @@ import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { E } from "@shared/errors.js";
 import { INVOKABLE_CHANNELS, PUSH_CHANNELS } from "@shared/ipc.js";
 import { FINAL, IDS, RAW, SECOND, SECRET, recordTake, voiceFixture } from "../test-support/voice-fixture.js";
-import { allowCaptureMedia, createVoiceIpc, VOICE_INVOKES } from "./voice-ipc.js";
+import { allowCaptureMedia, createVoiceIpc, validateVoiceRequest, VOICE_INVOKES } from "./voice-ipc.js";
 import { OperationDoc } from "./answer-docs.js";
 
 const matcher = (code: string) => ({ ok: false, error: { code, detail: null } });
@@ -16,6 +16,34 @@ function deferred() {
 }
 
 describe("Voice IPC and session departure", () => {
+  it("strictly validates warm session and utterance requests", () => {
+    const { unitId, ...run } = IDS;
+    const session = { ...run, sessionVoiceId: "warm-1" };
+    const hold = { ...session, utteranceId: "utterance-1" };
+    const cut = { ...hold, lastSeq: 0, mode: "commit", reason: "switch", nextUnitId: SECOND.unitId, nextUtteranceId: "utterance-2", nextFresh: true };
+    expect(validateVoiceRequest("voice:sessionOpen", session)).toEqual(session);
+    expect(validateVoiceRequest("voice:holdStart", { ...hold, unitId, fresh: true })).toMatchObject({ fresh: true });
+    expect(validateVoiceRequest("voice:holdChunk", { ...hold, seq: 0, pcm: new ArrayBuffer(4) })).toMatchObject({ seq: 0 });
+    expect(validateVoiceRequest("voice:holdCut", cut)).toEqual(cut);
+    expect(validateVoiceRequest("voice:sessionClose", { ...session, reason: "idle" })).toMatchObject({ reason: "idle" });
+    expect(() => validateVoiceRequest("voice:sessionOpen", { ...session, credential: SECRET })).toThrow();
+    expect(() => validateVoiceRequest("voice:holdStart", { ...hold, unitId, fresh: "true" })).toThrow();
+    expect(() => validateVoiceRequest("voice:holdChunk", { ...hold, seq: -1, pcm: new ArrayBuffer(4) })).toThrow();
+    expect(() => validateVoiceRequest("voice:holdChunk", { ...hold, seq: 0, pcm: [] })).toThrow();
+    expect(() => validateVoiceRequest("voice:holdCut", { ...cut, reason: "release" })).toThrow();
+    expect(() => validateVoiceRequest("voice:holdCut", { ...cut, mode: "cancel" })).toThrow();
+    expect(() => validateVoiceRequest("voice:holdCut", { ...cut, nextUtteranceId: undefined })).toThrow();
+    expect(() => validateVoiceRequest("voice:holdCut", { ...hold, lastSeq: null, mode: "commit", reason: "release", nextFresh: false })).toThrow();
+    expect(() => validateVoiceRequest("voice:sessionClose", { ...session, reason: "switch" })).toThrow();
+    expect(PUSH_CHANNELS).toEqual(expect.arrayContaining(["voice:sessionState", "voice:utteranceTranscript", "voice:pipeline"]));
+  });
+  it("allows explicit empty text reset but refuses a forged reset with nonempty text or voice evidence", () => {
+    const draft = { ...IDS, expectedRevision: 0, structureRevision: "a".repeat(64), text: "", ink: [] };
+    expect(validateVoiceRequest("answer:draftSave", { ...draft, resetText: true })).toMatchObject({ resetText: true });
+    expect(() => validateVoiceRequest("answer:draftSave", { ...draft, resetText: false })).toThrow();
+    expect(() => validateVoiceRequest("answer:draftSave", { ...draft, text: "typed", resetText: true })).toThrow();
+    expect(() => validateVoiceRequest("answer:draftSave", { ...draft, voiceDraftId: "voice", resetText: true })).toThrow();
+  });
   it("allowlists wire data, denies untrusted/dead peers and binds both frame and capture generation", async () => {
     const f = await voiceFixture();
     await f.seed(); await f.seed(SECOND);

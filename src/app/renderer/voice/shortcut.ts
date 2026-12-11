@@ -52,13 +52,14 @@ export function shortcutFromKey(event: KeyboardEvent): HoldShortcut | "reserved"
 }
 
 export function matchesHoldShortcut(event: KeyboardEvent, binding: HoldShortcut) {
+  const target = event.target;
+  if (typeof Element !== "undefined" && target instanceof Element && target.closest("[inert], dialog[open], [aria-modal='true']")) return false;
   const actual = shortcutFromKey(event);
   if (typeof actual === "string" || binding.key !== actual.key ||
       Object.values(MODIFIERS).some(flag => actual[flag] !== binding[flag])) return false;
   // Shift still types letters/punctuation. Keep editable controls and select type-ahead native.
   // Outside them the active mic binding takes precedence over button activation.
   if (printable(binding.key) && !binding.ctrlKey && !binding.altKey && !binding.metaKey) {
-    const target = event.target;
     if (typeof Element !== "undefined" && target instanceof Element) {
       const editable = target instanceof HTMLElement ? target : target.closest("[contenteditable]");
       if (editable instanceof HTMLElement && editable.isContentEditable || target.closest("textarea, input, select, [role=textbox]")) return false;
@@ -76,4 +77,36 @@ export function physicalHoldKey(event: KeyboardEvent): string {
 export function releasesHold(event: KeyboardEvent, held: HeldKey) {
   return (held.code ? event.code === held.code : normalizeKey(event.key) === held.shortcut.key) ||
     isModifier(event.key) && held.shortcut[MODIFIERS[event.key]];
+}
+
+export function consumeHoldKeyDown(event: KeyboardEvent, consumed: Set<string>) {
+  consumed.add(physicalHoldKey(event));
+  event.preventDefault();
+  event.stopImmediatePropagation();
+}
+export function wasHoldKeyConsumed(event: KeyboardEvent, consumed: ReadonlySet<string>) {
+  return consumed.has(physicalHoldKey(event));
+}
+/** A new physical press supersedes a keyup that may have been missed during blur. */
+export function forgetConsumedHoldKey(event: KeyboardEvent, consumed: Set<string>) {
+  consumed.delete(physicalHoldKey(event));
+}
+export function consumeHoldKeyUp(event: KeyboardEvent, consumed: Set<string>) {
+  if (!consumed.delete(physicalHoldKey(event))) return false;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  return true;
+}
+
+/** A pending hold follows the current selection while its draft preparation settles. */
+export async function prepareHeldUnit<T>(current: () => T | null, prepare: (unit: T) => Promise<boolean>, start: (unit: T) => void) {
+  for (let unit = current(); unit !== null;) {
+    const ready = await prepare(unit);
+    const next = current();
+    if (next === unit) {
+      if (ready) start(unit);
+      return;
+    }
+    unit = next;
+  }
 }

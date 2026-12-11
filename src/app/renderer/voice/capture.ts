@@ -6,14 +6,20 @@ export const sameAnswer = (a: AnswerAddress, b: AnswerAddress) => a.subjectId ==
   a.sessionId === b.sessionId && a.runId === b.runId && a.unitId === b.unitId;
 
 /** Only one take can own local tracks/permission at a time. All session exits use this latch. */
-let activeCapture: VoiceCapture | undefined;
+type CaptureOwner = { address: Pick<AnswerAddress, "subjectId" | "sessionId">; cancel(reason: "leave"): Promise<void> | undefined };
+let activeCapture: CaptureOwner | undefined;
+export function registerSessionCapture(owner: CaptureOwner): (() => void) | undefined {
+  if (activeCapture) return;
+  activeCapture = owner;
+  return () => { if (activeCapture === owner) activeCapture = undefined; };
+}
 export function stopSessionCapture(session: Pick<AnswerAddress, "subjectId" | "sessionId">) {
   if (activeCapture?.address.subjectId === session.subjectId && activeCapture.address.sessionId === session.sessionId) {
     return activeCapture.cancel("leave");
   }
 }
 
-type Fault = "mic_denied" | "device_lost" | "error";
+export type Fault = "mic_denied" | "device_lost" | "error";
 export type Microphone = { start(): Promise<boolean>; stop(flush: boolean): Promise<void>; };
 type MicFactory = (pcm: (frame: ArrayBuffer) => void, fault: (reason: Fault) => void) => Microphone;
 type MicEnvironment = {
@@ -92,6 +98,26 @@ export function openMicrophone(pcm: (frame: ArrayBuffer) => void, fault: (reason
         if (!ok) throw new Error("Microphone flush cancelled or timed out");
       } finally { flushed = undefined; disconnect(); }
     },
+  };
+}
+
+/** Keep the audio graph running, but only pass full frames while a take is active. */
+export type WarmMicrophone = { start(): Promise<boolean>; setStreaming(streaming: boolean): void; close(): Promise<void> };
+export function openWarmMicrophone(pcm: (frame: ArrayBuffer) => void, fault: (reason: Fault) => void, env = browser): WarmMicrophone {
+  let streaming = false, closed = false;
+  const mic = openMicrophone(frame => { if (streaming && !closed) pcm(frame); }, reason => {
+    void close();
+    fault(reason);
+  }, env);
+  const close = () => {
+    streaming = false;
+    closed = true;
+    return mic.stop(false); // Synchronously stops tracks, including permission races.
+  };
+  return {
+    start: () => closed ? Promise.resolve(false) : mic.start(),
+    setStreaming: value => { streaming = value && !closed; },
+    close,
   };
 }
 

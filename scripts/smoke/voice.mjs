@@ -95,37 +95,48 @@ async function exercise(userData, launch, stop, check) {
     })()`);
     check("continuation fragments share the same built answer panel and saved answer", samePanel && await readSaved("offline edited sample") && speech.takes === before);
     await send("Page.bringToFront");
+    await watchTracks();
+    const raw = "offline spoken sample", appended = "offline edited sample " + raw;
+    const waitRaw = expected => poll(`document.querySelector('.answer-editor textarea')?.value === ${JSON.stringify(expected)} &&
+      !document.querySelector('.answer-editor textarea')?.readOnly && !!document.querySelector('.answer-pipeline-chip[data-state=failed]')`, "durable raw draft (no Formatter assigned)");
+    const reset = async () => {
+      await poll(`document.querySelector('.answer-reset')?.disabled === false`, "reset available");
+      await evaluate(`document.querySelector('.answer-reset').click()`);
+      await poll(`document.querySelector('.answer-editor textarea')?.value === "" && !document.querySelector('.answer-editor textarea')?.readOnly && !document.querySelector('.answer-reset')`, "explicit fresh reset");
+    };
+    const warmTrack = () => evaluate(`document.querySelector('.hold-to-talk')?.dataset.warm === 'true' &&
+      window.__fakeAudioTracks.at(-1)?.readyState === 'live'`);
     // A focused ordinary control cannot turn a mic hold into its own click.
     await evaluate(`document.querySelector('.answer-close').focus()`);
-    await send("Input.dispatchKeyEvent", { type: "keyDown", key: " ", code: "Space", windowsVirtualKeyCode: 32 });
-    await poll(`document.querySelector(".answer-panel")?.textContent.includes("Listening") ||
-      [...document.querySelectorAll(".toast")].find(el => /denied|disconnected|intact/.test(el.textContent))?.textContent`, "fake mic and worklet ready");
-    const recording = await evaluate(`document.querySelector(".answer-panel")?.textContent.includes("Listening")`);
-    if (!recording) throw Error("Fake capture could not start: " + await evaluate(`document.querySelector(".toasts")?.textContent`));
+    await space("keyDown");
+    await poll(`document.querySelector(".answer-panel")?.textContent.includes("Listening")`, "fake mic and worklet ready");
     await send("Input.dispatchKeyEvent", { type: "keyDown", key: " ", code: "Space", windowsVirtualKeyCode: 32, autoRepeat: true });
     const videoDenied = await evaluate(`navigator.mediaDevices.getUserMedia({video:true}).then(s=>{s.getTracks().forEach(t=>t.stop());return false;}, e=>e.name==="NotAllowedError")`);
     check("built app denies video even while an audio capture lease is eligible", videoDenied);
+    const beforeCut = speech.finalizes;
     await sleep(240);
-    await send("Input.dispatchKeyEvent", { type: "keyUp", key: " ", code: "Space", windowsVirtualKeyCode: 32 });
-    await poll(`document.querySelector(".answer-editor textarea")?.value === "offline spoken sample" &&
-      !document.querySelector(".answer-editor textarea")?.readOnly`, "finished worklet take").catch(async error => {
+    await space("keyUp");
+    await waitRaw(appended).catch(async error => {
       const state = await evaluate(`({ status: document.querySelector('.answer-status')?.textContent,
         focused: document.hasFocus(), active: document.activeElement?.className, toasts: document.querySelector('.toasts')?.textContent })`);
-      throw Error(error.message + ': ' + JSON.stringify(state) + ` (${speech.frameSizes.length} frames, finished=${speech.finish})`);
+      throw Error(error.message + ': ' + JSON.stringify(state) + ` (${speech.frameSizes.length} frames, finalizes=${speech.finalizes})`);
     });
-    check("local worklet sends nominal and trailing PCM frames to loopback", speech.takes === before + 1 &&
-      speech.frameSizes.slice(1).includes(3200) && speech.frameSizes.at(-1) > 0 && speech.frameSizes.at(-1) < 3200);
+    check("warm worklet sends full PCM frames to loopback and cuts without closing",
+      speech.takes === before + 1 && speech.frameSizes.length > 1 && speech.frameSizes.slice(1).every(size => size === 3200) &&
+      speech.finalizes === beforeCut + 1 && speech.cuts.at(-1)?.bytes > 0 && await warmTrack());
     check("Space and repeats on the focused answer-close control record once without closing the composer",
-      await evaluate(`!!document.querySelector('.answer-panel') && document.querySelector('.answer-editor textarea')?.value === 'offline spoken sample'`) && speech.takes === before + 1);
+      await evaluate(`!!document.querySelector('.answer-panel')`) && speech.takes === before + 1);
+    const idleFrames = speech.frameSizes.length;
+    await sleep(250);
+    check("warm release keeps the fake audio track but sends no idle PCM", await warmTrack() && speech.frameSizes.length === idleFrames);
+    // No Formatter is configured in this fixture: raw fallback remains explicit and durable.
     await evaluate(`document.querySelector('.answer-send[aria-label="Send"]').click()`);
-    await readSaved("offline spoken sample");
-    const afterRelease = await evaluate(`navigator.mediaDevices.getUserMedia({audio:true}).then(s=>{s.getTracks().forEach(t=>t.stop());return false;}, e=>e.name==="NotAllowedError")`);
-    check("Send shows committed answer and release revokes audio permission", afterRelease);
+    check("manual Send after Formatter failure saves the appended raw wording", await readSaved(appended));
 
     // A deferred pointer-focus release can blur the mic during a keyboard hold.
     // Only physical key release (or window-level abandonment) should end it.
-    await watchTracks();
-    const beforeBlur = speech.takes;
+    await reset();
+    const beforeBlur = speech.finalizes;
     await focusMic();
     await space("keyDown");
     await poll(`document.querySelector('.answer-status')?.textContent.includes('Listening')`, "focused microphone starts keyboard hold");
@@ -137,61 +148,66 @@ async function exercise(userData, launch, stop, check) {
     await sleep(180);
     check("keyboard hold survives microphone button blur", await evaluate(`document.querySelector('.hold-to-talk')?.getAttribute('aria-pressed') === 'true' && window.__fakeAudioTracks.at(-1)?.readyState === 'live'`));
     await space("keyUp");
-    await poll(`document.querySelector('.answer-editor textarea')?.value === 'offline spoken sample' && !document.querySelector('.answer-editor textarea')?.readOnly`, "blurred microphone hold finishes on key release");
-    check("blurred keyboard hold returns a single transcript and releases the track", speech.takes === beforeBlur + 1 &&
-      await evaluate(`window.__fakeAudioTracks.at(-1)?.readyState === 'ended'`));
+    await waitRaw(raw);
+    check("blurred keyboard hold cuts one fresh transcript and retains the same warm connection", speech.finalizes === beforeBlur + 1 &&
+      speech.takes === before + 1 && await warmTrack() && await readSaved(appended));
 
     const voiceLogs = await Promise.all([join(userData, 'logs/main.log'), join(dir, 'agent-log.jsonl')].map(path => readFile(path, 'utf8')));
     check("built-main logs omit answer text and credential", voiceLogs.every(log => !log.includes(canary) && !log.includes('offline spoken sample') && !log.includes('offline edited sample')));
-    await watchTracks();
-    for (const [tone, tags] of [["orange", ["en", "en", "en", "en", "fr"]], ["red", ["fr"]], ["neutral", [null]]]) {
+    for (const [status, tags] of [["minor_mix", ["en", "en", "en", "en", "fr"]], ["wrong", ["fr"]], ["unassessed", [null]]]) {
+      await reset();
       speech.tags = tags;
       await startHeld();
-      await sleep(130);
+      await sleep(180);
       await space("keyUp");
-      await poll(`Boolean(document.querySelector(".answer-warning.${tone}"))`, `${tone} warning`);
-      const sendEnabled = () => evaluate(`document.querySelector('.answer-send[aria-label="Send"]')?.disabled === false`);
-      if (tone !== "red") {
-        check(`built answer panel shows ${tone} without blocking Send`, await sendEnabled());
-      } else {
+      await waitRaw(raw);
+      // Warm paper capture no longer reviews in the composer at release.
+      // Check the main-owned assessment of the preserved speech evidence.
+      const review = await evaluate(`(async () => {
+        const address = ${JSON.stringify(address)};
+        const draft = await window.harness['answer:draftGet'](address);
+        if (!draft.ok || !draft.value.voice) throw Error("missing speech evidence");
+        return window.harness['answer:review']({ ...address, draftId: draft.value.voice.draftId, text: draft.value.text });
+      })()`);
+      check(`raw fallback retains ${status} speech evidence for explicit review`, review.ok && review.value.assessment.status === status);
+      if (status === "wrong") {
+        const sendEnabled = () => evaluate(`document.querySelector('.answer-send[aria-label="Send"]')?.disabled === false`);
+        await evaluate(`document.querySelector('.answer-send[aria-label="Send"]').click()`);
+        await poll(`!!document.querySelector('.answer-warning.red') && document.querySelector('.answer-send')?.disabled`, "explicit Send requires wrong-language override");
         const blocked = !await sendEnabled();
         await evaluate(`[...document.querySelectorAll(".answer-warning button")].find(b=>b.textContent==="Proceed anyway").click()`);
         const permitted = await sendEnabled();
-        await evaluate(`document.querySelector(".answer-editor textarea").focus()`);
+        await focusComposer();
         await send("Input.insertText", { text: "Edited" });
         await poll(`document.querySelector(".answer-editor textarea")?.value.includes("Edited")`, "manual edit");
         check("built red override allows Send but resets on edit", blocked && permitted && !await sendEnabled());
-        await focusMic();
-        const beforeRetake = speech.takes;
-        await space("keyDown");
+        await startHeld();
+        check("nonempty draft starts another hold without a discard prompt or reconnect", speech.takes === before + 1 &&
+          await evaluate(`!document.querySelector('.answer-discard') && document.querySelector('.answer-preview')?.textContent.includes('Edited')`));
+        await dispatch("keyDown", "Escape", "Escape", 27);
         await space("keyUp");
-        await poll(`Boolean(document.querySelector(".discard-cancel"))`, "in-panel retake confirmation");
-        await evaluate(`document.querySelector(".discard-cancel").click()`);
-        check("declining a retake preserves edited and saved wording without connecting", speech.takes === beforeRetake &&
-          await evaluate(`document.querySelector(".answer-editor textarea")?.value.includes("Edited")`) && await readSaved("offline spoken sample"));
-
+        await poll(`document.querySelector('.hold-to-talk')?.getAttribute('aria-pressed') === 'false' && !document.querySelector('.answer-editor textarea')?.readOnly`, "cancel revisit");
+        check("cancelling the revisit preserves edited draft and saved wording", await evaluate(`document.querySelector('.answer-editor textarea')?.value.includes('Edited')`) && await readSaved(appended));
       }
     }
     speech.tags = undefined;
+    await reset();
+    check("explicit reset clears speech draft but preserves the submitted answer", await readSaved(appended));
 
-    // Clearing a reviewed spoken draft must not leave a phantom discard prompt.
-    // Keep provenance if the student types wording again before starting a new take.
-    await evaluate(`document.querySelector(".answer-editor textarea").focus()`);
-    await send("Input.dispatchKeyEvent", { type: "keyDown", key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: 2 });
-    await send("Input.dispatchKeyEvent", { type: "keyUp", key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: 2 });
-    await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 });
-    await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 });
-    await poll(`document.querySelector(".answer-editor textarea")?.value === ""`, "cleared reviewed draft");
-    check("clearing reviewed wording hides warning but preserves saved answer", await evaluate(`!document.querySelector(".answer-warning")`) && await readSaved("offline spoken sample"));
-    await send("Input.insertText", { text: " " });
-    await focusMic();
-    await space("keyDown");
-    await poll(`document.querySelector(".answer-panel")?.textContent.includes("Listening")`, "blank retake starts without confirmation");
-    check("blank or whitespace-only reviewed draft starts a retake without discard dialog", await evaluate(`!document.querySelector(".answer-discard")`));
-    await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+    // Unlike a legacy single-take stop, a warm cut with no recognized words
+    // is an ordinary empty result and does not start a Formatter.
+    speech.emptyFinal = true;
+    const beforeEmpty = speech.finalizes;
+    await startHeld();
+    await sleep(180);
     await space("keyUp");
-    await poll(`document.querySelector('.hold-to-talk')?.getAttribute('aria-pressed') === 'false' && !document.querySelector('.answer-editor textarea')?.readOnly`, "blank retake cancellation");
-
+    await poll(`document.querySelector('.hold-to-talk')?.dataset.warm === 'true'`, "empty cut leaves warm session");
+    await sleep(150);
+    check("empty warm cut leaves draft and saved answer unchanged", speech.finalizes === beforeEmpty + 1 &&
+      speech.cuts.at(-1)?.transcript === "" && await warmTrack() &&
+      await evaluate(`document.querySelector('.answer-editor textarea')?.value === "" && !document.querySelector('.answer-pipeline-chip')`) &&
+      await readSaved(appended));
+    speech.emptyFinal = false;
 
     const toggleMic = async () => {
       const point = await evaluate(`(() => { const r = document.querySelector('.hold-to-talk').getBoundingClientRect(); return { x:r.x+r.width/2,y:r.y+r.height/2 }; })()`);
@@ -200,18 +216,18 @@ async function exercise(userData, launch, stop, check) {
     };
     await toggleMic();
     await poll(`document.querySelector(".answer-panel")?.textContent.includes("Listening")`, "click toggles dictation on");
-    await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+    await dispatch("keyDown", "Escape", "Escape", 27);
     await poll(`document.querySelector('.hold-to-talk')?.getAttribute('aria-pressed') === 'false' && !document.querySelector('.answer-editor textarea')?.readOnly`, "Escape cancellation");
-    check("click starts capture and Escape cancels without producing a draft",
-      await evaluate(`window.__fakeAudioTracks.at(-1)?.readyState === "ended" && document.querySelector(".answer-editor textarea")?.value === ""`));
-    const beforeToggle = speech.takes;
+    check("click starts capture and Escape cancels without producing a draft or closing the warm session",
+      await warmTrack() && await evaluate(`document.querySelector(".answer-editor textarea")?.value === ""`));
+    const beforeToggle = speech.finalizes;
     await toggleMic();
     await poll(`document.querySelector('.answer-status')?.textContent.includes('Listening')`, "click starts a second take");
     await sleep(180);
     await toggleMic();
-    await poll(`document.querySelector('.answer-editor textarea')?.value === 'offline spoken sample' && !document.querySelector('.answer-editor textarea')?.readOnly`, "click stops and reviews dictation");
-    check("toggle dictation releases tracks, yields editable text and makes one speech connection", speech.takes === beforeToggle + 1 &&
-      await evaluate(`window.__fakeAudioTracks.at(-1)?.readyState === 'ended' && document.querySelector('.hold-to-talk')?.getAttribute('aria-pressed') === 'false'`));
+    await waitRaw(raw);
+    check("toggle dictation cuts once, retains editable raw text and reuses the speech connection", speech.finalizes === beforeToggle + 1 &&
+      speech.takes === before + 1 && await warmTrack());
 
     const typedStatus = () => evaluate(`window.harness['answer:get'](${JSON.stringify(otherAddress)})`);
     await openPaper("Offline Second Paper");
@@ -225,6 +241,7 @@ async function exercise(userData, launch, stop, check) {
     await send("Input.insertText", { text: "without a microphone" });
     await poll(`document.querySelector('.answer-editor textarea')?.value === 'typed without a microphone'`, "Space types inside composer");
     check("Normalize appears for a nonempty typed draft", await evaluate(`!document.querySelector('.answer-normalize').hidden && document.querySelector('.answer-normalize').getBoundingClientRect().width > 0`));
+    await poll(`window.__fakeAudioTracks.length > 0 && window.__fakeAudioTracks.every(track=>track.readyState==='ended')`, "paper switch releases warm microphone");
     const sttCleared = await evaluate(`window.harness['deepgram:deleteCredential']().then(r => r.ok)`);
     check("bare Space types in the focused composer without starting capture", speech.takes === typedTakes &&
       await evaluate(`window.__fakeAudioTracks.length > 0 && window.__fakeAudioTracks.every(track=>track.readyState==='ended') && !document.querySelector('.answer-preview')`));
