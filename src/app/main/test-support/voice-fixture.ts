@@ -36,12 +36,14 @@ export class FakeSpeech extends EventTarget {
     this.opts.order.push("socket:closed");
     this.dispatchEvent(Object.assign(new Event("close"), { code: 1000 }));
   }
-  result() {
+  result(fromFinalize = false) {
     this.dispatchEvent(Object.assign(new Event("message"), { data: JSON.stringify({ type: "Results", start: 0, is_final: true,
+      ...(fromFinalize ? { from_finalize: true } : {}),
       channel: { alternatives: [{ transcript: RAW, words: [{ word: RAW, language: this.opts.tag, start: 0, end: 0.1 }] }] },
     }) }));
   }
   send(data: string | ArrayBuffer) {
+    if (data === '{"type":"Finalize"}') queueMicrotask(() => { if (this.readyState === 1) this.result(true); });
     if (data === '{"type":"CloseStream"}') queueMicrotask(() => { if (this.readyState === 1) { this.result(); this.close(); } });
   }
 }
@@ -90,7 +92,7 @@ export async function voiceFixture(options: { host?: Partial<VoiceHost>; tag?: s
   }
   const peer = () => ({
     identity: {}, live: vi.fn(() => true),
-    send: vi.fn((_channel: "voice:transcript" | "voice:state", _payload: unknown) => {}),
+    send: vi.fn((_channel: Parameters<VoicePeer["send"]>[0], _payload: unknown) => {}),
   });
   return { paths, service, sockets, order, notify, formatter, build, seed, policy, peer, resourcesDir };
 }

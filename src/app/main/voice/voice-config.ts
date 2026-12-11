@@ -7,6 +7,7 @@ export const VOICE_CONFIG = Object.freeze({
   sampleRateHz: 16000, channels: 1, nominalFrameMs: 100,
   maxChunkBytes: 32 * 1024, backlogMs: 1000, maxHoldMs: 120_000,
   connectMs: 10_000, drainMs: 3000, closeMs: 1000,
+  keepAliveMs: 5_000, idleSleepMs: 180_000, maxUtteranceMs: 120_000, maxSessionMs: 3_600_000,
   maxMessageBytes: 128 * 1024, maxWords: 4000, maxText: 24_000, maxSegments: 512,
   formatterMs: 60_000,
 } as const);

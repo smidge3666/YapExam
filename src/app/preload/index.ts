@@ -64,6 +64,21 @@ const api: HarnessApi = {
     ipcRenderer.on("practice:voiceState", handler);
     return () => { ipcRenderer.removeListener("practice:voiceState", handler); };
   },
+  onVoiceSessionState(listener: (event: IpcRequest<"voice:sessionState">) => void) {
+    const handler = (_event: Electron.IpcRendererEvent, payload: IpcRequest<"voice:sessionState">) => listener(payload);
+    ipcRenderer.on("voice:sessionState", handler);
+    return () => { ipcRenderer.removeListener("voice:sessionState", handler); };
+  },
+  onVoiceUtteranceTranscript(listener: (event: IpcRequest<"voice:utteranceTranscript">) => void) {
+    const handler = (_event: Electron.IpcRendererEvent, payload: IpcRequest<"voice:utteranceTranscript">) => listener(payload);
+    ipcRenderer.on("voice:utteranceTranscript", handler);
+    return () => { ipcRenderer.removeListener("voice:utteranceTranscript", handler); };
+  },
+  onVoicePipeline(listener: (event: IpcRequest<"voice:pipeline">) => void) {
+    const handler = (_event: Electron.IpcRendererEvent, payload: IpcRequest<"voice:pipeline">) => listener(payload);
+    ipcRenderer.on("voice:pipeline", handler);
+    return () => { ipcRenderer.removeListener("voice:pipeline", handler); };
+  },
   onVoiceTranscript(listener: (event: IpcRequest<"voice:transcript">) => void) {
     const handler = (_event: Electron.IpcRendererEvent, payload: IpcRequest<"voice:transcript">) => listener(payload);
     ipcRenderer.on("voice:transcript", handler);

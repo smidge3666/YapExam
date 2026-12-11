@@ -7,7 +7,7 @@ import { VOICE_STRINGS } from "../i18n.js";
 import { boxesByPage } from "../pdf/overlay-evidence.js";
 import { canSendDraft, currentToastAction, resetDraftOverride, warningTone } from "../ui/AnswerPanel.js";
 import { addNotification } from "../ui/hooks.js";
-import { appendWaveform, WAVEFORM_BARS, openMicrophone, sameAnswer, stopSessionCapture, VoiceCapture } from "./capture.js";
+import { appendWaveform, WAVEFORM_BARS, openMicrophone, openWarmMicrophone, sameAnswer, stopSessionCapture, VoiceCapture } from "./capture.js";
 import { PcmResampler } from "./pcm-worklet.js";
 import { matchesHoldShortcut, releasesHold, shortcutFromKey } from "./shortcut.js";
 
@@ -35,6 +35,40 @@ function deferred<T>() {
   return { promise, resolve };
 }
 const track = () => Object.assign(new EventTarget(), { stop: vi.fn(), kind: "audio", readyState: "live" });
+
+it("keeps the warm graph idle without forwarding PCM, resumes the same graph, and stops tracks on device loss", async () => {
+  const stub = track(), pcm = vi.fn(), fault = vi.fn(), close = vi.fn(async () => {});
+  const port = { onmessage: null as ((event: { data: ArrayBuffer }) => void) | null, close: vi.fn() };
+  const node = { port, onprocessorerror: null, disconnect: vi.fn(), connect: vi.fn() };
+  const source = { disconnect: vi.fn(), connect: vi.fn(() => node) };
+  const media = vi.fn(async () => ({ getTracks: () => [stub] } as unknown as MediaStream));
+  const mic = openWarmMicrophone(pcm, fault, { media,
+    context: () => ({ state: "running", audioWorklet: { addModule: async () => {} }, close,
+      resume: async () => {}, createMediaStreamSource: () => source } as unknown as AudioContext),
+    node: () => node as unknown as AudioWorkletNode,
+  });
+  expect(await mic.start()).toBe(true);
+  const frame = new ArrayBuffer(3200);
+  port.onmessage!({ data: frame });
+  expect(pcm).not.toHaveBeenCalled();
+  mic.setStreaming(true);
+  port.onmessage!({ data: frame });
+  expect(pcm).toHaveBeenCalledExactlyOnceWith(frame);
+  mic.setStreaming(false);
+  port.onmessage!({ data: frame });
+  expect(pcm).toHaveBeenCalledTimes(1);
+  mic.setStreaming(true);
+  port.onmessage!({ data: frame });
+  expect(pcm).toHaveBeenCalledTimes(2);
+  expect(media).toHaveBeenCalledTimes(1);
+  stub.dispatchEvent(new Event("ended"));
+  expect(stub.stop).toHaveBeenCalledTimes(1);
+  expect(close).toHaveBeenCalledTimes(1);
+  expect(fault).toHaveBeenCalledExactlyOnceWith("device_lost");
+  expect(port.onmessage).toBeNull();
+  await mic.close();
+  expect(stub.stop).toHaveBeenCalledTimes(1);
+});
 
 it("stops a permission result that resolves after release without constructing an audio graph", async () => {
   const delayed = deferred<MediaStream>();

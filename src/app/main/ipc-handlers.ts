@@ -141,17 +141,23 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
     }
   };
 
-  type Lease = { kind: "format" } | { kind: "capture"; owner: VoicePeer; eligible: () => boolean };
-  let voiceLease: Lease | undefined;
-  const acquire = (lease: Lease) => {
-    if (voiceLease) throw new VoiceFault(E.ANSWER_BUSY);
-    voiceLease = lease;
-    return () => { if (voiceLease === lease) voiceLease = undefined; };
+  type CaptureLease = { owner: VoicePeer; eligible: () => boolean };
+  let captureLease: CaptureLease | undefined;
+  let formatLease: object | undefined;
+  const acquireCapture = (owner: VoicePeer, eligible: () => boolean) => {
+    if (captureLease) throw new VoiceFault(E.ANSWER_BUSY);
+    const lease = captureLease = { owner, eligible };
+    return () => { if (captureLease === lease) captureLease = undefined; };
+  };
+  const acquireFormat = () => {
+    if (formatLease) throw new VoiceFault(E.ANSWER_BUSY);
+    const lease = formatLease = {};
+    return () => { if (formatLease === lease) formatLease = undefined; };
   };
   const mediaOwnerUrl = (contents: WebContents | null) => {
     try {
-      if (!contents || voiceLease?.kind !== "capture" || !voiceLease.eligible() ||
-          !voiceLease.owner.live() || voiceLease.owner.identity !== contents.mainFrame ||
+      if (!contents || !captureLease || !captureLease.eligible() ||
+          !captureLease.owner.live() || captureLease.owner.identity !== contents.mainFrame ||
           !BrowserWindow.fromWebContents(contents)?.isFocused()) return null;
       return contents.mainFrame.url;
     } catch { return null; }
@@ -166,7 +172,7 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
     callback(url !== null && allowCaptureMedia(true, url, permission, details));
   });
 
-  const deepgram = new DeepgramCredentials(paths, credentialStorage, fetch, () => voiceLease?.kind === "capture");
+  const deepgram = new DeepgramCredentials(paths, credentialStorage, fetch, () => !!captureLease);
   const notifyVoice = (fault: VoiceFault, context: VoiceFaultContext) => {
     const code = fault.code;
     const kind = code === E.VOICE_AUTH || code === E.VOICE_PROFILE || code === E.ANSWER_ROUTE ? "open-providers" :
@@ -185,7 +191,7 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
       return !!card?.liveSubjectId && card.assessmentRevision === address.revision && !practiceGrades.has(card.id) && !practiceFormats.has(card.id);
     },
     credential: () => deepgram.forStream(),
-    acquire: (owner, eligible) => acquire({ kind: "capture", owner, eligible }),
+    acquire: acquireCapture,
     notify: fault => {
       log.warn("practice.voice", "Practice recording failed", { code: fault.code });
       notify("Practice recording", fault.message, "warning", { code: fault.code });
@@ -239,8 +245,8 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
       };
   };
   const analysis = new SessionAnalysisService(paths, {
-    acquireCapture: (owner, eligible) => acquire({ kind: "capture", owner, eligible }),
-    acquireFormat: () => acquire({ kind: "format" }),
+    acquireCapture,
+    acquireFormat,
     credential: () => deepgram.forStream(),
     policy: async subjectId => {
       const subject = await subjects.get(subjectId);
@@ -674,7 +680,7 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
     if (practiceFormats.size || practiceGrades.size || practiceVoice.busy) throw new VoiceFault(E.ANSWER_BUSY);
     const peer = practicePeer(window, frame);
     const controller = new AbortController();
-    const release = acquire({ kind: "format" });
+    const release = acquireFormat();
     practiceFormats.set(card.id, controller);
     const detach = peer.departure(() => controller.abort());
     const verify = () => {

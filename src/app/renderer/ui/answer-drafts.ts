@@ -181,6 +181,17 @@ export class AnswerDrafts {
     e.value = { ...e.value, text, voice: voiceDraftId ? { draftId: voiceDraftId } : undefined };
     this.#changed(e);
   }
+  /** An explicit reset must reach main even when the cached draft is already empty. */
+  async clearText(address: AnswerAddress): Promise<boolean> {
+    const e = this.#entries.get(this.#key(address));
+    if (!e) {
+      if (!await this.load(address)) return false;
+      return this.clearText(address);
+    }
+    e.value = { ...e.value, text: "", voice: undefined };
+    this.#changed(e);
+    return this.flush(address);
+  }
   setInk(address: AnswerAddress, ink: readonly DraftInkStroke[]) {
     const e = this.#entries.get(this.#key(address));
     if (!e) { this.#queueEdit(address, { ink: [...ink] }); return; }

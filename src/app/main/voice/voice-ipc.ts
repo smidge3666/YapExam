@@ -14,7 +14,14 @@ const run = ["subjectId", "sessionId", "runId"] as const;
 const unit = [...run, "unitId"] as const;
 const capture = [...unit, "captureId"] as const;
 const draft = [...unit, "draftId"] as const;
+const warm = [...run, "sessionVoiceId"] as const;
+const utterance = [...warm, "utteranceId"] as const;
 const shapes = {
+  "voice:sessionOpen": run,
+  "voice:holdStart": [...utterance, "unitId"],
+  "voice:holdChunk": [...utterance, "seq", "pcm"],
+  "voice:holdCut": [...utterance, "lastSeq", "mode", "reason"],
+  "voice:sessionClose": [...warm, "reason"],
   "voice:start": unit,
   "voice:chunk": [...capture, "seq", "pcm"],
   "voice:stop": [...capture, "mode", "lastSeq", "reason"],
@@ -35,22 +42,36 @@ const safeInt = (v: unknown) => typeof v === "number" && Number.isSafeInteger(v)
 const shortText = (v: unknown) => typeof v === "string" && v.length <= C.maxText;
 
 export function validateVoiceRequest<K extends VoiceChannel>(channel: K, value: unknown): IpcRequest<K> {
-  const invalid = () => new VoiceFault(channel === "voice:chunk" ? E.VOICE_PCM : E.ANSWER_STALE);
+  const invalid = () => new VoiceFault((channel === "voice:chunk" || channel === "voice:holdChunk") ? E.VOICE_PCM : E.ANSWER_STALE);
   if (!value || typeof value !== "object" || Array.isArray(value)) throw invalid();
   const v = value as Record<string, unknown>;
-  const optional = channel === "answer:draftSave" ? "voiceDraftId" :
-    channel === "answer:send" || channel === "handwriting:save" ? "submittedDraftRevision" : undefined;
-  const fields: readonly string[] = channel === "voice:start" && Object.hasOwn(v, "captureId") ? capture :
-    optional && Object.hasOwn(v, optional) ? [...shapes[channel], optional] : shapes[channel];
+  const optional = channel === "answer:draftSave" ? ["voiceDraftId"] :
+    channel === "answer:send" || channel === "handwriting:save" ? ["submittedDraftRevision"] :
+    channel === "voice:start" ? ["captureId"] :
+    channel === "voice:sessionOpen" ? ["sessionVoiceId"] :
+    channel === "voice:holdStart" ? ["fresh"] :
+    channel === "voice:holdCut" ? ["nextUnitId", "nextUtteranceId", "nextFresh"] : [];
+  const fields: readonly string[] = [...shapes[channel], ...optional.filter(key => Object.hasOwn(v, key))];
   if (Object.keys(v).length !== fields.length || fields.some(k => !Object.hasOwn(v, k))) throw invalid();
   if (typeof v.subjectId !== "string" || typeof v.sessionId !== "string" || !validOpaque(v.runId)) throw invalid();
   try { assertId(v.subjectId); assertId(v.sessionId); } catch { throw invalid(); }
-  if (fields.includes("unitId") && !isUnitKey(v.unitId)) throw invalid();
-  for (const field of ["captureId", "draftId", "requestId", "reviewId", "submissionId", "voiceDraftId"]) {
+  if (fields.includes("unitId") && !isUnitKey(v.unitId) || fields.includes("nextUnitId") && !isUnitKey(v.nextUnitId)) throw invalid();
+  for (const field of ["captureId", "draftId", "requestId", "reviewId", "submissionId", "voiceDraftId", "sessionVoiceId", "utteranceId", "nextUtteranceId"]) {
     if (channel === "answer:review" && field === "draftId" && v.draftId === null) continue;
     if (fields.includes(field) && !validOpaque(v[field])) throw invalid();
   }
-  if (channel === "voice:chunk" && (!safeInt(v.seq) || !(v.pcm instanceof ArrayBuffer))) throw invalid();
+  if ((channel === "voice:chunk" || channel === "voice:holdChunk") && (!safeInt(v.seq) || !(v.pcm instanceof ArrayBuffer))) throw invalid();
+  if (channel === "voice:holdStart" && fields.includes("fresh") && typeof v.fresh !== "boolean") throw invalid();
+  if (channel === "voice:holdCut") {
+    const next = fields.includes("nextUnitId");
+    if ((v.mode !== "commit" && v.mode !== "cancel") ||
+        (v.lastSeq !== null && !safeInt(v.lastSeq)) ||
+        !["release", "switch", "leave", "mic_denied", "device_lost", "error"].some(reason => v.reason === reason) ||
+        next !== fields.includes("nextUtteranceId") ||
+        (next && (v.mode !== "commit" || v.reason !== "switch" || v.nextUtteranceId === v.utteranceId)) ||
+        (fields.includes("nextFresh") && (!next || typeof v.nextFresh !== "boolean"))) throw invalid();
+  }
+  if (channel === "voice:sessionClose" && !["idle", "leave", "error", "mic_denied", "device_lost"].some(reason => v.reason === reason)) throw invalid();
   if (channel === "voice:stop" && (v.mode !== "finish" && v.mode !== "cancel" || v.lastSeq !== null && !safeInt(v.lastSeq) ||
       (v.mode === "finish" ? v.reason !== "release" : !["leave", "mic_denied", "device_lost", "error", "release"].some(reason => v.reason === reason)))) throw invalid();
   if ((channel === "answer:review" || channel === "answer:normalize") && !shortText(v.text)) throw new VoiceFault(E.ANSWER_REVIEW);
@@ -70,6 +91,11 @@ export function validateVoiceRequest<K extends VoiceChannel>(channel: K, value: 
 }
 
 const handlers: { [K in VoiceChannel]: (service: AnswerService, peer: VoicePeer, input: IpcRequest<K>) => IpcResponse<K> | Promise<IpcResponse<K>> } = {
+  "voice:sessionOpen": (s, p, r) => s.sessionOpen(p, r),
+  "voice:holdStart": (s, p, r) => s.holdStart(p, r),
+  "voice:holdChunk": (s, p, r) => s.holdChunk(p, r),
+  "voice:holdCut": (s, p, r) => s.holdCut(p, r),
+  "voice:sessionClose": (s, p, r) => s.sessionClose(p, r),
   "voice:start": (s, p, r) => s.start(p, r),
   "voice:chunk": (s, p, r) => s.chunk(p, r),
   "voice:stop": (s, p, r) => s.stop(p, r),

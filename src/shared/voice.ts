@@ -64,3 +64,38 @@ export type DraftInkStroke = { fragment: DraftInkFragment; points: readonly Draf
 export type AnswerDraft = { revision: number; structureRevision: string; text: string; ink: DraftInkStroke[]; voice?: { draftId: string } };
 export type AnswerDraftSummary = { unitId: string; revision: number; structureRevision: string; hasDraft: boolean };
 export type AnswerDraftSave = AnswerAddress & { expectedRevision: number; structureRevision: string; text: string; ink: readonly DraftInkStroke[]; voiceDraftId?: string };
+
+export type VoiceSessionAddress = AnswerRun & { sessionVoiceId: string };
+export type VoiceSessionOpenRequest = AnswerRun & { sessionVoiceId?: string };
+export type VoiceSessionOpen = { sessionVoiceId: string; sampleRateHz: 16000; channels: 1 };
+export type VoiceHoldStart = VoiceSessionAddress & { unitId: string; utteranceId: string; fresh?: boolean };
+export type VoiceHoldChunk = VoiceSessionAddress & { utteranceId: string; seq: number; pcm: ArrayBuffer };
+export type VoiceHoldCut = VoiceSessionAddress & {
+  utteranceId: string;
+  lastSeq: number | null;
+  mode: "commit" | "cancel";
+  reason: "release" | "switch" | "leave" | "mic_denied" | "device_lost" | "error";
+  nextUnitId?: string;
+  nextUtteranceId?: string;
+  nextFresh?: boolean;
+};
+export type VoiceHoldCutResult = { state: "committed" | "empty" | "cancelled"; utteranceId: string };
+export type VoiceSessionClose = VoiceSessionAddress & { reason: "idle" | "leave" | "error" | "mic_denied" | "device_lost" };
+export type VoiceSessionEvent = VoiceSessionAddress & {
+  eventSeq: number;
+  state: "connecting" | "warm" | "streaming" | "sleeping" | "disconnected";
+  code: VoiceCode | null;
+};
+export type VoiceUtteranceTranscript = VoiceSessionAddress & {
+  unitId: string;
+  utteranceId: string;
+  eventSeq: number;
+} & SpokenSegment & { isFinal: boolean };
+export type VoicePipelineEvent = AnswerAddress & {
+  eventSeq: number;
+  state: "queued" | "formatting" | "saving" | "saved" | "handwriting_conflict" | "failed";
+  revision?: number;
+  finalText?: string;
+  draftRevision?: number;
+  code: VoiceCode | null;
+};
