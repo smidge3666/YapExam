@@ -9,6 +9,9 @@ type Entry = {
   value: AnswerDraft;
   dirty: boolean;
   version: number;
+  textVersion?: number;
+  inkVersion?: number;
+  resetText?: true;
   timer?: ReturnType<typeof setTimeout>;
   saving?: Promise<boolean>;
   error: boolean;
@@ -119,7 +122,7 @@ export class AnswerDrafts {
         this.#pendingEdits.delete(key);
         const entry: Entry = { address, value: { ...result.value, ...edit?.patch }, dirty: false, version: 0, error: false };
         this.#entries.set(key, entry);
-        if (edit) this.#changed(entry);
+        if (edit) this.#changed(entry, Object.hasOwn(edit.patch, "text"), Object.hasOwn(edit.patch, "ink"));
         if (entryHasDraft(result.value)) this.#persistedDraftUnits.add(key);
         else this.#persistedDraftUnits.delete(key);
         this.#notifySync(address.unitId, entry.value, "hydrated");
@@ -136,28 +139,25 @@ export class AnswerDrafts {
     const existing = this.#entries.get(key);
     if (!existing) return this.load(address);
     const version = existing.version;
-    const revision = existing.value.revision;
     try {
       const result = await this.api["answer:draftGet"](address);
       if (!result.ok || !isActive()) return undefined;
       const current = this.#entries.get(key);
       if (current !== existing) return undefined;
       const fresh = result.value;
-      if (current.value.revision !== revision || (!current.dirty && !current.saving && current.version !== version) || fresh.revision < current.value.revision) return current.value;
-      const structureChanged = current.value.structureRevision !== fresh.structureRevision;
-      const voiceChanged = current.value.voice?.draftId !== fresh.voice?.draftId;
-      if (current.dirty || current.saving) {
-        current.value = {
-          ...current.value,
-          revision: fresh.revision,
-          structureRevision: fresh.structureRevision,
-          ink: structureChanged ? fresh.ink : current.value.ink,
-          voice: current.value.voice ? fresh.voice : undefined,
-        };
-      } else {
-        current.value = fresh;
-        current.error = false;
-      }
+      if (fresh.revision < current.value.revision ||
+          (fresh.revision === current.value.revision && !current.dirty && !current.saving && current.version !== version)) return current.value;
+      const previous = current.value;
+      const structureChanged = previous.structureRevision !== fresh.structureRevision;
+      // Rebase only locally edited modalities. Background voice append/submit
+      // must not be undone by an unrelated pending pen stroke (or vice versa).
+      current.value = {
+        ...fresh,
+        ...(current.textVersion !== undefined ? { text: previous.text, voice: previous.voice ? fresh.voice : undefined } : {}),
+        ...(current.inkVersion !== undefined && !structureChanged ? { ink: previous.ink } : {}),
+      };
+      if (!current.dirty && !current.saving) current.error = false;
+      const voiceChanged = previous.voice?.draftId !== current.value.voice?.draftId || previous.text !== current.value.text;
       if (entryHasDraft(fresh)) this.#persistedDraftUnits.add(key);
       else this.#persistedDraftUnits.delete(key);
       this.#loadErrors.delete(key);
@@ -179,7 +179,8 @@ export class AnswerDrafts {
     if (!e) { this.#queueEdit(address, { text, voice: voiceDraftId ? { draftId: voiceDraftId } : undefined }); return; }
     if (e.value.text === text && e.value.voice?.draftId === voiceDraftId) return;
     e.value = { ...e.value, text, voice: voiceDraftId ? { draftId: voiceDraftId } : undefined };
-    this.#changed(e);
+    e.resetText = undefined;
+    this.#changed(e, true, false);
   }
   /** An explicit reset must reach main even when the cached draft is already empty. */
   async clearText(address: AnswerAddress): Promise<boolean> {
@@ -189,7 +190,8 @@ export class AnswerDrafts {
       return this.clearText(address);
     }
     e.value = { ...e.value, text: "", voice: undefined };
-    this.#changed(e);
+    e.resetText = true;
+    this.#changed(e, true, false);
     return this.flush(address);
   }
   setInk(address: AnswerAddress, ink: readonly DraftInkStroke[]) {
@@ -197,10 +199,12 @@ export class AnswerDrafts {
     if (!e) { this.#queueEdit(address, { ink: [...ink] }); return; }
     if (e.value.ink.length === ink.length && e.value.ink.every((stroke, i) => stroke === ink[i])) return;
     e.value = { ...e.value, ink: [...ink] };
-    this.#changed(e);
+    this.#changed(e, false, true);
   }
-  #changed(e: Entry) {
+  #changed(e: Entry, text: boolean, ink: boolean) {
     e.version++; e.dirty = true;
+    if (text) e.textVersion = e.version;
+    if (ink) e.inkVersion = e.version;
     clearTimeout(e.timer);
     e.timer = setTimeout(() => { void this.flush(e.address); }, this.delay);
     this.#notify();
@@ -223,14 +227,28 @@ export class AnswerDrafts {
       text: value.text,
       ink: [...value.ink],
       ...(value.voice ? { voiceDraftId: value.voice.draftId } : {}),
+      ...(e.resetText ? { resetText: true as const } : {}),
     });
     const commitResult = (saved: AnswerDraft, sentVersion: number) => {
-      // An edit made while the previous snapshot was writing stays local.
-      e.value = e.version === sentVersion ? saved : { ...e.value, revision: saved.revision };
-      e.dirty = e.version !== sentVersion;
+      // Preserve only edits newer than the sent snapshot. A late ink-only
+      // receipt must not roll back a more recent background text commit.
+      if (e.textVersion !== undefined && e.textVersion <= sentVersion) {
+        e.textVersion = undefined; e.resetText = undefined;
+      }
+      if (e.inkVersion !== undefined && e.inkVersion <= sentVersion) e.inkVersion = undefined;
+      const previous = e.value;
+      const latest = saved.revision < previous.revision ? previous : saved;
+      e.value = {
+        ...latest,
+        ...(e.textVersion !== undefined ? { text: previous.text, voice: previous.voice } : {}),
+        ...(e.inkVersion !== undefined ? { ink: previous.ink } : {}),
+      };
+      e.dirty = e.textVersion !== undefined || e.inkVersion !== undefined;
       e.error = false;
-      if (entryHasDraft(saved)) this.#persistedDraftUnits.add(key);
+      if (entryHasDraft(latest)) this.#persistedDraftUnits.add(key);
       else this.#persistedDraftUnits.delete(key);
+      if (previous.text !== e.value.text || previous.voice?.draftId !== e.value.voice?.draftId)
+        this.#notifySync(address.unitId, e.value, "voice_refreshed");
     };
     const version = e.version;
     const request = buildRequest(e.value);

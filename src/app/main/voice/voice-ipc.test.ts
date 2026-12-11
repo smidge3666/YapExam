@@ -37,6 +37,13 @@ describe("Voice IPC and session departure", () => {
     expect(() => validateVoiceRequest("voice:sessionClose", { ...session, reason: "switch" })).toThrow();
     expect(PUSH_CHANNELS).toEqual(expect.arrayContaining(["voice:sessionState", "voice:utteranceTranscript", "voice:pipeline"]));
   });
+  it("allows explicit empty text reset but refuses a forged reset with nonempty text or voice evidence", () => {
+    const draft = { ...IDS, expectedRevision: 0, structureRevision: "a".repeat(64), text: "", ink: [] };
+    expect(validateVoiceRequest("answer:draftSave", { ...draft, resetText: true })).toMatchObject({ resetText: true });
+    expect(() => validateVoiceRequest("answer:draftSave", { ...draft, resetText: false })).toThrow();
+    expect(() => validateVoiceRequest("answer:draftSave", { ...draft, text: "typed", resetText: true })).toThrow();
+    expect(() => validateVoiceRequest("answer:draftSave", { ...draft, voiceDraftId: "voice", resetText: true })).toThrow();
+  });
   it("allowlists wire data, denies untrusted/dead peers and binds both frame and capture generation", async () => {
     const f = await voiceFixture();
     await f.seed(); await f.seed(SECOND);

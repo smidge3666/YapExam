@@ -2,6 +2,7 @@ import { expect, it, vi } from "vitest";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { E } from "@shared/errors.js";
 import type { VoiceSessionAddress } from "@shared/voice.js";
+import { answerSheetFragment } from "@shared/ink-regions.js";
 import { PageAnalysisDoc } from "../analysis/analysis-docs.js";
 import { pageDocKey } from "../analysis/run-manifest.js";
 import { IDS, RAW, voiceFixture } from "../test-support/voice-fixture.js";
@@ -99,7 +100,180 @@ it("coalesces newer speech into the durable draft and cancels an active Formatte
     expect(aborted).toBe(2);
     expect((await service.get(peer, IDS)).answer).toBeNull();
     expect((await service.draftGet(peer, IDS)).text).toBe("");
+    expect(peer.send).toHaveBeenCalledWith("voice:pipeline", expect.objectContaining({ state: "cancelled", draftRevision: draft.revision + 1, code: null }));
   } finally { await f.service.closeAll(); }
+});
+
+it.each([
+  ["mic_denied", E.VOICE_PERMISSION],
+  ["device_lost", E.VOICE_DEVICE],
+  ["error", E.VOICE_PCM],
+] as const)("reports %s exactly once and releases the warm socket", async (reason, code) => {
+  const f = await voiceFixture();
+  await f.seed();
+  const peer = f.peer(), service = f.service.voice(IDS.subjectId, IDS.sessionId);
+  try {
+    const session = await warm(service, peer);
+    await Promise.all([
+      service.sessionClose(peer, { ...session, reason }),
+      service.sessionClose(peer, { ...session, reason }),
+    ]);
+    await service.sessionClose(peer, { ...session, reason });
+    expect(f.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code }), expect.objectContaining({ operation: "capture" }));
+    expect(f.order.filter(item => item === "lease:released")).toHaveLength(1);
+    expect(service.busy).toBe(false);
+  } finally { await f.service.closeAll(); }
+});
+
+it("preserves an active and queued text pipeline across ink-only draft saves", async () => {
+  const f = await voiceFixture();
+  const { harness } = await f.seed();
+  await harness.commit(async tx => {
+    const page = await tx.doc(PageAnalysisDoc, pageDocKey(IDS.runId, "q:02"), "q:02");
+    Object.assign(page.units[0]!, { unitId: B.unitId, isContinuation: false });
+  }, ctx);
+  const peer = f.peer(), service = f.service.voice(IDS.subjectId, IDS.sessionId);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  f.formatter.mockImplementationOnce(async () => { await gate; return "formatted"; });
+  try {
+    const session = await warm(service, peer);
+    await take(service, peer, session, "one");
+    await vi.waitFor(() => expect(f.formatter).toHaveBeenCalledTimes(1));
+    await service.holdStart(peer, { ...session, unitId: B.unitId, utteranceId: "two" });
+    service.holdChunk(peer, { ...session, utteranceId: "two", seq: 0, pcm: frame() });
+    await service.holdCut(peer, { ...session, utteranceId: "two", lastSeq: 0, mode: "commit", reason: "release" });
+    await vi.waitFor(async () => expect((await service.draftGet(peer, B)).text).toBe(RAW));
+    for (const addr of [IDS, B]) {
+      const draft = await service.draftGet(peer, addr);
+      const stroke = { fragment: answerSheetFragment(addr.unitId), points: [{ x: 0.2, y: 0.3 }] };
+      const saved = await service.draftSave(peer, { ...addr, expectedRevision: draft.revision,
+        structureRevision: draft.structureRevision, text: draft.text, voiceDraftId: draft.voice!.draftId, ink: [stroke] });
+      expect(saved).toMatchObject({ revision: draft.revision + 1, text: RAW, ink: [stroke] });
+    }
+    expect(peer.send).not.toHaveBeenCalledWith("voice:pipeline", expect.objectContaining({ state: "cancelled" }));
+    release();
+    await vi.waitFor(async () => {
+      for (const addr of [IDS, B]) {
+        expect((await service.get(peer, addr)).answer).toMatchObject({ revision: 1, rawTranscript: RAW });
+        expect(await service.draftGet(peer, addr)).toMatchObject({ revision: 3, text: "", ink: [{ points: [{ x: 0.2, y: 0.3 }] }] });
+      }
+      expect(service.busy).toBe(false);
+    });
+    expect(f.formatter).toHaveBeenCalledTimes(2);
+  } finally { release(); await f.service.closeAll(); }
+});
+
+it("explicitly clearing an empty draft invalidates a cut whose Finalize marker has not arrived", async () => {
+  const f = await voiceFixture();
+  await f.seed();
+  const peer = f.peer(), service = f.service.voice(IDS.subjectId, IDS.sessionId);
+  try {
+    const session = await warm(service, peer);
+    const socket = f.sockets[0]!;
+    const originalSend = socket.send.bind(socket);
+    vi.spyOn(socket, "send").mockImplementation(data => {
+      if (data !== '{"type":"Finalize"}') originalSend(data);
+    });
+    await take(service, peer, session, "pending");
+    const draft = await service.draftGet(peer, IDS);
+    expect(draft.text).toBe("");
+    await service.draftSave(peer, { ...IDS, expectedRevision: draft.revision,
+      structureRevision: draft.structureRevision, text: "", ink: [], resetText: true });
+    socket.result(true);
+    await vi.waitFor(() => expect(service.busy).toBe(false));
+    expect((await service.draftGet(peer, IDS)).text).toBe("");
+    expect(f.formatter).not.toHaveBeenCalled();
+    expect(peer.send).toHaveBeenCalledWith("voice:pipeline", expect.objectContaining({ state: "cancelled", draftRevision: 1 }));
+  } finally { await f.service.closeAll(); }
+});
+
+it("coalesces a finalized revisit while the prior job is inside its answer commit", async () => {
+  const f = await voiceFixture();
+  await f.seed();
+  const peer = f.peer(), service = f.service.voice(IDS.subjectId, IDS.sessionId);
+  let formatRelease!: () => void, commitRelease!: () => void;
+  const formatGate = new Promise<void>(resolve => { formatRelease = resolve; });
+  const commitGate = new Promise<void>(resolve => { commitRelease = resolve; });
+  let committing = false;
+  f.formatter.mockImplementationOnce(async () => { await formatGate; return "obsolete formatted"; });
+  peer.send.mockImplementation((channel, payload) => {
+    if (channel === "voice:pipeline" && (payload as { state: string }).state === "saving" && !committing) {
+      f.policy.gate = commitGate;
+      f.policy.onRead = () => { committing = true; };
+    }
+  });
+  try {
+    const session = await warm(service, peer);
+    await take(service, peer, session, "one");
+    await vi.waitFor(() => expect(f.formatter).toHaveBeenCalledTimes(1));
+    await service.holdStart(peer, { ...session, unitId: IDS.unitId, utteranceId: "two" });
+    service.holdChunk(peer, { ...session, utteranceId: "two", seq: 0, pcm: frame() });
+    formatRelease();
+    await vi.waitFor(() => expect(committing).toBe(true));
+    await service.holdCut(peer, { ...session, utteranceId: "two", lastSeq: 0, mode: "commit", reason: "release" });
+    // The synthetic Finalize marker settles in a microtask before we release
+    // the old writer, so the old job must see the cancellation at commit.
+    await Promise.resolve();
+    f.policy.gate = undefined;
+    commitRelease();
+    await vi.waitFor(async () => expect((await service.get(peer, IDS)).answer).toMatchObject({
+      revision: 1, rawTranscript: `${RAW} ${RAW}`, finalText: "synthetic normalized",
+    }));
+    expect(f.formatter.mock.calls[1]?.[1]).toBe(`${RAW} ${RAW}`);
+    expect(peer.send).not.toHaveBeenCalledWith("voice:pipeline", expect.objectContaining({ state: "saved", finalText: "obsolete formatted" }));
+    expect(peer.send).not.toHaveBeenCalledWith("voice:pipeline", expect.objectContaining({ state: "failed" }));
+    expect(f.notify).not.toHaveBeenCalledWith(expect.objectContaining({ code: E.ANSWER_CONFLICT }), expect.anything());
+  } finally { formatRelease(); commitRelease(); await f.service.closeAll(); }
+});
+
+it("admits review, send and handwriting on a different unit while rejecting the occupied voice unit", async () => {
+  const f = await voiceFixture();
+  const { harness } = await f.seed();
+  await harness.commit(async tx => {
+    const page = await tx.doc(PageAnalysisDoc, pageDocKey(IDS.runId, "q:02"), "q:02");
+    Object.assign(page.units[0]!, { unitId: B.unitId, isContinuation: false });
+  }, ctx);
+  const peer = f.peer(), service = f.service.voice(IDS.subjectId, IDS.sessionId);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  f.formatter.mockImplementationOnce(async () => { await gate; return "formatted"; });
+  try {
+    f.service.beginAgentLogVisit(IDS.subjectId, IDS.sessionId, 9)();
+    const lookup = () => f.service.withPracticeLocator(B, 9, identity => identity);
+    const initialIdentity = await lookup();
+    const original = await service.review(peer, { ...IDS, draftId: null, text: "manual" });
+    const submission = { ...IDS, draftId: original.draftId, reviewId: original.reviewId, submissionId: "blocked",
+      expectedRevision: 0, finalText: "manual", formatId: null, proceedWrong: false };
+    const blocked = async () => {
+      const current = await service.draftGet(peer, IDS);
+      const draftId = current.voice?.draftId ?? original.draftId;
+      await expect(async () => service.review(peer, { ...IDS, draftId, text: "manual" })).rejects.toMatchObject({ code: E.ANSWER_BUSY });
+      await expect(service.send(peer, submission)).rejects.toMatchObject({ code: E.ANSWER_BUSY });
+      await expect(service.saveHandwriting(peer, { ...IDS, submissionId: "blocked-ink", expectedRevision: 0, pngBytes: ink() })).rejects.toMatchObject({ code: E.ANSWER_BUSY });
+    };
+    const session = await warm(service, peer);
+    await service.holdStart(peer, { ...session, unitId: IDS.unitId, utteranceId: "one" });
+    service.holdChunk(peer, { ...session, utteranceId: "one", seq: 0, pcm: frame() });
+    await blocked();
+    expect(await lookup()).toEqual(initialIdentity);
+    const snapshot = vi.fn();
+    await expect(f.service.withPracticeSnapshot(B, 9, snapshot)).rejects.toThrow("Finish the current paper operation");
+    expect(snapshot).not.toHaveBeenCalled();
+    const other = await service.review(peer, { ...B, draftId: null, text: "other" });
+    await service.send(peer, { ...B, draftId: other.draftId, reviewId: other.reviewId, submissionId: "other-text",
+      expectedRevision: 0, finalText: "other", formatId: null, proceedWrong: false });
+    await service.holdCut(peer, { ...session, utteranceId: "one", lastSeq: 0, mode: "commit", reason: "release" });
+    await vi.waitFor(() => expect(f.formatter).toHaveBeenCalledTimes(1));
+    await blocked();
+    expect(await lookup()).toEqual(initialIdentity);
+    await expect(f.service.withPracticeSnapshot(B, 9, snapshot)).rejects.toThrow("Finish the current paper operation");
+    expect(snapshot).not.toHaveBeenCalled();
+    await service.saveHandwriting(peer, { ...B, submissionId: "other-ink", expectedRevision: 1, pngBytes: ink() });
+    expect((await service.get(peer, B)).answer).toMatchObject({ revision: 2, inputBasis: "handwriting" });
+    release();
+    await vi.waitFor(async () => expect((await service.get(peer, IDS)).answer).toMatchObject({ revision: 1, finalText: "formatted" }));
+  } finally { release(); await f.service.closeAll(); }
 });
 
 it("retains raw drafts when Formatter fails or a saved handwriting answer requires explicit replacement", async () => {

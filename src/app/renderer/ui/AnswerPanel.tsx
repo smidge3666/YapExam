@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { E } from "@shared/errors.js";
 import type { AppNotification } from "@shared/types.js";
 import type { GradableUnit } from "@shared/gradable-unit.js";
-import type { AnswerAddress, AnswerRun, DraftAddress, ReviewedAnswer, SendAnswer } from "@shared/voice.js";
+import type { AnswerAddress, AnswerRun, DraftAddress, ReviewedAnswer, SendAnswer, VoicePipelineEvent } from "@shared/voice.js";
 import type { GradeRow, GradingState } from "@shared/analysis.js";
 import { currentAppLanguage, DRAFT_STRINGS, GRADING_STRINGS, HANDWRITING_STRINGS, VOICE_STRINGS, type AppLanguage } from "../i18n.js";
 import { sameAnswer, WAVEFORM_BARS } from "../voice/capture.js";
@@ -47,6 +47,30 @@ export const canSendDraft = (draft: Draft) => !!draft.text.trim() && !!draft.rev
   (draft.review.value.assessment.status !== "wrong" || draft.proceeded);
 export const warningTone = (status: ReviewedAnswer["assessment"]["status"] | undefined) =>
   status === "minor_mix" ? "orange" : status === "wrong" ? "red" : status === "unassessed" ? "neutral" : null;
+
+/** Give an open discard confirmation priority over ordinary paper shortcuts. */
+export function bindDiscardEscape(cancel: () => void) {
+  const keydown = (event: KeyboardEvent) => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    cancel();
+  };
+  window.addEventListener("keydown", keydown, true);
+  return () => window.removeEventListener("keydown", keydown, true);
+}
+
+export function VoicePipelineNotice({ pipeline, hasText, busy, normalizeReason, retry }: {
+  pipeline?: VoicePipelineEvent; hasText: boolean; busy: boolean; normalizeReason?: string; retry(): void;
+}) {
+  if (!pipeline || pipeline.state === "cancelled") return null;
+  const t = VOICE_STRINGS[currentAppLanguage()];
+  return <div className="answer-pipeline" role="status">
+    <span className="answer-pipeline-chip" data-state={pipeline.state} title={pipeline.code ? t.faults[pipeline.code] : undefined}>{t.pipeline[pipeline.state]}</span>
+    {pipeline.state === "failed" && pipeline.draftRevision !== undefined && hasText && <button type="button" className="secondary-button"
+      disabled={busy || !!normalizeReason} title={normalizeReason} onClick={retry}>{t.pipelineRetry}</button>}
+  </div>;
+}
 
 // The session owns this read-only view of durable grades. Only the explicit button
 // handlers may invoke start/retry/stop; saving an answer merely invalidates the view.
@@ -387,6 +411,9 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   const [switchBlocked, setSwitchBlocked] = useState(false);
   const [retry, setRetry] = useState<Retry | undefined>();
   const [discard, setDiscard] = useState<{ after: () => void } | null>(null);
+  useLayoutEffect(() => {
+    if (discard) return bindDiscardEscape(() => setDiscard(null));
+  }, [discard]);
   const live = useRef(false);
   const lock = useRef(false);
   const capturePhase = useRef<typeof capture.phase>("idle");
@@ -772,10 +799,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
         <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg>
       </button>
       </div>
-      {pipeline && <div className="answer-pipeline" role="status">
-        <span className="answer-pipeline-chip" data-state={pipeline.state} title={pipeline.code ? t.faults[pipeline.code] : undefined}>{t.pipeline[pipeline.state]}</span>
-        {pipeline.state === "failed" && pipeline.draftRevision !== undefined && hasText && <button type="button" className="secondary-button" disabled={busy || !!normalizeReason} onClick={() => void retryPipeline()}>{t.pipelineRetry}</button>}
-      </div>}
+      <VoicePipelineNotice pipeline={pipeline} hasText={hasText} busy={busy} normalizeReason={normalizeReason} retry={() => void retryPipeline()} />
       {draftReadFailed && <p className="field-note" role="alert">{DRAFT_STRINGS[currentAppLanguage()].loadFailed} <button type="button" className="secondary-button" onClick={hydrateDraft}>{DRAFT_STRINGS[currentAppLanguage()].retry}</button></p>}
       {switchBlocked && <p className="field-note" role="status">{DRAFT_STRINGS[currentAppLanguage()].busySwitch}</p>}
       {handwriting?.hasInk(address.unitId) && !inkPhase && <div className="answer-actions handwriting-actions">

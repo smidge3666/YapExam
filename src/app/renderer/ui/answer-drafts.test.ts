@@ -287,3 +287,62 @@ describe("answer draft coordinator", () => {
   });
 
 });
+
+it("rebases dirty ink over a background raw draft, then over its automatic text commit without resurrecting speech", async () => {
+  const { drafts, save, disk } = fixture(), a = address("a");
+  await drafts.load(a);
+  const stroke = { fragment: answerSheetFragment("a"), points: [{ x: .2, y: .3 }] };
+  const events = vi.fn();
+  drafts.subscribeSync(events);
+  drafts.setInk(a, [stroke]);
+  disk.set("a", { ...empty(), revision: 1, text: "spoken raw", voice: { draftId: "raw-id" } });
+  // A stale ink snapshot fails and reloads; its retry must keep the new raw draft.
+  expect(await drafts.flush(a)).toBe(true);
+  expect(save.mock.calls.at(-1)?.[0]).toMatchObject({ expectedRevision: 1, text: "spoken raw", voiceDraftId: "raw-id", ink: [stroke] });
+  const second = { fragment: answerSheetFragment("a"), points: [{ x: .4, y: .5 }] };
+  drafts.setInk(a, [stroke, second]);
+  disk.set("a", { ...empty(), revision: 3, ink: [stroke] });
+  await drafts.reload(a);
+  expect(drafts.peek(a)).toMatchObject({ revision: 3, text: "", ink: [stroke, second] });
+  expect(drafts.peek(a)?.voice).toBeUndefined();
+  expect(await drafts.flush(a)).toBe(true);
+  expect(disk.get("a")).toMatchObject({ text: "", ink: [stroke, second] });
+  expect(disk.get("a")?.voice).toBeUndefined();
+  expect(events).toHaveBeenCalledWith("a", expect.objectContaining({ text: "" }), "voice_refreshed");
+});
+
+it("does not let a late ink-only save receipt replace a newer auto-save reload", async () => {
+  const { drafts, save, disk } = fixture(), a = address("a");
+  disk.set("a", { ...empty(), revision: 1, text: "spoken raw", voice: { draftId: "raw-id" } });
+  await drafts.load(a);
+  const stroke = { fragment: answerSheetFragment("a"), points: [{ x: .2, y: .3 }] };
+  const normal = save.getMockImplementation()!;
+  let release!: () => void, entered!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const writing = new Promise<void>(resolve => { entered = resolve; });
+  save.mockImplementationOnce(async req => {
+    const saved = await normal(req);
+    entered();
+    await gate;
+    return saved;
+  });
+  drafts.setInk(a, [stroke]);
+  const pending = drafts.flush(a);
+  await writing;
+  disk.set("a", { ...empty(), revision: 3, ink: [stroke] });
+  await drafts.reload(a);
+  release();
+  expect(await pending).toBe(true);
+  expect(drafts.peek(a)).toEqual({ ...empty(), revision: 3, ink: [stroke] });
+  expect(drafts.hasPending).toBe(false);
+});
+
+it("marks an explicit reset of an empty text draft but not an ink-only write", async () => {
+  const { drafts, save } = fixture(), a = address("a");
+  await drafts.load(a);
+  expect(await drafts.clearText(a)).toBe(true);
+  expect(save.mock.calls[0]?.[0]).toMatchObject({ resetText: true, text: "" });
+  drafts.setInk(a, [{ fragment: answerSheetFragment("a"), points: [{ x: .2, y: .3 }] }]);
+  expect(await drafts.flush(a)).toBe(true);
+  expect(save.mock.calls[1]?.[0]).not.toHaveProperty("resetText");
+});

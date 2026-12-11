@@ -38,6 +38,7 @@ type WarmSession = {
   opening?: ReturnType<Api["voice:sessionOpen"]>;
   close?: Promise<void>; pending: number; controls: number; eventSeq: number;
 };
+type PendingStart = { attachment: object; idleState: SessionVoiceSnapshot["sessionState"] };
 
 /** One capture owner per paper visit; unit selection changes the utterance, not the microphone. */
 export class SessionVoiceController {
@@ -48,6 +49,7 @@ export class SessionVoiceController {
   #pipelineSeq = new Map<string, number>();
   #session?: WarmSession;
   #active?: Take;
+  #pendingStart?: PendingStart;
   constructor(readonly run: AnswerRun, private readonly api: Api, private readonly callbacks: SessionVoiceCallbacks = {},
     private readonly microphone: MicFactory = openWarmMicrophone) {}
   /** Attach only after React commits. Cleanup is reversible for StrictMode effect replay. */
@@ -116,17 +118,42 @@ export class SessionVoiceController {
     }, true);
     return s;
   }
-  startStreaming(address: AnswerAddress, mode: Mode, fresh = false): Promise<void> {
+  async startStreaming(address: AnswerAddress, mode: Mode, fresh = false): Promise<void> {
     if (!this.#attachment || !sameRun(this.run, address) || this.#active) return Promise.resolve();
+    const take = this.#take(address, mode, fresh);
+    const closing = this.#session?.closed ? this.#session : undefined;
+    if (closing) {
+      // Preserve a user's new hold while the old capture lease is draining. No
+      // microphone or IPC may start until the close and its lease release settle.
+      const pending: PendingStart = { attachment: this.#attachment, idleState: this.#snapshot.sessionState };
+      this.#pendingStart = pending;
+      this.#active = take;
+      this.#publish({ active: take.view, sessionState: "connecting" });
+      await closing.close;
+      if (this.#pendingStart !== pending || this.#attachment !== pending.attachment || !this.#active) return;
+      // Navigation can change the target during the wait, without cutting an
+      // utterance which has never actually been admitted.
+      this.#pendingStart = undefined;
+      const next = this.#active;
+      const s = this.#session ?? this.#newSession();
+      if (!s || s.closed) {
+        this.#active = undefined;
+        this.#publish({ active: null, sessionState: pending.idleState });
+        return;
+      }
+      return this.#startTake(s, next);
+    }
     const s = this.#session ?? this.#newSession();
     if (!s || s.closed) return Promise.resolve();
-    const take = this.#take(address, mode, fresh);
     this.#setActive(take);
+    return this.#startTake(s, take);
+  }
+  #startTake(s: WarmSession, take: Take): Promise<void> {
     // On a warm graph, start receiving frames immediately; the FIFO admits them only after holdStart.
     s.mic?.setStreaming(true);
     return this.#enqueue(s, async () => {
       const result = await this.api["voice:holdStart"]({ ...s.address, unitId: take.view.unitId,
-        utteranceId: take.view.utteranceId, fresh });
+        utteranceId: take.view.utteranceId, fresh: take.view.fresh });
       if (!result.ok) throw new Error("Voice start failed");
       take.started = true;
       if (!s.closed && this.#active) {
@@ -152,8 +179,13 @@ export class SessionVoiceController {
   }
   switchUnit(address: AnswerAddress, nextFresh = false): Promise<void> {
     const s = this.#session, previous = this.#active;
-    if (!s || s.closed || !previous || !sameRun(this.run, address) || previous.view.unitId === address.unitId) return Promise.resolve();
+    if (!previous || !sameRun(this.run, address) || previous.view.unitId === address.unitId) return Promise.resolve();
     const next = this.#take(address, previous.view.mode, nextFresh);
+    if (this.#pendingStart) {
+      this.#setActive(next);
+      return Promise.resolve();
+    }
+    if (!s || s.closed) return Promise.resolve();
     const lastSeq = previous.seq ? previous.seq - 1 : null;
     // Swap routing synchronously. Already queued frames keep the old take ID.
     this.#setActive(next);
@@ -167,6 +199,7 @@ export class SessionVoiceController {
   stopStreaming(mode: "commit" | "cancel", reason: CutReason = "release"): Promise<void> {
     const s = this.#session, take = this.#active;
     if (reason === "leave" || reason === "mic_denied" || reason === "device_lost" || reason === "error") return this.close(reason);
+    if (this.#cancelPendingStart()) return Promise.resolve();
     if (!s || s.closed || !take) return Promise.resolve();
     s.mic?.setStreaming(false);
     this.#setActive();
@@ -216,7 +249,8 @@ export class SessionVoiceController {
     if (event.eventSeq <= (this.#pipelineSeq.get(event.unitId) ?? 0)) return;
     this.#pipelineSeq.set(event.unitId, event.eventSeq);
     const pipelines = new Map(this.#snapshot.pipelines);
-    pipelines.set(event.unitId, event);
+    if (event.state === "cancelled") pipelines.delete(event.unitId);
+    else pipelines.set(event.unitId, event);
     this.#publish({ pipelines });
     this.callbacks.onPipeline?.(event);
     if (event.state === "saved" && event.revision !== undefined && event.finalText !== undefined) {
@@ -230,37 +264,48 @@ export class SessionVoiceController {
     pipelines.delete(unitId);
     this.#publish({ pipelines });
   }
+  #cancelPendingStart(): boolean {
+    const pending = this.#pendingStart;
+    if (!pending) return false;
+    this.#pendingStart = undefined;
+    this.#active = undefined;
+    this.#publish({ active: null, sessionState: pending.idleState });
+    return true;
+  }
   #shutdown(s: WarmSession, reason: CloseReason, notify = true): Promise<void> {
     if (s.close) return s.close;
     s.closed = true;
     void s.mic?.close();
-    if (this.#session === s) {
-      this.#setActive();
-      this.#publish({ sessionState: reason === "idle" || reason === "leave" ? "sleeping" : "disconnected" });
-    }
+    const wasCurrent = this.#session === s;
     if (!notify || !s.openSent) {
       s.release();
       if (this.#session === s) this.#session = undefined;
-      return s.close = Promise.resolve();
+      s.close = Promise.resolve();
+    } else {
+      // Close immediately rather than waiting for a hung PCM acknowledgement or media prompt.
+      const closeRemote = async () => {
+        try { await this.api["voice:sessionClose"]({ ...s.address, reason }); } catch { /* main owns socket release */ }
+      };
+      const pendingOpen = !s.opened ? s.opening : undefined;
+      s.close = (async () => {
+        // Main may not yet have admitted sessionOpen when sessionClose reaches it.
+        const immediate = closeRemote();
+        const late = await pendingOpen?.catch(() => undefined);
+        await immediate;
+        if (late?.ok) await closeRemote();
+      })().finally(() => {
+        s.release();
+        if (this.#session === s) this.#session = undefined;
+      });
     }
-    // Close immediately rather than waiting for a hung PCM acknowledgement or media prompt.
-    const closeRemote = async () => {
-      try { await this.api["voice:sessionClose"]({ ...s.address, reason }); } catch { /* main owns socket release */ }
-    };
-    const pendingOpen = notify && !s.opened ? s.opening : undefined;
-    s.close = (async () => {
-      // Main may not yet have admitted sessionOpen when sessionClose reaches it.
-      const immediate = closeRemote();
-      const late = await pendingOpen?.catch(() => undefined);
-      await immediate;
-      if (late?.ok) await closeRemote();
-    })().finally(() => {
-      s.release();
-      if (this.#session === s) this.#session = undefined;
-    });
+    if (wasCurrent) {
+      this.#active = undefined;
+      this.#publish({ active: null, sessionState: reason === "idle" || reason === "leave" ? "sleeping" : "disconnected" });
+    }
     return s.close;
   }
   close(reason: CloseReason = "leave"): Promise<void> {
+    this.#cancelPendingStart();
     return this.#session ? this.#shutdown(this.#session, reason) : Promise.resolve();
   }
   dispose() {

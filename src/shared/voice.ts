@@ -63,7 +63,7 @@ export type DraftInkFragment = { unitId: string; pageNumber: number; box: Box; w
 export type DraftInkStroke = { fragment: DraftInkFragment; points: readonly DraftInkPoint[]; nib?: number; color?: string; smoothing?: number };
 export type AnswerDraft = { revision: number; structureRevision: string; text: string; ink: DraftInkStroke[]; voice?: { draftId: string } };
 export type AnswerDraftSummary = { unitId: string; revision: number; structureRevision: string; hasDraft: boolean };
-export type AnswerDraftSave = AnswerAddress & { expectedRevision: number; structureRevision: string; text: string; ink: readonly DraftInkStroke[]; voiceDraftId?: string };
+export type AnswerDraftSave = AnswerAddress & { expectedRevision: number; structureRevision: string; text: string; ink: readonly DraftInkStroke[]; voiceDraftId?: string; resetText?: true };
 
 export type VoiceSessionAddress = AnswerRun & { sessionVoiceId: string };
 export type VoiceSessionOpenRequest = AnswerRun & { sessionVoiceId?: string };
@@ -93,7 +93,7 @@ export type VoiceUtteranceTranscript = VoiceSessionAddress & {
 } & SpokenSegment & { isFinal: boolean };
 export type VoicePipelineEvent = AnswerAddress & {
   eventSeq: number;
-  state: "queued" | "formatting" | "saving" | "saved" | "handwriting_conflict" | "failed";
+  state: "queued" | "formatting" | "saving" | "saved" | "handwriting_conflict" | "failed" | "cancelled";
   revision?: number;
   finalText?: string;
   draftRevision?: number;

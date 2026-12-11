@@ -1,10 +1,48 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { emptyUnit } from "@shared/gradable-unit.js";
-import { AnswerPanel, ReadOnlyAnswerPanel, GradingControls, inkPreviewUrl, type GradingView } from "./AnswerPanel.js";
+import { AnswerPanel, ReadOnlyAnswerPanel, GradingControls, inkPreviewUrl, bindDiscardEscape, VoicePipelineNotice, type GradingView } from "./AnswerPanel.js";
 import { HandwritingController } from "./handwriting.js";
+import { E } from "@shared/errors.js";
+import type { VoicePipelineEvent } from "@shared/voice.js";
 
 describe("answer composer loading", () => {
+  it("dismisses discard on Escape, consumes the key and removes its listener on cleanup", () => {
+    const events = new EventTarget();
+    vi.stubGlobal("window", events);
+    const dismiss = vi.fn();
+    const otherShortcut = vi.fn();
+    const unbind = bindDiscardEscape(dismiss);
+    events.addEventListener("keydown", otherShortcut);
+    const press = (key: string) => events.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { key }));
+    try {
+      expect(press("Enter")).toBe(true);
+      expect(dismiss).not.toHaveBeenCalled();
+      expect(otherShortcut).toHaveBeenCalledTimes(1);
+      expect(press("Escape")).toBe(false);
+      expect(dismiss).toHaveBeenCalledTimes(1);
+      expect(otherShortcut).toHaveBeenCalledTimes(1);
+      unbind();
+      expect(press("Escape")).toBe(true);
+      expect(dismiss).toHaveBeenCalledTimes(1);
+      expect(otherShortcut).toHaveBeenCalledTimes(2);
+    } finally { unbind(); vi.unstubAllGlobals(); }
+  });
+  it("hides cancelled pipeline events and explains an unavailable Retry", () => {
+    const event: VoicePipelineEvent = { subjectId: "subject", sessionId: "session", runId: "run", unitId: "1(a)",
+      eventSeq: 1, state: "failed", draftRevision: 3, code: E.ANSWER_ROUTE };
+    const props = { hasText: true, busy: false, retry: vi.fn() };
+    const reason = "Assign a Formatter model in Settings to use Normalize.";
+    const failed = renderToStaticMarkup(<VoicePipelineNotice pipeline={event} {...props} normalizeReason={reason} />);
+    expect(failed).toContain('data-state="failed"');
+    expect(failed).toContain(`disabled="" title="${reason}"`);
+    expect(failed).toContain('>Retry</button>');
+    const available = renderToStaticMarkup(<VoicePipelineNotice pipeline={event} {...props} />);
+    expect(available).not.toContain('disabled=""');
+    expect(available).toContain('>Retry</button>');
+    const cancelled = renderToStaticMarkup(<VoicePipelineNotice pipeline={{ ...event, state: "cancelled", code: null }} {...props} />);
+    expect(cancelled).toBe("");
+  });
   it("uses the editor placeholder and a screen-reader-only status on initial question selection", () => {
     vi.stubGlobal("window", { harness: {} });
     try {

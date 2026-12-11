@@ -78,6 +78,7 @@ type Capture = {
   finishSeq?: number | null;
 };
 type Formatting = {
+  addr: V.AnswerAddress;
   controller: AbortController; input: FormatInput; text: string; target: string; result?: V.NormalizedAnswer;
   done: Promise<V.NormalizedAnswer>; admittedAt?: number; abortTask?: () => Promise<unknown>; peer: VoicePeer; admitted: boolean; settled: boolean;
 };
@@ -87,9 +88,10 @@ type WarmSession = {
   work: Set<Promise<unknown>>;
   active?: string; stream?: WarmDeepgramStream; ready: boolean; closing: boolean; release: () => void;
   removeDeparture?: () => void; opened?: Promise<V.VoiceSessionOpen>; done?: Promise<void>;
+  closeFault?: VoiceFault;
 };
 type QueuedVoiceUnit = {
-  peer: VoicePeer; draft: Draft; text: string; draftRevision: number; answerRevision: number;
+  peer: VoicePeer; draft: Draft; text: string; draftRevision: number; answerRevision: number; structureRevision: string;
   controller: AbortController;
 };
 const same = (a: V.AnswerAddress, b: V.AnswerAddress) => a.subjectId === b.subjectId && a.sessionId === b.sessionId && a.runId === b.runId && a.unitId === b.unitId;
@@ -132,7 +134,8 @@ export class AnswerService {
   readonly #unitGeneration = new Map<string, number>();
   readonly #freshConsumed = new Map<string, number>();
   readonly #voiceQueue = new Map<string, QueuedVoiceUnit>();
-  readonly #utteranceWork = new Set<Promise<unknown>>();
+  readonly #utteranceWork = new Map<Promise<unknown>, UtteranceBinding>();
+  readonly #mutationUnits = new Map<string, number>();
   #activeVoiceJob?: QueuedVoiceUnit;
   #voiceDrain?: Promise<void>;
   #pipelineSeq = 0;
@@ -255,6 +258,29 @@ export class AnswerService {
   #mutate<T>(peer: VoicePeer, fn: () => Promise<T>): Promise<T> {
     return this.#track(peer, this.#mutations, fn);
   }
+  #voiceUnitBusy(addr: V.AnswerAddress) {
+    const key = answerKey(addr);
+    return this.#voiceQueue.has(key) ||
+      (this.#activeVoiceJob && answerKey(this.#activeVoiceJob.draft.addr) === key && !this.#activeVoiceJob.controller.signal.aborted) ||
+      [...this.#utteranceWork.values()].some(binding => same(binding.addr, addr) &&
+        binding.generation === (this.#unitGeneration.get(key) ?? 0));
+  }
+  #manualUnitBusy(addr: V.AnswerAddress) {
+    // Legacy capture still owns the single durable operation. A warm session
+    // and its formatter need only exclude manual work on their own unit.
+    return !!(this.#capture || this.#voiceUnitBusy(addr) ||
+      (this.#format && same(this.#format.addr, addr)));
+  }
+  #unitMutation<T>(peer: VoicePeer, addr: V.AnswerAddress, fn: () => Promise<T>): Promise<T> {
+    this.#available(peer);
+    const key = answerKey(addr);
+    this.#mutationUnits.set(key, (this.#mutationUnits.get(key) ?? 0) + 1);
+    return this.#mutate(peer, fn).finally(() => {
+      const remaining = (this.#mutationUnits.get(key) ?? 1) - 1;
+      if (remaining) this.#mutationUnits.set(key, remaining);
+      else this.#mutationUnits.delete(key);
+    });
+  }
   /** Draft I/O participates in departure drain but cannot block unrelated answer work. */
   #draftOperation<T>(peer: VoicePeer, addr: V.AnswerAddress, fn: (check: () => void) => Promise<T>, settlement = false): Promise<T> {
     const key = answerKey(addr), previous = this.#draftQueues.get(key);
@@ -334,11 +360,11 @@ export class AnswerService {
   }
   draftSave(peer: VoicePeer, req: V.AnswerDraftSave): Promise<V.AnswerDraft> {
     this.#available(peer);
-    this.#cancelVoiceUnit(answerKey(req));
     return this.#draftOperation(peer, req, async check => {
       if (req.subjectId !== this.deps.ids.subjectId || req.sessionId !== this.deps.ids.sessionId) throw stale();
       if (typeof req.text !== "string" || req.text.length > C.maxText || !Number.isSafeInteger(req.expectedRevision) ||
-          req.expectedRevision < 0 || req.expectedRevision >= Number.MAX_SAFE_INTEGER) throw stale();
+          req.expectedRevision < 0 || req.expectedRevision >= Number.MAX_SAFE_INTEGER ||
+          (req.resetText !== undefined && (req.resetText !== true || req.text !== "" || req.voiceDraftId !== undefined))) throw stale();
       validateDraftInk(req.ink);
       let voice: SpokenDraft | undefined;
       if (req.voiceDraftId !== undefined) {
@@ -358,6 +384,9 @@ export class AnswerService {
         check();
         if (req.voiceDraftId !== undefined) this.#draftFor(peer, { ...req, draftId: req.voiceDraftId });
         const previousVoice = cell.voice?.evidenceId;
+        const textChanged = req.resetText === true || cell.text !== req.text || previousVoice !== voice?.evidenceId ||
+          cell.voice?.raw !== voice?.raw;
+        if (textChanged) this.#cancelVoiceUnit(answerKey(req));
         cell.revision++;
         if (cell.structureRevision !== structureRevision) cell.structureRevision = structureRevision;
         if (cell.text !== req.text) cell.text = req.text;
@@ -380,10 +409,20 @@ export class AnswerService {
           revision: cell.revision, structureRevision, text: req.text,
           ink: req.ink.map(s => ({ ...s, points: [...s.points] })),
           ...(voice ? { voice } : {}) };
-        return { cell: saved, previousVoice };
+        return { cell: saved, previousVoice, textChanged };
       }, ctx);
       if (result.previousVoice && result.previousVoice !== voice?.evidenceId) this.#forgetVoice(req, result.previousVoice);
       check();
+      if (result.textChanged) this.#pipeline(peer, address(req), "cancelled", { draftRevision: result.cell.revision });
+      else {
+        // Ink-only saves advance the shared draft revision without replacing
+        // the text or speech evidence consumed by a queued Formatter.
+        const key = answerKey(req);
+        const queued = this.#voiceQueue.get(key);
+        const active = this.#activeVoiceJob;
+        if (queued) queued.draftRevision = result.cell.revision;
+        if (active && answerKey(active.draft.addr) === key) active.draftRevision = result.cell.revision;
+      }
       return this.#draftValue(peer, req, req.structureRevision, result.cell);
     });
   }
@@ -606,6 +645,11 @@ export class AnswerService {
     this.#warmSession = undefined;
   }
   async #closeWarm(s: WarmSession, reason: V.VoiceSessionClose["reason"]) {
+    if (!s.closing && !s.closeFault && reason !== "idle" && reason !== "leave") {
+      s.closeFault = s.stream?.fault ?? new VoiceFault(reason === "mic_denied" ? E.VOICE_PERMISSION :
+        reason === "device_lost" ? E.VOICE_DEVICE : E.VOICE_PCM);
+      this.report(s.closeFault, "capture", s.addr.runId);
+    }
     s.closing = true;
     s.stream?.close(reason);
     await s.opened?.catch(() => {});
@@ -646,14 +690,14 @@ export class AnswerService {
       s.bindings.delete(id);
       if (s.active === id) s.active = undefined;
     });
-    this.#utteranceWork.add(work);
+    this.#utteranceWork.set(work, binding);
     s.work.add(work);
   }
   async holdStart(peer: VoicePeer, req: V.VoiceHoldStart): Promise<void> {
     const s = this.#ownedSession(peer, req);
     this.#checkWarm(s);
     const binding = await this.#binding(s, req.unitId, req.fresh);
-    if (!s.stream || s.active || s.bindings.has(req.utteranceId)) throw busy();
+    if (!s.stream || s.active || s.bindings.has(req.utteranceId) || this.#mutationUnits.has(answerKey(binding.addr))) throw busy();
     s.bindings.set(req.utteranceId, binding);
     s.active = req.utteranceId;
     try { this.#watchUtterance(s, req.utteranceId, s.stream.startUtterance(req.utteranceId)); }
@@ -671,6 +715,11 @@ export class AnswerService {
     this.#checkWarm(s);
     const next = req.nextUnitId ? await this.#binding(s, req.nextUnitId, req.nextFresh) : undefined;
     if (!s.stream || s.active !== req.utteranceId) throw stale();
+    if (next && this.#mutationUnits.has(answerKey(next.addr))) throw busy();
+    if (req.reason === "mic_denied" || req.reason === "device_lost" || req.reason === "error") {
+      await this.#closeWarm(s, req.reason);
+      return { utteranceId: req.utteranceId, state: "cancelled" };
+    }
     if (next && req.nextUtteranceId) {
       if (s.bindings.has(req.nextUtteranceId)) throw stale();
       s.bindings.set(req.nextUtteranceId, next);
@@ -710,6 +759,16 @@ export class AnswerService {
     const { addr, generation, fresh } = binding, key = answerKey(addr);
     const current = () => this.#readGeneration === binding.readGeneration && (this.#unitGeneration.get(key) ?? 0) === generation;
     if (!current()) return;
+    const spokenText = segments.map(s => s.text).join(" ").trim();
+    if (!spokenText) return;
+    // Abort the older job before waiting for the durable writer. Its commit
+    // may already hold the writer while awaiting the schema policy.
+    const activeAtSettlement = this.#activeVoiceJob;
+    if (activeAtSettlement && answerKey(activeAtSettlement.draft.addr) === key) this.#abortVoiceJob(activeAtSettlement);
+    const queuedAtSettlement = this.#voiceQueue.get(key);
+    if (queuedAtSettlement) {
+      queuedAtSettlement.controller.abort();
+    }
     await this.#draftOperation(peer, addr, async check => {
       if (!current()) return;
       // The binding already passed source/run admission. The transaction
@@ -718,8 +777,8 @@ export class AnswerService {
       if (!await this.deps.sourcesCurrent(addr.runId)) throw stale();
       if (!current()) return;
       const startFresh = fresh && this.#freshConsumed.get(key) !== generation;
-      const spokenText = segments.map(s => s.text).join(" ").trim();
-      if (!spokenText) return;
+      const active = this.#activeVoiceJob;
+      if (active && answerKey(active.draft.addr) === key) this.#abortVoiceJob(active);
       const appended = await this.harness.commit(async tx => {
         const manifest = await tx.doc(AnalysisManifestDoc);
         const writable = await this.#writableInTx(tx, manifest, addr, unit, true);
@@ -749,25 +808,25 @@ export class AnswerService {
         cell.revision++;
         cell.text = text;
         cell.voice = voice;
-        return { text, voice, draftRevision: cell.revision, answerRevision: saved?.revision ?? 0, handwriting };
+        return { text, voice, draftRevision: cell.revision, answerRevision: saved?.revision ?? 0, handwriting, structureRevision };
       }, ctx);
       if (!appended || !current()) return;
       if (startFresh) this.#freshConsumed.set(key, generation);
-      const { text, voice, draftRevision, answerRevision, handwriting } = appended;
+      const { text, voice, draftRevision, answerRevision, handwriting, structureRevision } = appended;
       if (this.#closing || this.#invalidating || !peer.live()) return;
       const draft: Draft = { addr, owner: peer.identity, draftId: randomUUID(), ...voice, basis: "spoken_final" };
       this.#drafts.set(key, draft);
       this.#restored.delete(key);
       const old = this.#voiceQueue.get(key);
       old?.controller.abort();
-      const active = this.#activeVoiceJob;
-      if (active && answerKey(active.draft.addr) === key) this.#abortVoiceJob(active);
+      const running = this.#activeVoiceJob;
+      if (running && answerKey(running.draft.addr) === key) this.#abortVoiceJob(running);
       if (handwriting) {
         this.#voiceQueue.delete(key);
         this.#pipeline(peer, addr, "handwriting_conflict", { draftRevision });
         return;
       }
-      this.#voiceQueue.set(key, { peer, draft, text, draftRevision, answerRevision, controller: new AbortController() });
+      this.#voiceQueue.set(key, { peer, draft, text, draftRevision, answerRevision, structureRevision, controller: new AbortController() });
       this.#pipeline(peer, addr, "queued", { draftRevision });
       this.#kickVoiceQueue();
     }, true);
@@ -814,7 +873,7 @@ export class AnswerService {
           if (policy.assessment !== assessment) throw new VoiceFault(E.ANSWER_REVIEW);
           return { rawTranscript: d.raw, segments: d.segments, normalizedText: format.normalizedText,
             finalText: format.normalizedText, formatId: format.formatId, language: { ...assessment, proceeded: assessment.status === "wrong" } };
-        }, check);
+        }, { job, check });
         this.#pipeline(peer, d.addr, "saved", { revision: receipt.revision, finalText: format.normalizedText, draftRevision: receipt.draftRevision });
       } catch (error) {
         if (!job.controller.signal.aborted && !this.#closing && !this.#invalidating && peer.live()) {
@@ -858,15 +917,17 @@ export class AnswerService {
   review(peer: VoicePeer, req: V.ReviewAnswer): Promise<V.ReviewedAnswer> {
     const existing = req.draftId === null ? null : { ...req, draftId: req.draftId };
     this.#available(peer);
-    if (!existing && this.busy) throw busy();
-    return this.#mutate(peer, async () => {
+    if (!existing && (this.#manualUnitBusy(req) || this.#mutationUnits.has(answerKey(req)))) throw busy();
+    return this.#unitMutation(peer, req, async () => {
       textRequired(req.text);
       const d: Draft = existing ? this.#draftFor(peer, existing) : {
         addr: address(req), owner: peer.identity, draftId: randomUUID(), segments: [], raw: "", basis: "typed_only",
       };
+      if (this.#manualUnitBusy(req)) throw busy();
       await this.#unit(req);
       const { assessment } = await this.#policy(d);
       this.#available(peer);
+      if (this.#manualUnitBusy(req)) throw busy();
       if (existing) {
         if (this.#draftFor(peer, existing) !== d) throw stale();
       } else this.#drafts.set(answerKey(req), d);
@@ -878,18 +939,19 @@ export class AnswerService {
     if (d.review?.id !== id || d.review.text !== text || d.review.assessment !== assessment) throw new VoiceFault(E.ANSWER_REVIEW);
   }
   send(peer: VoicePeer, req: V.SendAnswer): Promise<V.AnswerReceipt> {
-    return this.#mutate(peer, async () => {
+    return this.#unitMutation(peer, req, async () => {
       textRequired(req.finalText);
       const unit = await this.#unit(req);
       const key = answerKey(req), digest = hashPayload(req);
       const duplicate = submissionReceipt(await this.harness.snapshot(AnswerDoc, key, ctx), req, digest);
       this.#available(peer);
       if (duplicate) return duplicate;
-      if (this.#format || this.#capture) throw busy();
+      if (this.#manualUnitBusy(req)) throw busy();
       const d = this.#draftFor(peer, req);
       const { assessment } = await this.#policy(d);
       return this.#commitAnswer(peer, req, digest, unit, "text", async () => {
         const current = await this.#policy(d);
+        if (this.#manualUnitBusy(req)) throw busy();
         if (current.assessment !== assessment) throw new VoiceFault(E.ANSWER_REVIEW);
         if (this.#draftFor(peer, req) !== d) throw stale();
         this.#review(d, req.reviewId, req.finalText, assessment);
@@ -900,7 +962,7 @@ export class AnswerService {
     });
   }
 
-  async #commitAnswer(peer: VoicePeer, req: Submission, digest: string, unit: GradableUnit, modality: "text" | "ink", content: () => Promise<Pick<V.StoredAnswer, "rawTranscript" | "segments" | "normalizedText" | "finalText" | "formatId" | "language" | "inputBasis" | "handwritingImage">>, strictDraft?: () => void): Promise<V.AnswerReceipt> {
+  async #commitAnswer(peer: VoicePeer, req: Submission, digest: string, unit: GradableUnit, modality: "text" | "ink", content: () => Promise<Pick<V.StoredAnswer, "rawTranscript" | "segments" | "normalizedText" | "finalText" | "formatId" | "language" | "inputBasis" | "handwritingImage">>, strictDraft?: { job: QueuedVoiceUnit; check: () => void }): Promise<V.AnswerReceipt> {
     let clearedVoice: string | undefined;
     const receipt = await this.harness.commit(async tx => {
       const manifest = await tx.doc(AnalysisManifestDoc);
@@ -911,17 +973,19 @@ export class AnswerService {
       if (retry) return retry;
       if ((cell.current?.revision ?? 0) !== req.expectedRevision) throw new VoiceFault(E.ANSWER_CONFLICT);
       const strictCell = strictDraft ? await tx.doc(AnswerDraftDoc, answerKey(req), { runId: req.runId, unitId: req.unitId }) : undefined;
-      if (strictCell && (strictCell.revision !== req.submittedDraftRevision || cell.current?.inputBasis === "handwriting"))
+      if (strictCell && (strictCell.text !== strictDraft!.job.text ||
+          strictCell.voice?.evidenceId !== strictDraft!.job.draft.evidenceId ||
+          strictCell.structureRevision !== strictDraft!.job.structureRevision || cell.current?.inputBasis === "handwriting"))
         throw new VoiceFault(E.ANSWER_CONFLICT);
       const revision = req.expectedRevision + 1;
       const current = await content();
       this.#available(peer);
-      strictDraft?.();
+      strictDraft?.check();
       cell.current = { ...current, runId: req.runId, unitId: req.unitId, revision, submissionId: req.submissionId, answered: true, committedAt: Date.now() };
       let draftRevision: number | undefined;
       if (req.submittedDraftRevision !== undefined) {
         const draft = strictCell ?? await tx.doc(AnswerDraftDoc, answerKey(req), { runId: req.runId, unitId: req.unitId });
-        if (draft.revision === req.submittedDraftRevision) {
+        if (strictCell || draft.revision === req.submittedDraftRevision) {
           if (modality === "text") {
             draft.text = "";
             clearedVoice = draft.voice?.evidenceId;
@@ -940,7 +1004,7 @@ export class AnswerService {
   }
 
   saveHandwriting(peer: VoicePeer, req: V.HandwritingSave): Promise<V.AnswerReceipt> {
-    return this.#mutate(peer, async () => {
+    return this.#unitMutation(peer, req, async () => {
       validateInk(req.pngBytes);
       const bytes = Buffer.from(new Uint8Array(req.pngBytes));
       const sha256 = createHash("sha256").update(bytes).digest("hex");
@@ -951,10 +1015,10 @@ export class AnswerService {
       const duplicate = submissionReceipt(await this.harness.snapshot(AnswerDoc, answerKey(req), ctx), req, digest);
       this.#available(peer);
       if (duplicate) return duplicate;
-      if (this.#format || this.#capture || this.deps.visionBusy()) throw busy();
+      if (this.#manualUnitBusy(req) || this.deps.visionBusy()) throw busy();
       return this.#commitAnswer(peer, req, digest, unit, "ink", async () => {
         const policy = await this.host.policy(req.subjectId);
-        if (this.#format || this.#capture || this.deps.visionBusy()) throw busy();
+        if (this.#manualUnitBusy(req) || this.deps.visionBusy()) throw busy();
         return { inputBasis: "handwriting", handwritingImage, rawTranscript: "", segments: [], normalizedText: null, finalText: "", formatId: null,
           language: { status: "unassessed", basis: "typed_only", policyDigest: policy.digest, language: policy.language,
             totalWords: 0, taggedWords: 0, foreignWords: 0, proceeded: false } };
@@ -969,7 +1033,7 @@ export class AnswerService {
   }
   #startFormat(peer: VoicePeer, d: Draft, req: V.NormalizeAnswer, controller = new AbortController()): Promise<V.NormalizedAnswer> {
     const release = this.host.acquireFormat();
-    const f = { controller, peer, admitted: false, settled: false } as Formatting;
+    const f = { controller, peer, addr: address(req), admitted: false, settled: false } as Formatting;
     this.#format = f;
     f.done = this.#normalize(f, d, req).finally(() => {
       if (f.admitted && !f.settled) {
@@ -1081,7 +1145,7 @@ export class AnswerService {
         finally { await f.done.catch(() => {}); }
       }
       await this.#voiceDrain;
-      await Promise.allSettled([...this.#utteranceWork]);
+      await Promise.allSettled([...this.#utteranceWork.keys()]);
       await Promise.allSettled([...this.#reads, ...this.#mutations, ...this.#draftOperations]);
       if (this.#formatUnsafe) throw new VoiceFault(E.ANSWER_WRITE);
       this.#drafts.clear();

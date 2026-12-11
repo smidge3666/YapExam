@@ -45,7 +45,7 @@ export function validateVoiceRequest<K extends VoiceChannel>(channel: K, value: 
   const invalid = () => new VoiceFault((channel === "voice:chunk" || channel === "voice:holdChunk") ? E.VOICE_PCM : E.ANSWER_STALE);
   if (!value || typeof value !== "object" || Array.isArray(value)) throw invalid();
   const v = value as Record<string, unknown>;
-  const optional = channel === "answer:draftSave" ? ["voiceDraftId"] :
+  const optional = channel === "answer:draftSave" ? ["voiceDraftId", "resetText"] :
     channel === "answer:send" || channel === "handwriting:save" ? ["submittedDraftRevision"] :
     channel === "voice:start" ? ["captureId"] :
     channel === "voice:sessionOpen" ? ["sessionVoiceId"] :
@@ -78,7 +78,8 @@ export function validateVoiceRequest<K extends VoiceChannel>(channel: K, value: 
   if (fields.includes("submittedDraftRevision") && !safeInt(v.submittedDraftRevision)) throw invalid();
   if (channel === "answer:draftSave") {
     if (!safeInt(v.expectedRevision) || !shortText(v.text) || typeof v.structureRevision !== "string" ||
-        !/^[a-f0-9]{64}$/.test(v.structureRevision)) throw invalid();
+        !/^[a-f0-9]{64}$/.test(v.structureRevision) ||
+        (fields.includes("resetText") && (v.resetText !== true || v.text !== "" || fields.includes("voiceDraftId")))) throw invalid();
     validateDraftInk(v.ink);
   }
   if (channel === "answer:send" && (!safeInt(v.expectedRevision) || !shortText(v.finalText) || typeof v.proceedWrong !== "boolean" ||

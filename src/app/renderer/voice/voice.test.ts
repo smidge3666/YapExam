@@ -9,7 +9,7 @@ import { canSendDraft, currentToastAction, resetDraftOverride, warningTone } fro
 import { addNotification } from "../ui/hooks.js";
 import { appendWaveform, WAVEFORM_BARS, openMicrophone, openWarmMicrophone, sameAnswer, stopSessionCapture, VoiceCapture } from "./capture.js";
 import { PcmResampler } from "./pcm-worklet.js";
-import { matchesHoldShortcut, releasesHold, shortcutFromKey } from "./shortcut.js";
+import { matchesHoldShortcut, releasesHold, shortcutFromKey, DEFAULT_HOLD_SHORTCUT, consumeHoldKeyDown, consumeHoldKeyUp, wasHoldKeyConsumed, forgetConsumedHoldKey, prepareHeldUnit } from "./shortcut.js";
 
 const address = { subjectId: "a".repeat(32), sessionId: "b".repeat(32), runId: "current", unitId: "1(a)" };
 const draftAddress = { ...address, draftId: "draft" };
@@ -303,4 +303,66 @@ it("deduplicates the same fault at 4,999 ms, not at 5,000, and prevents stale ac
   expect(currentToastAction(toast, { ...binding, retry: undefined })).toBe(false);
   expect(currentToastAction(toast, { ...binding, retry: { ...binding.retry, id: "later-submission" } })).toBe(false);
   expect(currentToastAction(toast, null)).toBe(false);
+});
+
+it.each(["button", "summary", "role-button"])("consumes a physical Space press and its release on focused %s even without a started take", controlKind => {
+  class FakeElement {
+    constructor(readonly kind: string, readonly parent?: FakeElement) {}
+    isContentEditable = false;
+    closest(selector: string): FakeElement | null {
+      if (selector.includes("button, summary, [role=button]") && ["button", "summary", "role-button"].includes(this.kind)) return this;
+      if (selector.includes("[inert]") && ["inert", "dialog"].includes(this.kind)) return this;
+      if (selector.includes("textarea") && this.kind === "textarea") return this;
+      return this.parent?.closest(selector) ?? null;
+    }
+  }
+  vi.stubGlobal("Element", FakeElement);
+  vi.stubGlobal("HTMLElement", FakeElement);
+  try {
+    const control = new FakeElement(controlKind), child = new FakeElement("child", control);
+    const key = (target: FakeElement, repeat = false) => ({
+      key: " ", code: "Space", ctrlKey: false, altKey: false, shiftKey: false, metaKey: false,
+      getModifierState: () => false, target, repeat, preventDefault: vi.fn(), stopImmediatePropagation: vi.fn(),
+    }) as unknown as KeyboardEvent;
+    const down = key(child);
+    expect(matchesHoldShortcut(down, DEFAULT_HOLD_SHORTCUT, control as unknown as HTMLElement)).toBe(true);
+    expect(matchesHoldShortcut(down, DEFAULT_HOLD_SHORTCUT, null)).toBe(false);
+    for (const kind of ["inert", "dialog", "textarea"]) {
+      const blocked = key(new FakeElement(kind, control));
+      expect(matchesHoldShortcut(blocked, DEFAULT_HOLD_SHORTCUT, control as unknown as HTMLElement)).toBe(false);
+    }
+    const consumed = new Set<string>();
+    // A blocked/toggle-mode start still consumes keydown; release must not click.
+    consumeHoldKeyDown(down, consumed);
+    expect(down.preventDefault).toHaveBeenCalledOnce();
+    expect(wasHoldKeyConsumed(key(child, true), consumed)).toBe(true);
+    const up = key(new FakeElement("button"));
+    expect(consumeHoldKeyUp(up, consumed)).toBe(true);
+    expect(up.preventDefault).toHaveBeenCalledOnce();
+    expect(up.stopImmediatePropagation).toHaveBeenCalledOnce();
+    expect(consumeHoldKeyUp(up, consumed)).toBe(false);
+    consumeHoldKeyDown(down, consumed);
+    forgetConsumedHoldKey(key(child), consumed);
+    expect(wasHoldKeyConsumed(down, consumed)).toBe(false);
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it("prepares the latest selected unit if W/S changes selection during pending draft hydration", async () => {
+  const q1 = { ...address }, q2 = { ...address, unitId: "2(a)" }, q3 = { ...address, unitId: "3(a)" };
+  let current: typeof q1 | null = q1;
+  const first = deferred<boolean>(), second = deferred<boolean>(), start = vi.fn();
+  const prepare = vi.fn(async (unit: typeof q1) => unit === q1 ? first.promise : unit === q2 ? second.promise : true);
+  const work = prepareHeldUnit(() => current, prepare, start);
+  current = q2; first.resolve(true);
+  await vi.waitFor(() => expect(prepare).toHaveBeenCalledWith(q2));
+  current = q3; second.resolve(true);
+  await work;
+  expect(start).toHaveBeenCalledExactlyOnceWith(q3);
+  // Releasing Space during the same asynchronous preparation must not start.
+  const gate = deferred<boolean>();
+  current = q1; start.mockClear();
+  const cancelled = prepareHeldUnit(() => current, () => gate.promise, start);
+  current = null; gate.resolve(true);
+  await cancelled;
+  expect(start).not.toHaveBeenCalled();
 });

@@ -122,6 +122,93 @@ it("clears one pipeline's presentation without accepting replayed events or remo
   } finally { c.dispose(); }
 });
 
+it("clears cancelled background pipeline statuses and ignores stale busy events", () => {
+  const f = warmFixture(), c = f.controller;
+  try {
+    f.pipeline({ ...q1, eventSeq: 1, state: "formatting", code: null });
+    f.pipeline({ ...q2, eventSeq: 2, state: "saving", code: null });
+    f.pipeline({ ...q1, eventSeq: 3, state: "cancelled", code: null });
+    expect(c.getSnapshot().pipelines.has(q1.unitId)).toBe(false);
+    expect(c.getSnapshot().pipelines.get(q2.unitId)?.state).toBe("saving");
+    f.pipeline({ ...q1, eventSeq: 2, state: "saving", code: null });
+    expect(c.getSnapshot().pipelines.has(q1.unitId)).toBe(false);
+    f.pipeline({ ...q1, eventSeq: 4, state: "queued", code: null });
+    expect(c.getSnapshot().pipelines.get(q1.unitId)?.state).toBe("queued");
+  } finally { c.dispose(); }
+});
+
+function delayClose(f: ReturnType<typeof warmFixture>) {
+  let resolve!: (value: Awaited<ReturnType<HarnessApi["voice:sessionClose"]>>) => void;
+  f.api["voice:sessionClose"].mockReturnValueOnce(new Promise(r => { resolve = r; }));
+  const closing = f.controller.close("leave");
+  return { closing, finish: () => resolve({ ok: true, value: undefined }) };
+}
+
+it.each(["hold", "toggle"] as const)("waits for closing capture before restarting %s mode on the latest selected unit", async mode => {
+  const f = warmFixture(), c = f.controller;
+  try {
+    await c.startStreaming(q1, mode);
+    const drain = delayClose(f);
+    const restart = c.startStreaming(q1, mode);
+    expect(c.isStreaming).toBe(true);
+    expect(c.getSnapshot()).toMatchObject({ sessionState: "connecting", active: { unitId: q1.unitId, mode } });
+    await c.switchUnit(q2, true);
+    expect(c.getSnapshot().active).toMatchObject({ unitId: q2.unitId, fresh: true });
+    expect(f.api["voice:sessionOpen"]).toHaveBeenCalledTimes(1);
+    expect(f.api["voice:holdStart"]).toHaveBeenCalledTimes(1);
+    expect(f.api["voice:holdCut"]).not.toHaveBeenCalled();
+    expect(f.mic).toHaveBeenCalledTimes(1);
+    drain.finish();
+    await drain.closing;
+    await restart;
+    expect(f.api["voice:sessionOpen"]).toHaveBeenCalledTimes(2);
+    expect(f.api["voice:holdStart"]).toHaveBeenLastCalledWith(expect.objectContaining({ unitId: q2.unitId, fresh: true }));
+    expect(c.getSnapshot().sessionState).toBe("streaming");
+  } finally { await c.close(); c.dispose(); }
+});
+
+it.each(["commit", "cancel"] as const)("does not reopen if a waiting hold is stopped with %s before the close drains", async mode => {
+  const f = warmFixture(), c = f.controller;
+  try {
+    await c.startStreaming(q1, "hold");
+    const drain = delayClose(f);
+    const restart = c.startStreaming(q2, "hold");
+    expect(c.isStreaming).toBe(true);
+    await c.stopStreaming(mode);
+    expect(c.isStreaming).toBe(false);
+    expect(c.getSnapshot().active).toBeNull();
+    drain.finish();
+    await restart;
+    await drain.closing;
+    expect(f.api["voice:sessionOpen"]).toHaveBeenCalledTimes(1);
+    expect(f.api["voice:holdStart"]).toHaveBeenCalledTimes(1);
+    expect(f.api["voice:holdCut"]).not.toHaveBeenCalled();
+    expect(f.mic).toHaveBeenCalledTimes(1);
+    expect(c.getSnapshot().sessionState).toBe("sleeping");
+  } finally { await c.close(); c.dispose(); }
+});
+
+it("discards a waiting start on detach and only admits a new attachment's still-held intent", async () => {
+  const f = warmFixture(false), c = f.controller;
+  const detach = c.attach();
+  try {
+    await c.startStreaming(q1, "hold");
+    const drain = delayClose(f);
+    const stale = c.startStreaming(q1, "hold");
+    detach();
+    const nextDetach = c.attach();
+    try {
+      expect(c.isStreaming).toBe(false);
+      const current = c.startStreaming(q2, "hold");
+      drain.finish();
+      await Promise.all([stale, current, drain.closing]);
+      expect(f.api["voice:sessionOpen"]).toHaveBeenCalledTimes(2);
+      expect(f.api["voice:holdStart"]).toHaveBeenCalledTimes(2);
+      expect(f.api["voice:holdStart"]).toHaveBeenLastCalledWith(expect.objectContaining({ unitId: q2.unitId }));
+    } finally { nextDetach(); }
+  } finally { await c.close(); c.dispose(); }
+});
+
 it("ignores a late transcript for the previous unit but refreshes its background save", async () => {
   const f = warmFixture(), c = f.controller;
   try {

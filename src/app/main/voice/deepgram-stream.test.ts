@@ -246,6 +246,62 @@ describe("session-warm Deepgram stream", () => {
     expect(await second.stream.closed).toBe(true);
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it.each([
+    ["mic_denied", E.VOICE_PERMISSION],
+    ["device_lost", E.VOICE_DEVICE],
+    ["error", E.VOICE_PCM],
+  ] as const)("maps %s to a typed fault while preserving earlier committed cuts", async (reason, code) => {
+    vi.useFakeTimers();
+    const { stream, ws, events } = warm();
+    ws.open();
+    const a = stream.startUtterance("a");
+    stream.push("a", 0, new ArrayBuffer(4));
+    stream.cutUtterance("a", 0, "commit", "b");
+    const b = stream.resultFor("b");
+    stream.push("b", 0, new ArrayBuffer(4));
+    stream.close(reason);
+    expect(await b).toMatchObject({ state: "failed", fault: { code } });
+    expect(stream.fault?.code).toBe(code);
+    expect(ws.send.mock.calls.at(-1)).toEqual(['{"type":"CloseStream"}']);
+    ws.message(markedFinal(0, "committed"));
+    ws.message(final(1, "abandoned", ["en"], ["en"]));
+    expect(await a).toMatchObject({ state: "finished", segments: [{ text: "committed" }] });
+    expect(events.transcript).toHaveBeenCalledTimes(1);
+    ws.peerClose();
+    expect(await stream.closed).toBe(true);
+    expect(events.sessionState).toHaveBeenLastCalledWith("disconnected", code);
+    expect(events.sessionState.mock.calls.filter(([state]) => state === "disconnected")).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("does not report a deliberately aborted handshake as a provider fault", async () => {
+    vi.useFakeTimers();
+    const { stream, ws, events } = warm();
+    stream.close("leave");
+    ws.dispatchEvent(new Event("error"));
+    ws.peerClose(1006);
+    expect(await stream.ready).toBe(false);
+    expect(await stream.closed).toBe(true);
+    expect(stream.fault).toBeUndefined();
+    expect(events.sessionState.mock.calls).toEqual([["sleeping", null]]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("retains the initiating device fault if socket shutdown also fails", async () => {
+    vi.useFakeTimers();
+    const { stream, ws, events } = warm();
+    ws.open();
+    const result = stream.startUtterance("a");
+    stream.close("device_lost");
+    const fault = stream.fault;
+    expect(await result).toMatchObject({ state: "failed", fault: { code: E.VOICE_DEVICE } });
+    ws.dispatchEvent(new Event("error"));
+    ws.peerClose(1006);
+    expect(await stream.closed).toBe(true);
+    expect(stream.fault).toBe(fault);
+    expect(events.sessionState).toHaveBeenLastCalledWith("disconnected", E.VOICE_DEVICE);
+  });
 });
 
 describe("Deepgram stream on loopback (native main-process WebSocket)", () => {

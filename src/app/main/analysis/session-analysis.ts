@@ -237,7 +237,7 @@ export class SessionAnalysisService {
     return this.withLifecycle(request.subjectId,request.sessionId,async () => {
       const {subjectId,sessionId,runId,unitId} = request;
       const {extras,visit} = this.#repairVisit(request,senderId);
-      if (visit !== initial.visit || extras !== initial.extras || extras.runner.isRunning || extras.admissions || extras.grading?.busy || extras.voice?.busy) throw repairError("Finish the current paper operation before looking up a saved card.");
+      if (visit !== initial.visit || extras !== initial.extras || extras.runner.isRunning || extras.admissions || extras.grading?.busy) throw repairError("Finish the current paper operation before looking up a saved card.");
       // This is a passive lookup. The lifecycle queue protects source identity
       // without reserving exclusive work or rejecting concurrent answer/grade reads.
       const manifest = await extras.harness.snapshot(AnalysisManifestDoc,this.#context);

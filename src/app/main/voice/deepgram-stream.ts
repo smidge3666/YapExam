@@ -287,6 +287,7 @@ export class WarmDeepgramStream {
   #active?: UtteranceRecord;
   #finalizing: UtteranceRecord[] = [];
   #fault?: VoiceFault;
+  #closeFault?: VoiceFault;
   #opened = false;
   #connectTimer?: ReturnType<typeof setTimeout>;
   #sessionTimer?: ReturnType<typeof setTimeout>;
@@ -314,7 +315,7 @@ export class WarmDeepgramStream {
   }
 
   get active() { return this.#phase === "streaming"; }
-  get fault() { return this.#fault; }
+  get fault() { return this.#closeFault ?? this.#fault; }
 
   startUtterance(id: string): Promise<UtteranceResult> {
     if (this.#phase !== "idle_warm" || this.#finalizing.some(u => u.id === id)) throw new VoiceFault(E.ANSWER_STALE);
@@ -445,17 +446,25 @@ export class WarmDeepgramStream {
       status !== undefined && status >= 500 ? E.VOICE_SERVER : E.VOICE_NETWORK);
   }
 
-  #onError = () => this.#fail(this.#transportFault());
+  #onError = () => {
+    // Closing a pending upgrade deliberately can emit an error instead of
+    // a close event. Keep release verification armed without inventing a fault.
+    if (this.#phase === "closing" && !this.#opened) return;
+    this.#fail(this.#transportFault());
+  };
   #onClose = (event: { code: number }) => {
-    if (this.#phase !== "closing" || event.code !== 1000) this.#fault ??= this.#transportFault();
+    if (this.#phase !== "closing" || this.#opened && event.code !== 1000) this.#fault ??= this.#transportFault();
     this.#complete(true);
   };
 
-  close(_reason?: string): void {
+  close(reason?: "idle" | "leave" | "session_limit" | "mic_denied" | "device_lost" | "error"): void {
     if (this.#phase === "closed" || this.#phase === "closing") return;
+    const code = reason === "mic_denied" ? E.VOICE_PERMISSION :
+      reason === "device_lost" ? E.VOICE_DEVICE : reason === "error" ? E.VOICE_PCM : null;
+    if (code) this.#closeFault = new VoiceFault(code);
     this.#beginClose();
     if (this.#active) {
-      this.#settle(this.#active, { state: "cancelled" });
+      this.#settle(this.#active, this.#closeFault ? { state: "failed", fault: this.#closeFault } : { state: "cancelled" });
       this.#active = undefined;
     }
     if (this.#opened && this.#transport.ws.readyState === 1) {
@@ -503,7 +512,7 @@ export class WarmDeepgramStream {
     this.#beginClose();
     this.#phase = "closed";
     clearTimeout(this.#closeTimer); clearTimeout(this.#force);
-    const fault = this.#fault ?? new VoiceFault(E.VOICE_NETWORK);
+    const fault = this.#fault ?? this.#closeFault ?? new VoiceFault(E.VOICE_NETWORK);
     if (this.#active) this.#settle(this.#active, { state: "failed", fault });
     this.#active = undefined;
     // Only the FIFO head has safely attributable finals if CloseStream ends
@@ -517,9 +526,9 @@ export class WarmDeepgramStream {
     ws.removeEventListener("error", this.#onError);
     ws.removeEventListener("close", this.#onClose);
     this.#transport.dispose();
-    if (!released) this.#fault ??= fault;
+    if (!released) this.#fault ??= new VoiceFault(E.VOICE_TIMEOUT);
     this.#closed(released);
-    this.events.sessionState(this.#fault ? "disconnected" : "sleeping", this.#fault?.code ?? null);
+    this.events.sessionState(this.fault ? "disconnected" : "sleeping", this.fault?.code ?? null);
   }
 
   #onMessage = (event: MessageEvent) => {

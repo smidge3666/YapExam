@@ -52,7 +52,7 @@ import { AnswerActionsContext, AnswerPanel, ReadOnlyAnswerPanel, GradingControls
 import { AgentLogPanel } from "./AgentLogPanel.js";
 import { stopSessionCapture } from "../voice/capture.js";
 import { SessionVoiceController } from "../voice/session-voice.js";
-import { matchesHoldShortcut, releasesHold, type HeldKey } from "../voice/shortcut.js";
+import { consumeHoldKeyDown, consumeHoldKeyUp, wasHoldKeyConsumed, forgetConsumedHoldKey, prepareHeldUnit, matchesHoldShortcut, releasesHold, type HeldKey } from "../voice/shortcut.js";
 import { AnswerPreferenceControls, AnswerPreferencesContext, QuestionPreferenceControls, useAnswerPreferences } from "./AnswerPreferences.js";
 import { OverlayAppearance, useOverlayAppearance } from "./OverlayAppearance.js";
 import type { AnswerAddress, VoiceCode } from "@shared/voice.js";
@@ -1895,6 +1895,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
     return sessionVoice?.attach();
   }, [sessionVoice]);
   const heldVoice = useRef<HeldKey | null>(null);
+  const consumedVoiceKeys = useRef(new Set<string>());
   const voiceContext = useRef({ address: answerAddress, readOnly: !!selected?.structureReview, leaving, handwriting });
   useLayoutEffect(() => {
     voiceContext.current = { address: answerAddress, readOnly: !!selected?.structureReview, leaving, handwriting };
@@ -1905,38 +1906,52 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
       heldVoice.current = null;
       void sessionVoice.stopStreaming(cancel ? "cancel" : "commit", "release");
     };
+    const voiceBlocked = () => {
+      const composer = document.querySelector(".pdf-composer-island");
+      return !!document.querySelector('[aria-modal="true"], dialog[open], .answer-discard') ||
+        !composer || composer.hasAttribute("hidden") || !!composer.closest("[inert]");
+    };
     const keyup = (event: KeyboardEvent) => {
-      if (event.isTrusted && heldVoice.current && releasesHold(event, heldVoice.current)) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
+      if (!event.isTrusted) return;
+      const consumed = consumeHoldKeyUp(event, consumedVoiceKeys.current);
+      if (heldVoice.current && releasesHold(event, heldVoice.current)) {
+        if (!consumed) { event.preventDefault(); event.stopImmediatePropagation(); }
         release(false);
       }
     };
     const keydown = (event: KeyboardEvent) => {
-      if (!event.isTrusted || event.defaultPrevented || document.querySelector('[aria-modal="true"]')) return;
-      if (event.key === "Escape" && sessionVoice.isStreaming) {
+      if (!event.isTrusted) return;
+      // A consumed physical press stays consumed even if focus or the selected unit changes.
+      if (event.repeat && wasHoldKeyConsumed(event, consumedVoiceKeys.current)) {
+        consumeHoldKeyDown(event, consumedVoiceKeys.current);
+        return;
+      }
+      if (!event.repeat) forgetConsumedHoldKey(event, consumedVoiceKeys.current);
+      if (event.defaultPrevented || voiceBlocked()) return;
+      if (event.key === "Escape" && (heldVoice.current || sessionVoice.isStreaming)) {
         event.preventDefault(); event.stopImmediatePropagation(); release(true); return;
       }
       const context = voiceContext.current;
       if (!context.address || context.readOnly || context.leaving) return;
-      // While answering, Space is the mic shortcut, not activation of a focused paper button.
-      const target = event.target instanceof Element ? event.target.closest("button") : null;
+      // Paper dictation owns the shortcut on all focused paper controls, including overlay boxes.
+      const target = event.target instanceof Element ? event.target.closest("button, summary, [role=button]") : null;
       if (!matchesHoldShortcut(event, voiceShortcut, target instanceof HTMLElement ? target : null)) return;
       if (context.handwriting.enabled && event.key === "Control" && voiceShortcut.key === "Control") return;
-      event.preventDefault(); event.stopImmediatePropagation();
+      consumeHoldKeyDown(event, consumedVoiceKeys.current);
       if (event.repeat || heldVoice.current || sessionVoice.isStreaming || answerPanel.current?.draftWorkPending()) return;
-      const address = context.address;
       const held = { code: event.code, shortcut: voiceShortcut };
       heldVoice.current = held;
-      const start = () => {
-        if (heldVoice.current !== held || voiceContext.current.address !== address || answerPanel.current?.draftWorkPending()) return;
-        void sessionVoice.startStreaming(address, "hold", freshUnits.current.has(address.unitId));
+      const current = () => {
+        const context = voiceContext.current;
+        return heldVoice.current === held && !context.readOnly && !context.leaving && !voiceBlocked() &&
+          !answerPanel.current?.draftWorkPending() ? context.address : null;
       };
-      if (!drafts.peek(address) || drafts.hasPending) {
-        void drafts.load(address).then(async value => {
-          if (value && await drafts.flush(address)) start();
-        });
-      } else start();
+      void prepareHeldUnit(current, async address => {
+        if (drafts.peek(address) && !drafts.hasPending) return true;
+        return !!await drafts.load(address) && await drafts.flush(address);
+      }, address => {
+        void sessionVoice.startStreaming(address, "hold", freshUnits.current.has(address.unitId));
+      }).catch(() => { if (heldVoice.current === held) heldVoice.current = null; });
     };
     const abandon = () => { heldVoice.current = null; void sessionVoice.close("leave"); };
     const hide = () => { if (document.hidden) abandon(); };
@@ -2033,7 +2048,8 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
   const selectSideTab = (tab: "analysis" | "grading") => setSideChoice({ key: sideKey, tab });
   const closeAnswer = () => {
     const close = () => {
-      if (sessionVoice?.isStreaming) { heldVoice.current = null; void sessionVoice.stopStreaming("commit", "release"); }
+      heldVoice.current = null;
+      if (sessionVoice?.isStreaming) void sessionVoice.stopStreaming("commit", "release");
       setSelection(null);
     };
     if (answerPanel.current) answerPanel.current.requestNavigate(close);
@@ -2082,10 +2098,10 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
         const nextUnit = analysis.units.find(unit => unit.runId === runId && unit.unitId === unitId);
         if (unitId === selectedUnit || !nextUnit) return;
         const select = () => {
+          if (nextUnit.structureReview) heldVoice.current = null;
           if (sessionVoice?.isStreaming) {
             handwriting.finishGesture();
             if (nextUnit.structureReview) {
-              heldVoice.current = null;
               void sessionVoice.stopStreaming("commit", "release");
             } else {
               void sessionVoice.switchUnit({ subjectId: session.subjectId, sessionId: session.id, runId, unitId }, freshUnits.current.has(unitId));
@@ -2103,8 +2119,8 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
         let switched = false;
         flushSync(() => {
           const select = () => {
+            heldVoice.current = null;
             if (sessionVoice?.isStreaming) {
-              heldVoice.current = null;
               void sessionVoice.stopStreaming("commit", "release");
             }
             switched = true; setSelection({ runId, unitId });
