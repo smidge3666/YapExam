@@ -9,7 +9,7 @@
 
 import { describe, expect, it } from "vitest";
 import { APP_STRINGS, type AppStrings } from "../i18n.js";
-import { overlayBoxLabel, overlayDriftTooltip, presentStatus } from "./session-status.js";
+import { advanceSidebarProgress, isLiveAnalysis, presentLiveAnalysis, overlayBoxLabel, overlayDriftTooltip, presentStatus, type SidebarProgress } from "./session-status.js";
 
 const EN = APP_STRINGS.en;
 const MS = APP_STRINGS.ms;
@@ -135,5 +135,34 @@ describe("overlay box names", () => {
     const one = overlayBoxLabel({ unitId: "1(a)", marks: 2, strings: EN });
     const two = overlayBoxLabel({ unitId: "1(b)", marks: 2, strings: EN });
     expect(one).not.toBe(two);
+  });
+});
+
+
+describe("background sidebar progress", () => {
+  const extracting: SidebarProgress = { runId: "A", seq: 1, status: "running", structureState: "extracting", pagesDone: 4, pagesTotal: 12, pagesFailed: 0 };
+  it.each(BOTH)("shows live counters and structuring before authoritative row refresh (%s)", (_, strings) => {
+    const first = advanceSidebarProgress(undefined, extracting)!;
+    expect(first.revision).toBe(0);
+    expect(presentLiveAnalysis(first.progress, strings)).toMatchObject({ tone: "busy", label: expect.stringContaining(strings["analysis.progress"](4, 12)) });
+    const structuring = advanceSidebarProgress(first, { ...extracting, seq: 2, status: "complete", structureState: "structuring", pagesDone: 12 })!;
+    expect(isLiveAnalysis(structuring.progress)).toBe(true);
+    expect(presentLiveAnalysis(structuring.progress, strings)).toMatchObject({ tone: "busy", label: strings["analysis.status.structuring"] });
+    expect(structuring.revision).toBe(0);
+    expect(advanceSidebarProgress(structuring, extracting)).toBeUndefined();
+    for (const terminal of [
+      { status: "complete", structureState: "ready" },
+      { status: "complete_with_failures", structureState: "review" },
+      { status: "stopped", structureState: "interrupted" },
+      { status: "complete", structureState: "review" },
+    ] as const) {
+      const settled = advanceSidebarProgress(structuring, { ...structuring.progress, ...terminal, seq: 3 })!;
+      expect(isLiveAnalysis(settled.progress)).toBe(false);
+      expect(settled.revision).toBe(1);
+      expect(advanceSidebarProgress(settled, settled.progress)).toBeUndefined();
+      expect(advanceSidebarProgress(settled, { ...settled.progress, seq: 4 })?.revision).toBe(1);
+      expect(advanceSidebarProgress(settled, { ...extracting, runId: "B" })?.revision).toBe(1);
+      expect(advanceSidebarProgress(settled, { ...extracting, seq: 5 })?.progress.status).toBe("running");
+    }
   });
 });

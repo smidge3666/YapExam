@@ -434,6 +434,7 @@ describe("Gate 5 — recovered idle state is resumable without changing durable 
     const endpoint = await startCountingEndpoint();
     const f = await openSession(1);
     try {
+      f.service.beginAgentLogVisit(SUBJECT, SESSION, 1)();
       let requested = 0;
       f.service.setPageRequester(() => { requested++; return 1; });
       const ipc = installHandlers(f.service, f.paths, endpoint, undefined, async () => { throw Error("Renew in the normal app"); });
@@ -451,6 +452,7 @@ describe("Gate 5 — recovered idle state is resumable without changing durable 
     const endpoint = await startCountingEndpoint();
     const f = await openSession(1);
     try {
+      f.service.beginAgentLogVisit(SUBJECT, SESSION, 1)();
       const requested: string[] = [];
       blankRaster(f, requested);
       const ipc = installHandlers(f.service, f.paths, endpoint, undefined, undefined, async () => { throw new StructureCallFault("prompt"); });
@@ -611,6 +613,74 @@ describe("Gate 4 — the channels it adds are REGISTERED, not just declared", ()
 });
 
 describe("Gate 4 — nothing calls a model before an explicit Start", () => {
+  it.each(["finish", "reenter", "stop"] as const)("detached pending Retry can %s without losing the active Harness", async action => {
+    const endpoint = await startCountingEndpoint();
+    const f = await openSession();
+    const ids = { subjectId: SUBJECT, sessionId: SESSION, runId: RUN };
+    let enter!: () => void, release!: () => void;
+    const entered = new Promise<void>(resolve => { enter = resolve; });
+    const finish = new Promise<void>(resolve => { release = resolve; });
+    let retry: Promise<unknown> | undefined;
+    try {
+      await seedPartialRun(f);
+      const ipc = installHandlers(f.service, f.paths, endpoint, async () => { enter(); await finish; return null; });
+      f.service.beginAgentLogVisit(SUBJECT, SESSION, 1)();
+      const requested: string[] = [];
+      blankRaster(f, requested);
+      retry = ipc.invoke("analysis:retryFailed", ids);
+      void retry.catch(() => {});
+      await entered;
+      expect(await ipc.invoke("analysis:closeHarness", { ...ids, keepActiveAnalysis: true })).toEqual({ closed: false, analysisActive: true });
+      expect(f.service.isForeground(SUBJECT, SESSION)).toBe(false);
+      expect(f.service.isOpen(SUBJECT, SESSION)).toBe(true);
+      if (action === "reenter") f.service.beginAgentLogVisit(SUBJECT, SESSION, 1)();
+      if (action === "stop") await ipc.invoke("analysis:stop", ids);
+      release();
+      expect(await retry).toEqual({ runId: RUN, status: action === "stop" ? "stopped" : "complete" });
+      // Join the lifecycle queue behind the settlement cleanup.
+      await f.service.withLifecycle(SUBJECT, SESSION, async () => {});
+      expect(f.service.isOpen(SUBJECT, SESSION)).toBe(action === "reenter");
+      expect(requested.sort()).toEqual(action === "stop" ? [] : ["q:02", "s:01"]);
+      expect(endpoint.calls).toHaveLength(0);
+      expect(await ipc.invoke("analysis:state", { ...ids, background: true })).toMatchObject({ runId: RUN, status: action === "stop" ? "stopped" : "complete" });
+      expect(f.service.isOpen(SUBJECT, SESSION)).toBe(action === "reenter");
+    } finally { release(); await retry?.catch(() => {}); await f.service.close(SUBJECT, SESSION); await endpoint.close(); }
+  });
+
+  it("keeps a detached Start running while a second paper opens, then releases its idle Harness", async () => {
+    const endpoint = await startCountingEndpoint();
+    const f = await openSession();
+    const ids = { subjectId: SUBJECT, sessionId: SESSION };
+    const second = { subjectId: SUBJECT, sessionId: "e".repeat(32) };
+    let release!: () => void;
+    const finish = new Promise<void>(resolve => { release = resolve; });
+    try {
+      await seedPartialRun(f, true);
+      const ipc = installHandlers(f.service, f.paths, endpoint);
+      f.service.beginAgentLogVisit(SUBJECT, SESSION, 1)();
+      const requested: string[] = [];
+      f.service.setPageRequester(req => {
+        requested.push(req.pageKey);
+        void finish.then(() => f.service.submitBitmap({ ...req, senderId: 1, kind: "blank", pixelWidth: 1200, pixelHeight: 1600 })).catch(() => {});
+        return 1;
+      });
+      await ipc.invoke("analysis:start", { ...ids, questionPageRange: null, schemePageRange: null, questionPageCount: 3, schemePageCount: 3 });
+      const runner = f.service.runnerForTest(SUBJECT, SESSION)!;
+      expect(await ipc.invoke("analysis:closeHarness", { ...ids, keepActiveAnalysis: true })).toEqual({ closed: false, analysisActive: true });
+      expect(runner.isStopping).toBe(false);
+      await mkdir(join(f.paths.subjectsDir, SUBJECT, "sessions", second.sessionId), { recursive: true });
+      await f.service.open({ ...second, deps: deps(), resolveTarget: deps().resolveTarget, resolveApiKey: async () => null });
+      f.service.beginAgentLogVisit(SUBJECT, second.sessionId, 1)();
+      expect(f.service.openCount).toBe(2);
+      release();
+      await runner.waitForIdle();
+      await vi.waitFor(() => expect(f.service.isOpen(SUBJECT, SESSION)).toBe(false));
+      expect(f.service.isOpen(SUBJECT, second.sessionId)).toBe(true);
+      expect(requested.sort()).toEqual(["q:03", "s:02", "s:03"]);
+      expect(endpoint.calls).toHaveLength(0);
+    } finally { release(); await f.service.closeAll(); await endpoint.close(); }
+  });
+
   it("checks departure without stopping a claimed run or opening a closed session", async () => {
     const { service, paths } = await openSession();
     const ipc = installHandlers(service, paths, { baseUrl: "http://127.0.0.1:1" });

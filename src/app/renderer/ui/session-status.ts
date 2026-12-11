@@ -11,6 +11,7 @@
  * started a run would be a second, unconfirmed path to spending money.
  */
 
+import type { IpcRequest } from "@shared/ipc.js";
 import type { DriftFlag } from "@shared/pairing.js";
 import type { AppStrings } from "../i18n.js";
 import { APP_STRINGS, currentAppLanguage } from "../i18n.js";
@@ -79,6 +80,34 @@ export function presentStatus(input: {
       // rather than guessed into one of the known states.
       return { tone: "red", label: s["analysis.status.notStarted"], tooltip: s["analysis.status.notAnalyzed"] };
   }
+}
+
+/** Keep the last sequence even after settlement, so duplicate terminal pushes do not refresh a row. */
+export type SidebarProgress = Pick<IpcRequest<"analysis:progress">,
+  "runId" | "seq" | "status" | "structureState" | "pagesDone" | "pagesTotal" | "pagesFailed">;
+
+export function isLiveAnalysis(progress: SidebarProgress): boolean {
+  return progress.status === "running" || progress.status === "stopping" ||
+    progress.structureState === "extracting" || progress.structureState === "structuring";
+}
+
+export interface SidebarAnalysisRow {
+  readonly progress: SidebarProgress;
+  readonly revision: number;
+}
+
+/** Main publishes only the current run; a new run establishes a fresh sequence baseline. */
+export function advanceSidebarProgress(previous: SidebarAnalysisRow | undefined, progress: SidebarProgress): SidebarAnalysisRow | undefined {
+  const sameRun = previous?.progress.runId === progress.runId;
+  if (sameRun && progress.seq <= previous.progress.seq) return undefined;
+  const settled = !isLiveAnalysis(progress) && (!sameRun || isLiveAnalysis(previous.progress));
+  return { progress, revision: (previous?.revision ?? 0) + Number(settled) };
+}
+
+export function presentLiveAnalysis(progress: SidebarProgress, strings: AppStrings): StatusPresentation {
+  const label = progress.structureState === "structuring" ? strings["analysis.status.structuring"]
+    : `${strings["analysis.status.inProgress"]} — ${strings["analysis.progress"](progress.pagesDone, progress.pagesTotal)}`;
+  return { tone: "busy", label, tooltip: label };
 }
 
 /**

@@ -97,6 +97,18 @@ export class AnalysisBridge {
     return this.#queue;
   }
 
+  /** Release settled background readers after queued work, without blocking future requests. */
+  releaseSession(subjectId: string, sessionId: string): Promise<void> {
+    const prefix = `${subjectId}/${sessionId}/`;
+    this.#queue = this.#queue.then(async () => {
+      // Close through the slot registry so a failed release still prevents PDF removal.
+      await Promise.allSettled([...this.#rasterisers]
+        .filter(([key]) => key.startsWith(prefix))
+        .map(([, reader]) => reader.close()));
+    });
+    return this.#queue;
+  }
+
   /** Latch departure before main closes; queued/late IPC must not open a new reader. */
   blockSession(subjectId: string, sessionId: string): void {
     const key = `${subjectId}/${sessionId}`;

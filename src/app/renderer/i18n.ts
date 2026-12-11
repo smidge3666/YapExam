@@ -120,6 +120,7 @@ export interface AppStrings {
   /** Accessible label + tooltip; never colour alone. */
   readonly "analysis.status.notAnalyzed": string;
   readonly "analysis.status.inProgress": string;
+  readonly "analysis.status.structuring": string;
   readonly "analysis.status.complete": string;
   readonly "analysis.status.needsReview": string;
   readonly "analysis.status.stale": string;
@@ -274,6 +275,7 @@ const EN: AppStrings = {
 
   "analysis.status.notAnalyzed": "Not analysed",
   "analysis.status.inProgress": "Analysis in progress",
+  "analysis.status.structuring": "Structuring paper",
   "analysis.status.complete": "Analysis complete",
   "analysis.status.needsReview": "Needs review",
   "analysis.status.stale": "Analysis out of date",
@@ -426,6 +428,7 @@ const MS: AppStrings = {
 
   "analysis.status.notAnalyzed": "Belum dianalisis",
   "analysis.status.inProgress": "Analisis sedang berjalan",
+  "analysis.status.structuring": "Menyusun kertas",
   "analysis.status.complete": "Analisis selesai",
   "analysis.status.needsReview": "Perlu semakan",
   "analysis.status.stale": "Analisis sudah lapuk",
