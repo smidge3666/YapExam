@@ -1,10 +1,21 @@
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { describe, expect, it, vi } from "vitest";
 import { E } from "@shared/errors.js";
 import type { DraftInkStroke } from "@shared/voice.js";
+import type { Observation, PaperSlot } from "@shared/analysis.js";
 import { emptyUnit } from "@shared/gradable-unit.js";
-import { PageAnalysisDoc } from "../analysis/analysis-docs.js";
-import { pageDocKey } from "../analysis/run-manifest.js";
+import { answerSheetFragment, unitAnswerSpaceRegions, unitManualStimulusRegions, unitQuestionRegions } from "@shared/ink-regions.js";
+import { sha256File } from "../fs.js";
+import { AnalysisManifestDoc, PageAnalysisDoc, type PageDoc } from "../analysis/analysis-docs.js";
+import { bindPageObservation } from "../analysis/page-validation.js";
+import { buildStructureSnapshot } from "../analysis/paper-structure-snapshot.js";
+import { verifyStructure } from "../analysis/paper-structure-validation.js";
+import { assembleStructure } from "../analysis/paper-structure-assembler.js";
+import { reconcileStructure } from "../analysis/structure-projection.js";
+import type { StructureOutput } from "../analysis/paper-structure-types.js";
+import { pageDocKey, pageKeyFor } from "../analysis/run-manifest.js";
 import { FINAL, IDS, RAW, recordTake, voiceFixture } from "../test-support/voice-fixture.js";
 import { createVoiceIpc } from "./voice-ipc.js";
 import { draftStructureRevision, validateDraftInk, validateDraftOwnership } from "./draft-ink.js";
@@ -13,10 +24,32 @@ const B = { ...IDS, unitId: "2(a)" };
 const ink: DraftInkStroke[] = [
   { fragment: { unitId: IDS.unitId, pageNumber: 1, box: [0.1, 0.1, 0.3, 0.2], width: 600, height: 800 },
     points: [{ x: 0.2, y: 0.2, pressure: 0.5 }], color: "#123456", nib: 0.005, smoothing: 30 },
-  { fragment: { unitId: IDS.unitId, pageNumber: 0, box: [0, 0, 1, 1], width: 1200, height: 1600, sourceId: "answer-sheet", trimTrailing: true },
+  { fragment: answerSheetFragment(IDS.unitId),
     points: [{ x: 0.2, y: 0.3 }, { x: 0.3, y: 0.4 }], color: "#111111" },
 ];
 const png = () => Uint8Array.from(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC", "base64")).buffer;
+
+function v4Page(runId: string, slot: PaperSlot, labels: string[], extra: Observation[] = []): PageDoc {
+  const pageKey = pageKeyFor(slot, 1);
+  const fragments: Observation[] = [
+    ...labels.map((label, i): Observation => ({
+      printedLabel: label,
+      markdown: `${slot === "question" ? "Question" : "Rubric"} ${label}`,
+      box: [0.12, 0.13 + i * 0.2, 0.7, 0.1],
+      kind: "text",
+      marks: { text: `[${i + 1}]`, amounts: [i + 1] },
+      requiresVisualGrading: false,
+      figureRefs: [],
+    })),
+    ...extra,
+  ];
+  return {
+    ...PageAnalysisDoc.definition.initial(pageKey),
+    pageKey, slot, pageNumber: 1, runId, attempts: 1,
+    status: "committed", committedAt: 100, producer: "vision", pageKind: slot, extractionVersion: 4, error: null,
+    observation: bindPageObservation({ version: 4, fragments, figures: [] }, { runId, slot, pageNumber: 1, attempt: 1 }),
+  };
+}
 
 describe("durable answer drafts", () => {
   it("admits exact v4 question, linked stimulus, detached and virtual source identities", () => {
@@ -88,6 +121,159 @@ describe("durable answer drafts", () => {
       } finally { await reopened.closeAll(); }
       expect(f.sockets).toHaveLength(0);
       expect(f.formatter).not.toHaveBeenCalled();
+    } finally { await f.service.closeAll(); }
+  });
+
+  it("saves and restores drafts through v4 projectCommittedUnits including detached answer spaces", async () => {
+    const f = await voiceFixture();
+    const { dir, harness } = await f.seed();
+    await writeFile(join(dir, "scheme.pdf"), "%PDF-1.4 synthetic scheme");
+    const schemeSha256 = await sha256File(join(dir, "scheme.pdf"));
+    const promptHash = "a".repeat(64);
+    const qPage = v4Page(IDS.runId, "question", ["A", "B"], [{
+      printedLabel: null, markdown: "Answer space", box: [0.12, 0.6, 0.7, 0.3],
+      kind: "answer_space", marks: null, requiresVisualGrading: false, figureRefs: [],
+    }]);
+    const sPage = v4Page(IDS.runId, "scheme", ["A", "B"]);
+    let unitId = "";
+    await harness.commit(async tx => {
+      const m = await tx.doc(AnalysisManifestDoc);
+      m.extractionVersion = 4;
+      m.schemeSha256 = schemeSha256;
+      m.pageKeys = [qPage.pageKey, sPage.pageKey];
+      const snapshot = buildStructureSnapshot({ manifest: m, pages: [qPage, sPage], pageCounts: { question: 1, scheme: 1 }, promptHash });
+      const proposal: StructureOutput = {
+        version: 5,
+        inputDigest: snapshot.input.inputDigest,
+        units: [
+          { label: "A", question: ["Q1.1"], scheme: ["S1.1"], marks: 1 },
+          { label: "B", question: ["Q1.2"], scheme: ["S1.2"], marks: 2, answerSpace: ["Q1.3"] },
+        ],
+      };
+      const verified = verifyStructure(snapshot, JSON.stringify(proposal));
+      expect(verified.errors).toEqual([]);
+      const projection = reconcileStructure(null, assembleStructure(snapshot, verified.verified));
+      m.structure = {
+        state: "ready", code: null, canRetry: false, inputDigest: projection.inputDigest,
+        promptHash, routeHash: "rhash", pageCounts: { question: 1, scheme: 1 }, projection,
+      };
+      for (const p of [qPage, sPage]) {
+        const doc = await tx.doc(PageAnalysisDoc, pageDocKey(IDS.runId, p.pageKey), p.pageKey);
+        Object.assign(doc, p);
+      }
+      unitId = projection.units[1]!.unitId;
+    }, ctx);
+
+    const peer = f.peer(), s = f.service.voice(IDS.subjectId, IDS.sessionId);
+    const addr = { subjectId: IDS.subjectId, sessionId: IDS.sessionId, runId: IDS.runId, unitId };
+    try {
+      const units = await f.service.readUnits(IDS.subjectId, IDS.sessionId);
+      const unitB = units.find(u => u.unitId === unitId)!;
+      const qRegion = unitQuestionRegions(unitB, true)[0]!;
+      const spaceRegion = unitAnswerSpaceRegions(unitB, true)[0]!;
+      const v4Ink: DraftInkStroke[] = [
+        { fragment: { unitId, pageNumber: qRegion.pageNumber, box: qRegion.box, width: 600, height: 800, sourceId: qRegion.sourceId },
+          points: [{ x: qRegion.box[0] + 0.05, y: qRegion.box[1] + 0.02 }], color: "#111111" },
+        { fragment: { unitId, pageNumber: spaceRegion.pageNumber, box: spaceRegion.box, width: 600, height: 800, sourceId: spaceRegion.sourceId, trimTrailing: spaceRegion.trimTrailing },
+          points: [{ x: spaceRegion.box[0] + 0.05, y: spaceRegion.box[1] + 0.05 }], color: "#cc2222" },
+        { fragment: answerSheetFragment(unitId), points: [{ x: 0.2, y: 0.2 }, { x: 0.3, y: 0.3 }], color: "#123456" },
+      ];
+      const initial = await s.draftGet(peer, addr);
+      const saved = await s.draftSave(peer, { ...addr, expectedRevision: 0, structureRevision: initial.structureRevision, text: "v4 draft", ink: v4Ink });
+      expect(saved).toMatchObject({ revision: 1, text: "v4 draft", ink: v4Ink });
+      // Same-run structure update (changed question text) invalidates ink while preserving recoverable text.
+      await harness.commit(async tx => {
+        const m = await tx.doc(AnalysisManifestDoc);
+        const u = m.structure!.projection!.units.find(item => item.unitId === unitId)!;
+        u.questionText = "Updated Question B text";
+      }, ctx);
+      const updated = await s.draftGet(peer, addr);
+      expect(updated.structureRevision).not.toBe(initial.structureRevision);
+      expect(updated).toMatchObject({ revision: 1, text: "v4 draft", ink: [] });
+      await expect(s.draftSave(peer, { ...addr, expectedRevision: 1, structureRevision: initial.structureRevision, text: "stale", ink: v4Ink }))
+        .rejects.toMatchObject({ code: E.ANSWER_STALE });
+      const resaved = await s.draftSave(peer, { ...addr, expectedRevision: 1, structureRevision: updated.structureRevision, text: "v4 draft edited", ink: [] });
+      expect(resaved).toMatchObject({ revision: 2, text: "v4 draft edited", ink: [] });
+    } finally { await f.service.closeAll(); }
+  });
+
+  it("saves and restores drafts on an older run with an active manual question repair", async () => {
+    const f = await voiceFixture();
+    const { harness } = await f.seed();
+    await harness.commit(async tx => {
+      const m = await tx.doc(AnalysisManifestDoc);
+      m.questionRepairs = {
+        [IDS.unitId]: {
+          runId: IDS.runId,
+          questionSha256: m.questionSha256!,
+          schemeSha256: m.schemeSha256,
+          revision: "mq-1",
+          correction: {
+            revision: "mq-1",
+            unitId: IDS.unitId,
+            originalUnitId: IDS.unitId,
+            content: { printedUnitId: IDS.unitId, questionText: "Repaired question", questionMarks: 2 },
+            regions: [{ pageNumber: 1, box: [0.2, 0.2, 0.5, 0.2] }],
+            stimulusRegions: [{ pageNumber: 1, box: [0.1, 0.05, 0.8, 0.1] }],
+            answerSpaceRegions: [{ pageNumber: 1, box: [0.2, 0.5, 0.6, 0.3] }],
+            requiresVisualGrading: false,
+            contextComplete: true,
+          },
+        },
+      };
+    }, ctx);
+    const peer = f.peer(), s = f.service.voice(IDS.subjectId, IDS.sessionId);
+    try {
+      const units = await f.service.readUnits(IDS.subjectId, IDS.sessionId);
+      const unit = units.find(u => u.unitId === IDS.unitId)!;
+      const qRegion = unitQuestionRegions(unit, false)[0]!;
+      const stimRegion = unitManualStimulusRegions(unit, false)[0]!;
+      const spaceRegion = unitAnswerSpaceRegions(unit, false)[0]!;
+      const manualInk: DraftInkStroke[] = [
+        { fragment: { unitId: IDS.unitId, pageNumber: qRegion.pageNumber, box: qRegion.box, width: 600, height: 800 },
+          points: [{ x: 0.3, y: 0.3 }] },
+        { fragment: { unitId: IDS.unitId, pageNumber: stimRegion.pageNumber, box: stimRegion.box, width: 600, height: 800 },
+          points: [{ x: 0.2, y: 0.1 }] },
+        { fragment: { unitId: IDS.unitId, pageNumber: spaceRegion.pageNumber, box: spaceRegion.box, width: 600, height: 800, sourceId: spaceRegion.sourceId, trimTrailing: spaceRegion.trimTrailing },
+          points: [{ x: 0.4, y: 0.6 }] },
+      ];
+      const initial = await s.draftGet(peer, IDS);
+      // Pre-repair box from the original page analysis must be rejected.
+      await expect(s.draftSave(peer, { ...IDS, expectedRevision: 0, structureRevision: initial.structureRevision, text: "", ink: [ink[0]!] }))
+        .rejects.toMatchObject({ code: E.ANSWER_STALE });
+      const saved = await s.draftSave(peer, { ...IDS, expectedRevision: 0, structureRevision: initial.structureRevision, text: "manual repair draft", ink: manualInk });
+      expect(saved).toMatchObject({ revision: 1, text: "manual repair draft", ink: manualInk });
+      await f.service.close(IDS.subjectId, IDS.sessionId);
+      const reopened = f.build();
+      try {
+        await reopened.ensureOpenForRead(IDS.subjectId, IDS.sessionId);
+        const after = reopened.voice(IDS.subjectId, IDS.sessionId), p = f.peer();
+        expect(await after.draftGet(p, IDS)).toEqual(saved);
+      } finally { await reopened.closeAll(); }
+    } finally { await f.service.closeAll(); }
+  });
+
+  it("keeps spoken draft leases usable across analysis starts/retries while clearing cached review state", async () => {
+    const f = await voiceFixture({ tag: "en" });
+    await f.seed();
+    const peer = f.peer(), s = f.service.voice(IDS.subjectId, IDS.sessionId);
+    try {
+      const empty = await s.draftGet(peer, IDS);
+      const spoken = await recordTake(f.service, peer);
+      const saved = await s.draftSave(peer, { ...IDS, expectedRevision: 0, structureRevision: empty.structureRevision, text: FINAL, ink: [], voiceDraftId: spoken.draftId });
+      const reviewed = await s.review(peer, { ...spoken, text: FINAL });
+      // Simulate analysis start or structure retry calling discardIdleDraft() with no address.
+      s.discardIdleDraft();
+      // Subsequent draft save with the cached spoken draftId must still succeed.
+      const resaved = await s.draftSave(peer, { ...IDS, expectedRevision: saved.revision, structureRevision: saved.structureRevision, text: `${FINAL} edited`, ink: [], voiceDraftId: saved.voice!.draftId });
+      expect(resaved).toMatchObject({ revision: 2, text: `${FINAL} edited`, voice: { draftId: spoken.draftId } });
+      // Cached review was invalidated, so sending with the old reviewId requires fresh review.
+      await expect(s.send(peer, { ...IDS, draftId: reviewed.draftId, reviewId: reviewed.reviewId, expectedRevision: 0, submissionId: "old-review", finalText: FINAL, formatId: null, proceedWrong: true }))
+        .rejects.toMatchObject({ code: E.ANSWER_REVIEW });
+      // Explicit unit removal still discards that unit's lease.
+      s.discardIdleDraft(IDS);
+      await expect(s.draftSave(peer, { ...IDS, expectedRevision: resaved.revision, structureRevision: resaved.structureRevision, text: "after remove", ink: [], voiceDraftId: saved.voice!.draftId }))
+        .rejects.toMatchObject({ code: E.ANSWER_STALE });
     } finally { await f.service.closeAll(); }
   });
 
@@ -163,6 +349,39 @@ describe("durable answer drafts", () => {
     } finally { await f.service.closeAll(); }
   });
 
+  it("handles incremental heavy-ink saves across checkpoints and reopens cleanly", async () => {
+    const f = await voiceFixture();
+    await f.seed();
+    const peer = f.peer(), s = f.service.voice(IDS.subjectId, IDS.sessionId);
+    try {
+      const empty = await s.draftGet(peer, IDS);
+      const strokes: DraftInkStroke[] = [];
+      let rev = 0;
+      // 40 incremental saves cross the 32-delta checkpoint threshold.
+      for (let i = 0; i < 40; i++) {
+        strokes.push({
+          fragment: answerSheetFragment(IDS.unitId),
+          points: Array.from({ length: 50 }, (_, j) => ({ x: 0.05 + (j * 0.015), y: 0.02 + (i * 0.02), pressure: 0.5 })),
+          color: "#111111", nib: 0.004, smoothing: 50,
+        });
+        const saved = await s.draftSave(peer, { ...IDS, expectedRevision: rev, structureRevision: empty.structureRevision, text: "", ink: strokes });
+        rev = saved.revision;
+      }
+      // Typing after heavy ink should succeed cleanly without mutating ink.
+      const withText = await s.draftSave(peer, { ...IDS, expectedRevision: rev, structureRevision: empty.structureRevision, text: "note beside heavy ink", ink: strokes });
+      expect(withText.revision).toBe(41);
+      await f.service.close(IDS.subjectId, IDS.sessionId);
+      const reopened = f.build();
+      try {
+        await reopened.ensureOpenForRead(IDS.subjectId, IDS.sessionId);
+        const restored = await reopened.voice(IDS.subjectId, IDS.sessionId).draftGet(f.peer(), IDS);
+        expect(restored.revision).toBe(41);
+        expect(restored.text).toBe("note beside heavy ink");
+        expect(restored.ink).toEqual(strokes);
+      } finally { await reopened.closeAll(); }
+    } finally { await f.service.closeAll(); }
+  });
+
   it("rejects malformed and foreign ink, revision conflicts and old geometry after repair", async () => {
     const f = await voiceFixture();
     const { harness } = await f.seed();
@@ -202,22 +421,22 @@ describe("durable answer drafts", () => {
 
   it("drains pending local writes during departure without blocking unrelated review admission", async () => {
     const f = await voiceFixture();
-    await f.seed();
+    const { harness } = await f.seed();
     const peer = f.peer(), s = f.service.voice(IDS.subjectId, IDS.sessionId);
     let entered!: () => void, release!: () => void;
-    const inRead = new Promise<void>(resolve => { entered = resolve; });
+    const inCommit = new Promise<void>(resolve => { entered = resolve; });
     const gate = new Promise<void>(resolve => { release = resolve; });
     const empty = await s.draftGet(peer, IDS);
-    const readUnits = f.service.readUnits.bind(f.service);
-    const spy = vi.spyOn(f.service, "readUnits").mockImplementationOnce(async (...args) => {
+    const commit = harness.commit.bind(harness);
+    const spy = vi.spyOn(harness, "commit").mockImplementationOnce(async (...args) => {
       entered();
       await gate;
-      return readUnits(...args);
+      return commit(...args);
     });
     try {
       const saving = s.draftSave(peer, { ...IDS, expectedRevision: 0, structureRevision: empty.structureRevision, text: FINAL, ink: [] });
       const outcome = expect(saving).rejects.toMatchObject({ code: E.ANSWER_STALE });
-      await inRead;
+      await inCommit;
       expect(s.busy).toBe(false);
       expect(await s.review(peer, { ...IDS, draftId: null, text: "independent" })).toMatchObject({ assessment: { basis: "typed_only" } });
       let drained = false;

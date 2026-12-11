@@ -46,8 +46,9 @@ export function bindPaperHandwriting(host: HTMLElement, pages: readonly PageGeom
     const byPage = new Map<number, InkStroke[]>();
     const current = selection();
     for (const stroke of store.strokes()) {
-      if (stroke.fragment.unitId !== current.selectedUnitId || !current.boxes.get(stroke.fragment.pageNumber)?.some(box =>
-        admitsStoredInk(box, stroke.fragment))) continue;
+      const admitted = current.boxes.get(stroke.fragment.pageNumber)?.find(box =>
+        admitsStoredInk(box, stroke.fragment));
+      if (!admitted || (admitted.stimulusUnitIds && stroke.fragment.unitId !== current.selectedUnitId)) continue;
       const page = stroke.fragment.pageNumber;
       const list = byPage.get(page) ?? []; list.push(stroke); byPage.set(page, list);
     }

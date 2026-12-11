@@ -1,23 +1,15 @@
 import { useMemo, useSyncExternalStore } from "react";
 import type { Box } from "@shared/analysis.js";
+import { answerSheetFragment, isAnswerSheetFragment } from "@shared/ink-regions.js";
 import { DEFAULT_PEN_PREFERENCES, resolvePenPreferences, type PenPreferences } from "./pen-preferences.js";
 
 import { compileStroke, paintCompiledStroke, strokeBounds, strokeCenterline } from "./ink-geometry.js";
 export { pressureWidth } from "./ink-geometry.js";
+export { answerSheetFragment, isAnswerSheetFragment };
 
 export type InkPoint = { x: number; y: number; pressure?: number };
 export type InkFragment = { unitId: string; pageNumber: number; box: Box; width: number; height: number; sourceId?: string; trimTrailing?: boolean };
 export type InkStroke = { fragment: InkFragment; points: readonly InkPoint[]; nib?: number; color?: string; smoothing?: number };
-export function answerSheetFragment(unitId: string): InkFragment {
-  return {unitId, pageNumber:0, sourceId:"answer-sheet", box:[0,0,1,1], width:1200, height:1600, trimTrailing:true};
-}
-
-export function isAnswerSheetFragment(fragment: InkFragment): boolean {
-  const expected = answerSheetFragment(fragment.unitId);
-  return fragment.pageNumber === 0 && fragment.sourceId === expected.sourceId &&
-    fragment.width === expected.width && fragment.height === expected.height &&
-    fragment.box.every((v, i) => v === expected.box[i]);
-}
 
 type Gesture = { move(point: InkPoint): void; finish(): void; active(): boolean };
 type InkCanvas = Pick<HTMLCanvasElement, "width" | "height" | "getContext" | "toBlob">;

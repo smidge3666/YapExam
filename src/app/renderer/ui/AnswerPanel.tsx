@@ -5,7 +5,7 @@ import type { AppNotification } from "@shared/types.js";
 import type { GradableUnit } from "@shared/gradable-unit.js";
 import type { AnswerAddress, AnswerRun, DraftAddress, ReviewedAnswer, SendAnswer } from "@shared/voice.js";
 import type { GradeRow, GradingState } from "@shared/analysis.js";
-import { currentAppLanguage, GRADING_STRINGS, VOICE_STRINGS, type AppLanguage } from "../i18n.js";
+import { currentAppLanguage, DRAFT_STRINGS, GRADING_STRINGS, HANDWRITING_STRINGS, VOICE_STRINGS, type AppLanguage } from "../i18n.js";
 import { sameAnswer, VoiceCapture, WAVEFORM_BARS, type CaptureView } from "../voice/capture.js";
 import { labelHoldShortcut, matchesHoldShortcut, releasesHold, type HeldKey } from "../voice/shortcut.js";
 import { AnswerPreferencesContext } from "./AnswerPreferences.js";
@@ -13,10 +13,9 @@ import { MarkingSchemeDebug } from "./MarkingSchemeDebug.js";
 import { allocationLine, reviewCode, savedScore, structuredGradingNeedsReview } from "./mark-display.js";
 import type { HandwritingController } from "./handwriting.js";
 import type { AnswerDrafts } from "./answer-drafts.js";
-import { HANDWRITING_STRINGS } from "../i18n.js";
 import "./answer-composer.css";
 
-export type PanelHandle = { requestDiscard(after: () => void): void; requestNavigate(after: () => void): void; cancelReading(): void; savingInk(): boolean };
+export type PanelHandle = { requestDiscard(after: () => void): void; requestNavigate(after: () => void): void; cancelReading(): void; savingInk(): boolean; hasDraftText(): boolean };
 type Action = "re-record" | "retry";
 type Retry = { operation: "answer:normalize" | "answer:send"; id: string; run(): void };
 export type AnswerActions = {
@@ -375,6 +374,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     else void drafts.load(address).then(apply);
   }, [drafts, address, handwriting]);
   const [operation, setOperation] = useState<"review" | "normalize" | "send" | null>(null);
+  const [switchBlocked, setSwitchBlocked] = useState(false);
   const [retry, setRetry] = useState<Retry | undefined>();
   const [discard, setDiscard] = useState<{ after: () => void } | null>(null);
   const live = useRef(false);
@@ -401,8 +401,17 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   const review = useCallback(async (d: Draft, force = false): Promise<ReviewedDraft | null> => {
     if (d.address && d.review?.text === d.text && !force) return { ...d, address: d.address, review: d.review };
     const requestedPolicy = lastPolicyKey.current;
-    const result = await api["answer:review"]({ ...address, draftId: d.address?.draftId ?? null, text: d.text });
-    if (!live.current || !result.ok) return null;
+    let draftId = d.address?.draftId ?? null;
+    let result = await api["answer:review"]({ ...address, draftId, text: d.text });
+    if (!live.current) return null;
+    if (!result.ok && result.error.code === E.ANSWER_STALE && d.spoken && drafts) {
+      const refreshed = await drafts.reload(address);
+      if (!live.current || !refreshed?.voice) return null;
+      draftId = refreshed.voice.draftId;
+      result = await api["answer:review"]({ ...address, draftId, text: d.text });
+      if (!live.current) return null;
+    }
+    if (!result.ok) return null;
     const next = result.value;
     const old = d.review?.value.assessment;
     const changed = !!old && (old.policyDigest !== next.policyDigest || old.language !== next.assessment.language);
@@ -414,7 +423,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     }
     setDraft(updated);
     return updated;
-  }, [address, api, setDraft]);
+  }, [address, api, drafts, setDraft]);
 
   useLayoutEffect(() => {
     live.current = true;
@@ -434,6 +443,28 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   }, [address, api, review, clearHeldInput, setDraft]);
   useEffect(load, [load]);
   useLayoutEffect(hydrateDraft, [hydrateDraft]);
+  useEffect(() => {
+    if (!drafts) return;
+    return drafts.subscribeSync((unitId, value, kind) => {
+      if (!live.current || unitId !== address.unitId) return;
+      if (kind === "voice_refreshed") {
+        const current = draftRef.current;
+        if (!current) return;
+        const updated: Draft = {
+          ...current,
+          address: value.voice ? { ...address, draftId: value.voice.draftId } : null,
+          spoken: !!value.voice,
+          review: undefined,
+          formatId: null,
+        };
+        draftRef.current = updated;
+        setDraftState(updated);
+      }
+    });
+  }, [drafts, address]);
+  useEffect(() => {
+    if (!operation && inkPhase !== "saving") setSwitchBlocked(false);
+  }, [operation, inkPhase]);
   useLayoutEffect(() => { onSavedChange?.(address, saved); }, [address, saved, onSavedChange]);
   useLayoutEffect(() => () => onSavedChange?.(address, null), [address, onSavedChange]);
   const revealMic = useCallback(() => { holdButton.current?.focus(); }, []);
@@ -462,7 +493,12 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   }, [hasText, capture.phase, discard, cancelReading]);
   const requestNavigate = useCallback((after: () => void) => {
     if (!drafts) { requestDiscard(after); return; }
-    if (lock.current || discard || inkAttempt.current?.phase === "saving") return;
+    if (discard) return;
+    if (lock.current || inkAttempt.current?.phase === "saving") {
+      setSwitchBlocked(true);
+      return;
+    }
+    setSwitchBlocked(false);
     cancelReading();
     handwriting?.finishGesture();
     const leave = () => {
@@ -473,7 +509,11 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     if (capture.phase === "idle") leave();
     else setDiscard({ after: leave });
   }, [drafts, address, handwriting, capture.phase, discard, cancelReading, requestDiscard]);
-  useImperativeHandle(ref, () => ({ requestDiscard, requestNavigate, cancelReading, savingInk: () => inkAttempt.current?.phase === "saving" }));
+  useImperativeHandle(ref, () => ({
+    requestDiscard, requestNavigate, cancelReading,
+    savingInk: () => inkAttempt.current?.phase === "saving",
+    hasDraftText: () => !!draftRef.current?.text.trim(),
+  }));
   const startHold = useCallback((input: HeldKey | null) => {
     if (!loaded || !draftLoaded || lock.current || inkAttempt.current || discard || capturePhase.current !== "idle" || hold.current !== null) return false;
     if (hasText) {
@@ -740,7 +780,8 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
         <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg>
       </button>
       </div>
-      {draftReadFailed && <p className="field-note" role="alert">{currentAppLanguage() === "ms" ? "Draf tidak dapat dimuatkan." : "Could not load the answer draft."} <button type="button" className="secondary-button" onClick={hydrateDraft}>{currentAppLanguage() === "ms" ? "Cuba lagi" : "Retry"}</button></p>}
+      {draftReadFailed && <p className="field-note" role="alert">{DRAFT_STRINGS[currentAppLanguage()].loadFailed} <button type="button" className="secondary-button" onClick={hydrateDraft}>{DRAFT_STRINGS[currentAppLanguage()].retry}</button></p>}
+      {switchBlocked && <p className="field-note" role="status">{DRAFT_STRINGS[currentAppLanguage()].busySwitch}</p>}
       {handwriting?.hasInk(address.unitId) && !inkPhase && <div className="answer-actions handwriting-actions">
         <button type="button" className="primary-button" disabled={busy || !loaded || !draftLoaded || gradeBlocked || !grading.enabled || grading.running} onClick={() => void readInk(true)}>{h.grade}</button>
         <button type="button" className="secondary-button" disabled={busy || !loaded || !draftLoaded} onClick={() => void readInk(false)}>{h.saveOnly}</button>

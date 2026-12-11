@@ -21,7 +21,7 @@ import type { Formatter } from "./formatter-caller.js";
 import { SPEECH_POLICY_VERSION, speechEvidence } from "./language-policy.js";
 import { VOICE_CONFIG as C, CancelledStart, VoiceFault, asVoiceFault } from "./voice-config.js";
 import { hasAnswerContent, validateInk } from "./handwriting.js";
-import { draftStructureRevision, validateDraftInk, validateDraftOwnership } from "./draft-ink.js";
+import { draftStructureRevision, sameDraftStroke, validateDraftInk, validateDraftOwnership } from "./draft-ink.js";
 
 export type VoicePeer = {
   identity: object;
@@ -138,8 +138,17 @@ export class AnswerService {
       this.#drafts.delete(answerKey(addr));
       this.#restored.delete(answerKey(addr));
     } else {
-      this.#drafts.clear();
-      this.#restored.clear();
+      // Keep persisted/spoken draft leases alive across analysis starts/retries so saved
+      // spoken drafts don't immediately go stale, while clearing cached review/format state.
+      for (const map of [this.#drafts, this.#restored]) {
+        for (const [key, d] of map) {
+          if (d.basis === "spoken_final") {
+            d.review = undefined;
+            d.normalized = undefined;
+            d.formatRequest = undefined;
+          } else map.delete(key);
+        }
+      }
     }
     if (!addr || (this.#last && same(this.#last.addr, addr))) this.#last = undefined;
   }
@@ -177,10 +186,10 @@ export class AnswerService {
   }
   /** Recheck v4 admission against the same transaction that writes the answer
    * or admits provider work. A repair/structure change cannot race a prior read. */
-  async #writableInTx(tx: Tx, manifest: ManifestDoc, addr: V.AnswerAddress, expected: GradableUnit, draft = false) {
+  async #writableInTx(tx: Tx, manifest: ManifestDoc, addr: V.AnswerAddress, expected?: GradableUnit, draft = false) {
     if (manifest.runId !== addr.runId || manifest.removedUnitIds?.includes(addr.unitId)) throw stale();
     const v4 = manifest.extractionVersion === 4;
-    if (!v4 && !draft) return expected;
+    if (!v4 && !draft) return expected!;
     if (v4 && (!isFinalAnalysis(manifest) || (manifest.structure?.state !== "ready" && manifest.structure?.state !== "review"))) throw stale();
     const pages = [];
     for (const key of manifest.pageKeys) {
@@ -197,7 +206,7 @@ export class AnswerService {
     const { units } = await projectCommittedUnits(manifest, pages, this.harness, ctx, tx);
     const current = units.find(u => u.unitId === addr.unitId);
     if (!current || current.structureReview || !current.structureRevision ||
-        current.structureRevision !== expected.structureRevision) throw stale();
+        (expected && current.structureRevision !== expected.structureRevision)) throw stale();
     return current;
   }
   #track<T>(peer: VoicePeer, pending: Set<Promise<unknown>>, fn: () => Promise<T>): Promise<T> {
@@ -263,11 +272,12 @@ export class AnswerService {
       if (addr.subjectId !== this.deps.ids.subjectId || addr.sessionId !== this.deps.ids.sessionId) throw stale();
       const manifest = await this.harness.snapshot(AnalysisManifestDoc, ctx);
       if (!manifest || manifest.runId !== addr.runId) throw stale();
+      const hasStructure = manifest.extractionVersion === 4 || !!manifest.structure;
       const units = await this.deps.units(addr.runId);
       const summaries: V.AnswerDraftSummary[] = [];
       for (const unit of units) {
         if (unit.structureReview || manifest.removedUnitIds?.includes(unit.unitId)) continue;
-        const structureRevision = draftStructureRevision(unit, manifest.questionSha256);
+        const structureRevision = draftStructureRevision(unit, manifest.questionSha256, hasStructure);
         const cell = await this.harness.snapshot(AnswerDraftDoc, answerKey({ ...addr, unitId: unit.unitId }), ctx);
         const hasInk = !!cell && cell.structureRevision === structureRevision && cell.ink.length > 0;
         const hasDraft = !!cell && (cell.text.length > 0 || hasInk || !!cell.voice);
@@ -282,18 +292,18 @@ export class AnswerService {
       const unit = await this.#unit(addr);
       const manifest = await this.harness.snapshot(AnalysisManifestDoc, ctx);
       if (!manifest || manifest.runId !== addr.runId || manifest.removedUnitIds?.includes(addr.unitId)) throw stale();
+      const hasStructure = manifest.extractionVersion === 4 || !!manifest.structure;
       const cell = await this.harness.snapshot(AnswerDraftDoc, answerKey(addr), ctx);
       check();
-      return this.#draftValue(peer, addr, draftStructureRevision(unit, manifest.questionSha256), cell);
+      return this.#draftValue(peer, addr, draftStructureRevision(unit, manifest.questionSha256, hasStructure), cell);
     });
   }
   draftSave(peer: VoicePeer, req: V.AnswerDraftSave): Promise<V.AnswerDraft> {
     return this.#draftOperation(peer, req, async check => {
+      if (req.subjectId !== this.deps.ids.subjectId || req.sessionId !== this.deps.ids.sessionId) throw stale();
       if (typeof req.text !== "string" || req.text.length > C.maxText || !Number.isSafeInteger(req.expectedRevision) ||
           req.expectedRevision < 0 || req.expectedRevision >= Number.MAX_SAFE_INTEGER) throw stale();
       validateDraftInk(req.ink);
-      const unit = await this.#unit(req);
-      validateDraftOwnership(req.ink, unit);
       let voice: SpokenDraft | undefined;
       if (req.voiceDraftId !== undefined) {
         const d = this.#draftFor(peer, { ...req, draftId: req.voiceDraftId });
@@ -302,27 +312,38 @@ export class AnswerService {
       }
       const result = await this.harness.commit(async tx => {
         const manifest = await tx.doc(AnalysisManifestDoc);
-        const current = await this.#writableInTx(tx, manifest, req, unit, true);
-        const structureRevision = draftStructureRevision(current, manifest.questionSha256);
+        const current = await this.#writableInTx(tx, manifest, req, undefined, true);
+        const hasStructure = manifest.extractionVersion === 4 || !!manifest.structure;
+        const structureRevision = draftStructureRevision(current, manifest.questionSha256, hasStructure);
         if (structureRevision !== req.structureRevision) throw stale();
-        validateDraftOwnership(req.ink, current);
+        validateDraftOwnership(req.ink, current, hasStructure);
         const cell = await tx.doc(AnswerDraftDoc, answerKey(req), { runId: req.runId, unitId: req.unitId });
         if (cell.revision !== req.expectedRevision) throw new VoiceFault(E.ANSWER_CONFLICT);
         check();
         if (req.voiceDraftId !== undefined) this.#draftFor(peer, { ...req, draftId: req.voiceDraftId });
         const previousVoice = cell.voice?.evidenceId;
         cell.revision++;
-        cell.structureRevision = structureRevision;
-        cell.text = req.text;
-        cell.ink = structuredClone(req.ink.map(s => ({ ...s, points: [...s.points] })));
-        if (voice) cell.voice = structuredClone(voice);
-        else delete cell.voice;
+        if (cell.structureRevision !== structureRevision) cell.structureRevision = structureRevision;
+        if (cell.text !== req.text) cell.text = req.text;
+        const samePrefix = cell.ink.length <= req.ink.length &&
+          cell.ink.every((stroke, i) => sameDraftStroke(stroke, req.ink[i]!));
+        if (samePrefix) {
+          for (let i = cell.ink.length; i < req.ink.length; i++) {
+            const s = req.ink[i]!;
+            cell.ink.push(structuredClone({ ...s, points: [...s.points] }));
+          }
+        } else {
+          cell.ink = structuredClone(req.ink.map(s => ({ ...s, points: [...s.points] })));
+        }
+        if (voice) {
+          if (cell.voice?.evidenceId !== voice.evidenceId || cell.voice?.raw !== voice.raw) cell.voice = structuredClone(voice);
+        } else if (cell.voice) delete cell.voice;
         // Durable transaction documents are proxies; build the receipt from the
         // already validated input rather than cloning a live transaction object.
         const saved: AnswerDraftCell = { runId: req.runId, unitId: req.unitId,
           revision: cell.revision, structureRevision, text: req.text,
-          ink: structuredClone(req.ink.map(s => ({ ...s, points: [...s.points] }))),
-          ...(voice ? { voice: structuredClone(voice) } : {}) };
+          ink: req.ink.map(s => ({ ...s, points: [...s.points] })),
+          ...(voice ? { voice } : {}) };
         return { cell: saved, previousVoice };
       }, ctx);
       if (result.previousVoice && result.previousVoice !== voice?.evidenceId) this.#forgetVoice(req, result.previousVoice);

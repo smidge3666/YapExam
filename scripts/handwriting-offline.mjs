@@ -220,6 +220,7 @@ try {
       await poll("!document.querySelector('.question-paper-page')", "closed paper with drafts");
       await openPaper("Offline handwriting");
       await poll("document.querySelectorAll('.pdf-overlay-box').length >= 2", "reopened question regions");
+      await poll("!!document.querySelector('.pdf-handwriting-ink')", "reopened paper vector ink visible before selecting question");
       await select(1);
       await poll("document.querySelector('.answer-editor textarea')?.value === 'unsent typed draft'", "typed draft restored from disk");
       assert.deepEqual((await value("answer:draftGet", address)).ink, unsentInk);

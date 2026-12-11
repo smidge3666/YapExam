@@ -37,7 +37,7 @@ import { GeneralSettings } from "./GeneralSettings.js";
 import { DebugSettings } from "./DebugSettings.js";
 import { animationDuration, useAnimationSpeed } from "./animation-speed.js";
 import type { RoleRoutingTable } from "@shared/types.js";
-import { APP_STRINGS, DEBUG_STRINGS, VOICE_STRINGS, SCHEMA_EDITOR_STRINGS, AGENT_EDITOR_STRINGS, CHATGPT_PLAN_STRINGS, PI_CATALOG_STRINGS, PI_NATIVE_STRINGS, currentAppLanguage } from "../i18n.js";
+import { APP_STRINGS, DEBUG_STRINGS, DRAFT_STRINGS, VOICE_STRINGS, SCHEMA_EDITOR_STRINGS, AGENT_EDITOR_STRINGS, CHATGPT_PLAN_STRINGS, PI_CATALOG_STRINGS, PI_NATIVE_STRINGS, currentAppLanguage } from "../i18n.js";
 import { presentStatus } from "./session-status.js";
 import { overlayHiddenReason } from "../pdf/overlay-evidence.js";
 import type { ViewerOverlayInput } from "./PdfViewer.js";
@@ -1569,20 +1569,43 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
   useLayoutEffect(() => handwriting.subscribeDraft(unitId => {
     if (runId) drafts.setInk({ subjectId: session.subjectId, sessionId: session.id, runId, unitId }, handwriting.draftStrokes(unitId));
   }), [drafts, handwriting, session.subjectId, session.id, runId]);
+  useLayoutEffect(() => drafts.subscribeSync((unitId, value, kind) => {
+    if (kind === "hydrated" && value.ink.length > 0 && handwriting.revision(unitId) === 0) {
+      handwriting.restoreDraft(unitId, value.ink, 0);
+    } else if (kind === "structure_changed") {
+      handwriting.restoreDraft(unitId, value.ink, handwriting.revision(unitId));
+    }
+  }), [drafts, handwriting]);
   useEffect(() => {
     if (!runId || !session.questionPdf || structureBlocked) return;
     let active = true;
     void drafts.preload({ subjectId: session.subjectId, sessionId: session.id, runId }, () => active);
     return () => { active = false; };
-  }, [drafts, session.subjectId, session.id, session.questionPdf?.sha256, runId, structureBlocked]);
+  }, [drafts, session.subjectId, session.id, session.questionPdf?.sha256, runId, structureBlocked, analysis.units, structure]);
+  const [draftDeparture, setDraftDeparture] = useState<{ after: () => void } | null>(null);
+  const [draftInvalidate, setDraftInvalidate] = useState<{ after: () => void } | null>(null);
   const flushingDeparture = useRef(false);
   const guardInk = (after: () => void) => {
-    if (answerPanel.current?.savingInk() || flushingDeparture.current) return;
+    if (answerPanel.current?.savingInk() || flushingDeparture.current || draftDeparture || draftInvalidate) return;
     answerPanel.current?.cancelReading();
     handwriting.finishGesture();
     flushingDeparture.current = true;
-    void drafts.flushAll().then(ok => { if (ok) after(); }).finally(() => { flushingDeparture.current = false; });
+    void drafts.flushAll().then(ok => {
+      if (ok) after();
+      else setDraftDeparture({ after });
+    }).finally(() => { flushingDeparture.current = false; });
   };
+  const guardInvalidate = (after: () => void) => {
+    if (answerPanel.current?.savingInk() || flushingDeparture.current || draftDeparture || draftInvalidate) return;
+    answerPanel.current?.cancelReading();
+    handwriting.finishGesture();
+    if (handwriting.hasAnyInk() || drafts.hasAnyDraft || answerPanel.current?.hasDraftText()) {
+      setDraftInvalidate({ after });
+    } else {
+      guardInk(after);
+    }
+  };
+  const draftT = DRAFT_STRINGS[currentAppLanguage()];
   useLayoutEffect(() => {
     paperDeparture.current = guardInk;
     return () => { paperDeparture.current = null; };
@@ -1828,7 +1851,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
     {/* The reason a hidden overlay is hidden, stated once, above the paper. */}
     {hidden === "stale" ? <div className="banner" role="status">{t["overlay.hiddenStale"]}</div> : null}
     {actionError ? <div className="banner error" role="alert">{actionError}</div> : null}
-    {drafts.hasSaveError && <div className="banner error" role="alert">{currentAppLanguage() === "ms" ? "Draf jawapan belum disimpan. Cuba lagi sebelum meninggalkan sesi." : "Answer drafts could not be saved. Your edits are still here; retry before leaving the session."} <button type="button" className="secondary-button" onClick={() => void drafts.flushAll()}>{currentAppLanguage() === "ms" ? "Cuba lagi" : "Retry"}</button></div>}
+    {drafts.hasSaveError && <div className="banner error" role="alert">{draftT.saveFailed} <button type="button" className="secondary-button" onClick={() => void drafts.flushAll()}>{draftT.retry}</button></div>}
     {practiceError && <div className="banner error" role="alert">{practiceError} {practiceReady && answerAddress && !practiceBusy && !contextReview && <button type="button" className="secondary-button" onClick={() => setContextReview({ address: answerAddress, regions: [] })}>{practiceT.context}</button>}</div>}
     {contextReview && <div className="practice-context">
       <strong>{practiceT.context}</strong><p>{practiceT.contextBody}</p>
@@ -1901,9 +1924,9 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
               onConfigureModel={onConfigureModel}
               hasProvider={true}
               removingSlot={removingSlot}
-              onRemoveSlot={async slot => guardInk(() => void mutateSlot(slot))}
-              onSetSlot={async (slot, selectionId) => guardInk(() => void mutateSlot(slot, selectionId))}
-              beforeInvalidate={guardInk}
+              onRemoveSlot={async slot => guardInvalidate(() => void mutateSlot(slot))}
+              onSetSlot={async (slot, selectionId) => guardInvalidate(() => void mutateSlot(slot, selectionId))}
+              beforeInvalidate={guardInvalidate}
               onSelectReviewUnit={unitId => {
                 if (!overlay || structureBlocked) return;
                 overlay.onSelect?.(unitId);
@@ -1935,6 +1958,23 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
         />
       </div>
     </div>
+    {draftDeparture && <div className="modal-backdrop"><div className="modal small-modal draft-departure-dialog" role="alertdialog" aria-modal="true" aria-labelledby="draft-departure-title" aria-describedby="draft-departure-message" onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); setDraftDeparture(null); } }}>
+      <div className="modal-header"><h2 id="draft-departure-title">{draftT.leaveTitle}</h2></div>
+      <p id="draft-departure-message">{draftT.leaveMessage}</p>
+      <div className="modal-actions">
+        <button type="button" className="secondary-button" autoFocus onClick={() => setDraftDeparture(null)}>{draftT.cancel}</button>
+        <button type="button" className="secondary-button" onClick={() => { const after = draftDeparture.after; setDraftDeparture(null); guardInk(after); }}>{draftT.retry}</button>
+        <button type="button" className="danger-link" onClick={() => { const after = draftDeparture.after; setDraftDeparture(null); after(); }}>{draftT.leaveAnyway}</button>
+      </div>
+    </div></div>}
+    {draftInvalidate && <div className="modal-backdrop"><div className="modal small-modal draft-invalidate-dialog" role="alertdialog" aria-modal="true" aria-labelledby="draft-invalidate-title" aria-describedby="draft-invalidate-message" onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); setDraftInvalidate(null); } }}>
+      <div className="modal-header"><h2 id="draft-invalidate-title">{draftT.invalidateTitle}</h2></div>
+      <p id="draft-invalidate-message">{draftT.invalidateMessage}</p>
+      <div className="modal-actions">
+        <button type="button" className="secondary-button" autoFocus onClick={() => setDraftInvalidate(null)}>{draftT.cancel}</button>
+        <button type="button" className="danger-link" onClick={() => { const after = draftInvalidate.after; setDraftInvalidate(null); after(); }}>{draftT.invalidateConfirm}</button>
+      </div>
+    </div></div>}
     {practiceMenu && <div className="modal-backdrop"><div className="modal small-modal" role="dialog" aria-modal="true" aria-label={practiceT.saved} onKeyDown={event => { if (event.key === "Escape") setPracticeMenu(null); }}>
       <div className="modal-header"><h2>{practiceT.saved}</h2></div>
       <button type="button" className="secondary-button" onClick={() => {

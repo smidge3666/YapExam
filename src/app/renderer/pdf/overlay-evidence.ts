@@ -2,6 +2,7 @@ import type { AppStrings } from "../i18n.js";
 import type { Box, GradeRow, ReviewRegion, StructureSummary } from "@shared/analysis.js";
 import type { DriftFlag } from "@shared/pairing.js";
 import type { GradableUnit } from "@shared/gradable-unit.js";
+import { isValidUnitBox, isVersion4Unit, sameUnitBox, unitAnswerSpaceRegions, unitAutoStimulusRegions, unitManualStimulusRegions, unitQuestionRegions } from "@shared/ink-regions.js";
 import { reviewCode, savedMaximum, savedScore } from "../ui/mark-display.js";
 
 /** Bind both activation paths to the same unit selection. */
@@ -103,11 +104,6 @@ export function reviewRegionRepairable(structure: StructureSummary | undefined, 
   return units.some(unit => !unit.structureReview);
 }
 
-function validBox(box: Box): boolean {
-  const [x, y, w, h] = box;
-  return box.every(Number.isFinite) && x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= 1 && y + h <= 1;
-}
-
 function overlaps(a: Box, b: Box): boolean {
   return Math.min(a[0] + a[2], b[0] + b[2]) > Math.max(a[0], b[0]) &&
     Math.min(a[1] + a[3], b[1] + b[3]) > Math.max(a[1], b[1]);
@@ -146,62 +142,32 @@ export function boxesByPage(
     // The unit's own runId is stored evidence and must match the run being displayed. A unit
     // derived from a superseded run would otherwise draw a previous document's geometry.
     if (unit.runId !== options.runId || unit.structureReview) continue;
-    const v4 = !!options.structure || unit.rubric?.contractVersion === 4 || !!unit.structureRevision;
-    if (v4 && !unit.manualQuestion && (!unit.fragments.length || unit.fragments.some(fragment => !fragment.fragmentId || !validBox(fragment.box)))) continue;
-    for (const [i, region] of (unit.manualQuestion?.stimulusRegions ?? []).entries()) {
-      const {pageNumber, box} = region;
-      const [x,y,w,h] = box;
-      if (!Number.isSafeInteger(pageNumber) || pageNumber < 1 || !box.every(Number.isFinite) || x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > 1 || y + h > 1) continue;
-      const list = index.get(pageNumber) ?? [];
-      const id = JSON.stringify([unit.runId,unit.unitId,"manual-stimulus",unit.manualQuestion!.revision,i]);
-      list.push({id, ...(v4 ? {sourceId:id} : {}),box,unitId:"",stimulusUnitIds:[unit.unitId],questionMarks:null,schemeMaxMarks:null,sectionTag:"",drift:[],mark:null});
-      index.set(pageNumber,list);
+    const v4 = isVersion4Unit(unit, !!options.structure);
+    if (v4 && !unit.manualQuestion && (!unit.fragments.length || unit.fragments.some(fragment => !fragment.fragmentId || !isValidUnitBox(fragment.box)))) continue;
+    for (const region of unitManualStimulusRegions(unit, v4)) {
+      const list = index.get(region.pageNumber) ?? [];
+      list.push({ id: region.id, ...(region.sourceId ? { sourceId: region.sourceId } : {}), box: region.box, unitId: "", stimulusUnitIds: [unit.unitId], questionMarks: null, schemeMaxMarks: null, sectionTag: "", drift: [], mark: null });
+      index.set(region.pageNumber, list);
     }
-    for (const stimulus of !unit.manualQuestion?.stimulusRegions.length ? unit.stimulusSources ?? [] : []) {
-      if (!stimulus.box || !/^q:\d+$/.test(stimulus.pageKey)) continue;
-      const pageNumber = Number(stimulus.pageKey.slice(2));
-      const [x, y, w, h] = stimulus.box;
-      if (!Number.isSafeInteger(pageNumber) || pageNumber < 1 || !stimulus.box.every(Number.isFinite) ||
-          x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > 1 || y + h > 1) continue;
-      if (v4 && !stimulus.fragmentId) continue;
-      const id = v4 ? stimulus.fragmentId! : JSON.stringify([unit.runId, "stimulus", pageNumber, stimulus.partIndex]);
-      const previous = stimuli.get(id);
+    for (const stimulus of unitAutoStimulusRegions(unit, v4)) {
+      const previous = stimuli.get(stimulus.id);
       if (previous) {
-        previous.conflict ||= !previous.box.every((value, i) => value === stimulus.box![i]);
+        previous.conflict ||= !sameUnitBox(previous.box, stimulus.box);
         previous.linked.add(unit.unitId);
-      } else stimuli.set(id, { pageNumber, box: stimulus.box, linked: new Set([unit.unitId]), conflict: false, ...(v4 ? {sourceId:id} : {}) });
+      } else stimuli.set(stimulus.id, { pageNumber: stimulus.pageNumber, box: stimulus.box, linked: new Set([unit.unitId]), conflict: false, ...(stimulus.sourceId ? { sourceId: stimulus.sourceId } : {}) });
     }
-    const spaces = unit.manualQuestion?.answerSpaceRegions !== undefined
-      ? unit.manualQuestion.answerSpaceRegions.map(({pageNumber, box}, i) => ({
-          pageKey: `q:${pageNumber}`, box, fragmentId: JSON.stringify([unit.runId, unit.unitId, "manual-answer-space", unit.manualQuestion!.revision, i]), requiresVisualGrading: unit.answerSpaces?.find(space => Number(space.pageKey.slice(2)) === pageNumber && space.box.every((value,j) => value === box[j]))?.requiresVisualGrading ?? unit.manualQuestion!.requiresVisualGrading,
-        }))
-      : unit.answerSpaces ?? [];
-    for (const [i, space] of spaces.entries()) {
-      if (!/^q:\d+$/.test(space.pageKey) || !validBox(space.box) || (v4 && !space.fragmentId)) continue;
-      const pageNumber = Number(space.pageKey.slice(2));
-      if (!Number.isSafeInteger(pageNumber) || pageNumber < 1) continue;
-      const id = space.fragmentId ?? JSON.stringify([unit.runId, unit.unitId, "answer-space", pageNumber, i, space.box]);
-      const list = index.get(pageNumber) ?? [];
-      list.push({id, sourceId:id, box:space.box, unitId:unit.unitId, isAnswerSpace:true, requiresVisualGrading:space.requiresVisualGrading,
-        questionMarks:null, schemeMaxMarks:null, sectionTag:"", drift:[], mark:null});
-      index.set(pageNumber,list);
+    for (const space of unitAnswerSpaceRegions(unit, v4)) {
+      const list = index.get(space.pageNumber) ?? [];
+      list.push({ id: space.id, sourceId: space.sourceId, box: space.box, unitId: unit.unitId, isAnswerSpace: true, requiresVisualGrading: space.requiresVisualGrading,
+        questionMarks: null, schemeMaxMarks: null, sectionTag: "", drift: [], mark: null });
+      index.set(space.pageNumber, list);
     }
-    const occurrences = new Map<string, number>();
-    const fragments = unit.manualQuestion ? unit.manualQuestion.regions.map(({pageNumber,box}) => ({pageKey:`q:${String(pageNumber).padStart(2,"0")}`,box,partIndex:undefined,fragmentId:undefined})) : unit.fragments;
-    for (const fragment of fragments) {
-      if (!/^q:\d+$/.test(fragment.pageKey)) continue;
-      const pageNumber = Number(fragment.pageKey.slice(2));
-      if (!Number.isSafeInteger(pageNumber) || pageNumber < 1) continue;
-      const list = index.get(pageNumber) ?? [];
-      if (v4 && !validBox(fragment.box)) continue;
-      const key = JSON.stringify([unit.runId, unit.unitId, pageNumber, fragment.box, fragment.partIndex ?? null, ...(unit.manualQuestion ? [unit.manualQuestion.revision] : [])]);
-      const occurrence = occurrences.get(key) ?? 0;
-      occurrences.set(key, occurrence + 1);
-      const id = v4 && !unit.manualQuestion ? fragment.fragmentId! : `${key}:${occurrence}`;
+    for (const region of unitQuestionRegions(unit, v4)) {
+      const list = index.get(region.pageNumber) ?? [];
       list.push({
-        id,
-        ...(v4 ? {sourceId:id} : {}),
-        box: fragment.box,
+        id: region.id,
+        ...(region.sourceId ? { sourceId: region.sourceId } : {}),
+        box: region.box,
         unitId: unit.unitId,
         questionMarks: unit.questionMarks,
         schemeMaxMarks: unit.marks?.schemeMaximum ?? null,
@@ -210,7 +176,7 @@ export function boxesByPage(
         mark: (unit.marks && unit.marks.status !== "resolved" || unit.rubric?.completeness === "incomplete") && grades ? { kind: "review", label: grades.labels.review } : marks.get(unit.unitId) ?? null,
         ...(unit.marks ? { marks: unit.marks } : {}),
       });
-      index.set(pageNumber, list);
+      index.set(region.pageNumber, list);
     }
   }
 
@@ -225,7 +191,7 @@ export function boxesByPage(
   }
 
   for (const region of options.structure?.reviewRegions ?? []) {
-    if (region.slot !== "question" || !/^q:\d+$/.test(region.pageKey) || !region.fragmentId || !validBox(region.box)) continue;
+    if (region.slot !== "question" || !/^q:\d+$/.test(region.pageKey) || !region.fragmentId || !isValidUnitBox(region.box)) continue;
     const pageNumber = Number(region.pageKey.slice(2));
     if (!Number.isSafeInteger(pageNumber) || pageNumber < 1) continue;
     const list = index.get(pageNumber) ?? [];

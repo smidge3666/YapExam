@@ -16,7 +16,8 @@ export type AnswerDraftCell = AnswerSeed & {
 };
 export const AnswerDraftDoc = defineDocFamily<AnswerDraftCell, AnswerSeed>({
   kind: "spm.voice.answer-draft", version: 1, scope: "session", family: true,
-  initial: seed => ({ ...seed, revision: 0, structureRevision: "", text: "", ink: [] }), checkpointWhen: () => true,
+  initial: seed => ({ ...seed, revision: 0, structureRevision: "", text: "", ink: [] }),
+  checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 32,
 });
 export type ActiveOp = AnswerSeed & {
   id: string; kind: "capture" | "format"; ownerEpoch: string;
