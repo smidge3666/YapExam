@@ -26,7 +26,7 @@ No provider is necessary to create subjects, import or read PDFs. AI operations 
 
 ## Practice
 
-Saved questions are snapshots, not screenshots of the UI or links that require an existing session. They retain question text, rubric, marks, source context, required clean crops and schema identity. Duplicate captures do not silently replace a card. Explicit update is revision-checked. Archived cards can outlive the subject; a missing applicable route or incompatible schema blocks provider work rather than inventing a configuration.
+Saved questions are snapshots, not screenshots of the UI or links that require an existing session. They retain question text, rubric, marks, source context, required clean visual evidence (matched full pages for structured grading, legacy crops otherwise) and schema identity. Duplicate captures do not silently replace a card. Explicit update is revision-checked. Archived cards can outlive the subject; a missing applicable route or incompatible schema blocks provider work rather than inventing a configuration.
 
 Practice has independent drafts, attempts and assessments. Local review/reveal makes no model request; a Practice grade never overwrites the exam-session answer or grade. See [architecture](architecture.md) and [grading](grading.md).
 

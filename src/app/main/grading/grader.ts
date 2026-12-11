@@ -200,18 +200,22 @@ export function createGrader(deps: RoleChatDeps) {
     // bytes (including JSON escaping), not characters or estimated tokens.
     const context = input.paperSchemeContext;
     if (context) {
-      const empty = JSON.stringify({ ...core, paperSchemeContext: "" });
-      let low = 1, high = Math.min(context.length, bodyBudget - Buffer.byteLength(empty));
-      while (low <= high) {
-        const mid = Math.floor((low + high) / 2);
-        // Keep a Unicode pair together at the truncation boundary.
-        const end = /[\uD800-\uDBFF]/.test(context[mid - 1]!) && /[\uDC00-\uDFFF]/.test(context[mid] ?? "") ? mid - 1 : mid;
-        const prefix = context.slice(0, end);
-        const candidate = JSON.stringify({ ...core, paperSchemeContext: prefix });
-        if (Buffer.byteLength(candidate) <= bodyBudget) {
-          if (prefix) body = candidate;
-          low = mid + 1;
-        } else high = mid - 1;
+      const full = JSON.stringify({ ...core, paperSchemeContext: context });
+      if (Buffer.byteLength(full) <= bodyBudget) body = full;
+      else {
+        const empty = JSON.stringify({ ...core, paperSchemeContext: "" });
+        let low = 1, high = Math.min(context.length, bodyBudget - Buffer.byteLength(empty));
+        while (low <= high) {
+          const mid = Math.floor((low + high) / 2);
+          // Keep a Unicode pair together at the truncation boundary.
+          const end = /[\uD800-\uDBFF]/.test(context[mid - 1]!) && /[\uDC00-\uDFFF]/.test(context[mid] ?? "") ? mid - 1 : mid;
+          const prefix = context.slice(0, end);
+          const candidate = JSON.stringify({ ...core, paperSchemeContext: prefix });
+          if (Buffer.byteLength(candidate) <= bodyBudget) {
+            if (prefix) body = candidate;
+            low = mid + 1;
+          } else high = mid - 1;
+        }
       }
     }
     const request = body + suffix;
@@ -232,7 +236,7 @@ export function createGrader(deps: RoleChatDeps) {
       const content: string | (TextContent | ImageContent)[] = visual ? [{ type: "text", text: request },
         ...(prepared.handwriting ? [{ type: "text" as const, text: "Submitted student answer (composited paper and ink):" },
           { type: "image" as const, mimeType: "image/png", data: prepared.handwriting.toString("base64") }] : []),
-        ...images.flatMap((image, i): (TextContent | ImageContent)[] => [{ type: "text", text: `Clean ${diagramRefs[i]!.evidenceKind} source, ${diagramRefs[i]!.pageKey}, region ${i + 1}:` }, image])] : request;
+        ...images.flatMap((image, i): (TextContent | ImageContent)[] => [{ type: "text", text: `Clean ${diagramRefs[i]!.evidenceKind} source, ${diagramRefs[i]!.pageKey}, ${diagramRefs[i]!.figureId === `source-page-${diagramRefs[i]!.pageKey}` ? "page" : "region"} ${i + 1}:` }, image])] : request;
       const call = visual ? visualCall : textCall;
       let raw: string;
       let route: GradingRoute = { providerId: null, model: null, thinking: null };

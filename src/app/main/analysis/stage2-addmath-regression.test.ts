@@ -38,7 +38,10 @@ describe("Stage 2 v5 Addmath-pattern regression", () => {
     const failed = { ...page("scheme", 3, [observation(null, "Failed", [.1,.1,.8,.1])]), status: "failed" as const };
     const stale = { ...page("scheme", 4, [observation(null, "Old run", [.1,.1,.8,.1])]), runId: "old" };
     const question = page("question", 1, [observation(null, "Question only", [.1,.1,.8,.1])]);
-    expect(paperSchemeContext(runId, [last, failed, stale, question, legacy, first])).toBe(
+    const blank = page("scheme", 1, []);
+    const legacyBlank = {...page("scheme", 6, []),extractionVersion:undefined,observation:undefined,transcript:"  \n"};
+    expect(paperSchemeContext(runId, [blank,legacyBlank])).toBe("");
+    expect(paperSchemeContext(runId, [last, failed, stale, question, legacy, first, blank, legacyBlank])).toBe(
       "## s:02\nShared instructions\nAccept equivalent values.\n\n## s:05\nLegacy Markdown\n\n## s:10\nGeneral footnote",
     );
   });

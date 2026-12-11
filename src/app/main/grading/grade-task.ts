@@ -440,7 +440,10 @@ export function linksForVisual(unit: GradableUnit, pages: readonly PageAnalysis[
 export function paperSchemeContext(runId: string, pages: readonly PageDoc[]): string {
   return pages.filter(p => p.runId === runId && p.slot === "scheme" && p.status === "committed")
     .sort((a,b) => a.pageNumber - b.pageNumber)
-    .map(p => `## ${p.pageKey}\n${p.observation?.fragments.map(f => f.markdown).join("\n") ?? p.transcript}`)
+    .flatMap(p => {
+      const text = p.observation?.fragments.map(f => f.markdown).join("\n") ?? p.transcript;
+      return text?.trim() ? [`## ${p.pageKey}\n${text}`] : [];
+    })
     .join("\n\n");
 }
 

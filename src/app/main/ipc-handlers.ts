@@ -13,7 +13,7 @@ import { SettingsStore } from "./settings-store.js";
 import { deleteSchema, listSchemas, readSchema, writeSchema } from "./schema-service.js";
 import { SCHEMA_ID, loadSchema } from "./analysis/schema-parser.js";
 import { listAgentPrompts, readAgentPrompt, writeAgentPrompt, restoreAgentPrompt } from "./analysis/role-prompt.js";
-import { createGrader, GradeFault } from "./grading/grader.js";
+import { createGrader, GradeFault, visualGradeRequired } from "./grading/grader.js";
 import { assertId } from "./paths.js";
 import { createFormatterCaller } from "./voice/formatter-caller.js";
 import { preparePaperStructureCaller } from "./analysis/paper-structure-caller.js";
@@ -755,7 +755,7 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
         formatId: null, language: { status: "unassessed", basis: "typed_only", policyDigest: voicePolicy.digest,
           language: card.schemaLanguage, totalWords: request.answer.trim().split(/\s+/u).length, taggedWords: 0, foreignWords: 0, proceeded: false },
         answered: true, committedAt: Date.now() };
-      const visual = card.unit.requiresVisualGrading || card.schemaVisionGrading || card.unit.answerSpaces?.some(s => s.requiresVisualGrading);
+      const visual = visualGradeRequired(card.unit, answer, loaded.schema);
       const diagrams = (visual ? card.images.filter(image => image.evidenceKind !== undefined) : []).map(image => {
         if (!image.figureId) throw new GradeFault(E.GRADE_IMAGE);
         return { pageKey: image.pageKey, figureId: image.figureId, bytes: image.bytes, mimeType: image.mimeType, box: image.box, evidenceKind: image.evidenceKind };

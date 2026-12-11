@@ -13,6 +13,10 @@ import { sessionDir } from "../paths.js";
 import { sha256File } from "../fs.js";
 import { AnalyzePageTask, initialPage } from "../analysis/page-task.js";
 import { bindPageObservation } from "../analysis/page-validation.js";
+import { buildStructureSnapshot } from "../analysis/paper-structure-snapshot.js";
+import { verifyStructure } from "../analysis/paper-structure-validation.js";
+import { assembleStructure } from "../analysis/paper-structure-assembler.js";
+import { reconcileStructure } from "../analysis/structure-projection.js";
 import type { PageDoc } from "../analysis/analysis-docs.js";
 import { saveScheme } from "../analysis/manual-scheme.js";
 import { visionPage } from "../test-support/vision-page.js";
@@ -353,6 +357,8 @@ describe("5a single call on a loopback provider", () => {
     expect(body).toMatchObject({printedUnitId:"3(a)",questionText:u.questionText,schemeText:u.rubric!.schemeText,
       studentAnswer:input.answer.finalText,effectiveMaxMarks:1,childAllocations:[]});
     expect(text).toContain("Clean source evidence in attachment order:");
+    expect(JSON.stringify(f.requests[0])).toContain("Clean question source, q:01, page 1:");
+    expect(JSON.stringify(f.requests[0])).toContain("Clean scheme source, s:01, page 2:");
     expect(text).toContain("<exam_schema_context>");
     const changed = await f.invoke({...input,paperSchemeContext:context+"different unseen tail"});
     expect(requestBody(f.requests[1]!).body).toEqual(body);
@@ -666,10 +672,11 @@ async function durableSetup(diagram = false) {
     notify: vi.fn(),
   };
   const cropCalls: {box: unknown; trimQuestion: boolean}[] = [];
-  const make = () => new SessionAnalysisService(f.paths, voiceHost, host, "png-default", async (_bytes, box, trimQuestion) => {
+  const make = () => new SessionAnalysisService(f.paths, voiceHost, host, "png-default", async (bytes, box, trimQuestion) => {
     cropCalls.push({box, trimQuestion});
-    const checksum = createHash("sha256").update(png).digest("hex");
-    return { bytes: png, checksum, visualDigest: checksum };
+    const result = box === undefined && !trimQuestion ? bytes : png;
+    const checksum = createHash("sha256").update(result).digest("hex");
+    return { bytes: new Uint8Array(result), checksum, visualDigest: checksum };
   });
   let service = make();
   const notify = vi.fn();
@@ -1305,6 +1312,47 @@ describe("5b pinned SQLite grading lifecycle", () => {
     expect(JSON.stringify(f.requests[0])).toContain(png.toString("base64"));
     expect(JSON.stringify(f.requests[0])).toContain("Clean scheme source");
     expect(f.requests[0]).toMatchObject({ model:"visual" });
+  });
+  it("passes verified full pages without crop or trim through the raster broker", async () => {
+    const f = await durableSetup();
+    let target = "";
+    await f.harness.commit(async tx => {
+      const manifest = await tx.doc(AnalysisManifestDoc);
+      const pages: PageDoc[] = [];
+      for (const slot of ["question", "scheme"] as const) {
+        const pageKey = slot === "question" ? "q:01" : "s:01";
+        const p = await tx.doc(PageAnalysisDoc, pageDocKey(ids.runId,pageKey),pageKey);
+        Object.assign(p,{extractionVersion:4,attempts:1,committedAt:100,units:[],observation:bindPageObservation({version:4,fragments:[{
+          printedLabel:"1",markdown:slot === "question" ? "Explain." : "P1: light energy [1]",
+          box:[.1,.1,.5,.2],kind:"text",marks:{text:"[1]",amounts:[1]},requiresVisualGrading:slot === "question",figureRefs:[],
+        }],figures:[]},{runId:ids.runId,slot,pageNumber:1,attempt:1})});
+        pages.push(JSON.parse(JSON.stringify(p)));
+      }
+      manifest.extractionVersion = 4;
+      const promptHash = "a".repeat(64);
+      const pageCounts = {question:1,scheme:1};
+      const snapshot = buildStructureSnapshot({manifest,pages,pageCounts,promptHash});
+      const verified = verifyStructure(snapshot,JSON.stringify({version:5,inputDigest:snapshot.input.inputDigest,units:[{label:"1",question:["Q1.1"],scheme:["S1.1"],marks:1}]}));
+      expect(verified.errors).toEqual([]);
+      const projection = reconcileStructure(null,assembleStructure(snapshot,verified.verified));
+      manifest.structure = {state:"ready",code:null,canRetry:false,inputDigest:projection.inputDigest,promptHash,routeHash:"fixture",pageCounts,projection};
+      target = projection.units[0]!.unitId;
+      const seed = {runId:ids.runId,unitId:target};
+      const cell = await tx.doc(AnswerDoc,answerKey(seed),seed);
+      cell.current = {...answer(),...seed};
+    },ctx);
+    let request: IpcRequest<"analysis:requestPage"> | undefined;
+    f.service().setPageRequester(r => { request = r; return 7; });
+    const start = f.grading().start(ids.runId,target);
+    for (const pageKey of ["q:01","s:01"]) {
+      await vi.waitFor(() => expect(request?.pageKey).toBe(pageKey));
+      const input = {...request!,kind:"image" as const,mimeType:"image/png",bytes:rawPage,pixelWidth:1200,pixelHeight:1600,senderId:7,
+        sha256:createHash("sha256").update(rawPage).digest("hex")};
+      expect((await f.service().submitBitmap(input)).accepted).toBe(true);
+    }
+    expect((await start).rows.find(r=>r.unitId===target)?.state).toBe("committed");
+    expect(f.cropCalls).toEqual([{box:undefined,trimQuestion:false},{box:undefined,trimQuestion:false}]);
+    expect(JSON.stringify(f.requests[0])).toContain(rawPage.toString("base64"));
   });
   it("deletion/switch drains bitmap waits without dispatch and rejects late work", async () => {
     const f = await durableSetup(true);

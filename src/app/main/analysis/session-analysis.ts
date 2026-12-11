@@ -703,7 +703,7 @@ export class SessionAnalysisService {
       if (link.evidenceKind) {
         try {
           const fullPage = link.figureId === `source-page-${link.pageKey}` && link.box!.every((n,i) => n === [0,0,1,1][i]);
-          const cropped = await this.cropGradeSource(page.bytes,link.box!,!fullPage && link.evidenceKind === "question",fullPage || link.evidenceKind === "scheme" || link.figureId.startsWith("manual-") || link.figureId.startsWith("source-answer-space-"));
+          const cropped = await this.cropGradeSource(page.bytes,fullPage ? undefined : link.box!,!fullPage && link.evidenceKind === "question",fullPage || link.evidenceKind === "scheme" || link.figureId.startsWith("manual-") || link.figureId.startsWith("source-answer-space-"));
           if (!cropped.bytes.length || cropped.bytes.length > ANALYSIS_CONFIG.imageBytesCap) throw new GradeFault(E.GRADE_IMAGE);
           result.push({...link,bytes:cropped.bytes,mimeType:"image/png"});
         } catch { throw new GradeFault(E.GRADE_IMAGE); }
