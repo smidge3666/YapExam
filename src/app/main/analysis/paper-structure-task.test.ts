@@ -13,22 +13,21 @@ import { createPaperStructureTask, PaperStructureDoc, paperStructureKey } from "
 import type { StructureOutput } from "./paper-structure-types.js";
 
 const runId = "structure-test", promptHash = "a".repeat(64);
-function fixtureSnapshot() {
+function fixtureSnapshot(extraQuestion?: Observation) {
   const page = (slot: PaperSlot, markdown: string): PageDoc => {
     const key = slot === "question" ? "q:01" : "s:01";
     const f: Observation = { printedLabel: "1", markdown, box: [.1,.1,.8,.1], kind: "text", marks: { text: "[1]", amounts: [1] }, requiresVisualGrading: false, figureRefs: [] };
     return { ...PageAnalysisDoc.definition.initial(key), runId, slot, pageKey: key, pageNumber: 1, status: "committed", producer: "vision", pageKind: slot,
-      extractionVersion: 4, observation: bindPageObservation({ version: 4, fragments: [f], figures: [] }, { runId, slot, pageNumber: 1, attempt: 1 }), attempts: 1, committedAt: 100 };
+      extractionVersion: 4, observation: bindPageObservation({ version: 4, fragments: slot === "question" && extraQuestion ? [f, extraQuestion] : [f], figures: [] }, { runId, slot, pageNumber: 1, attempt: 1 }), attempts: 1, committedAt: 100 };
   };
   const snapshot = buildStructureSnapshot({ manifest: { ...AnalysisManifestDoc.definition.initial(), runId, extractionVersion: 4,
     pageKeys: ["q:01", "s:01"], questionSha256: "qhash", schemeSha256: "shash", status: "running" },
     pages: [page("question", "1 Name the colour. [1]"), page("scheme", "1 Blue [1]")], pageCounts: { question: 1, scheme: 1 }, promptHash });
-  const valid: StructureOutput = { version: 4, inputDigest: snapshot.input.inputDigest, groups: [], units: [{ key: "a", parent: null, displayLabel: "1", complete: true, uncertain: false,
-    allocation: { maximum: 1, basis: "printed_total", sources: ["Q1.1", "S1.1"] } }], dispositions: [{ id: "Q1.1", kind: "task", unit: "a" }, { id: "S1.1", kind: "rubric", unit: "a" }] };
+  const valid: StructureOutput = { version: 5, inputDigest: snapshot.input.inputDigest, units: [{ label: "1", question: ["Q1.1"], scheme: ["S1.1"], marks: 1 }] };
   return { snapshot, valid };
 }
-async function fixture(options: { responses?: string[]; preflight?: (payload: string) => void; before?: () => void; after?: () => void; signal?: AbortSignal; throwAfterDispatch?: boolean; wrongPrompt?: boolean } = {}) {
-  const { snapshot, valid } = fixtureSnapshot();
+async function fixture(options: { responses?: string[]; preflight?: (payload: string) => void; before?: () => void; after?: () => void; signal?: AbortSignal; throwAfterDispatch?: boolean; wrongPrompt?: boolean; extraQuestion?: Observation } = {}) {
+  const { snapshot, valid } = fixtureSnapshot(options.extraQuestion);
   const identity = { runId, inputDigest: snapshot.input.inputDigest };
   let current = true, calls = 0;
   const payloads: unknown[] = [];
@@ -78,7 +77,7 @@ describe("durable whole-paper task", () => {
     try {
       const record = await f.run();
       expect(record).toMatchObject({ status: "ready", receipts: [{ kind: "initial", dispatched: true, usage: { inputTokens: 5 } }] });
-      expect(record?.verified?.proposal.dispositions.map(d => d.id)).toEqual([...f.snapshot.sources.values()].map(s => s.observation.fragmentId));
+      expect(record?.verified?.proposal.units.flatMap(u => [...u.question, ...u.scheme])).toEqual([...f.snapshot.sources.values()].map(s => s.observation.fragmentId));
       expect(record?.projection?.units).toHaveLength(1);
       expect(await f.run("second")).toEqual(record);
       expect(f.calls()).toBe(1);
@@ -86,17 +85,59 @@ describe("durable whole-paper task", () => {
   });
   it("repairs once using the pinned original input and exact errors, and records both receipts", async () => {
     const { valid } = fixtureSnapshot();
-    const missing = { ...valid, dispositions: [valid.dispositions[0]] };
+    const missing = { ...valid, units: [{ ...valid.units[0], question: ["Q9.1"] }] };
     const f = await fixture({ responses: [JSON.stringify(missing), JSON.stringify(valid)] });
     try {
       const record = await f.run();
       expect(record?.status).toBe("ready");
       expect(record?.receipts.map(r => r.kind)).toEqual(["initial", "repair"]);
-      expect(record?.receipts[0]?.errors).toEqual(expect.arrayContaining([expect.objectContaining({ code: "missing_disposition" })]));
+      expect(record?.receipts[0]?.errors).toEqual(expect.arrayContaining([expect.objectContaining({ code: "unknown_alias" })]));
       expect(f.payloads[1]).toMatchObject({ input: f.snapshot.input, repair: { proposal: missing, errors: record?.receipts[0]?.errors } });
       expect(f.calls()).toBe(2);
       expect(await f.reopen()).toEqual(record);
       expect(await f.run("after-reopen")).toEqual(record);
+      expect(f.calls()).toBe(2);
+    } finally { await f.close(); }
+  });
+  const extraQuestion: Observation = { printedLabel: null, markdown: "Additional text", box: [.1,.3,.8,.1], kind: "text", marks: null, requiresVisualGrading: false, figureRefs: [] };
+  it("clears obsolete review regions when the repaired proposal omits non-task material", async () => {
+    const header: Observation = { ...extraQuestion, markdown: "Instructions", kind: "heading" };
+    const { valid } = fixtureSnapshot(header);
+    const initial = { ...valid, units: [...valid.units, { label: "header", question: ["Q1.2"], scheme: [], marks: -1 }] };
+    const f = await fixture({ extraQuestion: header, responses: [JSON.stringify(initial), JSON.stringify(valid)] });
+    try {
+      const record = await f.run();
+      expect(record).toMatchObject({ status: "ready", code: null, errors: [], projection: { pairing: "paired", reviewRegions: [] } });
+      expect(record?.projection?.units).toHaveLength(1);
+      expect(record?.receipts[0]?.errors).toEqual(expect.arrayContaining([expect.objectContaining({ code: "invalid_marks" })]));
+      expect(f.calls()).toBe(2);
+    } finally { await f.close(); }
+  });
+  it("accepts a valid repair that merges previously split question fragments", async () => {
+    const { valid } = fixtureSnapshot(extraQuestion);
+    const initial = { ...valid, units: [...valid.units, { label: "1 continuation", question: ["Q1.2"], scheme: [], marks: -1 }] };
+    const repaired = { ...valid, units: [{ ...valid.units[0], question: ["Q1.1", "Q1.2"] }] };
+    const f = await fixture({ extraQuestion, responses: [JSON.stringify(initial), JSON.stringify(repaired)] });
+    try {
+      const record = await f.run();
+      expect(record).toMatchObject({ status: "ready", code: null, errors: [], projection: { pairing: "paired", reviewRegions: [] } });
+      expect(record?.projection?.units).toHaveLength(1);
+      expect(record?.projection?.units[0]?.fragments).toHaveLength(2);
+      expect(f.calls()).toBe(2);
+    } finally { await f.close(); }
+  });
+  it.each(["invalid", "wrong digest"])("retains initial verified units when repair returns a globally invalid envelope (%s)", async (failure) => {
+    const { valid } = fixtureSnapshot(extraQuestion);
+    const initial = { ...valid, units: [...valid.units, { label: "1 continuation", question: ["Q1.2"], scheme: [], marks: -1 }] };
+    const repaired = failure === "invalid" ? "invalid" : JSON.stringify({ ...valid, inputDigest: "0".repeat(64) });
+    const f = await fixture({ extraQuestion, responses: [JSON.stringify(initial), repaired] });
+    try {
+      const record = await f.run();
+      expect(record).toMatchObject({ status: "review", code: "validation" });
+      expect(record?.projection?.units).toHaveLength(1);
+      expect(record?.projection?.units[0]?.fragments).toHaveLength(1);
+      expect(record?.projection?.reviewRegions).toHaveLength(1);
+      expect(record?.errors).toEqual(expect.arrayContaining([expect.objectContaining({ global: true })]));
       expect(f.calls()).toBe(2);
     } finally { await f.close(); }
   });

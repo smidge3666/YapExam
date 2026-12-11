@@ -34,14 +34,10 @@ function fixture(withAnswerSpace=false){
   const manifest:ManifestDoc={...AnalysisManifestDoc.definition.initial(),runId,status:"complete",extractionVersion:4,
     pageKeys:pages.map(p=>p.pageKey),questionSha256:"qhash",schemeSha256:"shash"};
   const snapshot=buildStructureSnapshot({manifest,pages,pageCounts:{question:1,scheme:1},promptHash});
-  const p:StructureOutput={version:4,inputDigest:snapshot.input.inputDigest,groups:[],units:["A","B"].map((l,i)=>({
-    key:l,displayLabel:l,parent:null,complete:true,uncertain:false,
-    allocation:{maximum:i+1,basis:"printed_total",sources:["Q1."+(i+1),"S1."+(i+1)]}
-  })),dispositions:[
-    {id:"Q1.1",kind:"task",unit:"A"},{id:"Q1.2",kind:"task",unit:"B"},
-    {id:"S1.1",kind:"rubric",unit:"A"},{id:"S1.2",kind:"rubric",unit:"B"}
-  ]};
-  if(withAnswerSpace)p.dispositions.push({id:"Q1.3",kind:"answer_space",unit:"B"});
+  const p:StructureOutput={version:5,inputDigest:snapshot.input.inputDigest,units:["A","B"].map((l,i)=>({
+    label:l,question:["Q1."+(i+1)],scheme:["S1."+(i+1)],marks:i+1
+  }))};
+  if(withAnswerSpace)p.units[1]!.answerSpace=["Q1.3"];
   const v=verifyStructure(snapshot,JSON.stringify(p));
   expect(v.errors).toEqual([]);
   const projection=reconcileStructure(null,assembleStructure(snapshot,v.verified));
@@ -55,6 +51,31 @@ function fixture(withAnswerSpace=false){
 const revised=(p:AssembledStructure,digest="b".repeat(64)):AssembledStructure=>({...structuredClone(p),inputDigest:digest});
 const markConflict=(u:GradableUnit)=>({...u,unitId:"merge",fragments:[...u.fragments]});
 describe("committed v4 projection and answer identity",()=>{
+  it.each(["scheme", "marks"] as const)("keeps a grounded question answerable and repairs missing %s", async missing => {
+    const f=fixture();
+    const proposal=structuredClone(f.p);
+    if(missing==="scheme")proposal.units[0]!.scheme=[];
+    else proposal.units[0]!.marks=null;
+    const result=assembleStructure(f.snapshot,verifyStructure(f.snapshot,JSON.stringify(proposal)).verified);
+    const manifest={...f.current,structure:{...f.current.structure!,state:"review" as const,projection:result}};
+    const before=await projectCommittedUnits(manifest,f.pages,f.harness,ctx);
+    const first=before.units[0]!;
+    expect(first.structureReview).toBeUndefined();
+    expect(first.unitId).toBe(f.projection.units[0]!.unitId);
+    expect(first.questionClosed).toBe(true);
+    expect(result.pairing).toBe("suspicious");
+    expect(projectReviewRegions(manifest,before.units)).toEqual([]);
+    if(missing==="scheme")expect(first.rubric?.completeness).toBe("incomplete");
+    else expect(first.marks?.status).toBe("unknown");
+    f.manual.set(repairKey(runId,first.unitId),{questionSha256:"qhash",schemeSha256:"shash",
+      correction:{revision:"ms1",content:{schemeText:"Explicit selected rubric.",schemeMaxMarks:1},
+        regions:[{pageNumber:1,box:f.projection.units[0]!.schemeRegions![0]!.box}],requiresVisualGrading:false}});
+    const repaired=(await projectCommittedUnits(manifest,f.pages,f.harness,ctx)).units[0]!;
+    expect(repaired.structureReview).toBeUndefined();
+    expect(repaired.rubric?.completeness).toBe("complete");
+    expect(repaired.marks?.maximum).toBe(1);
+    expect(repaired.requiresVisualGrading).toBe(false);
+  });
   it("keeps exact canonical source association despite new structure/rubric revision; no provider or scheduler needed",async()=>{
     const f=fixture(),before=await projectCommittedUnits(f.current,f.pages,f.harness,ctx);
     const updated=revised(f.projection);

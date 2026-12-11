@@ -10,7 +10,7 @@ import { sameAnswer, VoiceCapture, WAVEFORM_BARS, type CaptureView } from "../vo
 import { labelHoldShortcut, matchesHoldShortcut, releasesHold, type HeldKey } from "../voice/shortcut.js";
 import { AnswerPreferencesContext } from "./AnswerPreferences.js";
 import { MarkingSchemeDebug } from "./MarkingSchemeDebug.js";
-import { allocationLine, reviewCode, savedScore } from "./mark-display.js";
+import { allocationLine, reviewCode, savedScore, structuredGradingNeedsReview } from "./mark-display.js";
 import type { HandwritingController } from "./handwriting.js";
 import { HANDWRITING_STRINGS } from "../i18n.js";
 import "./answer-composer.css";
@@ -179,7 +179,7 @@ function gradeFault(code: string | null, t: typeof GRADING_STRINGS.en) {
 export function GradingControls({ grading, busy = false, units = [], selectedUnitId = null, runId = null }: { grading: GradingView; busy?: boolean; units?: readonly GradableUnit[]; selectedUnitId?: string | null; runId?: string | null }) {
   const t = GRADING_STRINGS[currentAppLanguage()];
   const [confirmation, setConfirmation] = useState<{ row: GradeRow; runId: string | null } | null>(null);
-  const blocked = (id: string) => !!units.find(unit => unit.unitId === id)?.structureReview;
+  const blocked = (id: string) => units.some(unit => unit.unitId === id && structuredGradingNeedsReview(unit));
   const selected = grading.state?.rows.find(row => row.unitId === selectedUnitId && !blocked(row.unitId) && row.state === "committed" && row.grade);
   const confirmCurrent = !!confirmation && confirmation.runId === runId && !!selected && selected.unitId === confirmation.row.unitId &&
     selected.revision === confirmation.row.revision && selected.grade?.gradingInputDigest === confirmation.row.grade?.gradingInputDigest &&
@@ -318,6 +318,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
 }) {
   const t = VOICE_STRINGS[currentAppLanguage()];
   const { shortcut, debugMode } = useContext(AnswerPreferencesContext);
+  const gradeBlocked = structuredGradingNeedsReview(unit);
   const shortcutLabel = labelHoldShortcut(shortcut, t.shortcutKeys);
   const api = window.harness;
   const [capture, setCapture] = useState<CaptureView>({ phase: "idle", final: "", interim: "" });
@@ -566,7 +567,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     finally { finishInk(attempt); }
   };
   const submitInk = async (attempt: InkAttempt) => {
-    if (!handwriting || !inkCurrent(attempt) || (saved?.revision ?? 0) !== attempt.expectedRevision || (attempt.grade && (!grading.enabled || grading.running))) { finishInk(attempt); return; }
+    if (!handwriting || !inkCurrent(attempt) || (saved?.revision ?? 0) !== attempt.expectedRevision || (attempt.grade && (gradeBlocked || !grading.enabled || grading.running))) { finishInk(attempt); return; }
     attempt.phase = "exporting"; setInkPhase("exporting");
     try {
       const pngBytes = await handwriting.exportPng(address.unitId);
@@ -575,7 +576,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     } catch { if (inkCurrent(attempt)) setInkError(h.failed); finishInk(attempt); }
   };
   const readInk = (grade: boolean) => {
-    if (!handwriting?.hasInk(address.unitId) || !loaded || lock.current || inkAttempt.current || discard || capture.phase !== "idle" || (grade && (!grading.enabled || grading.running))) return;
+    if (!handwriting?.hasInk(address.unitId) || !loaded || lock.current || inkAttempt.current || discard || capture.phase !== "idle" || (grade && (gradeBlocked || !grading.enabled || grading.running))) return;
     const needsConsent = !!saved && !handwriting.allowsReplacement(address.unitId, saved.revision);
     const attempt: InkAttempt = { inkRevision: handwriting.revision(address.unitId), expectedRevision: saved?.revision ?? 0, grade, phase: needsConsent ? "confirm" : "exporting" };
     inkAttempt.current = attempt; setInkError(null);
@@ -583,7 +584,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     else void submitInk(attempt);
   };
   const regradeInk = async () => {
-    if (!saved?.imageBase64 || inkAttempt.current || !grading.enabled || grading.running || lock.current || capture.phase !== "idle" || discard) return;
+    if (!saved?.imageBase64 || inkAttempt.current || gradeBlocked || !grading.enabled || grading.running || lock.current || capture.phase !== "idle" || discard) return;
     const attempt: InkAttempt = { inkRevision: null, expectedRevision: saved.revision, grade: true, phase: "grading" };
     inkAttempt.current = attempt; setInkError(null); setInkPhase("grading");
     try {
@@ -675,7 +676,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
       </button>
       </div>
       {handwriting?.hasInk(address.unitId) && !inkPhase && <div className="answer-actions handwriting-actions">
-        <button type="button" className="primary-button" disabled={busy || !loaded || !grading.enabled || grading.running} onClick={() => void readInk(true)}>{h.grade}</button>
+        <button type="button" className="primary-button" disabled={busy || !loaded || gradeBlocked || !grading.enabled || grading.running} onClick={() => void readInk(true)}>{h.grade}</button>
         <button type="button" className="secondary-button" disabled={busy || !loaded} onClick={() => void readInk(false)}>{h.saveOnly}</button>
       </div>}
       {(inkPhase === "draw" || inkPhase === "confirm") && createPortal(<div className="modal-backdrop"><div className="modal small-modal handwriting-replace-dialog" role="alertdialog" aria-modal="true" aria-labelledby="handwriting-replace-title" aria-describedby="handwriting-replace-message" onKeyDown={event => {
@@ -708,7 +709,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
       {saved?.imageBase64 && <div className="handwriting-review">
         <strong>{t.saved}{handwritingGrade ? ` · ${savedScore(handwritingGrade)}` : ""}</strong>
         <img src={`data:image/png;base64,${saved.imageBase64}`} alt={h.inkPreview} />
-        <button type="button" className="secondary-button" disabled={busy || grading.running || !grading.enabled} onClick={() => void regradeInk()}>{handwritingGrade ? (currentAppLanguage() === "ms" ? "Markah semula" : "Regrade") : h.grade}</button>
+        <button type="button" className="secondary-button" disabled={busy || gradeBlocked || grading.running || !grading.enabled} onClick={() => void regradeInk()}>{handwritingGrade ? (currentAppLanguage() === "ms" ? "Markah semula" : "Regrade") : h.grade}</button>
       </div>}
       {draft && hasText && tone && <div className={`answer-warning ${tone}`} role="status">
         {status === "wrong" ? t.wrong : status === "minor_mix" ? t.minor_mix : t.unassessed}

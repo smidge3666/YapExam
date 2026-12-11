@@ -205,7 +205,8 @@ function questionOverlay(base: GradableUnit|undefined, record: ReturnType<typeof
     unit.rubric={...unit.rubric,marks};
     unit.marks={...marks,children:[],shared:false};
     unit.requiresVisualGrading=unit.questionRequiresVisualGrading||base!.requiresVisualGrading===true;
-    if(status==="resolved")delete unit.structureReview;
+    if(status==="resolved" && unit.rubric.completeness==="complete")delete unit.structureReview;
+    else if (base!.rubric?.completeness === "incomplete" || base!.marks?.status === "unknown") delete unit.structureReview;
     else unit.structureReview="manual_scheme_required";
   }
   return unit;

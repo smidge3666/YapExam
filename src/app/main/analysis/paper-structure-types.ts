@@ -1,4 +1,4 @@
-import type { Box, Observation, PaperSlot, StoredPageObservation, MaximumResolution } from "@shared/analysis.js";
+import type { Box, Observation, PaperSlot, StoredPageObservation } from "@shared/analysis.js";
 import type { GradableUnit } from "@shared/gradable-unit.js";
 import type { ManifestDoc, PageDoc } from "./analysis-docs.js";
 
@@ -19,29 +19,25 @@ export type StructureInput = {
     figures: { id: string; caption: string | null; box: QuantizedBox }[];
   }[];
 };
-export type Disposition =
-  | { id: Alias; kind: "task" | "rubric" | "answer_space"; unit: StructureKey }
-  | { id: Alias; kind: "shared_rubric"; units: StructureKey[] }
-  | { id: Alias; kind: "shared_rubric"; group: StructureKey }
-  | { id: Alias; kind: "stimulus"; units: StructureKey[] }
-  | { id: Alias; kind: "duplicate"; of: Alias; reason: "bilingual_alias" | "redundant_copy" }
-  | { id: Alias; kind: "non_task"; reason: "instruction" | "reference" | "rough_work" | "furniture" | "other" }
-  | { id: Alias; kind: "unresolved"; candidates: StructureKey[]; reason: string };
+// Historical projection metadata remains readable on existing v4 runs.
 export type Allocation = {
   maximum: number | null;
   basis: "printed_total" | "required_sum" | "unknown";
-  sources: Alias[];
+  sources: FragmentId[];
 };
-export type StructureUnit = { key: StructureKey; displayLabel: string; parent: StructureKey | null;
-  complete: boolean; uncertain: boolean; allocation: Allocation };
-export type StructureGroup = { key: StructureKey; displayLabel: string; parent: StructureKey | null;
-  requirement: "all" | "choice" | "unknown"; instructionRefs: Alias[]; allocation: Allocation };
+export type StructureUnit = {
+  label: string;
+  question: Alias[];
+  stimulus?: Alias[];
+  answerSpace?: Alias[];
+  scheme: Alias[];
+  marks: number | null;
+  note?: string;
+};
 export type StructureOutput = {
-  version: 4;
+  version: 5;
   inputDigest: string;
   units: StructureUnit[];
-  groups: StructureGroup[];
-  dispositions: Disposition[];
 };
 export type SourceFragment = {
   alias: Alias;
@@ -76,14 +72,12 @@ export type StructureError = {
 /** The accepted proposal uses full source IDs in every fragment reference. */
 export type VerifiedStructure = {
   proposal: StructureOutput;
-  marks: Record<StructureKey, MaximumResolution>;
-  /** Keys of units whose complete independent partition is verified. */
-  readyKeys: StructureKey[];
+  reviewRegions: ReviewRegion[];
 };
 export type StructureVerification = {
   errors: StructureError[];
-  /** Parsed wire proposal, for the one bounded repair only. */
-  parsed: StructureOutput | null;
+  /** Parsed wire proposal, including malformed unit rows, for bounded repair. */
+  parsed: unknown;
   verified: VerifiedStructure;
 };
 export type ReviewRegion = { fragmentId: FragmentId; slot: PaperSlot; pageKey: string; box: Box;
@@ -92,7 +86,7 @@ export type AssembledStructure = {
   version: 4;
   inputDigest: string;
   units: GradableUnit[];
-  groups: { groupId: string; printedLabel: string; parentGroupId: string | null; requirement: StructureGroup["requirement"];
+  groups: { groupId: string; printedLabel: string; parentGroupId: string | null; requirement: "all" | "choice" | "unknown";
     instructionRefs: FragmentId[]; allocation: Allocation; unitIds: string[] }[];
   reviewRegions: ReviewRegion[];
   sourceToUnit: Record<FragmentId, string>;

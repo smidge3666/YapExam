@@ -113,7 +113,7 @@ export function createPaperStructureTask(live?: (input: PaperStructureTaskInput)
           const first = verifyStructure(snapshot, raw);
           verified = first.verified;
           errors = first.errors;
-          if (errors.length && !errors.some(error => error.code === "error_limit")) {
+          if (errors.length) {
             const repair = JSON.stringify({ input: snapshot.input, repair: { proposal: first.parsed, errors } });
             // Preflight repair before consuming its admission; a failed initial
             // transport call never reaches this branch.
@@ -132,7 +132,7 @@ export function createPaperStructureTask(live?: (input: PaperStructureTaskInput)
             const repaired = await invoke(repair);
             signal.throwIfAborted();
             const second = verifyStructure(snapshot, repaired);
-            verified = second.verified;
+            verified = second.errors.some(e => e.global) ? first.verified : second.verified;
             errors = second.errors;
           }
           if (errors.length) code = "validation";

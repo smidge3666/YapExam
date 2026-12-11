@@ -22,9 +22,10 @@ function render(overlay: ViewerOverlayInput) {
 
 beforeEach(() => vi.clearAllMocks());
 describe("question paper review activation", () => {
-  it("ignores quarantined overlay activation but preserves the explicit Select question action", () => {
-    const { html, props, onPanelChange } = render({ units: [], runId: "run", status: "complete", structure: { state: "review", code: "unknown_capacity", canRetry: true, reviewRegions: [region] } });
+  it.each([["unknown_capacity", "unknown_capacity"], ["validation", "invalid_structure"], ["validation", "stale_digest"]])("ignores %s (%s) quarantine but preserves the explicit Select question action", (code, reason) => {
+    const { html, props, onPanelChange } = render({ units: [], runId: "run", status: "complete", structure: { state: "review", code, canRetry: true, reviewRegions: [{...region, reason}] } });
     expect(html).toContain("Select question");
+    expect(props.overlay.onReviewRepair).toBeUndefined();
     props.overlay.onReviewRepair?.("raw");
     expect(mocked.start).not.toHaveBeenCalled();
     expect(onPanelChange).not.toHaveBeenCalled();
@@ -43,5 +44,16 @@ describe("question paper review activation", () => {
     expect(mocked.start).toHaveBeenCalledExactlyOnceWith(unit.unitId);
     props.overlay.onSelect?.(unit.unitId);
     expect(onSelect).toHaveBeenCalledExactlyOnceWith(unit.unitId);
+  });
+  it("keeps global quarantine inert alongside an intentionally repairable conflict", () => {
+    const unit = { ...emptyUnit("verified"), runId: "run" };
+    const conflict = { ...region, fragmentId: "conflict", reason: "identity_conflict", candidateUnitIds: [unit.unitId] };
+    const { props, onPanelChange } = render({ units: [unit], runId: "run", status: "complete", structure: { state: "review", code: "validation", canRetry: false, reviewRegions: [{ ...region, reason: "stale_digest" }, conflict] } });
+    expect(props.overlay.onReviewRepair).toBeDefined();
+    props.overlay.onReviewRepair?.("raw");
+    expect(mocked.start).not.toHaveBeenCalled();
+    expect(onPanelChange).not.toHaveBeenCalled();
+    props.overlay.onReviewRepair?.("conflict");
+    expect(mocked.start).toHaveBeenCalledExactlyOnceWith(unit.unitId);
   });
 });

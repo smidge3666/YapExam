@@ -18,6 +18,7 @@ import { AnswerPreferencesContext } from "./AnswerPreferences.js";
 import { drawingAction, drawingShortcutBlocked } from "./drawing-shortcuts.js";
 import { MIN_PEN_SIZE, MAX_PEN_SIZE } from "./pen-preferences.js";
 import { reviewRegionRepairable, structureAllowsUnits } from "../pdf/overlay-evidence.js";
+import { structuredGradingNeedsReview } from "./mark-display.js";
 
 /** Persisted scheme-panel width; user preference, not session data. */
 const SCHEME_WIDTH_KEY = STORAGE_KEYS.schemePaneWidth;
@@ -84,9 +85,10 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
     ? overlay?.units.find(unit => unit.unitId === repairTarget?.unitId && unit.runId === repairTarget?.runId) : undefined;
   const questionRepairAllowed = !!overlay?.runId && (overlay.status === "complete" || overlay.status === "complete_with_failures" || !!overlay.structure && overlay.structure.state === "interrupted" && overlay.status === "stopped") && (!overlay.structure || structureAllowsUnits(overlay.structure) || overlay.structure.state === "interrupted") && !repairBlocked && !practiceSelection && !!onRepairChanged;
   const questionRepair = useQuestionRepair({ runId: overlay?.runId ?? null, subjectId, sessionId: session.id, sourceHash: session.questionPdf?.sha256, blocked: !questionRepairAllowed, onChanged: onRepairChanged });
+  const reviewRepairAllowed = questionRepairAllowed && overlay?.structure?.reviewRegions.some(region => region.slot === "question" && reviewRegionRepairable(overlay.structure, region, overlay.units));
   const questionOverlay: ViewerOverlayInput | undefined = overlay && {
     ...overlay,
-    onReviewRepair: questionRepairAllowed ? fragmentId => {
+    onReviewRepair: reviewRepairAllowed ? fragmentId => {
       const region = overlay.structure?.reviewRegions.find(item => item.fragmentId === fragmentId && item.slot === "question");
       if (!region || !reviewRegionRepairable(overlay.structure, region, overlay.units)) return;
       const candidate = region.candidateUnitIds.length === 1 && overlay.units.some(unit => unit.runId === overlay.runId && unit.unitId === region.candidateUnitIds[0]) ? region.candidateUnitIds[0]! : null;
@@ -177,7 +179,7 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
     ? selected.manualQuestion.answerSpaceRegions.map(r => r.pageNumber)
     : selected?.answerSpaces?.filter(f => /^q:\d+$/.test(f.pageKey)).map(f => Number(f.pageKey.slice(2))) ?? [])];
   const detachedPages = answerPages.filter(n => !questionPages.includes(n));
-  const actions = <> {questionRepairAllowed && !questionRepair.active && <button type="button" className="secondary-button" onClick={() => { setRepairTarget(null); onPanelChange(null); questionRepair.start(null); }}>{ms ? "Pilih soalan" : "Select question"}</button>}{selected?.structureReview && !questionRepair.active && <ReviewUnitActions
+  const actions = <> {questionRepairAllowed && !questionRepair.active && <button type="button" className="secondary-button" onClick={() => { setRepairTarget(null); onPanelChange(null); questionRepair.start(null); }}>{ms ? "Pilih soalan" : "Select question"}</button>}{selected && structuredGradingNeedsReview(selected) && !questionRepair.active && <ReviewUnitActions
     unit={selected} blocked={!questionRepairAllowed} language={ms ? "ms" : "en"}
     onFix={hasQuestion ? questionOverlay?.onQuestionRepair : undefined} onRestore={questionOverlay?.onQuestionRestore}
     onScheme={questionOverlay?.onSchemeRepair} onRemove={questionOverlay?.onRemoveQuestion} />}{stimulusPages.map(n => <button type="button" key={n} className="secondary-button"
@@ -228,13 +230,13 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
 }
 
 
-/** Selected review units have repair actions without an answerable PDF hit area. */
+/** Both quarantined identities and answerable units with incomplete grading evidence expose repair. */
 export function ReviewUnitActions({unit, blocked, language, onFix, onRestore, onScheme, onRemove}: {
   unit: GradableUnit; blocked: boolean; language: "en" | "ms";
   onFix?: (id: string) => void; onRestore?: (id: string) => void;
   onScheme?: (id: string) => void; onRemove?: (id: string) => void;
 }) {
-  if (!unit.structureReview) return null;
+  if (!structuredGradingNeedsReview(unit)) return null;
   const ms = language === "ms";
   return <span role="group" aria-label={ms ? "Tindakan semakan" : "Review actions"} className="pdf-review-actions">
     <span>{unit.printedUnitId ?? unit.unitId} · {ms ? "Perlu semakan" : "Needs review"}</span>

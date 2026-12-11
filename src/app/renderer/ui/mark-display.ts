@@ -1,4 +1,5 @@
 import type { GradeRow, ResolvedMarks, StoredGrade } from "@shared/analysis.js";
+import type { GradableUnit } from "@shared/gradable-unit.js";
 import { E } from "@shared/errors.js";
 import { GRADING_STRINGS, type AppLanguage } from "../i18n.js";
 
@@ -34,6 +35,14 @@ export function reviewCode(marks?: ResolvedMarks, row?: GradeRow) {
        row.code === E.GRADE_GROUP || row.code === E.GRADE_SCOPE || row.code === E.GRADE_CHOICE)) return row.code;
   if (marks && marks.status !== "resolved") return E.GRADE_MAXIMUM;
   return null;
+}
+
+/** A grounded v4 question can still accept answers while its grading evidence
+ * needs repair. Do not conflate this with a quarantined question identity. */
+export function structuredGradingNeedsReview(unit: GradableUnit): boolean {
+  return !!unit.structureReview || ((unit.rubric?.contractVersion === 4 || !!unit.structureRevision) &&
+    (unit.rubric?.completeness !== "complete" || unit.marks?.status !== "resolved" ||
+      !Number.isSafeInteger(unit.marks.maximum)));
 }
 
 export function scopeLabel(scope: string | null | undefined, language: AppLanguage): string {

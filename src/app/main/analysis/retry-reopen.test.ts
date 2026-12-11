@@ -964,22 +964,17 @@ const v4Observation = (slot: string, page: number) => JSON.stringify({
   version: 4, fragments: [{ printedLabel: String(page), markdown: slot === "question" ? `${page} Name the colour. [1]` : `${page} Blue [1]`,
     box: [.1,.1,.8,.1], kind: "text", marks: { text: "[1]", amounts: [1] }, requiresVisualGrading: false, figureRefs: [] }], figures: [],
 });
-function v4Proposal(input: StructureInput): StructureOutput {
-  const units: StructureOutput["units"] = [], dispositions: StructureOutput["dispositions"] = [];
+function v5Proposal(input: StructureInput): StructureOutput {
+  const units: StructureOutput["units"] = [];
   for (const q of input.pages.filter(p => p.slot === "question")) {
     const s = input.pages.find(p => p.slot === "scheme" && p.pageNumber === q.pageNumber);
-    if (!q.fragments.length || !s?.fragments.length) {
-      for (const fragment of [...q.fragments, ...s?.fragments ?? []]) dispositions.push({ id: fragment.id, kind: "unresolved", candidates: [], reason: "counterpart unavailable" });
-      continue;
-    }
-    const key = `unit-${q.pageNumber}`, qId = q.fragments[0]!.id, sId = s.fragments[0]!.id;
-    units.push({ key, displayLabel: String(q.pageNumber), parent: null, complete: true, uncertain: false,
-      allocation: { maximum: 1, basis: "printed_total", sources: [qId,sId] } });
-    dispositions.push({ id: qId, kind: "task", unit: key }, { id: sId, kind: "rubric", unit: key });
+    if (!q.fragments.length) continue;
+    units.push({ label: String(q.pageNumber), question: q.fragments.map(fragment => fragment.id),
+      scheme: s?.fragments.map(fragment => fragment.id) ?? [], marks: 1 });
   }
-  return { version: 4, inputDigest: input.inputDigest, groups: [], units, dispositions };
+  return { version: 5, inputDigest: input.inputDigest, units };
 }
-function structureFixture(options: { oversize?: () => boolean; call?: (signal: AbortSignal) => Promise<void>; beforeDispatch?: (signal: AbortSignal) => Promise<void>; routeHash?: () => string } = {}) {
+function structureFixture(options: { oversize?: () => boolean; call?: (signal: AbortSignal) => Promise<void>; beforeDispatch?: (signal: AbortSignal) => Promise<void>; routeHash?: () => string; proposal?: (input: StructureInput) => StructureOutput } = {}) {
   const digests: string[] = [];
   const promptHash = "a".repeat(64);
   const prepareStructure = async (): Promise<PaperStructureCaller> => ({
@@ -995,7 +990,7 @@ function structureFixture(options: { oversize?: () => boolean; call?: (signal: A
       const { input } = JSON.parse(payload) as {input: StructureInput};
       digests.push(input.inputDigest);
       await options.call?.(signal);
-      return JSON.stringify(v4Proposal(input));
+      return JSON.stringify((options.proposal ?? v5Proposal)(input));
     },
   });
   return { prepareStructure, digests };
@@ -1030,6 +1025,28 @@ describe("v4 whole-paper lifecycle", () => {
     } finally { warn.mockRestore(); await f.close(); }
   }, SUBJECT_TEST_TIMEOUT);
 
+
+  it("publishes grounded answerable units while marking missing scheme or marks for review", async () => {
+    const structure = structureFixture({ proposal: input => {
+      const output = v5Proposal(input);
+      output.units[0]!.scheme = [];
+      output.units[1]!.marks = null;
+      return output;
+    } });
+    const f = await setup({ v4: true, ...structure, respond: v4Observation });
+    try {
+      await f.openForWork();
+      expect(await f.startRun(v4Selection)).toMatchObject({ pagesDone: 6, pagesFailed: 0, structureState: "review" });
+      expect(structure.digests).toHaveLength(1);
+      const units = await f.service.readUnits(SUBJECT,SESSION);
+      expect(units).toHaveLength(3);
+      expect(units.every(u => !u.structureReview && u.fragments.length > 0)).toBe(true);
+      expect(units.find(u => u.printedUnitId === "1")?.rubric?.completeness).toBe("incomplete");
+      expect(units.find(u => u.printedUnitId === "2")?.marks?.status).toBe("unknown");
+      expect(units.find(u => u.printedUnitId === "3")?.marks?.status).toBe("resolved");
+      expect((await f.service.state(SUBJECT,SESSION)).structure).toMatchObject({ state: "review", unitCount: 3 });
+    } finally { await f.close(); }
+  }, SUBJECT_TEST_TIMEOUT);
 
   it("publishes only verified structure, re-extracts failed pages once and reads the same committed projection after reopen", async () => {
     let fail = true;

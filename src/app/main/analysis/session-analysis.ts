@@ -1695,8 +1695,10 @@ export class SessionAnalysisService {
       const projection = reconcileStructure(prior.projection, raw);
       const canRetry = record && record.status !== "new" ? canRetryStructureRecord(record) :
         ["oversize", "route", "prompt", "unknown_capacity", "interrupted"].includes(code ?? "");
-      const state = signal.aborted ? "interrupted" : record?.status === "ready" && !projection.reviewRegions.length &&
-        !projection.units.some(unit => unit.structureReview) ? "ready" : "review";
+      const state = signal.aborted ? "interrupted" : record?.status === "ready" && projection.pairing === "paired" &&
+        projection.units.length > 0 && !projection.reviewRegions.length &&
+        !projection.units.some(unit => unit.structureReview || unit.marks?.status !== "resolved" ||
+          unit.rubric?.completeness !== "complete") ? "ready" : "review";
       const status = signal.aborted ? "stopped" : progress.status;
       target.structure = { ...prior, inputDigest, state, code, canRetry, projection };
       target.pairing = state === "ready" ? projection.pairing : projection.pairing === "unknown" ? "unknown" : "suspicious";
