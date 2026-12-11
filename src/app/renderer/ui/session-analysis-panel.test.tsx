@@ -75,12 +75,13 @@ describe("v4 structure controls", () => {
     const reason = "Assign a Formatter model for this subject.";
     const html = render({status:"not_started",runId:null,failedPages:[]}, null, true, [], reason);
     expect(html).toContain(reason);
-    expect(html).toContain("Formatter not ready.");
+    expect(html).not.toContain("Formatter not ready.");
     expect(html).toContain("Configure model");
     expect(html).toMatch(/class="primary-button" disabled=""[^>]*>Start analysis<\/button>/);
     const review = render({status:"complete",failedPages:[],structure:structure("review",true,"unknown_capacity")}, null, true, [], reason);
     expect(review).toMatch(/class="primary-button" disabled=""[^>]*>Retry structuring<\/button>/);
-    expect(render({status:"not_started",runId:null,failedPages:[]})).toContain("Formatter model and provider configured.");
+    expect(render({status:"not_started",runId:null,failedPages:[]})).not.toContain("Formatter model and provider configured.");
+    expect(render({status:"complete",structure:structure("ready")})).not.toContain("Formatter model and provider configured.");
   });
   it("does not offer ordinary resume for an interrupted all-settled v4 run", () => {
     const interrupted = render({ status: "stopped", failedPages: [], structure: structure("interrupted", true, "interrupted") });

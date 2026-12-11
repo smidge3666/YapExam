@@ -2,7 +2,7 @@ import type { Tx } from "@earendil-works/pi-durable";
 import { loadDefinitionHelpers } from "../durable.js";
 import type { FormatterLog } from "../voice/formatter-caller.js";
 import { StructureCallFault, type PaperStructureCaller, type StructureProvenance } from "./paper-structure-caller.js";
-import { verifyStructure, quarantineStructure, mergeStructureRepair } from "./paper-structure-validation.js";
+import { verifyStructure, quarantineStructure } from "./paper-structure-validation.js";
 import { assembleStructure } from "./paper-structure-assembler.js";
 import type { AssembledStructure, StructureError, StructureSnapshot, VerifiedStructure } from "./paper-structure-types.js";
 
@@ -131,8 +131,8 @@ export function createPaperStructureTask(live?: (input: PaperStructureTaskInput)
             kind = "repair";
             const repaired = await invoke(repair);
             signal.throwIfAborted();
-            const second = mergeStructureRepair(snapshot, first, verifyStructure(snapshot, repaired));
-            verified = second.verified;
+            const second = verifyStructure(snapshot, repaired);
+            verified = second.errors.some(e => e.global) ? first.verified : second.verified;
             errors = second.errors;
           }
           if (errors.length) code = "validation";

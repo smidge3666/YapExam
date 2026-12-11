@@ -126,37 +126,3 @@ export function verifyStructure(snapshot: StructureSnapshot, text: string): Stru
   })) };
   return { parsed, errors, verified: { proposal, reviewRegions } };
 }
-
-/** A repair may fix disputed rows, but cannot revoke or repartition an already
- * grounded question. Keep the first admitted units and add only compatible
- * repaired units. A malformed second envelope never erases the first result. */
-export function mergeStructureRepair(snapshot: StructureSnapshot, first: StructureVerification,
-    second: StructureVerification): StructureVerification {
-  if (first.errors.some(error => error.global)) return second;
-  if (second.errors.some(error => error.global)) return { ...second, verified: first.verified };
-  const units = [...first.verified.proposal.units];
-  const errors = [...second.errors];
-  const review = [...first.verified.reviewRegions, ...second.verified.reviewRegions];
-  const refs = (u: StructureUnit) => [...u.question, ...u.answerSpace ?? [], ...u.stimulus ?? [], ...u.scheme];
-  const ownership = (u: StructureUnit) => [...u.question, ...u.answerSpace ?? []];
-  const owner = new Map(units.flatMap(u => ownership(u).map(id => [id, u] as const)));
-  const same = (a: string[], b: string[]) => a.length === b.length && a.every(id => b.includes(id));
-  const sourceById = new Map([...snapshot.sources.values()].map(s => [s.observation.fragmentId, s]));
-  for (const unit of second.verified.proposal.units) {
-    const overlaps = unique(ownership(unit).flatMap(id => owner.has(id) ? [owner.get(id)!] : []));
-    if (!overlaps.length) {
-      units.push(unit);
-      for (const id of ownership(unit)) owner.set(id, unit);
-    } else if (overlaps.length !== 1 || !same(unit.question, overlaps[0]!.question) ||
-        !same(unit.answerSpace ?? [], overlaps[0]!.answerSpace ?? [])) {
-      const aliases = ownership(unit).flatMap(id => snapshot.aliases.has(id) ? [snapshot.aliases.get(id)!] : []);
-      errors.push({ code: "repair_ownership_conflict", path: "$.units", aliases, keys: [], global: false });
-      for (const id of refs(unit)) review.push(region(sourceById.get(id)!, "invalid_unit"));
-    }
-  }
-  const used = new Set(units.flatMap(refs));
-  const reviewRegions = [...new Map(review.filter(r => !used.has(r.fragmentId)).map(r => [r.fragmentId,r])).values()];
-  return { parsed: second.parsed, errors, verified: {
-    proposal: { version: 5, inputDigest: snapshot.input.inputDigest, units }, reviewRegions,
-  } };
-}

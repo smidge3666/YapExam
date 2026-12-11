@@ -4,7 +4,7 @@ import { AnalysisManifestDoc, PageAnalysisDoc, type PageDoc } from "./analysis-d
 import { bindPageObservation } from "./page-validation.js";
 import { pageKeyFor } from "./run-manifest.js";
 import { buildStructureSnapshot } from "./paper-structure-snapshot.js";
-import { verifyStructure, mergeStructureRepair } from "./paper-structure-validation.js";
+import { verifyStructure } from "./paper-structure-validation.js";
 import { assembleStructure } from "./paper-structure-assembler.js";
 import type { StructureOutput, StructureSnapshot, StructureUnit } from "./paper-structure-types.js";
 
@@ -116,26 +116,6 @@ describe("v5 whole-paper validation",()=>{
     const {s,p}=simple();
     const v=verify(s,{...p,units:[{...p.units[0],scheme:["S1.2"],marks:-1},p.units[1]]});
     expect(v.verified.reviewRegions.map(r=>r.fragmentId)).toEqual([id(s,"Q1.1")]);
-  });
-  it("preserves healthy first-pass units when repair omits them or supplies a broken envelope",()=>{
-    const {s,p}=simple();
-    const first=verify(s,{...p,units:[p.units[0],{...p.units[1],marks:-1}]});
-    const second=verify(s,{...p,units:[p.units[1]]});
-    const repaired=mergeStructureRepair(s,first,second);
-    expect(assembleStructure(s,repaired.verified).units.map(u=>u.printedUnitId)).toEqual(["A","B"]);
-    expect(repaired.verified.reviewRegions).toEqual([]);
-    const invalid=mergeStructureRepair(s,first,verifyStructure(s,"invalid"));
-    expect(assembleStructure(s,invalid.verified).units.map(u=>u.printedUnitId)).toEqual(["A"]);
-  });
-  it("keeps a healthy first-pass partition when repair tries to join a disputed unit to it",()=>{
-    const {s,p}=simple();
-    const first=verify(s,{...p,units:[p.units[0],{...p.units[1],marks:-1}]});
-    const second=verify(s,{...p,units:[{label:"joined",question:["Q1.1","Q1.2"],scheme:["S1.1","S1.2"],marks:3}]});
-    const repaired=mergeStructureRepair(s,first,second);
-    expect(repaired.errors.map(e=>e.code)).toContain("repair_ownership_conflict");
-    const result=assembleStructure(s,repaired.verified);
-    expect(result.units.map(u=>u.printedUnitId)).toEqual(["A"]);
-    expect(result.reviewRegions.map(r=>r.fragmentId).sort()).toEqual([id(s,"Q1.2"),id(s,"S1.2")].sort());
   });
   it("emits incomplete grounded units without validation-triggered repair",()=>{
     const {s,p}=simple();

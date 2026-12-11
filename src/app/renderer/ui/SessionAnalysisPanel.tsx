@@ -372,9 +372,6 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
         </div>
 
         {structurePresentation?.detail && <p className="field-note" role="status">{structurePresentation.detail}</p>}
-        {!running && props.formatterBlockReason !== undefined && <p className="field-note" role="status">
-          {formatterReason ? (ms ? "Formatter belum sedia." : "Formatter not ready.") : (ms ? "Model dan penyedia Formatter ditetapkan." : "Formatter model and provider configured.")}
-        </p>}
         {!running && structure && (structure.code === "route" || structure.code === "unknown_capacity" || structure.code === "oversize") && props.onConfigureModel && <button type="button" className="secondary-button" onClick={props.onConfigureModel}>{t["analysis.configureModel"]}</button>}
         {!running && props.onSelectReviewUnit && reviewUnits.length > 0 && <div className="analysis-actions" aria-label={ms ? "Soalan perlu semakan" : "Questions needing review"}>
           <p className="field-note">{ms ? "Pilih soalan untuk semakan atau pembetulan." : "Select a question to review its retained answer or repair its evidence."}</p>
