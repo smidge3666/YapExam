@@ -256,7 +256,7 @@ export type AnalysisStatus =
 export type StructureState = "extracting" | "structuring" | "ready" | "review" | "interrupted";
 export type ReviewRegion = { fragmentId: string; slot: PaperSlot; pageKey: string; box: Box;
   reason: string; candidateUnitIds: string[] };
-export type StructureSummary = { state: StructureState; code: string | null; canRetry: boolean;
+export type StructureSummary = { state: StructureState; code: string | null; canRetry: boolean; unitCount?: number;
   reviewRegions: ReviewRegion[] };
 
 /** Counters a run publishes. Small, monotone, cheap to rewrite. */

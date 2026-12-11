@@ -482,6 +482,7 @@ async function main(profile, launch, stop, loop) {
         await ev("document.querySelector('button[title=\"Show sidebar\"]')?.click()");
         assert.ok((await ev(openSessionByName(name))).clicked);
       } else await button(action === "Delete" ? "Delete session" : "Close", ".page-bar");
+      if (action === "Delete") await button("Delete session", ".analysis-departure-dialog");
 
       if (cut === "read") {
         await eventually(() => loop.heldRead.disconnected, `${title} aborts held manual Read without provider reply`, 8000);
@@ -524,6 +525,7 @@ async function main(profile, launch, stop, loop) {
         assert.equal(stale.ok, false);
         assert.deepEqual(repairDocs(folder), oldDocs);
         await button("Delete session", ".page-bar");
+        await button("Delete session", ".analysis-departure-dialog");
         await poll("!document.querySelector('.question-paper-page')", `${title} delete after reopen`);
         assert.equal(await present(folder), false);
         await eventually(async () => (await sessionDescriptors(electron.pid, folder)).length === 0 && await workers() === 0, `${title} repeat deletion quiescence`);

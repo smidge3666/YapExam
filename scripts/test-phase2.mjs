@@ -219,7 +219,17 @@ async function run(userData, launch) {
   };
 
   const beforeSessionDelete = await clickSession("Deletable session", "Delete session fixture");
-  await evaluate(`(async () => { [...document.querySelectorAll("button")].find((button) => button.textContent?.trim() === "Delete session")?.click(); await new Promise((resolve) => setTimeout(resolve, 700)); })()`);
+  const deleteClick = `[...document.querySelectorAll(".page-bar button")].find(button => button.textContent?.trim() === "Delete session").click()`;
+  const deleteDialog = ".analysis-departure-dialog";
+  await evaluate(deleteClick);
+  await sleep(700);
+  check("delete session requires explicit confirmation", await evaluate(`Boolean(document.querySelector('${deleteDialog}')) && Boolean(document.querySelector('.pdf-viewer'))`));
+  await evaluate(`document.querySelector('${deleteDialog} .secondary-button').click()`);
+  check("cancel leaves the session and PDF viewer intact", await evaluate(`!document.querySelector('${deleteDialog}') && Boolean(document.querySelector('.pdf-viewer'))`));
+  await evaluate(deleteClick);
+  await sleep(700);
+  await evaluate(`document.querySelector('${deleteDialog} .danger-link').click()`);
+  await sleep(700);
   check("deleting the open session closes the viewer", !beforeSessionDelete.error && beforeSessionDelete.viewer && !(await evaluate("Boolean(document.querySelector('.pdf-viewer'))")));
   check(
     "deleting the open session removes the folder",

@@ -43,10 +43,18 @@ export function presentStatus(input: {
   readonly status: string | null;
   readonly pagesFailed: number;
   readonly pagesDone: number;
+  readonly structure?: import("@shared/analysis.js").StructureSummary;
   readonly strings?: AppStrings;
 }): StatusPresentation {
   // `AppStrings` is a plain object of values; `AppStrings[key]` is the string itself.
   const s: AppStrings = input.strings ?? APP_STRINGS[currentAppLanguage()];
+  if ((input.status === "complete" || input.status === "complete_with_failures") && input.structure) {
+    const { state, unitCount, reviewRegions } = input.structure;
+    if (state === "extracting" || state === "structuring") return { tone: "busy", label: s["analysis.status.inProgress"], tooltip: s["analysis.status.inProgress"] };
+    if (state !== "ready" || unitCount === 0 || reviewRegions.length > 0) {
+      return { tone: "red", label: s["analysis.status.needsReview"], tooltip: s["analysis.status.needsReview"] };
+    }
+  }
   switch (input.status) {
     case null:
     case "not_started":

@@ -248,6 +248,10 @@ async function exercise(userData, launch, stop, check) {
         await openPaper("Offline Second Paper");
       } else {
         await evaluate(`[...document.querySelectorAll(".page-bar button")].find(b=>b.textContent===${JSON.stringify(action)}).click()`);
+        if (action === "Delete session") {
+          await poll(`Boolean(document.querySelector(".analysis-departure-dialog .danger-link"))`, "delete confirmation");
+          await evaluate(`document.querySelector(".analysis-departure-dialog .danger-link").click()`);
+        }
         await poll(`!document.querySelector(".question-paper-page")`, "departed paper");
       }
       await space("keyUp");

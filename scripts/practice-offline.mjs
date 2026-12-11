@@ -183,7 +183,8 @@ await withTestElectron("yapexam-practice-offline-", async (profile,launch,stop) 
     await click('button.nav-item[title="Home"]');
     await poll("document.querySelector('.page-hero h1')?.getAttribute('aria-label')==='YapExam'","home after practice departure");
     assert.ok((await ev(openSessionByName(sessionName))).clicked);
-    await button("Delete session");
+    await button("Delete session", ".page-bar");
+    await button("Delete session", ".analysis-departure-dialog");
     await eventually(()=>absent(sourceFolder),"source session deleted",20000);
     check("deleting original session leaves card and image",(await detail(id)).id===id && (await pngDigest(id)).checksum===image.checksum &&
       (await call("practice:source",{id}))===null);

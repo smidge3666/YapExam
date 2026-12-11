@@ -188,7 +188,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
   };
   const navigation = useRef(false);
   const checkingDeparture = useRef(false);
-  const [departurePrompt, setDeparturePrompt] = useState<{ after: () => void; deleting: boolean } | null>(null);
+  const [departurePrompt, setDeparturePrompt] = useState<{ after: () => void; deleting: boolean; active: boolean } | null>(null);
   const [checkingClose, setCheckingClose] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [voiceActions, setVoiceActions] = useState<AnswerActions | null>(null);
@@ -204,7 +204,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
   // before issuing close so a focus/progress refresh cannot reopen the old database behind it.
   const leaveSession = (after: () => void, deleting = false) => guardSchema(() => {
     if (view === "practice" && practiceDeparture.current) practiceDeparture.current(after);
-    else if (selectedSession && paperDeparture.current) paperDeparture.current(() => void requestDeparture(after, deleting));
+    else if (!deleting && selectedSession && paperDeparture.current) paperDeparture.current(() => void requestDeparture(after, deleting));
     else void requestDeparture(after, deleting);
   });
   const requestDeparture = async (after: () => void, deleting: boolean) => {
@@ -215,7 +215,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
     try {
       const result = await window.harness["analysis:closeHarness"]({ subjectId: selectedSession.subjectId, sessionId: selectedSession.id, checkOnly: true });
       if (!result.ok) return;
-      if (result.value.analysisActive) setDeparturePrompt({ after, deleting });
+      if (result.value.analysisActive || deleting) setDeparturePrompt({ after, deleting, active: result.value.analysisActive === true });
       else void leaveSessionNow(after, deleting);
     } finally {
       checkingDeparture.current = false;
@@ -349,11 +349,11 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
         openSettings={tab => { if (tab === "schemas" && selectedSubject) openSubject(selectedSubject, true); else void leaveSession(() => { setSelectedSession(null); setView("explorer"); showSettings(tab); }); }} />
       {departurePrompt && <div className="modal-backdrop" onClick={event => { if (event.target === event.currentTarget) setDeparturePrompt(null); }}>
         <div className="modal small-modal analysis-departure-dialog" role="alertdialog" aria-modal="true" aria-labelledby="analysis-departure-title" aria-describedby="analysis-departure-message" onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); setDeparturePrompt(null); } }}>
-          <div className="modal-header"><h2 id="analysis-departure-title">{APP_STRINGS[currentAppLanguage()][departurePrompt.deleting ? "session.close.deleteWarning" : "session.close.warning"]}</h2></div>
-          <p className="hint" id="analysis-departure-message">{APP_STRINGS[currentAppLanguage()][departurePrompt.deleting ? "session.close.deleteBody" : "session.close.warningBody"]}</p>
+          <div className="modal-header"><h2 id="analysis-departure-title">{APP_STRINGS[currentAppLanguage()][departurePrompt.deleting ? (departurePrompt.active ? "session.close.deleteWarning" : "session.delete.title") : "session.close.warning"]}</h2></div>
+          <p className="hint" id="analysis-departure-message">{APP_STRINGS[currentAppLanguage()][departurePrompt.deleting ? (departurePrompt.active ? "session.close.deleteBody" : "session.delete.body") : "session.close.warningBody"]}</p>
           <div className="modal-actions">
-            <button type="button" className="secondary-button" autoFocus onClick={() => setDeparturePrompt(null)}>{APP_STRINGS[currentAppLanguage()]["session.close.stay"]}</button>
-            <button type="button" className="primary-button" onClick={() => { const next = departurePrompt; setDeparturePrompt(null); void leaveSessionNow(next.after, next.deleting); }}>{APP_STRINGS[currentAppLanguage()][departurePrompt.deleting ? "session.close.stopDelete" : "session.close.stopLeave"]}</button>
+            <button type="button" className="secondary-button" autoFocus onClick={() => setDeparturePrompt(null)}>{APP_STRINGS[currentAppLanguage()][departurePrompt.deleting ? "session.pages.cancel" : "session.close.stay"]}</button>
+            <button type="button" className={departurePrompt.deleting ? "danger-link" : "primary-button"} onClick={() => { const next = departurePrompt; setDeparturePrompt(null); const proceed = () => void leaveSessionNow(next.after, next.deleting); if (next.deleting && paperDeparture.current) paperDeparture.current(proceed); else proceed(); }}>{APP_STRINGS[currentAppLanguage()][departurePrompt.deleting ? (departurePrompt.active ? "session.close.stopDelete" : "session.delete.confirm") : "session.close.stopLeave"]}</button>
           </div>
         </div>
       </div>}
@@ -440,7 +440,7 @@ function formatDate(iso: string): string {
  */
 function ExplorerStatusAction({ session, revision, onOpen }: { session: SessionSummary; revision: number; onOpen: () => void }) {
   const t = APP_STRINGS[currentAppLanguage()];
-  const [status, setStatus] = useState<{ status: string | null; pagesDone: number; pagesFailed: number }>({
+  const [status, setStatus] = useState<Parameters<typeof presentStatus>[0]>({
     status: null,
     pagesDone: 0,
     pagesFailed: 0,
@@ -450,14 +450,14 @@ function ExplorerStatusAction({ session, revision, onOpen }: { session: SessionS
     let alive = true;
     void window.harness["analysis:state"]({ subjectId: session.subjectId, sessionId: session.id, background: true }).then((result) => {
       if (!alive || !result.ok) return;
-      setStatus({ status: result.value.status, pagesDone: result.value.pagesDone, pagesFailed: result.value.pagesFailed });
+      setStatus({ status: result.value.stale ? "stale" : result.value.status, pagesDone: result.value.pagesDone, pagesFailed: result.value.pagesFailed, structure: result.value.structure });
     });
     return () => {
       alive = false;
     };
   }, [session.subjectId, session.id, revision]);
 
-  const presented = presentStatus({ status: status.status, pagesDone: status.pagesDone, pagesFailed: status.pagesFailed, strings: t });
+  const presented = presentStatus({ ...status, strings: t });
   return <button
     type="button"
     className={`session-status-action ${presented.tone}`}
