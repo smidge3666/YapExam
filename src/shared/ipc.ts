@@ -371,7 +371,7 @@ export interface IpcContract {
 
   /** Close the session harness (contract §16b). Used by delete and by switching sessions. */
   "analysis:closeHarness": {
-    request: { subjectId: string; sessionId: string; checkOnly?: boolean };
+    request: { subjectId: string; sessionId: string; checkOnly?: boolean; keepActiveAnalysis?: boolean };
     response: { readonly closed: boolean; readonly analysisActive?: boolean };
   };
 

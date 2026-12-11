@@ -99,6 +99,7 @@ type ActiveRun = {
   interruptOnStop?: boolean;
   tasks: Map<TaskId, Promise<unknown> | null>;
   recordPageEvent?: (event: PageLogEvent) => void;
+  lastProgress?: RunProgress;
 };
 const SLOTS = ["question", "scheme"] as const;
 
@@ -212,6 +213,20 @@ export class AnalysisRunner {
       this.#publish(settled);
       if (failure) throw failure.error;
       return settled;
+    } catch (error) {
+      // An unexpected storage/finalization fault may bypass the normal terminal
+      // push. End the transient busy state without claiming a durable result.
+      const last = active.lastProgress;
+      if (last && (last.status === "running" || last.status === "stopping" ||
+          last.structureState === "extracting" || last.structureState === "structuring")) {
+        try {
+          this.#publish({ ...last, status: "stopped",
+            ...(last.structureState ? { structureState: "interrupted" } : {}),
+            currentPageKey: null, currentPageKeys: { question: null, scheme: null },
+            settledPage: null, eta: null, slowPages: { question: null, scheme: null } });
+        } catch { /* Preserve the original error if the progress sink also fails. */ }
+      }
+      throw error;
     } finally {
       unregisterPageTaskDeps(String(input.conversationId));
       this._release(active);
@@ -752,6 +767,7 @@ export class AnalysisRunner {
   }
 
   #publish(progress: RunProgress): void {
+    if (this.#active?.runId === progress.runId) this.#active.lastProgress = progress;
     this.options.onProgress?.(progress);
   }
 }

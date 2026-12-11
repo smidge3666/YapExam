@@ -551,6 +551,25 @@ describe("two slot lanes with real Durable, SQLite and loopback Vision", () => {
 });
 
 describe("the run orchestrator", () => {
+  it("ends transient busy progress when finalization unexpectedly rejects, without rewriting committed evidence", async () => {
+    const f = await openRun();
+    const progress: RunProgress[] = [];
+    const runner = new AnalysisRunner({ harness: f.harness, onProgress: p => progress.push(p),
+      onSettled: async () => { throw new Error("finalization fault"); } });
+    const input = inputFor(f.conversationId, "rejected-finalization", [1], []);
+    try {
+      await expect(runner.start(input, { ...f.deps, requestBitmap: async request => ({
+        kind: "blank", pageKey: request.pageKey, pixelWidth: 1200, pixelHeight: 1600, longEdgePx: 1600,
+      }) })).rejects.toThrow("finalization fault");
+      expect(progress.some(p => p.status === "running")).toBe(true);
+      expect(progress.at(-1)).toMatchObject({ runId: input.runId, status: "stopped",
+        currentPageKeys: { question: null, scheme: null }, eta: null });
+      expect(runner.isRunning).toBe(false);
+      expect(await f.harness.snapshot(AnalysisManifestDoc, ctx)).toMatchObject({ runId: input.runId, status: "complete" });
+      expect(await f.harness.snapshot(PageAnalysisDoc, pageDocKey(input.runId, "q:01"), ctx)).toMatchObject({ status: "committed" });
+    } finally { await f.close(); }
+  });
+
   it("analyses every selected page once and finishes complete", async () => {
     const f = await openRun();
     const progress: { pagesDone: number }[] = [];

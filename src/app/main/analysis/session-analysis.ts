@@ -582,6 +582,32 @@ export class SessionAnalysisService {
       if (this.#logVisit === visit && this.#sessions.has(key) && !this.#departures.has(key)) visit.ready = true;
     };
   }
+
+  leaveForeground(subjectId: string, sessionId: string): void {
+    const key = this.#key(assertId(subjectId, "subjectId"), assertId(sessionId, "sessionId"));
+    if (this.#logVisit?.key === key) this.#logVisit = undefined;
+    this.#repairReads.get(key)?.abort();
+    this.#repairPreviews.delete(key);
+    this.#questionPreviews.delete(key);
+    this.cancelEstimate(subjectId, sessionId);
+  }
+
+  isForeground(subjectId: string, sessionId: string): boolean {
+    return this.#logVisit?.key === this.#key(assertId(subjectId, "subjectId"), assertId(sessionId, "sessionId"));
+  }
+
+  async closeIfIdleAndDetached(subjectId: string, sessionId: string, hasPendingWork?: () => boolean): Promise<boolean> {
+    return this.withLifecycle(subjectId, sessionId, async () => {
+      const key = this.#key(subjectId, sessionId);
+      const extras = this.#sessions.get(key);
+      if (!extras || this.isForeground(subjectId, sessionId) || this.hasActiveAnalysis(subjectId, sessionId) ||
+          hasPendingWork?.() || extras.admissions !== 0 || extras.grading?.busy || extras.voice?.busy ||
+          this.#repairReads.has(key) || this.#pdfMutations.has(key)) return false;
+      await this.close(subjectId, sessionId);
+      return true;
+    });
+  }
+
   #logAccess(raw: unknown, senderId: number) {
     const request = validateAgentLogRequest(raw);
     const key = this.#key(request.subjectId, request.sessionId);

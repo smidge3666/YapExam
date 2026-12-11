@@ -36,9 +36,9 @@ import { GeneralSettings } from "./GeneralSettings.js";
 import { DebugSettings } from "./DebugSettings.js";
 import { animationDuration, useAnimationSpeed } from "./animation-speed.js";
 import type { RoleRoutingTable } from "@shared/types.js";
-import type { DraftFlushStatus } from "@shared/ipc.js";
+import type { DraftFlushStatus, IpcRequest } from "@shared/ipc.js";
 import { APP_STRINGS, DEBUG_STRINGS, DRAFT_STRINGS, VOICE_STRINGS, SCHEMA_EDITOR_STRINGS, AGENT_EDITOR_STRINGS, PROVIDER_STRINGS, PI_CATALOG_STRINGS, PI_NATIVE_STRINGS, currentAppLanguage } from "../i18n.js";
-import { presentStatus } from "./session-status.js";
+import { advanceSidebarProgress, isLiveAnalysis, presentSidebarStatus, presentStatus, type SidebarAnalysisRow, type SidebarProgress } from "./session-status.js";
 import { overlayHiddenReason } from "../pdf/overlay-evidence.js";
 import type { ViewerOverlayInput } from "./PdfViewer.js";
 import { SessionAnalysisPanel } from "./SessionAnalysisPanel.js";
@@ -212,14 +212,46 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
   const [voiceActions, setVoiceActions] = useState<AnswerActions | null>(null);
   const [readerRevision, setReaderRevision] = useState(0);
   const [statusRevision, setStatusRevision] = useState(0);
+  // Shell stays mounted across paper visits. Retain the last accepted sequence for each row,
+  // including settled runs; only a settlement increments that row's read revision.
+  const [analysisRows, setAnalysisRows] = useState<ReadonlyMap<string, SidebarAnalysisRow>>(() => new Map());
+  const analysisRowsRef = useRef(analysisRows);
+  const selectedAnalysisKey = useRef<string | null>(null);
+  const subjectScreenId = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    selectedAnalysisKey.current = selectedSession ? `${selectedSession.subjectId}/${selectedSession.id}` : null;
+    subjectScreenId.current = view === "explorer" && !selectedSession ? selectedSubject : null;
+  }, [selectedSession, selectedSubject, view]);
+  useEffect(() => window.harness.onAnalysisProgress(event => {
+    const key = `${event.subjectId}/${event.sessionId}`;
+    const previous = analysisRowsRef.current.get(key);
+    const { runId, seq, status, structureState, pagesDone, pagesTotal, pagesFailed } = event;
+    const next = advanceSidebarProgress(previous, { runId, seq, status, structureState, pagesDone, pagesTotal, pagesFailed });
+    if (!next) return;
+    const rows = new Map(analysisRowsRef.current);
+    rows.set(key, next);
+    analysisRowsRef.current = rows;
+    setAnalysisRows(rows);
+    if (next.revision !== (previous?.revision ?? 0) && selectedAnalysisKey.current !== key) {
+      void bridge.releaseSession(event.subjectId, event.sessionId);
+    }
+  }), [bridge]);
+  const forgetAnalysis = (subjectId: string, sessionId?: string) => {
+    const rows = new Map(analysisRowsRef.current);
+    for (const key of rows.keys()) {
+      if (sessionId === undefined ? key.startsWith(`${subjectId}/`) : key === `${subjectId}/${sessionId}`) rows.delete(key);
+    }
+    analysisRowsRef.current = rows;
+    setAnalysisRows(rows);
+  };
+
   const refreshStatus = useCallback(() => setStatusRevision((value) => value + 1), []);
   const pdfDocumentKey = selectedSession ? `${selectedSession.subjectId}/${selectedSession.id}` : "unknown";
   const reportPdfError = useCallback((kind: import("@shared/types.js").PdfViewerErrorKind, message: string, page?: number) => {
     void window.harness["renderer:log"]({ documentKey: pdfDocumentKey, kind, message, ...(page ? { pageNumber: page } : {}) });
   }, [pdfDocumentKey]);
 
-  // Every path out of a session uses the same acknowledged departure. Disable screen I/O
-  // before issuing close so a focus/progress refresh cannot reopen the old database behind it.
+  // Flush drafts before leaving. Only deletion requires a stop confirmation.
   const leaveSession = (after: () => void, deleting = false) => guardSchema(() => {
     if (view === "practice" && practiceDeparture.current) practiceDeparture.current(after);
     else if (!deleting && selectedSession && paperDeparture.current) paperDeparture.current(() => void requestDeparture(after, deleting));
@@ -228,13 +260,13 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
   const requestDeparture = async (after: () => void, deleting: boolean) => {
     if (navigation.current || checkingDeparture.current || departurePrompt) return;
     if (!selectedSession) { after(); return; }
+    if (!deleting) { void leaveSessionNow(after); return; }
     checkingDeparture.current = true;
     setCheckingClose(true);
     try {
       const result = await window.harness["analysis:closeHarness"]({ subjectId: selectedSession.subjectId, sessionId: selectedSession.id, checkOnly: true });
       if (!result.ok) return;
-      if (result.value.analysisActive || deleting) setDeparturePrompt({ after, deleting, active: result.value.analysisActive === true });
-      else void leaveSessionNow(after, deleting);
+      setDeparturePrompt({ after, deleting, active: result.value.analysisActive === true });
     } finally {
       checkingDeparture.current = false;
       setCheckingClose(false);
@@ -247,15 +279,27 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
     const prefix = `${previous.subjectId}/${previous.id}`;
     if (pdfSlotReaders.isBlocked(`${prefix}/question`) || pdfSlotReaders.isBlocked(`${prefix}/scheme`)) return;
     navigation.current = true;
-    bridge.blockSession(previous.subjectId, previous.id);
+    if (deleting) bridge.blockSession(previous.subjectId, previous.id);
     let departed = false;
     let restoreViewers = false;
     void stopSessionCapture({ subjectId: previous.subjectId, sessionId: previous.id }); // Stop tracks before requesting main's departure barrier.
     flushSync(() => setLeaving(true));
     try {
       const ids = { subjectId: previous.subjectId, sessionId: previous.id };
-      const closed = await window.harness["analysis:closeHarness"](ids);
+      const rowBeforeLeave = analysisRowsRef.current.get(prefix);
+      const closed = await window.harness["analysis:closeHarness"](deleting ? ids : { ...ids, keepActiveAnalysis: true });
       if (!closed.ok) return; // Main surfaced the error; keep the old screen.
+      if (!deleting && !closed.value.closed && closed.value.analysisActive) {
+        flushSync(() => { after(); });
+        departed = true;
+        const rowAfter = analysisRowsRef.current.get(prefix);
+        if (rowAfter && !isLiveAnalysis(rowAfter.progress) && rowAfter.revision !== (rowBeforeLeave?.revision ?? 0)) {
+          void bridge.releaseSession(ids.subjectId, ids.sessionId);
+        }
+        return;
+      }
+      if (!closed.value.closed) return;
+      bridge.blockSession(previous.subjectId, previous.id);
       await bridge.drain();
       await pdfSlotReaders.withClosed(`${prefix}/question`, () =>
         pdfSlotReaders.withClosed(`${prefix}/scheme`, async () => {
@@ -263,6 +307,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
           if (deleting) {
             invalidatePdfRenderCache();
             if (!(await window.harness["session:delete"](ids)).ok) return;
+            forgetAnalysis(ids.subjectId, ids.sessionId);
           }
           flushSync(() => { after(); refreshStatus(); });
           departed = true;
@@ -276,6 +321,69 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
       navigation.current = false;
       if (!departed) bridge.allowSession(previous.subjectId, previous.id);
       if (restoreViewers) setReaderRevision((value) => value + 1);
+      setLeaving(false);
+    }
+  };
+
+  // The subject screen can have multiple detached child Harnesses and rasterisers.
+  // Hold navigation and both slot barriers until main acknowledges deletion.
+  const deleteSubjectSessions = async (request: IpcRequest<"subject:delete">, confirmed: boolean): Promise<{ deleted: true } | { deleted: false; active: boolean }> => {
+    const { subjectId } = request;
+    if (navigation.current || checkingDeparture.current || subjectScreenId.current !== subjectId) throw new Error(PRACTICE_STRINGS[currentAppLanguage()].failed);
+    navigation.current = true;
+    if (!confirmed) setCheckingClose(true);
+    let children: readonly SessionSummary[] = [];
+    let blocked = false;
+    let deleted = false;
+    try {
+      const list = await window.harness["session:list"]({ subjectId });
+      if (!list.ok) throw new Error(list.error.message);
+      children = list.value;
+      if (!confirmed) {
+        let active = false;
+        for (const child of children) {
+          const status = await window.harness["analysis:closeHarness"]({ subjectId, sessionId: child.id, checkOnly: true });
+          if (!status.ok) throw new Error(status.error.message);
+          active ||= status.value.analysisActive === true;
+        }
+        if (active || (request.expectedCount ?? 0) > 0) return { deleted: false, active };
+      }
+      flushSync(() => { setCheckingClose(false); setLeaving(true); });
+      for (const child of children) bridge.blockSession(subjectId, child.id);
+      blocked = true;
+      const closes = await Promise.allSettled(children.map(async child => {
+        const closed = await window.harness["analysis:closeHarness"]({ subjectId, sessionId: child.id });
+        if (!closed.ok) throw new Error(closed.error.message);
+        if (!closed.value.closed) throw new Error(APP_STRINGS[currentAppLanguage()]["session.close.teardownError"]);
+      }));
+      for (const close of closes) {
+        if (close.status === "rejected") throw close.reason;
+      }
+      await bridge.drain();
+      const closeReaders = async (index: number): Promise<void> => {
+        const child = children[index];
+        if (child) {
+          const prefix = `${subjectId}/${child.id}`;
+          await pdfSlotReaders.withClosed(`${prefix}/question`, () =>
+            pdfSlotReaders.withClosed(`${prefix}/scheme`, () => closeReaders(index + 1)));
+        } else {
+          invalidatePdfRenderCache();
+          const result = await window.harness["subject:delete"](request);
+          if (!result.ok) throw new Error(result.error.message);
+          deleted = true;
+          forgetAnalysis(subjectId);
+        }
+      };
+      await closeReaders(0);
+      await refresh();
+      return { deleted: true };
+    } finally {
+      if (blocked && !deleted) {
+        for (const child of children) bridge.allowSession(subjectId, child.id);
+        refreshStatus();
+      }
+      navigation.current = false;
+      setCheckingClose(false);
       setLeaving(false);
     }
   };
@@ -343,7 +451,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
             <label className="search-field"><span className="search-glyph" aria-hidden="true">⌕</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search sessions…" aria-label="Search sessions" /></label>
           </div>
 
-          <SessionList rows={sessions} subjects={subjects} query={query} selectedSubject={view === "explorer" ? selectedSubject : null} selectedSession={selectedSession} statusRevision={statusRevision} onSelectSession={openSession} onOpenSubject={openSubject} />
+          <SessionList rows={sessions} subjects={subjects} query={query} selectedSubject={view === "explorer" ? selectedSubject : null} selectedSession={selectedSession} statusRevision={statusRevision} analysisRows={analysisRows} statusReadPaused={leaving} onSelectSession={openSession} onOpenSubject={openSubject} />
 
           <div className="sidebar-footer">
             <button type="button" className={`nav-item ${settingsOpen ? "active" : ""}`} onClick={() => openSettingsTab(selectedSession ? "general" : "appearance")} title="Settings"><span className="nav-glyph" aria-hidden="true">⚙</span><span>SETTINGS</span></button>
@@ -356,7 +464,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
           <main className="main-content">
             {view === "welcome" && <RecentSessions rows={sessions} subjects={subjects} query={query} onOpenSubject={openSubject} onOpenSession={openSession} onBrowse={openSubjects} />}
             {view === "practice" && <Practice subjects={subjects} openSource={openPracticeSource} departure={practiceDeparture} />}
-            {view === "explorer" && <ExplorerContent providers={providers} subjects={subjects} selectedSubject={selectedSubject} setSelectedSubject={id => { setSelectedSubject(id); setConfigurationSubject(null); }} configurationSubject={configurationSubject} setConfigurationSubject={setConfigurationSubject} selectedSession={selectedSession} setSelectedSession={setSelectedSession} onSubjects={refresh} reportPdfError={reportPdfError} roleRouting={roleRouting} leaving={leaving} readerRevision={readerRevision} onOpenSession={openSession} onConfigureModel={() => openSettingsTab("models")} refreshStatus={refreshStatus} onClose={() => void leaveSession(() => setSelectedSession(null))} onDelete={() => void leaveSession(() => { setSelectedSession(null); void refresh(); }, true)} paperDeparture={paperDeparture} paperFlush={paperFlush} />}
+            {view === "explorer" && <ExplorerContent providers={providers} subjects={subjects} selectedSubject={selectedSubject} setSelectedSubject={id => { setSelectedSubject(id); setConfigurationSubject(null); }} configurationSubject={configurationSubject} setConfigurationSubject={setConfigurationSubject} selectedSession={selectedSession} setSelectedSession={setSelectedSession} onSubjects={refresh} onDeleteSubject={deleteSubjectSessions} reportPdfError={reportPdfError} roleRouting={roleRouting} leaving={leaving} readerRevision={readerRevision} onOpenSession={openSession} onConfigureModel={() => openSettingsTab("models")} refreshStatus={refreshStatus} onClose={() => void leaveSession(() => setSelectedSession(null))} onDelete={() => void leaveSession(() => { setSelectedSession(null); void refresh(); }, true)} paperDeparture={paperDeparture} paperFlush={paperFlush} />}
 
           </main>
         </div>
@@ -408,7 +516,7 @@ function useSessions(subjects: readonly Subject[]): readonly SessionRow[] {
   return rows;
 }
 
-function SessionList({ rows, subjects, query, selectedSubject, selectedSession, statusRevision, onSelectSession, onOpenSubject }: { rows: readonly SessionRow[]; subjects: readonly Subject[]; query: string; selectedSubject: string | null; selectedSession: SessionSummary | null; statusRevision: number; onSelectSession: (session: SessionSummary) => void; onOpenSubject: (id: string, configure?: boolean) => void }) {
+function SessionList({ rows, subjects, query, selectedSubject, selectedSession, statusRevision, analysisRows, statusReadPaused, onSelectSession, onOpenSubject }: { rows: readonly SessionRow[]; subjects: readonly Subject[]; query: string; selectedSubject: string | null; selectedSession: SessionSummary | null; statusRevision: number; analysisRows: ReadonlyMap<string, SidebarAnalysisRow>; statusReadPaused: boolean; onSelectSession: (session: SessionSummary) => void; onOpenSubject: (id: string, configure?: boolean) => void }) {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const needle = query.trim().toLowerCase();
   return <div className="session-list">
@@ -432,7 +540,7 @@ function SessionList({ rows, subjects, query, selectedSubject, selectedSession, 
               <span className="session-entry-name">{row.session.name}</span>
 
             </button>
-            <ExplorerStatusAction session={row.session} revision={statusRevision} onOpen={() => onSelectSession(row.session)} />
+            <ExplorerStatusAction session={row.session} paused={statusReadPaused} revision={statusRevision + (analysisRows.get(`${subject.id}/${row.session.id}`)?.revision ?? 0)} liveProgress={analysisRows.get(`${subject.id}/${row.session.id}`)?.progress} onOpen={() => onSelectSession(row.session)} />
           </div>)}
         </div>}
       </div>;
@@ -456,26 +564,28 @@ function formatDate(iso: string): string {
  * Harness per row (contract §16b's "do not open a Harness for every explorer row"): a single
  * `analysis:state` background read per visible row, with no retained handle.
  */
-function ExplorerStatusAction({ session, revision, onOpen }: { session: SessionSummary; revision: number; onOpen: () => void }) {
+function ExplorerStatusAction({ session, revision, liveProgress, paused, onOpen }: { session: SessionSummary; revision: number; paused: boolean; liveProgress?: SidebarProgress; onOpen: () => void }) {
   const t = APP_STRINGS[currentAppLanguage()];
-  const [status, setStatus] = useState<Parameters<typeof presentStatus>[0]>({
-    status: null,
-    pagesDone: 0,
-    pagesFailed: 0,
+  const [loaded, setLoaded] = useState<{ revision: number; status: Parameters<typeof presentStatus>[0] }>({
+    revision: -1,
+    status: { status: null, pagesDone: 0, pagesFailed: 0 },
   });
 
   useEffect(() => {
+    // A departure latches main before terminal progress arrives. Do not start
+    // passive reads until teardown finishes; unchanged rows need no extra read.
+    if (paused || loaded.revision === revision) return;
     let alive = true;
     void window.harness["analysis:state"]({ subjectId: session.subjectId, sessionId: session.id, background: true }).then((result) => {
       if (!alive || !result.ok) return;
-      setStatus({ status: result.value.stale ? "stale" : result.value.status, pagesDone: result.value.pagesDone, pagesFailed: result.value.pagesFailed, structure: result.value.structure });
+      setLoaded({ revision, status: { status: result.value.stale ? "stale" : result.value.status, pagesDone: result.value.pagesDone, pagesFailed: result.value.pagesFailed, structure: result.value.structure } });
     });
     return () => {
       alive = false;
     };
-  }, [session.subjectId, session.id, revision]);
+  }, [session.subjectId, session.id, revision, paused, loaded.revision]);
 
-  const presented = presentStatus({ ...status, strings: t });
+  const presented = presentSidebarStatus(loaded.status, loaded.revision, revision, liveProgress, t);
   return <button
     type="button"
     className={`session-status-action ${presented.tone}`}
@@ -518,7 +628,7 @@ function RecentSessions({ rows, subjects, query, onOpenSubject, onOpenSession, o
 
 /* ------------------------------------------------------------------ explorer */
 
-function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubject, configurationSubject, setConfigurationSubject, selectedSession, setSelectedSession, onSubjects, reportPdfError, roleRouting, leaving, readerRevision, refreshStatus, onOpenSession, onConfigureModel, onClose, onDelete, paperDeparture, paperFlush }: {
+function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubject, configurationSubject, setConfigurationSubject, selectedSession, setSelectedSession, onSubjects, onDeleteSubject, reportPdfError, roleRouting, leaving, readerRevision, refreshStatus, onOpenSession, onConfigureModel, onClose, onDelete, paperDeparture, paperFlush }: {
   providers: readonly ProviderSummary[];
   subjects: readonly Subject[];
   selectedSubject: string | null;
@@ -528,6 +638,7 @@ function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubj
   selectedSession: SessionSummary | null;
   setSelectedSession: Dispatch<SetStateAction<SessionSummary | null>>;
   onSubjects: () => Promise<void>;
+  onDeleteSubject: (request: IpcRequest<"subject:delete">, confirmed: boolean) => Promise<{ deleted: true } | { deleted: false; active: boolean }>;
   reportPdfError: (kind: import("@shared/types.js").PdfViewerErrorKind, message: string, page?: number) => void;
   roleRouting: RoleRoutingTable;
   leaving: boolean;
@@ -544,7 +655,7 @@ function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubj
   const [showSubject, setShowSubject] = useState(false);
   const [showSession, setShowSession] = useState(false);
   const [renaming, setRenaming] = useState<SessionSummary | null>(null);
-  const [practiceDelete, setPracticeDelete] = useState<{ subjectId: string; count: number } | null>(null);
+  const [practiceDelete, setPracticeDelete] = useState<{ subjectId: string; count: number; active: boolean } | null>(null);
   const [subjectDeleteBusy, setSubjectDeleteBusy] = useState(false);
   const [subjectDeleteError, setSubjectDeleteError] = useState<string | null>(null);
   const subject = subjects.find((value) => value.id === selectedSubject) ?? null;
@@ -586,25 +697,18 @@ function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubj
     try {
       const count = await window.harness["practice:subjectCount"]({ subjectId: subject.id });
       if (!count.ok) { setSubjectDeleteError(count.error.message); return; }
-      if (count.value > 0) { setPracticeDelete({ subjectId: subject.id, count: count.value }); return; }
-      invalidatePdfRenderCache();
-      const result = await window.harness["subject:delete"]({ subjectId: subject.id, expectedCount: 0 });
-      if (result.ok) await onSubjects();
-      else setSubjectDeleteError(result.error.message);
-    } catch { setSubjectDeleteError(PRACTICE_STRINGS[currentAppLanguage()].failed); }
+      const result = await onDeleteSubject({ subjectId: subject.id, expectedCount: count.value }, false);
+      if (!result.deleted) setPracticeDelete({ subjectId: subject.id, count: count.value, active: result.active });
+    } catch (error) { setSubjectDeleteError(error instanceof Error ? error.message : PRACTICE_STRINGS[currentAppLanguage()].failed); }
     finally { setSubjectDeleteBusy(false); }
   };
-  const confirmSubjectDelete = async (choice: PracticeDeleteChoice) => {
+  const confirmSubjectDelete = async (choice?: PracticeDeleteChoice) => {
     if (!practiceDelete || subjectDeleteBusy || practiceDelete.subjectId !== subject?.id) return;
     setSubjectDeleteBusy(true); setSubjectDeleteError(null);
     try {
-      invalidatePdfRenderCache();
-      const result = await window.harness["subject:delete"]({ subjectId: practiceDelete.subjectId, choice, expectedCount: practiceDelete.count });
-      setPracticeDelete(null);
-      if (result.ok) await onSubjects();
-      else setSubjectDeleteError(result.error.message);
-    } catch { setSubjectDeleteError(PRACTICE_STRINGS[currentAppLanguage()].failed); }
-    finally { setSubjectDeleteBusy(false); }
+      await onDeleteSubject({ subjectId: practiceDelete.subjectId, choice, expectedCount: practiceDelete.count }, true);
+    } catch (error) { setSubjectDeleteError(error instanceof Error ? error.message : PRACTICE_STRINGS[currentAppLanguage()].failed); }
+    finally { setPracticeDelete(null); setSubjectDeleteBusy(false); }
   };
 
   if (selectedSession && subject && selectedSession.subjectId === subject.id) {
@@ -646,11 +750,14 @@ function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubj
     {subjectDeleteError && <div className="banner error" role="alert">{subjectDeleteError}</div>}
     {practiceDelete?.subjectId === subject.id && <div className="modal-backdrop"><div className="modal small-modal" role="alertdialog" aria-modal="true" aria-labelledby="practice-delete-subject-title" onKeyDown={event => { if (event.key === "Escape" && !subjectDeleteBusy) setPracticeDelete(null); }}>
       <div className="modal-header"><h2 id="practice-delete-subject-title">{PRACTICE_STRINGS[currentAppLanguage()].subjectDelete}</h2></div>
-      <p>{PRACTICE_STRINGS[currentAppLanguage()].subjectDeleteBody} ({practiceDelete.count})</p>
+      {practiceDelete.count > 0 && <p>{PRACTICE_STRINGS[currentAppLanguage()].subjectDeleteBody} ({practiceDelete.count})</p>}
+      {practiceDelete.active && <p>{APP_STRINGS[currentAppLanguage()]["subject.delete.activeAnalysis"]}</p>}
       <div className="modal-actions">
-        <button type="button" className="secondary-button" disabled={subjectDeleteBusy} onClick={() => setPracticeDelete(null)}>{PRACTICE_STRINGS[currentAppLanguage()].cancel}</button>
-        <button type="button" className="primary-button" autoFocus disabled={subjectDeleteBusy} onClick={() => void confirmSubjectDelete("keep")}>{PRACTICE_STRINGS[currentAppLanguage()].keepCards}</button>
-        <button type="button" className="danger-link" disabled={subjectDeleteBusy} onClick={() => void confirmSubjectDelete("delete")}>{PRACTICE_STRINGS[currentAppLanguage()].deleteCards}</button>
+        <button type="button" className="secondary-button" autoFocus disabled={subjectDeleteBusy} onClick={() => setPracticeDelete(null)}>{PRACTICE_STRINGS[currentAppLanguage()].cancel}</button>
+        {practiceDelete.count > 0 ? <>
+          <button type="button" className="primary-button" disabled={subjectDeleteBusy} onClick={() => void confirmSubjectDelete("keep")}>{PRACTICE_STRINGS[currentAppLanguage()].keepCards}</button>
+          <button type="button" className="danger-link" disabled={subjectDeleteBusy} onClick={() => void confirmSubjectDelete("delete")}>{PRACTICE_STRINGS[currentAppLanguage()].deleteCards}</button>
+        </> : <button type="button" className="danger-link" disabled={subjectDeleteBusy} onClick={() => void confirmSubjectDelete()}>{APP_STRINGS[currentAppLanguage()]["session.close.stopDelete"]}</button>}
       </div>
     </div></div>}
 

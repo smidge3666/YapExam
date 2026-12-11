@@ -130,6 +130,7 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
   const structurePresentation = presentedStructure ? structureMessage(presentedStructure, ms) : null;
   const hasRun = !!analysis.state?.runId;
   const progress = analysis.progress;
+  const activePageKeys = progress?.currentPageKeys ?? analysis.state?.activePageKeys;
   const presented = presentStatus({
     status: retrying ? (stoppingRetry ? "stopping" : "running") : status,
     pagesFailed: progress?.pagesFailed ?? analysis.state?.pagesFailed ?? 0,
@@ -141,7 +142,7 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
   const hasQuestion = session.questionPdf !== null;
   const hasScheme = session.schemePdf !== null;
   const missingPdf = !hasQuestion || !hasScheme;
-  const running = !!analysis.structureAction || retrying || status === "running" || status === "stopping" || progress?.status === "running" || progress?.status === "stopping";
+  const running = !!analysis.structureAction || retrying || status === "running" || status === "stopping" || progress?.status === "running" || progress?.status === "stopping" || structure?.state === "extracting" || structure?.state === "structuring" || activeStage === "extracting" || activeStage === "structuring";
 
   const questionRange = draftToSpec(draft.question);
   const schemeRange = draftToSpec(draft.scheme);
@@ -401,11 +402,11 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
           </p>
         ) : null}
 
-        {running && progress && Object.values(progress.currentPageKeys).some(Boolean) && <p className="field-note">
+        {running && activePageKeys && Object.values(activePageKeys).some(Boolean) && <p className="field-note">
           {(["question", "scheme"] as const).flatMap(slot => {
-            const pageKey = progress.currentPageKeys[slot];
+            const pageKey = activePageKeys[slot];
             return pageKey ? [t["analysis.activePage"](t[`session.slot.${slot}`], Number(pageKey.split(":")[1])) +
-              (progress.slowPages[slot]?.pageKey === pageKey ? ` (${t["analysis.slow"]})` : "")] : [];
+              (progress?.slowPages[slot]?.pageKey === pageKey ? ` (${t["analysis.slow"]})` : "")] : [];
           }).join(" · ")}
         </p>}
 

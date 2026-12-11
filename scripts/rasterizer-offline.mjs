@@ -6,10 +6,11 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { createHash } from "node:crypto";
 import { deflateSync } from "node:zlib";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { withTestElectron, freePort, connectTestPage, eventually, sessionDescriptors, openSessionByName } from "./test-electron.mjs";
+import { loopbackMainEntry } from "./smoke/harness.mjs";
 
 const SUBJECT = "a".repeat(32), PROVIDER = "c".repeat(32);
 const id = n => n.toString(16).padStart(32, "0");
@@ -131,8 +132,8 @@ const instrumentation = String.raw`(() => {
     if (cut === "blank" && !closedAtRead && rec.request.pageKey === "q:01") {
       closedAtRead = true;
       requestsAtBlankClose = requests.map(r=>r.pageKey);
-      const button = [...document.querySelectorAll(".page-bar button")].find(b => b.textContent.trim() === "Close");
-      if (!button) throw Error("Close control absent at blank proof");
+      const button = [...document.querySelectorAll(".page-bar button")].find(b => b.textContent.trim() === "Delete session");
+      if (!button) throw Error("Delete session control absent at blank proof");
       button.click();
     }
     return data;
@@ -187,13 +188,30 @@ async function runProfile(profile) {
     try {
       assert.ok(req.socket.remoteAddress === "127.0.0.1" || req.socket.remoteAddress === "::ffff:127.0.0.1");
       if (req.url.endsWith("/models")) {
-        res.writeHead(200, {"content-type":"application/json"}).end(JSON.stringify({data:[{id:"fake-vision",context_length:128000,input_modalities:["text","image"]}]})); return;
+        res.writeHead(200, {"content-type":"application/json"}).end(JSON.stringify({data:[{id:"fake-vision",context_length:128000,max_output_tokens:16384,input_modalities:["text","image"]}]})); return;
       }
       const chunks = [];
       for await (const chunk of req) chunks.push(chunk);
       const body = JSON.parse(Buffer.concat(chunks).toString());
-      const parts = body.messages.flatMap(m => Array.isArray(m.content) ? m.content : []);
+      const content = body.messages.find(m => m.role === "user").content;
+      const parts = Array.isArray(content) ? content : [{type:"text",text:content}];
       const prompt = JSON.parse(parts.find(p => p.type === "text").text);
+      const base={id:"c",object:"chat.completion.chunk",created:1,model:"fake-vision"};
+      const reply = answer => {
+        res.writeHead(200,{"content-type":"text/event-stream"});
+        res.write(`data: ${JSON.stringify({...base,choices:[{index:0,delta:{role:"assistant",content:answer},finish_reason:null}]})}\n\n`);
+        res.write(`data: ${JSON.stringify({...base,choices:[{index:0,delta:{},finish_reason:"stop"}],usage:{prompt_tokens:900,completion_tokens:60,total_tokens:960}})}\n\n`);
+        res.end("data: [DONE]\n\n");
+      };
+      if (prompt.input) {
+        // Match synthetic fragments by ordinal only; raster assertions count Vision calls.
+        const question = prompt.input.pages.filter(p=>p.slot==="question").flatMap(p=>p.fragments);
+        const scheme = prompt.input.pages.filter(p=>p.slot==="scheme").flatMap(p=>p.fragments);
+        return reply(JSON.stringify({version:5,inputDigest:prompt.input.inputDigest,units:question.map((q,i)=>({
+          label:q.printedLabel,question:[q.id],scheme:scheme[i]?[scheme[i].id]:[],marks:scheme[i]?1:null,
+        }))}));
+      }
+      assert.equal(prompt.version,4);
       const image = parts.find(p => p.type === "image_url");
       const uri = typeof image.image_url === "string" ? image.image_url : image.image_url.url;
       const match = /^data:(image\/(?:png|webp));base64,(.+)$/.exec(uri);
@@ -206,22 +224,12 @@ async function runProfile(profile) {
       const {slot,pageNumber} = prompt;
       const pageKey = `${slot === "question" ? "q" : "s"}:${String(pageNumber).padStart(2,"0")}`;
       calls.push({pageKey,bytes:bytes.length,mime:match[1],decoded,previousOpenUnitId:prompt.previousOpenUnitId,previousSectionHeading:prompt.previousSectionHeading});
-      const question = slot === "question";
-      const unitId = `${pageNumber}(a)`;
-      const answer = JSON.stringify(question ? {
-        pageKind:slot, confidence:0.95, openUnitAtPageEnd:unitId, figures:[],
-        sectionHeading:"Section A", units:[{
-          unitId,isContinuation:false,questionText:question?"State one.":null,
-          box:question?[0.1,0.1,0.5,0.1]:null,questionMarks:question?1:null, figureRefs:[],requiresVisualGrading:false,
-        }],
-      } : {pageKind: "scheme", confidence: 0.95, sectionHeading: "Section A", openUnitAtPageEnd: unitId, parentTotals: [], units: [{unitId, isContinuation: false, schemeMaxMarks: 1, box: [0.1,0.1,0.5,0.1], requiresVisualGrading: false, schemeText: "**one** [1]"}]});
-      const respond = () => {
-        const base={id:"c",object:"chat.completion.chunk",created:1,model:"fake-vision"};
-        res.writeHead(200,{"content-type":"text/event-stream"});
-        res.write(`data: ${JSON.stringify({...base,choices:[{index:0,delta:{role:"assistant",content:answer},finish_reason:null}]})}\n\n`);
-        res.write(`data: ${JSON.stringify({...base,choices:[{index:0,delta:{},finish_reason:"stop"}],usage:{prompt_tokens:900,completion_tokens:60,total_tokens:960}})}\n\n`);
-        res.end("data: [DONE]\n\n");
-      };
+      const answer = JSON.stringify({version:4,fragments:[{
+        printedLabel:String(pageNumber),markdown:slot==="question"?"State one. [1]":"**one** [1]",
+        kind:"text",box:[0.1,0.1,0.5,0.1],marks:{text:"[1]",amounts:[1]},
+        requiresVisualGrading:false,figureRefs:[],
+      }],figures:[]});
+      const respond = () => reply(answer);
       if(hold) {
         held.push(respond);
         res.on("close", () => {
@@ -266,12 +274,13 @@ async function runProfile(profile) {
         const nextInk=pagePdf(["0 g 300 200 12 12 re f\n"]);
         nextSession=await seedSession(userData,8,"Independent next session",nextInk,nextInk,["1","1"],[1,1]);
       }
-      await json(join(root,"subject.json"),{version:1,id:SUBJECT,name:"Raster offline",createdAt:new Date().toISOString(),settings:{schemaId:null,customModels:[],roleOverrides:{}},sessionCount:sessions.length+closeSessions.length+Number(Boolean(capSession))+Number(Boolean(nextSession))});
+      await json(join(root,"subject.json"),{version:1,id:SUBJECT,name:"Raster offline",createdAt:new Date().toISOString(),settings:{schemaId:"spm-science-en",customModels:[],roleOverrides:{}},sessionCount:sessions.length+closeSessions.length+Number(Boolean(capSession))+Number(Boolean(nextSession))});
       const timestamp = new Date().toISOString(), baseUrl = `http://127.0.0.1:${modelPort}/v1`;
-      await json(join(userData,"providers.json"),{version:1,providers:[{id:PROVIDER,label:"loopback",baseUrl,hasKey:true,manualModelIds:[],thinkingLevelMap:{},models:[{id:"fake-vision",ownedBy:null,contextLength:128000,inputModalities:["text","image"],reportedThinkingLevelMap:null}],modelConfigs:[],createdAt:timestamp,updatedAt:timestamp,lastDiscovery:null}]});
-      await json(join(userData,"settings.json"),{version:1,roleRouting:{vision:{model:{providerId:PROVIDER,modelId:"fake-vision"},thinking:{kind:"preset",level:"medium"},temperature:null,maxOutputTokens:4096}}});
+      await json(join(userData,"providers.json"),{version:1,providers:[{id:PROVIDER,label:"loopback",baseUrl,hasKey:true,manualModelIds:[],thinkingLevelMap:{},models:[{id:"fake-vision",ownedBy:null,contextLength:128000,maxOutputTokens:16384,inputModalities:["text","image"],reportedThinkingLevelMap:null}],modelConfigs:[],createdAt:timestamp,updatedAt:timestamp,lastDiscovery:null}]});
+      const route={model:{providerId:PROVIDER,modelId:"fake-vision"},thinking:{kind:"preset",level:"off"},temperature:null,maxOutputTokens:4096};
+      await json(join(userData,"settings.json"),{version:1,roleRouting:{vision:route,formatter:route}});
       const port = await freePort();
-      const child = launch(port,"ignore","out/main/index.mjs",["--password-store=basic",...(profile==="webp"?[WEBP_FLAG]:[])]);
+      const child = launch(port,"ignore",await loopbackMainEntry(userData),["--password-store=basic",...(profile==="webp"?[WEBP_FLAG]:[])]);
       app = await connectTestPage(port,child);
       const evaluate = app.evaluate;
       await eventually(()=>evaluate("Boolean(window.harness && document.querySelector('.session-entry'))"),"desktop preload and seeded sessions",20000);
@@ -298,7 +307,7 @@ async function runProfile(profile) {
         await eventually(async()=>!(await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).some(t=>t.type==="worker"),"released PDF workers");
         assert.equal(await evaluate("window.rasterTest.released()"),true,"analysis canvas backing stores released");
       };
-      await value("provider:save",{id:PROVIDER,label:"loopback",baseUrl,apiKey:"sk-raster-offline-only",thinkingLevelMap:{},modelConfigs:[],manualModelIds:[]});
+      await value("provider:save",{id:PROVIDER,label:"loopback",baseUrl,apiKey:"sk-raster-offline-only",thinkingLevelMap:{off:"off"},modelConfigs:[],manualModelIds:[]});
       await evaluate(instrumentation);
       for (const session of sessions) {
         await open(session);
@@ -344,7 +353,7 @@ async function runProfile(profile) {
           await evaluate("window.rasterTest.reset()");
           const offset=calls.length;
           const admitted=await start(session,repeat>0);
-          const done=await eventually(async()=>{const s=await state(session);return s.status==="complete"&&s;},session.name+" completed",90000);
+          const done=await eventually(async()=>{const s=await state(session);return s.status==="complete"&&s.structure?.state!=="structuring"&&s.structure?.state!=="extracting"&&s;},session.name+" completed",90000);
           assert.deepEqual([done.pagesDone,done.pagesFailed,done.modelCalls],[total,0,sparse?8:6]);
           assert.equal(failures.length,0,failures.join("\n"));
           const actual=calls.slice(offset);
@@ -400,7 +409,7 @@ async function runProfile(profile) {
         await evaluate("window.rasterTest.reset()");
         const offset=calls.length;
         await start(capSession);
-        const done=await eventually(async()=>{const s=await state(capSession);return s.status==="complete"&&s;},capSession.name+" completed",90000);
+        const done=await eventually(async()=>{const s=await state(capSession);return s.status==="complete"&&s.structure?.state!=="structuring"&&s.structure?.state!=="extracting"&&s;},capSession.name+" completed",90000);
         assert.deepEqual([done.pagesDone,done.pagesFailed,done.modelCalls],[2,0,2]);
         const records=await evaluate("window.rasterTest.records");
         const stress=records.filter(r=>r.request.pageKey==="q:01");
@@ -438,23 +447,21 @@ async function runProfile(profile) {
             await eventually(()=>held.length===1,"first slot held inside loopback Vision");
             assert.deepEqual(calls.slice(offset).map(c=>c.pageKey),["q:01"]);
           }
-          await eventually(()=>click(".page-bar button","Close"),"Close during "+cut);
+          await eventually(()=>click(".page-bar button","Delete session"),"Delete during "+cut);
         }
         await eventually(()=>evaluate("Boolean(document.querySelector('.analysis-departure-dialog'))"),"departure confirmation "+cut);
         if(cut==="blank") await eventually(()=>evaluate("window.rasterTest.callbacks.length>0"),"held scheme encode while warning is open");
         if(cut==="mixed") {
-          assert.equal(await click(".analysis-departure-dialog button","Stay here"),true);
+          assert.equal(await click(".analysis-departure-dialog button","Cancel"),true);
           await eventually(()=>evaluate("!document.querySelector('.analysis-departure-dialog')"),"dismiss departure warning");
-          assert.equal((await state(session)).status,"running","Stay here leaves analysis running");
-          assert.equal(held.length,1,"no provider cancellation on Stay here");
-          await evaluate("document.querySelector('button[title=\"Show sidebar\"]')?.click()");
-          await eventually(()=>evaluate("Boolean(document.querySelector('.sidebar-footer .nav-item'))"),"Settings button");
-          await evaluate("document.querySelector('.sidebar-footer .nav-item').click()");
-          await eventually(()=>evaluate("Boolean(document.querySelector('.analysis-departure-dialog'))"),"Settings departure warning");
+          assert.equal((await state(session)).status,"running","Cancel leaves analysis running");
+          assert.equal(held.length,1,"no provider cancellation on Cancel");
+          await eventually(()=>click(".page-bar button","Delete session"),"reopen deletion warning");
+          await eventually(()=>evaluate("Boolean(document.querySelector('.analysis-departure-dialog'))"),"deletion warning");
         }
         const beforeConsent=await evaluate(`(() => {const before={notifications:window.rasterCloseNotifications.slice(),errorToasts:[...document.querySelectorAll('.toast.error')].map(e=>e.textContent)};window.rasterCloseNotifications.length=0;return before})()`);
         const departureStarted=performance.now();
-        assert.equal(await click(".analysis-departure-dialog button","Stop and leave"),true);
+        assert.equal(await click(".analysis-departure-dialog button","Stop and delete"),true);
         assert.deepEqual([...new Set(beforeDeparture)].sort(),["q:01","s:01"],"both lane requests delivered before Close");
         await eventually(async()=>/"scope":"analysis\.harness\.(?:stopping|close)"/.test((await logText()).slice(logOffset)),"main departure reached while renderer work held");
         // No provider reply is supplied. The held renderer encode may finish only
@@ -472,17 +479,21 @@ async function runProfile(profile) {
         await eventually(async()=>!(await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).some(t=>t.type==="worker"),"closed workers "+cut);
         assert.equal(await evaluate("window.rasterTest.released()"),true);
         const records=await evaluate("window.rasterTest.records");
-        const durable=latestPages(session.folder,admitted.runId);
+        // Deletion unlinks the database after the acknowledged drain. Inspect commit
+        // events from the same run and require the source directory to be gone.
+        await assert.rejects(access(session.folder), {code:"ENOENT"});
+        const pageCommits=(await logText()).slice(logOffset).trim().split("\n").filter(Boolean).map(line=>JSON.parse(line))
+          .filter(e=>e.scope==="analysis.task.commit"&&e.context?.runId===admitted.runId);
         const seen=calls.slice(offset);
         const interrupted=records.find(r=>cut==="fallback"?r.edge===1024:cut==="mixed"||cut==="blank"?r.request.pageKey==="s:01":r.edge===1600);
         assert.ok(interrupted);
         assert.ok(!seen.some(c=>c.pageKey===interrupted.request.pageKey),"stale interrupted page not sent");
-        assert.notEqual(durable.get(interrupted.request.pageKey)?.status,"committed","stale result did not commit");
-        const commits=[...durable.values()].filter(p=>p.status==="committed").map(p=>p.pageKey).sort();
+        assert.ok(!pageCommits.some(e=>e.context.pageKey===interrupted.request.pageKey),"stale result did not commit");
+        const commits=pageCommits.filter(e=>e.context.status==="committed").map(e=>e.context.pageKey).sort();
         assert.deepEqual(seen.map(c=>c.pageKey),cut==="mixed"?["q:01"]:[]);
         if(cut==="blank") assert.ok(commits.every(key=>key==="q:01"),"a blank committed before consent may be retained");
         else assert.deepEqual(commits,[]);
-        assert.ok([...durable.values()].every(p=>p.status==="committed"),"interruption does not write failed page evidence");
+        assert.ok(pageCommits.every(e=>e.context.status==="committed"),"interruption does not write failed page evidence");
         assert.ok(!/"scope":"analysis\.task\.commit"[^\n]*"status":"failed"/.test((await logText()).slice(logOffset)),"no page failure on departure");
         const allRequests=await evaluate("window.rasterTest.requests.map(r=>r.pageKey)");
         assert.deepEqual([...new Set(allRequests)].sort(),["q:01","s:01"],"no next-page request after departure");
@@ -495,7 +506,7 @@ async function runProfile(profile) {
           assert.equal(stale.accepted,false);
           staleBlankRefusal=stale.code;
           assert.equal(staleBlankRefusal,"unknown_run");
-          assert.equal(latestPages(session.folder,admitted.runId).get(pageKey)?.status,durable.get(pageKey)?.status,"late blank cannot change evidence");
+          await assert.rejects(access(session.folder), {code:"ENOENT"}, "late blank cannot recreate deleted evidence");
         }
         assert.equal(failures.length,0,failures.join("\n"));
         assert.equal(held.length,0);
@@ -503,23 +514,21 @@ async function runProfile(profile) {
         assert.deepEqual(notifications.filter(n=>n.severity==='error'||/analysis failed|page analysis failed/i.test(n.title)),[],"no departure failure notifications");
         const errorToasts=await evaluate("[...document.querySelectorAll('.toast.error')].map(e=>e.textContent)");
         assert.deepEqual(errorToasts.filter(n=>!beforeConsent.errorToasts.includes(n)),[],"no newly rendered failure toasts on confirmed departure");
-        console.log("PASS close "+JSON.stringify({cut,runId:admitted.runId,beforeDeparture,allRequests,interrupted:interrupted.request.pageKey,records:records.map(r=>[r.request.pageKey,r.edge,r.bytes]),calls:seen,commits,departureMs,beforeConsent,notifications,errorToasts,disconnected:disconnected.slice(disconnectedOffset),descriptors:0,workers:0,canvasReleased:true,staleBlankRefusal}));
+        console.log("PASS delete "+JSON.stringify({cut,runId:admitted.runId,beforeDeparture,allRequests,interrupted:interrupted.request.pageKey,records:records.map(r=>[r.request.pageKey,r.edge,r.bytes]),calls:seen,commits,departureMs,beforeConsent,notifications,errorToasts,disconnected:disconnected.slice(disconnectedOffset),descriptors:0,workers:0,canvasReleased:true,staleBlankRefusal}));
         if(cut==="mixed") {
-          assert.equal(await evaluate("Boolean(document.querySelector('.settings-page, .settings-screen, .settings-tabs')) || document.querySelector('.sidebar-footer .nav-item')?.classList.contains('active')"),true,"confirmed Settings navigation");
-          await evaluate("document.querySelector('.sidebar-main-nav button').click()");
           await open(nextSession);
           await evaluate("window.rasterTest.reset()");
           const nextOffset=calls.length;
           const next=await start(nextSession);
           assert.notEqual(next.runId,admitted.runId);
-          const done=await eventually(async()=>{const s=await state(nextSession);return s.status==="complete"&&s;},"independent next session complete");
+          const done=await eventually(async()=>{const s=await state(nextSession);return s.status==="complete"&&s.structure?.state!=="structuring"&&s.structure?.state!=="extracting"&&s;},"independent next session complete");
           assert.deepEqual([done.pagesDone,done.pagesFailed,done.modelCalls],[2,0,2]);
           const requests=await evaluate("window.rasterTest.requests");
           assert.equal(requests.length,2);
           assert.ok(requests.every(r=>r.sessionId===nextSession.sessionId&&r.runId===next.runId));
           assert.deepEqual(calls.slice(nextOffset).map(c=>c.pageKey).sort(),["q:01","s:01"]);
           assert.deepEqual([...latestPages(nextSession.folder,next.runId).values()].filter(p=>p.status==="committed").map(p=>p.pageKey).sort(),["q:01","s:01"]);
-          assert.deepEqual([...latestPages(session.folder,admitted.runId).values()].filter(p=>p.status==="committed").map(p=>p.pageKey).sort(),[]);
+          await assert.rejects(access(session.folder), {code:"ENOENT"});
           await close(nextSession);
           console.log("PASS next session "+JSON.stringify({oldRunId:admitted.runId,newRunId:next.runId,requests:requests.map(r=>[r.sessionId,r.runId,r.pageKey]),calls:calls.slice(nextOffset),commits:2,oldCommits:0}));
         }

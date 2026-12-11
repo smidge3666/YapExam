@@ -147,6 +147,12 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
   const pendingStarts = new Map<string, { stopped: boolean }>();
   const pendingRetries = new Map<string, { stopped: boolean; departing: boolean }>();
 
+  function releaseIfDetached(subjectId: string, sessionId: string): void {
+    const key = `${subjectId}/${sessionId}`;
+    void sessionService.closeIfIdleAndDetached(subjectId, sessionId,
+      () => pendingStarts.has(key) || pendingRetries.has(key)).catch(() => undefined);
+  }
+
   /**
    * Push one page request to the renderer (contract §9.1) and return its `webContents` id.
    *
@@ -352,6 +358,8 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
       return await sessionService.withLifecycle(subjectId, sessionId, () => startAnalysis(request, pending));
     } finally {
       pendingStarts.delete(key);
+      // Also covers refused preparation and runs that settle before start admission returns.
+      releaseIfDetached(subjectId, sessionId);
     }
   });
 
@@ -492,7 +500,8 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
       .catch((error: unknown) => {
         log.error("analysis.run.failed", "Analysis run failed", error, { subjectId, sessionId, runId });
         clerk.notify("Analysis failed", "The analysis run stopped unexpectedly.", "error");
-      });
+      })
+      .finally(() => releaseIfDetached(subjectId, sessionId));
 
     log.info("analysis.run.start", sameInputs ? "Resuming the analysis run" : "Starting a new analysis run", {
       subjectId,
@@ -572,6 +581,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
       throw error;
     } finally {
       pendingRetries.delete(key);
+      releaseIfDetached(subjectId, sessionId);
     }
   }
 
@@ -754,17 +764,21 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
   }
 
 
-  handle("analysis:closeHarness", async ({ subjectId, sessionId, checkOnly }) => {
-    const active = sessionService.hasActiveAnalysis(subjectId, sessionId);
+  handle("analysis:closeHarness", async ({ subjectId, sessionId, checkOnly, keepActiveAnalysis }) => {
     const key = `${subjectId}/${sessionId}`;
-    if (checkOnly === true) return { closed: false, analysisActive: active || pendingStarts.has(key) || pendingRetries.has(key) };
+    const active = sessionService.hasActiveAnalysis(subjectId, sessionId) || pendingStarts.has(key) || pendingRetries.has(key);
+    if (checkOnly === true) return { closed: false, analysisActive: active };
+    if (keepActiveAnalysis === true) {
+      sessionService.leaveForeground(subjectId, sessionId);
+      if (active) return { closed: false, analysisActive: true };
+    }
     const pending = pendingStarts.get(key);
     if (pending) pending.stopped = true;
     const retry = pendingRetries.get(key);
     if (retry) { retry.stopped = true; retry.departing = true; }
     return sessionService.withDeparture(subjectId, sessionId, async () => {
       await sessionService.close(subjectId, sessionId);
-      return { closed: true };
+      return keepActiveAnalysis === true ? { closed: true, analysisActive: false } : { closed: true };
     });
   });
 }
