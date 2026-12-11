@@ -2260,7 +2260,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
                   document.getElementById(`session-tab-${next}`)?.focus();
                 }}>{t[`session.tabs.${tab}`]}</button>)}
             </div>
-            {session.schemePdf && removingSlot !== "scheme" && <button type="button" className="secondary-button paper-scheme-toggle" aria-controls="paper-scheme" onClick={() => setPaperPanel("scheme")}>{t["viewer.openScheme"]}</button>}
+            {session.schemePdf && removingSlot !== "scheme" && <button type="button" className="paper-scheme-toggle" aria-controls="paper-scheme" onClick={() => setPaperPanel("scheme")}>{t["viewer.markingScheme"]}</button>}
             </div>
             <div className="session-tab-panel" role="tabpanel" id="session-panel-analysis" aria-labelledby="session-tab-analysis" hidden={sideTab !== "analysis"}>
             <SessionAnalysisPanel

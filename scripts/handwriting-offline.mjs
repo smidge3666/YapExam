@@ -184,7 +184,7 @@ try {
       check("circular pencil toggle sits left of the answer composer in the bottom bar", await evaluate("(() => { const b=document.querySelector('.question-pane .write-mode'), c=document.querySelector('.pdf-composer-island'); return Boolean(b && c && b.closest('.pdf-bottom-center') && b.nextElementSibling===c && b.querySelector('svg') && !b.textContent.trim() && getComputedStyle(b).borderRadius==='50%'); })()"));
       await poll(drawHit, "Draw mode reachable with Analysis/Grading controls");
       check("Draw mode clickable with controls overlay", await evaluate(drawHit));
-      await openPanel("Open marking scheme", ".question-paper[data-active-panel=scheme]");
+      await openPanel("Marking scheme", ".question-paper[data-active-panel=scheme]");
       check("Draw mode clickable with marking scheme overlay", await evaluate(drawHit));
       await openPanel("Close marking scheme", ".question-paper[data-active-panel=controls]");
       await button("Draw mode", "body");
