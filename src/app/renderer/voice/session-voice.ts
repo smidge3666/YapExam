@@ -248,10 +248,12 @@ export class SessionVoiceController {
     if (!this.#attachment || !sameRun(this.run, event)) return;
     if (event.eventSeq <= (this.#pipelineSeq.get(event.unitId) ?? 0)) return;
     this.#pipelineSeq.set(event.unitId, event.eventSeq);
-    const pipelines = new Map(this.#snapshot.pipelines);
-    if (event.state === "cancelled") pipelines.delete(event.unitId);
-    else pipelines.set(event.unitId, event);
-    this.#publish({ pipelines });
+    if (event.state === "cancelled") this.clearPipeline(event.unitId);
+    else {
+      const pipelines = new Map(this.#snapshot.pipelines);
+      pipelines.set(event.unitId, event);
+      this.#publish({ pipelines });
+    }
     this.callbacks.onPipeline?.(event);
     if (event.state === "saved" && event.revision !== undefined && event.finalText !== undefined) {
       this.callbacks.onUnitSaved?.(event.unitId, event.revision, event.finalText, event.draftRevision);

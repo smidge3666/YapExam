@@ -1,6 +1,6 @@
 // Real renderer input and draft persistence, without any model or speech dispatch.
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { invoke, loopbackMainEntry, pageHelpers, seedVoicePaper, voiceFixturePdf } from "./smoke/harness.mjs";
 import { connectTestPage, eventually, freePort, withTestElectron } from "./test-electron.mjs";
@@ -32,9 +32,52 @@ await withTestElectron("yapexam-question-nav-", async (profile, launch) => {
     settings: { schemaId: "spm-science-en", roleOverrides: {}, customModels: [] },
   }));
   const port = await freePort();
-  const electron = launch(port, "ignore", await loopbackMainEntry(profile), ["--password-store=basic"]);
+  const entry = await loopbackMainEntry(profile);
+  const wrapper = await readFile(entry, "utf8");
+  // Gate the synthetic open acknowledgement so the focus/keyup assertions
+  // exercise a pending warm capture without a microphone or speech server.
+  const openGate = join(profile, "navigation-voice-open-gate");
+  const openCount = join(profile, "navigation-voice-open-count");
+  const closeCount = join(profile, "navigation-voice-close-count");
+  await writeFile(openGate, "0");
+  await writeFile(openCount, "0");
+  await writeFile(closeCount, "0");
+  await writeFile(entry, `
+    import { ipcMain } from "electron";
+    import { readFile, writeFile } from "node:fs/promises";
+    const handle = ipcMain.handle.bind(ipcMain);
+    let failed = false;
+    let opens = 0, closes = 0;
+    ipcMain.handle = (channel, fn) => handle(channel, async (event, request) => {
+      if (channel === "voice:sessionOpen") {
+        const attempt = ++opens;
+        await writeFile(${JSON.stringify(openCount)}, String(attempt));
+        const deadline = Date.now() + 15000;
+        while (Number(await readFile(${JSON.stringify(openGate)}, "utf8")) < attempt && Date.now() < deadline)
+          await new Promise(resolve => setTimeout(resolve, 20));
+        return {ok:false,error:{code:"E_VOICE_NETWORK",message:"Synthetic offline speech connection rejection",detail:null,retryable:true}};
+      }
+      if (channel === "voice:sessionClose") {
+        await writeFile(${JSON.stringify(closeCount)}, String(++closes));
+        return {ok:true,value:undefined};
+      }
+      if (channel === "answer:draftSave") {
+        if (request.text === "coalesced navigation draft") await new Promise(resolve => setTimeout(resolve, 1500));
+        if (request.text === "navigation save failure") {
+          if (!failed) {
+            failed = true;
+            return {ok:false,error:{code:"E_ANSWER_WRITE",message:"Synthetic write failure",detail:null,retryable:true}};
+          }
+          await new Promise(resolve => setTimeout(resolve, 750));
+        }
+      }
+      return fn(event, request);
+    });
+    ${wrapper}
+  `);
+  const electron = launch(port, "ignore", entry, ["--password-store=basic"]);
   const page = await connectTestPage(port, electron);
-  const { evaluate, openPaper, openSettingsTab, selectSettingsTab, closeSettings, dispatchKey, focusComposer } = pageHelpers(page);
+  const { evaluate, openPaper, openSettingsTab, selectSettingsTab, closeSettings, dispatchKey, focusComposer, clickPoint } = pageHelpers(page);
   const poll = (expression, label) => eventually(() => evaluate(expression), label, 15000);
   const selected = id => `document.querySelector('.pdf-overlay-box[aria-pressed="true"]')?.dataset.unitId === ${JSON.stringify(id)}`;
   const waitUnit = async id => {
@@ -56,17 +99,111 @@ await withTestElectron("yapexam-question-nav-", async (profile, launch) => {
   const focusPane = selector => evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); el.tabIndex = -1; el.focus({preventScroll:true}); if (document.activeElement !== el) throw Error("pane not focused"); })()`);
   const bindQuestion = (index, key) => evaluate(`(() => { const el = document.querySelectorAll('[aria-label="Question shortcuts"] select')[${index}]; el.value = ${JSON.stringify(key)}; el.dispatchEvent(new Event('change',{bubbles:true})); })()`);
   const edit = text => evaluate(`{ const e=document.querySelector('.answer-editor textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(e,${JSON.stringify(text)}); e.dispatchEvent(new Event('input',{bubbles:true})); }`);
+  const focusControl = selector => evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); el.focus({preventScroll:true}); if (document.activeElement !== el) throw Error("control not focused"); })()`);
+  const clickControl = async selector => {
+    const q = JSON.stringify(selector);
+    await evaluate(`document.querySelector(${q}).scrollIntoView({block:"center",inline:"nearest"})`);
+    const point = await eventually(() => evaluate(`(() => { const el=document.querySelector(${q}); const r=el.getBoundingClientRect(); const x=(r.left+r.right)/2,y=(r.top+r.bottom)/2; return el.contains(document.elementFromPoint(x,y)) ? {x,y} : null; })()`), "pointer target " + selector);
+    await clickPoint(point);
+  };
+  const nativeKey = async (key, code, vk, text) => {
+    await dispatchKey("keyDown", key, code, vk, 0, text);
+    await dispatchKey("keyUp", key, code, vk);
+  };
   try {
     await openPaper("Navigation paper");
-    await evaluate(`window.addEventListener("keydown", e => { if (e.isTrusted) setTimeout(() => { window.__navKeyAudit = {key:e.key, prevented:e.defaultPrevented}; }, 0); }, true)`);
+    await evaluate(`(() => {
+      window.__spaceAudit = [];
+      const seen = new WeakSet();
+      const audit = e => {
+        if (!e.isTrusted || !["keydown", "keyup"].includes(e.type) || seen.has(e)) return;
+        seen.add(e);
+        const spaceAudit = window.__spaceAudit;
+        setTimeout(() => {
+          if (e.type === "keydown") window.__navKeyAudit = {key:e.key, prevented:e.defaultPrevented};
+          if (e.code === "Space") spaceAudit.push([e.type,e.defaultPrevented,e.repeat]);
+        }, 0);
+      };
+      for (const type of ["keydown", "keyup"]) window.addEventListener(type, audit, true);
+      // The paper's earlier window listener can stop immediate propagation
+      // before this audit listener runs. Observe that same event once.
+      const stop = Event.prototype.stopImmediatePropagation;
+      Event.prototype.stopImmediatePropagation = function () {
+        audit(this);
+        return stop.call(this);
+      };
+    })()`);
     await poll("document.querySelector('.pdf-question-navigation button[aria-label=\"Next question\"]')?.disabled === false", "navigation available");
     await evaluate("document.activeElement.blur()");
     await press("s");
     await waitUnit(address.unitId);
+    const menu = ".paper-session-menu-toggle";
+    const paperControls = ".paper-controls-toggle";
+    await clickControl(paperControls);
+    await poll(`document.activeElement !== document.querySelector('${paperControls}')`, "pointer toolbar blur");
+    await clickControl(paperControls);
+    await poll(`document.activeElement !== document.querySelector('${paperControls}')`, "pointer toolbar blur after reopen");
+    await clickControl(menu);
+    await poll(`document.querySelector('${menu}').getAttribute('aria-expanded') === 'true' && document.activeElement === document.querySelector('${menu}')`, "expanded menu keeps pointer focus");
+    await clickControl(menu);
+    await poll(`document.querySelector('${menu}').getAttribute('aria-expanded') === 'false' && document.activeElement !== document.querySelector('${menu}')`, "closed menu releases pointer focus");
+    await focusControl(paperControls);
+    await nativeKey("Tab", "Tab", 9);
+    await poll(`document.activeElement === document.querySelector('${menu}')`, "Tab reaches session menu");
+    await nativeKey("Enter", "Enter", 13, "\r");
+    await poll(`document.querySelector('${menu}').getAttribute('aria-expanded') === 'true' && document.activeElement === document.querySelector('${menu}')`, "Enter opens menu and retains keyboard focus");
+    await nativeKey("Escape", "Escape", 27);
+    await poll(`document.querySelector('${menu}').getAttribute('aria-expanded') === 'false'`, "Escape closes menu");
+    const firstBox = '.pdf-overlay-box[data-unit-id="1(a)"]';
+    const secondBox = '.pdf-overlay-box[data-unit-id="1(b)"]';
+    await clickControl(secondBox);
+    await waitUnit(second.unitId);
+    await poll(`document.activeElement !== document.querySelector(${JSON.stringify(secondBox)})`, "pointer question switch releases focus");
+    await clickControl(firstBox);
+    await waitUnit(address.unitId);
+    await poll(`document.activeElement !== document.querySelector(${JSON.stringify(firstBox)})`, "pointer question box releases focus");
     await focusComposer();
     await press("s", "s");
     assert.equal(await evaluate(selected(address.unitId)), true, "typing must not navigate");
+    await nativeKey(" ", "Space", 32, " ");
+    await poll("document.querySelector('.answer-editor textarea').value === 's '", "Space remains ordinary typing in the composer");
     await edit("first unsent draft");
+    // Existing text is the append base, not a retake confirmation. The
+    // physical Space press remains consumed if focus moves during capture.
+    let attempt = 0;
+    for (const selector of ['.pdf-overlay-box[data-unit-id="1(b)"]', '.pdf-question-navigation button[aria-label="Next question"]', '.question-paper-page .page-bar-actions > button.secondary-button']) {
+      attempt++;
+      await focusControl(selector);
+      await evaluate("window.__spaceAudit = []");
+      await dispatchKey("keyDown", " ", "Space", 32, 0, " ");
+      await eventually(async () => Number(await readFile(openCount, "utf8")) === attempt, "warm capture attempted from " + selector);
+      await poll("document.querySelector('.answer-waveform')?.dataset.phase === 'connecting' && !!document.querySelector('.answer-append-label') && document.querySelector('.answer-preview')?.textContent.includes('first unsent draft') && !document.querySelector('.answer-discard')", "Space shows append preview rather than activating " + selector);
+      await focusControl(".hold-to-talk");
+      await page.send("Input.dispatchKeyEvent", {type:"keyDown", key:" ", code:"Space", windowsVirtualKeyCode:32, text:" ", autoRepeat:true});
+      await dispatchKey("keyUp", " ", "Space", 32);
+      await poll("window.__spaceAudit.length === 3", "repeat and release audited");
+      assert.deepEqual(await evaluate("window.__spaceAudit"), [["keydown",true,false],["keydown",true,true],["keyup",true,false]]);
+      assert.equal(await evaluate(selected(address.unitId)), true, "Space must not select another question");
+      assert.equal(await evaluate("document.querySelector('.question-paper-page .page-bar h1')?.textContent"), "Navigation paper", "Space must not close the paper");
+      assert.equal(await evaluate("document.querySelector('.answer-editor textarea').value"), "first unsent draft");
+      await poll("!document.querySelector('.answer-discard') && !document.querySelector('.answer-live') && document.querySelector('.hold-to-talk').getAttribute('aria-pressed') === 'false'", "Space release stops the hold without toggling the focused mic");
+      await writeFile(openGate, String(attempt));
+      await eventually(async () => Number(await readFile(closeCount, "utf8")) === attempt, "synthetic connection released");
+      assert.equal(Number(await readFile(openCount, "utf8")), attempt, "no duplicate connection from repeat or release");
+    }
+    await openSettingsTab();
+    await focusControl('button[title="Close settings"]');
+    await nativeKey(" ", "Space", 32, " ");
+    await poll("!document.querySelector('.settings-window')", "Space activates the focused modal control instead of the mic");
+    assert.equal(await evaluate("document.querySelector('.answer-editor textarea').value"), "first unsent draft");
+    // A native dialog is modal even without an explicit aria-modal attribute.
+    await evaluate(`(() => { const d = document.createElement('dialog'); d.id = 'shortcut-test-dialog'; const b = document.createElement('button'); b.textContent = 'Test dialog action'; b.type = 'button'; b.onclick = () => { d.dataset.clicked = 'true'; }; d.append(b); document.querySelector('.question-paper-page').append(d); d.showModal(); b.focus(); })()`);
+    await nativeKey(" ", "Space", 32, " ");
+    await poll("document.querySelector('#shortcut-test-dialog').dataset.clicked === 'true'", "native dialog Space activation");
+    assert.equal(await evaluate("!!document.querySelector('.answer-discard') || !!document.querySelector('.answer-live')"), false, "native dialog never starts capture");
+    assert.equal(Number(await readFile(openCount, "utf8")), attempt, "modal Space never opens a speech session");
+    await evaluate("document.querySelector('#shortcut-test-dialog').close(); document.querySelector('#shortcut-test-dialog').remove()");
+    console.log("PASS paper pointer blur, expanded menu focus, Tab/Enter, editable/modal Space, and warm append hold repeat/release");
     await evaluate("document.activeElement.blur()");
     await press("s");
     await waitUnit(second.unitId);
@@ -84,6 +221,78 @@ await withTestElectron("yapexam-question-nav-", async (profile, launch) => {
     await press("w");
     await waitUnit(second.unitId);
     await poll("document.querySelector('.answer-editor textarea').value === 'second unsent draft'", "second draft restored");
+
+    // The outgoing unit stays selected until its draft is durable. A rapid
+    // opposite shortcut replaces the pending target rather than skipping units.
+    await edit("coalesced navigation draft");
+    await evaluate("document.activeElement.blur()");
+    await press("s");
+    await press("w");
+    assert.equal(await evaluate(selected(second.unitId)), true, "pending save retains source selection");
+    // The composer still owns Space while its outgoing save blocks new capture.
+    // A focused paper Close must not replace the coalesced question destination.
+    await focusControl('.question-paper-page .page-bar-actions > button.secondary-button');
+    assert.equal(await evaluate("document.querySelector('.answer-editor textarea').readOnly && document.querySelector('.hold-to-talk').disabled"), true, "navigation pending before Space");
+    await evaluate("window.__spaceAudit = []");
+    await dispatchKey("keyDown", " ", "Space", 32, 0, " ");
+    await page.send("Input.dispatchKeyEvent", {type:"keyDown", key:" ", code:"Space", windowsVirtualKeyCode:32, text:" ", autoRepeat:true});
+    await dispatchKey("keyUp", " ", "Space", 32);
+    await poll("window.__spaceAudit.length === 3", "pending navigation Space audited");
+    assert.deepEqual(await evaluate("window.__spaceAudit"), [["keydown",true,false],["keydown",true,true],["keyup",true,false]]);
+    assert.equal(await evaluate(selected(second.unitId)), true, "Space retains the pending source until persistence");
+    assert.equal(await evaluate("!!document.querySelector('.answer-editor textarea') && document.querySelector('.answer-editor textarea').readOnly && !document.querySelector('.answer-discard') && !document.querySelector('.answer-live')"), true, "no capture during pending save");
+    assert.equal(await evaluate("document.querySelector('.question-paper-page .page-bar h1')?.textContent"), "Navigation paper", "Space does not close the paper");
+    await waitUnit(address.unitId);
+    assert.equal((await invoke(evaluate, "answer:draftGet", second)).text, "coalesced navigation draft");
+    assert.equal(Number(await readFile(openCount, "utf8")), attempt, "a released Space press cannot start capture after navigation saves");
+    await press("s");
+    await waitUnit(second.unitId);
+    assert.equal(await evaluate("document.querySelector('.answer-editor textarea').value"), "coalesced navigation draft");
+
+    // Failed persistence must keep the source editable and offer the same
+    // recovery used for paper departure; Retry must actually run the write.
+    await edit("navigation save failure");
+    await evaluate("document.activeElement.blur()");
+    await press("s");
+    await poll("!!document.querySelector('.draft-departure-dialog')", "navigation save failure recovery");
+    assert.equal(await evaluate(selected(second.unitId)), true);
+    assert.equal(await evaluate("document.querySelector('.answer-editor textarea').value"), "navigation save failure");
+    assert.equal((await invoke(evaluate, "answer:get", second)).answer, null);
+    await evaluate("[...document.querySelectorAll('.draft-departure-dialog button')].find(b=>b.textContent==='Retry').click()");
+    await poll("!document.querySelector('.draft-departure-dialog')", "retry started");
+    await press("w");
+    assert.equal(await evaluate(selected(second.unitId)), true, "retry retains source selection");
+    await waitUnit(address.unitId);
+    assert.equal((await invoke(evaluate, "answer:draftGet", second)).text, "navigation save failure");
+    await press("s");
+    await waitUnit(second.unitId);
+    assert.equal(await evaluate("document.querySelector('.answer-editor textarea').value"), "navigation save failure");
+    console.log("PASS coalesced navigation waits for outgoing draft; pending Space cannot activate Close; failed save retains source, Retry persists and navigates");
+
+    // Begin a hold before navigation, while its outgoing text is still dirty.
+    // The hold's draft preparation and navigation share the delayed write.
+    await edit("coalesced navigation draft");
+    await evaluate("document.activeElement.blur()");
+    await dispatchKey("keyDown", " ", "Space", 32, 0, " ");
+    await press("w");
+    assert.equal(await evaluate(selected(second.unitId)), true, "held navigation retains outgoing unit until its draft saves");
+    assert.equal(await evaluate("!document.querySelector('.answer-live')"), true, "no outgoing capture while draft save is pending");
+    assert.equal(Number(await readFile(openCount, "utf8")), attempt, "no session opens on the outgoing unit");
+    attempt++;
+    await poll(`${selected(address.unitId)} && document.querySelector('.answer-waveform')?.dataset.phase === 'connecting' && !!document.querySelector('.answer-append-label') && document.querySelector('.answer-preview')?.textContent.includes('first unsent draft') && !document.querySelector('.answer-discard')`, "pending hold follows committed navigation target and its append base");
+    await eventually(async () => Number(await readFile(openCount, "utf8")) === attempt, "exactly one retargeted warm connection opens");
+    assert.equal((await invoke(evaluate, "answer:draftGet", second)).text, "coalesced navigation draft");
+    await dispatchKey("keyUp", " ", "Space", 32);
+    await poll("!document.querySelector('.answer-live') && document.querySelector('.hold-to-talk').getAttribute('aria-pressed') === 'false'", "retargeted hold released");
+    await writeFile(openGate, String(attempt));
+    await eventually(async () => Number(await readFile(closeCount, "utf8")) === attempt, "retargeted synthetic connection released");
+    assert.equal(Number(await readFile(openCount, "utf8")), attempt, "no duplicate connection on release");
+    await waitUnit(address.unitId);
+    assert.equal(await evaluate("document.querySelector('.answer-editor textarea').value"), "first unsent draft");
+    await press("s");
+    await waitUnit(second.unitId);
+    console.log("PASS held Space during delayed draft save retargets after committed W/S navigation");
+
     await openSettingsTab();
     await evaluate(`(() => { const group = document.querySelector('[aria-label="Question shortcuts"]'); const [prev,next] = group.querySelectorAll('select'); if (!prev.querySelector('option[value=p]').disabled || !next.querySelector('option[value=w]').disabled) throw Error('collision not disabled'); next.value='n'; next.dispatchEvent(new Event('change',{bubbles:true})); })()`);
     await evaluate(`(() => { const button = [...document.querySelectorAll('.answer-preferences button')].find(b => b.textContent === 'Change shortcut'); button.focus(); button.click(); })()`);

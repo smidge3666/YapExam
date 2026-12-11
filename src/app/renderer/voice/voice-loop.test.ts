@@ -37,14 +37,14 @@ function warmFixture(attach = true) {
     onVoiceUtteranceTranscript: vi.fn((fn: typeof transcript) => { transcript = fn; return offTranscript; }),
     onVoicePipeline: vi.fn((fn: typeof pipeline) => { pipeline = fn; return offPipeline; }),
   };
-  const saved = vi.fn(), close = vi.fn(async () => { gated = false; });
+  const saved = vi.fn(), onPipeline = vi.fn(), close = vi.fn(async () => { gated = false; });
   const mic = vi.fn((pcm: (frame: ArrayBuffer) => void) => {
     push = frame => { if (gated) pcm(frame); };
     return { start: async () => true, setStreaming: (value: boolean) => { gated = value; }, close };
   });
-  const controller = new SessionVoiceController(run, api, { onUnitSaved: saved }, mic);
+  const controller = new SessionVoiceController(run, api, { onUnitSaved: saved, onPipeline }, mic);
   if (attach) controller.attach();
-  return { controller, api, order, saved, close, mic, offState, offTranscript, offPipeline, frame: () => push(new ArrayBuffer(3200)),
+  return { controller, api, order, saved, onPipeline, close, mic, offState, offTranscript, offPipeline, frame: () => push(new ArrayBuffer(3200)),
     state: (event: VoiceSessionEvent) => state(event), pipeline: (event: VoicePipelineEvent) => pipeline(event),
     transcript: (event: VoiceUtteranceTranscript) => transcript(event) };
 }
@@ -135,6 +135,26 @@ it("clears cancelled background pipeline statuses and ignores stale busy events"
     f.pipeline({ ...q1, eventSeq: 4, state: "queued", code: null });
     expect(c.getSnapshot().pipelines.get(q1.unitId)?.state).toBe("queued");
   } finally { c.dispose(); }
+});
+
+it("advances the watermark and forwards cancellation for an absent pipeline without publishing a new snapshot", () => {
+  const f = warmFixture(), c = f.controller, notify = vi.fn();
+  const unsubscribe = c.subscribe(notify);
+  try {
+    const initial = c.getSnapshot();
+    const cancelled = { ...q1, eventSeq: 3, state: "cancelled", code: null } as const;
+    f.pipeline(cancelled);
+    expect(c.getSnapshot()).toBe(initial);
+    expect(notify).not.toHaveBeenCalled();
+    expect(f.onPipeline).toHaveBeenCalledExactlyOnceWith(cancelled);
+    f.pipeline({ ...q1, eventSeq: 2, state: "formatting", code: null });
+    f.pipeline(cancelled);
+    expect(notify).not.toHaveBeenCalled();
+    expect(f.onPipeline).toHaveBeenCalledTimes(1);
+    f.pipeline({ ...q1, eventSeq: 4, state: "queued", code: null });
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(c.getSnapshot().pipelines.get(q1.unitId)?.state).toBe("queued");
+  } finally { unsubscribe(); c.dispose(); }
 });
 
 function delayClose(f: ReturnType<typeof warmFixture>) {

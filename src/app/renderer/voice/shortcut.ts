@@ -51,22 +51,27 @@ export function shortcutFromKey(event: KeyboardEvent): HoldShortcut | "reserved"
   return !event.isComposing && !event.getModifierState("AltGraph") && validBinding(binding) ? binding : "unsupported";
 }
 
-export function matchesHoldShortcut(event: KeyboardEvent, binding: HoldShortcut, holdButton: HTMLElement | null) {
+export function matchesHoldShortcut(event: KeyboardEvent, binding: HoldShortcut) {
   const target = event.target;
   if (typeof Element !== "undefined" && target instanceof Element && target.closest("[inert], dialog[open], [aria-modal='true']")) return false;
   const actual = shortcutFromKey(event);
   if (typeof actual === "string" || binding.key !== actual.key ||
       Object.values(MODIFIERS).some(flag => actual[flag] !== binding[flag])) return false;
-  // Shift still types letters/punctuation. Do not consume those, or native Space activation on other controls.
+  // Shift still types letters/punctuation. Keep editable controls and select type-ahead native.
+  // Outside them the active mic binding takes precedence over button activation.
   if (printable(binding.key) && !binding.ctrlKey && !binding.altKey && !binding.metaKey) {
     if (typeof Element !== "undefined" && target instanceof Element) {
       const editable = target instanceof HTMLElement ? target : target.closest("[contenteditable]");
-      const control = target.closest("button, summary, [role=button]");
-      if (editable instanceof HTMLElement && editable.isContentEditable || target.closest("textarea, input, select, [role=textbox]") ||
-          binding.key === " " && control && control !== holdButton) return false;
+      if (editable instanceof HTMLElement && editable.isContentEditable || target.closest("textarea, input, select, [role=textbox]")) return false;
     }
   }
   return true;
+}
+
+// A chord can stop recording when its modifier lifts, but its primary physical key
+// still belongs to that press until keyup (even if the modifier flags have changed).
+export function physicalHoldKey(event: KeyboardEvent): string {
+  return event.code || normalizeKey(event.key);
 }
 
 export function releasesHold(event: KeyboardEvent, held: HeldKey) {
@@ -74,23 +79,20 @@ export function releasesHold(event: KeyboardEvent, held: HeldKey) {
     isModifier(event.key) && held.shortcut[MODIFIERS[event.key]];
 }
 
-/** Keep the physical key identity separate from whether a take actually started. */
-const physicalKey = (event: KeyboardEvent) => event.code || normalizeKey(event.key);
-
 export function consumeHoldKeyDown(event: KeyboardEvent, consumed: Set<string>) {
-  consumed.add(physicalKey(event));
+  consumed.add(physicalHoldKey(event));
   event.preventDefault();
   event.stopImmediatePropagation();
 }
 export function wasHoldKeyConsumed(event: KeyboardEvent, consumed: ReadonlySet<string>) {
-  return consumed.has(physicalKey(event));
+  return consumed.has(physicalHoldKey(event));
 }
 /** A new physical press supersedes a keyup that may have been missed during blur. */
 export function forgetConsumedHoldKey(event: KeyboardEvent, consumed: Set<string>) {
-  consumed.delete(physicalKey(event));
+  consumed.delete(physicalHoldKey(event));
 }
 export function consumeHoldKeyUp(event: KeyboardEvent, consumed: Set<string>) {
-  if (!consumed.delete(physicalKey(event))) return false;
+  if (!consumed.delete(physicalHoldKey(event))) return false;
   event.preventDefault();
   event.stopImmediatePropagation();
   return true;

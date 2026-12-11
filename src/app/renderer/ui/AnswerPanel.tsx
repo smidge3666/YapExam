@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Ref } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { E } from "@shared/errors.js";
 import type { AppNotification } from "@shared/types.js";
 import type { GradableUnit } from "@shared/gradable-unit.js";
@@ -16,7 +16,7 @@ import type { HandwritingController } from "./handwriting.js";
 import type { AnswerDrafts } from "./answer-drafts.js";
 import "./answer-composer.css";
 
-export type PanelHandle = { requestDiscard(after: () => void): void; requestNavigate(after: () => void): void; cancelReading(): void; savingInk(): boolean; draftWorkPending(): boolean; hasDraftText(): boolean };
+export type PanelHandle = { requestDiscard(after: () => void): void; requestNavigate(after: () => void, options?: { drawSwitch?: boolean }): void; whenNavigationSettled(): Promise<boolean> | undefined; cancelReading(): void; savingInk(): boolean; draftWorkPending(): boolean; hasDraftText(): boolean };
 type Action = "re-record" | "retry";
 type Retry = { operation: "answer:normalize" | "answer:send"; id: string; run(): void };
 export type AnswerActions = {
@@ -333,12 +333,13 @@ export function inkPreviewUrl(bytes: ArrayBuffer): string {
   return encoded;
 }
 
-export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize, policyKey, policyLanguage, close, ref, grading, handwriting, drafts, onBusyChange, onSavedChange, initialAnswerRevision, sessionVoice, voiceFresh = false, onVoiceFreshChange }: {
+export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize, policyKey, policyLanguage, close, ref, grading, handwriting, drafts, onBusyChange, onSavedChange, onNavigateSaveFailed, initialAnswerRevision, sessionVoice, voiceFresh = false, onVoiceFreshChange }: {
   address: AnswerAddress; unit: GradableUnit; hasFormatter: boolean; visionBlocksNormalize: boolean;
   policyKey: string; policyLanguage: string | null; close(): void; ref?: Ref<PanelHandle>; grading: GradingView; onBusyChange?: (busy: boolean) => void;
   handwriting?: HandwritingController;
   drafts?: AnswerDrafts;
   onSavedChange?: (address: AnswerAddress, saved: SavedAnswerView | null) => void;
+  onNavigateSaveFailed?: (after: () => void) => void;
   /** A fresh paper-level answer index admits the first stroke before the selected composer loads. */
   initialAnswerRevision?: number;
   sessionVoice?: SessionVoiceController;
@@ -416,6 +417,8 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   }, [discard]);
   const live = useRef(false);
   const lock = useRef(false);
+  const pendingNavRef = useRef<{ after: () => void; settled: Promise<boolean>; settle: (accepted: boolean) => void } | null>(null);
+  const [navigationPending, setNavigationPending] = useState(false);
   const capturePhase = useRef<typeof capture.phase>("idle");
   capturePhase.current = capture.phase;
   const holdButton = useRef<HTMLButtonElement>(null);
@@ -461,7 +464,12 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
 
   useLayoutEffect(() => {
     live.current = true;
-    return () => { live.current = false; };
+    setNavigationPending(false);
+    return () => {
+      live.current = false;
+      pendingNavRef.current?.settle(false);
+      pendingNavRef.current = null;
+    };
   }, [address]);
   useEffect(load, [load]);
   useEffect(() => {
@@ -510,13 +518,28 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   const hasSavedText = !!saved?.text.trim() && saved.inputBasis !== "handwriting";
   const appendBase = hasText ? draft!.text : hasSavedText ? saved!.text : "";
   const requestDiscard = useCallback((after: () => void) => {
-    if (lock.current || discard || inkAttempt.current?.phase === "saving") return;
+    if (lock.current || discard || pendingNavRef.current || inkAttempt.current?.phase === "saving") return;
     cancelReading();
     if (!hasText) after();
     else setDiscard({ after });
   }, [hasText, discard, cancelReading]);
-  const requestNavigate = useCallback((after: () => void) => {
+  const requestNavigate = useCallback((after: () => void, options?: { drawSwitch?: boolean }) => {
+    // Drawing admission must commit selection synchronously; a rejected stroke
+    // must never schedule a delayed selection.
+    if (options?.drawSwitch) {
+      if (sessionVoice?.isStreaming || capturePhase.current !== "idle" || lock.current || discard ||
+          pendingNavRef.current || inkAttempt.current?.phase === "saving" || drafts?.hasErrorFor(address)) return;
+      cancelReading();
+      handwriting?.finishGesture();
+      if (drafts?.hasPendingFor(address)) void drafts.flush(address);
+      after();
+      return;
+    }
     if (!drafts) { requestDiscard(after); return; }
+    if (pendingNavRef.current) {
+      pendingNavRef.current.after = after;
+      return;
+    }
     if (discard) return;
     if (lock.current || inkAttempt.current?.phase === "saving") {
       setSwitchBlocked(true);
@@ -525,29 +548,57 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     setSwitchBlocked(false);
     cancelReading();
     handwriting?.finishGesture();
-    void drafts.flush(address);
-    after();
-  }, [drafts, address, handwriting, discard, cancelReading, requestDiscard]);
+    if (!drafts.hasPendingFor(address) && !drafts.hasErrorFor(address)) {
+      after();
+      return;
+    }
+    // Session voice is handled by the paper; await only this unit's draft save.
+    let settle!: (accepted: boolean) => void;
+    const settled = new Promise<boolean>(resolve => { settle = resolve; });
+    const pending = { after, settled, settle };
+    pendingNavRef.current = pending;
+    setNavigationPending(true);
+    void (async () => {
+      let saved = false;
+      try { saved = await drafts.flush(address); }
+      catch { /* failed save follows the same departure confirmation */ }
+      if (!live.current || pendingNavRef.current !== pending) return;
+      const target = pending.after;
+      pendingNavRef.current = null;
+      try {
+        // A held shortcut preparing this draft may be awaiting the same write.
+        // Commit selection (or the failure dialog) before releasing that hold.
+        flushSync(() => {
+          setNavigationPending(false);
+          if (saved) target();
+          else onNavigateSaveFailed?.(() => {
+            if (live.current && !pendingNavRef.current) target();
+          });
+        });
+      } finally { pending.settle(saved); }
+    })();
+  }, [drafts, address, handwriting, discard, cancelReading, requestDiscard, sessionVoice, onNavigateSaveFailed]);
   useImperativeHandle(ref, () => ({
     requestDiscard, requestNavigate, cancelReading,
+    whenNavigationSettled: () => pendingNavRef.current?.settled,
     savingInk: () => inkAttempt.current?.phase === "saving",
-    draftWorkPending: () => capturePhase.current !== "idle" || lock.current || !!discard ||
+    draftWorkPending: () => capturePhase.current !== "idle" || lock.current || !!discard || !!pendingNavRef.current ||
       (!!inkAttempt.current && inkAttempt.current.phase !== "grading"),
     hasDraftText: () => !!draftRef.current?.text.trim(),
   }));
   const startToggle = async () => {
-    if (!sessionVoice || !loaded || !draftLoaded || lock.current || inkAttempt.current || discard) return;
+    if (!sessionVoice || !loaded || !draftLoaded || lock.current || inkAttempt.current || discard || pendingNavRef.current) return;
     if (active) {
       await sessionVoice.stopStreaming("commit", "release");
       return;
     }
     if (drafts && !await drafts.flush(address)) return;
-    if (!live.current || lock.current || sessionVoice.isStreaming) return;
+    if (!live.current || lock.current || pendingNavRef.current || sessionVoice.isStreaming) return;
     setRetry(undefined);
     await sessionVoice.startStreaming(address, "toggle", voiceFresh);
   };
   const clearText = async () => {
-    if (!drafts || lock.current || inkAttempt.current || discard) return;
+    if (!drafts || lock.current || inkAttempt.current || discard || pendingNavRef.current) return;
     lock.current = true;
     setOperation("reset");
     try {
@@ -564,7 +615,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   // and compares a fresh schema policy before Normalize or Send. A changed assessment needs a new click.
   const run = async (kind: "normalize" | "send", previous?: { draft: ReviewedDraft; requestId?: string; send?: SendAnswer }, override?: Draft): Promise<Draft | undefined> => {
     const candidate = previous?.draft ?? override ?? draftRef.current;
-    if (!loaded || !draftLoaded || discard || !candidate?.text.trim() || lock.current || inkAttempt.current || capture.phase !== "idle" ||
+    if (!loaded || !draftLoaded || discard || pendingNavRef.current || !candidate?.text.trim() || lock.current || inkAttempt.current || capture.phase !== "idle" ||
         kind === "normalize" && (!hasFormatter || visionBlocksNormalize || !policyLanguage)) return;
     lock.current = true;
     setOperation(kind);
@@ -619,13 +670,13 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
 
   useLayoutEffect(() => {
     if (!handwriting) return;
-    return handwriting.registerEditAdmission(unitId => unitId === address.unitId && draftLoaded && !lock.current && !discard &&
+    return handwriting.registerEditAdmission(unitId => unitId === address.unitId && draftLoaded && !lock.current && !discard && !pendingNavRef.current &&
       capturePhase.current === "idle" && !inkAttempt.current);
   }, [handwriting, address, draftLoaded, discard]);
   useLayoutEffect(() => {
     if (!handwriting) return;
     return handwriting.registerPenAdmission(unitId => {
-      if (unitId !== address.unitId || !draftLoaded || lock.current || discard || capturePhase.current !== "idle") return false;
+      if (unitId !== address.unitId || !draftLoaded || lock.current || discard || pendingNavRef.current || capturePhase.current !== "idle") return false;
       const revision = loaded ? saved?.revision ?? 0 : initialAnswerRevision;
       if (revision === undefined) return false;
       const pending = inkAttempt.current;
@@ -680,7 +731,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     } catch { if (inkCurrent(attempt)) setInkError(h.failed); finishInk(attempt); }
   };
   const readInk = (grade: boolean) => {
-    if (!handwriting?.hasInk(address.unitId) || !loaded || !draftLoaded || lock.current || inkAttempt.current || discard || capture.phase !== "idle" || (grade && (gradeBlocked || !grading.enabled || grading.running))) return;
+    if (!handwriting?.hasInk(address.unitId) || !loaded || !draftLoaded || lock.current || inkAttempt.current || discard || pendingNavRef.current || capture.phase !== "idle" || (grade && (gradeBlocked || !grading.enabled || grading.running))) return;
     const needsConsent = !!saved && !handwriting.allowsReplacement(address.unitId, saved.revision);
     const attempt: InkAttempt = { inkRevision: handwriting.revision(address.unitId), expectedRevision: saved?.revision ?? 0, grade, phase: needsConsent ? "confirm" : "exporting" };
     inkAttempt.current = attempt; setInkError(null);
@@ -688,7 +739,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     else void submitInk(attempt);
   };
   const regradeInk = async () => {
-    if (!saved?.imageBase64 || inkAttempt.current || gradeBlocked || !grading.enabled || grading.running || lock.current || capture.phase !== "idle" || discard) return;
+    if (!saved?.imageBase64 || inkAttempt.current || gradeBlocked || !grading.enabled || grading.running || lock.current || capture.phase !== "idle" || discard || pendingNavRef.current) return;
     const attempt: InkAttempt = { inkRevision: null, expectedRevision: saved.revision, grade: true, phase: "grading" };
     inkAttempt.current = attempt; setInkError(null); setInkPhase("grading");
     try {
@@ -697,12 +748,12 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     } catch { if (live.current && inkAttempt.current === attempt) setInkError(h.savedNotGraded); }
     finally { finishInk(attempt); }
   };
-  const busy = capture.phase !== "idle" || operation !== null || discard !== null || inkPhase !== null;
+  const busy = capture.phase !== "idle" || operation !== null || discard !== null || inkPhase !== null || navigationPending;
   useLayoutEffect(() => { onBusyChange?.(busy); }, [busy, onBusyChange]);
   useLayoutEffect(() => () => onBusyChange?.(false), [onBusyChange]);
   const actions = useMemo((): AnswerActions => ({ address, captureId: capture.captureId, draftId: draft?.address?.draftId,
     retry, busy, invoke: action => {
-      if (busy || lock.current || !live.current) return;
+      if (busy || lock.current || pendingNavRef.current || !live.current) return;
       if (action === "re-record") revealMic();
       else retry?.run();
     } }), [address, capture.captureId, draft?.address?.draftId, retry, busy, revealMic]);
@@ -754,7 +805,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
       <label className="answer-editor"><span className="composer-sr-only">{t.questionPlaceholder(unit.printedUnitId ?? address.unitId)}</span><textarea ref={editorRef} value={draft?.text ?? ""} placeholder={loaded && draftLoaded ? t.questionPlaceholder(unit.printedUnitId ?? address.unitId) : t.loading} rows={1} readOnly={busy || !draftLoaded}
         onChange={event => {
           const text = event.target.value;
-          if (!draftLoaded || lock.current || capture.phase !== "idle") return;
+          if (!draftLoaded || lock.current || pendingNavRef.current || capture.phase !== "idle") return;
           setRetry(undefined);
           if (!text && !draft?.address) setDraft(null);
           else setDraft(draft ? resetDraftOverride(draft, { text }) :
@@ -770,14 +821,14 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
           if (!sendDisabled && !event.repeat) void run("send");
         }} /></label>
           {(hasText || hasSavedText && !voiceFresh || pipelineBusy || recording) && drafts && <button type="button" className="composer-icon answer-reset"
-            title={t.resetVoice} aria-label={t.resetVoice} disabled={!loaded || !draftLoaded || operation !== null || !!discard || !!inkPhase}
+            title={t.resetVoice} aria-label={t.resetVoice} disabled={!loaded || !draftLoaded || operation !== null || !!discard || !!inkPhase || navigationPending}
             onClick={() => void clearText()}>
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 6m-2-6V4m0 7h7"/></svg>
           </button>}
           <button type="button" className="composer-icon hold-to-talk" ref={holdButton}
             data-warm={voice?.sessionState === "warm" ? "true" : undefined}
             title={voice?.sessionState === "warm" ? t.warmReady + " · " + t.holdTooltip(shortcutLabel) : t.holdTooltip(shortcutLabel)} aria-label={recording ? t.stopMicLabel(shortcutLabel) : t.holdLabel(shortcutLabel)}
-            aria-pressed={recording} disabled={!sessionVoice || !loaded || !draftLoaded || operation !== null || discard !== null || inkPhase !== null}
+            aria-pressed={recording} disabled={!sessionVoice || !loaded || !draftLoaded || operation !== null || discard !== null || inkPhase !== null || navigationPending}
             onClick={event => {
               if (!event.nativeEvent.isTrusted) return;
               void startToggle();

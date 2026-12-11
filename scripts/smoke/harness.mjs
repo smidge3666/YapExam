@@ -107,31 +107,87 @@ export async function startFakeSpeech(userData, { audioFile = null } = {}) {
   const { WebSocketServer } = await import("ws");
   const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
   await new Promise((res, rej) => { server.once("listening", res); server.once("error", rej); });
-  const stats = { auth: null, url: null, pcm: null, finish: false, takes: 0, frameSizes: [] };
+  // "takes" remains the historical connection count for legacy callers.
+  const stats = { auth: null, url: null, pcm: null, finish: false, takes: 0, frameSizes: [],
+    finalizes: 0, keepAlives: 0, closeStreams: 0, cuts: [] };
   server.on("connection", (socket, req) => {
     let sentInterim = false;
+    let audioBytes = 0, start = 0, warm = false, closing = false;
+    let timer;
+    const pending = [];
+    // A delayed Finalize must never let subsequent results overtake it.
+    const drain = () => {
+      if (timer !== undefined || !pending.length || socket.readyState !== 1) return;
+      const { delay, run } = pending.shift();
+      if (delay) {
+        timer = setTimeout(() => { timer = undefined; if (socket.readyState === 1) run(); drain(); }, delay);
+      } else { run(); drain(); }
+    };
+    const queue = (run, delay = 0) => { pending.push({ run, delay }); drain(); };
+    socket.once("close", () => { clearTimeout(timer); pending.length = 0; });
+    const finish = (fromFinalize) => {
+      const tags = [...(stats.tags ?? ["en"])];
+      const emptyFinal = stats.emptyFinal;
+      const malformed = stats.malformedFinal;
+      const transcript = emptyFinal ? "" : stats.finalText ?? "offline spoken sample";
+      const segmentStart = start;
+      const bytes = audioBytes;
+      audioBytes = 0;
+      sentInterim = false;
+      start += Math.max(0.1, bytes / 32000, tags.length / 10);
+      if (fromFinalize) stats.cuts.push({ start: segmentStart, bytes, transcript });
+      queue(() => {
+        if (malformed) socket.send("{synthetic malformed result");
+        else if (fromFinalize || !emptyFinal) socket.send(JSON.stringify({
+          type: "Results", start: segmentStart, is_final: true,
+          ...(fromFinalize ? { from_finalize: true } : {}),
+          channel: { alternatives: [{
+            transcript, words: emptyFinal ? [] : tags.map((language, index) => ({
+              word: transcript.split(/\s+/)[index] ?? "offline",
+              start: segmentStart + index * 0.1, end: segmentStart + (index + 1) * 0.1,
+              language: language ?? undefined,
+            })),
+          }] },
+        }));
+        if (!fromFinalize) socket.close(1000);
+      }, stats.finalDelayMs ?? 0);
+    };
     stats.takes++;
     stats.auth = req.headers.authorization;
     stats.url = req.url;
     socket.on("message", (data, binary) => {
       if (binary) {
+        audioBytes += data.length;
         stats.pcm = [...data]; stats.frameSizes.push(data.length);
         if (stats.interimText && !sentInterim) {
           sentInterim = true;
-          socket.send(JSON.stringify({ type:"Results", start:0, is_final:false, channel:{ alternatives:[{ transcript:stats.interimText, words:[] }] } }));
+          const interim = JSON.stringify({ type:"Results", start, is_final:false, channel:{ alternatives:[{ transcript:stats.interimText, words:[] }] } });
+          queue(() => socket.send(interim));
         }
         return;
       }
-      if (data.toString() !== '{"type":"CloseStream"}') return;
-      stats.finish = true;
-      if (stats.emptyFinal) { socket.close(1000); return; }
-      const tags = stats.tags ?? ["en"];
-      socket.send(JSON.stringify({ type: "Results", start: 0, is_final: true, channel: { alternatives: [{
-        transcript: "offline spoken sample", words: tags.map((language, index) => ({
-          word: "offline", start: index * 0.1, end: (index + 1) * 0.1, language: language ?? undefined,
-        })),
-      }] } }));
-      socket.close(1000);
+      if (closing) return;
+      switch (data.toString()) {
+        case '{"type":"KeepAlive"}':
+          warm = true;
+          stats.keepAlives++;
+          break;
+        case '{"type":"Finalize"}':
+          warm = true;
+          stats.finish = true;
+          stats.finalizes++;
+          finish(true);
+          break;
+        case '{"type":"CloseStream"}':
+          closing = true;
+          stats.finish = true;
+          stats.closeStreams++;
+          // Preserve single-take Practice/legacy semantics. A warm idle
+          // connection already flushed its audio, so emit no extra result.
+          if (!warm || audioBytes) finish(false);
+          else queue(() => socket.close(1000));
+          break;
+      }
     });
   });
   const close = () => new Promise((resolve, reject) => {
@@ -300,14 +356,6 @@ export function pageHelpers({ evaluate, send }) {
     await send("Page.bringToFront");
     await focusMic();
     await space("keyDown");
-    await poll(`Boolean(document.querySelector(".discard-confirm")) || document.querySelector(".answer-panel")?.textContent.includes("Listening")`, "hold or discard confirmation");
-    if (await evaluate(`Boolean(document.querySelector(".discard-confirm"))`)) {
-      await space("keyUp");
-      await evaluate(`document.querySelector(".discard-confirm").click();`);
-      await poll(`!document.querySelector(".answer-discard") && !document.querySelector(".hold-to-talk").disabled`, "discard accepted");
-      await focusMic();
-      await space("keyDown");
-    }
     await poll(`document.querySelector(".answer-panel")?.textContent.includes("Listening")`, "fake mic live");
   };
   const selectSettingsTab = async (name, selector) => {

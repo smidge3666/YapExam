@@ -112,12 +112,90 @@ describe("answer draft coordinator", () => {
   });
 
   it("retains failed edits and retries rather than reporting a successful departure", async () => {
-    const { drafts, save, disk } = fixture(), a = address("a");
+    const { drafts, save, disk } = fixture(), a = address("a"), b = address("b");
     await drafts.load(a); drafts.setText(a, "unsaved"); save.mockResolvedValueOnce(failed as Result<AnswerDraft>);
+    expect(drafts.hasPendingFor(a)).toBe(true); expect(drafts.hasPendingFor(b)).toBe(false);
     expect(await drafts.flushAll()).toBe(false); expect(drafts.hasSaveError).toBe(true);
+    expect(drafts.hasErrorFor(a)).toBe(true); expect(drafts.hasErrorFor(b)).toBe(false);
     expect(drafts.peek(a)?.text).toBe("unsaved"); expect(disk.has("a")).toBe(false);
     expect(await drafts.flushAll()).toBe(true); expect(drafts.hasSaveError).toBe(false);
+    expect(drafts.hasErrorFor(a)).toBe(false); expect(drafts.hasPendingFor(a)).toBe(false);
     expect(disk.get("a")?.text).toBe("unsaved");
+  });
+
+  it("scopes departure errors to failed writes or failed reads with queued edits", async () => {
+    const { drafts, get } = fixture(), a = address("a"), b = address("b");
+    get.mockRejectedValueOnce(new Error("read unavailable"));
+    expect(await drafts.load(a)).toBeUndefined();
+    expect(drafts.hasError).toBe(true);
+    expect(drafts.hasErrorFor(a)).toBe(false);
+    expect(drafts.hasSaveError).toBe(false);
+    get.mockRejectedValueOnce(new Error("read still unavailable"));
+    drafts.setText(a, "queued edit");
+    await drafts.load(a);
+    expect(drafts.hasErrorFor(a)).toBe(true);
+    expect(drafts.hasErrorFor(b)).toBe(false);
+    expect(drafts.hasSaveError).toBe(true);
+    expect(await drafts.flush(a)).toBe(true);
+    expect(drafts.hasErrorFor(a)).toBe(false);
+  });
+
+  it.each([undefined, "older-take"])("retains newly finalized speech through revision conflict (disk voice %s)", async oldVoice => {
+    const { drafts, save, disk } = fixture(), a = address("a");
+    await drafts.load(a);
+    disk.set("a", { ...empty(), revision: 1, text: "previous wording", ...(oldVoice ? { voice: { draftId: oldVoice } } : {}) });
+    drafts.setText(a, "new final transcript", "new-take");
+    expect(await drafts.flush(a)).toBe(true);
+    expect(save.mock.calls.map(([r]) => [r.expectedRevision, r.voiceDraftId])).toEqual([[0, "new-take"], [1, "new-take"]]);
+    expect(disk.get("a")).toMatchObject({ revision: 2, text: "new final transcript", voice: { draftId: "new-take" } });
+  });
+
+  it("rebases a local finalized take over concurrent persisted ink without replacing its voice lease", async () => {
+    const { drafts, save, disk } = fixture(), a = address("a");
+    const stroke = { fragment: answerSheetFragment("a"), points: [{ x: .2, y: .3 }] };
+    await drafts.load(a);
+    drafts.setText(a, "new speech", "new-take");
+    disk.set("a", { ...empty(), revision: 1, text: "older speech", voice: { draftId: "older-take" }, ink: [stroke] });
+    expect(await drafts.flush(a)).toBe(true);
+    expect(save.mock.calls.at(-1)?.[0]).toMatchObject({ expectedRevision: 1, text: "new speech", voiceDraftId: "new-take", ink: [stroke] });
+    expect(disk.get("a")).toMatchObject({ revision: 2, text: "new speech", voice: { draftId: "new-take" }, ink: [stroke] });
+  });
+
+  it("preserves a newer local take arriving during stale lease recovery", async () => {
+    const { drafts, save, disk, get } = fixture(), a = address("a");
+    disk.set("a", { ...empty(), text: "older", voice: { draftId: "old-lease" } });
+    await drafts.load(a);
+    drafts.setText(a, "edited speech", "old-lease");
+    disk.set("a", { ...empty(), text: "older", voice: { draftId: "fresh-lease" } });
+    let entered!: () => void, release!: () => void;
+    const reading = new Promise<void>(resolve => { entered = resolve; });
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const normal = get.getMockImplementation()!;
+    get.mockImplementationOnce(async req => { entered(); await gate; return normal(req); });
+    save.mockResolvedValueOnce(fail(E.ANSWER_STALE) as Result<AnswerDraft>);
+    const flushing = drafts.flush(a);
+    await reading;
+    drafts.setText(a, "new speech", "new-take");
+    release();
+    expect(await flushing).toBe(true);
+    expect(disk.get("a")).toMatchObject({ text: "new speech", voice: { draftId: "new-take" } });
+  });
+
+  it("refreshes or clears a stale lease, without dropping local wording", async () => {
+    const { drafts, disk, save } = fixture(), a = address("a");
+    disk.set("a", { ...empty(), text: "older", voice: { draftId: "old-lease" } });
+    await drafts.load(a);
+    drafts.setText(a, "edited speech", "old-lease");
+    disk.set("a", { ...empty(), text: "older", voice: { draftId: "fresh-lease" } });
+    save.mockResolvedValueOnce(fail(E.ANSWER_STALE) as Result<AnswerDraft>);
+    expect(await drafts.flush(a)).toBe(true);
+    expect(disk.get("a")).toMatchObject({ text: "edited speech", voice: { draftId: "fresh-lease" } });
+    drafts.setText(a, "latest wording", "fresh-lease");
+    disk.set("a", { ...empty(), revision: 1, text: "older" });
+    save.mockResolvedValueOnce(fail(E.ANSWER_STALE) as Result<AnswerDraft>);
+    expect(await drafts.flush(a)).toBe(true);
+    expect(disk.get("a")).toMatchObject({ text: "latest wording" });
+    expect(disk.get("a")?.voice).toBeUndefined();
   });
 
   it("reloads and recovers once on ANSWER_STALE and ANSWER_CONFLICT without looping forever", async () => {

@@ -1712,7 +1712,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
     void drafts.preload({ subjectId: session.subjectId, sessionId: session.id, runId }, () => active);
     return () => { active = false; };
   }, [drafts, session.subjectId, session.id, session.questionPdf?.sha256, runId, structureBlocked, analysis.units, structure]);
-  const [draftDeparture, setDraftDeparture] = useState<{ after: () => void } | null>(null);
+  const [draftDeparture, setDraftDeparture] = useState<{ after: () => void; retry?: () => void } | null>(null);
   const [draftInvalidate, setDraftInvalidate] = useState<{ after: () => void } | null>(null);
   const flushingDeparture = useRef(false);
   const flushDrafts = async () => {
@@ -1721,8 +1721,8 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
     const [answersSaved, coverSaved] = await Promise.all([drafts.flushAll(), coverInk?.flush() ?? true]);
     return answersSaved && coverSaved;
   };
-  const guardInk = (after: () => void) => {
-    if (answerPanel.current?.savingInk() || flushingDeparture.current || draftDeparture || draftInvalidate) return;
+  const guardInk = (after: () => void, retry = false) => {
+    if (answerPanel.current?.savingInk() || flushingDeparture.current || (!retry && draftDeparture) || draftInvalidate) return;
     answerPanel.current?.cancelReading();
     flushingDeparture.current = true;
     void flushDrafts().then(ok => {
@@ -1934,8 +1934,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
       const context = voiceContext.current;
       if (!context.address || context.readOnly || context.leaving) return;
       // Paper dictation owns the shortcut on all focused paper controls, including overlay boxes.
-      const target = event.target instanceof Element ? event.target.closest("button, summary, [role=button]") : null;
-      if (!matchesHoldShortcut(event, voiceShortcut, target instanceof HTMLElement ? target : null)) return;
+      if (!matchesHoldShortcut(event, voiceShortcut)) return;
       if (context.handwriting.enabled && event.key === "Control" && voiceShortcut.key === "Control") return;
       consumeHoldKeyDown(event, consumedVoiceKeys.current);
       if (event.repeat || heldVoice.current || sessionVoice.isStreaming || answerPanel.current?.draftWorkPending()) return;
@@ -1947,13 +1946,17 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
           !answerPanel.current?.draftWorkPending() ? context.address : null;
       };
       void prepareHeldUnit(current, async address => {
-        if (drafts.peek(address) && !drafts.hasPending) return true;
-        return !!await drafts.load(address) && await drafts.flush(address);
+        const ready = drafts.peek(address) && !drafts.hasPendingFor(address) ||
+          !!await drafts.load(address) && await drafts.flush(address);
+        // Ordinary navigation may be flushing this same outgoing draft. Let
+        // it commit its latest target before prepareHeldUnit rechecks selection.
+        const navigation = answerPanel.current?.whenNavigationSettled();
+        return !!ready && (!navigation || await navigation);
       }, address => {
         void sessionVoice.startStreaming(address, "hold", freshUnits.current.has(address.unitId));
       }).catch(() => { if (heldVoice.current === held) heldVoice.current = null; });
     };
-    const abandon = () => { heldVoice.current = null; void sessionVoice.close("leave"); };
+    const abandon = () => { consumedVoiceKeys.current.clear(); heldVoice.current = null; void sessionVoice.close("leave"); };
     const hide = () => { if (document.hidden) abandon(); };
     window.addEventListener("keydown", keydown, true);
     window.addEventListener("keyup", keyup, true);
@@ -2047,11 +2050,9 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
   const sideTab = sideChoice?.key === sideKey ? sideChoice.tab : grading.enabled ? "grading" : "analysis";
   const selectSideTab = (tab: "analysis" | "grading") => setSideChoice({ key: sideKey, tab });
   const closeAnswer = () => {
-    const close = () => {
-      heldVoice.current = null;
-      if (sessionVoice?.isStreaming) void sessionVoice.stopStreaming("commit", "release");
-      setSelection(null);
-    };
+    heldVoice.current = null;
+    if (sessionVoice?.isStreaming) void sessionVoice.stopStreaming("commit", "release");
+    const close = () => setSelection(null);
     if (answerPanel.current) answerPanel.current.requestNavigate(close);
     else close();
   };
@@ -2119,13 +2120,14 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
         let switched = false;
         flushSync(() => {
           const select = () => {
+            // A drawing gesture changes modality: finish the outgoing take
+            // rather than recording over the first stroke in the new unit.
             heldVoice.current = null;
-            if (sessionVoice?.isStreaming) {
-              void sessionVoice.stopStreaming("commit", "release");
-            }
+            if (sessionVoice?.isStreaming) void sessionVoice.stopStreaming("commit", "release");
             switched = true; setSelection({ runId, unitId });
           };
-          if (answerPanel.current) answerPanel.current.requestNavigate(select);
+          if (sessionVoice?.isStreaming) select();
+          else if (answerPanel.current) answerPanel.current.requestNavigate(select, { drawSwitch: true });
           else select();
         });
         return switched;
@@ -2133,7 +2135,27 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
     };
   }, [hidden, analysis.units, pendingStage, structure, structureBlocked, gradingAddress, grading.state?.rows, selectedSavedAnswer, runId, status, selected, selectedUnit, leaving, removingSlot, visionBlocksNormalize, canRemoveQuestion, existingPractice, practiceReady, practiceBusy, practiceT, answerAddress, sessionVoice, session.subjectId, session.id, handwriting]);
 
-  return <div className="question-paper-page">
+  return <div className="question-paper-page" onClickCapture={event => {
+    // Pointer use should not leave a paper control primed for the next shortcut.
+    // Keyboard activation (detail=0), editable fields and dialogs keep normal focus.
+    if (!event.detail || !(event.target instanceof Element) ||
+        !event.currentTarget.contains(event.target) || document.querySelector('[aria-modal="true"], dialog[open]')) return;
+    const control = event.target.closest<HTMLElement>('button, summary, a[href], [role="button"], [role="tab"], [role="menuitem"]');
+    if (!control || document.activeElement !== control || control.isContentEditable ||
+        control.closest('input, textarea, select, [role="textbox"], [role="dialog"], [inert]')) return;
+    const overlayLayer = control.closest(".pdf-overlay-layer");
+    requestAnimationFrame(() => {
+      const active = document.activeElement;
+      // PDF overlay updates replace nodes and restore focus by fragment identity.
+      // Treat that replacement as the clicked control, never another focus target.
+      const sameOverlay = active instanceof HTMLElement && overlayLayer && overlayLayer.contains(active) &&
+        !!control.dataset.boxId && active.dataset.boxId === control.dataset.boxId &&
+        active.className === control.className;
+      if (active instanceof HTMLElement && (active === control || sameOverlay) &&
+          !document.querySelector('[aria-modal="true"], dialog[open]') &&
+          !active.matches('[aria-expanded="true"]:not(.paper-controls-toggle)')) active.blur();
+    });
+  }}>
     <header className="page-bar">
       <div className="page-bar-heading">
         <h1>{session.name}</h1>
@@ -2261,6 +2283,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
             address={answerAddress} unit={selected} hasFormatter={hasFormatter} visionBlocksNormalize={visionBlocksNormalize}
             policyKey={JSON.stringify([subject.settings.schemaId, activeSchema?.digest ?? null])} policyLanguage={activeSchema?.language ?? null} close={closeAnswer} grading={grading} handwriting={handwriting} drafts={drafts} onBusyChange={setAnswerBusy} onSavedChange={onSavedChange}
             sessionVoice={sessionVoice} voiceFresh={freshUnits.current.has(answerAddress.unitId)} onVoiceFreshChange={onVoiceFreshChange}
+            onNavigateSaveFailed={after => setDraftDeparture({ after, retry: () => answerPanel.current?.requestNavigate(after) })}
             initialAnswerRevision={answerIndex?.runId === runId ? answerIndex.revisions.get(answerAddress.unitId) ?? 0 : undefined} />
             : null}
         />
@@ -2271,7 +2294,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
       <p id="draft-departure-message">{draftT.leaveMessage}</p>
       <div className="modal-actions">
         <button type="button" className="secondary-button" autoFocus onClick={() => setDraftDeparture(null)}>{draftT.cancel}</button>
-        <button type="button" className="secondary-button" onClick={() => { const after = draftDeparture.after; setDraftDeparture(null); guardInk(after); }}>{draftT.retry}</button>
+        <button type="button" className="secondary-button" onClick={() => { const { after, retry } = draftDeparture; setDraftDeparture(null); if (retry) retry(); else guardInk(after, true); }}>{draftT.retry}</button>
         <button type="button" className="danger-link" onClick={() => { const after = draftDeparture.after; setDraftDeparture(null); after(); }}>{draftT.leaveAnyway}</button>
       </div>
     </div></div>}

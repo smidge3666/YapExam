@@ -9,7 +9,7 @@ import { canSendDraft, currentToastAction, resetDraftOverride, warningTone } fro
 import { addNotification } from "../ui/hooks.js";
 import { appendWaveform, WAVEFORM_BARS, openMicrophone, openWarmMicrophone, sameAnswer, stopSessionCapture, VoiceCapture } from "./capture.js";
 import { PcmResampler } from "./pcm-worklet.js";
-import { matchesHoldShortcut, releasesHold, shortcutFromKey, DEFAULT_HOLD_SHORTCUT, consumeHoldKeyDown, consumeHoldKeyUp, wasHoldKeyConsumed, forgetConsumedHoldKey, prepareHeldUnit } from "./shortcut.js";
+import { DEFAULT_HOLD_SHORTCUT, matchesHoldShortcut, physicalHoldKey, releasesHold, shortcutFromKey, consumeHoldKeyDown, consumeHoldKeyUp, wasHoldKeyConsumed, forgetConsumedHoldKey, prepareHeldUnit } from "./shortcut.js";
 
 const address = { subjectId: "a".repeat(32), sessionId: "b".repeat(32), runId: "current", unitId: "1(a)" };
 const draftAddress = { ...address, draftId: "draft" };
@@ -168,11 +168,28 @@ describe("hold and departure", () => {
     try {
       expect(capture.start()).toBe(true);
       const id = h.api["voice:start"].mock.calls[0]![0].captureId!;
+      const settled = capture.whenSettled();
       await capture.release();
+      expect(await settled).toBe("cancelled");
+      expect(await capture.whenSettled()).toBe("idle");
       expect(h.api["voice:stop"]).toHaveBeenCalledWith({ ...address, captureId: id, mode: "cancel", reason: "release", lastSeq: null });
       pending.resolve({ ok: true, value: { captureId: id, draftId: "draft", sampleRateHz: 16000, channels: 1 } });
       await Promise.resolve();
       expect(mic).not.toHaveBeenCalled();
+    } finally { capture.dispose(); }
+  });
+
+  it("settles a microphone returning false without a fault callback", async () => {
+    const h = harness(), view = vi.fn(), stop = vi.fn(async () => {});
+    const capture = new VoiceCapture(address, h.api, view, vi.fn(), () => ({ start: async () => false, stop }));
+    try {
+      expect(capture.start()).toBe(true);
+      expect(await capture.whenSettled()).toBe("failed");
+      expect(view.mock.lastCall?.[0].phase).toBe("idle");
+      expect(h.api["voice:stop"]).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ mode: "cancel", reason: "error" }));
+      expect(stop).toHaveBeenCalledWith(false);
+      expect(capture.start()).toBe(true);
+      expect(await capture.whenSettled()).toBe("failed");
     } finally { capture.dispose(); }
   });
 
@@ -218,15 +235,61 @@ describe("hold and departure", () => {
       expect(view.mock.lastCall?.[0].interim).toBe("replacement");
       h.text({ ...transcript, eventSeq: 3, isFinal: true, text: "settled" });
       expect(view.mock.lastCall?.[0]).toMatchObject({ interim: "", final: "settled" });
+      const settlement = capture.whenSettled();
+      const settled = vi.fn();
+      void settlement.then(settled);
       await capture.release();
       expect(h.api["voice:chunk"]).toHaveBeenCalledWith(expect.objectContaining({ seq: 0, pcm: new ArrayBuffer(4) }));
       expect(h.api["voice:stop"]).toHaveBeenCalledWith(expect.objectContaining({ lastSeq: 0, mode: "finish" }));
       expect(take).not.toHaveBeenCalled(); // Wait for final pushed evidence as well as the stop ACK.
+      expect(settled).not.toHaveBeenCalled();
       h.state({ ...draftAddress, captureId, eventSeq: 4, state: "finished", code: null });
       expect(take).toHaveBeenCalledExactlyOnceWith(draftAddress, "settled");
+      expect(await settlement).toBe("delivered");
+      expect(await capture.whenSettled()).toBe("idle");
       edited = "manual edit";
       h.text({ ...transcript, eventSeq: 5, text: "late" });
       expect(edited).toBe("manual edit");
+    } finally { capture.dispose(); }
+  });
+
+  it("settles only after both terminal evidence and finish ACK, regardless of order", async () => {
+    const h = harness(), view = vi.fn(), take = vi.fn();
+    const capture = new VoiceCapture(address, h.api, view, take, () => ({ start: async () => true, stop: async () => {} }));
+    const ack = deferred<Awaited<ReturnType<HarnessApi["voice:stop"]>>>();
+    h.api["voice:stop"].mockReturnValueOnce(ack.promise);
+    try {
+      capture.start();
+      await vi.waitFor(() => expect(view.mock.lastCall?.[0].phase).toBe("recording"));
+      const captureId = h.api["voice:start"].mock.calls[0]![0].captureId!;
+      const settled = capture.whenSettled();
+      const finishing = capture.release();
+      h.text({ ...draftAddress, captureId, eventSeq: 1, segmentId: "0", text: "final", isFinal: true, language: null, languages: [], words: [] });
+      h.state({ ...draftAddress, captureId, eventSeq: 2, state: "finished", code: null });
+      expect(take).not.toHaveBeenCalled();
+      ack.resolve({ ok: true, value: { state: "finished", draftId: "draft" } });
+      await finishing;
+      expect(await settled).toBe("delivered");
+      expect(take).toHaveBeenCalledExactlyOnceWith(draftAddress, "final");
+    } finally { capture.dispose(); }
+  });
+
+  it("distinguishes failed finalization from an intentional cancellation", async () => {
+    const h = harness(), view = vi.fn(), take = vi.fn();
+    const capture = new VoiceCapture(address, h.api, view, take, () => ({ start: async () => true, stop: async () => {} }));
+    try {
+      capture.start();
+      await vi.waitFor(() => expect(view.mock.lastCall?.[0].phase).toBe("recording"));
+      const failed = capture.whenSettled();
+      const captureId = h.api["voice:start"].mock.calls[0]![0].captureId!;
+      h.state({ ...draftAddress, captureId, eventSeq: 1, state: "failed", code: null });
+      expect(await failed).toBe("failed");
+      expect(take).not.toHaveBeenCalled();
+      expect(capture.start()).toBe(true);
+      const cancelled = capture.whenSettled();
+      await capture.cancel();
+      expect(await cancelled).toBe("cancelled");
+      expect(take).not.toHaveBeenCalled();
     } finally { capture.dispose(); }
   });
 });
@@ -252,12 +315,42 @@ it("supports Alt alone or in a combo and ignores composition and AltGraph", () =
   const combo = { ...alone, key: " ", altKey: true };
   expect(shortcutFromKey(alt)).toEqual(alone);
   expect(shortcutFromKey(altSpace)).toEqual(combo);
-  expect(matchesHoldShortcut(alt, combo, null)).toBe(false);
-  expect(matchesHoldShortcut(alt, alone, null)).toBe(true);
-  expect(matchesHoldShortcut(altSpace, combo, null)).toBe(true);
+  expect(matchesHoldShortcut(alt, combo)).toBe(false);
+  expect(matchesHoldShortcut(alt, alone)).toBe(true);
+  expect(matchesHoldShortcut(altSpace, combo)).toBe(true);
   expect(releasesHold(key("Alt", "AltLeft"), { code: "Space", shortcut: combo })).toBe(true);
+  expect(physicalHoldKey(altSpace)).toBe(physicalHoldKey(key(" ", "Space")));
+  expect(physicalHoldKey(alt)).not.toBe(physicalHoldKey(altSpace));
   expect(shortcutFromKey(key(" ", "Space", { isComposing: true }))).toBe("unsupported");
   expect(shortcutFromKey(key(" ", "Space", { getModifierState: name => name === "AltGraph" }))).toBe("unsupported");
+});
+
+it("gives printable mic bindings precedence over activation controls, but not editable fields or selects", () => {
+  class Target {
+    constructor(readonly tag: string, readonly isContentEditable = false) {}
+    closest(selector: string) { return selector.split(", ").includes(this.tag) ? this : null; }
+  }
+  vi.stubGlobal("Element", Target);
+  vi.stubGlobal("HTMLElement", Target);
+  try {
+    const key = (value: string, target: Target, extra: Partial<KeyboardEvent> = {}) => ({
+      key: value, target, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false,
+      getModifierState: () => false, ...extra,
+    }) as unknown as KeyboardEvent;
+    for (const target of ["button", "summary", "[role=button]"]) {
+      expect(matchesHoldShortcut(key(" ", new Target(target)), DEFAULT_HOLD_SHORTCUT)).toBe(true);
+      expect(matchesHoldShortcut(key("v", new Target(target)), { ...DEFAULT_HOLD_SHORTCUT, key: "v" })).toBe(true);
+    }
+    for (const target of [new Target("input"), new Target("textarea"), new Target("select"),
+      new Target("[role=textbox]"), new Target("div", true)]) {
+      expect(matchesHoldShortcut(key(" ", target), DEFAULT_HOLD_SHORTCUT)).toBe(false);
+      expect(matchesHoldShortcut(key("v", target), { ...DEFAULT_HOLD_SHORTCUT, key: "v" })).toBe(false);
+      expect(matchesHoldShortcut(key("F2", target), { ...DEFAULT_HOLD_SHORTCUT, key: "F2" })).toBe(true);
+      expect(matchesHoldShortcut(key(" ", target, { ctrlKey: true }), { ...DEFAULT_HOLD_SHORTCUT, ctrlKey: true })).toBe(true);
+    }
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it("uses spoken-only warning states and a scoped override which resets on edit, retake or policy change", () => {
@@ -310,8 +403,7 @@ it.each(["button", "summary", "role-button"])("consumes a physical Space press a
     constructor(readonly kind: string, readonly parent?: FakeElement) {}
     isContentEditable = false;
     closest(selector: string): FakeElement | null {
-      if (selector.includes("button, summary, [role=button]") && ["button", "summary", "role-button"].includes(this.kind)) return this;
-      if (selector.includes("[inert]") && ["inert", "dialog"].includes(this.kind)) return this;
+      if (selector.includes("[inert]") && ["inert", "dialog", "aria-modal"].includes(this.kind)) return this;
       if (selector.includes("textarea") && this.kind === "textarea") return this;
       return this.parent?.closest(selector) ?? null;
     }
@@ -325,11 +417,10 @@ it.each(["button", "summary", "role-button"])("consumes a physical Space press a
       getModifierState: () => false, target, repeat, preventDefault: vi.fn(), stopImmediatePropagation: vi.fn(),
     }) as unknown as KeyboardEvent;
     const down = key(child);
-    expect(matchesHoldShortcut(down, DEFAULT_HOLD_SHORTCUT, control as unknown as HTMLElement)).toBe(true);
-    expect(matchesHoldShortcut(down, DEFAULT_HOLD_SHORTCUT, null)).toBe(false);
-    for (const kind of ["inert", "dialog", "textarea"]) {
-      const blocked = key(new FakeElement(kind, control));
-      expect(matchesHoldShortcut(blocked, DEFAULT_HOLD_SHORTCUT, control as unknown as HTMLElement)).toBe(false);
+    expect(matchesHoldShortcut(down, DEFAULT_HOLD_SHORTCUT)).toBe(true);
+    for (const kind of ["inert", "dialog", "aria-modal", "textarea"]) {
+      const blocked = key(new FakeElement("child", new FakeElement(kind, control)));
+      expect(matchesHoldShortcut(blocked, DEFAULT_HOLD_SHORTCUT)).toBe(false);
     }
     const consumed = new Set<string>();
     // A blocked/toggle-mode start still consumes keydown; release must not click.

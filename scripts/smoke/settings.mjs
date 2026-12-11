@@ -53,34 +53,35 @@ async function exercise(userData, launch, stop, check) {
     const isDebugState = async expected => JSON.stringify(await debugState()) === JSON.stringify(expected);
     const defaults = [false, "100", false, false];
     // Seed a dismissed genuine loopback fault for deduplication.
-    speech.emptyFinal = true;
+    speech.malformedFinal = true;
     await startHeld();
     await sleep(130);
     await space("keyUp");
-    await poll(`[...document.querySelectorAll('.toast')].some(el=>el.textContent.includes('No final speech was received'))`, 'empty speech notification');
-    await poll(`!document.querySelector('.answer-editor textarea')?.readOnly`, 'failed capture released composer');
+    await poll(`[...document.querySelectorAll('.toast')].some(el=>el.textContent.includes('The speech service returned an incomplete or invalid result'))`, 'invalid speech notification');
+    await poll(`!document.querySelector('.answer-editor textarea')?.readOnly &&
+      window.__fakeAudioTracks.at(-1)?.readyState === 'ended'`, 'failed capture released composer and track');
 
-    await evaluate(`[...document.querySelectorAll('.toast')].find(el=>el.textContent.includes('No final speech was received')).querySelector('button[aria-label="Dismiss notification"]').click()`);
-    await poll(`![...document.querySelectorAll('.toast')].some(el=>el.textContent.includes('No final speech was received'))`, "initial fault dismissed");
+    await evaluate(`[...document.querySelectorAll('.toast')].find(el=>el.textContent.includes('The speech service returned an incomplete or invalid result')).querySelector('button[aria-label="Dismiss notification"]').click()`);
+    await poll(`![...document.querySelectorAll('.toast')].some(el=>el.textContent.includes('The speech service returned an incomplete or invalid result'))`, "initial fault dismissed");
     // Use the same genuine loopback fault to exercise presentation suppression.
     // Observe the real notification subscription and safe log even when hidden.
     await evaluate(`(() => {
-      window.__emptySpeechNotifications = 0;
-      window.__stopEmptySpeechAudit = window.harness.onNotification(n => {
-        if (n.code === 'E_VOICE_NO_SPEECH') window.__emptySpeechNotifications++;
+      window.__invalidSpeechNotifications = 0;
+      window.__stopInvalidSpeechAudit = window.harness.onNotification(n => {
+        if (n.code === 'E_VOICE_PROTOCOL') window.__invalidSpeechNotifications++;
       });
     })()`);
-    const emptySpeechFault = async () => {
-      const before = await evaluate("window.__emptySpeechNotifications");
+    const invalidSpeechFault = async () => {
+      const before = await evaluate("window.__invalidSpeechNotifications");
       await startHeld();
       await sleep(130);
       await space("keyUp");
-      await poll(`window.__emptySpeechNotifications > ${before} && !document.querySelector('.answer-editor textarea')?.readOnly && document.querySelector('.hold-to-talk')?.getAttribute('aria-pressed') === 'false'`, "empty speech fault settled");
+      await poll(`window.__invalidSpeechNotifications > ${before} && !document.querySelector('.answer-editor textarea')?.readOnly && document.querySelector('.hold-to-talk')?.getAttribute('aria-pressed') === 'false' && window.__fakeAudioTracks.at(-1)?.readyState === 'ended'`, "invalid speech fault settled");
     };
-    const emptyToast = `[...document.querySelectorAll('.toast')].some(el=>el.textContent.includes('No final speech was received'))`;
+    const invalidToast = `[...document.querySelectorAll('.toast')].some(el=>el.textContent.includes('The speech service returned an incomplete or invalid result'))`;
     await sleep(5100); // the dismissed entry remains deduplicated for five seconds
-    await emptySpeechFault();
-    await poll(emptyToast, "fresh empty speech toast");
+    await invalidSpeechFault();
+    await poll(invalidToast, "fresh invalid speech toast");
     await openAnswerSettings("Debug");
     check("Debug controls default to OFF/100/OFF/OFF", await isDebugState(defaults));
     check("Settings appends Debug after the six existing tabs", await evaluate(`[...document.querySelectorAll('.settings-nav [role=tab]')].map(b=>b.textContent.replace(/\\d+$/, '')).join(',') === 'General,Appearance,Models,Providers,Agents,Schemas,Debug'`));
@@ -90,9 +91,9 @@ async function exercise(userData, launch, stop, check) {
     await toggleDebug("debug-suppress-notifications");
     await poll(`!document.querySelector('.toast')`, "mute clears visible notification queue");
     await closeSettings();
-    const faultLogCount = async () => (await readFile(join(userData, "logs/main.log"), "utf8")).match(/"code":"E_VOICE_NO_SPEECH"/g)?.length ?? 0;
+    const faultLogCount = async () => (await readFile(join(userData, "logs/main.log"), "utf8")).match(/"code":"E_VOICE_PROTOCOL"/g)?.length ?? 0;
     const beforeMutedLog = await faultLogCount();
-    await emptySpeechFault();
+    await invalidSpeechFault();
     await eventually(async () => await faultLogCount() > beforeMutedLog, "muted speech fault logged");
     check("mute suppresses fresh speech faults and retry actions while preserving notification delivery and safe logs",
       await evaluate(`!document.querySelector('.toast') && !document.querySelector('.answer-editor textarea')?.readOnly`));
@@ -101,10 +102,10 @@ async function exercise(userData, launch, stop, check) {
     await closeSettings();
     await sleep(5100);
     check("unmute does not replay discarded notifications after deduplication expires", await evaluate(`!document.querySelector('.toast')`));
-    await emptySpeechFault();
-    await poll(emptyToast, "new speech fault after unmute");
-    await emptySpeechFault();
-    await poll(`[...document.querySelectorAll('.toast')].filter(el=>el.textContent.includes('No final speech was received')).length === 1 && [...document.querySelectorAll('.toast strong')].some(el=>el.textContent.includes('×2'))`, "fresh fault deduplicated");
+    await invalidSpeechFault();
+    await poll(invalidToast, "new speech fault after unmute");
+    await invalidSpeechFault();
+    await poll(`[...document.querySelectorAll('.toast')].filter(el=>el.textContent.includes('The speech service returned an incomplete or invalid result')).length === 1 && [...document.querySelectorAll('.toast strong')].some(el=>el.textContent.includes('×2'))`, "fresh fault deduplicated");
     check("unmute admits a fresh fault and coalesces its duplicate", true);
     await openAnswerSettings("Debug");
     await toggleDebug("debug-suppress-notifications");
@@ -112,23 +113,26 @@ async function exercise(userData, launch, stop, check) {
     await evaluate(`document.querySelector('.answer-editor textarea').focus()`);
     await send("Input.insertText", { text: "unsent muted draft" });
     await poll(`document.querySelector('.answer-editor textarea')?.value === 'unsent muted draft'`, "unsent draft while muted");
-    await evaluate(`document.querySelector('.hold-to-talk').focus()`);
-    await dispatch("keyDown", " ", "Space", 32);
-    await dispatch("keyUp", " ", "Space", 32);
-    await poll(`Boolean(document.querySelector('.discard-cancel'))`, "discard confirmation while muted");
-    await evaluate(`document.querySelector('.discard-cancel').click()`);
-    check("mute does not suppress discard confirmation or change the draft", await evaluate(`document.querySelector('.answer-editor textarea')?.value === 'unsent muted draft'`));
-    await emptySpeechFault();
+    await startHeld();
+    check("mute does not change the draft or prevent nonempty paper dictation",
+      await evaluate(`!document.querySelector('.answer-discard') && document.querySelector('.answer-preview')?.textContent.includes('unsent muted draft')`));
+    // A malformed Finalize is a genuine warm-session fault, not an empty
+    // utterance (which intentionally succeeds without a notification).
+    const beforeMutedDraftFault = await evaluate("window.__invalidSpeechNotifications");
+    await sleep(180);
+    await space("keyUp");
+    await poll(`window.__invalidSpeechNotifications > ${beforeMutedDraftFault} && window.__fakeAudioTracks.at(-1)?.readyState === 'ended' &&
+      document.querySelector('.answer-editor textarea')?.value === 'unsent muted draft'`, "muted fault retains draft and releases track");
     check("second mute discards another fault", await evaluate(`!document.querySelector('.toast')`));
     await openAnswerSettings("Debug");
     await toggleDebug("debug-reset");
     check("Debug Reset restores all defaults and unmuting does not replay old faults", await isDebugState(defaults) && await evaluate(`!document.querySelector('.toast')`));
     await closeSettings();
-    await emptySpeechFault();
-    await poll(emptyToast, "new speech fault after Debug Reset");
-    await evaluate(`[...document.querySelectorAll('.toast')].find(el=>el.textContent.includes('No final speech was received')).querySelector('button[aria-label="Dismiss notification"]').click(); window.__stopEmptySpeechAudit();`);
-    await poll(`!(${emptyToast})`, "fresh notification dismissed after Debug Reset");
-    speech.emptyFinal = false;
+    await invalidSpeechFault();
+    await poll(invalidToast, "new speech fault after Debug Reset");
+    await evaluate(`[...document.querySelectorAll('.toast')].find(el=>el.textContent.includes('The speech service returned an incomplete or invalid result')).querySelector('button[aria-label="Dismiss notification"]').click(); window.__stopInvalidSpeechAudit();`);
+    await poll(`!(${invalidToast})`, "fresh notification dismissed after Debug Reset");
+    speech.malformedFinal = false;
 
     check("debug mode starts OFF and does not render linked criteria", await evaluate(`!document.querySelector('.answer-debug') && !document.querySelector('.answer-panel').textContent.includes('keyword')`));
     const byText = (selector, text) => `[...document.querySelectorAll(${JSON.stringify(selector)})].find(el=>el.textContent===${JSON.stringify(text)})`;
@@ -215,8 +219,12 @@ async function exercise(userData, launch, stop, check) {
     await waitForListening("custom F2 starts while composer is focused");
     await sleep(150);
     await dispatch("keyUp", "F2", "F2", 113);
-    await poll(`document.querySelector('.answer-editor textarea')?.value === 'offline spoken sample'`, "custom F2 release");
-    check("custom F2 records and releases from the focused composer using the fake device", await evaluate(`window.__fakeAudioTracks.at(-1)?.readyState === 'ended'`));
+    const firstDraft = "unsent muted draft offline spoken sample";
+    const secondDraft = firstDraft + " offline spoken sample";
+    const waitRaw = (text, label) => poll(`document.querySelector('.answer-editor textarea')?.value === ${JSON.stringify(text)} &&
+      document.querySelector('.answer-pipeline-chip[data-state=failed]') && document.querySelector('.hold-to-talk')?.dataset.warm === 'true'`, label);
+    await waitRaw(firstDraft, "custom F2 release");
+    check("custom F2 records from the focused composer and leaves the fake device warm", await evaluate(`window.__fakeAudioTracks.at(-1)?.readyState === 'live'`));
 
     await openAnswerSettings();
     await armBinding();
@@ -231,27 +239,34 @@ async function exercise(userData, launch, stop, check) {
     await send("Page.bringToFront");
     await focusComposer();
     // Settings is display-only, and reopening the same session is a no-op.
-    // F2's unsubmitted draft therefore survives the binding change. Prove the
-    // old chord hits the retake guard, then accept it and start a fresh chord.
-    await poll(`document.querySelector('.answer-editor textarea')?.value === 'offline spoken sample'`, "F2 draft retained across binding change");
-    const beforeChord = speech.takes;
-    await dispatch("keyDown", "Control", "ControlLeft", 17, 2);
-    await dispatch("keyDown", " ", "Space", 32, 2);
-    await poll(`Boolean(document.querySelector('.discard-confirm'))`, "Ctrl+Space correctly requests discard of the F2 draft");
-    if (speech.takes !== beforeChord) throw Error("Retake guard opened a speech connection");
-    await dispatch("keyUp", " ", "Space", 32, 2);
-    await dispatch("keyUp", "Control", "ControlLeft", 17);
-    await evaluate(`document.querySelector('.discard-confirm').click()`);
-    await poll(`!document.querySelector('.answer-discard') && document.querySelector('.answer-editor textarea')?.value === "" && !document.querySelector('.hold-to-talk').disabled`, "F2 draft discarded");
-    await focusComposer();
+    // Preserve the failed Formatter's raw draft across the shortcut change,
+    // then append on the same warm connection rather than discarding it.
+    await poll(`document.querySelector('.answer-editor textarea')?.value === ${JSON.stringify(firstDraft)}`, "F2 draft retained across binding change");
+    const beforeChord = speech.takes, beforeChordCuts = speech.finalizes;
     await dispatch("keyDown", "Control", "ControlLeft", 17, 2);
     await dispatch("keyDown", " ", "Space", 32, 2);
     await waitForListening("Ctrl+Space in composer");
-    await sleep(150);
+    check("Ctrl+Space appends without a discard confirmation", await evaluate(`!document.querySelector('.answer-discard') && document.querySelector('.answer-preview')?.textContent.includes(${JSON.stringify(firstDraft)})`));
+    await sleep(180);
     await dispatch("keyUp", "Control", "ControlLeft", 17);
-    await poll(`document.querySelector('.answer-editor textarea')?.value === 'offline spoken sample' && !document.querySelector('.answer-editor textarea')?.readOnly && window.__fakeAudioTracks.at(-1)?.readyState === "ended"`, "modifier releases before primary key");
+    await waitRaw(secondDraft, "modifier releases before primary key");
+    await evaluate(`(() => {
+      document.querySelector('.answer-close').focus();
+      window.__chordRelease = null;
+      // The app intentionally stops immediate propagation. Observe the real
+      // trusted keyup's preventDefault call instead of a later event listener.
+      const original = Event.prototype.preventDefault;
+      Event.prototype.preventDefault = function() {
+        original.call(this);
+        if (this.isTrusted && this.type === "keyup" && this.code === "Space") {
+          window.__chordRelease = this.defaultPrevented;
+          Event.prototype.preventDefault = original;
+        }
+      };
+    })()`);
     await space("keyUp");
-    check("Ctrl+Space binds and releases cleanly even when Ctrl lifts first", speech.takes === beforeChord + 1 && await evaluate(`window.__fakeAudioTracks.at(-1)?.readyState === 'ended'`));
+    await poll("window.__chordRelease !== null", "physical Space release audited");
+    check("Ctrl+Space binds and releases cleanly even when Ctrl lifts first and focus changes", speech.takes === beforeChord && speech.finalizes === beforeChordCuts + 1 && await evaluate(`window.__fakeAudioTracks.at(-1)?.readyState === 'live' && window.__chordRelease === true && !!document.querySelector('.answer-panel')`));
     await openAnswerSettings();
     await selectSettingsTab("Debug", '[data-testid="debug-marking-scheme"]');
     await toggleDebug("debug-suppress-notifications");

@@ -10,7 +10,8 @@ export function bindOverlayActivation(entry: EventTarget, unitId: string, select
   const select = () => selectUnit(unitId);
   entry.addEventListener("click", select);
   entry.addEventListener("keydown", (event) => {
-    const key = (event as KeyboardEvent).key;
+    const { key, repeat, ctrlKey, altKey, shiftKey, metaKey, isComposing } = event as KeyboardEvent;
+    if (event.defaultPrevented || repeat || ctrlKey || altKey || shiftKey || metaKey || isComposing) return;
     if (key === "Enter" || key === " ") {
       event.preventDefault();
       select();
