@@ -23,6 +23,8 @@ Individual bug reports and feature tasks are tracked in [GitHub Issues](https://
 
 - [#2 — Cross-page Roman-numeral subquestions cannot be selected](https://github.com/smidge3666/YapExam/issues/2) (Pahang 5(c))
 - [#3 — Detached answer spaces in Mathematics papers](https://github.com/smidge3666/YapExam/issues/3) (Mathematics and Additional Mathematics; implementation and synthetic checks complete, authentic paired-paper extraction/marking and native acceptance pending)
+- [#39 — W/S question navigation must automatically save the outgoing answer](https://github.com/smidge3666/YapExam/issues/39) (reported regression: switching after dictation or answering requires manual saving; persist before switching without automatic grading)
+- [#40 — Space microphone shortcut must not activate focused paper controls](https://github.com/smidge3666/YapExam/issues/40) (reported regression: Space can activate stale focused buttons or questions; consume the microphone shortcut without breaking text entry, dialogs or deliberate keyboard accessibility)
 
 ## Handling defects
 
