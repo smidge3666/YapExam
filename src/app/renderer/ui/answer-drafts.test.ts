@@ -163,4 +163,67 @@ describe("answer draft coordinator", () => {
     await inactive.preload(run, () => false);
     expect(inactive.peek(a)).toBeUndefined();
   });
+  it("retains early edits during a pending read and flushes them by their original address", async () => {
+    const { drafts, get, disk } = fixture();
+    const a = address("a"), b = address("b");
+    const stroke = { fragment: answerSheetFragment("a"), points: [{ x: .2, y: .3 }] };
+    disk.set("a", { ...empty(), revision: 3, text: "persisted text" });
+    const normal = get.getMockImplementation()!;
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    get.mockImplementationOnce(async a => { await gate; return normal(a); });
+    const loading = drafts.load(a);
+    drafts.setInk(a, [stroke]);
+    drafts.setText(b, "last answer", "voice-id");
+    expect(drafts.hasPending).toBe(true);
+    const flushed = drafts.flushAll();
+    release();
+    await loading;
+    expect(await flushed).toBe(true);
+    expect(disk.get("a")).toMatchObject({ revision: 4, text: "persisted text", ink: [stroke] });
+    expect(disk.get("b")).toMatchObject({ text: "last answer", voice: { draftId: "voice-id" }, ink: [] });
+    expect(drafts.hasPending).toBe(false);
+  });
+
+  it("retains queued edits after read failure and retries before departure", async () => {
+    const { drafts, get, disk } = fixture(), a = address("a");
+    get.mockRejectedValueOnce(new Error("offline read"));
+    drafts.setInk(a, [{ fragment: answerSheetFragment("a"), points: [{ x: .2, y: .3 }] }]);
+    await drafts.load(a);
+    expect(drafts.hasSaveError).toBe(true);
+    expect(drafts.hasPending).toBe(true);
+    get.mockRejectedValueOnce(new Error("still unavailable"));
+    expect(await drafts.flushAll()).toBe(false);
+    expect(await drafts.flushAll()).toBe(true);
+    expect(disk.get("a")?.ink).toHaveLength(1);
+  });
+
+  it("restores refreshed ink at a nonzero controller revision without disturbing another question", async () => {
+    const { drafts, disk, transport } = fixture();
+    const a = address("a"), b = address("b");
+    const ink = new HandwritingController();
+    ink.setEnabled(true);
+    drafts.subscribeSync((unit, draft, kind) => { if (kind === "hydrated") ink.syncDraft(unit, draft.ink); });
+    ink.subscribeDraft(unit => drafts.setInk(address(unit), ink.draftStrokes(unit)));
+    await drafts.load(a); await drafts.load(b);
+    ink.begin(answerSheetFragment("a"), { x: .1, y: .1 })!.finish();
+    ink.begin(answerSheetFragment("b"), { x: .3, y: .3 })!.finish();
+    await drafts.flushAll();
+    const other = ink.draftStrokes("b");
+    const replacement = [{ fragment: answerSheetFragment("a"), points: [{ x: .5, y: .6 }] }];
+    disk.set("a", { ...disk.get("a")!, revision: 2, ink: replacement });
+    await drafts.reload(a);
+    expect(ink.draftStrokes("a")).toEqual(replacement);
+    expect(ink.draftStrokes("b")).toEqual(other);
+    const gesture = ink.begin(answerSheetFragment("a"), { x: .2, y: .2 })!;
+    expect(ink.syncDraft("a", [])).toBe(false);
+    gesture.finish();
+    await drafts.flushAll();
+    const reopened = new AnswerDrafts(transport), restored = new HandwritingController();
+    reopened.subscribeSync((unit, draft) => restored.syncDraft(unit, draft.ink));
+    await reopened.preload(run);
+    expect(restored.draftStrokes("a")).toEqual(ink.draftStrokes("a"));
+    expect(restored.draftStrokes("b")).toEqual(other);
+  });
+
 });

@@ -170,6 +170,7 @@ export class HandwritingController {
   #inkListeners = new Set<() => void>();
   #draftListeners = new Set<(unitId: string) => void>();
   #gesture: symbol | null = null;
+  #gestureUnit: string | null = null;
   #finishGesture: (() => void) | null = null;
   #penAdmission: ((unitId: string) => boolean) | null = null;
   #editAdmission: ((unitId: string) => boolean) | null = null;
@@ -223,6 +224,12 @@ export class HandwritingController {
     this.#change(unitId, strokes);
     return true;
   };
+  /** Coordinator hydration is authoritative only when no newer gesture is in progress. */
+  syncDraft = (unitId: string, strokes: readonly InkStroke[]): boolean => {
+    if (this.#gestureUnit === unitId) return false;
+    if (JSON.stringify(this.draftStrokes(unitId)) === JSON.stringify(strokes)) return true;
+    return this.restoreDraft(unitId, strokes, this.revision(unitId));
+  };
   canUndo = (unitId: string): boolean => !!this.#history.get(unitId)?.length;
   undo = (unitId: string): void => {
     if (this.#editAdmission && !this.#editAdmission(unitId)) return;
@@ -258,7 +265,7 @@ export class HandwritingController {
     if (this.#editAdmission && !this.#editAdmission(fragment.unitId)) return null;
     if (!eraser && this.#penAdmission && !this.#penAdmission(fragment.unitId)) return null;
     const id = Symbol(); this.#gesture = id;
-    const unit = fragment.unitId;
+    const unit = fragment.unitId; this.#gestureUnit = unit;
     const original = this.#strokes.get(unit) ?? [];
     const pen = this.#penPreferences;
     const nib = pen.size / Math.max(fragment.width, fragment.height);
@@ -273,7 +280,7 @@ export class HandwritingController {
     const active = () => this.#gesture === id;
     const finish = () => {
       if (!active()) return;
-      this.#gesture = null;
+      this.#gesture = null; this.#gestureUnit = null;
       this.#finishGesture = null;
       if (!eraser && points.length > 1) {
         this.#revisions.set(unit, this.revision(unit) + 1);

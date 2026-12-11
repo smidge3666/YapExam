@@ -1550,8 +1550,8 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
     if (runId) drafts.setInk({ subjectId: session.subjectId, sessionId: session.id, runId, unitId }, handwriting.draftStrokes(unitId));
   }), [drafts, handwriting, session.subjectId, session.id, runId]);
   useLayoutEffect(() => drafts.subscribeSync((unitId, value, kind) => {
-    if (kind === "hydrated" && value.ink.length > 0 && handwriting.revision(unitId) === 0) {
-      handwriting.restoreDraft(unitId, value.ink, 0);
+    if (kind === "hydrated") {
+      handwriting.syncDraft(unitId, value.ink);
     } else if (kind === "structure_changed") {
       handwriting.restoreDraft(unitId, value.ink, handwriting.revision(unitId));
     }
