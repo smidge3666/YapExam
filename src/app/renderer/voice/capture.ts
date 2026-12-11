@@ -142,11 +142,13 @@ export function appendWaveform(previous: readonly number[], frame: ArrayBuffer):
 }
 
 export type CaptureView = { phase: "idle" | "connecting" | "recording" | "finishing"; captureId?: string; final: string; interim: string; waveform?: readonly number[] };
+export type CaptureOutcome = "delivered" | "cancelled" | "failed" | "idle";
 const DEFAULT_VIEW: CaptureView = { phase: "idle", final: "", interim: "" };
 type Attempt = {
   address: CaptureAddress; evidence: CaptureEvidence; phase: Exclude<CaptureView["phase"], "idle">;
   intent: "hold" | "finish" | "cancel"; mic?: Microphone; queue: Promise<void>; seq: number; pending: number;
   auto: boolean; terminal: boolean; ack?: string; finish?: Promise<void>; cancel?: Promise<void>; waveform: readonly number[];
+  settled: Promise<CaptureOutcome>; resolve: (outcome: CaptureOutcome) => void;
 };
 
 /** The hold owns a capture identity from pointer-down, before a socket can open. */
@@ -169,18 +171,22 @@ export class VoiceCapture {
     if (!this.#disposed && this.#active === a) this.update({ phase: a.phase, captureId: a.address.captureId,
       final: a.evidence.final, interim: a.evidence.interim, waveform: a.waveform });
   }
-  #settle(a: Attempt) {
+  whenSettled(): Promise<CaptureOutcome> { return this.#active?.settled ?? Promise.resolve("idle"); }
+  #settle(a: Attempt, outcome: CaptureOutcome) {
     if (this.#active !== a) return;
     this.#active = undefined;
     if (activeCapture === this) activeCapture = undefined;
     void a.mic?.stop(false);
     if (!this.#disposed) this.update({ ...DEFAULT_VIEW, captureId: a.address.captureId });
+    a.resolve(outcome);
   }
   start(): boolean {
     if (this.#disposed || activeCapture) return false;
     const address = { ...this.address, captureId: crypto.randomUUID() };
+    let resolve!: Attempt["resolve"];
+    const settled = new Promise<CaptureOutcome>(done => { resolve = done; });
     const a: Attempt = { address, evidence: new CaptureEvidence(address), phase: "connecting", intent: "hold",
-      queue: Promise.resolve(), seq: 0, pending: 0, auto: false, terminal: false, waveform: Array<number>(WAVEFORM_BARS).fill(0) };
+      queue: Promise.resolve(), seq: 0, pending: 0, auto: false, terminal: false, waveform: Array<number>(WAVEFORM_BARS).fill(0), settled, resolve };
     activeCapture = this;
     this.#active = a;
     this.#publish(a);
@@ -191,9 +197,11 @@ export class VoiceCapture {
     try {
       const result = await this.harness["voice:start"](a.address);
       if (this.#active !== a || a.intent !== "hold") return;
-      if (!result.ok) { this.#settle(a); return; }
+      if (!result.ok) { this.#settle(a, "failed"); return; }
       a.mic = this.microphone(frame => this.#pcm(a, frame), reason => { if (this.#active === a) void this.cancel(reason); });
-      if (!await a.mic.start() || this.#active !== a || a.intent !== "hold") return;
+      const started = await a.mic.start();
+      if (this.#active !== a || a.intent !== "hold") return;
+      if (!started) { void this.cancel("error"); return; }
       a.phase = "recording";
       this.#publish(a);
     } catch { if (this.#active === a && a.intent === "hold") void this.cancel("error"); }
@@ -233,7 +241,7 @@ export class VoiceCapture {
         if (this.#active !== a || a.intent !== "finish") return;
         const result = await this.harness["voice:stop"]({ ...a.address, mode: "finish", reason: "release", lastSeq: a.seq ? a.seq - 1 : null });
         if (this.#active !== a || a.intent !== "finish") return;
-        if (!result.ok || result.value.state !== "finished") { this.#settle(a); return; }
+        if (!result.ok || result.value.state !== "finished") { this.#settle(a, "failed"); return; }
         a.ack = result.value.draftId;
         this.#deliver(a);
       } catch { if (this.#active === a && a.intent === "finish") void this.cancel("error"); }
@@ -243,7 +251,7 @@ export class VoiceCapture {
     const a = this.#active;
     if (!a || !a.evidence.accept(event)) return;
     if (a.intent === "cancel") return;
-    if (event.state === "failed" || event.state === "cancelled") this.#settle(a);
+    if (event.state === "failed" || event.state === "cancelled") this.#settle(a, event.state);
     if (event.state === "finalizing" && a.intent === "hold") void this.#finish(a, true);
     if (event.state === "finished") { a.terminal = true; this.#deliver(a); }
   }
@@ -251,8 +259,11 @@ export class VoiceCapture {
     if (a.intent !== "finish" || !a.ack || !a.terminal) return;
     const draftId = a.ack;
     const text = a.evidence.final;
-    this.#settle(a);
-    if (!this.#disposed && text) this.take({ ...this.address, draftId }, text);
+    // Resolve only after handing the final transcript to its original answer.
+    if (!this.#disposed && text) {
+      try { this.take({ ...this.address, draftId }, text); }
+      finally { this.#settle(a, "delivered"); }
+    } else this.#settle(a, "failed");
   }
   cancel(reason: VoiceStop["reason"] = "release"): Promise<void> | undefined {
     const a = this.#active;
@@ -262,8 +273,9 @@ export class VoiceCapture {
     a.phase = "finishing";
     void a.mic?.stop(false);
     this.#publish(a);
+    const outcome = reason === "error" || reason === "device_lost" || reason === "mic_denied" ? "failed" : "cancelled";
     return a.cancel = this.harness["voice:stop"]({ ...a.address, mode: "cancel", reason, lastSeq: null })
-      .then(() => {}, () => {}).finally(() => this.#settle(a));
+      .then(result => this.#settle(a, result.ok ? outcome : "failed"), () => this.#settle(a, "failed"));
   }
   dispose() {
     this.#disposed = true;

@@ -1,6 +1,6 @@
 // Real renderer input and draft persistence, without any model or speech dispatch.
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { invoke, loopbackMainEntry, pageHelpers, seedVoicePaper, voiceFixturePdf } from "./smoke/harness.mjs";
 import { connectTestPage, eventually, freePort, withTestElectron } from "./test-electron.mjs";
@@ -32,7 +32,28 @@ await withTestElectron("yapexam-question-nav-", async (profile, launch) => {
     settings: { schemaId: "spm-science-en", roleOverrides: {}, customModels: [] },
   }));
   const port = await freePort();
-  const electron = launch(port, "ignore", await loopbackMainEntry(profile), ["--password-store=basic"]);
+  const entry = await loopbackMainEntry(profile);
+  const wrapper = await readFile(entry, "utf8");
+  await writeFile(entry, `
+    import { ipcMain } from "electron";
+    const handle = ipcMain.handle.bind(ipcMain);
+    let failed = false;
+    ipcMain.handle = (channel, fn) => handle(channel, async (event, request) => {
+      if (channel === "answer:draftSave") {
+        if (request.text === "coalesced navigation draft") await new Promise(resolve => setTimeout(resolve, 1500));
+        if (request.text === "navigation save failure") {
+          if (!failed) {
+            failed = true;
+            return {ok:false,error:{code:"E_ANSWER_WRITE",message:"Synthetic write failure",detail:null,retryable:true}};
+          }
+          await new Promise(resolve => setTimeout(resolve, 750));
+        }
+      }
+      return fn(event, request);
+    });
+    ${wrapper}
+  `);
+  const electron = launch(port, "ignore", entry, ["--password-store=basic"]);
   const page = await connectTestPage(port, electron);
   const { evaluate, openPaper, openSettingsTab, selectSettingsTab, closeSettings, dispatchKey, focusComposer, clickPoint } = pageHelpers(page);
   const poll = (expression, label) => eventually(() => evaluate(expression), label, 15000);
@@ -69,7 +90,7 @@ await withTestElectron("yapexam-question-nav-", async (profile, launch) => {
   };
   try {
     await openPaper("Navigation paper");
-    await evaluate(`window.__spaceAudit = []; for (const type of ["keydown", "keyup"]) window.addEventListener(type, e => { if (e.isTrusted) setTimeout(() => { if (type === "keydown") window.__navKeyAudit = {key:e.key, prevented:e.defaultPrevented}; if(e.code === "Space") window.__spaceAudit.push([type,e.defaultPrevented,e.repeat]); }, 0); }, true)`);
+    await evaluate(`window.__spaceAudit = []; for (const type of ["keydown", "keyup"]) window.addEventListener(type, e => { if (!e.isTrusted) return; const spaceAudit = window.__spaceAudit; setTimeout(() => { if (type === "keydown") window.__navKeyAudit = {key:e.key, prevented:e.defaultPrevented}; if(e.code === "Space") spaceAudit.push([type,e.defaultPrevented,e.repeat]); }, 0); }, true)`);
     await poll("document.querySelector('.pdf-question-navigation button[aria-label=\"Next question\"]')?.disabled === false", "navigation available");
     await evaluate("document.activeElement.blur()");
     await press("s");
@@ -153,6 +174,52 @@ await withTestElectron("yapexam-question-nav-", async (profile, launch) => {
     await press("w");
     await waitUnit(second.unitId);
     await poll("document.querySelector('.answer-editor textarea').value === 'second unsent draft'", "second draft restored");
+
+    // The outgoing unit stays selected until its draft is durable. A rapid
+    // opposite shortcut replaces the pending target rather than skipping units.
+    await edit("coalesced navigation draft");
+    await evaluate("document.activeElement.blur()");
+    await press("s");
+    await press("w");
+    assert.equal(await evaluate(selected(second.unitId)), true, "pending save retains source selection");
+    // The composer still owns Space while its outgoing save blocks new capture.
+    // A focused paper Close must not replace the coalesced question destination.
+    await focusControl('.question-paper-page .page-bar-actions > button.secondary-button');
+    assert.equal(await evaluate("document.querySelector('.answer-editor textarea').readOnly && document.querySelector('.hold-to-talk').disabled"), true, "navigation pending before Space");
+    await evaluate("window.__spaceAudit = []");
+    await dispatchKey("keyDown", " ", "Space", 32, 0, " ");
+    await page.send("Input.dispatchKeyEvent", {type:"keyDown", key:" ", code:"Space", windowsVirtualKeyCode:32, text:" ", autoRepeat:true});
+    await dispatchKey("keyUp", " ", "Space", 32);
+    await poll("window.__spaceAudit.length === 3", "pending navigation Space audited");
+    assert.deepEqual(await evaluate("window.__spaceAudit"), [["keydown",true,false],["keydown",true,true],["keyup",true,false]]);
+    assert.equal(await evaluate(selected(second.unitId)), true, "Space retains the pending source until persistence");
+    assert.equal(await evaluate("!!document.querySelector('.answer-editor textarea') && document.querySelector('.answer-editor textarea').readOnly && !document.querySelector('.discard-confirm') && !document.querySelector('.answer-live')"), true, "no retake or capture during pending save");
+    assert.equal(await evaluate("document.querySelector('.question-paper-page .page-bar h1')?.textContent"), "Navigation paper", "Space does not close the paper");
+    await waitUnit(address.unitId);
+    assert.equal((await invoke(evaluate, "answer:draftGet", second)).text, "coalesced navigation draft");
+    await press("s");
+    await waitUnit(second.unitId);
+    assert.equal(await evaluate("document.querySelector('.answer-editor textarea').value"), "coalesced navigation draft");
+
+    // Failed persistence must keep the source editable and offer the same
+    // recovery used for paper departure; Retry must actually run the write.
+    await edit("navigation save failure");
+    await evaluate("document.activeElement.blur()");
+    await press("s");
+    await poll("!!document.querySelector('.draft-departure-dialog')", "navigation save failure recovery");
+    assert.equal(await evaluate(selected(second.unitId)), true);
+    assert.equal(await evaluate("document.querySelector('.answer-editor textarea').value"), "navigation save failure");
+    assert.equal((await invoke(evaluate, "answer:get", second)).answer, null);
+    await evaluate("[...document.querySelectorAll('.draft-departure-dialog button')].find(b=>b.textContent==='Retry').click()");
+    await poll("!document.querySelector('.draft-departure-dialog')", "retry started");
+    await press("w");
+    assert.equal(await evaluate(selected(second.unitId)), true, "retry retains source selection");
+    await waitUnit(address.unitId);
+    assert.equal((await invoke(evaluate, "answer:draftGet", second)).text, "navigation save failure");
+    await press("s");
+    await waitUnit(second.unitId);
+    assert.equal(await evaluate("document.querySelector('.answer-editor textarea').value"), "navigation save failure");
+    console.log("PASS coalesced navigation waits for outgoing draft; pending Space cannot activate Close; failed save retains source, Retry persists and navigates");
     await openSettingsTab();
     await evaluate(`(() => { const group = document.querySelector('[aria-label="Question shortcuts"]'); const [prev,next] = group.querySelectorAll('select'); if (!prev.querySelector('option[value=p]').disabled || !next.querySelector('option[value=w]').disabled) throw Error('collision not disabled'); next.value='n'; next.dispatchEvent(new Event('change',{bubbles:true})); })()`);
     await evaluate(`(() => { const button = [...document.querySelectorAll('.answer-preferences button')].find(b => b.textContent === 'Change shortcut'); button.focus(); button.click(); })()`);

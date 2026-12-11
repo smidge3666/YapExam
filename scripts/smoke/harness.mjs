@@ -124,14 +124,22 @@ export async function startFakeSpeech(userData, { audioFile = null } = {}) {
       }
       if (data.toString() !== '{"type":"CloseStream"}') return;
       stats.finish = true;
-      if (stats.emptyFinal) { socket.close(1000); return; }
       const tags = stats.tags ?? ["en"];
-      socket.send(JSON.stringify({ type: "Results", start: 0, is_final: true, channel: { alternatives: [{
-        transcript: "offline spoken sample", words: tags.map((language, index) => ({
-          word: "offline", start: index * 0.1, end: (index + 1) * 0.1, language: language ?? undefined,
-        })),
-      }] } }));
-      socket.close(1000);
+      const emptyFinal = stats.emptyFinal;
+      const transcript = stats.finalText ?? "offline spoken sample";
+      const finish = () => {
+        if (socket.readyState !== 1) return;
+        if (!emptyFinal) socket.send(JSON.stringify({ type: "Results", start: 0, is_final: true, channel: { alternatives: [{
+          transcript, words: tags.map((language, index) => ({
+            word: "offline", start: index * 0.1, end: (index + 1) * 0.1, language: language ?? undefined,
+          })),
+        }] } }));
+        socket.close(1000);
+      };
+      if (stats.finalDelayMs) {
+        const timer = setTimeout(finish, stats.finalDelayMs);
+        socket.once("close", () => clearTimeout(timer));
+      } else finish();
     });
   });
   const close = () => new Promise((resolve, reject) => {

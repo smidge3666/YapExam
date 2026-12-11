@@ -134,11 +134,28 @@ describe("hold and departure", () => {
     try {
       expect(capture.start()).toBe(true);
       const id = h.api["voice:start"].mock.calls[0]![0].captureId!;
+      const settled = capture.whenSettled();
       await capture.release();
+      expect(await settled).toBe("cancelled");
+      expect(await capture.whenSettled()).toBe("idle");
       expect(h.api["voice:stop"]).toHaveBeenCalledWith({ ...address, captureId: id, mode: "cancel", reason: "release", lastSeq: null });
       pending.resolve({ ok: true, value: { captureId: id, draftId: "draft", sampleRateHz: 16000, channels: 1 } });
       await Promise.resolve();
       expect(mic).not.toHaveBeenCalled();
+    } finally { capture.dispose(); }
+  });
+
+  it("settles a microphone returning false without a fault callback", async () => {
+    const h = harness(), view = vi.fn(), stop = vi.fn(async () => {});
+    const capture = new VoiceCapture(address, h.api, view, vi.fn(), () => ({ start: async () => false, stop }));
+    try {
+      expect(capture.start()).toBe(true);
+      expect(await capture.whenSettled()).toBe("failed");
+      expect(view.mock.lastCall?.[0].phase).toBe("idle");
+      expect(h.api["voice:stop"]).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ mode: "cancel", reason: "error" }));
+      expect(stop).toHaveBeenCalledWith(false);
+      expect(capture.start()).toBe(true);
+      expect(await capture.whenSettled()).toBe("failed");
     } finally { capture.dispose(); }
   });
 
@@ -184,15 +201,61 @@ describe("hold and departure", () => {
       expect(view.mock.lastCall?.[0].interim).toBe("replacement");
       h.text({ ...transcript, eventSeq: 3, isFinal: true, text: "settled" });
       expect(view.mock.lastCall?.[0]).toMatchObject({ interim: "", final: "settled" });
+      const settlement = capture.whenSettled();
+      const settled = vi.fn();
+      void settlement.then(settled);
       await capture.release();
       expect(h.api["voice:chunk"]).toHaveBeenCalledWith(expect.objectContaining({ seq: 0, pcm: new ArrayBuffer(4) }));
       expect(h.api["voice:stop"]).toHaveBeenCalledWith(expect.objectContaining({ lastSeq: 0, mode: "finish" }));
       expect(take).not.toHaveBeenCalled(); // Wait for final pushed evidence as well as the stop ACK.
+      expect(settled).not.toHaveBeenCalled();
       h.state({ ...draftAddress, captureId, eventSeq: 4, state: "finished", code: null });
       expect(take).toHaveBeenCalledExactlyOnceWith(draftAddress, "settled");
+      expect(await settlement).toBe("delivered");
+      expect(await capture.whenSettled()).toBe("idle");
       edited = "manual edit";
       h.text({ ...transcript, eventSeq: 5, text: "late" });
       expect(edited).toBe("manual edit");
+    } finally { capture.dispose(); }
+  });
+
+  it("settles only after both terminal evidence and finish ACK, regardless of order", async () => {
+    const h = harness(), view = vi.fn(), take = vi.fn();
+    const capture = new VoiceCapture(address, h.api, view, take, () => ({ start: async () => true, stop: async () => {} }));
+    const ack = deferred<Awaited<ReturnType<HarnessApi["voice:stop"]>>>();
+    h.api["voice:stop"].mockReturnValueOnce(ack.promise);
+    try {
+      capture.start();
+      await vi.waitFor(() => expect(view.mock.lastCall?.[0].phase).toBe("recording"));
+      const captureId = h.api["voice:start"].mock.calls[0]![0].captureId!;
+      const settled = capture.whenSettled();
+      const finishing = capture.release();
+      h.text({ ...draftAddress, captureId, eventSeq: 1, segmentId: "0", text: "final", isFinal: true, language: null, languages: [], words: [] });
+      h.state({ ...draftAddress, captureId, eventSeq: 2, state: "finished", code: null });
+      expect(take).not.toHaveBeenCalled();
+      ack.resolve({ ok: true, value: { state: "finished", draftId: "draft" } });
+      await finishing;
+      expect(await settled).toBe("delivered");
+      expect(take).toHaveBeenCalledExactlyOnceWith(draftAddress, "final");
+    } finally { capture.dispose(); }
+  });
+
+  it("distinguishes failed finalization from an intentional cancellation", async () => {
+    const h = harness(), view = vi.fn(), take = vi.fn();
+    const capture = new VoiceCapture(address, h.api, view, take, () => ({ start: async () => true, stop: async () => {} }));
+    try {
+      capture.start();
+      await vi.waitFor(() => expect(view.mock.lastCall?.[0].phase).toBe("recording"));
+      const failed = capture.whenSettled();
+      const captureId = h.api["voice:start"].mock.calls[0]![0].captureId!;
+      h.state({ ...draftAddress, captureId, eventSeq: 1, state: "failed", code: null });
+      expect(await failed).toBe("failed");
+      expect(take).not.toHaveBeenCalled();
+      expect(capture.start()).toBe(true);
+      const cancelled = capture.whenSettled();
+      await capture.cancel();
+      expect(await cancelled).toBe("cancelled");
+      expect(take).not.toHaveBeenCalled();
     } finally { capture.dispose(); }
   });
 });
