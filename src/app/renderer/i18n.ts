@@ -683,6 +683,36 @@ export const HANDWRITING_STRINGS: Readonly<Record<AppLanguage, typeof HANDWRITIN
   },
 };
 
+const DRAFT_EN = {
+  loadFailed: "Could not load the answer draft.",
+  saveFailed: "Answer drafts could not be saved. Your edits are still here; retry before leaving the session.",
+  retry: "Retry",
+  cancel: "Cancel",
+  leaveTitle: "Unsaved answer drafts",
+  leaveMessage: "Some answer drafts could not be saved. You can retry saving or leave without saving your latest edits.",
+  leaveAnyway: "Leave without saving",
+  invalidateTitle: "Discard unsaved answer drafts?",
+  invalidateMessage: "Changing the PDF, page selection, or starting a fresh analysis starts a new run. Unsent typed and handwritten drafts from the current run will not carry over.",
+  invalidateConfirm: "Continue",
+  busySwitch: "Finish the current action before switching questions.",
+};
+export const DRAFT_STRINGS: Readonly<Record<AppLanguage, typeof DRAFT_EN>> = {
+  en: DRAFT_EN,
+  ms: {
+    loadFailed: "Draf tidak dapat dimuatkan.",
+    saveFailed: "Draf jawapan belum disimpan. Suntingan anda masih ada; cuba lagi sebelum meninggalkan sesi.",
+    retry: "Cuba lagi",
+    cancel: "Batal",
+    leaveTitle: "Draf jawapan belum disimpan",
+    leaveMessage: "Sesetengah draf jawapan tidak dapat disimpan. Anda boleh cuba simpan semula atau keluar tanpa menyimpan suntingan terkini.",
+    leaveAnyway: "Keluar tanpa menyimpan",
+    invalidateTitle: "Buang draf jawapan yang belum disimpan?",
+    invalidateMessage: "Menukar PDF, julat halaman, atau memulakan analisis baharu akan memulakan larian baharu. Draf bertulis dan tulisan tangan yang belum dihantar daripada larian semasa tidak akan dibawa.",
+    invalidateConfirm: "Teruskan",
+    busySwitch: "Selesaikan tindakan semasa sebelum menukar soalan.",
+  },
+};
+
 const GRADING_EN = {
   panel: "Saved answers", start: "Grade saved answers", resume: "Continue grading", stop: "Stop", retry: "Retry",
   clear: "Clear grade", clearTitle: "Clear grade?", clearMessage: (id: string) => `The grade for question ${id} will be removed. Your saved answer will remain unchanged.`,

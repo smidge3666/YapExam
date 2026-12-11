@@ -8,6 +8,7 @@ import { log } from "../logger.js";
 import type { AnswerService, VoicePeer } from "./answer-service.js";
 import { VOICE_CONFIG as C, CancelledStart, VoiceFault, asVoiceFault } from "./voice-config.js";
 import { HandwritingFault, validateInk } from "./handwriting.js";
+import { validateDraftInk } from "./draft-ink.js";
 
 const run = ["subjectId", "sessionId", "runId"] as const;
 const unit = [...run, "unitId"] as const;
@@ -18,6 +19,9 @@ const shapes = {
   "voice:chunk": [...capture, "seq", "pcm"],
   "voice:stop": [...capture, "mode", "lastSeq", "reason"],
   "answer:get": unit,
+  "answer:draftGet": unit,
+  "answer:draftSave": [...unit, "expectedRevision", "structureRevision", "text", "ink"],
+  "answer:listDrafts": run,
   "answer:listAnswered": run,
   "answer:review": [...draft, "text"],
   "answer:normalize": [...draft, "requestId", "text", "reviewId"],
@@ -34,12 +38,15 @@ export function validateVoiceRequest<K extends VoiceChannel>(channel: K, value: 
   const invalid = () => new VoiceFault(channel === "voice:chunk" ? E.VOICE_PCM : E.ANSWER_STALE);
   if (!value || typeof value !== "object" || Array.isArray(value)) throw invalid();
   const v = value as Record<string, unknown>;
-  const fields: readonly string[] = channel === "voice:start" && Object.hasOwn(v, "captureId") ? capture : shapes[channel];
+  const optional = channel === "answer:draftSave" ? "voiceDraftId" :
+    channel === "answer:send" || channel === "handwriting:save" ? "submittedDraftRevision" : undefined;
+  const fields: readonly string[] = channel === "voice:start" && Object.hasOwn(v, "captureId") ? capture :
+    optional && Object.hasOwn(v, optional) ? [...shapes[channel], optional] : shapes[channel];
   if (Object.keys(v).length !== fields.length || fields.some(k => !Object.hasOwn(v, k))) throw invalid();
   if (typeof v.subjectId !== "string" || typeof v.sessionId !== "string" || !validOpaque(v.runId)) throw invalid();
   try { assertId(v.subjectId); assertId(v.sessionId); } catch { throw invalid(); }
   if (fields.includes("unitId") && !isUnitKey(v.unitId)) throw invalid();
-  for (const field of ["captureId", "draftId", "requestId", "reviewId", "submissionId"]) {
+  for (const field of ["captureId", "draftId", "requestId", "reviewId", "submissionId", "voiceDraftId"]) {
     if (channel === "answer:review" && field === "draftId" && v.draftId === null) continue;
     if (fields.includes(field) && !validOpaque(v[field])) throw invalid();
   }
@@ -47,6 +54,12 @@ export function validateVoiceRequest<K extends VoiceChannel>(channel: K, value: 
   if (channel === "voice:stop" && (v.mode !== "finish" && v.mode !== "cancel" || v.lastSeq !== null && !safeInt(v.lastSeq) ||
       (v.mode === "finish" ? v.reason !== "release" : !["leave", "mic_denied", "device_lost", "error", "release"].some(reason => v.reason === reason)))) throw invalid();
   if ((channel === "answer:review" || channel === "answer:normalize") && !shortText(v.text)) throw new VoiceFault(E.ANSWER_REVIEW);
+  if (fields.includes("submittedDraftRevision") && !safeInt(v.submittedDraftRevision)) throw invalid();
+  if (channel === "answer:draftSave") {
+    if (!safeInt(v.expectedRevision) || !shortText(v.text) || typeof v.structureRevision !== "string" ||
+        !/^[a-f0-9]{64}$/.test(v.structureRevision)) throw invalid();
+    validateDraftInk(v.ink);
+  }
   if (channel === "answer:send" && (!safeInt(v.expectedRevision) || !shortText(v.finalText) || typeof v.proceedWrong !== "boolean" ||
       v.formatId !== null && !validOpaque(v.formatId))) throw invalid();
   if (channel === "handwriting:save") {
@@ -61,6 +74,9 @@ const handlers: { [K in VoiceChannel]: (service: AnswerService, peer: VoicePeer,
   "voice:chunk": (s, p, r) => s.chunk(p, r),
   "voice:stop": (s, p, r) => s.stop(p, r),
   "answer:get": (s, p, r) => s.get(p, r),
+  "answer:draftGet": (s, p, r) => s.draftGet(p, r),
+  "answer:draftSave": (s, p, r) => s.draftSave(p, r),
+  "answer:listDrafts": (s, p, r) => s.draftList(p, r),
   "answer:listAnswered": (s, p, r) => s.list(p, r),
   "answer:review": (s, p, r) => s.review(p, r),
   "answer:normalize": (s, p, r) => s.normalize(p, r),

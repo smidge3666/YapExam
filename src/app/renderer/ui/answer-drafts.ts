@@ -1,0 +1,247 @@
+import { E } from "@shared/errors.js";
+import type { AnswerAddress, AnswerDraft, AnswerDraftSave, AnswerRun, DraftInkStroke } from "@shared/voice.js";
+
+type DraftTransport = Pick<Window["harness"], "answer:draftGet" | "answer:draftSave"> &
+  Partial<Pick<Window["harness"], "answer:listDrafts">>;
+type Entry = {
+  address: AnswerAddress;
+  value: AnswerDraft;
+  dirty: boolean;
+  version: number;
+  timer?: ReturnType<typeof setTimeout>;
+  saving?: Promise<boolean>;
+  error: boolean;
+};
+export type DraftSyncKind = "hydrated" | "structure_changed" | "voice_refreshed";
+export type DraftSyncListener = (unitId: string, draft: AnswerDraft, kind: DraftSyncKind) => void;
+
+const entryHasDraft = (draft: AnswerDraft) =>
+  draft.text.trim().length > 0 || draft.ink.length > 0 || !!draft.voice;
+
+/** One coordinator per paper run. Never infer a write address from current selection. */
+export class AnswerDrafts {
+  #entries = new Map<string, Entry>();
+  #loads = new Map<string, Promise<AnswerDraft | undefined>>();
+  #listeners = new Set<() => void>();
+  #syncListeners = new Set<DraftSyncListener>();
+  #version = 0;
+  #loadErrors = new Set<string>();
+  #persistedDraftUnits = new Set<string>();
+  constructor(private readonly api: DraftTransport, private readonly delay = 250) {}
+  #key(a: AnswerAddress) { return JSON.stringify([a.subjectId, a.sessionId, a.runId, a.unitId]); }
+  #notify() { this.#version++; for (const listener of this.#listeners) listener(); }
+  #notifySync(unitId: string, draft: AnswerDraft, kind: DraftSyncKind) {
+    for (const listener of this.#syncListeners) listener(unitId, draft, kind);
+  }
+  subscribe = (listener: () => void) => { this.#listeners.add(listener); return () => { this.#listeners.delete(listener); }; };
+  subscribeSync = (listener: DraftSyncListener) => { this.#syncListeners.add(listener); return () => { this.#syncListeners.delete(listener); }; };
+  getSnapshot = () => this.#version;
+  get hasError() { return this.#loadErrors.size > 0 || [...this.#entries.values()].some(e => e.error); }
+  get hasSaveError() { return [...this.#entries.values()].some(e => e.error); }
+  get hasPending() { return [...this.#entries.values()].some(e => e.dirty || !!e.saving); }
+  get hasAnyDraft() {
+    if (this.#persistedDraftUnits.size > 0) return true;
+    return [...this.#entries.values()].some(e => entryHasDraft(e.value));
+  }
+  peek(address: AnswerAddress) { return this.#entries.get(this.#key(address))?.value; }
+  /** Seed clean units, prefetch persisted drafts, and reconcile cached structure revisions against main. */
+  async preload(run: AnswerRun, isActive: () => boolean = () => true): Promise<void> {
+    const list = this.api["answer:listDrafts"];
+    if (!list) return;
+    const result = await list(run).catch(() => null);
+    if (!result?.ok || !isActive()) return;
+    let changed = false;
+    const prefetch: AnswerAddress[] = [];
+    const presentKeys = new Set<string>();
+    const nextPersisted = new Set<string>();
+    for (const row of result.value) {
+      const address: AnswerAddress = { ...run, unitId: row.unitId };
+      const key = this.#key(address);
+      presentKeys.add(key);
+      if (row.hasDraft) nextPersisted.add(key);
+      const existing = this.#entries.get(key);
+      if (existing) {
+        if (existing.value.structureRevision !== row.structureRevision) {
+          existing.value = { ...existing.value, structureRevision: row.structureRevision, revision: existing.dirty ? existing.value.revision : row.revision, ink: [] };
+          this.#notifySync(row.unitId, existing.value, "structure_changed");
+          changed = true;
+          if (!existing.dirty && !existing.saving && row.hasDraft) prefetch.push(address);
+        } else if (!existing.dirty && !existing.saving && existing.value.revision !== row.revision) {
+          prefetch.push(address);
+        }
+        continue;
+      }
+      if (this.#loads.has(key)) continue;
+      if (row.hasDraft) prefetch.push(address);
+      else {
+        this.#entries.set(key, {
+          address,
+          value: { revision: row.revision, structureRevision: row.structureRevision, text: "", ink: [] },
+          dirty: false, version: 0, error: false,
+        });
+        changed = true;
+      }
+    }
+    for (const [key, entry] of this.#entries) {
+      if (entry.address.runId === run.runId && !presentKeys.has(key)) {
+        clearTimeout(entry.timer);
+        this.#entries.delete(key);
+        this.#loadErrors.delete(key);
+        changed = true;
+      }
+    }
+    this.#persistedDraftUnits = nextPersisted;
+    if (changed) this.#notify();
+    if (!prefetch.length || !isActive()) return;
+    await Promise.all(prefetch.map(address => this.reload(address, isActive)));
+  }
+  async load(address: AnswerAddress): Promise<AnswerDraft | undefined> {
+    const key = this.#key(address), cached = this.#entries.get(key);
+    if (cached) return cached.value;
+    const active = this.#loads.get(key);
+    if (active) return active;
+    const pending = (async () => {
+      try {
+        const result = await this.api["answer:draftGet"](address);
+        if (!result.ok) throw new Error("draft read failed");
+        this.#loadErrors.delete(key);
+        this.#entries.set(key, { address, value: result.value, dirty: false, version: 0, error: false });
+        if (entryHasDraft(result.value)) this.#persistedDraftUnits.add(key);
+        else this.#persistedDraftUnits.delete(key);
+        this.#notifySync(address.unitId, result.value, "hydrated");
+        return result.value;
+      } catch { this.#loadErrors.add(key); return undefined; }
+      finally { this.#loads.delete(key); this.#notify(); }
+    })();
+    this.#loads.set(key, pending);
+    return pending;
+  }
+  /** Refresh a unit's metadata/leases from disk without clobbering newer local edits. */
+  async reload(address: AnswerAddress, isActive: () => boolean = () => true): Promise<AnswerDraft | undefined> {
+    const key = this.#key(address);
+    const existing = this.#entries.get(key);
+    if (!existing) return this.load(address);
+    try {
+      const result = await this.api["answer:draftGet"](address);
+      if (!result.ok || !isActive()) return undefined;
+      const current = this.#entries.get(key);
+      if (!current) return undefined;
+      const fresh = result.value;
+      const structureChanged = current.value.structureRevision !== fresh.structureRevision;
+      const voiceChanged = current.value.voice?.draftId !== fresh.voice?.draftId;
+      if (current.dirty || current.saving) {
+        current.value = {
+          ...current.value,
+          revision: fresh.revision,
+          structureRevision: fresh.structureRevision,
+          ink: structureChanged ? fresh.ink : current.value.ink,
+          voice: current.value.voice ? fresh.voice : undefined,
+        };
+      } else {
+        current.value = fresh;
+        current.error = false;
+      }
+      if (entryHasDraft(fresh)) this.#persistedDraftUnits.add(key);
+      else this.#persistedDraftUnits.delete(key);
+      this.#loadErrors.delete(key);
+      if (structureChanged) this.#notifySync(address.unitId, current.value, "structure_changed");
+      else if (voiceChanged) this.#notifySync(address.unitId, current.value, "voice_refreshed");
+      else if (!current.dirty) this.#notifySync(address.unitId, current.value, "hydrated");
+      this.#notify();
+      return current.value;
+    } catch { return undefined; }
+  }
+  setText(address: AnswerAddress, text: string, voiceDraftId?: string) {
+    const e = this.#entries.get(this.#key(address));
+    if (!e || e.value.text === text && e.value.voice?.draftId === voiceDraftId) return;
+    e.value = { ...e.value, text, voice: voiceDraftId ? { draftId: voiceDraftId } : undefined };
+    this.#changed(e);
+  }
+  setInk(address: AnswerAddress, ink: readonly DraftInkStroke[]) {
+    const e = this.#entries.get(this.#key(address));
+    if (!e || e.value.ink.length === ink.length && e.value.ink.every((stroke, i) => stroke === ink[i])) return;
+    e.value = { ...e.value, ink: [...ink] };
+    this.#changed(e);
+  }
+  #changed(e: Entry) {
+    e.version++; e.dirty = true;
+    clearTimeout(e.timer);
+    e.timer = setTimeout(() => { void this.flush(e.address); }, this.delay);
+    this.#notify();
+  }
+  async flush(address: AnswerAddress): Promise<boolean> {
+    const key = this.#key(address);
+    const e = this.#entries.get(key);
+    if (!e) return true;
+    clearTimeout(e.timer);
+    if (e.saving && !await e.saving) return false;
+    if (e.saving) return this.flush(address);
+    if (!e.dirty) return !e.error;
+    const buildRequest = (value: AnswerDraft): AnswerDraftSave => ({
+      ...e.address,
+      expectedRevision: value.revision,
+      structureRevision: value.structureRevision,
+      text: value.text,
+      ink: [...value.ink],
+      ...(value.voice ? { voiceDraftId: value.voice.draftId } : {}),
+    });
+    const commitResult = (saved: AnswerDraft, sentVersion: number) => {
+      // An edit made while the previous snapshot was writing stays local.
+      e.value = e.version === sentVersion ? saved : { ...e.value, revision: saved.revision };
+      e.dirty = e.version !== sentVersion;
+      e.error = false;
+      if (entryHasDraft(saved)) this.#persistedDraftUnits.add(key);
+      else this.#persistedDraftUnits.delete(key);
+    };
+    const version = e.version;
+    const request = buildRequest(e.value);
+    const work = (async (): Promise<boolean> => {
+      try {
+        const result = await this.api["answer:draftSave"](request);
+        if (result.ok) {
+          commitResult(result.value, version);
+          return true;
+        }
+        if (result.error.code === E.ANSWER_STALE || result.error.code === E.ANSWER_CONFLICT) {
+          const refreshed = await this.reload(address);
+          if (refreshed && this.#entries.get(key) === e) {
+            const retryVersion = e.version;
+            const retryResult = await this.api["answer:draftSave"](buildRequest(e.value));
+            if (retryResult.ok) {
+              commitResult(retryResult.value, retryVersion);
+              return true;
+            }
+          }
+        }
+        e.error = true;
+        return false;
+      } catch { e.error = true; return false; }
+    })();
+    e.saving = work;
+    const ok = await work;
+    e.saving = undefined;
+    this.#notify();
+    return ok && (!e.dirty || await this.flush(address));
+  }
+  async flushAll(): Promise<boolean> {
+    const results = await Promise.all([...this.#entries.values()].map(e => this.flush(e.address)));
+    return results.every(Boolean);
+  }
+  /** Submission has already atomically cleared this modality in main. */
+  submitted(address: AnswerAddress, sentRevision: number, revision: number, modality: "text" | "ink") {
+    const key = this.#key(address);
+    const e = this.#entries.get(key);
+    if (!e || e.value.revision !== sentRevision || e.dirty || revision !== sentRevision + 1) return false;
+    e.value = { ...e.value, revision, ...(modality === "text" ? { text: "", voice: undefined } : { ink: [] }) };
+    if (entryHasDraft(e.value)) this.#persistedDraftUnits.add(key);
+    else this.#persistedDraftUnits.delete(key);
+    this.#notify();
+    return true;
+  }
+  /** Used after a deliberate unit removal or repair, not an ordinary visit change. */
+  forget(address: AnswerAddress) {
+    const key = this.#key(address), e = this.#entries.get(key);
+    if (e) clearTimeout(e.timer);
+    this.#entries.delete(key); this.#loadErrors.delete(key); this.#persistedDraftUnits.delete(key); this.#notify();
+  }
+}

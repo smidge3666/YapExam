@@ -1,23 +1,15 @@
 import { useMemo, useSyncExternalStore } from "react";
 import type { Box } from "@shared/analysis.js";
+import { answerSheetFragment, isAnswerSheetFragment } from "@shared/ink-regions.js";
 import { DEFAULT_PEN_PREFERENCES, resolvePenPreferences, type PenPreferences } from "./pen-preferences.js";
 
 import { compileStroke, paintCompiledStroke, strokeBounds, strokeCenterline } from "./ink-geometry.js";
 export { pressureWidth } from "./ink-geometry.js";
+export { answerSheetFragment, isAnswerSheetFragment };
 
 export type InkPoint = { x: number; y: number; pressure?: number };
 export type InkFragment = { unitId: string; pageNumber: number; box: Box; width: number; height: number; sourceId?: string; trimTrailing?: boolean };
 export type InkStroke = { fragment: InkFragment; points: readonly InkPoint[]; nib?: number; color?: string; smoothing?: number };
-export function answerSheetFragment(unitId: string): InkFragment {
-  return {unitId, pageNumber:0, sourceId:"answer-sheet", box:[0,0,1,1], width:1200, height:1600, trimTrailing:true};
-}
-
-export function isAnswerSheetFragment(fragment: InkFragment): boolean {
-  const expected = answerSheetFragment(fragment.unitId);
-  return fragment.pageNumber === 0 && fragment.sourceId === expected.sourceId &&
-    fragment.width === expected.width && fragment.height === expected.height &&
-    fragment.box.every((v, i) => v === expected.box[i]);
-}
 
 type Gesture = { move(point: InkPoint): void; finish(): void; active(): boolean };
 type InkCanvas = Pick<HTMLCanvasElement, "width" | "height" | "getContext" | "toBlob">;
@@ -176,8 +168,11 @@ export class HandwritingController {
   #revisions = new Map<string, number>();
   #listeners = new Set<() => void>();
   #inkListeners = new Set<() => void>();
+  #draftListeners = new Set<(unitId: string) => void>();
   #gesture: symbol | null = null;
+  #finishGesture: (() => void) | null = null;
   #penAdmission: ((unitId: string) => boolean) | null = null;
+  #editAdmission: ((unitId: string) => boolean) | null = null;
   #replacementConsent = new Map<string, number>();
   #exporter: ((strokes: readonly InkStroke[], unitId: string) => Promise<ArrayBuffer>) | null = null;
   registerExporter = (exporter: (strokes: readonly InkStroke[], unitId: string) => Promise<ArrayBuffer>): (() => void) => {
@@ -188,10 +183,18 @@ export class HandwritingController {
     this.#penAdmission = admit;
     return () => { if (this.#penAdmission === admit) this.#penAdmission = null; };
   };
+  registerEditAdmission = (admit: (unitId: string) => boolean): (() => void) => {
+    this.#editAdmission = admit;
+    return () => { if (this.#editAdmission === admit) this.#editAdmission = null; };
+  };
   allowsReplacement = (unitId: string, answerRevision: number): boolean => this.#replacementConsent.get(unitId) === answerRevision;
   allowReplacement = (unitId: string, answerRevision: number): void => { this.#replacementConsent.set(unitId, answerRevision); };
   subscribe = (listener: () => void) => { this.#listeners.add(listener); return () => { this.#listeners.delete(listener); }; };
   subscribeInk = (listener: () => void) => { this.#inkListeners.add(listener); return () => { this.#inkListeners.delete(listener); }; };
+  /** Durable snapshots are emitted on editing boundaries, not pointer samples. */
+  subscribeDraft = (listener: (unitId: string) => void) => { this.#draftListeners.add(listener); return () => { this.#draftListeners.delete(listener); }; };
+  #notifyDraft(unitId: string) { for (const listener of this.#draftListeners) listener(unitId); }
+  finishGesture = () => { this.#finishGesture?.(); };
   #notifyInk() { for (const listener of this.#inkListeners) listener(); }
   getSnapshot = () => this.#version;
   #notify() { this.#version++; for (const listener of this.#listeners) listener(); this.#notifyInk(); }
@@ -205,30 +208,46 @@ export class HandwritingController {
     const history = this.#history.get(unitId) ?? [];
     history.push(previous); this.#history.set(unitId, history);
   }
-  setEnabled = (enabled: boolean) => { if (this.enabled !== enabled) { this.#gesture = null; this.enabled = enabled; this.#notify(); } };
-  setTool = (tool: "pen" | "eraser") => { if (this.tool !== tool) { this.#gesture = null; this.tool = tool; this.#notify(); } };
+  setEnabled = (enabled: boolean) => { if (this.enabled !== enabled) { this.finishGesture(); this.enabled = enabled; this.#notify(); } };
+  setTool = (tool: "pen" | "eraser") => { if (this.tool !== tool) { this.finishGesture(); this.tool = tool; this.#notify(); } };
   revision = (unitId: string): number => this.#revisions.get(unitId) ?? 0;
   hasInk = (unitId: string): boolean => !!this.#strokes.get(unitId)?.length;
   hasAnyInk = (): boolean => [...this.#strokes.values()].some(strokes => strokes.length > 0);
   strokes = (): readonly InkStroke[] => [...this.#strokes.values()].flat();
+  draftStrokes = (unitId: string): readonly InkStroke[] => this.#strokes.get(unitId) ?? [];
+  /** Restore without producing another save. A late load may not replace local edits. */
+  restoreDraft = (unitId: string, strokes: readonly InkStroke[], expectedRevision: number): boolean => {
+    if (expectedRevision !== this.revision(unitId) || strokes.some(stroke => stroke.fragment.unitId !== unitId)) return false;
+    this.#history.delete(unitId);
+    this.#replacementConsent.delete(unitId);
+    this.#change(unitId, strokes);
+    return true;
+  };
   canUndo = (unitId: string): boolean => !!this.#history.get(unitId)?.length;
   undo = (unitId: string): void => {
-    this.#gesture = null;
-    const previous = this.#history.get(unitId)?.pop(); if (previous) this.#change(unitId, previous);
+    if (this.#editAdmission && !this.#editAdmission(unitId)) return;
+    this.finishGesture();
+    const previous = this.#history.get(unitId)?.pop(); if (previous) { this.#change(unitId, previous); this.#notifyDraft(unitId); }
   };
   clear = (unitId: string, expectedRevision?: number): boolean => {
+    if (expectedRevision === undefined && this.#editAdmission && !this.#editAdmission(unitId)) return false;
     if (expectedRevision !== undefined && expectedRevision !== this.revision(unitId)) return false;
-    this.#gesture = null;
+    this.finishGesture();
     const previous = this.#strokes.get(unitId) ?? [];
     if (expectedRevision !== undefined) this.#history.delete(unitId);
     else if (previous.length) this.#remember(unitId, previous);
-    if (previous.length) this.#change(unitId, []);
+    if (previous.length) {
+      this.#change(unitId, []);
+      if (expectedRevision === undefined) this.#notifyDraft(unitId);
+    }
     return true;
   };
   clearAll = (): void => {
-    this.#gesture = null;
-    for (const [unitId, strokes] of this.#strokes) if (strokes.length) this.#revisions.set(unitId, this.revision(unitId) + 1);
+    this.finishGesture();
+    const cleared = [...this.#strokes].filter(([, strokes]) => strokes.length).map(([unitId]) => unitId);
+    for (const unitId of cleared) this.#revisions.set(unitId, this.revision(unitId) + 1);
     this.#strokes.clear(); this.#history.clear(); this.#replacementConsent.clear(); this.#notify();
+    for (const unitId of cleared) this.#notifyDraft(unitId);
   };
   exportPng = (unitId: string): Promise<ArrayBuffer> => {
     if (!this.#exporter) return Promise.reject(new Error("Question source unavailable"));
@@ -236,6 +255,7 @@ export class HandwritingController {
   };
   begin(fragment: InkFragment, point: InkPoint, eraser = this.tool === "eraser"): Gesture | null {
     if (!this.enabled || !insideBox(point, fragment.box) || this.#gesture) return null;
+    if (this.#editAdmission && !this.#editAdmission(fragment.unitId)) return null;
     if (!eraser && this.#penAdmission && !this.#penAdmission(fragment.unitId)) return null;
     const id = Symbol(); this.#gesture = id;
     const unit = fragment.unitId;
@@ -254,10 +274,12 @@ export class HandwritingController {
     const finish = () => {
       if (!active()) return;
       this.#gesture = null;
+      this.#finishGesture = null;
       if (!eraser && points.length > 1) {
         this.#revisions.set(unit, this.revision(unit) + 1);
         this.#notify();
       }
+      if (remembered) this.#notifyDraft(unit);
     };
     const move = (next: InkPoint) => {
       if (!active() || !Number.isFinite(next.x) || !Number.isFinite(next.y)) return;
@@ -274,6 +296,7 @@ export class HandwritingController {
       previous = end;
       if (!inside) finish();
     };
+    this.#finishGesture = finish;
     move(point);
     return { active, move, finish };
   }

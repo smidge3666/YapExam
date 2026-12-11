@@ -112,7 +112,9 @@ async function exercise(userData, launch, stop, check) {
     await evaluate(`document.querySelector('.answer-editor textarea').focus()`);
     await send("Input.insertText", { text: "unsent muted draft" });
     await poll(`document.querySelector('.answer-editor textarea')?.value === 'unsent muted draft'`, "unsent draft while muted");
-    await evaluate(`document.querySelector('.answer-close').click()`);
+    await evaluate(`document.querySelector('.hold-to-talk').focus()`);
+    await dispatch("keyDown", " ", "Space", 32);
+    await dispatch("keyUp", " ", "Space", 32);
     await poll(`Boolean(document.querySelector('.discard-cancel'))`, "discard confirmation while muted");
     await evaluate(`document.querySelector('.discard-cancel').click()`);
     check("mute does not suppress discard confirmation or change the draft", await evaluate(`document.querySelector('.answer-editor textarea')?.value === 'unsent muted draft'`));

@@ -11,6 +11,7 @@ Base application development is complete; **live release readiness remains unver
 | Grading response reliability | One uncertain Round 8 grade receipt; split diagnostic verified offline, no new live result. Do not replay the uncertain receipt. |
 | Visual grading | Current adaptive routing, source-crop integrity and handwriting inputs require authentic live and native acceptance; mock contract tests are not visual semantic accuracy. |
 | Manual question repair | Implemented in UI, IPC and host (including v4 manual repair), but integrated desktop acceptance has not yet been recorded. |
+| Answer draft durability | App-control departures flush pending typed and handwritten drafts, but abrupt process termination or an OS kill within the 250 ms save debounce interval may lose the latest un-flushed edit. |
 | Viewer/native platforms | Large scanned-page blanking was fixed and checked offline on the original N9 pair; owner hardware retest and broader GPU/display/Windows file-lock behavior remain unverified. |
 | Subject/corpus coverage | The five-paper corpus does not certify authentic paired Mathematics, Biology, rotated papers or broader non-SPM workflows. |
 | Provider availability | Native inventory is not equivalent to supported authentication/role routing. Real account entitlement, broader native routes and actual speech recognition are not certified by the offline suite. |
