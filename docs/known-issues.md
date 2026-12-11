@@ -13,7 +13,7 @@ Base application development is complete; **live release readiness remains unver
 | Manual question repair | Implemented in UI, IPC and host (including v4 manual repair), but integrated desktop acceptance has not yet been recorded. |
 | Viewer/native platforms | Large scanned-page blanking was fixed and checked offline on the original N9 pair; owner hardware retest and broader GPU/display/Windows file-lock behavior remain unverified. |
 | Subject/corpus coverage | The five-paper corpus does not certify authentic paired Mathematics, Biology, rotated papers or broader non-SPM workflows. |
-| Provider availability | Native inventory is not equivalent to supported authentication/role routing. Real account entitlement, broader native routes and actual speech recognition are not certified by the offline suite. |
+| Provider availability | Native OpenAI API-key role routing is implemented with offline synthetic Responses tests, but real model entitlement and end-to-end live inference are unverified. Native OpenAI subscription OAuth remains blocked pending verified client permission, account identity and token transport boundaries ([#9](https://github.com/smidge3666/YapExam/issues/9)). Other unaudited native modes and actual speech recognition are not certified by the offline suite. |
 | Distribution | The inspected package provides dev/build/preview scripts, not evidence of tested installer or cross-platform release packages. |
 
 ## Known bugs

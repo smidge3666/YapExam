@@ -8,7 +8,7 @@ import { resolveRole, type ResolvedRole } from "../analysis/role-resolution.js";
 import { VOICE_CONFIG as C, VoiceFault } from "./voice-config.js";
 import { PlanTransportFault, type PlanResponse, type PlanResponseInput } from "../chatgpt-plan-transport.js";
 import { validatePlanModelOptions } from "../pi-catalog.js";
-import { NativeTransportFault, type NativeFormatterInput, type NativeFormatterResponse } from "../pi-native-transport.js";
+import { NativeTransportFault, type NativeResponsesInput, type NativeFormatterResponse } from "../pi-native-transport.js";
 import { qaBudgetEnabled, qaBudgetFetch } from "../qa-budget.js";
 
 type RoleModelMetadata = { id: string; contextLength: number | null; maxOutputTokens?: number | null; inputModalities?: readonly string[]; metadataSource?: "pi"; thinkingLevels?: readonly import("@shared/types.js").ThinkingLevel[] };
@@ -16,7 +16,7 @@ type ProviderBase = { id: string; thinkingLevelMap: ThinkingLevelMap; models: re
 type Provider = (ProviderBase & ({ kind?: "api-compatible"; baseUrl: string } | { kind: "chatgpt-plan"; connectionState: "connected" | "connecting" | "disconnected" | "reconnect-required" }))
   | { kind: "pi-native"; id: string; upstreamId: string; connectionState: "connected" | "connecting" | "disconnected" | "reconnect-required"; models?: readonly RoleModelMetadata[] };
 export type DispatchPlan = (providerId: string, input: Omit<PlanResponseInput, "accessToken" | "fetch">, beforeSend?: () => Promise<void>) => Promise<PlanResponse>;
-export type DispatchNative = (providerId: string, input: NativeFormatterInput, beforeSend?: () => Promise<void>) => Promise<NativeFormatterResponse>;
+export type DispatchNative = (providerId: string, input: NativeResponsesInput, beforeSend?: () => Promise<void>) => Promise<NativeFormatterResponse>;
 export type FormatterLog = { ms?: number; model?: string; providerId?: string; thinking?: string; promptHash?: string;
   promptSource?: "bundled" | "user"; usage?: { inputTokens: number; outputTokens: number; reasoningTokens: number | null; cost: number | null } };
 export type Formatter = (subjectId: string, text: string, targetLanguage: string, signal: AbortSignal,
@@ -94,9 +94,13 @@ export function createRoleChatCaller(deps: RoleChatDeps, roleName: "formatter" |
     if (qaBudgetEnabled() && (provider.kind === "pi-native" || provider.kind === "chatgpt-plan")) throw new RoleChatFault("route");
     const preset = role.thinking.kind === "preset" ? role.thinking.level : null;
     if (provider.kind === "pi-native") {
-      // Only the audited, text-only OpenRouter explicit-key mode is admitted.
-      if (roleName !== "formatter" || provider.upstreamId !== "openrouter" || provider.connectionState !== "connected" ||
-        !deps.dispatchNative || typeof content !== "string" || preset === null) throw new RoleChatFault("route");
+      const openai = provider.upstreamId === "openai";
+      const model = provider.models?.find(m => m.id === role.model!.modelId);
+      if ((!openai && (provider.upstreamId !== "openrouter" || roleName !== "formatter" || typeof content !== "string")) ||
+        provider.connectionState !== "connected" || !deps.dispatchNative || preset === null ||
+        openai && (model?.metadataSource !== "pi" || !model.inputModalities?.includes("text") || !model.thinkingLevels?.includes(preset))) throw new RoleChatFault("route");
+      if (openai && Array.isArray(content) && content.some(part => part.type === "image") &&
+          (roleName !== "vision" || !model?.inputModalities?.includes("image"))) throw new RoleChatFault("image");
       const prompt = preparedPrompt ?? await loadRolePrompt(deps.paths, deps.resourcesDir, roleName).catch(() => { throw new RoleChatFault("prompt"); });
       if (!prompt.text.trim() || Buffer.byteLength(prompt.text) > maxMessageBytes) throw new RoleChatFault("prompt");
       const deadline = AbortSignal.timeout(timeoutMs);
@@ -115,7 +119,7 @@ export function createRoleChatCaller(deps: RoleChatDeps, roleName: "formatter" |
         });
         abort.throwIfAborted();
         const text = result.text.trim();
-        if (!text || Buffer.byteLength(text) > maxOutputBytes || !policy && text.length > C.maxText) throw new RoleChatFault("response");
+        if (!text || Buffer.byteLength(text) > maxOutputBytes || !policy && roleName === "formatter" && text.length > C.maxText) throw new RoleChatFault("response");
         report("response", { ...provenance, ms: Date.now() - startedAt, usage: result.usage });
         return text;
       } catch (error) {

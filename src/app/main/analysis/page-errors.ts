@@ -126,10 +126,16 @@ export function classifyModelFailure(input: {
   readonly status: number | null;
   readonly planFailure?: PlanTransportKind;
   readonly nativeRouteBlocked?: boolean;
+  readonly nativeTransportFailure?: boolean;
 }): ClassifiedFailure {
   // The configured deadline is the product's timeout, so it is reported as one. A plain
   // task cancellation is the user stopping the run; it is also retryable in principle but
   // is never reached because the runner stops admitting pages.
+  if (input.nativeTransportFailure) {
+    const failure = input.timedOut ? classify("timeout", input.status) : input.status === 404 ? classify("missing_model", input.status) :
+      input.status !== null && input.status >= 400 ? classifyStatus(input.status) : input.nativeRouteBlocked ? classify("missing_model") : classify("page_failed", input.status);
+    return { ...failure, retryable: false };
+  }
   if (input.timedOut) return classify("timeout", input.status);
   if (input.nativeRouteBlocked) return { ...classify("missing_model"), message: "This native provider route is unavailable." };
   const planFailure = input.planFailure ?? (input.thrown instanceof PlanTransportFault ? input.thrown.kind : undefined);

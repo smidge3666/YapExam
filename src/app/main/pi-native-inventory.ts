@@ -21,7 +21,7 @@ const reviewed = new Set([
 ]);
 const oauthReasons: Record<string, string> = {
   openrouter: "SDK login reads an ambient callback host and follows token-exchange redirects; isolated login is not verified.",
-  openai: "Use the existing ChatGPT Plan adapter with verified identity and scopes.",
+  openai: "Native OAuth client permission, account identity and token-exchange boundary are unverified. Use the existing ChatGPT connection for subscription access.",
   "openai-codex": "Separate subscription route requires explicit product approval.",
   "github-copilot": "Device authorization, permitted client use and account resource host are not verified.",
   anthropic: "Subscription-specific client permission and transport are not verified.",
@@ -33,19 +33,23 @@ const oauthReasons: Record<string, string> = {
 
 export const OPENROUTER_ORIGIN = "https://openrouter.ai";
 export const OPENROUTER_BASE_URL = `${OPENROUTER_ORIGIN}/api/v1`;
+export const OPENAI_ORIGIN = "https://api.openai.com";
+export const OPENAI_BASE_URL = `${OPENAI_ORIGIN}/v1`;
 export function auditNativeFactory(provider: Provider): PiNativeAudit {
   const { id } = provider;
   const oauth = !!provider.auth.oauth;
   const apiKey = !!provider.auth.apiKey;
   const known = reviewed.has(id);
-  const apiKeyAvailable = known && id === "openrouter" && apiKey && !!provider.auth.apiKey?.login && provider.baseUrl === OPENROUTER_BASE_URL;
+  const openai = id === "openai" && provider.baseUrl === OPENAI_BASE_URL;
+  const openrouter = id === "openrouter" && provider.baseUrl === OPENROUTER_BASE_URL;
+  const apiKeyAvailable = known && (openai || openrouter) && apiKey && !!provider.auth.apiKey?.login;
   const oauthReason = !oauth ? "No upstream OAuth flow." : !known ? "SDK factory not audited." : oauthReasons[id] ?? "OAuth client permission and request boundary not verified.";
-  const apiKeyReason = !apiKey ? "No upstream API-key auth." : !known ? "SDK factory not audited." : apiKeyAvailable ? "Explicit API key; protected local storage, account catalog and Formatter."
+  const apiKeyReason = !apiKey ? "No upstream API-key auth." : !known ? "SDK factory not audited." : apiKeyAvailable ? `Explicit API key; protected local storage, account catalog and ${openai ? "Vision, Grader and Formatter" : "Formatter"}.`
     : cloud.has(id) ? "Explicit cloud or tenant configuration and ambient identity isolation are not verified."
     : "Explicit credential and request destination isolation are not verified.";
   return { factory: { id, label: provider.name, oauth, apiKey, oauthAvailable: false, apiKeyAvailable,
     available: apiKeyAvailable, reason: apiKeyAvailable ? `${apiKeyReason} OAuth: ${oauthReason}` : oauth ? `${oauthReason} ${apiKeyReason}` : apiKeyReason,
-    roles: apiKeyAvailable ? ["formatter"] : [] }, trustedOrigins: apiKeyAvailable ? [OPENROUTER_ORIGIN] : [], catalogSource: apiKeyAvailable ? "account" : !known ? "blocked" : provider.refreshModels ? "dynamic" : "static",
+    roles: apiKeyAvailable ? openai ? ["vision", "grader", "formatter"] : ["formatter"] : [] }, trustedOrigins: apiKeyAvailable ? [openai ? OPENAI_ORIGIN : OPENROUTER_ORIGIN] : [], catalogSource: apiKeyAvailable ? "account" : !known ? "blocked" : provider.refreshModels ? "dynamic" : "static",
     oauthReason, apiKeyReason };
 }
 

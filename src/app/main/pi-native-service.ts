@@ -3,7 +3,7 @@ import type { ChatGPTPlanStatus, DiscoveredModel, PiNativeFactory, PiNativeProvi
 import type { AppPaths } from "./paths.js";
 import { describeSafeStorage, encryptKey, decryptKey } from "./safe-storage.js";
 import { assertNativeKey, PiNativeCredentialStore, PiNativeFault, type PiNativeConnectionMetadata, type PiNativeStorageAdapter } from "./pi-native-credentials.js";
-import { auditNativeFactory, loadNativeFactories, OPENROUTER_BASE_URL } from "./pi-native-inventory.js";
+import { auditNativeFactory, loadNativeFactories, OPENROUTER_BASE_URL, OPENAI_BASE_URL } from "./pi-native-inventory.js";
 
 export { PiNativeFault, type PiNativeStorageAdapter } from "./pi-native-credentials.js";
 export const denyNativeAuthContext: AuthContext = { env: async () => undefined, fileExists: async () => false };
@@ -14,8 +14,8 @@ const CATALOG_URL = `${OPENROUTER_BASE_URL}/models/user`;
 type Catalog = { at: number; models: readonly DiscoveredModel[]; exact: ReadonlyMap<string, Model<Api>> };
 type Attempt = { controller: AbortController };
 
-async function readCatalog(response: Response, signal: AbortSignal): Promise<unknown> {
-  if (!response.ok || response.redirected || (response.url && response.url !== CATALOG_URL) || !response.body) throw new PiNativeFault("permission");
+async function readCatalog(response: Response, signal: AbortSignal, url: string): Promise<unknown> {
+  if (!response.ok || response.redirected || (response.url && response.url !== url) || !response.body) throw new PiNativeFault("permission");
   const length = response.headers.get("content-length");
   if (length !== null && (!/^\d+$/.test(length) || Number(length) > MAX_CATALOG_BYTES)) throw new PiNativeFault("permission");
   const reader = response.body.getReader();
@@ -131,6 +131,7 @@ export class PiNativeService {
     if (this.#disposed || !this.#allowed(upstreamId)) throw new PiNativeFault("unsupported");
     if (this.#attempts.has(upstreamId) || this.#disconnecting.has(upstreamId)) throw new PiNativeFault("route");
     assertNativeKey(key);
+    if (upstreamId === "openai" && !key.startsWith("sk-")) throw new PiNativeFault("permission");
     const attempt: Attempt = { controller: new AbortController() };
     const old = this.#upstream(upstreamId);
     this.#invalidate(upstreamId);
@@ -215,6 +216,7 @@ export class PiNativeService {
       if (!resolution || resolution.source !== "stored credential" || resolution.env !== undefined || resolution.auth.headers !== undefined || resolution.auth.baseUrl !== undefined)
         throw new PiNativeFault("permission");
       assertNativeKey(resolution.auth.apiKey);
+      if (upstream === "openai" && !resolution.auth.apiKey.startsWith("sk-")) throw new PiNativeFault("permission");
       auth = { apiKey: resolution.auth.apiKey };
     } catch (error) {
       check();
@@ -233,11 +235,14 @@ export class PiNativeService {
     this.#catalogs.delete(id);
     try {
       return await this.withAuth(id, AbortSignal.timeout(15_000), async (auth, signal) => {
-        const provider = this.#factories.get("openrouter");
-        if (!provider || this.get(id)?.upstreamId !== provider.id || !auth.apiKey) throw new PiNativeFault("route");
+        const upstream = this.get(id)?.upstreamId;
+        const provider = upstream && this.#factories.get(upstream);
+        if (!provider || !auth.apiKey || !["openai", "openrouter"].includes(provider.id)) throw new PiNativeFault("route");
+        const openai = provider.id === "openai";
+        const url = openai ? `${OPENAI_BASE_URL}/models` : CATALOG_URL;
         try {
-          const response = await this.fetcher(CATALOG_URL, { method: "GET", headers: { accept: "application/json", authorization: `Bearer ${auth.apiKey}` }, redirect: "error", signal });
-          const body = await readCatalog(response, signal);
+          const response = await this.fetcher(url, { method: "GET", headers: { accept: "application/json", authorization: `Bearer ${auth.apiKey}` }, redirect: "error", signal });
+          const body = await readCatalog(response, signal, url);
           if (typeof body !== "object" || body === null || !("data" in body) || !Array.isArray(body.data)) throw new PiNativeFault("permission");
           const allowed = new Set<string>();
           for (const entry of body.data) {
@@ -246,7 +251,7 @@ export class PiNativeService {
           const exact = new Map<string, Model<Api>>();
           const models: DiscoveredModel[] = [];
           for (const model of provider.getModels()) {
-            if (model.provider !== "openrouter" || model.api !== "openai-completions" || model.baseUrl !== OPENROUTER_BASE_URL ||
+            if (model.provider !== provider.id || model.api !== (openai ? "openai-responses" : "openai-completions") || model.baseUrl !== (openai ? OPENAI_BASE_URL : OPENROUTER_BASE_URL) ||
               model.id.startsWith("openrouter/") || !model.input.includes("text") || !allowed.has(model.id) || model.id.includes(auth.apiKey)) continue;
             exact.set(model.id, model);
             models.push({ id: model.id, displayName: model.name, ownedBy: null, contextLength: model.contextWindow, maxOutputTokens: model.maxTokens, inputModalities: [...model.input],

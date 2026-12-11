@@ -38,7 +38,7 @@ import type { DispatchPlan, DispatchNative } from "./voice/formatter-caller.js";
 import { PiNativeService } from "./pi-native-service.js";
 import { PiNativeInteractionBroker } from "./pi-native-interaction.js";
 import { PiNativeFault } from "./pi-native-credentials.js";
-import { callNativeFormatter, NativeTransportFault } from "./pi-native-transport.js";
+import { callNativeFormatter, callNativeOpenAI, NativeTransportFault } from "./pi-native-transport.js";
 import { PdfRenderCache } from "./pdf-render-cache.js";
 import { PracticeStore } from "./practice-store.js";
 import { practiceVisualEvidenceReady } from "@shared/practice.js";
@@ -139,12 +139,36 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
   const roleProvider = (id: string) => providers.get(id) ?? (() => { const value = plan.get(id); return value ? { ...value, thinkingLevelMap: {} } : undefined; })() ?? native.get(id);
   const dispatchPlan: DispatchPlan = (providerId, input, beforeSend) => plan.dispatch(providerId, input, beforeSend);
   const dispatchNative: DispatchNative = async (providerId, input, beforeSend) => {
-    native.assertAvailable(providerId, input.model);
-    return native.withAuth(providerId, input.signal, async (auth, signal) => {
-      if (!auth.apiKey || auth.baseUrl || auth.headers) throw new NativeTransportFault("route");
+    const upstream = native.get(providerId)?.upstreamId;
+    try {
       native.assertAvailable(providerId, input.model);
-      return callNativeFormatter(auth.apiKey, { ...input, signal }, beforeSend);
-    });
+      return await native.withAuth(providerId, input.signal, async (auth, signal) => {
+        if (!auth.apiKey || auth.baseUrl || auth.headers) throw new NativeTransportFault("route");
+        native.assertAvailable(providerId, input.model);
+        if (upstream === "openai") return callNativeOpenAI(auth.apiKey, { ...input, signal }, async () => {
+          native.assertAvailable(providerId, input.model);
+          await beforeSend?.();
+          native.assertAvailable(providerId, input.model);
+        });
+        if (upstream === "openrouter") return callNativeFormatter(auth.apiKey, { ...input, signal }, beforeSend);
+        throw new NativeTransportFault("route");
+      });
+    } catch (cause) {
+      if (upstream !== "openai") throw cause;
+      const fault = cause instanceof PiNativeFault ? new NativeTransportFault(cause.kind === "interrupted" ? "interrupted" : "route") : cause;
+      if (fault instanceof NativeTransportFault && fault.kind !== "interrupted" && !input.signal.aborted) {
+        const status = fault.status;
+        const message = status === 401 || status === 403 ? "OpenAI did not authorize this request. Check the API key and model access." :
+          status === 404 ? "The selected OpenAI model is unavailable. Refresh models and check access." :
+          status === 429 ? "OpenAI rate-limited this request. Check API usage and try again later." :
+          status !== undefined && status >= 500 ? "OpenAI is temporarily unavailable. Check the connection before retrying." :
+          fault.kind === "route" ? "Check the OpenAI connection, model and supported options." :
+          "OpenAI did not return a complete valid response. Review the connection before retrying.";
+        log.warn("provider.native", "Native OpenAI request failed", { kind: fault.kind, status });
+        notify("OpenAI", message, "warning", { code: E.PROVIDER_ERROR, faultKey: `native-openai:${status ?? fault.kind}` });
+      }
+      throw fault;
+    }
   };
 
   type Lease = { kind: "format" } | { kind: "capture"; owner: VoicePeer; eligible: () => boolean };
@@ -201,7 +225,7 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
     subject: async id => (await subjects.get(id))?.settings, provider: roleProvider, credential: id => providers.readKey(id), dispatchPlan, dispatchNative, planFault };
   const formatter = createFormatterCaller(roleChatDeps);
   const grader = createGrader({ paths, resourcesDir, global: () => settings.roleRouting,
-    subject: async id => (await subjects.get(id))?.settings, provider: roleProvider, credential: id => providers.readKey(id), dispatchPlan, planFault });
+    subject: async id => (await subjects.get(id))?.settings, provider: roleProvider, credential: id => providers.readKey(id), dispatchPlan, dispatchNative, planFault });
   const resolveVisionTarget = async (subjectId?: string, requireKnownImage = false) => {
       // Subject override, else global (decisions §7, contract §14). The subject is now
       // threaded through: the first version passed `{}` and silently used global-only
@@ -210,7 +234,15 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
       const overrides = subject?.settings.roleOverrides ?? {};
       const resolved = resolveRole("vision", settings.roleRouting, overrides);
       if (!resolved.model) throw new Error("no vision model is assigned");
-      if (native.get(resolved.model.providerId)) throw appError(E.INVALID, "Native Vision dispatch is unavailable.");
+      const nativeProvider = native.get(resolved.model.providerId);
+      if (nativeProvider) {
+        const model = nativeProvider.models.find(m => m.id === resolved.model!.modelId);
+        if (nativeProvider.upstreamId !== "openai" || nativeProvider.connectionState !== "connected" || !model?.inputModalities.includes("image") ||
+            resolved.thinking.kind !== "preset" || !model.thinkingLevels?.includes(resolved.thinking.level)) throw appError(E.INVALID, "Native Vision model or options are unavailable.");
+        native.assertAvailable(nativeProvider.id, model.id);
+        const common = { providerId: nativeProvider.id, modelId: model.id, thinking: resolved.thinking.level, maxOutputTokens: resolved.maxOutputTokens, temperature: resolved.temperature };
+        return { ...common, target: { ...common, kind: "pi-native" as const, upstreamId: nativeProvider.upstreamId, inputModalities: model.inputModalities, contextLength: model.contextLength } };
+      }
       const planProvider = plan.get(resolved.model.providerId);
       if (planProvider) {
         const model = planProvider.models.find(m => m.id === resolved.model!.modelId);
@@ -906,8 +938,8 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
     prepareStructure: subjectId => preparePaperStructureCaller(roleChatDeps, subjectId),
     pageTimeoutSeconds: () => settings.pageTimeoutSeconds,
     clerk: { notify: (title, message, severity) => notify(title, message, severity) },
-    hasProvider: () => providers.count() > 0 || plan.status().state === "connected",
-    dispatchPlan,
+    hasProvider: () => providers.count() > 0 || plan.status().state === "connected" || native.list().some(p => p.upstreamId === "openai" && p.connectionState === "connected"),
+    dispatchPlan, dispatchNative,
     // The effective vision model: subject override, else global (decisions §7). Main
     // resolves it at call time so a Settings change applies to the next page.
     resolveVisionTarget,
@@ -918,7 +950,7 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
       const subject = subjectId ? await subjects.get(subjectId) : undefined;
       const resolved = resolveRole("vision", settings.roleRouting, subject?.settings.roleOverrides ?? {});
       if (resolved.model) {
-        if (native.get(resolved.model.providerId)) throw appError(E.INVALID, "Native Vision dispatch is unavailable.");
+        if (native.get(resolved.model.providerId)) return (await resolveVisionTarget(subjectId)).modelId;
         const planProvider = plan.get(resolved.model.providerId);
         if (planProvider && plan.status().renewalRequired === true) {
           throw appError(E.INVALID, "ChatGPT access needs renewal. Refresh models or reconnect in the normal app before starting analysis.");

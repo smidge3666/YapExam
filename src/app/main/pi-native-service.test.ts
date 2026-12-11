@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { createModels } from "@earendil-works/pi-ai";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
+import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import { describe, expect, it, vi } from "vitest";
 import { appPaths, piNativeAuthFile } from "./paths.js";
 import { trackTempDir } from "./test-support/temp-dirs.js";
@@ -67,8 +68,9 @@ describe("Pi native credentials and account admission (synthetic only)", () => {
     expect(new Set(rows.map(row => row.id)).size).toBe(43);
     expect(rows.filter(row => row.oauth)).toHaveLength(9);
     expect(rows.filter(row => row.oauthAvailable)).toEqual([]);
-    expect(rows.filter(row => row.apiKeyAvailable).map(row => row.id)).toEqual(["openrouter"]);
-    expect(rows.filter(row => row.roles.length).map(row => [row.id, row.roles])).toEqual([["openrouter", ["formatter"]]]);
+    expect(rows.filter(row => row.apiKeyAvailable).map(row => row.id).sort()).toEqual(["openai", "openrouter"]);
+    expect(rows.find(row => row.id === "openai")?.roles).toEqual(["vision", "grader", "formatter"]);
+    expect(rows.find(row => row.id === "openrouter")?.roles).toEqual(["formatter"]);
     expect(rows.every(row => row.reason.length > 0)).toBe(true);
     expect(auditNativeFactory({ ...openrouterProvider(), id: "future-provider" }).factory.available).toBe(false);
     expect(auditNativeFactory({ ...openrouterProvider(), baseUrl: "https://example.invalid" }).factory.available).toBe(false);
@@ -81,6 +83,29 @@ describe("Pi native credentials and account admission (synthetic only)", () => {
     expect(f.fetcher).not.toHaveBeenCalled(); expect(f.storage.decrypt).not.toHaveBeenCalled();
     expect(await denyNativeAuthContext.env("OPENROUTER_API_KEY")).toBeUndefined();
     expect(await denyNativeAuthContext.fileExists("/synthetic/credential-file")).toBe(false);
+  });
+
+  it("admits only exact key-authorized OpenAI Responses models and keeps the connection independent", async () => {
+    const f = await fixture();
+    const apiKey = "sk-synthetic-openai";
+    const pinned = openaiProvider().getModels().find(m => m.api === "openai-responses" && m.input.includes("image"))!;
+    await expect(f.service.saveKey("openai", "synthetic-oauth-like-token")).rejects.toMatchObject({ kind: "permission" });
+    const openrouter = await f.service.saveKey("openrouter", key);
+    const openai = await f.service.saveKey("openai", apiKey);
+    expect(openai.id).not.toBe(openrouter.id);
+    expect(openai.models).toEqual([]);
+    f.fetcher.mockImplementationOnce(async (url, init) => {
+      expect(url).toBe("https://api.openai.com/v1/models");
+      expect(init?.redirect).toBe("error");
+      expect(new Headers(init?.headers).get("authorization")).toBe(`Bearer ${apiKey}`);
+      return Response.json({ data: [{ id: pinned.id }, { id: "unknown" }, { id: apiKey }] });
+    });
+    expect(await f.service.refresh(openai.id)).toMatchObject([{ id: pinned.id, inputModalities: ["text", "image"], metadataSource: "pi" }]);
+    expect(() => f.service.getModel(openai.id, "unknown")).toThrow();
+    expect(f.service.get(openrouter.id)?.models).toEqual([]);
+    f.fetcher.mockResolvedValueOnce(new Response(null, { status: 403 }));
+    await expect(f.service.refresh(openai.id)).rejects.toMatchObject({ kind: "permission" });
+    expect(f.service.get(openai.id)?.models).toEqual([]);
   });
 
   it("saves an isolated key, admits only exact account models, and restarts with stable ID and no entitlement", async () => {

@@ -32,7 +32,7 @@ export async function preparePaperStructureCaller(deps: RoleChatDeps, subjectId:
   const reasoningTokens = role.thinking.level === "off" ? 0 : STRUCTURE_CONFIG.reasoningReserve;
   if (role.maxOutputTokens !== null && (!Number.isSafeInteger(role.maxOutputTokens) || role.maxOutputTokens <= 0)) throw new StructureCallFault("route");
   if (provider.kind === "pi-native") {
-    if (provider.upstreamId !== "openrouter" || provider.connectionState !== "connected" || !deps.dispatchNative || model?.metadataSource !== "pi" || !model.inputModalities?.includes("text") || !model.thinkingLevels?.includes(role.thinking.level)) throw new StructureCallFault("route");
+    if (!["openrouter", "openai"].includes(provider.upstreamId) || provider.connectionState !== "connected" || !deps.dispatchNative || model?.metadataSource !== "pi" || !model.inputModalities?.includes("text") || !model.thinkingLevels?.includes(role.thinking.level)) throw new StructureCallFault("route");
   } else if (provider.kind === "chatgpt-plan") {
     if (provider.connectionState !== "connected" || !deps.dispatchPlan) throw new StructureCallFault("route");
     if (model?.metadataSource !== "pi") throw new StructureCallFault("unknown_capacity");

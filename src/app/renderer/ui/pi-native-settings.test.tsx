@@ -107,4 +107,22 @@ describe("native model routing choices", () => {
     }
     expect(render([], provider, {}).match(/role="option"[^>]+data-value="local-native:exact\/native-slug"/g)).toBeNull();
   });
+
+  it("exposes OpenAI API-key roles only for its exact connected native provider", () => {
+    const openai: PiNativeFactory = { ...factory, id: "openai", label: "OpenAI", roles: ["vision", "grader", "formatter"] };
+    const exact: DiscoveredModel = { ...model, id: "synthetic-openai-model", inputModalities: ["text", "image"], metadataSource: "pi", thinkingLevels: ["off"], contextLength: 128000, maxOutputTokens: 8192 };
+    const connection: PiNativeProviderSummary = { ...provider, id: "native-openai", upstreamId: "openai", label: "OpenAI", models: [exact] };
+    expect(control(openai, "disconnected")).toContain("OAuth (Unavailable) / API key (Connection available)");
+    expect(control(openai, "disconnected")).not.toContain("Sign in</button>");
+    for (const role of ["vision", "grader", "formatter"] as const) {
+      expect(nativeRoleAllowed(connection, [openai, factory], role)).toBe(true);
+      expect(nativeRoleAllowed(connection, [factory], role)).toBe(false);
+    }
+    expect(nativeRoleAllowed(provider, [openai, factory], "vision")).toBe(false);
+    const selected = { ...config, model: { providerId: connection.id, modelId: exact.id } };
+    const html = render([openai, factory], connection, { formatter: selected, vision: selected, grader: selected });
+    // All three individual roles and the shared model picker admit the exact connection.
+    expect(html.match(/data-value="native-openai:synthetic-openai-model" aria-selected="true">/g)).toHaveLength(4);
+    expect(html).not.toContain('data-value="native-openai:synthetic-openai-model" aria-selected="true" disabled=""');
+  });
 });

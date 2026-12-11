@@ -1,6 +1,6 @@
 # Answer draft persistence and native OpenAI integration
 
-Status: Proposed implementation plan. Neither issue is resolved by this document.
+Status: Implementation in PR #18. Durable draft storage and renderer integration implemented; native OpenAI API-key routing implemented. Native OpenAI subscription OAuth remains blocked by the pinned SDK's unaudited token exchange/identity boundary (see [providers](../providers.md)); issue #9 remains open pending that work and authorized live verification.
 
 Issues: [#8 — Auto-save answer drafts](https://github.com/smidge3666/YapExam/issues/8), [#9 — Native OpenAI through Pi](https://github.com/smidge3666/YapExam/issues/9). Base: `51a26d8` (merged PR #17).
 
