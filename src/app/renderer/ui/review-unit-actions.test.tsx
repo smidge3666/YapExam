@@ -37,4 +37,10 @@ describe("review-only unit repair toolbar", () => {
     expect(html).not.toContain("Remove question");
     expect(markup({...unit,structureReview:undefined})).toBe("");
   });
+  it("offers repair for a grounded answerable unit with incomplete grading evidence", () => {
+    const html = markup({...unit,structureReview:undefined,structureRevision:"verified"});
+    expect(html).toContain("Needs review");
+    expect(html).toContain("Fix question");
+    expect(html).toContain("Edit marking scheme");
+  });
 });

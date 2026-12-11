@@ -31,6 +31,7 @@ export interface SessionAnalysisPanelProps {
   readonly modelLabel: string | null;
   /** Why analysis is unavailable, already localised; `null` when it is available. */
   readonly blockReason: string | null;
+  /** Local Formatter model/provider readiness; main performs authoritative preparation before dispatch. */
   readonly formatterBlockReason?: string | null;
   readonly onConfigureModel?: () => void;
   /** True if a provider is configured. */
@@ -159,6 +160,8 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
   }, [running, props.removingSlot, props.blockReason, props.hasProvider, missingPdf, hasQuestion, props.modelLabel, t]);
   const scopeReason = savingRange || scopeOpen || scopeDirty ? t["analysis.disabled.estimatePending"] : null;
   const formatterReason = props.formatterBlockReason ?? null;
+  const reviewUnits = analysis.units.filter(unit => unit.structureReview ||
+    (structure && (unit.marks?.status !== "resolved" || unit.rubric?.completeness !== "complete")));
   const retryReason = admissionReason ?? ((!hasRun || structure) ? formatterReason : null) ?? scopeReason;
   const estimateReason = !estimate ? t[estimateError ? "analysis.disabled.estimateUnavailable" : "analysis.disabled.estimatePending"] : null;
   const resumeReason = retryReason ?? estimateReason;
@@ -369,10 +372,13 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
         </div>
 
         {structurePresentation?.detail && <p className="field-note" role="status">{structurePresentation.detail}</p>}
+        {!running && props.formatterBlockReason !== undefined && <p className="field-note" role="status">
+          {formatterReason ? (ms ? "Formatter belum sedia." : "Formatter not ready.") : (ms ? "Model dan penyedia Formatter ditetapkan." : "Formatter model and provider configured.")}
+        </p>}
         {!running && structure && (structure.code === "route" || structure.code === "unknown_capacity" || structure.code === "oversize") && props.onConfigureModel && <button type="button" className="secondary-button" onClick={props.onConfigureModel}>{t["analysis.configureModel"]}</button>}
-        {!running && props.onSelectReviewUnit && analysis.units.some(unit => unit.structureReview) && <div className="analysis-actions" aria-label={ms ? "Soalan perlu semakan" : "Questions needing review"}>
+        {!running && props.onSelectReviewUnit && reviewUnits.length > 0 && <div className="analysis-actions" aria-label={ms ? "Soalan perlu semakan" : "Questions needing review"}>
           <p className="field-note">{ms ? "Pilih soalan untuk semakan atau pembetulan." : "Select a question to review its retained answer or repair its evidence."}</p>
-          {analysis.units.filter(unit => unit.structureReview).map(unit => <button key={unit.unitId} type="button" className="secondary-button" onClick={() => props.onSelectReviewUnit?.(unit.unitId)}>{unit.printedUnitId ?? unit.unitId} · {unit.structureReview === "manual_scheme_required" ? (ms ? "Skema diperlukan" : "Scheme required") : (ms ? "Perlu semakan" : "Needs review")}</button>)}
+          {reviewUnits.map(unit => <button key={unit.unitId} type="button" className="secondary-button" onClick={() => props.onSelectReviewUnit?.(unit.unitId)}>{unit.printedUnitId ?? unit.unitId} · {unit.structureReview === "manual_scheme_required" || unit.rubric?.completeness === "incomplete" ? (ms ? "Skema diperlukan" : "Scheme required") : (ms ? "Perlu semakan" : "Needs review")}</button>)}
         </div>}
 
         {analysis.state?.schemaContextChanged && !running && <p className="field-note" role="status">The schema context changed. Start a fresh analysis before continuing, retrying or grading.</p>}

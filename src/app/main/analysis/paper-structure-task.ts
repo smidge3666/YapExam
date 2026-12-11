@@ -2,7 +2,7 @@ import type { Tx } from "@earendil-works/pi-durable";
 import { loadDefinitionHelpers } from "../durable.js";
 import type { FormatterLog } from "../voice/formatter-caller.js";
 import { StructureCallFault, type PaperStructureCaller, type StructureProvenance } from "./paper-structure-caller.js";
-import { verifyStructure, quarantineStructure } from "./paper-structure-validation.js";
+import { verifyStructure, quarantineStructure, mergeStructureRepair } from "./paper-structure-validation.js";
 import { assembleStructure } from "./paper-structure-assembler.js";
 import type { AssembledStructure, StructureError, StructureSnapshot, VerifiedStructure } from "./paper-structure-types.js";
 
@@ -113,7 +113,7 @@ export function createPaperStructureTask(live?: (input: PaperStructureTaskInput)
           const first = verifyStructure(snapshot, raw);
           verified = first.verified;
           errors = first.errors;
-          if (errors.length && !errors.some(error => error.code === "error_limit")) {
+          if (errors.length) {
             const repair = JSON.stringify({ input: snapshot.input, repair: { proposal: first.parsed, errors } });
             // Preflight repair before consuming its admission; a failed initial
             // transport call never reaches this branch.
@@ -131,7 +131,7 @@ export function createPaperStructureTask(live?: (input: PaperStructureTaskInput)
             kind = "repair";
             const repaired = await invoke(repair);
             signal.throwIfAborted();
-            const second = verifyStructure(snapshot, repaired);
+            const second = mergeStructureRepair(snapshot, first, verifyStructure(snapshot, repaired));
             verified = second.verified;
             errors = second.errors;
           }

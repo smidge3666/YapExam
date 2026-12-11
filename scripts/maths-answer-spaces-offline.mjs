@@ -42,10 +42,10 @@ const server = createServer(async (req,res) => {
     let result;
     if(meta.input){
       calls.push("structure"); assert.equal(images.length,0); assert.equal(meta.repair,null);
-      result={version:4,inputDigest:meta.input.inputDigest,groups:[],units:[
-        {key:"shared",displayLabel:"1",parent:null,complete:true,uncertain:false,allocation:{maximum:5,basis:"required_sum",sources:["Q1.1","Q1.2"]}},
-        {key:"separate",displayLabel:"2",parent:null,complete:true,uncertain:false,allocation:{maximum:1,basis:"printed_total",sources:["Q2.2","S1.3"]}}
-      ],dispositions:[{id:"Q1.1",kind:"task",unit:"shared"},{id:"Q1.2",kind:"task",unit:"shared"},{id:"Q2.1",kind:"answer_space",unit:"shared"},{id:"Q2.2",kind:"task",unit:"separate"},{id:"S1.1",kind:"rubric",unit:"shared"},{id:"S1.2",kind:"rubric",unit:"shared"},{id:"S1.3",kind:"rubric",unit:"separate"}]};
+      result={version:5,inputDigest:meta.input.inputDigest,units:[
+        {label:"1",question:["Q1.1","Q1.2"],answerSpace:["Q2.1"],scheme:["S1.1","S1.2"],marks:5},
+        {label:"2",question:["Q2.2"],scheme:["S1.3"],marks:1}
+      ]};
     }else if(meta.version===4 && meta.slot){
       const page=meta.slot+":"+meta.pageNumber; calls.push(page); assert.equal(images.length,1);
       assert.ok(pages[page],page); result={version:4,fragments:pages[page],figures:[]};

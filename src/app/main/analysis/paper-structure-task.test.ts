@@ -23,8 +23,7 @@ function fixtureSnapshot() {
   const snapshot = buildStructureSnapshot({ manifest: { ...AnalysisManifestDoc.definition.initial(), runId, extractionVersion: 4,
     pageKeys: ["q:01", "s:01"], questionSha256: "qhash", schemeSha256: "shash", status: "running" },
     pages: [page("question", "1 Name the colour. [1]"), page("scheme", "1 Blue [1]")], pageCounts: { question: 1, scheme: 1 }, promptHash });
-  const valid: StructureOutput = { version: 4, inputDigest: snapshot.input.inputDigest, groups: [], units: [{ key: "a", parent: null, displayLabel: "1", complete: true, uncertain: false,
-    allocation: { maximum: 1, basis: "printed_total", sources: ["Q1.1", "S1.1"] } }], dispositions: [{ id: "Q1.1", kind: "task", unit: "a" }, { id: "S1.1", kind: "rubric", unit: "a" }] };
+  const valid: StructureOutput = { version: 5, inputDigest: snapshot.input.inputDigest, units: [{ label: "1", question: ["Q1.1"], scheme: ["S1.1"], marks: 1 }] };
   return { snapshot, valid };
 }
 async function fixture(options: { responses?: string[]; preflight?: (payload: string) => void; before?: () => void; after?: () => void; signal?: AbortSignal; throwAfterDispatch?: boolean; wrongPrompt?: boolean } = {}) {
@@ -78,7 +77,7 @@ describe("durable whole-paper task", () => {
     try {
       const record = await f.run();
       expect(record).toMatchObject({ status: "ready", receipts: [{ kind: "initial", dispatched: true, usage: { inputTokens: 5 } }] });
-      expect(record?.verified?.proposal.dispositions.map(d => d.id)).toEqual([...f.snapshot.sources.values()].map(s => s.observation.fragmentId));
+      expect(record?.verified?.proposal.units.flatMap(u => [...u.question, ...u.scheme])).toEqual([...f.snapshot.sources.values()].map(s => s.observation.fragmentId));
       expect(record?.projection?.units).toHaveLength(1);
       expect(await f.run("second")).toEqual(record);
       expect(f.calls()).toBe(1);
@@ -86,13 +85,13 @@ describe("durable whole-paper task", () => {
   });
   it("repairs once using the pinned original input and exact errors, and records both receipts", async () => {
     const { valid } = fixtureSnapshot();
-    const missing = { ...valid, dispositions: [valid.dispositions[0]] };
+    const missing = { ...valid, units: [{ ...valid.units[0], question: ["Q9.1"] }] };
     const f = await fixture({ responses: [JSON.stringify(missing), JSON.stringify(valid)] });
     try {
       const record = await f.run();
       expect(record?.status).toBe("ready");
       expect(record?.receipts.map(r => r.kind)).toEqual(["initial", "repair"]);
-      expect(record?.receipts[0]?.errors).toEqual(expect.arrayContaining([expect.objectContaining({ code: "missing_disposition" })]));
+      expect(record?.receipts[0]?.errors).toEqual(expect.arrayContaining([expect.objectContaining({ code: "unknown_alias" })]));
       expect(f.payloads[1]).toMatchObject({ input: f.snapshot.input, repair: { proposal: missing, errors: record?.receipts[0]?.errors } });
       expect(f.calls()).toBe(2);
       expect(await f.reopen()).toEqual(record);

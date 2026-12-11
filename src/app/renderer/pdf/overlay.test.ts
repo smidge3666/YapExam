@@ -149,6 +149,12 @@ describe("verified v4 question structure", () => {
     // An unrelated manually repaired/verified unit must not reactivate raw quarantine.
     expect(reviewRegionRepairable(structure,region,[structured])).toBe(false);
   });
+  it.each(["invalid_structure", "stale_digest", "invalid_snapshot", "invalid_hierarchy", "invalid_partition", "unscoped_review", "isolation_unproved"])("does not treat global %s validation quarantine as a repairable fragment", reason => {
+    const region = {slot:"question" as const,pageKey:"q:02",box:bottom,fragmentId:"raw",reason,candidateUnitIds:[]};
+    const structure: StructureSummary = {...ready,state:"review",code:"validation",reviewRegions:[region]};
+    expect(reviewRegionRepairable(structure,region,[])).toBe(false);
+    expect(reviewRegionRepairable(structure,region,[structured])).toBe(false);
+  });
   it("keeps genuine review repair independent from verified question and answer-space selection", () => {
     const region = {slot:"question" as const,pageKey:"q:02",box:bottom,fragmentId:"review",reason:"identity_conflict",candidateUnitIds:[]};
     const structure: StructureSummary = {...ready,state:"review",code:"validation",reviewRegions:[region]};

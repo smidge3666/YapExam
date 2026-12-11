@@ -89,12 +89,18 @@ export function structureAllowsUnits(structure?: StructureSummary): boolean {
   return !structure || structure.state === "ready" || structure.state === "review";
 }
 
-/** A pipeline fault quarantines raw observations, not individually repairable questions. */
-const pipelineFaults = new Set(["route", "prompt", "unknown_capacity", "oversize", "timeout", "response", "interrupted", "snapshot", "task_failed", "unverified"]);
+/** A pipeline fault quarantines raw observations, not individually repairable questions.
+ * The task may report a generic `validation` code while its raw regions carry
+ * a more precise global failure reason. Those regions must remain inert too. */
+const pipelineFaults = new Set([
+  "route", "prompt", "unknown_capacity", "oversize", "timeout", "response", "interrupted", "snapshot", "task_failed", "unverified",
+  "invalid_structure", "stale_digest", "invalid_snapshot", "invalid_hierarchy", "invalid_partition", "unscoped_review", "isolation_unproved",
+]);
 export function reviewRegionRepairable(structure: StructureSummary | undefined, region: ReviewRegion, units: readonly GradableUnit[]): boolean {
   if (!structure || !structureAllowsUnits(structure)) return false;
+  if (pipelineFaults.has(region.reason)) return false;
   if (!pipelineFaults.has(structure.code ?? "")) return true;
-  return units.some(unit => !unit.structureReview) && !pipelineFaults.has(region.reason);
+  return units.some(unit => !unit.structureReview);
 }
 
 function validBox(box: Box): boolean {
