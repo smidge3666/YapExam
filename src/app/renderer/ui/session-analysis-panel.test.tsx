@@ -12,9 +12,9 @@ const state: AnalysisStateView = { runId: "run-current", status: "complete_with_
   { pageKey: "q:04", pageNumber: 4, slot: "question", error: "timeout" },
   { pageKey: "s:06", pageNumber: 6, slot: "scheme", error: "malformed_output" },
 ] };
-function render(overrides: Partial<AnalysisStateView> = {}, blockReason: string | null = null, hasEstimate = true, units: GradableUnit[] = []) {
+function render(overrides: Partial<AnalysisStateView> = {}, blockReason: string | null = null, hasEstimate = true, units: GradableUnit[] = [], formatterBlockReason: string | null = null) {
   const analysis: SessionAnalysisView = { state: { ...state, ...overrides }, progress: null, loading: false, units, isActive: () => true, refresh: vi.fn(async () => {}), refreshUnits: vi.fn(async () => {}), loadEstimate: vi.fn(async () => {}), estimate: hasEstimate ? { key: JSON.stringify([session.subjectId, session.id, pdf.sha256, pdf.sha256, null, null]), error: null, value: { question: { pagesTotal: 20, pagesSelected: 20 }, scheme: { pagesTotal: 20, pagesSelected: 20 }, modelCalls: 40, timeMs: null, tokens: null, cost: null, basis: "pages_only" } } : null };
-  return renderToStaticMarkup(createElement(SessionAnalysisPanel, { session, analysis, modelLabel: "test-model", blockReason, onConfigureModel: vi.fn(), hasProvider: true, removingSlot: null, onRemoveSlot: vi.fn(async () => {}), onSetSlot: vi.fn(async () => {}), onError: vi.fn(), onSessionChanged: vi.fn(async () => {}), onSelectReviewUnit: vi.fn() }));
+  return renderToStaticMarkup(createElement(SessionAnalysisPanel, { session, analysis, modelLabel: "test-model", blockReason, formatterBlockReason, onConfigureModel: vi.fn(), hasProvider: true, removingSlot: null, onRemoveSlot: vi.fn(async () => {}), onSetSlot: vi.fn(async () => {}), onError: vi.fn(), onSessionChanged: vi.fn(async () => {}), onSelectReviewUnit: vi.fn() }));
 }
 
 describe("retry-first analysis actions", () => {
@@ -65,11 +65,20 @@ describe("v4 structure controls", () => {
   it("offers explicit structuring retry from a durable retryable review, even without a Vision estimate", () => {
     const review = render({ status: "complete", failedPages: [], structure: structure("review", true, "unknown_capacity") }, "No model available", false);
     expect(review).toContain("Needs review");
-    expect(review).toContain("known context limit");
+    expect(review).toContain("missing Formatter metadata");
     expect(review).toContain('class="primary-button">Retry structuring</button>');
     expect(review).toContain("Configure model");
     expect(render({ status: "complete", structure: structure("review", false, "oversize") })).not.toContain("Retry structuring");
-    expect(render({ status: "complete", structure: structure("review", false, "oversize") })).toContain("reduce the selected page scope");
+    expect(render({ status: "complete", structure: structure("review", false, "oversize") })).toContain("Reduce the selected page scope");
+  });
+  it("blocks fresh analysis and structuring retry when Formatter is missing, independently of Vision", () => {
+    const reason = "Assign a Formatter model for this subject.";
+    const html = render({status:"not_started",runId:null,failedPages:[]}, null, true, [], reason);
+    expect(html).toContain(reason);
+    expect(html).toContain("Configure model");
+    expect(html).toMatch(/class="primary-button" disabled=""[^>]*>Start analysis<\/button>/);
+    const review = render({status:"complete",failedPages:[],structure:structure("review",true,"unknown_capacity")}, null, true, [], reason);
+    expect(review).toMatch(/class="primary-button" disabled=""[^>]*>Retry structuring<\/button>/);
   });
   it("does not offer ordinary resume for an interrupted all-settled v4 run", () => {
     const interrupted = render({ status: "stopped", failedPages: [], structure: structure("interrupted", true, "interrupted") });

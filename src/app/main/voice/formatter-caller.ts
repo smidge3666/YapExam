@@ -23,7 +23,7 @@ export type Formatter = (subjectId: string, text: string, targetLanguage: string
   log: (phase: "start" | "response", metadata: FormatterLog) => void, beforeDispatch?: () => Promise<void>) => Promise<string>;
 
 /** Only reasoning fields supported by this OpenAI-compatible adapter may be set via custom JSON. */
-function customThinking(json: string): Record<string, unknown> {
+export function customThinking(json: string): Record<string, unknown> {
   try {
     if (json.length > 4096) throw new Error();
     const value = JSON.parse(json) as Record<string, unknown>;

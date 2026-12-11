@@ -17,7 +17,7 @@ import { AnswerSheet } from "./AnswerSheet.js";
 import { AnswerPreferencesContext } from "./AnswerPreferences.js";
 import { drawingAction, drawingShortcutBlocked } from "./drawing-shortcuts.js";
 import { MIN_PEN_SIZE, MAX_PEN_SIZE } from "./pen-preferences.js";
-import { structureAllowsUnits } from "../pdf/overlay-evidence.js";
+import { reviewRegionRepairable, structureAllowsUnits } from "../pdf/overlay-evidence.js";
 
 /** Persisted scheme-panel width; user preference, not session data. */
 const SCHEME_WIDTH_KEY = STORAGE_KEYS.schemePaneWidth;
@@ -88,7 +88,7 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
     ...overlay,
     onReviewRepair: questionRepairAllowed ? fragmentId => {
       const region = overlay.structure?.reviewRegions.find(item => item.fragmentId === fragmentId && item.slot === "question");
-      if (!region) return;
+      if (!region || !reviewRegionRepairable(overlay.structure, region, overlay.units)) return;
       const candidate = region.candidateUnitIds.length === 1 && overlay.units.some(unit => unit.runId === overlay.runId && unit.unitId === region.candidateUnitIds[0]) ? region.candidateUnitIds[0]! : null;
       setRepairTarget(null); onPanelChange(null); questionRepair.start(candidate);
     } : undefined,

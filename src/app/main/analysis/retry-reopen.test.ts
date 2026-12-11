@@ -15,7 +15,8 @@ import { visionPage, visionReply } from "../test-support/vision-page.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { log } from "../logger.js";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import { appPaths } from "../paths.js";
 import { AnalysisManifestDoc, PageAnalysisDoc } from "./analysis-docs.js";
@@ -986,7 +987,7 @@ function structureFixture(options: { oversize?: () => boolean; call?: (signal: A
       promptSource: "bundled", contextLength: 128000, maxOutputTokens: 32768, maxOutputBytes: 131072, timeoutMs: 180000 },
     preflight: () => {
       if (options.oversize?.()) throw new StructureCallFault("oversize");
-      return { inputBytes: 1, inputTokensUpperBound: 1, requiredOutputTokens: 1, reasoningTokens: 0 };
+      return { inputBytes: 1 };
     },
     async call(payload, signal, beforeDispatch) {
       await options.beforeDispatch?.(signal);
@@ -1003,6 +1004,33 @@ const v4Ids = { subjectId: SUBJECT, sessionId: SESSION, runId: "whole-paper" };
 const v4Selection = { runId: v4Ids.runId, questionPages: [1,2,3], schemePages: [1,2,3], questionRange: "1-3", schemeRange: "1-3" };
 
 describe("v4 whole-paper lifecycle", () => {
+  it.each(["route", "prompt"] as const)("refuses %s preparation before Vision, leaves prior evidence intact, and releases the claim", async code => {
+    let fail = false;
+    const structure = structureFixture();
+    const f = await setup({ v4: true, respond: v4Observation, prepareStructure: async () => {
+      if (fail) throw new StructureCallFault(code);
+      return structure.prepareStructure();
+    } });
+    const notify = vi.fn(), warn = vi.spyOn(log, "warn");
+    f.service.setNotifier(notify);
+    try {
+      await f.openForWork();
+      await f.startRun(v4Selection);
+      const before = await f.service.manifest(SUBJECT, SESSION);
+      const vision = [...f.calls], raster = [...f.bitmapRequests];
+      fail = true;
+      await expect(f.startRun({ ...v4Selection, runId: "refused-fresh" })).rejects.toMatchObject({ code, message: expect.stringContaining("Formatter") });
+      expect(f.calls).toEqual(vision); expect(f.bitmapRequests).toEqual(raster);
+      expect(await f.service.manifest(SUBJECT, SESSION)).toEqual(before);
+      expect(f.service.hasActiveAnalysis(SUBJECT, SESSION)).toBe(false);
+      expect(warn).toHaveBeenCalledWith("analysis.structure.prepare", "Formatter preparation failed", expect.objectContaining({ code, runId: expect.any(String) }));
+      expect(notify).toHaveBeenCalledWith("Formatter preparation failed", expect.stringContaining("Formatter"), "error");
+      fail = false;
+      expect(await f.startRun({ ...v4Selection, runId: "recovered-fresh" })).toMatchObject({ structureState: "ready" });
+    } finally { warn.mockRestore(); await f.close(); }
+  }, SUBJECT_TEST_TIMEOUT);
+
+
   it("publishes only verified structure, re-extracts failed pages once and reads the same committed projection after reopen", async () => {
     let fail = true;
     const structure = structureFixture();
@@ -1031,12 +1059,19 @@ describe("v4 whole-paper lifecycle", () => {
   }, SUBJECT_TEST_TIMEOUT);
 
   it("keeps oversize review regions and retries with a suitable route without any Vision reread", async () => {
-    let oversized = true;
+    let oversized = true, badRoute = false;
     const structure = structureFixture({ oversize: () => oversized, routeHash: () => oversized ? "small" : "large" });
-    const f = await setup({ v4: true, ...structure, respond: v4Observation });
+    const f = await setup({ v4: true, respond: v4Observation, prepareStructure: async () => {
+      if (badRoute) throw new StructureCallFault("route");
+      return structure.prepareStructure();
+    } });
+    const notify = vi.fn(), warn = vi.spyOn(log, "warn");
+    f.service.setNotifier(notify);
     try {
       await f.openForWork();
       expect(await f.startRun(v4Selection)).toMatchObject({structureState:"review"});
+      expect(notify).toHaveBeenCalledWith("Paper structuring incomplete", expect.stringContaining("oversize"), "warning");
+      expect(warn).toHaveBeenCalledWith("analysis.structure.failed", "Paper structuring did not complete", { runId: v4Ids.runId, code: "oversize" });
       expect(structure.digests).toHaveLength(0);
       expect(await f.service.readUnits(SUBJECT,SESSION)).toEqual([]);
       const state = await f.service.state(SUBJECT,SESSION);
@@ -1045,6 +1080,12 @@ describe("v4 whole-paper lifecycle", () => {
       const vision = [...f.calls];
       await f.service.close(SUBJECT,SESSION);
       await f.openForWork();
+      badRoute = true;
+      await expect(f.service.retryStructure(v4Ids)).rejects.toMatchObject({code:"route"});
+      expect(notify).toHaveBeenCalledWith("Formatter preparation failed", expect.stringContaining("Formatter"), "error");
+      expect(f.calls).toEqual(vision);
+      expect((await f.service.state(SUBJECT, SESSION)).structure).toMatchObject({ state: "review", code: "oversize", canRetry: true });
+      badRoute = false;
       oversized = false;
       expect(await f.service.retryStructure(v4Ids)).toMatchObject({structureState:"ready"});
       expect(f.calls).toEqual(vision);
@@ -1053,7 +1094,7 @@ describe("v4 whole-paper lifecycle", () => {
       const record = await harness.snapshot(PaperStructureDoc,paperStructureKey({runId:v4Ids.runId,inputDigest:structure.digests[0]!}),ctx);
       expect(record?.receipts).toHaveLength(1);
       expect(await f.service.readUnits(SUBJECT,SESSION)).toHaveLength(3);
-    } finally { await f.close(); }
+    } finally { warn.mockRestore(); await f.close(); }
   }, SUBJECT_TEST_TIMEOUT);
 
   it("cancels structuring on Stop and does not replay its uncertain dispatch on Continue", async () => {

@@ -4,7 +4,7 @@ import { regionsBetween } from "../ui/scheme-selection.js";
 import { APP_STRINGS } from "../i18n.js";
 import { E } from "@shared/errors.js";
 import type { Box, GradeRow, StructureSummary } from "@shared/analysis.js";
-import { admitsInk, admitsStoredInk, bindOverlayActivation, boxesByPage, overlayHiddenReason, reanchorDisclosure, type DisclosureAnchor } from "./overlay-evidence.js";
+import { admitsInk, admitsStoredInk, bindOverlayActivation, boxesByPage, overlayHiddenReason, reviewRegionRepairable, reanchorDisclosure, type DisclosureAnchor } from "./overlay-evidence.js";
 
 const top: Box = [0.15, 0.25, 0.4, 0.3];
 const bottom: Box = [0.15, 0.7, 0.4, 0.2];
@@ -139,6 +139,25 @@ describe("verified v4 question structure", () => {
     expect([...index.keys()]).toEqual([2]);
     expect(index.get(2)?.[0]).toMatchObject({unitId:"",mark:null,reviewRegion:{fragmentId:"task:2"}});
     expect(admitsInk(index.get(2)![0]!, "opaque-unit")).toBe(false);
+  });
+  it.each(["route", "prompt", "unknown_capacity", "oversize", "timeout", "response", "interrupted", "snapshot", "task_failed"])("makes %s quarantined observations non-interactive", code => {
+    const region = {slot:"question" as const, pageKey:"q:02", box:bottom, fragmentId:"raw", reason:code, candidateUnitIds:[]};
+    const structure: StructureSummary = {...ready,state:"review",code,reviewRegions:[region]};
+    const box = boxesByPage([],{...options,structure}).get(2)![0]!;
+    expect(box.reviewRegion).toEqual(region);
+    expect(reviewRegionRepairable(structure,region,[])).toBe(false);
+    // An unrelated manually repaired/verified unit must not reactivate raw quarantine.
+    expect(reviewRegionRepairable(structure,region,[structured])).toBe(false);
+  });
+  it("keeps genuine review repair independent from verified question and answer-space selection", () => {
+    const region = {slot:"question" as const,pageKey:"q:02",box:bottom,fragmentId:"review",reason:"identity_conflict",candidateUnitIds:[]};
+    const structure: StructureSummary = {...ready,state:"review",code:"validation",reviewRegions:[region]};
+    expect(reviewRegionRepairable(structure,region,[])).toBe(true);
+    expect(reviewRegionRepairable({...structure,state:"interrupted"},region,[])).toBe(false);
+    const math: GradableUnit = {...structured,answerSpaces:[{pageKey:"q:06",box:bottom,fragmentId:"space:6",requiresVisualGrading:true}]};
+    const index = boxesByPage([math],{...options,structure});
+    expect(index.get(6)?.[0]).toMatchObject({unitId:math.unitId,isAnswerSpace:true});
+    expect(index.get(2)?.some(box => box.unitId === math.unitId)).toBe(true);
   });
   it("excludes a retained conflicted answer address but preserves independent verified units", () => {
     const conflict = {...structured,structureReview:"identity_conflict"};

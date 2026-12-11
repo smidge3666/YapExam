@@ -1541,7 +1541,12 @@ export class SessionAnalysisService {
    * the page lists it is given but recomputes the selected set so a bitmap outside them
    * is refused at submission time as well.
    */
-  async start(
+  async start(input: Parameters<SessionAnalysisService["startAdmitted"]>[0]): Promise<RunProgress> {
+    return (await this.startAdmitted(input)).running;
+  }
+
+  /** Resolve after local preparation and admission, not after the page run settles. */
+  async startAdmitted(
     input: {
       readonly subjectId: string;
       readonly sessionId: string;
@@ -1557,7 +1562,7 @@ export class SessionAnalysisService {
       readonly extractionVersion?: ExtractionVersion;
       readonly pageCounts?: Readonly<Record<PaperSlot, number>>;
     },
-  ): Promise<RunProgress> {
+  ): Promise<{ running: Promise<RunProgress> }> {
     const session = this.#requireOpen(
       input.subjectId,
       input.sessionId,
@@ -1567,16 +1572,14 @@ export class SessionAnalysisService {
     if (session.runner.isRunning) throw new Error("an analysis run is already in progress");
 
     const release = this.#reserveAdmission(input.subjectId, input.sessionId);
-    let started: Promise<RunProgress>;
     try {
       // Admission covers the PREFLIGHT only. The run itself is not an admission: it is the work
       // `runner.stop()` exists to drain, and holding a reservation for its whole duration would
       // make a close wait for the run it is trying to stop.
-      started = this.#startReservedSync(input, session);
+      return await this.#startReserved(input, session);
     } finally {
       release();
     }
-    return started;
   }
 
   /** Finalize while the runner still owns its claim and shutdown still waits. */
@@ -1616,22 +1619,25 @@ export class SessionAnalysisService {
     }
   }
 
-  async #prepareStructure(session: SessionExtras, pageCounts: Readonly<Record<PaperSlot, number>>,
-    prior?: StructureManifest): Promise<Pick<StructureManifest, "pageCounts" | "promptHash" | "routeHash" | "code">> {
+  async #prepareStructure(session: SessionExtras, pageCounts: Readonly<Record<PaperSlot, number>>, identity: { subjectId: string; sessionId: string; runId: string }):
+    Promise<Pick<StructureManifest, "pageCounts" | "promptHash" | "routeHash" | "code">> {
     session.structureCaller = undefined;
-    let code: string | null = null;
     try {
       if (!session.prepareStructure) throw new StructureCallFault("route");
       const caller = await session.prepareStructure();
       if (!/^[a-f0-9]{64}$/.test(caller.promptHash) || caller.promptHash !== caller.provenance.promptHash)
         throw new StructureCallFault("prompt");
       session.structureCaller = caller;
+      return { pageCounts: { ...pageCounts }, code: null, promptHash: caller.promptHash,
+        routeHash: caller.provenance.routeHash };
     } catch (error) {
-      code = error instanceof StructureCallFault ? error.code : "route";
+      const code = error instanceof StructureCallFault ? error.code : "route";
+      const message = code === "prompt" ? "The Formatter paper-structure prompt could not be loaded. Check agent settings."
+        : "The Formatter is unavailable. Check its model, provider connection and thinking settings.";
+      log.warn("analysis.structure.prepare", "Formatter preparation failed", { subjectId: identity.subjectId, sessionId: identity.sessionId, runId: identity.runId, code });
+      this.#notify?.("Formatter preparation failed", message, "error");
+      throw new StructureCallFault(code, message);
     }
-    return { pageCounts: { ...pageCounts }, code,
-      promptHash: session.structureCaller?.promptHash ?? prior?.promptHash ?? null,
-      routeHash: session.structureCaller?.provenance.routeHash ?? prior?.routeHash ?? null };
   }
 
   /** The page claim remains held until the verified proposal and manifest commit together. */
@@ -1735,16 +1741,17 @@ export class SessionAnalysisService {
       log.error("analysis.structure.finalize", "Could not finalize paper structure", error, { runId: progress.runId });
     } finally { session.structureLive = undefined; }
     const final = await harness.snapshot(AnalysisManifestDoc, context);
+    const code = final?.structure?.code;
+    if (code && !signal.aborted) {
+      log.warn("analysis.structure.failed", "Paper structuring did not complete", { runId: progress.runId, code });
+      this.#notify?.("Paper structuring incomplete",
+        `Formatter could not fully structure the paper (${code}). Committed pages are retained. See Analysis for recovery options.`, "warning");
+    }
     return { ...progress, status: final?.status ?? progress.status, structureState: final?.structure?.state };
   }
 
-  /**
-   * The synchronous, state-mutating part of `start`.
-   *
-   * Synchronous on purpose: with no await between the closing check and the admission, there is
-   * no window for a shutdown to slip in (review round 5, finding 2).
-   */
-  #startReservedSync(input: {
+  /** Claim before awaiting Formatter preparation; mutate run selection only on success. */
+  async #startReserved(input: {
     readonly subjectId: string;
     readonly sessionId: string;
     readonly runId: string;
@@ -1758,53 +1765,52 @@ export class SessionAnalysisService {
     readonly stopRequested?: boolean;
     readonly extractionVersion?: ExtractionVersion;
     readonly pageCounts?: Readonly<Record<PaperSlot, number>>;
-  }, session: SessionExtras): Promise<RunProgress> {
+  }, session: SessionExtras): Promise<{ running: Promise<RunProgress> }> {
     this.#assertStillAdmitting(input.subjectId, input.sessionId);
-    // Record which run this session is now on, so the runner's progress events can be filtered
-    // against it without the callback awaiting the manifest (round 1, R5).
-    const key = this.#key(input.subjectId, input.sessionId);
-    this.#liveRun.set(key, input.runId);
-    session.analysisEncoding = this.analysisEncoding;
-    this.#pairingByRun.delete(key);
-    session.pageRanges = { question: input.pageRanges.question, scheme: input.pageRanges.scheme };
-    session.selected = new Set([
-      ...input.questionPages.map((pageNumber) => pageKeyFor("question", pageNumber)),
-      ...input.schemePages.map((pageNumber) => pageKeyFor("scheme", pageNumber)),
-    ]);
-
     // Stop may have arrived during the IPC preflight. Claim first so that latch is
     // retained through recovery reservation and prevents all fresh page admissions.
     const claim = session.runner.claim(input.runId);
     if (input.stopRequested) session.runner.stop();
-    // The runner reserves recovered task identities before it enables scheduling.
-    const begin = (structure?: Pick<StructureManifest, "pageCounts" | "promptHash" | "routeHash" | "code">) => claim.begin(
-      {
-        subjectId: input.subjectId,
-        sessionId: input.sessionId,
-        conversationId: session.conversationId,
-        runId: input.runId,
-        questionPages: input.questionPages,
-        schemaSnapshot: input.schemaSnapshot ?? null,
-        schemePages: input.schemePages,
-        fingerprint: {
-          questionSha256: input.questionSha256,
-          schemeSha256: input.schemeSha256,
-          pageRanges: input.pageRanges,
+    try {
+      if (input.extractionVersion === 4 && !input.pageCounts) throw new Error("Physical page counts are required for v4.");
+      const structure = input.extractionVersion === 4 ? await this.#prepareStructure(session, input.pageCounts!, input) : undefined;
+      this.#assertStillAdmitting(input.subjectId, input.sessionId);
+      // Record which run this session is now on, so the runner's progress events can be filtered
+      // against it without the callback awaiting the manifest (round 1, R5).
+      const key = this.#key(input.subjectId, input.sessionId);
+      this.#liveRun.set(key, input.runId);
+      session.analysisEncoding = this.analysisEncoding;
+      this.#pairingByRun.delete(key);
+      session.pageRanges = { question: input.pageRanges.question, scheme: input.pageRanges.scheme };
+      session.selected = new Set([
+        ...input.questionPages.map((pageNumber) => pageKeyFor("question", pageNumber)),
+        ...input.schemePages.map((pageNumber) => pageKeyFor("scheme", pageNumber)),
+      ]);
+
+      // The runner reserves recovered task identities before it enables scheduling.
+      const running = claim.begin(
+        {
+          subjectId: input.subjectId,
+          sessionId: input.sessionId,
+          conversationId: session.conversationId,
+          runId: input.runId,
+          questionPages: input.questionPages,
+          schemaSnapshot: input.schemaSnapshot ?? null,
+          schemePages: input.schemePages,
+          fingerprint: {
+            questionSha256: input.questionSha256,
+            schemeSha256: input.schemeSha256,
+            pageRanges: input.pageRanges,
+          },
+          context: input.context ?? this.#context,
+          extractionVersion: input.extractionVersion,
+          structure,
         },
-        context: input.context ?? this.#context,
-        extractionVersion: input.extractionVersion,
-        structure,
-      },
-      session.deps,
-    );
-    if (input.extractionVersion !== 4) return begin();
-    return (async () => {
-      try {
-        if (!input.pageCounts) throw new Error("Physical page counts are required for v4.");
-        const structure = await this.#prepareStructure(session, input.pageCounts);
-        return await begin(structure);
-      } finally { session.runner.abandon(claim); }
-    })();
+        session.deps,
+      );
+      void running.catch(() => undefined);
+      return { running };
+    } finally { session.runner.abandon(claim); }
   }
   /**
    * Claim the right to admit work, synchronously.
@@ -1950,7 +1956,7 @@ export class SessionAnalysisService {
       if ((await this.#staleVerdict(input.subjectId, input.sessionId)).stale ||
           await this.#schemaChanged(input.subjectId, manifest.schemaSnapshot))
         throw new Error("The source evidence changed. Start a fresh analysis.");
-      const structure = await this.#prepareStructure(session, prior.pageCounts, prior);
+      const structure = await this.#prepareStructure(session, prior.pageCounts, input);
       this.#assertStillAdmitting(input.subjectId, input.sessionId);
       if (input.stopRequested?.()) session.runner.stop();
       session.explicitStructureRetry = true;
@@ -2062,7 +2068,7 @@ export class SessionAnalysisService {
     this.#assertStillAdmitting(input.subjectId, input.sessionId);
 
     const structure = extractionVersionOf(manifest) === 4 && manifest.structure
-      ? await this.#prepareStructure(session, manifest.structure.pageCounts, manifest.structure) : undefined;
+      ? await this.#prepareStructure(session, manifest.structure.pageCounts, { subjectId: input.subjectId, sessionId: input.sessionId, runId: currentRunId }) : undefined;
     this.#assertStillAdmitting(input.subjectId, input.sessionId);
 
     // Indivisible admission: the claim is still held and there are no awaits from
