@@ -9,7 +9,7 @@ import { canSendDraft, currentToastAction, resetDraftOverride, warningTone } fro
 import { addNotification } from "../ui/hooks.js";
 import { appendWaveform, WAVEFORM_BARS, openMicrophone, sameAnswer, stopSessionCapture, VoiceCapture } from "./capture.js";
 import { PcmResampler } from "./pcm-worklet.js";
-import { matchesHoldShortcut, releasesHold, shortcutFromKey } from "./shortcut.js";
+import { DEFAULT_HOLD_SHORTCUT, matchesHoldShortcut, physicalHoldKey, releasesHold, shortcutFromKey } from "./shortcut.js";
 
 const address = { subjectId: "a".repeat(32), sessionId: "b".repeat(32), runId: "current", unitId: "1(a)" };
 const draftAddress = { ...address, draftId: "draft" };
@@ -218,12 +218,42 @@ it("supports Alt alone or in a combo and ignores composition and AltGraph", () =
   const combo = { ...alone, key: " ", altKey: true };
   expect(shortcutFromKey(alt)).toEqual(alone);
   expect(shortcutFromKey(altSpace)).toEqual(combo);
-  expect(matchesHoldShortcut(alt, combo, null)).toBe(false);
-  expect(matchesHoldShortcut(alt, alone, null)).toBe(true);
-  expect(matchesHoldShortcut(altSpace, combo, null)).toBe(true);
+  expect(matchesHoldShortcut(alt, combo)).toBe(false);
+  expect(matchesHoldShortcut(alt, alone)).toBe(true);
+  expect(matchesHoldShortcut(altSpace, combo)).toBe(true);
   expect(releasesHold(key("Alt", "AltLeft"), { code: "Space", shortcut: combo })).toBe(true);
+  expect(physicalHoldKey(altSpace)).toBe(physicalHoldKey(key(" ", "Space")));
+  expect(physicalHoldKey(alt)).not.toBe(physicalHoldKey(altSpace));
   expect(shortcutFromKey(key(" ", "Space", { isComposing: true }))).toBe("unsupported");
   expect(shortcutFromKey(key(" ", "Space", { getModifierState: name => name === "AltGraph" }))).toBe("unsupported");
+});
+
+it("gives printable mic bindings precedence over activation controls, but not editable fields or selects", () => {
+  class Target {
+    constructor(readonly tag: string, readonly isContentEditable = false) {}
+    closest(selector: string) { return selector.split(", ").includes(this.tag) ? this : null; }
+  }
+  vi.stubGlobal("Element", Target);
+  vi.stubGlobal("HTMLElement", Target);
+  try {
+    const key = (value: string, target: Target, extra: Partial<KeyboardEvent> = {}) => ({
+      key: value, target, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false,
+      getModifierState: () => false, ...extra,
+    }) as unknown as KeyboardEvent;
+    for (const target of ["button", "summary", "[role=button]"]) {
+      expect(matchesHoldShortcut(key(" ", new Target(target)), DEFAULT_HOLD_SHORTCUT)).toBe(true);
+      expect(matchesHoldShortcut(key("v", new Target(target)), { ...DEFAULT_HOLD_SHORTCUT, key: "v" })).toBe(true);
+    }
+    for (const target of [new Target("input"), new Target("textarea"), new Target("select"),
+      new Target("[role=textbox]"), new Target("div", true)]) {
+      expect(matchesHoldShortcut(key(" ", target), DEFAULT_HOLD_SHORTCUT)).toBe(false);
+      expect(matchesHoldShortcut(key("v", target), { ...DEFAULT_HOLD_SHORTCUT, key: "v" })).toBe(false);
+      expect(matchesHoldShortcut(key("F2", target), { ...DEFAULT_HOLD_SHORTCUT, key: "F2" })).toBe(true);
+      expect(matchesHoldShortcut(key(" ", target, { ctrlKey: true }), { ...DEFAULT_HOLD_SHORTCUT, ctrlKey: true })).toBe(true);
+    }
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it("uses spoken-only warning states and a scoped override which resets on edit, retake or policy change", () => {

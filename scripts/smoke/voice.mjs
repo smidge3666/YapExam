@@ -95,12 +95,14 @@ async function exercise(userData, launch, stop, check) {
     })()`);
     check("continuation fragments share the same built answer panel and saved answer", samePanel && await readSaved("offline edited sample") && speech.takes === before);
     await send("Page.bringToFront");
-    await focusMic();
+    // A focused ordinary control cannot turn a mic hold into its own click.
+    await evaluate(`document.querySelector('.answer-close').focus()`);
     await send("Input.dispatchKeyEvent", { type: "keyDown", key: " ", code: "Space", windowsVirtualKeyCode: 32 });
     await poll(`document.querySelector(".answer-panel")?.textContent.includes("Listening") ||
       [...document.querySelectorAll(".toast")].find(el => /denied|disconnected|intact/.test(el.textContent))?.textContent`, "fake mic and worklet ready");
     const recording = await evaluate(`document.querySelector(".answer-panel")?.textContent.includes("Listening")`);
     if (!recording) throw Error("Fake capture could not start: " + await evaluate(`document.querySelector(".toasts")?.textContent`));
+    await send("Input.dispatchKeyEvent", { type: "keyDown", key: " ", code: "Space", windowsVirtualKeyCode: 32, autoRepeat: true });
     const videoDenied = await evaluate(`navigator.mediaDevices.getUserMedia({video:true}).then(s=>{s.getTracks().forEach(t=>t.stop());return false;}, e=>e.name==="NotAllowedError")`);
     check("built app denies video even while an audio capture lease is eligible", videoDenied);
     await sleep(240);
@@ -113,6 +115,8 @@ async function exercise(userData, launch, stop, check) {
     });
     check("local worklet sends nominal and trailing PCM frames to loopback", speech.takes === before + 1 &&
       speech.frameSizes.slice(1).includes(3200) && speech.frameSizes.at(-1) > 0 && speech.frameSizes.at(-1) < 3200);
+    check("Space and repeats on the focused answer-close control record once without closing the composer",
+      await evaluate(`!!document.querySelector('.answer-panel') && document.querySelector('.answer-editor textarea')?.value === 'offline spoken sample'`) && speech.takes === before + 1);
     await evaluate(`document.querySelector('.answer-send[aria-label="Send"]').click()`);
     await readSaved("offline spoken sample");
     const afterRelease = await evaluate(`navigator.mediaDevices.getUserMedia({audio:true}).then(s=>{s.getTracks().forEach(t=>t.stop());return false;}, e=>e.name==="NotAllowedError")`);

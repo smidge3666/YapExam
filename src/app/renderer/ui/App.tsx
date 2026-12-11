@@ -1983,7 +1983,27 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
     };
   }, [hidden, analysis.units, pendingStage, structure, structureBlocked, gradingAddress, grading.state?.rows, selectedSavedAnswer, runId, status, selected, selectedUnit, leaving, removingSlot, visionBlocksNormalize, canRemoveQuestion, existingPractice, practiceReady, practiceBusy, practiceT, answerAddress]);
 
-  return <div className="question-paper-page">
+  return <div className="question-paper-page" onClickCapture={event => {
+    // Pointer use should not leave a paper control primed for the next shortcut.
+    // Keyboard activation (detail=0), editable fields and dialogs keep normal focus.
+    if (!event.detail || !(event.target instanceof Element) ||
+        !event.currentTarget.contains(event.target) || document.querySelector('[aria-modal="true"], dialog[open]')) return;
+    const control = event.target.closest<HTMLElement>('button, summary, a[href], [role="button"], [role="tab"], [role="menuitem"]');
+    if (!control || document.activeElement !== control || control.isContentEditable ||
+        control.closest('input, textarea, select, [role="textbox"], [role="dialog"], [inert]')) return;
+    const overlayLayer = control.closest(".pdf-overlay-layer");
+    requestAnimationFrame(() => {
+      const active = document.activeElement;
+      // PDF overlay updates replace nodes and restore focus by fragment identity.
+      // Treat that replacement as the clicked control, never another focus target.
+      const sameOverlay = active instanceof HTMLElement && overlayLayer && overlayLayer.contains(active) &&
+        !!control.dataset.boxId && active.dataset.boxId === control.dataset.boxId &&
+        active.className === control.className;
+      if (active instanceof HTMLElement && (active === control || sameOverlay) &&
+          !document.querySelector('[aria-modal="true"], dialog[open]') &&
+          !active.matches('[aria-expanded="true"]:not(.paper-controls-toggle)')) active.blur();
+    });
+  }}>
     <header className="page-bar">
       <div className="page-bar-heading">
         <h1>{session.name}</h1>

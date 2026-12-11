@@ -360,7 +360,15 @@ async function main(userData, launch, stop, loop) {
     await evaluate("document.querySelector('.answer-panel').dispatchEvent(new PointerEvent('pointerdown', {bubbles:true}))");
     await closeFeedback();
     check(`${language}: score toggles and outside pointer closes feedback`, true);
-    for (const key of ["Return", "space"]) {
+    // Without an active composer the ordinary accessible Space action still selects
+    // a question. Once selected, the default mic binding owns Space; use Enter
+    // for keyboard question navigation and opening grade/saved disclosures.
+    await evaluate("document.querySelector('.answer-close').click()");
+    await poll("!document.querySelector('.answer-panel')", "composer closed for native Space");
+    await evaluate(`document.querySelector(${JSON.stringify(selector)}).focus()`);
+    await pressKey("space");
+    await poll(`document.querySelector(${JSON.stringify(selector)})?.getAttribute('aria-pressed') === 'true'`, "Space selects without active mic");
+    for (const key of ["Return"]) {
       await select(paper, (index + 1) % paper.units.length);
       await page.send("Page.bringToFront");
       await evaluate(`document.querySelector(${JSON.stringify(selector)}).focus()`);
@@ -375,7 +383,7 @@ async function main(userData, launch, stop, loop) {
       await poll(`document.activeElement === document.querySelector(${JSON.stringify(feedbackButton(selector))})`, "Escape restores disclosure focus");
       check(`${language}: ${headless ? "CDP" : "native"} ${key} selects question and opens same saved feedback; Escape closes`, true);
     }
-    for (const key of ["Return", "space"]) {
+    for (const key of ["Return"]) {
       await saved(unit.text, { selector, key, keepOpen: true });
       await pressKey("Escape");
       await poll(`!document.querySelector('.pdf-saved-answer') && document.activeElement === document.querySelector(${JSON.stringify(savedControl(selector))})`, "Escape restores saved-answer disclosure focus");
@@ -388,7 +396,7 @@ async function main(userData, launch, stop, loop) {
     await poll(`!document.querySelector('.pdf-saved-answer') && !document.querySelector(${JSON.stringify(savedControl(selector))})`, "selection removes previous saved-answer disclosure");
     await select(paper, index);
     await saved(unit.text, { selector });
-    check(`${language}: saved-answer click, Return, Space, Escape, outside pointer and selection preserve exact committed text independently of grades`, true);
+    check(`${language}: saved-answer click, Return, Escape, outside pointer and selection preserve exact committed text independently of grades; Space selects without an active composer`, true);
     await noExtra(before, `${language}: review click and keyboard actions make zero additional calls`);
   };
   const paletteAcceptance = async () => {
