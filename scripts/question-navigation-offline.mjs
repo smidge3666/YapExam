@@ -8,6 +8,7 @@ import { connectTestPage, eventually, freePort, withTestElectron } from "./test-
 const address = { subjectId: "6".repeat(32), sessionId: "7".repeat(32), runId: "offline-question-nav", unitId: "1(a)" };
 const second = { ...address, unitId: "1(b)" };
 const third = { ...address, unitId: "2(a)" };
+const bottomOnly = { ...address, sessionId: "8".repeat(32), runId: "offline-bottom-nav" };
 const base = unitId => ({ unitId, isContinuation: false, questionText: null, box: null, questionMarks: null,
   schemeMaxMarks: null, figureRefs: [], requiresVisualGrading: false });
 const question = (unitId, top) => ({ ...base(unitId), box: [0.1, top, 0.6, 0.15], questionText: "Synthetic question", questionMarks: 1 });
@@ -17,18 +18,23 @@ const pageEvidence = (slot, units) => ({ pageKind: slot, sectionHeading: "Sectio
 await withTestElectron("yapexam-question-nav-", async (profile, launch) => {
   const pdf = Buffer.from(voiceFixturePdf().toString().replaceAll("480 200", "480 900"));
   await seedVoicePaper(profile, address, pdf, "Navigation paper", true, { fixturePages: {
-    "q:01": pageEvidence("question", [question(address.unitId, 0.1), question(second.unitId, 0.55)]),
+    "q:01": pageEvidence("question", [question(address.unitId, 0.01), question(second.unitId, 0.55)]),
     "q:02": pageEvidence("question", [question(third.unitId, 0.55)]),
     "s:01": pageEvidence("scheme", [scheme(address.unitId, 0.1), scheme(second.unitId, 0.3), scheme(third.unitId, 0.5)]),
   } });
+  await seedVoicePaper(profile, bottomOnly, pdf, "Bottom-only paper", true, { fixturePages: {
+    "q:01": pageEvidence("question", []),
+    "q:02": pageEvidence("question", [question(bottomOnly.unitId, 0.85)]),
+    "s:01": pageEvidence("scheme", [scheme(bottomOnly.unitId, 0.1)]),
+  } });
   await writeFile(join(profile, "subjects", address.subjectId, "subject.json"), JSON.stringify({
-    version: 1, id: address.subjectId, name: "Navigation subject", createdAt: new Date().toISOString(), sessionCount: 1,
+    version: 1, id: address.subjectId, name: "Navigation subject", createdAt: new Date().toISOString(), sessionCount: 2,
     settings: { schemaId: "spm-science-en", roleOverrides: {}, customModels: [] },
   }));
   const port = await freePort();
   const electron = launch(port, "ignore", await loopbackMainEntry(profile), ["--password-store=basic"]);
   const page = await connectTestPage(port, electron);
-  const { evaluate, openPaper, openSettingsTab, closeSettings, dispatchKey, focusComposer } = pageHelpers(page);
+  const { evaluate, openPaper, openSettingsTab, selectSettingsTab, closeSettings, dispatchKey, focusComposer } = pageHelpers(page);
   const poll = (expression, label) => eventually(() => evaluate(expression), label, 15000);
   const selected = id => `document.querySelector('.pdf-overlay-box[aria-pressed="true"]')?.dataset.unitId === ${JSON.stringify(id)}`;
   const waitUnit = async id => {
@@ -36,13 +42,23 @@ await withTestElectron("yapexam-question-nav-", async (profile, launch) => {
     await poll("!!document.querySelector('.answer-editor textarea') && !document.querySelector('.answer-editor textarea').readOnly && !document.querySelector('.answer-editor textarea').placeholder.startsWith('Loading')", "answer ready");
   };
   const press = async (key, text) => {
-    const code = "Key" + key.toUpperCase(), vk = key.toUpperCase().charCodeAt(0);
+    const code = key.startsWith("Arrow") ? key : "Key" + key.toUpperCase();
+    const vk = { ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39 }[key] ?? key.toUpperCase().charCodeAt(0);
     await dispatchKey("keyDown", key, code, vk, 0, text);
     await dispatchKey("keyUp", key, code, vk);
   };
+  const auditedPress = async (key, prevented) => {
+    await evaluate("window.__navKeyAudit = null");
+    await press(key);
+    await poll(`window.__navKeyAudit?.key === ${JSON.stringify(key)}`, "native key audit " + key);
+    assert.equal(await evaluate("window.__navKeyAudit.prevented"), prevented, key + " default prevention");
+  };
+  const focusPane = selector => evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); el.tabIndex = -1; el.focus({preventScroll:true}); if (document.activeElement !== el) throw Error("pane not focused"); })()`);
+  const bindQuestion = (index, key) => evaluate(`(() => { const el = document.querySelectorAll('[aria-label="Question shortcuts"] select')[${index}]; el.value = ${JSON.stringify(key)}; el.dispatchEvent(new Event('change',{bubbles:true})); })()`);
   const edit = text => evaluate(`{ const e=document.querySelector('.answer-editor textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(e,${JSON.stringify(text)}); e.dispatchEvent(new Event('input',{bubbles:true})); }`);
   try {
     await openPaper("Navigation paper");
+    await evaluate(`window.addEventListener("keydown", e => { if (e.isTrusted) setTimeout(() => { window.__navKeyAudit = {key:e.key, prevented:e.defaultPrevented}; }, 0); }, true)`);
     await poll("document.querySelector('.pdf-question-navigation button[aria-label=\"Next question\"]')?.disabled === false", "navigation available");
     await evaluate("document.activeElement.blur()");
     await press("s");
@@ -69,11 +85,20 @@ await withTestElectron("yapexam-question-nav-", async (profile, launch) => {
     await openSettingsTab();
     await evaluate(`(() => { const group = document.querySelector('[aria-label="Question shortcuts"]'); const [prev,next] = group.querySelectorAll('select'); if (!prev.querySelector('option[value=p]').disabled || !next.querySelector('option[value=w]').disabled) throw Error('collision not disabled'); next.value='n'; next.dispatchEvent(new Event('change',{bubbles:true})); })()`);
     await evaluate(`(() => { const button = [...document.querySelectorAll('.answer-preferences button')].find(b => b.textContent === 'Change shortcut'); button.focus(); button.click(); })()`);
+    await press("p");
+    await poll("document.querySelector('.answer-preferences [role=status]').textContent.includes('already in use')", "mic rejects pen shortcut");
     await press("w");
     await poll("document.querySelector('.answer-preferences [role=status]').textContent.includes('already in use')", "mic rejects question shortcut");
+    await press("n");
+    await poll("document.querySelector('.answer-preferences [role=status]').textContent.includes('already in use')", "mic rejects next shortcut");
     await dispatchKey("keyDown", "F2", "F2", 113);
     await dispatchKey("keyUp", "F2", "F2", 113);
     await poll("document.querySelector('.answer-preferences').textContent.includes('Current shortcut: F2')", "mic remapped");
+    await selectSettingsTab("General", ".drawing-preferences");
+    assert.equal(await evaluate(`[...document.querySelectorAll('.drawing-preferences select')].every(el => ['w','n'].every(key => el.querySelector('option[value='+key+']').disabled))`), true, "both drawing tools reject question bindings");
+    // Force a change even on a disabled option to exercise the preference handler, not just its UI.
+    await evaluate(`(() => { const selects = document.querySelectorAll('.drawing-preferences select'); for (const [i,key] of [[0,'w'],[1,'n']]) { selects[i].value=key; selects[i].dispatchEvent(new Event('change',{bubbles:true})); } })()`);
+    assert.deepEqual(await evaluate("JSON.parse(localStorage.getItem('yapexam-drawing-shortcuts'))"), { pen: "p", eraser: "e" });
     await closeSettings();
     await evaluate("document.activeElement.blur()");
     await press("s");
@@ -84,6 +109,69 @@ await withTestElectron("yapexam-question-nav-", async (profile, launch) => {
     assert.match(await evaluate("document.querySelector('.hold-to-talk').title"), /F2/);
     assert.equal((await invoke(evaluate, "answer:get", third)).answer, null, "autosave never submits");
     assert.equal(await evaluate("JSON.parse(localStorage.getItem('yapexam-question-shortcuts')).next"), "n");
-    console.log("PASS W/S, clickable navigation, typing safety, cross-page reveal, key remapping and per-question autosave");
+    console.log("PASS W/S, clickable navigation, typing safety, cross-page reveal, three-way shortcut conflicts and per-question autosave");
+
+    await openSettingsTab();
+    await bindQuestion(1, "ArrowDown");
+    await closeSettings();
+    await focusPane('.controls-pane[data-open="true"] .controls-scroll');
+    await auditedPress("w", true);
+    await waitUnit(second.unitId);
+    await auditedPress("ArrowDown", false);
+    assert.equal(await evaluate(selected(second.unitId)), true, "controls-pane arrow leaves question selection alone");
+    await evaluate("document.querySelector('.paper-scheme-toggle').click()");
+    await poll('!!document.querySelector(\'.scheme-pane[data-open="true"] .pdf-scroll\')', "scheme pane open");
+    await focusPane('.scheme-pane[data-open="true"] .pdf-scroll');
+    await auditedPress("ArrowDown", false);
+    assert.equal(await evaluate(selected(second.unitId)), true, "scheme-pane arrow leaves question selection alone");
+    await auditedPress("w", true);
+    await waitUnit(address.unitId);
+    await evaluate("document.querySelector('.paper-scheme-close').click()");
+    await openSettingsTab();
+    await bindQuestion(0, "ArrowUp");
+    await closeSettings();
+    await evaluate("document.activeElement.blur()");
+    await auditedPress("ArrowUp", true);
+    assert.equal(await evaluate(selected(address.unitId)), true, "first question boundary");
+    await auditedPress("ArrowDown", true);
+    await waitUnit(second.unitId);
+    await auditedPress("ArrowDown", true);
+    await waitUnit(third.unitId);
+    await auditedPress("ArrowDown", true);
+    assert.equal(await evaluate(selected(third.unitId)), true, "last question boundary");
+    console.log("PASS bound arrow boundaries, open-pane arrow yielding and letter navigation from either pane");
+
+    await evaluate("document.querySelector('.question-pane .write-mode').click(); document.activeElement.blur()");
+    await poll("!!document.querySelector('.pdf-writing-toolbar')", "writing toolbar mounted");
+    const aboveToolbar = `(() => { const b = document.querySelector('.pdf-overlay-box[aria-pressed="true"]'); const t = document.querySelector('.pdf-writing-toolbar'); return b && t && b.getBoundingClientRect().top >= t.getBoundingClientRect().bottom + 12; })()`;
+    await press("ArrowUp");
+    await waitUnit(second.unitId);
+    await poll(aboveToolbar, "mid-page Write Mode reveal clearance");
+    await press("ArrowUp");
+    await waitUnit(address.unitId);
+    await poll(aboveToolbar, "first-page top Write Mode reveal clearance");
+    await evaluate("document.querySelector('.question-pane .write-mode').click()");
+    await openPaper("Bottom-only paper");
+    await poll("document.querySelector('.pdf-question-navigation button[aria-label=\"Next question\"]')?.disabled === false", "bottom-only navigation available");
+    assert.equal(await evaluate("!!document.querySelector('.pdf-composer-island')"), false, "first selection has no existing composer");
+    await evaluate("document.activeElement.blur()");
+    await press("ArrowDown");
+    await waitUnit(bottomOnly.unitId);
+    const aboveComposer = `(() => { const b = document.querySelector('.pdf-overlay-box[aria-pressed="true"]'), c = document.querySelector('.pdf-composer-island'), s = document.querySelector('.question-pane .pdf-scroll'); const r = b?.getBoundingClientRect(), v = s?.getBoundingClientRect(); return r && c && v && r.top >= v.top - 2 && r.bottom <= c.getBoundingClientRect().top - 4; })()`;
+    try {
+      await poll(aboveComposer, "first selection near final page bottom revealed above composer");
+    } catch (error) {
+      console.error(await evaluate(`(() => { const s = document.querySelector('.question-pane .pdf-scroll'), stack = s.querySelector('.pdf-page-stack'), c = document.querySelector('.pdf-composer-island'), b = document.querySelector('.pdf-overlay-box[aria-pressed="true"]'); return {scrollTop:s.scrollTop, scrollHeight:s.scrollHeight,clientHeight:s.clientHeight, scrollRect:s.getBoundingClientRect().toJSON(), box:b.getBoundingClientRect().toJSON(), composer:c.getBoundingClientRect().toJSON(), clearance:getComputedStyle(stack).paddingBottom, pages:[...s.querySelectorAll('.pdf-page')].map(p=>({top:p.offsetTop,height:p.offsetHeight}))}; })()`));
+      throw error;
+    }
+    // Repeat with the viewer fully measured: the only missing layout is the
+    // new composer, so this specifically regresses the synchronous reveal bug.
+    await evaluate("document.querySelector('.answer-close').click()");
+    await poll("!document.querySelector('.pdf-composer-island') && !!document.querySelector('.pdf-overlay-box')", "composer closed, PDF still measured");
+    await evaluate("document.querySelector('.question-pane .pdf-scroll').scrollTop = 0; document.activeElement.blur()");
+    await press("ArrowDown");
+    await waitUnit(bottomOnly.unitId);
+    await poll(aboveComposer, "measured PDF first selection revealed after composer mounts");
+    console.log("PASS first-selection composer clearance and Write Mode toolbar clearance (including first-page top)");
   } finally { page.close(); }
 });

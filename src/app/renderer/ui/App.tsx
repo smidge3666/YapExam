@@ -1938,9 +1938,9 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
       onRemoveQuestion: canRemoveQuestion ? unitId => {
         if (analysis.units.some(unit => unit.runId === runId && unit.unitId === unitId)) setRemoveTarget({ runId, unitId });
       } : undefined,
-      onSelect: (unitId, afterSelect) => {
+      onSelect: (unitId, onAccepted) => {
         if (unitId === selectedUnit || !analysis.units.some(unit => unit.runId === runId && unit.unitId === unitId)) return;
-        const select = () => { setSelection({ runId, unitId }); afterSelect?.(); };
+        const select = () => { onAccepted?.(); setSelection({ runId, unitId }); };
         if (answerPanel.current) answerPanel.current.requestNavigate(select);
         else select();
       },

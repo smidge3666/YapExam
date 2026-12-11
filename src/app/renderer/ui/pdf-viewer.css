@@ -72,6 +72,7 @@
 .pdf-scroll{position:relative;flex:1;min-height:0;overflow:auto;overflow-anchor:none;background:var(--themed-background,#0f0f0f);scrollbar-gutter:stable both-edges}
 /* Center in the viewport when pages fit, and in the scrollable surface when they don't. */
 .pdf-page-stack{display:flex;flex-direction:column;align-items:center;width:max-content;min-width:100%;padding:0 16px 24px}
+.question-pane .pdf-page-stack{padding-top:var(--writing-clearance,0px)}
 .pdf-page{position:relative;flex:none;margin:0 0 16px;background:var(--panel);box-shadow:0 1px 3px #0008;overflow:hidden}
 .pdf-page-inner{position:absolute;inset:0}
 .pdf-loading-document{position:absolute;inset:0;display:grid;place-items:center;color:var(--muted);font-size:12px;pointer-events:none}

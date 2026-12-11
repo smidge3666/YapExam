@@ -18,7 +18,7 @@ import { AnswerPreferencesContext } from "./AnswerPreferences.js";
 import { drawingAction, drawingShortcutBlocked } from "./drawing-shortcuts.js";
 import { MIN_PEN_SIZE, MAX_PEN_SIZE } from "./pen-preferences.js";
 import { boxesByPage, overlayHiddenReason, reviewRegionRepairable, structureAllowsUnits } from "../pdf/overlay-evidence.js";
-import { adjacentQuestion, questionAction, questionKeyLabel, questionTargets, type QuestionTarget } from "./question-navigation.js";
+import { adjacentQuestion, consumeQuestionShortcut, questionKeyLabel, questionTargets, type QuestionTarget } from "./question-navigation.js";
 import { structuredGradingNeedsReview } from "./mark-display.js";
 
 /** Persisted scheme-panel width; user preference, not session data. */
@@ -77,6 +77,8 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
   const hostRef = useRef<HTMLDivElement>(null);
   const questionPaneRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLDivElement>(null);
+  const writingToolbarRef = useRef<HTMLDivElement>(null);
+  const pendingReveal = useRef<{ runId: string | null; sourceHash: string | undefined; unitId: string } | null>(null);
   const resizeCleanup = useRef<(() => void) | null>(null);
   useEffect(() => () => resizeCleanup.current?.(), []);
   const [schemeRetained, setSchemeRetained] = useState(false);
@@ -151,7 +153,7 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
     const observer = new ResizeObserver(update);
     observer.observe(island);
     return () => { observer.disconnect(); pane.style.removeProperty("--composer-clearance"); };
-  }, [hasComposer]);
+  }, [hasComposer, overlay?.selectedUnitId]);
 
   /** Drag the scheme panel's left edge; the width persists across sessions. */
   const startResize = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -171,29 +173,63 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
     hidden: overlayHiddenReason({ slot: "question", status: overlay.status, hasRun: !!overlay.runId }),
   })) : [], [overlay?.units, overlay?.runId, overlay?.structure, overlay?.status]);
   const navigationEnabled = hasQuestion && !!overlay?.onSelect && !practiceSelection && !questionRepair.active && !repairTarget;
+  const writingEnabled = !!handwriting?.enabled && hasQuestion && !practiceSelection && !questionRepair.active;
   const previous = navigationEnabled ? adjacentQuestion(targets, overlay?.selectedUnitId, "previous") : undefined;
   const next = navigationEnabled ? adjacentQuestion(targets, overlay?.selectedUnitId, "next") : undefined;
   const questionPosition = targets.findIndex(target => target.unitId === selected?.unitId) + 1;
   const selectTarget = (target: QuestionTarget) => {
-    overlay?.onSelect?.(target.unitId, () => questionRef.current?.scrollToPage(target.page, target.top));
+    overlay?.onSelect?.(target.unitId, () => {
+      pendingReveal.current = { runId: overlay.runId, sourceHash: session.questionPdf?.sha256, unitId: target.unitId };
+    });
   };
+  const writingTopOffset = () => {
+    const toolbar = writingToolbarRef.current;
+    const scroll = questionPaneRef.current?.querySelector(".pdf-scroll");
+    return toolbar && scroll ? 16 + Math.max(0, toolbar.getBoundingClientRect().bottom - scroll.getBoundingClientRect().top) : 16;
+  };
+  // At the very beginning of the paper there is no earlier page to scroll
+  // into view. Reserve room above it too, including when the toolbar wraps.
+  useLayoutEffect(() => {
+    const pane = questionPaneRef.current;
+    const toolbar = writingToolbarRef.current;
+    const scroll = pane?.querySelector(".pdf-scroll");
+    if (!writingEnabled || !pane || !toolbar || !scroll) return;
+    const update = () => pane.style.setProperty("--writing-clearance", `${Math.ceil(writingTopOffset())}px`);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(toolbar);
+    observer.observe(scroll);
+    return () => { observer.disconnect(); pane.style.removeProperty("--writing-clearance"); };
+  }, [writingEnabled, overlay?.selectedUnitId]);
+  // The accepted selection mounts or replaces the composer. Reveal only after its
+  // clearance has been applied above and the floating writing toolbar is laid out.
+  useLayoutEffect(() => {
+    const pending = pendingReveal.current;
+    if (!pending) return;
+    if (!navigationEnabled || pending.runId !== overlay?.runId || pending.sourceHash !== session.questionPdf?.sha256 ||
+        pending.unitId !== overlay?.selectedUnitId) {
+      pendingReveal.current = null;
+      return;
+    }
+    const target = targets.find(item => item.unitId === pending.unitId);
+    // Page geometry may still be loading; onPageCount re-renders this paper
+    // when measurement finishes. Keep the request only while its selection is current.
+    if (!target || questionRef.current?.scrollToPage(target.page, target.top, writingTopOffset())) pendingReveal.current = null;
+  });
   useEffect(() => {
     if (!navigationEnabled) return;
     const keydown = (event: KeyboardEvent) => {
       const host = hostRef.current;
       if (!event.isTrusted || !host || drawingShortcutBlocked(event, host)) return;
-      const action = questionAction(event, questionShortcuts);
+      const action = consumeQuestionShortcut(event, questionShortcuts);
       if (!action) return;
       const target = action === "previous" ? previous : next;
-      if (!target) return;
-      event.preventDefault();
-      if (!event.repeat) selectTarget(target);
+      if (target && !event.repeat) selectTarget(target);
     };
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
   }, [navigationEnabled, previous, next, questionShortcuts, overlay?.onSelect]);
   useLayoutEffect(() => { handwriting?.setPenPreferences(penPreferences); }, [handwriting, penPreferences]);
-  const writingEnabled = !!handwriting?.enabled && hasQuestion && !practiceSelection && !questionRepair.active;
   const sheetOpen = activePanel === "sheet" && writingEnabled && !!writingUnit;
   useLayoutEffect(() => {
     if (activePanel === "sheet" && !sheetOpen) onPanelChange(null);
@@ -243,7 +279,7 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
       {hasQuestion ? <PdfViewer key={`question:${session.questionPdf?.sha256}`} ref={questionRef} documentKey={`${subjectId}/${session.id}/question`} url={questionPdfUrl(address)} label={S.questionPaper} session={session} onError={onError} backgroundPaused={backgroundPaused || !!repairTarget} actions={actions} endActions={headerEnd} overlay={practiceSelection || questionRepair.active ? undefined : questionOverlay} handwriting={practiceSelection || questionRepair.active ? undefined : handwriting} schemeSelection={practiceSelection ?? questionRepair.selection} onPageCount={count => onPageCount?.("question", count)} targetPage={navigation?.slot === "question" ? navigation.page : undefined} navigationRevision={navigation?.revision} />
         : <div className="pdf-toolbar">{APP_STRINGS[currentAppLanguage()]["session.slot.empty"]}{actions}<span className="pdf-toolbar-spacer" />{headerEnd}</div>}
       {questionRepair.controls}
-      {hasQuestion && !practiceSelection && !questionRepair.active && handwriting?.enabled && <div className="pdf-writing-toolbar" role="toolbar" aria-label={ms ? "Alat tulisan tangan" : "Handwriting tools"}>
+      {hasQuestion && !practiceSelection && !questionRepair.active && handwriting?.enabled && <div className="pdf-writing-toolbar" ref={writingToolbarRef} role="toolbar" aria-label={ms ? "Alat tulisan tangan" : "Handwriting tools"}>
         <button type="button" className="secondary-button" title={`Pen (${drawingShortcuts.pen.toUpperCase()})`} aria-keyshortcuts={drawingShortcuts.pen.toUpperCase()} aria-pressed={handwriting.tool === "pen"} onClick={() => handwriting.setTool("pen")}>Pen</button>
         <button type="button" className="secondary-button" title={`${ms ? "Pemadam" : "Eraser"} (${drawingShortcuts.eraser.toUpperCase()})`} aria-keyshortcuts={drawingShortcuts.eraser.toUpperCase()} aria-pressed={handwriting.tool === "eraser"} disabled={!writingUnit} onClick={() => handwriting.setTool("eraser")}>{ms ? "Pemadam" : "Eraser"}</button>
         <button type="button" className="secondary-button" title={`${ms ? "Buat asal" : "Undo"} (Ctrl+Z)`} aria-keyshortcuts="Control+Z" disabled={!writingUnit || !handwriting.canUndo(writingUnit)} onClick={() => writingUnit && handwriting.undo(writingUnit)}>{ms ? "Buat asal" : "Undo"}</button>

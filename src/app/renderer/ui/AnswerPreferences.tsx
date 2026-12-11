@@ -103,7 +103,7 @@ export function QuestionPreferenceControls() {
         </option>)}
       </select>
     </label>)}
-    <p className="field-note">{ms ? "Pintasan soalan hanya aktif di luar medan teks." : "Question shortcuts work outside text fields. Drafts are saved automatically."}</p>
+    <p className="field-note">{ms ? "Pintasan soalan hanya aktif di luar medan teks. Draf disimpan secara automatik." : "Question shortcuts work outside text fields. Drafts are saved automatically."}</p>
   </div>;
 }
 

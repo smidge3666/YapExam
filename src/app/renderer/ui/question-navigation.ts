@@ -1,4 +1,5 @@
 import { readStored, STORAGE_KEYS, writeStored } from "../storage.js";
+import { currentAppLanguage } from "../i18n.js";
 import { shortcutFromKey, type HoldShortcut } from "../voice/shortcut.js";
 import { DRAWING_KEYS, voiceUsesDrawingKey, type DrawingShortcuts } from "./drawing-shortcuts.js";
 import type { OverlayBox } from "../pdf/overlay-evidence.js";
@@ -6,7 +7,10 @@ import type { OverlayBox } from "../pdf/overlay-evidence.js";
 export type QuestionShortcuts = { previous: string; next: string };
 export const DEFAULT_QUESTION_SHORTCUTS: QuestionShortcuts = { previous: "w", next: "s" };
 export const QUESTION_KEYS = [...DRAWING_KEYS, "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
-export const questionKeyLabel = (key: string) => key.startsWith("Arrow") ? key.slice(5) + " arrow" : key.toUpperCase();
+const MALAY_ARROWS: Record<string, string> = { ArrowUp: "Anak panah atas", ArrowDown: "Anak panah bawah", ArrowLeft: "Anak panah kiri", ArrowRight: "Anak panah kanan" };
+export const questionKeyLabel = (key: string) => key.startsWith("Arrow")
+  ? currentAppLanguage() === "ms" ? MALAY_ARROWS[key] ?? key : key.slice(5) + " arrow"
+  : key.toUpperCase();
 
 export function questionKeyAvailable(key: string, voice: HoldShortcut, drawing: DrawingShortcuts): boolean {
   return QUESTION_KEYS.includes(key) && !voiceUsesDrawingKey(voice, key.toLowerCase()) && !Object.values(drawing).includes(key);
@@ -34,6 +38,16 @@ export function questionAction(event: KeyboardEvent, bindings: QuestionShortcuts
   const key = shortcutFromKey(event);
   if (typeof key === "string" || key.ctrlKey || key.altKey || key.shiftKey || key.metaKey) return null;
   return key.key === bindings.previous ? "previous" : key.key === bindings.next ? "next" : null;
+}
+
+/** Consume a matched shortcut even at a list boundary, except arrows in an open side pane. */
+export function consumeQuestionShortcut(event: KeyboardEvent, bindings: QuestionShortcuts): keyof QuestionShortcuts | null {
+  const action = questionAction(event, bindings);
+  if (!action) return null;
+  if (event.key.startsWith("Arrow") && event.target instanceof Element &&
+      event.target.closest('.scheme-pane[data-open="true"], .controls-pane[data-open="true"]')) return null;
+  event.preventDefault();
+  return action;
 }
 
 export type QuestionTarget = { unitId: string; page: number; top: number };

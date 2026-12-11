@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_HOLD_SHORTCUT } from "../voice/shortcut.js";
 import { DEFAULT_DRAWING_SHORTCUTS } from "./drawing-shortcuts.js";
 import type { OverlayBox } from "../pdf/overlay-evidence.js";
-import { adjacentQuestion, DEFAULT_QUESTION_SHORTCUTS, questionAction, questionKeyAvailable, questionTargets, readQuestionShortcuts, resolveQuestionShortcuts, writeQuestionShortcuts } from "./question-navigation.js";
+import { adjacentQuestion, consumeQuestionShortcut, DEFAULT_QUESTION_SHORTCUTS, questionAction, questionKeyAvailable, questionKeyLabel, questionTargets, readQuestionShortcuts, resolveQuestionShortcuts, writeQuestionShortcuts } from "./question-navigation.js";
 
 const key = (name: string, extra: Partial<KeyboardEvent> = {}) => ({
   key: name, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false,
@@ -58,5 +58,45 @@ describe("question navigation", () => {
     expect(readQuestionShortcuts(voice, drawing)).toEqual({ previous: "ArrowUp", next: "4" });
     values.set("yapexam-question-shortcuts", "broken");
     expect(readQuestionShortcuts(DEFAULT_HOLD_SHORTCUT, DEFAULT_DRAWING_SHORTCUTS)).toEqual(DEFAULT_QUESTION_SHORTCUTS);
+  });
+  it("rejects both mic and drawing bindings for question shortcuts", () => {
+    const voice = { ...DEFAULT_HOLD_SHORTCUT, key: "n" };
+    for (const reserved of ["p", "e", "n"]) expect(questionKeyAvailable(reserved, voice, DEFAULT_DRAWING_SHORTCUTS)).toBe(false);
+    expect(questionKeyAvailable("w", voice, DEFAULT_DRAWING_SHORTCUTS)).toBe(true);
+  });
+  it("localizes every arrow label using the persisted app language", () => {
+    let language = "ms";
+    vi.stubGlobal("localStorage", { getItem: () => language });
+    expect(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].map(questionKeyLabel)).toEqual([
+      "Anak panah atas", "Anak panah bawah", "Anak panah kiri", "Anak panah kanan",
+    ]);
+    expect(questionKeyLabel("w")).toBe("W");
+    language = "en";
+    expect(questionKeyLabel("ArrowDown")).toBe("Down arrow");
+  });
+  it("consumes bound arrows even with no adjacent question, but yields to either open side pane", () => {
+    class FakeElement {
+      constructor(readonly pane?: "scheme" | "controls", readonly open = false) {}
+      closest(selector: string) {
+        return this.open && this.pane && selector.includes(`.${this.pane}-pane[data-open="true"]`) ? this : null;
+      }
+    }
+    vi.stubGlobal("Element", FakeElement);
+    const target = (node: FakeElement) => node as unknown as EventTarget;
+    const arrows = { previous: "ArrowUp", next: "ArrowDown" };
+    const preventDefault = vi.fn();
+    expect(consumeQuestionShortcut(key("ArrowUp", { preventDefault, target: target(new FakeElement()) }), arrows)).toBe("previous");
+    expect(adjacentQuestion([], null, "previous")).toBeUndefined();
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+    for (const pane of ["scheme", "controls"] as const) {
+      const inPane = target(new FakeElement(pane, true));
+      preventDefault.mockClear();
+      expect(consumeQuestionShortcut(key("ArrowDown", { preventDefault, target: inPane }), arrows)).toBeNull();
+      expect(preventDefault).not.toHaveBeenCalled();
+      expect(consumeQuestionShortcut(key("s", { preventDefault, target: inPane }), DEFAULT_QUESTION_SHORTCUTS)).toBe("next");
+      expect(preventDefault).toHaveBeenCalledTimes(1);
+      expect(consumeQuestionShortcut(key("ArrowDown", { preventDefault, target: target(new FakeElement(pane)) }), arrows)).toBe("next");
+      expect(preventDefault).toHaveBeenCalledTimes(2);
+    }
   });
 });
