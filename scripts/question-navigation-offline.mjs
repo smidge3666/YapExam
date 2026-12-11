@@ -90,7 +90,7 @@ await withTestElectron("yapexam-question-nav-", async (profile, launch) => {
   };
   try {
     await openPaper("Navigation paper");
-    await evaluate(`window.__spaceAudit = []; for (const type of ["keydown", "keyup"]) window.addEventListener(type, e => { if (e.isTrusted) setTimeout(() => { if (type === "keydown") window.__navKeyAudit = {key:e.key, prevented:e.defaultPrevented}; if(e.code === "Space") window.__spaceAudit.push([type,e.defaultPrevented,e.repeat]); }, 0); }, true)`);
+    await evaluate(`window.__spaceAudit = []; for (const type of ["keydown", "keyup"]) window.addEventListener(type, e => { if (!e.isTrusted) return; const spaceAudit = window.__spaceAudit; setTimeout(() => { if (type === "keydown") window.__navKeyAudit = {key:e.key, prevented:e.defaultPrevented}; if(e.code === "Space") spaceAudit.push([type,e.defaultPrevented,e.repeat]); }, 0); }, true)`);
     await poll("document.querySelector('.pdf-question-navigation button[aria-label=\"Next question\"]')?.disabled === false", "navigation available");
     await evaluate("document.activeElement.blur()");
     await press("s");
