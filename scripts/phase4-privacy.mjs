@@ -29,9 +29,10 @@ function auditPayload(direction, channel, payload, marks) {
       channel === "provider:save" ? permitted("providerKey", "apiKey", "in") :
       channel === "voice:chunk" ? permitted("audio", "pcm", "in") : false;
     for (const key of hits(value, marks, secretNames)) if (key !== allowedSecret) found.push(key);
-    const allowedText = direction === "in" && ((["answer:review", "answer:normalize"].includes(channel) && path === "text") ||
+    const allowedText = direction === "in" && ((["answer:review", "answer:normalize", "answer:draftSave"].includes(channel) && path === "text") ||
       (channel === "answer:send" && path === "finalText")) || direction !== "in" && (
       channel === "answer:get" && /^(value\.answer\.(finalText|rawTranscript|normalizedText|segments\.\d+\.text))$/.test(path) ||
+      (["answer:draftGet", "answer:draftSave"].includes(channel) && path === "value.text") ||
       channel === "answer:normalize" && path === "value.normalizedText" || channel === "voice:transcript" && path === "text");
     if (!allowedText) found.push(...hits(value, marks, answerNames));
   };
@@ -135,7 +136,7 @@ export async function privacyDiskChecks(ctx) {
     const dir = ctx.dir(ids);
     const db = new DatabaseSync(join(dir, "analysis-v5.sqlite"), { readOnly: true });
     try {
-      const owners = new Set(db.prepare("SELECT id FROM documents WHERE kind=?").all("spm.voice.answer").map(row => row.id));
+      const owners = new Set(db.prepare("SELECT id FROM documents WHERE kind IN (?, ?)").all("spm.voice.answer", "spm.voice.answer-draft").map(row => row.id));
       if (owners.size === 0) throw new Error("Privacy check found no saved answer documents");
       for (const { name } of db.prepare("SELECT name FROM sqlite_schema WHERE type='table'").all()) {
         tableCount++;

@@ -385,6 +385,9 @@ export interface IpcContract {
   "voice:transcript": { request: V.VoiceTranscript; response: void };
   "voice:state": { request: V.VoiceState; response: void };
   "answer:get": { request: V.AnswerAddress; response: { answer: V.StoredAnswer | null } };
+  "answer:draftGet": { request: V.AnswerAddress; response: V.AnswerDraft };
+  "answer:draftSave": { request: V.AnswerDraftSave; response: V.AnswerDraft };
+  "answer:listDrafts": { request: V.AnswerRun; response: V.AnswerDraftSummary[] };
   "answer:listAnswered": { request: V.AnswerRun; response: { unitId: string; revision: number }[] };
   "answer:review": { request: V.ReviewAnswer; response: V.ReviewedAnswer };
   "answer:normalize": { request: V.NormalizeAnswer; response: V.NormalizedAnswer };
@@ -492,7 +495,7 @@ export const INVOKABLE_CHANNELS = [
   "schema:delete",
   "agent:list", "agent:read", "agent:write", "agent:restore",
   "voice:start", "voice:chunk", "voice:stop",
-  "answer:get", "answer:listAnswered", "answer:review", "answer:normalize", "answer:send",
+  "answer:get", "answer:draftGet", "answer:draftSave", "answer:listDrafts", "answer:listAnswered", "answer:review", "answer:normalize", "answer:send",
   "handwriting:save",
   "agentLog:read", "agentLog:export",
   "grading:state", "grading:start", "grading:startUnit", "grading:retry", "grading:clear", "grading:stop",

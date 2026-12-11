@@ -206,9 +206,10 @@ async function exercise(userData, launch, stop, check) {
     check("bare Space types in the focused composer without starting capture", speech.takes === typedTakes &&
       await evaluate(`window.__fakeAudioTracks.length > 0 && window.__fakeAudioTracks.every(track=>track.readyState==='ended') && !document.querySelector('.answer-preview')`));
     await evaluate(`document.querySelector('.answer-close').click()`);
-    await poll(`Boolean(document.querySelector(".discard-cancel"))`, "in-panel close confirmation");
-    await evaluate(`document.querySelector(".discard-cancel").click()`);
-    check("declining discard preserves unsent typed wording and does not mark it Answered", blankBadge &&
+    await poll(`!document.querySelector('.answer-panel')`, "composer closes without discarding the draft");
+    await openAnswer();
+    await poll(`document.querySelector('.answer-editor textarea')?.value === 'typed without a microphone'`, "draft restored after returning");
+    check("closing and reopening composer preserves unsent typed wording and does not mark it Answered", blankBadge &&
       await evaluate(`document.querySelector('.answer-editor textarea')?.value === 'typed without a microphone' && !document.querySelector('.pdf-overlay-saved-control:not([hidden])')`));
     const noNormalize = await evaluate(`document.querySelector('.answer-normalize[aria-label="Normalize"]').disabled`);
     await evaluate(`document.querySelector('.answer-send[aria-label="Send"]').click()`);

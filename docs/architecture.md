@@ -59,7 +59,7 @@ Source: [PDF controller](../src/app/renderer/pdf/controller.ts), [preload window
 
 A session opens its durable analysis store on demand. The run manifest is authoritative for analysis and pairing; session.json carries a summary. Passive reads never start work. An interrupted run is presented as resumable without silently rewriting the recorded status. Continue is explicit. Leaving active analysis requires confirmation to stop and leave, with cancellation/drain and closing feedback; a different session cannot inherit the old session's work or replies.
 
-Answers, manual corrections, grades and clear generations are separate persisted records. Grade inputs are bound to current source, schema, answer and evidence identities. A stale result can be retained for audit but must never overwrite the current state. See [analysis](analysis.md) and [grading](grading.md).
+Answers, unsent drafts, manual corrections, grades and clear generations are separate persisted records. The draft document family uses the same run/unit key as the submitted answer family; bounded typed IPC validates draft revisions, source/structure identity and vector ownership in main. The renderer owns an in-memory per-run cache, preloads unit draft summaries and serializes writes per address. Historical run drafts are not automatically migrated; structure changes retain recoverable wording but do not restore obsolete ink geometry. Draft saves do not mutate grade inputs. Grade inputs are bound to current source, schema, answer and evidence identities. A stale result can be retained for audit but must never overwrite the current state. See [analysis](analysis.md) and [grading](grading.md).
 
 ## Practice storage
 

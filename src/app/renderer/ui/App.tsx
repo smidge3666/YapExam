@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from "react";
 import { flushSync } from "react-dom";
 import { QuestionPaper } from "./QuestionPaper.js";
 import { useHandwriting } from "./handwriting.js";
-import { HANDWRITING_STRINGS } from "../i18n.js";
+import { AnswerDrafts } from "./answer-drafts.js";
 import { PdfDisplayFilter } from "./PdfDisplayFilter.js";
 import { AnalysisPageMap, PageMapColorSettings } from "./AnalysisPageMap.js";
 import { PageMapThemeContext } from "./page-map-palette.js";
@@ -51,6 +51,7 @@ import { stopSessionCapture } from "../voice/capture.js";
 import { AnswerPreferenceControls, AnswerPreferencesContext, useAnswerPreferences } from "./AnswerPreferences.js";
 import { OverlayAppearance, useOverlayAppearance } from "./OverlayAppearance.js";
 import type { AnswerAddress, VoiceCode } from "@shared/voice.js";
+import type { GradableUnit } from "@shared/gradable-unit.js";
 import type { PracticeCard, PracticeRegion, PracticeSnapshot, PracticeDeleteChoice } from "@shared/practice.js";
 import { Practice, PracticeContextPreview, PracticeUpdatePreview } from "./Practice.js";
 import { PRACTICE_STRINGS } from "../i18n.js";
@@ -58,6 +59,7 @@ import { PRACTICE_STRINGS } from "../i18n.js";
 type View = "welcome" | "explorer" | "practice";
 type SettingsTab = "general" | "appearance" | "providers" | "models" | "schemas" | "agents" | "debug";
 type SchemaDeparture = { current: ((after: () => void) => void) | null };
+const draftUnitRevision = (unit: GradableUnit) => JSON.stringify([unit.structureRevision, unit.questionRepairRevision, unit.manualQuestion?.revision]);
 
 const VIEWER_MARGIN_KEY = STORAGE_KEYS.viewerMargin;
 
@@ -353,7 +355,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
           <p className="hint" id="analysis-departure-message">{APP_STRINGS[currentAppLanguage()][departurePrompt.deleting ? (departurePrompt.active ? "session.close.deleteBody" : "session.delete.body") : "session.close.warningBody"]}</p>
           <div className="modal-actions">
             <button type="button" className="secondary-button" autoFocus onClick={() => setDeparturePrompt(null)}>{APP_STRINGS[currentAppLanguage()][departurePrompt.deleting ? "session.pages.cancel" : "session.close.stay"]}</button>
-            <button type="button" className={departurePrompt.deleting ? "danger-link" : "primary-button"} onClick={() => { const next = departurePrompt; setDeparturePrompt(null); const proceed = () => void leaveSessionNow(next.after, next.deleting); if (next.deleting && paperDeparture.current) paperDeparture.current(proceed); else proceed(); }}>{APP_STRINGS[currentAppLanguage()][departurePrompt.deleting ? (departurePrompt.active ? "session.close.stopDelete" : "session.delete.confirm") : "session.close.stopLeave"]}</button>
+            <button type="button" className={departurePrompt.deleting ? "danger-link" : "primary-button"} onClick={() => { const next = departurePrompt; setDeparturePrompt(null); void leaveSessionNow(next.after, next.deleting); }}>{APP_STRINGS[currentAppLanguage()][departurePrompt.deleting ? (departurePrompt.active ? "session.close.stopDelete" : "session.delete.confirm") : "session.close.stopLeave"]}</button>
           </div>
         </div>
       </div>}
@@ -1562,12 +1564,24 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
   const pushedStage = analysis.progress?.structureState;
   const pendingStage = pushedStage === "structuring" || pushedStage === "extracting" ? pushedStage : analysis.structureAction;
   const handwriting = useHandwriting(JSON.stringify([session.subjectId, session.id, session.questionPdf?.sha256, runId]));
-  const [inkDeparture, setInkDeparture] = useState<{ after: () => void } | null>(null);
+  const drafts = useMemo(() => new AnswerDrafts(window.harness), [session.subjectId, session.id, session.questionPdf?.sha256, runId]);
+  useSyncExternalStore(drafts.subscribe, drafts.getSnapshot, drafts.getSnapshot);
+  useLayoutEffect(() => handwriting.subscribeDraft(unitId => {
+    if (runId) drafts.setInk({ subjectId: session.subjectId, sessionId: session.id, runId, unitId }, handwriting.draftStrokes(unitId));
+  }), [drafts, handwriting, session.subjectId, session.id, runId]);
+  useEffect(() => {
+    if (!runId || !session.questionPdf || structureBlocked) return;
+    let active = true;
+    void drafts.preload({ subjectId: session.subjectId, sessionId: session.id, runId }, () => active);
+    return () => { active = false; };
+  }, [drafts, session.subjectId, session.id, session.questionPdf?.sha256, runId, structureBlocked]);
+  const flushingDeparture = useRef(false);
   const guardInk = (after: () => void) => {
-    if (answerPanel.current?.savingInk() || inkDeparture) return;
+    if (answerPanel.current?.savingInk() || flushingDeparture.current) return;
     answerPanel.current?.cancelReading();
-    if (handwriting.hasAnyInk()) setInkDeparture({ after });
-    else after();
+    handwriting.finishGesture();
+    flushingDeparture.current = true;
+    void drafts.flushAll().then(ok => { if (ok) after(); }).finally(() => { flushingDeparture.current = false; });
   };
   useLayoutEffect(() => {
     paperDeparture.current = guardInk;
@@ -1697,7 +1711,8 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
     try {
       const result = await window.harness["analysis:removeUnit"]({ subjectId: session.subjectId, sessionId: session.id, ...target });
       if (!result.ok) { setActionError(result.error.message); return; }
-      handwriting.clear(target.unitId, handwriting.revision(target.unitId));
+      drafts.forget({ subjectId: session.subjectId, sessionId: session.id, ...target });
+      handwriting.restoreDraft(target.unitId, [], handwriting.revision(target.unitId));
       setSelection(previous => previous?.runId === target.runId && previous.unitId === target.unitId ? null : previous);
       grading.refresh();
       await analysis.refreshUnits();
@@ -1735,7 +1750,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
   const selectSideTab = (tab: "analysis" | "grading") => setSideChoice({ key: sideKey, tab });
   const closeAnswer = () => {
     const close = () => setSelection(null);
-    if (answerPanel.current) answerPanel.current.requestDiscard(close);
+    if (answerPanel.current) answerPanel.current.requestNavigate(close);
     else close();
   };
 
@@ -1780,7 +1795,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
       onSelect: (unitId) => {
         if (unitId === selectedUnit || !analysis.units.some(unit => unit.runId === runId && unit.unitId === unitId)) return;
         const select = () => setSelection({ runId, unitId });
-        if (answerPanel.current) answerPanel.current.requestDiscard(select);
+        if (answerPanel.current) answerPanel.current.requestNavigate(select);
         else select();
       },
       onDrawSelect: unitId => {
@@ -1789,7 +1804,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
         let switched = false;
         flushSync(() => {
           const select = () => { switched = true; setSelection({ runId, unitId }); };
-          if (answerPanel.current) answerPanel.current.requestDiscard(select);
+          if (answerPanel.current) answerPanel.current.requestNavigate(select);
           else select();
         });
         return switched;
@@ -1813,6 +1828,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
     {/* The reason a hidden overlay is hidden, stated once, above the paper. */}
     {hidden === "stale" ? <div className="banner" role="status">{t["overlay.hiddenStale"]}</div> : null}
     {actionError ? <div className="banner error" role="alert">{actionError}</div> : null}
+    {drafts.hasSaveError && <div className="banner error" role="alert">{currentAppLanguage() === "ms" ? "Draf jawapan belum disimpan. Cuba lagi sebelum meninggalkan sesi." : "Answer drafts could not be saved. Your edits are still here; retry before leaving the session."} <button type="button" className="secondary-button" onClick={() => void drafts.flushAll()}>{currentAppLanguage() === "ms" ? "Cuba lagi" : "Retry"}</button></div>}
     {practiceError && <div className="banner error" role="alert">{practiceError} {practiceReady && answerAddress && !practiceBusy && !contextReview && <button type="button" className="secondary-button" onClick={() => setContextReview({ address: answerAddress, regions: [] })}>{practiceT.context}</button>}</div>}
     {contextReview && <div className="practice-context">
       <strong>{practiceT.context}</strong><p>{practiceT.contextBody}</p>
@@ -1848,14 +1864,21 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
           onPageCount={recordPageCount}
           navigation={pageNavigation}
           onRepairChanged={async () => {
-            const previousIds = new Set(analysis.units.map(unit => unit.unitId));
+            const previousUnits = new Map(analysis.units.map(unit => [unit.unitId, draftUnitRevision(unit)]));
             grading.refresh();
             await analysis.refresh();
             const next = await analysis.refreshUnits();
-            const added = next?.filter(unit => unit.runId === runId && unit.manualQuestion && !previousIds.has(unit.unitId));
+            if (runId && next) {
+              for (const unit of next) if (previousUnits.has(unit.unitId) && previousUnits.get(unit.unitId) !== draftUnitRevision(unit)) {
+                drafts.forget({ subjectId: session.subjectId, sessionId: session.id, runId, unitId: unit.unitId });
+                handwriting.restoreDraft(unit.unitId, [], handwriting.revision(unit.unitId));
+              }
+              void drafts.preload({ subjectId: session.subjectId, sessionId: session.id, runId });
+            }
+            const added = next?.filter(unit => unit.runId === runId && unit.manualQuestion && !previousUnits.has(unit.unitId));
             if (runId && added?.length === 1 && analysis.isActive()) setSelection({ runId, unitId: added[0]!.unitId });
           }}
-          repairBlocked={!runId || leaving || !!removingSlot || visionActive || status === "stale" || (!gradingAddress && structure?.state !== "interrupted") || (!structure && status === "stopped") || grading.running || answerBusy || practiceBusy}
+          repairBlocked={!runId || leaving || !!removingSlot || visionActive || status === "stale" || (!gradingAddress && structure?.state !== "interrupted") || (!structure && status === "stopped") || grading.running || answerBusy || practiceBusy || drafts.hasPending}
           controls={<aside id="paper-controls" className="session-side-panel paper-overlay controls-pane" data-open={!sidePanelHidden} inert={sidePanelHidden} aria-hidden={sidePanelHidden}>
             <div className="session-side-tabs" role="tablist" aria-label={t["session.tabs.label"]}>
               {(["analysis", "grading"] as const).map(tab => <button key={tab} type="button" role="tab" id={`session-tab-${tab}`}
@@ -1904,19 +1927,14 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
             <AnalysisPageMap session={session} analysis={analysis} pageCounts={pageCounts} onNavigate={navigatePage} />
             {!leaving && analysis.state !== null && <AgentLogPanel subjectId={session.subjectId} sessionId={session.id} language={currentAppLanguage()} />}
             </aside>}
-          composer={answerAddress && selected ? selected.structureReview ? <ReadOnlyAnswerPanel key={JSON.stringify(answerAddress)} address={answerAddress} unit={selected} close={closeAnswer} onSavedChange={onSavedChange} /> : <AnswerPanel ref={answerPanel} key={JSON.stringify(answerAddress)}
+          composer={answerAddress && selected ? selected.structureReview ? <ReadOnlyAnswerPanel key={JSON.stringify(answerAddress)} address={answerAddress} unit={selected} close={closeAnswer} onSavedChange={onSavedChange} /> : <AnswerPanel ref={answerPanel} key={JSON.stringify([answerAddress, draftUnitRevision(selected)])}
             address={answerAddress} unit={selected} hasFormatter={hasFormatter} visionBlocksNormalize={visionBlocksNormalize}
-            policyKey={JSON.stringify([subject.settings.schemaId, activeSchema?.digest ?? null])} policyLanguage={activeSchema?.language ?? null} close={closeAnswer} grading={grading} handwriting={handwriting} onBusyChange={setAnswerBusy} onSavedChange={onSavedChange}
+            policyKey={JSON.stringify([subject.settings.schemaId, activeSchema?.digest ?? null])} policyLanguage={activeSchema?.language ?? null} close={closeAnswer} grading={grading} handwriting={handwriting} drafts={drafts} onBusyChange={setAnswerBusy} onSavedChange={onSavedChange}
             initialAnswerRevision={answerIndex?.runId === runId ? answerIndex.revisions.get(answerAddress.unitId) ?? 0 : undefined} />
             : null}
         />
       </div>
     </div>
-    {inkDeparture && <div className="modal-backdrop"><div className="modal small-modal" role="alertdialog" aria-modal="true" aria-label={HANDWRITING_STRINGS[currentAppLanguage()].discard} onKeyDown={event => { if (event.key === "Escape") setInkDeparture(null); }}>
-      <p>{HANDWRITING_STRINGS[currentAppLanguage()].discard}</p><div className="modal-actions">
-        <button type="button" className="secondary-button" autoFocus onClick={() => setInkDeparture(null)}>{HANDWRITING_STRINGS[currentAppLanguage()].cancel}</button>
-        <button type="button" className="danger-link" onClick={() => { const after = inkDeparture.after; setInkDeparture(null); handwriting.clearAll(); after(); }}>{HANDWRITING_STRINGS[currentAppLanguage()].discardConfirm}</button>
-      </div></div></div>}
     {practiceMenu && <div className="modal-backdrop"><div className="modal small-modal" role="dialog" aria-modal="true" aria-label={practiceT.saved} onKeyDown={event => { if (event.key === "Escape") setPracticeMenu(null); }}>
       <div className="modal-header"><h2>{practiceT.saved}</h2></div>
       <button type="button" className="secondary-button" onClick={() => {
@@ -1953,8 +1971,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
             const target = removeTarget;
             setRemoveTarget(null);
             const apply = () => { void removeQuestion(target); };
-            if (target.unitId === selectedUnit && answerPanel.current) answerPanel.current.requestDiscard(apply);
-            else apply();
+            guardInk(apply);
           }}>{currentAppLanguage() === "ms" ? "Buang soalan" : "Remove question"}</button>
         </div>
       </div>
