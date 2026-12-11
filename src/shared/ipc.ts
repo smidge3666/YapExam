@@ -54,6 +54,9 @@ export interface IpcContract {
   "window:minimize": { request: void; response: void };
   "window:toggleFullScreen": { request: void; response: { fullScreen: boolean } };
   "window:close": { request: void; response: void };
+  "window:draftFlushResult": { request: { requestId: string; saved: boolean }; response: void };
+  "window:prepareClose": { request: { requestId: string }; response: void };
+  "window:closeCancelled": { request: void; response: void };
 
   // --- providers (spec §20) ---------------------------------------------
   "deepgram:status": {request:void; response:import("./types.js").DeepgramStatus};
@@ -505,11 +508,13 @@ export const INVOKABLE_CHANNELS = [
   "window:minimize",
   "window:toggleFullScreen",
   "window:close",
+  "window:draftFlushResult",
 ] as const satisfies readonly IpcChannel[];
 
 /** Channels main pushes to the renderer. */
 export const PUSH_CHANNELS = [
   "notify:push",
+  "window:prepareClose", "window:closeCancelled",
   "voice:transcript", "voice:state",
   "practice:voiceTranscript", "practice:voiceState",
   "analysis:requestPage",
@@ -527,6 +532,8 @@ export type HarnessApi = {
   [C in InvokableChannel]: (request: IpcRequest<C>) => Promise<Result<IpcResponse<C>>>;
 } & {
   /** Subscribe to main-pushed notifications. Returns an unsubscribe function. */
+  onDraftFlush(listener: (request: IpcRequest<"window:prepareClose">) => void): () => void;
+  onCloseCancelled(listener: () => void): () => void;
   onNotification(listener: (notification: AppNotification) => void): () => void;
   /**
    * Subscribe to page rasterisation requests (contract §9.1).

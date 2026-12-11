@@ -57,6 +57,7 @@ import { PRACTICE_STRINGS } from "../i18n.js";
 
 type View = "welcome" | "explorer" | "practice";
 type SettingsTab = "general" | "appearance" | "providers" | "models" | "schemas" | "agents" | "debug";
+type PaperFlush = { current: (() => Promise<boolean>) | null };
 type SchemaDeparture = { current: ((after: () => void) => void) | null };
 const draftUnitRevision = (unit: GradableUnit) => JSON.stringify([unit.structureRevision, unit.questionRepairRevision, unit.manualQuestion?.revision]);
 
@@ -183,6 +184,21 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
   const schemaDeparture = useRef<SchemaDeparture["current"]>(null);
   const practiceDeparture = useRef<((after: () => void) => void) | null>(null);
   const paperDeparture = useRef<((after: () => void) => void) | null>(null);
+  const paperFlush = useRef<PaperFlush["current"]>(null);
+  const [nativeClosing, setNativeClosing] = useState(false);
+  useLayoutEffect(() => {
+    const offFlush = window.harness.onDraftFlush(({ requestId }) => {
+      // Prevent another edit between a successful flush and main tearing down the session.
+      flushSync(() => setNativeClosing(true));
+      void (async () => {
+        let saved = false;
+        try { saved = await (paperFlush.current?.() ?? Promise.resolve(true)); } catch { /* main presents failure */ }
+        await window.harness["window:draftFlushResult"]({ requestId, saved }).catch(() => {});
+      })();
+    });
+    const offCancel = window.harness.onCloseCancelled(() => setNativeClosing(false));
+    return () => { offFlush(); offCancel(); };
+  }, []);
   const guardSchema = (after: () => void) => {
     if (settingsOpen && (settingsTab === "schemas" || settingsTab === "agents") && schemaDeparture.current) schemaDeparture.current(after);
     else after();
@@ -308,7 +324,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
   };
 
   return <AnswerPreferencesContext.Provider value={answerPreferences}><AnswerActionsContext.Provider value={setVoiceActions}>
-    <div className={`app-frame ${sidebarCollapsed ? "rail-collapsed" : ""} ${paperOpen ? "paper-view" : ""}`}>
+    <div className={`app-frame ${sidebarCollapsed ? "rail-collapsed" : ""} ${paperOpen ? "paper-view" : ""}`} inert={nativeClosing}>
       <div className="app-shell" inert={settingsOpen || checkingClose || departurePrompt !== null || leaving}>
         <aside className="sidebar-clip" id="app-sidebar" inert={sidebarCollapsed} aria-hidden={sidebarCollapsed}>
           <div className="sidebar">
@@ -335,11 +351,11 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
         </aside>
 
         <div className="main-column">
-          <WindowChrome collapsed={sidebarCollapsed} onToggleSidebar={toggleSidebar} onClose={() => guardSchema(() => { const close = () => { void window.harness["window:close"](undefined); }; if (view === "practice" && practiceDeparture.current) practiceDeparture.current(close); else if (selectedSession && paperDeparture.current) paperDeparture.current(close); else close(); })} />
+          <WindowChrome collapsed={sidebarCollapsed} onToggleSidebar={toggleSidebar} onClose={() => guardSchema(() => { const close = () => { void window.harness["window:close"](undefined); }; if (view === "practice" && practiceDeparture.current) practiceDeparture.current(close); else close(); })} />
           <main className="main-content">
             {view === "welcome" && <RecentSessions rows={sessions} subjects={subjects} query={query} onOpenSubject={openSubject} onOpenSession={openSession} onBrowse={openSubjects} />}
             {view === "practice" && <Practice subjects={subjects} openSource={openPracticeSource} departure={practiceDeparture} />}
-            {view === "explorer" && <ExplorerContent providers={providers} subjects={subjects} selectedSubject={selectedSubject} setSelectedSubject={id => { setSelectedSubject(id); setConfigurationSubject(null); }} configurationSubject={configurationSubject} setConfigurationSubject={setConfigurationSubject} selectedSession={selectedSession} setSelectedSession={setSelectedSession} onSubjects={refresh} reportPdfError={reportPdfError} roleRouting={roleRouting} leaving={leaving} readerRevision={readerRevision} onOpenSession={openSession} onConfigureModel={() => openSettingsTab("models")} refreshStatus={refreshStatus} onClose={() => void leaveSession(() => setSelectedSession(null))} onDelete={() => void leaveSession(() => { setSelectedSession(null); void refresh(); }, true)} paperDeparture={paperDeparture} />}
+            {view === "explorer" && <ExplorerContent providers={providers} subjects={subjects} selectedSubject={selectedSubject} setSelectedSubject={id => { setSelectedSubject(id); setConfigurationSubject(null); }} configurationSubject={configurationSubject} setConfigurationSubject={setConfigurationSubject} selectedSession={selectedSession} setSelectedSession={setSelectedSession} onSubjects={refresh} reportPdfError={reportPdfError} roleRouting={roleRouting} leaving={leaving} readerRevision={readerRevision} onOpenSession={openSession} onConfigureModel={() => openSettingsTab("models")} refreshStatus={refreshStatus} onClose={() => void leaveSession(() => setSelectedSession(null))} onDelete={() => void leaveSession(() => { setSelectedSession(null); void refresh(); }, true)} paperDeparture={paperDeparture} paperFlush={paperFlush} />}
 
           </main>
         </div>
@@ -501,7 +517,7 @@ function RecentSessions({ rows, subjects, query, onOpenSubject, onOpenSession, o
 
 /* ------------------------------------------------------------------ explorer */
 
-function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubject, configurationSubject, setConfigurationSubject, selectedSession, setSelectedSession, onSubjects, reportPdfError, roleRouting, leaving, readerRevision, refreshStatus, onOpenSession, onConfigureModel, onClose, onDelete, paperDeparture }: {
+function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubject, configurationSubject, setConfigurationSubject, selectedSession, setSelectedSession, onSubjects, reportPdfError, roleRouting, leaving, readerRevision, refreshStatus, onOpenSession, onConfigureModel, onClose, onDelete, paperDeparture, paperFlush }: {
   providers: readonly ProviderSummary[];
   subjects: readonly Subject[];
   selectedSubject: string | null;
@@ -521,6 +537,7 @@ function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubj
   onClose: () => void;
   onDelete: () => void;
   paperDeparture: SchemaDeparture;
+  paperFlush: PaperFlush;
 }) {
   const [sessions, setSessions] = useState<readonly SessionSummary[]>([]);
   const [showSubject, setShowSubject] = useState(false);
@@ -590,7 +607,7 @@ function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubj
   };
 
   if (selectedSession && subject && selectedSession.subjectId === subject.id) {
-    return <SessionScreen key={`${selectedSession.subjectId}/${selectedSession.id}/${readerRevision}`} session={selectedSession} subject={subject} providers={providers} roleRouting={roleRouting} leaving={leaving} onClose={onClose} onDelete={onDelete} onSessionChanged={refreshOpenSession} reportPdfError={reportPdfError} onConfigureModel={onConfigureModel} paperDeparture={paperDeparture} />;
+    return <SessionScreen key={`${selectedSession.subjectId}/${selectedSession.id}/${readerRevision}`} session={selectedSession} subject={subject} providers={providers} roleRouting={roleRouting} leaving={leaving} onClose={onClose} onDelete={onDelete} onSessionChanged={refreshOpenSession} reportPdfError={reportPdfError} onConfigureModel={onConfigureModel} paperDeparture={paperDeparture} paperFlush={paperFlush} />;
   }
 
   if (subjects.length === 0) {
@@ -1453,7 +1470,7 @@ function Toasts({ notifications, dismiss, actions, openSettings }: {
  * It holds no analysis state of its own, so there is exactly one place that can be wrong about
  * "which run is on screen".
  */
-function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouting: roleRoutingSnapshot, leaving, onClose, onDelete, onSessionChanged, reportPdfError, onConfigureModel, paperDeparture }: {
+function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouting: roleRoutingSnapshot, leaving, onClose, onDelete, onSessionChanged, reportPdfError, onConfigureModel, paperDeparture, paperFlush }: {
   session: SessionSummary;
   subject: Subject;
   providers: readonly ProviderSummary[];
@@ -1464,6 +1481,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
   onSessionChanged: () => Promise<void>;
   onConfigureModel: () => void;
   paperDeparture: SchemaDeparture;
+  paperFlush: PaperFlush;
   reportPdfError: (kind: import("@shared/types.js").PdfViewerErrorKind, message: string, page?: number) => void;
 }) {
   const t = APP_STRINGS[currentAppLanguage()];
@@ -1588,7 +1606,14 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
   const draftT = DRAFT_STRINGS[currentAppLanguage()];
   useLayoutEffect(() => {
     paperDeparture.current = guardInk;
-    return () => { paperDeparture.current = null; };
+    paperFlush.current = async () => {
+      answerPanel.current?.cancelReading();
+      handwriting.finishGesture();
+      // Finalized speech is already a draft; an active capture/submission must not be silently discarded.
+      const saved = await drafts.flushAll();
+      return saved && !answerPanel.current?.draftWorkPending() && !draftInvalidate;
+    };
+    return () => { paperDeparture.current = null; paperFlush.current = null; };
   });
   // The overlay is hidden for a stale analysis (contract §10.2) and for a session with no run yet.
   // The reason is stated rather than left to the user to infer from a blank page.

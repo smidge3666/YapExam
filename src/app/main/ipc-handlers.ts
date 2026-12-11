@@ -52,6 +52,7 @@ interface Services {
   readonly sessions: SessionStore;
   readonly settings: SettingsStore;
   readonly resourcesDir: string;
+  readonly acknowledgeDraftFlush: (window: BrowserWindow, requestId: string, saved: boolean) => void;
   readonly trustedWindow: (window: BrowserWindow, frameUrl: string) => boolean;
 }
 
@@ -387,6 +388,14 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
     window.setFullScreen(!window.isFullScreen());
     log.info("window.fullscreen", "Full-screen toggled", { fullScreen: window.isFullScreen() });
     return { fullScreen: window.isFullScreen() };
+  });
+
+  handle("window:draftFlushResult", async (request, window, frame) => {
+    if (!window || window.isDestroyed() || window.webContents.isDestroyed() || !frame ||
+        frame !== window.webContents.mainFrame || !services.trustedWindow(window, frame.url) ||
+        !request || typeof request.requestId !== "string" || request.requestId.length !== 36 ||
+        typeof request.saved !== "boolean") throw appError(E.INVALID, "Request denied.");
+    services.acknowledgeDraftFlush(window, request.requestId, request.saved);
   });
 
   handle("window:close", async (_request, window) => {

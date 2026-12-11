@@ -22,6 +22,16 @@ const api: HarnessApi = {
       },
     ]),
   ),
+  onDraftFlush(listener: (request: IpcRequest<"window:prepareClose">) => void) {
+    const handler = (_event: Electron.IpcRendererEvent, request: IpcRequest<"window:prepareClose">) => listener(request);
+    ipcRenderer.on("window:prepareClose", handler);
+    return () => { ipcRenderer.removeListener("window:prepareClose", handler); };
+  },
+  onCloseCancelled(listener: () => void) {
+    const handler = () => listener();
+    ipcRenderer.on("window:closeCancelled", handler);
+    return () => { ipcRenderer.removeListener("window:closeCancelled", handler); };
+  },
   onNotification(listener: (notification: AppNotification) => void) {
     const handler = (_event: Electron.IpcRendererEvent, notification: AppNotification) => listener(notification);
     ipcRenderer.on("notify:push", handler);

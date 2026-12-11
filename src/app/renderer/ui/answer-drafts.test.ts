@@ -41,6 +41,59 @@ function fixture(unitIds: string[] = ["a", "b"]) {
 }
 
 describe("answer draft coordinator", () => {
+  it("automatically persists the only question's typed, finalized spoken and ink edits without navigation", async () => {
+    vi.useFakeTimers();
+    try {
+      const { drafts, disk } = fixture(["a"]), a = address("a");
+      drafts.setText(a, "typed");
+      await drafts.load(a);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(disk.get("a")?.text).toBe("typed");
+      drafts.setText(a, "final speech", "final-voice");
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(disk.get("a")).toMatchObject({ text: "final speech", voice: { draftId: "final-voice" } });
+      const ink = new HandwritingController(); ink.setEnabled(true);
+      ink.subscribeDraft(unit => drafts.setInk(address(unit), ink.draftStrokes(unit)));
+      ink.begin(answerSheetFragment("a"), { x: .2, y: .3 })!.finish();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(disk.get("a")?.ink).toEqual(ink.draftStrokes("a"));
+      expect(drafts.hasPending).toBe(false);
+    } finally { vi.useRealTimers(); }
+  });
+  it("flushes final text and speech edits queued during a pending draft read", async () => {
+    const { drafts, get, disk } = fixture();
+    const a = address("a");
+    const stroke = { fragment: answerSheetFragment("a"), points: [{ x: .2, y: .3 }] };
+    disk.set("a", { ...empty(), revision: 3, ink: [stroke] });
+    const normal = get.getMockImplementation()!;
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    get.mockImplementationOnce(async a => { await gate; return normal(a); });
+    const loading = drafts.load(a);
+    drafts.setText(a, "early typed");
+    drafts.setText(a, "final speech", "voice-id");
+    expect(drafts.hasPending).toBe(true);
+    const flushed = drafts.flushAll();
+    release();
+    await loading;
+    expect(await flushed).toBe(true);
+    expect(disk.get("a")).toMatchObject({ revision: 4, text: "final speech", voice: { draftId: "voice-id" }, ink: [stroke] });
+    expect(drafts.hasPending).toBe(false);
+  });
+
+  it("refuses departure after an early text read failure and preserves the edit for retry", async () => {
+    const { drafts, get, disk } = fixture(), a = address("a");
+    get.mockRejectedValueOnce(new Error("offline read"));
+    drafts.setText(a, "unsaved final answer");
+    await drafts.load(a);
+    expect(drafts.hasSaveError).toBe(true);
+    expect(drafts.hasPending).toBe(true);
+    get.mockRejectedValueOnce(new Error("still unavailable"));
+    expect(await drafts.flushAll()).toBe(false);
+    expect(await drafts.flushAll()).toBe(true);
+    expect(disk.get("a")?.text).toBe("unsaved final answer");
+  });
+
   it("keeps A/B edits isolated, flushes and restores them on a fresh session visit", async () => {
     const { drafts, transport, disk } = fixture(), a = address("a"), b = address("b");
     await drafts.load(a); await drafts.load(b);

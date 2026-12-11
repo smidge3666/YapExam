@@ -15,7 +15,7 @@ import type { HandwritingController } from "./handwriting.js";
 import type { AnswerDrafts } from "./answer-drafts.js";
 import "./answer-composer.css";
 
-export type PanelHandle = { requestDiscard(after: () => void): void; requestNavigate(after: () => void): void; cancelReading(): void; savingInk(): boolean; hasDraftText(): boolean };
+export type PanelHandle = { requestDiscard(after: () => void): void; requestNavigate(after: () => void): void; cancelReading(): void; savingInk(): boolean; draftWorkPending(): boolean; hasDraftText(): boolean };
 type Action = "re-record" | "retry";
 type Retry = { operation: "answer:normalize" | "answer:send"; id: string; run(): void };
 export type AnswerActions = {
@@ -512,6 +512,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   useImperativeHandle(ref, () => ({
     requestDiscard, requestNavigate, cancelReading,
     savingInk: () => inkAttempt.current?.phase === "saving",
+    draftWorkPending: () => capturePhase.current !== "idle" || lock.current || inkAttempt.current?.phase === "saving",
     hasDraftText: () => !!draftRef.current?.text.trim(),
   }));
   const startHold = useCallback((input: HeldKey | null) => {
