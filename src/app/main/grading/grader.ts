@@ -54,7 +54,7 @@ function boundedText(x: unknown, max: number, reason: GradeResponseCheck): strin
 export type SourceEvidenceKind = "question" | "scheme";
 // Reuse the existing ordered bitmap transport, with an explicit evidence role.
 export type LinkedDiagram = { figureId: string; pageKey: string; bytes: Uint8Array; mimeType: "image/png" | "image/jpeg"; evidenceKind?: SourceEvidenceKind };
-export type GradeInput = { subjectId: string; unit: GradableUnit; answer: StoredAnswer; schemaId: string; diagrams?: readonly LinkedDiagram[] };
+export type GradeInput = { subjectId: string; unit: GradableUnit; answer: StoredAnswer; schemaId: string; diagrams?: readonly LinkedDiagram[]; paperSchemeContext?: string };
 type Prepared = { unit: GradableUnit; text: string; schemeText: string; maximum: number; schemaBody: string; handwriting: Buffer | null };
 
 function answerImage(answer: StoredAnswer): Buffer | null {
@@ -186,14 +186,39 @@ export function createGrader(deps: RoleChatDeps) {
           l.evidenceKind === "scheme" && l.pageKey.startsWith("s:")) && validBox(l.box)), E.GRADE_IMAGE);
     } else check(links.length === 0, E.GRADE_IMAGE);
     const diagramRefs = links.map(d => ({ pageKey: d.pageKey, figureId: d.figureId, box: d.box ?? null, evidenceKind: d.evidenceKind }));
-    const body = JSON.stringify({ contractVersion: 3, unitId: input.unit.unitId,
+    const core = { contractVersion: 3, unitId: input.unit.unitId, printedUnitId: input.unit.printedUnitId ?? null,
       questionText: input.unit.questionText, studentAnswer: prepared.handwriting ? null : prepared.text,
       answerKind: prepared.handwriting ? "image" : "text",
       schemeText: prepared.schemeText, effectiveMaxMarks: prepared.maximum,
-      childAllocations: input.unit.marks!.children });
-    check(Buffer.byteLength(body) <= C.maxJsonBytes, E.GRADE_RUBRIC);
+      childAllocations: input.unit.marks!.children };
+    const schemaContext = examSchemaContext(prepared.schemaBody);
+    const suffix = (diagramRefs.length ? "\nClean source evidence in attachment order: " + JSON.stringify(diagramRefs) : "") + "\n" + schemaContext;
+    const bodyBudget = C.maxJsonBytes - Buffer.byteLength(suffix);
+    let body = JSON.stringify(core);
+    check(Buffer.byteLength(body) <= bodyBudget, E.GRADE_RUBRIC);
+    // Only the optional paper context may be shortened. Measure serialized UTF-8
+    // bytes (including JSON escaping), not characters or estimated tokens.
+    const context = input.paperSchemeContext;
+    if (context) {
+      const empty = JSON.stringify({ ...core, paperSchemeContext: "" });
+      let low = 1, high = Math.min(context.length, bodyBudget - Buffer.byteLength(empty));
+      while (low <= high) {
+        const mid = Math.floor((low + high) / 2);
+        // Keep a Unicode pair together at the truncation boundary.
+        const end = /[\uD800-\uDBFF]/.test(context[mid - 1]!) && /[\uDC00-\uDFFF]/.test(context[mid] ?? "") ? mid - 1 : mid;
+        const prefix = context.slice(0, end);
+        const candidate = JSON.stringify({ ...core, paperSchemeContext: prefix });
+        if (Buffer.byteLength(candidate) <= bodyBudget) {
+          if (prefix) body = candidate;
+          low = mid + 1;
+        } else high = mid - 1;
+      }
+    }
+    const request = body + suffix;
+    check(Buffer.byteLength(request) <= C.maxJsonBytes, E.GRADE_RUBRIC);
     const digest = createHash("sha256").update(JSON.stringify({ contractVersion: 3, body,
-      schemaContext: examSchemaContext(prepared.schemaBody), marks: input.unit.marks,
+      schemaContext, marks: input.unit.marks,
+      ...(context ? { paperSchemeContextSha256: createHash("sha256").update(context).digest("hex") } : {}),
       diagramRefs, visual, answerImageSha256: prepared.handwriting ? createHash("sha256").update(prepared.handwriting).digest("hex") : null,
       schemaId: input.schemaId, schemaDigest, prompt: prompt.promptHash, sourceDigest,
       ...(input.unit.structureRevision ? { structureRevision: input.unit.structureRevision } : {}) })).digest("hex");
@@ -204,8 +229,6 @@ export function createGrader(deps: RoleChatDeps) {
       check(diagrams.length === diagramRefs.length && diagramRefs.every((ref, i) =>
         diagrams[i]?.pageKey === ref.pageKey && diagrams[i]?.figureId === ref.figureId && diagrams[i]?.evidenceKind === ref.evidenceKind), E.GRADE_IMAGE);
       const images = sourceContent(diagrams);
-      const request = body + (diagramRefs.length ? "\nClean source evidence in attachment order: " + JSON.stringify(diagramRefs) : "") + "\n" + examSchemaContext(prepared.schemaBody);
-      check(Buffer.byteLength(request) <= C.maxJsonBytes, E.GRADE_RUBRIC);
       const content: string | (TextContent | ImageContent)[] = visual ? [{ type: "text", text: request },
         ...(prepared.handwriting ? [{ type: "text" as const, text: "Submitted student answer (composited paper and ink):" },
           { type: "image" as const, mimeType: "image/png", data: prepared.handwriting.toString("base64") }] : []),

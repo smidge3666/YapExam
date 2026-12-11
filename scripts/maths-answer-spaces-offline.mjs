@@ -1,7 +1,7 @@
 // End-to-end detached answer-space acceptance against a synthetic loopback provider.
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { withTestElectron, freePort, connectTestPage, eventually } from "./test-electron.mjs";
@@ -50,9 +50,19 @@ const server = createServer(async (req,res) => {
       const page=meta.slot+":"+meta.pageNumber; calls.push(page); assert.equal(images.length,1);
       assert.ok(pages[page],page); result={version:4,fragments:pages[page],figures:[]};
     }else{
-      calls.push("grade"); assert.equal(meta.answerKind,"image"); assert.equal(meta.effectiveMaxMarks,5);
+      const practice=meta.answerKind==="text";
+      calls.push(practice?"practice-grade":"grade"); assert.equal(meta.answerKind,practice?"text":"image"); assert.equal(meta.effectiveMaxMarks,5);
       assert.match(meta.questionText,/Find x\./); assert.match(meta.questionText,/Find y\./); assert.doesNotMatch(meta.questionText,/Answer:/);
-      assert.equal(images.length,5,"answer image + 2 task + 2 rubric crops; blank answer area excluded");
+      assert.equal(meta.printedUnitId,"1");
+      if(practice) {
+        assert.equal(Object.hasOwn(meta,"paperSchemeContext"),false);
+        assert.equal(meta.studentAnswer,"x = 2; y = 3");
+      } else assert.match(meta.paperSchemeContext,/z = 4/);
+      assert.equal(images.length,practice?2:3,"matched question and scheme pages, plus handwritten answer for exam grade");
+      for(const image of images.slice(practice?0:1)) {
+        const png=Buffer.from(image.image_url.url.split(",")[1],"base64");
+        assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[1200,1600],"clean reference retains full page dimensions");
+      }
       assert.ok(!content.includes('"pageKey":"q:02"'),"blank answer region is not a clean attachment");
       result={status:"graded",items:[{id:"a",scope:null,availableMarks:2,awardedMarks:2,reason:"Synthetic a"},{id:"b",scope:null,availableMarks:3,awardedMarks:3,reason:"Synthetic b"}],totalAward:5,confidence:.9};
     }
@@ -119,11 +129,16 @@ try {
       console.log("PASS detached region is drawable and grades one grouped answer, with no blank clean attachment");
       const card=(await value("practice:save",addr)).card;
       assert.ok(card);assert.ok(card.assets.every(a=>a.pageKey!=="q:02"));
+      assert.deepEqual(card.assets.filter(a=>a.evidenceKind).map(a=>[a.pageKey,a.box]),[["q:01",[0,0,1,1]],["s:01",[0,0,1,1]]]);
+      assert.equal(Object.hasOwn(card,"paperSchemeContext"),false);
+      const reviewed=await value("practice:grade",{id:card.id,revision:card.assessmentRevision,attemptId:randomUUID(),answer:"x = 2; y = 3"});
+      assert.equal(reviewed.latest.grade.finalMarks,5);
+      assert.equal(calls.filter(c=>c==="practice-grade").length,1);
       await page.send("Page.reload");await openPaper(name);
       assert.deepEqual(await value("analysis:units",address),units);
       assert.deepEqual((await value("answer:get",addr)).answer,saved);
-      assert.equal(calls.length,5);assert.deepEqual(errors,[]);
-      console.log("PASS Practice omits blank answer-space crop; reopen retains unit and saved ink with zero extra model calls");
+      assert.equal(calls.length,6);assert.deepEqual(errors,[]);
+      console.log("PASS Practice stores and grades matched full pages without paper context; reopen retains unit and saved ink with zero extra model calls");
     }finally{page.close();}
   });
 }finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}

@@ -89,6 +89,31 @@ describe("PracticeStore", () => {
     expect(()=>store.beginGrade(card.id,card.assessmentRevision,"archived-grade")).toThrow();
     expect(review(card.id,card.assessmentRevision,"local").attemptCount).toBe(2);
   });
+  it("reopens independently gradable full-page snapshots and rejects missing, duplicate or unrelated pages",()=>{
+    const s = structuredSnapshot();
+    const scheme = s.unit.schemeRegions![0]!;
+    const second = {...scheme,pageKey:scheme.pageKey!,partIndex:1,fragmentId:"second",box:[.1,.7,.3,.1] as typeof scheme.box};
+    s.unit.schemeRegions!.push(second);
+    s.unit.rubric!.fragments.push(second);
+    s.unit.rubric!.schemeText += "\nSecond marking point";
+    s.assets = s.assets.map(a=>({...a,figureId:`source-page-${a.pageKey}`,box:[0,0,1,1]}));
+    s.digest = practiceContentDigest(s);
+    const valid = store.save(s,request).card;
+    store.close();
+    store = new PracticeStore(paths);
+    expect(store.detail(valid.id)).toMatchObject({unit:{rubric:{schemeText:s.unit.rubric!.schemeText}},assets:s.assets.map(({bytes:_bytes,...a})=>a)});
+    expect(()=>store.beginGrade(valid.id,valid.assessmentRevision,"full-page-grade")).not.toThrow();
+    for (const assets of [
+      s.assets.slice(0,1),
+      [...s.assets,{...s.assets[1]!,id:"duplicate"}],
+      [...s.assets,{...s.assets[1]!,id:"unrelated",pageKey:"s:03",figureId:"source-page-s:03"}],
+      [{...s.assets[0]!,box:[.1,.2,.3,.4] as typeof scheme.box},s.assets[1]!],
+    ]) {
+      const invalid={...s,assets};
+      invalid.digest=practiceContentDigest(invalid);
+      expect(()=>store.save(invalid,request)).toThrow();
+    }
+  });
   it("fails closed on stale v4 digest, invalid canonical crop, unversioned rubric and persisted tampering",()=>{
     const s = structuredSnapshot();
     expect(()=>store.save({...s,unit:{...s.unit,structureRevision:"b".repeat(64)}},request)).toThrow();

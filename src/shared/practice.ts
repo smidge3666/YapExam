@@ -29,6 +29,29 @@ export function practiceVisualEvidenceReady(card: {
   const visualAnswerSpaces = (card.unit.answerSpaces ?? []).filter(s => s.requiresVisualGrading === true);
   if (!card.unit.requiresVisualGrading && !card.schemaVisionGrading && !visualAnswerSpaces.length) return true;
   const regions = card.unit.schemeRegions;
+  if (v4 && card.assets.some(a => a.evidenceKind && a.figureId?.startsWith("source-page-"))) {
+    if (!regions?.length || !regions.every(r => !!r && Number.isSafeInteger(r.pageNumber) && r.pageNumber > 0)) return false;
+    const unit = card.unit;
+    const pageKey = (slot: "q" | "s", n: number) => `${slot}:${String(n).padStart(2,"0")}`;
+    const manual = unit.manualQuestion;
+    const questionPages = new Set([
+      ...(manual ? manual.regions.map(r => pageKey("q",r.pageNumber)) : unit.fragments.map(r => r.pageKey)),
+      ...(manual?.stimulusRegions.length ? manual.stimulusRegions.map(r => pageKey("q",r.pageNumber)) : (unit.stimulusSources ?? []).map(r => r.pageKey)),
+      ...(unit.figureSources ?? []).filter(r => r.slot === "question").map(r => r.pageKey),
+      ...visualAnswerSpaces.map(r => r.pageKey),
+    ]);
+    const schemePages = new Set([
+      ...regions.map(r => pageKey("s",r.pageNumber)),
+      ...(!unit.manualScheme ? (unit.figureSources ?? []).filter(r => r.slot === "scheme").map(r => r.pageKey) : []),
+    ]);
+    const matchesPages = (kind: "question" | "scheme", expected: Set<string>) => {
+      const assets = card.assets.filter(a => a.evidenceKind === kind);
+      return expected.size > 0 && assets.length === expected.size && new Set(assets.map(a => a.pageKey)).size === assets.length &&
+        assets.every(a => expected.has(a.pageKey) && a.figureId === `source-page-${a.pageKey}` &&
+          JSON.stringify(a.box) === "[0,0,1,1]");
+    };
+    return matchesPages("question", questionPages) && matchesPages("scheme", schemePages);
+  }
   const schemes = card.assets.filter(a => a.evidenceKind === "scheme" &&
     (!v4 || /^source-scheme-\d+$/.test(a.figureId ?? "")));
   return Array.isArray(regions) && regions.length > 0 && card.assets.some(a => a.evidenceKind === "question") &&

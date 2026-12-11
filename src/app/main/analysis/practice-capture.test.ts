@@ -21,7 +21,7 @@ const keys = pages.map(p=>p.pageKey);
 const unit = deriveAnalysis(runId,{question:keys,scheme:[]},pages,true).units.find(u=>u.unitId==="3(c)")!;
 
 describe("practice capture evidence",()=>{
-  it("captures v4 canonical cross-page text, explicit shared stimulus, aliases, figure and exact rubric regions",()=>{
+  it("captures v4 canonical text, linked figures and only matched full pages for visual grading",()=>{
     const rect: Box = [.1,.1,.6,.2];
     const observation = (markdown:string, patch:Partial<Observation> = {}):Observation =>
       ({printedLabel:null,markdown,box:rect,kind:"text",marks:null,requiresVisualGrading:false,figureRefs:[],...patch});
@@ -38,6 +38,7 @@ describe("practice capture evidence",()=>{
     ]);
     const s1 = v4Page("scheme",1,[observation("Evidence A")]);
     const s2 = v4Page("scheme",2,[observation("Evidence B")]);
+    const s3 = v4Page("scheme",3,[observation("Unrelated scheme note")]);
     const ref = (p:typeof q1,index:number) => ({pageKey:p.pageKey,pageNumber:p.pageNumber,partIndex:index,fragmentId:p.observation.fragments[index]!.fragmentId,box:p.observation.fragments[index]!.box});
     const marks = {status:"resolved" as const,maximum:2,source:"agreement" as const,questionMaximum:2,schemeMaximum:2,childrenMaximum:null};
     const id = "unit_"+"a".repeat(64);
@@ -49,16 +50,18 @@ describe("practice capture evidence",()=>{
       marks:{...marks,children:[],shared:false},
       rubric:{contractVersion:4 as const,unitId:id,schemeText:"Evidence A\nEvidence B",fragments:[ref(s1,0),ref(s2,0)],completeness:"complete" as const,marks},
       schemeRegions:[ref(s1,0),ref(s2,0)]};
-    const pages = [q1,q2,q3,s1,s2];
+    const pages = [q1,q2,q3,s1,s2,s3];
     const got = captureEvidence(u,pages,[q1.pageKey,q2.pageKey,q3.pageKey],true);
     expect(got.gradingBlock).toBeNull();
     expect(got.locator).toBe('["5(c)(ii)",1,2]');
     expect(got.stimuli.map(s=>s.text).join("\n")).toBe(u.questionText);
     expect(got.assets.some(a=>a.figureId === q1.observation.figures[0]!.id && a.evidenceKind === undefined)).toBe(true);
     expect(got.assets.filter(a=>a.pageKey===q3.pageKey)).toEqual([
-      {pageKey:q3.pageKey,figureId:`source-answer-space-${ref(q3,1).fragmentId}`,box:ref(q3,1).box,evidenceKind:"question"},
+      {pageKey:q3.pageKey,figureId:"source-page-q:03",box:[0,0,1,1],evidenceKind:"question"},
     ]);
-    expect(got.assets.filter(a=>a.evidenceKind === "scheme").map(a=>[a.figureId,a.pageKey,a.box])).toEqual([["source-scheme-0",s1.pageKey,rect],["source-scheme-1",s2.pageKey,rect]]);
+    expect(got.assets.filter(a=>a.evidenceKind).map(a=>[a.figureId,a.pageKey,a.box])).toEqual(
+      [q1,q2,q3,s1,s2].map(p=>[`source-page-${p.pageKey}`,p.pageKey,[0,0,1,1]]));
+    expect(JSON.stringify(got)).not.toContain("Unrelated scheme note");
     expect(()=>captureEvidence({...u,structureReview:"ambiguous"},pages,[q1.pageKey,q2.pageKey],true)).toThrow();
     expect(()=>captureEvidence({...u,structureRevision:undefined},pages,[q1.pageKey,q2.pageKey],true)).toThrow();
     expect(()=>captureEvidence({...u,schemeRegions:[ref(s1,0),{...ref(s2,0),box:[.2,.2,.3,.3]}]},pages,[q1.pageKey,q2.pageKey],true)).toThrow();
