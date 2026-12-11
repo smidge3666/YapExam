@@ -100,6 +100,7 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
   const repairWasClosed = useRef(false);
   const [repairTarget, setRepairTarget] = useState<{ runId: string; unitId: string; revision: number } | null>(null);
   const [schemeWidth, setSchemeWidth] = useState<number>(storedSchemeWidth);
+  const [resizingPanel, setResizingPanel] = useState(false);
   const hasQuestion = Boolean(session.questionPdf) && suspendedSlot !== "question";
   const hasScheme = Boolean(session.schemePdf) && suspendedSlot !== "scheme";
   const hasComposer = !!composer;
@@ -177,7 +178,11 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
     const host = hostRef.current;
     if (!host) return;
     resizeCleanup.current?.();
-    resizeCleanup.current = bindPanelResize(host, event.pointerId, schemeWidth, activePanel === "sheet", setSchemeWidth, () => { resizeCleanup.current = null; });
+    setResizingPanel(true);
+    resizeCleanup.current = bindPanelResize(host, event.pointerId, schemeWidth, activePanel === "sheet", setSchemeWidth, () => {
+      resizeCleanup.current = null;
+      setResizingPanel(false);
+    });
   };
 
   const selected = questionOverlay?.units.find(u => u.runId === questionOverlay.runId && u.unitId === questionOverlay.selectedUnitId);
@@ -305,7 +310,7 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
   // failure (one toast and one log line per cause, contract §16), and a "no file in this slot"
   // placeholder in its place would swallow the failure the user most needs to see. The session
   // screen's own slot list states the file's presence; this pane states whether it can be opened.
-  return <div className="question-paper" data-active-panel={activePanel ?? "none"} data-sheet-open={sheetOpen || undefined} ref={hostRef} style={{ "--scheme-width": `${schemeWidth}px` } as React.CSSProperties}>
+  return <div className="question-paper" data-active-panel={activePanel ?? "none"} data-sheet-open={sheetOpen || undefined} data-resizing={resizingPanel || undefined} ref={hostRef} style={{ "--scheme-width": `${schemeWidth}px` } as React.CSSProperties}>
     <div className="pdf-pane question-pane" ref={questionPaneRef}>
       {hasQuestion ? <PdfViewer key={`question:${session.questionPdf?.sha256}`} ref={questionRef} documentKey={`${subjectId}/${session.id}/question`} url={questionPdfUrl(address)} label={S.questionPaper} session={session} onError={onError} backgroundPaused={backgroundPaused || !!repairTarget} actions={actions} centerActions={centerActions} endActions={headerEnd} overlay={practiceSelection || questionRepair.active ? undefined : questionOverlay} handwriting={practiceSelection || questionRepair.active ? undefined : handwriting} coverInk={coverInk} drawingAllowed={!practiceSelection && !questionRepair.active} onDrawTarget={target => { setDrawTarget(target); if (target === "cover" && sheetOpen) onPanelChange(null); }} onCurrentPage={page => { setCurrentPage(page); if (page !== 1) setDrawTarget("question"); }} schemeSelection={practiceSelection ?? questionRepair.selection} onPageCount={count => { setQuestionPageCount({ hash: session.questionPdf?.sha256, count }); onPageCount?.("question", count); }} targetPage={navigation?.slot === "question" ? navigation.page : undefined} navigationRevision={navigation?.revision} />
         : <div className="pdf-toolbar"><div className="pdf-toolbar-start">{APP_STRINGS[currentAppLanguage()]["session.slot.empty"]}{actions}</div><div className="pdf-toolbar-center">{centerActions}</div><div className="pdf-toolbar-end">{headerEnd}</div></div>}
