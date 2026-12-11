@@ -48,6 +48,37 @@ describe("paper handwriting", () => {
     expect(restored.draftStrokes("b")).toEqual(store.draftStrokes("b"));
   });
 
+  it("preserves undo and replacement consent when hydration returns equivalent reordered strokes", () => {
+    const store = new HandwritingController(); store.setEnabled(true);
+    const region = fragment("a");
+    const gesture = store.begin(region, { x: .2, y: .3 })!;
+    gesture.move({ x: .25, y: .35 });
+    gesture.finish();
+    store.allowReplacement("a", 7);
+    const revision = store.revision("a");
+    const current = store.draftStrokes("a");
+    const reordered = current.map(s => ({
+      points: s.points.map(p => ({ pressure: p.pressure, y: p.y, x: p.x })),
+      smoothing: s.smoothing, color: s.color, nib: s.nib,
+      fragment: {
+        trimTrailing: s.fragment.trimTrailing, sourceId: s.fragment.sourceId,
+        height: s.fragment.height, width: s.fragment.width, box: [...s.fragment.box] as InkFragment["box"],
+        pageNumber: s.fragment.pageNumber, unitId: s.fragment.unitId,
+      },
+    }));
+    expect(store.syncDraft("a", reordered)).toBe(true);
+    expect(store.draftStrokes("a")).toBe(current);
+    expect(store.canUndo("a")).toBe(true);
+    expect(store.allowsReplacement("a", 7)).toBe(true);
+    expect(store.revision("a")).toBe(revision);
+    const changed = reordered.map(s => ({ ...s, points: s.points.map(p => ({ ...p, pressure: .8 })) }));
+    expect(store.syncDraft("a", changed)).toBe(true);
+    expect(store.draftStrokes("a")).toBe(changed);
+    expect(store.revision("a")).toBe(revision + 1);
+    expect(store.canUndo("a")).toBe(false);
+    expect(store.allowsReplacement("a", 7)).toBe(false);
+  });
+
   it("batches UI notifications while preserving ink revisions and live notifications", () => {
     const store = new HandwritingController(); store.setEnabled(true);
     const box = fragment(); let ui = 0, ink = 0;

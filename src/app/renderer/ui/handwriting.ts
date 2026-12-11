@@ -44,6 +44,21 @@ function sameFragment(a: InkFragment, b: InkFragment): boolean {
   return a.unitId === b.unitId && a.pageNumber === b.pageNumber && a.sourceId === b.sourceId && a.box.every((v, i) => v === b.box[i]);
 }
 
+function sameDraftStroke(a: InkStroke, b: InkStroke): boolean {
+  if (a === b) return true;
+  const x = a.fragment, y = b.fragment;
+  return a.nib === b.nib && a.color === b.color && a.smoothing === b.smoothing &&
+    sameFragment(x, y) && x.width === y.width && x.height === y.height && x.trimTrailing === y.trimTrailing &&
+    a.points.length === b.points.length && a.points.every((p, i) => {
+      const q = b.points[i]!;
+      return p.x === q.x && p.y === q.y && p.pressure === q.pressure;
+    });
+}
+
+function sameInkStrokes(a: readonly InkStroke[], b: readonly InkStroke[]): boolean {
+  return a === b || (a.length === b.length && a.every((stroke, i) => sameDraftStroke(stroke, b[i]!)));
+}
+
 function pointSegmentDistance(p: InkPoint, a: InkPoint, b: InkPoint): number {
   const dx = b.x - a.x, dy = b.y - a.y;
   const t = dx || dy ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy))) : 0;
@@ -227,7 +242,7 @@ export class HandwritingController {
   /** Coordinator hydration is authoritative only when no newer gesture is in progress. */
   syncDraft = (unitId: string, strokes: readonly InkStroke[]): boolean => {
     if (this.#gestureUnit === unitId) return false;
-    if (JSON.stringify(this.draftStrokes(unitId)) === JSON.stringify(strokes)) return true;
+    if (sameInkStrokes(this.draftStrokes(unitId), strokes)) return true;
     return this.restoreDraft(unitId, strokes, this.revision(unitId));
   };
   canUndo = (unitId: string): boolean => !!this.#history.get(unitId)?.length;

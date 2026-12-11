@@ -163,6 +163,26 @@ describe("answer draft coordinator", () => {
     await inactive.preload(run, () => false);
     expect(inactive.peek(a)).toBeUndefined();
   });
+  it("prunes queued edits for removed units even when their draft read failed before caching", async () => {
+    const { drafts, get, list, save } = fixture();
+    const a = address("a");
+    get.mockRejectedValueOnce(new Error("offline read"));
+    drafts.setText(a, "removed draft");
+    await drafts.load(a);
+    expect(drafts.peek(a)).toBeUndefined();
+    expect(drafts.hasPending).toBe(true);
+    expect(drafts.hasSaveError).toBe(true);
+    list.mockResolvedValueOnce(ok([{ unitId: "b", revision: 0, structureRevision: "structure", hasDraft: false }]));
+    await drafts.preload(run);
+    expect(drafts.hasPending).toBe(false);
+    expect(drafts.hasSaveError).toBe(false);
+    expect(drafts.hasError).toBe(false);
+    expect(drafts.hasAnyDraft).toBe(false);
+    expect(await drafts.flushAll()).toBe(true);
+    expect(save).not.toHaveBeenCalled();
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+
   it("retains early edits during a pending read and flushes them by their original address", async () => {
     const { drafts, get, disk } = fixture();
     const a = address("a"), b = address("b");

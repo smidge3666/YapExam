@@ -93,6 +93,13 @@ export class AnswerDrafts {
         changed = true;
       }
     }
+    for (const [key, edit] of this.#pendingEdits) {
+      if (edit.address.runId === run.runId && !presentKeys.has(key)) {
+        this.#pendingEdits.delete(key);
+        this.#loadErrors.delete(key);
+        changed = true;
+      }
+    }
     this.#persistedDraftUnits = nextPersisted;
     if (changed) this.#notify();
     if (!prefetch.length || !isActive()) return;
