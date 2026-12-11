@@ -402,10 +402,18 @@ export function questionVisualLinks(unit: GradableUnit, pages: readonly PageAnal
   return question;
 }
 
-/** Original PDF rectangles for one unit. Crop resolution happens only on explicit Grade. */
+/** Original PDF evidence for one unit. Structured evidence is verified at region
+ * level before projecting it to unique physical pages. */
 export function linksForVisual(unit: GradableUnit, pages: readonly PageAnalysis[]): DiagramLink[] {
   const question = questionVisualLinks(unit, pages);
-  if (isStructured(unit)) return [...question, ...structuredSchemeLinks(unit, pages)];
+  if (isStructured(unit)) {
+    const scheme = structuredSchemeLinks(unit, pages);
+    const fullPages = (links: readonly DiagramLink[], evidenceKind: PaperSlot): DiagramLink[] =>
+      [...new Set(links.map(l => l.pageKey))]
+        .sort((a,b) => Number(a.slice(2)) - Number(b.slice(2)))
+        .map(pageKey => ({ pageKey, figureId: `source-page-${pageKey}`, box: [0, 0, 1, 1], evidenceKind }));
+    return [...fullPages(question, "question"), ...fullPages(scheme, "scheme")];
+  }
   const regions = unit.schemeRegions;
   requireGrade(question.length && regions?.length, E.GRADE_IMAGE);
   const scheme = regions.map((r, index) => {
@@ -425,6 +433,18 @@ export function linksForVisual(unit: GradableUnit, pages: readonly PageAnalysis[
   });
   requireGrade(scheme.every((r,i) => i === 0 || Number(r.pageKey.slice(2)) >= Number(scheme[i-1]!.pageKey.slice(2))), E.GRADE_IMAGE);
   return [...question, ...scheme];
+}
+
+/** Page-level Markdown is supplementary context, never a replacement for the
+ * verified unit rubric. The grader bounds it against the complete request budget. */
+export function paperSchemeContext(runId: string, pages: readonly PageDoc[]): string {
+  return pages.filter(p => p.runId === runId && p.slot === "scheme" && p.status === "committed")
+    .sort((a,b) => a.pageNumber - b.pageNumber)
+    .flatMap(p => {
+      const text = p.observation?.fragments.map(f => f.markdown).join("\n") ?? p.transcript;
+      return text?.trim() ? [`## ${p.pageKey}\n${text}`] : [];
+    })
+    .join("\n\n");
 }
 
 /** One live orchestrator per existing Harness. Work is derived from documents, not a queue. */
@@ -508,7 +528,9 @@ export class GradeService {
       // A crop is a deterministic projection of these original, hashed PDFs
       // and exact rectangles. Bump the contract if rendering/trimming changes.
       cropContract: "clean-source-v1", links });
-    return [{ subjectId: this.deps.ids.subjectId, schemaId: paper.schemaId, unit, answer }, links, sourceDigest, paper.loaded] as const;
+    const context = paperSchemeContext(unit.runId, paper.pages);
+    return [{ subjectId: this.deps.ids.subjectId, schemaId: paper.schemaId, unit, answer,
+      ...(context ? { paperSchemeContext: context } : {}) }, links, sourceDigest, paper.loaded] as const;
   }
   async #candidate(paper: Paper, unit: GradableUnit, answer: StoredAnswer): Promise<Candidate> {
     assertGradeReview(unit);

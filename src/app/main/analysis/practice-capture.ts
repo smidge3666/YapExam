@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { Box, PageAnalysis, PageUnit, StoredGrade } from "@shared/analysis.js";
 import type { GradableUnit } from "@shared/gradable-unit.js";
 import type { PracticeAsset, PracticeRegion, PracticeSnapshot } from "@shared/practice.js";
+import { practiceVisualEvidenceReady } from "@shared/practice.js";
 import { assertGradeReview, type DiagramLink, type LinkedDiagram } from "../grading/grader.js";
 import { linksFor, linksForVisual, questionVisualLinks } from "../grading/grade-task.js";
 import { ANALYSIS_CONFIG } from "./analysis-config.js";
@@ -198,20 +199,17 @@ function captureV4Evidence(unit: GradableUnit, pages: readonly PageDoc[], questi
   let gradingBlock: string | null = null;
   if (!(unit.marks!.maximum! > 0)) gradingBlock = "The marking scheme or positive maximum is missing or incomplete.";
   if (!gradingBlock) try { assertGradeReview(unit); } catch { gradingBlock = "The marking scheme or question identity requires review."; }
-  // The shared visual-link builder excludes blank detached answer spaces.
-  // Keep a required printed grid or table as independent clean evidence for
-  // Practice, whose later text answer has no original paper background.
+  // Keep the same matched full pages as session grading. The verified
+  // fragments above remain the source of the unit's text and rubric.
   if (!gradingBlock && (unit.requiresVisualGrading || schemaVisionGrading || unit.answerSpaces?.some(s => s.requiresVisualGrading))) {
     const visual = linksForVisual(unit,pages);
-    const scheme = visual.filter(l => l.evidenceKind === "scheme" && /^source-scheme-\d+$/.test(l.figureId));
-    check(visual.some(l => l.evidenceKind === "question") && scheme.length === unit.schemeRegions?.length &&
-      scheme.every((l,i) => l.figureId === `source-scheme-${i}` &&
-        l.pageKey === pageKeyFor("scheme",unit.schemeRegions![i]!.pageNumber) && sameBox(l.box,unit.schemeRegions![i]!.box)),incomplete);
+    check(visual.length && visual.every(l => l.figureId === `source-page-${l.pageKey}`),incomplete);
     for (const l of visual) {
       check(l.box && l.evidenceKind,incomplete);
       cropPixels(l.box,1600,1600,true);
       assets.push({pageKey:l.pageKey,figureId:l.figureId,box:l.box,evidenceKind:l.evidenceKind});
     }
+    check(practiceVisualEvidenceReady({unit,schemaVisionGrading,snapshotVersion:4,assets}),incomplete);
   }
   check(assets.length <= MAX_REGIONS,"Too many context regions.");
   return {locator:stableQuestionLocator(unit,pages),assets,
@@ -239,9 +237,12 @@ export function captureEvidence(unit: GradableUnit, pages: readonly PageDoc[], q
     check(links.length > 0 && links.length <= MAX_REGIONS, incomplete);
     const assets = links.map(l => {
       check(l.box, incomplete);
-      cropPixels(l.box,1600,1600,l.evidenceKind === "scheme" || l.figureId.startsWith("manual-") || l.figureId.startsWith("source-answer-space-"));
+      cropPixels(l.box,1600,1600,l.evidenceKind === "scheme" || l.figureId.startsWith("manual-") || l.figureId.startsWith("source-answer-space-") || l.figureId === `source-page-${l.pageKey}`);
       return {pageKey:l.pageKey,box:l.box,figureId:l.figureId,evidenceKind:l.evidenceKind};
     });
+    if (visual && unit.rubric?.contractVersion === 4)
+      check(links.every(l => l.figureId === `source-page-${l.pageKey}`) &&
+        practiceVisualEvidenceReady({unit,schemaVisionGrading,snapshotVersion:4,assets}),incomplete);
     return {locator,assets,stimuli:[{pageKey:pageKeyFor("question",unit.manualQuestion.regions[0]!.pageNumber),text:unit.questionText}],gradingBlock,capture:"automatic" as const};
   }
   check(unit.fragments.length && unit.questionText.trim() && !unit.driftFlags.includes("family_uncertain") && !unit.childCollisions?.length, incomplete);

@@ -5,7 +5,7 @@ import { bindPageObservation } from "./page-validation.js";
 import { buildStructureSnapshot } from "./paper-structure-snapshot.js";
 import { verifyStructure } from "./paper-structure-validation.js";
 import { assembleStructure } from "./paper-structure-assembler.js";
-import { linksForVisual } from "../grading/grade-task.js";
+import { linksForVisual, paperSchemeContext } from "../grading/grade-task.js";
 import { pageKeyFor } from "./run-manifest.js";
 
 const runId = "addmath-v5-regression";
@@ -28,6 +28,24 @@ function page(slot: PaperSlot, pageNumber: number, fragments: Observation[]): Pa
 }
 
 describe("Stage 2 v5 Addmath-pattern regression", () => {
+  it("includes only committed scheme Markdown from this run in physical page order", () => {
+    const first = page("scheme", 2, [
+      observation(null, "Shared instructions", [.1,.1,.8,.1]),
+      observation(null, "Accept equivalent values.", [.1,.3,.8,.1]),
+    ]);
+    const last = page("scheme", 10, [observation(null, "General footnote", [.1,.8,.8,.1])]);
+    const legacy = { ...page("scheme", 5, []), extractionVersion: undefined, observation: undefined, transcript: "Legacy Markdown" };
+    const failed = { ...page("scheme", 3, [observation(null, "Failed", [.1,.1,.8,.1])]), status: "failed" as const };
+    const stale = { ...page("scheme", 4, [observation(null, "Old run", [.1,.1,.8,.1])]), runId: "old" };
+    const question = page("question", 1, [observation(null, "Question only", [.1,.1,.8,.1])]);
+    const blank = page("scheme", 1, []);
+    const legacyBlank = {...page("scheme", 6, []),extractionVersion:undefined,observation:undefined,transcript:"  \n"};
+    expect(paperSchemeContext(runId, [blank,legacyBlank])).toBe("");
+    expect(paperSchemeContext(runId, [last, failed, stale, question, legacy, first, blank, legacyBlank])).toBe(
+      "## s:02\nShared instructions\nAccept equivalent values.\n\n## s:05\nLegacy Markdown\n\n## s:10\nGeneral footnote",
+    );
+  });
+
   it("accepts bilingual marks, coded ticks and a shared detached answer space inside selected scheme scope", () => {
     const q8 = page("question", 8, [
       observation("3(a)", "Cari nilai x. / Find x.", [.11,.12,.71,.12]),
@@ -73,11 +91,11 @@ describe("Stage 2 v5 Addmath-pattern regression", () => {
     expect(unit.structureReview).toBeUndefined();
     expect(unit.questionText).toBe("Cari nilai x. / Find x.\nCari nilai y. / Find y.\n[3 markah] [3 marks]");
     expect(unit.fragments.map(f => f.box)).toEqual(q8.observation!.fragments.map(f => f.box));
-    // Current grade-task contract must consume v5-assembled v4 evidence without
-    // any grader changes. Blank answer areas are not attached as clean crops.
+    // Every source region is verified before projecting to matched full pages.
+    // The blank detached answer area on q:09 requires no visual evidence.
     expect(linksForVisual(unit, pages).map(l => [l.pageKey, l.box])).toEqual([
-      ...q8.observation!.fragments.map(f => ["q:08", f.box]),
-      ...s3.observation!.fragments.map(f => ["s:03", f.box]),
+      ["q:08", [0, 0, 1, 1]],
+      ["s:03", [0, 0, 1, 1]],
     ]);
   });
 });

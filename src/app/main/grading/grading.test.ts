@@ -13,6 +13,10 @@ import { sessionDir } from "../paths.js";
 import { sha256File } from "../fs.js";
 import { AnalyzePageTask, initialPage } from "../analysis/page-task.js";
 import { bindPageObservation } from "../analysis/page-validation.js";
+import { buildStructureSnapshot } from "../analysis/paper-structure-snapshot.js";
+import { verifyStructure } from "../analysis/paper-structure-validation.js";
+import { assembleStructure } from "../analysis/paper-structure-assembler.js";
+import { reconcileStructure } from "../analysis/structure-projection.js";
 import type { PageDoc } from "../analysis/analysis-docs.js";
 import { saveScheme } from "../analysis/manual-scheme.js";
 import { visionPage } from "../test-support/vision-page.js";
@@ -85,12 +89,14 @@ describe("v4 verified source grading", () => {
         fragments:schemeRegions.map(({box: _box,...r})=>r)}});
     return {u,pages:[q1,q2,s1,s2]};
   }
-  it("keeps canonical rubric order, explicit stimulus, alias crops and both lanes' linked figures", () => {
+  it("deduplicates verified full pages in physical order, with questions before schemes", () => {
     const {u,pages}=fixture();
-    const links=linksForVisual(u,pages);
-    expect(links.filter(l=>l.evidenceKind==="question").map(l=>l.pageKey)).toEqual(["q:01","q:01","q:01","q:02","q:02"]);
-    expect(links.filter(l=>l.evidenceKind==="scheme").map(l=>[l.pageKey,l.box])).toEqual([
-      ["s:01",box(.1)],["s:01",box(.4)],["s:02",box(.2)],["s:02",box(.7)]]);
+    const links=linksForVisual(u,[...pages].reverse());
+    expect(links.map(l=>[l.evidenceKind,l.pageKey,l.box])).toEqual([
+      ["question","q:01",[0,0,1,1]],["question","q:02",[0,0,1,1]],
+      ["scheme","s:01",[0,0,1,1]],["scheme","s:02",[0,0,1,1]]]);
+    expect(new Set(links.map(l=>l.figureId)).size).toBe(4);
+    expect(linksForVisual(u,pages)).toEqual(links);
     expect(prepareGrade(u,answer(),schema).schemeText).toBe(u.rubric!.schemeText);
     expect(()=>prepareGrade({...u,structureReview:"identity_conflict"},answer(),schema)).toThrow(E.GRADE_REVIEW);
     expect(()=>prepareGrade({...u,marks:{...u.marks!,maximum:1.5}},answer(),schema)).toThrow(E.GRADE_REVIEW);
@@ -101,6 +107,7 @@ describe("v4 verified source grading", () => {
       (u:GradableUnit)=>{u.fragments[0]!.partIndex=0},
       (u:GradableUnit)=>{u.stimulusSources![0]!.box=box(.2)},
       (u:GradableUnit)=>{u.fragments[0]!.pageKey="s:01"},
+      (u:GradableUnit)=>{u.duplicateSources![0]!.canonicalFragmentId="wrong"},
       (u:GradableUnit)=>{u.schemeRegions![0]!.partIndex=1},
       (u:GradableUnit)=>{u.rubric!.fragments.reverse()},
       (u:GradableUnit)=>{u.questionText="Invented"},
@@ -115,20 +122,22 @@ describe("v4 verified source grading", () => {
       {...fragment("Answer:",.1),kind:"answer_space"},
       {...fragment("Printed graph grid",.4),kind:"answer_space",requiresVisualGrading:true},
     ]);
+    const q4 = page("question",4,[{...fragment("Blank answer",.1),kind:"answer_space"}]);
     const blank = {...ref(q3,0),requiresVisualGrading:false};
     const grid = {...ref(q3,1),requiresVisualGrading:true};
-    u.answerSpaces = [blank,grid];
+    u.answerSpaces = [blank,grid,{...ref(q4,0),requiresVisualGrading:false}];
     u.requiresVisualGrading = false;
     expect(visualGradeRequired(u,answer(),schema)).toBe(true);
-    const links = linksForVisual(u,[...pages,q3]);
-    expect(links.filter(l=>l.pageKey===q3.pageKey)).toEqual([
-      {pageKey:q3.pageKey,figureId:`source-answer-space-${grid.fragmentId}`,box:grid.box,evidenceKind:"question"},
+    const links = linksForVisual(u,[...pages,q3,q4]);
+    expect(links.filter(l=>l.evidenceKind==="question").map(l=>[l.pageKey,l.box])).toEqual([
+      ["q:01",[0,0,1,1]],["q:02",[0,0,1,1]],["q:03",[0,0,1,1]],
     ]);
+    expect(links.some(l=>l.pageKey===q4.pageKey)).toBe(false);
     expect(()=>linksForVisual({...u,answerSpaces:[{...grid,requiresVisualGrading:false}]},[...pages,q3])).toThrow(E.GRADE_IMAGE);
     expect(()=>linksForVisual(u,pages)).toThrow(E.GRADE_IMAGE);
     expect(visualGradeRequired({...u,answerSpaces:[blank]},answer(),schema)).toBe(false);
   });
-  it("uses explicit manual crop geometry without invented observation references", () => {
+  it("verifies explicit manual geometry before attaching its full pages", () => {
     const {u,pages}=fixture();
     const region={pageNumber:4,box:box(.1)};
     const manualQuestion:ManualQuestion={revision:"r",unitId:u.unitId,originalUnitId:u.unitId,
@@ -138,7 +147,9 @@ describe("v4 verified source grading", () => {
       fragments:[{pageKey:"q:04",box:region.box}],duplicateSources:[],
       manualScheme:{revision:"s",regions:[region],content:{schemeText:"Corrected scheme",schemeMaxMarks:1}},
       schemeRegions:[region],rubric:{...u.rubric!,schemeText:"Corrected scheme",fragments:[]}};
-    expect(linksForVisual(corrected,pages).map(l=>l.pageKey)).toEqual(["q:01","q:04","s:04"]);
+    expect(linksForVisual(corrected,pages).map(l=>[l.pageKey,l.box])).toEqual([
+      ["q:01",[0,0,1,1]],["q:04",[0,0,1,1]],["s:04",[0,0,1,1]]]);
+    expect(()=>linksForVisual({...corrected,fragments:[{pageKey:"q:04",box:box(.2)}]},pages)).toThrow(E.GRADE_IMAGE);
   });
 });
 const reply = (_p: ReturnType<typeof prepareGrade>, spans: (string | null)[], points: number[] = spans.map((x,i) => x && i === 0 ? 1 : 0)) => flatReply(points.map((n, i) => item("P" + (i + 1), n)));
@@ -228,6 +239,7 @@ async function setup() {
   let gateAfter = 0;
   const server = createServer(async (req, res) => {
     let body = "";
+    req.setEncoding("utf8");
     for await (const c of req) body += c;
     requests.push(JSON.parse(body));
     if (requests.length > gateAfter) await gate;
@@ -304,6 +316,70 @@ describe("ChatGPT plan grading through Responses", () => {
 });
 
 describe("5a single call on a loopback provider", () => {
+  function requestBody(request: Record<string, unknown>) {
+    const messages = request.messages as {role: string; content: string | {type:string;text?:string}[]}[];
+    const content = messages.find(m=>m.role==="user")!.content;
+    const text = typeof content === "string" ? content : content.find(c=>c.type==="text")!.text!;
+    return {text,body:JSON.parse(text.split("\n")[0]!)};
+  }
+  it("sends the printed question label and full scheme context independently of the target rubric, and hashes both", async () => {
+    const f = await setup();
+    const context = "General marking note: accept equivalent expressions.\n2(b) Neighboring rubric";
+    const u = unit({printedUnitId:"5(c)(ii)"});
+    const input = {...f.input,unit:u,paperSchemeContext:context};
+    const first = await f.invoke(input);
+    expect(requestBody(f.requests[0]!).body).toMatchObject({
+      unitId:u.unitId,printedUnitId:"5(c)(ii)",paperSchemeContext:context,schemeText:u.rubric!.schemeText,
+      questionText:u.questionText,studentAnswer:input.answer.finalText,effectiveMaxMarks:1,childAllocations:[],
+    });
+    const changedLabel = await f.invoke({...input,unit:{...u,printedUnitId:"5(c)(iii)"}});
+    const changedContext = await f.invoke({...input,paperSchemeContext:context+"\nReject inconsistent units."});
+    expect(new Set([first.gradingInputDigest,changedLabel.gradingInputDigest,changedContext.gradingInputDigest]).size).toBe(3);
+    expect((await f.invoke(input)).gradingInputDigest).toBe(first.gradingInputDigest);
+    expect(requestBody(f.requests[3]!).body).toEqual(requestBody(f.requests[0]!).body);
+  });
+  it("bounds optional context by escaped UTF-8 request bytes, preserving core and image metadata", async () => {
+    const f = await setup();
+    const diagrams:LinkedDiagram[] = [
+      {pageKey:"q:01",figureId:"source-page-q:01",evidenceKind:"question",bytes:png,mimeType:"image/png"},
+      {pageKey:"s:01",figureId:"source-page-s:01",evidenceKind:"scheme",bytes:png,mimeType:"image/png"},
+    ];
+    const u = unit({printedUnitId:"3(a)",requiresVisualGrading:true});
+    const context = '猫🙂"\\\n'.repeat(30000);
+    const input = {...f.input,unit:u,diagrams,paperSchemeContext:context};
+    const first = await f.invoke(input);
+    const {text,body} = requestBody(f.requests[0]!);
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(128*1024);
+    expect(body.paperSchemeContext.length).toBeGreaterThan(0);
+    expect(body.paperSchemeContext.length).toBeLessThan(context.length);
+    expect(context.startsWith(body.paperSchemeContext)).toBe(true);
+    expect(body.paperSchemeContext).not.toMatch(/[\uD800-\uDBFF]$/);
+    expect(body).toMatchObject({printedUnitId:"3(a)",questionText:u.questionText,schemeText:u.rubric!.schemeText,
+      studentAnswer:input.answer.finalText,effectiveMaxMarks:1,childAllocations:[]});
+    expect(text).toContain("Clean source evidence in attachment order:");
+    expect(JSON.stringify(f.requests[0])).toContain("Clean question source, q:01, page 1:");
+    expect(JSON.stringify(f.requests[0])).toContain("Clean scheme source, s:01, page 2:");
+    expect(text).toContain("<exam_schema_context>");
+    const changed = await f.invoke({...input,paperSchemeContext:context+"different unseen tail"});
+    expect(requestBody(f.requests[1]!).body).toEqual(body);
+    expect(changed.gradingInputDigest).not.toBe(first.gradingInputDigest);
+    const oversize = {...input,unit:{...u,questionText:"Q".repeat(128*1024),requiresVisualGrading:false}};
+    await expect(f.call.prepare(oversize,[],"test-source")).rejects.toMatchObject({code:E.GRADE_RUBRIC});
+    expect(f.requests).toHaveLength(2);
+  });
+  it("omits optional context when the core exactly fills the text budget", async () => {
+    const f = await setup();
+    await f.invoke();
+    const baseline = requestBody(f.requests[0]!);
+    const questionText = f.input.unit.questionText + "Q".repeat(128*1024-Buffer.byteLength(baseline.text));
+    const input = {...f.input,unit:{...f.input.unit,questionText},paperSchemeContext:"General note"};
+    await f.invoke(input);
+    const {text,body} = requestBody(f.requests[1]!);
+    expect(Buffer.byteLength(text)).toBe(128*1024);
+    expect(body).toEqual({...baseline.body,questionText});
+    expect(body).not.toHaveProperty("paperSchemeContext");
+    expect(f.requests).toHaveLength(2);
+  });
   it("admits up to sixteen total images, counting the submitted handwritten answer", async () => {
     const f = await setup();
     const diagrams: LinkedDiagram[] = Array.from({length:16},(_,i)=>({
@@ -596,10 +672,11 @@ async function durableSetup(diagram = false) {
     notify: vi.fn(),
   };
   const cropCalls: {box: unknown; trimQuestion: boolean}[] = [];
-  const make = () => new SessionAnalysisService(f.paths, voiceHost, host, "png-default", async (_bytes, box, trimQuestion) => {
+  const make = () => new SessionAnalysisService(f.paths, voiceHost, host, "png-default", async (bytes, box, trimQuestion) => {
     cropCalls.push({box, trimQuestion});
-    const checksum = createHash("sha256").update(png).digest("hex");
-    return { bytes: png, checksum, visualDigest: checksum };
+    const result = box === undefined && !trimQuestion ? bytes : png;
+    const checksum = createHash("sha256").update(result).digest("hex");
+    return { bytes: new Uint8Array(result), checksum, visualDigest: checksum };
   });
   let service = make();
   const notify = vi.fn();
@@ -616,6 +693,23 @@ async function durableSetup(diagram = false) {
   return { ...f, ...seeded, notify, grading, service: () => service, reopen, make, cropCalls };
 }
 describe("5b pinned SQLite grading lifecycle", () => {
+  it("passes committed scheme page context through the durable service and invalidates grades when it changes", async () => {
+    const f=await durableSetup();
+    const setContext=(text:string)=>f.harness.commit(async tx=>{
+      const s=await tx.doc(PageAnalysisDoc,pageDocKey(ids.runId,"s:01"),"s:01");
+      s.transcript=text;
+    },ctx);
+    await setContext("General marking note: allow equivalent expressions.");
+    const first=(await f.grading().startUnit(ids.runId,"1(a)",1)).rows[0]!;
+    expect(first.state).toBe("committed");
+    expect(JSON.stringify(f.requests[0])).toContain("General marking note: allow equivalent expressions.");
+    await setContext("General marking note: require units.");
+    expect((await f.grading().state(ids.runId)).rows[0]).toMatchObject({state:"ungraded",grade:null});
+    const second=(await f.grading().startUnit(ids.runId,"1(a)",1)).rows[0]!;
+    expect(second.state).toBe("committed");
+    expect(second.grade!.gradingInputDigest).not.toBe(first.grade!.gradingInputDigest);
+    expect(JSON.stringify(f.requests[1])).toContain("General marking note: require units.");
+  });
   it("reads restored answers and grades immediately while a passive Practice lookup is still pending", async () => {
     const f = await durableSetup();
     const service = f.service();
@@ -1218,6 +1312,47 @@ describe("5b pinned SQLite grading lifecycle", () => {
     expect(JSON.stringify(f.requests[0])).toContain(png.toString("base64"));
     expect(JSON.stringify(f.requests[0])).toContain("Clean scheme source");
     expect(f.requests[0]).toMatchObject({ model:"visual" });
+  });
+  it("passes verified full pages without crop or trim through the raster broker", async () => {
+    const f = await durableSetup();
+    let target = "";
+    await f.harness.commit(async tx => {
+      const manifest = await tx.doc(AnalysisManifestDoc);
+      const pages: PageDoc[] = [];
+      for (const slot of ["question", "scheme"] as const) {
+        const pageKey = slot === "question" ? "q:01" : "s:01";
+        const p = await tx.doc(PageAnalysisDoc, pageDocKey(ids.runId,pageKey),pageKey);
+        Object.assign(p,{extractionVersion:4,attempts:1,committedAt:100,units:[],observation:bindPageObservation({version:4,fragments:[{
+          printedLabel:"1",markdown:slot === "question" ? "Explain." : "P1: light energy [1]",
+          box:[.1,.1,.5,.2],kind:"text",marks:{text:"[1]",amounts:[1]},requiresVisualGrading:slot === "question",figureRefs:[],
+        }],figures:[]},{runId:ids.runId,slot,pageNumber:1,attempt:1})});
+        pages.push(JSON.parse(JSON.stringify(p)));
+      }
+      manifest.extractionVersion = 4;
+      const promptHash = "a".repeat(64);
+      const pageCounts = {question:1,scheme:1};
+      const snapshot = buildStructureSnapshot({manifest,pages,pageCounts,promptHash});
+      const verified = verifyStructure(snapshot,JSON.stringify({version:5,inputDigest:snapshot.input.inputDigest,units:[{label:"1",question:["Q1.1"],scheme:["S1.1"],marks:1}]}));
+      expect(verified.errors).toEqual([]);
+      const projection = reconcileStructure(null,assembleStructure(snapshot,verified.verified));
+      manifest.structure = {state:"ready",code:null,canRetry:false,inputDigest:projection.inputDigest,promptHash,routeHash:"fixture",pageCounts,projection};
+      target = projection.units[0]!.unitId;
+      const seed = {runId:ids.runId,unitId:target};
+      const cell = await tx.doc(AnswerDoc,answerKey(seed),seed);
+      cell.current = {...answer(),...seed};
+    },ctx);
+    let request: IpcRequest<"analysis:requestPage"> | undefined;
+    f.service().setPageRequester(r => { request = r; return 7; });
+    const start = f.grading().start(ids.runId,target);
+    for (const pageKey of ["q:01","s:01"]) {
+      await vi.waitFor(() => expect(request?.pageKey).toBe(pageKey));
+      const input = {...request!,kind:"image" as const,mimeType:"image/png",bytes:rawPage,pixelWidth:1200,pixelHeight:1600,senderId:7,
+        sha256:createHash("sha256").update(rawPage).digest("hex")};
+      expect((await f.service().submitBitmap(input)).accepted).toBe(true);
+    }
+    expect((await start).rows.find(r=>r.unitId===target)?.state).toBe("committed");
+    expect(f.cropCalls).toEqual([{box:undefined,trimQuestion:false},{box:undefined,trimQuestion:false}]);
+    expect(JSON.stringify(f.requests[0])).toContain(rawPage.toString("base64"));
   });
   it("deletion/switch drains bitmap waits without dispatch and rejects late work", async () => {
     const f = await durableSetup(true);

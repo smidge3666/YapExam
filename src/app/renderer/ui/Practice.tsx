@@ -37,6 +37,11 @@ export function practiceSubjects(cards: readonly PracticeCard[], subjects: reado
   return [...groups.values()];
 }
 
+// Full-page attachments are grading evidence, not card illustrations.
+function isFullPageEvidence(asset: PracticeAsset): boolean {
+  return !!asset.evidenceKind && asset.figureId === `source-page-${asset.pageKey}`;
+}
+
 function assetSrc(asset: PracticeAsset): string {
   let raw = "";
   for (let i = 0; i < asset.bytes.length; i += 8192) raw += String.fromCharCode(...asset.bytes.subarray(i, i + 8192));
@@ -59,7 +64,7 @@ export function PracticePrompt({ card, images }: { card: Pick<PracticeSnapshot, 
   });
   return <div className="practice-prompt">
     {card.stimuli.length ? card.stimuli.map((stimulus, i) => <div className="practice-passage" key={i}>{passage(stimulus.text, stimulus.pageKey)}</div>) : <div className="practice-passage">{passage(card.unit.questionText)}</div>}
-    {images.filter(asset => asset.evidenceKind !== "scheme" && !rendered.has(asset.id)).map(picture)}
+    {images.filter(asset => asset.evidenceKind !== "scheme" && !isFullPageEvidence(asset) && !rendered.has(asset.id)).map(picture)}
     {!!card.unit.questionScope?.instruction && <p>{card.unit.questionScope.instruction}</p>}
     {!!card.unit.marks?.children.length && <p>{card.unit.marks.children.map(child => `${child.label}: ${child.maxMarks ?? "?"}`).join(" · ")}</p>}
   </div>;
@@ -70,7 +75,7 @@ export function PracticeRubric({ unit, images = [] }: { unit: PracticeCard["unit
   return <section className="practice-rubric" aria-label={t.scheme}>
     <h3>{t.scheme}</h3>
     {unit.rubric?.schemeText ? <SchemeMarkdown source={unit.rubric.schemeText} /> : <p className="hint">{t.noScheme}</p>}
-    {images.filter(asset => asset.evidenceKind === "scheme").map(asset => <figure key={asset.id}><img src={assetSrc(asset)} alt={`${t.scheme} · ${asset.pageKey}`} /><figcaption>{asset.pageKey}</figcaption></figure>)}
+    {images.filter(asset => asset.evidenceKind === "scheme" && !isFullPageEvidence(asset)).map(asset => <figure key={asset.id}><img src={assetSrc(asset)} alt={`${t.scheme} · ${asset.pageKey}`} /><figcaption>{asset.pageKey}</figcaption></figure>)}
   </section>;
 }
 

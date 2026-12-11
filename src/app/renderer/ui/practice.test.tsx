@@ -103,6 +103,21 @@ describe("Practice rendering", () => {
     expect(rubric).toContain("s:02");
     expect(rubric).not.toContain("q:01");
   });
+  it("hides full-page grading references but keeps inline figures and historical crops",()=>{
+    const q: PracticeAsset = {id:"q",pageKey:"q:01",figureId:"source-page-q:01",evidenceKind:"question",box:[0,0,1,1],
+      mimeType:"image/png",bytes:new Uint8Array([1,2,3]),checksum:"a".repeat(64),visualDigest:"b".repeat(64)};
+    const s: PracticeAsset = {...q,id:"s",pageKey:"s:02",figureId:"source-page-s:02",evidenceKind:"scheme",bytes:new Uint8Array([4,5,6])};
+    const inline: PracticeAsset = {...q,id:"inline",figureId:"F1",evidenceKind:undefined,box:[.1,.1,.5,.4],bytes:new Uint8Array([7,8,9])};
+    const saved = card({unit:{...emptyUnit("1(a)"),questionText:'Explain <figure id="F1"/>'}});
+    const prompt = renderToStaticMarkup(<PracticePrompt card={saved} images={[q,s,inline]}/>);
+    expect(prompt.match(/<img\b/g)).toHaveLength(1);
+    expect(prompt).toContain("BwgJ");
+    expect(prompt).not.toContain("AQID");
+    expect(prompt).not.toContain("BAUG");
+    const rubric = renderToStaticMarkup(<PracticeRubric unit={saved.unit} images={[q,s,inline]}/>);
+    expect(rubric).not.toContain("<img");
+    expect(rubric).not.toContain("BAUG");
+  });
 
 });
 
