@@ -252,10 +252,11 @@ export class PdfViewerController {
       // A concurrent dispose owns the loading task, including a task not yet open.
       if (generation !== this.#generation || this.#disposed) return;
       this.#document = pdf;
-      await this.#readGeometry(pdf, generation);
-      if (generation !== this.#generation) return;
+      const geometries = await this.#readGeometry(pdf, generation);
+      if (!geometries || generation !== this.#generation) return;
       this.#installObservers();
       this.#measure();
+      this.#callbacks.onPages(geometries);
       this.#centerHorizontally();
       this.#refreshPriorities();
       this.#schedule();
@@ -266,7 +267,7 @@ export class PdfViewerController {
   }
 
   /** Read sizes in batches, but commit layout once so late wide pages cannot change the zoom. */
-  async #readGeometry(pdf: PDFDocumentProxy, generation: number): Promise<void> {
+  async #readGeometry(pdf: PDFDocumentProxy, generation: number): Promise<PageGeometry[] | undefined> {
     const geometries: PageGeometry[] = [];
     const batchSize = C.geometryBatchSize;
     for (let start = 1; start <= pdf.numPages; start += batchSize) {
@@ -287,7 +288,7 @@ export class PdfViewerController {
       }
     }
     for (const geometry of geometries) this.#createPage(geometry);
-    this.#callbacks.onPages(geometries);
+    return geometries;
   }
 
   #createPage(geometry: PageGeometry): void {
@@ -1159,11 +1160,12 @@ export class PdfViewerController {
     record.canvasHost.replaceChildren();
   }
 
-  scrollToPage(pageNumber: number): void {
+  scrollToPage(pageNumber: number, top?: number, topOffset = 16): boolean {
     const record = this.#pages.get(pageNumber);
-    if (!record) return;
-    this.#scroll.scrollTop = record.wrapper.offsetTop;
+    if (!record || record.viewportHeight <= 0) return false;
+    this.#scroll.scrollTop = Math.max(0, record.wrapper.offsetTop + (top === undefined ? 0 : top * record.viewportHeight - topOffset));
     this.onScroll();
+    return true;
   }
 
   onScroll(): void {

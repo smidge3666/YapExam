@@ -3,37 +3,47 @@ import { currentAppLanguage, VOICE_STRINGS } from "../i18n.js";
 import { readStored, STORAGE_KEYS, writeStored } from "../storage.js";
 import { DEFAULT_HOLD_SHORTCUT, isDrawingUndoShortcut, isModifier, labelHoldShortcut, readHoldShortcut, shortcutFromKey, writeHoldShortcut, type HoldShortcut } from "../voice/shortcut.js";
 import { DEFAULT_DRAWING_SHORTCUTS, DRAWING_KEYS, readDrawingShortcuts, voiceUsesDrawingKey, writeDrawingShortcuts, type DrawingShortcuts } from "./drawing-shortcuts.js";
+import { DEFAULT_QUESTION_SHORTCUTS, QUESTION_KEYS, questionKeyAvailable, questionKeyLabel, readQuestionShortcuts, writeQuestionShortcuts, type QuestionShortcuts } from "./question-navigation.js";
 
 import { DEFAULT_PEN_PREFERENCES, readPenPreferences, resolvePenPreferences, writePenPreferences, type PenPreferences } from "./pen-preferences.js";
 
 export function useAnswerPreferences() {
   const [shortcut, setShortcut] = useState(readHoldShortcut);
   const [drawingShortcuts, setDrawingShortcuts] = useState(() => readDrawingShortcuts(shortcut));
+  const [questionShortcuts, setQuestionShortcuts] = useState(() => readQuestionShortcuts(shortcut, drawingShortcuts));
   const [penPreferences, setPenPreferences] = useState(readPenPreferences);
   const [debugMode, setDebugMode] = useState(() => readStored(STORAGE_KEYS.debugMode) === "true");
   return {
-    shortcut, drawingShortcuts, penPreferences, debugMode,
+    shortcut, drawingShortcuts, questionShortcuts, penPreferences, debugMode,
     updatePen(patch: Partial<PenPreferences>) {
       const next = resolvePenPreferences({ ...penPreferences, ...patch });
       setPenPreferences(next); writePenPreferences(next);
     },
     bind(value: HoldShortcut) {
-      if (isDrawingUndoShortcut(value) || Object.values(drawingShortcuts).some(key => voiceUsesDrawingKey(value, key))) return false;
+      if (isDrawingUndoShortcut(value) || Object.values(drawingShortcuts).some(key => voiceUsesDrawingKey(value, key)) ||
+          Object.values(questionShortcuts).some(key => !questionKeyAvailable(key, value, drawingShortcuts))) return false;
       setShortcut(value); writeHoldShortcut(value);
       // Keep a collision-repaired drawing key stable if the old voice key is later freed.
       writeDrawingShortcuts(drawingShortcuts);
+      writeQuestionShortcuts(questionShortcuts);
       return true;
     },
     bindDrawing(tool: keyof DrawingShortcuts, key: string) {
-      if (!DRAWING_KEYS.includes(key) || voiceUsesDrawingKey(shortcut, key) || drawingShortcuts[tool === "pen" ? "eraser" : "pen"] === key) return;
+      if (!DRAWING_KEYS.includes(key) || voiceUsesDrawingKey(shortcut, key) || drawingShortcuts[tool === "pen" ? "eraser" : "pen"] === key || Object.values(questionShortcuts).includes(key)) return;
       const next = { ...drawingShortcuts, [tool]: key };
       setDrawingShortcuts(next); writeDrawingShortcuts(next);
+      writeQuestionShortcuts(questionShortcuts);
+    },
+    bindQuestion(direction: keyof QuestionShortcuts, key: string) {
+      if (!questionKeyAvailable(key, shortcut, drawingShortcuts) || key === questionShortcuts[direction === "previous" ? "next" : "previous"]) return;
+      const next = { ...questionShortcuts, [direction]: key };
+      setQuestionShortcuts(next); writeQuestionShortcuts(next);
     },
     showDebug(value: boolean) { setDebugMode(value); writeStored(STORAGE_KEYS.debugMode, String(value)); },
   };
 }
 export const AnswerPreferencesContext = createContext<ReturnType<typeof useAnswerPreferences>>({
-  shortcut: DEFAULT_HOLD_SHORTCUT, drawingShortcuts: DEFAULT_DRAWING_SHORTCUTS, penPreferences: DEFAULT_PEN_PREFERENCES, updatePen: () => {}, debugMode: false, bind: () => false, bindDrawing: () => {}, showDebug: () => {},
+  shortcut: DEFAULT_HOLD_SHORTCUT, drawingShortcuts: DEFAULT_DRAWING_SHORTCUTS, questionShortcuts: DEFAULT_QUESTION_SHORTCUTS, penPreferences: DEFAULT_PEN_PREFERENCES, updatePen: () => {}, debugMode: false, bind: () => false, bindDrawing: () => {}, bindQuestion: () => {}, showDebug: () => {},
 });
 
 export function AnswerPreferenceControls() {
@@ -76,19 +86,35 @@ export function AnswerPreferenceControls() {
       </div>
       <span className="field-note">{t.shortcutHelp}</span>
       <div role="status">{feedback === "reserved" ? t.shortcutReserved : feedback === "unsupported" ? t.shortcutUnsupported :
-        feedback === "bound" ? t.shortcutBound(label) : feedback === "drawing-conflict" ? (currentAppLanguage() === "ms" ? "Pintasan ini digunakan untuk tulisan tangan. Pilih pintasan lain." : "This shortcut is used for handwriting. Choose another shortcut.") : null}</div>
+        feedback === "bound" ? t.shortcutBound(label) : feedback === "drawing-conflict" ? (currentAppLanguage() === "ms" ? "Pintasan ini sudah digunakan. Pilih pintasan lain." : "This shortcut is already in use. Choose another shortcut.") : null}</div>
     </div>
   </div>;
 }
 
+export function QuestionPreferenceControls() {
+  const { shortcut, drawingShortcuts, questionShortcuts, bindQuestion } = useContext(AnswerPreferencesContext);
+  const ms = currentAppLanguage() === "ms";
+  return <div className="answer-preferences" role="group" aria-label={ms ? "Pintasan soalan" : "Question shortcuts"}>
+    {(["previous", "next"] as const).map(direction => <label className="field" key={direction}>
+      {direction === "previous" ? (ms ? "Soalan sebelumnya" : "Previous question") : (ms ? "Soalan seterusnya" : "Next question")}
+      <select value={questionShortcuts[direction]} onChange={event => bindQuestion(direction, event.target.value)}>
+        {QUESTION_KEYS.map(key => <option key={key} value={key} disabled={!questionKeyAvailable(key, shortcut, drawingShortcuts) || key === questionShortcuts[direction === "previous" ? "next" : "previous"]}>
+          {questionKeyLabel(key)}{key === DEFAULT_QUESTION_SHORTCUTS[direction] ? (ms ? " (lalai)" : " (default)") : ""}
+        </option>)}
+      </select>
+    </label>)}
+    <p className="field-note">{ms ? "Pintasan soalan hanya aktif di luar medan teks. Draf disimpan secara automatik." : "Question shortcuts work outside text fields. Drafts are saved automatically."}</p>
+  </div>;
+}
+
 export function DrawingPreferenceControls() {
-  const { shortcut, drawingShortcuts, bindDrawing, penPreferences, updatePen } = useContext(AnswerPreferencesContext);
+  const { shortcut, drawingShortcuts, questionShortcuts, bindDrawing, penPreferences, updatePen } = useContext(AnswerPreferencesContext);
   const ms = currentAppLanguage() === "ms";
   return <div className="answer-preferences drawing-preferences" role="group" aria-label={ms ? "Pintasan tulisan tangan" : "Drawing shortcuts"}>
     {(["pen", "eraser"] as const).map(tool => <label className="field" key={tool}>
       {tool === "pen" ? (ms ? "Pintasan pen" : "Pen shortcut") : (ms ? "Pintasan pemadam" : "Eraser shortcut")}
       <select value={drawingShortcuts[tool]} onChange={event => bindDrawing(tool, event.target.value)}>
-        {DRAWING_KEYS.map(key => <option key={key} value={key} disabled={voiceUsesDrawingKey(shortcut, key) || key === drawingShortcuts[tool === "pen" ? "eraser" : "pen"]}>
+        {DRAWING_KEYS.map(key => <option key={key} value={key} disabled={voiceUsesDrawingKey(shortcut, key) || key === drawingShortcuts[tool === "pen" ? "eraser" : "pen"] || Object.values(questionShortcuts).includes(key)}>
           {key.toUpperCase()}{key === DEFAULT_DRAWING_SHORTCUTS[tool] ? (ms ? " (lalai)" : " (default)") : ""}
         </option>)}
       </select>
