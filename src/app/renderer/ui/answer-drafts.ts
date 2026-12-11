@@ -47,7 +47,7 @@ export class AnswerDrafts {
   }
   hasErrorFor(address: AnswerAddress) {
     const key = this.#key(address);
-    return this.#loadErrors.has(key) || !!this.#entries.get(key)?.error;
+    return (this.#pendingEdits.has(key) && this.#loadErrors.has(key)) || !!this.#entries.get(key)?.error;
   }
   get hasAnyDraft() {
     if (this.#persistedDraftUnits.size > 0 || this.#pendingEdits.size > 0) return true;

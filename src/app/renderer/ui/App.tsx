@@ -1975,7 +1975,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
         let switched = false;
         flushSync(() => {
           const select = () => { switched = true; setSelection({ runId, unitId }); };
-          if (answerPanel.current) answerPanel.current.requestNavigate(select);
+          if (answerPanel.current) answerPanel.current.requestNavigate(select, { drawSwitch: true });
           else select();
         });
         return switched;

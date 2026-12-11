@@ -199,7 +199,9 @@ export class VoiceCapture {
       if (this.#active !== a || a.intent !== "hold") return;
       if (!result.ok) { this.#settle(a, "failed"); return; }
       a.mic = this.microphone(frame => this.#pcm(a, frame), reason => { if (this.#active === a) void this.cancel(reason); });
-      if (!await a.mic.start() || this.#active !== a || a.intent !== "hold") return;
+      const started = await a.mic.start();
+      if (this.#active !== a || a.intent !== "hold") return;
+      if (!started) { void this.cancel("error"); return; }
       a.phase = "recording";
       this.#publish(a);
     } catch { if (this.#active === a && a.intent === "hold") void this.cancel("error"); }

@@ -15,7 +15,7 @@ import type { HandwritingController } from "./handwriting.js";
 import type { AnswerDrafts } from "./answer-drafts.js";
 import "./answer-composer.css";
 
-export type PanelHandle = { requestDiscard(after: () => void): void; requestNavigate(after: () => void): void; cancelReading(): void; savingInk(): boolean; draftWorkPending(): boolean; hasDraftText(): boolean };
+export type PanelHandle = { requestDiscard(after: () => void): void; requestNavigate(after: () => void, options?: { drawSwitch?: boolean }): void; cancelReading(): void; savingInk(): boolean; draftWorkPending(): boolean; hasDraftText(): boolean };
 type Action = "re-record" | "retry";
 type Retry = { operation: "answer:normalize" | "answer:send"; id: string; run(): void };
 export type AnswerActions = {
@@ -379,7 +379,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   const controller = useRef<VoiceCapture | null>(null);
   const lock = useRef(false);
   const passiveReview = useRef<Promise<void> | null>(null);
-  const pendingNavRef = useRef<(() => void) | null>(null);
+  const pendingNavRef = useRef<{ after: (() => void) | null } | null>(null);
   const [navigationPending, setNavigationPending] = useState(false);
   const hold = useRef<HeldKey | null>(null);
   const capturePhase = useRef<CaptureView["phase"]>("idle");
@@ -428,6 +428,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
 
   useLayoutEffect(() => {
     live.current = true;
+    setNavigationPending(false);
     const mic = new VoiceCapture(address, api, view => {
       capturePhase.current = view.phase;
       if (view.phase === "idle" || view.phase === "finishing") clearHeldInput();
@@ -499,10 +500,21 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     if (!hasText && capture.phase === "idle") after();
     else setDiscard({ after });
   }, [hasText, capture.phase, discard, cancelReading]);
-  const requestNavigate = useCallback((after: () => void) => {
+  const requestNavigate = useCallback((after: () => void, options?: { drawSwitch?: boolean }) => {
+    // Pointer admission requires selection and the new panel's admission hooks
+    // to commit in the same event. Never queue a selection for a rejected stroke.
+    if (options?.drawSwitch) {
+      if (capturePhase.current !== "idle" || passiveReview.current || lock.current || discard ||
+          pendingNavRef.current || inkAttempt.current?.phase === "saving" || drafts?.hasErrorFor(address)) return;
+      cancelReading();
+      handwriting?.finishGesture();
+      if (drafts?.hasPendingFor(address)) void drafts.flush(address);
+      after();
+      return;
+    }
     if (!drafts) { requestDiscard(after); return; }
     if (pendingNavRef.current) {
-      pendingNavRef.current = after;
+      if (pendingNavRef.current.after) pendingNavRef.current.after = after;
       return;
     }
     if (discard) return;
@@ -520,7 +532,8 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
         after();
         return;
       }
-      pendingNavRef.current = after;
+      const pending = { after: after as (() => void) | null };
+      pendingNavRef.current = pending;
       setNavigationPending(true);
       void (async () => {
         let saveFailed = false;
@@ -530,17 +543,17 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
             const settled = mic.whenSettled();
             if (cancelCapture && (phase === "connecting" || phase === "recording")) finishHold(true);
             const outcome = await settled;
-            if (outcome === "failed") return;
+            if (outcome === "failed" && !cancelCapture) return;
           }
           await passiveReview.current;
-          if (!live.current || controller.current !== mic) return;
+          if (!live.current || controller.current !== mic || !pending.after) return;
           saveFailed = !await drafts.flush(address);
           proceed = !saveFailed;
         } catch {
           saveFailed = true;
         } finally {
-          if (live.current && controller.current === mic) {
-            const target = pendingNavRef.current;
+          if (live.current && controller.current === mic && pendingNavRef.current === pending) {
+            const target = pending.after;
             pendingNavRef.current = null;
             setNavigationPending(false);
             if (target && proceed) target();
@@ -590,7 +603,9 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
         return;
       }
       if (event.key === "Escape" && (hold.current !== null || capturePhase.current !== "idle")) {
-        event.preventDefault(); event.stopImmediatePropagation(); finishHold(true);
+        event.preventDefault(); event.stopImmediatePropagation();
+        if (pendingNavRef.current) pendingNavRef.current.after = null;
+        finishHold(true);
         return;
       }
       if (event.defaultPrevented || document.querySelector('[aria-modal="true"]') || !matchesHoldShortcut(event, shortcut, holdButton.current) || !loaded || lock.current) return;

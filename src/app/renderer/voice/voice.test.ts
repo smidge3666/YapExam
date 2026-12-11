@@ -145,6 +145,20 @@ describe("hold and departure", () => {
     } finally { capture.dispose(); }
   });
 
+  it("settles a microphone returning false without a fault callback", async () => {
+    const h = harness(), view = vi.fn(), stop = vi.fn(async () => {});
+    const capture = new VoiceCapture(address, h.api, view, vi.fn(), () => ({ start: async () => false, stop }));
+    try {
+      expect(capture.start()).toBe(true);
+      expect(await capture.whenSettled()).toBe("failed");
+      expect(view.mock.lastCall?.[0].phase).toBe("idle");
+      expect(h.api["voice:stop"]).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ mode: "cancel", reason: "error" }));
+      expect(stop).toHaveBeenCalledWith(false);
+      expect(capture.start()).toBe(true);
+      expect(await capture.whenSettled()).toBe("failed");
+    } finally { capture.dispose(); }
+  });
+
   it.each(["Close", "Switch", "Delete"])("stops all tracks before %s proceeds and ignores late events", async () => {
     const h = harness();
     const ready = vi.fn(async () => true);

@@ -36,6 +36,10 @@ await withTestElectron("yapexam-speech-nav-", async (profile, launch) => {
     ipcMain.handle = (channel, fn) => handle(channel, async (event, request) => {
       if (channel === "answer:review" && request.text === "passive review sample")
         await new Promise(resolve => setTimeout(resolve, 1000));
+      if (channel === "voice:stop" && request.mode === "cancel" && request.unitId === "2(a)") {
+        await fn(event, request);
+        return {ok:false,error:{code:"E_VOICE_CAPTURE",message:"Synthetic cancel acknowledgement failure",detail:null,retryable:false}};
+      }
       return fn(event, request);
     });
     ${wrapper}
@@ -186,7 +190,22 @@ await withTestElectron("yapexam-speech-nav-", async (profile, launch) => {
     assert.equal(speech.takes, 6);
     assert.equal(gradeRequests, 1);
     assert.deepEqual(runtimeErrors, []);
-    console.log("PASS active hold retains discard confirmation, Cancel preserves capture and confirmed departure cancels");
+    console.log("PASS active hold retains discard confirmation, Cancel preserves capture and confirmed departure proceeds despite failed cancel acknowledgement");
+
+    await take("cancelled pending navigation");
+    await press("s");
+    assert.equal(await evaluate(selected(second.unitId)), true);
+    await dispatchKey("keyDown", "Escape", "Escape", 27);
+    await dispatchKey("keyUp", "Escape", "Escape", 27);
+    await ready(second.unitId);
+    await sleep(1000);
+    assert.equal(await evaluate(selected(second.unitId)), true, "Escape cancels the pending navigation as well as capture");
+    await press("s");
+    await ready(third.unitId);
+    assert.equal(speech.takes, 7);
+    assert.equal(gradeRequests, 1);
+    assert.deepEqual(runtimeErrors, []);
+    console.log("PASS Escape cancels pending speech navigation and a subsequent explicit navigation still works");
   }, { entry: fixture.entry });
   } finally { await fixture.close(); }
 });

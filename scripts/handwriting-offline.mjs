@@ -104,6 +104,17 @@ try {
       settings: { schemaId: "spm-science-en", roleOverrides: {}, customModels: [] },
     }));
     const entry = await loopbackMainEntry(userData);
+    const wrapper = await readFile(entry, "utf8");
+    await writeFile(entry, `
+      import { ipcMain } from "electron";
+      const handle = ipcMain.handle.bind(ipcMain);
+      ipcMain.handle = (channel, fn) => handle(channel, async (event, request) => {
+        if (channel === "answer:draftSave" && request.unitId === "1(a)" && request.ink?.length)
+          await new Promise(resolve => setTimeout(resolve, 750));
+        return fn(event, request);
+      });
+      ${wrapper}
+    `);
     const port = await freePort();
     const electron = launch(port, "ignore", entry, ["--password-store=basic"]);
     const page = await connectTestPage(port, electron);
@@ -210,7 +221,15 @@ try {
       check("Ctrl+Z undoes drawing without provider requests", requests.length === 0);
       await draw(0);
       check("pen lift sends no requests", requests.length === 0);
+      // No click or wait for the 250 ms autosave: the second pointer-down
+      // must select the other unit and admit its very first stroke.
+      await draw(1);
+      check("first stroke on the next question selects it synchronously", await evaluate(`document.querySelector('.pdf-overlay-box[aria-pressed="true"]')?.dataset.unitId === ${JSON.stringify(other.unitId)}`));
       await eventually(async () => (await value("answer:draftGet", address)).ink.length === 1, "first vector draft persisted");
+      await eventually(async () => (await value("answer:draftGet", other)).ink.length === 1, "immediate second vector draft persisted");
+      check("rapid drawing across questions preserves both first strokes", requests.length === 0);
+      await button("Clear", ".pdf-writing-toolbar");
+      await eventually(async () => (await value("answer:draftGet", other)).ink.length === 0, "second vector draft cleared");
       const unsentInk = (await value("answer:draftGet", address)).ink;
       await select(1);
       check("other unit remains uncommitted", (await value("answer:get", other)).answer === null);

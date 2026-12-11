@@ -123,6 +123,23 @@ describe("answer draft coordinator", () => {
     expect(disk.get("a")?.text).toBe("unsaved");
   });
 
+  it("scopes departure errors to failed writes or failed reads with queued edits", async () => {
+    const { drafts, get } = fixture(), a = address("a"), b = address("b");
+    get.mockRejectedValueOnce(new Error("read unavailable"));
+    expect(await drafts.load(a)).toBeUndefined();
+    expect(drafts.hasError).toBe(true);
+    expect(drafts.hasErrorFor(a)).toBe(false);
+    expect(drafts.hasSaveError).toBe(false);
+    get.mockRejectedValueOnce(new Error("read still unavailable"));
+    drafts.setText(a, "queued edit");
+    await drafts.load(a);
+    expect(drafts.hasErrorFor(a)).toBe(true);
+    expect(drafts.hasErrorFor(b)).toBe(false);
+    expect(drafts.hasSaveError).toBe(true);
+    expect(await drafts.flush(a)).toBe(true);
+    expect(drafts.hasErrorFor(a)).toBe(false);
+  });
+
   it.each([undefined, "older-take"])("retains newly finalized speech through revision conflict (disk voice %s)", async oldVoice => {
     const { drafts, save, disk } = fixture(), a = address("a");
     await drafts.load(a);
