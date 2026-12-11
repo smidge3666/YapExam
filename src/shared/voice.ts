@@ -1,4 +1,5 @@
 import type { E } from "./errors.js";
+import type { Box } from "./analysis.js";
 
 export type VoiceCode = (typeof E)[Extract<keyof typeof E, `VOICE_${string}` | `ANSWER_${string}`>];
 export type AnswerRun = { subjectId: string; sessionId: string; runId: string };
@@ -53,7 +54,12 @@ export type NormalizeAnswer = DraftAddress & { text: string; requestId: string; 
 export type NormalizedAnswer = { normalizedText: string; formatId: string };
 export type SendAnswer = DraftAddress & {
   submissionId: string; expectedRevision: number; reviewId: string; finalText: string;
-  formatId: string | null; proceedWrong: boolean;
+  formatId: string | null; proceedWrong: boolean; submittedDraftRevision?: number;
 };
-export type AnswerReceipt = { unitId: string; revision: number; answered: true };
-export type HandwritingSave = AnswerAddress & { submissionId: string; expectedRevision: number; pngBytes: ArrayBuffer };
+export type AnswerReceipt = { unitId: string; revision: number; answered: true; draftRevision?: number };
+export type HandwritingSave = AnswerAddress & { submissionId: string; expectedRevision: number; pngBytes: ArrayBuffer; submittedDraftRevision?: number };
+export type DraftInkPoint = { x: number; y: number; pressure?: number };
+export type DraftInkFragment = { unitId: string; pageNumber: number; box: Box; width: number; height: number; sourceId?: string; trimTrailing?: boolean };
+export type DraftInkStroke = { fragment: DraftInkFragment; points: readonly DraftInkPoint[]; nib?: number; color?: string; smoothing?: number };
+export type AnswerDraft = { revision: number; structureRevision: string; text: string; ink: DraftInkStroke[]; voice?: { draftId: string } };
+export type AnswerDraftSave = AnswerAddress & { expectedRevision: number; structureRevision: string; text: string; ink: readonly DraftInkStroke[]; voiceDraftId?: string };
