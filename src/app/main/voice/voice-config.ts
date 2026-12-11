@@ -1,6 +1,7 @@
 import { E } from "@shared/errors.js";
 import type { DeepgramProfile } from "@shared/types.js";
 import type { VoiceCode } from "@shared/voice.js";
+import type { NativeTransportFault } from "../pi-native-transport.js";
 
 export const VOICE_CONFIG = Object.freeze({
   sampleRateHz: 16000, channels: 1, nominalFrameMs: 100,
@@ -39,14 +40,14 @@ const messages: Record<VoiceCode, string> = {
   [E.ANSWER_SCHEMA]: "The speech policy is unavailable or invalid. Check the subject schema.",
   [E.ANSWER_REVIEW]: "Review the current wording and spoken-language assessment before continuing.",
   [E.ANSWER_CONFLICT]: "This answer has changed or this submission was already used. Reload the saved answer.",
-  [E.ANSWER_ROUTE]: "Configure an available Formatter model and thinking setting in Providers.",
+  [E.ANSWER_ROUTE]: "Check the Formatter provider connection, account model access and thinking setting in Providers.",
   [E.ANSWER_PROMPT]: "The Formatter instructions are missing or invalid. Check the Formatter prompt.",
-  [E.ANSWER_FORMAT]: "Normalize did not finish successfully. Retry explicitly or edit the answer yourself.",
+  [E.ANSWER_FORMAT]: "Normalize did not finish. Check provider usage allowance and rate limits, then retry explicitly or edit the answer yourself.",
   [E.ANSWER_WRITE]: "The answer store could not complete the operation. Reopen the session and try again.",
 };
 
 export class VoiceFault extends Error {
-  constructor(readonly code: VoiceCode) { super(messages[code]); }
+  constructor(readonly code: VoiceCode, readonly nativeFault?: NativeTransportFault) { super(nativeFault?.message ?? messages[code]); }
 }
 /** A user-aborted start is control flow, not a provider fault. */
 export class CancelledStart extends VoiceFault {

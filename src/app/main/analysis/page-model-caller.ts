@@ -3,7 +3,9 @@ import { createModels, createProvider } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import type { Model, TextContent, ImageContent } from "@earendil-works/pi-ai";
 import type { ExtractionVersion, UsageRecord } from "@shared/analysis.js";
-import { PlanTransportFault, type PlanTransportKind, type PlanOptions, type PlanResponse, type PlanResponseInput } from "../chatgpt-plan-transport.js";
+import { NativeTransportFault } from "../pi-native-transport.js";
+import type { ThinkingLevel } from "@shared/types.js";
+import { nativeContent, type DispatchNative } from "../voice/formatter-caller.js";
 import { qaBudgetEnabled, qaBudgetFetch } from "../qa-budget.js";
 
 /** What one page call is given. No cross-slot material exists in this type (contract §16h). */
@@ -64,10 +66,8 @@ export interface PageCallResult {
   readonly stopReason: string;
   readonly errorMessage: string | null;
   readonly usage: UsageRecord | null;
-  /** Typed safe plan failures take precedence over HTTP status and legacy message heuristics. */
-  readonly planFailure?: PlanTransportKind;
-  /** Native connection exists but its route has not been approved for dispatch. */
-  readonly nativeRouteBlocked?: boolean;
+  /** Typed safe native failures take precedence over HTTP status and message heuristics. */
+  readonly nativeFailure?: NativeTransportFault["kind"];
   readonly latencyMs: number;
   /** HTTP status when the transport reported one; for classification/logging only. */
   readonly status: number | null;
@@ -94,8 +94,7 @@ interface PageTargetBase {
 }
 export type PageModelTarget = PageTargetBase & (
   | { readonly kind?: "api-compatible"; readonly baseUrl: string }
-  | { readonly kind: "chatgpt-plan"; readonly baseUrl?: never; readonly planOptions: PlanOptions }
-  | { readonly kind: "pi-native"; readonly upstreamId: string; readonly baseUrl?: never }
+  | { readonly kind: "pi-native"; readonly upstreamId: string; readonly baseUrl?: never; readonly thinking: ThinkingLevel }
 );
 
 /** A caller: one page in, one reply out. */
@@ -104,7 +103,6 @@ export interface PageModelCaller {
 }
 
 export type ApiKeyResolver = (providerId: string) => Promise<string | null>;
-export type PlanPageDispatch = (providerId: string, input: Omit<PlanResponseInput, "accessToken" | "fetch">) => Promise<PlanResponse>;
 
 // Fixed labels emitted by page-validation.ts. Unknown future checks are omitted until
 // explicitly supported, so this boundary never serializes arbitrary persisted strings.
@@ -225,23 +223,18 @@ function pageContent(input: PageCallInput): (TextContent | ImageContent)[] {
  * at construction, so a role change takes effect on the next page with no restart
  * (contract §14, spec §22 rule 12).
  */
-export function createPageModelCaller(resolveKey: ApiKeyResolver, dispatchPlan?: PlanPageDispatch): PageModelCaller {
+export function createPageModelCaller(resolveKey: ApiKeyResolver, dispatchNative?: DispatchNative): PageModelCaller {
   return {
     async call(target: PageModelTarget, input: PageCallInput): Promise<PageCallResult> {
       const started = performance.now();
 
-      if (target.kind === "chatgpt-plan") {
+      if (target.kind === "pi-native") {
         if (qaBudgetEnabled()) return {
-          text: "", stopReason: "error", errorMessage: null, usage: null, planFailure: "route",
+          text: "", stopReason: "error", errorMessage: null, usage: null, nativeFailure: "route",
           latencyMs: Math.round(performance.now() - started), status: null, retryAfterMs: null, timedOut: false,
         };
-        return callPlanPage(target, input, dispatchPlan, started);
+        return callNativePage(target, input, dispatchNative, started);
       }
-      if (target.kind === "pi-native") return {
-        text: "", stopReason: "error", errorMessage: null, usage: null,
-        nativeRouteBlocked: true, latencyMs: Math.round(performance.now() - started),
-        status: null, retryAfterMs: null, timedOut: false,
-      };
 
       const model: Model<"openai-completions"> = {
         id: target.modelId,
@@ -384,33 +377,32 @@ export function createPageModelCaller(resolveKey: ApiKeyResolver, dispatchPlan?:
 
 // Keep the same caller deadlines for page extraction and explicit repair. The
 // main-owned gateway additionally binds the request to the connection generation.
-async function callPlanPage(
-  target: Extract<PageModelTarget, { kind: "chatgpt-plan" }>, input: PageCallInput,
-  dispatch: PlanPageDispatch | undefined, started: number,
+async function callNativePage(
+  target: Extract<PageModelTarget, { kind: "pi-native" }>, input: PageCallInput,
+  dispatch: DispatchNative | undefined, started: number,
 ): Promise<PageCallResult> {
   const deadline = AbortSignal.timeout(input.timeoutMs);
   const signal = AbortSignal.any([input.signal, deadline]);
   const slowTimer = input.onSlow ? setTimeout(() => input.onSlow!(Math.round(performance.now() - started)), input.slowWarnMs) : null;
   const elapsed = () => Math.round(performance.now() - started);
   try {
-    if (signal.aborted) throw new PlanTransportFault(deadline.aborted ? "timeout" : "interrupted");
-    if (!dispatch) throw new PlanTransportFault("permission");
-    // Even a wrongly assembled target must not silently drop an explicitly set limit.
-    if (target.temperature !== null || target.maxOutputTokens !== null) throw new PlanTransportFault("unsupported");
+    if (signal.aborted) throw new NativeTransportFault(deadline.aborted ? "timeout" : "interrupted");
+    if (!dispatch) throw new NativeTransportFault("permission");
+    if (!target.inputModalities.includes("image")) throw new NativeTransportFault("unsupported");
     const result = await dispatch(target.providerId, {
-      model: target.modelId, instructions: input.promptText, content: pageContent(input),
-      options: target.planOptions, signal,
+      model: target.modelId, instructions: input.promptText, ...nativeContent(pageContent(input)),
+      thinking: target.thinking, maxOutputTokens: target.maxOutputTokens, temperature: target.temperature, signal,
       maxOutputBytes: input.manualScheme || input.manualQuestion ? 512_000 : 2 * 1024 * 1024,
     });
-    if (signal.aborted) throw new PlanTransportFault(deadline.aborted ? "timeout" : "interrupted");
+    if (signal.aborted) throw new NativeTransportFault(deadline.aborted ? "timeout" : "interrupted");
     return { text: result.text, stopReason: "stop", errorMessage: null, usage: result.usage,
       latencyMs: elapsed(), status: null, retryAfterMs: null, timedOut: false };
   } catch (cause) {
-    const fault = deadline.aborted ? new PlanTransportFault("timeout") :
-      input.signal.aborted ? new PlanTransportFault("interrupted") :
-      cause instanceof PlanTransportFault ? cause : new PlanTransportFault("network");
+    const fault = deadline.aborted ? new NativeTransportFault("timeout") :
+      input.signal.aborted ? new NativeTransportFault("interrupted") :
+      cause instanceof NativeTransportFault ? cause : new NativeTransportFault("network");
     return { text: "", stopReason: "error", errorMessage: fault.message, usage: null,
-      planFailure: fault.kind, latencyMs: elapsed(), status: fault.status ?? null,
+      nativeFailure: fault.kind, latencyMs: elapsed(), status: fault.status ?? null,
       retryAfterMs: fault.retryAfterMs ?? null, timedOut: fault.kind === "timeout" };
   } finally {
     if (slowTimer !== null) clearTimeout(slowTimer);

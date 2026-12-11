@@ -21,7 +21,6 @@ import type {
 } from "@shared/types.js";
 import { ROLES, THINKING_LEVELS } from "@shared/types.js";
 import { DeepgramSettings } from "./DeepgramSettings.js";
-import { ChatGPTPlanSettings } from "./ChatGPTPlanSettings.js";
 import { PiNativeSettings, nativeRoleAllowed, useNativeInventory } from "./PiNativeSettings.js";
 import { ModelPicker } from "./ModelPicker.js";
 import { assignModel, commonAssignment } from "./model-selection.js";
@@ -37,7 +36,7 @@ import { GeneralSettings } from "./GeneralSettings.js";
 import { DebugSettings } from "./DebugSettings.js";
 import { animationDuration, useAnimationSpeed } from "./animation-speed.js";
 import type { RoleRoutingTable } from "@shared/types.js";
-import { APP_STRINGS, DEBUG_STRINGS, DRAFT_STRINGS, VOICE_STRINGS, SCHEMA_EDITOR_STRINGS, AGENT_EDITOR_STRINGS, CHATGPT_PLAN_STRINGS, PI_CATALOG_STRINGS, PI_NATIVE_STRINGS, currentAppLanguage } from "../i18n.js";
+import { APP_STRINGS, DEBUG_STRINGS, DRAFT_STRINGS, VOICE_STRINGS, SCHEMA_EDITOR_STRINGS, AGENT_EDITOR_STRINGS, PROVIDER_STRINGS, PI_CATALOG_STRINGS, PI_NATIVE_STRINGS, currentAppLanguage } from "../i18n.js";
 import { presentStatus } from "./session-status.js";
 import { overlayHiddenReason } from "../pdf/overlay-evidence.js";
 import type { ViewerOverlayInput } from "./PdfViewer.js";
@@ -1067,7 +1066,6 @@ function SchemaLanguageSetting({ value, onChange }: { value: string; onChange: (
 function Providers({ providers, models, onModels, onSaved, onDeleted }: { providers: readonly ProviderSummary[]; models: Record<string, readonly DiscoveredModel[]>; onModels: (id: string, values: readonly DiscoveredModel[]) => void; onSaved: () => Promise<void>; onDeleted: () => Promise<void> }) {
   const [editing, setEditing] = useState<{ id: string | null } | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [showPlan, setShowPlan] = useState(false);
   const [native, setNative] = useState<{ id: string | null } | null>(null);
   const [notice, setNotice] = useState("");
   const menu = useRef<HTMLDivElement>(null);
@@ -1089,14 +1087,9 @@ function Providers({ providers, models, onModels, onSaved, onDeleted }: { provid
         {menuOpen && <div className="provider-add-options"><button type="button" onClick={() => { setNative({ id: null }); setMenuOpen(false); }}>{PI_NATIVE_STRINGS[currentAppLanguage()].title}</button><button type="button" onClick={() => { setEditing({ id: null }); setMenuOpen(false); setNotice(""); }}>Custom Provider</button></div>}
       </div></div>
       <div className="panel-body tight">
-        {providers.filter(provider => provider.kind === "chatgpt-plan").map(provider => <button type="button" className="row chatgpt-plan-row" key={provider.id} onClick={() => setShowPlan(true)}>
-          <span className="row-avatar">C</span>
-          <span className="row-text"><strong>{CHATGPT_PLAN_STRINGS[currentAppLanguage()].title}</strong><small>{CHATGPT_PLAN_STRINGS[currentAppLanguage()][provider.connectionState]}</small></span>
-          <span className="row-meta">{provider.models.length} models</span>
-        </button>)}
         {providers.filter(provider => provider.kind === "pi-native").map(provider => <button type="button" className="row native-provider-row" key={provider.id} onClick={() => setNative({ id: provider.upstreamId })}>
           <span className="row-avatar">{provider.label.slice(0, 1).toUpperCase()}</span>
-          <span className="row-text"><strong>{provider.label}</strong><small>{CHATGPT_PLAN_STRINGS[currentAppLanguage()][provider.connectionState]}</small></span>
+          <span className="row-text"><strong>{provider.label}</strong><small>{PROVIDER_STRINGS[currentAppLanguage()][provider.connectionState]}</small></span>
           <span className="row-meta">{provider.models.length} models</span>
         </button>)}
         {custom.map((provider) => <button type="button" className="row" key={provider.id} onClick={() => { setEditing({ id: provider.id }); setNotice(""); }}>
@@ -1108,8 +1101,7 @@ function Providers({ providers, models, onModels, onSaved, onDeleted }: { provid
       </div>
     </section>
     <DeepgramSettings />
-    {showPlan && <ChatGPTPlanSettings providers={providers} onChanged={onSaved} onClose={() => setShowPlan(false)} />}
-    {native && <PiNativeSettings initialId={native.id} providers={providers} onChanged={onSaved} onClose={() => setNative(null)} onChatGPT={() => { setNative(null); setShowPlan(true); }} />}
+    {native && <PiNativeSettings initialId={native.id} providers={providers} onChanged={onSaved} onClose={() => setNative(null)} />}
     {editing && <ProviderForm key={editing.id ?? "new"} provider={selected} models={selected ? (models[selected.id] ?? selected.models) : []} onModels={onModels} onClose={() => setEditing(null)} onSaved={async (message) => { await onSaved(); setNotice(message); setEditing(null); }} onDeleted={async () => { await onDeleted(); setEditing(null); }} />}
   </div>;
 }
@@ -1210,7 +1202,7 @@ export function ModelSelection({ subjects, providers, roleRouting, onRoleRouting
   const [customThinking, setCustomThinking] = useState<import("@shared/types.js").ThinkingLevel>("off");
   const providerLabel = (providerId: string) => providers.find((provider) => provider.id === providerId)?.label ?? providerId;
 
-  const strings = CHATGPT_PLAN_STRINGS[currentAppLanguage()];
+  const strings = PROVIDER_STRINGS[currentAppLanguage()];
   const nativeStrings = PI_NATIVE_STRINGS[currentAppLanguage()];
   const { inventory } = useNativeInventory(!nativeFactories && providers.some(provider => provider.kind === "pi-native"));
   const factories = nativeFactories ?? inventory ?? [];
@@ -1219,7 +1211,6 @@ export function ModelSelection({ subjects, providers, roleRouting, onRoleRouting
     return !!provider && nativeRoleAllowed(provider, factories, role);
   };
   const providerOptions = providers.flatMap((provider) => {
-    if (provider.kind === "chatgpt-plan" && provider.connectionState !== "connected") return [];
     if (!roleAllowed(provider.id)) return [];
     const discovered = provider.models.map((model) => ({ providerId: provider.id, modelId: model.id, value: `${provider.id}:${model.id}`, label: `${provider.label} / ${model.displayName ?? model.id}` }));
     const manual = (provider.manualModelIds ?? [])
@@ -1232,14 +1223,15 @@ export function ModelSelection({ subjects, providers, roleRouting, onRoleRouting
     label: `${subject.name} / ${providerLabel(model.providerId)} / ${model.modelId}`,
   })));
   const isAvailable = (providerId: string, modelId: string, role?: import("@shared/types.js").Role) =>
-    roleAllowed(providerId, role) && providerOptions.some(option => option.providerId === providerId && option.modelId === modelId);
+    roleAllowed(providerId, role) &&
+    (role !== "vision" || providers.find(p => p.id === providerId)?.kind !== "pi-native" ||
+      !!providers.find(p => p.id === providerId)?.models.find(m => m.id === modelId)?.inputModalities.includes("image")) &&
+    providerOptions.some(option => option.providerId === providerId && option.modelId === modelId);
   const allowedThinking = (providerId: string, modelId: string): readonly import("@shared/types.js").ThinkingLevel[] => {
     const provider = providers.find(p => p.id === providerId);
     const model = provider?.models.find(m => m.id === modelId);
     if (provider?.kind === "pi-native") return model?.thinkingLevels ?? ["off"];
-    return provider?.kind === "chatgpt-plan"
-      ? model?.thinkingLevels ?? THINKING_LEVELS.filter(level => level !== "max")
-      : THINKING_LEVELS.filter(level => provider?.kind !== "api-compatible" || provider.thinkingLevelMap?.[level] !== null);
+    return THINKING_LEVELS.filter(level => provider?.kind !== "api-compatible" || provider.thinkingLevelMap?.[level] !== null);
   };
   const customThinkingAllowed = (() => {
     const [providerId, ...modelParts] = customModelValue.split(":");
@@ -1247,22 +1239,18 @@ export function ModelSelection({ subjects, providers, roleRouting, onRoleRouting
   })();
   const unavailableReason = (providerId: string, role?: import("@shared/types.js").Role) => {
     const provider = providers.find(p => p.id === providerId);
-    if (provider?.kind === "chatgpt-plan") {
-      return provider.connectionState !== "connected" ? strings.unavailableConnection : strings.unavailableCatalog;
-    }
     if (provider?.kind === "pi-native") return provider.connectionState !== "connected" ? nativeStrings.unavailableConnection : !roleAllowed(providerId, role) ? nativeStrings.unavailableRole : strings.unavailableCatalog;
     return strings.unavailable;
   };
   const capability = (providerId: string, modelId: string) => {
     const provider = providers.find(p => p.id === providerId);
-    if (provider?.kind !== "chatgpt-plan") return null;
+    if (provider?.kind !== "pi-native") return null;
     const modalities = provider.models.find(m => m.id === modelId)?.inputModalities;
     if (!modalities?.length) return "unknown";
     return modalities.includes("image") ? "supported" : "unsupported";
   };
   const roleCapability = (role: import("@shared/types.js").Role, model: { providerId: string; modelId: string }, short = false) => {
     const image = capability(model.providerId, model.modelId);
-    if (role === "grader" && image !== null) return short ? strings.graderNoImagesShort : strings.graderNoImages;
     if (image === null || image === "supported") return null;
     if (role === "vision") return image === "unknown"
       ? (short ? strings.imageUnknownShort : strings.visionUnknown)
@@ -1276,14 +1264,13 @@ export function ModelSelection({ subjects, providers, roleRouting, onRoleRouting
   const modelLabel = (model: { providerId: string; modelId: string }, role?: import("@shared/types.js").Role) => {
     const provider = providers.find(p => p.id === model.providerId);
     const name = provider?.models.find(m => m.id === model.modelId)?.displayName ?? model.modelId;
-    return `${providerLabel(model.providerId)} / ${name}${isAvailable(model.providerId, model.modelId, role) ? "" : ` (${unavailableReason(model.providerId, role)})`}`;
+    return `${providerLabel(model.providerId)} / ${name}${isAvailable(model.providerId, model.modelId, role) ? "" : ` (${(provider?.kind === "pi-native" && provider.connectionState === "connected" && provider.models.some(m => m.id === model.modelId) && role && roleCapability(role, model, true)) || unavailableReason(model.providerId, role)})`}`;
   };
 
   const sharedAvailable = (model: { providerId: string; modelId: string }) => {
     const provider = providers.find(p => p.id === model.providerId);
     const discovered = provider?.models.find(m => m.id === model.modelId);
     return !!discovered?.inputModalities.includes("image") &&
-      (provider?.kind !== "chatgpt-plan" || discovered.metadataSource === "pi") &&
       ROLES.every(role => isAvailable(model.providerId, model.modelId, role)) &&
       allowedThinking(model.providerId, model.modelId).length > 0;
   };
@@ -1314,13 +1301,6 @@ export function ModelSelection({ subjects, providers, roleRouting, onRoleRouting
     const routing = assignModel(roleRouting, ROLES, { providerId: model.providerId, modelId: model.modelId },
       role => isAvailable(model.providerId, model.modelId, role), allowedThinking(model.providerId, model.modelId));
     if (!routing) return;
-    if (providers.find(provider => provider.id === model.providerId)?.kind === "chatgpt-plan" && ROLES.some(role => {
-      const route = routing[role];
-      return route?.temperature != null || route?.maxOutputTokens != null;
-    })) {
-      setRoutingError("ChatGPT does not support the existing temperature or output limit settings. The shared assignment was not changed.");
-      return;
-    }
     await saveRouting(routing);
   };
   const setRoleModel = async (role: import("@shared/types.js").Role, value: string) => {
@@ -1366,7 +1346,7 @@ export function ModelSelection({ subjects, providers, roleRouting, onRoleRouting
       <div className="panel-body">
         <h2>Roles</h2>
         {providerOptions.length === 0 ? <div className="model-setup-note">
-          <p className="field-note">{providers.length === 0 ? "Add a provider before assigning models." : "No selectable models yet. Connect a provider and refresh its models, or add a supported manual model in Providers."}</p>
+          <p className="field-note">{providers.length === 0 ? "Add a provider before assigning models." : "No selectable models yet. Connect a provider, or add a supported manual model in Providers."}</p>
           {onConfigureProviders && <button type="button" className="secondary-button" onClick={onConfigureProviders}>Configure providers</button>}
         </div> : null}
         <div className="field"><span>Model</span><ModelPicker label="Shared model" value={commonValue} triggerLabel={commonLabel} disabled={saving || sharedOptions.length === 0} onChange={value => void setSharedModel(value)} options={sharedOptions.map(option => ({ key: option.value, value: option.value, label: option.label }))} /></div>
@@ -1381,15 +1361,15 @@ export function ModelSelection({ subjects, providers, roleRouting, onRoleRouting
           const selected = routing?.model;
           const current = selected ? `${selected.providerId}:${selected.modelId}` : "";
           const thinking = routing?.thinking.kind === "preset" ? routing.thinking.level : "off";
-          const warning = selected && isAvailable(selected.providerId, selected.modelId, role) ? roleCapability(role, selected) : null;
+          const warning = selected ? roleCapability(role, selected) : null;
           const supportedLevels = selected ? allowedThinking(selected.providerId, selected.modelId) : THINKING_LEVELS;
-          const hasRoleOptions = providerOptions.some(option => roleAllowed(option.providerId, role));
+          const hasRoleOptions = providerOptions.some(option => isAvailable(option.providerId, option.modelId, role));
           return <div className="routing-grid" key={role}>
             <span className="routing-role">{roleLabel(role)}</span>
             <ModelPicker label={`${role} model`} emptyTriggerLabel={hasRoleOptions ? "Choose model…" : "Unassigned"} value={current} disabled={saving} onChange={value => void setRoleModel(role, value)} options={[
               { key: "unassigned", value: "", label: "Unassigned" },
               ...(selected && !isAvailable(selected.providerId, selected.modelId, role) ? [{ key: "unavailable", value: current, label: modelLabel(selected, role), disabled: true }] : []),
-              ...providerOptions.filter(option => roleAllowed(option.providerId, role)).map(option => ({ key: `p:${option.value}`, value: option.value, label: optionLabel(option.label, role, option) })),
+              ...providerOptions.filter(option => roleAllowed(option.providerId, role) && (option.value !== current || isAvailable(option.providerId, option.modelId, role))).map(option => ({ key: `p:${option.value}`, value: option.value, label: optionLabel(option.label, role, option), disabled: !isAvailable(option.providerId, option.modelId, role) })),
               ...customOptions.filter(option => isAvailable(option.providerId, option.modelId, role)).map(option => ({ key: `c:${option.label}`, value: `${option.providerId}:${option.modelId}`, label: optionLabel(option.label, role, option), group: "Subject selections" })),
             ]} />
             <select value={thinking} disabled={saving || !selected || !isAvailable(selected.providerId, selected.modelId, role)} onChange={(event) => void setRoleThinking(role, event.target.value as import("@shared/types.js").ThinkingLevel)}>{THINKING_LEVELS.map((level) => <option key={level} value={level} disabled={!supportedLevels.includes(level)}>{level}</option>)}</select>

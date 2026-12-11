@@ -58,25 +58,20 @@ describe("whole-paper caller capacity, routing and guard", () => {
     expect(small.preflight(content(), 1000).inputBytes).toBeLessThan(STRUCTURE_CONFIG.inputBytes);
     expect(before).not.toHaveBeenCalled(); expect(f.send).not.toHaveBeenCalled();
   });
-  it("admits account-listed Plan models without Pi capacity metadata and blocks invalid native routes", async () => {
+  it("blocks missing or disconnected native routes before dispatch", async () => {
     const f = await fixture();
-    const dispatchPlan: NonNullable<RoleChatDeps["dispatchPlan"]> = vi.fn(async (_id, _input, before) => {
-      await before?.(); return { text: "{}", usage: null } as Awaited<ReturnType<NonNullable<RoleChatDeps["dispatchPlan"]>>>;
-    });
-    const plan = await preparePaperStructureCaller({ ...f.deps, provider: () => ({ ...f.provider, kind: "chatgpt-plan", connectionState: "connected", models: [{ id: "fixture", contextLength: null }] }), dispatchPlan }, "subject");
-    expect(plan.provenance).toMatchObject({ contextLength: null, maxOutputTokens: STRUCTURE_CONFIG.outputTokens });
-    const before = vi.fn(async () => {});
-    expect(await plan.call(content(), new AbortController().signal, before, () => {})).toBe("{}");
-    expect(before).toHaveBeenCalledOnce();
-    await expect(preparePaperStructureCaller({ ...f.deps, provider: () => ({ id: "fixture", kind: "pi-native", upstreamId: "openrouter", connectionState: "connected" }) }, "subject")).rejects.toMatchObject({ code: "route" });
-    await expect(preparePaperStructureCaller({ ...f.deps, provider: () => ({ ...f.provider, kind: "chatgpt-plan", connectionState: "connected", models: [] }), dispatchPlan }, "subject")).rejects.toMatchObject({ code: "route" });
+    const dispatchNative = vi.fn<NonNullable<RoleChatDeps["dispatchNative"]>>();
+    for (const connectionState of ["connected", "disconnected"] as const) {
+      await expect(preparePaperStructureCaller({ ...f.deps, dispatchNative, provider: () => ({ id: "fixture", kind: "pi-native", upstreamId: "openai", connectionState, models: [] }) }, "subject")).rejects.toMatchObject({ code: "route" });
+    }
+    expect(dispatchNative).not.toHaveBeenCalled();
   });
   it("uses exact native model metadata and caps output at the discovered maximum", async () => {
     const f = await fixture();
     const dispatchNative: NonNullable<RoleChatDeps["dispatchNative"]> = vi.fn(async (_id, _input, before) => {
       await before?.(); return { text: "{}", usage: { inputTokens: 10, outputTokens: 2, reasoningTokens: null, cost: null } };
     });
-    const caller = await preparePaperStructureCaller({ ...f.deps, dispatchNative, provider: () => ({ id: "fixture", kind: "pi-native", upstreamId: "openrouter", connectionState: "connected", models: [{ id: "fixture", contextLength: 128_000, maxOutputTokens: 16_384, metadataSource: "pi", thinkingLevels: ["off"], inputModalities: ["text"] }] }) }, "subject");
+    const caller = await preparePaperStructureCaller({ ...f.deps, dispatchNative, provider: () => ({ id: "fixture", kind: "pi-native", upstreamId: "openai", connectionState: "connected", models: [{ id: "fixture", contextLength: 128_000, maxOutputTokens: 16_384, metadataSource: "pi", thinkingLevels: ["off"], inputModalities: ["text"] }] }) }, "subject");
     expect(caller.provenance.maxOutputTokens).toBe(16_384);
     expect(await caller.call(content(), new AbortController().signal, async () => {}, () => {})).toBe("{}");
     expect(dispatchNative).toHaveBeenCalledWith("fixture", expect.objectContaining({ maxOutputTokens: 16_384 }), expect.any(Function));

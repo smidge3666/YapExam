@@ -38,7 +38,8 @@ import { log } from "../logger.js";
 import type { AppPaths } from "../paths.js";
 import { sessionDir } from "../paths.js";
 import { exists, sha256File } from "../fs.js";
-import { createPageModelCaller, type PlanPageDispatch } from "./page-model-caller.js";
+import { createPageModelCaller } from "./page-model-caller.js";
+import type { DispatchNative } from "../voice/formatter-caller.js";
 import { classifyModelFailure } from "./page-errors.js";
 
 /** Everything the analysis handlers need from the rest of the app, injected. */
@@ -51,7 +52,7 @@ export interface AnalysisHandlerDeps {
   readonly resolveVisionTarget: (subjectId?: string) => ReturnType<VisionTargetSource>;
   readonly resolveVisionModelId: (subjectId?: string) => string | null | Promise<string | null>;
   readonly resolveApiKey: (providerId: string) => Promise<string | null>;
-  readonly dispatchPlan?: PlanPageDispatch;
+  readonly dispatchNative?: DispatchNative;
   readonly prepareStructure?: (subjectId: string) => Promise<PaperStructureCaller>;
   readonly hasProvider: () => boolean;
   /** Which schema is active for this session's subject, if any. */
@@ -139,7 +140,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
     hasProvider,
     activeSchemaId,
   } = deps;
-  const modelCaller = createPageModelCaller(resolveApiKey, deps.dispatchPlan);
+  const modelCaller = createPageModelCaller(resolveApiKey, deps.dispatchNative);
 
   // Stop may arrive during the asynchronous PDF/schema/fingerprint preflight,
   // before the runner has claimed its run. Carry that latch into the claim.

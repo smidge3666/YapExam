@@ -289,11 +289,11 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .provider-add-options { position: absolute; right: 0; top: calc(100% + 5px); z-index: 5; min-width: 160px; padding: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 7px; box-shadow: 0 8px 20px #0005; }
 .provider-add-options button { display: block; width: 100%; padding: 8px 10px; background: transparent; color: var(--text); border: 0; border-radius: 5px; text-align: left; }
 .provider-add-options button:hover, .provider-add-options button:focus-visible { background: var(--raised); }
-.chatgpt-provider { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-.chatgpt-plan-status { display: flex; align-items: center; gap: 8px; margin: 0; font-weight: 600; }
-.chatgpt-plan-status .status-dot.connected { background: var(--themed-ok, #52865c); }
-.chatgpt-provider .panel-note { margin: 0; }
-.chatgpt-provider .line-row strong, .chatgpt-provider .line-row small { overflow-wrap: anywhere; }
+.native-provider { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.native-provider-status { display: flex; align-items: center; gap: 8px; margin: 0; font-weight: 600; }
+.native-provider-status .status-dot.connected { background: var(--themed-ok, #52865c); }
+.native-provider .panel-note { margin: 0; }
+.native-provider .line-row strong, .native-provider .line-row small { overflow-wrap: anywhere; }
 @media (max-width: 900px) { .providers-layout { grid-template-columns: minmax(0, 1fr); } }
 .provider-list .row {
   display: flex; align-items: center; gap: 10px;

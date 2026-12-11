@@ -39,7 +39,7 @@ Use disposable profiles, mocked provider responses and an isolated loopback-only
 | Handwriting | handwriting-offline.mjs (including virtual Answer sheet) |
 | Detached answer spaces | maths-answer-spaces-offline.mjs (synthetic loopback; selected-page structure, ownership, ink, grading and Practice) |
 | Practice | practice-offline.mjs, practice-grade-offline.mjs |
-| Providers | chatgpt-plan-offline.mjs, chatgpt-connected-offline.mjs |
+| Providers | Focused Vitest suites: pi-native-service, pi-native-openai-e2e, pi-native-interaction, pi-native-role, pi-native-settings, pi-catalog, provider-store-compat and qa-budget |
 | Grade/review interaction | phase5-offline.mjs |
 | PDF regression | test-phase2.mjs |
 
@@ -55,6 +55,7 @@ These are historical measurements of specific builds, not a claim that the curre
 
 | Evidence | Measured outcome |
 | --- | --- |
+| Issue #9 Pi-native integration | 1,310 tests passed, 1 skipped; typecheck and build passed; 43 factories (37 enabled), seven mocked wire APIs, OpenAI key and mocked OAuth login/refresh; no live calls |
 | Integrated v3 scheme redesign | 1,022 tests passed, 1 skipped; typecheck and build passed |
 | Scheme repair desktop | 29/29, departure 10/10 |
 | Practice desktop | 21/21; Practice grade 9/9 |

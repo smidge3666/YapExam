@@ -67,18 +67,11 @@ export interface IpcContract {
   "provider:native-status": { request: { upstreamId: string }; response: import("./types.js").PiNativeStatus };
   "provider:native-connect": { request: { upstreamId: string }; response: void };
   "provider:native-save-key": { request: { upstreamId: string; key: string }; response: void };
-  "provider:native-refresh": { request: { upstreamId: string }; response: void };
   "provider:native-cancel": { request: { upstreamId: string }; response: void };
   "provider:native-disconnect": { request: { upstreamId: string }; response: void };
   "provider:native-respond": { request: { upstreamId: string; interactionId: string; value: string }; response: void };
+  "provider:native-copy": { request: { upstreamId: string; interactionId: string }; response: void };
   "provider:native-open": { request: { upstreamId: string; interactionId: string }; response: void };
-  "provider:chatgpt-status": { request: void; response: import("./types.js").ChatGPTPlanStatus };
-  "provider:chatgpt-connect": { request: void; response: void };
-  "provider:chatgpt-cancel": { request: void; response: void };
-  "provider:chatgpt-reconnect": { request: void; response: void };
-  "provider:chatgpt-disconnect": { request: void; response: void };
-  "provider:chatgpt-refresh": { request: void; response: void };
-  "provider:chatgpt-manage": { request: void; response: void };
   "provider:save": { request: ProviderInput; response: ProviderSummary };
   "provider:delete": { request: { providerId: string }; response: void };
   /** Test + discover in main. Never persists the discovered list. */
@@ -458,15 +451,8 @@ export const INVOKABLE_CHANNELS = [
   "deepgram:status", "deepgram:setCredential", "deepgram:deleteCredential", "deepgram:setProfile", "deepgram:test",
   "provider:list",
   "provider:piCatalog",
-  "provider:native-inventory", "provider:native-status", "provider:native-connect", "provider:native-save-key", "provider:native-refresh", "provider:native-cancel",
-  "provider:native-disconnect", "provider:native-respond", "provider:native-open",
-  "provider:chatgpt-status",
-  "provider:chatgpt-connect",
-  "provider:chatgpt-cancel",
-  "provider:chatgpt-reconnect",
-  "provider:chatgpt-disconnect",
-  "provider:chatgpt-refresh",
-  "provider:chatgpt-manage",
+  "provider:native-inventory", "provider:native-status", "provider:native-connect", "provider:native-save-key", "provider:native-cancel",
+  "provider:native-disconnect", "provider:native-respond", "provider:native-open", "provider:native-copy",
   "provider:save",
   "provider:delete",
   "provider:test",

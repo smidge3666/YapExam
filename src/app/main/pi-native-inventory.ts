@@ -1,15 +1,6 @@
 import type { Provider } from "@earendil-works/pi-ai";
 import type { PiNativeFactory } from "@shared/types.js";
 
-/** Upstream capability and our authorization are separate. New SDK IDs fail closed. */
-export interface PiNativeAudit {
-  readonly factory: PiNativeFactory;
-  readonly trustedOrigins: readonly string[];
-  readonly catalogSource: "account" | "static" | "dynamic" | "blocked";
-  readonly oauthReason: string;
-  readonly apiKeyReason: string;
-}
-
 const cloud = new Set(["amazon-bedrock", "azure", "cloudflare-ai-gateway", "cloudflare-workers-ai", "google-vertex"]);
 const reviewed = new Set([
   "amazon-bedrock", "ant-ling", "anthropic", "azure", "baseten", "cerebras", "cloudflare-ai-gateway", "cloudflare-workers-ai",
@@ -19,34 +10,23 @@ const reviewed = new Set([
   "together", "typesafe", "vercel-ai-gateway", "xai", "xiaomi", "xiaomi-token-plan-ams", "xiaomi-token-plan-cn", "xiaomi-token-plan-sgp",
   "zai", "zai-coding-cn",
 ]);
-const oauthReasons: Record<string, string> = {
-  openrouter: "SDK login reads an ambient callback host and follows token-exchange redirects; isolated login is not verified.",
-  openai: "Use the existing ChatGPT Plan adapter with verified identity and scopes.",
-  "openai-codex": "Separate subscription route requires explicit product approval.",
-  "github-copilot": "Device authorization, permitted client use and account resource host are not verified.",
-  anthropic: "Subscription-specific client permission and transport are not verified.",
-  "kimi-coding": "Device authorization, permitted client use and refresh are not verified.",
-  meta: "Device authorization, permitted client use and refresh are not verified.",
-  xai: "Device authorization, permitted client use and refresh are not verified.",
-  radius: "Device authorization, gateway isolation and account catalog are not verified.",
-};
-
-export const OPENROUTER_ORIGIN = "https://openrouter.ai";
-export const OPENROUTER_BASE_URL = `${OPENROUTER_ORIGIN}/api/v1`;
-export function auditNativeFactory(provider: Provider): PiNativeAudit {
+/** Upstream capability and our authorization are separate. New SDK IDs fail closed. */
+export function auditNativeFactory(provider: Provider): PiNativeFactory {
   const { id } = provider;
   const oauth = !!provider.auth.oauth;
   const apiKey = !!provider.auth.apiKey;
-  const known = reviewed.has(id);
-  const apiKeyAvailable = known && id === "openrouter" && apiKey && !!provider.auth.apiKey?.login && provider.baseUrl === OPENROUTER_BASE_URL;
-  const oauthReason = !oauth ? "No upstream OAuth flow." : !known ? "SDK factory not audited." : oauthReasons[id] ?? "OAuth client permission and request boundary not verified.";
-  const apiKeyReason = !apiKey ? "No upstream API-key auth." : !known ? "SDK factory not audited." : apiKeyAvailable ? "Explicit API key; protected local storage, account catalog and Formatter."
-    : cloud.has(id) ? "Explicit cloud or tenant configuration and ambient identity isolation are not verified."
-    : "Explicit credential and request destination isolation are not verified.";
-  return { factory: { id, label: provider.name, oauth, apiKey, oauthAvailable: false, apiKeyAvailable,
-    available: apiKeyAvailable, reason: apiKeyAvailable ? `${apiKeyReason} OAuth: ${oauthReason}` : oauth ? `${oauthReason} ${apiKeyReason}` : apiKeyReason,
-    roles: apiKeyAvailable ? ["formatter"] : [] }, trustedOrigins: apiKeyAvailable ? [OPENROUTER_ORIGIN] : [], catalogSource: apiKeyAvailable ? "account" : !known ? "blocked" : provider.refreshModels ? "dynamic" : "static",
-    oauthReason, apiKeyReason };
+  const models = provider.getModels().filter(model => model.type === "chat" && model.input.includes("text"));
+  const reason = !reviewed.has(id) ? "SDK factory not audited." : cloud.has(id)
+    ? id === "azure" ? "Azure requires tenant configuration; use Custom Provider instead." : "Cloud or ambient authentication is not supported."
+    : !models.length ? "No chat models are available." : null;
+  const apiKeyAvailable = !reason && !!provider.auth.apiKey?.login;
+  const oauthAvailable = !reason && oauth;
+  const available = apiKeyAvailable || oauthAvailable;
+  return { id, label: provider.name, oauth, apiKey, oauthAvailable, apiKeyAvailable, available,
+    ...(provider.auth.oauth ? { oauthLabel: provider.auth.oauth.loginLabel ?? provider.auth.oauth.name } : {}),
+    ...(provider.auth.apiKey ? { apiKeyLabel: provider.auth.apiKey.name } : {}),
+    reason: reason ?? (available ? "Explicit credentials and pinned Pi chat catalog." : "No supported authentication method."),
+    roles: available ? ["formatter", "grader", ...(models.some(model => model.input.includes("image")) ? ["vision" as const] : [])] : [] };
 }
 
 /** No catalog refresh or credential resolution is performed by inventory. */

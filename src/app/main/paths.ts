@@ -114,16 +114,7 @@ export function keyFile(paths: AppPaths, providerId: string): string {
   return join(paths.keysDir, `${assertId(providerId, "providerId")}.bin`);
 }
 
-/** Account-bound, non-secret model metadata; no OAuth credentials here. */
-export function chatGPTPlanCatalogFile(paths: AppPaths): string {
-  return join(paths.userData, "chatgpt-plan-catalog.json");
-}
-
-/** Protected OAuth record and independent installation identifier. */
-export function chatGPTPlanAuthFile(paths: AppPaths): string {
-  return join(paths.userData, "chatgpt-plan-auth.json");
-}
-
+/** Legacy installation identity, read only during native UUID migration. */
 export function chatGPTPlanHostFile(paths: AppPaths): string {
   return join(paths.userData, "chatgpt-plan-host.json");
 }
@@ -131,6 +122,10 @@ export function chatGPTPlanHostFile(paths: AppPaths): string {
 /** Native connections are separate from legacy keys and ChatGPT Plan. */
 export function piNativeAuthDir(paths: AppPaths): string {
   return join(paths.userData, "pi-native-auth");
+}
+
+export function piNativeDeviceIdFile(paths: AppPaths): string {
+  return join(piNativeAuthDir(paths), "device-id");
 }
 
 export function piNativeAuthFile(paths: AppPaths, upstreamId: string): string {

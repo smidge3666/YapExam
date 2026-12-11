@@ -37,7 +37,8 @@ import { writeSchema } from "../schema-service.js";
 import { createGrader, prepareGrade, validateGrade, visualGradeRequired, type GradeInput, type LinkedDiagram } from "./grader.js";
 import { addSink } from "../logger.js";
 import type { RoleRoutingTable } from "@shared/types.js";
-import { callPlanResponses } from "../chatgpt-plan-transport.js";
+import { NativeTransportFault } from "../pi-native-transport.js";
+import type { DispatchNative } from "../voice/formatter-caller.js";
 
 const schemaText = await readFile(join(process.cwd(), "resources/schemas/spm-science-en.md"), "utf8");
 const schema = parseSchemaText(schemaText, "spm-science-en", "bundled");
@@ -271,29 +272,31 @@ async function setup() {
     setRaw: (s: string) => { raw = s; }, setFinish: (s: string) => { finish = s; },
     setImage: (v: boolean) => { image = v; }, hold: (after = 0) => { gateAfter = after; let release!: () => void; gate = new Promise<void>(resolve => { release = resolve; }); return () => { release(); gate = undefined; }; }, setStatus: (v: number) => { status = v; } };
 }
-describe("ChatGPT plan grading through Responses", () => {
+describe("Pi native grading", () => {
   it("validates text grades and blocks uncertain diagram capability before dispatch", async () => {
-    const paths = appPaths(await trackTempDir("plan-grader-"));
-    const route = { model: { providerId: "plan", modelId: "listed" }, thinking: { kind: "preset" as const, level: "low" as const }, temperature: null, maxOutputTokens: null };
-    const routing: RoleRoutingTable = { grader: route, vision: route };
+    const paths = appPaths(await trackTempDir("native-grader-"));
+    const route = { model: { providerId: "native", modelId: "listed" }, thinking: { kind: "preset" as const, level: "low" as const }, temperature: null, maxOutputTokens: null };
+    const routing: RoleRoutingTable = { grader: route, vision: { ...route, model: { providerId: "native", modelId: "visual" } } };
     let raw = JSON.stringify(reply(prepareGrade(unit(), answer(), schema), ["LIGHT   ENERGY", "chlorophyll"]));
     let complete = true;
-    const send = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
-      const body = JSON.parse(String(init?.body));
-      expect(body.input[0].content[0].text).toContain("<exam_schema_context>");
-      expect(body.instructions).not.toContain(schema.body);
-      const delta = `data: ${JSON.stringify({ type: "response.output_text.delta", delta: raw })}\n\n`;
-      const end = `data: ${JSON.stringify({ type: "response.completed", response: { status: "completed" } })}\n\n`;
-      return new Response(delta + (complete ? end : ""), { headers: { "content-type": "text/event-stream" } });
+    let imageCapable = false;
+    const send = vi.fn<DispatchNative>(async (_id, input, before) => {
+      expect(input.content).toContain("<exam_schema_context>");
+      expect(input.instructions).not.toContain(schema.body);
+      await before?.();
+      if (!complete) throw new NativeTransportFault("response");
+      return { text: raw, usage: { inputTokens: 10, outputTokens: 2, reasoningTokens: null, cost: null } };
     });
     const credential = vi.fn(async () => { throw new Error("API key path must not be used"); });
     const call = createGrader({ paths, resourcesDir: join(process.cwd(), "resources"), global: () => routing,
-      subject: async () => ({ roleOverrides: {} }), provider: () => ({ id: "plan", kind: "chatgpt-plan", connectionState: "connected", thinkingLevelMap: {},
-        models: [{ id: "listed", contextLength: null, inputModalities: [] }] }), credential,
-      dispatchPlan: async (_id, input, beforeSend) => { await beforeSend?.(); return callPlanResponses({ ...input, accessToken: "synthetic-token", fetch: send }); } });
+      subject: async () => ({ roleOverrides: {} }), provider: () => ({ id: "native", kind: "pi-native", upstreamId: "openai", connectionState: "connected",
+        models: [{ id: "listed", contextLength: 128_000, inputModalities: ["text"], metadataSource: "pi", thinkingLevels: ["low"] },
+          { id: "visual", contextLength: 128_000, inputModalities: imageCapable ? ["text", "image"] : ["text"], metadataSource: "pi", thinkingLevels: ["low"] }] }), credential,
+      dispatchNative: send });
     const input: GradeInput = { subjectId: "subject", unit: unit(), answer: answer(), schemaId: "spm-science-en" };
     const invoke = (i = input) => call(i, new AbortController().signal, vi.fn());
     expect((await invoke()).finalMarks).toBe(1);
+    expect(send.mock.calls[0]?.[1]).toMatchObject({ model: "listed" });
     complete = false;
     await expect(invoke()).rejects.toMatchObject({ code: E.GRADE_RESPONSE });
     complete = true;
@@ -309,8 +312,25 @@ describe("ChatGPT plan grading through Responses", () => {
     expect(JSON.stringify(diagnostics)).not.toMatch(/PRIVATE_REJECTED|chlorophyll|LIGHT/);
     const u = unit({ requiresVisualGrading: true, questionText: 'Explain <figure id="f1"/>', fragments: [{ pageKey: "q:01", box: [.1,.1,.8,.8] }] });
     const bytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC", "base64");
-    await expect(invoke({ ...input, unit: u, diagrams: [{ figureId: "source-q", pageKey: "q:01", bytes, mimeType: "image/png", evidenceKind: "question" }, { figureId: "source-s", pageKey: "s:01", bytes, mimeType: "image/png", evidenceKind: "scheme" }] })).rejects.toMatchObject({ code: E.GRADE_IMAGE });
+    const visual: GradeInput = { ...input, unit: u, diagrams: [{ figureId: "source-q", pageKey: "q:01", bytes, mimeType: "image/png", evidenceKind: "question" }, { figureId: "source-s", pageKey: "s:01", bytes, mimeType: "image/png", evidenceKind: "scheme" }] };
+    await expect(invoke(visual)).rejects.toMatchObject({ code: E.GRADE_IMAGE });
     expect(send).toHaveBeenCalledTimes(3);
+    imageCapable = true;
+    raw = JSON.stringify(reply(prepareGrade(unit(), answer(), schema), ["LIGHT   ENERGY", "chlorophyll"]));
+    expect((await invoke(visual)).finalMarks).toBe(1);
+    expect(send.mock.calls[3]?.[1]).toMatchObject({ model: "visual", images: [{ data: bytes.toString("base64"), mimeType: "image/png" }, { data: bytes.toString("base64"), mimeType: "image/png" }] });
+    expect(send.mock.calls[3]?.[1].content).toMatch(/Clean question source[^\n]*\n\[Attached image 1\][\s\S]*Clean scheme source[^\n]*\n\[Attached image 2\]/);
+    // Practice uses the same prepared grading invocation and durable admission hook.
+    const prepared = await call.prepare(input, [], "synthetic-practice-source");
+    const receipt = vi.fn(async () => {});
+    expect((await prepared.invoke([], new AbortController().signal, vi.fn(), receipt)).finalMarks).toBe(1);
+    expect(receipt).toHaveBeenCalledOnce();
+    expect(send.mock.calls[4]?.[1]).toMatchObject({ model: "listed" });
+    for (const [kind, code] of [["permission", E.GRADE_ROUTE], ["entitlement", E.GRADE_ROUTE], ["allowance", E.GRADE_RESPONSE], ["rate_limited", E.GRADE_RESPONSE]] as const) {
+      const fault = new NativeTransportFault(kind);
+      send.mockRejectedValueOnce(fault);
+      await expect(invoke()).rejects.toMatchObject({ code, message: fault.message });
+    }
     expect(credential).not.toHaveBeenCalled();
   });
 });

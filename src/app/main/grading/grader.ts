@@ -11,6 +11,7 @@ import { examSchemaContext } from "../analysis/schema-context.js";
 import { loadSchema, type ParsedSchema } from "../analysis/schema-parser.js";
 import { createRoleChatCaller, RoleChatFault, type RoleChatDeps, type FormatterLog } from "../voice/formatter-caller.js";
 import { log } from "../logger.js";
+import type { NativeTransportFault } from "../pi-native-transport.js";
 import { decodeHandwritingImage, validateInk } from "../voice/handwriting.js";
 
 export type { GradeCode } from "@shared/errors.js";
@@ -22,7 +23,7 @@ const GRADE_RESPONSE_CHECKS = [
 ] as const;
 export type GradeResponseCheck = typeof GRADE_RESPONSE_CHECKS[number];
 export class GradeFault extends Error {
-  constructor(readonly code: GradeCode, readonly validationCheck?: GradeResponseCheck, readonly reviewReason?: string) { super(code); }
+  constructor(readonly code: GradeCode, readonly validationCheck?: GradeResponseCheck, readonly reviewReason?: string, readonly nativeFault?: NativeTransportFault) { super(nativeFault?.message ?? code); }
 }
 function check(value: unknown, code: GradeCode = E.GRADE_RESPONSE): asserts value {
   if (!value) throw new GradeFault(code);
@@ -249,7 +250,7 @@ export function createGrader(deps: RoleChatDeps) {
         const kind = error instanceof RoleChatFault ? error.kind : "response";
         throw new GradeFault(kind === "route" ? E.GRADE_ROUTE : kind === "prompt" ? E.GRADE_PROMPT :
           kind === "image" ? E.GRADE_IMAGE : kind === "timeout" ? E.GRADE_TIMEOUT :
-          kind === "interrupted" ? E.GRADE_INTERRUPTED : E.GRADE_RESPONSE);
+          kind === "interrupted" ? E.GRADE_INTERRUPTED : E.GRADE_RESPONSE, undefined, undefined, error instanceof RoleChatFault ? error.nativeFault : undefined);
       }
       try {
         responseCheck(Buffer.byteLength(raw) <= C.maxJsonBytes, "response_shape");
