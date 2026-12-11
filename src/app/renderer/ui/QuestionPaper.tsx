@@ -19,7 +19,7 @@ import { AnswerPreferencesContext } from "./AnswerPreferences.js";
 import { drawingAction, drawingShortcutBlocked } from "./drawing-shortcuts.js";
 import { MIN_PEN_SIZE, MAX_PEN_SIZE } from "./pen-preferences.js";
 import { boxesByPage, overlayHiddenReason, reviewRegionRepairable, structureAllowsUnits } from "../pdf/overlay-evidence.js";
-import { adjacentQuestion, consumeQuestionShortcut, questionKeyLabel, questionTargets, type QuestionTarget } from "./question-navigation.js";
+import { adjacentQuestion, consumeQuestionShortcut, questionKeyLabel, questionRevealTopOffset, questionTargets, type QuestionTarget } from "./question-navigation.js";
 import { structuredGradingNeedsReview } from "./mark-display.js";
 
 /** Persisted scheme-panel width; user preference, not session data. */
@@ -204,6 +204,10 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
     const scroll = questionPaneRef.current?.querySelector(".pdf-scroll");
     return toolbar && scroll ? 16 + Math.max(0, toolbar.getBoundingClientRect().bottom - scroll.getBoundingClientRect().top) : 16;
   };
+  const revealTopOffset = () => {
+    const scroll = questionPaneRef.current?.querySelector(".pdf-scroll");
+    return questionRevealTopOffset(scroll?.clientHeight ?? 0, writingTopOffset());
+  };
   // At the very beginning of the paper there is no earlier page to scroll
   // into view. Reserve room above it too, including when the toolbar wraps.
   useLayoutEffect(() => {
@@ -231,7 +235,7 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
     const target = targets.find(item => item.unitId === pending.unitId);
     // Page geometry may still be loading; onPageCount re-renders this paper
     // when measurement finishes. Keep the request only while its selection is current.
-    if (!target || questionRef.current?.scrollToPage(target.page, target.top, writingTopOffset())) pendingReveal.current = null;
+    if (!target || questionRef.current?.scrollToPage(target.page, target.top, revealTopOffset(), animationDuration(260, animationSpeed))) pendingReveal.current = null;
   });
   useEffect(() => {
     if (!navigationEnabled) return;
