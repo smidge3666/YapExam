@@ -338,7 +338,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
           <main className="main-content">
             {view === "welcome" && <RecentSessions rows={sessions} subjects={subjects} query={query} onOpenSubject={openSubject} onOpenSession={openSession} onBrowse={openSubjects} />}
             {view === "practice" && <Practice subjects={subjects} openSource={openPracticeSource} departure={practiceDeparture} />}
-            {view === "explorer" && <ExplorerContent subjects={subjects} selectedSubject={selectedSubject} setSelectedSubject={id => { setSelectedSubject(id); setConfigurationSubject(null); }} configurationSubject={configurationSubject} setConfigurationSubject={setConfigurationSubject} selectedSession={selectedSession} setSelectedSession={setSelectedSession} onSubjects={refresh} reportPdfError={reportPdfError} roleRouting={roleRouting} leaving={leaving} readerRevision={readerRevision} onOpenSession={openSession} onConfigureModel={() => openSettingsTab("models")} refreshStatus={refreshStatus} onClose={() => void leaveSession(() => setSelectedSession(null))} onDelete={() => void leaveSession(() => { setSelectedSession(null); void refresh(); }, true)} paperDeparture={paperDeparture} />}
+            {view === "explorer" && <ExplorerContent providers={providers} subjects={subjects} selectedSubject={selectedSubject} setSelectedSubject={id => { setSelectedSubject(id); setConfigurationSubject(null); }} configurationSubject={configurationSubject} setConfigurationSubject={setConfigurationSubject} selectedSession={selectedSession} setSelectedSession={setSelectedSession} onSubjects={refresh} reportPdfError={reportPdfError} roleRouting={roleRouting} leaving={leaving} readerRevision={readerRevision} onOpenSession={openSession} onConfigureModel={() => openSettingsTab("models")} refreshStatus={refreshStatus} onClose={() => void leaveSession(() => setSelectedSession(null))} onDelete={() => void leaveSession(() => { setSelectedSession(null); void refresh(); }, true)} paperDeparture={paperDeparture} />}
 
           </main>
         </div>
@@ -500,7 +500,8 @@ function RecentSessions({ rows, subjects, query, onOpenSubject, onOpenSession, o
 
 /* ------------------------------------------------------------------ explorer */
 
-function ExplorerContent({ subjects, selectedSubject, setSelectedSubject, configurationSubject, setConfigurationSubject, selectedSession, setSelectedSession, onSubjects, reportPdfError, roleRouting, leaving, readerRevision, refreshStatus, onOpenSession, onConfigureModel, onClose, onDelete, paperDeparture }: {
+function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubject, configurationSubject, setConfigurationSubject, selectedSession, setSelectedSession, onSubjects, reportPdfError, roleRouting, leaving, readerRevision, refreshStatus, onOpenSession, onConfigureModel, onClose, onDelete, paperDeparture }: {
+  providers: readonly ProviderSummary[];
   subjects: readonly Subject[];
   selectedSubject: string | null;
   setSelectedSubject: (id: string) => void;
@@ -588,7 +589,7 @@ function ExplorerContent({ subjects, selectedSubject, setSelectedSubject, config
   };
 
   if (selectedSession && subject && selectedSession.subjectId === subject.id) {
-    return <SessionScreen key={`${selectedSession.subjectId}/${selectedSession.id}/${readerRevision}`} session={selectedSession} subject={subject} roleRouting={roleRouting} leaving={leaving} onClose={onClose} onDelete={onDelete} onSessionChanged={refreshOpenSession} reportPdfError={reportPdfError} onConfigureModel={onConfigureModel} paperDeparture={paperDeparture} />;
+    return <SessionScreen key={`${selectedSession.subjectId}/${selectedSession.id}/${readerRevision}`} session={selectedSession} subject={subject} providers={providers} roleRouting={roleRouting} leaving={leaving} onClose={onClose} onDelete={onDelete} onSessionChanged={refreshOpenSession} reportPdfError={reportPdfError} onConfigureModel={onConfigureModel} paperDeparture={paperDeparture} />;
   }
 
   if (subjects.length === 0) {
@@ -1470,9 +1471,10 @@ function Toasts({ notifications, dismiss, actions, openSettings }: {
  * It holds no analysis state of its own, so there is exactly one place that can be wrong about
  * "which run is on screen".
  */
-function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRoutingSnapshot, leaving, onClose, onDelete, onSessionChanged, reportPdfError, onConfigureModel, paperDeparture }: {
+function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouting: roleRoutingSnapshot, leaving, onClose, onDelete, onSessionChanged, reportPdfError, onConfigureModel, paperDeparture }: {
   session: SessionSummary;
   subject: Subject;
+  providers: readonly ProviderSummary[];
   roleRouting: RoleRoutingTable;
   leaving: boolean;
   onClose: () => void;
@@ -1581,7 +1583,13 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
   const selected = !structureBlocked && hidden === null && selection?.runId === runId
     ? analysis.units.find(unit => unit.runId === runId && unit.unitId === selection.unitId) : undefined;
   const selectedUnit = selected?.unitId ?? null;
-  const hasFormatter = !!(subject.settings.roleOverrides?.formatter?.model ?? roleRouting.formatter?.model);
+  const formatterModel = subject.settings.roleOverrides?.formatter?.model ?? roleRouting.formatter?.model;
+  const hasFormatter = !!formatterModel;
+  const formatterProvider = providers.find(provider => provider.id === formatterModel?.providerId);
+  const formatterBlockReason = !formatterModel ? t["analysis.disabled.noFormatterModel"] :
+    !formatterProvider || (formatterProvider.kind === "api-compatible" ? !formatterProvider.hasKey :
+      formatterProvider.connectionState !== "connected" || !formatterProvider.models.some(model => model.id === formatterModel.modelId))
+      ? t["analysis.disabled.formatterUnavailable"] : null;
   const visionBlocksNormalize = structureBlocked || [status, analysis.progress?.status].some(value =>
     value === "running" || value === "stopping" || value === "stopped");
   const hasQuestion = !!session.questionPdf;
@@ -1866,6 +1874,7 @@ function SessionScreen({ session, subject: subjectSnapshot, roleRouting: roleRou
               analysis={analysis}
               modelLabel={modelLabel}
               blockReason={blockReason}
+              formatterBlockReason={formatterBlockReason}
               onConfigureModel={onConfigureModel}
               hasProvider={true}
               removingSlot={removingSlot}

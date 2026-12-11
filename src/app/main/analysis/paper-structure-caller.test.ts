@@ -7,6 +7,7 @@ import { appPaths } from "../paths.js";
 import { trackTempDir } from "../test-support/temp-dirs.js";
 import type { RoleRoutingTable } from "@shared/types.js";
 import type { RoleChatDeps } from "../voice/formatter-caller.js";
+import { STRUCTURE_CONFIG } from "./analysis-config.js";
 import { preparePaperStructureCaller } from "./paper-structure-caller.js";
 
 afterEach(() => vi.unstubAllEnvs());
@@ -44,29 +45,31 @@ describe("whole-paper caller capacity, routing and guard", () => {
     await expect(caller.call(content(), new AbortController().signal, before, report)).rejects.toMatchObject({ code: "route" });
     expect(f.send).toHaveBeenCalledTimes(1);
   });
-  it("rejects unknown context, oversized initial and repair payloads and small output budgets before send", async () => {
+  it("bounds actual initial and repair bytes without guessing token capacity", async () => {
     const f = await fixture(), caller = await preparePaperStructureCaller(f.deps, "subject");
     const before = vi.fn(async () => {});
-    await expect(caller.call(content("界".repeat(70_000)), new AbortController().signal, before, () => {})).rejects.toMatchObject({ code: "oversize" });
-    const repair = JSON.stringify({ ...JSON.parse(content()), repair: { proposal: "x".repeat(150_000), errors: [] } });
+    await expect(caller.call(content("界".repeat(180_000)), new AbortController().signal, before, () => {})).rejects.toMatchObject({ code: "oversize" });
+    const repair = JSON.stringify({ ...JSON.parse(content()), repair: { proposal: "x".repeat(STRUCTURE_CONFIG.inputBytes), errors: [] } });
     await expect(caller.call(repair, new AbortController().signal, before, () => {})).rejects.toMatchObject({ code: "oversize" });
     f.routing.formatter = { ...f.routing.formatter!, maxOutputTokens: 100 };
     const small = await preparePaperStructureCaller(f.deps, "subject");
-    expect(() => small.preflight(content(), 1)).toThrow("oversize");
-    f.provider.models = [];
-    await expect(preparePaperStructureCaller(f.deps, "subject")).rejects.toMatchObject({ code: "unknown_capacity" });
+    expect(small.provenance.maxOutputTokens).toBe(100);
+    expect(small.provenance.maxOutputBytes).toBe(400);
+    expect(small.preflight(content(), 1000).inputBytes).toBeLessThan(STRUCTURE_CONFIG.inputBytes);
     expect(before).not.toHaveBeenCalled(); expect(f.send).not.toHaveBeenCalled();
   });
-  it("retains Plan transport options and durable callback, blocks native unknown capacity", async () => {
+  it("admits account-listed Plan models without Pi capacity metadata and blocks invalid native routes", async () => {
     const f = await fixture();
     const dispatchPlan: NonNullable<RoleChatDeps["dispatchPlan"]> = vi.fn(async (_id, _input, before) => {
       await before?.(); return { text: "{}", usage: null } as Awaited<ReturnType<NonNullable<RoleChatDeps["dispatchPlan"]>>>;
     });
-    const plan = await preparePaperStructureCaller({ ...f.deps, provider: () => ({ ...f.provider, kind: "chatgpt-plan", connectionState: "connected", models: f.provider.models.map(m => ({ ...m, metadataSource: "pi" as const })) }), dispatchPlan }, "subject");
+    const plan = await preparePaperStructureCaller({ ...f.deps, provider: () => ({ ...f.provider, kind: "chatgpt-plan", connectionState: "connected", models: [{ id: "fixture", contextLength: null }] }), dispatchPlan }, "subject");
+    expect(plan.provenance).toMatchObject({ contextLength: null, maxOutputTokens: STRUCTURE_CONFIG.outputTokens });
     const before = vi.fn(async () => {});
     expect(await plan.call(content(), new AbortController().signal, before, () => {})).toBe("{}");
     expect(before).toHaveBeenCalledOnce();
-    await expect(preparePaperStructureCaller({ ...f.deps, provider: () => ({ id: "fixture", kind: "pi-native", upstreamId: "openrouter", connectionState: "connected" }) }, "subject")).rejects.toMatchObject({ code: "unknown_capacity" });
+    await expect(preparePaperStructureCaller({ ...f.deps, provider: () => ({ id: "fixture", kind: "pi-native", upstreamId: "openrouter", connectionState: "connected" }) }, "subject")).rejects.toMatchObject({ code: "route" });
+    await expect(preparePaperStructureCaller({ ...f.deps, provider: () => ({ ...f.provider, kind: "chatgpt-plan", connectionState: "connected", models: [] }), dispatchPlan }, "subject")).rejects.toMatchObject({ code: "route" });
   });
   it("uses exact native model metadata and caps output at the discovered maximum", async () => {
     const f = await fixture();
@@ -78,11 +81,25 @@ describe("whole-paper caller capacity, routing and guard", () => {
     expect(await caller.call(content(), new AbortController().signal, async () => {}, () => {})).toBe("{}");
     expect(dispatchNative).toHaveBeenCalledWith("fixture", expect.objectContaining({ maxOutputTokens: 16_384 }), expect.any(Function));
   });
-  it("rejects unknown output capacity and admits a typical compact paper", async () => {
+  it.each([{ models: [] }, { models: [{ id: "fixture" }] }, { models: [{ id: "fixture", contextLength: 128_000 }] }, { models: [{ id: "fixture", maxOutputTokens: 8192 }] }])("admits missing capacity metadata: %j", async ({ models }: { models: { id: string; contextLength?: number; maxOutputTokens?: number }[] }) => {
     const f = await fixture();
+    const caller = await preparePaperStructureCaller({ ...f.deps, provider: () => ({ ...f.provider, models: models.map(model => ({ ...model, contextLength: model.contextLength ?? null })) }) }, "subject");
+    expect(caller.provenance.contextLength).toBe(models[0]?.contextLength ?? null);
+    expect(caller.provenance.maxOutputTokens).toBe(models[0]?.maxOutputTokens ?? STRUCTURE_CONFIG.outputTokens);
+    expect(caller.preflight(content(), 1000).inputBytes).toBeLessThan(STRUCTURE_CONFIG.inputBytes);
+    expect(await caller.call(content(), new AbortController().signal, async () => {}, () => {})).toHaveLength(25_000);
+  });
+  it("supports allowlisted custom thinking and rejects invalid settings or credentials before dispatch", async () => {
+    const f = await fixture();
+    f.routing.formatter = { ...f.routing.formatter!, thinking: { kind: "custom", json: '{"reasoning_effort":"low"}' } };
     const caller = await preparePaperStructureCaller(f.deps, "subject");
-    expect(caller.preflight(content(), 300).requiredOutputTokens).toBeLessThan(caller.provenance.maxOutputTokens);
-    await expect(preparePaperStructureCaller({ ...f.deps, provider: () => ({ ...f.provider, models: [{ id: "fixture", contextLength: 128_000 }] }) }, "subject")).rejects.toMatchObject({ code: "unknown_capacity" });
+    await caller.call(content(), new AbortController().signal, async () => {}, () => {});
+    expect(JSON.parse(String(f.send.mock.calls[0]![1]?.body))).toMatchObject({ reasoning_effort: "low" });
+    f.routing.formatter = { ...f.routing.formatter!, thinking: { kind: "custom", json: '{"model":"other"}' } };
+    await expect(preparePaperStructureCaller(f.deps, "subject")).rejects.toMatchObject({ code: "route" });
+    f.routing.formatter = { ...f.routing.formatter!, thinking: { kind: "preset", level: "off" } };
+    await expect(preparePaperStructureCaller({ ...f.deps, credential: async () => null }, "subject")).rejects.toMatchObject({ code: "route" });
+    expect(f.send).toHaveBeenCalledTimes(1);
   });
   it("uses formatter guard accounting and retains sticky stop", async () => {
     const f = await fixture();

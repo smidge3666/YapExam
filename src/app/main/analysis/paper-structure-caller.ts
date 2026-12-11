@@ -1,17 +1,18 @@
-import { createRoleChatCaller, prepareRoleChatRoute, RoleChatFault, type RoleChatDeps, type FormatterLog } from "../voice/formatter-caller.js";
+import { createRoleChatCaller, prepareRoleChatRoute, customThinking, RoleChatFault, type RoleChatDeps, type FormatterLog } from "../voice/formatter-caller.js";
 import { loadRolePrompt, sha256 } from "./role-prompt.js";
 import { validatePlanModelOptions } from "../pi-catalog.js";
+import { qaBudgetEnabled } from "../qa-budget.js";
 import { STRUCTURE_CONFIG } from "./analysis-config.js";
 
 const { inputBytes: INPUT_BYTES, outputTokens: OUTPUT_TOKENS, timeoutMs: TIMEOUT_MS } = STRUCTURE_CONFIG;
 
 export type StructureCallFaultCode = "route" | "prompt" | "unknown_capacity" | "oversize" | "interrupted" | "timeout" | "response";
 export class StructureCallFault extends Error {
-  constructor(readonly code: StructureCallFaultCode) { super(code); }
+  constructor(readonly code: StructureCallFaultCode, message: string = code) { super(message); }
 }
 export type StructureProvenance = { providerId: string; modelId: string; routeHash: string; promptHash: string;
-  promptSource: "bundled" | "user"; contextLength: number; maxOutputTokens: number; maxOutputBytes: number; timeoutMs: number };
-export type StructureCapacity = { inputBytes: number; inputTokensUpperBound: number; requiredOutputTokens: number; reasoningTokens: number };
+  promptSource: "bundled" | "user"; contextLength: number | null; maxOutputTokens: number; maxOutputBytes: number; timeoutMs: number };
+export type StructureCapacity = { inputBytes: number };
 export type PaperStructureCaller = {
   readonly provenance: StructureProvenance;
   readonly promptHash: string;
@@ -24,21 +25,25 @@ export async function preparePaperStructureCaller(deps: RoleChatDeps, subjectId:
   const { role, provider } = route;
   const modelId = role.model!.modelId;
   const model = provider.models?.find(m => m.id === modelId);
-  const contextLength = model?.contextLength;
-  const outputLimit = model?.maxOutputTokens;
-  if (contextLength == null || !Number.isSafeInteger(contextLength) || contextLength <= 0 || outputLimit == null || !Number.isSafeInteger(outputLimit) || outputLimit <= 0) throw new StructureCallFault("unknown_capacity");
-  // Custom thinking may include unbounded provider-specific reasoning instructions.
-  if (role.thinking.kind !== "preset") throw new StructureCallFault("unknown_capacity");
-  const reasoningTokens = role.thinking.level === "off" ? 0 : STRUCTURE_CONFIG.reasoningReserve;
-  if (role.maxOutputTokens !== null && (!Number.isSafeInteger(role.maxOutputTokens) || role.maxOutputTokens <= 0)) throw new StructureCallFault("route");
+  const positiveLimit = (value: number | null | undefined): number | null =>
+    value != null && Number.isSafeInteger(value) && value > 0 ? value : null;
+  const contextLength = positiveLimit(model?.contextLength);
+  const outputLimit = positiveLimit(model?.maxOutputTokens);
+  if (role.maxOutputTokens !== null && (!Number.isSafeInteger(role.maxOutputTokens) || role.maxOutputTokens <= 0) ||
+      role.temperature !== null && (!Number.isFinite(role.temperature) || role.temperature < 0 || role.temperature > 2)) throw new StructureCallFault("route");
   if (provider.kind === "pi-native") {
-    if (provider.upstreamId !== "openrouter" || provider.connectionState !== "connected" || !deps.dispatchNative || model?.metadataSource !== "pi" || !model.inputModalities?.includes("text") || !model.thinkingLevels?.includes(role.thinking.level)) throw new StructureCallFault("route");
+    if (qaBudgetEnabled() || role.thinking.kind !== "preset" || provider.upstreamId !== "openrouter" || provider.connectionState !== "connected" || !deps.dispatchNative || model?.metadataSource !== "pi" || !model.inputModalities?.includes("text") || !model.thinkingLevels?.includes(role.thinking.level)) throw new StructureCallFault("route");
   } else if (provider.kind === "chatgpt-plan") {
-    if (provider.connectionState !== "connected" || !deps.dispatchPlan) throw new StructureCallFault("route");
-    if (model?.metadataSource !== "pi") throw new StructureCallFault("unknown_capacity");
+    if (qaBudgetEnabled() || role.thinking.kind !== "preset" || provider.connectionState !== "connected" || !deps.dispatchPlan || !model) throw new StructureCallFault("route");
     try { validatePlanModelOptions(modelId, role); } catch { throw new StructureCallFault("route"); }
-  } else if (provider.thinkingLevelMap[role.thinking.level] === null) throw new StructureCallFault("route");
-  const maxOutputTokens = Math.min(role.maxOutputTokens ?? OUTPUT_TOKENS, OUTPUT_TOKENS, outputLimit);
+  } else {
+    if (role.thinking.kind === "preset" && provider.thinkingLevelMap[role.thinking.level] === null) throw new StructureCallFault("route");
+    if (role.thinking.kind === "custom") {
+      try { customThinking(role.thinking.json); } catch { throw new StructureCallFault("route"); }
+    }
+    if (!await deps.credential(provider.id).catch(() => null)) throw new StructureCallFault("route");
+  }
+  const maxOutputTokens = Math.min(role.maxOutputTokens ?? OUTPUT_TOKENS, OUTPUT_TOKENS, outputLimit ?? OUTPUT_TOKENS);
   // Plan cannot set a server output cap; enforce the same bounded local byte ceiling.
   const maxOutputBytes = maxOutputTokens * 4;
   const prompt = await loadRolePrompt(deps.paths, deps.resourcesDir, "paper-structure").catch(() => { throw new StructureCallFault("prompt"); });
@@ -48,17 +53,11 @@ export async function preparePaperStructureCaller(deps: RoleChatDeps, subjectId:
     contextLength, maxOutputTokens, maxOutputBytes, timeoutMs: TIMEOUT_MS });
   const preflight = (content: string, fragmentCount: number): StructureCapacity => {
     if (!Number.isSafeInteger(fragmentCount) || fragmentCount < 0) throw new StructureCallFault("oversize");
-    // UTF-8 bytes bound token count conservatively, including multilingual source.
     // Account for JSON escaping and transport envelope overhead; never truncate.
+    // Provider token windows are authoritative; local bounds are in bytes.
     const inputBytes = Buffer.byteLength(JSON.stringify([prompt.text, content])) + 1024;
-    const inputTokensUpperBound = inputBytes;
-    // Compact JSON has a disposition per fragment and typically one unit per task/rubric pair.
-    // Reserve 80 tokens per fragment for both, plus envelope/group overhead. This is an estimate,
-    // not a promise that every valid shared-reference or long-label proposal fits.
-    const requiredOutputTokens = 1024 + 80 * fragmentCount;
-    if (inputBytes > INPUT_BYTES || requiredOutputTokens + reasoningTokens > maxOutputTokens ||
-        inputTokensUpperBound + maxOutputTokens + reasoningTokens + 2048 > contextLength) throw new StructureCallFault("oversize");
-    return { inputBytes, inputTokensUpperBound, requiredOutputTokens, reasoningTokens };
+    if (inputBytes > INPUT_BYTES) throw new StructureCallFault("oversize");
+    return { inputBytes };
   };
   const call = createRoleChatCaller(deps, "formatter", { route, maxMessageBytes: INPUT_BYTES,
     maxOutputBytes, maxOutputTokens, timeoutMs: TIMEOUT_MS });

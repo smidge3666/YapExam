@@ -33,7 +33,7 @@ async function fixture(options: { responses?: string[]; preflight?: (payload: st
   let current = true, calls = 0;
   const payloads: unknown[] = [];
   const caller: PaperStructureCaller = { promptHash: options.wrongPrompt ? "other-prompt" : promptHash, provenance: { providerId: "fake", modelId: "fake", routeHash: "route-hash", promptHash, promptSource: "bundled", contextLength: 128000, maxOutputTokens: 32768, maxOutputBytes: 131072, timeoutMs: 180000 },
-    preflight: vi.fn(payload => { options.preflight?.(payload); return { inputBytes: 1, inputTokensUpperBound: 1, requiredOutputTokens: 1, reasoningTokens: 0 }; }),
+    preflight: vi.fn(payload => { options.preflight?.(payload); return { inputBytes: 1 }; }),
     async call(payload, _signal, beforeDispatch, report) {
       options.before?.();
       await beforeDispatch();

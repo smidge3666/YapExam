@@ -89,6 +89,14 @@ export function structureAllowsUnits(structure?: StructureSummary): boolean {
   return !structure || structure.state === "ready" || structure.state === "review";
 }
 
+/** A pipeline fault quarantines raw observations, not individually repairable questions. */
+const pipelineFaults = new Set(["route", "prompt", "unknown_capacity", "oversize", "timeout", "response", "interrupted", "snapshot", "task_failed", "unverified"]);
+export function reviewRegionRepairable(structure: StructureSummary | undefined, region: ReviewRegion, units: readonly GradableUnit[]): boolean {
+  if (!structure || !structureAllowsUnits(structure)) return false;
+  if (!pipelineFaults.has(structure.code ?? "")) return true;
+  return units.some(unit => !unit.structureReview) && !pipelineFaults.has(region.reason);
+}
+
 function validBox(box: Box): boolean {
   const [x, y, w, h] = box;
   return box.every(Number.isFinite) && x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= 1 && y + h <= 1;

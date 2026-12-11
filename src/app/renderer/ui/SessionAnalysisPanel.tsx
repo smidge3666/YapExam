@@ -31,6 +31,7 @@ export interface SessionAnalysisPanelProps {
   readonly modelLabel: string | null;
   /** Why analysis is unavailable, already localised; `null` when it is available. */
   readonly blockReason: string | null;
+  readonly formatterBlockReason?: string | null;
   readonly onConfigureModel?: () => void;
   /** True if a provider is configured. */
   readonly hasProvider: boolean;
@@ -78,11 +79,14 @@ export function structureMessage(structure: StructureSummary, ms: boolean): { la
   if (structure.state === "extracting" || structure.state === "structuring") return { label, detail: ms ? "Soalan boleh dijawab selepas struktur disahkan." : "Questions become answerable after the paper structure is verified." };
   if (structure.state === "ready" && structure.unitCount !== 0) return { label, detail: "" };
   const details: Record<string, [string, string]> = {
-    unknown_capacity: ["The Formatter model's context limit is unknown. Configure a model with a known context limit.", "Had konteks model Formatter tidak diketahui. Pilih model dengan had konteks yang diketahui."],
-    oversize: ["The paper is too large for this Formatter model. Choose a larger-context model or reduce the selected page scope and start a fresh analysis.", "Kertas terlalu besar untuk model Formatter ini. Pilih model dengan konteks lebih besar atau kecilkan julat halaman dan mulakan analisis baharu."],
+    unknown_capacity: ["Earlier structuring was blocked by missing Formatter metadata. Retry structuring with your current configuration.", "Penyusunan terdahulu disekat kerana metadata Formatter tiada. Cuba susun semula dengan tetapan semasa."],
+    oversize: ["The paper exceeds the local structuring size limit. Reduce the selected page scope and start a fresh analysis.", "Kertas melebihi had saiz penyusunan tempatan. Kecilkan julat halaman dan mulakan analisis baharu."],
     route: ["Configure an available Formatter model and provider before structuring the paper.", "Tetapkan model dan penyedia Formatter yang tersedia sebelum menyusun kertas."],
     prompt: ["The paper-structure prompt could not be loaded. Check the agent prompt settings.", "Arahan penyusunan kertas gagal dimuatkan. Semak tetapan arahan ejen."],
     interrupted: ["Committed pages are retained. Continue extraction or retry structuring if available.", "Halaman yang disimpan dikekalkan. Sambung pengekstrakan atau cuba susun semula jika tersedia."],
+    response: ["The Formatter did not return a usable response. Check the provider and see the available recovery options.", "Formatter tidak memberikan respons yang boleh digunakan. Semak pembekal dan pilihan pemulihan."],
+    snapshot: ["The extracted observations could not be assembled for structuring.", "Pemerhatian yang diekstrak tidak dapat disusun."],
+    task_failed: ["Paper structuring failed. Committed pages are retained.", "Penyusunan kertas gagal. Halaman yang disimpan dikekalkan."],
     timeout: ["Structuring did not finish. Review the retained source regions; retry only if offered.", "Penyusunan tidak selesai. Semak kawasan sumber yang dikekalkan; cuba lagi jika tersedia."],
   };
   return { label, detail: details[structure.code ?? ""]?.[ms ? 1 : 0] ?? (ms ? "Semak kawasan yang ditandakan dan gunakan pembetulan soalan atau skema." : "Review the marked source regions and use question or scheme repair where needed.") };
@@ -153,8 +157,12 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
     if (!props.modelLabel) return t["analysis.disabled.noVisionModel"];
     return null;
   }, [running, props.removingSlot, props.blockReason, props.hasProvider, missingPdf, hasQuestion, props.modelLabel, t]);
-  const retryReason = admissionReason ?? (savingRange || scopeOpen || scopeDirty ? t["analysis.disabled.estimatePending"] : null);
-  const disabledReason = retryReason ?? (!estimate ? t[estimateError ? "analysis.disabled.estimateUnavailable" : "analysis.disabled.estimatePending"] : null);
+  const scopeReason = savingRange || scopeOpen || scopeDirty ? t["analysis.disabled.estimatePending"] : null;
+  const formatterReason = props.formatterBlockReason ?? null;
+  const retryReason = admissionReason ?? ((!hasRun || structure) ? formatterReason : null) ?? scopeReason;
+  const estimateReason = !estimate ? t[estimateError ? "analysis.disabled.estimateUnavailable" : "analysis.disabled.estimatePending"] : null;
+  const resumeReason = retryReason ?? estimateReason;
+  const disabledReason = retryReason ?? formatterReason ?? estimateReason;
 
   // --- slot mutation -------------------------------------------------------
   const chooseSlot = useCallback(
@@ -224,7 +232,7 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
 
   // --- running -------------------------------------------------------------
   const start = useCallback(async (fresh = false) => {
-    if (disabledReason !== null || !estimate) return;
+    if ((fresh || !hasRun ? disabledReason : resumeReason) !== null || !estimate) return;
     setConfirming(null);
     const finishAction = fresh || !hasRun || structure ? analysis.beginStructureAction?.("extracting") : undefined;
     try {
@@ -242,7 +250,7 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
       if (!result.ok) props.onError(result.error.message);
       await analysis.refresh();
     } finally { finishAction?.(); }
-  }, [session.subjectId, session.id, questionRange, schemeRange, disabledReason, estimate, analysis, props, hasRun, structure]);
+  }, [session.subjectId, session.id, questionRange, schemeRange, disabledReason, resumeReason, estimate, analysis, props, hasRun, structure]);
 
   const requestStart = (fresh = false) => {
     setConfirming(null);
@@ -290,7 +298,7 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
 
   const retryStructure = async () => {
     const runId = analysis.state?.runId;
-    if (!runId || !structure?.canRetry || retryLock.current || running || scopeDirty || analysis.state?.schemaContextChanged || missingPdf || !analysis.isActive()) return;
+    if (formatterReason || !runId || !structure?.canRetry || retryLock.current || running || scopeDirty || analysis.state?.schemaContextChanged || missingPdf || !analysis.isActive()) return;
     retryLock.current = true;
     setRetrying(true);
     setStoppingRetry(false);
@@ -316,6 +324,7 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
   const recoverable = !analysis.state?.schemaContextChanged && !scopeDirty && (status === "stopped" || status === "complete_with_failures");
   const canRetry = recoverable && failedCount > 0;
   const canResume = recoverable && (unprocessed || (!structure && status === "stopped" && !canRetry));
+  const displayedReason = canRetry && !canResume && !running ? retryReason ?? formatterReason : disabledReason;
   const structureRetry = !running && !!structure?.canRetry && !analysis.state?.schemaContextChanged && !scopeDirty && !missingPdf;
   const retryButton = (primary: boolean) => <button type="button" className={`${primary ? "primary-button" : "secondary-button"} analysis-retry-failed`} onClick={() => void retryFailed()} disabled={retryReason !== null} title={retryReason ?? undefined}>{t["analysis.retryFailed"](failedCount)}</button>;
   const stopping = status === "stopping" || progress?.status === "stopping" || stoppingRetry;
@@ -325,7 +334,7 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
     </button>
   ) : canResume ? (
     // Resume continues the SAME run and does not re-confirm: it is the same purchase, continuing.
-    <><button type="button" className="primary-button" onClick={() => void start()} disabled={disabledReason !== null} title={disabledReason ?? undefined}>
+    <><button type="button" className="primary-button" onClick={() => void start()} disabled={resumeReason !== null} title={resumeReason ?? undefined}>
       {t["analysis.resume"]}
     </button>
     {canRetry && retryButton(false)}
@@ -430,10 +439,11 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
         {estimateError ? <div className="inline-error">{estimateError}</div> : null}
 
         <div className="analysis-actions">
-          {structureRetry && <button type="button" className={canResume || canRetry ? "secondary-button" : "primary-button"} onClick={() => void retryStructure()}>{ms ? "Cuba susun semula" : "Retry structuring"}</button>}
+          {structureRetry && <button type="button" className={canResume || canRetry ? "secondary-button" : "primary-button"} onClick={() => void retryStructure()} disabled={formatterReason !== null} title={formatterReason ?? undefined}>{ms ? "Cuba susun semula" : "Retry structuring"}</button>}
           {actions}
-          {(canRetry && !canResume && !running ? retryReason : disabledReason) ? <div className="analysis-disabled-reason"><p className="field-note" role="note">{canRetry && !canResume && !running ? retryReason : disabledReason}</p>
-            {!running && props.onConfigureModel && (admissionReason === t["analysis.disabled.noVisionModel"] || admissionReason === t["analysis.disabled.noProvider"]) && <button type="button" className="secondary-button" onClick={props.onConfigureModel}>{t["analysis.configureModel"]}</button>}
+          {!running && formatterReason && displayedReason !== formatterReason && <p className="field-note" role="note">{formatterReason}</p>}
+          {displayedReason ? <div className="analysis-disabled-reason"><p className="field-note" role="note">{displayedReason}</p>
+            {!running && props.onConfigureModel && (admissionReason === t["analysis.disabled.noVisionModel"] || admissionReason === t["analysis.disabled.noProvider"] || !!formatterReason) && <button type="button" className="secondary-button" onClick={props.onConfigureModel}>{t["analysis.configureModel"]}</button>}
           </div> : null}
         </div>
       </div>

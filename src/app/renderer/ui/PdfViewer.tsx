@@ -8,7 +8,7 @@ import type { AnswerAddress } from "@shared/voice.js";
 import type { GradableUnit } from "@shared/gradable-unit.js";
 import { PDF_VIEWER_CONFIG as C } from "../pdf-viewer-config.js";
 import { PdfViewerController, type PageGeometry, type ViewerMetrics, type ViewOverlayBox, type FeedbackTarget } from "../pdf/controller.js";
-import { admitsStoredInk, boxesByPage, overlayHiddenReason, structureAllowsUnits } from "../pdf/overlay-evidence.js";
+import { admitsStoredInk, boxesByPage, overlayHiddenReason, reviewRegionRepairable, structureAllowsUnits } from "../pdf/overlay-evidence.js";
 import { pdfSlotReaders } from "../pdf/slot-readers.js";
 import { APP_STRINGS, DEBUG_STRINGS, currentAppLanguage, GRADING_STRINGS, VOICE_STRINGS } from "../i18n.js";
 import { overlayBoxLabel, overlayDriftTooltip } from "./session-status.js";
@@ -206,7 +206,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     for (const page of pages) {
       const boxes = index.get(page.pageNumber) ?? [];
       const viewBoxes: ViewOverlayBox[] = boxes.map(box => box.reviewRegion ? {
-        id: box.id, unitId: "", box: box.box, reviewRegion: {fragmentId:box.reviewRegion.fragmentId, repairable:!!onReviewRepair},
+        id: box.id, unitId: "", box: box.box, reviewRegion: {fragmentId:box.reviewRegion.fragmentId, repairable:!!onReviewRepair && reviewRegionRepairable(structure, box.reviewRegion, units)},
         label: currentAppLanguage() === "ms" ? "Kawasan perlu semakan" : "Region needs review",
         section:"", warning:null, mark:null,
       } : box.isAnswerSpace ? {

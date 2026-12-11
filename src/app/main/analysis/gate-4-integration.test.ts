@@ -25,6 +25,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { appPaths } from "../paths.js";
 import { sha256File } from "../fs.js";
 import { SessionAnalysisService, type PartialPageTaskDeps } from "./session-analysis.js";
+import { StructureCallFault, type PaperStructureCaller } from "./paper-structure-caller.js";
 import { registerAnalysisIpc } from "./analysis-ipc.js";
 import { AnalysisManifestDoc, PageAnalysisDoc, RunStateDocToken } from "./analysis-docs.js";
 import { pageDocKey } from "./run-manifest.js";
@@ -153,7 +154,14 @@ async function openSession(pdfPages = 3) {
 
 /** The handler registry a test can invoke, as `registerAnalysisIpc` really installs it. */
 function installHandlers(service: SessionAnalysisService, paths: ReturnType<typeof appPaths>, endpoint: { baseUrl: string }, activeSchemaId: () => Promise<string | null> = async () => null,
-  resolveVisionModelId = async () => "synthetic-vision") {
+  resolveVisionModelId = async () => "synthetic-vision",
+  prepareStructure: () => Promise<PaperStructureCaller> = async () => ({
+    promptHash: "a".repeat(64),
+    provenance: { providerId: "fixture", modelId: "fixture", routeHash: "fixture", promptHash: "a".repeat(64),
+      promptSource: "bundled", contextLength: null, maxOutputTokens: 32768, maxOutputBytes: 131072, timeoutMs: 180000 },
+    preflight: () => ({ inputBytes: 1 }),
+    call: async () => { throw new Error("Unexpected structuring dispatch in legacy fixture"); },
+  })) {
   const handlers = new Map<string, (request: unknown) => Promise<unknown>>();
   registerAnalysisIpc(
     ((channel: string, fn: (request: unknown) => Promise<unknown>) => {
@@ -176,6 +184,7 @@ function installHandlers(service: SessionAnalysisService, paths: ReturnType<type
       hasProvider: () => true,
       activeSchemaId,
       sessionService: service,
+      prepareStructure,
     },
   );
   return {
@@ -435,6 +444,22 @@ describe("Gate 5 — recovered idle state is resumable without changing durable 
       expect(await f.service.manifest(SUBJECT, SESSION)).toEqual(before);
       expect(requested).toBe(0);
       expect(endpoint.calls).toHaveLength(0);
+    } finally { await f.service.close(SUBJECT, SESSION); await endpoint.close(); }
+  });
+
+  it("returns a Formatter preparation refusal through Start IPC before any page request", async () => {
+    const endpoint = await startCountingEndpoint();
+    const f = await openSession(1);
+    try {
+      const requested: string[] = [];
+      blankRaster(f, requested);
+      const ipc = installHandlers(f.service, f.paths, endpoint, undefined, undefined, async () => { throw new StructureCallFault("prompt"); });
+      await expect(ipc.invoke("analysis:start", { subjectId: SUBJECT, sessionId: SESSION, questionPageRange: null, schemePageRange: null, questionPageCount: 1, schemePageCount: 1 }))
+        .rejects.toMatchObject({ code: "E_INVALID", message: expect.stringContaining("Formatter paper-structure prompt") });
+      expect(requested).toEqual([]);
+      expect(endpoint.calls).toHaveLength(0);
+      expect(await f.service.manifest(SUBJECT, SESSION)).toMatchObject({ runId: null, status: "not_started" });
+      expect(f.service.hasActiveAnalysis(SUBJECT, SESSION)).toBe(false);
     } finally { await f.service.close(SUBJECT, SESSION); await endpoint.close(); }
   });
 

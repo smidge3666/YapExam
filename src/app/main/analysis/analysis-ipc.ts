@@ -32,7 +32,7 @@ import { countPdfPages, trustedPageCount } from "./pdf-page-count.js";
 import { buildEstimate } from "./estimate.js";
 import { extractionVersionOf, newRunId } from "./run-manifest.js";
 import { isUnitKey } from "@shared/gradable-unit.js";
-import type { PaperStructureCaller } from "./paper-structure-caller.js";
+import { StructureCallFault, type PaperStructureCaller } from "./paper-structure-caller.js";
 import type { PageLogEvent, PageTaskDeps } from "./page-task.js";
 import { log } from "../logger.js";
 import type { AppPaths } from "../paths.js";
@@ -457,10 +457,10 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
       : newRunId(Date.now(), () => Math.random().toString(16).slice(2, 10));
     const pagesTotal = questionRange.pages.length + schemeRange.pages.length;
 
-    // Return the run id immediately: a 29-page run is minutes, not a request that can be
-    // held open across the bridge.
-    void sessionService
-      .start({
+    // Wait only for local admission so Formatter configuration errors reach the caller.
+    // The page run itself continues under the runner claim.
+    const { running } = await sessionService
+      .startAdmitted({
         subjectId,
         sessionId,
         runId,
@@ -473,8 +473,11 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
         extractionVersion: sameInputs && manifest ? extractionVersionOf(manifest) : 4,
         pageCounts: { question: questionCount.pages, scheme: schemeCount.pages },
         stopRequested: pending.stopped,
-      })
-      .then((progress) => {
+      }).catch(error => {
+        if (error instanceof StructureCallFault) throw appError(E.INVALID, error.message);
+        throw error;
+      });
+    void running.then((progress) => {
         log.info("analysis.run.finished", "Analysis run settled", {
           subjectId,
           sessionId,
@@ -564,6 +567,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
       if (pending.departing && expectedRun && (error === interrupted || (error instanceof Error && error.message === "the analysis harness is closing for this session"))) {
         return { runId: expectedRun, status: "stopped" };
       }
+      if (error instanceof StructureCallFault) throw appError(E.INVALID, error.message);
       throw error;
     } finally {
       pendingRetries.delete(key);

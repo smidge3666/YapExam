@@ -189,6 +189,8 @@ export interface AppStrings {
   readonly "analysis.confirm.model": (model: string) => string;
   readonly "analysis.disabled.noProvider": string;
   readonly "analysis.disabled.noVisionModel": string;
+  readonly "analysis.disabled.noFormatterModel": string;
+  readonly "analysis.disabled.formatterUnavailable": string;
   readonly "analysis.configureModel": string;
   readonly "analysis.open": string;
   readonly "analysis.disabled.missingPdf": (slot: string) => string;
@@ -339,6 +341,8 @@ const EN: AppStrings = {
   "analysis.confirm.model": (model) => `Model: ${model}`,
   "analysis.disabled.noProvider": "Add a provider in Settings first.",
   "analysis.disabled.noVisionModel": "Assign a vision model for this subject.",
+  "analysis.disabled.noFormatterModel": "Assign a Formatter model for this subject.",
+  "analysis.disabled.formatterUnavailable": "The Formatter model or provider is unavailable. Check Models and Providers.",
   "analysis.configureModel": "Configure model",
   "analysis.open": "Open analysis",
   "analysis.disabled.missingPdf": (slot) => `Import the ${slot} first.`,
@@ -489,6 +493,8 @@ const MS: AppStrings = {
   "analysis.confirm.model": (model) => `Model: ${model}`,
   "analysis.disabled.noProvider": "Tambah pembekal dalam Tetapan dahulu.",
   "analysis.disabled.noVisionModel": "Tetapkan model visual untuk subjek ini.",
+  "analysis.disabled.noFormatterModel": "Tetapkan model Formatter untuk subjek ini.",
+  "analysis.disabled.formatterUnavailable": "Model atau pembekal Formatter tidak tersedia. Semak Model dan Pembekal.",
   "analysis.configureModel": "Tetapkan model",
   "analysis.open": "Buka analisis",
   "analysis.disabled.missingPdf": (slot) => `Import ${slot} dahulu.`,
