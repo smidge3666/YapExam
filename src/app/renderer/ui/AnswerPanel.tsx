@@ -7,7 +7,7 @@ import type { AnswerAddress, AnswerRun, DraftAddress, ReviewedAnswer, SendAnswer
 import type { GradeRow, GradingState } from "@shared/analysis.js";
 import { currentAppLanguage, DRAFT_STRINGS, GRADING_STRINGS, HANDWRITING_STRINGS, VOICE_STRINGS, type AppLanguage } from "../i18n.js";
 import { sameAnswer, VoiceCapture, WAVEFORM_BARS, type CaptureView } from "../voice/capture.js";
-import { labelHoldShortcut, matchesHoldShortcut, releasesHold, type HeldKey } from "../voice/shortcut.js";
+import { labelHoldShortcut, matchesHoldShortcut, physicalHoldKey, releasesHold, type HeldKey } from "../voice/shortcut.js";
 import { AnswerPreferencesContext } from "./AnswerPreferences.js";
 import { MarkingSchemeDebug } from "./MarkingSchemeDebug.js";
 import { allocationLine, reviewCode, savedScore, structuredGradingNeedsReview } from "./mark-display.js";
@@ -378,6 +378,8 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   const controller = useRef<VoiceCapture | null>(null);
   const lock = useRef(false);
   const hold = useRef<HeldKey | null>(null);
+  const consumedPresses = useRef(new Set<string>());
+  const panelRef = useRef<HTMLElement>(null);
   const capturePhase = useRef<CaptureView["phase"]>("idle");
   const holdButton = useRef<HTMLButtonElement>(null);
   const lastPolicyKey = useRef(policyKey);
@@ -527,15 +529,29 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     return true;
   }, [loaded, draftLoaded, discard, hasText, requestDiscard, revealMic, setDraft]);
 
+  // Keep physical presses across capture state changes and listener rebindings.
+  useLayoutEffect(() => () => consumedPresses.current.clear(), []);
   useEffect(() => {
+    const consume = (event: KeyboardEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+    };
     const keyup = (event: KeyboardEvent) => {
+      if (!event.isTrusted) return;
+      if (consumedPresses.current.delete(physicalHoldKey(event))) consume(event);
       const held = hold.current;
-      if (event.isTrusted && held && releasesHold(event, held)) {
-        event.preventDefault(); finishHold(false);
+      if (held && releasesHold(event, held)) {
+        consume(event); finishHold(false);
       }
     };
     const keydown = (event: KeyboardEvent) => {
       if (!event.isTrusted) return;
+      const physicalKey = physicalHoldKey(event);
+      if (consumedPresses.current.has(physicalKey)) { consume(event); return; }
+      const panel = panelRef.current;
+      if (event.defaultPrevented || !panel || panel.closest("[inert], [hidden]") ||
+          document.querySelector('[aria-modal="true"], dialog[open]') ||
+          event.target instanceof Element && event.target.closest("[inert]")) return;
       if (discard) {
         if (event.key === "Escape") { event.preventDefault(); event.stopImmediatePropagation(); setDiscard(null); }
         return;
@@ -544,14 +560,15 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
         event.preventDefault(); event.stopImmediatePropagation(); finishHold(true);
         return;
       }
-      if (event.defaultPrevented || document.querySelector('[aria-modal="true"]') || !matchesHoldShortcut(event, shortcut, holdButton.current) || !loaded || lock.current) return;
+      if (!matchesHoldShortcut(event, shortcut)) return;
       // Ctrl must remain available as the prefix of drawing undo, even with a legacy Ctrl-only voice binding.
       if (handwriting?.enabled && event.key === "Control" && shortcut.key === "Control") return;
-      event.preventDefault();
+      consumedPresses.current.add(physicalKey);
+      consume(event);
       if (!event.repeat) startHold({ code: event.code, shortcut });
     };
-    const hide = () => { if (document.hidden) finishHold(true); };
-    const abandon = () => finishHold(true);
+    const abandon = () => { consumedPresses.current.clear(); finishHold(true); };
+    const hide = () => { if (document.hidden) abandon(); };
     window.addEventListener("keyup", keyup, true);
     window.addEventListener("keydown", keydown, true);
     window.addEventListener("blur", abandon);
@@ -564,7 +581,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
       window.removeEventListener("pagehide", abandon);
       document.removeEventListener("visibilitychange", hide);
     };
-  }, [capture.phase, discard, finishHold, loaded, shortcut, startHold, handwriting]);
+  }, [discard, finishHold, shortcut, startHold, handwriting]);
 
   // Re-review edited text only at an explicit action boundary. Main caches the spoken assessment
   // and compares a fresh schema policy before Normalize or Send. A changed assessment needs a new click.
@@ -724,7 +741,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     editor.style.height = "auto";
     editor.style.height = `${draft?.text ? Math.min(120, Math.max(32, editor.scrollHeight)) : 32}px`;
   }, [draft?.text, address.unitId]);
-  return <section className="answer-panel answer-island-panel" aria-label={`${t.panel} — ${t.unit(unit.printedUnitId ?? address.unitId)}`}>
+  return <section ref={panelRef} className="answer-panel answer-island-panel" aria-label={`${t.panel} — ${t.unit(unit.printedUnitId ?? address.unitId)}`}>
     {unit.marks && <p className="field-note answer-allocation" data-testid="answer-allocation">{allocationLine(unit.marks, currentAppLanguage())}</p>}
     {reviewReason && <p className="field-note answer-allocation" role="status">
       <strong>{GRADING_STRINGS[currentAppLanguage()].needsReview}:</strong>{" "}
@@ -761,7 +778,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
               if (!event.nativeEvent.isTrusted) return;
               if (capturePhase.current === "connecting" || capturePhase.current === "recording") finishHold(false);
               else if (capturePhase.current === "idle") startHold(null);
-            }} onBlur={() => { if (hold.current) finishHold(true); }}>
+            }}>
             <svg aria-hidden="true" viewBox="0 0 24 24">{recording ? <rect x="7" y="7" width="10" height="10" rx="1"/> : <><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-3 0h6"/></>}</svg>
             <span className="composer-tool-label">{t.hold}</span><kbd className="composer-sr-only">{shortcutLabel}</kbd>
           </button>

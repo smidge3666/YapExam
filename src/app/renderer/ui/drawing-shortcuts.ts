@@ -36,7 +36,7 @@ export function drawingAction(event: KeyboardEvent, bindings: DrawingShortcuts):
 }
 
 export function drawingShortcutBlocked(event: KeyboardEvent, host: HTMLElement): boolean {
-  if (event.defaultPrevented || host.closest("[inert]") || document.querySelector('[aria-modal="true"]')) return true;
+  if (event.defaultPrevented || host.closest("[inert]") || document.querySelector('[aria-modal="true"], dialog[open]')) return true;
   const target = event.target;
   if (!(target instanceof Element)) return false;
   const editable = target instanceof HTMLElement ? target : target.closest("[contenteditable]");

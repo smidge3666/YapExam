@@ -51,20 +51,26 @@ export function shortcutFromKey(event: KeyboardEvent): HoldShortcut | "reserved"
   return !event.isComposing && !event.getModifierState("AltGraph") && validBinding(binding) ? binding : "unsupported";
 }
 
-export function matchesHoldShortcut(event: KeyboardEvent, binding: HoldShortcut, holdButton: HTMLElement | null) {
+export function matchesHoldShortcut(event: KeyboardEvent, binding: HoldShortcut) {
   const actual = shortcutFromKey(event);
   if (typeof actual === "string" || binding.key !== actual.key ||
       Object.values(MODIFIERS).some(flag => actual[flag] !== binding[flag])) return false;
-  // Shift still types letters/punctuation. Do not consume those, or native Space activation on other controls.
+  // Shift still types letters/punctuation. Keep editable controls and select type-ahead native.
+  // Outside them the active mic binding takes precedence over button activation.
   if (printable(binding.key) && !binding.ctrlKey && !binding.altKey && !binding.metaKey) {
     const target = event.target;
-    if (target instanceof Element) {
+    if (typeof Element !== "undefined" && target instanceof Element) {
       const editable = target instanceof HTMLElement ? target : target.closest("[contenteditable]");
-      if (editable instanceof HTMLElement && editable.isContentEditable || target.closest("textarea, input, [role=textbox]") ||
-          binding.key === " " && target !== holdButton && target.closest("button, summary, select, [role=button]")) return false;
+      if (editable instanceof HTMLElement && editable.isContentEditable || target.closest("textarea, input, select, [role=textbox]")) return false;
     }
   }
   return true;
+}
+
+// A chord can stop recording when its modifier lifts, but its primary physical key
+// still belongs to that press until keyup (even if the modifier flags have changed).
+export function physicalHoldKey(event: KeyboardEvent): string {
+  return event.code || normalizeKey(event.key);
 }
 
 export function releasesHold(event: KeyboardEvent, held: HeldKey) {

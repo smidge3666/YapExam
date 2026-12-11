@@ -45,8 +45,8 @@ describe("drawing shortcuts", () => {
     }
     vi.stubGlobal("Element", FakeElement);
     vi.stubGlobal("HTMLElement", FakeElement);
-    let modal = false;
-    vi.stubGlobal("document", { querySelector: () => modal ? {} : null });
+    let modal: string | null = null;
+    vi.stubGlobal("document", { querySelector: (selector: string) => modal && selector.split(",").map(part => part.trim()).includes(modal) ? {} : null });
     const host = new FakeElement() as unknown as HTMLElement;
     const target = (match: boolean, editable = false) => new FakeElement(match, editable) as unknown as EventTarget;
     expect(drawingShortcutBlocked(key("p", { target: target(false) }), host)).toBe(false);
@@ -54,7 +54,9 @@ describe("drawing shortcuts", () => {
     expect(drawingShortcutBlocked(key("p", { target: target(false, true) }), host)).toBe(true);
     expect(drawingShortcutBlocked(key("p", { defaultPrevented: true }), host)).toBe(true);
     expect(drawingShortcutBlocked(key("p"), new FakeElement(true) as unknown as HTMLElement)).toBe(true);
-    modal = true;
+    modal = '[aria-modal="true"]';
+    expect(drawingShortcutBlocked(key("p"), host)).toBe(true);
+    modal = 'dialog[open]';
     expect(drawingShortcutBlocked(key("p"), host)).toBe(true);
   });
 });
