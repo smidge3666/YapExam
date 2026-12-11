@@ -176,7 +176,7 @@ export function bindPaperHandwriting(host: HTMLElement, pages: readonly PageGeom
     onDrawTarget?.("question");
     active = { pointerId: event.pointerId, wrapper, unitId, boxId, box: box.box, gesture };
     // A real drawing gesture moves keyboard focus from the text composer to the paper.
-    if (target.isConnected) target.focus({ preventScroll: true });
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     // The wrapper is not replaced by overlay polling or PDF bitmap eviction.
     event.preventDefault(); event.stopPropagation();
     try { wrapper.setPointerCapture(event.pointerId); } catch { finish(); }

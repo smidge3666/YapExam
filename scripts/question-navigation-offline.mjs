@@ -40,7 +40,7 @@ await withTestElectron("yapexam-question-nav-", async (profile, launch) => {
     let failed = false;
     ipcMain.handle = (channel, fn) => handle(channel, async (event, request) => {
       if (channel === "answer:draftSave") {
-        if (request.text === "coalesced navigation draft") await new Promise(resolve => setTimeout(resolve, 750));
+        if (request.text === "coalesced navigation draft") await new Promise(resolve => setTimeout(resolve, 1500));
         if (request.text === "navigation save failure") {
           if (!failed) {
             failed = true;
@@ -55,7 +55,7 @@ await withTestElectron("yapexam-question-nav-", async (profile, launch) => {
   `);
   const electron = launch(port, "ignore", entry, ["--password-store=basic"]);
   const page = await connectTestPage(port, electron);
-  const { evaluate, openPaper, openSettingsTab, selectSettingsTab, closeSettings, dispatchKey, focusComposer } = pageHelpers(page);
+  const { evaluate, openPaper, openSettingsTab, selectSettingsTab, closeSettings, dispatchKey, focusComposer, clickPoint } = pageHelpers(page);
   const poll = (expression, label) => eventually(() => evaluate(expression), label, 15000);
   const selected = id => `document.querySelector('.pdf-overlay-box[aria-pressed="true"]')?.dataset.unitId === ${JSON.stringify(id)}`;
   const waitUnit = async id => {
@@ -77,17 +77,86 @@ await withTestElectron("yapexam-question-nav-", async (profile, launch) => {
   const focusPane = selector => evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); el.tabIndex = -1; el.focus({preventScroll:true}); if (document.activeElement !== el) throw Error("pane not focused"); })()`);
   const bindQuestion = (index, key) => evaluate(`(() => { const el = document.querySelectorAll('[aria-label="Question shortcuts"] select')[${index}]; el.value = ${JSON.stringify(key)}; el.dispatchEvent(new Event('change',{bubbles:true})); })()`);
   const edit = text => evaluate(`{ const e=document.querySelector('.answer-editor textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(e,${JSON.stringify(text)}); e.dispatchEvent(new Event('input',{bubbles:true})); }`);
+  const focusControl = selector => evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); el.focus({preventScroll:true}); if (document.activeElement !== el) throw Error("control not focused"); })()`);
+  const clickControl = async selector => {
+    const q = JSON.stringify(selector);
+    await evaluate(`document.querySelector(${q}).scrollIntoView({block:"center",inline:"nearest"})`);
+    const point = await eventually(() => evaluate(`(() => { const el=document.querySelector(${q}); const r=el.getBoundingClientRect(); const x=(r.left+r.right)/2,y=(r.top+r.bottom)/2; return el.contains(document.elementFromPoint(x,y)) ? {x,y} : null; })()`), "pointer target " + selector);
+    await clickPoint(point);
+  };
+  const nativeKey = async (key, code, vk, text) => {
+    await dispatchKey("keyDown", key, code, vk, 0, text);
+    await dispatchKey("keyUp", key, code, vk);
+  };
   try {
     await openPaper("Navigation paper");
-    await evaluate(`window.addEventListener("keydown", e => { if (e.isTrusted) setTimeout(() => { window.__navKeyAudit = {key:e.key, prevented:e.defaultPrevented}; }, 0); }, true)`);
+    await evaluate(`window.__spaceAudit = []; for (const type of ["keydown", "keyup"]) window.addEventListener(type, e => { if (e.isTrusted) setTimeout(() => { if (type === "keydown") window.__navKeyAudit = {key:e.key, prevented:e.defaultPrevented}; if(e.code === "Space") window.__spaceAudit.push([type,e.defaultPrevented,e.repeat]); }, 0); }, true)`);
     await poll("document.querySelector('.pdf-question-navigation button[aria-label=\"Next question\"]')?.disabled === false", "navigation available");
     await evaluate("document.activeElement.blur()");
     await press("s");
     await waitUnit(address.unitId);
+    const menu = ".paper-session-menu-toggle";
+    const paperControls = ".paper-controls-toggle";
+    await clickControl(paperControls);
+    await poll(`document.activeElement !== document.querySelector('${paperControls}')`, "pointer toolbar blur");
+    await clickControl(paperControls);
+    await poll(`document.activeElement !== document.querySelector('${paperControls}')`, "pointer toolbar blur after reopen");
+    await clickControl(menu);
+    await poll(`document.querySelector('${menu}').getAttribute('aria-expanded') === 'true' && document.activeElement === document.querySelector('${menu}')`, "expanded menu keeps pointer focus");
+    await clickControl(menu);
+    await poll(`document.querySelector('${menu}').getAttribute('aria-expanded') === 'false' && document.activeElement !== document.querySelector('${menu}')`, "closed menu releases pointer focus");
+    await focusControl(paperControls);
+    await nativeKey("Tab", "Tab", 9);
+    await poll(`document.activeElement === document.querySelector('${menu}')`, "Tab reaches session menu");
+    await nativeKey("Enter", "Enter", 13, "\r");
+    await poll(`document.querySelector('${menu}').getAttribute('aria-expanded') === 'true' && document.activeElement === document.querySelector('${menu}')`, "Enter opens menu and retains keyboard focus");
+    await nativeKey("Escape", "Escape", 27);
+    await poll(`document.querySelector('${menu}').getAttribute('aria-expanded') === 'false'`, "Escape closes menu");
+    const firstBox = '.pdf-overlay-box[data-unit-id="1(a)"]';
+    const secondBox = '.pdf-overlay-box[data-unit-id="1(b)"]';
+    await clickControl(secondBox);
+    await waitUnit(second.unitId);
+    await poll(`document.activeElement !== document.querySelector(${JSON.stringify(secondBox)})`, "pointer question switch releases focus");
+    await clickControl(firstBox);
+    await waitUnit(address.unitId);
+    await poll(`document.activeElement !== document.querySelector(${JSON.stringify(firstBox)})`, "pointer question box releases focus");
     await focusComposer();
     await press("s", "s");
     assert.equal(await evaluate(selected(address.unitId)), true, "typing must not navigate");
+    await nativeKey(" ", "Space", 32, " ");
+    await poll("document.querySelector('.answer-editor textarea').value === 's '", "Space remains ordinary typing in the composer");
     await edit("first unsent draft");
+    // A blocked retake consumes the physical key all the way through release,
+    // even if focus changes to the newly mounted discard confirmation.
+    for (const selector of ['.pdf-overlay-box[data-unit-id="1(b)"]', '.pdf-question-navigation button[aria-label="Next question"]', '.question-paper-page .page-bar-actions > button.secondary-button']) {
+      await focusControl(selector);
+      await evaluate("window.__spaceAudit = []");
+      await dispatchKey("keyDown", " ", "Space", 32, 0, " ");
+      await poll("!!document.querySelector('.discard-confirm')", "Space opens retake prompt rather than activating " + selector);
+      await focusControl(".discard-confirm");
+      await page.send("Input.dispatchKeyEvent", {type:"keyDown", key:" ", code:"Space", windowsVirtualKeyCode:32, text:" ", autoRepeat:true});
+      await dispatchKey("keyUp", " ", "Space", 32);
+      await poll("window.__spaceAudit.length === 3", "repeat and release audited");
+      assert.deepEqual(await evaluate("window.__spaceAudit"), [["keydown",true,false],["keydown",true,true],["keyup",true,false]]);
+      assert.equal(await evaluate(selected(address.unitId)), true, "Space must not select another question");
+      assert.equal(await evaluate("document.querySelector('.question-paper-page .page-bar h1')?.textContent"), "Navigation paper", "Space must not close the paper");
+      assert.equal(await evaluate("document.querySelector('.answer-editor textarea').value"), "first unsent draft");
+      assert.equal(await evaluate("!!document.querySelector('.discard-confirm')"), true, "Space release must not confirm discard");
+      await nativeKey("Escape", "Escape", 27);
+      await poll("!document.querySelector('.discard-confirm')", "retake prompt dismissed");
+    }
+    await openSettingsTab();
+    await focusControl('button[title="Close settings"]');
+    await nativeKey(" ", "Space", 32, " ");
+    await poll("!document.querySelector('.settings-window')", "Space activates the focused modal control instead of the mic");
+    assert.equal(await evaluate("document.querySelector('.answer-editor textarea').value"), "first unsent draft");
+    // A native dialog is modal even without an explicit aria-modal attribute.
+    await evaluate(`(() => { const d = document.createElement('dialog'); d.id = 'shortcut-test-dialog'; const b = document.createElement('button'); b.textContent = 'Test dialog action'; b.type = 'button'; b.onclick = () => { d.dataset.clicked = 'true'; }; d.append(b); document.querySelector('.question-paper-page').append(d); d.showModal(); b.focus(); })()`);
+    await nativeKey(" ", "Space", 32, " ");
+    await poll("document.querySelector('#shortcut-test-dialog').dataset.clicked === 'true'", "native dialog Space activation");
+    assert.equal(await evaluate("!!document.querySelector('.discard-confirm')"), false, "native dialog never triggers mic retake");
+    await evaluate("document.querySelector('#shortcut-test-dialog').close(); document.querySelector('#shortcut-test-dialog').remove()");
+    console.log("PASS paper pointer blur, expanded menu focus, Tab/Enter, editable/modal Space, and blocked retake repeat/release");
     await evaluate("document.activeElement.blur()");
     await press("s");
     await waitUnit(second.unitId);
@@ -113,6 +182,19 @@ await withTestElectron("yapexam-question-nav-", async (profile, launch) => {
     await press("s");
     await press("w");
     assert.equal(await evaluate(selected(second.unitId)), true, "pending save retains source selection");
+    // The composer still owns Space while its outgoing save blocks new capture.
+    // A focused paper Close must not replace the coalesced question destination.
+    await focusControl('.question-paper-page .page-bar-actions > button.secondary-button');
+    assert.equal(await evaluate("document.querySelector('.answer-editor textarea').readOnly && document.querySelector('.hold-to-talk').disabled"), true, "navigation pending before Space");
+    await evaluate("window.__spaceAudit = []");
+    await dispatchKey("keyDown", " ", "Space", 32, 0, " ");
+    await page.send("Input.dispatchKeyEvent", {type:"keyDown", key:" ", code:"Space", windowsVirtualKeyCode:32, text:" ", autoRepeat:true});
+    await dispatchKey("keyUp", " ", "Space", 32);
+    await poll("window.__spaceAudit.length === 3", "pending navigation Space audited");
+    assert.deepEqual(await evaluate("window.__spaceAudit"), [["keydown",true,false],["keydown",true,true],["keyup",true,false]]);
+    assert.equal(await evaluate(selected(second.unitId)), true, "Space retains the pending source until persistence");
+    assert.equal(await evaluate("!!document.querySelector('.answer-editor textarea') && document.querySelector('.answer-editor textarea').readOnly && !document.querySelector('.discard-confirm') && !document.querySelector('.answer-live')"), true, "no retake or capture during pending save");
+    assert.equal(await evaluate("document.querySelector('.question-paper-page .page-bar h1')?.textContent"), "Navigation paper", "Space does not close the paper");
     await waitUnit(address.unitId);
     assert.equal((await invoke(evaluate, "answer:draftGet", second)).text, "coalesced navigation draft");
     await press("s");
@@ -137,7 +219,7 @@ await withTestElectron("yapexam-question-nav-", async (profile, launch) => {
     await press("s");
     await waitUnit(second.unitId);
     assert.equal(await evaluate("document.querySelector('.answer-editor textarea').value"), "navigation save failure");
-    console.log("PASS coalesced navigation waits for outgoing draft; failed save retains source, Retry persists and navigates");
+    console.log("PASS coalesced navigation waits for outgoing draft; pending Space cannot activate Close; failed save retains source, Retry persists and navigates");
     await openSettingsTab();
     await evaluate(`(() => { const group = document.querySelector('[aria-label="Question shortcuts"]'); const [prev,next] = group.querySelectorAll('select'); if (!prev.querySelector('option[value=p]').disabled || !next.querySelector('option[value=w]').disabled) throw Error('collision not disabled'); next.value='n'; next.dispatchEvent(new Event('change',{bubbles:true})); })()`);
     await evaluate(`(() => { const button = [...document.querySelectorAll('.answer-preferences button')].find(b => b.textContent === 'Change shortcut'); button.focus(); button.click(); })()`);

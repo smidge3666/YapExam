@@ -250,8 +250,10 @@ async function exercise(userData, launch, stop, check) {
     await sleep(150);
     await dispatch("keyUp", "Control", "ControlLeft", 17);
     await poll(`document.querySelector('.answer-editor textarea')?.value === 'offline spoken sample' && !document.querySelector('.answer-editor textarea')?.readOnly && window.__fakeAudioTracks.at(-1)?.readyState === "ended"`, "modifier releases before primary key");
+    await evaluate(`(() => { document.querySelector('.answer-close').focus(); window.__chordRelease = null; window.addEventListener("keyup", e => { if(e.code === "Space") setTimeout(() => {window.__chordRelease = e.defaultPrevented;}, 0); }, {capture:true, once:true}); })()`);
     await space("keyUp");
-    check("Ctrl+Space binds and releases cleanly even when Ctrl lifts first", speech.takes === beforeChord + 1 && await evaluate(`window.__fakeAudioTracks.at(-1)?.readyState === 'ended'`));
+    await poll("window.__chordRelease !== null", "physical Space release audited");
+    check("Ctrl+Space binds and releases cleanly even when Ctrl lifts first and focus changes", speech.takes === beforeChord + 1 && await evaluate(`window.__fakeAudioTracks.at(-1)?.readyState === 'ended' && window.__chordRelease === true && !!document.querySelector('.answer-panel')`));
     await openAnswerSettings();
     await selectSettingsTab("Debug", '[data-testid="debug-marking-scheme"]');
     await toggleDebug("debug-suppress-notifications");

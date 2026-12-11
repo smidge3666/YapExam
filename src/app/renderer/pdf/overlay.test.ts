@@ -224,6 +224,12 @@ describe("question fragments", () => {
         expect(selected.splice(0)).toEqual(activates ? [unit.unitId] : []);
         expect(event.defaultPrevented).toBe(activates);
       }
+      for (const flags of [{ repeat: true }, { ctrlKey: true }, { altKey: true }, { shiftKey: true }, { metaKey: true }, { isComposing: true }, {}]) {
+        const event = Object.assign(new Event("keydown", { cancelable: true }), { key: " ", ...flags });
+        if (!Object.keys(flags).length) event.preventDefault();
+        entry.dispatchEvent(event);
+        expect(selected.splice(0)).toEqual([]);
+      }
     }
   });
 
