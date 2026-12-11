@@ -453,12 +453,12 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
           </div>
           <div className="sidebar-main-nav">
             <button type="button" className={`nav-item ${view === "welcome" ? "active" : ""}`} onClick={openHome} title="Home"><span className="nav-glyph" aria-hidden="true">⌂</span><span>HOME</span></button>
+            <button type="button" className={`nav-item sidebar-subjects-tab ${view === "explorer" && !selectedSession && !selectedSubject ? "active" : ""}`} onClick={openSubjects} title="Subjects"><span className="nav-glyph" aria-hidden="true">▦</span><span>SUBJECTS</span></button>
             <button type="button" className={`nav-item ${view === "practice" ? "active" : ""}`} onClick={() => { if (view !== "practice") leaveSession(() => { setSelectedSession(null); setView("practice"); }); }} title={PRACTICE_STRINGS[currentAppLanguage()].title}><span className="nav-glyph" aria-hidden="true">☆</span><span>{PRACTICE_STRINGS[currentAppLanguage()].nav}</span></button>
           </div>
 
           <div className="sidebar-section-head">
             <span className="section-label">SESSIONS</span>
-            <button type="button" className="icon-button sidebar-subjects-button" onClick={openSubjects} title="Manage subjects" aria-label="Manage subjects">▦</button>
             <label className="search-field"><span className="search-glyph" aria-hidden="true">⌕</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search sessions…" aria-label="Search sessions" /></label>
           </div>
 
@@ -473,7 +473,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
         <div className="main-column">
           <WindowChrome collapsed={sidebarCollapsed} onToggleSidebar={toggleSidebar} onClose={() => guardSchema(() => { const close = () => { void window.harness["window:close"](undefined); }; if (view === "practice" && practiceDeparture.current) practiceDeparture.current(close); else close(); })} />
           <main className="main-content">
-            {view === "welcome" && <RecentSessions rows={sessions} subjects={subjects} query={query} onOpenSubject={openSubject} onOpenSession={openSession} onBrowse={openSubjects} />}
+            {view === "welcome" && <RecentSessions rows={sessions} subjects={subjects} selectedSubject={selectedSubject} query={query} onOpenSession={openSession} onBrowse={openSubjects} onSubjects={refresh} />}
             {view === "practice" && <Practice subjects={subjects} openSource={openPracticeSource} departure={practiceDeparture} />}
             {view === "explorer" && <ExplorerContent providers={providers} subjects={subjects} selectedSubject={selectedSubject} setSelectedSubject={id => { setSelectedSubject(id); setConfigurationSubject(null); }} configurationSubject={configurationSubject} setConfigurationSubject={setConfigurationSubject} selectedSession={selectedSession} setSelectedSession={setSelectedSession} onSubjects={refresh} onDeleteSubject={deleteSubjectSessions} reportPdfError={reportPdfError} roleRouting={roleRouting} leaving={leaving} readerRevision={readerRevision} onOpenSession={openSession} onConfigureModel={() => openSettingsTab("models")} refreshStatus={refreshStatus} onClose={() => void leaveSession(() => setSelectedSession(null))} onDelete={() => void leaveSession(() => { setSelectedSession(null); void refresh(); }, true)} paperDeparture={paperDeparture} paperFlush={paperFlush} />}
 
@@ -612,29 +612,46 @@ function ExplorerStatusAction({ session, revision, liveProgress, paused, onOpen 
 
 /* ------------------------------------------------------------------- welcome */
 
-function RecentSessions({ rows, subjects, query, onOpenSubject, onOpenSession, onBrowse }: { rows: readonly SessionRow[]; subjects: readonly Subject[]; query: string; onOpenSubject: (id: string) => void; onOpenSession: (session: SessionSummary) => void; onBrowse: () => void }) {
-  const recent = rows.filter((row) => matchesQuery(row, query)).sort(newestFirst).slice(0, 5);
+function RecentSessions({ rows, subjects, selectedSubject, query, onOpenSession, onBrowse, onSubjects }: { rows: readonly SessionRow[]; subjects: readonly Subject[]; selectedSubject: string | null; query: string; onOpenSession: (session: SessionSummary) => void; onBrowse: () => void; onSubjects: () => Promise<void> }) {
+  const recent = rows.filter((row) => matchesQuery(row, query)).sort(newestFirst);
+  const latest = recent[0] ?? null;
+  const [showSession, setShowSession] = useState(false);
+  const [showSubject, setShowSubject] = useState(false);
+  const defaultSubjectId = latest?.session.subjectId ?? (selectedSubject && subjects.some(subject => subject.id === selectedSubject) ? selectedSubject : subjects[0]?.id ?? null);
 
   return <div className="page home-page">
     <header className="page-hero home-hero">
       <h1 aria-label="YapExam"><span className="wordmark-y" aria-hidden="true" /><span aria-hidden="true">ap</span><span className="wordmark-sum" aria-hidden="true" /><span aria-hidden="true">xam</span></h1>
     </header>
 
+    <section className="page-section home-quick-actions" aria-label="Recent session and actions">
+      <div className="home-action-tiles">
+        {latest && <button type="button" className="home-tile home-recent-tile" onClick={() => onOpenSession(latest.session)} title={`${latest.session.name} · ${latest.subjectName}`}>
+          <span className="home-tile-preview">
+            <SessionCoverPreview session={latest.session} />
+          </span>
+          <span className="home-tile-label">{latest.session.name}</span>
+          <span className="home-tile-meta">{formatDate(latest.session.createdAt)} · {latest.subjectName}</span>
+        </button>}
+        <button type="button" className="home-tile home-new-session-tile" onClick={() => { if (subjects.length > 0) setShowSession(true); else setShowSubject(true); }}>
+          <span className="home-tile-preview home-new-session-box" aria-hidden="true">
+            <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+              <path d="M12 5v14M5 12h14" />
+            </svg>
+          </span>
+          <span className="home-tile-label">New session</span>
+          <span className="home-tile-meta">{subjects.length > 0 ? "Import PDFs" : "Create a subject first"}</span>
+        </button>
+      </div>
+      <div className="home-manage-subjects">
+        <button type="button" className="secondary-button" onClick={onBrowse}>Manage subjects</button>
+      </div>
+    </section>
+
     <SessionHeatmap sessions={rows.map(row => row.session)} />
 
-    <section className="page-section">
-      <div className="section-head"><h2>Recent sessions</h2><span className="section-note">{recent.length > 0 ? `${recent.length}` : ""}</span></div>
-      {recent.length > 0
-        ? <div className="card-list">{recent.map((row) => <button type="button" className="card" key={row.session.id} onClick={() => onOpenSession(row.session)}><span className="card-title">{row.session.name}</span><span className="card-sub">{formatDate(row.session.createdAt)} · {row.subjectName}</span></button>)}</div>
-        : <div className="empty-block"><span className="empty-icon" aria-hidden="true">▤</span><strong>No sessions yet</strong><span>Import a question paper and an answer scheme to create one.</span><button type="button" className="secondary-button" onClick={onBrowse}>Open subjects</button></div>}
-    </section>
-
-    <section className="page-section">
-      <div className="section-head"><h2>Subjects</h2><button type="button" className="secondary-button" onClick={onBrowse}>Manage subjects</button></div>
-      {subjects.length === 0
-        ? <div className="empty-block"><strong>No subjects</strong><button type="button" className="secondary-button" onClick={onBrowse}>Create a subject</button></div>
-        : <div className="card-list">{subjects.map((subject) => <button type="button" className="card" key={subject.id} onClick={() => onOpenSubject(subject.id)}><span className="card-title">{subject.name}</span><span className="card-sub">{subject.sessionCount} session{subject.sessionCount === 1 ? "" : "s"}</span></button>)}</div>}
-    </section>
+    {showSession && defaultSubjectId && <SessionDialog subjectId={defaultSubjectId} subjects={subjects} close={() => setShowSession(false)} onCreated={async () => { setShowSession(false); await onSubjects(); }} />}
+    {showSubject && <SubjectDialog close={() => setShowSubject(false)} onCreated={async () => { setShowSubject(false); await onSubjects(); }} />}
   </div>;
 }
 
@@ -864,7 +881,8 @@ function SubjectDialog({ close, onCreated }: { close: () => void; onCreated: () 
   </div>;
 }
 
-function SessionDialog({ subjectId, close, onCreated }: { subjectId: string; close: () => void; onCreated: () => Promise<void> }) {
+function SessionDialog({ subjectId, subjects, close, onCreated }: { subjectId: string; subjects?: readonly Subject[]; close: () => void; onCreated: () => Promise<void> }) {
+  const [chosenSubjectId, setChosenSubjectId] = useState(subjectId);
   const [name, setName] = useState("");
   const customName = useRef(false);
   const [question, setQuestion] = useState<{ selectionId: string; fileName: string } | null>(null);
@@ -883,7 +901,7 @@ function SessionDialog({ subjectId, close, onCreated }: { subjectId: string; clo
   };
   const create = async () => {
     setBusy(true);
-    const result = await window.harness["session:create"]({ subjectId, name, pdfs: question && scheme ? [{ slot: "question", selectionId: question.selectionId }, { slot: "scheme", selectionId: scheme.selectionId }] : [] });
+    const result = await window.harness["session:create"]({ subjectId: chosenSubjectId, name, pdfs: question && scheme ? [{ slot: "question", selectionId: question.selectionId }, { slot: "scheme", selectionId: scheme.selectionId }] : [] });
     setBusy(false);
     if (result.ok) await onCreated();
     else setError(result.error.message);
@@ -891,6 +909,7 @@ function SessionDialog({ subjectId, close, onCreated }: { subjectId: string; clo
   return <div className="modal-backdrop" onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
     <div className="modal">
       <div className="modal-header"><div><div className="section-label">NEW SESSION</div><h2>Import paper pair</h2></div><button type="button" className="close-button" onClick={close} aria-label="Close">×</button></div>
+      {subjects && subjects.length > 0 && <label className="field">Subject<select value={chosenSubjectId} onChange={(event) => setChosenSubjectId(event.target.value)}>{subjects.map((subject) => <option key={subject.id} value={subject.id}>{subject.name}</option>)}</select></label>}
       <label className="field">Session name<input value={name} onChange={(event) => { customName.current = Boolean(event.target.value.trim()); setName(event.target.value); }} placeholder="Question paper filename" /></label>
       <div className="pdf-slots">
         <PdfSlotButton label="Question paper" value={question?.fileName} onClick={() => void choose("question")} />

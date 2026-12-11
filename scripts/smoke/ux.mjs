@@ -162,18 +162,18 @@ async function runUx(userData, launch, stop, check) {
     const click = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
     const button = (label,root="document") => `[...${root}.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(label)})`;
     await poll("Boolean(document.querySelector('.session-entry'))","seeded session");
-    check("Distinct Home and Sessions labels",await evaluate("document.querySelector('.sidebar-main-nav button').textContent.includes('HOME') && document.querySelector('.sidebar-section-head .section-label').textContent==='SESSIONS'"));
+    check("Distinct Home, Subjects, Practice and Sessions labels",await evaluate("(() => { const nav=[...document.querySelectorAll('.sidebar-main-nav button')].map(b=>b.textContent.trim()); return nav[0]?.includes('HOME') && nav[1]?.includes('SUBJECTS') && nav[2]?.includes('PRACTICE') && document.querySelector('.sidebar-section-head .section-label').textContent==='SESSIONS' && !document.querySelector('.sidebar-subjects-button'); })()"));
     await click(".folder-name");
     await poll("Boolean(document.querySelector('.subject-settings-toggle'))","subject page");
     check("Subject header only contains the new-session action",await evaluate("document.querySelector('.page-actions').textContent.includes('New session') && !document.querySelector('.page-actions').textContent.includes('New subject') && document.querySelector('#subject-configuration').hidden"));
     await click(".subject-settings-toggle");
     check("Delete subject is within expanded settings",await poll("!document.querySelector('#subject-configuration').hidden && document.querySelector('.subject-danger-zone button').textContent==='Delete subject'","subject settings"));
-    await click(".sidebar-subjects-button");
+    await click(".sidebar-subjects-tab");
     await poll("document.querySelector('.page-hero h1')?.textContent==='Subjects'","subjects index");
     check("Subjects index provides New subject",await evaluate(`Boolean(${button("New subject")})`));
     await click(".sidebar-main-nav button");
     await poll("document.querySelector('.page-hero h1')?.getAttribute('aria-label')==='YapExam'","home navigation");
-    check("Home opens dashboard, not subject detail",true);
+    check("Home opens dashboard with recent cover, New session, Manage subjects above heatmap",await evaluate("(() => { const recent=document.querySelector('.home-recent-tile .session-cover-preview'), create=document.querySelector('.home-new-session-tile'), manage=document.querySelector('.home-manage-subjects button'), heat=document.querySelector('.session-heatmap'); return Boolean(recent && create && manage && heat) && manage.getBoundingClientRect().bottom <= heat.getBoundingClientRect().top + 2; })()"));
     check("Home wordmark is non-selectable and uses theme text color", await evaluate(`(() => {
       const heading = document.querySelector('.home-hero h1');
       const colorProbe = document.createElement('span');

@@ -10,32 +10,45 @@ import { STORAGE_KEYS } from "../storage.js";
 
 const mocked = vi.hoisted(() => ({ start: vi.fn(), viewer: vi.fn() }));
 vi.mock("./question-repair.js", () => ({ useQuestionRepair: () => ({ active: false, start: mocked.start, selection: undefined, cancel: vi.fn(), restore: vi.fn() }) }));
-vi.mock("./PdfViewer.js", () => ({ PdfViewer: (props: { overlay?: ViewerOverlayInput; actions?: ReactNode }) => { mocked.viewer(props); return <>{props.actions}</>; } }));
+vi.mock("./PdfViewer.js", () => ({ PdfViewer: (props: { overlay?: ViewerOverlayInput; actions?: ReactNode; centerActions?: ReactNode }) => { mocked.viewer(props); return <>{props.actions}{props.centerActions}</>; } }));
 
 const session: SessionSummary = { id: "b".repeat(32), subjectId: "a".repeat(32), name: "Paper", createdAt: "", questionPdf: { fileName: "paper.pdf", bytes: 1000, sha256: "a".repeat(64) }, schemePdf: null, pairing: "unknown", pairingNote: null, pageRanges: { question: null, scheme: null } };
 const region: ReviewRegion = { fragmentId: "raw", slot: "question", pageKey: "q:01", box: [0, 0, 1, 1], reason: "unknown_capacity", candidateUnitIds: [] };
 function render(overlay: ViewerOverlayInput) {
   const onPanelChange = vi.fn();
-  const html = renderToStaticMarkup(<QuestionPaper subjectId={session.subjectId} session={session} activePanel={null} onPanelChange={onPanelChange} controls={null} onError={vi.fn()} overlay={overlay} onRepairChanged={vi.fn(async () => {})} />);
-  const props = mocked.viewer.mock.lastCall?.[0] as { overlay: ViewerOverlayInput; actions: ReactNode };
+  const element = <QuestionPaper subjectId={session.subjectId} session={session} activePanel={null} onPanelChange={onPanelChange} controls={null} onError={vi.fn()} overlay={overlay} onRepairChanged={vi.fn(async () => {})} />;
+  const html = renderToStaticMarkup(element);
+  const props = mocked.viewer.mock.lastCall?.[0] as { overlay: ViewerOverlayInput; actions: ReactNode; centerActions: ReactNode };
   return { html, props, onPanelChange };
+}
+
+function findElement(node: ReactNode, predicate: (element: React.ReactElement<Record<string, unknown>>) => boolean): React.ReactElement<Record<string, unknown>> | undefined {
+  for (const child of Children.toArray(node)) {
+    if (!isValidElement<Record<string, unknown>>(child)) continue;
+    if (predicate(child)) return child;
+    const found = findElement(child.props.children as ReactNode, predicate);
+    if (found) return found;
+  }
+  return undefined;
 }
 
 beforeEach(() => vi.clearAllMocks());
 describe("question paper review activation", () => {
   it.each([["unknown_capacity", "unknown_capacity"], ["validation", "invalid_structure"], ["validation", "stale_digest"]])("ignores %s (%s) quarantine but preserves the explicit Select question action", (code, reason) => {
     const { html, props, onPanelChange } = render({ units: [], runId: "run", status: "complete", structure: { state: "review", code, canRetry: true, reviewRegions: [{...region, reason}] } });
-    expect(html).toContain("Select question");
+    expect(html).toContain('class="secondary-button pdf-select-question">Select question</button>');
     expect(props.overlay.onReviewRepair).toBeUndefined();
     props.overlay.onReviewRepair?.("raw");
     expect(mocked.start).not.toHaveBeenCalled();
     expect(onPanelChange).not.toHaveBeenCalled();
-    const actions = props.actions;
-    if (!isValidElement<{ children: ReactNode }>(actions)) throw new Error("Missing toolbar");
-    const button = Children.toArray(actions.props.children).find(node => isValidElement<{ children: ReactNode }>(node) && node.type === "button" && node.props.children === "Select question");
-    if (!isValidElement<{ onClick: () => void }>(button)) throw new Error("Missing manual selection action");
-    button.props.onClick();
-    expect(mocked.start).toHaveBeenCalledExactlyOnceWith(null);
+    expect(findElement(props.actions, el => el.type === "button" && el.props.children === "Select question")).toBeUndefined();
+  });
+  it("places contextual stimulus jumps in the centered toolbar slot and keeps Select question in the bottom bar", () => {
+    const unit = { ...emptyUnit("1a"), runId: "run", stimulusSources: [{ pageKey: "q:02", partIndex: 0, box: [0, 0, 1, 1] as [number, number, number, number] }] };
+    const { html, props } = render({ units: [unit], runId: "run", status: "complete", selectedUnitId: unit.unitId });
+    expect(findElement(props.centerActions, el => el.type === "button" && String(el.props.children).includes("Stimulus"))).toBeDefined();
+    expect(html).toContain('class="pdf-bottom-bar"');
+    expect(html).toContain('class="pdf-bottom-left"><button type="button" class="secondary-button pdf-select-question">Select question</button>');
   });
   it("still activates a genuine review region and passes ordinary selection through unchanged", () => {
     const onSelect = vi.fn();

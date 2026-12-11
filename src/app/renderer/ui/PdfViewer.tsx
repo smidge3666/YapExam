@@ -66,6 +66,7 @@ interface PdfViewerProps {
   readonly session: SessionSummary;
   readonly onError?: (kind: PdfViewerErrorKind, message: string, page?: number) => void;
   readonly actions?: React.ReactNode;
+  readonly centerActions?: React.ReactNode;
   /** Question-viewer overlay data; omit it entirely for the scheme viewer (contract §12). */
   readonly overlay?: ViewerOverlayInput;
   readonly handwriting?: HandwritingController;
@@ -88,7 +89,7 @@ interface PdfViewerProps {
 }
 
 /** One generic, instance-scoped PDF viewer. Question and scheme never share controller state. */
-export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function PdfViewer({ documentKey, url, label, session, onError, actions, overlay, handwriting, coverInk, drawingAllowed = true, onDrawTarget, onCurrentPage, endActions, schemeSelection, targetPage, navigationRevision, onPageCount, backgroundPaused = false }, ref) {
+export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function PdfViewer({ documentKey, url, label, session, onError, actions, centerActions, overlay, handwriting, coverInk, drawingAllowed = true, onDrawTarget, onCurrentPage, endActions, schemeSelection, targetPage, navigationRevision, onPageCount, backgroundPaused = false }, ref) {
   const hostRef = useRef<HTMLDivElement>(null);
   const controllerRef = useRef<PdfViewerController | null>(null);
   const onSelectRef = useRef<ViewerOverlayInput["onSelect"]>(undefined);
@@ -309,10 +310,8 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   const changeZoom = (next: number) => { setZoom(next); controllerRef.current?.setZoom(next); };
   const onScroll = () => controllerRef.current?.onScroll();
 
-  const drawLabel = currentAppLanguage() === "ms" ? "Mod lukisan" : "Draw mode";
   const writing = drawingAllowed && (coverInk?.drawing.enabled ?? handwriting?.enabled ?? false);
-  const toggleWriting = () => { coverInk?.drawing.setEnabled(!writing); handwriting?.setEnabled(!writing); };
-  const controls = <div className="pdf-toolbar"><span className="pdf-page-indicator">{S.pageOf(current, pages.length || null)}</span><select value={zoom} onChange={(event) => changeZoom(Number(event.target.value))} aria-label={S.zoom}>{C.zoomSteps.map((step) => <option key={step} value={step}>{Math.round(step * 100)}%</option>)}</select>{drawingAllowed && (handwriting || coverInk) && <button type="button" className="secondary-button write-mode" aria-label={drawLabel} title={drawLabel} aria-pressed={writing} disabled={!pages.length} onClick={toggleWriting}><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m16 3 5 5-12 12-6 1 1-6L16 3Z"/><path d="m13 6 5 5"/></svg></button>}{actions}{showMetrics && metrics && <span className="pdf-debug-metrics" aria-label={DEBUG_STRINGS[currentAppLanguage()].metricsLabel} title={`Prepared ${metrics.warmPages} / ${metrics.documentPages} pages${metrics.warmFailedPages ? ` · ${metrics.warmFailedPages} unavailable` : ""}`}>{metrics.liveCanvases} canvases</span>}<span className="pdf-toolbar-spacer" aria-hidden="true" />{endActions}</div>;
+  const controls = <div className="pdf-toolbar"><div className="pdf-toolbar-start"><span className="pdf-page-indicator">{S.pageOf(current, pages.length || null)}</span><select value={zoom} onChange={(event) => changeZoom(Number(event.target.value))} aria-label={S.zoom}>{C.zoomSteps.map((step) => <option key={step} value={step}>{Math.round(step * 100)}%</option>)}</select>{actions}{showMetrics && metrics && <span className="pdf-debug-metrics" aria-label={DEBUG_STRINGS[currentAppLanguage()].metricsLabel} title={`Prepared ${metrics.warmPages} / ${metrics.documentPages} pages${metrics.warmFailedPages ? ` · ${metrics.warmFailedPages} unavailable` : ""}`}>{metrics.liveCanvases} canvases</span>}</div><div className="pdf-toolbar-center">{centerActions}</div><div className="pdf-toolbar-end">{endActions}</div></div>;
 
   return <div className="pdf-viewer" ref={hostRef} data-writing={writing || undefined} data-cover-drawing={coverInk?.ready || undefined} data-pdf-inverted={displayPreferences.invert || undefined} style={{ "--pdf-loading-label": JSON.stringify(S.loadingPage), "--pdf-display-filter": pdfDisplayFilterCss(displayPreferences) } as React.CSSProperties}>
     {controls}
