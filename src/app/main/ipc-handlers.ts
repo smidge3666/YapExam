@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, session as electronSession, shell, type WebContents, type WebFrameMain } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, session as electronSession, shell, type WebContents, type WebFrameMain, type WebContentsDidStartNavigationEventParams } from "electron";
 import type { IpcChannel, IpcRequest, IpcResponse, InvokableChannel } from "@shared/ipc.js";
 import { INVOKABLE_CHANNELS } from "@shared/ipc.js";
 import type { AppNotification, AppError, Bootstrap, ProviderInput, ProviderProbe, RoleRoutingTable, SubjectSettings, CreateSessionInput, PdfSlot } from "@shared/types.js";
@@ -35,7 +35,7 @@ import { loadPiCatalog } from "./pi-catalog.js";
 import type { DispatchNative } from "./voice/formatter-caller.js";
 import { PiNativeService } from "./pi-native-service.js";
 import { PiNativeInteractionBroker } from "./pi-native-interaction.js";
-import { PiNativeFault } from "./pi-native-credentials.js";
+import { normalizeNativeKey, PiNativeFault } from "./pi-native-credentials.js";
 import { NativeTransportFault } from "./pi-native-transport.js";
 import { PdfRenderCache } from "./pdf-render-cache.js";
 import { PracticeStore } from "./practice-store.js";
@@ -450,8 +450,11 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
     const interaction = nativeInteractions.begin(row.id, owner);
     const cancel = () => { nativeInteractions.finish(row.id, interaction); };
     const contents = window!.webContents;
+    const navigation = (details: WebContentsDidStartNavigationEventParams) => {
+      if (details.isMainFrame && !details.isSameDocument) cancel();
+    };
     contents.once("destroyed", cancel);
-    contents.once("did-start-navigation", cancel);
+    contents.on("did-start-navigation", navigation);
     contents.once("render-process-gone", cancel);
     void native.connect(row.id, interaction).catch((error: unknown) => {
       if (!interaction.signal?.aborted) {
@@ -460,7 +463,7 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
       }
     }).finally(() => {
       contents.removeListener("destroyed", cancel);
-      contents.removeListener("did-start-navigation", cancel);
+      contents.removeListener("did-start-navigation", navigation);
       contents.removeListener("render-process-gone", cancel);
       nativeInteractions.finish(row.id, interaction);
     });
@@ -468,8 +471,9 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
   handle("provider:native-save-key", async (request, window, frame) => {
     const row = await nativeFactory(request?.upstreamId);
     const owner = nativeOwner(window, frame);
-    if (!row.apiKeyAvailable || typeof request?.key !== "string" || !request.key.trim() || request.key.length > 4096 || !owner.live()) throw appError(E.INVALID, "Native key setup is unavailable or invalid.");
-    await native.saveKey(row.id, request.key);
+    if (!row.apiKeyAvailable || !owner.live()) throw appError(E.INVALID, "Native key setup is unavailable or invalid.");
+    const key = normalizeNativeKey(request?.key);
+    await native.saveKey(row.id, key);
   });
   handle("provider:native-cancel", async (request, window, frame) => {
     const row = await nativeFactory(request?.upstreamId);

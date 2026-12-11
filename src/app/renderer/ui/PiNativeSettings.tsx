@@ -144,7 +144,8 @@ function NativeConnection({ factory, providers, language, onChanged, onLocked }:
         : action === "save-key" && value !== undefined ? await api["provider:native-save-key"]({ ...request, key: value })
         : action === "connect" || action === "cancel" || action === "disconnect" ? await api[`provider:native-${action}`](request) : null;
       if (!alive.current || ticket !== generation.current) return;
-      if (!result?.ok) setError(result && !result.ok && result.error.code === E.KEY_STORE_UNAVAILABLE ? PROVIDER_STRINGS[language].storage : s.error);
+      if (!result?.ok) setError(result?.error.code === E.KEY_STORE_UNAVAILABLE
+        ? PROVIDER_STRINGS[language].storage : result?.error.message.trim() || s.error);
       if (result?.ok && action === "connect") present({ state: "connecting", providerId: last.current?.providerId ?? null, authType: last.current?.authType ?? null, prompt: null });
       const local = await api["provider:native-status"](request);
       if (!alive.current || ticket !== generation.current) return;
@@ -193,7 +194,7 @@ function NativeKeyInput({ busy, language, label, onSave }: { busy: boolean; lang
   const s = PI_NATIVE_STRINGS[language];
   const [key, setKey] = useState("");
   return <div className="panel-section"><label className="field">{label}<input type="password" autoComplete="new-password" value={key} disabled={busy} onChange={event => setKey(event.target.value)} /></label>
-    <button type="button" className="primary-button" disabled={busy || !key.trim()} onClick={() => { const value = key; setKey(""); onSave(value); }}>{s.saveKey}</button></div>;
+    <button type="button" className="primary-button" disabled={busy || !key.trim()} onClick={() => { const value = key.trim(); setKey(""); onSave(value); }}>{s.saveKey}</button></div>;
 }
 
 export function NativePrompt({ prompt, busy, language, onAction }: {

@@ -5,8 +5,6 @@ export type NativeModelInput = { model: string; instructions: string; content: s
   maxOutputTokens: number | null; temperature: number | null; signal: AbortSignal; maxOutputBytes: number;
   images?: readonly { data: string; mimeType: string }[] };
 export type NativeModelResponse = { text: string; usage: { inputTokens: number; outputTokens: number; reasoningTokens: number | null; cost: number | null } };
-export type NativeFormatterInput = NativeModelInput;
-export type NativeFormatterResponse = NativeModelResponse;
 
 export type NativeTransportKind = "permission" | "entitlement" | "allowance" | "rate_limited" | "model" | "unsupported" |
   "interrupted" | "timeout" | "network" | "server" | "response" | "route";
@@ -37,7 +35,7 @@ export function validateNativeInput(model: Model<Api>, input: NativeModelInput):
     throw new NativeTransportFault("model");
   if (input.images?.length && !model.input.includes("image")) throw new NativeTransportFault("unsupported");
   if (!Number.isSafeInteger(input.maxOutputBytes) || input.maxOutputBytes <= 0 ||
-      input.maxOutputTokens !== null && (!Number.isSafeInteger(input.maxOutputTokens) || input.maxOutputTokens <= 0 || input.maxOutputTokens > model.maxTokens) ||
+      input.maxOutputTokens !== null && (!Number.isSafeInteger(input.maxOutputTokens) || input.maxOutputTokens <= 0) ||
       input.temperature !== null && (!Number.isFinite(input.temperature) || input.temperature < 0 || input.temperature > 2))
     throw new NativeTransportFault("route");
 }

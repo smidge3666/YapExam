@@ -34,6 +34,13 @@ export function assertNativeKey(x: unknown): asserts x is string {
   if (!validKey(x)) throw new PiNativeFault("permission");
 }
 
+/** Normalize pasted keys at the IPC boundary; stored credentials remain strict. */
+export function normalizeNativeKey(value: unknown): string {
+  const key = typeof value === "string" ? value.trim() : value;
+  assertNativeKey(key);
+  return key;
+}
+
 const uuidV4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 /** Pi's login callback is synchronous. The profile lock and atomic rename protect

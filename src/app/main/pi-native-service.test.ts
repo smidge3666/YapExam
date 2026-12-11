@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { appPaths, chatGPTPlanHostFile, piNativeAuthFile, piNativeDeviceIdFile } from "./paths.js";
 import { trackTempDir } from "./test-support/temp-dirs.js";
 import { PiNativeService, denyNativeAuthContext } from "./pi-native-service.js";
-import { nativeDeviceId, PiNativeCredentialStore, type PiNativeStorageAdapter } from "./pi-native-credentials.js";
+import { nativeDeviceId, normalizeNativeKey, PiNativeCredentialStore, type PiNativeStorageAdapter } from "./pi-native-credentials.js";
 import { auditNativeFactory } from "./pi-native-inventory.js";
 import type { NativeModelInput } from "./pi-native-transport.js";
 
@@ -130,7 +130,7 @@ describe("Pi native credentials and model admission (synthetic only)", () => {
     expect(rows.filter(row => row.apiKeyAvailable)).toHaveLength(36);
     expect(rows.find(row => row.id === "openai")).toMatchObject({ oauthLabel: "Sign in with ChatGPT", apiKeyLabel: "OpenAI API key", roles: ["formatter", "grader", "vision"] });
     expect(rows.find(row => row.id === "azure")?.reason).toContain("Custom Provider");
-    expect(auditNativeFactory({ ...openrouterProvider(), id: "future-provider" }).factory.available).toBe(false);
+    expect(auditNativeFactory({ ...openrouterProvider(), id: "future-provider" }).available).toBe(false);
     const prompt = vi.fn(async () => key), notify = vi.fn();
     for (const row of rows) {
       if (!row.oauthAvailable) await expect(f.service.connect(row.id, { prompt, notify })).rejects.toMatchObject({ kind: "unsupported" });
@@ -141,13 +141,13 @@ describe("Pi native credentials and model admission (synthetic only)", () => {
       const summary = await f.service.saveKey(row.id, key);
       expect(summary.authType).toBe("api_key");
       const upstream = providers.find(p => p.id === row.id)!;
-      expect(summary.models).toHaveLength(upstream.getModels().length);
+      expect(summary.models).toHaveLength(upstream.getModels().filter(m => m.type === "chat" && m.input.includes("text")).length);
       expect(summary.models.every(m => m.metadataSource === "pi" && m.inputModalities.includes("text") &&
         m.thinkingLevels?.length && (m.contextLength ?? 0) > 0 && (m.maxOutputTokens ?? 0) > 0)).toBe(true);
       expect(row.roles.includes("vision")).toBe(summary.models.some(m => m.inputModalities.includes("image")));
     }
     const codex = await seed(f, "openai-codex", oauth);
-    expect(codex.service.get(codex.id)?.models).toHaveLength(providers.find(p => p.id === "openai-codex")!.getModels().length);
+    expect(codex.service.get(codex.id)?.models).toHaveLength(providers.find(p => p.id === "openai-codex")!.getModels().filter(m => m.type === "chat" && m.input.includes("text")).length);
     expect(prompt).not.toHaveBeenCalled(); expect(notify).not.toHaveBeenCalled();
     expect(f.fetcher).not.toHaveBeenCalled(); expect(f.storage.decrypt).not.toHaveBeenCalled();
     expect(await denyNativeAuthContext.env("OPENROUTER_API_KEY")).toBeUndefined();
@@ -180,6 +180,20 @@ describe("Pi native credentials and model admission (synthetic only)", () => {
       return responsesSse();
     });
     await expect(restarted.dispatch(summary.id, requestInput())).resolves.toMatchObject({ text: "verified answer" });
+  });
+
+  it("normalizes pasted keys at the IPC boundary without weakening credential validation", async () => {
+    const f = await fixture();
+    const { id } = await f.service.saveKey("openai", normalizeNativeKey("  \t" + key + "\r\n "));
+    await expect(f.service.dispatch(id, requestInput())).resolves.toMatchObject({ text: "verified answer" });
+    expect((f.fetcher.mock.calls[0]![0] as Request).headers.get("authorization")).toBe("Bearer " + key);
+    const longest = "x".repeat(16384);
+    expect(normalizeNativeKey(" " + longest + " ")).toBe(longest);
+    for (const invalid of ["", "  ", "sk-inner space", "sk-inner\tspace", "sk-inner\nspace", "sk-control\u0000", "sk-control\u007f", longest + "x", null, 123]) {
+      expect(() => normalizeNativeKey(invalid)).toThrow("Native provider authentication failed.");
+    }
+    await expect(f.service.saveKey("openai", "sk-inner space")).rejects.toMatchObject({ kind: "permission" });
+    expect(f.storage.encrypt).toHaveBeenCalledOnce();
   });
 
   it("rejects weak storage, persistence errors and stale in-flight saves", async () => {
@@ -270,6 +284,20 @@ describe("native wire dispatch", () => {
       if (upstream === "openai") expect(JSON.parse(raw)).toMatchObject({ max_output_tokens: 128, temperature: 0.3, store: false, stream: true });
     }
     expect(f.fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it("clamps a role's positive output token limit to the selected model maximum", async () => {
+    const f = await fixture(), { id } = await f.service.saveKey("openai", key);
+    const before = vi.fn(async () => {});
+    await expect(f.service.dispatch(id, { ...requestInput(), maxOutputTokens: model.maxTokens + 1 }, before))
+      .resolves.toMatchObject({ text: "verified answer" });
+    const request = f.fetcher.mock.calls[0]![0] as Request;
+    expect(await request.json()).toMatchObject({ max_output_tokens: model.maxTokens });
+    for (const invalid of [0, -1, 1.5, Number.NaN, Number.MAX_SAFE_INTEGER + 1]) {
+      await expect(f.service.dispatch(id, { ...requestInput(), maxOutputTokens: invalid }, before)).rejects.toMatchObject({ kind: "route" });
+    }
+    expect(before).toHaveBeenCalledOnce();
+    expect(f.fetcher).toHaveBeenCalledOnce();
   });
 
   it.each([[401, "permission"], [403, "entitlement"], [404, "model"], [429, "rate_limited"], [500, "server"]] as const)("classifies %s without exposing provider data or retrying", async (status, kind) => {

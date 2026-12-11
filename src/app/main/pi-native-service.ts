@@ -50,7 +50,7 @@ export class PiNativeService {
       await this.#store.initialize(factories.map(p => p.id));
       for (const provider of factories) {
         this.#factories.set(provider.id, provider);
-        if (auditNativeFactory(provider).factory.available) this.#models.setProvider(provider);
+        if (auditNativeFactory(provider).available) this.#models.setProvider(provider);
       }
       try { await this.#store.assertProtected(); this.#storageOkay = true; } catch { this.#storageOkay = false; }
     } catch { throw new PiNativeFault("storage"); }
@@ -58,7 +58,7 @@ export class PiNativeService {
 
   async inventory(): Promise<readonly PiNativeFactory[]> {
     await this.initialize();
-    return Array.from(this.#factories.values(), p => auditNativeFactory(p).factory);
+    return Array.from(this.#factories.values(), p => auditNativeFactory(p));
   }
 
   #metadata(id: string): PiNativeConnectionMetadata | undefined { return this.#store.metadata().find(row => row.id === id); }
@@ -66,7 +66,7 @@ export class PiNativeService {
   #allowed(id: string, type: AuthType): boolean {
     const provider = this.#factories.get(id);
     if (!provider) return false;
-    const factory = auditNativeFactory(provider).factory;
+    const factory = auditNativeFactory(provider);
     return type === "api_key" ? factory.apiKeyAvailable : factory.oauthAvailable;
   }
   #state(row: PiNativeConnectionMetadata): PiNativeConnectionState {
@@ -82,7 +82,7 @@ export class PiNativeService {
     if (!row) return undefined;
     const connectionState = this.#state(row);
     const provider = this.#factories.get(row.upstreamId);
-    const models = connectionState === "connected" ? (provider?.getModels() ?? []).map(projectModel) : [];
+    const models = connectionState === "connected" ? (provider?.getModels() ?? []).filter(model => model.type === "chat" && model.input.includes("text")).map(projectModel) : [];
     return { kind: "pi-native", id: row.id, upstreamId: row.upstreamId, label: provider?.name ?? row.upstreamId,
       connectionState, authType: row.type, models, modelConfigs: [], createdAt: row.createdAt, updatedAt: row.updatedAt, lastDiscovery: null };
   }
