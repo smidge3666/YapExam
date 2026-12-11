@@ -8,6 +8,14 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 let nextViewer = 0;
 type Selection = { selectedUnitId: string | null; boxes: ReadonlyMap<number, readonly OverlayBox[]> };
 
+/** Shared source ink follows its owner; exclusive regions remain visible on their page. */
+export function visiblePaperInk(strokes: readonly InkStroke[], current: Selection): InkStroke[] {
+  return strokes.filter(stroke => {
+    const admitted = current.boxes.get(stroke.fragment.pageNumber)?.find(box => admitsStoredInk(box, stroke.fragment));
+    return !!admitted && (!admitted.stimulusUnitIds || stroke.fragment.unitId === current.selectedUnitId);
+  });
+}
+
 /** Native pointer admission on the existing selection control; the ink overlay itself never
  * intercepts a click, wheel, touch gesture, or another question's selection. */
 export function bindPaperHandwriting(host: HTMLElement, pages: readonly PageGeometry[], store: HandwritingController, selection: () => Selection, selectUnit: (unitId: string) => boolean, inverted = false): { refresh: () => void; setInverted: (value: boolean) => void; dispose: () => void } {
@@ -45,10 +53,7 @@ export function bindPaperHandwriting(host: HTMLElement, pages: readonly PageGeom
     if (active && (!active.gesture.active() || !store.enabled || !currentFragment(active.wrapper, active.boxId, active.unitId)?.box.every((v, i) => v === active?.box[i]))) finish(false);
     const byPage = new Map<number, InkStroke[]>();
     const current = selection();
-    for (const stroke of store.strokes()) {
-      const admitted = current.boxes.get(stroke.fragment.pageNumber)?.find(box =>
-        admitsStoredInk(box, stroke.fragment));
-      if (!admitted || (admitted.stimulusUnitIds && stroke.fragment.unitId !== current.selectedUnitId)) continue;
+    for (const stroke of visiblePaperInk(store.strokes(), current)) {
       const page = stroke.fragment.pageNumber;
       const list = byPage.get(page) ?? []; list.push(stroke); byPage.set(page, list);
     }

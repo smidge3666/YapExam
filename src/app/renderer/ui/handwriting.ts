@@ -44,6 +44,21 @@ function sameFragment(a: InkFragment, b: InkFragment): boolean {
   return a.unitId === b.unitId && a.pageNumber === b.pageNumber && a.sourceId === b.sourceId && a.box.every((v, i) => v === b.box[i]);
 }
 
+function sameDraftStroke(a: InkStroke, b: InkStroke): boolean {
+  if (a === b) return true;
+  const x = a.fragment, y = b.fragment;
+  return a.nib === b.nib && a.color === b.color && a.smoothing === b.smoothing &&
+    sameFragment(x, y) && x.width === y.width && x.height === y.height && x.trimTrailing === y.trimTrailing &&
+    a.points.length === b.points.length && a.points.every((p, i) => {
+      const q = b.points[i]!;
+      return p.x === q.x && p.y === q.y && p.pressure === q.pressure;
+    });
+}
+
+function sameInkStrokes(a: readonly InkStroke[], b: readonly InkStroke[]): boolean {
+  return a === b || (a.length === b.length && a.every((stroke, i) => sameDraftStroke(stroke, b[i]!)));
+}
+
 function pointSegmentDistance(p: InkPoint, a: InkPoint, b: InkPoint): number {
   const dx = b.x - a.x, dy = b.y - a.y;
   const t = dx || dy ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy))) : 0;
@@ -170,6 +185,7 @@ export class HandwritingController {
   #inkListeners = new Set<() => void>();
   #draftListeners = new Set<(unitId: string) => void>();
   #gesture: symbol | null = null;
+  #gestureUnit: string | null = null;
   #finishGesture: (() => void) | null = null;
   #penAdmission: ((unitId: string) => boolean) | null = null;
   #editAdmission: ((unitId: string) => boolean) | null = null;
@@ -223,6 +239,12 @@ export class HandwritingController {
     this.#change(unitId, strokes);
     return true;
   };
+  /** Coordinator hydration is authoritative only when no newer gesture is in progress. */
+  syncDraft = (unitId: string, strokes: readonly InkStroke[]): boolean => {
+    if (this.#gestureUnit === unitId) return false;
+    if (sameInkStrokes(this.draftStrokes(unitId), strokes)) return true;
+    return this.restoreDraft(unitId, strokes, this.revision(unitId));
+  };
   canUndo = (unitId: string): boolean => !!this.#history.get(unitId)?.length;
   undo = (unitId: string): void => {
     if (this.#editAdmission && !this.#editAdmission(unitId)) return;
@@ -258,7 +280,7 @@ export class HandwritingController {
     if (this.#editAdmission && !this.#editAdmission(fragment.unitId)) return null;
     if (!eraser && this.#penAdmission && !this.#penAdmission(fragment.unitId)) return null;
     const id = Symbol(); this.#gesture = id;
-    const unit = fragment.unitId;
+    const unit = fragment.unitId; this.#gestureUnit = unit;
     const original = this.#strokes.get(unit) ?? [];
     const pen = this.#penPreferences;
     const nib = pen.size / Math.max(fragment.width, fragment.height);
@@ -273,7 +295,7 @@ export class HandwritingController {
     const active = () => this.#gesture === id;
     const finish = () => {
       if (!active()) return;
-      this.#gesture = null;
+      this.#gesture = null; this.#gestureUnit = null;
       this.#finishGesture = null;
       if (!eraser && points.length > 1) {
         this.#revisions.set(unit, this.revision(unit) + 1);

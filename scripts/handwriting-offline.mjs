@@ -335,6 +335,14 @@ try {
         sheetLive = await drawSheet();
       }
       check("virtual sheet redraws the moving stroke before pointer release", sheetLive);
+      await eventually(async()=> (await value("answer:draftGet",address)).ink.length===1, "virtual sheet draft autosaved");
+      const sheetDraft = (await value("answer:draftGet",address)).ink;
+      await select(1);
+      await select(0);
+      if (!await evaluate("!!document.querySelector('.answer-sheet-canvas')")) await button("Answer sheet", "body");
+      await poll(`(() => { const c=document.querySelector('.answer-sheet-canvas'); return c && c.getContext('2d').getImageData(0,0,c.width,c.height).data.some((v,i)=>i%4===3&&v>0); })()`, "virtual sheet ink rendered after revisit");
+      assert.deepEqual((await value("answer:draftGet",address)).ink,sheetDraft);
+
       await button("Save without grading", ".handwriting-actions");
       await eventually(async () => (await value("answer:get",address)).answer?.revision === 3, "virtual sheet saved", 15000);
       const sheetSaved = (await value("answer:get",address)).answer;

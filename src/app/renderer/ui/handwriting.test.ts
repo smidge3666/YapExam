@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { answerSheetFragment, boundaryPoint, exportInk, HandwritingController, insideBox, paintInk, pressureWidth, type InkFragment, type InkPoint } from "./handwriting.js";
 
+import { visiblePaperInk } from "./paper-handwriting.js";
+import type { OverlayBox } from "../pdf/overlay-evidence.js";
 import { DEFAULT_PEN_PREFERENCES, resolvePenPreferences } from "./pen-preferences.js";
 
 const fragment = (unitId = "1(a)", pageNumber = 1, box: InkFragment["box"] = [0.1, 0.2, 0.3, 0.4]): InkFragment => ({ unitId, pageNumber, box, width: 600, height: 800 });
@@ -20,6 +22,63 @@ async function decode(bytes: ArrayBuffer) {
 }
 
 describe("paper handwriting", () => {
+  it("restores all surfaces while shared stimulus ink follows only its selected owner", () => {
+    const store = new HandwritingController(); store.setEnabled(true);
+    const question = { ...fragment("a", 1), sourceId: "q" };
+    const detached = { ...fragment("a", 2), sourceId: "detached", trimTrailing: true };
+    const sharedA = { ...fragment("a", 3), sourceId: "shared" };
+    const sharedB = { ...sharedA, unitId: "b" };
+    for (const region of [question, detached, sharedA, sharedB]) dot(store, region, { x: .2, y: .3 });
+    dot(store, answerSheetFragment("a"), { x: .2, y: .3 });
+    const restored = new HandwritingController();
+    for (const unit of ["a", "b"]) expect(restored.syncDraft(unit, structuredClone(store.draftStrokes(unit)))).toBe(true);
+    const box = (r: InkFragment, extra: Partial<OverlayBox> = {}): OverlayBox => ({
+      id: r.sourceId!, unitId: r.unitId, sourceId: r.sourceId, box: r.box, questionMarks: null,
+      schemeMaxMarks: null, sectionTag: "", mark: null, drift: [], ...extra,
+    });
+    const boxes = new Map<number, OverlayBox[]>([
+      [1, [box(question)]], [2, [box(detached, { isAnswerSpace: true })]],
+      [3, [box(sharedA, { stimulusUnitIds: ["a", "b"] })]],
+    ]);
+    const visible = (selectedUnitId: string) => visiblePaperInk(restored.strokes(), { selectedUnitId, boxes }).map(s => [s.fragment.pageNumber, s.fragment.unitId]);
+    expect(visible("a")).toEqual([[1, "a"], [2, "a"], [3, "a"]]);
+    expect(visible("b")).toEqual([[1, "a"], [2, "a"], [3, "b"]]);
+    expect(visible("a")).toEqual([[1, "a"], [2, "a"], [3, "a"]]);
+    expect(restored.draftStrokes("a")).toEqual(store.draftStrokes("a"));
+    expect(restored.draftStrokes("b")).toEqual(store.draftStrokes("b"));
+  });
+
+  it("preserves undo and replacement consent when hydration returns equivalent reordered strokes", () => {
+    const store = new HandwritingController(); store.setEnabled(true);
+    const region = fragment("a");
+    const gesture = store.begin(region, { x: .2, y: .3 })!;
+    gesture.move({ x: .25, y: .35 });
+    gesture.finish();
+    store.allowReplacement("a", 7);
+    const revision = store.revision("a");
+    const current = store.draftStrokes("a");
+    const reordered = current.map(s => ({
+      points: s.points.map(p => ({ pressure: p.pressure, y: p.y, x: p.x })),
+      smoothing: s.smoothing, color: s.color, nib: s.nib,
+      fragment: {
+        trimTrailing: s.fragment.trimTrailing, sourceId: s.fragment.sourceId,
+        height: s.fragment.height, width: s.fragment.width, box: [...s.fragment.box] as InkFragment["box"],
+        pageNumber: s.fragment.pageNumber, unitId: s.fragment.unitId,
+      },
+    }));
+    expect(store.syncDraft("a", reordered)).toBe(true);
+    expect(store.draftStrokes("a")).toBe(current);
+    expect(store.canUndo("a")).toBe(true);
+    expect(store.allowsReplacement("a", 7)).toBe(true);
+    expect(store.revision("a")).toBe(revision);
+    const changed = reordered.map(s => ({ ...s, points: s.points.map(p => ({ ...p, pressure: .8 })) }));
+    expect(store.syncDraft("a", changed)).toBe(true);
+    expect(store.draftStrokes("a")).toBe(changed);
+    expect(store.revision("a")).toBe(revision + 1);
+    expect(store.canUndo("a")).toBe(false);
+    expect(store.allowsReplacement("a", 7)).toBe(false);
+  });
+
   it("batches UI notifications while preserving ink revisions and live notifications", () => {
     const store = new HandwritingController(); store.setEnabled(true);
     const box = fragment(); let ui = 0, ink = 0;

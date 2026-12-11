@@ -356,13 +356,10 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   }, [drafts, address]);
   const hydrateDraft = useCallback(() => {
     if (!drafts) return;
-    const revision = handwriting?.revision(address.unitId) ?? 0;
     setDraftReadFailed(false);
     const apply = (value: ReturnType<AnswerDrafts["peek"]>) => {
       if (!live.current) return;
       if (!value) { setDraftReadFailed(true); return; }
-      if (handwriting && handwriting.draftStrokes(address.unitId).length === 0 && value.ink.length)
-        handwriting.restoreDraft(address.unitId, value.ink, revision);
       const restored: Draft | null = value.text || value.voice ? { address: value.voice ? { ...address, draftId: value.voice.draftId } : null,
         text: value.text, formatId: null, proceeded: false, policyChanged: false, spoken: !!value.voice } : null;
       draftRef.current = restored;
@@ -372,7 +369,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     const cached = drafts.peek(address);
     if (cached) apply(cached);
     else void drafts.load(address).then(apply);
-  }, [drafts, address, handwriting]);
+  }, [drafts, address]);
   const [operation, setOperation] = useState<"review" | "normalize" | "send" | null>(null);
   const [switchBlocked, setSwitchBlocked] = useState(false);
   const [retry, setRetry] = useState<Retry | undefined>();

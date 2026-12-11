@@ -121,6 +121,15 @@ try {
       await send("Input.dispatchMouseEvent",{type:"mousePressed",button:"left",buttons:1,clickCount:1,...pt});
       await send("Input.dispatchMouseEvent",{type:"mouseMoved",button:"left",buttons:1,x:pt.x+50,y:pt.y+12});
       await send("Input.dispatchMouseEvent",{type:"mouseReleased",button:"left",buttons:0,clickCount:1,x:pt.x+50,y:pt.y+12});
+      await eventually(async()=> (await value("answer:draftGet",addr)).ink.length===1,"detached draft autosaved");
+      const draft=(await value("answer:draftGet",addr)).ink;
+      const otherSelector=`.pdf-overlay-box[data-unit-id="${other.unitId}"]`;
+      await evaluate(`document.querySelector(${JSON.stringify(otherSelector)}).click()`);
+      await poll(`document.querySelector(${JSON.stringify(otherSelector)})?.getAttribute('aria-pressed')==='true'`,"other question selected");
+      assert.deepEqual((await value("answer:draftGet",{...addr,unitId:other.unitId})).ink,[]);
+      await evaluate(`document.querySelector(${JSON.stringify(detached)}).click()`);
+      await poll(`document.querySelector(${JSON.stringify(detached)})?.getAttribute('aria-pressed')==='true' && !!document.querySelector('.pdf-page[data-page="2"] .pdf-handwriting-ink path')`,"detached ink visible on revisit");
+      assert.deepEqual((await value("answer:draftGet",addr)).ink,draft);
       await click("Grade",".handwriting-actions");
       await eventually(async()=> (await value("grading:state",addr)).rows.some(r=>r.unitId===addr.unitId&&r.state==="committed"&&r.grade?.finalMarks===5),"detached ink grade",12000).catch(async e=>{console.error({grade:await value("grading:state",addr),calls,errors,ui:await evaluate("document.body.innerText.slice(-4000)"),answer:!!(await value("answer:get",addr)).answer});throw e;});
       const saved=(await value("answer:get",addr)).answer;
