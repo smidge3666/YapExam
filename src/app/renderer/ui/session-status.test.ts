@@ -76,6 +76,25 @@ describe("explorer status — never colour alone", () => {
     expect(complete.tone).not.toBe(partial.tone);
   });
 
+  it.each(BOTH)("requires verified nonempty structure before announcing completion (%s)", (_, strings) => {
+    const base = { status: "complete", pagesDone: 5, pagesFailed: 0, strings };
+    const ready: import("@shared/analysis.js").StructureSummary = { state: "ready", code: null, canRetry: false, reviewRegions: [], unitCount: 2 };
+    expect(presentStatus({ ...base, structure: ready }).tone).toBe("grey");
+    for (const structure of [
+      { ...ready, state: "review", code: "unknown_capacity", unitCount: 0 } as const,
+      { ...ready, state: "review", unitCount: 1 } as const,
+      { ...ready, state: "ready", unitCount: 0 } as const,
+      { ...ready, state: "interrupted" } as const,
+    ]) {
+      expect(presentStatus({ ...base, structure })).toMatchObject({ tone: "red", label: strings["analysis.status.needsReview"] });
+      expect(presentStatus({ ...base, status: "complete_with_failures", structure }).tone).toBe("red");
+      expect(presentStatus({ ...base, status: "stale", structure }).label).toBe(strings["analysis.status.stale"]);
+    }
+    expect(presentStatus({ ...base, structure: { ...ready, state: "structuring" } }).tone).toBe("busy");
+    expect(presentStatus({ ...base, status: "running", structure: { ...ready, state: "review" } }).tone).toBe("busy");
+    expect(presentStatus({ ...base, status: "complete_with_failures", pagesFailed: 2, structure: ready }).label).toContain("2");
+  });
+
   it("treats a null or unknown status as not analysed rather than guessing", () => {
     expect(presentStatus({ status: null, pagesDone: 0, pagesFailed: 0, strings: EN }).tone).toBe("red");
     const unknown = presentStatus({

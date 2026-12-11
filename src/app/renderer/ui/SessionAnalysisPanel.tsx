@@ -74,9 +74,9 @@ function formatDuration(ms: number): string {
 export function structureMessage(structure: StructureSummary, ms: boolean): { label: string; detail: string } {
   const labels = ms ? { extracting: "Mengekstrak halaman", structuring: "Menyusun kertas", ready: "Sedia", review: "Perlu semakan", interrupted: "Terhenti" }
     : { extracting: "Extracting pages", structuring: "Structuring paper", ready: "Ready", review: "Needs review", interrupted: "Interrupted" };
-  const label = labels[structure.state];
+  const label = structure.state === "ready" && structure.unitCount === 0 ? labels.review : labels[structure.state];
   if (structure.state === "extracting" || structure.state === "structuring") return { label, detail: ms ? "Soalan boleh dijawab selepas struktur disahkan." : "Questions become answerable after the paper structure is verified." };
-  if (structure.state === "ready") return { label, detail: "" };
+  if (structure.state === "ready" && structure.unitCount !== 0) return { label, detail: "" };
   const details: Record<string, [string, string]> = {
     unknown_capacity: ["The Formatter model's context limit is unknown. Configure a model with a known context limit.", "Had konteks model Formatter tidak diketahui. Pilih model dengan had konteks yang diketahui."],
     oversize: ["The paper is too large for this Formatter model. Choose a larger-context model or reduce the selected page scope and start a fresh analysis.", "Kertas terlalu besar untuk model Formatter ini. Pilih model dengan konteks lebih besar atau kecilkan julat halaman dan mulakan analisis baharu."],
@@ -123,6 +123,7 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
     status: retrying ? (stoppingRetry ? "stopping" : "running") : status,
     pagesFailed: progress?.pagesFailed ?? analysis.state?.pagesFailed ?? 0,
     pagesDone: progress?.pagesDone ?? analysis.state?.pagesDone ?? 0,
+    structure,
     strings: t,
   });
 
@@ -135,7 +136,7 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
   const schemeRange = draftToSpec(draft.scheme);
   const scopeDirty = questionRange !== ranges.question || schemeRange !== ranges.scheme;
   const estimateKey = JSON.stringify([
-    session.subjectId, session.id, session.questionPdf?.sha256, session.schemePdf?.sha256, questionRange, schemeRange,
+    session.subjectId, session.id, session.questionPdf?.sha256, session.schemePdf?.sha256, ranges.question, ranges.scheme,
   ]);
   const currentEstimate = analysis.estimate?.key === estimateKey ? analysis.estimate : null;
   const estimate = currentEstimate?.value ?? null;
@@ -203,8 +204,7 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
     setRangeError(null); setScopeOpen(false);
   };
 
-  // The estimate follows the typed selection, so what the dialog shows is what would run. Debounced
-  // because this reads and measures pages.
+  // Only persisted scope is estimated. Drafts can be incomplete until explicit submission.
   //
   // Two guards, both load-bearing:
   // - it only runs when BOTH slots hold a file, because an estimate is impossible and pointless
@@ -217,10 +217,10 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
   useEffect(() => {
     if (!estimateEnabled) return;
     const handle = setTimeout(() => {
-      void loadEstimate({ question: questionRange, scheme: schemeRange }, estimateKey);
+      void loadEstimate({ question: ranges.question, scheme: ranges.scheme }, estimateKey);
     }, 250);
     return () => clearTimeout(handle);
-  }, [questionRange, schemeRange, estimateEnabled, loadEstimate, estimateKey]);
+  }, [ranges.question, ranges.scheme, estimateEnabled, loadEstimate, estimateKey]);
 
   // --- running -------------------------------------------------------------
   const start = useCallback(async (fresh = false) => {
@@ -440,14 +440,20 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
     </section>
 
     {scopeOpen && <div className="modal-backdrop" role="presentation" onClick={event => { if (event.target === event.currentTarget) cancelScope(); }}>
-      <div className="modal small-modal" role="dialog" aria-modal="true" aria-label={t["session.pages.scope"]} onKeyDown={event => { if (event.key === "Escape") cancelScope(); }}>
+      <form className="modal small-modal" role="dialog" aria-modal="true" aria-label={t["session.pages.scope"]} onSubmit={event => { event.preventDefault(); if (!savingRange && !running && !props.removingSlot && scopeDirty) requestSaveRanges(); }} onKeyDown={event => {
+          if (event.key === "Escape") cancelScope();
+          else if (event.key === "Enter" && event.target instanceof HTMLInputElement && !event.nativeEvent.isComposing) {
+            event.preventDefault();
+            event.currentTarget.requestSubmit();
+          }
+        }}>
         <div className="modal-header"><h2>{t["session.pages.scope"]}</h2><button type="button" className="close-button" aria-label={t["session.pages.cancel"]} disabled={savingRange} onClick={cancelScope}>×</button></div>
         <fieldset className="analysis-ranges" disabled={savingRange || running || props.removingSlot !== null}>
           <label className="field">
             <span>{t["session.pages.label"](t["session.slot.question"])}</span>
             <input
               value={draft.question}
-              onChange={(event) => setDraft((current) => ({ ...current, question: event.target.value }))}
+              onChange={(event) => { setRangeError(null); setDraft((current) => ({ ...current, question: event.target.value })); }}
               placeholder="5-12, 14" autoFocus
               aria-label={t["session.pages.label"](t["session.slot.question"])}
               aria-invalid={rangeError !== null}
@@ -457,7 +463,7 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
             <span>{t["session.pages.label"](t["session.slot.scheme"])}</span>
             <input
               value={draft.scheme}
-              onChange={(event) => setDraft((current) => ({ ...current, scheme: event.target.value }))}
+              onChange={(event) => { setRangeError(null); setDraft((current) => ({ ...current, scheme: event.target.value })); }}
               placeholder="5-12, 14"
               aria-label={t["session.pages.label"](t["session.slot.scheme"])}
               aria-invalid={rangeError !== null}
@@ -468,9 +474,9 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
         </fieldset>
         <div className="modal-actions">
           <button type="button" className="secondary-button" onClick={cancelScope} disabled={savingRange}>{t["session.pages.cancel"]}</button>
-          <button type="button" className="primary-button" onClick={requestSaveRanges} disabled={savingRange || running || !scopeDirty}>{t["session.pages.save"]}</button>
+          <button type="submit" className="primary-button" disabled={savingRange || running || !!props.removingSlot || !scopeDirty}>{t["session.pages.save"]}</button>
         </div>
-      </div>
+      </form>
     </div>}
 
     {confirming === estimateKey && estimate && disabledReason === null ? (

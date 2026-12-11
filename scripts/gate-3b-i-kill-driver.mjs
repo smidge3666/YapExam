@@ -570,6 +570,7 @@ async function checkOfflineLifecycle(app) {
   await until(() => app.evaluate(`!document.querySelector('.pdf-overlay-box')`), "stale overlay hidden");
   await until(() => app.evaluate(`document.querySelector('.session-row.selected .session-status-action.red')?.getAttribute('aria-label')?.includes('Analysis out of date')`), "stale explorer action");
   await until(() => click(".page-bar button", "Delete session"), "Delete analysed session");
+  await until(() => click(".analysis-departure-dialog button", "Delete session"), "Confirm deletion");
   await until(async () => !await fileExists(folder), "session folder removed");
   assert.equal(await sqliteHandles(), 0);
   assert.equal(received, 3);
@@ -789,6 +790,7 @@ async function checkTwoLaneDeparture() {
       await showSidebar();
       await until(() => open("Switch target"), `${name} click`);
     } else await until(() => click(".page-bar button", action === "Delete" ? "Delete session" : "Close"), `${name} click`);
+    if (action === "Delete") await until(() => click(".analysis-departure-dialog button", "Stop and delete"), `${name} confirm deletion`);
     if (action === "Stop") await until(() => scopeSince(offset, "analysis.run.stop"), `${name} stop reached main`);
     else if (cut === "provider") await until(() => scopeSince(offset, "analysis.harness.stopping"), `${name} departure reached main`);
     else await until(() => scopeSince(offset, "analysis.harness.close"), `${name} main aborted bitmap waits without waiting for renderer`, 8_000);
@@ -871,6 +873,7 @@ async function checkTwoLaneDeparture() {
       await until(() => open(name), `${name} reopen for Delete`);
       await until(async () => (await title()) === name, `${name} reopened for Delete`);
       await until(() => click(".page-bar button", "Delete session"), `${name} repeat Delete`);
+      await until(() => click(".analysis-departure-dialog button", "Delete session"), `${name} confirm repeat Delete`);
       await until(async () => !await exists(folder) && await closed(), `${name} repeat unlinked`);
       await noDescriptors(folder, `${name} repeat Delete`);
       await until(async () => (await app.workers()) === 0, `${name} repeat worker quiescence`);

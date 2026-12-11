@@ -120,6 +120,7 @@ export interface AppStrings {
   readonly "analysis.status.notAnalyzed": string;
   readonly "analysis.status.inProgress": string;
   readonly "analysis.status.complete": string;
+  readonly "analysis.status.needsReview": string;
   readonly "analysis.status.stale": string;
   readonly "analysis.status.failed": string;
   /** Partially done: committed pages exist and some failed. Its own string, never "failed". */
@@ -145,6 +146,9 @@ export interface AppStrings {
   readonly "session.close.warningBody": string;
   readonly "session.close.stay": string;
   readonly "session.close.stopLeave": string;
+  readonly "session.delete.title": string;
+  readonly "session.delete.body": string;
+  readonly "session.delete.confirm": string;
   readonly "session.close.deleteWarning": string;
   readonly "session.close.deleteBody": string;
   readonly "session.close.stopDelete": string;
@@ -267,6 +271,7 @@ const EN: AppStrings = {
   "analysis.status.notAnalyzed": "Not analysed",
   "analysis.status.inProgress": "Analysis in progress",
   "analysis.status.complete": "Analysis complete",
+  "analysis.status.needsReview": "Needs review",
   "analysis.status.stale": "Analysis out of date",
   "analysis.status.failed": "Analysis failed",
   "analysis.status.completeWithFailures": (failed) => `Analysis complete with ${failed} failed page${failed === 1 ? "" : "s"}`,
@@ -290,6 +295,9 @@ const EN: AppStrings = {
   "session.close.warningBody": "Analysis is still running. Leaving will stop it. Completed pages are saved, and you can continue later. Requests already in progress may take a moment to finish.",
   "session.close.stay": "Stay here",
   "session.close.stopLeave": "Stop and leave",
+  "session.delete.title": "Delete session?",
+  "session.delete.body": "This permanently removes the session, its imported PDF copies, analysis and saved answers. Your original PDFs and saved Practice cards are not affected.",
+  "session.delete.confirm": "Delete session",
   "session.close.deleteWarning": "Stop analysis and delete session?",
   "session.close.deleteBody": "Analysis is still running. Deleting will stop it and remove this session and its saved progress. Your original PDFs are not affected.",
   "session.close.stopDelete": "Stop and delete",
@@ -412,6 +420,7 @@ const MS: AppStrings = {
   "analysis.status.notAnalyzed": "Belum dianalisis",
   "analysis.status.inProgress": "Analisis sedang berjalan",
   "analysis.status.complete": "Analisis selesai",
+  "analysis.status.needsReview": "Perlu semakan",
   "analysis.status.stale": "Analisis sudah lapuk",
   "analysis.status.failed": "Analisis gagal",
   "analysis.status.completeWithFailures": (failed) => `Analisis selesai dengan ${failed} halaman gagal`,
@@ -435,6 +444,9 @@ const MS: AppStrings = {
   "session.close.warningBody": "Analisis masih berjalan. Keluar akan menghentikannya. Halaman yang telah siap disimpan dan anda boleh menyambung kemudian. Permintaan yang sedang berjalan mungkin mengambil sedikit masa untuk selesai.",
   "session.close.stay": "Kekal di sini",
   "session.close.stopLeave": "Henti dan keluar",
+  "session.delete.title": "Padam sesi?",
+  "session.delete.body": "Sesi, salinan PDF yang diimport, analisis dan jawapan tersimpan akan dipadam secara kekal. PDF asal dan kad Latihan tersimpan tidak terjejas.",
+  "session.delete.confirm": "Padam sesi",
   "session.close.deleteWarning": "Hentikan analisis dan padam sesi?",
   "session.close.deleteBody": "Analisis masih berjalan. Pemadaman akan menghentikan analisis dan membuang sesi serta kemajuannya. PDF asal anda tidak terjejas.",
   "session.close.stopDelete": "Henti dan padam",

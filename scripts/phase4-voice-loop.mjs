@@ -271,6 +271,7 @@ export async function teardownChecks(ctx) {
     const old = action === "Close" ? undefined : loop.held.at(-1);
     if (action === "Switch") await ctx.open(names.typed);
     else await ctx.click(".page-bar button", action);
+    if (action === "Delete session") await ctx.click(".analysis-departure-dialog button", "Delete session");
     if (action === "Close") {
       await ctx.endHold("F2");
     } else {

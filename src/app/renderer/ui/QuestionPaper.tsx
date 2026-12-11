@@ -23,7 +23,7 @@ import { structureAllowsUnits } from "../pdf/overlay-evidence.js";
 const SCHEME_WIDTH_KEY = STORAGE_KEYS.schemePaneWidth;
 const SCHEME_DEFAULT_WIDTH = 420;
 const SCHEME_MIN_WIDTH = 280;
-const QUESTION_VISIBLE_EDGE = 40;
+const QUESTION_VISIBLE_EDGE = 120;
 
 function storedSchemeWidth(): number {
   return readStoredNumber(SCHEME_WIDTH_KEY, SCHEME_DEFAULT_WIDTH, SCHEME_MIN_WIDTH, 4000);

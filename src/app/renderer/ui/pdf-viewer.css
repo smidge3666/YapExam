@@ -27,7 +27,7 @@
 /* Both right panels occupy the same rectangle. When switching, the previous
  * panel stays behind the incoming slide until it is fully covered. */
 .question-paper .paper-overlay{
-  position:absolute;inset:0 0 0 auto;width:min(var(--scheme-width),calc(100% - 40px));min-width:0;
+  position:absolute;inset:0 0 0 auto;width:min(var(--scheme-width),calc(100% - 120px));min-width:0;
   z-index:15;transform:translateX(calc(100% + 28px));visibility:hidden;pointer-events:none;
   transition:transform var(--panel-motion) var(--motion-ease),visibility 0s var(--panel-motion);
 }
@@ -55,6 +55,13 @@
 .pdf-toolbar .secondary-button{padding:4px 10px;font-size:11px}
 .pdf-toolbar .danger-link{padding:4px 10px;font-size:11px}
 .pdf-review-actions{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
+/* The paper stays full width; only its toolbar avoids the right overlay. */
+.question-paper:is([data-active-panel="controls"],[data-active-panel="scheme"]) .question-pane > .pdf-viewer > .pdf-toolbar,
+.question-paper:is([data-active-panel="controls"],[data-active-panel="scheme"]) .question-pane > .pdf-toolbar{
+  margin-right:min(var(--scheme-width),calc(100% - 120px));overflow-x:auto;white-space:nowrap;flex-shrink:0
+}
+.question-pane .pdf-toolbar > *{flex-shrink:0}
+.question-pane .pdf-toolbar > .pdf-toolbar-spacer{flex:1}
 .pdf-toolbar-spacer{flex:1}
 .pdf-page-indicator{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--themed-text,#b5b5b5)}
 .pdf-toolbar select{background:var(--themed-panel,#222222);color:var(--text);border:1px solid var(--themed-line,#3a3a3a);border-radius:6px;padding:4px 6px;font-size:11px}

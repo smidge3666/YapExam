@@ -163,6 +163,37 @@ try {
       await button(".modal", "Save");
       await eventually(async () => (await sessionNames(subject.id)).includes(renamed), "rename persisted");
       check("renaming preserves other session and replaces old name", JSON.stringify((await sessionNames(subject.id)).sort()) === JSON.stringify([renamed, secondName].sort()));
+      // Page selection estimates are based on committed scope, never unfinished input.
+      const rangeSession = (await invoke("session:list", { subjectId: subject.id })).find(s => s.name === renamed);
+      await evaluate(`[...document.querySelectorAll(".session-entry-name")].find(e=>e.textContent===${JSON.stringify(renamed)}).closest("button").click()`);
+      await poll("document.querySelector('.page-bar h1')?.textContent === " + JSON.stringify(renamed), "range fixture open");
+      await click(".analysis-scope-button");
+      const rangeInput = ".analysis-ranges input:first-of-type";
+      const noRangeError = () => evaluate("!document.querySelector('.analysis-ranges [aria-invalid=true], .analysis-ranges .inline-error, .analysis-panel .inline-error, .toast.error')");
+      for (const draft of ["1", "1-", "1-8"]) {
+        await fill(rangeInput, draft);
+        await new Promise(resolve => setTimeout(resolve, 500));
+        check("no premature page range error for " + draft, await noRangeError());
+      }
+      const enter = async () => {
+        await page.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+        await page.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+      };
+      const readRanges = async () => (await invoke("session:list", { subjectId: subject.id })).find(s => s.id === rangeSession.id).pageRanges;
+      await fill(rangeInput, "1-");
+      await enter();
+      await poll("!!document.querySelector('.analysis-ranges .inline-error')", "incomplete range rejected on Enter");
+      check("invalid submission leaves persisted range unchanged", JSON.stringify(await readRanges()) === JSON.stringify(rangeSession.pageRanges));
+      await fill(rangeInput, "999999");
+      check("editing clears submitted range error", await evaluate("!document.querySelector('.analysis-ranges .inline-error, .analysis-ranges [aria-invalid=true]')"));
+      await button(".modal", "Save selection");
+      await poll("!!document.querySelector('.analysis-ranges .inline-error')", "out-of-bounds range rejected on Save");
+      await fill(rangeInput, "1-8");
+      await enter();
+      await poll("!document.querySelector('.analysis-ranges')", "valid range submitted via Enter");
+      check("valid range persisted without changing other slot", (await readRanges()).question === "1-8" && (await readRanges()).scheme === rangeSession.pageRanges.scheme);
+      await button(".page-bar", "Close");
+      await poll("!document.querySelector('.question-paper-page')", "range fixture closed");
       // Seed only the synthetic discovery endpoint; role assignment itself is exercised via UI.
       const provider = await invoke("provider:save", { id: null, label: "Offline models", baseUrl: origin + "/v1", apiKey: null, thinkingLevelMap: {}, modelConfigs: [], manualModelIds: [] });
       check("synthetic provider returns both fixture models", provider.models.length === 2 && requests.length === 1);

@@ -2690,13 +2690,17 @@ export class SessionAnalysisService {
     const recoveredIdle = Boolean(manifest?.runId) &&
       (stored === "running" || stored === "stopping") &&
       !session.runner.isRunning && session.admissions === 0;
+    const structureUnits = manifest?.extractionVersion === 4 && manifest.structure && !staleness.stale &&
+      (manifest.structure.state === "ready" || manifest.structure.state === "review")
+      ? await this.readUnits(subjectId, sessionId, context) : [];
     const structure = manifest?.extractionVersion === 4 && manifest.structure ? {
       state: recoveredIdle && (manifest.structure.state === "extracting" || manifest.structure.state === "structuring")
         ? "interrupted" as const : manifest.structure.state,
       code: recoveredIdle ? "interrupted" : manifest.structure.code,
       canRetry: !staleness.stale && !session.runner.isRunning && manifest.structure.canRetry,
+      unitCount: structureUnits.length,
       reviewRegions: !staleness.stale && (manifest.structure.state === "ready" || manifest.structure.state === "review")
-        ? projectReviewRegions(manifest, await this.readUnits(subjectId, sessionId, context)) : [],
+        ? projectReviewRegions(manifest, structureUnits) : [],
     } : undefined;
     if (activityRevision !== session.runner.activityRevision || admissionRevision !== session.admissionRevision ||
         progress !== this.#progressSeq.get(progressKey)) return this.state(subjectId, sessionId, context, comparePrompt);
