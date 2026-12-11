@@ -1754,6 +1754,16 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
     }
   };
   const [paperPanel, setPaperPanel] = useState<"controls" | "scheme" | "sheet" | null>("controls");
+  const [sessionMenuOpen, setSessionMenuOpen] = useState(false);
+  const sessionMenu = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!sessionMenuOpen) return;
+    const dismiss = (event: PointerEvent) => { if (!sessionMenu.current?.contains(event.target as Node)) setSessionMenuOpen(false); };
+    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") { setSessionMenuOpen(false); sessionMenu.current?.querySelector("button")?.focus(); } };
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("keydown", escape);
+    return () => { document.removeEventListener("pointerdown", dismiss); document.removeEventListener("keydown", escape); };
+  }, [sessionMenuOpen]);
   const sidePanelHidden = paperPanel !== "controls";
   const schemeOpen = paperPanel === "scheme" && !!session.schemePdf && removingSlot !== "scheme";
   const [viewerCounts, setViewerCounts] = useState<Partial<Record<PdfSlot, { hash: string; count: number }>>>({});
@@ -1846,9 +1856,13 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
         <h1>{session.name}</h1>
       </div>
       <div className="page-bar-actions">
-        <button type="button" className="danger-link" disabled={leaving || removingSlot !== null || removingQuestion} onClick={onDelete}>Delete session</button>
         <button type="button" className="window-control paper-controls-toggle" aria-label={sidePanelHidden ? "Show paper controls" : "Hide paper controls"} title={sidePanelHidden ? "Show paper controls" : "Hide paper controls"} aria-expanded={!sidePanelHidden} aria-controls="paper-controls" onClick={() => setPaperPanel(value => value === "controls" ? null : "controls")}>◫</button>
-        {session.schemePdf && removingSlot !== "scheme" && <div className="pdf-pane-actions"><button type="button" className="window-control paper-scheme-toggle" aria-pressed={schemeOpen} aria-expanded={schemeOpen} aria-controls="paper-scheme" onClick={() => setPaperPanel(value => value === "scheme" ? null : "scheme")}>{schemeOpen ? t["viewer.closeScheme"] : t["viewer.openScheme"]}</button></div>}
+        <div className="paper-session-menu" ref={sessionMenu}>
+          <button type="button" className="window-control paper-session-menu-toggle" aria-label="Session actions" title="Session actions" aria-expanded={sessionMenuOpen} disabled={leaving || removingSlot !== null || removingQuestion} onClick={() => setSessionMenuOpen(open => !open)}>⋯</button>
+          {sessionMenuOpen && <div className="paper-session-options">
+            <button type="button" className="danger-link" disabled={leaving || removingSlot !== null || removingQuestion} onClick={() => { setSessionMenuOpen(false); onDelete(); }}>{t["session.delete.confirm"]}</button>
+          </div>}
+        </div>
         <button type="button" className="secondary-button" disabled={leaving || removingSlot !== null || removingQuestion} onClick={onClose}>Close</button>
       </div>
     </header>
@@ -1908,6 +1922,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
           }}
           repairBlocked={!runId || leaving || !!removingSlot || visionActive || status === "stale" || (!gradingAddress && structure?.state !== "interrupted") || (!structure && status === "stopped") || grading.running || answerBusy || practiceBusy || drafts.hasPending}
           controls={<>
+            <div className="paper-side-navigation">
             <div className="session-side-tabs" role="tablist" aria-label={t["session.tabs.label"]}>
               {(["analysis", "grading"] as const).map(tab => <button key={tab} type="button" role="tab" id={`session-tab-${tab}`}
                 aria-controls={`session-panel-${tab}`} aria-selected={sideTab === tab} tabIndex={sideTab === tab ? 0 : -1}
@@ -1918,6 +1933,8 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
                   selectSideTab(next);
                   document.getElementById(`session-tab-${next}`)?.focus();
                 }}>{t[`session.tabs.${tab}`]}</button>)}
+            </div>
+            {session.schemePdf && removingSlot !== "scheme" && <button type="button" className="secondary-button paper-scheme-toggle" aria-controls="paper-scheme" onClick={() => setPaperPanel("scheme")}>{t["viewer.openScheme"]}</button>}
             </div>
             <div className="session-tab-panel" role="tabpanel" id="session-panel-analysis" aria-labelledby="session-tab-analysis" hidden={sideTab !== "analysis"}>
             <SessionAnalysisPanel

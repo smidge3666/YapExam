@@ -540,7 +540,7 @@ async function checkOfflineLifecycle(app) {
   for (let index = 1; index <= 20; index += 1) {
     await until(openSession, `cycle ${index} open`);
     await until(() => app.evaluate(`Boolean(document.querySelector('.pdf-overlay-box'))`), "real committed overlay box");
-    await until(() => click(".pdf-toolbar button", "Open marking scheme"), "marking scheme toggle");
+    await until(() => click(".paper-side-navigation button", "Open marking scheme"), "marking scheme toggle");
     await until(() => app.evaluate(`Boolean(document.querySelector('.scheme-pane canvas'))`), "scheme canvas");
     const opened = await rendererSnapshot();
     await until(() => click(".page-bar button", "Close"), `cycle ${index} close`);
@@ -569,6 +569,7 @@ async function checkOfflineLifecycle(app) {
   assert.equal((await pageValue("q:02"))?.runId, done.runId);
   await until(() => app.evaluate(`!document.querySelector('.pdf-overlay-box')`), "stale overlay hidden");
   await until(() => app.evaluate(`document.querySelector('.session-row.selected .session-status-action.red')?.getAttribute('aria-label')?.includes('Analysis out of date')`), "stale explorer action");
+  await until(() => click(".paper-session-menu-toggle", "⋯"), "Session actions");
   await until(() => click(".page-bar button", "Delete session"), "Delete analysed session");
   await until(() => click(".analysis-departure-dialog button", "Delete session"), "Confirm deletion");
   await until(async () => !await fileExists(folder), "session folder removed");
@@ -789,7 +790,10 @@ async function checkTwoLaneDeparture() {
     else if (action === "Switch") {
       await showSidebar();
       await until(() => open("Switch target"), `${name} click`);
-    } else await until(() => click(".page-bar button", action === "Delete" ? "Delete session" : "Close"), `${name} click`);
+    } else {
+      if (action === "Delete") await until(() => click(".paper-session-menu-toggle", "⋯"), "Session actions");
+      await until(() => click(".page-bar button", action === "Delete" ? "Delete session" : "Close"), `${name} click`);
+    }
     if (action === "Delete") await until(() => click(".analysis-departure-dialog button", "Stop and delete"), `${name} confirm deletion`);
     if (action === "Stop") await until(() => scopeSince(offset, "analysis.run.stop"), `${name} stop reached main`);
     else if (cut === "provider") await until(() => scopeSince(offset, "analysis.harness.stopping"), `${name} departure reached main`);
@@ -872,6 +876,7 @@ async function checkTwoLaneDeparture() {
       await noDescriptors(folder, `${name} repeat Close`);
       await until(() => open(name), `${name} reopen for Delete`);
       await until(async () => (await title()) === name, `${name} reopened for Delete`);
+      await until(() => click(".paper-session-menu-toggle", "⋯"), "Session actions");
       await until(() => click(".page-bar button", "Delete session"), `${name} repeat Delete`);
       await until(() => click(".analysis-departure-dialog button", "Delete session"), `${name} confirm repeat Delete`);
       await until(async () => !await exists(folder) && await closed(), `${name} repeat unlinked`);

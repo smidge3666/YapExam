@@ -166,15 +166,16 @@ try {
       await select(0);
       const drawHit = `(() => { const b = document.querySelector('.question-pane .write-mode'); if (!b || b.disabled) return false; const r=b.getBoundingClientRect(); return b.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)); })()`;
       const openPanel = async (name, selector) => {
-        await button(name, ".page-bar");
+        await button(name, ".question-paper");
         await poll("Boolean(document.querySelector(" + JSON.stringify(selector) + "))", name);
         await poll(drawHit, "Draw mode reachable");
       };
+      check("pencil toggle follows page and zoom controls", await evaluate("(() => { const b=document.querySelector('.question-pane .write-mode'); return b.previousElementSibling?.tagName==='SELECT' && b.previousElementSibling.previousElementSibling?.classList.contains('pdf-page-indicator') && !!b.querySelector('svg') && !b.textContent.trim(); })()"));
       await poll(drawHit, "Draw mode reachable with Analysis/Grading controls");
       check("Draw mode clickable with controls overlay", await evaluate(drawHit));
       await openPanel("Open marking scheme", ".question-paper[data-active-panel=scheme]");
       check("Draw mode clickable with marking scheme overlay", await evaluate(drawHit));
-      await openPanel("Close marking scheme", ".question-paper[data-active-panel=none]");
+      await openPanel("Close marking scheme", ".question-paper[data-active-panel=controls]");
       await button("Draw mode", "body");
       check("default pen size and color controls", await evaluate(`document.querySelector('input[aria-label="Pen size"]').value==="3" && document.querySelector('input[aria-label="Pen color"]').value==="#111111"`));
       const setPenInput = (label, value) => evaluate(`(() => { const e=document.querySelector('input[aria-label="'+${JSON.stringify(label)}+'"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(e,${JSON.stringify(value)}); e.dispatchEvent(new Event("input",{bubbles:true})); e.dispatchEvent(new Event("change",{bubbles:true})); })()`);

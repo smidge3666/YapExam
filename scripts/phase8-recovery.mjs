@@ -44,7 +44,7 @@ export async function profileLongPaper({browser, pid, dir, page, poll, close, op
     const samples=(async()=>{while(sampling){ peak=Math.max(peak,await rss()); await sleep(180); }})();
     try {
       await open();
-      await evaluate(`document.querySelector('.pdf-pane-actions button[aria-pressed="false"]').click()`);
+      await evaluate(`document.querySelector('.paper-scheme-toggle').click()`);
       await poll(`document.querySelectorAll('.pdf-scroll').length===2 && [...document.querySelectorAll('.pdf-scroll')].every(p=>p.querySelectorAll('.pdf-page').length===40) && ${endPage(1)}`, 'both 40-page viewers painted page 1');
       assert.equal(await workers(),2);
       await inspect();

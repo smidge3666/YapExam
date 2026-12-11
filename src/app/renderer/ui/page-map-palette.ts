@@ -3,10 +3,10 @@ import { createContext, useContext, useSyncExternalStore } from "react";
 import { DEFAULT_THEME, DEFAULT_THEME_NAME, THEME_PRESETS, themeMode, type Theme } from "./palette.js";
 import type { MapStatus } from "./page-map-state.js";
 
-export const PAGE_MAP_STATES = ["committed", "failed", "active", "pending", "unselected"] as const satisfies readonly MapStatus[];
+export const PAGE_MAP_STATES = ["committed", "paired", "failed", "active", "pending", "unselected"] as const satisfies readonly MapStatus[];
 export type PageMapPalette = Readonly<Record<MapStatus, string>>;
 type Overrides = Partial<PageMapPalette>;
-const LEGACY_DEFAULTS: PageMapPalette = {
+const LEGACY_DEFAULTS: Partial<PageMapPalette> = {
   committed: "#2563eb", failed: "#dc2626", active: "#d97706", pending: "#64748b", unselected: "#d1d5db",
 };
 // LearnHarness semantic colors from the same pinned theme source as palette.ts.
@@ -28,10 +28,10 @@ const SEMANTICS: Readonly<Record<string, readonly [string, string, string]>> = {
 export function themePageMapPalette(theme: Theme): PageMapPalette {
   // Saved custom copies of a built-in retain its semantic colors when possible.
   const matching = Object.entries(THEME_PRESETS).find(([, palette]) => palette.background === theme.background && palette.accent === theme.accent)?.[0];
-  const [committed, failed, active] = (Object.hasOwn(SEMANTICS, theme.name) ? SEMANTICS[theme.name] : undefined)
+  const [paired, failed, active] = (Object.hasOwn(SEMANTICS, theme.name) ? SEMANTICS[theme.name] : undefined)
     ?? (matching ? SEMANTICS[matching] : undefined)
     ?? (themeMode(theme) === "light" ? ["#3f8f6b", "#c43d3d", "#b8822a"] : SEMANTICS[DEFAULT_THEME_NAME]!);
-  return { committed, failed, active, pending: theme.muted, unselected: theme.panel };
+  return { committed: themeMode(theme) === "light" ? "#2563eb" : "#60a5fa", paired, failed, active, pending: theme.muted, unselected: theme.panel };
 }
 export const DEFAULT_PAGE_MAP_PALETTE = themePageMapPalette(DEFAULT_THEME);
 export const PageMapThemeContext = createContext<Theme>(DEFAULT_THEME);

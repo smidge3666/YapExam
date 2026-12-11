@@ -41,7 +41,7 @@ export function AnalysisPageMap({ session, analysis, pageCounts, onNavigate }: A
       const pdf = slot === "question" ? session.questionPdf : session.schemePdf;
       if (!pdf) return null;
       const count = pageCounts?.[slot] || estimate?.[slot].pagesTotal || 0;
-      const cells = projectPageMap(slot, count, session.pageRanges?.[slot] ?? null, analysis.state, analysis.progress);
+      const cells = projectPageMap(slot, count, session.pageRanges?.[slot] ?? null, analysis.state, analysis.progress, analysis.units);
       const label = labels[`session.slot.${slot}`];
       return <div key={slot} className="page-map-slot" aria-label={label}>
         <h4>{label}</h4>

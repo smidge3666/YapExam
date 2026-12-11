@@ -129,7 +129,7 @@ async function viewer(){
           if(p.s){
             const geometry=()=>page.evaluate("(()=>{const p=document.querySelector('.question-pane'),r=p.querySelector('.pdf-scroll');return [p.clientWidth,r.scrollTop,r.scrollLeft]})()");
             const before=await geometry();
-            await page.evaluate("document.querySelector('.pdf-pane-actions button').click()");
+            await page.evaluate("document.querySelector('.paper-scheme-toggle').click()");
             s=await visit(page,".scheme-pane",p.s);
             assert.deepEqual(await geometry(),before,"Scheme changed question geometry");
           }

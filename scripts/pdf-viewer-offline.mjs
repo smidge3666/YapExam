@@ -138,10 +138,10 @@ await withTestElectron("yapexam-viewer-offline-", async (profile, launch) => {
       return { width: pane.clientWidth, pageWidth: paper.clientWidth, pageHeight: paper.clientHeight, scrollTop: scroll.scrollTop, scrollLeft: scroll.scrollLeft };
     })()`);
     const beforeScheme = await questionGeometry();
-    const s = await open(paperName + " scheme", ".scheme-pane", schemePages, () => evaluate("document.querySelector('.pdf-pane-actions button').click()"));
+    const s = await open(paperName + " scheme", ".scheme-pane", schemePages, () => evaluate("document.querySelector('.paper-scheme-toggle, .pdf-pane-actions button').click()"));
     if (!baseline) {
       assert.deepEqual(await questionGeometry(), beforeScheme, "overlay must not resize or reposition question paper");
-      assert.equal(await evaluate("getComputedStyle(document.querySelector('.scheme-pane')).position === 'absolute' && !!document.querySelector('.paper-scheme-toggle[aria-pressed=true]')"), true);
+      assert.equal(await evaluate("getComputedStyle(document.querySelector('.scheme-pane')).position === 'absolute' && !!document.querySelector('.scheme-pane[data-open=true] .paper-scheme-close')"), true);
     }
     const s2 = await visit(".scheme-pane", 2);
     if (all) for (let n = 3; n < schemePages; n++) assert.ok((await visit(".scheme-pane", n)).ink > 10, "scheme page " + n + " rendered no source content");
@@ -172,11 +172,9 @@ await withTestElectron("yapexam-viewer-offline-", async (profile, launch) => {
       await evaluate("document.querySelector('.paper-scheme-toggle').click()");
       await eventually(() => evaluate("!!document.querySelector('.scheme-pane canvas') && Array.from(document.querySelectorAll('.pdf-viewer canvas')).every(c => getComputedStyle(c).filter.includes('invert(1)') && getComputedStyle(c).filter.includes('contrast(0.65)'))"), "filter applied to both paper viewers");
       assert.ok((await sample(".scheme-pane",1)).ink > 10, "display filter must not modify canvas pixels");
-      await evaluate("document.querySelector('.paper-scheme-toggle').click()");
+      await evaluate("document.querySelector('.paper-scheme-close').click()");
       await eventually(() => evaluate("!document.querySelector('.scheme-pane')"), "close scheme overlay");
       assert.deepEqual(await questionGeometry(), beforeScheme, "close scheme must leave question scroll and geometry unchanged");
-      await evaluate("document.querySelector('.paper-controls-toggle').click()");
-      await eventually(() => evaluate("!document.querySelector('.session-side-panel').inert"), "reopen controls");
       assert.equal(await evaluate("document.querySelector('.pdf-display-filter input[type=checkbox]').checked"), true, "filter survives overlay switching");
       await evaluate("document.querySelector('.paper-controls-toggle').click()");
       await eventually(() => evaluate("document.querySelector('.session-side-panel').inert && getComputedStyle(document.querySelector('.session-side-panel')).visibility === 'hidden'"), "collapse paper controls");

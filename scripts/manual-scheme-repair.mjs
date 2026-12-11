@@ -481,7 +481,10 @@ async function main(profile, launch, stop, loop) {
       if (action === "Switch") {
         await ev("document.querySelector('button[title=\"Show sidebar\"]')?.click()");
         assert.ok((await ev(openSessionByName(name))).clicked);
-      } else await button(action === "Delete" ? "Delete session" : "Close", ".page-bar");
+      } else {
+        if (action === "Delete") await button("Session actions", ".page-bar");
+        await button(action === "Delete" ? "Delete session" : "Close", ".page-bar");
+      }
       if (action === "Delete") await button("Delete session", ".analysis-departure-dialog");
 
       if (cut === "read") {
@@ -524,6 +527,7 @@ async function main(profile, launch, stop, loop) {
         const stale = await ev(`window.harness['schemeRepair:apply'](${JSON.stringify({ ...target, previewId: "stale-departed-preview", content: repaired })})`);
         assert.equal(stale.ok, false);
         assert.deepEqual(repairDocs(folder), oldDocs);
+        await button("Session actions", ".page-bar");
         await button("Delete session", ".page-bar");
         await button("Delete session", ".analysis-departure-dialog");
         await poll("!document.querySelector('.question-paper-page')", `${title} delete after reopen`);

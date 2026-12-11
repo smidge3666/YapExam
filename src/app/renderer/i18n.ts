@@ -1026,7 +1026,7 @@ const PAGE_MAP_EN = {
   title: "Page map", colors: "Page status colors", reset: "Reset to theme", legend: "Page status legend",
   unavailable: "Page count unavailable",
   page: (slot: string, number: number, status: string) => `${slot} page ${number}: ${status}`,
-  states: { committed: "Scanned", failed: "Failed", active: "Scanning", pending: "Pending", unselected: "Unselected" },
+  states: { committed: "Vision successful", paired: "Paired for grading", failed: "Failed", active: "Scanning", pending: "Pending", unselected: "Unselected" },
 };
 export const PAGE_MAP_STRINGS: Readonly<Record<AppLanguage, typeof PAGE_MAP_EN>> = {
   en: PAGE_MAP_EN,
@@ -1034,6 +1034,6 @@ export const PAGE_MAP_STRINGS: Readonly<Record<AppLanguage, typeof PAGE_MAP_EN>>
     title: "Peta halaman", colors: "Warna status halaman", reset: "Tetapkan semula kepada tema", legend: "Petunjuk status halaman",
     unavailable: "Bilangan halaman tidak tersedia",
     page: (slot, number, status) => `${slot} halaman ${number}: ${status}`,
-    states: { committed: "Diimbas", failed: "Gagal", active: "Mengimbas", pending: "Menunggu", unselected: "Tidak dipilih" },
+    states: { committed: "Vision berjaya", paired: "Dipasangkan untuk pemarkahan", failed: "Gagal", active: "Mengimbas", pending: "Menunggu", unselected: "Tidak dipilih" },
   },
 };
