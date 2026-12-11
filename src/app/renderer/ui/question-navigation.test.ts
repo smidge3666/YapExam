@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_HOLD_SHORTCUT } from "../voice/shortcut.js";
 import { DEFAULT_DRAWING_SHORTCUTS } from "./drawing-shortcuts.js";
 import type { OverlayBox } from "../pdf/overlay-evidence.js";
-import { adjacentQuestion, consumeQuestionShortcut, DEFAULT_QUESTION_SHORTCUTS, questionAction, questionKeyAvailable, questionKeyLabel, questionTargets, readQuestionShortcuts, resolveQuestionShortcuts, writeQuestionShortcuts } from "./question-navigation.js";
+import { adjacentQuestion, consumeQuestionShortcut, DEFAULT_QUESTION_SHORTCUTS, questionAction, questionKeyAvailable, questionKeyLabel, questionRevealTopOffset, questionTargets, readQuestionShortcuts, resolveQuestionShortcuts, writeQuestionShortcuts } from "./question-navigation.js";
 
 const key = (name: string, extra: Partial<KeyboardEvent> = {}) => ({
   key: name, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false,
@@ -98,5 +98,11 @@ describe("question navigation", () => {
       expect(consumeQuestionShortcut(key("ArrowDown", { preventDefault, target: target(new FakeElement(pane)) }), arrows)).toBe("next");
       expect(preventDefault).toHaveBeenCalledTimes(2);
     }
+  });
+  it("positions revealed question tops at the viewer midpoint without colliding with top toolbars", () => {
+    expect(questionRevealTopOffset(780, 16)).toBe(390);
+    expect(questionRevealTopOffset(780, 68)).toBe(390);
+    expect(questionRevealTopOffset(100, 68)).toBe(68);
+    expect(questionRevealTopOffset(0, 16)).toBe(16);
   });
 });
