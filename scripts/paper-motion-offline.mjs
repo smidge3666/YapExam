@@ -62,7 +62,20 @@ await withTestElectron("yapexam-paper-motion-", async (profile, launch) => {
     await eventually(() => evaluate("getComputedStyle(document.querySelector('.controls-pane')).transform === 'matrix(1, 0, 0, 1, 0, 0)'"), "controls enter");
     assert.equal(await evaluate("document.querySelector('.question-pane .pdf-toolbar select').value"), "0.75");
     await evaluate("document.querySelector('.question-pane .pdf-scroll').scrollTop = 600");
-    const original = await geometry(), controlsRect = await rect(".controls-pane");
+    const original = await geometry();
+    for (const tab of ["analysis", "grading"]) {
+      await click("#session-tab-" + tab);
+      const handle = ".controls-pane > .scheme-resize-handle";
+      assert.equal(await evaluate("document.querySelector('" + handle + "').getAttribute('role')"), "separator");
+      const before = await rect(".controls-pane");
+      const [x, y] = await rect(handle);
+      await page.send("Input.dispatchMouseEvent", {type:"mousePressed", x:x+4, y:y+30, button:"left", buttons:1, clickCount:1});
+      await page.send("Input.dispatchMouseEvent", {type:"mouseMoved", x:x-65, y:y+30, button:"left", buttons:1});
+      await page.send("Input.dispatchMouseEvent", {type:"mouseReleased", x:x-65, y:y+30, button:"left", buttons:0, clickCount:1});
+      await eventually(async () => (await rect(".controls-pane"))[2] > before[2], "resized " + tab + " controls");
+      assert.deepEqual(await geometry(), original, "resizing " + tab + " must preserve question geometry");
+    }
+    const controlsRect = await rect(".controls-pane");
     await click(controls);
     await waitPanel("none");
     await eventually(async () => !(await visible(".controls-pane")), "controls exit");

@@ -775,7 +775,8 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 }
 .paper-scheme-toggle { width: auto; padding: 0 10px; white-space: nowrap; }
 .paper-controls-toggle[aria-expanded="true"], .paper-scheme-toggle[aria-pressed="true"] { background: var(--raised); color: var(--text); }
-.session-side-panel.controls-pane { padding: 10px; background: var(--app-bg); border-left: 1px solid var(--line); box-shadow: -12px 0 28px #0004; }
+.controls-pane { display: flex; flex-direction: column; overflow: visible; background: var(--app-bg); border-left: 1px solid var(--line); box-shadow: -12px 0 28px #0004; }
+.controls-scroll { flex: 1; min-height: 0; overflow: auto; padding: 10px; }
 @keyframes sidebar-launch { from { translate: -100% 0; } to { translate: 0 0; } }
 .sidebar-clip { animation: sidebar-launch calc(380ms * var(--motion-factor)) var(--motion-ease) backwards; }
 @keyframes shell-enter { from { opacity: 0; transform: translateY(7px); } to { opacity: 1; transform: translateY(0); } }

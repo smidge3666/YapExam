@@ -1882,7 +1882,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
             if (runId && added?.length === 1 && analysis.isActive()) setSelection({ runId, unitId: added[0]!.unitId });
           }}
           repairBlocked={!runId || leaving || !!removingSlot || visionActive || status === "stale" || (!gradingAddress && structure?.state !== "interrupted") || (!structure && status === "stopped") || grading.running || answerBusy || practiceBusy || drafts.hasPending}
-          controls={<aside id="paper-controls" className="session-side-panel paper-overlay controls-pane" data-open={!sidePanelHidden} inert={sidePanelHidden} aria-hidden={sidePanelHidden}>
+          controls={<>
             <div className="session-side-tabs" role="tablist" aria-label={t["session.tabs.label"]}>
               {(["analysis", "grading"] as const).map(tab => <button key={tab} type="button" role="tab" id={`session-tab-${tab}`}
                 aria-controls={`session-panel-${tab}`} aria-selected={sideTab === tab} tabIndex={sideTab === tab ? 0 : -1}
@@ -1929,7 +1929,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
             <hr className="paper-controls-divider" />
             <AnalysisPageMap session={session} analysis={analysis} pageCounts={pageCounts} onNavigate={navigatePage} />
             {!leaving && analysis.state !== null && <AgentLogPanel subjectId={session.subjectId} sessionId={session.id} language={currentAppLanguage()} />}
-            </aside>}
+            </>}
           composer={answerAddress && selected ? selected.structureReview ? <ReadOnlyAnswerPanel key={JSON.stringify(answerAddress)} address={answerAddress} unit={selected} close={closeAnswer} onSavedChange={onSavedChange} /> : <AnswerPanel ref={answerPanel} key={JSON.stringify([answerAddress, draftUnitRevision(selected)])}
             address={answerAddress} unit={selected} hasFormatter={hasFormatter} visionBlocksNormalize={visionBlocksNormalize}
             policyKey={JSON.stringify([subject.settings.schemaId, activeSchema?.digest ?? null])} policyLanguage={activeSchema?.language ?? null} close={closeAnswer} grading={grading} handwriting={handwriting} drafts={drafts} onBusyChange={setAnswerBusy} onSavedChange={onSavedChange}
