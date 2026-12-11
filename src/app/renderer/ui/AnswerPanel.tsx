@@ -512,7 +512,8 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   useImperativeHandle(ref, () => ({
     requestDiscard, requestNavigate, cancelReading,
     savingInk: () => inkAttempt.current?.phase === "saving",
-    draftWorkPending: () => capturePhase.current !== "idle" || lock.current || inkAttempt.current?.phase === "saving",
+    draftWorkPending: () => capturePhase.current !== "idle" || lock.current || !!discard ||
+      (!!inkAttempt.current && inkAttempt.current.phase !== "grading"),
     hasDraftText: () => !!draftRef.current?.text.trim(),
   }));
   const startHold = useCallback((input: HeldKey | null) => {

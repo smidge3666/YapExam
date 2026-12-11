@@ -16,11 +16,11 @@ try {
       settings: { schemaId: "spm-science-en", roleOverrides: {}, customModels: [] },
     }));
     const entry = await loopbackMainEntry(profile);
-    const tracePath = join(profile, "close-trace"), quitPath = join(profile, "request-quit");
+    const tracePath = join(profile, "close-trace"), quitPath = join(profile, "request-quit"), crashPath = join(profile, "request-crash");
     await writeFile(tracePath, "");
     const wrapper = await readFile(entry, "utf8");
     await writeFile(entry, `
-      import { app, ipcMain, dialog } from "electron";
+      import { app, BrowserWindow, ipcMain, dialog } from "electron";
       import { appendFileSync, existsSync, unlinkSync } from "node:fs";
       const trace = message => appendFileSync(${JSON.stringify(tracePath)}, message+"\\n");
       const handle = ipcMain.handle.bind(ipcMain);
@@ -30,15 +30,28 @@ try {
           trace("save:"+request.text);
           if (request.text === "fail flush") return {ok:false,error:{code:"E_ANSWER_WRITE",message:"Synthetic write failure",detail:null,retryable:true}};
         }
-        if (channel === "window:draftFlushResult") trace("ack:"+request.saved);
+        if (channel === "window:draftFlushResult") trace("ack:"+request.status);
         return fn(event, request);
       });
       dialog.showMessageBox = async (_window, options) => {
         trace("dialog:"+options.defaultId+":"+options.buttons.join("|"));
+        trace("message:"+options.message);
         return {response:0,checkboxChecked:false};
       };
       app.on("before-quit", () => trace("quit"));
       setInterval(() => {
+        const crashFile = ${JSON.stringify(crashPath)};
+        if (existsSync(crashFile)) {
+          unlinkSync(crashFile);
+          const window = BrowserWindow.getAllWindows()[0];
+          trace("crash requested");
+          window.webContents.once("render-process-gone", () => { trace("crashed"); app.quit(); });
+          // Signal only this disposable window's renderer. The native forced-crash
+          // API can hang in the crash reporter on headless Linux.
+          const pid = window.webContents.getOSProcessId();
+          if (pid <= 0 || pid === process.pid) throw Error("No isolated renderer process");
+          process.kill(pid, "SIGKILL");
+        }
         const file = ${JSON.stringify(quitPath)};
         if (existsSync(file)) { unlinkSync(file); app.quit(); }
       }, 10).unref();
@@ -75,8 +88,18 @@ try {
       await current.evaluate(edit("only question autosaved"));
       await eventually(async () => (await current.value("answer:draftGet", address)).text === "only question autosaved", "last question autosave");
       assert.equal((await current.value("answer:get", address)).answer, null);
+      const mic = await current.evaluate("(() => { const r = document.querySelector('.hold-to-talk').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()");
+      await pageHelpers(current.page).clickPoint(mic);
+      await eventually(() => current.evaluate("!!document.querySelector('.discard-confirm')"), "voice replacement confirmation");
+      await current.evaluate("void window.harness['window:close'](); true");
+      await eventually(async () => (await readTrace()).includes("message:An answer submission, voice capture, or confirmation is still in progress."), "busy close prompted");
+      assert.match(await readTrace(), /ack:busy\ndialog:0:Keep open\|Close without saving/);
+      await eventually(() => current.evaluate("!document.querySelector('.app-frame').inert && !!document.querySelector('.discard-cancel')"), "busy close preserves confirmation");
+      await current.evaluate("document.querySelector('.discard-cancel').click()");
+      console.log("PASS busy native close reports pending confirmation and defaults to Keep open");
       await current.evaluate(edit("fail flush") + "; void window.harness['window:close'](); true");
-      await eventually(async () => (await readTrace()).includes("dialog:0:Keep open|Close without saving"), "save failure prompted");
+      await eventually(async () => (await readTrace()).includes("message:Some answer drafts could not be saved."), "save failure prompted");
+      assert.match(await readTrace(), /ack:failed\ndialog:0:Keep open\|Close without saving\nmessage:Some answer drafts could not be saved\./);
       await eventually(() => current.evaluate("!document.querySelector('.app-frame').inert && !!document.querySelector('.banner.error')"), "failed close keeps editor open");
       assert.equal(await current.evaluate("document.querySelector('.answer-editor textarea').value"), "fail flush");
       assert.equal(current.electron.exitCode, null);
@@ -84,7 +107,7 @@ try {
       await current.evaluate(edit("native window flush") + "; void window.harness['window:close'](); true").catch(e => { if (!/CDP disconnected/.test(e.message)) throw e; });
       await waitExit(current.electron);
       const trace = await readTrace();
-      assert.match(trace, /close\nsave:native window flush\nack:true/);
+      assert.match(trace, /close\nsave:native window flush\nack:saved/);
     } finally { current.page.close(); }
     current = await open();
     try {
@@ -94,7 +117,7 @@ try {
       await writeFile(quitPath, "");
       await waitExit(current.electron);
       const trace = await readTrace();
-      assert.match(trace, /quit\nsave:native quit flush\nack:true/);
+      assert.match(trace, /quit\nsave:native quit flush\nack:saved/);
     } finally { current.page.close(); }
     current = await open();
     try {
@@ -104,6 +127,18 @@ try {
       await current.evaluate("void window.harness['window:close']()").catch(e => { if (!/CDP disconnected/.test(e.message)) throw e; });
       await waitExit(current.electron);
       console.log("PASS immediate BrowserWindow.close and app.quit drain pending writes; both drafts survive process restart without submission");
+    } finally { current.page.close(); }
+    current = await open();
+    try {
+      await answer(current);
+      const before = await readTrace();
+      await writeFile(crashPath, "");
+      try { await waitExit(current.electron); }
+      catch (error) { console.error("Crash shutdown trace:", (await readTrace()).slice(before.length)); throw error; }
+      const trace = (await readTrace()).slice(before.length);
+      assert.match(trace, /crashed\nquit/);
+      assert.doesNotMatch(trace, /ack:|dialog:/);
+      console.log("PASS crashed renderer bypasses draft handshake and exits without a misleading warning");
     } finally { current.page.close(); }
   });
 } finally { await provider.close(); }

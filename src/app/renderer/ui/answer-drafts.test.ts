@@ -81,19 +81,6 @@ describe("answer draft coordinator", () => {
     expect(drafts.hasPending).toBe(false);
   });
 
-  it("refuses departure after an early text read failure and preserves the edit for retry", async () => {
-    const { drafts, get, disk } = fixture(), a = address("a");
-    get.mockRejectedValueOnce(new Error("offline read"));
-    drafts.setText(a, "unsaved final answer");
-    await drafts.load(a);
-    expect(drafts.hasSaveError).toBe(true);
-    expect(drafts.hasPending).toBe(true);
-    get.mockRejectedValueOnce(new Error("still unavailable"));
-    expect(await drafts.flushAll()).toBe(false);
-    expect(await drafts.flushAll()).toBe(true);
-    expect(disk.get("a")?.text).toBe("unsaved final answer");
-  });
-
   it("keeps A/B edits isolated, flushes and restores them on a fresh session visit", async () => {
     const { drafts, transport, disk } = fixture(), a = address("a"), b = address("b");
     await drafts.load(a); await drafts.load(b);

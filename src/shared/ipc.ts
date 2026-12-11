@@ -43,6 +43,8 @@ import type {
  *     the OS dialog (main re-validates and copies; the renderer never gets a
  *     writable path)
  */
+export type DraftFlushStatus = "saved" | "failed" | "busy";
+
 export interface IpcContract {
   // --- app ---------------------------------------------------------------
   "app:bootstrap": { request: void; response: Bootstrap };
@@ -54,7 +56,7 @@ export interface IpcContract {
   "window:minimize": { request: void; response: void };
   "window:toggleFullScreen": { request: void; response: { fullScreen: boolean } };
   "window:close": { request: void; response: void };
-  "window:draftFlushResult": { request: { requestId: string; saved: boolean }; response: void };
+  "window:draftFlushResult": { request: { requestId: string; status: DraftFlushStatus }; response: void };
   "window:prepareClose": { request: { requestId: string }; response: void };
   "window:closeCancelled": { request: void; response: void };
 

@@ -36,6 +36,7 @@ import { GeneralSettings } from "./GeneralSettings.js";
 import { DebugSettings } from "./DebugSettings.js";
 import { animationDuration, useAnimationSpeed } from "./animation-speed.js";
 import type { RoleRoutingTable } from "@shared/types.js";
+import type { DraftFlushStatus } from "@shared/ipc.js";
 import { APP_STRINGS, DEBUG_STRINGS, DRAFT_STRINGS, VOICE_STRINGS, SCHEMA_EDITOR_STRINGS, AGENT_EDITOR_STRINGS, PROVIDER_STRINGS, PI_CATALOG_STRINGS, PI_NATIVE_STRINGS, currentAppLanguage } from "../i18n.js";
 import { presentStatus } from "./session-status.js";
 import { overlayHiddenReason } from "../pdf/overlay-evidence.js";
@@ -57,7 +58,7 @@ import { PRACTICE_STRINGS } from "../i18n.js";
 
 type View = "welcome" | "explorer" | "practice";
 type SettingsTab = "general" | "appearance" | "providers" | "models" | "schemas" | "agents" | "debug";
-type PaperFlush = { current: (() => Promise<boolean>) | null };
+type PaperFlush = { current: (() => Promise<DraftFlushStatus>) | null };
 type SchemaDeparture = { current: ((after: () => void) => void) | null };
 const draftUnitRevision = (unit: GradableUnit) => JSON.stringify([unit.structureRevision, unit.questionRepairRevision, unit.manualQuestion?.revision]);
 
@@ -191,9 +192,9 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
       // Prevent another edit between a successful flush and main tearing down the session.
       flushSync(() => setNativeClosing(true));
       void (async () => {
-        let saved = false;
-        try { saved = await (paperFlush.current?.() ?? Promise.resolve(true)); } catch { /* main presents failure */ }
-        await window.harness["window:draftFlushResult"]({ requestId, saved }).catch(() => {});
+        let status: DraftFlushStatus = "failed";
+        try { status = await (paperFlush.current?.() ?? "saved"); } catch { /* main presents failure */ }
+        await window.harness["window:draftFlushResult"]({ requestId, status }).catch(() => {});
       })();
     });
     const offCancel = window.harness.onCloseCancelled(() => setNativeClosing(false));
@@ -1607,11 +1608,10 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
   useLayoutEffect(() => {
     paperDeparture.current = guardInk;
     paperFlush.current = async () => {
-      answerPanel.current?.cancelReading();
       handwriting.finishGesture();
       // Finalized speech is already a draft; an active capture/submission must not be silently discarded.
-      const saved = await drafts.flushAll();
-      return saved && !answerPanel.current?.draftWorkPending() && !draftInvalidate;
+      if (!await drafts.flushAll()) return "failed";
+      return answerPanel.current?.draftWorkPending() || draftInvalidate || draftDeparture || flushingDeparture.current ? "busy" : "saved";
     };
     return () => { paperDeparture.current = null; paperFlush.current = null; };
   });

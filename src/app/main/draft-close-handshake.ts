@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
+import type { DraftFlushStatus } from "@shared/ipc.js";
 
-export type DraftFlushOutcome = "saved" | "failed" | "timeout";
+export type DraftFlushOutcome = DraftFlushStatus | "timeout";
 
 /** One bounded, correlated close request. Only the trusted main frame may acknowledge it. */
 export class DraftCloseHandshake<T> {
@@ -8,7 +9,7 @@ export class DraftCloseHandshake<T> {
   constructor(private readonly timeoutMs = 5_000) {}
 
   request(target: T, send: (requestId: string) => void): Promise<DraftFlushOutcome> {
-    if (this.#pending) return this.#pending.target === target ? this.#pending.promise : Promise.resolve("failed");
+    if (this.#pending) return this.#pending.target === target ? this.#pending.promise : Promise.resolve("busy");
     const id = randomUUID();
     let resolve!: (outcome: DraftFlushOutcome) => void;
     const promise = new Promise<DraftFlushOutcome>(done => { resolve = done; });
@@ -24,10 +25,11 @@ export class DraftCloseHandshake<T> {
     return promise;
   }
 
-  acknowledge(target: T, requestId: string, saved: boolean): boolean {
+  acknowledge(target: T, requestId: string, status: DraftFlushStatus): boolean {
     const pending = this.#pending;
-    if (!pending || pending.target !== target || pending.id !== requestId || typeof saved !== "boolean") return false;
-    pending.finish(saved ? "saved" : "failed");
+    if (!pending || pending.target !== target || pending.id !== requestId ||
+        (status !== "saved" && status !== "failed" && status !== "busy")) return false;
+    pending.finish(status);
     return true;
   }
 }

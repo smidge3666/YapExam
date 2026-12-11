@@ -1,5 +1,5 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, session as electronSession, shell, type WebContents, type WebFrameMain, type WebContentsDidStartNavigationEventParams } from "electron";
-import type { IpcChannel, IpcRequest, IpcResponse, InvokableChannel } from "@shared/ipc.js";
+import type { DraftFlushStatus, IpcChannel, IpcRequest, IpcResponse, InvokableChannel } from "@shared/ipc.js";
 import { INVOKABLE_CHANNELS } from "@shared/ipc.js";
 import type { AppNotification, AppError, Bootstrap, ProviderInput, ProviderProbe, RoleRoutingTable, SubjectSettings, CreateSessionInput, PdfSlot } from "@shared/types.js";
 import { E, appError } from "@shared/errors.js";
@@ -52,7 +52,7 @@ interface Services {
   readonly sessions: SessionStore;
   readonly settings: SettingsStore;
   readonly resourcesDir: string;
-  readonly acknowledgeDraftFlush: (window: BrowserWindow, requestId: string, saved: boolean) => void;
+  readonly acknowledgeDraftFlush: (window: BrowserWindow, requestId: string, status: DraftFlushStatus) => void;
   readonly trustedWindow: (window: BrowserWindow, frameUrl: string) => boolean;
 }
 
@@ -394,8 +394,8 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
     if (!window || window.isDestroyed() || window.webContents.isDestroyed() || !frame ||
         frame !== window.webContents.mainFrame || !services.trustedWindow(window, frame.url) ||
         !request || typeof request.requestId !== "string" || request.requestId.length !== 36 ||
-        typeof request.saved !== "boolean") throw appError(E.INVALID, "Request denied.");
-    services.acknowledgeDraftFlush(window, request.requestId, request.saved);
+        (request.status !== "saved" && request.status !== "failed" && request.status !== "busy")) throw appError(E.INVALID, "Request denied.");
+    services.acknowledgeDraftFlush(window, request.requestId, request.status);
   });
 
   handle("window:close", async (_request, window) => {
