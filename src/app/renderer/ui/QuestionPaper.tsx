@@ -1,4 +1,4 @@
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { GradableUnit } from "@shared/gradable-unit.js";
 import { useQuestionRepair } from "./question-repair.js";
 import { useSchemeRepair } from "./scheme-selection.js";
@@ -17,7 +17,8 @@ import { AnswerSheet } from "./AnswerSheet.js";
 import { AnswerPreferencesContext } from "./AnswerPreferences.js";
 import { drawingAction, drawingShortcutBlocked } from "./drawing-shortcuts.js";
 import { MIN_PEN_SIZE, MAX_PEN_SIZE } from "./pen-preferences.js";
-import { reviewRegionRepairable, structureAllowsUnits } from "../pdf/overlay-evidence.js";
+import { boxesByPage, overlayHiddenReason, reviewRegionRepairable, structureAllowsUnits } from "../pdf/overlay-evidence.js";
+import { adjacentQuestion, questionAction, questionKeyLabel, questionTargets, type QuestionTarget } from "./question-navigation.js";
 import { structuredGradingNeedsReview } from "./mark-display.js";
 
 /** Persisted scheme-panel width; user preference, not session data. */
@@ -164,7 +165,33 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
 
   const selected = questionOverlay?.units.find(u => u.runId === questionOverlay.runId && u.unitId === questionOverlay.selectedUnitId);
   const writingUnit = selected && !selected.structureReview && structureAllowsUnits(questionOverlay?.structure) && selected.fragments.some(fragment => /^q:\d+$/.test(fragment.pageKey)) && questionOverlay?.status !== "stale" ? selected.unitId : null;
-  const { drawingShortcuts, penPreferences, updatePen } = useContext(AnswerPreferencesContext);
+  const { drawingShortcuts, questionShortcuts, penPreferences, updatePen } = useContext(AnswerPreferencesContext);
+  const targets = useMemo(() => overlay ? questionTargets(boxesByPage(overlay.units, {
+    runId: overlay.runId, structure: overlay.structure,
+    hidden: overlayHiddenReason({ slot: "question", status: overlay.status, hasRun: !!overlay.runId }),
+  })) : [], [overlay?.units, overlay?.runId, overlay?.structure, overlay?.status]);
+  const navigationEnabled = hasQuestion && !!overlay?.onSelect && !practiceSelection && !questionRepair.active && !repairTarget;
+  const previous = navigationEnabled ? adjacentQuestion(targets, overlay?.selectedUnitId, "previous") : undefined;
+  const next = navigationEnabled ? adjacentQuestion(targets, overlay?.selectedUnitId, "next") : undefined;
+  const questionPosition = targets.findIndex(target => target.unitId === selected?.unitId) + 1;
+  const selectTarget = (target: QuestionTarget) => {
+    overlay?.onSelect?.(target.unitId, () => questionRef.current?.scrollToPage(target.page, target.top));
+  };
+  useEffect(() => {
+    if (!navigationEnabled) return;
+    const keydown = (event: KeyboardEvent) => {
+      const host = hostRef.current;
+      if (!event.isTrusted || !host || drawingShortcutBlocked(event, host)) return;
+      const action = questionAction(event, questionShortcuts);
+      if (!action) return;
+      const target = action === "previous" ? previous : next;
+      if (!target) return;
+      event.preventDefault();
+      if (!event.repeat) selectTarget(target);
+    };
+    window.addEventListener("keydown", keydown);
+    return () => window.removeEventListener("keydown", keydown);
+  }, [navigationEnabled, previous, next, questionShortcuts, overlay?.onSelect]);
   useLayoutEffect(() => { handwriting?.setPenPreferences(penPreferences); }, [handwriting, penPreferences]);
   const writingEnabled = !!handwriting?.enabled && hasQuestion && !practiceSelection && !questionRepair.active;
   const sheetOpen = activePanel === "sheet" && writingEnabled && !!writingUnit;
@@ -196,7 +223,11 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
     ? selected.manualQuestion.answerSpaceRegions.map(r => r.pageNumber)
     : selected?.answerSpaces?.filter(f => /^q:\d+$/.test(f.pageKey)).map(f => Number(f.pageKey.slice(2))) ?? [])];
   const detachedPages = answerPages.filter(n => !questionPages.includes(n));
-  const actions = <> {questionRepairAllowed && !questionRepair.active && <button type="button" className="secondary-button" onClick={() => { setRepairTarget(null); onPanelChange(null); questionRepair.start(null); }}>{ms ? "Pilih soalan" : "Select question"}</button>}{selected && structuredGradingNeedsReview(selected) && !questionRepair.active && <ReviewUnitActions
+  const actions = <>{navigationEnabled && targets.length > 0 && <div className="pdf-question-navigation" role="group" aria-label={ms ? "Navigasi soalan" : "Question navigation"}>
+    <button type="button" className="secondary-button" disabled={!previous} aria-keyshortcuts={questionShortcuts.previous.length === 1 ? questionShortcuts.previous.toUpperCase() : questionShortcuts.previous} aria-label={ms ? "Soalan sebelumnya" : "Previous question"} title={`${ms ? "Soalan sebelumnya" : "Previous question"} (${questionKeyLabel(questionShortcuts.previous)})`} onClick={() => previous && selectTarget(previous)}>↑</button>
+    <button type="button" className="secondary-button" disabled={!next} aria-keyshortcuts={questionShortcuts.next.length === 1 ? questionShortcuts.next.toUpperCase() : questionShortcuts.next} aria-label={ms ? "Soalan seterusnya" : "Next question"} title={`${ms ? "Soalan seterusnya" : "Next question"} (${questionKeyLabel(questionShortcuts.next)})`} onClick={() => next && selectTarget(next)}>↓</button>
+    <span className="pdf-question-position">{questionPosition || "–"}/{targets.length}</span>
+  </div>}{questionRepairAllowed && !questionRepair.active && <button type="button" className="secondary-button" onClick={() => { setRepairTarget(null); onPanelChange(null); questionRepair.start(null); }}>{ms ? "Pilih soalan" : "Select question"}</button>}{selected && structuredGradingNeedsReview(selected) && !questionRepair.active && <ReviewUnitActions
     unit={selected} blocked={!questionRepairAllowed} language={ms ? "ms" : "en"}
     onFix={hasQuestion ? questionOverlay?.onQuestionRepair : undefined} onRestore={questionOverlay?.onQuestionRestore}
     onScheme={questionOverlay?.onSchemeRepair} onRemove={questionOverlay?.onRemoveQuestion} />}{stimulusPages.map(n => <button type="button" key={n} className="secondary-button"

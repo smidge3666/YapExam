@@ -48,7 +48,7 @@ import { invalidatePdfRenderCache } from "../pdf/render-cache.js";
 import { AnswerActionsContext, AnswerPanel, ReadOnlyAnswerPanel, GradingControls, useGrading, currentToastAction, type AnswerActions, type PanelHandle, type SavedAnswerView } from "./AnswerPanel.js";
 import { AgentLogPanel } from "./AgentLogPanel.js";
 import { stopSessionCapture } from "../voice/capture.js";
-import { AnswerPreferenceControls, AnswerPreferencesContext, useAnswerPreferences } from "./AnswerPreferences.js";
+import { AnswerPreferenceControls, AnswerPreferencesContext, QuestionPreferenceControls, useAnswerPreferences } from "./AnswerPreferences.js";
 import { OverlayAppearance, useOverlayAppearance } from "./OverlayAppearance.js";
 import type { AnswerAddress, VoiceCode } from "@shared/voice.js";
 import type { GradableUnit } from "@shared/gradable-unit.js";
@@ -964,6 +964,7 @@ function Settings({ closing, tab, setTab, schemaDeparture, theme, setTheme, view
         <PageMapColorSettings />
         <SessionHeatmapSettings />
         <AnswerPreferenceControls />
+        <QuestionPreferenceControls />
       </div>
     </section>}
 
@@ -1937,9 +1938,9 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
       onRemoveQuestion: canRemoveQuestion ? unitId => {
         if (analysis.units.some(unit => unit.runId === runId && unit.unitId === unitId)) setRemoveTarget({ runId, unitId });
       } : undefined,
-      onSelect: (unitId) => {
+      onSelect: (unitId, afterSelect) => {
         if (unitId === selectedUnit || !analysis.units.some(unit => unit.runId === runId && unit.unitId === unitId)) return;
-        const select = () => setSelection({ runId, unitId });
+        const select = () => { setSelection({ runId, unitId }); afterSelect?.(); };
         if (answerPanel.current) answerPanel.current.requestNavigate(select);
         else select();
       },

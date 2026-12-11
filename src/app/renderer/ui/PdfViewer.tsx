@@ -26,7 +26,7 @@ import type { OverlayBox } from "../pdf/overlay-evidence.js";
 import { AnalysisRasteriser } from "../analysis-rasteriser.js";
 import { RENDERER_ANALYSIS_CONFIG } from "../analysis-renderer-config.js";
 
-export interface PdfViewerHandle { scrollToPage(page: number): void; }
+export interface PdfViewerHandle { scrollToPage(page: number, top?: number): void; }
 
 /**
  * Overlay input for one viewer (Gate 4).
@@ -46,7 +46,7 @@ export interface ViewerOverlayInput {
   readonly status: string | null;
   readonly structure?: StructureSummary;
   /** Called when a box is selected; Phase 3 scope is select/highlight only. */
-  readonly onSelect?: (unitId: string) => void;
+  readonly onSelect?: (unitId: string, afterSelect?: () => void) => void;
   readonly onDrawSelect?: (unitId: string) => boolean;
   readonly selectedUnitId?: string | null;
   readonly onQuestionRepair?: (unitId: string) => void;
@@ -113,7 +113,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   const slot = documentKey.endsWith("/scheme") ? "scheme" : "question";
   const sourceHash = (slot === "scheme" ? session.schemePdf : session.questionPdf)?.sha256;
 
-  useImperativeHandle(ref, () => ({ scrollToPage: page => controllerRef.current?.scrollToPage(page) }), []);
+  useImperativeHandle(ref, () => ({ scrollToPage: (page, top) => controllerRef.current?.scrollToPage(page, top) }), []);
   useLayoutEffect(() => { onPageCountRef.current = onPageCount; }, [onPageCount]);
   useSchemeSelection(hostRef, schemeSelection, pages);
   useLayoutEffect(() => {

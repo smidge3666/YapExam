@@ -1159,10 +1159,10 @@ export class PdfViewerController {
     record.canvasHost.replaceChildren();
   }
 
-  scrollToPage(pageNumber: number): void {
+  scrollToPage(pageNumber: number, top?: number): void {
     const record = this.#pages.get(pageNumber);
     if (!record) return;
-    this.#scroll.scrollTop = record.wrapper.offsetTop;
+    this.#scroll.scrollTop = record.wrapper.offsetTop + (top === undefined ? 0 : Math.max(0, top * record.viewportHeight - 16));
     this.onScroll();
   }
 
