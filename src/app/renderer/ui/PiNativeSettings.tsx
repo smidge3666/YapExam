@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PiNativeFactory, PiNativePrompt, PiNativeStatus, ProviderSummary, Role } from "@shared/types.js";
+import { isMobile } from "../mobile-lifecycle.js";
 import { E } from "@shared/errors.js";
 import { PROVIDER_STRINGS, PI_NATIVE_STRINGS, currentAppLanguage, type AppLanguage } from "../i18n.js";
 
@@ -88,9 +89,17 @@ function NativeConnection({ factory, providers, language, onChanged, onLocked }:
   changed.current = onChanged;
   const s = PI_NATIVE_STRINGS[language];
   const request = { upstreamId: factory.id };
+  const automatic = isMobile() && factory.id === "openai";
+  const connecting = useRef(false);
+  useLayoutEffect(() => () => {
+    if (automatic && connecting.current) {
+      void window.harness["provider:native-cancel"]({ upstreamId: factory.id }).catch(() => {});
+    }
+  }, [automatic, factory.id]);
 
   function present(next: PiNativeStatus): boolean {
     const prev = last.current;
+    connecting.current = next.state === "connecting";
     last.current = next;
     setStatus(next);
     return !!prev && (prev.state !== next.state || prev.providerId !== next.providerId || prev.authType !== next.authType) && next.state !== "connecting";
@@ -128,13 +137,14 @@ function NativeConnection({ factory, providers, language, onChanged, onLocked }:
   }, [factory.id, s.error]);
 
   useLayoutEffect(() => {
-    onLocked(busy !== null || status?.state === "connecting");
+    onLocked(automatic ? busy !== null && busy !== "connect" : busy !== null || status?.state === "connecting");
     return () => onLocked(false);
-  }, [busy, status?.state, onLocked]);
+  }, [automatic, busy, status?.state, onLocked]);
 
   async function run(action: Action, interactionId?: string, value?: string) {
     if (busyRef.current) return;
     busyRef.current = true; const ticket = ++generation.current;
+    if (action === "connect") connecting.current = true;
     setBusy(action); setError("");
     try {
       const api = window.harness;

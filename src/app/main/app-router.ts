@@ -394,11 +394,14 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
     const row = await nativeFactory(request?.upstreamId);
     if (!row.oauthAvailable) throw appError(E.INVALID, "This native sign-in mode is unavailable.");
     const owner = nativeOwner(peer);
-    const interaction = nativeInteractions.begin(row.id, owner);
+    const automatic = host.automaticOpenAiOAuth && row.id === "openai";
+    const interaction = nativeInteractions.begin(row.id, owner, automatic ? url => host.openExternalUrl(url) : undefined);
     const cancel = () => { nativeInteractions.finish(row.id, interaction); };
     const detach = peer!.onReset(cancel);
     void native.connect(row.id, interaction).catch((error: unknown) => {
-      if (!interaction.signal?.aborted) {
+      if (automatic && interaction.signal?.reason === "timeout") {
+        notify("Native provider", "OpenAI sign-in timed out. Please try again.");
+      } else if (!interaction.signal?.aborted) {
         log.warn("provider.native", "Native connection failed", { upstreamId: row.id });
         notify("Native provider", error instanceof PiNativeFault ? error.message : "Connection could not be completed. Check Providers and try again.");
       }

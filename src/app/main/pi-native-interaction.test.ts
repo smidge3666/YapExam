@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { PiNativeInteractionBroker, validatedNativeBrowserUrl } from "./pi-native-interaction.js";
 
 const url = "https://auth.example.test/authorize?state=STATE_SENTINEL";
@@ -39,6 +39,33 @@ describe("native interactive authentication boundary", () => {
     expect(() => b.browserUrl("openai", prompt.id, a)).toThrow();
     b.finish("openai", flow);
     expect(b.prompt("openai", a)).toBeNull();
+  });
+
+  it("bounds automatic browser and exchange waits and ignores a late failure after retry", async () => {
+    vi.useFakeTimers();
+    const b = new PiNativeInteractionBroker(), a = owner();
+    try {
+      let fail!: (error: unknown) => void;
+      const first = b.begin("openai", a, () => new Promise((_, reject) => { fail = reject; }));
+      first.notify({ type: "auth_url", url });
+      const wait = expect(first.prompt({ type: "manual_code", message: "" })).rejects.toThrow("cancelled");
+      vi.advanceTimersByTime(165_000);
+      await wait;
+      expect(first.signal?.reason).toBe("timeout");
+      b.finish("openai", first);
+      const retry = b.begin("openai", a, async () => {});
+      fail({ code: "E_CANCELLED" });
+      await Promise.resolve();
+      expect(retry.signal?.aborted).toBe(false);
+      retry.notify({ type: "progress", message: "" });
+      vi.advanceTimersByTime(60_000);
+      expect(retry.signal?.reason).toBe("timeout");
+      b.finish("openai", retry);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      b.dispose();
+      vi.useRealTimers();
+    }
   });
 
   it("validates device verification URLs and only permits explicit owner-bound copying", () => {
