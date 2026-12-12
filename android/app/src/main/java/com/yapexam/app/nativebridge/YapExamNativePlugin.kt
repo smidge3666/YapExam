@@ -159,11 +159,15 @@ class YapExamNativePlugin : Plugin() {
     @PluginMethod
     fun logShareAbort(call: PluginCall) { logShare.abort(call) }
 
-    internal fun resetLogShareDocument() {
+    internal fun resetDocument() {
         // Discard the old document's writer immediately, and drain any of its
         // already-queued plugin calls before the new document invokes IPC.
+        oauth.resetDocument()
         logShare.resetDocument()
-        bridge.execute { logShare.resetDocument() }
+        bridge.execute {
+            oauth.resetDocument()
+            logShare.resetDocument()
+        }
     }
 
     @PluginMethod

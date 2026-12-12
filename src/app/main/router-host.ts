@@ -43,6 +43,7 @@ export interface ShellHost {
   /** The analysis service validates and writes the chosen export path itself. */
   pickJsonFile?(defaultName: string, peer: ClientPeer): Promise<string | null>;
   beginLogShare?(defaultName: string, peer: ClientPeer): Promise<LogShareSink>;
+  readonly automaticOpenAiOAuth?: boolean;
   openExternalUrl(url: string): Promise<void>;
   copyText(text: string): Promise<void>;
   activeAnalysisPeer(): ClientPeer | null;

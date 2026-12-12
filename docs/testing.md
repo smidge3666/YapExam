@@ -328,3 +328,24 @@ cd android
 ```
 
 The integrated device evidence includes actual native Back for drawer/Settings and chooser return, exact draft retention/reopen, and native pause delivery; it does not establish every PR #68 layout/gesture case. Active native streaming microphone release remains unverified, and a draft pending at the exact instant of pause is not independently established. Physical-device and wall-clock retention limitations are unchanged. No live providers, real accounts or external recipients were used.
+
+## Android OpenAI browser sign-in
+
+On a fresh API 37 emulator, the owner signed in interactively on OpenAI's page in Chrome. The standard debug APK (SHA-256 `bb18fd4be3071e7f34f46992bb805366b1d7d3c4df71689441e86f2333ac44a0`) automatically launched the browser, accepted the loopback callback, resumed and received HTTP 200 for the token exchange. The owner confirmed Connected and the model list. No manual callback was used. A separate offline run observed the short service in foreground while Chrome covered the app. Android can [suspend cached apps](https://source.android.com/docs/core/perf/cached-apps-freezer), including the listener thread. The original failed session had no process-state trace to establish its exact cause.
+
+After restart, temporary verification builds used the saved connection and production native dispatch. Each check had a fixed route and prompt, exclusive local reservation, deadline, no redirects or retries and no exam data. The initial local check incorrectly required an output limit field that Pi omits for ChatGPT and stopped before network dispatch. Two live model requests followed.
+
+- `gpt-5.4-mini` with “Reply with READY.” returned HTTP 400 (unsupported). No replay. The status alone does not identify the rejected parameter.
+- A verification-only OpenAI model-list GET returned HTTP 200. A separate check selected `gpt-6-luna` from the intersection with the app catalog. “Reply with YES.” returned HTTP 200 and exactly `YES`. The test APK SHA-256 was `d4fc677a45ff93024efe5c6a1542ed740ade10a5dc7628710dce0bea8887bf53`.
+
+The one-off checks are excluded from the application. Production catalog behavior and QA guards are unchanged. This verifies a single interactive sign-in and focused inference on an emulator. Physical hardware, other plans, refresh after expiry and full exam workflows were outside this check.
+
+Offline regression checks passed on the final source. Vitest reported 1,672 passed and four skipped with two workers. Type checking, desktop and mobile builds, bundle purity, Capacitor sync, nine JVM tests, debug APK assembly and diff checks passed. The mobile build retained its chunk-size warning. The first integration run was interrupted by a concurrent fixture installation. The isolated API 37 rerun passed all seven scoped Android tests in 93.695 seconds, including Settings dismissal, simulated browser cancellation, stale state, duplicate codes, retry, Chrome return, model-list rendering, rejected reconnect and encrypted credential recovery after WebView reload.
+
+To repeat the offline device checks, generate fixtures and the mobile build, sync Capacitor, and use a fresh isolated API 37 emulator with Chrome initialized, airplane mode enabled and Wi-Fi and mobile data disabled. From `android/` run the following command and tap Continue fixture once on each of the two local Chrome pages. Do not manually switch back.
+
+```sh
+./gradlew --offline --max-workers=1 -PoauthFixture :app:testDebugUnitTest :app:assembleDebug :app:connectedDebugAndroidTest \
+  -Pandroid.testInstrumentationRunnerArguments.class=com.yapexam.app.nativebridge.OAuthLoopbackBridgeTest,com.yapexam.app.nativebridge.OAuthNativeTransportTest,com.yapexam.app.nativebridge.OAuthProtectedCommitTest,com.yapexam.app.nativebridge.OAuthDeviceIntegrationTest \
+  -Pandroid.testInstrumentationRunnerArguments.integratedOAuth=true
+```
