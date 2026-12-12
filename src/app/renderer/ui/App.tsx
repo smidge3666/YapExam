@@ -189,7 +189,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
   useLayoutEffect(() => {
     if (!settingsClosing) return;
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
-    if (reduced.matches) { finishSettingsClose(); return; }
+    if (isMobileDrawer() || reduced.matches) { finishSettingsClose(); return; }
     // Keep the dialog mounted and the underlying shell inert through the exit.
     const timer = window.setTimeout(finishSettingsClose, animationDuration(280, animationSpeed));
     const onReduced = () => { if (reduced.matches) finishSettingsClose(); };
@@ -1054,7 +1054,7 @@ function Settings({ closing, tab, setTab, schemaDeparture, theme, setTheme, view
     }}>
     <header className="page-bar">
       <div className="page-bar-heading"><h1 id="settings-title">Settings</h1></div>
-      <button ref={closeRef} type="button" className="secondary-button" onClick={onClose} title={isMobile() ? "Back from settings" : "Close settings"}>{isMobile() ? "← Back" : "✕ Close"}</button>
+      <button ref={closeRef} type="button" className="secondary-button" onClick={onClose} title={isMobile() ? "Back from settings" : "Close settings"}>{isMobile() ? <><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M19 12H5m7-7-7 7 7 7" /></svg><span>Back</span></> : "✕ Close"}</button>
     </header>
     <div className="settings-layout">
     <div ref={navRef} className="tabs settings-nav" role="tablist" aria-orientation={horizontalTabs ? "horizontal" : "vertical"} aria-label="Settings">

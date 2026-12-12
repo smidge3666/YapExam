@@ -43,7 +43,12 @@
   min-width: 44px;
   min-height: 44px;
   flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
 }
+:root[data-mobile="true"] .settings-window > .page-bar > button svg { flex: none; }
 :root[data-mobile="true"] .deepgram-settings {
   gap: 14px;
   touch-action: pan-y;
@@ -166,6 +171,16 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
+:root[data-mobile="true"] .provider-modal > .modal-header .close-button {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+}
 :root[data-mobile="true"] .provider-modal > .panel-body {
   flex: 1 1 auto;
   min-height: 0;
@@ -275,9 +290,24 @@
     overflow-wrap: anywhere;
     font-size: 14px;
   }
-  :root[data-mobile="true"] :is(.panel, .card, .home-tile, .subject-folder-row, .session-row, .session-entry, .provider-add-options, .paper-session-options) {
+  :root[data-mobile="true"] :is(.panel, .card, .home-tile, .subject-folder-row, .session-row, .session-entry) {
     border-radius: var(--mobile-card-radius);
     min-width: 0;
+  }
+  :root[data-mobile="true"] :is(.provider-add-options, .paper-session-options) {
+    border-radius: var(--mobile-card-radius);
+    box-sizing: border-box;
+    width: min(224px, calc(100vw - 64px));
+    min-width: 0;
+  }
+  :root[data-mobile="true"] .paper-session-options {
+    width: min(200px, calc(100vw - 110px));
+  }
+  :root[data-mobile="true"] :is(.provider-add-options, .paper-session-options) button {
+    overflow-wrap: normal;
+    word-break: normal;
+    white-space: normal;
+    text-align: left;
   }
   :root[data-mobile="true"] .page-actions,
   :root[data-mobile="true"] .section-head { flex-wrap: wrap; }
@@ -294,6 +324,10 @@
   :root[data-mobile="true"] .question-paper-page .page-bar {
     gap: 8px;
     padding: 0 8px 4px;
+  }
+  :root[data-mobile="true"] .question-paper-page .page-bar:has(.paper-session-options) {
+    position: relative;
+    z-index: 29;
   }
   :root[data-mobile="true"] .question-paper-page .page-bar h1 {
     font-size: clamp(18px, 3vw, 27px);
@@ -406,6 +440,10 @@
     justify-items: stretch;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
+    background: var(--app-bg);
+    backdrop-filter: none;
+    opacity: 1;
+    transition: none;
   }
   :root[data-mobile="true"] .settings-window {
     width: 100%;
@@ -420,6 +458,9 @@
     padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
     box-sizing: border-box;
     gap: 0;
+    opacity: 1;
+    transform: none;
+    transition: none;
   }
   :root[data-mobile="true"] .settings-window > .page-bar { flex: none; padding: 8px 12px; gap: 8px; }
   :root[data-mobile="true"] .settings-layout {
@@ -552,11 +593,22 @@
   :root[data-mobile="true"] .modal .modal-actions > button { min-height: 44px; }
   :root[data-mobile="true"] .modal .inline-row { flex-wrap: wrap; }
   :root[data-mobile="true"] .modal .inline-row > input { flex: 1 1 120px; }
-  :root[data-mobile="true"] .pi-native-modal > .modal-header { flex-wrap: wrap; }
-  :root[data-mobile="true"] .pi-native-modal .provider-header-actions { flex: none; max-width: 100%; gap: 8px; }
-  :root[data-mobile="true"] .pi-native-modal .provider-header-actions:has(.provider-search) { flex: 1 1 100%; }
-  :root[data-mobile="true"] .pi-native-modal .provider-search { flex: 1 1 0; width: 100%; }
-  :root[data-mobile="true"] .pi-native-modal .close-button { flex: none; }
+  :root[data-mobile="true"] .pi-native-modal > .modal-header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 44px;
+    gap: 8px;
+  }
+  :root[data-mobile="true"] .pi-native-modal .provider-header-actions { display: contents; }
+  :root[data-mobile="true"] .pi-native-modal .provider-search {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    width: 100%;
+  }
+  :root[data-mobile="true"] .pi-native-modal .close-button {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+  }
   :root[data-mobile="true"] .pi-native-modal .native-factory-row {
     min-height: 56px;
     flex-wrap: wrap;

@@ -126,9 +126,8 @@ describe("mobile Settings navigation", () => {
     f.dispose();
   });
 
-  it("wires both visible dismissal and swipe selection through the existing guarded Settings callbacks", () => {
+  it("wires Settings navigation through the existing guarded callbacks", () => {
     const app = readFileSync(new URL("./App.tsx", import.meta.url), "utf8");
-    expect(app).toContain('onClick={onClose} title={isMobile() ? "Back from settings" : "Close settings"}>{isMobile() ? "← Back" : "✕ Close"}</button>');
     expect(app).toContain("if (next) setTab(next)");
     expect(app).toContain("if (tab !== settingsTab) guardSchema(() => openSettingsTab(tab))");
     expect(app).toContain("if (!settingsClosing) guardSchema(() => setSettingsClosing(true))");
