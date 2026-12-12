@@ -4,8 +4,16 @@ import { describe, expect, it } from "vitest";
 const css = readFileSync(new URL("./mobile.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
 const root = ':root[data-mobile="true"] ';
 const rules = (selector: string) => [...css.matchAll(/([^{}]+)\{([^{}]+)\}/g)]
-  .filter(match => match[1]!.trim().split(",").some(part => part.trim() === root + selector))
+  .filter(match => match[1]!.trim() === root + selector || match[1]!.trim().split(",").some(part => part.trim() === root + selector))
   .map(match => match[2]!).join("\n");
+
+const radiusGroup = (radius: "pill" | "card") => [...css.matchAll(/([^{}]+)\{([^{}]+)\}/g)]
+  .filter(match => match[2]!.includes(`border-radius: var(--mobile-${radius}-radius);`))
+  .flatMap(match => {
+    const selector = match[1]!.trim();
+    if (!selector.startsWith(root + ":is(") || !selector.endsWith(")")) return [];
+    return selector.slice(root.length + 4, -1).split(",").map(part => part.trim());
+  });
 
 describe("mobile settings layout", () => {
   it("bounds the settings viewport and keeps the tabs and content independently scrollable", () => {
@@ -39,6 +47,7 @@ describe("mobile settings layout", () => {
   });
 
   it("bounds Home content while retaining independent heatmap horizontal scrolling", () => {
+    expect(rules(".main-content")).toContain("overflow-x: hidden");
     expect(rules(".home-hero h1")).toContain("white-space: normal");
     expect(rules(".page-section")).toMatch(/min-width: 0;[\s\S]*max-width: 100%;/);
     expect(rules(".session-heatmap")).toMatch(/min-width: 0;[\s\S]*max-width: 100%;/);
@@ -46,6 +55,18 @@ describe("mobile settings layout", () => {
     for (const selector of [".link-button", ".subject-settings-toggle", "button.row"]) {
       expect(rules(selector)).toMatch(/min-width: 44px;[\s\S]*min-height: 44px;/);
     }
+  });
+
+  it("rounds portrait session entries as cards rather than pills", () => {
+    expect(radiusGroup("card")).toContain(".session-row");
+    expect(radiusGroup("card")).toContain(".session-entry");
+    expect(radiusGroup("pill")).not.toContain(".session-entry");
+  });
+
+  it("gives mobile pill inputs and selects room inside their rounded ends", () => {
+    const fields = rules(':is(.modal, .settings-content) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), select)');
+    expect(fields).toContain("border-radius: var(--mobile-pill-radius)");
+    expect(fields).toContain("padding-inline: 14px");
   });
 
   it("keeps native provider search and close controls together and modal actions reachable", () => {

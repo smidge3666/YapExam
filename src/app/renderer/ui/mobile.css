@@ -173,7 +173,7 @@
     background: #0008;
   }
   :root[data-mobile="true"] .rail-collapsed .mobile-drawer-backdrop { display: none; }
-  :root[data-mobile="true"] .main-content { padding: 16px 12px 12px; }
+  :root[data-mobile="true"] .main-content { padding: 16px 12px 12px; overflow-x: hidden; }
   :root[data-mobile="true"] .main-content:has(.question-paper-page) { padding: 0; }
   :root[data-mobile="true"] .page { width: 100%; max-width: 100%; gap: 16px; }
   :root[data-mobile="true"] .page-hero { padding-bottom: 16px; }
@@ -218,7 +218,7 @@
   :root[data-mobile="true"] .icon-button { min-width: 44px; min-height: 44px; }
   /* Round the interactive chrome, while preserving rectangular document and
    * drawing surfaces. All selectors remain scoped to the mobile entry. */
-  :root[data-mobile="true"] :is(.primary-button, .secondary-button, .icon-button, .window-control, .close-button, .folder-toggle, .session-status-action, .nav-item, .search-field, .session-entry, .model-picker-trigger, .provider-add-options button, .paper-session-options button) {
+  :root[data-mobile="true"] :is(.primary-button, .secondary-button, .icon-button, .window-control, .close-button, .folder-toggle, .session-status-action, .nav-item, .search-field, .model-picker-trigger, .provider-add-options button, .paper-session-options button) {
     border-radius: var(--mobile-pill-radius);
   }
   :root[data-mobile="true"] :is(.primary-button, .secondary-button, .danger-link) {
@@ -227,7 +227,7 @@
     overflow-wrap: anywhere;
     font-size: 14px;
   }
-  :root[data-mobile="true"] :is(.panel, .card, .home-tile, .subject-folder-row, .session-row, .provider-add-options, .paper-session-options) {
+  :root[data-mobile="true"] :is(.panel, .card, .home-tile, .subject-folder-row, .session-row, .session-entry, .provider-add-options, .paper-session-options) {
     border-radius: var(--mobile-card-radius);
     min-width: 0;
   }
@@ -515,6 +515,7 @@
   }
   :root[data-mobile="true"] :is(.modal, .settings-content) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), select) {
     border-radius: var(--mobile-pill-radius);
+    padding-inline: 14px;
   }
   :root[data-mobile="true"] :is(.modal, .settings-content) textarea { border-radius: 12px; }
   :root[data-mobile="true"] .modal .pdf-slot { min-height: 48px; border-radius: var(--mobile-card-radius); }
