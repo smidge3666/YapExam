@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { readFile } from "node:fs/promises";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
-import { transformMobileCodexOAuth } from "./scripts/mobile-oauth-transform.js";
+import { transformMobileCodexOAuth, transformMobileCodexResponses } from "./scripts/mobile-oauth-transform.js";
 
 const shim = (name: string) => resolve("src/platform/mobile/shims", name + ".ts");
 const unavailable = shim("electron-unavailable");
@@ -49,10 +49,13 @@ export default defineConfig({
         if (!code.includes(original)) this.error("Mobile image adapter contract changed.");
         return code.replace(original, 'const page = await nativeImage.createFromBuffer(Buffer.from(bytes));');
       }
-      // Pi's pinned Codex OAuth flow guards its Node RNG import by process
-      // version. Use the same secure RNG shim directly, without impersonating Node.
+      // Use the secure RNG shim directly in Pi's pinned Codex OAuth flow and
+      // normalize base64url JWT payloads in both OAuth and Responses requests.
       if (id.endsWith("/pi-ai/dist/auth/oauth/openai-codex.js")) {
         return transformMobileCodexOAuth(code);
+      }
+      if (id.endsWith("/pi-ai/dist/api/openai-codex-responses.js")) {
+        return transformMobileCodexResponses(code);
       }
     },
     generateBundle(_options, bundle) {

@@ -4,6 +4,7 @@ import android.net.Uri
 import android.content.Intent
 import android.graphics.Bitmap
 import android.os.SystemClock
+import android.provider.Settings
 import android.util.Log
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.browser.customtabs.CustomTabsIntent
@@ -16,6 +17,7 @@ import com.yapexam.app.MainActivity
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.concurrent.CountDownLatch
@@ -33,6 +35,7 @@ import java.io.File
 @RunWith(AndroidJUnit4::class)
 class OAuthCustomTabsDeviceTest {
     private val instrument = InstrumentationRegistry.getInstrumentation()
+    private val retainScreenshots = InstrumentationRegistry.getArguments().getString("retainScreenshots") == "true"
     private fun eventually(timeoutMs: Long, predicate: () -> Boolean): Boolean {
         val deadline = SystemClock.elapsedRealtime() + timeoutMs
         do {
@@ -43,6 +46,7 @@ class OAuthCustomTabsDeviceTest {
     }
 
     private fun capture(stage: String) {
+        if (!retainScreenshots) return
         // Only capture after locating the synthetic fixture or regaining app focus.
         // Exclude both browser toolbar positions; never retain an address bar.
         val screen = requireNotNull(instrument.uiAutomation.takeScreenshot())
@@ -55,6 +59,13 @@ class OAuthCustomTabsDeviceTest {
         } finally {
             if (cropped !== screen) cropped.recycle()
             screen.recycle()
+        }
+    }
+
+    private fun clearScreenshots() {
+        for (stage in listOf("landing", "fallback", "returned")) {
+            val file = File(instrument.targetContext.cacheDir, "oauth-fixture-$stage.png")
+            check(!file.exists() || file.delete()) { "Could not clear stale fixture screenshot" }
         }
     }
 
@@ -76,6 +87,13 @@ class OAuthCustomTabsDeviceTest {
 
     @Test
     fun localCustomTabCallbackReturnsOrProvidesExplicitFallback() {
+        val context = instrument.targetContext
+        val packageName = context.packageName
+        val args = InstrumentationRegistry.getArguments()
+        assumeTrue("Explicit isolated offline fixture only", packageName == "com.yapexam.app.oauthfixture" &&
+            args.getString("customTabsOAuth") == "true")
+        assertTrue("Enable airplane mode before running the fixture", Settings.Global.getInt(context.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) == 1)
+        clearScreenshots()
         val original = AtomicReference<MainActivity>()
         val ownerResumed = AtomicBoolean(false)
         val paused = CountDownLatch(1)
@@ -85,8 +103,6 @@ class OAuthCustomTabsDeviceTest {
         val bridgeRef = AtomicReference<OAuthLoopbackBridge>()
         val port = AtomicInteger()
         val responder = Executors.newSingleThreadExecutor()
-        val packageName = instrument.targetContext.packageName
-        val args = InstrumentationRegistry.getArguments()
         val external = args.getString("externalClick") == "true"
         val host = if (args.getString("host") == "localhost") "localhost" else "127.0.0.1"
         val suppressForeground = args.getString("suppressForeground") == "true"
@@ -165,8 +181,11 @@ class OAuthCustomTabsDeviceTest {
                     })
                 assertTrue("Callback did not complete", callbackResponded.await(if (external) 90 else 15, TimeUnit.SECONDS))
                 assertEquals(1, callbackCount.get())
-                fun appFocused() = ownerResumed.get() &&
-                    (if (external) original.get().hasWindowFocus() else instrument.uiAutomation.rootInActiveWindow?.packageName?.toString() == packageName)
+                fun appFocused(): Boolean {
+                    var focused = false
+                    instrument.runOnMainSync { focused = original.get().hasWindowFocus() }
+                    return ownerResumed.get() && focused
+                }
                 val automatic = eventually(5_000, ::appFocused)
                 Log.i("YapExamOAuthFixture", "automaticReturn=$automatic")
                 if (!automatic && external) {
@@ -179,12 +198,15 @@ class OAuthCustomTabsDeviceTest {
                     Log.i("YapExamOAuthFixture", "explicitReturn=true")
                 }
                 assertTrue("Fixture responder failed", !responderFailed.get())
-                assertTrue("App activity was recreated", !original.get().isDestroyed)
-                if (!external) capture("returned") else SystemClock.sleep(8_000)
+                var destroyed = false
+                instrument.runOnMainSync { destroyed = original.get().isDestroyed }
+                assertTrue("App activity was recreated", !destroyed)
+                if (!external) capture("returned") else if (retainScreenshots) SystemClock.sleep(8_000)
             } finally {
                 bridgeRef.get()?.destroy()
                 responder.shutdownNow()
                 instrument.runOnMainSync { activity.finish() }
+                if (!retainScreenshots) clearScreenshots()
             }
         }
     }

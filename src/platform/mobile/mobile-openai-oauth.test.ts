@@ -7,7 +7,7 @@ import { build } from "esbuild";
 import { expect, it, vi } from "vitest";
 import type { BridgeEvents, CapacitorBridge } from "./capacitor-bridge.js";
 import { MemoryMobileFsBackend, MOBILE_DATA_ROOT } from "./fs-backend.js";
-import { transformMobileCodexOAuth } from "../../../scripts/mobile-oauth-transform.js";
+import { transformMobileCodexOAuth, transformMobileCodexResponses } from "../../../scripts/mobile-oauth-transform.js";
 import type { openaiCodexOAuth } from "../../../node_modules/@earendil-works/pi-ai/dist/auth/oauth/openai-codex.js";
 import { trackTempDir } from "../../app/main/test-support/temp-dirs.js";
 
@@ -22,6 +22,7 @@ it("exchanges a valid OpenAI callback over native HTTPS and commits protected cr
       resolveDir: project,
       contents: `
         export { openaiCodexOAuth } from "./node_modules/@earendil-works/pi-ai/dist/auth/oauth/openai-codex.js";
+        export { extractAccountId } from "./node_modules/@earendil-works/pi-ai/dist/api/openai-codex-responses.js";
         export { registerLazyOAuthFlows } from "@earendil-works/pi-ai/lazy-oauth";
         export { PiNativeService, PiNativeFault } from "./src/app/main/pi-native-service.ts";
         export { PiNativeInteractionBroker } from "./src/app/main/pi-native-interaction.ts";
@@ -55,6 +56,11 @@ it("exchanges a valid OpenAI callback over native HTTPS and commits protected cr
         builder.onLoad({ filter: /\/pi-ai\/dist\/auth\/oauth\/openai-codex\.js$/ }, async args => {
           return { contents: transformMobileCodexOAuth(await readFile(args.path, "utf8")), loader: "js" };
         });
+        builder.onLoad({ filter: /\/pi-ai\/dist\/api\/openai-codex-responses\.js$/ }, async args => {
+          // Expose the pinned module's private request-path extractor for this offline test only.
+          const contents = transformMobileCodexResponses(await readFile(args.path, "utf8"));
+          return { contents: contents + "\nexport { extractAccountId };", loader: "js" };
+        });
       },
     }],
     bundle: true, platform: "browser", format: "esm", splitting: true, outdir,
@@ -64,6 +70,7 @@ it("exchanges a valid OpenAI callback over native HTTPS and commits protected cr
   const moduleUrl = pathToFileURL(resolve(outdir, "entry.mjs")).href;
   const mobile = await import(/* @vite-ignore */ moduleUrl) as {
     openaiCodexOAuth: typeof openaiCodexOAuth;
+    extractAccountId: (token: string) => string;
     registerLazyOAuthFlows: typeof import("@earendil-works/pi-ai/lazy-oauth").registerLazyOAuthFlows;
     PiNativeService: typeof import("../../app/main/pi-native-service.js").PiNativeService;
     PiNativeFault: typeof import("../../app/main/pi-native-service.js").PiNativeFault;
@@ -236,8 +243,11 @@ it("exchanges a valid OpenAI callback over native HTTPS and commits protected cr
     await vi.waitFor(() => expect(bridge.loopbackClose).toHaveBeenCalledTimes(2), { timeout: 5_000 });
     expect(bridge.httpOpen).toHaveBeenCalledTimes(2);
     // Codex is a separate provider from OpenAI ChatGPT subscription login.
-    // Its pinned refresh and login share the same JWT credential extraction.
-    const claim = { "https://api.openai.com/auth": { chatgpt_account_id: "fixture-account" }, fixture: "???>?>?>???é" };
+    // Exercise both the pinned OAuth refresh path and the actual Responses
+    // account extraction used for model requests. Non-ASCII in the account ID
+    // itself ensures that byte decoding cannot silently corrupt the claim.
+    const accountId = "fixture-account-é";
+    const claim = { "https://api.openai.com/auth": { chatgpt_account_id: accountId }, fixture: "???>?>?>???é" };
     const payload = NodeBuffer.from(JSON.stringify(claim)).toString("base64url");
     expect(payload).toContain("-");
     expect(payload).toContain("_");
@@ -246,9 +256,17 @@ it("exchanges a valid OpenAI callback over native HTTPS and commits protected cr
     rejectedToken = false;
     syntheticToken.access_token = `e30.${payload}.fixture`;
     const codex = await mobile.openaiCodexOAuth.refresh({ type: "oauth", access: "fixture-old", refresh: "fixture-refresh", expires: 0 }, new AbortController().signal);
-    expect(codex).toMatchObject({ type: "oauth", accountId: "fixture-account" });
-    syntheticToken.access_token = "e30.a.fixture";
-    await expect(mobile.openaiCodexOAuth.refresh({ type: "oauth", access: "fixture-old", refresh: "fixture-refresh", expires: 0 }, new AbortController().signal)).rejects.toThrow("Failed to extract accountId from token");
+    expect(codex).toMatchObject({ type: "oauth", accountId });
+    expect(mobile.extractAccountId(syntheticToken.access_token)).toBe(accountId);
+    const invalidUtf8 = NodeBuffer.concat([
+      NodeBuffer.from('{"https://api.openai.com/auth":{"chatgpt_account_id":"'),
+      NodeBuffer.from([0xff]), NodeBuffer.from('"}}'),
+    ]).toString("base64url");
+    for (const invalidPayload of ["", "a", payload + "=", payload + "\n", payload.replace(/-/g, "+"), invalidUtf8]) {
+      syntheticToken.access_token = `e30.${invalidPayload}.fixture`;
+      expect(() => mobile.extractAccountId(syntheticToken.access_token)).toThrow("Failed to extract accountId from token");
+      await expect(mobile.openaiCodexOAuth.refresh({ type: "oauth", access: "fixture-old", refresh: "fixture-refresh", expires: 0 }, new AbortController().signal)).rejects.toThrow("Failed to extract accountId from token");
+    }
     expect(unexpectedFetch).not.toHaveBeenCalled();
   } finally {
     broker.dispose();
@@ -258,3 +276,11 @@ it("exchanges a valid OpenAI callback over native HTTPS and commits protected cr
     mobile.setMobileFsBackend(undefined);
   }
 }, 20_000);
+
+it("fails the mobile Codex Responses transform when the pinned snippet changes or is duplicated", async () => {
+  const code = await readFile(new URL("../../../node_modules/@earendil-works/pi-ai/dist/api/openai-codex-responses.js", import.meta.url), "utf8");
+  const snippet = 'const payload = JSON.parse(atob(parts[1]));';
+  expect(transformMobileCodexResponses(code)).not.toContain(snippet);
+  expect(() => transformMobileCodexResponses(code.replace(snippet, "const payload = {};"))).toThrow("Mobile Codex SDK contract changed.");
+  expect(() => transformMobileCodexResponses(code + "\n" + snippet)).toThrow("Mobile Codex SDK contract changed.");
+});

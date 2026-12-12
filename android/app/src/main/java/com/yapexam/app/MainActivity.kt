@@ -70,8 +70,8 @@ class MainActivity : BridgeActivity() {
         super.onNewIntent(clean)
     }
 
-    private fun sanitizeBrowserIntent(incoming: Intent): Intent =
-        if (incoming.action == Intent.ACTION_VIEW || incoming.data != null) {
+    private fun sanitizeBrowserIntent(incoming: Intent?): Intent =
+        if (incoming == null || incoming.action == Intent.ACTION_VIEW || incoming.data != null) {
             Intent(this, MainActivity::class.java).setAction(Intent.ACTION_MAIN)
         } else incoming
 

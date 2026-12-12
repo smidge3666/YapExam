@@ -55,7 +55,7 @@ class OAuthLoopbackBridge(
     // The package is the installed application ID, including a disposable debug
     // suffix when running instrumentation. No callback input enters the link.
     private val returnIntent = "intent://oauth-return#Intent;scheme=yapexam;package=${context.packageName};end"
-    private val returnLink = """<script>location.replace("$returnIntent");</script><p style="margin-top:24px"><a rel="noreferrer" href="$returnIntent" style="display:inline-block;padding:12px 24px;border:1px solid currentColor;border-radius:24px;color:inherit">Return to YapExam</a></p>"""
+    private val returnLink = """<p style="margin-top:24px"><a rel="noreferrer" href="$returnIntent" style="display:inline-block;padding:12px 24px;border:1px solid currentColor;border-radius:24px;color:inherit">Return to YapExam</a></p><script>try{location.replace("$returnIntent");}catch(_){}</script>"""
 
     private class Pending(val socket: Socket, val method: String, val event: JSObject) {
         var dispatched = false
@@ -271,6 +271,7 @@ class OAuthLoopbackBridge(
             val headerText = StringBuilder("HTTP/1.1 ").append(status).append(' ')
                 .append(reason(status)).append("\r\n")
             var html = false
+            var contentTypeFields = 0
             var encoded = false
             var redirected = false
             for (name in headers.keys()) {
@@ -284,6 +285,7 @@ class OAuthLoopbackBridge(
                     else -> throw IllegalArgumentException()
                 }
                 if (name.equals("Content-Type", true)) {
+                    contentTypeFields++
                     html = values.size == 1 && values.single().substringBefore(';').trim().equals("text/html", true)
                 }
                 if (name.equals("Content-Encoding", true)) encoded = true
@@ -307,7 +309,7 @@ class OAuthLoopbackBridge(
                 }
                 workers.execute {
                     try {
-                        val responseBody = if (pending.matchingCallback && html && !encoded && !redirected &&
+                        val responseBody = if (pending.matchingCallback && contentTypeFields == 1 && html && !encoded && !redirected &&
                             (status == 200 || status in 400..599)) {
                             val insertion = bodyText.lastIndexOf("</main>", ignoreCase = true).takeIf { it >= 0 }
                                 ?: bodyText.lastIndexOf("</body>", ignoreCase = true).takeIf { it >= 0 }

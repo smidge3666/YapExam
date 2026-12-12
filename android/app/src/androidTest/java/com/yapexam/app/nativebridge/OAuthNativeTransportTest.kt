@@ -2,8 +2,9 @@ package com.yapexam.app.nativebridge
 
 import android.util.Base64
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
 import com.getcapacitor.JSObject
+import okhttp3.tls.HandshakeCertificates
+import okhttp3.tls.HeldCertificate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -12,52 +13,33 @@ import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.net.InetAddress
 import java.net.Proxy
-import java.security.KeyFactory
-import java.security.KeyStore
-import java.security.cert.CertificateFactory
-import java.security.spec.PKCS8EncodedKeySpec
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
-import javax.net.ssl.KeyManagerFactory
-import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLServerSocket
-import javax.net.ssl.TrustManagerFactory
-import javax.net.ssl.X509TrustManager
 
 @RunWith(AndroidJUnit4::class)
 class OAuthNativeTransportTest {
-    // Public test-only certificate/key, never installed in Android's system trust.
+    // Each fixture generates an ephemeral loopback certificate trusted only by its test client.
     internal class LocalTlsFixture(
         private val oauth: ((String) -> Pair<Int, String>)? = null
     ) : AutoCloseable {
-        private val assets = InstrumentationRegistry.getInstrumentation().context.assets
-        private val cert = assets.open("oauth-fixture/fixture-cert.pem").use {
-            CertificateFactory.getInstance("X.509").generateCertificate(it)
-        }
-        private val key = assets.open("oauth-fixture/fixture-key.pem").bufferedReader().use {
-            KeyFactory.getInstance("RSA").generatePrivate(PKCS8EncodedKeySpec(
-                Base64.decode(it.readText().replace(Regex("-----[^-]+-----"), ""), Base64.DEFAULT)
-            ))
-        }
-        private val password = charArrayOf('f', 'i', 'x', 't', 'u', 'r', 'e')
-        private val keys = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
-            load(null)
-            setKeyEntry("fixture", key, password, arrayOf(cert))
-        }
-        private val managers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply {
-            init(keys, password)
-        }
-        private val trust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply {
-            init(KeyStore.getInstance(KeyStore.getDefaultType()).apply {
-                load(null)
-                setCertificateEntry("fixture", cert)
-            })
-        }
-        val trustManager = trust.trustManagers.single() as X509TrustManager
-        val clientContext = SSLContext.getInstance("TLS").apply { init(null, trust.trustManagers, null) }
-        private val serverContext = SSLContext.getInstance("TLS").apply { init(managers.keyManagers, null, null) }
+        private val cert = HeldCertificate.Builder()
+            .commonName("YapExam OAuth fixture")
+            .addSubjectAlternativeName("127.0.0.1")
+            .rsa2048()
+            .duration(1, TimeUnit.HOURS)
+            .build()
+        private val clientCertificates = HandshakeCertificates.Builder()
+            .addTrustedCertificate(cert.certificate)
+            .build()
+        val trustManager = clientCertificates.trustManager
+        val clientContext = clientCertificates.sslContext()
+        private val serverContext = HandshakeCertificates.Builder()
+            .heldCertificate(cert)
+            .build()
+            .sslContext()
         private val server = serverContext.serverSocketFactory.createServerSocket(
             0, 8, InetAddress.getByName("127.0.0.1")
         ) as SSLServerSocket

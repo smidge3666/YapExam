@@ -51,12 +51,19 @@ class OAuthDeviceIntegrationTest {
         return result.poll(10, TimeUnit.SECONDS) ?: "null"
     }
 
+    private fun hasFocus(activity: MainActivity): Boolean {
+        var focused = false
+        instrument.runOnMainSync { focused = activity.hasWindowFocus() }
+        return focused
+    }
+
     @Test
     fun actualDirectOpenAiLoginAndRejectedReconnect() {
         val context = instrument.targetContext
         assumeTrue("Explicit isolated offline fixture only", context.packageName == "com.yapexam.app.oauthfixture" &&
             InstrumentationRegistry.getArguments().getString("integratedOAuth") == "true")
         assertTrue("Enable airplane mode before running the fixture", Settings.Global.getInt(context.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) == 1)
+        val retainScreenshots = InstrumentationRegistry.getArguments().getString("retainScreenshots") == "true"
         val auth = AtomicReference<Uri>()
         val reject = AtomicBoolean(false)
         val challengeVerified = AtomicBoolean(false)
@@ -74,13 +81,15 @@ class OAuthDeviceIntegrationTest {
                             for (i in 0 until 100) { if (reader.readLine().isNullOrEmpty()) break }
                             // The generated state stays in memory and the synthetic callback only,
                             // never in the browser launch Intent or diagnostics.
-                            val expected = auth.get() ?: return@use
-                            val state = requireNotNull(expected.getQueryParameter("state"))
-                            check(state.matches(Regex("[A-Za-z0-9_-]+")))
-                            val body = if (request.startsWith("GET /landing ")) """<html><meta name="viewport" content="width=device-width,initial-scale=1"><body style="display:flex;min-height:90vh;flex-direction:column;align-items:center;justify-content:center"><h1>Offline OpenAI fixture</h1><a style="font-size:28px" href="http://127.0.0.1:1455/auth/callback?state=$state&amp;code=fixture-code&amp;client_id=fixture-client">Continue fixture</a></body></html>""" else "Not found"
+                            val (status, body) = if (request.startsWith("GET /landing ")) {
+                                val expected = auth.get() ?: return@use
+                                val state = requireNotNull(expected.getQueryParameter("state"))
+                                check(state.matches(Regex("[A-Za-z0-9_-]+")))
+                                "200 OK" to """<html><meta name="viewport" content="width=device-width,initial-scale=1"><body style="display:flex;min-height:90vh;flex-direction:column;align-items:center;justify-content:center"><h1>Offline OpenAI fixture</h1><a style="font-size:28px" href="http://127.0.0.1:1455/auth/callback?state=$state&amp;code=fixture-code&amp;client_id=fixture-client">Continue fixture</a></body></html>"""
+                            } else "404 Not Found" to "Not found"
                             val bytes = body.toByteArray()
                             it.getOutputStream().apply {
-                                write("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray())
+                                write("HTTP/1.1 $status\r\nContent-Type: text/html\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray())
                                 write(bytes); flush()
                             }
                         } catch (_: Exception) { /* Closed/preconnected browser sockets. */ }
@@ -151,7 +160,7 @@ class OAuthDeviceIntegrationTest {
                 assertTrue("Native OAuth browser never opened", eventually(20_000) { auth.get() != null })
             }
             fun state(): String {
-                js(activity, """(() => { window.fixtureStatus='pending'; window.harness['provider:native-status']({upstreamId:'openai'}).then(r=>{window.fixtureStatus=r.ok?r.value.state:'error'}); return true; })()""")
+                js(activity, """(() => { window.fixtureStatus='pending'; window.harness['provider:native-status']({upstreamId:'openai'}).then(r=>{window.fixtureStatus=r.ok?r.value.state:'error'}).catch(()=>{window.fixtureStatus='error'}); return true; })()""")
                 var value = ""
                 eventually(3000) { value = js(activity, "window.fixtureStatus"); value != "\"pending\"" }
                 return value
@@ -160,7 +169,7 @@ class OAuthDeviceIntegrationTest {
             Log.i("YapExamOAuthFixture", "integrated browser opened; complete fixture")
             assertTrue("Synthetic token exchange did not arrive", eventually(90_000) { (tls.requests.get() == 1 && challengeVerified.get()) || tls.failure.isNotEmpty() })
             assertTrue("Local token form or PKCE validation failed", challengeVerified.get() && tls.failure.isEmpty())
-            assertTrue("App did not automatically regain focus", eventually(15_000) { activity.hasWindowFocus() })
+            assertTrue("App did not automatically regain focus", eventually(15_000) { hasFocus(activity) })
             assertTrue("Actual direct OpenAI login did not commit", eventually(20_000) { state() == "\"connected\"" && file.isFile })
             val saved = file.readBytes()
             val encoded = JSONObject(saved.toString(Charsets.UTF_8)).getJSONObject("credential").getString("encrypted")
@@ -172,18 +181,18 @@ class OAuthDeviceIntegrationTest {
             assertTrue("Keystore reopen did not recover synthetic credential", decrypted.optString("access") == "fixture-access" && decrypted.optString("refresh") == "fixture-refresh")
             Log.i("YapExamOAuthFixture", "integrated connected; protected commit verified")
             // Let the host capture the successful return before starting the negative case.
-            SystemClock.sleep(4000)
+            if (retainScreenshots) SystemClock.sleep(4000)
             reject.set(true); auth.set(null); challengeVerified.set(false)
             begin()
             Log.i("YapExamOAuthFixture", "integrated rejected reconnect browser opened; complete fixture")
             assertTrue("Rejected token exchange did not arrive", eventually(90_000) { (tls.requests.get() == 2 && challengeVerified.get()) || tls.failure.isNotEmpty() })
             assertTrue("Rejected form failed validation", challengeVerified.get() && tls.failure.isEmpty())
-            assertTrue("App did not automatically regain focus after rejection", eventually(15_000) { activity.hasWindowFocus() })
+            assertTrue("App did not automatically regain focus after rejection", eventually(15_000) { hasFocus(activity) })
             assertTrue("Rejected reconnect did not settle", eventually(20_000) { state() == "\"connected\"" })
             assertTrue("Rejected exchange modified credential", file.readBytes().contentEquals(saved))
             assertTrue("Unexpected replay", tls.requests.get() == 2)
             Log.i("YapExamOAuthFixture", "integrated rejected exchange preserved credential")
-            SystemClock.sleep(3000)
+            if (retainScreenshots) SystemClock.sleep(3000)
             instrument.runOnMainSync { activity.bridge.webView.reload() }
             assertTrue("Reopened WebView did not boot", eventually(35_000) { js(activity, "Boolean(window.harness && !window.fixtureStage)") == "true" })
             assertTrue("Reopened provider is not connected", eventually(20_000) { state() == "\"connected\"" })
