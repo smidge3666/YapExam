@@ -40,9 +40,17 @@ class MobileImage {
 
 export const nativeImage = {
   async createFromBuffer(bytes: Uint8Array): Promise<MobileImage> {
-    const bitmap = await createImageBitmap(new Blob([Uint8Array.from(bytes)]));
+    const canvas = document.createElement("canvas");
+    let bitmap: ImageBitmap;
     try {
-      const canvas = document.createElement("canvas");
+      bitmap = await createImageBitmap(new Blob([Uint8Array.from(bytes)]));
+    } catch {
+      // Electron represents undecodable input as an empty image. The shared
+      // crop routine checks isEmpty() and supplies its own controlled error.
+      canvas.width = canvas.height = 0;
+      return new MobileImage(canvas);
+    }
+    try {
       canvas.width = bitmap.width;
       canvas.height = bitmap.height;
       const ctx = canvas.getContext("2d");

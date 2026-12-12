@@ -81,7 +81,7 @@ function windowFixture() {
 
 const root = MOBILE_DATA_ROOT;
 const marker = root + "/workspace-version";
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { setMobileFsBackend(undefined); vi.unstubAllGlobals(); });
 
 describe("headless mobile boot", () => {
   it("registers the full allowlist, runs real local router operations, and disposes", async () => {
@@ -129,6 +129,25 @@ describe("headless mobile boot", () => {
     expect(window.harness).toBeUndefined();
     expect(await boot.harness["subject:list"](undefined)).toMatchObject({ ok: false, error: { code: "E_INVALID" } });
     expect(questionPdfUrl({ subjectId: "a", sessionId: "b" })).toBe("question://id-a/b?slot=question");
+    await expect(readFile(marker, "utf8")).rejects.toMatchObject({ code: "ENOSYS" });
+    await expect(readdir("/__yapexam_resources__")).rejects.toMatchObject({ code: "ENOSYS" });
+
+    const reopened = await bootstrapMobileApp({ native, fs, indexedDB, openPracticeDb, appVersion: "headless-test" });
+    try {
+      expect(window.harness).toBe(reopened.harness);
+      expect(await reopened.harness["subject:list"](undefined)).toMatchObject({ ok: true, value: [{ name: "Chemistry" }] });
+      expect(await readFile(marker, "utf8")).toBe("3\n");
+    } finally { await reopened.dispose(); }
+    await expect(readFile(marker, "utf8")).rejects.toMatchObject({ code: "ENOSYS" });
+  });
+
+  it("initializes the workspace on a backend without a pre-created mount", async () => {
+    const backend = new MemoryMobileFsBackend(false);
+    setMobileFsBackend(backend);
+    expect(() => backend.stat(root)).toThrow("ENOENT");
+    await ensureMobileWorkspaceVersion();
+    expect(backend.stat(root).kind).toBe("directory");
+    expect(await readFile(marker, "utf8")).toBe("3\n");
   });
 
   it("checks the marker byte-for-byte and never writes into an unversioned or unsupported workspace", async () => {
@@ -152,6 +171,7 @@ describe("headless mobile boot", () => {
     expect(fs.readdir(root)).toEqual(["existing.json"]);
     expect(openPracticeDb).not.toHaveBeenCalled();
     expect(window.harness).toBeUndefined();
+    await expect(readFile(marker, "utf8")).rejects.toMatchObject({ code: "ENOSYS" });
     setMobileFsBackend(new MemoryMobileFsBackend());
     await ensureMobileWorkspaceVersion();
     await writeFile(root + "/existing.json", "{}");

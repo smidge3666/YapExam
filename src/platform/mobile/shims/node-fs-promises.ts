@@ -1,4 +1,4 @@
-import { Buffer } from "buffer";
+import { Buffer } from "buffer/";
 import { mobileResources } from "../generated/mobile-resources.js";
 import {
   canonicalMobilePath, fsError, MOBILE_DATA_ROOT, MOBILE_RESOURCES_ROOT, resourcePath,
@@ -19,7 +19,7 @@ let tail: Promise<unknown> = Promise.resolve();
 let pending = 0;
 
 /** Single WebView owns the synthetic filesystem; serialize compound read/modify/write operations. */
-export function setMobileFsBackend(value: MobileFsBackend): void {
+export function setMobileFsBackend(value: MobileFsBackend | undefined): void {
   if (pending) throw fsError("EBUSY");
   backend = value;
 }
@@ -29,7 +29,7 @@ function driver(): MobileFsBackend {
 }
 function queue<T>(fn: () => T | Promise<T>): Promise<T> {
   pending++;
-  const next = tail.then(fn);
+  const next = tail.then(() => { driver(); return fn(); });
   tail = next.then(() => { pending--; }, () => { pending--; });
   return next;
 }
@@ -147,15 +147,20 @@ export function readFile(path: string, options?: EncodingOptions): Promise<strin
   });
 }
 
-type MkdirOptions = number | { recursive?: boolean; mode?: number };
+type MkdirOptions = number | { recursive?: boolean; mode?: number } | null;
 export function mkdir(path: string, options?: MkdirOptions): Promise<string | undefined> {
   return queue(async () => {
     const normalized = writable(path);
-    const recursive = typeof options === "object" && options.recursive;
+    const recursive = typeof options === "object" && options?.recursive;
     const mode = (typeof options === "number" ? options : options?.mode) ?? 0o755;
     if (!recursive) { await driver().mkdir(normalized, mode); return undefined; }
     let first: string | undefined;
     let current = MOBILE_DATA_ROOT;
+    const root = await maybeStat(current);
+    if (!root) {
+      await driver().mkdir(current, mode);
+      first = current;
+    } else if (!root.isDirectory()) throw fsError("ENOTDIR");
     for (const part of normalized.slice(MOBILE_DATA_ROOT.length).split("/").filter(Boolean)) {
       current += "/" + part;
       const info = await maybeStat(current);

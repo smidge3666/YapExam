@@ -69,8 +69,8 @@ type Entry = MobileFsMetadata & { bytes?: Uint8Array };
 export class MemoryMobileFsBackend implements MobileFsBackend {
   readonly #entries = new Map<string, Entry>();
   #lastTime = 0;
-  constructor() {
-    this.#entries.set(MOBILE_DATA_ROOT, this.#entry("directory", 0o700));
+  constructor(createRoot = true) {
+    if (createRoot) this.#entries.set(MOBILE_DATA_ROOT, this.#entry("directory", 0o700));
   }
   #path(path: string): string {
     const value = canonicalMobilePath(path);
@@ -104,7 +104,7 @@ export class MemoryMobileFsBackend implements MobileFsBackend {
   mkdir(path: string, mode: number): void {
     path = this.#path(path);
     if (this.#entries.has(path)) throw fsError("EEXIST");
-    this.#directory(dirname(path));
+    if (path !== MOBILE_DATA_ROOT) this.#directory(dirname(path));
     this.#entries.set(path, this.#entry("directory", mode));
   }
   readFile(path: string): Uint8Array {

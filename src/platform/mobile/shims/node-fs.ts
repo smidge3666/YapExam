@@ -1,4 +1,4 @@
-import { Buffer } from "buffer";
+import { Buffer } from "buffer/";
 import { fsError } from "../fs-backend.js";
 import { constants, open, renameSync } from "./node-fs-promises.js";
 export { constants, renameSync };
@@ -13,7 +13,7 @@ export async function* createReadStream(path: string): AsyncGenerator<Buffer> {
       const { bytesRead } = await file.read(chunk, 0, chunk.length, offset);
       if (!bytesRead) break;
       offset += bytesRead;
-      yield chunk.subarray(0, bytesRead);
+      yield chunk.slice(0, bytesRead);
     }
   } finally { await file.close(); }
 }

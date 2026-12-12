@@ -6,13 +6,14 @@ import type { TaskId } from "@earendil-works/pi-durable";
 import { loadDurable, registerDurableRuntimeFactory } from "../../app/main/durable.js";
 import { MemoryMobileFsBackend, MOBILE_DATA_ROOT } from "./fs-backend.js";
 import { mobileDurableDatabaseName, registerMobileDurableRuntime, withMobileDurableCleanup } from "./durable-mobile.js";
-import { mkdir, readFile, rm, setMobileFsBackend, writeFile } from "./shims/node-fs-promises.js";
+import { mkdir, open, readFile, rm, setMobileFsBackend, writeFile } from "./shims/node-fs-promises.js";
 
 const subjectId = "a".repeat(32);
 const sessionId = "b".repeat(32);
 const dir = MOBILE_DATA_ROOT + "/subjects/" + subjectId + "/sessions/" + sessionId;
 const path = dir + "/analysis-v5.sqlite";
 afterEach(() => {
+  setMobileFsBackend(undefined);
   registerDurableRuntimeFactory(null);
   vi.unstubAllGlobals();
 });
@@ -90,6 +91,23 @@ describe("mobile Durable runtime", () => {
     await expect(runtime.openStorage(path)).rejects.toThrow("Unsupported mobile session storage marker");
     expect(await readFile(path, "utf8")).toBe("not a mobile marker");
     expect(() => mobileDurableDatabaseName(MOBILE_DATA_ROOT + "/practice.sqlite")).toThrow("Invalid mobile session storage path");
+  });
+
+  it("preserves bounded backend reads through the cleanup wrapper", async () => {
+    const backend = new MemoryMobileFsBackend();
+    const file = MOBILE_DATA_ROOT + "/source.pdf";
+    backend.writeFile(file, Uint8Array.of(10, 20, 30, 40, 50), 0o600);
+    const readRange = vi.spyOn(backend, "readRange");
+    const readFile = vi.spyOn(backend, "readFile");
+    setMobileFsBackend(withMobileDurableCleanup(backend, new IDBFactory()));
+    const handle = await open(file, "r");
+    try {
+      const target = new Uint8Array(4);
+      expect(await handle.read(target, 1, 2, 2)).toMatchObject({ bytesRead: 2 });
+      expect([...target]).toEqual([0, 30, 40, 0]);
+      expect(readRange).toHaveBeenCalledExactlyOnceWith(file, 2, 2);
+      expect(readFile).not.toHaveBeenCalled();
+    } finally { await handle.close(); }
   });
 
   it("removes the matching closed databases on session and subject deletion", async () => {

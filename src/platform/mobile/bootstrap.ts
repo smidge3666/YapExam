@@ -55,6 +55,7 @@ export async function bootstrapMobileApp(options: MobileBootstrapOptions): Promi
   let shell: ReturnType<typeof createMobileShellHost> | undefined;
   let router: Awaited<ReturnType<typeof import("../../app/main/app-router.js").registerAppRouter>> | undefined;
   let harnessInstalled = false;
+  let fsInstalled = false;
   const previousHarness = Object.getOwnPropertyDescriptor(window, "harness");
   const cleanup = () => {
     shell?.depart();
@@ -64,12 +65,17 @@ export async function bootstrapMobileApp(options: MobileBootstrapOptions): Promi
     }
     setPdfUrlResolver(null);
     registerDurableRuntimeFactory(null);
-    restoreGlobals?.();
-    bootActive = false;
+    try {
+      if (fsInstalled) setMobileFsBackend(undefined);
+    } finally {
+      restoreGlobals?.();
+      bootActive = false;
+    }
   };
   try {
     restoreGlobals = installMobileGlobals(options.native);
     setMobileFsBackend(withMobileDurableCleanup(options.fs, options.indexedDB));
+    fsInstalled = true;
     registerMobileDurableRuntime(options.indexedDB);
     setPdfUrlResolver((slot, addr) => `/_yapexam_pdf/${addr.subjectId}/${addr.sessionId}?slot=${slot}`);
     await ensureMobileWorkspaceVersion();

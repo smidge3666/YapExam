@@ -1,4 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Buffer as BrowserBuffer } from "buffer/";
+import { mobileResources } from "./generated/mobile-resources.js";
 import { createHash } from "node:crypto";
 import { crc32, deflateSync } from "node:zlib";
 import * as fs from "./shims/node-fs-promises.js";
@@ -22,6 +24,7 @@ vi.mock("node:path", () => import("./shims/node-path.js"));
 
 const paths = appPaths(data);
 beforeEach(() => { fs.setMobileFsBackend(new MemoryMobileFsBackend()); });
+afterEach(() => { fs.setMobileFsBackend(undefined); vi.restoreAllMocks(); });
 
 describe("mobile filesystem parity", () => {
   it("matches POSIX path operations on absolute synthetic paths", async () => {
@@ -37,6 +40,59 @@ describe("mobile filesystem parity", () => {
     expect(path.relative(data + "/a/b", data + "/c")).toBe(node.posix.relative(data + "/a/b", data + "/c"));
     expect(path.join(data, "/a", "..", "b")).toBe(node.posix.join(data, "/a", "..", "b"));
     expect(path.resolve(data, "a", "../b")).toBe(node.posix.resolve(data, "a", "../b"));
+  });
+
+  it("creates a missing mount before children and rejects a non-directory mount", async () => {
+    const empty = new MemoryMobileFsBackend(false);
+    fs.setMobileFsBackend(empty);
+    expect(await fs.mkdir(data, { recursive: true, mode: 0o700 })).toBe(data);
+    expect(await fs.mkdir(data, { recursive: true })).toBeUndefined();
+    expect((await fs.stat(data)).mode & 0o777).toBe(0o700);
+    await fs.mkdir(data + "/null-options", null);
+    expect((await fs.stat(data + "/null-options")).isDirectory()).toBe(true);
+
+    fs.setMobileFsBackend(new MemoryMobileFsBackend(false));
+    expect(await fs.mkdir(data + "/a/b", { recursive: true })).toBe(data);
+    expect((await fs.stat(data + "/a/b")).isDirectory()).toBe(true);
+
+    const bad = new MemoryMobileFsBackend();
+    const stat = bad.stat.bind(bad);
+    vi.spyOn(bad, "stat").mockImplementation(p => p === data ? { ...stat(p), kind: "file" } : stat(p));
+    const mkdir = vi.spyOn(bad, "mkdir");
+    fs.setMobileFsBackend(bad);
+    await expect(fs.mkdir(data, { recursive: true })).rejects.toMatchObject({ code: "ENOTDIR" });
+    await expect(fs.mkdir(data + "/a", { recursive: true })).rejects.toMatchObject({ code: "ENOTDIR" });
+    expect(mkdir).not.toHaveBeenCalled();
+  });
+
+  it("cannot unregister the backend while a queued operation is pending", async () => {
+    const backend = new MemoryMobileFsBackend();
+    fs.setMobileFsBackend(backend);
+    const pending = fs.stat(data);
+    expect(() => fs.setMobileFsBackend(undefined)).toThrow("EBUSY");
+    expect(await pending).toMatchObject({ dev: 1 });
+    fs.setMobileFsBackend(undefined);
+    await expect(fs.stat(data)).rejects.toMatchObject({ code: "ENOSYS" });
+    await expect(fs.readdir(resources)).rejects.toMatchObject({ code: "ENOSYS" });
+  });
+
+  it("matches every packed resource on disk byte-for-byte with no extra entries", async () => {
+    const realFs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+    const keys: string[] = [];
+    for (const folder of ["agents", "schemas"]) {
+      const dir = new URL("../../../resources/" + folder + "/", import.meta.url);
+      for (const name of (await realFs.readdir(dir)).filter(name => name.endsWith(".md"))) {
+        const key = resources + "/" + folder + "/" + name;
+        keys.push(key);
+        const actual = await realFs.readFile(new URL(name, dir));
+        expect(mobileResources[key], key).toBeDefined();
+        expect(Buffer.from(mobileResources[key]!, "utf8"), key).toEqual(actual);
+        const packed = await fs.readFile(key);
+        expect(BrowserBuffer.isBuffer(packed), key).toBe(true);
+        expect(Buffer.from(packed), key).toEqual(actual);
+      }
+    }
+    expect(Object.keys(mobileResources).sort()).toEqual(keys.sort());
   });
 
   it("confines paths, exposes immutable resources, preserves distinct canonical inode identities", async () => {
@@ -93,7 +149,10 @@ describe("mobile filesystem parity", () => {
     const bytes = Buffer.alloc(150_000, 0x61);
     await fs.writeFile(data + "/large", bytes);
     const chunks: Uint8Array[] = [];
-    for await (const chunk of createReadStream(data + "/large")) chunks.push(chunk);
+    for await (const chunk of createReadStream(data + "/large")) {
+      expect(BrowserBuffer.isBuffer(chunk)).toBe(true);
+      chunks.push(chunk);
+    }
     expect(chunks.length).toBeGreaterThan(1);
     expect(Buffer.concat(chunks)).toEqual(bytes);
   });
