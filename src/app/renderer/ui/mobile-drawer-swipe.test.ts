@@ -50,15 +50,15 @@ afterEach(() => vi.unstubAllGlobals());
 describe("mobile sidebar drawer swipe", () => {
   it("opens at the left edge and closes from the drawer or backdrop", () => {
     const f = fixture();
-    const a = f.touch(28);
-    const result = f.swipe(a, f.touch(84, 110));
+    const a = f.touch(64);
+    const result = f.swipe(a, f.touch(120, 110));
     expect(result.start.defaultPrevented).toBe(false);
     expect(result.move.defaultPrevented).toBe(true);
     expect(result.end.defaultPrevented).toBe(true);
     expect(f.setOpen).toHaveBeenCalledExactlyOnceWith(true);
     f.swipe(f.touch(200, 100, f.sidebar), f.touch(120, 100, f.sidebar));
     expect(f.setOpen.mock.calls).toEqual([[true], [false]]);
-    f.swipe(a, f.touch(120));
+    f.swipe(a, f.touch(125));
     f.swipe(f.touch(360, 100, f.backdrop), f.touch(260, 100, f.backdrop));
     expect(f.setOpen.mock.calls).toEqual([[true], [false], [true], [false]]);
     f.dispose();
@@ -67,7 +67,7 @@ describe("mobile sidebar drawer swipe", () => {
   it("leaves taps, vertical scroll, diagonal movement, non-edge and wrong-direction swipes alone", () => {
     const f = fixture();
     for (const [a, b] of [
-      [f.touch(29), f.touch(150)],
+      [f.touch(65), f.touch(150)],
       [f.touch(10), f.touch(10)],
       [f.touch(10), f.touch(40, 210)],
       [f.touch(10), f.touch(85, 175)],
@@ -118,11 +118,11 @@ describe("mobile sidebar drawer swipe", () => {
 
   it("measures the opening edge from the shell inside a landscape safe-area inset", () => {
     const f = fixture(true, 44);
-    for (const x of [43, 73]) {
+    for (const x of [43, 109]) {
       expect(f.swipe(f.touch(x), f.touch(x + 60)).move.defaultPrevented).toBe(false);
     }
     expect(f.setOpen).not.toHaveBeenCalled();
-    for (const x of [44, 58, 72]) {
+    for (const x of [44, 84, 108]) {
       expect(f.swipe(f.touch(x), f.touch(x + 60)).move.defaultPrevented).toBe(true);
       f.swipe(f.touch(200, 100, f.sidebar), f.touch(140, 100, f.sidebar));
     }

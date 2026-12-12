@@ -1,4 +1,6 @@
-const EDGE = 28;
+// Android gesture navigation may reserve ~30 CSS px for system Back.
+// Keep an inner-edge band reachable without excluding native Back gestures.
+const EDGE = 64;
 const THRESHOLD = 56;
 // Claim horizontal intent before Android WebView's native scroll slop.
 const SLOP = 6;
