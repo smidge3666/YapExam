@@ -62,6 +62,7 @@ describe("native provider inventory and connection controls", () => {
     expect(connected).toContain("Disconnect");
     expect(connected).toContain("does not revoke access at the provider");
     expect(connected).toContain("Catalog models");
+    expect(connected).toContain('<div class="provider-model-list">');
     expect(connected).toContain("Native model");
     expect(control(factory, "reconnect-required", null, "oauth")).toContain("Reconnect required · OAuth");
     expect(control(factory, "reconnect-required", null, "oauth")).toContain("Reconnect</button>");

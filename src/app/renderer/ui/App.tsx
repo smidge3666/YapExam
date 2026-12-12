@@ -62,6 +62,7 @@ import type { PracticeCard, PracticeRegion, PracticeSnapshot, PracticeDeleteChoi
 import { Practice, PracticeContextPreview, PracticeUpdatePreview } from "./Practice.js";
 import { PRACTICE_STRINGS } from "../i18n.js";
 import { isMobile, isMobileAppActive, isMobileDrawer, registerMobileShell, registerMobilePaper } from "../mobile-lifecycle.js";
+import { bindMobileDrawerSwipe } from "./mobile-drawer-swipe.js";
 
 type View = "welcome" | "explorer" | "practice";
 type SettingsTab = "general" | "appearance" | "providers" | "models" | "schemas" | "agents" | "debug";
@@ -477,6 +478,25 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
       return true;
     },
   }));
+
+  // Keep the listener alive across drawer state changes so a swipe's synthetic
+  // click cannot land on the newly revealed sidebar or paper.
+  const drawerSwipe = useRef<{ getCollapsed: () => boolean | null; setOpen: (open: boolean) => void } | null>(null);
+  useLayoutEffect(() => {
+    drawerSwipe.current = {
+      getCollapsed: () => isMobileDrawer() && isMobileAppActive() && !settingsOpen && !nativeClosing &&
+        !checkingClose && !leaving && !departurePrompt && !navigation.current && !checkingDeparture.current ? sidebarCollapsed : null,
+      setOpen: open => {
+        if (!open) closeMobileDrawer();
+        else if (paperOpen) setShowPaperSidebar(true);
+        else setCollapsed(false);
+      },
+    };
+  });
+  useLayoutEffect(() => {
+    if (!isMobile()) return;
+    return bindMobileDrawerSwipe(() => drawerSwipe.current?.getCollapsed() ?? null, open => drawerSwipe.current?.setOpen(open));
+  }, []);
 
   return <AnswerPreferencesContext.Provider value={answerPreferences}><AnswerActionsContext.Provider value={setVoiceActions}>
     <div className={`app-frame ${sidebarCollapsed ? "rail-collapsed" : ""} ${paperOpen ? "paper-view" : ""}`} inert={nativeClosing}>
@@ -1309,7 +1329,7 @@ function Providers({ providers, models, onModels, onSaved, onDeleted }: { provid
   </div>;
 }
 
-function ProviderForm({ provider, models, onModels, onSaved, onDeleted, onClose }: { provider?: import("@shared/types.js").ApiCompatibleProviderSummary; models: readonly DiscoveredModel[]; onModels: (id: string, values: readonly DiscoveredModel[]) => void; onSaved: (message: string) => Promise<void>; onDeleted: () => Promise<void>; onClose: () => void }) {
+export function ProviderForm({ provider, models, onModels, onSaved, onDeleted, onClose }: { provider?: import("@shared/types.js").ApiCompatibleProviderSummary; models: readonly DiscoveredModel[]; onModels: (id: string, values: readonly DiscoveredModel[]) => void; onSaved: (message: string) => Promise<void>; onDeleted: () => Promise<void>; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => { if (dialog.current && !dialog.current.open) dialog.current.showModal(); }, []);
   const [label, setLabel] = useState(provider?.label ?? "");
@@ -1370,11 +1390,11 @@ function ProviderForm({ provider, models, onModels, onSaved, onDeleted, onClose 
       <label className="field">Manual model ID
         <div className="inline-row"><input value={manualModelInput} onChange={(event) => setManualModelInput(event.target.value)} placeholder="model-id" /><button type="button" className="secondary-button" disabled={!manualModelInput.trim()} onClick={addManualModel}>Add</button></div>
       </label>
-      {manualOnly.length > 0 && <div className="panel-section"><div className="section-head"><h3>Manual models</h3><span className="section-note">{manualOnly.length}</span></div>{manualOnly.map((id) => <div className="line-row" key={id}><div><strong>{id}</strong><small>unverified manual ID</small></div><button type="button" className="danger-link" onClick={() => removeManualModel(id)}>Remove</button></div>)}</div>}
+      {manualOnly.length > 0 && <div className="panel-section"><div className="section-head"><h3>Manual models</h3><span className="section-note">{manualOnly.length}</span></div><div className="provider-model-list">{manualOnly.map((id) => <div className="line-row" key={id}><div><strong>{id}</strong><small>unverified manual ID</small></div><button type="button" className="danger-link" onClick={() => removeManualModel(id)}>Remove</button></div>)}</div></div>}
       <div className="inline-row"><button type="button" className="secondary-button" disabled={busy || !baseUrl} onClick={() => void test()}>{busy ? "Testing…" : "Test & discover"}</button>{status && <span className="status-line">{status}</span>}</div>
-      {found.length > 0 && <div className="panel-section"><div className="section-head"><h3>Discovered models</h3><span className="section-note">{found.length}</span></div>{found.map((model) => <ModelThinkingRow key={model.id} model={model} value={policy(model.id)} onChange={(next) => setPolicy(model.id, next)} />)}</div>}
-      <div className="inline-row end"><button type="button" className="secondary-button" disabled={busy} onClick={onClose}>Cancel</button><button type="button" className="primary-button" disabled={busy || !label.trim() || !baseUrl.trim()} onClick={() => void save()}>{busy ? "Saving…" : "Save provider"}</button>{provider && <button type="button" className="danger-link" disabled={busy} onClick={() => void del()}>Delete provider</button>}</div>
+      {found.length > 0 && <div className="panel-section"><div className="section-head"><h3>Discovered models</h3><span className="section-note">{found.length}</span></div><div className="provider-model-list">{found.map((model) => <ModelThinkingRow key={model.id} model={model} value={policy(model.id)} onChange={(next) => setPolicy(model.id, next)} />)}</div></div>}
     </div>
+    <div className="modal-actions"><button type="button" className="secondary-button" disabled={busy} onClick={onClose}>Cancel</button><button type="button" className="primary-button" disabled={busy || !label.trim() || !baseUrl.trim()} onClick={() => void save()}>{busy ? "Saving…" : "Save provider"}</button>{provider && <button type="button" className="danger-link" disabled={busy} onClick={() => void del()}>Delete provider</button>}</div>
   </dialog>;
 }
 

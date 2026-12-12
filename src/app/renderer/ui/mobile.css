@@ -11,6 +11,9 @@
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
 }
 :root[data-mobile="true"] .window-chrome { padding-inline: 8px; }
+/* #root already accounts for the bottom safe area; only one content gutter. */
+:root[data-mobile="true"] .main-content:not(:has(.question-paper-page)) { padding-bottom: 12px; }
+:root[data-mobile="true"] .page { padding-bottom: 0; }
 :root[data-mobile="true"] .window-control.sidebar-toggle { width: 44px; height: 44px; }
 :root[data-mobile="true"] .mobile-drawer-backdrop,
 :root[data-mobile="true"] .mobile-panel-handle-row,
@@ -22,7 +25,110 @@
 :root[data-mobile="true"] .modal-backdrop { bottom: var(--mobile-keyboard-inset); }
 :root[data-mobile="true"] .modal { max-height: calc(100dvh - var(--mobile-keyboard-inset) - 32px); }
 :root[data-mobile="true"] .settings-window { max-height: calc(100dvh - var(--mobile-keyboard-inset) - 32px); }
+:root[data-mobile="true"] .settings-window > .page-bar > button {
+  min-width: 44px;
+  min-height: 44px;
+  flex-shrink: 0;
+}
+:root[data-mobile="true"] .deepgram-settings {
+  gap: 14px;
+  touch-action: pan-y;
+}
+:root[data-mobile="true"] .deepgram-settings button {
+  width: 100%;
+  min-height: 44px;
+}
+:root[data-mobile="true"] .deepgram-profile-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+:root[data-mobile="true"] .deepgram-profile-options > legend {
+  padding: 0 0 8px;
+}
+:root[data-mobile="true"] .deepgram-profile-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  box-sizing: border-box;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+:root[data-mobile="true"] .deepgram-profile-option input[type="radio"] {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+:root[data-mobile="true"] .deepgram-profile-option:has(input:checked) { border-color: var(--accent); }
+:root[data-mobile="true"] .deepgram-profile-option:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+:root[data-mobile="true"] .deepgram-profile-option:has(input:disabled) { opacity: .6; }
 :root[data-mobile="true"] .toasts { top: calc(env(safe-area-inset-top) + var(--chrome-height) + 8px); }
+
+/* Keep the provider header and actions outside the scrolling body. Long
+ * catalogues scroll independently, leaving connection fields reachable. */
+:root[data-mobile="true"] dialog.modal.provider-modal {
+  overflow: hidden;
+  gap: 0;
+  bottom: var(--mobile-keyboard-inset);
+  max-height: calc(100dvh - var(--mobile-keyboard-inset) - 32px);
+}
+:root[data-mobile="true"] .provider-modal > .modal-header {
+  flex: none;
+  padding: 12px;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+}
+:root[data-mobile="true"] .provider-modal > .modal-header h2 {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+:root[data-mobile="true"] .provider-modal > .panel-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 12px;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+:root[data-mobile="true"] .provider-modal > .panel-body > * { flex-shrink: 0; }
+:root[data-mobile="true"] .provider-modal .field { padding: 0; }
+:root[data-mobile="true"] .provider-modal .inline-row { flex-wrap: wrap; }
+:root[data-mobile="true"] .provider-form > .modal-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+}
+:root[data-mobile="true"] .provider-modal .provider-model-list {
+  max-height: min(32dvh, 260px);
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+:root[data-mobile="true"] .provider-model-list > .line-row { flex-shrink: 0; }
+:root[data-mobile="true"] .provider-model-list > .model-row { flex-shrink: 0; }
+:root[data-mobile="true"] .provider-model-list > .line-row > div { min-width: 0; overflow-wrap: anywhere; }
+:root[data-mobile="true"] .provider-model-list .model-row summary { flex-wrap: wrap; }
+:root[data-mobile="true"] .provider-model-list .model-row summary strong,
+:root[data-mobile="true"] .provider-model-list .model-row summary small { min-width: 0; overflow-wrap: anywhere; }
+:root[data-mobile="true"] .provider-model-list .model-row summary select { max-width: 100%; }
 
 @media (max-width: 959px) {
   :root[data-mobile="true"] .app-frame .app-shell {
@@ -60,7 +166,7 @@
     background: #0008;
   }
   :root[data-mobile="true"] .rail-collapsed .mobile-drawer-backdrop { display: none; }
-  :root[data-mobile="true"] .main-content { padding: 16px 12px 24px; }
+  :root[data-mobile="true"] .main-content { padding: 16px 12px 12px; }
   :root[data-mobile="true"] .main-content:has(.question-paper-page) { padding: 0; }
   :root[data-mobile="true"] .page { width: 100%; max-width: 100%; gap: 16px; }
   :root[data-mobile="true"] .page-hero { padding-bottom: 16px; }
@@ -246,6 +352,9 @@
     border-radius: 14px 14px 0 0;
   }
   :root[data-mobile="true"] dialog.modal { margin: auto 0 0; bottom: var(--mobile-keyboard-inset); }
+  :root[data-mobile="true"] dialog.modal.provider-modal {
+    max-height: calc(100dvh - env(safe-area-inset-top) - var(--mobile-keyboard-inset));
+  }
   :root[data-mobile="true"] .modal-actions {
     position: sticky;
     bottom: 0;

@@ -185,7 +185,7 @@ export function NativeConnectionControls({ factory, status, busy, error, provide
     {error && <p className="banner" role="alert">{error}</p>}
     {hasConnection && <div className="panel-section">
       <div className="section-head"><h3>{s.models}</h3><span className="section-note">{provider?.models.length ?? 0}</span></div>
-      {provider?.models.length ? provider.models.map(model => <div className="line-row" key={model.id}><div><strong>{model.displayName ?? model.id}</strong><small>{model.id}</small></div></div>) : <p className="panel-note">{s.empty}</p>}
+      {provider?.models.length ? <div className="provider-model-list">{provider.models.map(model => <div className="line-row" key={model.id}><div><strong>{model.displayName ?? model.id}</strong><small>{model.id}</small></div></div>)}</div> : <p className="panel-note">{s.empty}</p>}
     </div>}
   </section>;
 }
