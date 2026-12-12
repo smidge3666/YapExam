@@ -82,6 +82,10 @@ function normalizeSubject(subject: StoredSubject): StoredSubject {
 }
 
 export class SubjectStore {
+  // Settings, rename and session-count patches all replace the same JSON file.
+  // Serialize read/modify/write so metadata updates cannot resurrect an old schema.
+  private updates: Promise<unknown> = Promise.resolve();
+
   constructor(private readonly paths: AppPaths) {}
 
   async list(): Promise<Subject[]> {
@@ -118,16 +122,20 @@ export class SubjectStore {
   }
 
   async update(id: string, patch: Partial<Pick<Subject, "name" | "settings" | "sessionCount">>): Promise<Subject> {
-    const old = await this.get(id);
-    if (!old) throw Object.assign(new Error("Subject not found"), { code: "E_NOT_FOUND" });
-    const subject: StoredSubject = {
-      version: 1,
-      ...old,
-      ...patch,
-      settings: patch.settings ? normalizeSettings(patch.settings) : old.settings,
-    };
-    await writeJsonAtomic(subjectFile(this.paths, id), subject);
-    return subject;
+    const next = this.updates.then(async () => {
+      const old = await this.get(id);
+      if (!old) throw Object.assign(new Error("Subject not found"), { code: "E_NOT_FOUND" });
+      const subject: StoredSubject = {
+        version: 1,
+        ...old,
+        ...patch,
+        settings: patch.settings ? normalizeSettings(patch.settings) : old.settings,
+      };
+      await writeJsonAtomic(subjectFile(this.paths, id), subject);
+      return subject;
+    });
+    this.updates = next.catch(() => undefined);
+    return next;
   }
 
   async remove(id: string): Promise<void> {

@@ -36,6 +36,7 @@ Use disposable profiles, mocked provider responses and an isolated loopback-only
 | --- | --- |
 | Viewer and raster recovery | pdf-viewer-offline.mjs, rasterizer-offline.mjs (confirmed deletion teardown; `--close-only` uses synthetic PDFs) |
 | UI and composer | ui-bugs-offline.mjs, smoke.mjs |
+| Schema and agent management | smoke.mjs --schema-editor, smoke.mjs --agents-editor; schema-service, schema-draft, app-router and mobile bootstrap/filesystem tests |
 | Analysis retry | retry-first-offline.mjs |
 | Background paper analysis | background-analysis-offline.mjs (synthetic loopback; concurrent grading, re-entry, sidebar settlement and subject deletion) |
 | Manual scheme repair | manual-scheme-repair.mjs (also --departure) |
@@ -50,6 +51,12 @@ Use disposable profiles, mocked provider responses and an isolated loopback-only
 | PDF regression | test-phase2.mjs |
 
 Historical script names are retained because they are executable entry points, not an active roadmap. See [scripts](../scripts). Focused Vitest suites live next to their source. Use src/app/main/test-support/temp-dirs.ts tracked helpers (trackTempDir, trackTempDirForSuite or trackTempDirSync) rather than bare mkdtemp for test fixtures; clean up disposable profiles after runs. The desktop harness is [test-electron.mjs](../scripts/test-electron.mjs).
+
+## Schema management (PR #70 review follow-up)
+
+Offline host verification: `npm test -- --maxWorkers=2` passed 1,676 tests with four skipped (145 test files passed, one skipped). Focused schema-service, schema-draft, app-router, mobile bootstrap and mobile filesystem tests passed 42/42. The new regressions simulate case-insensitive lookup of a user override under alternate casing (including bundled fallback), exercise genuinely separate case-sensitive entries and bundled-only assignments on Linux, and preserve the original stale-assignment and mutation-serialization checks. The existing canonical language policy accepts custom tags without changing unrelated header/body bytes and rejects invalid tags.
+
+Built headless Electron schema smoke passed 30/30, including structured custom-tag entry for existing and new schemas, invalid-tag rejection, cancellation, canonical save, reopening and subject language resolution after restart. The agent smoke passed 6/6, including its unchanged notebook/source toggle and restoring the bundled prompt; the old agent-count wait was corrected to match the three existing editable roles. Typecheck, desktop build, mobile build, mobile bundle purity (110 text assets, 543 literal imports, zero forbidden references), and diff check passed. Native Windows/macOS case-insensitive filesystem and Android UI behavior were not exercised; case-insensitive coverage is simulated. No live provider calls were made. The additional Practice smoke startup limitation reported on the original PR remains unverified by this follow-up.
 
 ## Mathematics answer-space feature verification
 

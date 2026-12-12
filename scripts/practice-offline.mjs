@@ -152,7 +152,7 @@ await withTestElectron("yapexam-practice-offline-", async (profile,launch,stop) 
     check("schema edit requires explicit card update and new analysis",stalePreview.kind==="update" &&
       stalePreview.preview.schemaDigest===null && stalePreview.preview.schemaLanguage===null && !!stalePreview.preview.gradingBlock &&
       (await detail(id)).schemaDigest===card.schemaDigest && (await detail(id)).revision===card.revision);
-    await call("schema:delete",{id:card.settings.schemaId});
+    await call("schema:write",{id:card.settings.schemaId,text:schema});
     check("restoring exact schema leaves original card unchanged",(await call("practice:save",address)).kind==="unchanged");
     await setMarkingDebug(true);
     await practiceNav();

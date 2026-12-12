@@ -10,7 +10,7 @@ import type { SubjectStore } from "./subject-store.js";
 import type { SessionStore } from "./session-store.js";
 import type { SettingsStore } from "./settings-store.js";
 import { deleteSchema, listSchemas, readSchema, writeSchema } from "./schema-service.js";
-import { SCHEMA_ID, loadSchema } from "./analysis/schema-parser.js";
+import { SCHEMA_ID, loadSchema, readSchemaSource } from "./analysis/schema-parser.js";
 import { listAgentPrompts, readAgentPrompt, writeAgentPrompt, restoreAgentPrompt } from "./analysis/role-prompt.js";
 import { createGrader, GradeFault, visualGradeRequired } from "./grading/grader.js";
 import { assertId } from "./paths.js";
@@ -481,13 +481,36 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
     }
     return value;
   };
+  // Serialize schema deletion with assignment, including requests from stale views.
+  let schemaMutation: Promise<unknown> = Promise.resolve();
+  const mutateSchema = <T>(work: () => Promise<T>): Promise<T> => {
+    const next = schemaMutation.then(work);
+    schemaMutation = next.catch(() => undefined);
+    return next;
+  };
+  const validateSchemaAssignment = async (id: string | null) => {
+    if (id !== null) {
+      try { await readSchemaSource(paths, resourcesDir, id); }
+      catch { throw appError(E.INVALID, "That schema is no longer available. Select another schema."); }
+    }
+  };
   handle("subject:create", async ({ name, settings }) => {
     if (!name.trim()) throw appError(E.INVALID, "Subject name is required");
-    return subjects.create(name, validateSubjectSettings(settings));
+    return mutateSchema(async () => {
+      const validated = validateSubjectSettings(settings);
+      await validateSchemaAssignment(validated.schemaId);
+      return subjects.create(name, validated);
+    });
   });
 
   handle("subject:updateSettings", async ({ subjectId, settings }) => {
-    return subjects.update(assertId(subjectId, "subjectId"), { settings: validateSubjectSettings(settings) });
+    return mutateSchema(async () => {
+      const id = assertId(subjectId, "subjectId");
+      const validated = validateSubjectSettings(settings);
+      const previous = await subjects.get(id);
+      if (validated.schemaId !== previous?.settings.schemaId) await validateSchemaAssignment(validated.schemaId);
+      return subjects.update(id, { settings: validated });
+    });
   });
 
   handle("subject:rename", async ({ subjectId, name }) => {
@@ -796,8 +819,8 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
 
   handle("schema:list", async () => listSchemas(paths, resourcesDir));
   handle("schema:read", async ({ id }) => readSchema(paths, resourcesDir, id));
-  handle("schema:write", async ({ id, text }) => writeSchema(paths, resourcesDir, id, text));
-  handle("schema:delete", async ({ id }) => deleteSchema(paths, resourcesDir, id));
+  handle("schema:write", async ({ id, text }) => mutateSchema(() => writeSchema(paths, resourcesDir, id, text)));
+  handle("schema:delete", async ({ id }) => mutateSchema(() => deleteSchema(paths, resourcesDir, id)));
   handle("agent:list", async () => listAgentPrompts(paths, resourcesDir));
   handle("agent:read", async ({ id }) => readAgentPrompt(paths, resourcesDir, id));
   handle("agent:write", async ({ id, text }) => writeAgentPrompt(paths, id, text));

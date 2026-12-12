@@ -139,7 +139,7 @@ try {
       const state=await call("practice:detail",{id:card.id});
       const newAttempt=()=>({...attempt,attemptId:randomUUID()});
       const change=async text=>call("schema:write",{id:schemaId,text});
-      const restore=()=>call("schema:delete",{id:schemaId});
+      const restore=()=>change(rawSchema);
       const originalSettings=(await call("subject:list")).find(subject=>subject.id===subjectId).settings;
       await call("subject:updateSettings",{subjectId,settings:{...originalSettings,schemaId:"spm-science-ms"}});
       await rejects("practice:grade",newAttempt(),"E_GRADE_SCHEMA");

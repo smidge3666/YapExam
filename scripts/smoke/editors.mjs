@@ -9,6 +9,9 @@ async function runSchemaEditor(userData, launch, stop, check) {
   const copyPath = join(userData, "schemas", id + ".md");
   const original = await readFile(bundledPath, "utf8");
   const language = '[data-testid="schema-answer-language"]';
+  const customLanguage = '[data-testid="schema-custom-language"]';
+  const applyLanguage = '[data-testid="schema-custom-language-apply"]';
+  const cancelLanguage = '[data-testid="schema-custom-language-cancel"]';
   const editor = ".schema-notebook .cm-content";
   const source = ".schema-file-editor textarea";
   const primary = ".schema-actions .primary-button";
@@ -59,8 +62,8 @@ async function runSchemaEditor(userData, launch, stop, check) {
     const subject = await evaluate(`window.harness["subject:create"]({name:"Schema editor subject",settings:{schemaId:${JSON.stringify(id)},customModels:[],roleOverrides:{}}})`);
     check("subject points to bundled schema with no medium override", subject.ok && !("medium" in subject.value.settings));
     await settings();
-    const expectedIds = ["a-level-science", "generic-keyword-en", "generic-keyword-ms", "spm-science-en", "spm-science-ms", "spm-sejarah", "stpm-science-en", "stpm-science-ms"];
-    check("fresh profile lists exactly the eight new bundled schemas", await evaluate(`JSON.stringify([...document.querySelectorAll("[data-schema-id]")].map(e=>e.dataset.schemaId).sort())===${JSON.stringify(JSON.stringify(expectedIds))}`));
+    const expectedIds = ["a-level-science", "generic-keyword-en", "generic-keyword-ms", "spm-maths-en", "spm-maths-ms", "spm-science-en", "spm-science-ms", "spm-sejarah", "stpm-science-en", "stpm-science-ms"];
+    check("fresh profile lists all ten bundled schemas", await evaluate(`JSON.stringify([...document.querySelectorAll("[data-schema-id]")].map(e=>e.dataset.schemaId).sort())===${JSON.stringify(JSON.stringify(expectedIds))}`));
     await select(selector);
     check("schema opens by filename with one language setting and read-only formatted body", await evaluate(`(() => {
       const notebook=document.querySelector(${JSON.stringify(editor)});
@@ -68,7 +71,7 @@ async function runSchemaEditor(userData, launch, stop, check) {
         document.querySelector(".schema-detail-title h2").textContent===${JSON.stringify(id+".md")} &&
         document.querySelectorAll(".schema-settings select").length===1 &&
         document.querySelector(${JSON.stringify(language)}).value==="en" &&
-        document.querySelector(".schema-settings").textContent.includes("Normalize uses the same language") &&
+        !document.querySelector(".schema-source-toggle") &&
         notebook.querySelector(".notebook-heading")?.textContent.includes("SPM Science (Paper 2)") &&
         notebook.getAttribute("contenteditable")==="false" && !document.querySelector(${JSON.stringify(source)}) &&
         !notebook.textContent.includes("language: en");
@@ -88,19 +91,16 @@ async function runSchemaEditor(userData, launch, stop, check) {
     check("Cancel restores the language without writing an override", await value(language)==="en" && await readFile(copyPath,"utf8").then(()=>false,e=>e.code==="ENOENT"));
     await choose(language,"ms");
     await dirty();
-    await click(".schema-source-toggle");
-    await poll(`Boolean(document.querySelector(${JSON.stringify(source)}))`, "source mode");
     const expectedLanguage = original.replace("language: en",'language: "ms"');
-    check("language change preserves every other source byte", await value(source)===expectedLanguage);
-    await click(".schema-source-toggle");
-    await poll(`Boolean(document.querySelector(${JSON.stringify(editor)}))`, "formatted mode");
-    check("mode switch retains unsaved language", await value(language)==="ms");
+    check("Edit Source is absent and bundled deletion is protected", await evaluate('!document.querySelector(".schema-source-toggle") && document.querySelector(".schema-actions .danger-link").disabled'));
     await click(".schema-pencil");
+    check("Edit Schema enters editable notebook mode", await evaluate('document.querySelector(".schema-pencil").getAttribute("aria-label")==="Finish Editing" && document.querySelector(".schema-notebook .cm-content").getAttribute("contenteditable")==="true"'));
     await end();
     const suffix="\n\n## Underlining test\n\n- Underlined definitions need keywords and examples.";
     await paste(suffix);
     await poll(`document.querySelector(${JSON.stringify(editor)}).textContent.includes("Underlined definitions need keywords and examples.")`, "notebook paste");
     await click(".schema-pencil");
+    check("Finish Editing restores read-only notebook mode", await evaluate('document.querySelector(".schema-pencil").getAttribute("aria-label")==="Edit Schema" && document.querySelector(".schema-notebook .cm-content").getAttribute("contenteditable")==="false"'));
     check("heading and bullet display formatted after editing", await evaluate(`(() => {
       const notebook=document.querySelector(${JSON.stringify(editor)});
       return [...notebook.querySelectorAll(".notebook-heading")].some(n=>n.textContent.includes("Underlining test")) &&
@@ -123,17 +123,6 @@ async function runSchemaEditor(userData, launch, stop, check) {
     await click(cancel);
     await clean();
     check("Cancel restores saved language and disk bytes", await value(language)==="ms" && await readFile(copyPath,"utf8")===saved);
-    await click(".schema-source-toggle");
-    await poll(`Boolean(document.querySelector(${JSON.stringify(source)}))`, "source editor");
-    const bad=saved.replace('language: "ms"',"language: [ms]");
-    await input(source,bad);
-    await dirty();
-    await click(primary);
-    await poll('Boolean(document.querySelector(".schema-status")?.textContent.includes("single valid BCP-47"))', "invalid save status");
-    check("invalid source cannot replace valid override and retains draft", await value(source)===bad && await readFile(copyPath,"utf8")===saved);
-    await click(cancel);
-    await clean();
-    await poll(`Boolean(document.querySelector(${JSON.stringify(editor)}))`, "restore formatted mode");
     await click(".schema-pencil");
     await end();
     const pasted="\n\n## Clipboard check\n\n- A pasted line.\n- A second line.";
@@ -146,6 +135,30 @@ async function runSchemaEditor(userData, launch, stop, check) {
     await dirty();
     await save();
     check("multiline paste changes only body bytes", await readFile(copyPath,"utf8")===saved+pasted);
+    await choose(language,"");
+    await poll(`Boolean(document.querySelector(${JSON.stringify(customLanguage)}))`, "custom language control");
+    await input(customLanguage,"en_US");
+    await click(applyLanguage);
+    await poll(`document.querySelector(${JSON.stringify(customLanguage)})?.getAttribute("aria-invalid")==="true"`, "invalid custom tag feedback");
+    await clean();
+    check("invalid custom tag leaves existing schema unchanged", await readFile(copyPath,"utf8")===saved+pasted &&
+      await evaluate('Boolean(document.querySelector(".schema-settings [role=alert]"))'));
+    await click(cancelLanguage);
+    check("Cancel custom language restores selected language", await value(language)==="ms" &&
+      await evaluate(`!document.querySelector(${JSON.stringify(customLanguage)})`));
+    await choose(language,"");
+    await input(customLanguage,"zh-hant-tw");
+    await click(applyLanguage);
+    await dirty();
+    check("existing schema accepts canonical custom language without a source toggle", await value(language)==="zh-Hant-TW" &&
+      await evaluate('!document.querySelector(".schema-source-toggle") && !document.querySelector(".schema-file-editor textarea")'));
+    await save();
+    const customSaved=(saved+pasted).replace('language: "ms"','language: "zh-Hant-TW"');
+    check("custom language save changes only the header value", await readFile(copyPath,"utf8")===customSaved);
+    await select(other);
+    await select(selector);
+    check("custom language remains selectable after reopening the schema", await value(language)==="zh-Hant-TW");
+
     const newId="smoke-language-only", newSelector='[data-schema-id="'+newId+'"]', newPath=join(userData,"schemas",newId+".md");
     await click('button[aria-label="New schema"]');
     await poll('Boolean(document.querySelector(".schema-file.creating"))', "new schema");
@@ -153,17 +166,24 @@ async function runSchemaEditor(userData, launch, stop, check) {
     check("new schema defaults to English and has a single language control", await value(creating+" "+language)==="en" &&
       /^---\nlanguage: en\n---\n/.test(await value(creating+" textarea")));
     await input(creating+" .schema-id-input",newId);
-    await choose(creating+" "+language,"ms");
-    await input(creating+" textarea","---\nlanguage: ms\n---\n");
+    await input(creating+" textarea","---\nlanguage: en\n---\n");
+    await choose(creating+" "+language,"");
+    await input(creating+" "+customLanguage,"pt-br");
+    await click(creating+" "+applyLanguage);
     await click(creating+" .primary-button");
     await poll(`Boolean(document.querySelector(${JSON.stringify(newSelector)}))`, "created schema");
     await select(newSelector);
-    check("language-only schema opens and persists without prose", await value(language)==="ms" && await readFile(newPath,"utf8")==="---\nlanguage: ms\n---\n");
-    await click(".schema-source-toggle");
-    await input(source,"---\nlanguage: zh-hant-tw\n---\n");
-    await dirty();
-    await save();
-    check("valid custom BCP-47 tag reopens in selector", await value(language)==="zh-Hant-TW");
+    check("language-only schema with custom BCP-47 tag opens and persists", await value(language)==="pt-BR" && await readFile(newPath,"utf8")==='---\nlanguage: "pt-BR"\n---\n');
+    const deleteButton = ".schema-actions .danger-link", confirmation = ".schema-discard-dialog";
+    await click(deleteButton);
+    await poll('Boolean(document.querySelector(".schema-discard-dialog"))', "delete confirmation");
+    check("confirmation names target and defaults to cancel", await evaluate('document.querySelector(".schema-discard-dialog").textContent.includes("smoke-language-only.md") && document.activeElement===document.querySelector(".schema-discard-dialog .secondary-button")'));
+    await click(confirmation+" .secondary-button");
+    check("cancel leaves unused schema intact", await value(language)==="pt-BR" && await readFile(newPath,"utf8").then(()=>true,()=>false));
+    await click(deleteButton);
+    await click(confirmation+" .primary-button");
+    await poll(`!document.querySelector(${JSON.stringify(newSelector)})`, "unused schema deleted");
+    check("unused schema is removed from disk", await readFile(newPath,"utf8").then(()=>false,e=>e.code==="ENOENT"));
     // Reopen app to verify saved schema assignment and display language.
     page.close(); page=null;
     await stop(electron);
@@ -172,14 +192,23 @@ async function runSchemaEditor(userData, launch, stop, check) {
     await evaluate('[...document.querySelectorAll(".folder-name")].find(el=>el.textContent.includes("Schema editor subject")).click()');
     await poll('Boolean(document.querySelector(".subject-settings-toggle"))',"subject settings");
     await click(".subject-settings-toggle");
-    await poll('document.querySelector("[data-testid=subject-answer-language]")?.textContent.includes("Malay")',"resolved language");
+    await poll('document.querySelector("[data-testid=subject-answer-language]")?.textContent.includes(new Intl.DisplayNames(["en"], {type:"language"}).of("zh-Hant-TW"))',"resolved custom language after restart");
     check("subject language is read-only and resolved from saved override", await evaluate('document.querySelectorAll(".subject-settings select").length===1 && document.querySelector(".subject-settings select").value==='+JSON.stringify(id)));
     await settings();
     await select(selector);
-    await click(".schema-actions .danger-link");
+    check("deleted schema remains absent after restart", await evaluate(`!document.querySelector(${JSON.stringify(newSelector)})`));
+    await click(deleteButton);
+    await click(confirmation+" .primary-button");
+    await poll('document.querySelector(".schema-status")?.textContent.includes("assigned")', "assigned schema blocked");
+    check("assigned override and subject remain intact after restart", await value(language)==="zh-Hant-TW" &&
+      await readFile(copyPath,"utf8")===customSaved &&
+      (await evaluate('window.harness["subject:list"]().then(r=>r.value.find(s=>s.name==="Schema editor subject").settings.schemaId)'))===id);
+    await evaluate(`window.harness["subject:updateSettings"]({subjectId:${JSON.stringify(subject.value.id)},settings:{schemaId:"spm-sejarah",customModels:[],roleOverrides:{}}})`).then(result=>{if(!result.ok)throw Error(result.error.message)});
+    await click(deleteButton);
+    await click(confirmation+" .primary-button");
     await poll(`document.querySelector(${JSON.stringify(selector)})?.getAttribute("aria-pressed")==="false"`,"restore bundled schema");
     await select(selector);
-    check("deleting override restores original language and bytes", await value(language)==="en" &&
+    check("deleting unused override restores original language and bytes", await value(language)==="en" &&
       await readFile(copyPath,"utf8").then(()=>false,e=>e.code==="ENOENT") &&
       await evaluate(`window.harness["schema:read"]({id:${JSON.stringify(id)}}).then(r=>r.value)`)===original);
   } finally { page?.close(); }
@@ -198,7 +227,7 @@ async function runAgentEditor(userData, launch, stop, check) {
     await poll('Boolean(document.querySelector(".sidebar-footer .nav-item"))', "startup");
     await click(".sidebar-footer .nav-item");
     await tab("Agents");
-    await poll('document.querySelectorAll("[data-agent-id]").length===4', "agent list");
+    await poll('document.querySelectorAll("[data-agent-id]").length===3', "agent list");
     await click(selector);
     await poll('Boolean(document.querySelector(".schema-notebook .cm-content"))', "grader notebook");
   };
