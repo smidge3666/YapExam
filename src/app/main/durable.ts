@@ -15,10 +15,19 @@ export function loadDefinitionHelpers(): Promise<DefinitionHelpers> {
 export interface DurableRuntime extends DefinitionHelpers {
   readonly version: string;
   readonly Harness: Core["Harness"];
+  readonly openStorage: (storagePath: string) => Promise<unknown>;
   readonly openNodeSqliteStorage: typeof import("@earendil-works/pi-durable/storage/sqlite/node").openNodeSqliteStorage;
 }
 
+type RuntimeFactory = () => Promise<Omit<DurableRuntime, "openNodeSqliteStorage"> & Partial<Pick<DurableRuntime, "openNodeSqliteStorage">>>;
+
 let cached: Promise<DurableRuntime> | undefined;
+let runtimeFactory: RuntimeFactory = openDefaultRuntime;
+
+export function registerDurableRuntimeFactory(factory: RuntimeFactory | null): void {
+  runtimeFactory = factory ?? openDefaultRuntime;
+  cached = undefined;
+}
 
 /**
  * The single Pi Durable import boundary (spec §22.6).
@@ -28,28 +37,44 @@ let cached: Promise<DurableRuntime> | undefined;
  * single compatibility seam.
  */
 export function loadDurable(): Promise<DurableRuntime> {
-  cached ??= (async () => {
-    const durable = await (core ??= import("@earendil-works/pi-durable"));
-    const sqlite = await import("@earendil-works/pi-durable/storage/sqlite/node");
-    const packageJsonPath = join(process.cwd(), "node_modules", "@earendil-works", "pi-durable", "package.json");
-    let version = "unknown";
-    try {
-      const packageJson = JSON.parse(await readFile(packageJsonPath, "utf8")) as { version?: string };
-      version = packageJson.version ?? version;
-    } catch {
-      // The package's runtime exports are more important than the display value.
-    }
-    return {
-      version,
-      Harness: durable.Harness,
-      defineDoc: durable.defineDoc,
-      defineDocFamily: durable.defineDocFamily,
-      defineTask: durable.defineTask,
-      createRegistry: durable.createRegistry,
-      openNodeSqliteStorage: sqlite.openNodeSqliteStorage,
-    };
-  })();
+  if (!cached) {
+    // Capture the current factory; a rejected older load must not evict a new one.
+    const factory = runtimeFactory;
+    const loading = Promise.resolve().then(factory).then(runtime => ({
+      ...runtime,
+      openNodeSqliteStorage: runtime.openNodeSqliteStorage ?? (async () => {
+        throw new Error("Node SQLite storage is unavailable in the registered Durable runtime.");
+      }),
+    })).catch(error => {
+      if (cached === loading) cached = undefined;
+      throw error;
+    });
+    cached = loading;
+  }
   return cached;
+}
+
+async function openDefaultRuntime(): Promise<DurableRuntime> {
+  const durable = await (core ??= import("@earendil-works/pi-durable"));
+  const sqlite = await import("@earendil-works/pi-durable/storage/sqlite/node");
+  const packageJsonPath = join(process.cwd(), "node_modules", "@earendil-works", "pi-durable", "package.json");
+  let version = "unknown";
+  try {
+    const packageJson = JSON.parse(await readFile(packageJsonPath, "utf8")) as { version?: string };
+    version = packageJson.version ?? version;
+  } catch {
+    // The package's runtime exports are more important than the display value.
+  }
+  return {
+    version,
+    Harness: durable.Harness,
+    defineDoc: durable.defineDoc,
+    defineDocFamily: durable.defineDocFamily,
+    defineTask: durable.defineTask,
+    createRegistry: durable.createRegistry,
+    openStorage: sqlite.openNodeSqliteStorage,
+    openNodeSqliteStorage: sqlite.openNodeSqliteStorage,
+  };
 }
 
 /** Context is deliberately imported from Chord, not hidden in the loader. */

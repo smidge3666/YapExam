@@ -1,0 +1,101 @@
+import { describe, expect, it, vi } from "vitest";
+import { join, resolve } from "node:path";
+import { writeFile } from "node:fs/promises";
+import { INVOKABLE_CHANNELS, type IpcRequest, type IpcResponse } from "@shared/ipc.js";
+import type { Result } from "@shared/types.js";
+import { registerAppRouter } from "./app-router.js";
+import type { AppRouterChannel, ClientPeer, RouterRegistrar, ShellHost } from "./router-host.js";
+import { appPaths } from "./paths.js";
+import { ProviderStore } from "./provider-store.js";
+import { SubjectStore } from "./subject-store.js";
+import { SessionStore } from "./session-store.js";
+import { SettingsStore } from "./settings-store.js";
+import { openNodeSqlDatabase } from "./sql-database-node.js";
+import { ensureWorkspaceVersion } from "./workspace-version.js";
+import { trackTempDir } from "./test-support/temp-dirs.js";
+
+// Fail on evaluation, rather than supplying a fake Electron implementation.
+vi.mock("electron", () => { throw new Error("Core router must not load Electron"); });
+
+describe("headless app router", () => {
+  it("registers the shared channels and performs local flows without Electron", async () => {
+    const root = await trackTempDir("yapexam-router-");
+    const paths = appPaths(join(root, "profile"));
+    ensureWorkspaceVersion(paths.userData);
+    const question = join(root, "question.pdf");
+    const scheme = join(root, "scheme.pdf");
+    await writeFile(question, "%PDF-1.4\nquestion\n");
+    await writeFile(scheme, "%PDF-1.4\nscheme\n");
+    const credentials: ShellHost["credentials"] = {
+      describe: async () => ({ available: true, backend: "not_linux", weak: false }),
+      encrypt: vi.fn(async text => ({ blob: Buffer.from(text) })),
+      decrypt: vi.fn(async blob => ({ plaintext: blob.toString(), shouldReEncrypt: false })),
+    };
+    const providers = new ProviderStore(paths, credentials);
+    const subjects = new SubjectStore(paths);
+    const sessions = new SessionStore(paths, subjects);
+    const settings = new SettingsStore(paths);
+    await providers.load();
+    await settings.load();
+
+    const handlers = new Map<AppRouterChannel, (request: never, peer: ClientPeer | null) => Promise<Result<unknown>>>();
+    const registrar: RouterRegistrar = {
+      handle(channel, handler) {
+        expect(handlers.has(channel)).toBe(false);
+        handlers.set(channel, handler);
+      },
+    };
+    const peer: ClientPeer = {
+      id: 1, ownerIdentity: {}, isLive: () => true, isFocused: () => true,
+      send: vi.fn(), onReset: () => () => {},
+    };
+    const fetcher = vi.fn<typeof fetch>(async () => { throw new Error("Unexpected provider call"); });
+    const host: ShellHost = {
+      appVersion: "headless-test",
+      resourcesDir: resolve("resources"),
+      credentials,
+      fetcher,
+      openPracticeDb: openNodeSqlDatabase,
+      pickPdfFile: async slot => slot === "question" ? question : scheme,
+      pickJsonFile: async () => null,
+      openExternalUrl: async () => { throw new Error("Unexpected browser opening"); },
+      copyText: async () => {},
+      activeAnalysisPeer: () => peer,
+      broadcast: vi.fn(),
+    };
+    const invoke = async <C extends AppRouterChannel>(channel: C, request: IpcRequest<C>, client: ClientPeer | null = peer) => {
+      const handler = handlers.get(channel);
+      if (!handler) throw new Error("Missing channel " + channel);
+      const response = await handler(request as never, client) as Result<IpcResponse<C>>;
+      if (!response.ok) throw new Error(response.error.code + ": " + response.error.message);
+      return response.value;
+    };
+    const router = await registerAppRouter(registrar, { paths, providers, subjects, sessions, settings }, host);
+    try {
+      expect([...handlers.keys()].sort()).toEqual(INVOKABLE_CHANNELS.filter(channel => !channel.startsWith("window:")).sort());
+      const initial = await invoke("app:bootstrap", undefined);
+      expect(initial).toMatchObject({ appVersion: "headless-test", subjects: [], safeStorage: { available: true, weak: false } });
+      expect(initial.durableVersion).toBeTruthy();
+      const subject = await invoke("subject:create", { name: "Chemistry", settings: { schemaId: null, customModels: [], roleOverrides: {} } });
+      expect(await invoke("subject:list", undefined)).toMatchObject([{ id: subject.id, name: "Chemistry" }]);
+      const q = await invoke("session:pickPdf", { slot: "question" });
+      const s = await invoke("session:pickPdf", { slot: "scheme" });
+      expect(q).toMatchObject({ fileName: "question.pdf" });
+      expect(q?.selectionId).toMatch(/^[0-9a-f]{36}$/);
+      expect(q).not.toHaveProperty("path");
+      const session = await invoke("session:create", {
+        subjectId: subject.id, name: "Test paper",
+        pdfs: [{ slot: "question", selectionId: q!.selectionId }, { slot: "scheme", selectionId: s!.selectionId }],
+      });
+      expect(await invoke("session:list", { subjectId: subject.id })).toMatchObject([{ id: session.id, name: "Test paper" }]);
+      expect(await invoke("practice:list", undefined)).toEqual([]);
+      expect(await handlers.get("practice:list")!(undefined as never, null)).toMatchObject({ ok: false, error: { code: "E_INVALID" } });
+      expect(fetcher).not.toHaveBeenCalled();
+    } finally {
+      await router.sessionService.closeAll(true);
+      const closing = router.dispose();
+      expect(router.dispose()).toBe(closing);
+      await closing;
+    }
+  });
+});

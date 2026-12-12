@@ -354,9 +354,7 @@ export async function createRealHarness(
   context: Context,
 ): Promise<{ harness: HarnessLike; detachLog: () => void }> {
   const durable = await loadDurable();
-  const storage = await (durable.openNodeSqliteStorage as (p: string) => Promise<unknown>)(
-    storagePath,
-  );
+  const storage = await durable.openStorage(storagePath);
 
   const harness = await (
     durable.Harness as { open: (s: unknown, o: unknown, c: Context) => Promise<HarnessLike> }

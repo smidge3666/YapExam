@@ -1,13 +1,14 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, statSync } from "node:fs";
-import { DatabaseSync } from "node:sqlite";
+import { stat } from "node:fs/promises";
+import type { SqlDatabase } from "./sql-database.js";
+import { openNodeSqlDatabase } from "./sql-database-node.js";
 import type { StoredGrade } from "@shared/analysis.js";
 import type { PracticeAssessment, PracticeAsset, PracticeCard, PracticeDeleteChoice, PracticeDetail, PracticeReviewRequest, PracticeSaveRequest, PracticeSaveResult, PracticeSnapshot } from "@shared/practice.js";
 import { practiceVisualEvidenceReady } from "@shared/practice.js";
 import type { Subject } from "@shared/types.js";
 import { E } from "@shared/errors.js";
 import { newId } from "./fs.js";
-import { type AppPaths, assertId, practiceDir, practiceDatabaseFile, subjectFile } from "./paths.js";
+import { type AppPaths, assertId, practiceDatabaseFile, subjectFile } from "./paths.js";
 
 const MAX_ASSETS = 32;
 const MAX_ASSET_BYTES = 8 * 1024 * 1024;
@@ -139,18 +140,18 @@ type CardRow = { id: string; data: string };
 type AssetRow = { assetId: string; bytes: Uint8Array };
 type AttemptRequest = { id: string; revision: number; attemptId: string; answer: string };
 
-/** Main-only store. Every mutation is synchronous inside one SQLite transaction;
- * image bytes and card metadata share the same commit and foreign-key cascade. */
+/** Main-only store. Image bytes and card metadata share one transaction and
+ * foreign-key cascade; the database reserves its connection across awaits. */
 export class PracticeStore {
-  private readonly db: DatabaseSync;
-  constructor(private readonly paths: AppPaths) {
-    mkdirSync(practiceDir(paths), { recursive: true, mode: 0o700 });
-    this.db = new DatabaseSync(practiceDatabaseFile(paths));
+  private constructor(private readonly paths: AppPaths, private readonly db: SqlDatabase) {}
+
+  static async open(paths: AppPaths, openDb: (file: string) => Promise<SqlDatabase> = openNodeSqlDatabase): Promise<PracticeStore> {
+    const db = await openDb(practiceDatabaseFile(paths));
     try {
-      const version = this.db.prepare("PRAGMA user_version").get()?.user_version;
+      const version = (await db.get("PRAGMA user_version"))?.user_version;
       if (version !== 0 && version !== 4) fail("Unsupported practice database version. A fresh workspace is required.", E.INTERNAL);
-      this.db.exec("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON;");
-      if (version === 0) this.tx(() => this.db.exec(`
+      await db.exec("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON;");
+      if (version === 0) await db.transaction(() => db.exec(`
         CREATE TABLE cards (
           id TEXT PRIMARY KEY, subjectKey TEXT NOT NULL, questionSha TEXT NOT NULL,
           locator TEXT NOT NULL, data TEXT NOT NULL,
@@ -173,24 +174,14 @@ export class PracticeStore {
         ) STRICT;
         PRAGMA user_version=4;
       `));
+      return new PracticeStore(paths, db);
     } catch (error) {
-      this.db.close();
+      await db.close();
       throw error;
     }
   }
-  close(): void { this.db.close(); }
+  async close(): Promise<void> { await this.db.close(); }
 
-  private tx<T>(fn: () => T): T {
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
-      const result = fn();
-      this.db.exec("COMMIT");
-      return result;
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
-    }
-  }
   private decode(row: CardRow): PracticeCard {
     if (!bounded(row.data, MAX_CARD_BYTES)) return fail("Invalid stored practice card.", E.INTERNAL);
     let card: PracticeCard;
@@ -214,52 +205,54 @@ export class PracticeStore {
       return fail("Invalid stored verified practice card.", E.INTERNAL);
     return card;
   }
-  private read(id: string): PracticeCard | null {
-    const row = this.db.prepare("SELECT id,data FROM cards WHERE id=?").get(assertId(id, "cardId")) as CardRow | undefined;
+  private async read(id: string): Promise<PracticeCard | null> {
+    const row = (await this.db.get("SELECT id,data FROM cards WHERE id=?", [assertId(id, "cardId")])) as CardRow | undefined;
     return row ? this.decode(row) : null;
   }
-  private required(id: string): PracticeCard {
-    return this.read(id) ?? fail("Practice card not found.", E.NOT_FOUND);
+  private async required(id: string): Promise<PracticeCard> {
+    return (await this.read(id)) ?? fail("Practice card not found.", E.NOT_FOUND);
   }
-  private write(card: PracticeCard): void {
+  private async write(card: PracticeCard): Promise<void> {
     const data = json(card);
     if (Buffer.byteLength(data) > MAX_CARD_BYTES) fail("Practice card is too large.");
-    this.db.prepare("UPDATE cards SET locator=?,data=? WHERE id=?").run(card.source.locator, data, card.id);
+    await this.db.run("UPDATE cards SET locator=?,data=? WHERE id=?", [card.source.locator, data, card.id]);
   }
-  private insertAssets(id: string, assets: PracticeAsset[]): void {
-    this.db.prepare("DELETE FROM assets WHERE cardId=?").run(id);
-    const insert = this.db.prepare("INSERT INTO assets(cardId,assetId,bytes) VALUES(?,?,?)");
-    for (const asset of assets) insert.run(id, asset.id, asset.bytes);
+  private async insertAssets(id: string, assets: PracticeAsset[]): Promise<void> {
+    await this.db.run("DELETE FROM assets WHERE cardId=?", [id]);
+    for (const asset of assets) await this.db.run("INSERT INTO assets(cardId,assetId,bytes) VALUES(?,?,?)", [id, asset.id, asset.bytes]);
   }
-  private checkDeletion(subjectId: string): void {
-    if (this.deleting(subjectId))
+  private async checkDeletion(subjectId: string): Promise<void> {
+    if (await this.deleting(subjectId))
       fail("Subject deletion is in progress.", E.CONFLICT);
   }
-  private deleting(subjectId: string): boolean {
-    return !!this.db.prepare("SELECT 1 FROM subject_deletions WHERE subjectId=?").get(subjectId);
+  private async deleting(subjectId: string): Promise<boolean> {
+    return !!(await this.db.get("SELECT 1 FROM subject_deletions WHERE subjectId=?", [subjectId]));
   }
-  get(id: string): PracticeCard | null {
-    const card = this.read(id);
-    return card && !this.deleting(card.practiceSubjectKey) ? card : null;
+  async get(id: string): Promise<PracticeCard | null> {
+    return this.db.transaction(async () => {
+      const card = await this.read(id);
+      return card && !await this.deleting(card.practiceSubjectKey) ? card : null;
+    });
   }
-  lookup(identity: {practiceSubjectKey: string; questionSha256: string; locator: string}): PracticeCard | null {
-    assertId(identity.practiceSubjectKey, "subjectId");
-    if (!SHA.test(identity.questionSha256) || !bounded(identity.locator, 4096) || !identity.locator.trim())
-      return fail("Invalid practice identity.");
-    if (this.deleting(identity.practiceSubjectKey)) return null;
-    const row = this.db.prepare("SELECT id,data FROM cards WHERE subjectKey=? AND questionSha=? AND locator=?")
-      .get(identity.practiceSubjectKey, identity.questionSha256, identity.locator) as CardRow | undefined;
-    return row ? this.decode(row) : null;
+  async lookup(identity: {practiceSubjectKey: string; questionSha256: string; locator: string}): Promise<PracticeCard | null> {
+    return this.db.transaction(async () => {
+      assertId(identity.practiceSubjectKey, "subjectId");
+      if (!SHA.test(identity.questionSha256) || !bounded(identity.locator, 4096) || !identity.locator.trim())
+        return fail("Invalid practice identity.");
+      if (await this.deleting(identity.practiceSubjectKey)) return null;
+      const row = (await this.db.get("SELECT id,data FROM cards WHERE subjectKey=? AND questionSha=? AND locator=?", [identity.practiceSubjectKey, identity.questionSha256, identity.locator])) as CardRow | undefined;
+      return row ? this.decode(row) : null;
+    });
   }
-  list(): PracticeCard[] {
-    const rows = this.db.prepare("SELECT id,data FROM cards ORDER BY rowid DESC").all() as CardRow[];
+  async list(): Promise<PracticeCard[]> {
+    const rows = (await this.db.all("SELECT id,data FROM cards ORDER BY rowid DESC")) as CardRow[];
     return rows.map(r => this.decode(r));
   }
-  detail(id: string): PracticeDetail | null {
-    return this.tx(() => {
-      const card = this.read(id);
+  async detail(id: string): Promise<PracticeDetail | null> {
+    return this.db.transaction(async () => {
+      const card = await this.read(id);
       if (!card) return null;
-      const rows = this.db.prepare("SELECT assetId,bytes FROM assets WHERE cardId=?").all(id) as AssetRow[];
+      const rows = (await this.db.all("SELECT assetId,bytes FROM assets WHERE cardId=?", [id])) as AssetRow[];
       const lookup = new Map(rows.map(r => [r.assetId, r.bytes]));
       const images = card.assets.map(a => ({ ...a, bytes: lookup.get(a.id)! }));
       if (rows.length !== images.length || !images.every(validAsset))
@@ -267,22 +260,20 @@ export class PracticeStore {
       return { ...card, images };
     });
   }
-  save(snapshot: PracticeSnapshot, request: PracticeSaveRequest): PracticeSaveResult {
+  async save(snapshot: PracticeSnapshot, request: PracticeSaveRequest): Promise<PracticeSaveResult> {
     const s = validatedSnapshot(snapshot, request);
-    return this.tx(() => {
-      this.checkDeletion(s.practiceSubjectKey);
-      if (!this.subjectExists(s.practiceSubjectKey)) return fail("Source subject no longer exists.", E.CONFLICT);
-      const exactRow = this.db.prepare("SELECT id,data FROM cards WHERE subjectKey=? AND questionSha=? AND locator=?")
-        .get(s.practiceSubjectKey, s.source.questionSha256, s.source.locator) as CardRow | undefined;
+    return this.db.transaction(async () => {
+      await this.checkDeletion(s.practiceSubjectKey);
+      if (!await this.subjectExists(s.practiceSubjectKey)) return fail("Source subject no longer exists.", E.CONFLICT);
+      const exactRow = (await this.db.get("SELECT id,data FROM cards WHERE subjectKey=? AND questionSha=? AND locator=?", [s.practiceSubjectKey, s.source.questionSha256, s.source.locator])) as CardRow | undefined;
       const exact = exactRow ? this.decode(exactRow) : null;
       // Same paper and printed identity but different locator requires an
       // explicit match or distinct confirmation. Never reconcile by name.
-      const candidates = (this.db.prepare("SELECT id,data FROM cards WHERE subjectKey=? AND questionSha=?")
-        .all(s.practiceSubjectKey, s.source.questionSha256) as CardRow[]).map(r => this.decode(r))
+      const candidates = ((await this.db.all("SELECT id,data FROM cards WHERE subjectKey=? AND questionSha=?", [s.practiceSubjectKey, s.source.questionSha256])) as CardRow[]).map(r => this.decode(r))
         .filter(c => (c.unit.printedUnitId ?? c.unit.unitId) === (s.unit.printedUnitId ?? s.unit.unitId));
       let old = exact;
       if (request.expected) {
-        old = this.required(request.expected.id);
+        old = await this.required(request.expected.id);
         if (old.revision !== request.expected.revision || old.liveSubjectId !== s.liveSubjectId ||
             old.practiceSubjectKey !== s.practiceSubjectKey || old.source.questionSha256 !== s.source.questionSha256 ||
             (exact && exact.id !== old.id) || (!exact && !candidates.some(c => c.id === old!.id)))
@@ -307,11 +298,11 @@ export class PracticeStore {
           latest: material ? null : old.latest, best: material ? null : old.best,
           draft: material ? "" : old.draft,
         };
-        this.write(card);
-        this.insertAssets(card.id, s.assets);
+        await this.write(card);
+        await this.insertAssets(card.id, s.assets);
         if (material) {
-          this.db.prepare("DELETE FROM receipts WHERE cardId=?").run(card.id);
-          this.db.prepare("DELETE FROM grade_admissions WHERE cardId=?").run(card.id);
+          await this.db.run("DELETE FROM receipts WHERE cardId=?", [card.id]);
+          await this.db.run("DELETE FROM grade_admissions WHERE cardId=?", [card.id]);
         }
         return { kind: "saved", card };
       }
@@ -323,84 +314,81 @@ export class PracticeStore {
       };
       const data = json(card);
       if (Buffer.byteLength(data) > MAX_CARD_BYTES) return fail("Practice card is too large.");
-      this.db.prepare("INSERT INTO cards(id,subjectKey,questionSha,locator,data) VALUES(?,?,?,?,?)")
-        .run(card.id, card.practiceSubjectKey, card.source.questionSha256, card.source.locator, data);
-      this.insertAssets(card.id, s.assets);
+      await this.db.run("INSERT INTO cards(id,subjectKey,questionSha,locator,data) VALUES(?,?,?,?,?)", [card.id, card.practiceSubjectKey, card.source.questionSha256, card.source.locator, data]);
+      await this.insertAssets(card.id, s.assets);
       return { kind: "saved", card };
     });
   }
-  remove(id: string, revision: number): void {
-    this.tx(() => {
-      const card = this.required(id);
-      this.checkDeletion(card.practiceSubjectKey);
+  async remove(id: string, revision: number): Promise<void> {
+    await this.db.transaction(async () => {
+      const card = await this.required(id);
+      await this.checkDeletion(card.practiceSubjectKey);
       if (card.revision !== revision) fail("Saved question changed; reopen before removing.", E.CONFLICT);
-      this.db.prepare("DELETE FROM cards WHERE id=?").run(id);
+      await this.db.run("DELETE FROM cards WHERE id=?", [id]);
     });
   }
-  draft(id: string, revision: number, text: string): PracticeCard {
+  async draft(id: string, revision: number, text: string): Promise<PracticeCard> {
     if (!bounded(text, MAX_ANSWER_BYTES)) return fail("Practice answer is too large.");
-    return this.tx(() => {
-      const card = this.required(id);
-      this.checkDeletion(card.practiceSubjectKey);
+    return this.db.transaction(async () => {
+      const card = await this.required(id);
+      await this.checkDeletion(card.practiceSubjectKey);
       if (card.revision !== revision) return fail("Saved question changed; reopen before editing.", E.CONFLICT);
       card.draft = text;
-      this.write(card);
+      await this.write(card);
       return card;
     });
   }
-  hasAttempt(id: string, revision: number, attemptId: string): boolean {
-    return !!this.db.prepare("SELECT 1 FROM receipts WHERE cardId=? AND revision=? AND attemptId=?")
-      .get(assertId(id, "cardId"), revision, attemptId);
+  async hasAttempt(id: string, revision: number, attemptId: string): Promise<boolean> {
+    return !!(await this.db.get("SELECT 1 FROM receipts WHERE cardId=? AND revision=? AND attemptId=?", [assertId(id, "cardId"), revision, attemptId]));
   }
-  private reserved(id: string, revision: number, attemptId: string): boolean {
-    return !!this.db.prepare("SELECT 1 FROM grade_admissions WHERE cardId=? AND revision=? AND attemptId=?").get(id, revision, attemptId);
+  private async reserved(id: string, revision: number, attemptId: string): Promise<boolean> {
+    return !!(await this.db.get("SELECT 1 FROM grade_admissions WHERE cardId=? AND revision=? AND attemptId=?", [id, revision, attemptId]));
   }
-  private checkReceiptCapacity(id: string, revision: number): void {
-    const count = this.db.prepare(`SELECT (SELECT count(*) FROM receipts WHERE cardId=? AND revision=?) +
-      (SELECT count(*) FROM grade_admissions WHERE cardId=? AND revision=?) AS n`)
-      .get(id, revision, id, revision)?.n as number;
+  private async checkReceiptCapacity(id: string, revision: number): Promise<void> {
+    const count = (await this.db.get(`SELECT (SELECT count(*) FROM receipts WHERE cardId=? AND revision=?) +
+      (SELECT count(*) FROM grade_admissions WHERE cardId=? AND revision=?) AS n`, [id, revision, id, revision]))?.n as number;
     if (count >= MAX_RECEIPTS) fail("Practice assessment receipt limit reached.");
   }
   /** Reserve the exact submission before provider dispatch. An uncertain/failed
    * admission remains an opaque reservation until assessment revision reset.
    * A deliberate retry uses a fresh attempt ID; reopening never auto-dispatches. */
-  beginGrade(id: string, revision: number, attemptId: string): void {
+  async beginGrade(id: string, revision: number, attemptId: string): Promise<void> {
     if (!opaque(attemptId)) return fail("Invalid practice attempt.");
-    this.tx(() => {
-      const card = this.required(id);
-      this.checkDeletion(card.practiceSubjectKey);
-      if (card.assessmentRevision !== revision || card.gradingBlock || !practiceVisualEvidenceReady(card) || !card.settings.schemaId || !card.schemaDigest || !card.schemaLanguage || !card.liveSubjectId || !this.subjectExists(card.liveSubjectId))
+    await this.db.transaction(async () => {
+      const card = await this.required(id);
+      await this.checkDeletion(card.practiceSubjectKey);
+      if (card.assessmentRevision !== revision || card.gradingBlock || !practiceVisualEvidenceReady(card) || !card.settings.schemaId || !card.schemaDigest || !card.schemaLanguage || !card.liveSubjectId || !await this.subjectExists(card.liveSubjectId))
         return fail("Practice grade is no longer eligible.", E.CONFLICT);
-      if (this.hasAttempt(id, revision, attemptId) || this.reserved(id, revision, attemptId))
+      if (await this.hasAttempt(id, revision, attemptId) || await this.reserved(id, revision, attemptId))
         return fail("This grade attempt was already admitted. Start a new attempt to retry.", E.CONFLICT);
-      this.checkReceiptCapacity(id, revision);
-      this.db.prepare("INSERT INTO grade_admissions(cardId,revision,attemptId) VALUES(?,?,?)").run(id, revision, attemptId);
+      await this.checkReceiptCapacity(id, revision);
+      await this.db.run("INSERT INTO grade_admissions(cardId,revision,attemptId) VALUES(?,?,?)", [id, revision, attemptId]);
     });
   }
-  review(request: PracticeReviewRequest): PracticeCard {
+  async review(request: PracticeReviewRequest): Promise<PracticeCard> {
     if (request.kind !== "known" && request.kind !== "again") return fail("Invalid practice review.");
-    return this.complete(request, request.kind, null, null);
+    return await this.complete(request, request.kind, null, null);
   }
-  grade(request: AttemptRequest, grade: StoredGrade, policy: string): PracticeCard {
+  async grade(request: AttemptRequest, grade: StoredGrade, policy: string): Promise<PracticeCard> {
     if (!bounded(policy, 1024) || !policy || !grade || !bounded(json(grade), MAX_CARD_BYTES))
       return fail("Invalid practice grade.");
-    return this.complete(request, "grade", grade, policy);
+    return await this.complete(request, "grade", grade, policy);
   }
-  private complete(r: AttemptRequest, kind: PracticeAssessment["kind"], grade: StoredGrade | null, policy: string | null): PracticeCard {
+  private async complete(r: AttemptRequest, kind: PracticeAssessment["kind"], grade: StoredGrade | null, policy: string | null): Promise<PracticeCard> {
     if (!opaque(r.attemptId) || !bounded(r.answer, MAX_ANSWER_BYTES)) return fail("Invalid practice attempt.");
-    return this.tx(() => {
-      const card = this.required(r.id);
-      this.checkDeletion(card.practiceSubjectKey);
+    return this.db.transaction(async () => {
+      const card = await this.required(r.id);
+      await this.checkDeletion(card.practiceSubjectKey);
       if (card.assessmentRevision !== r.revision) return fail("Practice question changed; assess the current version.", E.CONFLICT);
-      if (this.hasAttempt(r.id, r.revision, r.attemptId)) return card;
-      const admitted = this.reserved(r.id, r.revision, r.attemptId);
+      if (await this.hasAttempt(r.id, r.revision, r.attemptId)) return card;
+      const admitted = await this.reserved(r.id, r.revision, r.attemptId);
       if (kind === "grade" && !admitted || kind !== "grade" && admitted)
         return fail("Invalid practice attempt admission.", E.CONFLICT);
-      if (!admitted) this.checkReceiptCapacity(r.id, r.revision);
+      if (!admitted) await this.checkReceiptCapacity(r.id, r.revision);
       if (kind === "grade") {
         const max = grade!.effectiveMaximum ?? grade!.schemeMaxMarks;
         const expected = card.unit.marks?.status === "resolved" ? card.unit.marks.maximum : null;
-        if (card.gradingBlock || !practiceVisualEvidenceReady(card) || !card.settings.schemaId || !card.schemaDigest || !card.schemaLanguage || !card.liveSubjectId || !this.subjectExists(card.liveSubjectId) || max === null || expected !== max || !numericScore(grade!.finalMarks, max))
+        if (card.gradingBlock || !practiceVisualEvidenceReady(card) || !card.settings.schemaId || !card.schemaDigest || !card.schemaLanguage || !card.liveSubjectId || !await this.subjectExists(card.liveSubjectId) || max === null || expected !== max || !numericScore(grade!.finalMarks, max))
           return fail("Grade is incompatible with the saved question.", E.CONFLICT);
         card.status = grade!.finalMarks === max ? "correct" : "needs-practice";
         if (!card.best || card.best.policy !== policy || card.best.max !== max || grade!.finalMarks > card.best.score)
@@ -412,41 +400,39 @@ export class PracticeStore {
       card.attemptCount++;
       // A completed older answer must not discard a newer edit.
       if (card.draft === r.answer) card.draft = "";
-      this.write(card);
-      if (admitted) this.db.prepare("DELETE FROM grade_admissions WHERE cardId=? AND revision=? AND attemptId=?")
-        .run(r.id, r.revision, r.attemptId);
-      this.db.prepare("INSERT INTO receipts(cardId,revision,attemptId) VALUES(?,?,?)").run(r.id, r.revision, r.attemptId);
+      await this.write(card);
+      if (admitted) await this.db.run("DELETE FROM grade_admissions WHERE cardId=? AND revision=? AND attemptId=?", [r.id, r.revision, r.attemptId]);
+      await this.db.run("INSERT INTO receipts(cardId,revision,attemptId) VALUES(?,?,?)", [r.id, r.revision, r.attemptId]);
       return card;
     });
   }
-  subjectCount(subjectId: string): number {
-    return this.db.prepare("SELECT count(*) AS n FROM cards WHERE subjectKey=?")
-      .get(assertId(subjectId, "subjectId"))?.n as number;
+  async subjectCount(subjectId: string): Promise<number> {
+    return (await this.db.get("SELECT count(*) AS n FROM cards WHERE subjectKey=?", [assertId(subjectId, "subjectId")]))?.n as number;
   }
-  renameSubject(subject: Subject): void {
-    this.tx(() => {
-      this.checkDeletion(subject.id);
-      for (const card of this.list().filter(c => c.liveSubjectId === subject.id)) {
+  async renameSubject(subject: Subject): Promise<void> {
+    await this.db.transaction(async () => {
+      await this.checkDeletion(subject.id);
+      for (const card of (await this.list()).filter(c => c.liveSubjectId === subject.id)) {
         card.subjectLabel = subject.name;
-        this.write(card);
+        await this.write(card);
       }
     });
   }
-  beginSubjectDeletion(subjectId: string, choice: PracticeDeleteChoice, expectedCount?: number): void {
+  async beginSubjectDeletion(subjectId: string, choice: PracticeDeleteChoice, expectedCount?: number): Promise<void> {
     assertId(subjectId, "subjectId");
     if (choice !== "keep" && choice !== "delete") fail("Invalid subject deletion choice.");
-    this.tx(() => {
-      this.checkDeletion(subjectId);
-      if (expectedCount !== undefined && this.subjectCount(subjectId) !== expectedCount)
+    await this.db.transaction(async () => {
+      await this.checkDeletion(subjectId);
+      if (expectedCount !== undefined && await this.subjectCount(subjectId) !== expectedCount)
         fail("Saved question count changed; confirm deletion again.", E.CONFLICT);
-      this.db.prepare("INSERT INTO subject_deletions(subjectId,choice) VALUES(?,?)").run(subjectId, choice);
+      await this.db.run("INSERT INTO subject_deletions(subjectId,choice) VALUES(?,?)", [subjectId, choice]);
     });
   }
-  private subjectExists(id: string): boolean {
+  private async subjectExists(id: string): Promise<boolean> {
     // A partially interrupted recursive deletion can leave a directory after
     // its manifest is gone. The manifest is the live subject's commit marker.
     try {
-      if (!statSync(subjectFile(this.paths, id)).isFile()) fail("Invalid subject manifest.", E.INTERNAL);
+      if (!(await stat(subjectFile(this.paths, id))).isFile()) fail("Invalid subject manifest.", E.INTERNAL);
       return true;
     }
     catch (e) {
@@ -454,51 +440,51 @@ export class PracticeStore {
       throw e;
     }
   }
-  private finishJournal(subjectId: string): void {
-    const journal = this.db.prepare("SELECT choice FROM subject_deletions WHERE subjectId=?").get(subjectId);
+  private async finishJournal(subjectId: string): Promise<void> {
+    const journal = (await this.db.get("SELECT choice FROM subject_deletions WHERE subjectId=?", [subjectId]));
     if (!journal) return;
-    if (journal.choice === "delete") this.db.prepare("DELETE FROM cards WHERE subjectKey=?").run(subjectId);
-    else this.archive(subjectId);
-    this.db.prepare("DELETE FROM subject_deletions WHERE subjectId=?").run(subjectId);
+    if (journal.choice === "delete") await this.db.run("DELETE FROM cards WHERE subjectKey=?", [subjectId]);
+    else await this.archive(subjectId);
+    await this.db.run("DELETE FROM subject_deletions WHERE subjectId=?", [subjectId]);
   }
-  private archive(subjectId: string): void {
-    for (const card of this.list().filter(c => c.liveSubjectId === subjectId)) {
+  private async archive(subjectId: string): Promise<void> {
+    for (const card of (await this.list()).filter(c => c.liveSubjectId === subjectId)) {
       card.liveSubjectId = null;
-      this.write(card);
+      await this.write(card);
     }
   }
-  finishSubjectDeletion(subjectId: string): void {
+  async finishSubjectDeletion(subjectId: string): Promise<void> {
     assertId(subjectId, "subjectId");
-    this.tx(() => {
-      if (this.subjectExists(subjectId)) fail("Subject still exists.", E.CONFLICT);
-      this.finishJournal(subjectId);
+    await this.db.transaction(async () => {
+      if (await this.subjectExists(subjectId)) fail("Subject still exists.", E.CONFLICT);
+      await this.finishJournal(subjectId);
     });
   }
-  cancelSubjectDeletion(subjectId: string): void {
+  async cancelSubjectDeletion(subjectId: string): Promise<void> {
     assertId(subjectId, "subjectId");
-    this.tx(() => {
-      if (!this.subjectExists(subjectId)) this.finishJournal(subjectId);
-      else this.db.prepare("DELETE FROM subject_deletions WHERE subjectId=?").run(subjectId);
+    await this.db.transaction(async () => {
+      if (!await this.subjectExists(subjectId)) await this.finishJournal(subjectId);
+      else await this.db.run("DELETE FROM subject_deletions WHERE subjectId=?", [subjectId]);
     });
   }
-  recoverSubjects(subjects: readonly Subject[]): void {
-    this.tx(() => {
+  async recoverSubjects(subjects: readonly Subject[]): Promise<void> {
+    await this.db.transaction(async () => {
       const live = new Map(subjects.map(s => [s.id, s]));
-      for (const row of this.db.prepare("SELECT subjectId FROM subject_deletions").all()) {
+      for (const row of (await this.db.all("SELECT subjectId FROM subject_deletions"))) {
         const id = row.subjectId as string;
-        if (this.subjectExists(id))
-          this.db.prepare("DELETE FROM subject_deletions WHERE subjectId=?").run(id);
-        else this.finishJournal(id);
+        if (await this.subjectExists(id))
+          await this.db.run("DELETE FROM subject_deletions WHERE subjectId=?", [id]);
+        else await this.finishJournal(id);
       }
-      for (const card of this.list()) {
+      for (const card of await this.list()) {
         if (!card.liveSubjectId) continue;
         const subject = live.get(card.liveSubjectId);
         if (subject && card.subjectLabel !== subject.name) {
           card.subjectLabel = subject.name;
-          this.write(card);
-        } else if (!subject && !this.subjectExists(card.liveSubjectId)) {
+          await this.write(card);
+        } else if (!subject && !await this.subjectExists(card.liveSubjectId)) {
           card.liveSubjectId = null;
-          this.write(card);
+          await this.write(card);
         }
       }
     });

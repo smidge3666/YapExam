@@ -550,14 +550,15 @@ describe("5c registered IPC, foreground selection and lifecycle", () => {
   it("only reads the sender's selected session, rejects background/foreign requests and stale in-flight replies", async () => {
     const paths = await freshPaths(), service = new SessionAnalysisService(paths);
     const b = {...identity,sessionId:SESSION_B};
-    const handlers = new Map<string,(request:unknown,window:unknown)=>Promise<unknown>>();
+    const handlers = new Map<string,(request:unknown,peer:unknown)=>Promise<unknown>>();
     registerAnalysisIpc(((channel:string,fn:never)=>handlers.set(channel,fn)) as never,{
       paths, resourcesDir:join(paths.userData,"resources"),clerk:{notify:()=>{}},
       resolveVisionTarget:async()=>{throw Error("model dispatch forbidden")}, resolveVisionModelId:()=>null,
       resolveApiKey:async()=>{throw Error("credential lookup forbidden")},hasProvider:()=>false,activeSchemaId:async()=>null,sessionService:service,
+      activeAnalysisPeer:()=>null,broadcast:()=>{},
     });
-    const window = (id:number) => ({isDestroyed:()=>false,webContents:{id}});
-    const invoke = (channel:string,req:unknown,sender:unknown=window(7)) => handlers.get(channel)!(req,sender);
+    const peer = (id:number) => ({isLive:()=>true,id});
+    const invoke = (channel:string,req:unknown,sender:unknown=peer(7)) => handlers.get(channel)!(req,sender);
     const read = (req:unknown,sender?:unknown) => invoke("agentLog:read",req,sender) as Promise<AgentLogPage>;
     try {
       for (const a of [identity,b]) await mkdir(sessionDir(paths,a.subjectId,a.sessionId),{recursive:true});
@@ -573,11 +574,11 @@ describe("5c registered IPC, foreground selection and lifecycle", () => {
       expect(a.rows.map(r=>r.context.pageKey)).not.toContain("q:22");
       expect((await read({...identity,recent:true,limit:1})).rows.map(r=>r.context.pageKey)).toEqual(["q:11"]);
       await expect(read({...b,recent:true})).rejects.toMatchObject({code:"E_INVALID"});
-      await expect(read({...identity,recent:true},window(8))).rejects.toMatchObject({code:"E_INVALID"});
+      await expect(read({...identity,recent:true},peer(8))).rejects.toMatchObject({code:"E_INVALID"});
       await expect(read(b)).rejects.toMatchObject({code:"E_INVALID"});
-      await expect(read(identity,window(8))).rejects.toMatchObject({code:"E_INVALID"});
+      await expect(read(identity,peer(8))).rejects.toMatchObject({code:"E_INVALID"});
       await expect(read(identity,null)).rejects.toMatchObject({code:"E_INVALID"});
-      await expect(read(identity,{...window(7),isDestroyed:()=>true})).rejects.toMatchObject({code:"E_INVALID"});
+      await expect(read(identity,{...peer(7),isLive:()=>false})).rejects.toMatchObject({code:"E_INVALID"});
       const choose = vi.fn(async () => null);
       await expect(service.exportAgentLog(b,7,choose,()=>{})).rejects.toMatchObject({code:"E_INVALID"});
       await expect(service.exportAgentLog({...identity,path:"/unused"},7,choose,()=>{})).rejects.toMatchObject({code:"E_INVALID"});

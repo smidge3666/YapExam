@@ -1,0 +1,51 @@
+import type { IpcContract, InvokableChannel } from "@shared/ipc.js";
+import type { PdfSlot, Result, SafeStorageInfo } from "@shared/types.js";
+import type { OpenSpeechSocket } from "./voice/deepgram-stream.js";
+import type { SqlDatabase } from "./sql-database.js";
+
+/** One renderer client; the host owns frame trust and departure detection. */
+export interface ClientPeer {
+  readonly id: number;
+  readonly ownerIdentity: object;
+  isLive(): boolean;
+  isFocused(): boolean;
+  send<C extends keyof IpcContract>(channel: C, payload: IpcContract[C]["request"]): void;
+  /** Practice operations additionally cancel on window blur or close. */
+  onReset(listener: () => void, options?: { includeBlur?: boolean }): () => void;
+}
+
+export interface CredentialStorageAdapter {
+  describe(): Promise<SafeStorageInfo>;
+  encrypt(plaintext: string): Promise<{ blob: Buffer }>;
+  decrypt(blob: Buffer): Promise<{ plaintext: string; shouldReEncrypt: boolean }>;
+}
+
+export interface ShellHost {
+  readonly appVersion: string;
+  readonly resourcesDir: string;
+  readonly credentials: CredentialStorageAdapter;
+  readonly fetcher?: typeof fetch;
+  readonly openSpeechSocket?: OpenSpeechSocket;
+  readonly openPracticeDb: (dbPath: string) => Promise<SqlDatabase>;
+  pickPdfFile(slot: PdfSlot, peer: ClientPeer): Promise<string | null>;
+  /** The analysis service validates and writes the chosen export path itself. */
+  pickJsonFile(defaultName: string, peer: ClientPeer): Promise<string | null>;
+  openExternalUrl(url: string): Promise<void>;
+  copyText(text: string): Promise<void>;
+  activeAnalysisPeer(): ClientPeer | null;
+  broadcast<C extends keyof IpcContract>(channel: C, payload: IpcContract[C]["request"]): void;
+  /** Eligibility is checked at permission time, not just when a lease is acquired. */
+  onCaptureLeaseChanged?(activePeer: ClientPeer | null, eligible?: () => boolean): void;
+}
+
+export type AppRouterChannel = Exclude<
+  InvokableChannel,
+  "window:minimize" | "window:toggleFullScreen" | "window:close" | "window:draftFlushResult"
+>;
+
+export interface RouterRegistrar {
+  handle<C extends AppRouterChannel>(
+    channel: C,
+    handler: (request: IpcContract[C]["request"], peer: ClientPeer | null) => Promise<Result<IpcContract[C]["response"]>>,
+  ): void;
+}

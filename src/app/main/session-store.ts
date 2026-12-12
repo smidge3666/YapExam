@@ -1,7 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
 import { extname } from "node:path";
-import { dialog } from "electron";
-import type { BrowserWindow } from "electron";
 import type {
   CreateSessionInput,
   PdfPairingStatus,
@@ -36,14 +34,9 @@ export class SessionStore {
     this.covers = new CoverPreviewStore(paths);
   }
 
-  async pickPdf(window: BrowserWindow, slot: PdfSlot): Promise<{ selectionId: string; fileName: string; bytes: number } | null> {
-    const result = await dialog.showOpenDialog(window, {
-      title: slot === "question" ? "Choose question paper PDF" : "Choose answer scheme PDF",
-      properties: ["openFile"],
-      filters: [{ name: "PDF documents", extensions: ["pdf"] }],
-    });
-    if (result.canceled || result.filePaths.length !== 1) return null;
-    const path = result.filePaths[0]!;
+  async pickPdf(slot: PdfSlot, pickFile: () => Promise<string | null>): Promise<{ selectionId: string; fileName: string; bytes: number } | null> {
+    const path = await pickFile();
+    if (path === null) return null;
     const info = await pdfInfoChecked(path);
     const selectionId = randomBytes(18).toString("hex");
     this.#pending.set(selectionId, { slot, path, fileName: info.fileName, createdAt: Date.now() });

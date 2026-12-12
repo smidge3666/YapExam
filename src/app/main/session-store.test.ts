@@ -1,20 +1,11 @@
 import { readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { trackTempDir } from "./test-support/temp-dirs.js";
 import { COVER_UNIT_ID, type CoverInkSave } from "@shared/cover-preview.js";
 import { E } from "@shared/errors.js";
 
-// The native file dialog is the only Electron surface this module touches.
-// Everything else — validation, copy, pairing, manifest — is exercised for real.
-let dialogResult: { canceled: boolean; filePaths: string[] } = { canceled: true, filePaths: [] };
-
-vi.mock("electron", () => ({
-  dialog: {
-    showOpenDialog: () => Promise.resolve(dialogResult),
-  },
-}));
-
+// Inject the selected path; validation, copy, pairing and manifest are exercised for real.
 const { appPaths } = await import("./paths.js");
 const { SessionStore } = await import("./session-store.js");
 const { SubjectStore } = await import("./subject-store.js");
@@ -25,7 +16,6 @@ let root: string;
 let store: InstanceType<typeof SessionStore>;
 let subjects: InstanceType<typeof SubjectStore>;
 let subjectId: string;
-const window = {} as never;
 
 beforeEach(async () => {
   root = await trackTempDir("spm-session-");
@@ -42,13 +32,12 @@ afterEach(async () => {
 async function choose(fileName: string) {
   const path = join(root, fileName);
   await writeFile(path, PDF);
-  dialogResult = { canceled: false, filePaths: [path] };
   return path;
 }
 
 async function chooseFor(slot: "question" | "scheme", fileName: string) {
-  await choose(fileName);
-  return store.pickPdf(window, slot);
+  const path = await choose(fileName);
+  return store.pickPdf(slot, async () => path);
 }
 
 describe("session creation", () => {
@@ -149,9 +138,8 @@ describe("session creation", () => {
 
   it("rejects the same file chosen for both slots", async () => {
     const path = await choose("paper.pdf");
-    dialogResult = { canceled: false, filePaths: [path] };
-    const first = await store.pickPdf(window, "question");
-    const second = await store.pickPdf(window, "scheme");
+    const first = await store.pickPdf("question", async () => path);
+    const second = await store.pickPdf("scheme", async () => path);
     await expect(
       store.create({
         subjectId,
@@ -167,20 +155,17 @@ describe("session creation", () => {
   it("rejects a non-PDF file", async () => {
     const path = join(root, "notes.txt");
     await writeFile(path, "hello");
-    dialogResult = { canceled: false, filePaths: [path] };
-    await expect(store.pickPdf(window, "question")).rejects.toThrow(/PDF/);
+    await expect(store.pickPdf("question", async () => path)).rejects.toThrow(/PDF/);
   });
 
   it("rejects a file without a PDF header", async () => {
     const path = join(root, "fake.pdf");
     await writeFile(path, "not really a pdf");
-    dialogResult = { canceled: false, filePaths: [path] };
-    await expect(store.pickPdf(window, "question")).rejects.toThrow(/PDF/);
+    await expect(store.pickPdf("question", async () => path)).rejects.toThrow(/PDF/);
   });
 
   it("returns null when the dialog is cancelled", async () => {
-    dialogResult = { canceled: true, filePaths: [] };
-    expect(await store.pickPdf(window, "question")).toBeNull();
+    expect(await store.pickPdf("question", async () => null)).toBeNull();
   });
 
   it("deletes a session folder and decrements the subject count", async () => {

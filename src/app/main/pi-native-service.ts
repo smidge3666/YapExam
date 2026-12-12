@@ -1,15 +1,18 @@
 import { createModels, getSupportedThinkingLevels, ModelsError, type Api, type AuthContext, type AuthInteraction, type AuthType, type Model, type MutableModels, type Provider } from "@earendil-works/pi-ai";
 import type { DiscoveredModel, PiNativeConnectionState, PiNativeFactory, PiNativeProviderSummary, PiNativeStatus } from "@shared/types.js";
 import type { AppPaths } from "./paths.js";
-import { describeSafeStorage, encryptKey, decryptKey } from "./safe-storage.js";
-import { assertNativeKey, nativeDeviceId, PiNativeCredentialStore, PiNativeFault, type PiNativeConnectionMetadata, type PiNativeStorageAdapter } from "./pi-native-credentials.js";
+import { assertNativeKey, ensureNativeDeviceId, nativeDeviceId, PiNativeCredentialStore, PiNativeFault, type PiNativeConnectionMetadata, type PiNativeStorageAdapter } from "./pi-native-credentials.js";
 import { auditNativeFactory, loadNativeFactories } from "./pi-native-inventory.js";
 import { callNativeModel, NativeTransportFault, validateNativeInput, type NativeModelInput, type NativeModelResponse } from "./pi-native-transport.js";
 import { qaBudgetEnabled } from "./qa-budget.js";
 
 export { PiNativeFault, type PiNativeStorageAdapter } from "./pi-native-credentials.js";
 export const denyNativeAuthContext: AuthContext = { env: async () => undefined, fileExists: async () => false };
-const defaultStorage: PiNativeStorageAdapter = { describe: describeSafeStorage, encrypt: encryptKey, decrypt: decryptKey };
+const defaultStorage: PiNativeStorageAdapter = {
+  describe: async () => (await import("./safe-storage.js")).describeSafeStorage(),
+  encrypt: async plaintext => (await import("./safe-storage.js")).encryptKey(plaintext),
+  decrypt: async blob => (await import("./safe-storage.js")).decryptKey(blob),
+};
 type Attempt = { controller: AbortController };
 
 function projectModel(model: Model<Api>): DiscoveredModel {
@@ -53,6 +56,9 @@ export class PiNativeService {
         if (auditNativeFactory(provider).available) this.#models.setProvider(provider);
       }
       try { await this.#store.assertProtected(); this.#storageOkay = true; } catch { this.#storageOkay = false; }
+      // The installation identity is required for OAuth login, not inventory,
+      // existing connections or API-key authentication.
+      await ensureNativeDeviceId(this.paths).catch(() => undefined);
     } catch { throw new PiNativeFault("storage"); }
   }
 
@@ -133,7 +139,14 @@ export class PiNativeService {
       if (signal.aborted || this.#epoch(upstreamId) !== epoch || this.#disposed) throw new PiNativeFault("interrupted");
     };
     let committed = false;
+    let identityReady = type !== "oauth";
     try {
+      if (type === "oauth") {
+        check();
+        await ensureNativeDeviceId(this.paths);
+        identityReady = true;
+        check();
+      }
       await this.#store.assertProtected();
       this.#storageOkay = true;
       check();
@@ -159,7 +172,7 @@ export class PiNativeService {
       check();
       const cause = error instanceof ModelsError && error.code === "auth" && error.cause instanceof PiNativeFault ? error.cause : error;
       if (cause instanceof PiNativeFault) {
-        if (cause.kind === "storage") this.#storageOkay = false;
+        if (cause.kind === "storage" && identityReady) this.#storageOkay = false;
         throw cause;
       }
       throw new PiNativeFault("permission");
