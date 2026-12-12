@@ -1,12 +1,13 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
-import { readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { get as httpGet } from "node:http";
+import { join } from "node:path";
 import { zstdDecompressSync } from "node:zlib";
 import { createModels, getSupportedThinkingLevels, type Api, type Model, type OAuthCredential } from "@earendil-works/pi-ai";
 import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { appPaths, chatGPTPlanHostFile, piNativeAuthFile, piNativeDeviceIdFile } from "./paths.js";
+import { appPaths, chatGPTPlanHostFile, piNativeAuthDir, piNativeAuthFile, piNativeDeviceIdFile } from "./paths.js";
 import { trackTempDir } from "./test-support/temp-dirs.js";
 import { PiNativeService, denyNativeAuthContext } from "./pi-native-service.js";
 import { ensureNativeDeviceId, nativeDeviceId, normalizeNativeKey, PiNativeCredentialStore, type PiNativeStorageAdapter } from "./pi-native-credentials.js";
@@ -224,12 +225,14 @@ describe("Pi native credentials and model admission (synthetic only)", () => {
   });
 
   it("preloads a stable device ID per profile and serves the synchronous callback without disk access", async () => {
-    const paths = appPaths(await trackTempDir("yapexam-native-device-"));
-    const store = new PiNativeCredentialStore(paths, storageFixture().storage);
-    await store.initialize([]);
+    const paths = appPaths(join(await trackTempDir("yapexam-native-device-"), "fresh-profile"));
     const [id, concurrentId] = await Promise.all([ensureNativeDeviceId(paths), ensureNativeDeviceId(paths)]);
     expect(concurrentId).toBe(id);
     expect(await readFile(piNativeDeviceIdFile(paths), "utf8")).toBe(id);
+    if (process.platform !== "win32") {
+      expect((await stat(piNativeAuthDir(paths))).mode & 0o777).toBe(0o700);
+      expect((await stat(piNativeDeviceIdFile(paths))).mode & 0o777).toBe(0o600);
+    }
     // A disk-backed fallback would generate a new identity or recreate the file.
     await rm(piNativeDeviceIdFile(paths));
     expect(nativeDeviceId(paths)).toBe(id);
@@ -238,6 +241,47 @@ describe("Pi native credentials and model admission (synthetic only)", () => {
     const otherProfile = await fixture(JSON.stringify("urn:uuid:" + device));
     expect(nativeDeviceId(otherProfile.paths)).toBe(device);
     expect(nativeDeviceId(paths)).toBe(id);
+  });
+
+  it.skipIf(process.platform === "win32")("rejects a symlink or non-private native auth directory", async () => {
+    const root = await trackTempDir("yapexam-native-device-dir-");
+    const linked = appPaths(join(root, "linked"));
+    const target = join(root, "target");
+    await mkdir(target, { mode: 0o700 });
+    await mkdir(linked.userData);
+    await symlink(target, piNativeAuthDir(linked), "dir");
+    await expect(ensureNativeDeviceId(linked)).rejects.toMatchObject({ kind: "storage" });
+    await expect(stat(join(target, "device-id"))).rejects.toMatchObject({ code: "ENOENT" });
+    const loose = appPaths(join(root, "loose"));
+    await mkdir(piNativeAuthDir(loose), { recursive: true });
+    await chmod(piNativeAuthDir(loose), 0o755);
+    await expect(ensureNativeDeviceId(loose)).rejects.toMatchObject({ kind: "storage" });
+    await expect(stat(piNativeDeviceIdFile(loose))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("isolates a corrupt device ID from inventory, existing connections and API-key login", async () => {
+    const paths = appPaths(await trackTempDir("yapexam-native-corrupt-device-"));
+    const { storage } = storageFixture();
+    const store = new PiNativeCredentialStore(paths, storage);
+    await store.initialize(["openai"]);
+    await store.modify("openai", async () => ({ type: "api_key", key }));
+    const id = store.metadata()[0]!.id;
+    const corrupt = "invalid-installation-id";
+    await writeFile(piNativeDeviceIdFile(paths), corrupt, { mode: 0o600 });
+    const fetcher = vi.fn<typeof fetch>(async () => responsesSse());
+    const service = new PiNativeService(paths, storage, fetcher);
+    await expect(service.inventory()).resolves.toHaveLength(43);
+    expect(service.list()).toEqual([expect.objectContaining({ id, connectionState: "connected" })]);
+    const prompt = vi.fn(async () => { throw new Error("Unexpected OAuth prompt"); });
+    const notify = vi.fn();
+    await expect(service.connect("openai", { prompt, notify })).rejects.toMatchObject({ kind: "storage" });
+    expect(prompt).not.toHaveBeenCalled();
+    expect(notify).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(service.get(id)).toMatchObject({ connectionState: "connected", authType: "api_key" });
+    await expect(service.dispatch(id, requestInput())).resolves.toMatchObject({ text: "verified answer" });
+    await expect(service.saveKey("anthropic", other)).resolves.toMatchObject({ connectionState: "connected" });
+    expect(await readFile(piNativeDeviceIdFile(paths), "utf8")).toBe(corrupt);
   });
 
   it("serializes SDK OAuth rotation under the store lock and rejects invalidated writes", async () => {

@@ -111,9 +111,12 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
     openExternalUrl: url => shell.openExternal(url),
     async copyText(value) { clipboard.writeText(value); },
     activeAnalysisPeer() {
-      const window = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows().find(w => !w.isDestroyed());
-      if (!window || window.isDestroyed() || window.webContents.isDestroyed()) return null;
-      return makePeer(window, window.webContents.mainFrame);
+      for (const window of [BrowserWindow.getFocusedWindow(), ...BrowserWindow.getAllWindows()]) {
+        if (!window || window.isDestroyed() || window.webContents.isDestroyed()) continue;
+        const peer = makePeer(window, window.webContents.mainFrame);
+        if (peer?.isLive()) return peer;
+      }
+      return null;
     },
     broadcast,
     onCaptureLeaseChanged(peer, eligible) {
@@ -167,7 +170,7 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
   handleWindow("window:close", (_request, window) => { window?.close(); });
 
   const router = await registerAppRouter(registrar, services, host);
-  app.once("will-quit", router.dispose);
+  app.once("will-quit", () => { void router.dispose(); });
   return router.sessionService;
 }
 

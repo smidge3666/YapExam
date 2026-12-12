@@ -51,12 +51,14 @@ export class PiNativeService {
     try {
       const factories = await loadNativeFactories();
       await this.#store.initialize(factories.map(p => p.id));
-      await ensureNativeDeviceId(this.paths);
       for (const provider of factories) {
         this.#factories.set(provider.id, provider);
         if (auditNativeFactory(provider).available) this.#models.setProvider(provider);
       }
       try { await this.#store.assertProtected(); this.#storageOkay = true; } catch { this.#storageOkay = false; }
+      // The installation identity is required for OAuth login, not inventory,
+      // existing connections or API-key authentication.
+      await ensureNativeDeviceId(this.paths).catch(() => undefined);
     } catch { throw new PiNativeFault("storage"); }
   }
 
@@ -137,7 +139,14 @@ export class PiNativeService {
       if (signal.aborted || this.#epoch(upstreamId) !== epoch || this.#disposed) throw new PiNativeFault("interrupted");
     };
     let committed = false;
+    let identityReady = type !== "oauth";
     try {
+      if (type === "oauth") {
+        check();
+        await ensureNativeDeviceId(this.paths);
+        identityReady = true;
+        check();
+      }
       await this.#store.assertProtected();
       this.#storageOkay = true;
       check();
@@ -163,7 +172,7 @@ export class PiNativeService {
       check();
       const cause = error instanceof ModelsError && error.code === "auth" && error.cause instanceof PiNativeFault ? error.cause : error;
       if (cause instanceof PiNativeFault) {
-        if (cause.kind === "storage") this.#storageOkay = false;
+        if (cause.kind === "storage" && identityReady) this.#storageOkay = false;
         throw cause;
       }
       throw new PiNativeFault("permission");

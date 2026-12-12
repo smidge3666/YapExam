@@ -49,18 +49,13 @@ describe("headless app router", () => {
       id: 1, ownerIdentity: {}, isLive: () => true, isFocused: () => true,
       send: vi.fn(), onReset: () => () => {},
     };
-    let closed: Promise<void> | undefined;
     const fetcher = vi.fn<typeof fetch>(async () => { throw new Error("Unexpected provider call"); });
     const host: ShellHost = {
       appVersion: "headless-test",
       resourcesDir: resolve("resources"),
       credentials,
       fetcher,
-      openPracticeDb: async path => {
-        const db = await openNodeSqlDatabase(path);
-        const close = db.close;
-        return { ...db, close: () => closed = close() };
-      },
+      openPracticeDb: openNodeSqlDatabase,
       pickPdfFile: async slot => slot === "question" ? question : scheme,
       pickJsonFile: async () => null,
       openExternalUrl: async () => { throw new Error("Unexpected browser opening"); },
@@ -98,8 +93,9 @@ describe("headless app router", () => {
       expect(fetcher).not.toHaveBeenCalled();
     } finally {
       await router.sessionService.closeAll(true);
-      router.dispose();
-      await closed;
+      const closing = router.dispose();
+      expect(router.dispose()).toBe(closing);
+      await closing;
     }
   });
 });

@@ -19,11 +19,13 @@ export interface DurableRuntime extends DefinitionHelpers {
   readonly openNodeSqliteStorage: typeof import("@earendil-works/pi-durable/storage/sqlite/node").openNodeSqliteStorage;
 }
 
-let cached: Promise<DurableRuntime> | undefined;
-let runtimeFactory: () => Promise<DurableRuntime> = openDefaultRuntime;
+type RuntimeFactory = () => Promise<Omit<DurableRuntime, "openNodeSqliteStorage"> & Partial<Pick<DurableRuntime, "openNodeSqliteStorage">>>;
 
-export function registerDurableRuntimeFactory(factory: () => Promise<DurableRuntime>): void {
-  runtimeFactory = factory;
+let cached: Promise<DurableRuntime> | undefined;
+let runtimeFactory: RuntimeFactory = openDefaultRuntime;
+
+export function registerDurableRuntimeFactory(factory: RuntimeFactory | null): void {
+  runtimeFactory = factory ?? openDefaultRuntime;
   cached = undefined;
 }
 
@@ -35,7 +37,21 @@ export function registerDurableRuntimeFactory(factory: () => Promise<DurableRunt
  * single compatibility seam.
  */
 export function loadDurable(): Promise<DurableRuntime> {
-  return cached ??= runtimeFactory();
+  if (!cached) {
+    // Capture the current factory; a rejected older load must not evict a new one.
+    const factory = runtimeFactory;
+    const loading = Promise.resolve().then(factory).then(runtime => ({
+      ...runtime,
+      openNodeSqliteStorage: runtime.openNodeSqliteStorage ?? (async () => {
+        throw new Error("Node SQLite storage is unavailable in the registered Durable runtime.");
+      }),
+    })).catch(error => {
+      if (cached === loading) cached = undefined;
+      throw error;
+    });
+    cached = loading;
+  }
+  return cached;
 }
 
 async function openDefaultRuntime(): Promise<DurableRuntime> {

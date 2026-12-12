@@ -52,7 +52,7 @@ export interface CoreServices {
 }
 
 export async function registerAppRouter(registrar: RouterRegistrar, services: CoreServices, host: ShellHost):
-  Promise<{ sessionService: SessionAnalysisService; dispose(): void }> {
+  Promise<{ sessionService: SessionAnalysisService; dispose(): Promise<void> }> {
   const { paths, providers, subjects, sessions, settings } = services;
   const { resourcesDir } = host;
 
@@ -239,7 +239,7 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
   }, {
     grader,
     schemaId: async id => (await subjects.get(id))?.settings.schemaId ?? null,
-  }, () => analysisEncodingOverrideFromArgs(process.argv) ?? settings.analysisImageFormat);
+  }, () => analysisEncodingOverrideFromArgs(Array.isArray(process.argv) ? process.argv : []) ?? settings.analysisImageFormat);
   const invokeVoice = createVoiceIpc((subjectId, sessionId) => analysis.voice(subjectId, sessionId), notifyVoice,
     (message, code) => notify("Handwriting", message, "warning", { code }));
   const asVoicePeer = (peer: ClientPeer): VoicePeer => {
@@ -854,16 +854,14 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
   handle("notify:dismiss", async () => undefined);
 
   log.info("ipc.register", "IPC handlers registered", { channels: INVOKABLE_CHANNELS.length });
-  let disposed = false;
-  return { sessionService: analysis, dispose: () => {
-    if (disposed) return;
-    disposed = true;
+  let disposal: Promise<void> | undefined;
+  return { sessionService: analysis, dispose: () => disposal ??= (async () => {
     for (const controller of [...practiceGrades.values(), ...practiceFormats.values()]) controller.abort();
     practiceVoice.cancel();
     nativeInteractions.dispose();
     native.dispose();
-    void practice?.close().catch(() => log.warn("practice.store", "Practice storage could not be closed"));
-  } };
+    await practice?.close().catch(() => log.warn("practice.store", "Practice storage could not be closed"));
+  })() };
 }
 
 function parseCount(message: string): number {

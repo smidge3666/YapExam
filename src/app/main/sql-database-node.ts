@@ -40,12 +40,17 @@ export async function openNodeSqlDatabase(filePath: string): Promise<SqlDatabase
         const owner = { active: true };
         try {
           const result = await scope.run(owner, fn);
+          owner.active = false;
           db.exec("COMMIT");
           return result;
         } catch (error) {
-          db.exec("ROLLBACK");
+          owner.active = false;
+          // A failed statement may already have rolled back the transaction.
+          // Cleanup must never replace the original error.
+          try { db.exec("ROLLBACK"); }
+          catch { /* Preserve the original transaction failure. */ }
           throw error;
-        } finally { owner.active = false; }
+        }
       });
     },
     async close() {

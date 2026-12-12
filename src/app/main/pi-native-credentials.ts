@@ -45,6 +45,11 @@ const uuidV4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]
 const deviceIdCache = new Map<string, string>();
 const deviceIdPreloads = new Map<string, Promise<string>>();
 
+async function assertNativeAuthDir(paths: AppPaths): Promise<void> {
+  const dir = await lstat(piNativeAuthDir(paths));
+  if (!dir.isDirectory() || (process.platform !== "win32" && (dir.mode & 0o077) !== 0)) throw new PiNativeFault("storage");
+}
+
 /** Preload once per profile before Pi's synchronous login callback runs. */
 export async function ensureNativeDeviceId(paths: AppPaths): Promise<string> {
   const cached = deviceIdCache.get(paths.userData);
@@ -61,6 +66,10 @@ export async function ensureNativeDeviceId(paths: AppPaths): Promise<string> {
 }
 
 async function readOrCreateNativeDeviceId(paths: AppPaths): Promise<string> {
+  try {
+    await mkdir(piNativeAuthDir(paths), { recursive: true, mode: 0o700 });
+    await assertNativeAuthDir(paths);
+  } catch { throw new PiNativeFault("storage"); }
   const file = piNativeDeviceIdFile(paths);
   try {
     const st = await lstat(file);
@@ -172,8 +181,7 @@ export class PiNativeCredentialStore implements CredentialStore {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw new PiNativeFault("storage");
     }
     try {
-      const dir = await lstat(piNativeAuthDir(this.paths));
-      if (!dir.isDirectory() || (process.platform !== "win32" && (dir.mode & 0o077) !== 0)) throw new PiNativeFault("storage");
+      await assertNativeAuthDir(this.paths);
       const ids = new Set<string>();
       const records = new Map<string, RecordFile>();
       for (const upstreamId of upstreamIds) {
