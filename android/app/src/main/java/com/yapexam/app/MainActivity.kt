@@ -1,0 +1,67 @@
+package com.yapexam.app
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Bundle
+import android.webkit.PermissionRequest
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import androidx.activity.result.contract.ActivityResultContracts
+import com.getcapacitor.BridgeActivity
+import com.getcapacitor.BridgeWebChromeClient
+import com.getcapacitor.BridgeWebViewClient
+import com.yapexam.app.nativebridge.PdfRangeBridge
+import com.yapexam.app.nativebridge.YapExamNativePlugin
+
+class MainActivity : BridgeActivity() {
+    private var microphoneRequest: PermissionRequest? = null
+    private val microphonePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        microphoneRequest?.let { request ->
+            if (granted) request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+            else request.deny()
+        }
+        microphoneRequest = null
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        registerPlugin(YapExamNativePlugin::class.java)
+        super.onCreate(savedInstanceState)
+        val activeBridge = bridge ?: return
+        val pdf = PdfRangeBridge(this)
+        activeBridge.setWebViewClient(object : BridgeWebViewClient(activeBridge) {
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+                pdf.intercept(request) ?: super.shouldInterceptRequest(view, request)
+        })
+        // Capacitor's default audio handler requests MODIFY_AUDIO_SETTINGS too.
+        // Only microphone capture from our own app origin is supported.
+        activeBridge.webView.webChromeClient = object : BridgeWebChromeClient(activeBridge) {
+            override fun onPermissionRequest(request: PermissionRequest) {
+                val origin = request.origin
+                if (origin.scheme != "https" || origin.host != "localhost" ||
+                    origin.port !in listOf(-1, 443) ||
+                    !request.resources.contentEquals(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) ||
+                    microphoneRequest != null) {
+                    request.deny()
+                    return
+                }
+                if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+                } else {
+                    microphoneRequest = request
+                    microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+                }
+            }
+
+            override fun onPermissionRequestCanceled(request: PermissionRequest) {
+                if (microphoneRequest === request) microphoneRequest = null
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        microphoneRequest?.deny()
+        microphoneRequest = null
+        super.onDestroy()
+    }
+}
