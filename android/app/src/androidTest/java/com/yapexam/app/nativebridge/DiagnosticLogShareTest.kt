@@ -19,6 +19,7 @@ import androidx.test.runner.lifecycle.Stage
 import com.getcapacitor.JSObject
 import com.yapexam.app.MainActivity
 import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -75,6 +76,76 @@ class DiagnosticLogShareTest {
                 false
             } catch (_: IllegalArgumentException) { true }
             assertTrue("Unexpected FileProvider root outside share directory", rejected)
+        }
+    }
+
+    @Test
+    fun sameActivityWebViewReloadReleasesUnclaimedWriter() {
+        assumeTrue("Run only on the explicit isolated debug installation",
+            context.packageName == "com.yapexam.app.oauthfixture" &&
+                InstrumentationRegistry.getArguments().getString("logShareFixture") == "true")
+        assertEquals(1, android.provider.Settings.Global.getInt(context.contentResolver,
+            android.provider.Settings.Global.AIRPLANE_MODE_ON, 0))
+        val directory = File(context.cacheDir, DiagnosticLogShareStaging.DIRECTORY)
+        val ids = mutableListOf<String>()
+        val activity = instrument.startActivitySync(Intent(context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        fun js(expression: String): String {
+            val result = LinkedBlockingQueue<String>()
+            instrument.runOnMainSync {
+                activity.bridge.webView.evaluateJavascript(expression) { result.offer(it ?: "null") }
+            }
+            return result.poll(10, TimeUnit.SECONDS) ?: "null"
+        }
+        fun awaitBoot() {
+            val deadline = SystemClock.elapsedRealtime() + 40_000
+            while (SystemClock.elapsedRealtime() < deadline) {
+                if (hasFocus(activity) && js("Boolean(window.harness && window.Capacitor?.Plugins?.YapExamNative && !window.reloadFixtureOldDocument)") == "true") return
+                SystemClock.sleep(150)
+            }
+            throw AssertionError("Fixture WebView did not boot in the same Activity")
+        }
+        fun rpc(method: String, args: JSONObject): JSONObject {
+            js("""(() => { window.reloadFixtureResult=null;
+                window.Capacitor.Plugins.YapExamNative[$method]($args).then(value =>
+                    window.reloadFixtureResult={value:value??{}}).catch(error =>
+                    window.reloadFixtureResult={error:error.code??'unknown'}); return true; })()""")
+            var result = "null"
+            waitFor("Native export fixture RPC did not settle") {
+                result = js("window.reloadFixtureResult")
+                result != "null"
+            }
+            return JSONObject(result)
+        }
+        fun begin(): String = rpc("'logShareBegin'", JSONObject().put("defaultName", "reload-fixture.json"))
+            .getJSONObject("value").getString("id").also(ids::add)
+        fun write(id: String) = rpc("'logShareWrite'", JSONObject().put("id", id).put("base64", "W10="))
+        fun publish(id: String) = rpc("'logSharePublish'", JSONObject().put("id", id))
+        fun files(id: String) = directory.listFiles().orEmpty().filter { it.name == "$id.tmp" || it.name.endsWith("-$id.json") }
+        try {
+            awaitBoot()
+            val plugin = activity.bridge.getPlugin("YapExamNative").instance
+            for (published in listOf(false, true)) {
+                val old = begin()
+                assertTrue(write(old).has("value"))
+                if (published) assertTrue(publish(old).has("value"))
+                assertEquals(1, files(old).size)
+                js("window.reloadFixtureOldDocument=true; true")
+                instrument.runOnMainSync { activity.bridge.webView.reload() }
+                awaitBoot()
+                assertFalse(activity.isDestroyed)
+                assertTrue("Activity's native plugin was replaced", plugin === activity.bridge.getPlugin("YapExamNative").instance)
+                waitFor("Old document's unclaimed file remained") { files(old).isEmpty() }
+                val next = begin()
+                assertEquals("E_SHARE_STALE", write(old).getString("error"))
+                assertTrue(write(next).has("value"))
+                assertTrue(publish(next).has("value"))
+                assertEquals("[]", files(next).single().readText())
+                assertTrue(rpc("'logShareAbort'", JSONObject().put("id", next)).has("value"))
+            }
+        } finally {
+            instrument.runOnMainSync { activity.finish() }
+            ids.flatMap(::files).forEach { it.delete() }
         }
     }
 

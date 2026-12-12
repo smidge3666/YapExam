@@ -21,18 +21,22 @@ internal class LogShareFailure(message: String, val code: String) : IOException(
 internal class DiagnosticLogShareStaging(
     cacheDir: File,
     private val now: () -> Long = System::currentTimeMillis,
+    private val elapsed: () -> Long = { System.nanoTime() / 1_000_000L },
 ) {
     companion object {
         const val DIRECTORY = "diagnostic-log-shares"
         const val MAX_BYTES = 16L * 1024 * 1024
         const val MAX_CHUNK_BYTES = 256 * 1024
         const val RETENTION_MS = 24L * 60 * 60 * 1000
+        // Unclaimed writers have no receiver grant. Bound abandoned JS ownership
+        // independently of wall-clock changes and completed-file retention.
+        const val INACTIVITY_MS = 5L * 60 * 1000
         private val DIRECTORY_MODE = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------"))
         private val FILE_MODE = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"))
     }
 
     private val directory = cacheDir.toPath().resolve(DIRECTORY)
-    private class Export(val id: String, val temp: Path, val target: Path, var channel: FileChannel?) {
+    private class Export(val id: String, val temp: Path, val target: Path, var channel: FileChannel?, var lastProgress: Long) {
         var bytes = 0L
         var published = false
     }
@@ -47,7 +51,20 @@ internal class DiagnosticLogShareStaging(
 
     @Synchronized
     fun expireCompleted() {
-        if (!closed) sweep(abandonedTemps = false)
+        if (!closed) {
+            expireInactive()
+            sweep(abandonedTemps = false)
+        }
+    }
+
+    private fun expireInactive() {
+        active?.takeIf { elapsed() - it.lastProgress >= INACTIVITY_MS }?.let(::discard)
+    }
+
+    /** A replacement WebView document cannot finish its predecessor's export. */
+    @Synchronized
+    fun resetDocument() {
+        active?.let(::discard)
     }
 
     private fun sweep(abandonedTemps: Boolean) {
@@ -71,6 +88,7 @@ internal class DiagnosticLogShareStaging(
     @Synchronized
     fun begin(defaultName: String): String {
         if (closed) throw LogShareFailure("Log sharing unavailable", "E_SHARE")
+        expireInactive()
         if (active != null) throw LogShareFailure("A log export is already active", "E_BUSY")
         if (!Files.exists(directory, NOFOLLOW_LINKS)) Files.createDirectory(directory, DIRECTORY_MODE)
         if (!Files.isDirectory(directory, NOFOLLOW_LINKS)) throw IOException("Invalid share directory")
@@ -83,7 +101,7 @@ internal class DiagnosticLogShareStaging(
         val target = directory.resolve("$stem-$id.json")
         Files.createFile(temp, FILE_MODE)
         try {
-            active = Export(id, temp, target, FileChannel.open(temp, WRITE, NOFOLLOW_LINKS))
+            active = Export(id, temp, target, FileChannel.open(temp, WRITE, NOFOLLOW_LINKS), elapsed())
             return id
         } catch (error: Exception) {
             runCatching { Files.deleteIfExists(temp) }
@@ -91,8 +109,11 @@ internal class DiagnosticLogShareStaging(
         }
     }
 
-    private fun requireActive(id: String): Export = active?.takeIf { it.id == id }
-        ?: throw LogShareFailure("Log export is no longer active", "E_SHARE_STALE")
+    private fun requireActive(id: String): Export {
+        expireInactive()
+        return active?.takeIf { it.id == id }
+            ?: throw LogShareFailure("Log export is no longer active", "E_SHARE_STALE")
+    }
 
     @Synchronized
     fun write(id: String, bytes: ByteArray) {
@@ -105,6 +126,7 @@ internal class DiagnosticLogShareStaging(
             val buffer = ByteBuffer.wrap(bytes)
             while (buffer.hasRemaining()) channel.write(buffer)
             export.bytes += bytes.size
+            if (bytes.isNotEmpty()) export.lastProgress = elapsed()
         } catch (error: Exception) {
             discard(export)
             throw error
@@ -124,6 +146,7 @@ internal class DiagnosticLogShareStaging(
             if (Files.exists(export.target, NOFOLLOW_LINKS)) throw IOException("Share filename collision")
             Files.move(export.temp, export.target, ATOMIC_MOVE)
             export.published = true
+            export.lastProgress = elapsed()
             return export.target.toFile()
         } catch (error: Exception) {
             discard(export)
@@ -136,6 +159,7 @@ internal class DiagnosticLogShareStaging(
      * longer active, so late aborts cannot invalidate a receiver's read grant. */
     @Synchronized
     fun claim(id: String): File? {
+        expireInactive()
         val export = active?.takeIf { it.id == id && it.published } ?: return null
         active = null
         return export.target.toFile()

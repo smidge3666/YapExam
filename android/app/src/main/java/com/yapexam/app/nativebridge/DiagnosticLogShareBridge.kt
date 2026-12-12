@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.core.content.FileProvider
 import com.getcapacitor.JSObject
 import com.getcapacitor.PluginCall
@@ -25,7 +26,7 @@ internal fun diagnosticLogShareChooser(context: Context, file: File): Intent {
 }
 
 internal class DiagnosticLogShareBridge(private val activity: Activity) {
-    private val staging = DiagnosticLogShareStaging(activity.cacheDir)
+    private val staging = DiagnosticLogShareStaging(activity.cacheDir, elapsed = SystemClock::elapsedRealtime)
     private val handler = Handler(Looper.getMainLooper())
     private var resumed = false
     private val expiryIntervalMs = 60L * 60 * 1000
@@ -42,6 +43,8 @@ internal class DiagnosticLogShareBridge(private val activity: Activity) {
     }
 
     fun setResumed(value: Boolean) { resumed = value }
+
+    fun resetDocument() { staging.resetDocument() }
 
     fun close() {
         handler.removeCallbacks(expiry)

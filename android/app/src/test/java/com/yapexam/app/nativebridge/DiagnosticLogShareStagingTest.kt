@@ -13,12 +13,13 @@ class DiagnosticLogShareStagingTest {
     private lateinit var directory: Path
     private lateinit var staging: DiagnosticLogShareStaging
     private var clock = 1_800_000_000_000L
+    private var elapsed = 1000L
 
     @Before
     fun setUp() {
         root = Files.createTempDirectory("log-share-test")
         directory = root.resolve(DiagnosticLogShareStaging.DIRECTORY)
-        staging = DiagnosticLogShareStaging(root.toFile()) { clock }
+        staging = DiagnosticLogShareStaging(root.toFile(), now = { clock }, elapsed = { elapsed })
     }
 
     @After
@@ -101,6 +102,79 @@ class DiagnosticLogShareStagingTest {
         assertFalse(incomplete.exists())
         assertTrue(retained.exists())
         failure("E_SHARE") { staging.begin("agent-log.json") }
+    }
+
+    @Test
+    fun abandonmentSweepRecoversBothPartialAndPublishedWriters() {
+        for (publish in listOf(false, true)) {
+            val old = staging.begin("abandoned.json")
+            staging.write(old, "[]".toByteArray())
+            if (publish) staging.publish(old)
+            assertEquals(1, entries().size)
+            clock += 2 * DiagnosticLogShareStaging.RETENTION_MS
+            elapsed += 2 * DiagnosticLogShareStaging.RETENTION_MS
+            staging.expireCompleted()
+            assertTrue(entries().isEmpty())
+
+            val replacement = staging.begin("replacement.json")
+            failure("E_SHARE_STALE") { staging.write(old, byteArrayOf(9)) }
+            failure("E_SHARE_STALE") { staging.publish(old) }
+            assertNull(staging.claim(old))
+            staging.abort(old)
+            failure("E_BUSY") { staging.begin("overlap.json") }
+            staging.write(replacement, "{}".toByteArray())
+            assertEquals("{}", staging.publish(replacement).readText())
+            staging.abort(replacement)
+        }
+    }
+
+    @Test
+    fun beginChecksElapsedInactivityAndActualProgressRefreshesDeadline() {
+        val old = staging.begin("old.json")
+        clock += 2 * DiagnosticLogShareStaging.RETENTION_MS
+        elapsed += DiagnosticLogShareStaging.INACTIVITY_MS - 1
+        failure("E_BUSY") { staging.begin("overlap.json") }
+        staging.write(old, byteArrayOf(1))
+        elapsed += DiagnosticLogShareStaging.INACTIVITY_MS - 1
+        failure("E_BUSY") { staging.begin("overlap.json") }
+        val pending = staging.publish(old)
+        elapsed += DiagnosticLogShareStaging.INACTIVITY_MS - 1
+        failure("E_BUSY") { staging.begin("overlap.json") }
+        elapsed += 1
+        val next = staging.begin("next.json")
+        assertFalse(pending.exists())
+        staging.write(next, byteArrayOf(2))
+        elapsed += DiagnosticLogShareStaging.INACTIVITY_MS
+        // A late chunk cannot revive an expired owner, even before the sweep.
+        failure("E_SHARE_STALE") { staging.write(next, byteArrayOf(3)) }
+        assertTrue(entries().isEmpty())
+    }
+
+    @Test
+    fun documentResetDiscardsUnclaimedFilesAndPreservesClaimedRetention() {
+        val first = staging.begin("claimed.json")
+        staging.write(first, "[]".toByteArray())
+        val retained = staging.publish(first)
+        assertEquals(retained, staging.claim(first))
+        for (publish in listOf(false, true)) {
+            val abandoned = staging.begin("abandoned.json")
+            staging.write(abandoned, "{}".toByteArray())
+            if (publish) staging.publish(abandoned)
+            staging.resetDocument()
+            assertEquals(listOf(retained.toPath()), entries())
+            val next = staging.begin("next.json")
+            staging.abort(abandoned)
+            assertNull(staging.claim(abandoned))
+            failure("E_BUSY") { staging.begin("overlap.json") }
+            staging.abort(next)
+            assertEquals("[]", retained.readText())
+        }
+        elapsed += DiagnosticLogShareStaging.INACTIVITY_MS
+        staging.expireCompleted()
+        assertEquals("[]", retained.readText())
+        clock += DiagnosticLogShareStaging.RETENTION_MS
+        staging.expireCompleted()
+        assertFalse(retained.exists())
     }
 
     @Test
