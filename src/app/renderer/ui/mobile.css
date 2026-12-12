@@ -23,6 +23,18 @@
 :root[data-mobile="true"] .mobile-sheet-peek,
 :root[data-mobile="true"] .mobile-practice-back { display: none; }
 :root[data-mobile="true"] .pdf-bottom-bar { bottom: calc(16px + var(--mobile-keyboard-inset)); }
+:root[data-mobile="true"] .question-pane { --mobile-paper-dock-right: 16px; }
+:root[data-mobile="true"] .question-paper:is([data-active-panel="controls"],[data-active-panel="scheme"]) .question-pane {
+  --mobile-paper-dock-right: calc(16px + min(var(--scheme-width),calc(100% - 120px)));
+}
+/* Keep the pencil at the right-hand end of the dock. Its center aligns with
+   the floating orb's 64px box, including when the composer isn't mounted. */
+:root[data-mobile="true"] .pdf-bottom-center { justify-content: flex-end; }
+:root[data-mobile="true"] .pdf-bottom-center .pdf-draw-toggle { margin-inline-end: 10px; }
+:root[data-mobile="true"] .pdf-bottom-right { display: none; }
+:root[data-mobile="true"] .analysis-slot .analysis-slot-actions { grid-row: 1; }
+:root[data-mobile="true"] .analysis-slot .analysis-slot-file { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root[data-mobile="true"] .analysis-slot .analysis-slot-actions button { min-height: 44px; }
 :root[data-mobile="true"] .question-pane .pdf-page-stack { padding-bottom: calc(max(24px, var(--composer-clearance, 24px)) + var(--mobile-keyboard-inset)); }
 :root[data-mobile="true"] .modal-backdrop { bottom: var(--mobile-keyboard-inset); }
 :root[data-mobile="true"] .modal { max-height: calc(100dvh - var(--mobile-keyboard-inset) - 32px); }
@@ -83,6 +95,57 @@
 :root[data-mobile="true"] .deepgram-profile-option:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 :root[data-mobile="true"] .deepgram-profile-option:has(input:disabled) { opacity: .6; }
 :root[data-mobile="true"] .toasts { top: calc(env(safe-area-inset-top) + var(--chrome-height) + 8px); }
+
+/* Equal portrait previews, including on wider mobile layouts. */
+:root[data-mobile="true"] .home-action-tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 12px;
+  max-width: 420px;
+  margin-inline: auto;
+}
+:root[data-mobile="true"] .home-action-tiles:not(:has(.home-recent-tile)) {
+  grid-template-columns: minmax(0, 1fr);
+  max-width: 204px;
+}
+:root[data-mobile="true"] .home-tile {
+  width: 100%;
+  min-width: 0;
+  padding: 6px;
+  gap: 8px;
+}
+:root[data-mobile="true"] .home-tile-preview { position: relative; min-width: 0; }
+:root[data-mobile="true"] .home-tile-subject {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  max-width: calc(100% - 12px);
+  padding: 3px 6px;
+  border-radius: 5px;
+  background: #141414e8;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:root[data-mobile="true"] .home-tile-label { min-width: 0; }
+:root[data-mobile="true"] .session-heatmap,
+:root[data-mobile="true"] .page-section { min-width: 0; max-width: 100%; }
+:root[data-mobile="true"] .session-heatmap-scroll { max-width: 100%; overflow: visible; }
+:root[data-mobile="true"] .session-heatmap-grid {
+  grid-template-columns: 26px repeat(var(--heatmap-weeks), minmax(0, 18px));
+  min-width: 0;
+  gap: 2px;
+}
+:root[data-mobile="true"] .session-heatmap-grid .heatmap-tile { min-width: 0; }
+:root[data-mobile="true"] .heatmap-month,
+:root[data-mobile="true"] .heatmap-weekday { font-size: clamp(8px, 2.7vw, 10px); }
+:root[data-mobile="true"] .heatmap-month[data-last-week="true"] { width: max-content; justify-self: end; }
+:root[data-mobile="true"] .heatmap-legend { gap: 6px; flex-wrap: wrap; }
 
 /* Keep the provider header and actions outside the scrolling body. Long
  * catalogues scroll independently, leaving connection fields reachable. */
@@ -185,21 +248,6 @@
     overflow-wrap: anywhere;
     text-align: center;
   }
-  :root[data-mobile="true"] .home-action-tiles { flex-direction: column; gap: 10px; }
-  :root[data-mobile="true"] .home-tile {
-    display: grid;
-    grid-template-columns: 70px minmax(0, 1fr);
-    grid-template-rows: auto auto;
-    align-items: center;
-    width: 100%;
-    max-width: 480px;
-    gap: 4px 12px;
-  }
-  :root[data-mobile="true"] .home-tile-preview { grid-row: 1 / 3; }
-  :root[data-mobile="true"] .home-tile-meta { margin-top: 0; }
-  :root[data-mobile="true"] .session-heatmap-scroll { max-width: 100%; overflow-x: auto; }
-  :root[data-mobile="true"] .session-heatmap,
-  :root[data-mobile="true"] .page-section { min-width: 0; max-width: 100%; }
   :root[data-mobile="true"] .session-card-row { align-items: stretch; }
   :root[data-mobile="true"] .nav-item,
   :root[data-mobile="true"] .session-entry,
@@ -329,8 +377,10 @@
     gap: 4px;
   }
   :root[data-mobile="true"] .pdf-bottom-left { gap: 6px; }
+  :root[data-mobile="true"] .question-pane,
+  :root[data-mobile="true"] .question-paper:is([data-active-panel="controls"],[data-active-panel="scheme"]) .question-pane { --mobile-paper-dock-right: 8px; }
   :root[data-mobile="true"] .pdf-bottom-center,
-  :root[data-mobile="true"] .pdf-bottom-center:has(.pdf-composer-island) { justify-content: flex-start; width: 100%; }
+  :root[data-mobile="true"] .pdf-bottom-center:has(.pdf-composer-island) { justify-content: flex-end; width: 100%; }
   :root[data-mobile="true"] .pdf-bottom-right { display: none; }
   :root[data-mobile="true"] .mobile-paper-controls-toggle { display: inline-grid; place-items: center; min-width: 44px; pointer-events: auto; }
   :root[data-mobile="true"] .pdf-composer-island { max-width: none; max-height: calc(100dvh - var(--mobile-keyboard-inset) - 140px); }
@@ -421,32 +471,10 @@
   :root[data-mobile="true"] .settings-content > .panel > .panel-body { padding: 12px 4px; }
   :root[data-mobile="true"] .settings-content :is(.field, .color-control, .line-row strong) { font-size: 14px; }
   :root[data-mobile="true"] .settings-content :is(.field-note, .panel-note, .line-row small) { font-size: 13px; }
-  :root[data-mobile="true"] .settings-content .color-grid {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 10px;
-  }
-  :root[data-mobile="true"] .settings-content .color-control {
-    min-width: 0;
-    min-height: 56px;
-    flex-wrap: wrap;
-    gap: 8px;
-    border-radius: var(--mobile-card-radius);
-  }
-  :root[data-mobile="true"] .settings-content .color-control input[type="color"] {
-    flex: none;
-    width: 44px;
-    height: 44px;
-  }
-  :root[data-mobile="true"] .settings-content .color-control code { overflow-wrap: anywhere; }
   :root[data-mobile="true"] .settings-content .preset-save { flex-direction: column; align-items: stretch; }
   :root[data-mobile="true"] .settings-content .preset-save .field { flex: none; min-width: 0; }
   :root[data-mobile="true"] .settings-content .margin-row input[type="range"] { min-width: 0; }
   :root[data-mobile="true"] .settings-content input[type="range"] { min-height: 44px; max-width: 100%; }
-  :root[data-mobile="true"] .settings-content .overlay-colour-picker input { height: 44px; }
-  :root[data-mobile="true"] .settings-content .overlay-colour-field,
-  :root[data-mobile="true"] .settings-content .page-map-setting-row { min-width: 0; max-width: 100%; flex-wrap: wrap; }
-  :root[data-mobile="true"] .settings-content .overlay-style-preview { min-width: 0; max-width: 100%; }
-  :root[data-mobile="true"] .settings-content .page-map-setting-row input[type="color"] { flex: none; width: 44px; height: 44px; }
   :root[data-mobile="true"] .settings-content :is(.overlay-style, .answer-preferences) { border-radius: var(--mobile-card-radius); }
   :root[data-mobile="true"] .settings-content .answer-actions { flex-wrap: wrap; }
   :root[data-mobile="true"] .settings-content :is(.field > span:has(> input[type="checkbox"]), .field:has(> input[type="checkbox"]), .schema-settings:has(> input[type="checkbox"])) {
@@ -585,3 +613,93 @@
   :root[data-mobile="true"] .question-paper .paper-overlay,
   :root[data-mobile="true"] .question-paper .paper-overlay[data-open="true"] { transition: none; }
 }
+
+/* Compact Appearance controls apply at every mobile viewport width. */
+:root[data-mobile="true"] .settings-content .color-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+:root[data-mobile="true"] .settings-content .color-control {
+  min-width: 0;
+  min-height: 44px;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--mobile-pill-radius);
+  cursor: pointer;
+}
+:root[data-mobile="true"] .settings-content .color-control input[type="color"] {
+  flex: none;
+  width: 22px;
+  height: 22px;
+}
+:root[data-mobile="true"] .settings-content .color-grid > .color-control {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) 14px;
+  grid-template-rows: auto auto;
+  align-content: center;
+  column-gap: 4px;
+  row-gap: 0;
+  padding-inline: 8px;
+  font-size: 12px;
+}
+:root[data-mobile="true"] .settings-content .color-grid > .color-control > span {
+  grid-area: 1 / 2;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.2;
+}
+:root[data-mobile="true"] .settings-content .color-grid > .color-control input[type="color"] { grid-area: 1 / 1 / 3 / 2; }
+:root[data-mobile="true"] .settings-content .color-grid > .color-control code {
+  grid-area: 2 / 2;
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 10px;
+}
+:root[data-mobile="true"] .settings-content .color-grid > .color-control::after { grid-area: 1 / 3 / 3 / 4; }
+:root[data-mobile="true"] .settings-content .color-control code { overflow-wrap: anywhere; }
+:root[data-mobile="true"] .settings-content .overlay-colour-picker input { width: 22px; height: 22px; }
+:root[data-mobile="true"] .settings-content .overlay-colour-field,
+:root[data-mobile="true"] .settings-content .page-map-setting-row { min-width: 0; max-width: 100%; flex-wrap: wrap; }
+:root[data-mobile="true"] .settings-content .overlay-style-preview { min-width: 0; max-width: 100%; }
+:root[data-mobile="true"] .settings-content .page-map-setting-row input[type="color"] { flex: none; width: 22px; height: 22px; }
+:root[data-mobile="true"] .settings-content .page-map-setting-row,
+:root[data-mobile="true"] .settings-content .overlay-colour-picker {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--mobile-pill-radius);
+  cursor: pointer;
+}
+:root[data-mobile="true"] .settings-content .page-map-setting-row > span { flex: 1; min-width: 0; }
+:root[data-mobile="true"] .settings-content .overlay-colour-picker { align-self: end; flex: 1 1 auto; }
+:root[data-mobile="true"] .settings-content .overlay-hex-field { flex: 1 1 110px; }
+:root[data-mobile="true"] .settings-content .overlay-colour-field { gap: 6px; }
+/* The whole pill is the associated native color-input label. The pencil
+ * is decorative, so it adds neither a second focus stop nor a click handler. */
+:root[data-mobile="true"] .settings-content :is(.color-control, .overlay-colour-picker, .page-map-setting-row)::after {
+  content: "";
+  flex: none;
+  width: 14px;
+  height: 14px;
+  justify-self: end;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 20h9M16 3l5 5-12 12-5 1 1-5z'/%3E%3C/svg%3E") center / contain no-repeat;
+  pointer-events: none;
+}
+:root[data-mobile="true"] .settings-content :is(.color-control, .overlay-colour-picker, .page-map-setting-row):has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+:root[data-mobile="true"] .settings-content :is(.color-control, .overlay-colour-picker, .page-map-setting-row) input[type="color"] {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+:root[data-mobile="true"] .settings-content :is(.color-control, .overlay-colour-picker, .page-map-setting-row) input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
+:root[data-mobile="true"] .settings-content :is(.color-control, .overlay-colour-picker, .page-map-setting-row) input[type="color"]::-webkit-color-swatch { border: 1px solid var(--line); border-radius: 50%; }

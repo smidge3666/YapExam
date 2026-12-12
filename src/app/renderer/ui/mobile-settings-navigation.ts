@@ -1,8 +1,8 @@
 export const SETTINGS_TABS = ["general", "appearance", "models", "providers", "agents", "schemas", "debug"] as const;
 export type SettingsTab = typeof SETTINGS_TABS[number];
 
-const EDITABLE = 'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="slider"], .cm-editor, .model-picker-menu';
-const MODAL = 'dialog[open], .modal-backdrop:not(.settings-backdrop), .schema-discard-dialog';
+const EDITABLE = 'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="slider"], .cm-editor, .model-picker-menu, .settings-help';
+const MODAL = 'dialog[open], .modal-backdrop:not(.settings-backdrop), .schema-discard-dialog, [data-settings-help-open]';
 const SLOP = 6, DISTANCE = 56, DOMINANCE = 1.4;
 
 export function adjacentSettingsTab(tab: SettingsTab, direction: 1 | -1): SettingsTab | undefined {

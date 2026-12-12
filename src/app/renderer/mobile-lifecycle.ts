@@ -1,6 +1,7 @@
 import type { AppPlugin } from "@capacitor/app";
 import type { KeyboardPlugin } from "@capacitor/keyboard";
 import type { PluginListenerHandle } from "@capacitor/core";
+import { dismissSettingsHelp } from "./ui/settings-help-dismiss.js";
 
 export const isMobile = () => typeof document !== "undefined" && document.documentElement?.dataset.mobile === "true";
 export const isMobileDrawer = () => isMobile() && window.matchMedia("(max-width: 959px)").matches;
@@ -56,7 +57,7 @@ export function dismissMobileDialog(doc: Document): boolean {
   const top = (selector: string) => Array.from(doc.querySelectorAll<HTMLElement>(selector)).filter(visible).at(-1);
   const dialog = top("dialog[open]") ?? top(".modal-backdrop:not(.settings-backdrop)") ??
     top(".answer-discard, .scheme-repair, .practice-context");
-  if (!dialog) return false;
+  if (!dialog) return dismissSettingsHelp(doc);
   if (dialog.dataset.mobileBackBlocked === "true") return true;
   const dismiss = dialog.querySelector<HTMLButtonElement>("button[data-mobile-back], button.close-button, button.discard-cancel");
   if (dismiss && !dismiss.disabled) dismiss.click();

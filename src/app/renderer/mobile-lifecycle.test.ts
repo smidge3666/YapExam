@@ -149,6 +149,14 @@ describe("mobile lifecycle", () => {
     expect(dismissMobileDialog(doc)).toBe(false);
   });
 
+  it("dismisses Settings help before allowing Back to unwind Settings", () => {
+    const p = fakePlatform();
+    const dispatchEvent = vi.fn();
+    p.elements.set("[data-settings-help-open]", [{ getClientRects: () => [1], closest: () => null, dispatchEvent }]);
+    expect(dismissMobileDialog(p.doc as unknown as Document)).toBe(true);
+    expect(dispatchEvent.mock.calls[0]?.[0].type).toBe("yapexam:settings-help-dismiss");
+  });
+
   it("flushes drafts and releases voice on inactive transition, deduping visibility and native events", () => {
     const p = fakePlatform();
     const flushDrafts = vi.fn(async () => true);
