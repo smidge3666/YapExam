@@ -916,3 +916,292 @@ describe("a JOINED task that does not settle is a visible failure (review round 
     }
   });
 });
+
+function v4InputFor(
+  conversationId: Awaited<ReturnType<typeof openRun>>["conversationId"],
+  runId: string,
+  questionPages: number[],
+  schemePages: number[],
+  visionConcurrency: number,
+) {
+  return {
+    ...inputFor(conversationId, runId, questionPages, schemePages),
+    extractionVersion: 4 as const,
+    visionConcurrency,
+    structure: {
+      pageCounts: { question: Math.max(1, ...questionPages), scheme: Math.max(1, ...schemePages) },
+      promptHash: "d".repeat(64),
+      routeHash: "e".repeat(64),
+      code: null,
+    },
+  };
+}
+
+async function heldV4Endpoint() {
+  const requests: { slot: "question" | "scheme"; pageNumber: number; version: number }[] = [];
+  const held = new Map<string, ServerResponse>();
+  const disconnected: string[] = [];
+  let peak = 0;
+  const slotPeak = { question: 0, scheme: 0 };
+  const server = createServer((req, res) => {
+    let raw = "";
+    req.on("data", chunk => { raw += chunk; });
+    req.on("end", () => {
+      const body = JSON.parse(raw) as { messages: { role: string; content: { type: string; text: string }[] }[] };
+      const input = JSON.parse(body.messages.find(m => m.role === "user")!.content.find(c => c.type === "text")!.text) as {
+        slot: "question" | "scheme"; pageNumber: number; version: number;
+      };
+      requests.push(input);
+      const key = pageKeyFor(input.slot, input.pageNumber);
+      held.set(key, res);
+      res.on("close", () => {
+        if (held.get(key) === res) {
+          held.delete(key);
+          if (!res.writableEnded) disconnected.push(key);
+        }
+      });
+      peak = Math.max(peak, held.size);
+      for (const slot of ["question", "scheme"] as const) {
+        slotPeak[slot] = Math.max(slotPeak[slot], [...held.keys()].filter(k => k.startsWith(slot === "question" ? "q:" : "s:")).length);
+      }
+    });
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as { port: number }).port;
+  return {
+    baseUrl: `http://127.0.0.1:${port}/v1`,
+    requests,
+    disconnected,
+    get peak() { return peak; },
+    slotPeak,
+    wait: (pageKey: string) => vi.waitFor(() => expect(held.has(pageKey)).toBe(true), { timeout: 3_000, interval: 5 }),
+    release(pageKey: string) {
+      const res = held.get(pageKey)!;
+      expect(res).toBeDefined();
+      held.delete(pageKey);
+      const input = requests.findLast(r => pageKeyFor(r.slot, r.pageNumber) === pageKey)!;
+      const obs = JSON.stringify({
+        version: 4,
+        fragments: [{
+          printedLabel: `${input.pageNumber}(a)`,
+          markdown: `${input.slot} page ${input.pageNumber}`,
+          box: [0.1, 0.1, 0.8, 0.2],
+          kind: "text",
+          marks: { text: "[2]", amounts: [2] },
+          requiresVisualGrading: false,
+          figureRefs: [],
+        }],
+        figures: [],
+      });
+      const base = { id: "chatcmpl-v4", object: "chat.completion.chunk", created: 1, model: "m" };
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write(`data: ${JSON.stringify({ ...base, choices: [{ index: 0, delta: { role: "assistant", content: obs }, finish_reason: null }] })}\n\n`);
+      res.write(`data: ${JSON.stringify({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\n`);
+      res.end("data: [DONE]\n\n");
+    },
+    async close() {
+      server.closeAllConnections();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    },
+  };
+}
+
+describe("v4 parallel Stage 1 Vision worker pool", () => {
+  const fastBitmap: PageTaskDeps["requestBitmap"] = async request => ({
+    pageKey: request.pageKey,
+    bytes: PNG,
+    mimeType: "image/png",
+    pixelWidth: 10,
+    pixelHeight: 10,
+    longEdgePx: request.longEdgePx,
+  });
+
+  it("fans out up to visionConcurrency v4 pages across both slots and reports all active pages", async () => {
+    const endpoint = await heldV4Endpoint();
+    const f = await openRun({ baseUrl: endpoint.baseUrl });
+    const progress: RunProgress[] = [];
+    const runner = new AnalysisRunner({ harness: f.harness, onProgress: p => progress.push(p) });
+    let pending: Promise<RunProgress> | undefined;
+    try {
+      pending = runner.start(
+        v4InputFor(f.conversationId, "v4-pool-4", [1, 2, 3, 4, 5, 6], [1, 2], 4),
+        { ...f.deps, requestBitmap: fastBitmap },
+      );
+      // Interleaved queue starts q:01, s:01, q:02, s:02 concurrently.
+      await Promise.all(["q:01", "s:01", "q:02", "s:02"].map(key => endpoint.wait(key)));
+      expect(endpoint.peak).toBe(4);
+      expect(endpoint.slotPeak).toEqual({ question: 2, scheme: 2 });
+      expect(progress.some(p =>
+        (p.activePageKeysBySlot?.question.length ?? 0) >= 2 &&
+        (p.activePageKeysBySlot?.scheme.length ?? 0) >= 2,
+      )).toBe(true);
+
+      // Once both scheme pages finish, all 4 workers shift onto the remaining question pages.
+      endpoint.release("s:01");
+      endpoint.release("s:02");
+      await Promise.all(["q:03", "q:04"].map(key => endpoint.wait(key)));
+      expect(endpoint.peak).toBe(4);
+      expect(endpoint.slotPeak.question).toBe(4);
+
+      endpoint.release("q:01");
+      endpoint.release("q:02");
+      await Promise.all(["q:05", "q:06"].map(key => endpoint.wait(key)));
+      for (const key of ["q:03", "q:04", "q:05", "q:06"]) endpoint.release(key);
+
+      expect(await pending).toMatchObject({
+        status: "complete",
+        pagesDone: 8,
+        pagesTotal: 8,
+        pagesFailed: 0,
+        modelCalls: 8,
+        currentPageKeys: { question: null, scheme: null },
+        activePageKeysBySlot: { question: [], scheme: [] },
+      });
+      expect(progress.map(p => p.pagesDone)).toEqual(progress.map(p => p.pagesDone).sort((a, b) => a - b));
+    } finally {
+      runner.stop();
+      await endpoint.close();
+      await pending?.catch(() => undefined);
+      await f.close();
+    }
+  });
+
+  it("enforces strict single-page concurrency when visionConcurrency is 1", async () => {
+    const endpoint = await heldV4Endpoint();
+    const f = await openRun({ baseUrl: endpoint.baseUrl });
+    const runner = new AnalysisRunner({ harness: f.harness });
+    let pending: Promise<RunProgress> | undefined;
+    try {
+      pending = runner.start(
+        v4InputFor(f.conversationId, "v4-pool-1", [1, 2], [1], 1),
+        { ...f.deps, requestBitmap: fastBitmap },
+      );
+      await endpoint.wait("q:01");
+      await new Promise(resolve => setTimeout(resolve, 30));
+      expect(endpoint.peak).toBe(1);
+      endpoint.release("q:01");
+      await endpoint.wait("s:01");
+      expect(endpoint.peak).toBe(1);
+      endpoint.release("s:01");
+      await endpoint.wait("q:02");
+      expect(endpoint.peak).toBe(1);
+      endpoint.release("q:02");
+      expect(await pending).toMatchObject({ status: "complete", pagesDone: 3, modelCalls: 3 });
+    } finally {
+      runner.stop();
+      await endpoint.close();
+      await pending?.catch(() => undefined);
+      await f.close();
+    }
+  });
+
+  it("recovers multiple same-slot v4 tasks after crash, honors pre-wake Stop, and resumes cleanly", async () => {
+    const endpoint = await heldV4Endpoint();
+    const f = await openRun({ baseUrl: endpoint.baseUrl });
+    const input = v4InputFor(f.conversationId, "v4-multi-recover", [1, 2, 3, 4], [1], 4);
+    await f.harness.commit(async tx => {
+      const manifest = await tx.doc(AnalysisManifestDoc);
+      manifest.runId = input.runId;
+      manifest.extractionVersion = 4;
+      manifest.pageKeys = ["q:01", "q:02", "q:03", "q:04", "s:01"];
+      manifest.structure = { ...input.structure, state: "extracting", canRetry: false, inputDigest: null, projection: null };
+      for (const page of [
+        { slot: "question" as const, pageNumber: 1 },
+        { slot: "question" as const, pageNumber: 2 },
+        { slot: "question" as const, pageNumber: 3 },
+        { slot: "scheme" as const, pageNumber: 1 },
+      ]) {
+        await tx.createTask(
+          AnalyzePageTask,
+          { runId: input.runId, pageKey: pageKeyFor(page.slot, page.pageNumber), slot: page.slot, pageNumber: page.pageNumber, extractionVersion: 4 },
+          { ownership: { kind: "conversation" }, conversationId: f.conversationId },
+        );
+      }
+    }, ctx);
+    await f.close();
+
+    const harness = await Harness.open(
+      await openNodeSqliteStorage(f.dbPath),
+      { models: () => ({}) as never, registry: AnalysisRunner.registry(), onReport: () => {} },
+      ctx,
+    );
+    const runner = new AnalysisRunner({ harness });
+    let pending: Promise<RunProgress> | undefined;
+    try {
+      expect((await harness.inspect(ctx)).tasks).toHaveLength(4);
+      pending = runner.start(input, { ...f.deps, requestBitmap: fastBitmap });
+      runner.stop();
+      await Promise.all(["q:01", "q:02", "q:03", "s:01"].map(key => endpoint.wait(key)));
+      for (const key of ["q:01", "q:02", "q:03", "s:01"]) endpoint.release(key);
+      expect(await pending).toMatchObject({ status: "stopped", pagesDone: 4, pagesTotal: 5 });
+      expect(endpoint.requests.map(r => pageKeyFor(r.slot, r.pageNumber))).not.toContain("q:04");
+
+      // Continue runs only q:04 without re-sending any committed page.
+      pending = runner.start(input, { ...f.deps, requestBitmap: fastBitmap });
+      await endpoint.wait("q:04");
+      endpoint.release("q:04");
+      expect(await pending).toMatchObject({ status: "complete", pagesDone: 5, pagesTotal: 5, modelCalls: 5 });
+      expect(endpoint.requests.map(r => pageKeyFor(r.slot, r.pageNumber)).sort()).toEqual(["q:01", "q:02", "q:03", "q:04", "s:01"]);
+    } finally {
+      runner.stop();
+      await endpoint.close();
+      await pending?.catch(() => undefined);
+      await harness.close(ctx);
+    }
+  });
+
+  it("keeps slow warnings scoped per pageKey when sibling pages run concurrently in the same slot", async () => {
+    const endpoint = await heldV4Endpoint();
+    const f = await openRun({ baseUrl: endpoint.baseUrl });
+    const progress: RunProgress[] = [];
+    const runner = new AnalysisRunner({ harness: f.harness, onProgress: p => progress.push(p) });
+    let pending: Promise<RunProgress> | undefined;
+    try {
+      pending = runner.start(
+        v4InputFor(f.conversationId, "v4-slow-per-page", [1, 2], [], 2),
+        { ...f.deps, requestBitmap: fastBitmap },
+      );
+      await Promise.all([endpoint.wait("q:01"), endpoint.wait("q:02")]);
+      runner.recordPageEvent({ event: "analysis.task.start", runId: "v4-slow-per-page", pageKey: "q:01", attempt: 1 });
+      runner.recordPageEvent({ event: "analysis.task.start", runId: "v4-slow-per-page", pageKey: "q:02", attempt: 1 });
+      runner.recordPageEvent({ event: "analysis.model.slow", runId: "v4-slow-per-page", pageKey: "q:01", attempt: 1 });
+      await vi.waitFor(() => expect(progress.at(-1)?.slowPageKeys?.question).toEqual([{ pageKey: "q:01", attempt: 1 }]));
+
+      // Settling q:02 must not clear q:01's slow warning.
+      endpoint.release("q:02");
+      await vi.waitFor(() => expect(progress.some(p => p.settledPage?.pageKey === "q:02")).toBe(true));
+      expect(progress.at(-1)?.slowPageKeys?.question).toEqual([{ pageKey: "q:01", attempt: 1 }]);
+      expect(progress.at(-1)?.slowPages.question).toEqual({ pageKey: "q:01", attempt: 1 });
+
+      endpoint.release("q:01");
+      expect(await pending).toMatchObject({ status: "complete", slowPages: { question: null, scheme: null }, slowPageKeys: { question: [], scheme: [] } });
+    } finally {
+      runner.stop();
+      await endpoint.close();
+      await pending?.catch(() => undefined);
+      await f.close();
+    }
+  });
+
+  it("aborts all concurrently held v4 Vision requests on departure", async () => {
+    const endpoint = await heldV4Endpoint();
+    const f = await openRun({ baseUrl: endpoint.baseUrl });
+    const runner = new AnalysisRunner({ harness: f.harness });
+    let pending: Promise<RunProgress> | undefined;
+    try {
+      pending = runner.start(
+        v4InputFor(f.conversationId, "v4-depart-4", [1, 2, 3, 4], [], 4),
+        { ...f.deps, requestBitmap: fastBitmap },
+      );
+      await Promise.all(["q:01", "q:02", "q:03", "q:04"].map(key => endpoint.wait(key)));
+      runner.depart();
+      await vi.waitFor(() => expect(endpoint.disconnected.slice().sort()).toEqual(["q:01", "q:02", "q:03", "q:04"]));
+      expect(await pending).toMatchObject({ status: "stopped", pagesDone: 0 });
+    } finally {
+      runner.depart();
+      await endpoint.close();
+      await pending?.catch(() => undefined);
+      await f.close();
+    }
+  });
+});

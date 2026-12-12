@@ -89,6 +89,16 @@ describe("v4 structure controls", () => {
     expect(interrupted).not.toContain("Continue analysis");
     expect(render({ status: "stopped", pagesDone: 20, structure: structure("interrupted") })).toContain("Continue analysis");
   });
+  it("displays multiple concurrently active pages per slot and slow badges", () => {
+    const parallelHtml = render({
+      status: "running",
+      structure: structure("extracting"),
+      activePageKeys: { question: "q:01", scheme: "s:01" },
+      activePageKeysBySlot: { question: ["q:01", "q:02", "q:03"], scheme: ["s:01"] },
+    });
+    expect(parallelHtml).toContain("Question paper: pages 1, 2, 3");
+    expect(parallelHtml).toContain("Marking scheme: page 1");
+  });
   it("masks provisional units, including a prior terminal projection during an accepted running push, while preserving legacy behavior", () => {
     for (const phase of ["extracting", "structuring", "interrupted"] as const) {
       expect(structureAllowsUnits({ ...state, structure: structure(phase) })).toBe(false);

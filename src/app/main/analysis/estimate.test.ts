@@ -18,3 +18,25 @@ it("reports structuring separately from the Vision estimate", () => {
   expect(buildEstimate(input, true)).toMatchObject({ modelCalls: 3, structureCalls: { initial: 1, maxRepair: 1 } });
   expect(buildEstimate(input).structureCalls).toBeUndefined();
 });
+it("scales v4 elapsed time estimates and remaining ETA by configured Vision concurrency", () => {
+  const input = { question: { pageCount: 10, pages: [1, 2, 3, 4, 5, 6, 7, 8] }, scheme: { pageCount: 4, pages: [1, 2] } };
+  // 10 total pages at concurrency 4 -> ceil(10/4) = 3 waves; calls and tokens stay additive.
+  expect(buildEstimate(input, true, 4)).toMatchObject({
+    modelCalls: 10,
+    timeMs: { p50: 3 * ESTIMATE_SAMPLE.p50Ms, p95: 3 * ESTIMATE_SAMPLE.p95Ms },
+    tokens: { input: 10 * ESTIMATE_SAMPLE.inputTokensPerCall, output: 10 * ESTIMATE_SAMPLE.outputTokensPerCall },
+  });
+  expect(buildEstimate(input, true, 1).timeMs).toEqual({
+    p50: 10 * ESTIMATE_SAMPLE.p50Ms,
+    p95: 10 * ESTIMATE_SAMPLE.p95Ms,
+  });
+  expect(estimateRemaining({ question: 6, scheme: 2 }, { question: [100, 100], scheme: [200, 200] }, 4)).toEqual({
+    remainingMs: 250,
+    basis: "observed",
+  });
+  expect(estimateRemaining({ question: 2, scheme: 0 }, { question: [100, 100], scheme: [] }, 4)).toEqual({
+    remainingMs: 100,
+    basis: "observed",
+  });
+  expect(estimateRemaining({ question: 0, scheme: 0 }, { question: [], scheme: [] }, 4).remainingMs).toBe(0);
+});

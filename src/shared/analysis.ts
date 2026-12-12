@@ -17,10 +17,13 @@
 /** Which of the two session slots a page belongs to. Mirrors `PdfSlot`, not redefined. */
 export type PaperSlot = "question" | "scheme";
 export type ActivePageKeys = Readonly<Record<PaperSlot, string | null>>;
+export type ActivePageKeyLists = Readonly<Record<PaperSlot, readonly string[]>>;
 export type RemainingPages = Readonly<Record<PaperSlot, number>>;
 export type AnalysisEta = { readonly remainingMs: number; readonly basis: "sample" | "observed" };
 export type SettledPage = { readonly slot: PaperSlot; readonly pageKey: string; readonly status: PageStatus };
-export type SlowPageKeys = Readonly<Record<PaperSlot, { readonly pageKey: string; readonly attempt: number } | null>>;
+export type SlowPageEntry = { readonly pageKey: string; readonly attempt: number };
+export type SlowPageKeys = Readonly<Record<PaperSlot, SlowPageEntry | null>>;
+export type SlowPageKeyLists = Readonly<Record<PaperSlot, readonly SlowPageEntry[]>>;
 
 export type PageApproach = "vision" | "local_blank";
 

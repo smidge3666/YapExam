@@ -131,6 +131,10 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
   const hasRun = !!analysis.state?.runId;
   const progress = analysis.progress;
   const activePageKeys = progress?.currentPageKeys ?? analysis.state?.activePageKeys;
+  const activePageKeysBySlot = progress?.activePageKeysBySlot ?? analysis.state?.activePageKeysBySlot ?? (activePageKeys ? {
+    question: activePageKeys.question ? [activePageKeys.question] : [],
+    scheme: activePageKeys.scheme ? [activePageKeys.scheme] : [],
+  } : undefined);
   const presented = presentStatus({
     status: retrying ? (stoppingRetry ? "stopping" : "running") : status,
     pagesFailed: progress?.pagesFailed ?? analysis.state?.pagesFailed ?? 0,
@@ -237,7 +241,14 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
     const handle = setTimeout(() => {
       void loadEstimate({ question: ranges.question, scheme: ranges.scheme }, estimateKey);
     }, 250);
-    return () => clearTimeout(handle);
+    const onPreferencesChange = () => {
+      void loadEstimate({ question: ranges.question, scheme: ranges.scheme }, estimateKey);
+    };
+    window.addEventListener("yapexam:analysis-preferences-change", onPreferencesChange);
+    return () => {
+      clearTimeout(handle);
+      window.removeEventListener("yapexam:analysis-preferences-change", onPreferencesChange);
+    };
   }, [ranges.question, ranges.scheme, estimateEnabled, loadEstimate, estimateKey]);
 
   // --- running -------------------------------------------------------------
@@ -402,11 +413,17 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
           </p>
         ) : null}
 
-        {running && activePageKeys && Object.values(activePageKeys).some(Boolean) && <p className="field-note">
+        {running && activePageKeysBySlot && (activePageKeysBySlot.question.length > 0 || activePageKeysBySlot.scheme.length > 0) && <p className="field-note">
           {(["question", "scheme"] as const).flatMap(slot => {
-            const pageKey = activePageKeys[slot];
-            return pageKey ? [t["analysis.activePage"](t[`session.slot.${slot}`], Number(pageKey.split(":")[1])) +
-              (progress?.slowPages[slot]?.pageKey === pageKey ? ` (${t["analysis.slow"]})` : "")] : [];
+            const pageKeys = activePageKeysBySlot[slot];
+            if (!pageKeys.length) return [];
+            const slowEntries = progress?.slowPageKeys?.[slot] ?? (progress?.slowPages[slot] ? [progress.slowPages[slot]] : []);
+            const slowSet = new Set(slowEntries.map(entry => entry.pageKey));
+            const label = pageKeys.length === 1
+              ? t["analysis.activePage"](t[`session.slot.${slot}`], Number(pageKeys[0]!.split(":")[1]))
+              : t["analysis.activePages"](t[`session.slot.${slot}`], pageKeys.map(key => Number(key.split(":")[1])).join(", "));
+            const anySlow = pageKeys.some(key => slowSet.has(key));
+            return [label + (anySlow ? ` (${t["analysis.slow"]})` : "")];
           }).join(" · ")}
         </p>}
 

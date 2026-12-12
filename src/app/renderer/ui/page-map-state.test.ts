@@ -70,6 +70,25 @@ describe("physical page map", () => {
     const stopped = { ...state, pageProgressSeq: 5, status: "stopped", activePageKeys: { question: null, scheme: null } };
     expect(statuses(projectPageMap("question", 6, null, stopped, progress))[3]).toBe("failed");
   });
+  it("marks every concurrently active page in a slot when activePageKeysBySlot is present", () => {
+    const parallel: RunProgressView = {
+      ...progress,
+      seq: 6,
+      currentPageKeys: { question: "q:04", scheme: "s:01" },
+      activePageKeysBySlot: { question: ["q:04", "q:05"], scheme: ["s:01"] },
+    };
+    expect(statuses(projectPageMap("question", 6, null, state, parallel))).toEqual([
+      "unselected", "committed", "unselected", "active", "active", "unselected",
+    ]);
+    const fromState: AnalysisStateView = {
+      ...state,
+      pageProgressSeq: 6,
+      activePageKeysBySlot: { question: ["q:04", "q:05"], scheme: ["s:01"] },
+    };
+    expect(statuses(projectPageMap("question", 6, null, fromState, null))).toEqual([
+      "unselected", "committed", "unselected", "active", "active", "unselected",
+    ]);
+  });
   it("keeps validated custom colors and defaults invalid stored preferences", () => {
     expect(resolvePageMapPalette({ committed: "#ABCDEF", failed: "red", pending: null, unselected: "#000" })).toEqual({
       ...DEFAULT_PAGE_MAP_PALETTE, committed: "#abcdef",

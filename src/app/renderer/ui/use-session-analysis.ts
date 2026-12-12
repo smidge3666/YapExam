@@ -20,7 +20,17 @@
  */
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { ActivePageKeys, AnalysisEstimate, RemainingPages, AnalysisEta, SettledPage, SlowPageKeys, StructureState } from "@shared/analysis.js";
+import type {
+  ActivePageKeyLists,
+  ActivePageKeys,
+  AnalysisEstimate,
+  AnalysisEta,
+  RemainingPages,
+  SettledPage,
+  SlowPageKeyLists,
+  SlowPageKeys,
+  StructureState,
+} from "@shared/analysis.js";
 import type { PairingStatus } from "@shared/pairing.js";
 import type { IpcRequest, IpcResponse } from "@shared/ipc.js";
 import type { GradableUnit } from "@shared/gradable-unit.js";
@@ -51,10 +61,12 @@ export interface RunProgressView {
   readonly modelCalls: number;
   readonly currentPageKey: string | null;
   readonly currentPageKeys: ActivePageKeys;
+  readonly activePageKeysBySlot?: ActivePageKeyLists;
   readonly remainingPages: RemainingPages;
   readonly eta: AnalysisEta | null;
   readonly settledPage: SettledPage | null;
   readonly slowPages: SlowPageKeys;
+  readonly slowPageKeys?: SlowPageKeyLists;
   readonly pairing: PairingStatus;
   readonly pairingCoverage: string;
   readonly pairingReasons: readonly string[];
@@ -100,6 +112,7 @@ const EMPTY: AnalysisStateView = {
   pageStates: [],
   pageProgressSeq: 0,
   activePageKeys: { question: null, scheme: null },
+  activePageKeysBySlot: { question: [], scheme: [] },
 };
 
 /**
@@ -329,10 +342,12 @@ export function useSessionAnalysis(
           modelCalls: event.modelCalls,
           currentPageKey: event.currentPageKey,
           currentPageKeys: event.currentPageKeys,
+          ...(event.activePageKeysBySlot ? { activePageKeysBySlot: event.activePageKeysBySlot } : {}),
           remainingPages: event.remainingPages,
           eta: event.eta,
           settledPage: event.settledPage,
           slowPages: event.slowPages,
+          ...(event.slowPageKeys ? { slowPageKeys: event.slowPageKeys } : {}),
           pairing: event.pairing,
           pairingCoverage: event.pairingCoverage,
           pairingReasons: event.pairingReasons,

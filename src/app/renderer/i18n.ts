@@ -188,6 +188,7 @@ export interface AppStrings {
   readonly "analysis.retryNote": string;
   readonly "analysis.progress": (done: number, total: number) => string;
   readonly "analysis.activePage": (slot: string, page: number) => string;
+  readonly "analysis.activePages": (slot: string, pages: string) => string;
   readonly "analysis.slow": string;
   readonly "analysis.remainingTime": (time: string, sample: boolean) => string;
   readonly "analysis.resume": string;
@@ -344,6 +345,7 @@ const EN: AppStrings = {
   "analysis.retryNote": "Retry keeps successful pages and uses neighboring selected pages as context. New requests use your model allowance.",
   "analysis.progress": (done, total) => `${done} of ${total} pages done`,
   "analysis.activePage": (slot, page) => `${slot}: page ${page}`,
+  "analysis.activePages": (slot, pages) => `${slot}: pages ${pages}`,
   "analysis.slow": "slow response",
   "analysis.remainingTime": (time, sample) => `Estimated remaining: ${time}${sample ? " (sample-based)" : ""}`,
   "analysis.resume": "Continue analysis",
@@ -500,6 +502,7 @@ const MS: AppStrings = {
   "analysis.retryNote": "Cubaan semula mengekalkan halaman berjaya dan menggunakan halaman terpilih bersebelahan sebagai konteks. Permintaan baharu menggunakan kuota model anda.",
   "analysis.progress": (done, total) => `${done} daripada ${total} halaman selesai`,
   "analysis.activePage": (slot, page) => `${slot}: halaman ${page}`,
+  "analysis.activePages": (slot, pages) => `${slot}: halaman ${pages}`,
   "analysis.slow": "respons perlahan",
   "analysis.remainingTime": (time, sample) => `Anggaran baki: ${time}${sample ? " (berdasarkan sampel)" : ""}`,
   "analysis.resume": "Teruskan analisis",

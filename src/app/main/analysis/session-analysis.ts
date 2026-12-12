@@ -29,14 +29,29 @@ import { assembleStructure } from "./paper-structure-assembler.js";
 import { quarantineStructure } from "./paper-structure-validation.js";
 import type { AssembledStructure } from "./paper-structure-types.js";
 import { reconcileStructure, projectReviewRegions, type StructureManifest } from "./structure-projection.js";
-import type { AnalysisStatus, PageAnalysis, PaperSlot, AgentLogPage, PageMapState, ActivePageKeys } from "@shared/analysis.js";
+import type {
+  ActivePageKeyLists,
+  ActivePageKeys,
+  AgentLogPage,
+  AnalysisStatus,
+  PageAnalysis,
+  PageMapState,
+  PaperSlot,
+  SlowPageKeyLists,
+} from "@shared/analysis.js";
+import type { AnalysisImageFormat } from "@shared/analysis-preferences.js";
 
-import { ANALYSIS_CONFIG, ANALYSIS_ENCODING_PROFILES, type AnalysisEncodingName } from "./analysis-config.js";
+import {
+  ANALYSIS_CONFIG,
+  normalizeAnalysisEncoding,
+  resolveAnalysisEncodingProfile,
+  type AnalysisEncodingName,
+} from "./analysis-config.js";
 import { createRealHarness, SessionHarnessManager } from "./harness-manager.js";
 import { openSessionLog, validateAgentLogRequest, type SessionLog } from "./session-log.js";
 import { AnalysisManifestDoc, PageAnalysisDoc, GradableUnitDoc, RunStateDocToken } from "./analysis-docs.js";
 import { AnalysisRunner, type RunClaim, type RunProgress } from "./analysis-runner.js";
-import { BitmapBroker, type BitmapAcceptance, type PageBitmap } from "./bitmap-broker.js";
+import { BitmapBroker, BitmapRejected, type BitmapAcceptance, type PageBitmap } from "./bitmap-broker.js";
 import { computeStaleness, extractionVersionOf, pageDocKey, pageKeyFor, parsePageKey } from "./run-manifest.js";
 import { deriveAnalysis } from "./pairing.js";
 import { projectCommittedUnits } from "./structure-projection.js";
@@ -90,10 +105,12 @@ export interface ProgressEvent {
   readonly modelCalls: number;
   readonly currentPageKey: string | null;
   readonly currentPageKeys: Readonly<Record<PaperSlot, string | null>>;
+  readonly activePageKeysBySlot?: ActivePageKeyLists;
   readonly settledPage: RunProgress["settledPage"];
   readonly remainingPages: RunProgress["remainingPages"];
   readonly eta: RunProgress["eta"];
   readonly slowPages: RunProgress["slowPages"];
+  readonly slowPageKeys?: SlowPageKeyLists;
   readonly structureState?: RunProgress["structureState"];
   readonly pairing: PairingStatus;
   readonly pairingReasons: readonly PairingReason[];
@@ -153,7 +170,7 @@ interface SessionExtras {
   readonly conversationId: ConversationId;
   readonly runner: AnalysisRunner;
   readonly broker: BitmapBroker;
-  analysisEncoding: AnalysisEncodingName;
+  analysisEncoding: AnalysisImageFormat;
   /** Pages the live run selected, so a bitmap outside them is refused. */
   selected: ReadonlySet<string>;
   /**
@@ -889,7 +906,12 @@ export class SessionAnalysisService {
    * counter here, next to the run that owns it, is what makes a replayed push harmless rather
    * than a second state change.
    */
-  readonly #progressSeq = new Map<string, { runId: string; seq: number; activePageKeys: ActivePageKeys }>();
+  readonly #progressSeq = new Map<string, {
+    runId: string;
+    seq: number;
+    activePageKeys: ActivePageKeys;
+    activePageKeysBySlot: ActivePageKeyLists;
+  }>();
 
   /**
    * The last pair verdict derived for each session, so a progress push can carry it.
@@ -959,7 +981,16 @@ export class SessionAnalysisService {
     if (input.currentRunId !== input.progress.runId) return;
     const last = this.#progressSeq.get(input.sessionKey);
     const seq = (last?.runId === input.progress.runId ? last.seq : 0) + 1;
-    this.#progressSeq.set(input.sessionKey, { runId: input.progress.runId, seq, activePageKeys: input.progress.currentPageKeys });
+    const activePageKeysBySlot: ActivePageKeyLists = input.progress.activePageKeysBySlot ?? {
+      question: input.progress.currentPageKeys.question ? [input.progress.currentPageKeys.question] : [],
+      scheme: input.progress.currentPageKeys.scheme ? [input.progress.currentPageKeys.scheme] : [],
+    };
+    this.#progressSeq.set(input.sessionKey, {
+      runId: input.progress.runId,
+      seq,
+      activePageKeys: input.progress.currentPageKeys,
+      activePageKeysBySlot,
+    });
     if (!sink) return;
 
     // Only a verdict derived for THIS run is shown; anything else is `unknown`, which is the
@@ -978,10 +1009,12 @@ export class SessionAnalysisService {
       modelCalls: input.progress.modelCalls,
       currentPageKey: input.progress.currentPageKey,
       currentPageKeys: input.progress.currentPageKeys,
+      activePageKeysBySlot,
       settledPage: input.progress.settledPage,
       remainingPages: input.progress.remainingPages,
       eta: input.progress.eta,
       slowPages: input.progress.slowPages,
+      ...(input.progress.slowPageKeys ? { slowPageKeys: input.progress.slowPageKeys } : {}),
       ...(input.progress.structureState ? { structureState: input.progress.structureState } : {}),
       pairing: pairing?.status ?? "unknown",
       pairingReasons: pairing ? [...pairing.reasons] : [],
@@ -989,9 +1022,14 @@ export class SessionAnalysisService {
     });
   }
 
+  readonly #resolveAnalysisEncoding: () => AnalysisImageFormat;
+
   constructor(private readonly paths: AppPaths, private readonly voiceHost?: VoiceHost, private readonly gradeHost?: GradeHost,
-    private readonly analysisEncoding: AnalysisEncodingName = "png-default",
+    analysisEncoding: AnalysisEncodingName | (() => AnalysisImageFormat) = "png",
     private readonly cropGradeSource: typeof cropSourceImage = cropSourceImage) {
+    this.#resolveAnalysisEncoding = typeof analysisEncoding === "function"
+      ? () => normalizeAnalysisEncoding(analysisEncoding())
+      : () => normalizeAnalysisEncoding(analysisEncoding);
     this.#guard = new SessionHarnessManager<Harness>(paths, {
       createHarness: async (storagePath, identity) => {
         const session = () => identity && this.#sessions.get(this.#key(identity.subjectId, identity.sessionId));
@@ -1216,6 +1254,11 @@ export class SessionAnalysisService {
         },
       });
 
+      // Serialize Stage 1 bitmap acquisition per slot in main so concurrent v4 Vision
+      // workers never collide on BitmapBroker's 1-per-slot invariant or start premature
+      // request timers while waiting for the single renderer rasteriser. The permit is
+      // released as soon as the bitmap bytes arrive, before the Vision API call starts.
+      const rasterQueue = createSlotRasterQueue();
       const deps: PageTaskDeps = {
         ...input.deps,
         resolveTarget: input.resolveTarget,
@@ -1223,10 +1266,11 @@ export class SessionAnalysisService {
         // product supplies none, so the real pi-ai caller is built here with the key resolved
         // inside its closure.
         caller: input.deps.caller ?? createPageModelCaller(input.resolveApiKey),
-        requestBitmap: (request: Parameters<PageTaskDeps["requestBitmap"]>[0], signal) => {
+        requestBitmap: (request: Parameters<PageTaskDeps["requestBitmap"]>[0], signal) => rasterQueue(request.slot, signal, () => {
           // Publish the request first so a renderer receiver can answer it, then wait for
-          // THAT renderer's reply.
-          const profile = ANALYSIS_ENCODING_PROFILES[this.#sessions.get(key)?.analysisEncoding ?? "png-default"];
+          // THAT renderer's reply. Automatic and explicit retries always fall back to lossless PNG.
+          const format: AnalysisImageFormat = request.isRetry ? "png" : (this.#sessions.get(key)?.analysisEncoding ?? "png");
+          const profile = resolveAnalysisEncodingProfile(format);
           const { imageBytesCap, ...encoding } = profile;
           const bound = { ...request, encoding, imageBytesCap };
           return broker.request(bound, () => this.#onRequestPage?.({
@@ -1242,7 +1286,7 @@ export class SessionAnalysisService {
             requestId: request.requestId,
             encoding,
           }) ?? null, signal);
-        },
+        }),
       };
 
       this.#sessions.set(key, {
@@ -1265,7 +1309,7 @@ export class SessionAnalysisService {
           onSettled: (progress, signal) => this.#derivePairingAfterRun(input.subjectId, input.sessionId, progress, signal),
         }),
         broker,
-        analysisEncoding: "png-default",
+        analysisEncoding: this.#resolveAnalysisEncoding(),
         selected: new Set<string>(),
         pageRanges: { question: null, scheme: null },
         // Written and read synchronously, so no await can slip between the check and the set.
@@ -1596,6 +1640,7 @@ export class SessionAnalysisService {
       readonly context?: Context;
       readonly stopRequested?: boolean;
       readonly extractionVersion?: ExtractionVersion;
+      readonly visionConcurrency?: number;
       readonly pageCounts?: Readonly<Record<PaperSlot, number>>;
     },
   ): Promise<{ running: Promise<RunProgress> }> {
@@ -1802,6 +1847,7 @@ export class SessionAnalysisService {
     readonly context?: Context;
     readonly stopRequested?: boolean;
     readonly extractionVersion?: ExtractionVersion;
+    readonly visionConcurrency?: number;
     readonly pageCounts?: Readonly<Record<PaperSlot, number>>;
   }, session: SessionExtras): Promise<{ running: Promise<RunProgress> }> {
     this.#assertStillAdmitting(input.subjectId, input.sessionId);
@@ -1817,7 +1863,7 @@ export class SessionAnalysisService {
       // against it without the callback awaiting the manifest (round 1, R5).
       const key = this.#key(input.subjectId, input.sessionId);
       this.#liveRun.set(key, input.runId);
-      session.analysisEncoding = this.analysisEncoding;
+      session.analysisEncoding = this.#resolveAnalysisEncoding();
       this.#pairingByRun.delete(key);
       session.pageRanges = { question: input.pageRanges.question, scheme: input.pageRanges.scheme };
       session.selected = new Set([
@@ -1842,6 +1888,7 @@ export class SessionAnalysisService {
           },
           context: input.context ?? this.#context,
           extractionVersion: input.extractionVersion,
+          ...(input.visionConcurrency !== undefined ? { visionConcurrency: input.visionConcurrency } : {}),
           structure,
         },
         session.deps,
@@ -1952,6 +1999,7 @@ export class SessionAnalysisService {
     readonly runId: string;
     readonly context?: Context;
     readonly stopRequested?: () => boolean;
+    readonly visionConcurrency?: number;
   }): Promise<RunProgress> {
     return this.#retry(input);
   }
@@ -1963,6 +2011,7 @@ export class SessionAnalysisService {
     readonly runId: string;
     readonly context?: Context;
     readonly stopRequested?: () => boolean;
+    readonly visionConcurrency?: number;
   }): Promise<RunProgress> {
     return this.#retry(input);
   }
@@ -2025,6 +2074,7 @@ export class SessionAnalysisService {
     readonly runId: string;
     readonly context?: Context;
     readonly stopRequested?: () => boolean;
+    readonly visionConcurrency?: number;
   }): Promise<RunProgress> {
     const session = this.#requireOpen(input.subjectId, input.sessionId, input.context ?? this.#context, { forWork: true });
     if (input.pageKey !== undefined && !parsePageKey(input.pageKey)) throw new Error("invalid page key");
@@ -2064,6 +2114,7 @@ export class SessionAnalysisService {
       readonly runId: string;
       readonly context?: Context;
       readonly stopRequested?: () => boolean;
+      readonly visionConcurrency?: number;
     },
     session: SessionExtras,
     claim: RunClaim,
@@ -2116,7 +2167,7 @@ export class SessionAnalysisService {
     session.selected = new Set(targets);
     const key = this.#key(input.subjectId, input.sessionId);
     this.#liveRun.set(key, currentRunId);
-    session.analysisEncoding = this.analysisEncoding;
+    session.analysisEncoding = this.#resolveAnalysisEncoding();
     this.#pairingByRun.delete(key);
     const running = claim.begin({
       subjectId: input.subjectId,
@@ -2134,6 +2185,7 @@ export class SessionAnalysisService {
       preserveRunTotals: true,
       schemaSnapshot: manifest.schemaSnapshot,
       extractionVersion: extractionVersionOf(manifest),
+      ...(input.visionConcurrency !== undefined ? { visionConcurrency: input.visionConcurrency } : {}),
       structure,
     }, session.deps);
     return { running };
@@ -2656,6 +2708,7 @@ export class SessionAnalysisService {
     pageStates: readonly PageMapState[];
     pageProgressSeq: number;
     activePageKeys: ActivePageKeys;
+    activePageKeysBySlot?: ActivePageKeyLists;
     /** The current run's failed pages, so a Retry control can name them (Gate 4, contract §10.1). */
     failedPages: readonly {
       readonly pageKey: string;
@@ -2766,6 +2819,8 @@ export class SessionAnalysisService {
       pageProgressSeq: progress?.runId === manifest?.runId ? progress?.seq ?? 0 : 0,
       activePageKeys: !staleness.stale && session.runner.isRunning && progress?.runId === manifest?.runId
         ? progress?.activePageKeys ?? { question: null, scheme: null } : { question: null, scheme: null },
+      activePageKeysBySlot: !staleness.stale && session.runner.isRunning && progress?.runId === manifest?.runId
+        ? progress?.activePageKeysBySlot ?? { question: [], scheme: [] } : { question: [], scheme: [] },
     };
   }
 
@@ -2819,6 +2874,36 @@ export class SessionAnalysisService {
     // "out of range" because the assignment landed on a throwaway object.
     return extras;
   }
+}
+
+/** Serialize per-slot Stage 1 bitmap acquisition in main while letting Vision HTTP calls run in parallel. */
+function createSlotRasterQueue() {
+  const tails: Record<PaperSlot, Promise<void>> = {
+    question: Promise.resolve(),
+    scheme: Promise.resolve(),
+  };
+  return async <T>(slot: PaperSlot, signal: AbortSignal | undefined, work: () => Promise<T>): Promise<T> => {
+    if (signal?.aborted) throw new BitmapRejected("unknown_run", "bitmap request interrupted");
+    const prior = tails[slot];
+    let release!: () => void;
+    const turn = new Promise<void>(resolve => { release = resolve; });
+    tails[slot] = prior.then(() => turn);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const onAbort = () => reject(new BitmapRejected("unknown_run", "bitmap request interrupted"));
+        if (signal?.aborted) { onAbort(); return; }
+        signal?.addEventListener("abort", onAbort, { once: true });
+        void prior.then(() => {
+          signal?.removeEventListener("abort", onAbort);
+          resolve();
+        });
+      });
+      if (signal?.aborted) throw new BitmapRejected("unknown_run", "bitmap request interrupted");
+      return await work();
+    } finally {
+      release();
+    }
+  };
 }
 
 /** Bitmap a caller may hand straight to the broker (used by the IPC layer). */

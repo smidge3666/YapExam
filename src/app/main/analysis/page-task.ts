@@ -231,6 +231,7 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
           let validation: ValidationDiagnostic | undefined;
           let validationCheck: string | undefined;
           const extract = async (): Promise<ClassifiedFailure | null> => {
+            const isRetryAttempt = attempt > 1 || task.input.failedPageRepair === true;
             let bitmap: Awaited<ReturnType<PageTaskDeps["requestBitmap"]>>;
             try {
               bitmap = await deps.requestBitmap({
@@ -241,6 +242,7 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
                 longEdgePx: config.renderLongEdgePx,
                 reason: "initial",
                 purpose: "analysis",
+                ...(isRetryAttempt ? { isRetry: true } : {}),
                 requestId: randomUUID(),
               }, signal);
             } catch (error) {
@@ -300,7 +302,7 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
                 try {
                   const neighbor = await deps.requestBitmap({ runId, pageKey: neighborKey, slot,
                     pageNumber: neighborNumber, longEdgePx: config.renderLongEdgePx,
-                    reason: "initial", purpose: "analysis", requestId: randomUUID(), contextForPageKey: pageKey }, signal);
+                    reason: "initial", purpose: "analysis", isRetry: true, requestId: randomUUID(), contextForPageKey: pageKey }, signal);
                   contextImages.push({ pageNumber: neighborNumber, image: "bytes" in neighbor ? neighbor : null });
                 } catch (error) {
                   // Never silently omit a required selected neighbor and spend a paid call on
@@ -457,10 +459,11 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
             error: failure && { code: failure.code, message: failure.message, ...(validation ? { validation } : {}) },
           };
           if (failure?.retryable && attempt - priorAttempts <= config.retryCap) {
-            const backoffMs = Math.min(
-              config.backoffMaxMs,
-              retryAfterMs ?? config.backoffBaseMs * 2 ** (attempt - priorAttempts - 1),
-            );
+            const baseBackoff = retryAfterMs ?? config.backoffBaseMs * 2 ** (attempt - priorAttempts - 1);
+            // Add modest jitter on live runs when no server Retry-After is specified so concurrent
+            // workers recovering from a shared 429/5xx do not retry in lockstep.
+            const jitter = !deps.sleep && retryAfterMs === null ? Math.round(baseBackoff * Math.random() * 0.25) : 0;
+            const backoffMs = Math.min(config.backoffMaxMs, baseBackoff + jitter);
             event("analysis.task.retry", { code: failure.code, backoffMs, validationCheck });
             try {
               if (deps.sleep) await deps.sleep(backoffMs, signal);

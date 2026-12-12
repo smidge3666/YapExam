@@ -47,6 +47,7 @@ export interface AnalysisHandlerDeps {
   readonly paths: AppPaths;
   readonly resourcesDir: string;
   readonly pageTimeoutSeconds?: () => number;
+  readonly visionConcurrency?: () => number;
   readonly clerk: Clerk;
   /** Effective vision model for the current subject, resolved from role settings. */
   readonly resolveVisionTarget: (subjectId?: string) => ReturnType<VisionTargetSource>;
@@ -196,10 +197,12 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
         modelCalls: progress.modelCalls,
         currentPageKey: progress.currentPageKey,
         currentPageKeys: progress.currentPageKeys,
+        ...(progress.activePageKeysBySlot ? { activePageKeysBySlot: progress.activePageKeysBySlot } : {}),
         settledPage: progress.settledPage,
         remainingPages: progress.remainingPages,
         eta: progress.eta,
         slowPages: progress.slowPages,
+        ...(progress.slowPageKeys ? { slowPageKeys: progress.slowPageKeys } : {}),
         ...(progress.structureState ? { structureState: progress.structureState } : {}),
         pairing: progress.pairing,
         pairingReasons: progress.pairingReasons,
@@ -480,6 +483,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
         schemeSha256,
         pageRanges: { question: request.questionPageRange, scheme: request.schemePageRange },
         extractionVersion: sameInputs && manifest ? extractionVersionOf(manifest) : 4,
+        ...(deps.visionConcurrency ? { visionConcurrency: deps.visionConcurrency() } : {}),
         pageCounts: { question: questionCount.pages, scheme: schemeCount.pages },
         stopRequested: pending.stopped,
       }).catch(error => {
@@ -561,7 +565,12 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
         if (!pinned || !sameSchema(pinned.schemaSnapshot, schema.schema)) throw appError(E.INVALID, "The schema context changed. Start a fresh analysis.");
         if ("pageKey" in target) expectedRun = (await sessionService.manifest(subjectId, sessionId))?.runId ?? undefined;
         checkDeparture();
-        const shared = { subjectId, sessionId, stopRequested: () => pending.stopped };
+        const shared = {
+          subjectId,
+          sessionId,
+          stopRequested: () => pending.stopped,
+          ...(deps.visionConcurrency ? { visionConcurrency: deps.visionConcurrency() } : {}),
+        };
         const settled = "pageKey" in target
           ? sessionService.retryPage({ ...shared, pageKey: target.pageKey, runId: expectedRun ?? newRunId(Date.now(), () => Math.random().toString(16).slice(2, 10)) })
           : target.structure ? sessionService.retryStructure({ ...shared, runId: target.runId })
@@ -681,7 +690,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
     return buildEstimate({
       question: { pageCount: pageCounts.question, pages: selected.question },
       scheme: { pageCount: pageCounts.scheme, pages: selected.scheme },
-    }, true);
+    }, true, deps.visionConcurrency?.());
   }
 
   handle("analysis:submitBitmap", async (request, window) => {

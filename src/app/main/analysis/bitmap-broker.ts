@@ -56,6 +56,8 @@ export interface BitmapRequest {
   readonly purpose: "analysis" | "grading";
   /** Main-owned authorization for a retry's context-only bitmap; never sent over IPC. */
   readonly contextForPageKey?: string;
+  /** Main-internal hint: automatic or explicit retries use lossless PNG instead of WebP. */
+  readonly isRetry?: boolean;
   /** Unique main-issued correlation for this acquisition, including its fallback. */
   readonly requestId: string;
   readonly encoding?: Pick<AnalysisEncodingProfile, "mimeType" | "quality">;
