@@ -14,7 +14,8 @@ import javax.crypto.spec.GCMParameterSpec
 /** Encrypt only with a non-exportable AndroidKeyStore key. Never log an
  * exception, plaintext, ciphertext, or substitute another storage backend.
  */
-class KeystoreBridge {
+class KeystoreBridge internal constructor(private val alias: String) {
+    constructor() : this(ALIAS)
     companion object {
         private const val ALIAS = "yapexam_master_v1"
         private const val KEYSTORE = "AndroidKeyStore"
@@ -27,15 +28,15 @@ class KeystoreBridge {
 
     private fun key(create: Boolean): SecretKey {
         val store = KeyStore.getInstance(KEYSTORE).apply { load(null) }
-        if (store.containsAlias(ALIAS)) {
-            return store.getKey(ALIAS, null) as? SecretKey
+        if (store.containsAlias(alias)) {
+            return store.getKey(alias, null) as? SecretKey
                 ?: throw IllegalStateException("Key unavailable.")
         }
         // Decryption never replaces a missing or invalidated key.
         check(create)
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE)
         generator.init(
-            KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                 .setKeySize(256)
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)

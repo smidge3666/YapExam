@@ -18,7 +18,11 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Native response bodies are read only when JS requests the next bounded chunk. */
-class HttpStreamBridge(private val emit: (String, JSObject) -> Unit) {
+class HttpStreamBridge internal constructor(
+    private val emit: (String, JSObject) -> Unit,
+    configureClient: OkHttpClient.Builder.() -> Unit
+) {
+    constructor(emit: (String, JSObject) -> Unit) : this(emit, {})
     private companion object {
         const val TAG = "YapExamNativeHttp"
     }
@@ -37,6 +41,7 @@ class HttpStreamBridge(private val emit: (String, JSObject) -> Unit) {
     private var destroyed = false
     private val readers = Executors.newCachedThreadPool()
     private val client = OkHttpClient.Builder()
+        .apply(configureClient)
         .followRedirects(false)
         .followSslRedirects(false)
         .retryOnConnectionFailure(false)

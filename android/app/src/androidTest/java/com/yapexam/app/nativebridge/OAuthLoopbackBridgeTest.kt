@@ -5,6 +5,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.getcapacitor.JSObject
 import com.getcapacitor.PluginCall
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -47,6 +48,126 @@ class OAuthLoopbackBridgeTest {
             tasks.add(action)
         }
         fun await(): () -> Unit = requireNotNull(tasks.poll(5, TimeUnit.SECONDS))
+    }
+
+    private class CallbackFixture {
+        private val context = InstrumentationRegistry.getInstrumentation().targetContext
+        private val events = LinkedBlockingQueue<JSObject>()
+        val bridge = OAuthLoopbackBridge(context, { _, data -> events.add(data) },
+            launchBrowser = { _, _ -> }, foregroundApp = { error("Unexpected foreground request") })
+        val returnIntent = "intent://oauth-return#Intent;scheme=yapexam;package=${context.packageName};end"
+        val port: Int
+        val callback = "/auth/callback?state=fixture-state&code=fixture-code"
+
+        init {
+            bridge.setResumed(true)
+            val binding = Call(JSObject().put("id", "fixture").put("port", 0).put("host", "127.0.0.1"))
+            bridge.loopbackListen(binding)
+            port = binding.await().getInt("port")
+        }
+
+        fun arm(redirect: String = "http://127.0.0.1:$port/auth/callback") {
+            val url = "https://example.invalid/authorize".toHttpUrl().newBuilder()
+                .addQueryParameter("redirect_uri", redirect)
+                .addQueryParameter("state", "fixture-state").build()
+            val open = Call(JSObject().put("url", url.toString()))
+            bridge.openExternalUrl(open)
+            open.await()
+        }
+
+        fun respond(
+            path: String = callback,
+            status: Int = 200,
+            headers: JSObject = JSObject().put("Content-Type", "text/html"),
+            body: String = "<html><body>fixture</body></html>"
+        ): String = Socket("127.0.0.1", port).use { socket ->
+            socket.soTimeout = 5_000
+            socket.getOutputStream().write("GET $path HTTP/1.1\r\nHost: 127.0.0.1:$port\r\nConnection: close\r\n\r\n".toByteArray())
+            socket.getOutputStream().flush()
+            val event = requireNotNull(events.poll(5, TimeUnit.SECONDS))
+            assertEquals(path, event.getString("url"))
+            val response = Call(JSObject().put("id", "fixture").put("requestId", event.getString("requestId"))
+                .put("status", status).put("headers", headers).put("body", body))
+            bridge.loopbackRespond(response)
+            response.await()
+            val received = socket.getInputStream().bufferedReader().readText()
+            assertTrue(received.startsWith("HTTP/1.1 $status "))
+            assertTrue(received.contains("\r\nReferrer-Policy: no-referrer\r\nCache-Control: no-store\r\n"))
+            received.substringAfter("\r\n\r\n")
+        }
+    }
+
+    @Test
+    fun onlyUnambiguousCallbacksWithExactPathAndStateReceiveReturnLink() {
+        val fixture = CallbackFixture()
+        val original = "<html><body>fixture</body></html>"
+        try {
+            fixture.arm()
+            val invalid = listOf(
+                "/auth/callback?state=fixture-state&state=fixture-state&code=fixture-code",
+                "/auth/callback?state=fixture-state&code=fixture-code&code=fixture-code",
+                "/auth/callback?state=fixture-state&code=fixture-code&error=fixture-error",
+                "/auth/../auth/callback?state=fixture-state&code=fixture-code",
+                "/auth/%2e%2e/auth/callback?state=fixture-state&code=fixture-code",
+                "${fixture.callback}#fragment"
+            )
+            for (path in invalid) {
+                assertEquals(original, fixture.respond(path = path))
+            }
+            // None of the rejected requests may consume the real callback.
+            assertTrue(fixture.respond().contains(fixture.returnIntent))
+            assertEquals(original, fixture.respond())
+            for (suffix in listOf("?extra=fixture", "#fragment")) {
+                fixture.arm("http://127.0.0.1:${fixture.port}/auth/callback$suffix")
+                assertEquals(original, fixture.respond())
+            }
+        } finally {
+            fixture.bridge.destroy()
+        }
+    }
+
+    @Test
+    fun returnLinkPrecedesGuardedScriptAndOnlyAppearsInEligibleHtml() {
+        val fixture = CallbackFixture()
+        try {
+            for ((status, body, closingTag) in listOf(
+                Triple(200, "<html><body><main>fixture</main></body></html>", "</main>"),
+                Triple(400, "<html><body>fixture</body></html>", "</body>"),
+                Triple(502, "<html><body>fixture</body></html>", "</body>")
+            )) {
+                fixture.arm()
+                val received = fixture.respond(status = status, body = body,
+                    headers = JSObject().put("cOnTeNt-TyPe", "text/html; charset=UTF-8"))
+                val anchor = """<a rel="noreferrer" href="${fixture.returnIntent}""""
+                val script = """<script>try{location.replace("${fixture.returnIntent}");}catch(_){}</script>"""
+                val insertion = body.indexOf(closingTag)
+                assertTrue(received.startsWith(body.substring(0, insertion)))
+                assertTrue(received.endsWith(body.substring(insertion)))
+                assertTrue(received.indexOf(anchor) >= insertion)
+                assertTrue(received.indexOf(script) > received.indexOf(anchor))
+                assertTrue(received.indexOf(script) + script.length <= received.indexOf(closingTag))
+                assertTrue(!received.contains("fixture-state") && !received.contains("fixture-code"))
+            }
+
+            val html = "<html><body>fixture</body></html>"
+            val ineligible = listOf(
+                200 to JSObject().put("Content-Type", "text/plain"),
+                200 to JSObject().put("Content-Type", "text/plain").put("content-type", "text/html"),
+                200 to JSObject().put("Content-Type", "text/html").put("content-type", "text/plain"),
+                200 to JSObject().put("Content-Type", "text/html").put("content-type", "text/html"),
+                200 to JSObject().put("Content-Type", JSONArray().put("text/html").put("text/html")),
+                200 to JSObject().put("Content-Type", "text/html").put("Content-Encoding", "gzip"),
+                200 to JSObject().put("Content-Type", "text/html").put("Location", "https://example.invalid/"),
+                302 to JSObject().put("Content-Type", "text/html"),
+                200 to JSObject()
+            )
+            for ((status, headers) in ineligible) {
+                fixture.arm()
+                assertEquals(html, fixture.respond(status = status, headers = headers, body = html))
+            }
+        } finally {
+            fixture.bridge.destroy()
+        }
     }
 
     @Test
@@ -110,12 +231,19 @@ class OAuthLoopbackBridgeTest {
                         val valid = event.getString("url")!!.contains("state=expected-state")
                         val response = Call(JSObject().put("id", "fixture").put("requestId", event.getString("requestId"))
                             .put("status", if (valid) 200 else 400)
-                            .put("headers", JSObject()).put("body", if (valid) "success" else "bad state"))
+                            .put("headers", JSObject().put("Content-Type", "text/html")).put("body", if (valid) "success" else "bad state"))
                         bridge.loopbackRespond(response)
                         response.await()
                     }
-                    assertTrue(wrong.getInputStream().bufferedReader().readText().startsWith("HTTP/1.1 400"))
-                    assertTrue(correct.getInputStream().bufferedReader().readText().startsWith("HTTP/1.1 200"))
+                    val wrongResponse = wrong.getInputStream().bufferedReader().readText()
+                    val correctResponse = correct.getInputStream().bufferedReader().readText()
+                    assertTrue(wrongResponse.startsWith("HTTP/1.1 400"))
+                    assertTrue(!wrongResponse.contains("intent://oauth-return"))
+                    assertTrue(correctResponse.startsWith("HTTP/1.1 200"))
+                    assertTrue(correctResponse.contains("intent://oauth-return#Intent;scheme=yapexam;package=${context.packageName};end"))
+                    assertTrue(correctResponse.contains("Referrer-Policy: no-referrer"))
+                    assertTrue(correctResponse.contains("Cache-Control: no-store"))
+                    assertTrue(!correctResponse.contains("expected-state") && !correctResponse.contains("code=fixture"))
                 }
             }
             val closeForeground = CountDownLatch(1)

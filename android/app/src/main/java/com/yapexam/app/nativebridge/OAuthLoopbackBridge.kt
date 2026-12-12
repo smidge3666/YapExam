@@ -52,8 +52,14 @@ class OAuthLoopbackBridge(
         const val TAG = "YapExamOAuth"
     }
 
+    // The package is the installed application ID, including a disposable debug
+    // suffix when running instrumentation. No callback input enters the link.
+    private val returnIntent = "intent://oauth-return#Intent;scheme=yapexam;package=${context.packageName};end"
+    private val returnLink = """<p style="margin-top:24px"><a rel="noreferrer" href="$returnIntent" style="display:inline-block;padding:12px 24px;border:1px solid currentColor;border-radius:24px;color:inherit">Return to YapExam</a></p><script>try{location.replace("$returnIntent");}catch(_){}</script>"""
+
     private class Pending(val socket: Socket, val method: String, val event: JSObject) {
         var dispatched = false
+        var matchingCallback = false
     }
     private data class BrowserCallback(val listenerId: String, val path: String, val state: String)
     private class Listener(val id: String, val server: ServerSocket) {
@@ -150,6 +156,7 @@ class OAuthLoopbackBridge(
                         // exchange the code. Pi still validates the callback.
                         browserCallback = null
                         matchingCallback = true
+                        pending.matchingCallback = true
                     }
                     if (resumed) dispatchNow = markDispatched(pending)
                 }
@@ -216,9 +223,13 @@ class OAuthLoopbackBridge(
     private fun matchesBrowserCallback(listener: Listener, method: String, target: String): Boolean {
         val expected = browserCallback ?: return false
         if (expected.listenerId != listener.id || method != "GET") return false
+        if (target.substringBefore('?') != expected.path || target.contains('#')) return false
         val url = runCatching { ("http://127.0.0.1" + target).toHttpUrl() }.getOrNull() ?: return false
-        return url.encodedPath == expected.path && url.queryParameter("state") == expected.state &&
-            (!url.queryParameter("code").isNullOrEmpty() || !url.queryParameter("error").isNullOrEmpty())
+        val codes = url.queryParameterValues("code")
+        val errors = url.queryParameterValues("error")
+        return url.encodedPath == expected.path && url.queryParameterValues("state") == listOf(expected.state) &&
+            ((codes.size == 1 && !codes.single().isNullOrEmpty() && errors.isEmpty()) ||
+                (errors.size == 1 && !errors.single().isNullOrEmpty() && codes.isEmpty()))
     }
 
     private fun returnToApp(listener: Listener) {
@@ -253,11 +264,16 @@ class OAuthLoopbackBridge(
             val requestId = requireNotNull(call.getString("requestId"))
             val status = requireNotNull(call.getInt("status"))
             require(status in 200..599)
-            val body = requireNotNull(call.getString("body")).toByteArray(Charsets.UTF_8)
+            val bodyText = requireNotNull(call.getString("body"))
+            val body = bodyText.toByteArray(Charsets.UTF_8)
             require(body.size <= 256 * 1024)
             val headers = requireNotNull(call.getObject("headers"))
             val headerText = StringBuilder("HTTP/1.1 ").append(status).append(' ')
                 .append(reason(status)).append("\r\n")
+            var html = false
+            var contentTypeFields = 0
+            var encoded = false
+            var redirected = false
             for (name in headers.keys()) {
                 require(token.matches(name))
                 if (name.equals("Connection", true) || name.equals("Content-Length", true) ||
@@ -268,11 +284,20 @@ class OAuthLoopbackBridge(
                     is JSONArray -> (0 until raw.length()).map { raw.get(it) as String }
                     else -> throw IllegalArgumentException()
                 }
+                if (name.equals("Content-Type", true)) {
+                    contentTypeFields++
+                    html = values.size == 1 && values.single().substringBefore(';').trim().equals("text/html", true)
+                }
+                if (name.equals("Content-Encoding", true)) encoded = true
+                if (name.equals("Location", true)) redirected = true
+                // Never let the browser forward the callback URL as a referrer.
+                if (name.equals("Referrer-Policy", true) || name.equals("Cache-Control", true)) continue
                 values.forEach { value ->
                     require(value.all { it == '\t' || it.code in 32..126 || it.code in 128..255 })
                     headerText.append(name).append(": ").append(value).append("\r\n")
                 }
             }
+            headerText.append("Referrer-Policy: no-referrer\r\nCache-Control: no-store\r\n")
             require(headerText.length <= 32 * 1024)
             synchronized(lock) {
                 val listener = listeners[id]
@@ -284,13 +309,21 @@ class OAuthLoopbackBridge(
                 }
                 workers.execute {
                     try {
+                        val responseBody = if (pending.matchingCallback && contentTypeFields == 1 && html && !encoded && !redirected &&
+                            (status == 200 || status in 400..599)) {
+                            val insertion = bodyText.lastIndexOf("</main>", ignoreCase = true).takeIf { it >= 0 }
+                                ?: bodyText.lastIndexOf("</body>", ignoreCase = true).takeIf { it >= 0 }
+                                ?: bodyText.length
+                            (bodyText.substring(0, insertion) + returnLink + bodyText.substring(insertion))
+                                .toByteArray(Charsets.UTF_8).takeIf { it.size <= 256 * 1024 } ?: body
+                        } else body
                         val omitBody = pending.method == "HEAD" || status == 204 || status == 304
-                        val length = if (status == 204 || status == 304) 0 else body.size
+                        val length = if (status == 204 || status == 304) 0 else responseBody.size
                         headerText.append("Content-Length: ").append(length)
                             .append("\r\nConnection: close\r\n\r\n")
                         val output = pending.socket.getOutputStream()
                         output.write(headerText.toString().toByteArray(Charsets.ISO_8859_1))
-                        if (!omitBody) output.write(body)
+                        if (!omitBody) output.write(responseBody)
                         output.flush()
                         // Close before acknowledging: the caller may immediately close the server.
                         forget(listener, pending.socket)
@@ -363,10 +396,11 @@ class OAuthLoopbackBridge(
 
     // Called only after HTTPS validation, while holding lock.
     private fun browserCallbackFor(authorization: HttpUrl): BrowserCallback? {
-        val redirect = runCatching { authorization.queryParameter("redirect_uri")?.toHttpUrl() }.getOrNull()
-        val state = authorization.queryParameter("state")
+        val redirect = runCatching { authorization.queryParameterValues("redirect_uri").singleOrNull()?.toHttpUrl() }.getOrNull()
+        val state = authorization.queryParameterValues("state").singleOrNull()
         if (redirect == null || redirect.scheme != "http" || redirect.host !in listOf("127.0.0.1", "localhost") ||
-            redirect.username.isNotEmpty() || redirect.password.isNotEmpty() || state.isNullOrEmpty()) return null
+            redirect.username.isNotEmpty() || redirect.password.isNotEmpty() || redirect.query != null ||
+            redirect.fragment != null || state.isNullOrEmpty()) return null
         return listeners.values.singleOrNull { !it.closed && it.server.localPort == redirect.port }?.let {
             BrowserCallback(it.id, redirect.encodedPath, state)
         }
