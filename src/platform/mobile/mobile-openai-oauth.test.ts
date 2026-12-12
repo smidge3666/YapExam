@@ -1,26 +1,29 @@
 import { Buffer as NodeBuffer } from "node:buffer";
 import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { expect, it, vi } from "vitest";
-import type { AuthInteraction } from "@earendil-works/pi-ai";
 import type { BridgeEvents, CapacitorBridge } from "./capacitor-bridge.js";
 import { MemoryMobileFsBackend, MOBILE_DATA_ROOT } from "./fs-backend.js";
+import { trackTempDir } from "../../app/main/test-support/temp-dirs.js";
 
-// Bundle the actual pinned OpenAI login and credential-store implementation with
+// Bundle the actual service, interaction broker and pinned OpenAI provider with
 // mobile's static aliases, rather than mocking the SDK or using Node's HTTP server.
 it("exchanges a valid OpenAI callback over native HTTPS and commits protected credentials", async () => {
   const project = fileURLToPath(new URL("../../../", import.meta.url));
   const shim = (name: string) => resolve(project, "src/platform/mobile/shims", name + ".ts");
-  const built = await build({
+  const outdir = await trackTempDir("mobile-openai-oauth-");
+  await build({
     stdin: {
       resolveDir: project,
       contents: `
-        export { openaiChatGPTOAuth } from "./node_modules/@earendil-works/pi-ai/dist/auth/oauth/openai-chatgpt.js";
-        export { createModels } from "./node_modules/@earendil-works/pi-ai/dist/models.js";
-        export { PiNativeCredentialStore, ensureNativeDeviceId } from "./src/app/main/pi-native-credentials.ts";
-        export { appPaths, piNativeAuthFile } from "./src/app/main/paths.ts";
+        export { registerLazyOAuthFlows } from "@earendil-works/pi-ai/lazy-oauth";
+        export { PiNativeService, PiNativeFault } from "./src/app/main/pi-native-service.ts";
+        export { PiNativeInteractionBroker } from "./src/app/main/pi-native-interaction.ts";
+        export { PiNativeCredentialStore } from "./src/app/main/pi-native-credentials.ts";
+        export { appPaths, piNativeAuthFile, piNativeDeviceIdFile } from "./src/app/main/paths.ts";
         export { createCapacitorNativePlugin } from "./src/platform/mobile/capacitor-native-plugin.ts";
         export { createCapacitorFsBackend } from "./src/platform/mobile/capacitor-fs-backend.ts";
         export { setMobileFsBackend } from "./src/platform/mobile/shims/node-fs-promises.ts";
@@ -39,18 +42,36 @@ it("exchanges a valid OpenAI callback over native HTTPS and commits protected cr
           if (args.importer.includes("/pi-ai/dist/") &&
               (args.path.endsWith("provider-env.js") || args.path.endsWith("auth/context.js"))) return { path: shim("pi-auth-mobile") };
         });
+        builder.onResolve({ filter: /(?:safe-storage|qa-budget|bedrock-converse-stream)\.js$/ }, args => {
+          if (args.importer.includes("/src/app/main/")) {
+            if (args.path.endsWith("safe-storage.js")) return { path: shim("electron-unavailable") };
+            if (args.path.endsWith("qa-budget.js")) return { path: shim("qa-budget-disabled") };
+          }
+          if (args.path.endsWith("bedrock-converse-stream.js")) return { path: shim("electron-unavailable") };
+        });
+        builder.onLoad({ filter: /\/pi-ai\/dist\/auth\/oauth\/openai-codex\.js$/ }, async args => {
+          // Match the production Vite transform for the pinned Codex RNG import.
+          const source = await readFile(args.path, "utf8");
+          const original = /let _randomBytes = null;\nif \(typeof process[^\n]+\n    import\("node:crypto"\)\.then\(\(m\) => \{\n        _randomBytes = m.randomBytes;\n    \}\);\n\}/;
+          if (!original.test(source)) throw new Error("Mobile OAuth RNG contract changed.");
+          return { contents: source.replace(original, 'import { randomBytes as _randomBytes } from "node:crypto";'), loader: "js" };
+        });
       },
     }],
-    bundle: true, platform: "browser", format: "esm", write: false,
+    bundle: true, platform: "browser", format: "esm", splitting: true, outdir,
+    outExtension: { ".js": ".mjs" },
+    entryNames: "entry",
   });
-  const moduleUrl = "data:text/javascript;base64," + NodeBuffer.from(built.outputFiles[0]!.text).toString("base64");
+  const moduleUrl = pathToFileURL(resolve(outdir, "entry.mjs")).href;
   const mobile = await import(/* @vite-ignore */ moduleUrl) as {
-    openaiChatGPTOAuth: typeof import("../../../node_modules/@earendil-works/pi-ai/dist/auth/oauth/openai-chatgpt.js").openaiChatGPTOAuth;
-    createModels: typeof import("@earendil-works/pi-ai").createModels;
+    registerLazyOAuthFlows: typeof import("@earendil-works/pi-ai/lazy-oauth").registerLazyOAuthFlows;
+    PiNativeService: typeof import("../../app/main/pi-native-service.js").PiNativeService;
+    PiNativeFault: typeof import("../../app/main/pi-native-service.js").PiNativeFault;
+    PiNativeInteractionBroker: typeof import("../../app/main/pi-native-interaction.js").PiNativeInteractionBroker;
     PiNativeCredentialStore: typeof import("../../app/main/pi-native-credentials.js").PiNativeCredentialStore;
-    ensureNativeDeviceId: typeof import("../../app/main/pi-native-credentials.js").ensureNativeDeviceId;
     appPaths: typeof import("../../app/main/paths.js").appPaths;
     piNativeAuthFile: typeof import("../../app/main/paths.js").piNativeAuthFile;
+    piNativeDeviceIdFile: typeof import("../../app/main/paths.js").piNativeDeviceIdFile;
     createCapacitorNativePlugin: typeof import("./capacitor-native-plugin.js").createCapacitorNativePlugin;
     createCapacitorFsBackend: typeof import("./capacitor-fs-backend.js").createCapacitorFsBackend;
     setMobileFsBackend: typeof import("./shims/node-fs-promises.js").setMobileFsBackend;
@@ -116,48 +137,56 @@ it("exchanges a valid OpenAI callback over native HTTPS and commits protected cr
   const syncRename = vi.fn((from: string, to: string) => { disk.renameSync(from, to); return ""; });
   mobile.setMobileFsBackend(mobile.createCapacitorFsBackend(bridge as unknown as CapacitorBridge, { renameSync: syncRename }));
   const processDescriptor = Object.getOwnPropertyDescriptor(globalThis, "process")!;
+  const fetchDescriptor = Object.getOwnPropertyDescriptor(globalThis, "fetch")!;
+  const unexpectedFetch = vi.fn(async () => { throw new Error("Unexpected web fetch refused"); });
+  Object.defineProperty(globalThis, "fetch", { ...fetchDescriptor, value: unexpectedFetch });
   const restore = mobile.installMobileGlobals(native);
   // Keep Vitest's own process object while exercising browser Buffer + fetch.
   Object.defineProperty(globalThis, "process", processDescriptor);
+  const broker = new mobile.PiNativeInteractionBroker();
+  const owner = { identity: {}, live: () => true };
+  let serviceToDispose: InstanceType<typeof mobile.PiNativeService> | undefined;
   try {
+    // Same registration as mobile main.ts; the real provider lazily imports the
+    // pinned flow through the registered bundle loader.
+    mobile.registerLazyOAuthFlows();
     const paths = mobile.appPaths(MOBILE_DATA_ROOT);
-    const store = new mobile.PiNativeCredentialStore(paths, native.credentials);
-    await store.initialize(["openai"]);
-    const deviceId = await mobile.ensureNativeDeviceId(paths);
-    const models = mobile.createModels({ credentials: store });
-    // The real Models.login() owns the credential mutation; only provider
-    // inventory/model APIs unrelated to this login are omitted.
-    models.setProvider({ id: "openai", name: "OpenAI", auth: { oauth: mobile.openaiChatGPTOAuth } } as Parameters<typeof models.setProvider>[0]);
+    const service = serviceToDispose = new mobile.PiNativeService(paths, native.credentials);
     async function login() {
-      let authorization: URL | undefined;
-      const controller = new AbortController();
-      const interaction: AuthInteraction = {
-        signal: controller.signal,
-        notify(event) {
-          if (event.type === "auth_url") authorization = new URL(event.url);
-        },
-        prompt: prompt => new Promise((_resolve, reject) => {
-          prompt.signal?.addEventListener("abort", () => reject(new Error("fixture prompt closed")), { once: true });
-        }),
-      };
-      const pending = models.login("openai", "oauth", interaction, { getDeviceId: () => deviceId, agentName: "YapExam" });
+      const interaction = broker.begin("openai", owner);
+      const pending = service.connect("openai", interaction).finally(() => broker.finish("openai", interaction));
       // Avoid an unhandled rejection while the fake browser drives the callback.
       void pending.catch(() => undefined);
       try {
-        await vi.waitFor(() => expect(authorization).toBeDefined());
-        const url = authorization!;
+        await Promise.race([
+          pending.then(() => { throw new Error("Login completed before callback"); }),
+          vi.waitFor(() => expect(broker.prompt("openai", owner)).toMatchObject({ kind: "manual", canOpenBrowser: true }), { timeout: 5_000 }),
+        ]);
+        expect(service.status("openai").state).toBe("connecting");
+        const prompt = broker.prompt("openai", owner)!;
+        const url = new URL(broker.browserUrl("openai", prompt.id, owner));
+        expect(JSON.stringify(prompt)).not.toContain(url.href);
+        // The mobile synchronous filesystem fallback throws ENOSYS. The actual
+        // service must preload the identity before Pi asks for it synchronously.
+        const deviceFile = mobile.piNativeDeviceIdFile(paths);
+        const deviceId = new TextDecoder().decode(disk.readFile(deviceFile));
+        expect(deviceId).toMatch(/^[0-9a-f-]{36}$/);
+        expect(disk.stat(deviceFile).mode).toBe(0o600);
+        expect(url.searchParams.get("ext_agent_host_id")).toBe("urn:uuid:" + deviceId);
         await native.openExternalUrl(url.href);
+        expect(bridge.openExternalUrl).toHaveBeenLastCalledWith({ url: url.href });
         const id = bridge.loopbackListen.mock.calls.at(-1)![0].id;
         const send = (requestId: string, state: string) => emit("loopback:request", {
           id, requestId, method: "GET",
           url: "/auth/callback?" + new URLSearchParams({ state, client_id: "fixture-client", code: "fixture-code" }),
         });
-        send("wrong", "not-the-state");
-        await vi.waitFor(() => expect(bridge.loopbackRespond).toHaveBeenCalledWith(expect.objectContaining({ requestId: "wrong", status: 400 })));
         const previousRequests = bridge.httpOpen.mock.calls.length;
+        send("wrong", "not-the-state");
+        await vi.waitFor(() => expect(bridge.loopbackRespond).toHaveBeenCalledWith(expect.objectContaining({ requestId: "wrong", status: 400 })), { timeout: 5_000 });
+        expect(bridge.httpOpen).toHaveBeenCalledTimes(previousRequests);
         send("correct", url.searchParams.get("state")!);
-        await vi.waitFor(() => expect(bridge.loopbackRespond).toHaveBeenCalledWith(expect.objectContaining({ requestId: "correct", status: 200 })));
-        await vi.waitFor(() => expect(bridge.httpOpen).toHaveBeenCalledTimes(previousRequests + 1));
+        await vi.waitFor(() => expect(bridge.loopbackRespond).toHaveBeenCalledWith(expect.objectContaining({ requestId: "correct", status: 200 })), { timeout: 5_000 });
+        await vi.waitFor(() => expect(bridge.httpOpen).toHaveBeenCalledTimes(previousRequests + 1), { timeout: 5_000 });
         const post = bridge.httpOpen.mock.calls.at(-1)![0];
         expect(post).toMatchObject({
           url: "https://auth.openai.com/api/accounts/oauth/token", method: "POST",
@@ -171,14 +200,19 @@ it("exchanges a valid OpenAI callback over native HTTPS and commits protected cr
         expect(createHash("sha256").update(form.get("code_verifier")!).digest("base64url")).toBe(url.searchParams.get("code_challenge"));
         return { pending };
       } catch (error) {
-        controller.abort();
+        broker.cancel("openai", owner);
         await pending.catch(() => undefined);
         throw error;
       }
     }
 
     const { pending } = await login();
-    expect(await pending).toMatchObject({ type: "oauth", access: "fixture-access", refresh: "fixture-refresh", clientId: "fixture-client" });
+    const connection = await pending;
+    expect(connection).toMatchObject({ upstreamId: "openai", authType: "oauth", connectionState: "connected" });
+    expect(connection.models.length).toBeGreaterThan(0);
+    expect(service.get(connection.id)).toEqual(connection);
+    expect(service.status("openai")).toMatchObject({ state: "connected", providerId: connection.id });
+    expect(broker.prompt("openai", owner)).toBeNull();
     const recordPath = mobile.piNativeAuthFile(paths, "openai");
     expect(disk.stat(recordPath).mode).toBe(0o600);
     const record = new TextDecoder().decode(disk.readFile(recordPath));
@@ -187,18 +221,26 @@ it("exchanges a valid OpenAI callback over native HTTPS and commits protected cr
     expect(syncRename).toHaveBeenCalledOnce();
     const reopened = new mobile.PiNativeCredentialStore(paths, native.credentials);
     await reopened.initialize(["openai"]);
-    expect(await reopened.read("openai")).toMatchObject({ access: "fixture-access", refresh: "fixture-refresh" });
-    await vi.waitFor(() => expect(bridge.loopbackClose).toHaveBeenCalledOnce());
+    expect(await reopened.read("openai")).toMatchObject({ type: "oauth", access: "fixture-access", refresh: "fixture-refresh", clientId: "fixture-client" });
+    await vi.waitFor(() => expect(bridge.loopbackClose).toHaveBeenCalledOnce(), { timeout: 5_000 });
 
     rejectedToken = true;
     const second = await login();
-    await expect(second.pending).rejects.toThrow("token request failed");
+    await expect(second.pending).rejects.toBeInstanceOf(mobile.PiNativeFault);
+    await expect(second.pending).rejects.toMatchObject({ kind: "permission", message: "Native provider authentication failed." });
+    expect(service.get(connection.id)).toEqual(connection);
+    expect(broker.prompt("openai", owner)).toBeNull();
     expect(bridge.keystoreEncrypt).toHaveBeenCalledOnce();
     expect(syncRename).toHaveBeenCalledOnce();
     expect(new TextDecoder().decode(disk.readFile(recordPath))).toBe(record);
-    await vi.waitFor(() => expect(bridge.loopbackClose).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(bridge.loopbackClose).toHaveBeenCalledTimes(2), { timeout: 5_000 });
+    expect(bridge.httpOpen).toHaveBeenCalledTimes(2);
+    expect(unexpectedFetch).not.toHaveBeenCalled();
   } finally {
+    broker.dispose();
+    serviceToDispose?.dispose();
     restore();
+    Object.defineProperty(globalThis, "fetch", fetchDescriptor);
     mobile.setMobileFsBackend(undefined);
   }
 }, 20_000);

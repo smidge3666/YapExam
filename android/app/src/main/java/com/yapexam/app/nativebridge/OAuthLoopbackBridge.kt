@@ -6,7 +6,10 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import androidx.browser.customtabs.CustomTabsIntent
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
 import com.getcapacitor.JSObject
 import com.getcapacitor.PluginCall
 import org.json.JSONArray
@@ -17,6 +20,7 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.util.UUID
 import java.util.concurrent.Executors
@@ -38,8 +42,16 @@ class OAuthLoopbackBridge(
             activity.startActivity(Intent(activity, activity.javaClass)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
         }
+    },
+    private val graceMillis: Long = 1_250,
+    private val scheduleGrace: (Long, () -> Unit) -> Unit = { delay, action ->
+        check(Handler(Looper.getMainLooper()).postDelayed({ action() }, delay))
     }
 ) {
+    private companion object {
+        const val TAG = "YapExamOAuth"
+    }
+
     private class Pending(val socket: Socket, val method: String, val event: JSObject) {
         var dispatched = false
     }
@@ -54,7 +66,8 @@ class OAuthLoopbackBridge(
     private val listeners = mutableMapOf<String, Listener>()
     private val workers = Executors.newCachedThreadPool()
     private var destroyed = false
-    private var resumed = false
+    private var resumed = (context as? LifecycleOwner)?.lifecycle?.currentState
+        ?.isAtLeast(Lifecycle.State.RESUMED) == true
     private var browserCallback: BrowserCallback? = null
     private val token = Regex("[!#$%&'*+.^_" + "\u0060" + "|~0-9A-Za-z-]+")
 
@@ -102,7 +115,7 @@ class OAuthLoopbackBridge(
     }
 
     private fun readRequest(listener: Listener, client: Socket) {
-        var dispatched = false
+        var admitted = false
         try {
             client.soTimeout = 15_000
             val input = client.getInputStream().buffered()
@@ -121,45 +134,83 @@ class OAuthLoopbackBridge(
                 if (line.isEmpty()) break
             }
             val requestId = UUID.randomUUID().toString()
+            val pending = Pending(client, parts[0], JSObject()
+                .put("id", listener.id)
+                .put("requestId", requestId)
+                .put("method", parts[0])
+                .put("url", target))
+            var matchingCallback = false
+            var dispatchNow = false
             synchronized(lock) {
-                if (!listener.closed && listener.clients.contains(client)) {
-                    val pending = Pending(client, parts[0], JSObject()
-                        .put("id", listener.id)
-                        .put("requestId", requestId)
-                        .put("method", parts[0])
-                        .put("url", target))
+                if (!destroyed && !listener.closed && listener.clients.contains(client)) {
                     listener.pending[requestId] = pending
+                    admitted = true
                     if (matchesBrowserCallback(listener, parts[0], target)) {
                         // Wake the existing app task before asking the WebView to
                         // exchange the code. Pi still validates the callback.
                         browserCallback = null
-                        returnToApp(listener)
+                        matchingCallback = true
                     }
-                    if (resumed) dispatch(pending)
-                    dispatched = true
+                    if (resumed) dispatchNow = markDispatched(pending)
+                }
+            }
+            if (!admitted) return
+            Log.d(TAG, "Loopback request admitted: paused=${!dispatchNow}, matchingCallback=$matchingCallback")
+            if (matchingCallback && !dispatchNow) returnToApp(listener)
+            if (dispatchNow) {
+                dispatch(listener, pending)
+            } else {
+                // Background activity launches may be silently blocked. Do not
+                // leave the browser waiting indefinitely for an activity resume.
+                scheduleGrace(graceMillis) {
+                    val claimed = synchronized(lock) {
+                        !destroyed && !listener.closed &&
+                            listener.pending[requestId] === pending && markDispatched(pending)
+                    }
+                    if (claimed) {
+                        Log.d(TAG, "Loopback grace dispatch: 1")
+                        dispatch(listener, pending)
+                    }
                 }
             }
         } catch (_: Exception) {
             // Invalid or incomplete browser request: never expose raw request data.
+            if (admitted) {
+                Log.w(TAG, "Loopback dispatch scheduling failed")
+                forget(listener, client)
+            }
         } finally {
-            if (!dispatched) forget(listener, client)
+            if (!admitted) forget(listener, client)
         }
     }
 
-    private fun dispatch(pending: Pending) {
-        if (pending.dispatched) return
+    // Called only while holding lock. Delivery must occur after releasing it.
+    private fun markDispatched(pending: Pending): Boolean {
+        if (pending.dispatched) return false
         pending.dispatched = true
-        emit("loopback:request", pending.event)
+        return true
+    }
+
+    private fun dispatch(listener: Listener, pending: Pending) {
+        if (synchronized(lock) { destroyed || listener.closed || !listener.clients.contains(pending.socket) }) return
+        try {
+            emit("loopback:request", pending.event)
+        } catch (_: Exception) {
+            Log.w(TAG, "Loopback event delivery failed")
+            forget(listener, pending.socket)
+        }
     }
 
     fun setResumed(value: Boolean) {
-        synchronized(lock) {
+        val ready = synchronized(lock) {
             if (destroyed) return
             resumed = value
-            if (value) listeners.values.forEach { listener ->
-                listener.pending.values.forEach(::dispatch)
-            }
+            if (value) listeners.values.filter { !it.closed }.flatMap { listener ->
+                listener.pending.values.filter(::markDispatched).map { listener to it }
+            } else emptyList()
         }
+        if (value) Log.d(TAG, "Loopback resume dispatch: ${ready.size}")
+        ready.forEach { (listener, pending) -> dispatch(listener, pending) }
     }
 
     private fun matchesBrowserCallback(listener: Listener, method: String, target: String): Boolean {
@@ -173,7 +224,12 @@ class OAuthLoopbackBridge(
     private fun returnToApp(listener: Listener) {
         Handler(Looper.getMainLooper()).post {
             if (synchronized(lock) { destroyed || listener.closed }) return@post
-            runCatching { foregroundApp(context) }
+            Log.d(TAG, "Loopback foreground requested")
+            try {
+                foregroundApp(context)
+            } catch (_: Exception) {
+                Log.w(TAG, "Loopback foreground failed")
+            }
         }
     }
 
@@ -222,6 +278,7 @@ class OAuthLoopbackBridge(
                 val listener = listeners[id]
                 val pending = listener?.pending?.remove(requestId)
                 if (listener == null || pending == null) {
+                    Log.w(TAG, "Loopback response rejected: ECONNRESET")
                     call.reject("Loopback connection is closed", "ECONNRESET")
                     return
                 }
@@ -237,9 +294,11 @@ class OAuthLoopbackBridge(
                         output.flush()
                         // Close before acknowledging: the caller may immediately close the server.
                         forget(listener, pending.socket)
+                        Log.d(TAG, "Loopback response sent: $status")
                         call.resolve()
                     } catch (_: Exception) {
                         forget(listener, pending.socket)
+                        Log.w(TAG, "Loopback response failed: ECONNRESET")
                         call.reject("Loopback response could not be sent", "ECONNRESET")
                     }
                 }
@@ -281,8 +340,10 @@ class OAuthLoopbackBridge(
     private fun close(listener: Listener) {
         synchronized(lock) {
             listener.closed = true
-            if (browserCallback?.listenerId == listener.id) browserCallback = null
-            if (listeners[listener.id] === listener) listeners.remove(listener.id)
+            if (listeners[listener.id] === listener) {
+                if (browserCallback?.listenerId == listener.id) browserCallback = null
+                listeners.remove(listener.id)
+            }
             runCatching { listener.server.close() }
         }
         dropClients(listener)
@@ -300,39 +361,44 @@ class OAuthLoopbackBridge(
         call.resolve()
     }
 
+    // Called only after HTTPS validation, while holding lock.
+    private fun browserCallbackFor(authorization: HttpUrl): BrowserCallback? {
+        val redirect = runCatching { authorization.queryParameter("redirect_uri")?.toHttpUrl() }.getOrNull()
+        val state = authorization.queryParameter("state")
+        if (redirect == null || redirect.scheme != "http" || redirect.host !in listOf("127.0.0.1", "localhost") ||
+            redirect.username.isNotEmpty() || redirect.password.isNotEmpty() || state.isNullOrEmpty()) return null
+        return listeners.values.singleOrNull { !it.closed && it.server.localPort == redirect.port }?.let {
+            BrowserCallback(it.id, redirect.encodedPath, state)
+        }
+    }
+
     fun openExternalUrl(call: PluginCall) {
-        val expected = runCatching {
-            val authorization = requireNotNull(call.getString("url")).toHttpUrl()
-            val redirect = authorization.queryParameter("redirect_uri")?.toHttpUrl()
-            val state = authorization.queryParameter("state")
-            if (redirect == null || redirect.scheme != "http" || redirect.host !in listOf("127.0.0.1", "localhost") ||
-                !redirect.username.isEmpty() || !redirect.password.isEmpty() || state.isNullOrEmpty()) null
-            else synchronized(lock) {
-                listeners.values.singleOrNull { it.server.localPort == redirect.port }?.let {
-                    BrowserCallback(it.id, redirect.encodedPath, state)
-                }
-            }
-        }.getOrNull()
-        val parsed = try {
+        val (authorization, parsed) = try {
             val httpUrl = requireNotNull(call.getString("url")).toHttpUrl()
             require(httpUrl.isHttps && httpUrl.host.isNotEmpty() && httpUrl.username.isEmpty() && httpUrl.password.isEmpty())
-            Uri.parse(httpUrl.toString()).also {
+            val uri = Uri.parse(httpUrl.toString()).also {
                 require(it.scheme == "https" && !it.host.isNullOrEmpty() && it.userInfo.isNullOrEmpty())
             }
+            httpUrl to uri
         } catch (_: Exception) {
             call.reject("Unsupported external URL", "EACCES")
             return
         }
         Handler(Looper.getMainLooper()).post {
+            var expected: BrowserCallback? = null
             try {
                 synchronized(lock) {
                     check(!destroyed)
-                    browserCallback = expected?.takeIf { listeners.containsKey(it.listenerId) }
+                    expected = browserCallbackFor(authorization)
+                    if (expected != null) browserCallback = expected
                 }
                 launchBrowser(context, parsed)
                 call.resolve()
             } catch (_: Exception) {
-                synchronized(lock) { if (browserCallback == expected) browserCallback = null }
+                synchronized(lock) {
+                    if (expected != null && browserCallback === expected) browserCallback = null
+                }
+                Log.w(TAG, "External browser launch failed")
                 call.reject("External browser could not be opened", "E_BROWSER")
             }
         }

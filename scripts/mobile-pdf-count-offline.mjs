@@ -1,6 +1,6 @@
 // Exercise the real mobile Vite import graph in a browser, with the filesystem
 // shim and a local PDF worker, before any viewer module has initialized.
-// Run from the repo root after npm run build:mobile and npm run fixtures.
+// Run from the repo root after npm run fixtures; this script builds its own temporary Vite bundle.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";

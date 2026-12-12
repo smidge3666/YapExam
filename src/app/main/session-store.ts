@@ -40,7 +40,7 @@ export class SessionStore {
     if (picked === null) return null;
     const path = typeof picked === "string" ? picked : picked.path;
     const info = await pdfInfoChecked(path);
-    const fileName = typeof picked === "string" ? info.fileName : picked.fileName;
+    const fileName = typeof picked === "string" ? info.fileName : picked.fileName.trim() || info.fileName;
     const selectionId = randomBytes(18).toString("hex");
     this.#pending.set(selectionId, { slot, path, fileName, createdAt: Date.now() });
     this.prune();

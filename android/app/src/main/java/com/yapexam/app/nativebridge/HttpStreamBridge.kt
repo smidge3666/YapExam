@@ -80,14 +80,15 @@ class HttpStreamBridge(private val emit: (String, JSObject) -> Unit) {
                 try {
                     stream.call.enqueue(object : Callback {
                         override fun onFailure(call: Call, e: IOException) {
-                            if (!call.isCanceled()) Log.w(TAG, "HTTP transport failed")
+                            if (!call.isCanceled()) Log.w(TAG, "HTTP transport failed: ${e.javaClass.simpleName}")
                             fail(stream)
                         }
 
                         override fun onResponse(call: Call, response: Response) {
                             // Status and stage only: no URL, headers, body, code,
                             // exception message or credential in device logs.
-                            if (response.isSuccessful) Log.d(TAG, "HTTP headers received: ${response.code}")
+                            if (response.code in 300..399) Log.w(TAG, "HTTP redirect rejected: ${response.code}")
+                            else if (response.isSuccessful) Log.d(TAG, "HTTP headers received: ${response.code}")
                             else Log.w(TAG, "HTTP non-success status: ${response.code}")
                             val noBody = method == "HEAD" || response.code == 204 || response.code == 205 ||
                                 response.body == null
@@ -129,8 +130,8 @@ class HttpStreamBridge(private val emit: (String, JSObject) -> Unit) {
                 }
             }
             call.resolve()
-        } catch (_: Exception) {
-            Log.w(TAG, "HTTP open failed")
+        } catch (e: Exception) {
+            Log.w(TAG, "HTTP open failed: ${e.javaClass.simpleName}")
             call.reject("HTTP request could not be opened", "E_HTTP")
         }
     }
@@ -167,8 +168,8 @@ class HttpStreamBridge(private val emit: (String, JSObject) -> Unit) {
                     }
                     if (count == -1) runCatching { response.close() }
                     call.resolve()
-                } catch (_: Exception) {
-                    if (!stream.call.isCanceled()) Log.w(TAG, "HTTP body read failed")
+                } catch (e: Exception) {
+                    if (!stream.call.isCanceled()) Log.w(TAG, "HTTP body read failed: ${e.javaClass.simpleName}")
                     fail(stream)
                     call.reject("HTTP stream read failed", "E_HTTP")
                 }

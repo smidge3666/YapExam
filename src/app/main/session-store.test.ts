@@ -94,6 +94,16 @@ describe("session creation", () => {
     expect(await readFile(path)).toEqual(PDF);
   });
 
+  it("falls back to the source filename when the picker display name is blank", async () => {
+    const path = await choose("staged.pdf");
+    for (const fileName of ["", " \t "]) {
+      expect(await store.pickPdf("question", async () => ({ path, fileName })))
+        .toMatchObject({ fileName: "staged.pdf", bytes: PDF.length });
+    }
+    expect(await store.pickPdf("question", async () => ({ path, fileName: " Trial.pdf " })))
+      .toMatchObject({ fileName: "Trial.pdf" });
+  });
+
   it("does not guess slots or warn from filenames", async () => {
     const question = await chooseFor("question", "scheme-one.pdf");
     const scheme = await chooseFor("scheme", "scheme-two.pdf");
