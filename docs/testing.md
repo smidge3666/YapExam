@@ -192,3 +192,39 @@ cd android
 ```
 
 Manual acceptance: on a disposable paper with an unsent draft, open Agent log → Export, press Back without selecting an external destination and verify the same draft and paper remain; feedback must indicate only that the share menu opened. The native WebView fixture verifies selection/disclosure, not an actual unsent draft. Physical hardware, combined PDF/drawer/Settings/draft/microphone/OAuth device regression, real recipient apps and 24-hour wall-clock expiry remain unverified; expiry/cleanup is covered by deterministic unit tests. Browser OAuth opt-in fixtures were not rerun in this PR. The root connected task is avoided in favor of the app-specific task to isolate the normal app and avoid the generated library test dependency conflict recorded above.
+
+
+### PR #66 review follow-up — abandoned native writer and draft retention
+
+Tested application/test revision `7ee7748`, on the same independent `a76836e` baseline. The review reproduction leaves an active temporary or published-but-unclaimed file excluded from the old expiry sweep, so a subsequent begin remains busy. Three new deterministic JVM tests cover both abandonment points after 48 hours, replacement-writer stale write/publish/claim/abort, live overlap, elapsed inactivity independent of wall-clock changes, actual progress refresh, document reset and claimed-file delayed reads/retention. The existing byte caps, atomic publication, failure cleanup, narrow FileProvider and desktop path guard remain unchanged. Capacitor's installed BridgeWebViewClient calls reset on page start, but the plugin survives; registering a WebView listener during plugin load was overwritten by Bridge.Builder and failed the first device reload regression. The corrected installed MainActivity client observes main-frame page start and clears unclaimed staging immediately and after previously queued plugin work; a five-minute elapsed inactivity check is a fallback, including before busy admission. The same-Activity WebView test abandons a partial and a published file on separate reloads, confirms the original plugin remains alive, and immediately exports a replacement after each. Claimed exports survive unrelated document reset/blur under the existing retention policy.
+
+Offline host verification: fixtures, focused mobile/analysis/AgentLogPanel Vitest (825 passed, one skipped), full `npm test -- --maxWorkers=2` (1,651 passed, four skipped), typecheck, desktop/mobile builds, mobile bundle purity (110 text assets, 543 literal imports, zero forbidden references), Capacitor sync and `git diff --check` passed. Host sources were unchanged by this follow-up. The existing chunk-size warning remains. Gradle JVM tests passed (nine total, eight staging and one picker); debug and instrumentation APK assembly passed.
+
+Device: `emulator-5554`, Medium_Phone_API_37.0, API 37, WebView 145.0.7632.218; airplane mode on, Wi-Fi/mobile data off, isolated `.oauthfixture` installation. No real accounts, live providers or external recipient. After correcting the document reset hook, all three DiagnosticLogShareTest cases passed (including both reload abandonment points and distinct-UID read-only receiver/delayed access); the extended real WebView fixture passed after replacing a synthetic DOM input event with Android key input. It seeds only a synthetic finalized two-question paper via the pinned mobile IndexedDB format, selects 1(a), enters a distinctive unsent draft, opens the actual system chooser and presses Android Back without sending. It asserts exact draft and question/paper selection, honest chooser-opened feedback, no submission, absence of draft content from the JSON (including a deliberately forbidden log answer field), drawer and Settings Back, durable draft readback, and restoration after leaving and reopening the paper. The standalone native navigation test verifies Android Back closes the drawer and Settings without leaving Subjects, and native Home/stop/resume delivers exactly one renderer pause event. Native PDF full/range fetch, cancellation and invalid-route checks and one-shot paused OAuth callback tests passed.
+
+Reproduce the same build and device suite (only on a fresh offline isolated emulator; the browser fixtures use synthetic local HTTPS and loopback URLs):
+
+```sh
+npm run fixtures
+npx vitest run src/platform/mobile/ src/app/main/analysis/ src/app/renderer/ui/agent-log-panel.test.tsx --maxWorkers=2
+npm test -- --maxWorkers=2
+npm run typecheck
+npm run build
+npm run build:mobile
+npm run check:mobile-bundle
+npx cap sync android
+cd android
+./gradlew -PoauthFixture testDebugUnitTest assembleDebug :app:connectedDebugAndroidTest --offline --max-workers=2 \
+  -Pandroid.testInstrumentationRunnerArguments.logShareFixture=true \
+  -Pandroid.testInstrumentationRunnerArguments.logShareWebViewFixture=true \
+  -Pandroid.testInstrumentationRunnerArguments.mobileNavigationFixture=true \
+  -Pandroid.testInstrumentationRunnerArguments.customTabsOAuth=true \
+  -Pandroid.testInstrumentationRunnerArguments.integratedOAuth=true \
+  -Pandroid.testInstrumentationRunnerArguments.externalClick=true \
+  -Pandroid.testInstrumentationRunnerArguments.host=localhost \
+  -Pandroid.testInstrumentationRunnerArguments.suppressForeground=true
+```
+
+Tap only Continue fixture once on each of the three local browser pages, promptly. On the combined run, 19/20 tests passed; the Custom Tabs test timed out waiting for the local link while the host accessibility dump failed to capture it. The integrated OpenAI fixture passed: synthetic PKCE/token exchange, automatic return, rejected reconnect retaining protected credentials and reopened WebView with exactly two exchanges. The standalone retry of `OAuthCustomTabsDeviceTest` with the same flags and timely tap passed (1/1, Gradle successful in 27 s; `automaticReturn=true`). Thus every test passed across the corrected combined run and targeted retry, not all in one invocation. The original combined run before the reset/input corrections had two failures and two intentional browser skips; both corrected tests passed individually and in the later combined run. `git diff --check` passed. The scoped app connected task avoids the known generated-library dependency conflict.
+
+Limitations: active native microphone release while streaming remains unverified because no isolated trusted-input/speech loopback fixture exists; the real native pause event, host lifecycle stopStreaming/flushDrafts tests and orb regressions are narrower evidence. Draft retention and durable readback after chooser pause are verified, but the fixture does not independently prove the draft was still pending at the exact instant of pause (ordinary debounce may already have saved it). Physical hardware, real external receiver apps, and 24-hour wall-clock expiry remain unverified. Retention/expiry is deterministic JVM coverage. Do not interpret this as proof of native background analysis; PR #67 remains docs-only.
