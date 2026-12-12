@@ -898,6 +898,8 @@ const SCHEMA_EDITOR_EN = {
   keepEditing: "Keep editing", discard: "Discard changes",
   answerLanguage: "Answer language", forceVisionGrading: "Force vision grading",
   languageNote: "Normalize uses the same language.",
+  customLanguage: "Custom language tag…", customLanguageTag: "Language tag (BCP-47)",
+  invalidLanguageTag: "Enter a valid language tag, such as zh-Hant-TW.", applyLanguageTag: "Apply language",
 };
 export const SCHEMA_EDITOR_STRINGS: Readonly<Record<AppLanguage, typeof SCHEMA_EDITOR_EN>> = {
   en: SCHEMA_EDITOR_EN,
@@ -916,6 +918,8 @@ export const SCHEMA_EDITOR_STRINGS: Readonly<Record<AppLanguage, typeof SCHEMA_E
     keepEditing: "Terus menyunting", discard: "Buang perubahan",
     answerLanguage: "Bahasa jawapan", forceVisionGrading: "Paksa pemarkahan visual",
     languageNote: "Normalisasi menggunakan bahasa yang sama.",
+    customLanguage: "Tag bahasa tersuai…", customLanguageTag: "Tag bahasa (BCP-47)",
+    invalidLanguageTag: "Masukkan tag bahasa yang sah, seperti zh-Hant-TW.", applyLanguageTag: "Gunakan bahasa",
   },
 };
 

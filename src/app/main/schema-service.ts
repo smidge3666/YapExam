@@ -1,5 +1,5 @@
 /** Filename-based Markdown files. Runtime and Settings share precedence and parsing. */
-import { readdir, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { appError, E } from "@shared/errors.js";
@@ -76,8 +76,27 @@ export async function deleteSchema(paths: AppPaths, resourcesDir: string, id: st
   try { found = await readSchemaSource(paths, resourcesDir, id); }
   catch (error) { return schemaError(error); }
   if (found.source === "bundled") throw appError(E.INVALID, "Bundled schemas cannot be deleted. Save your own copy instead.");
-  if ((await new SubjectStore(paths).list()).some(subject => subject.settings.schemaId === id)) {
+  const fileName = id + ".md";
+  for (const { settings: { schemaId } } of await new SubjectStore(paths).list()) {
+    if (typeof schemaId !== "string" || schemaId.toLowerCase() !== id.toLowerCase()) continue;
+    if (schemaId !== id) {
+      // Check the user path, not the bundled fallback. On a case-sensitive
+      // filesystem an assignment may resolve to a different file or only to
+      // a bundled schema. On a case-insensitive filesystem both spellings
+      // can resolve to the same user entry, even if the contents are invalid.
+      const assignedName = schemaId + ".md";
+      try { await lstat(join(paths.userSchemasDir, assignedName)); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+        throw error;
+      }
+      // Two exact directory entries are distinct even if their bytes or
+      // inodes match. Otherwise a successful differently cased lookup is
+      // an alias; fail closed rather than silently switching its schema.
+      const names = await readdir(paths.userSchemasDir);
+      if (names.includes(fileName) && names.includes(assignedName)) continue;
+    }
     throw appError(E.INVALID, "This schema is assigned to a subject. Select a different schema for that subject before deleting it.");
   }
-  await rm(join(paths.userSchemasDir, id + ".md"), { force: true });
+  await rm(join(paths.userSchemasDir, fileName), { force: true });
 }

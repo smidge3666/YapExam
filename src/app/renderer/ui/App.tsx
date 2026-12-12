@@ -1249,7 +1249,7 @@ function SchemaFiles({ departure, agents = false }: { departure: SchemaDeparture
           <fieldset className="schema-edit-fields" disabled={busy || !!discard}>
             {(agents || parsed?.mode === "structured") && !rawMode ? <>
               {!agents && parsed?.mode === "structured" && <>
-                <SchemaLanguageSetting value={parsed.language}
+                <SchemaLanguageSetting key={file.id + ":" + parsed.language} value={parsed.language}
                   onChange={value => { try { setDraft(editSchemaLanguage(draft, value)); setStatus(null); } catch { setStatus(t.unsafeEdit); } }} />
                 <SchemaVisionGradingSetting value={parsed.visionGrading === true} onChange={value => { try { setDraft(editSchemaVisionGrading(draft, value)); setStatus(null); } catch { setStatus(t.unsafeEdit); } }} />
               </>}
@@ -1308,11 +1308,39 @@ function SchemaVisionGradingSetting({value, onChange}: {value: boolean; onChange
 function SchemaLanguageSetting({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const t = SCHEMA_EDITOR_STRINGS[currentAppLanguage()];
   const tags = [...new Set(["en", "ms", "zh", "ta", "ar", "ja", "fr", "de", "es", "id", "hi", "ko", value])];
+  const [custom, setCustom] = useState<string | null>(null);
+  const [invalid, setInvalid] = useState(false);
+  const applyCustom = () => {
+    if (custom === null) return;
+    let canonical: string;
+    try { canonical = new Intl.Locale(custom).toString(); }
+    catch { setInvalid(true); return; }
+    onChange(canonical);
+    setCustom(null); setInvalid(false);
+  };
   return <div className="schema-settings"><div className="field">
     <SettingsHelpLabel label={t.answerLanguage} htmlFor="schema-answer-language-setting" help={t.languageNote} />
-    <select id="schema-answer-language-setting" data-testid="schema-answer-language" value={value} onChange={event => onChange(event.target.value)}>
+    <select id="schema-answer-language-setting" data-testid="schema-answer-language" value={custom === null ? value : ""} onChange={event => {
+      setInvalid(false);
+      if (event.target.value === "") setCustom(value);
+      else { setCustom(null); onChange(event.target.value); }
+    }}>
       {tags.map(tag => <option key={tag} value={tag}>{languageLabel(tag)} ({tag})</option>)}
-    </select></div>
+      <option value="">{t.customLanguage}</option>
+    </select>
+    {custom !== null && <>
+      <label className="field">{t.customLanguageTag}
+        <input autoFocus value={custom} data-testid="schema-custom-language" spellCheck={false} autoCapitalize="none" aria-invalid={invalid}
+          onChange={event => { setCustom(event.target.value); setInvalid(false); }}
+          onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); applyCustom(); } }} />
+      </label>
+      {invalid && <span className="field-note" role="alert">{t.invalidLanguageTag}</span>}
+      <div className="inline-row">
+        <button type="button" className="secondary-button" data-testid="schema-custom-language-apply" onClick={applyCustom}>{t.applyLanguageTag}</button>
+        <button type="button" className="secondary-button" data-testid="schema-custom-language-cancel" onClick={() => { setCustom(null); setInvalid(false); }}>{t.cancel}</button>
+      </div>
+    </>}
+    </div>
   </div>;
 }
 
