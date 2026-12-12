@@ -23,6 +23,19 @@ export function isMobilePdfViewer(): boolean {
   return typeof document !== "undefined" && document.documentElement?.dataset.mobile === "true";
 }
 
+/** PDF bytes already fetch on the display thread in PDF.js. On mobile,
+ * route CMaps/fonts/WASM through that same WebView instead of worker fetch.
+ * Desktop keeps its existing worker transport and assets.
+ */
+export function pdfAssetOptions(baseURI: string, mobile = isMobilePdfViewer()) {
+  return {
+    cMapUrl: new URL("pdf-assets/cmaps/", baseURI).toString(),
+    standardFontDataUrl: new URL("pdf-assets/standard_fonts/", baseURI).toString(),
+    wasmUrl: new URL("pdf-assets/wasm/", baseURI).toString(),
+    useWorkerFetch: !mobile,
+  };
+}
+
 export function pdfViewerLimits(mobile = isMobilePdfViewer()) {
   return mobile ? {
     hardCanvasCap: 6, totalCanvasPixels: 12_000_000, perCanvasPixels: 4_000_000,

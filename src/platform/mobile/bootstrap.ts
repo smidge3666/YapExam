@@ -74,7 +74,7 @@ export async function bootstrapMobileApp(options: MobileBootstrapOptions): Promi
     }
   };
   try {
-    restoreGlobals = installMobileGlobals(options.native);
+    restoreGlobals = installMobileGlobals(options.native, options.fs);
     setMobileFsBackend(withMobileDurableCleanup(options.fs, options.indexedDB));
     fsInstalled = true;
     registerMobileDurableRuntime(options.indexedDB);

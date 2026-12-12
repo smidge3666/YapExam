@@ -5,7 +5,7 @@ import { INVOKABLE_CHANNELS } from "@shared/ipc.js";
 import { questionPdfUrl } from "@shared/pdf-viewer.js";
 import { Buffer as BrowserBuffer } from "buffer/";
 import { bootstrapMobileApp, ensureMobileWorkspaceVersion } from "./bootstrap.js";
-import { MemoryMobileFsBackend, MOBILE_DATA_ROOT } from "./fs-backend.js";
+import { MemoryMobileFsBackend, MOBILE_DATA_ROOT, type MobileFsBackend } from "./fs-backend.js";
 import type { YapExamNativePlugin } from "./native-plugin.js";
 import { mkdir, readdir, readFile, setMobileFsBackend, writeFile } from "./shims/node-fs-promises.js";
 import { createMobileShellHost } from "./shell-host-mobile.js";
@@ -35,9 +35,9 @@ vi.mock("./globals.js", async importOriginal => {
   const actual = await importOriginal<typeof import("./globals.js")>();
   return {
     ...actual,
-    installMobileGlobals(native: YapExamNativePlugin) {
+    installMobileGlobals(native: YapExamNativePlugin, fs?: MobileFsBackend) {
       const nodeProcess = Object.getOwnPropertyDescriptor(globalThis, "process")!;
-      const restore = actual.installMobileGlobals(native);
+      const restore = actual.installMobileGlobals(native, fs);
       try {
         expect(globalThis.process).toEqual({ pid: 1, env: {}, argv: [], versions: {} });
         expect(globalThis.Buffer).toBe(BrowserBuffer);
