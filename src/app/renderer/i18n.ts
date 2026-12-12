@@ -165,6 +165,10 @@ export interface AppStrings {
   readonly "session.slot.removeHint": string;
   readonly "session.slot.import": string;
   readonly "session.slot.replace": string;
+  readonly "session.slot.importQuestion": string;
+  readonly "session.slot.importScheme": string;
+  readonly "session.slot.replaceQuestion": string;
+  readonly "session.slot.replaceScheme": string;
   readonly "session.pages.label": (slot: string) => string;
   readonly "session.pages.scope": string;
   readonly "session.pages.cancel": string;
@@ -321,6 +325,10 @@ const EN: AppStrings = {
   "session.slot.removeHint": "Removes this session's copy only. Your original file is untouched. Analysis will need re-running.",
   "session.slot.import": "Choose file",
   "session.slot.replace": "Replace file",
+  "session.slot.importQuestion": "Import question paper",
+  "session.slot.importScheme": "Import marking scheme",
+  "session.slot.replaceQuestion": "Replace question paper",
+  "session.slot.replaceScheme": "Replace marking scheme",
   "session.pages.label": (slot) => `${slot} pages`,
   "session.pages.scope": "Page selection…",
   "session.pages.cancel": "Cancel",
@@ -477,6 +485,10 @@ const MS: AppStrings = {
   "session.slot.removeHint": "Membuang salinan sesi ini sahaja. Fail asal anda tidak diusik. Analisis perlu dijalankan semula.",
   "session.slot.import": "Pilih fail",
   "session.slot.replace": "Ganti fail",
+  "session.slot.importQuestion": "Import kertas soalan",
+  "session.slot.importScheme": "Import skema pemarkahan",
+  "session.slot.replaceQuestion": "Ganti kertas soalan",
+  "session.slot.replaceScheme": "Ganti skema pemarkahan",
   "session.pages.label": (slot) => `Halaman ${slot}`,
   "session.pages.scope": "Pilihan halaman…",
   "session.pages.cancel": "Batal",

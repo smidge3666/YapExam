@@ -1,20 +1,20 @@
 import { useSyncExternalStore } from "react";
 import { readStored, STORAGE_KEYS, writeStored } from "../storage.js";
 
-export type HeatmapRange = 90 | 180 | 365;
+export type HeatmapRange = 30 | 60 | 90;
 export interface HeatmapPreferences {
   enabled: boolean;
   days: HeatmapRange;
   color: string | null;
   mondayFirst: boolean;
 }
-export const DEFAULT_HEATMAP: HeatmapPreferences = { enabled: true, days: 365, color: null, mondayFirst: true };
+export const DEFAULT_HEATMAP: HeatmapPreferences = { enabled: true, days: 90, color: null, mondayFirst: true };
 
 export function resolveHeatmap(value: unknown): HeatmapPreferences {
   const v = value && typeof value === "object" ? value as Partial<HeatmapPreferences> : {};
   return {
     enabled: typeof v.enabled === "boolean" ? v.enabled : true,
-    days: v.days === 90 || v.days === 180 ? v.days : 365,
+    days: v.days === 30 || v.days === 60 ? v.days : 90,
     color: typeof v.color === "string" && /^#[0-9a-f]{6}$/i.test(v.color) ? v.color : null,
     mondayFirst: typeof v.mondayFirst === "boolean" ? v.mondayFirst : true,
   };

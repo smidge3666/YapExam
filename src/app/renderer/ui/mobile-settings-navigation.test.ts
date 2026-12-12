@@ -77,11 +77,19 @@ describe("mobile Settings navigation", () => {
     scroller.scrollWidth = 300;
     scroller.overflowX = "auto";
     for (const node of [
-      ...["input", "textarea", "select", '[role="slider"]', ".cm-editor", ".model-picker-menu"].map(s => new FakeElement([s], f.content)),
+      ...["input", "textarea", "select", '[role="slider"]', ".cm-editor", ".model-picker-menu", ".settings-help"].map(s => new FakeElement([s], f.content)),
       new FakeElement([], scroller), new FakeElement(),
     ]) {
       expect(f.swipe(f.touch(100, 100, node), f.touch(200, 100, node)).every(e => !e.defaultPrevented)).toBe(true);
     }
+    expect(f.navigate).not.toHaveBeenCalled();
+    f.dispose();
+  });
+
+  it("does not switch tabs while Settings help is open", () => {
+    const f = fixture();
+    f.doc.querySelector.mockImplementation(selector => selector.includes("[data-settings-help-open]") ? {} : null);
+    expect(f.swipe(f.touch(100, 100), f.touch(220, 100)).every(e => !e.defaultPrevented)).toBe(true);
     expect(f.navigate).not.toHaveBeenCalled();
     f.dispose();
   });

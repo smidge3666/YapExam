@@ -23,6 +23,14 @@ describe("GeneralSettings analysis preferences", () => {
     expect(loadingHtml).toContain("Parallel Vision pages");
     expect(loadingHtml).toContain("Page scan image format");
     expect(loadingHtml).toContain("Page analysis timeout (seconds)");
+    expect(loadingHtml).toContain('aria-label="Help: PDF page preloading"');
+    expect(loadingHtml).toContain('aria-label="Help: PDF cache"');
+    expect(loadingHtml).toContain('aria-label="Help: Parallel Vision pages"');
+    expect(loadingHtml).toContain('aria-label="Help: Page scan image format"');
+    expect(loadingHtml).toContain('aria-label="Help: Page analysis timeout (seconds)"');
+    expect(loadingHtml).toContain('data-testid="pdf-cache-usage"');
+    expect(loadingHtml).toContain("Only derived page images are removed. Your PDFs, answers and grades are kept.");
+    expect(loadingHtml).not.toMatch(/<p class="field-note">(?:Previously rendered|Only derived|Maximum pages|Format used|Maximum time)/);
     expect(loadingHtml).toMatch(/<button type="submit" class="primary-button" disabled="">Save<\/button>/);
     expect(loadingHtml).toMatch(/<button type="button" class="secondary-button" disabled="">Reset to default<\/button>/);
 

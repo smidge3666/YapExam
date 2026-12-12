@@ -8,6 +8,7 @@ import type { ViewerOverlayInput } from "./PdfViewer.js";
 import { bindPanelResize, QuestionPaper } from "./QuestionPaper.js";
 import { panelSnapAtHeight } from "./MobilePanelHandle.js";
 import { STORAGE_KEYS } from "../storage.js";
+import { HandwritingController } from "./handwriting.js";
 
 const mocked = vi.hoisted(() => ({ start: vi.fn(), viewer: vi.fn() }));
 vi.mock("./question-repair.js", () => ({ useQuestionRepair: () => ({ active: false, start: mocked.start, selection: undefined, cancel: vi.fn(), restore: vi.fn() }) }));
@@ -112,6 +113,20 @@ describe("paper controls overlay resize", () => {
 });
 
 describe("mobile paper sheets", () => {
+  it("places the mobile pencil at the right end of the composer and keeps the orb in the question pane only", () => {
+    const props = { subjectId: session.subjectId, session, activePanel: null, onPanelChange: vi.fn(), controls: null, onError: vi.fn(),
+      handwriting: new HandwritingController(), composer: <div>Answer composer</div>, audioOrb: () => <div className="floating-audio-orb">Orb fixture</div> };
+    const desktop = renderToStaticMarkup(<QuestionPaper {...props} />);
+    expect(desktop.indexOf("pdf-draw-toggle")).toBeLessThan(desktop.indexOf("pdf-composer-island"));
+    expect(desktop).not.toContain("Orb fixture");
+    vi.stubGlobal("document", { documentElement: { dataset: { mobile: "true" } } });
+    try {
+      const mobile = renderToStaticMarkup(<QuestionPaper {...props} />);
+      expect(mobile.indexOf("pdf-draw-toggle")).toBeGreaterThan(mobile.indexOf("pdf-composer-island"));
+      expect(mobile.match(/class="write-mode pdf-draw-toggle"/g)).toHaveLength(1);
+      expect(mobile).toMatch(/class="floating-audio-orb">Orb fixture<\/div><\/div><aside id="paper-controls"/);
+    } finally { vi.unstubAllGlobals(); }
+  });
   it("snaps a vertical drag to collapsed, half, or full height in proportion to the paper area", () => {
     expect(panelSnapAtHeight(100, 600)).toBeNull();
     expect(panelSnapAtHeight(150, 600)).toBe("half");

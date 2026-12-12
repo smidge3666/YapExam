@@ -22,6 +22,7 @@ import type { SessionSummary, PdfSlot } from "@shared/types.js";
 import type { PairingStatus } from "@shared/pairing.js";
 import type { StructureSummary } from "@shared/analysis.js";
 import { APP_STRINGS, currentAppLanguage } from "../i18n.js";
+import { isMobile } from "../mobile-lifecycle.js";
 import type { SessionAnalysisView } from "./use-session-analysis.js";
 import { presentStatus } from "./session-status.js";
 
@@ -455,6 +456,8 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
             emptyLabel={t["session.slot.empty"]}
             importLabel={t["session.slot.import"]}
             replaceLabel={t["session.slot.replace"]}
+            mobileImportLabel={t["session.slot.importQuestion"]}
+            mobileReplaceLabel={t["session.slot.replaceQuestion"]}
             removeLabel={t["session.slot.remove"]}
             removeHint={t["session.slot.removeHint"]}
             onChoose={() => void chooseSlot("question")}
@@ -467,6 +470,8 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
             emptyLabel={t["session.slot.empty"]}
             importLabel={t["session.slot.import"]}
             replaceLabel={t["session.slot.replace"]}
+            mobileImportLabel={t["session.slot.importScheme"]}
+            mobileReplaceLabel={t["session.slot.replaceScheme"]}
             removeLabel={t["session.slot.remove"]}
             removeHint={t["session.slot.removeHint"]}
             onChoose={() => void chooseSlot("scheme")}
@@ -566,17 +571,20 @@ function SlotRow(props: {
   readonly emptyLabel: string;
   readonly importLabel: string;
   readonly replaceLabel: string;
+  readonly mobileImportLabel: string;
+  readonly mobileReplaceLabel: string;
   readonly removeLabel: string;
   readonly removeHint: string;
   readonly disabled: boolean;
   readonly onChoose: () => void;
   readonly onRemove: () => void;
 }) {
+  const mobile = isMobile();
   return <div className="analysis-slot">
-    <span className="analysis-slot-label">{props.label}</span>
+    {!mobile && <span className="analysis-slot-label">{props.label}</span>}
     <span className={`analysis-slot-file ${props.fileName ? "" : "empty"}`} title={props.fileName ?? undefined}>{props.fileName ?? props.emptyLabel}</span>
     <div className="analysis-slot-actions"><button type="button" className="secondary-button" disabled={props.disabled} onClick={props.onChoose}>
-      {props.fileName ? props.replaceLabel : props.importLabel}
+      {props.fileName ? mobile ? props.mobileReplaceLabel : props.replaceLabel : mobile ? props.mobileImportLabel : props.importLabel}
     </button>
     {props.fileName ? (
       // The warning is the tooltip on the Remove control itself, so it is present at the moment of

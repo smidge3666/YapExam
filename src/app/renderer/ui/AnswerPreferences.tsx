@@ -6,6 +6,7 @@ import { DEFAULT_DRAWING_SHORTCUTS, DRAWING_KEYS, readDrawingShortcuts, voiceUse
 import { DEFAULT_QUESTION_SHORTCUTS, QUESTION_KEYS, questionKeyAvailable, questionKeyLabel, readQuestionShortcuts, writeQuestionShortcuts, type QuestionShortcuts } from "./question-navigation.js";
 
 import { DEFAULT_PEN_PREFERENCES, readPenPreferences, resolvePenPreferences, writePenPreferences, type PenPreferences } from "./pen-preferences.js";
+import { SettingsHelp, SettingsHelpLabel } from "./SettingsHelp.js";
 
 export function useAnswerPreferences() {
   const [shortcut, setShortcut] = useState(readHoldShortcut);
@@ -60,7 +61,7 @@ export function AnswerPreferenceControls() {
   };
   return <div className="answer-preferences">
     <div className="field" role="group" aria-label={t.shortcutSetting}>
-      <strong>{t.shortcutSetting}</strong>
+      <span className="settings-help-label"><strong>{t.shortcutSetting}</strong><SettingsHelp label={t.shortcutSetting}>{t.shortcutHelp}</SettingsHelp></span>
       <span>{t.shortcutCurrent(label)}</span>
       <div className="answer-actions">
         <button type="button" className="secondary-button" aria-pressed={listening}
@@ -84,7 +85,6 @@ export function AnswerPreferenceControls() {
           }}>{listening ? t.pressShortcut : t.changeShortcut}</button>
         <button type="button" className="secondary-button" onClick={() => commit(DEFAULT_HOLD_SHORTCUT)}>{t.shortcutReset}</button>
       </div>
-      <span className="field-note">{t.shortcutHelp}</span>
       <div role="status">{feedback === "reserved" ? t.shortcutReserved : feedback === "unsupported" ? t.shortcutUnsupported :
         feedback === "bound" ? t.shortcutBound(label) : feedback === "drawing-conflict" ? (currentAppLanguage() === "ms" ? "Pintasan ini sudah digunakan. Pilih pintasan lain." : "This shortcut is already in use. Choose another shortcut.") : null}</div>
     </div>
@@ -95,15 +95,15 @@ export function QuestionPreferenceControls() {
   const { shortcut, drawingShortcuts, questionShortcuts, bindQuestion } = useContext(AnswerPreferencesContext);
   const ms = currentAppLanguage() === "ms";
   return <div className="answer-preferences" role="group" aria-label={ms ? "Pintasan soalan" : "Question shortcuts"}>
-    {(["previous", "next"] as const).map(direction => <label className="field" key={direction}>
-      {direction === "previous" ? (ms ? "Soalan sebelumnya" : "Previous question") : (ms ? "Soalan seterusnya" : "Next question")}
-      <select value={questionShortcuts[direction]} onChange={event => bindQuestion(direction, event.target.value)}>
+    {(["previous", "next"] as const).map(direction => <div className="field" key={direction}>
+      {direction === "previous" ? <SettingsHelpLabel htmlFor="previous-question-shortcut" label={ms ? "Soalan sebelumnya" : "Previous question"} help={ms ? "Pintasan soalan hanya aktif di luar medan teks. Draf disimpan secara automatik." : "Question shortcuts work outside text fields. Drafts are saved automatically."} />
+        : <label htmlFor="next-question-shortcut">{ms ? "Soalan seterusnya" : "Next question"}</label>}
+      <select id={`${direction}-question-shortcut`} value={questionShortcuts[direction]} onChange={event => bindQuestion(direction, event.target.value)}>
         {QUESTION_KEYS.map(key => <option key={key} value={key} disabled={!questionKeyAvailable(key, shortcut, drawingShortcuts) || key === questionShortcuts[direction === "previous" ? "next" : "previous"]}>
           {questionKeyLabel(key)}{key === DEFAULT_QUESTION_SHORTCUTS[direction] ? (ms ? " (lalai)" : " (default)") : ""}
         </option>)}
       </select>
-    </label>)}
-    <p className="field-note">{ms ? "Pintasan soalan hanya aktif di luar medan teks. Draf disimpan secara automatik." : "Question shortcuts work outside text fields. Drafts are saved automatically."}</p>
+    </div>)}
   </div>;
 }
 
@@ -111,23 +111,23 @@ export function DrawingPreferenceControls() {
   const { shortcut, drawingShortcuts, questionShortcuts, bindDrawing, penPreferences, updatePen } = useContext(AnswerPreferencesContext);
   const ms = currentAppLanguage() === "ms";
   return <div className="answer-preferences drawing-preferences" role="group" aria-label={ms ? "Pintasan tulisan tangan" : "Drawing shortcuts"}>
-    {(["pen", "eraser"] as const).map(tool => <label className="field" key={tool}>
-      {tool === "pen" ? (ms ? "Pintasan pen" : "Pen shortcut") : (ms ? "Pintasan pemadam" : "Eraser shortcut")}
-      <select value={drawingShortcuts[tool]} onChange={event => bindDrawing(tool, event.target.value)}>
+    {(["pen", "eraser"] as const).map(tool => <div className="field" key={tool}>
+      {tool === "pen" ? <SettingsHelpLabel htmlFor="pen-shortcut-setting" label={ms ? "Pintasan pen" : "Pen shortcut"} help={ms ? "Ctrl+Z: Buat asal. Pintasan huruf dan nombor hanya aktif dalam Mod Tulis di luar medan teks." : "Ctrl+Z: Undo. Letter and number shortcuts only work in Write Mode outside text fields."} />
+        : <label htmlFor="eraser-shortcut-setting">{ms ? "Pintasan pemadam" : "Eraser shortcut"}</label>}
+      <select id={`${tool}-shortcut-setting`} value={drawingShortcuts[tool]} onChange={event => bindDrawing(tool, event.target.value)}>
         {DRAWING_KEYS.map(key => <option key={key} value={key} disabled={voiceUsesDrawingKey(shortcut, key) || key === drawingShortcuts[tool === "pen" ? "eraser" : "pen"] || Object.values(questionShortcuts).includes(key)}>
           {key.toUpperCase()}{key === DEFAULT_DRAWING_SHORTCUTS[tool] ? (ms ? " (lalai)" : " (default)") : ""}
         </option>)}
       </select>
-    </label>)}
-    <label className="field drawing-pressure-setting">
-      <span><input type="checkbox" checked={penPreferences.pressure} onChange={event => updatePen({ pressure: event.target.checked })} /> {ms ? "Kepekaan tekanan pen" : "Pen pressure sensitivity"}</span>
-      <span className="field-note">{ms ? "Ubah ketebalan mengikut tekanan stilus yang disokong. Tetikus sentiasa menggunakan ketebalan tetap." : "Vary stroke width with supported stylus pressure. Mouse strokes always use a fixed width."}</span>
-    </label>
-    <label className="field drawing-smoothing-setting">
-      <span>{ms ? "Pelicinan garisan" : "Stroke smoothing"} — {penPreferences.smoothing}%</span>
-      <input type="range" min={0} max={100} step={1} aria-label={ms ? "Pelicinan garisan" : "Stroke smoothing"} value={penPreferences.smoothing} onChange={event => updatePen({ smoothing: Number(event.target.value) })} />
-      <span className="field-note">{ms ? "Licinkan getaran tangan dan stilus. 0% melukis input mentah; 50% seimbang untuk tulisan tangan." : "Smooth hand and stylus jitter. 0% draws raw input; 50% is balanced for handwriting."}</span>
-    </label>
-    <p className="field-note">{ms ? "Ctrl+Z: Buat asal. Pintasan huruf dan nombor hanya aktif dalam Mod Tulis di luar medan teks." : "Ctrl+Z: Undo. Letter and number shortcuts only work in Write Mode outside text fields."}</p>
+    </div>)}
+    <div className="field drawing-pressure-setting">
+      <span className="settings-help-label"><label><input type="checkbox" checked={penPreferences.pressure} onChange={event => updatePen({ pressure: event.target.checked })} /> {ms ? "Kepekaan tekanan pen" : "Pen pressure sensitivity"}</label>
+        <SettingsHelp label={ms ? "Kepekaan tekanan pen" : "Pen pressure sensitivity"}>{ms ? "Ubah ketebalan mengikut tekanan stilus yang disokong. Tetikus sentiasa menggunakan ketebalan tetap." : "Vary stroke width with supported stylus pressure. Mouse strokes always use a fixed width."}</SettingsHelp></span>
+    </div>
+    <div className="field drawing-smoothing-setting">
+      <span className="settings-help-label"><label htmlFor="drawing-smoothing-setting">{ms ? "Pelicinan garisan" : "Stroke smoothing"} — {penPreferences.smoothing}%</label>
+        <SettingsHelp label={ms ? "Pelicinan garisan" : "Stroke smoothing"}>{ms ? "Licinkan getaran tangan dan stilus. 0% melukis input mentah; 50% seimbang untuk tulisan tangan." : "Smooth hand and stylus jitter. 0% draws raw input; 50% is balanced for handwriting."}</SettingsHelp></span>
+      <input id="drawing-smoothing-setting" type="range" min={0} max={100} step={1} aria-label={ms ? "Pelicinan garisan" : "Stroke smoothing"} value={penPreferences.smoothing} onChange={event => updatePen({ smoothing: Number(event.target.value) })} />
+    </div>
   </div>;
 }
