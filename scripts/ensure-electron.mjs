@@ -33,10 +33,10 @@ function resolveInstalledBinary(electronDir, expectedVersion, env) {
   const relativeExecutable = readTrimmed(join(electronDir, "path.txt"));
   if (!relativeExecutable) return null;
 
-  const installedVersion = readTrimmed(join(electronDir, "dist", "version")).replace(/^v/, "");
+  const distDir = env.ELECTRON_OVERRIDE_DIST_PATH || join(electronDir, "dist");
+  const installedVersion = readTrimmed(join(distDir, "version")).replace(/^v/, "");
   if (installedVersion !== expectedVersion) return null;
 
-  const distDir = env.ELECTRON_OVERRIDE_DIST_PATH || join(electronDir, "dist");
   const executablePath = join(distDir, relativeExecutable);
   return existsSync(executablePath) ? executablePath : null;
 }
@@ -70,8 +70,9 @@ export function ensureElectronPath(options = {}) {
     throw new Error(`Failed to run Electron installer (${installScript}): ${result.error.message}`);
   }
   if (result?.status !== 0) {
+    const reason = result?.signal ? `signal ${result.signal}` : `exit ${result?.status ?? "unknown"}`;
     throw new Error(
-      `Electron ${expectedVersion} binary installation failed (exit ${result?.status ?? "unknown"}). Run \`npx install-electron --no\` to diagnose.`,
+      `Electron ${expectedVersion} binary installation failed (${reason}). Run \`npx install-electron --no\` to diagnose.`,
     );
   }
 

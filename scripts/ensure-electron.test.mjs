@@ -43,6 +43,24 @@ describe("ensureElectronPath", () => {
     expect(runInstall).not.toHaveBeenCalled();
   });
 
+  it("reads version and binary from ELECTRON_OVERRIDE_DIST_PATH when set", async () => {
+    const dir = await createFakeElectronPackage("45.3.2");
+    const overrideDist = await trackTempDir("yapexam-electron-override-dist-");
+    writeFileSync(join(dir, "path.txt"), "electron");
+    writeFileSync(join(overrideDist, "version"), "v45.3.2\n");
+    const overrideBinary = join(overrideDist, "electron");
+    writeFileSync(overrideBinary, "fake-override-binary");
+    const runInstall = vi.fn();
+
+    const resolved = ensureElectronPath({
+      electronDir: dir,
+      env: { ELECTRON_OVERRIDE_DIST_PATH: overrideDist },
+      runInstall,
+    });
+    expect(resolved).toBe(overrideBinary);
+    expect(runInstall).not.toHaveBeenCalled();
+  });
+
   it("invokes Electron install.js when path.txt and dist are missing after npm ci", async () => {
     const dir = await createFakeElectronPackage("45.3.2");
     let expectedBinary = "";
@@ -73,6 +91,14 @@ describe("ensureElectronPath", () => {
     const runInstall = vi.fn(() => ({ status: 1 }));
     expect(() => ensureElectronPath({ electronDir: dir, env: {}, runInstall })).toThrow(
       /Electron 45\.3\.2 binary installation failed \(exit 1\)/,
+    );
+  });
+
+  it("reports signal termination when install.js is killed by a signal", async () => {
+    const dir = await createFakeElectronPackage("45.3.2");
+    const runInstall = vi.fn(() => ({ status: null, signal: "SIGTERM" }));
+    expect(() => ensureElectronPath({ electronDir: dir, env: {}, runInstall })).toThrow(
+      /Electron 45\.3\.2 binary installation failed \(signal SIGTERM\)/,
     );
   });
 
