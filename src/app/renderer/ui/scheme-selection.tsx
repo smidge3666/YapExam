@@ -398,7 +398,7 @@ export function useSchemeRepair({
       <button type="button" className="secondary-button" disabled={blocked || busy === "save" || selecting} onClick={select}>{regions ? t.redraw : t.select}</button>
       <button type="button" className="secondary-button" disabled={blocked || !!busy || !pieces.length} onClick={() => void read()}>{t.read}</button>
       {saved && <button type="button" className="secondary-button" disabled={blocked || !!busy} onClick={() => void save(true)}>{t.restore}</button>}
-      <button type="button" className="secondary-button" disabled={busy === "save"} onClick={() => { reset(); onClose(); }}>{t.cancel}</button>
+      <button type="button" className="secondary-button" data-mobile-back disabled={busy === "save"} onClick={() => { reset(); onClose(); }}>{t.cancel}</button>
     </div>
     {blocked && <p role="status">{t.blocked}</p>}
     {selecting && !blocked && <p role="status">{t.guidance}</p>}

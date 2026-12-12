@@ -1,0 +1,94 @@
+[data-mobile="true"] .floating-audio-orb {
+  position: absolute;
+  z-index: 12;
+  right: max(16px, env(safe-area-inset-right));
+  top: 48%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 64px;
+  pointer-events: none;
+}
+[data-mobile="true"] .audio-orb-button {
+  position: relative;
+  pointer-events: auto;
+  width: 56px;
+  height: 56px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid currentColor;
+  color: var(--text, #fff);
+  background: var(--panel, #333);
+  box-shadow: 0 4px 20px #0004;
+  touch-action: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+[data-mobile="true"] .audio-orb-button svg {
+  width: 24px;
+  height: 24px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+[data-mobile="true"] .audio-orb-button[data-state="warm"],
+[data-mobile="true"] .audio-orb-button[data-state="recording"] {
+  background: var(--accent, #3575d3);
+  color: var(--app-bg, #fff);
+}
+[data-mobile="true"] .audio-orb-button:disabled { opacity: .45; }
+[data-mobile="true"] .floating-audio-orb[data-held="true"] .audio-orb-button { transform: scale(1.08); }
+[data-mobile="true"] .floating-audio-orb[data-armed="true"] .audio-orb-button {
+  background: #a32032;
+  color: #fff;
+}
+[data-mobile="true"] .audio-orb-waveform {
+  position: absolute;
+  inset: -8px;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 2px;
+  pointer-events: none;
+}
+[data-mobile="true"] .audio-orb-waveform span {
+  width: 2px;
+  border-radius: 2px;
+  background: currentColor;
+}
+[data-mobile="true"] .audio-orb-hud,
+[data-mobile="true"] .audio-orb-undo {
+  position: absolute;
+  right: 70px;
+  background: var(--panel, #333);
+  color: var(--text, #fff);
+  border: 1px solid currentColor;
+  border-radius: 12px;
+  padding: 8px 12px;
+  width: max-content;
+  max-width: min(220px, 58vw);
+  box-shadow: 0 4px 16px #0003;
+}
+[data-mobile="true"] .floating-audio-orb[data-armed="true"] .audio-orb-hud {
+  background: #a32032;
+  color: #fff;
+}
+[data-mobile="true"] .audio-orb-undo {
+  top: 76px;
+  right: 0;
+  pointer-events: auto;
+}
+[data-mobile="true"] .audio-orb-undo button {
+  min-height: 44px;
+  min-width: 44px;
+  color: inherit;
+  text-decoration: underline;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-mobile="true"] .floating-audio-orb[data-held="true"] .audio-orb-button { transform: none; }
+}

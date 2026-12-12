@@ -23,7 +23,10 @@
   },
   "dependencies": {
     "@capacitor/android": "7.6.11",
+    "@capacitor/app": "7.1.2",
     "@capacitor/core": "7.6.11",
+    "@capacitor/haptics": "7.0.5",
+    "@capacitor/keyboard": "7.0.6",
     "@codemirror/commands": "6.11.2",
     "@codemirror/lang-markdown": "6.5.3",
     "@codemirror/language": "6.13.1",

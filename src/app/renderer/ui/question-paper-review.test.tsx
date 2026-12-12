@@ -6,6 +6,7 @@ import type { ReviewRegion } from "@shared/analysis.js";
 import type { SessionSummary } from "@shared/types.js";
 import type { ViewerOverlayInput } from "./PdfViewer.js";
 import { bindPanelResize, QuestionPaper } from "./QuestionPaper.js";
+import { panelSnapAtHeight } from "./MobilePanelHandle.js";
 import { STORAGE_KEYS } from "../storage.js";
 
 const mocked = vi.hoisted(() => ({ start: vi.fn(), viewer: vi.fn() }));
@@ -106,6 +107,32 @@ describe("paper controls overlay resize", () => {
       stop();
       expect(change).toHaveBeenCalledTimes(2);
       expect(ended).toHaveBeenCalledTimes(1);
+    } finally { vi.unstubAllGlobals(); }
+  });
+});
+
+describe("mobile paper sheets", () => {
+  it("snaps a vertical drag to collapsed, half, or full height in proportion to the paper area", () => {
+    expect(panelSnapAtHeight(100, 600)).toBeNull();
+    expect(panelSnapAtHeight(150, 600)).toBe("half");
+    expect(panelSnapAtHeight(300, 600)).toBe("half");
+    expect(panelSnapAtHeight(425, 600)).toBe("half");
+    expect(panelSnapAtHeight(426, 600)).toBe("full");
+    expect(panelSnapAtHeight(552, 600)).toBe("full");
+    expect(panelSnapAtHeight(1000, 1200)).toBe("full");
+  });
+  it("adds the mobile handle and bottom control to the existing overlay only on mobile", () => {
+    const props = { subjectId: session.subjectId, session, activePanel: "controls" as const, onPanelChange: vi.fn(), controls: <div>Analysis</div>, onError: vi.fn() };
+    const desktop = renderToStaticMarkup(<QuestionPaper {...props} />);
+    expect(desktop).not.toContain("mobile-panel-handle");
+    expect(desktop).not.toContain("mobile-paper-controls-toggle");
+    vi.stubGlobal("document", { documentElement: { dataset: { mobile: "true" } } });
+    try {
+      const mobile = renderToStaticMarkup(<QuestionPaper {...props} />);
+      expect(mobile).toContain('data-panel-snap="half"');
+      expect(mobile).toContain('class="mobile-panel-handle"');
+      expect(mobile).toContain('class="secondary-button mobile-paper-controls-toggle"');
+      expect(mobile.match(/id="paper-controls"/g)).toHaveLength(1);
     } finally { vi.unstubAllGlobals(); }
   });
 });

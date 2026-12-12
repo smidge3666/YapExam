@@ -14,9 +14,11 @@ import { MarkingSchemeDebug } from "./MarkingSchemeDebug.js";
 import { allocationLine, reviewCode, savedScore, structuredGradingNeedsReview } from "./mark-display.js";
 import type { HandwritingController } from "./handwriting.js";
 import type { AnswerDrafts } from "./answer-drafts.js";
+import type { OrbUndo } from "./FloatingAudioOrb.js";
+import { canResetOrb, resetOrbDraft } from "./orb-reset.js";
 import "./answer-composer.css";
 
-export type PanelHandle = { requestDiscard(after: () => void): void; requestNavigate(after: () => void, options?: { drawSwitch?: boolean }): void; whenNavigationSettled(): Promise<boolean> | undefined; cancelReading(): void; savingInk(): boolean; draftWorkPending(): boolean; hasDraftText(): boolean };
+export type PanelHandle = { requestDiscard(after: () => void): void; requestNavigate(after: () => void, options?: { drawSwitch?: boolean }): void; whenNavigationSettled(): Promise<boolean> | undefined; cancelReading(): void; savingInk(): boolean; draftWorkPending(): boolean; hasDraftText(): boolean; canStartOrb(): boolean; canResetOrb(): boolean; resetOrb(): Promise<OrbUndo | null> };
 type Action = "re-record" | "retry";
 type Retry = { operation: "answer:normalize" | "answer:send"; id: string; run(): void };
 export type AnswerActions = {
@@ -242,7 +244,7 @@ export function GradingControls({ grading, busy = false, units = [], selectedUni
       }}>
       <div className="modal-header"><h2 id="grade-clear-title">{t.clearTitle}</h2></div>
       <p className="handwriting-replace-message" id="grade-clear-message">{t.clearMessage(displayId(confirmation.row.unitId))}</p>
-      <div className="modal-actions"><button type="button" className="secondary-button" autoFocus onClick={() => setConfirmation(null)}>{t.clearCancel}</button>
+      <div className="modal-actions"><button type="button" className="secondary-button" data-mobile-back autoFocus onClick={() => setConfirmation(null)}>{t.clearCancel}</button>
       <button type="button" className="danger-link" disabled={busy || grading.running} onClick={() => { const row = confirmation.row; setConfirmation(null); void grading.clear(row); }}>{t.clear}</button></div>
     </div></div>, document.body)}
     {grading.stopping && grading.running && <p className="field-note" role="status">{t.stopping}</p>}
@@ -578,6 +580,32 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
       } finally { pending.settle(saved); }
     })();
   }, [drafts, address, handwriting, discard, cancelReading, requestDiscard, sessionVoice, onNavigateSaveFailed]);
+  const orbReady = () => loaded && draftLoaded && !lock.current && !inkAttempt.current && !discard && !pendingNavRef.current;
+  const orbResetAllowed = () => canResetOrb(orbReady(), saved?.inputBasis, !drafts || !!drafts.hasPendingFor(address) || !!drafts.hasErrorFor(address));
+  const resetOrb = async (): Promise<OrbUndo | null> => {
+    if (!drafts || !sessionVoice || !orbResetAllowed() ||
+        sessionVoice.getSnapshot().active?.unitId !== address.unitId) {
+      await sessionVoice?.stopStreaming("commit", "release");
+      return null;
+    }
+    lock.current = true;
+    setOperation("reset");
+    try {
+      await sessionVoice.stopStreaming("cancel", "release");
+      setRetry(undefined);
+      sessionVoice.clearPipeline(address.unitId);
+      return await resetOrbDraft({
+        drafts, address, previousFresh: voiceFresh,
+        setFresh: fresh => onVoiceFreshChange?.(address.unitId, fresh),
+        clearEditor: () => {
+          draftRef.current = null;
+          if (live.current) setDraftState(null);
+        },
+        canUndo: () => !sessionVoice.isStreaming,
+        save: req => api["answer:draftSave"](req),
+      });
+    } finally { lock.current = false; if (live.current) setOperation(null); }
+  };
   useImperativeHandle(ref, () => ({
     requestDiscard, requestNavigate, cancelReading,
     whenNavigationSettled: () => pendingNavRef.current?.settled,
@@ -585,6 +613,9 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     draftWorkPending: () => capturePhase.current !== "idle" || lock.current || !!discard || !!pendingNavRef.current ||
       (!!inkAttempt.current && inkAttempt.current.phase !== "grading"),
     hasDraftText: () => !!draftRef.current?.text.trim(),
+    canStartOrb: orbReady,
+    canResetOrb: orbResetAllowed,
+    resetOrb,
   }));
   const startToggle = async () => {
     if (!sessionVoice || !loaded || !draftLoaded || lock.current || inkAttempt.current || discard || pendingNavRef.current) return;
@@ -869,7 +900,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
         <div className="modal-header"><h2 id="handwriting-replace-title">{h.replaceTitle}</h2></div>
         <p className="handwriting-replace-message" id="handwriting-replace-message">{inkPhase === "draw" ? h.drawReplaceMessage : h.replaceMessage}</p>
         <div className="modal-actions">
-          <button type="button" className="secondary-button" autoFocus onClick={cancelReading}>{h.cancel}</button>
+          <button type="button" className="secondary-button" data-mobile-back autoFocus onClick={cancelReading}>{h.cancel}</button>
           <button type="button" className="primary-button" disabled={!loaded} onClick={() => {
             const attempt = inkAttempt.current;
             if (!attempt || !saved || saved.revision !== attempt.expectedRevision || !handwriting) { cancelReading(); return; }

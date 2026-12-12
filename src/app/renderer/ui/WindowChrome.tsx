@@ -43,11 +43,11 @@ export function WindowChrome({ collapsed, onToggleSidebar, onClose }: { collapse
   return <header className="window-chrome">
     <div className="window-chrome-row">
       <SidebarToggle collapsed={collapsed} onToggle={onToggleSidebar} />
-      <div className="window-controls">
+      {(typeof document === "undefined" || document.documentElement?.dataset.mobile !== "true") && <div className="window-controls">
         <button type="button" className="window-control" onClick={minimize} title="Minimise" aria-label="Minimise window"><span aria-hidden="true">–</span></button>
         <button type="button" className="window-control" onClick={() => void toggleFullScreen()} title="Full screen" aria-label="Toggle full screen" aria-pressed={fullScreen}><span aria-hidden="true">⤢</span></button>
         <button type="button" className="window-control close" onClick={close} title="Close" aria-label="Close window"><span aria-hidden="true">✕</span></button>
-      </div>
+      </div>}
     </div>
   </header>;
 }

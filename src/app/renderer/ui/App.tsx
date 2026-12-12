@@ -52,6 +52,7 @@ import { AnswerActionsContext, AnswerPanel, ReadOnlyAnswerPanel, GradingControls
 import { AgentLogPanel } from "./AgentLogPanel.js";
 import { stopSessionCapture } from "../voice/capture.js";
 import { SessionVoiceController } from "../voice/session-voice.js";
+import { FloatingAudioOrb } from "./FloatingAudioOrb.js";
 import { consumeHoldKeyDown, consumeHoldKeyUp, wasHoldKeyConsumed, forgetConsumedHoldKey, prepareHeldUnit, matchesHoldShortcut, releasesHold, type HeldKey } from "../voice/shortcut.js";
 import { AnswerPreferenceControls, AnswerPreferencesContext, QuestionPreferenceControls, useAnswerPreferences } from "./AnswerPreferences.js";
 import { OverlayAppearance, useOverlayAppearance } from "./OverlayAppearance.js";
@@ -60,6 +61,7 @@ import type { GradableUnit } from "@shared/gradable-unit.js";
 import type { PracticeCard, PracticeRegion, PracticeSnapshot, PracticeDeleteChoice } from "@shared/practice.js";
 import { Practice, PracticeContextPreview, PracticeUpdatePreview } from "./Practice.js";
 import { PRACTICE_STRINGS } from "../i18n.js";
+import { isMobile, isMobileAppActive, isMobileDrawer, registerMobileShell, registerMobilePaper } from "../mobile-lifecycle.js";
 
 type View = "welcome" | "explorer" | "practice";
 type SettingsTab = "general" | "appearance" | "providers" | "models" | "schemas" | "agents" | "debug";
@@ -152,11 +154,17 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
   const [selectedSubject, setSelectedSubject] = useState<string | null>(bootstrap.subjects[0]?.id ?? null);
   const [selectedSession, setSelectedSession] = useState<SessionSummary | null>(null);
   const [configurationSubject, setConfigurationSubject] = useState<string | null>(null);
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(isMobileDrawer);
   /** A paper opens with the sidebar collapsed; the top-left toggle restores it. */
   const paperOpen = view === "explorer" && Boolean(selectedSession);
   const [showPaperSidebar, setShowPaperSidebar] = useState(false);
   const sidebarCollapsed = paperOpen ? !showPaperSidebar : collapsed;
+  const closeMobileDrawer = () => {
+    if (!isMobileDrawer()) return false;
+    setCollapsed(true);
+    setShowPaperSidebar(false);
+    return !sidebarCollapsed;
+  };
   const toggleSidebar = () => {
     if (paperOpen) setShowPaperSidebar(value => !value);
     else setCollapsed(value => !value);
@@ -258,28 +266,30 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
     void window.harness["renderer:log"]({ documentKey: pdfDocumentKey, kind, message, ...(page ? { pageNumber: page } : {}) });
   }, [pdfDocumentKey]);
 
-  // Flush drafts before leaving. Only deletion requires a stop confirmation.
-  const leaveSession = (after: () => void, deleting = false) => guardSchema(() => {
+  // Flush drafts before leaving. Deletion and mobile hardware Back can require
+  // confirmation to stop active analysis; ordinary desktop navigation retains it.
+  const leaveSession = (after: () => void, deleting = false, confirmStop = false) => guardSchema(() => {
     if (view === "practice" && practiceDeparture.current) practiceDeparture.current(after);
-    else if (!deleting && selectedSession && paperDeparture.current) paperDeparture.current(() => void requestDeparture(after, deleting));
-    else void requestDeparture(after, deleting);
+    else if (!deleting && selectedSession && paperDeparture.current) paperDeparture.current(() => void requestDeparture(after, deleting, confirmStop));
+    else void requestDeparture(after, deleting, confirmStop);
   });
-  const requestDeparture = async (after: () => void, deleting: boolean) => {
+  const requestDeparture = async (after: () => void, deleting: boolean, confirmStop = false) => {
     if (navigation.current || checkingDeparture.current || departurePrompt) return;
     if (!selectedSession) { after(); return; }
-    if (!deleting) { void leaveSessionNow(after); return; }
+    if (!deleting && !confirmStop) { void leaveSessionNow(after); return; }
     checkingDeparture.current = true;
     setCheckingClose(true);
     try {
       const result = await window.harness["analysis:closeHarness"]({ subjectId: selectedSession.subjectId, sessionId: selectedSession.id, checkOnly: true });
       if (!result.ok) return;
-      setDeparturePrompt({ after, deleting, active: result.value.analysisActive === true });
+      if (deleting || result.value.analysisActive === true) setDeparturePrompt({ after, deleting, active: result.value.analysisActive === true });
+      else void leaveSessionNow(after);
     } finally {
       checkingDeparture.current = false;
       setCheckingClose(false);
     }
   };
-  const leaveSessionNow = async (after: () => void, deleting = false) => {
+  const leaveSessionNow = async (after: () => void, deleting = false, stopActive = false) => {
     if (navigation.current) return;
     const previous = selectedSession;
     if (!previous) { after(); return; }
@@ -294,7 +304,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
     try {
       const ids = { subjectId: previous.subjectId, sessionId: previous.id };
       const rowBeforeLeave = analysisRowsRef.current.get(prefix);
-      const closed = await window.harness["analysis:closeHarness"](deleting ? ids : { ...ids, keepActiveAnalysis: true });
+      const closed = await window.harness["analysis:closeHarness"](deleting || stopActive ? ids : { ...ids, keepActiveAnalysis: true });
       if (!closed.ok) return; // Main surfaced the error; keep the old screen.
       if (!deleting && !closed.value.closed && closed.value.analysisActive) {
         flushSync(() => { after(); });
@@ -416,15 +426,16 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
 
   const onModels = (id: string, values: readonly DiscoveredModel[]) => setModels((current) => ({ ...current, [id]: values }));
 
-  const openSubjects = () => void leaveSession(() => { setView("explorer"); setSelectedSession(null); setSelectedSubject(null); setConfigurationSubject(null); });
-  const openHome = () => void leaveSession(() => { setView("welcome"); setSelectedSession(null); });
-  const openSubject = (id: string, configure = false) => void leaveSession(() => { setView("explorer"); setSelectedSession(null); setSelectedSubject(id); setConfigurationSubject(configure ? id : null); });
+  const openSubjects = () => void leaveSession(() => { closeMobileDrawer(); setView("explorer"); setSelectedSession(null); setSelectedSubject(null); setConfigurationSubject(null); });
+  const openHome = () => void leaveSession(() => { closeMobileDrawer(); setView("welcome"); setSelectedSession(null); });
+  const openSubject = (id: string, configure = false) => void leaveSession(() => { closeMobileDrawer(); setView("explorer"); setSelectedSession(null); setSelectedSubject(id); setConfigurationSubject(configure ? id : null); });
   const openSession = (session: SessionSummary) => {
-    if (selectedSession?.id === session.id && selectedSession.subjectId === session.subjectId) return;
-    void leaveSession(() => { bridge.allowSession(session.subjectId, session.id); setView("explorer"); setSelectedSubject(session.subjectId); setSelectedSession(session); setShowPaperSidebar(false); setConfigurationSubject(null); });
+    if (selectedSession?.id === session.id && selectedSession.subjectId === session.subjectId) { closeMobileDrawer(); return; }
+    void leaveSession(() => { closeMobileDrawer(); bridge.allowSession(session.subjectId, session.id); setView("explorer"); setSelectedSubject(session.subjectId); setSelectedSession(session); setShowPaperSidebar(false); setConfigurationSubject(null); });
   };
   // Practice already persisted its draft before invoking this source action.
   const openPracticeSource = (session: SessionSummary) => {
+    closeMobileDrawer();
     bridge.allowSession(session.subjectId, session.id);
     setView("explorer"); setSelectedSubject(session.subjectId); setSelectedSession(session); setShowPaperSidebar(false); setConfigurationSubject(null);
   };
@@ -434,6 +445,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
   // Display-only settings can be changed while a paper remains mounted. Keep
   // the existing acknowledged departure for model/provider/schema/agent edits.
   const openSettingsTab = (tab: SettingsTab) => {
+    closeMobileDrawer();
     if (selectedSession && tab !== "general" && tab !== "appearance" && tab !== "debug") {
       setSettingsClosing(false);
       setSettingsOpen(false);
@@ -442,6 +454,29 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
       showSettings(tab);
     }
   };
+
+  useLayoutEffect(() => registerMobileShell({
+    closeDrawerOrSettings: () => {
+      if (settingsOpen) {
+        if (!settingsClosing) flushSync(() => guardSchema(() => setSettingsClosing(true)));
+        return true;
+      }
+      if (nativeClosing || checkingClose || leaving || navigation.current || checkingDeparture.current) return true;
+      if (!isMobileDrawer() || sidebarCollapsed) return false;
+      flushSync(closeMobileDrawer);
+      return true;
+    },
+    leaveSession: () => {
+      if (!paperOpen) return false;
+      leaveSession(() => { setSelectedSession(null); }, false, true);
+      return true;
+    },
+    goHome: () => {
+      if (view === "welcome") return false;
+      openHome();
+      return true;
+    },
+  }));
 
   return <AnswerPreferencesContext.Provider value={answerPreferences}><AnswerActionsContext.Provider value={setVoiceActions}>
     <div className={`app-frame ${sidebarCollapsed ? "rail-collapsed" : ""} ${paperOpen ? "paper-view" : ""}`} inert={nativeClosing}>
@@ -454,7 +489,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
           <div className="sidebar-main-nav">
             <button type="button" className={`nav-item ${view === "welcome" ? "active" : ""}`} onClick={openHome} title="Home"><span className="nav-glyph" aria-hidden="true">⌂</span><span>HOME</span></button>
             <button type="button" className={`nav-item sidebar-subjects-tab ${view === "explorer" && !selectedSession && !selectedSubject ? "active" : ""}`} onClick={openSubjects} title="Subjects"><span className="nav-glyph" aria-hidden="true">▦</span><span>SUBJECTS</span></button>
-            <button type="button" className={`nav-item ${view === "practice" ? "active" : ""}`} onClick={() => { if (view !== "practice") leaveSession(() => { setSelectedSession(null); setView("practice"); }); }} title={PRACTICE_STRINGS[currentAppLanguage()].title}><span className="nav-glyph" aria-hidden="true">☆</span><span>{PRACTICE_STRINGS[currentAppLanguage()].nav}</span></button>
+            <button type="button" className={`nav-item ${view === "practice" ? "active" : ""}`} onClick={() => { if (view !== "practice") leaveSession(() => { closeMobileDrawer(); setSelectedSession(null); setView("practice"); }); else closeMobileDrawer(); }} title={PRACTICE_STRINGS[currentAppLanguage()].title}><span className="nav-glyph" aria-hidden="true">☆</span><span>{PRACTICE_STRINGS[currentAppLanguage()].nav}</span></button>
           </div>
 
           <div className="sidebar-section-head">
@@ -470,12 +505,13 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
           </div>
         </aside>
 
+        {isMobile() && !sidebarCollapsed && <button type="button" className="mobile-drawer-backdrop" aria-label={currentAppLanguage() === "ms" ? "Tutup bar sisi" : "Close sidebar"} onClick={closeMobileDrawer} />}
         <div className="main-column">
           <WindowChrome collapsed={sidebarCollapsed} onToggleSidebar={toggleSidebar} onClose={() => guardSchema(() => { const close = () => { void window.harness["window:close"](undefined); }; if (view === "practice" && practiceDeparture.current) practiceDeparture.current(close); else close(); })} />
           <main className="main-content">
             {view === "welcome" && <RecentSessions rows={sessions} subjects={subjects} selectedSubject={selectedSubject} query={query} onOpenSession={openSession} onBrowse={openSubjects} onSubjects={refresh} />}
             {view === "practice" && <Practice subjects={subjects} openSource={openPracticeSource} departure={practiceDeparture} />}
-            {view === "explorer" && <ExplorerContent providers={providers} subjects={subjects} selectedSubject={selectedSubject} setSelectedSubject={id => { setSelectedSubject(id); setConfigurationSubject(null); }} configurationSubject={configurationSubject} setConfigurationSubject={setConfigurationSubject} selectedSession={selectedSession} setSelectedSession={setSelectedSession} onSubjects={refresh} onDeleteSubject={deleteSubjectSessions} reportPdfError={reportPdfError} roleRouting={roleRouting} leaving={leaving} readerRevision={readerRevision} onOpenSession={openSession} onConfigureModel={() => openSettingsTab("models")} refreshStatus={refreshStatus} onClose={() => void leaveSession(() => setSelectedSession(null))} onDelete={() => void leaveSession(() => { setSelectedSession(null); void refresh(); }, true)} paperDeparture={paperDeparture} paperFlush={paperFlush} />}
+            {view === "explorer" && <ExplorerContent providers={providers} subjects={subjects} selectedSubject={selectedSubject} setSelectedSubject={id => { setSelectedSubject(id); setConfigurationSubject(null); }} configurationSubject={configurationSubject} setConfigurationSubject={setConfigurationSubject} selectedSession={selectedSession} setSelectedSession={setSelectedSession} onSubjects={refresh} onDeleteSubject={deleteSubjectSessions} reportPdfError={reportPdfError} roleRouting={roleRouting} leaving={leaving} readerRevision={readerRevision} onOpenSession={openSession} onConfigureModel={() => openSettingsTab("models")} refreshStatus={refreshStatus} onClose={() => void leaveSession(() => setSelectedSession(null))} onDelete={() => void leaveSession(() => { setSelectedSession(null); void refresh(); }, true)} paperDeparture={paperDeparture} paperFlush={paperFlush} settingsOpen={settingsOpen} />}
 
           </main>
         </div>
@@ -489,8 +525,8 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
           <div className="modal-header"><h2 id="analysis-departure-title">{APP_STRINGS[currentAppLanguage()][departurePrompt.deleting ? (departurePrompt.active ? "session.close.deleteWarning" : "session.delete.title") : "session.close.warning"]}</h2></div>
           <p className="hint" id="analysis-departure-message">{APP_STRINGS[currentAppLanguage()][departurePrompt.deleting ? (departurePrompt.active ? "session.close.deleteBody" : "session.delete.body") : "session.close.warningBody"]}</p>
           <div className="modal-actions">
-            <button type="button" className="secondary-button" autoFocus onClick={() => setDeparturePrompt(null)}>{APP_STRINGS[currentAppLanguage()][departurePrompt.deleting ? "session.pages.cancel" : "session.close.stay"]}</button>
-            <button type="button" className={departurePrompt.deleting ? "danger-link" : "primary-button"} onClick={() => { const next = departurePrompt; setDeparturePrompt(null); void leaveSessionNow(next.after, next.deleting); }}>{APP_STRINGS[currentAppLanguage()][departurePrompt.deleting ? (departurePrompt.active ? "session.close.stopDelete" : "session.delete.confirm") : "session.close.stopLeave"]}</button>
+            <button type="button" className="secondary-button" data-mobile-back autoFocus onClick={() => setDeparturePrompt(null)}>{APP_STRINGS[currentAppLanguage()][departurePrompt.deleting ? "session.pages.cancel" : "session.close.stay"]}</button>
+            <button type="button" className={departurePrompt.deleting ? "danger-link" : "primary-button"} onClick={() => { const next = departurePrompt; setDeparturePrompt(null); void leaveSessionNow(next.after, next.deleting, next.active); }}>{APP_STRINGS[currentAppLanguage()][departurePrompt.deleting ? (departurePrompt.active ? "session.close.stopDelete" : "session.delete.confirm") : "session.close.stopLeave"]}</button>
           </div>
         </div>
       </div>}
@@ -657,7 +693,7 @@ function RecentSessions({ rows, subjects, selectedSubject, query, onOpenSession,
 
 /* ------------------------------------------------------------------ explorer */
 
-function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubject, configurationSubject, setConfigurationSubject, selectedSession, setSelectedSession, onSubjects, onDeleteSubject, reportPdfError, roleRouting, leaving, readerRevision, refreshStatus, onOpenSession, onConfigureModel, onClose, onDelete, paperDeparture, paperFlush }: {
+function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubject, configurationSubject, setConfigurationSubject, selectedSession, setSelectedSession, onSubjects, onDeleteSubject, reportPdfError, roleRouting, leaving, readerRevision, refreshStatus, onOpenSession, onConfigureModel, onClose, onDelete, paperDeparture, paperFlush, settingsOpen }: {
   providers: readonly ProviderSummary[];
   subjects: readonly Subject[];
   selectedSubject: string | null;
@@ -679,6 +715,7 @@ function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubj
   onDelete: () => void;
   paperDeparture: SchemaDeparture;
   paperFlush: PaperFlush;
+  settingsOpen: boolean;
 }) {
   const [sessions, setSessions] = useState<readonly SessionSummary[]>([]);
   const [showSubject, setShowSubject] = useState(false);
@@ -741,7 +778,7 @@ function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubj
   };
 
   if (selectedSession && subject && selectedSession.subjectId === subject.id) {
-    return <SessionScreen key={`${selectedSession.subjectId}/${selectedSession.id}/${readerRevision}`} session={selectedSession} subject={subject} providers={providers} roleRouting={roleRouting} leaving={leaving} onClose={onClose} onDelete={onDelete} onSessionChanged={refreshOpenSession} reportPdfError={reportPdfError} onConfigureModel={onConfigureModel} paperDeparture={paperDeparture} paperFlush={paperFlush} />;
+    return <SessionScreen key={`${selectedSession.subjectId}/${selectedSession.id}/${readerRevision}`} session={selectedSession} subject={subject} providers={providers} roleRouting={roleRouting} leaving={leaving} onClose={onClose} onDelete={onDelete} onSessionChanged={refreshOpenSession} reportPdfError={reportPdfError} onConfigureModel={onConfigureModel} paperDeparture={paperDeparture} paperFlush={paperFlush} settingsOpen={settingsOpen} />;
   }
 
   if (subjects.length === 0) {
@@ -782,7 +819,7 @@ function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubj
       {practiceDelete.count > 0 && <p>{PRACTICE_STRINGS[currentAppLanguage()].subjectDeleteBody} ({practiceDelete.count})</p>}
       {practiceDelete.active && <p>{APP_STRINGS[currentAppLanguage()]["subject.delete.activeAnalysis"]}</p>}
       <div className="modal-actions">
-        <button type="button" className="secondary-button" autoFocus disabled={subjectDeleteBusy} onClick={() => setPracticeDelete(null)}>{PRACTICE_STRINGS[currentAppLanguage()].cancel}</button>
+        <button type="button" className="secondary-button" data-mobile-back autoFocus disabled={subjectDeleteBusy} onClick={() => setPracticeDelete(null)}>{PRACTICE_STRINGS[currentAppLanguage()].cancel}</button>
         {practiceDelete.count > 0 ? <>
           <button type="button" className="primary-button" disabled={subjectDeleteBusy} onClick={() => void confirmSubjectDelete("keep")}>{PRACTICE_STRINGS[currentAppLanguage()].keepCards}</button>
           <button type="button" className="danger-link" disabled={subjectDeleteBusy} onClick={() => void confirmSubjectDelete("delete")}>{PRACTICE_STRINGS[currentAppLanguage()].deleteCards}</button>
@@ -871,7 +908,7 @@ function SubjectDialog({ close, onCreated }: { close: () => void; onCreated: () 
     if (result.ok) await onCreated();
     else setError(result.error.message);
   };
-  return <div className="modal-backdrop" onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
+  return <div className="modal-backdrop" data-mobile-back-blocked={busy} onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
     <div className="modal small-modal">
       <div className="modal-header"><div><div className="section-label">NEW SUBJECT</div><h2>Create subject</h2></div><button type="button" className="close-button" onClick={close} aria-label="Close">×</button></div>
       <label className="field">Subject name<input autoFocus value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. Biology" /></label>
@@ -906,7 +943,7 @@ function SessionDialog({ subjectId, subjects, close, onCreated }: { subjectId: s
     if (result.ok) await onCreated();
     else setError(result.error.message);
   };
-  return <div className="modal-backdrop" onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
+  return <div className="modal-backdrop" data-mobile-back-blocked={busy} onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
     <div className="modal">
       <div className="modal-header"><div><div className="section-label">NEW SESSION</div><h2>Import paper pair</h2></div><button type="button" className="close-button" onClick={close} aria-label="Close">×</button></div>
       {subjects && subjects.length > 0 && <label className="field">Subject<select value={chosenSubjectId} onChange={(event) => setChosenSubjectId(event.target.value)}>{subjects.map((subject) => <option key={subject.id} value={subject.id}>{subject.name}</option>)}</select></label>}
@@ -954,6 +991,15 @@ function PdfSlotButton({ label, value, onClick }: { label: string; value?: strin
 function Settings({ closing, tab, setTab, schemaDeparture, theme, setTheme, viewerMargin, setViewerMargin, overlayAppearance, providers, models, onModels, onSaved, onDeleted, subjects, onSubjects, roleRouting, onRoleRouting, onClose }: { closing: boolean; tab: SettingsTab; setTab: (tab: SettingsTab) => void; schemaDeparture: SchemaDeparture; theme: Theme; setTheme: (theme: Theme) => void; viewerMargin: number; setViewerMargin: (value: number) => void; overlayAppearance: ReturnType<typeof useOverlayAppearance>; providers: readonly ProviderSummary[]; models: Record<string, readonly DiscoveredModel[]>; onModels: (id: string, values: readonly DiscoveredModel[]) => void; onSaved: () => Promise<void>; onDeleted: () => Promise<void>; subjects: readonly Subject[]; onSubjects: () => Promise<void>; roleRouting: import("@shared/types.js").RoleRoutingTable; onRoleRouting: (routing: import("@shared/types.js").RoleRoutingTable) => void; onClose: () => void }) {
   const update = (key: keyof Theme, value: string) => setTheme({ ...theme, name: "Custom", [key]: value });
   const closeRef = useRef<HTMLButtonElement>(null);
+  const [horizontalTabs, setHorizontalTabs] = useState(isMobileDrawer);
+  useEffect(() => {
+    if (!isMobile()) return;
+    const narrow = window.matchMedia("(max-width: 959px)");
+    const updateOrientation = () => setHorizontalTabs(narrow.matches);
+    updateOrientation();
+    narrow.addEventListener("change", updateOrientation);
+    return () => narrow.removeEventListener("change", updateOrientation);
+  }, []);
   useEffect(() => {
     closeRef.current?.focus();
     return () => { document.querySelector<HTMLButtonElement>('.sidebar-footer button[title="Settings"]')?.focus(); };
@@ -967,7 +1013,7 @@ function Settings({ closing, tab, setTab, schemaDeparture, theme, setTheme, view
       <button ref={closeRef} type="button" className="secondary-button" onClick={onClose} title="Close settings">✕ Close</button>
     </header>
     <div className="settings-layout">
-    <div className="tabs settings-nav" role="tablist" aria-orientation="vertical" aria-label="Settings">
+    <div className="tabs settings-nav" role="tablist" aria-orientation={horizontalTabs ? "horizontal" : "vertical"} aria-label="Settings">
       {(["general", "appearance", "models", "providers", "agents", "schemas", "debug"] as const).map((option) => <button type="button" role="tab" aria-selected={tab === option} key={option} className={tab === option ? "selected" : ""} onClick={() => setTab(option)}>{option === "debug" ? DEBUG_STRINGS[currentAppLanguage()].title : option[0]!.toUpperCase() + option.slice(1)}{option === "providers" ? <span className="tab-count">{providers.length}</span> : null}</button>)}
     </div>
 
@@ -1199,7 +1245,7 @@ function SchemaFiles({ departure, agents = false }: { departure: SchemaDeparture
     {discard && <div className="modal-backdrop"><div className="modal small-modal schema-discard-dialog" role="alertdialog" aria-modal="true" aria-labelledby="schema-discard-title">
       <div className="modal-header"><h2 id="schema-discard-title">{t.discardTitle}</h2></div>
       <p className="hint">{t.discardNote}</p>
-      <div className="modal-actions"><button type="button" className="secondary-button" autoFocus onClick={() => setDiscard(null)}>{t.keepEditing}</button><button type="button" className="primary-button" onClick={() => { const after = discard.after; setDiscard(null); reset(); setCreating(null); after(); }}>{t.discard}</button></div>
+      <div className="modal-actions"><button type="button" className="secondary-button" data-mobile-back autoFocus onClick={() => setDiscard(null)}>{t.keepEditing}</button><button type="button" className="primary-button" onClick={() => { const after = discard.after; setDiscard(null); reset(); setCreating(null); after(); }}>{t.discard}</button></div>
     </div></div>}
   </div>;
 }
@@ -1610,7 +1656,7 @@ function Toasts({ notifications, dismiss, actions, openSettings }: {
  * It holds no analysis state of its own, so there is exactly one place that can be wrong about
  * "which run is on screen".
  */
-function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouting: roleRoutingSnapshot, leaving, onClose, onDelete, onSessionChanged, reportPdfError, onConfigureModel, paperDeparture, paperFlush }: {
+function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouting: roleRoutingSnapshot, leaving, onClose, onDelete, onSessionChanged, reportPdfError, onConfigureModel, paperDeparture, paperFlush, settingsOpen }: {
   session: SessionSummary;
   subject: Subject;
   providers: readonly ProviderSummary[];
@@ -1622,6 +1668,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
   onConfigureModel: () => void;
   paperDeparture: SchemaDeparture;
   paperFlush: PaperFlush;
+  settingsOpen: boolean;
   reportPdfError: (kind: import("@shared/types.js").PdfViewerErrorKind, message: string, page?: number) => void;
 }) {
   const t = APP_STRINGS[currentAppLanguage()];
@@ -1914,11 +1961,37 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
     return sessionVoice?.attach();
   }, [sessionVoice]);
   const heldVoice = useRef<HeldKey | null>(null);
+  const orbNavigating = useRef(false);
   const consumedVoiceKeys = useRef(new Set<string>());
   const voiceContext = useRef({ address: answerAddress, readOnly: !!selected?.structureReview, leaving, handwriting });
   useLayoutEffect(() => {
     voiceContext.current = { address: answerAddress, readOnly: !!selected?.structureReview, leaving, handwriting };
   }, [answerAddress, selected?.structureReview, leaving, handwriting]);
+  const [deepgramConfigured, setDeepgramConfigured] = useState(false);
+  useEffect(() => {
+    if (!isMobile() || settingsOpen) return;
+    let current = true;
+    setDeepgramConfigured(false);
+    void window.harness["deepgram:status"](undefined).then(result => {
+      if (current) setDeepgramConfigured(result.ok && result.value.configured);
+    }).catch(() => {});
+    return () => { current = false; };
+  }, [settingsOpen]);
+  const startOrb = async (admit: () => boolean): Promise<boolean> => {
+    const current = () => {
+      const context = voiceContext.current;
+      const composer = document.querySelector(".pdf-composer-island");
+      return isMobileAppActive() && !context.readOnly && !context.leaving && !heldVoice.current && !sessionVoice?.isStreaming &&
+        !document.hidden && !document.querySelector('[aria-modal="true"], dialog[open], .answer-discard') &&
+        composer && !composer.hasAttribute("hidden") && !composer.closest("[inert]") && answerPanel.current?.canStartOrb()
+        ? context.address : null;
+    };
+    const address = current();
+    if (!sessionVoice || !address || !await drafts.load(address) || !await drafts.flush(address) ||
+        current() !== address || !admit()) return false;
+    void sessionVoice.startStreaming(address, "hold", freshUnits.current.has(address.unitId));
+    return sessionVoice.isStreaming;
+  };
   useEffect(() => {
     if (!sessionVoice) return;
     const release = (cancel: boolean) => {
@@ -1975,7 +2048,12 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
         void sessionVoice.startStreaming(address, "hold", freshUnits.current.has(address.unitId));
       }).catch(() => { if (heldVoice.current === held) heldVoice.current = null; });
     };
-    const abandon = () => { consumedVoiceKeys.current.clear(); heldVoice.current = null; void sessionVoice.close("leave"); };
+    const abandon = () => {
+      // Native lifecycle commits the active take; closing here on a mobile
+      // WebView blur would race that finalization and could lose speech.
+      if (isMobile()) return;
+      consumedVoiceKeys.current.clear(); heldVoice.current = null; void sessionVoice.close("leave");
+    };
     const hide = () => { if (document.hidden) abandon(); };
     window.addEventListener("keydown", keydown, true);
     window.addEventListener("keyup", keyup, true);
@@ -2048,6 +2126,29 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
   }, [sessionMenuOpen]);
   const sidePanelHidden = paperPanel !== "controls";
   const schemeOpen = paperPanel === "scheme" && !!session.schemePdf && removingSlot !== "scheme";
+  useLayoutEffect(() => registerMobilePaper({
+    closePanel: () => {
+      if (document.querySelector(".app-shell[inert]")) return false;
+      if (sessionMenuOpen) {
+        flushSync(() => setSessionMenuOpen(false));
+        return true;
+      }
+      const narrowPanel = paperPanel === "sheet"
+        ? window.matchMedia("(max-width: 767px)").matches
+        : isMobileDrawer() && (paperPanel === "controls" || schemeOpen);
+      if (!narrowPanel) return false;
+      flushSync(() => setPaperPanel(null));
+      return true;
+    },
+    pause: async () => {
+      heldVoice.current = null;
+      consumedVoiceKeys.current.clear();
+      // Start both operations immediately. Finalization is dispatched by the
+      // ordered voice controller and the warm socket can settle normally.
+      const release = sessionVoice?.stopStreaming("commit", "release");
+      await Promise.all([flushDrafts(), release]);
+    },
+  }));
   const [viewerCounts, setViewerCounts] = useState<Partial<Record<PdfSlot, { hash: string; count: number }>>>({});
   const [pageNavigation, setPageNavigation] = useState<{ slot: PdfSlot; page: number; revision: number } | null>(null);
   const pageCounts: Partial<Record<PdfSlot, number>> = {};
@@ -2124,7 +2225,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
             if (nextUnit.structureReview) {
               void sessionVoice.stopStreaming("commit", "release");
             } else {
-              void sessionVoice.switchUnit({ subjectId: session.subjectId, sessionId: session.id, runId, unitId }, freshUnits.current.has(unitId));
+              void sessionVoice.switchUnit({ subjectId: session.subjectId, sessionId: session.id, runId, unitId }, !orbNavigating.current && freshUnits.current.has(unitId));
             }
           }
           onAccepted?.(); setSelection({ runId, unitId });
@@ -2206,7 +2307,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
         <button type="button" className="secondary-button" disabled={practiceBusy} onClick={() => setContextReview(previous => previous && ({...previous, regions: previous.regions.filter((_, i) => i !== index)}))}>{practiceT.removeRegion}</button>
       </div>)}
       {!contextReview.regions.length && <span className="hint">{practiceT.noRegions}</span>}
-      <button type="button" className="secondary-button" disabled={practiceBusy} onClick={() => setContextReview(null)}>{practiceT.cancel}</button>
+      <button type="button" className="secondary-button" data-mobile-back disabled={practiceBusy} onClick={() => setContextReview(null)}>{practiceT.cancel}</button>
       <button type="button" className="primary-button" disabled={practiceBusy || !contextReview.regions.length || contextReview.regions.length > 24} onClick={() => setContextPreview(true)}>{practiceT.previewRegions}</button>
     </div>}
 
@@ -2221,6 +2322,19 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
           backgroundPaused={visionActive || grading.running || answerBusy || leaving || !!removingSlot}
           onError={reportPdfError}
           overlay={overlay}
+          audioOrb={isMobile() && deepgramConfigured && sessionVoice ? navigate =>
+            <FloatingAudioOrb key={`${runId}/${session.questionPdf?.sha256}`} controller={sessionVoice} disabled={!answerAddress || !!selected?.structureReview || leaving || !!removingSlot || settingsOpen || !!contextReview}
+              start={startOrb} navigate={direction => {
+                orbNavigating.current = true;
+                try { return navigate(direction); }
+                finally { orbNavigating.current = false; }
+              }}
+              canReset={() => !!answerPanel.current?.canResetOrb()}
+              reset={async () => {
+                if (answerPanel.current) return answerPanel.current.resetOrb();
+                await sessionVoice.stopStreaming("commit", "release");
+                return null;
+              }} /> : undefined}
           handwriting={structureBlocked ? undefined : handwriting}
           coverInk={coverInk}
           practiceSelection={contextReview ? {
@@ -2312,7 +2426,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
       <div className="modal-header"><h2 id="draft-departure-title">{draftT.leaveTitle}</h2></div>
       <p id="draft-departure-message">{draftT.leaveMessage}</p>
       <div className="modal-actions">
-        <button type="button" className="secondary-button" autoFocus onClick={() => setDraftDeparture(null)}>{draftT.cancel}</button>
+        <button type="button" className="secondary-button" data-mobile-back autoFocus onClick={() => setDraftDeparture(null)}>{draftT.cancel}</button>
         <button type="button" className="secondary-button" onClick={() => { const { after, retry } = draftDeparture; setDraftDeparture(null); if (retry) retry(); else guardInk(after, true); }}>{draftT.retry}</button>
         <button type="button" className="danger-link" onClick={() => { const after = draftDeparture.after; setDraftDeparture(null); after(); }}>{draftT.leaveAnyway}</button>
       </div>
@@ -2321,7 +2435,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
       <div className="modal-header"><h2 id="draft-invalidate-title">{draftT.invalidateTitle}</h2></div>
       <p id="draft-invalidate-message">{draftT.invalidateMessage}</p>
       <div className="modal-actions">
-        <button type="button" className="secondary-button" autoFocus onClick={() => setDraftInvalidate(null)}>{draftT.cancel}</button>
+        <button type="button" className="secondary-button" data-mobile-back autoFocus onClick={() => setDraftInvalidate(null)}>{draftT.cancel}</button>
         <button type="button" className="danger-link" onClick={() => { const after = draftInvalidate.after; setDraftInvalidate(null); after(); }}>{draftT.invalidateConfirm}</button>
       </div>
     </div></div>}
@@ -2334,7 +2448,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
         } else void savePractice(practiceMenu.address);
       }}>{practiceT.update}</button>
       <button type="button" className="secondary-button" onClick={() => { setContextReview({ address: practiceMenu.address, regions: practiceMenu.card.assets.filter(asset => asset.figureId === null).map(asset => ({pageKey: asset.pageKey, box: asset.box})) }); setPracticeMenu(null); }}>{practiceT.context}</button>
-      <div className="modal-actions"><button type="button" autoFocus className="secondary-button" onClick={() => setPracticeMenu(null)}>{practiceT.cancel}</button><button type="button" className="danger-link" onClick={() => { setPracticeRemove(practiceMenu.card); setPracticeMenu(null); }}>{practiceT.remove}</button></div>
+      <div className="modal-actions"><button type="button" data-mobile-back autoFocus className="secondary-button" onClick={() => setPracticeMenu(null)}>{practiceT.cancel}</button><button type="button" className="danger-link" onClick={() => { setPracticeRemove(practiceMenu.card); setPracticeMenu(null); }}>{practiceT.remove}</button></div>
     </div></div>}
     {contextPreview && contextReview && <PracticeContextPreview address={contextReview.address} regions={contextReview.regions} question={selected?.questionText ?? ""} busy={practiceBusy}
       onClose={() => setContextPreview(false)} onConfirm={() => void savePractice(contextReview.address, {regions: contextReview.regions})} />}
@@ -2342,7 +2456,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
       onClose={() => setPracticePreview(null)} onConfirm={card => void savePractice(practicePreview.address, {expected: {id: card.id, revision: card.revision}, regions: practicePreview.regions})}
       conflict={practicePreview.conflict} onDistinct={() => void savePractice(practicePreview.address, {distinct: true, regions: practicePreview.regions})} />}
     {practiceRemove && <div className="modal-backdrop"><div className="modal small-modal" role="alertdialog" aria-modal="true" aria-label={practiceT.remove}>
-      <p>{practiceT.removeWarning}</p><div className="modal-actions"><button type="button" autoFocus className="secondary-button" disabled={practiceBusy} onClick={() => setPracticeRemove(null)}>{practiceT.cancel}</button><button type="button" className="danger-link" disabled={practiceBusy} onClick={async () => {
+      <p>{practiceT.removeWarning}</p><div className="modal-actions"><button type="button" data-mobile-back autoFocus className="secondary-button" disabled={practiceBusy} onClick={() => setPracticeRemove(null)}>{practiceT.cancel}</button><button type="button" className="danger-link" disabled={practiceBusy} onClick={async () => {
         if (practiceLock.current) return; practiceLock.current = true; setPracticeBusy(true);
         try { const result = await window.harness["practice:remove"]({id: practiceRemove.id, revision: practiceRemove.revision});
           if (result.ok) setPracticeLookup(previous => previous?.card?.id === practiceRemove.id ? { ...previous, card: null } : previous);
@@ -2356,7 +2470,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
         <div className="modal-header"><h2 id="remove-question-title">{currentAppLanguage() === "ms" ? "Buang soalan" : "Remove question"} {analysis.units.find(unit => unit.unitId === removeTarget.unitId)?.printedUnitId ?? removeTarget.unitId}?</h2></div>
         <p id="remove-question-description">{currentAppLanguage() === "ms" ? "Semua kotak soalan ini akan dibuang daripada analisis dan pemarkahan semasa. PDF asal tidak berubah." : "All boxes for this question will be removed from the current analysis and grading. The original PDF will not change."}</p>
         <div className="modal-actions">
-          <button type="button" className="secondary-button" autoFocus onClick={() => setRemoveTarget(null)}>{currentAppLanguage() === "ms" ? "Batal" : "Cancel"}</button>
+          <button type="button" className="secondary-button" data-mobile-back autoFocus onClick={() => setRemoveTarget(null)}>{currentAppLanguage() === "ms" ? "Batal" : "Cancel"}</button>
           <button type="button" className="danger-link" disabled={!canRemoveQuestion || removeTarget.runId !== runId} onClick={() => {
             const target = removeTarget;
             setRemoveTarget(null);

@@ -1,0 +1,307 @@
+/* Imported by the mobile entry only. Scope all overrides to the mobile root. */
+:root[data-mobile="true"] {
+  --mobile-keyboard-inset: 0px;
+  --chrome-height: 48px;
+}
+:root[data-mobile="true"] body { min-width: 0; }
+:root[data-mobile="true"] #root {
+  height: 100vh;
+  height: 100dvh;
+  box-sizing: border-box;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+:root[data-mobile="true"] .window-chrome { padding-inline: 8px; }
+:root[data-mobile="true"] .window-control.sidebar-toggle { width: 44px; height: 44px; }
+:root[data-mobile="true"] .mobile-drawer-backdrop,
+:root[data-mobile="true"] .mobile-panel-handle-row,
+:root[data-mobile="true"] .mobile-paper-controls-toggle,
+:root[data-mobile="true"] .mobile-sheet-peek,
+:root[data-mobile="true"] .mobile-practice-back { display: none; }
+:root[data-mobile="true"] .pdf-bottom-bar { bottom: calc(16px + var(--mobile-keyboard-inset)); }
+:root[data-mobile="true"] .question-pane .pdf-page-stack { padding-bottom: calc(max(24px, var(--composer-clearance, 24px)) + var(--mobile-keyboard-inset)); }
+:root[data-mobile="true"] .modal-backdrop { bottom: var(--mobile-keyboard-inset); }
+:root[data-mobile="true"] .modal { max-height: calc(100dvh - var(--mobile-keyboard-inset) - 32px); }
+:root[data-mobile="true"] .settings-window { max-height: calc(100dvh - var(--mobile-keyboard-inset) - 32px); }
+:root[data-mobile="true"] .toasts { top: calc(env(safe-area-inset-top) + var(--chrome-height) + 8px); }
+
+@media (max-width: 959px) {
+  :root[data-mobile="true"] .app-frame .app-shell {
+    position: relative;
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+  }
+  :root[data-mobile="true"] .app-shell .main-column { height: 100%; }
+  :root[data-mobile="true"] #app-sidebar {
+    position: absolute;
+    inset: 0 auto 0 0;
+    z-index: 32;
+    width: min(86%, 320px);
+    background: var(--app-bg);
+    box-shadow: 8px 0 24px #0006;
+    transform: translateX(0);
+    transition: transform var(--panel-motion) var(--motion-ease), visibility 0s;
+    animation: none;
+  }
+  :root[data-mobile="true"] .rail-collapsed #app-sidebar {
+    transform: translateX(-100%);
+    visibility: hidden;
+    pointer-events: none;
+    transition: transform var(--panel-motion) var(--motion-ease), visibility 0s var(--panel-motion);
+  }
+  :root[data-mobile="true"] #app-sidebar .sidebar { width: 100%; }
+  :root[data-mobile="true"] .mobile-drawer-backdrop {
+    display: block;
+    position: absolute;
+    inset: 0;
+    z-index: 31;
+    border: 0;
+    border-radius: 0;
+    background: #0008;
+  }
+  :root[data-mobile="true"] .rail-collapsed .mobile-drawer-backdrop { display: none; }
+  :root[data-mobile="true"] .main-content { padding: 16px 12px 24px; }
+  :root[data-mobile="true"] .main-content:has(.question-paper-page) { padding: 0; }
+  :root[data-mobile="true"] .page { width: 100%; max-width: 100%; gap: 16px; }
+  :root[data-mobile="true"] .page-hero { padding-bottom: 16px; }
+  :root[data-mobile="true"] .home-hero { padding-block: 20px 16px; }
+  :root[data-mobile="true"] .home-action-tiles { flex-direction: column; gap: 10px; }
+  :root[data-mobile="true"] .home-tile {
+    display: grid;
+    grid-template-columns: 70px minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    align-items: center;
+    width: 100%;
+    max-width: 480px;
+    gap: 4px 12px;
+  }
+  :root[data-mobile="true"] .home-tile-preview { grid-row: 1 / 3; }
+  :root[data-mobile="true"] .home-tile-meta { margin-top: 0; }
+  :root[data-mobile="true"] .session-heatmap-scroll { max-width: 100%; overflow-x: auto; }
+  :root[data-mobile="true"] .session-card-row { align-items: stretch; }
+  :root[data-mobile="true"] .nav-item,
+  :root[data-mobile="true"] .session-entry,
+  :root[data-mobile="true"] .folder-name,
+  :root[data-mobile="true"] .card,
+  :root[data-mobile="true"] .search-field,
+  :root[data-mobile="true"] .primary-button,
+  :root[data-mobile="true"] .secondary-button,
+  :root[data-mobile="true"] .danger-link,
+  :root[data-mobile="true"] .tabs button,
+  :root[data-mobile="true"] .pdf-toolbar select { min-height: 44px; }
+  :root[data-mobile="true"] .window-control,
+  :root[data-mobile="true"] .close-button,
+  :root[data-mobile="true"] .folder-toggle,
+  :root[data-mobile="true"] .session-status-action,
+  :root[data-mobile="true"] .icon-button { min-width: 44px; min-height: 44px; }
+  :root[data-mobile="true"] .question-paper-page .page-bar {
+    gap: 8px;
+    padding: 0 8px 4px;
+  }
+  :root[data-mobile="true"] .question-paper-page .page-bar h1 {
+    font-size: clamp(18px, 3vw, 27px);
+    overflow-wrap: anywhere;
+  }
+  :root[data-mobile="true"] .question-paper-page .page-bar-actions { gap: 4px; flex-shrink: 0; }
+  :root[data-mobile="true"] .session-screen-body { padding: 0; }
+
+  /* Keep the same viewers mounted and retain the existing panel identity. */
+  :root[data-mobile="true"] .question-paper .paper-overlay {
+    --mobile-sheet-snap: 50%;
+    position: absolute;
+    inset: auto 0 0;
+    width: 100%;
+    height: var(--mobile-sheet-drag-height, var(--mobile-sheet-snap));
+    max-height: 92%;
+    min-height: 0;
+    border: 1px solid var(--line);
+    border-radius: 14px 14px 0 0;
+    box-shadow: 0 -8px 28px #0005;
+    overflow: hidden;
+    transform: translateY(100%);
+    transition: transform var(--panel-motion) var(--motion-ease), height var(--panel-motion) var(--motion-ease), visibility 0s var(--panel-motion);
+  }
+  :root[data-mobile="true"] .question-paper[data-panel-snap="full"] .paper-overlay { --mobile-sheet-snap: 92%; }
+  :root[data-mobile="true"] .question-paper .paper-overlay[data-open="true"] {
+    transform: translateY(0);
+    transition: transform var(--panel-motion) var(--motion-ease), height var(--panel-motion) var(--motion-ease), visibility 0s;
+  }
+  @starting-style {
+    :root[data-mobile="true"] .question-paper .paper-overlay[data-open="true"] { transform: translateY(100%); }
+  }
+  :root[data-mobile="true"] .question-paper .paper-overlay[data-sheet-dragging] { transition: none; }
+  :root[data-mobile="true"] .question-paper .paper-overlay .scheme-resize-handle { display: none; }
+  :root[data-mobile="true"] .mobile-panel-handle-row {
+    display: flex;
+    flex: none;
+    align-items: center;
+    min-height: 44px;
+    border-bottom: 1px solid var(--line);
+    background: var(--panel);
+  }
+  :root[data-mobile="true"] .mobile-panel-handle {
+    display: grid;
+    place-items: center;
+    flex: 1;
+    height: 44px;
+    border: 0;
+    background: transparent;
+    touch-action: none;
+    user-select: none;
+  }
+  :root[data-mobile="true"] .mobile-panel-handle span { width: 36px; height: 5px; border-radius: 4px; background: var(--muted); }
+  :root[data-mobile="true"] .mobile-panel-close { min-width: 44px; margin-inline-end: 4px; }
+  :root[data-mobile="true"] .paper-overlay .controls-scroll { overscroll-behavior: contain; }
+  :root[data-mobile="true"] .scheme-panel-navigation { padding: 2px 8px; }
+  :root[data-mobile="true"] .pdf-toolbar,
+  :root[data-mobile="true"] .question-paper:is([data-active-panel="controls"],[data-active-panel="scheme"]) .question-pane > .pdf-viewer > .pdf-toolbar,
+  :root[data-mobile="true"] .question-paper:is([data-active-panel="controls"],[data-active-panel="scheme"]) .question-pane > .pdf-toolbar {
+    display: flex;
+    margin-right: 0;
+    min-height: 56px;
+    padding: 6px 8px;
+    overflow-x: auto;
+    white-space: nowrap;
+    flex: none;
+    scrollbar-width: thin;
+  }
+  :root[data-mobile="true"] .pdf-toolbar > * { flex: none; }
+  :root[data-mobile="true"] .pdf-toolbar button { min-width: 44px; }
+  :root[data-mobile="true"] .pdf-toolbar-end { margin-inline-start: auto; }
+  :root[data-mobile="true"] .pdf-review-actions { flex-wrap: nowrap; }
+  :root[data-mobile="true"] .pdf-scroll { scrollbar-gutter: auto; }
+  :root[data-mobile="true"] .pdf-page-stack { padding-inline: 4px; }
+  :root[data-mobile="true"] .question-paper .pdf-bottom-bar,
+  :root[data-mobile="true"] .question-paper:is([data-active-panel="controls"],[data-active-panel="scheme"]) .pdf-bottom-bar {
+    left: 8px;
+    right: 8px;
+    bottom: calc(8px + var(--mobile-keyboard-inset));
+    display: grid;
+    gap: 4px;
+  }
+  :root[data-mobile="true"] .pdf-bottom-left { gap: 6px; }
+  :root[data-mobile="true"] .pdf-bottom-center,
+  :root[data-mobile="true"] .pdf-bottom-center:has(.pdf-composer-island) { justify-content: flex-start; width: 100%; }
+  :root[data-mobile="true"] .pdf-bottom-right { display: none; }
+  :root[data-mobile="true"] .mobile-paper-controls-toggle { display: inline-grid; place-items: center; min-width: 44px; pointer-events: auto; }
+  :root[data-mobile="true"] .pdf-composer-island { max-width: none; max-height: calc(100dvh - var(--mobile-keyboard-inset) - 140px); }
+  :root[data-mobile="true"] .answer-island-panel .composer-icon { width: 44px; height: 44px; }
+  :root[data-mobile="true"] .answer-island-panel .answer-editor textarea { min-height: 44px; font-size: 16px; }
+  :root[data-mobile="true"] .pdf-writing-toolbar {
+    top: 58px;
+    left: 4px;
+    right: 4px;
+    transform: none;
+    max-width: none;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+  :root[data-mobile="true"] .pdf-writing-toolbar > * { flex: none; }
+  :root[data-mobile="true"] .pdf-writing-toolbar .pdf-pen-color input { width: 44px; height: 44px; }
+
+  /* The settings header and tab strip stay visible while the content scrolls. */
+  :root[data-mobile="true"] .settings-backdrop { align-items: stretch; justify-items: stretch; }
+  :root[data-mobile="true"] .settings-window {
+    width: 100%;
+    height: 100%;
+    max-height: none;
+    border: 0;
+    border-radius: 0;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    box-sizing: border-box;
+    gap: 0;
+  }
+  :root[data-mobile="true"] .settings-window > .page-bar { flex: none; padding: 8px 12px; }
+  :root[data-mobile="true"] .settings-layout { display: flex; flex-direction: column; }
+  :root[data-mobile="true"] .settings-nav.tabs {
+    flex: none;
+    flex-direction: row;
+    padding: 4px 8px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  :root[data-mobile="true"] .settings-nav.tabs button { flex: none; white-space: nowrap; }
+  :root[data-mobile="true"] .settings-content { flex: 1; padding: 12px; }
+  :root[data-mobile="true"] .settings-content .schema-layout { grid-template-columns: minmax(0, 1fr); }
+  :root[data-mobile="true"] .settings-content .routing-grid:not(.header) { grid-template-columns: minmax(0, 1fr); }
+  :root[data-mobile="true"] .settings-content .routing-grid.header { display: none; }
+  :root[data-mobile="true"] .settings-content .routing-grid > * { grid-column: 1 !important; }
+  :root[data-mobile="true"] .settings-content .custom-form { grid-template-columns: minmax(0, 1fr); }
+  :root[data-mobile="true"] .settings-content .inline-row { flex-wrap: wrap; }
+  :root[data-mobile="true"] .settings-window .modal-backdrop { bottom: 0; }
+  :root[data-mobile="true"] .modal-backdrop:not(.settings-backdrop) {
+    align-items: end;
+    justify-items: stretch;
+    padding: env(safe-area-inset-top) 0 0;
+  }
+  :root[data-mobile="true"] .modal {
+    width: 100%;
+    max-width: 100%;
+    max-height: calc(100dvh - env(safe-area-inset-top) - var(--mobile-keyboard-inset));
+    padding-bottom: max(12px, env(safe-area-inset-bottom));
+    border-radius: 14px 14px 0 0;
+  }
+  :root[data-mobile="true"] dialog.modal { margin: auto 0 0; bottom: var(--mobile-keyboard-inset); }
+  :root[data-mobile="true"] .modal-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    padding: 10px 12px;
+    background: var(--panel);
+    border-top: 1px solid var(--line);
+  }
+  :root[data-mobile="true"] .settings-window .modal { max-height: 100%; }
+  :root[data-mobile="true"] .modal input:not([type="checkbox"]):not([type="range"]):not([type="color"]),
+  :root[data-mobile="true"] .modal textarea,
+  :root[data-mobile="true"] .settings-content input:not([type="checkbox"]):not([type="range"]):not([type="color"]),
+  :root[data-mobile="true"] .settings-content textarea { font-size: 16px; }
+}
+
+@media (max-width: 767px) {
+  :root[data-mobile="true"] .question-paper[data-sheet-open="true"] { grid-template-columns: minmax(0, 1fr); }
+  :root[data-mobile="true"] .question-paper[data-sheet-open="true"]:not([data-sheet-peek="true"]) .pdf-writing-toolbar {
+    top: 0;
+    z-index: 18;
+    height: 58px;
+    box-sizing: border-box;
+  }
+  :root[data-mobile="true"] .question-paper .answer-sheet-pane {
+    position: absolute;
+    inset: 58px 0 0;
+    width: 100%;
+    height: auto;
+    border: 0;
+    z-index: 17;
+  }
+  :root[data-mobile="true"] .question-paper .answer-sheet-pane .scheme-resize-handle { display: none; }
+  :root[data-mobile="true"] .mobile-sheet-peek {
+    display: block;
+    flex: none;
+    align-self: flex-end;
+    margin: 4px 8px;
+  }
+  :root[data-mobile="true"] .question-paper[data-sheet-peek="true"] .answer-sheet-pane {
+    inset: 120px 8px auto auto;
+    width: auto;
+    background: transparent;
+    pointer-events: none;
+  }
+  :root[data-mobile="true"] .question-paper[data-sheet-peek="true"] .answer-sheet-pane .mobile-sheet-peek { pointer-events: auto; margin: 0; }
+  :root[data-mobile="true"] .question-paper[data-sheet-peek="true"] .answer-sheet-header,
+  :root[data-mobile="true"] .question-paper[data-sheet-peek="true"] .answer-sheet-scroll { display: none; }
+  :root[data-mobile="true"] .practice-layout { grid-template-columns: minmax(0, 1fr); }
+  :root[data-mobile="true"] .practice-layout[data-detail="true"] .practice-list,
+  :root[data-mobile="true"] .practice-layout:not([data-detail="true"]) .practice-review { display: none; }
+  :root[data-mobile="true"] .mobile-practice-back { display: inline-flex; align-self: flex-start; align-items: center; }
+}
+
+@media (max-width: 959px) and (prefers-reduced-motion: reduce) {
+  :root[data-mobile="true"] #app-sidebar,
+  :root[data-mobile="true"] .rail-collapsed #app-sidebar,
+  :root[data-mobile="true"] .question-paper .paper-overlay,
+  :root[data-mobile="true"] .question-paper .paper-overlay[data-open="true"] { transition: none; }
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { preloadWindow, resolvePreloadPages } from "./preload-window.js";
+import { effectivePreloadPages, preloadWindow, resolvePreloadPages } from "./preload-window.js";
 import { createPdfPreloadStore } from "../ui/pdf-preload-preference.js";
 
 const pages = Array.from({ length: 40 }, (_, i) => ({
@@ -21,6 +21,15 @@ describe("PDF page preloading", () => {
   it("keeps the decoded window bounded in whole-document mode", () => {
     expect(sorted(preloadWindow(pages, 0, 800, "all"))).toEqual([1, 2, 3]);
     expect(resolvePreloadPages("all")).toBe("all");
+  });
+  it("caps mobile warm radius and bounds mobile backing stores independently of desktop", () => {
+    expect(effectivePreloadPages("all", true, 390)).toBe(1);
+    expect(effectivePreloadPages("all", true, 900)).toBe(2);
+    expect(effectivePreloadPages(0, true, 900)).toBe(0);
+    expect(effectivePreloadPages("all", false, 390)).toBe("all");
+    expect(sorted(preloadWindow(pages, 10 * 2016 + 400, 800, 1, true))).toEqual([10, 11, 12]);
+    expect(sorted(preloadWindow(pages, 10 * 2016 + 400, 800, 2, true))).toEqual([9, 10, 11, 12, 13]);
+    expect(preloadWindow(pages.map(p => ({ ...p, pixels: 4_000_000 })), 1800, 800, 2, true).size).toBe(3);
   });
   it("prioritizes visible pages within the canvas and pixel limits", () => {
     const huge = pages.map(p => ({ ...p, pixels: 8_000_000 }));
