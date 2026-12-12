@@ -54,6 +54,37 @@ describe("PDF slot removal barrier", () => {
     expect(unlink).not.toHaveBeenCalled();
   });
 
+  it("holds both session slots throughout a whole-session mutation and refuses deletion if either slot fails", async () => {
+    const slots = new SlotReaders();
+    const other = vi.fn();
+    slots.register("subject/other/question", other);
+    const closeQuestion = vi.fn();
+    const closeScheme = vi.fn();
+    slots.register(question, closeQuestion);
+    slots.register(scheme, closeScheme);
+    const mutate = vi.fn(async () => {
+      expect(slots.isBlocked(question)).toBe(true);
+      expect(slots.isBlocked(scheme)).toBe(true);
+      expect(slots.register(question, vi.fn())).toBeNull();
+      expect(slots.register(scheme, vi.fn())).toBeNull();
+      return "deleted";
+    });
+    await expect(slots.withSessionClosed("subject", "session", mutate)).resolves.toBe("deleted");
+    expect(closeQuestion).toHaveBeenCalledOnce();
+    expect(closeScheme).toHaveBeenCalledOnce();
+    expect(other).not.toHaveBeenCalled();
+    for (const failedKey of [question, scheme]) {
+      const failing = new SlotReaders();
+      const unlink = vi.fn();
+      failing.register(failedKey, () => { throw Error("synthetic teardown failure"); });
+      await expect(failing.withSessionClosed("subject", "session", unlink)).rejects.toThrow("did not release");
+      await expect(failing.withSessionClosed("subject", "session", unlink)).rejects.toThrow("did not release");
+      expect(unlink).not.toHaveBeenCalled();
+      expect(failing.isBlocked(question)).toBe(false);
+      expect(failing.isBlocked(scheme)).toBe(false);
+    }
+  });
+
   it("permits a new reader after the authoritative mutation fails", async () => {
     const slots = new SlotReaders();
     slots.register(scheme, vi.fn());

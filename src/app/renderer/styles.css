@@ -881,3 +881,10 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 .grade-items p { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .grade-review-reason { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Native modal keeps the card confirmation isolated from the underlying shell. */
+.card-delete-dialog { margin:auto; color:var(--text); background:var(--panel); border-color:var(--line); }
+.card-delete-dialog:not([open]) { display:none; }
+.card-delete-dialog::backdrop { background:#0a0a0acc; backdrop-filter:blur(2px); }
+.card-delete-dialog .modal-body { padding:0 22px; overflow-wrap:anywhere; }
+.card-delete-dialog .hint { overflow-wrap:anywhere; }

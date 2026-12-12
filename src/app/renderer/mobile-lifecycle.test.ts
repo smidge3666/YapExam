@@ -159,6 +159,24 @@ describe("mobile lifecycle", () => {
     expect(dismissMobileDialog(doc)).toBe(false);
   });
 
+  it("consumes Back on a busy native card dialog rather than its underlying closing overlay", () => {
+    const p = fakePlatform();
+    const cancel = vi.fn();
+    const dialog = fakeDialog(cancel, true, false, true);
+    const underlying = fakeDialog();
+    p.elements.set("dialog[open]", [dialog.element]);
+    p.elements.set(modalSelector, [underlying.element]);
+    const doc = p.doc as unknown as Document;
+    expect(dismissMobileDialog(doc)).toBe(true);
+    expect(cancel).not.toHaveBeenCalled();
+    expect(underlying.click).not.toHaveBeenCalled();
+    const ready = fakeDialog(cancel);
+    p.elements.set("dialog[open]", [ready.element]);
+    expect(dismissMobileDialog(doc)).toBe(true);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(underlying.click).not.toHaveBeenCalled();
+  });
+
   it("dismisses Settings help before allowing Back to unwind Settings", () => {
     const p = fakePlatform();
     const dispatchEvent = vi.fn();

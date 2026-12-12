@@ -40,7 +40,7 @@ export function SubjectSessionCards({ sessions, paused, onOpen, onRename, onDele
         <span className="subject-session-title">{session.name}</span>
       </button>
       <div className="subject-session-menu" ref={menuId === session.id ? menu : undefined}>
-        <button type="button" className="icon-button subject-session-menu-toggle" title="Session actions" aria-label={`Session actions for ${session.name}`} aria-expanded={menuId === session.id} onClick={() => setMenuId(id => id === session.id ? null : session.id)}>⋯</button>
+        <button type="button" className="icon-button subject-session-menu-toggle" data-session-menu-id={session.id} title="Session actions" aria-label={`Session actions for ${session.name}`} aria-expanded={menuId === session.id} onClick={() => setMenuId(id => id === session.id ? null : session.id)}>⋯</button>
         {menuId === session.id && <div className="subject-session-options" aria-label="Session actions">
           <button type="button" aria-label={`Rename ${session.name}`} onClick={() => { setMenuId(null); onRename(session); }}>Rename</button>
           <button type="button" className="danger-link" aria-label={`Delete ${session.name}`} onClick={() => { setMenuId(null); onDelete(session); }}>Delete</button>

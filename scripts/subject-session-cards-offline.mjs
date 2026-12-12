@@ -139,16 +139,42 @@ await withTestElectron("yapexam-subject-cards-", async (profile, launch) => {
     await page.send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 800, deviceScaleFactor: 1, mobile: false });
     await poll("innerWidth === 1100", "desktop viewport");
     assert.equal(await ev(`(() => { const r=[...document.querySelectorAll('.subject-session-card')].map(e=>e.getBoundingClientRect()); return r.length===2 && Math.abs(r[0].top-r[1].top)<2 && r.every(x=>x.width>=160 && x.right<=innerWidth); })()`), true);
-    await click(menu("Landscape paper"));
-    await click('button[aria-label="Delete Landscape paper"]');
-    await poll("document.querySelector('[role=alertdialog]')", "delete confirmation");
-    await button(".modal", "Cancel");
+    const openDelete = async () => {
+      await click(menu("Landscape paper"));
+      await click('button[aria-label="Delete Landscape paper"]');
+      await poll("document.querySelector('dialog.card-delete-dialog[open]') && document.activeElement?.textContent.trim()==='Cancel'", "delete confirmation and Cancel focus");
+    };
+    const key = async (key, modifiers = 0) => {
+      const code = key === "Tab" ? 9 : 27;
+      await page.send("Input.dispatchKeyEvent", {type:"keyDown",key,code:key,windowsVirtualKeyCode:code,modifiers});
+      await page.send("Input.dispatchKeyEvent", {type:"keyUp",key,code:key,windowsVirtualKeyCode:code,modifiers});
+    };
+    const focused = label => poll(`document.activeElement?.closest('dialog.card-delete-dialog[open]') && document.activeElement.textContent.trim() === ${JSON.stringify(label)}`, label + " focused");
+    const restored = () => poll(`!document.querySelector('dialog.card-delete-dialog[open]') && document.activeElement === document.querySelector(${JSON.stringify(menu("Landscape paper"))})`, "invoking overflow focus restored");
+    await openDelete();
+    for (const [modifiers, label] of [[8,"Delete session"],[8,"Cancel"],[0,"Delete session"],[0,"Cancel"]]) {
+      await key("Tab", modifiers);
+      await focused(label);
+    }
+    // Programmatic focus on a control outside the native modal must fail too.
+    await ev(`document.querySelector(${JSON.stringify(menu("Renamed paper"))}).focus()`);
+    await focused("Cancel");
+    await key("Escape");
+    await restored();
+    await openDelete();
+    await button(".card-delete-dialog", "Cancel");
+    await restored();
     assert.equal((await ipc("session:list", { subjectId: subject.id })).length, 2);
-    await click(menu("Landscape paper"));
-    await click('button[aria-label="Delete Landscape paper"]');
-    await poll("document.querySelector('[role=alertdialog]')", "delete confirmation");
-    await button(".modal", "Delete session");
-    await poll("document.querySelectorAll('.subject-session-card').length === 1 && !document.querySelector('.modal-backdrop')", "deleted card");
+    // Click the actual backdrop instead of calling the cancellation handler.
+    await openDelete();
+    await page.send("Input.dispatchMouseEvent", {type:"mousePressed",x:5,y:5,button:"left",buttons:1,clickCount:1});
+    await page.send("Input.dispatchMouseEvent", {type:"mouseReleased",x:5,y:5,button:"left",buttons:0,clickCount:1});
+    await restored();
+    console.log("PASS native modal traps forward/reverse Tab and external focus; Escape, Cancel and backdrop restore the invoking overflow");
+    await openDelete();
+    await button(".card-delete-dialog", "Delete session");
+    await poll("document.querySelectorAll('.subject-session-card').length === 1 && !document.querySelector('dialog.card-delete-dialog[open]') && !document.querySelector('.modal-backdrop')", "deleted card");
+    await poll("document.activeElement === document.querySelector('.subject-sessions-head button')", "Add focused after successful deletion");
     assert.deepEqual((await ipc("session:list", { subjectId: subject.id })).map(s=>s.name), ["Renamed paper"]);
     assert.deepEqual(await readFile(question2), original2);
     assert.deepEqual(await readFile(question1), original1);
