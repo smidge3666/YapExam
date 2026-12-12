@@ -1,0 +1,7 @@
+{
+  "extends": "./tsconfig.web.json",
+  "compilerOptions": {
+    "types": ["node", "vite/client"]
+  },
+  "include": ["src/platform/mobile/**/*.ts", "src/platform/mobile/**/*.tsx", "src/app/renderer/env.d.ts", "vite.mobile.config.ts"]
+}

@@ -9,7 +9,15 @@ export interface QuestionPdfAddress {
 
 export type PdfDocumentSlot = "question" | "scheme";
 
+type PdfUrlResolver = (slot: PdfDocumentSlot, address: QuestionPdfAddress) => string;
+let pdfUrlResolver: PdfUrlResolver | null = null;
+
+export function setPdfUrlResolver(resolver: PdfUrlResolver | null): void {
+  pdfUrlResolver = resolver;
+}
+
 export function pdfUrl(slot: PdfDocumentSlot, address: QuestionPdfAddress): string {
+  if (pdfUrlResolver) return pdfUrlResolver(slot, address);
   // `standard: true` requires a real host, so the slot travels as a query
   // parameter; a scheme://a/b/c URL makes `b` the path root and breaks parsing.
   return `${QUESTION_PDF_PROTOCOL}://id-${address.subjectId}/${address.sessionId}?slot=${slot}`;
