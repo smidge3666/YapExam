@@ -5,14 +5,17 @@ class FakeElement {
   scrollWidth = 100;
   clientWidth = 100;
   overflowX = "visible";
+  left = 0;
   constructor(readonly selectors: string[], readonly parentElement: FakeElement | null = null) {}
+  getBoundingClientRect() { return { left: this.left }; }
   matches(selector: string): boolean { return selector.split(",").some(value => this.selectors.includes(value.trim())); }
   closest(selector: string): FakeElement | null { return this.matches(selector) ? this : this.parentElement?.closest(selector) ?? null; }
 }
 
-function fixture(collapsed = true) {
+function fixture(collapsed = true, shellLeft = 0) {
   const events = new EventTarget();
   const shell = new FakeElement([".app-shell"]);
+  shell.left = shellLeft;
   const main = new FakeElement([], shell);
   const sidebar = new FakeElement(["#app-sidebar"], shell);
   const backdrop = new FakeElement([".mobile-drawer-backdrop"], shell);
@@ -76,6 +79,57 @@ describe("mobile sidebar drawer swipe", () => {
     }
     f.swipe(f.touch(10), f.touch(65));
     expect(f.setOpen).not.toHaveBeenCalled();
+    f.dispose();
+  });
+
+  it("claims incremental horizontal intent before native scrolling, but preserves taps and the open threshold", () => {
+    const f = fixture();
+    const scroller = new FakeElement([".pdf-scroll"], f.main);
+    scroller.scrollWidth = 300;
+    scroller.overflowX = "auto";
+    const at = (dx: number) => f.touch(10 + dx, 100, scroller);
+    expect(f.dispatch("touchstart", [at(0)]).defaultPrevented).toBe(false);
+    expect(f.dispatch("touchmove", [at(4)]).defaultPrevented).toBe(false);
+    expect(f.dispatch("touchend", [], [at(4)]).defaultPrevented).toBe(false);
+    expect(f.click().defaultPrevented).toBe(false);
+    f.dispatch("touchstart", [at(0)]);
+    expect(f.dispatch("touchmove", [at(4)]).defaultPrevented).toBe(false);
+    const earlyClaim = f.dispatch("touchmove", [at(7)]).defaultPrevented;
+    expect(earlyClaim).toBe(true);
+    // Model native scrolling making later moves noncancelable if the early move was not claimed.
+    expect(f.dispatch("touchmove", [at(60)], [at(60)], earlyClaim).defaultPrevented).toBe(true);
+    expect(f.setOpen).not.toHaveBeenCalled();
+    expect(f.dispatch("touchend", [], [at(60)]).defaultPrevented).toBe(true);
+    expect(f.setOpen).toHaveBeenCalledExactlyOnceWith(true);
+    f.dispose();
+  });
+
+  it("yields to incremental vertical and diagonal scrolling before the native slop", () => {
+    const f = fixture();
+    for (const [dx, dy] of [[0, 7], [7, 7]] as const) {
+      const at = (x: number, y: number) => f.touch(10 + x, 100 + y);
+      f.dispatch("touchstart", [at(0, 0)]);
+      expect(f.dispatch("touchmove", [at(dx * 4 / 7, dy * 4 / 7)]).defaultPrevented).toBe(false);
+      expect(f.dispatch("touchmove", [at(dx, dy)]).defaultPrevented).toBe(false);
+      // Even a later cancelable horizontal move must not reclaim this gesture.
+      expect(f.dispatch("touchmove", [at(60, 0)]).defaultPrevented).toBe(false);
+      expect(f.dispatch("touchend", [], [at(60, 0)]).defaultPrevented).toBe(false);
+    }
+    expect(f.setOpen).not.toHaveBeenCalled();
+    f.dispose();
+  });
+
+  it("measures the opening edge from the shell inside a landscape safe-area inset", () => {
+    const f = fixture(true, 44);
+    for (const x of [43, 73]) {
+      expect(f.swipe(f.touch(x), f.touch(x + 60)).move.defaultPrevented).toBe(false);
+    }
+    expect(f.setOpen).not.toHaveBeenCalled();
+    for (const x of [44, 58, 72]) {
+      expect(f.swipe(f.touch(x), f.touch(x + 60)).move.defaultPrevented).toBe(true);
+      f.swipe(f.touch(200, 100, f.sidebar), f.touch(140, 100, f.sidebar));
+    }
+    expect(f.setOpen.mock.calls).toEqual([[true], [false], [true], [false], [true], [false]]);
     f.dispose();
   });
 

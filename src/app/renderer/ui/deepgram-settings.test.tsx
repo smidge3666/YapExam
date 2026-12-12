@@ -1,4 +1,5 @@
 import { Children, isValidElement, type ReactNode } from "react";
+import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { DEEPGRAM_PROFILES, type DeepgramProfile } from "@shared/types.js";
@@ -8,6 +9,15 @@ const render = (mobile: boolean, profile: DeepgramProfile | null) =>
   renderToStaticMarkup(<DeepgramProfileControl mobile={mobile} profile={profile} onChange={vi.fn()} />);
 
 describe("Deepgram transcription profile control", () => {
+  it("stacks the mobile credential field and full-width button instead of shrinking the field", () => {
+    const css = readFileSync(new URL("./mobile.css", import.meta.url), "utf8");
+    const rule = (selector: string) => css.split(`:root[data-mobile="true"] ${selector} {`)[1]?.split("}")[0] ?? "";
+    expect(rule(".deepgram-settings button")).toContain("width: 100%;");
+    expect(rule(".deepgram-form")).toContain("flex-direction: column;");
+    expect(rule(".deepgram-form")).toContain("align-items: stretch;");
+    expect(rule(".deepgram-form .field")).toContain("flex: none;");
+  });
+
   it("offers every supported profile as a labelled native radio in a single mobile group without preselecting a null profile", () => {
     const html = render(true, null);
     const labelId = html.match(/role="radiogroup" aria-labelledby="([^"]+)"/)?.[1];

@@ -1,6 +1,7 @@
 const EDGE = 28;
 const THRESHOLD = 56;
-const SLOP = 12;
+// Claim horizontal intent before Android WebView's native scroll slop.
+const SLOP = 6;
 const DOMINANCE = 1.4;
 
 const BLOCKING_LAYER = '[aria-modal="true"], dialog[open], .modal-backdrop, .answer-discard, .scheme-repair, .practice-context, .floating-audio-orb[data-held="true"]';
@@ -35,7 +36,9 @@ export function bindMobileDrawerSwipe(getCollapsed: () => boolean | null, setOpe
     const touch = event.touches[0]!;
     const collapsed = available();
     if (collapsed === null || !(touch.target instanceof Element) || excludedTarget(touch.target, collapsed)) return;
-    if (collapsed ? touch.clientX < 0 || touch.clientX > EDGE : !touch.target.closest("#app-sidebar, .mobile-drawer-backdrop")) return;
+    const shell = touch.target.closest(".app-shell");
+    const edgeX = touch.clientX - (shell?.getBoundingClientRect().left ?? 0);
+    if (collapsed ? edgeX < 0 || edgeX > EDGE : !touch.target.closest("#app-sidebar, .mobile-drawer-backdrop")) return;
     gesture = { id: touch.identifier, x: touch.clientX, y: touch.clientY, opening: collapsed, claimed: false };
   };
   const movement = (touch: Touch, current: NonNullable<typeof gesture>) => ({
