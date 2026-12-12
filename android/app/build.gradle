@@ -18,6 +18,10 @@ android {
         }
     }
     buildTypes {
+        debug {
+            // Isolated device-test install; never overwrite an existing signed app/profile.
+            if (project.hasProperty("oauthFixture")) applicationIdSuffix ".oauthfixture"
+        }
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'

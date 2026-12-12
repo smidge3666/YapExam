@@ -1,6 +1,7 @@
 package com.yapexam.app
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.webkit.PermissionRequest
@@ -25,6 +26,7 @@ class MainActivity : BridgeActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        setIntent(sanitizeBrowserIntent(intent))
         registerPlugin(YapExamNativePlugin::class.java)
         super.onCreate(savedInstanceState)
         val activeBridge = bridge ?: return
@@ -58,6 +60,20 @@ class MainActivity : BridgeActivity() {
             }
         }
     }
+
+    override fun onNewIntent(intent: Intent) {
+        // A browser return only brings this existing task to the foreground.
+        // Never give Capacitor a browser URL, referrer or extras. OAuth data is
+        // accepted exclusively by the loopback listener and validated by Pi.
+        val clean = sanitizeBrowserIntent(intent)
+        setIntent(clean)
+        super.onNewIntent(clean)
+    }
+
+    private fun sanitizeBrowserIntent(incoming: Intent): Intent =
+        if (incoming.action == Intent.ACTION_VIEW || incoming.data != null) {
+            Intent(this, MainActivity::class.java).setAction(Intent.ACTION_MAIN)
+        } else incoming
 
     override fun onDestroy() {
         microphoneRequest?.deny()

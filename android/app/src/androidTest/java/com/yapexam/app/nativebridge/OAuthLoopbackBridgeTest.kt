@@ -110,12 +110,19 @@ class OAuthLoopbackBridgeTest {
                         val valid = event.getString("url")!!.contains("state=expected-state")
                         val response = Call(JSObject().put("id", "fixture").put("requestId", event.getString("requestId"))
                             .put("status", if (valid) 200 else 400)
-                            .put("headers", JSObject()).put("body", if (valid) "success" else "bad state"))
+                            .put("headers", JSObject().put("Content-Type", "text/html")).put("body", if (valid) "success" else "bad state"))
                         bridge.loopbackRespond(response)
                         response.await()
                     }
-                    assertTrue(wrong.getInputStream().bufferedReader().readText().startsWith("HTTP/1.1 400"))
-                    assertTrue(correct.getInputStream().bufferedReader().readText().startsWith("HTTP/1.1 200"))
+                    val wrongResponse = wrong.getInputStream().bufferedReader().readText()
+                    val correctResponse = correct.getInputStream().bufferedReader().readText()
+                    assertTrue(wrongResponse.startsWith("HTTP/1.1 400"))
+                    assertTrue(!wrongResponse.contains("intent://oauth-return"))
+                    assertTrue(correctResponse.startsWith("HTTP/1.1 200"))
+                    assertTrue(correctResponse.contains("intent://oauth-return#Intent;scheme=yapexam;package=${context.packageName};end"))
+                    assertTrue(correctResponse.contains("Referrer-Policy: no-referrer"))
+                    assertTrue(correctResponse.contains("Cache-Control: no-store"))
+                    assertTrue(!correctResponse.contains("expected-state") && !correctResponse.contains("code=fixture"))
                 }
             }
             val closeForeground = CountDownLatch(1)

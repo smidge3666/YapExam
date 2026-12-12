@@ -21,6 +21,7 @@ public class AppIdentityTest {
         // Context of the app under test.
         Context appContext = InstrumentationRegistry.getInstrumentation().getTargetContext();
 
-        assertEquals("com.yapexam.app", appContext.getPackageName());
+        assertTrue(appContext.getPackageName().equals("com.yapexam.app") ||
+                appContext.getPackageName().equals("com.yapexam.app.oauthfixture"));
     }
 }

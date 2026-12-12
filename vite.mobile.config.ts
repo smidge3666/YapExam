@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import { readFile } from "node:fs/promises";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { transformMobileCodexOAuth } from "./scripts/mobile-oauth-transform.js";
 
 const shim = (name: string) => resolve("src/platform/mobile/shims", name + ".ts");
 const unavailable = shim("electron-unavailable");
@@ -51,9 +52,7 @@ export default defineConfig({
       // Pi's pinned Codex OAuth flow guards its Node RNG import by process
       // version. Use the same secure RNG shim directly, without impersonating Node.
       if (id.endsWith("/pi-ai/dist/auth/oauth/openai-codex.js")) {
-        const original = /let _randomBytes = null;\nif \(typeof process[^\n]+\n    import\("node:crypto"\)\.then\(\(m\) => \{\n        _randomBytes = m.randomBytes;\n    \}\);\n\}/;
-        if (!original.test(code)) this.error("Mobile OAuth RNG contract changed.");
-        return code.replace(original, 'import { randomBytes as _randomBytes } from "node:crypto";');
+        return transformMobileCodexOAuth(code);
       }
     },
     generateBundle(_options, bundle) {
