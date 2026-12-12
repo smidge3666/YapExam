@@ -152,6 +152,61 @@ cd android
 
 Tap Continue fixture on each of the three local pages; do not switch apps manually. `retainScreenshots=true` is optional and enables screenshot retention and host capture pauses; default execution avoids those pauses and removes fixture screenshots. The normal signed app/profile was not modified. Live OpenAI acceptance remains unverified.
 
+## Android Phase Five background execution gate
+
+**NO-GO — all four device experiments failed.** Tested independently from diagnostic-log sharing, on merged baseline `a76836e` (includes #59, #60, #62, #63, #64 and #65). The spike and its permissions, notification, wiring, fixture and diagnostic traces have been removed from the shipped tree. This branch records evidence only, not a production background feature.
+
+Device: disposable read-only `Medium_Phone_API_37.0`, `emulator-5554`, Android API 37, WebView 145.0.7632.218; airplane mode on, Wi-Fi and cellular data off. The `.oauthfixture` app/profile was cleared between trials; no production profile, live account, provider, or external recipient was used. The fixture used two two-page PDFs, real analysis IPC/router, the actual AnalysisBridge and PDF.js canvas path, native HTTPS loopback transport with synthetic fixture trust, Vision concurrency one, and delayed first provider response. The fixture verified no second page request before hiding, waited for Activity pause/stop, and (lock cases) a noninteractive screen. No JS evaluation or app resume was used to produce the hidden evidence. The spike started a debug-only `dataSync` service from the visible Activity and asserted successful promotion before leaving; an independent `dumpsys activity services` capture during spike-lock reported `isForeground=true`, `types=0x00000001`. The service had no wake lock, restart policy, or production wiring.
+
+Times below are milliseconds relative to releasing the first held provider response **after** hiding. Each first committed-page readback used a fresh readonly IndexedDB transaction and matched manifest, run and page identity. Each next render was a fresh scheme page 1, not a prefetched image.
+
+| Mode | Hidden question 1 commit | Hidden scheme 1 render start | Render timeout | Fresh render finished / next provider request | Result |
+| --- | ---: | ---: | ---: | --- | --- |
+| Baseline Home | +63 | +228 | +21,083 | No / no | Fail |
+| Baseline lock | +53 | +180 | +20,863 | No / no | Fail |
+| Spike Home | +166 | +315 | +20,409 | No / no | Fail |
+| Spike lock | +37 | +154 | +20,391 | No / no | Fail |
+
+In each trial the first provider response and durable successful question-page commit occurred with `hidden=true`, then shell.request, bridge.request, bridge.handle, getPage.start/finish and render.start were observed for the next page. Approximately one-second JS timer ticks continued through the timeout. There was no successful render.finish or subsequent encoding/bitmap submission/provider request for that scheme page; bridge.failure followed the timeout. Durable readback then showed `pagesDone=2` but `pageCommitted=false` for scheme page 1 (a terminal failure, **not** a second successful extraction). The next question page 2 render also started hidden without a successful provider dispatch before the 40-second gate deadline. No Activity resume appears between hiding and gate failure. Each of the four instrumentation invocations reported one failed test, `No fresh hidden request`, with `providerError=null`.
+
+The installed Capacitor Activity/Bridge sources call lifecycle/plugin hooks; the Cordova keepRunning path defaults to true. Android WebView `onPause` is distinct from global `pauseTimers`. The mobile shell's blur/visibility reset only affects opted-in blur leases; pagehide performs the full reset. The active analysis peer remains live during ordinary hidden visibility. `mobile-lifecycle.ts` and the existing `yapexam:mobile-pause` paper hook release the microphone and flush drafts; they do not intentionally stop analysis. No production change to those hooks was made. Installed PDF.js schedules display-intent internal render continuations via `requestAnimationFrame` (`useRequestAnimationFrame: !intentPrint`), unlike its print-intent path. The measured stall is inside the `page.render()` task, after `getPage` and before image encoding. Suppressed animation-frame delivery is a plausible explanation, not a proven internal root cause; worker/operator-list or other render scheduling was not separately instrumented. A hidden encoder was never reached, so its independent behavior remains unknown. Service promotion did not remove the render bottleneck. Existing explicit recovery and no-replay rules remain unchanged; service-specific permission, notification, lifecycle, concurrent-paper and recovery implementation/testing is intentionally inapplicable after this gate failure.
+
+Two preliminary Home attempts failed before the gate: the synthetic workspace lacked its version marker, then provider setup returned `E_INTERNAL` during `provider:save`. Source inspection suggests the mobile filesystem shim lacks the `chmod` path called by `writeFileMode600`; the original exception was not captured, so this is a separate suspected setup defect, not a verified root cause. The corrected fixture seeded only an encrypted synthetic key and provider metadata through the real native KeystoreBridge, then ran real loopback discovery and route setup. All four measured trials subsequently reached the actual analysis pipeline. No production credential/storage change was made.
+
+### Reproduce the disposable device experiment
+
+The local, untracked handoff directory `tmp/phase-five-handoff/gate1-evidence/` retains the redacted per-process event traces, test failure outputs, spike-lock service capture, SHA256SUMS, and the exact temporary patch (`gate1-disposable.patch`). It is **not** part of the production branch. Apply only to a disposable worktree of `a76836e`, never to an installed production app/profile. Use Node 26.13.0, JDK 21, Android SDK, the above offline emulator and isolated fixture ID. Example, from that disposable worktree (set `EVIDENCE` to the absolute retained directory):
+
+```sh
+ git apply --check "$EVIDENCE/gate1-disposable.patch"
+ git apply "$EVIDENCE/gate1-disposable.patch"
+ npm run fixtures
+ npm run build:mobile
+ npm run check:mobile-bundle
+ npx cap sync android
+ (cd android && ./gradlew -PoauthFixture assembleDebug :app:assembleDebugAndroidTest --offline --max-workers=2)
+ adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+ adb install -r android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+ for mode in baseline spike; do
+   for scenario in home lock; do
+     adb shell input keyevent KEYCODE_WAKEUP
+     adb shell wm dismiss-keyguard
+     adb shell pm clear com.yapexam.app.oauthfixture
+     adb shell am instrument -w -r \
+       -e class com.yapexam.app.nativebridge.BackgroundAnalysisGateTest#hiddenFreshPage \
+       -e backgroundGate true -e gateCase "$scenario" -e gateMode "$mode" \
+       com.yapexam.app.oauthfixture.test/androidx.test.runner.AndroidJUnitRunner
+     adb logcat -d -v epoch -s YapGate1:I > "gate-$mode-$scenario.log"
+   done
+ done
+```
+
+During a spike trial, independently check `adb shell dumpsys activity services com.yapexam.app.oauthfixture` for foreground status; capture logs before waking/resuming the activity. These four gate tests are **expected to fail** on the measured setup. Delete the disposable worktree and fixture installation after reproducing, not the production app. Physical hardware and other OS/WebView versions remain unverified.
+
+### Verification after removing the spike
+
+The unchanged baseline passed `npm run fixtures`, focused Vitest (825 passed, one skipped; 57 files passed, one skipped) and `npm test -- --maxWorkers=2` (1,651 passed, four skipped; 143 files passed, one skipped). After the rollback, typecheck, desktop/mobile builds, mobile bundle purity (110 text assets, 543 literal imports, zero forbidden references), Capacitor sync, and JDK 21 `./gradlew -PoauthFixture testDebugUnitTest assembleDebug :app:connectedDebugAndroidTest --offline --max-workers=2` passed. The app JVM XML reports one passing test; the connected XML reports 15 tests, zero failures/errors and two intentional skips (13 passed). The existing mobile chunk-size warning remains. The scoped connected task avoids the generated library dependency conflict documented in the PDF recovery section. Both rebuilt merged manifests contain zero foreground-service permissions or spike declarations. `git diff --check` passed. No final production service build or service-specific checks are claimed because the gate prohibits that implementation. The full combined native PDF/drawer/Settings/Back/draft/microphone/OAuth scenario and physical hardware were not independently rerun; default native tests and host regressions are narrower evidence.
+
 ## Android PDF fetch recovery (#58)
 
 On the feature branch based on `79c4682`, 35 focused tests passed (28 PDF recovery, two asset configuration, five bootstrap); the full suite passed 1,621 tests with four skipped (140 files passed, one skipped). Typecheck, desktop build, mobile build, bundle purity (110 text assets, 543 literal imports, zero forbidden references), Capacitor sync, Gradle `testDebugUnitTest assembleDebug` and app instrumentation APK assembly passed. The root `connectedDebugAndroidTest` command hit a duplicate Kotlin stdlib dependency in the generated Capacitor Cordova plugin module; the scoped `:app:connectedDebugAndroidTest` passed all eight tests, including four new PDF native tests (both slots, full/range responses, cancellation, malformed routes, traversal, missing files and symlink rejection). No live provider calls were made.
