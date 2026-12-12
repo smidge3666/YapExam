@@ -130,7 +130,17 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
   const structurePresentation = presentedStructure ? structureMessage(presentedStructure, ms) : null;
   const hasRun = !!analysis.state?.runId;
   const progress = analysis.progress;
-  const activePageKeys = progress?.currentPageKeys ?? analysis.state?.activePageKeys;
+  const toSlotLists = (keys: { readonly question: string | null; readonly scheme: string | null } | undefined) => keys ? {
+    question: keys.question ? [keys.question] : [],
+    scheme: keys.scheme ? [keys.scheme] : [],
+  } : undefined;
+  const useProgressActive = !!progress &&
+    (!analysis.state?.runId || (progress.runId === analysis.state.runId && progress.seq > analysis.state.pageProgressSeq));
+  const activePageKeysBySlot = useProgressActive
+    ? (progress.status === "running" || progress.status === "stopping"
+      ? (progress.activePageKeysBySlot ?? toSlotLists(progress.currentPageKeys))
+      : { question: [], scheme: [] })
+    : (analysis.state?.activePageKeysBySlot ?? toSlotLists(analysis.state?.activePageKeys));
   const presented = presentStatus({
     status: retrying ? (stoppingRetry ? "stopping" : "running") : status,
     pagesFailed: progress?.pagesFailed ?? analysis.state?.pagesFailed ?? 0,
@@ -237,7 +247,14 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
     const handle = setTimeout(() => {
       void loadEstimate({ question: ranges.question, scheme: ranges.scheme }, estimateKey);
     }, 250);
-    return () => clearTimeout(handle);
+    const onPreferencesChange = () => {
+      void loadEstimate({ question: ranges.question, scheme: ranges.scheme }, estimateKey);
+    };
+    window.addEventListener("yapexam:analysis-preferences-change", onPreferencesChange);
+    return () => {
+      clearTimeout(handle);
+      window.removeEventListener("yapexam:analysis-preferences-change", onPreferencesChange);
+    };
   }, [ranges.question, ranges.scheme, estimateEnabled, loadEstimate, estimateKey]);
 
   // --- running -------------------------------------------------------------
@@ -402,11 +419,26 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
           </p>
         ) : null}
 
-        {running && activePageKeys && Object.values(activePageKeys).some(Boolean) && <p className="field-note">
+        {running && activePageKeysBySlot && (activePageKeysBySlot.question.length > 0 || activePageKeysBySlot.scheme.length > 0) && <p className="field-note">
           {(["question", "scheme"] as const).flatMap(slot => {
-            const pageKey = activePageKeys[slot];
-            return pageKey ? [t["analysis.activePage"](t[`session.slot.${slot}`], Number(pageKey.split(":")[1])) +
-              (progress?.slowPages[slot]?.pageKey === pageKey ? ` (${t["analysis.slow"]})` : "")] : [];
+            const pageKeys = activePageKeysBySlot[slot];
+            if (!pageKeys.length) return [];
+            const slowSource = useProgressActive ? progress : null;
+            const slowEntries = slowSource?.slowPageKeys?.[slot] ?? (slowSource?.slowPages[slot] ? [slowSource.slowPages[slot]] : []);
+            const slowSet = new Set(slowEntries.map(entry => entry.pageKey));
+            if (pageKeys.length === 1) {
+              const pageKey = pageKeys[0]!;
+              return [t["analysis.activePage"](t[`session.slot.${slot}`], Number(pageKey.split(":")[1])) +
+                (slowSet.has(pageKey) ? ` (${t["analysis.slow"]})` : "")];
+            }
+            if (pageKeys.every(key => slowSet.has(key))) {
+              return [`${t["analysis.activePages"](t[`session.slot.${slot}`], pageKeys.map(key => Number(key.split(":")[1])).join(", "))} (${t["analysis.slow"]})`];
+            }
+            const formatted = pageKeys.map(key => {
+              const num = Number(key.split(":")[1]);
+              return slowSet.has(key) ? `${num} (${t["analysis.slow"]})` : String(num);
+            }).join(", ");
+            return [t["analysis.activePages"](t[`session.slot.${slot}`], formatted)];
           }).join(" · ")}
         </p>}
 

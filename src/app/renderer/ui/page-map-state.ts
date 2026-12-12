@@ -32,9 +32,13 @@ export function projectPageMap(slot: PaperSlot, pageCount: number, range: string
   const parsed = parsePageRange(range, pageCount);
   const selected = new Set(parsed.ok ? parsed.pages : []);
   const evidence = new Map(current?.pageStates.filter(page => page.slot === slot).map(page => [page.pageNumber, page]));
-  const active = current && progress?.runId === current.runId && progress.seq > current.pageProgressSeq
-    ? (progress.status === "running" || progress.status === "stopping" ? progress.currentPageKeys[slot] : null)
-    : current?.activePageKeys[slot] ?? null;
+  const useProgress = current && progress?.runId === current.runId && progress.seq > current.pageProgressSeq;
+  const activeKeys = useProgress
+    ? (progress.status === "running" || progress.status === "stopping"
+      ? (progress.activePageKeysBySlot?.[slot] ?? (progress.currentPageKeys[slot] ? [progress.currentPageKeys[slot]] : []))
+      : [])
+    : (current?.activePageKeysBySlot?.[slot] ?? (current?.activePageKeys[slot] ? [current.activePageKeys[slot]] : []));
+  const activeSet = new Set(activeKeys);
   // A committed page is only Vision success. Promote question pages with
   // current, fully paired units after the durable structure has settled.
   const paired = new Map<number, boolean>();
@@ -56,7 +60,7 @@ export function projectPageMap(slot: PaperSlot, pageCount: number, range: string
   return Array.from({ length: pageCount }, (_, index) => {
     const pageNumber = index + 1;
     const page = evidence.get(pageNumber);
-    const status = current ? (page ? (page.pageKey === active ? "active" : page.status) : "unselected")
+    const status = current ? (page ? (activeSet.has(page.pageKey) ? "active" : page.status) : "unselected")
       : selected.has(pageNumber) ? "pending" : "unselected";
     return { pageNumber, status: status === "committed" && paired.get(pageNumber) === true ? "paired" : status };
   });

@@ -231,6 +231,7 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
           let validation: ValidationDiagnostic | undefined;
           let validationCheck: string | undefined;
           const extract = async (): Promise<ClassifiedFailure | null> => {
+            const isRetryAttempt = attempt > 1 || task.input.failedPageRepair === true;
             let bitmap: Awaited<ReturnType<PageTaskDeps["requestBitmap"]>>;
             try {
               bitmap = await deps.requestBitmap({
@@ -241,12 +242,14 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
                 longEdgePx: config.renderLongEdgePx,
                 reason: "initial",
                 purpose: "analysis",
+                ...(isRetryAttempt ? { isRetry: true } : {}),
                 requestId: randomUUID(),
               }, signal);
             } catch (error) {
               if (error instanceof BitmapRejected && error.code === "encode_format") {
                 validationCheck = "encode_format";
-                return { ...classify("page_failed"), message: "The requested image format could not be encoded.", retryable: false };
+                const retryWithPng = !isRetryAttempt && error.mimeType === "image/webp";
+                return { ...classify("page_failed"), message: "The requested image format could not be encoded.", retryable: retryWithPng };
               }
               const failure = classify(
                 error instanceof BitmapRejected && error.code === "too_large"
@@ -300,7 +303,7 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
                 try {
                   const neighbor = await deps.requestBitmap({ runId, pageKey: neighborKey, slot,
                     pageNumber: neighborNumber, longEdgePx: config.renderLongEdgePx,
-                    reason: "initial", purpose: "analysis", requestId: randomUUID(), contextForPageKey: pageKey }, signal);
+                    reason: "initial", purpose: "analysis", isRetry: true, requestId: randomUUID(), contextForPageKey: pageKey }, signal);
                   contextImages.push({ pageNumber: neighborNumber, image: "bytes" in neighbor ? neighbor : null });
                 } catch (error) {
                   // Never silently omit a required selected neighbor and spend a paid call on
@@ -340,6 +343,11 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
             event("analysis.task.start", { model: modelId, thinking,
               imageBytes: bitmap.bytes.byteLength + contextImages.reduce((n, c) => n + (c.image?.bytes.byteLength ?? 0), 0),
               ...(task.input.failedPageRepair ? { imageCount: 1 + contextImages.filter(c => c.image !== null).length } : {}) });
+            const withWebpFallback = (classified: ClassifiedFailure): ClassifiedFailure =>
+              !isRetryAttempt && bitmap.mimeType === "image/webp" &&
+              classified.code === "plan_unsupported" && (classified.status === 400 || classified.status === 422)
+                ? { ...classified, retryable: true }
+                : classified;
             let reply: PageCallResult;
             try {
               modelCalled = true;
@@ -371,20 +379,20 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
                 onSlow: (ms) => event("analysis.model.slow", { ms }),
               });
             } catch (thrown) {
-              return classifyModelFailure({
+              return withWebpFallback(classifyModelFailure({
                 thrown,
                 errorMessage: null,
                 status: null,
                 timedOut: false,
                 aborted: runtime.signal.aborted,
-              });
+              }));
             }
             page = { ...page, usage: reply.usage, latencyMs: reply.latencyMs };
             reportedUsage = true;
             if (signal.aborted) return null;
             if (reply.stopReason !== "stop" || (reply.status ?? 0) >= 400) {
               retryAfterMs = reply.status === 429 || reply.nativeFailure === "rate_limited" ? reply.retryAfterMs : null;
-              return classifyModelFailure({ ...reply, thrown: null, aborted: runtime.signal.aborted });
+              return withWebpFallback(classifyModelFailure({ ...reply, thrown: null, aborted: runtime.signal.aborted }));
             }
             if (physical) {
               const parsed = parsePageObservation(reply.text, diagnostic => { validation = diagnostic; });
@@ -457,10 +465,12 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
             error: failure && { code: failure.code, message: failure.message, ...(validation ? { validation } : {}) },
           };
           if (failure?.retryable && attempt - priorAttempts <= config.retryCap) {
-            const backoffMs = Math.min(
-              config.backoffMaxMs,
-              retryAfterMs ?? config.backoffBaseMs * 2 ** (attempt - priorAttempts - 1),
-            );
+            const baseBackoff = Math.min(config.backoffMaxMs, retryAfterMs ?? config.backoffBaseMs * 2 ** (attempt - priorAttempts - 1));
+            // Add positive-only jitter on live runs (including Retry-After) so concurrent
+            // workers recovering from a shared 429/5xx do not retry in lockstep, while never
+            // sleeping less than the clamped base/Retry-After delay or exceeding backoffMaxMs.
+            const jitter = !deps.sleep ? Math.round(baseBackoff * Math.random() * 0.25) : 0;
+            const backoffMs = Math.min(config.backoffMaxMs, baseBackoff + jitter);
             event("analysis.task.retry", { code: failure.code, backoffMs, validationCheck });
             try {
               if (deps.sleep) await deps.sleep(backoffMs, signal);

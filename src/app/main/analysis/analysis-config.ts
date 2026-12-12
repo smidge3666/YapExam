@@ -1,25 +1,45 @@
-import { PAGE_TIMEOUT_DEFAULT_SECONDS, validPageTimeoutSeconds } from "@shared/analysis-preferences.js";
+import {
+  ANALYSIS_IMAGE_FORMAT_DEFAULT,
+  PAGE_TIMEOUT_DEFAULT_SECONDS,
+  VISION_CONCURRENCY_DEFAULT,
+  validPageTimeoutSeconds,
+  type AnalysisImageFormat,
+} from "@shared/analysis-preferences.js";
 
 export type AnalysisEncodingProfile = { readonly mimeType: "image/png" | "image/webp"; readonly quality?: number; readonly imageBytesCap: number };
 export const ANALYSIS_ENCODING_PROFILES = Object.freeze({
-  "png-default": Object.freeze({ mimeType: "image/png", imageBytesCap: 3_000_000 }),
-  "webp-trial": Object.freeze({ mimeType: "image/webp", quality: 0.90, imageBytesCap: 1_000_000 }),
-} satisfies Record<string, AnalysisEncodingProfile>);
-export type AnalysisEncodingName = keyof typeof ANALYSIS_ENCODING_PROFILES;
+  webp: Object.freeze({ mimeType: "image/webp", quality: 0.90, imageBytesCap: 1_000_000 }),
+  png: Object.freeze({ mimeType: "image/png", imageBytesCap: 3_000_000 }),
+} satisfies Record<AnalysisImageFormat, AnalysisEncodingProfile>);
+export type AnalysisEncodingName = AnalysisImageFormat | "png-default" | "webp-trial";
 
-/** Explicit isolated desktop launcher only; no renderer or settings override. */
-export function analysisEncodingFromArgs(args: readonly string[]): AnalysisEncodingName {
-  return args.includes("--analysis-encoding-profile=webp-trial") && args.some(arg => arg.startsWith("--user-data-dir=") && arg.length > 16)
-    ? "webp-trial" : "png-default";
+export function normalizeAnalysisEncoding(value: AnalysisEncodingName | null | undefined): AnalysisImageFormat {
+  if (value === "png" || value === "png-default") return "png";
+  if (value === "webp" || value === "webp-trial") return "webp";
+  return ANALYSIS_IMAGE_FORMAT_DEFAULT;
+}
+
+export function resolveAnalysisEncodingProfile(value: AnalysisEncodingName | null | undefined): AnalysisEncodingProfile {
+  return ANALYSIS_ENCODING_PROFILES[normalizeAnalysisEncoding(value)];
+}
+
+/** Explicit isolated desktop launcher override; returns null so user settings govern normal launches. */
+export function analysisEncodingOverrideFromArgs(args: readonly string[]): AnalysisImageFormat | null {
+  const isolated = args.some(arg => arg.startsWith("--user-data-dir=") && arg.length > 16);
+  if (!isolated) return null;
+  if (args.includes("--analysis-encoding-profile=webp-trial") || args.includes("--analysis-encoding-profile=webp")) return "webp";
+  if (args.includes("--analysis-encoding-profile=png-default") || args.includes("--analysis-encoding-profile=png")) return "png";
+  return null;
 }
 
 export const ANALYSIS_CONFIG = Object.freeze({
   renderLongEdgePx: 1600,
-  imageBytesCap: ANALYSIS_ENCODING_PROFILES["png-default"].imageBytesCap,
+  imageBytesCap: ANALYSIS_ENCODING_PROFILES.png.imageBytesCap,
   encodingProfiles: ANALYSIS_ENCODING_PROFILES,
   imageBytesFallbackLongEdgePx: 1024,
   activeSlots: 2,
   unsettledPagesPerSlot: 1,
+  visionConcurrency: VISION_CONCURRENCY_DEFAULT,
   activeRasters: 1,
   pagesPerCall: 1,
   timeoutMs: PAGE_TIMEOUT_DEFAULT_SECONDS * 1000,

@@ -52,6 +52,8 @@ export interface IpcContract {
   "settings:updateRoleRouting": { request: { routing: RoleRoutingTable }; response: RoleRoutingTable };
   "settings:pageTimeout": { request: void; response: number };
   "settings:updatePageTimeout": { request: { seconds: number }; response: number };
+  "settings:analysisPreferences": { request: void; response: import("./analysis-preferences.js").AnalysisPreferences };
+  "settings:updateAnalysisPreferences": { request: Partial<import("./analysis-preferences.js").AnalysisPreferences>; response: import("./analysis-preferences.js").AnalysisPreferences };
   "renderer:log": { request: PdfRendererLog; response: void };
   // --- window chrome (frameless window; v3.7) ---------------------------
   "window:minimize": { request: void; response: void };
@@ -227,6 +229,7 @@ export interface IpcContract {
       /** Sequence and active pages from the same run's last progress publication. */
       readonly pageProgressSeq: number;
       readonly activePageKeys: ActivePageKeys;
+      readonly activePageKeysBySlot?: import("./analysis.js").ActivePageKeyLists;
       /** Staleness as main derives it on this read (§10.2). A renderer must not compute it. */
       readonly stale: boolean;
       readonly staleReasons: readonly string[];
@@ -441,10 +444,12 @@ export interface IpcContract {
       readonly modelCalls: number;
       readonly currentPageKey: string | null;
       readonly currentPageKeys: ActivePageKeys;
+      readonly activePageKeysBySlot?: import("./analysis.js").ActivePageKeyLists;
       readonly settledPage: SettledPage | null;
       readonly remainingPages: RemainingPages;
       readonly eta: AnalysisEta | null;
       readonly slowPages: SlowPageKeys;
+      readonly slowPageKeys?: import("./analysis.js").SlowPageKeyLists;
       readonly structureState?: import("./analysis.js").StructureState;
       /** The pair verdict, so a UI can show it without a second round trip. */
       readonly pairing: PairingStatus;
@@ -465,6 +470,8 @@ export const INVOKABLE_CHANNELS = [
   "settings:updateRoleRouting",
   "settings:pageTimeout",
   "settings:updatePageTimeout",
+  "settings:analysisPreferences",
+  "settings:updateAnalysisPreferences",
   "deepgram:status", "deepgram:setCredential", "deepgram:deleteCredential", "deepgram:setProfile", "deepgram:test",
   "provider:list",
   "provider:piCatalog",

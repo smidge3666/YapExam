@@ -7,17 +7,24 @@ export const ESTIMATE_SAMPLE = Object.freeze({
 });
 
 type Slot = { pageCount: number; pages: readonly number[] };
-export function buildEstimate(input: { question: Slot; scheme: Slot }, includeStructure = false): AnalysisEstimate {
+export function buildEstimate(
+  input: { question: Slot; scheme: Slot },
+  includeStructure = false,
+  visionConcurrency?: number,
+): AnalysisEstimate {
   const slot = (s: Slot) => ({ pagesTotal: s.pageCount, pagesSelected: s.pages.length });
   const modelCalls = input.question.pages.length + input.scheme.pages.length;
-  // Calls and tokens are additive; the approximate elapsed time is the longer lane.
-  const longestLane = Math.max(input.question.pages.length, input.scheme.pages.length);
+  // Calls and tokens are additive. With a v4 shared worker pool, elapsed waves scale
+  // by configured concurrency; otherwise elapsed time follows the longer sequential lane.
+  const waves = includeStructure && typeof visionConcurrency === "number" && Number.isInteger(visionConcurrency) && visionConcurrency >= 1
+    ? (modelCalls === 0 ? 0 : Math.ceil(modelCalls / Math.min(visionConcurrency, modelCalls)))
+    : Math.max(input.question.pages.length, input.scheme.pages.length);
   return {
     question: slot(input.question),
     scheme: slot(input.scheme),
     modelCalls,
     ...(includeStructure ? { structureCalls: { initial: 1, maxRepair: 1 } } : {}),
-    timeMs: { p50: longestLane * ESTIMATE_SAMPLE.p50Ms, p95: longestLane * ESTIMATE_SAMPLE.p95Ms },
+    timeMs: { p50: waves * ESTIMATE_SAMPLE.p50Ms, p95: waves * ESTIMATE_SAMPLE.p95Ms },
     tokens: {
       input: modelCalls * ESTIMATE_SAMPLE.inputTokensPerCall,
       output: modelCalls * ESTIMATE_SAMPLE.outputTokensPerCall,
@@ -28,11 +35,24 @@ export function buildEstimate(input: { question: Slot; scheme: Slot }, includeSt
 }
 
 /** Samples are elapsed non-local-blank page durations in the current uninterrupted invocation only. */
-export function estimateRemaining(remaining: RemainingPages, samples: Readonly<Record<PaperSlot, readonly number[]>>): AnalysisEta {
+export function estimateRemaining(
+  remaining: RemainingPages,
+  samples: Readonly<Record<PaperSlot, readonly number[]>>,
+  visionConcurrency?: number,
+): AnalysisEta {
   const combined = [...samples.question, ...samples.scheme];
   const observed = combined.length >= 2;
   const mean = (values: readonly number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
   const pace = (slot: PaperSlot) => observed ? mean(samples[slot].length ? samples[slot] : combined) : ESTIMATE_SAMPLE.p50Ms;
+  if (typeof visionConcurrency === "number" && Number.isInteger(visionConcurrency) && visionConcurrency >= 1) {
+    const totalRemaining = remaining.question + remaining.scheme;
+    if (totalRemaining <= 0) return { remainingMs: 0, basis: observed ? "observed" : "sample" };
+    const workMs = remaining.question * pace("question") + remaining.scheme * pace("scheme");
+    return {
+      remainingMs: Math.round(workMs / Math.min(visionConcurrency, totalRemaining)),
+      basis: observed ? "observed" : "sample",
+    };
+  }
   return { remainingMs: Math.round(Math.max(remaining.question * pace("question"), remaining.scheme * pace("scheme"))),
     basis: observed ? "observed" : "sample" };
 }

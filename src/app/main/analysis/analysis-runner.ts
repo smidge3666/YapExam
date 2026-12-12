@@ -10,8 +10,9 @@ import type { ParsedSchema } from "./schema-parser.js";
  *
  * Three decisions are visible in the code and worth stating:
  *
- * 1. Admission is sequential within each slot. Durable can execute the two slots in
- *    parallel; only the runner decides when each slot may advance.
+ * 1. For v4 runs, Stage 1 pages are independent and admitted through a bounded shared
+ *    worker pool across both slots (`visionConcurrency`, 1–8). Legacy v3 runs remain
+ *    strictly sequential per slot because each page carries predecessor context.
  * 2. **A committed page is never re-admitted.** The check is on the Document that the
  *    commit wrote, so it survives a restart and cannot be fooled by a stale in-memory
  *    counter (contract §3.2, rule 17).
@@ -23,7 +24,7 @@ import type { ParsedSchema } from "./schema-parser.js";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { ConversationId, Harness, Registry, TaskId } from "@earendil-works/pi-durable";
 import { loadDefinitionHelpers } from "../durable.js";
-import { PageAnalysisDoc, PageAttemptCursorDoc, RunStateDocToken, AnalysisManifestDoc } from "./analysis-docs.js";
+import { PageAnalysisDoc, PageAttemptCursorDoc, RunStateDocToken, AnalysisManifestDoc, type PageDoc } from "./analysis-docs.js";
 import {
   AnalyzePageTask, createAnalyzePageTask,
   initialPage, writePage,
@@ -37,7 +38,22 @@ import { extractionVersionOf, pageDocKey, pageKeyFor, parsePageKey, type Recorde
 import { PaperStructureTask, createPaperStructureTask, type PaperStructureLive, type PaperStructureTaskInput } from "./paper-structure-task.js";
 import type { StructureManifest } from "./structure-projection.js";
 
-import type { ActivePageKeys, AnalysisStatus, PaperSlot, PageStatus, RemainingPages, AnalysisEta, SettledPage, SlowPageKeys, StructureState } from "@shared/analysis.js";
+import type {
+  ActivePageKeyLists,
+  ActivePageKeys,
+  AnalysisEta,
+  AnalysisStatus,
+  PageStatus,
+  PaperSlot,
+  RemainingPages,
+  SettledPage,
+  SlowPageEntry,
+  SlowPageKeyLists,
+  SlowPageKeys,
+  StructureState,
+} from "@shared/analysis.js";
+import { validVisionConcurrency } from "@shared/analysis-preferences.js";
+import { ANALYSIS_CONFIG } from "./analysis-config.js";
 import { log } from "../logger.js";
 import { estimateRemaining } from "./estimate.js";
 
@@ -63,6 +79,8 @@ export interface StartRunInput {
    */
   readonly preserveRunTotals?: boolean;
   readonly extractionVersion?: 3 | 4;
+  /** Maximum concurrent Stage 1 Vision page tasks for v4 runs (ignored for legacy v3). */
+  readonly visionConcurrency?: number;
   readonly structure?: Pick<StructureManifest, "pageCounts" | "promptHash" | "routeHash" | "code">;
   readonly retryStructure?: boolean;
 }
@@ -77,10 +95,12 @@ export interface RunProgress {
   /** Compatibility projection; use the per-slot keys for concurrent progress. */
   readonly currentPageKey: string | null;
   readonly currentPageKeys: ActivePageKeys;
+  readonly activePageKeysBySlot?: ActivePageKeyLists;
   readonly settledPage: SettledPage | null;
   readonly remainingPages: RemainingPages;
   readonly eta: AnalysisEta | null;
   readonly slowPages: SlowPageKeys;
+  readonly slowPageKeys?: SlowPageKeyLists;
   readonly structureState?: StructureState;
 }
 
@@ -223,7 +243,9 @@ export class AnalysisRunner {
           this.#publish({ ...last, status: "stopped",
             ...(last.structureState ? { structureState: "interrupted" } : {}),
             currentPageKey: null, currentPageKeys: { question: null, scheme: null },
-            settledPage: null, eta: null, slowPages: { question: null, scheme: null } });
+            activePageKeysBySlot: { question: [], scheme: [] },
+            settledPage: null, eta: null, slowPages: { question: null, scheme: null },
+            slowPageKeys: { question: [], scheme: [] } });
         } catch { /* Preserve the original error if the progress sink also fails. */ }
       }
       throw error;
@@ -289,7 +311,12 @@ export class AnalysisRunner {
 
     // Inspect and reserve while the scheduler is paused, before changing the manifest.
     // A conflicting Vision task is never safe to wake.
-    const recovered = new Map<PaperSlot, { page: RunPage; id: TaskId }>();
+    const isV4 = extractionVersionOf(input) === 4;
+    const workerCount = isV4
+      ? (validVisionConcurrency(input.visionConcurrency) ? input.visionConcurrency : ANALYSIS_CONFIG.visionConcurrency)
+      : undefined;
+    const recovered = new Map<string, { page: RunPage; id: TaskId }>();
+    const recoveredSlots = new Set<PaperSlot>();
     const recoveredStructure: TaskId[] = [];
     const selected = new Map(pages.map(page => [page.pageKey, page]));
     for (const task of (await harness.inspect(context)).tasks) {
@@ -303,14 +330,17 @@ export class AnalysisRunner {
       const taskInput = task.record.input as { runId?: unknown; pageKey?: unknown; slot?: unknown; pageNumber?: unknown; extractionVersion?: 3|4 };
       const page = typeof taskInput.pageKey === "string" ? selected.get(taskInput.pageKey) : undefined;
       if (task.record.conversationId !== input.conversationId || taskInput.runId !== input.runId ||
-          !page || taskInput.slot !== page.slot || taskInput.pageNumber !== page.pageNumber || extractionVersionOf(taskInput) !== extractionVersionOf(input) || recovered.has(page.slot)) {
+          !page || taskInput.slot !== page.slot || taskInput.pageNumber !== page.pageNumber ||
+          extractionVersionOf(taskInput) !== extractionVersionOf(input) ||
+          recovered.has(page.pageKey) || (!isV4 && recoveredSlots.has(page.slot))) {
         throw new Error("Recovered Vision tasks conflict with the requested analysis; scheduling remains paused.");
       }
       const existing = await harness.snapshot(PageAnalysisDoc, pageDocKey(input.runId, page.pageKey), context);
       if (existing?.status === "committed" || (existing?.status === "failed" && !input.preserveRunTotals)) {
         throw new Error("Recovered Vision work conflicts with a settled page; scheduling remains paused.");
       }
-      recovered.set(page.slot, { page, id: task.record.id });
+      recovered.set(page.pageKey, { page, id: task.record.id });
+      recoveredSlots.add(page.slot);
     }
 
     // Publish the run before the first page: a crash from here on resumes as `running`,
@@ -384,48 +414,52 @@ export class AnalysisRunner {
       sessionId: input.sessionId,
       runId: input.runId,
       pagesTotal: pages.length,
+      ...(workerCount !== undefined ? { visionConcurrency: workerCount } : {}),
     });
 
-    const keys: Record<PaperSlot, string | null> = {
-      question: recovered.get("question")?.page.pageKey ?? null,
-      scheme: recovered.get("scheme")?.page.pageKey ?? null,
-    };
+    const activeBySlot: Record<PaperSlot, Set<string>> = { question: new Set(), scheme: new Set() };
+    for (const reserved of recovered.values()) activeBySlot[reserved.page.slot].add(reserved.page.pageKey);
     const samples: Record<PaperSlot, number[]> = { question: [], scheme: [] };
-    type Attempt = { pageKey: string; attempt: number };
-    const attempts: Record<PaperSlot, Attempt | null> = { question: null, scheme: null };
-    const slow: Record<PaperSlot, Attempt | null> = { question: null, scheme: null };
+    const attempts = new Map<string, number>();
+    const slow = new Map<string, SlowPageEntry>();
+    const byPageOrder = (a: string, b: string) =>
+      (parsePageKey(a)?.pageNumber ?? 0) - (parsePageKey(b)?.pageNumber ?? 0) || a.localeCompare(b);
+    const snapshotActive = (): ActivePageKeyLists => ({
+      question: [...activeBySlot.question].sort(byPageOrder),
+      scheme: [...activeBySlot.scheme].sort(byPageOrder),
+    });
+    const snapshotSlow = (): SlowPageKeyLists => ({
+      question: [...slow.values()].filter(entry => parsePageKey(entry.pageKey)?.slot === "question").sort((a, b) => byPageOrder(a.pageKey, b.pageKey)),
+      scheme: [...slow.values()].filter(entry => parsePageKey(entry.pageKey)?.slot === "scheme").sort((a, b) => byPageOrder(a.pageKey, b.pageKey)),
+    });
     // Serialize the entire read/persist/publish chain, including slow events.
     let projection = Promise.resolve();
     let projectionError: { error: unknown } | undefined;
     const project = (update?: () => void, settledPage: SettledPage | null = null): Promise<void> => {
       const next = projection.then(async () => {
         update?.();
-        await this.#persistProgress(harness, input, active, keys, slow, samples, settledPage);
+        await this.#persistProgress(harness, input, active, snapshotActive(), snapshotSlow(), samples, settledPage, workerCount);
       });
       projection = next.catch(error => { active.stop = true; projectionError ??= { error }; });
       return next;
     };
     active.recordPageEvent = event => {
       const slot = parsePageKey(event.pageKey)?.slot;
-      if (!slot || keys[slot] !== event.pageKey) return;
+      if (!slot || !activeBySlot[slot].has(event.pageKey)) return;
       if (event.event === "analysis.task.start") {
-        attempts[slot] = { pageKey: event.pageKey, attempt: event.attempt };
-        if (slow[slot]) {
-          slow[slot] = null;
-          void project().catch(() => {});
-        }
-      } else if (attempts[slot]?.attempt === event.attempt) {
+        attempts.set(event.pageKey, event.attempt);
+        if (slow.delete(event.pageKey)) void project().catch(() => {});
+      } else if (attempts.get(event.pageKey) === event.attempt) {
         if (event.event === "analysis.model.slow") {
-          slow[slot] = { pageKey: event.pageKey, attempt: event.attempt };
+          slow.set(event.pageKey, { pageKey: event.pageKey, attempt: event.attempt });
           void project().catch(() => {});
-        } else if ((event.event === "analysis.task.retry" || event.event === "analysis.task.commit") && slow[slot]) {
-          slow[slot] = null;
+        } else if ((event.event === "analysis.task.retry" || event.event === "analysis.task.commit") && slow.delete(event.pageKey)) {
           void project().catch(() => {});
         }
       }
     };
 
-    // Both IDs are reserved before the first wake, and both waits are part of the drain.
+    // All recovered IDs are reserved before the first wake, and all waits are part of the drain.
     // Even a Stop or progress error during Continue cannot abandon recovered work.
     try { await project(); } catch { /* recorded above */ }
     // Reserve recovered IDs before wake; a departure received during preflight must
@@ -434,46 +468,100 @@ export class AnalysisRunner {
     const resumedAt = performance.now();
     harness.resume();
     await Promise.all(recoveredStructure.map(id => harness.waitForTask(id, BACKGROUND_CONTEXT)));
-    const settle = async (page: RunPage, id: TaskId, recovered: boolean, startedAt: number) => {
+    const clearActive = (page: RunPage) => {
+      activeBySlot[page.slot].delete(page.pageKey);
+      attempts.delete(page.pageKey);
+      slow.delete(page.pageKey);
+    };
+    const settle = async (page: RunPage, id: TaskId, recoveredTask: boolean, startedAt: number) => {
       let status: PageStatus | null;
+      let elapsed: number;
+      let outcome: PageDoc | undefined;
       try {
-        status = await this.#settleTask(harness, input, active, page, id, recovered);
-      } finally {
-        active.tasks.delete(id);
+        try {
+          status = await this.#settleTask(harness, input, active, page, id, recoveredTask);
+        } finally {
+          active.tasks.delete(id);
+        }
+        elapsed = performance.now() - startedAt;
+        outcome = await harness.snapshot(PageAnalysisDoc, pageDocKey(input.runId, page.pageKey), context);
+      } catch (error) {
+        clearActive(page);
+        throw error;
       }
-      const elapsed = performance.now() - startedAt;
-      const outcome = await harness.snapshot(PageAnalysisDoc, pageDocKey(input.runId, page.pageKey), context);
       await project(() => {
-        keys[page.slot] = null;
-        attempts[page.slot] = null;
-        slow[page.slot] = null;
+        clearActive(page);
         if (status !== null && outcome?.producer !== "local_blank") samples[page.slot].push(elapsed);
       }, status === null ? null : { slot: page.slot, pageKey: page.pageKey, status });
     };
-    const lane = async (slot: PaperSlot) => {
-      const reserved = recovered.get(slot);
-      if (reserved) await settle(reserved.page, reserved.id, true, resumedAt);
-      for (const page of pages.filter(page => page.slot === slot)) {
-        if (active.stop) break;
-        if (page.pageKey === reserved?.page.pageKey) continue;
-        const existing = await harness.snapshot(PageAnalysisDoc, pageDocKey(input.runId, page.pageKey), context);
-        if (active.stop) break;
-        if (input.preserveRunTotals ? existing?.status !== "failed" : existing?.status === "committed" || existing?.status === "failed") continue;
-        await project(() => { keys[slot] = page.pageKey; });
-        const startedAt = performance.now();
-        const id = await this.#admit(harness, input, active, page);
-        if (id !== null) {
-          this.#trackTask(active, id);
-          await settle(page, id, false, startedAt);
-        } else await project(() => { keys[slot] = null; });
+    const processPage = async (page: RunPage) => {
+      const existing = await harness.snapshot(PageAnalysisDoc, pageDocKey(input.runId, page.pageKey), context);
+      if (active.stop) return;
+      if (input.preserveRunTotals ? existing?.status !== "failed" : existing?.status === "committed" || existing?.status === "failed") return;
+      await project(() => { activeBySlot[page.slot].add(page.pageKey); });
+      const startedAt = performance.now();
+      let id: TaskId | null;
+      try {
+        id = await this.#admit(harness, input, active, page);
+      } catch (error) {
+        clearActive(page);
+        throw error;
+      }
+      if (id !== null) {
+        this.#trackTask(active, id);
+        await settle(page, id, false, startedAt);
+      } else {
+        await project(() => { clearActive(page); });
       }
     };
     const guarded = async (work: () => Promise<void>) => {
       try { await work(); } catch (error) { active.stop = true; throw error; }
     };
-    // No fail-fast join: a fault in one lane stops new admissions but cannot close the
-    // session underneath the sibling's network call, bitmap wait, or progress write.
-    const outcomes = await Promise.allSettled(SLOTS.map(slot => guarded(() => lane(slot))));
+    let outcomes: PromiseSettledResult<void>[];
+    if (workerCount !== undefined) {
+      // v4 Stage 1 observations are page-local and independent. Drain any recovered
+      // tasks first (honoring a pre-wake Stop), then fan out across a shared bounded pool.
+      const recoveredOutcomes = await Promise.allSettled(
+        [...recovered.values()].map(reserved => guarded(() => settle(reserved.page, reserved.id, true, resumedAt))),
+      );
+      const bySlot = {
+        question: pages.filter(page => page.slot === "question" && !recovered.has(page.pageKey)),
+        scheme: pages.filter(page => page.slot === "scheme" && !recovered.has(page.pageKey)),
+      };
+      const queue: RunPage[] = [];
+      const maxLen = Math.max(bySlot.question.length, bySlot.scheme.length);
+      for (let i = 0; i < maxLen; i++) {
+        if (i < bySlot.question.length) queue.push(bySlot.question[i]!);
+        if (i < bySlot.scheme.length) queue.push(bySlot.scheme[i]!);
+      }
+      let nextIndex = 0;
+      const worker = async () => {
+        while (!active.stop) {
+          const page = queue[nextIndex++];
+          if (!page) break;
+          await processPage(page);
+        }
+      };
+      const workerOutcomes = active.stop || queue.length === 0 || recoveredOutcomes.some(r => r.status === "rejected")
+        ? []
+        : await Promise.allSettled(Array.from({ length: Math.min(workerCount, queue.length) }, () => guarded(worker)));
+      outcomes = [...recoveredOutcomes, ...workerOutcomes];
+    } else {
+      const recoveredBySlot = new Map<PaperSlot, { page: RunPage; id: TaskId }>();
+      for (const reserved of recovered.values()) recoveredBySlot.set(reserved.page.slot, reserved);
+      const lane = async (slot: PaperSlot) => {
+        const reserved = recoveredBySlot.get(slot);
+        if (reserved) await settle(reserved.page, reserved.id, true, resumedAt);
+        for (const page of pages.filter(page => page.slot === slot)) {
+          if (active.stop) break;
+          if (page.pageKey === reserved?.page.pageKey) continue;
+          await processPage(page);
+        }
+      };
+      // No fail-fast join: a fault in one lane stops new admissions but cannot close the
+      // session underneath the sibling's network call, bitmap wait, or progress write.
+      outcomes = await Promise.allSettled(SLOTS.map(slot => guarded(() => lane(slot))));
+    }
     active.recordPageEvent = undefined;
     await projection;
     const rejected = outcomes.find(result => result.status === "rejected");
@@ -630,17 +718,34 @@ export class AnalysisRunner {
    * running analysis as having done nothing (found by the kill driver: 6 pages committed, state
    * read 0). Progress must be truthful DURING a run, not only at its end.
    */
-  async #persistProgress(harness: Harness, input: StartRunInput, active: ActiveRun, keys: ActivePageKeys,
-    slow: SlowPageKeys, samples: Readonly<Record<PaperSlot, readonly number[]>>, settledPage: SettledPage | null): Promise<void> {
+  async #persistProgress(
+    harness: Harness,
+    input: StartRunInput,
+    active: ActiveRun,
+    activeLists: ActivePageKeyLists,
+    slowLists: SlowPageKeyLists,
+    samples: Readonly<Record<PaperSlot, readonly number[]>>,
+    settledPage: SettledPage | null,
+    workerCount?: number,
+  ): Promise<void> {
     const totals = await this.#deriveTotals(harness, input);
     const status = active.stop ? "stopping" : "running";
+    const currentPageKeys: ActivePageKeys = {
+      question: activeLists.question[0] ?? null,
+      scheme: activeLists.scheme[0] ?? null,
+    };
+    const slowPages: SlowPageKeys = {
+      question: slowLists.question[0] ?? null,
+      scheme: slowLists.scheme[0] ?? null,
+    };
     const progress: RunProgress = {
       runId: input.runId, ...totals, status,
-      currentPageKeys: { ...keys }, currentPageKey: keys.question ?? keys.scheme,
-      settledPage, slowPages: { ...slow }, eta: active.stop ? null : estimateRemaining({
-        question: totals.remainingPages.question + (input.preserveRunTotals && keys.question ? 1 : 0),
-        scheme: totals.remainingPages.scheme + (input.preserveRunTotals && keys.scheme ? 1 : 0),
-      }, samples),
+      currentPageKeys, currentPageKey: currentPageKeys.question ?? currentPageKeys.scheme,
+      activePageKeysBySlot: activeLists,
+      settledPage, slowPages, slowPageKeys: slowLists, eta: active.stop ? null : estimateRemaining({
+        question: totals.remainingPages.question + (input.preserveRunTotals ? activeLists.question.length : 0),
+        scheme: totals.remainingPages.scheme + (input.preserveRunTotals ? activeLists.scheme.length : 0),
+      }, samples, workerCount),
     };
     await harness.commit(async (tx) => {
       const run = await tx.doc(RunStateDocToken, input.conversationId);
@@ -761,7 +866,10 @@ export class AnalysisRunner {
       status,
       currentPageKey: null,
       currentPageKeys: { question: null, scheme: null },
-      settledPage: null, remainingPages: totals.remainingPages, eta: null, slowPages: { question: null, scheme: null },
+      activePageKeysBySlot: { question: [], scheme: [] },
+      settledPage: null, remainingPages: totals.remainingPages, eta: null,
+      slowPages: { question: null, scheme: null },
+      slowPageKeys: { question: [], scheme: [] },
     };
     return final;
   }

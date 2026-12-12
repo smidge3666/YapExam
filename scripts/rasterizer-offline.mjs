@@ -20,6 +20,7 @@ const args = new Set(process.argv.slice(2));
 // --terengganu: two real lanes with the production window minimized throughout.
 const terengganu = args.has("--terengganu");
 const WEBP_FLAG = process.env.SPM_WEBP_TEST_FLAG || "--analysis-encoding-profile=webp-trial";
+const PNG_FLAG = "--analysis-encoding-profile=png";
 const sparseText = "(ii) Nyatakan satu sebab. [1 markah]";
 const SCAN_QUESTION = "paper-pdfs/2026 Selangor Biologi K2 Set 1.pdf";
 const SCAN_SCHEME = "paper-pdfs/2026 Johor PG Sejarah K1 & K2 Skema.pdf";
@@ -280,7 +281,7 @@ async function runProfile(profile) {
       const route={model:{providerId:PROVIDER,modelId:"fake-vision"},thinking:{kind:"preset",level:"off"},temperature:null,maxOutputTokens:4096};
       await json(join(userData,"settings.json"),{version:1,roleRouting:{vision:route,formatter:route}});
       const port = await freePort();
-      const child = launch(port,"ignore",await loopbackMainEntry(userData),["--password-store=basic",...(profile==="webp"?[WEBP_FLAG]:[])]);
+      const child = launch(port,"ignore",await loopbackMainEntry(userData),["--password-store=basic", profile==="webp" ? WEBP_FLAG : PNG_FLAG]);
       app = await connectTestPage(port,child);
       const evaluate = app.evaluate;
       await eventually(()=>evaluate("Boolean(window.harness && document.querySelector('.session-entry'))"),"desktop preload and seeded sessions",20000);

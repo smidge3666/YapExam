@@ -28,7 +28,7 @@ import { describeSafeStorage } from "./safe-storage.js";
 import { loadDurable } from "./durable.js";
 import { newId } from "./fs.js";
 import { SessionAnalysisService } from "./analysis/session-analysis.js";
-import { analysisEncodingFromArgs } from "./analysis/analysis-config.js";
+import { analysisEncodingOverrideFromArgs } from "./analysis/analysis-config.js";
 import { registerAnalysisIpc } from "./analysis/analysis-ipc.js";
 import { resolveRole } from "./analysis/role-resolution.js";
 import { loadPiCatalog } from "./pi-catalog.js";
@@ -258,7 +258,7 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
   }, {
     grader,
     schemaId: async id => (await subjects.get(id))?.settings.schemaId ?? null,
-  }, analysisEncodingFromArgs(process.argv));
+  }, () => analysisEncodingOverrideFromArgs(process.argv) ?? settings.analysisImageFormat);
   const invokeVoice = createVoiceIpc((subjectId, sessionId) => analysis.voice(subjectId, sessionId), notifyVoice,
     (message, code) => notify("Handwriting", message, "warning", { code }));
   for (const channel of VOICE_INVOKES) {
@@ -383,6 +383,8 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
   handle("settings:updateRoleRouting", async ({ routing }) => settings.update(routing));
   handle("settings:pageTimeout", async () => settings.pageTimeoutSeconds);
   handle("settings:updatePageTimeout", async request => settings.updatePageTimeout(request?.seconds));
+  handle("settings:analysisPreferences", async () => settings.analysisPreferences);
+  handle("settings:updateAnalysisPreferences", async request => settings.updateAnalysisPreferences(request));
 
   // Window chrome (spec §7 v3.7). Window-scoped actions only: nothing here
   // accepts a window id, bounds, URL, or path.
@@ -907,6 +909,7 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
     resourcesDir,
     prepareStructure: subjectId => preparePaperStructureCaller(roleChatDeps, subjectId),
     pageTimeoutSeconds: () => settings.pageTimeoutSeconds,
+    visionConcurrency: () => settings.visionConcurrency,
     clerk: { notify: (title, message, severity) => notify(title, message, severity) },
     hasProvider: () => providers.count() > 0 || native.list().some(provider => provider.connectionState === "connected"),
     dispatchNative,

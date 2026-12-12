@@ -1,0 +1,130 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+import {
+  AnalysisPreferencesForm,
+  GeneralSettings,
+  analysisPreferencesDraftFrom,
+  defaultAnalysisPreferencesDraft,
+  evaluateAnalysisPreferencesDraft,
+  saveAnalysisPreferences,
+} from "./GeneralSettings.js";
+import type { AnalysisPreferences } from "@shared/analysis-preferences.js";
+
+const DEFAULTS: AnalysisPreferences = {
+  pageTimeoutSeconds: 60,
+  visionConcurrency: 4,
+  analysisImageFormat: "webp",
+};
+
+describe("GeneralSettings analysis preferences", () => {
+  it("renders disabled controls before initial preferences load and hydrated controls once loaded", () => {
+    const loadingHtml = renderToStaticMarkup(createElement(GeneralSettings));
+    expect(loadingHtml).toContain("Parallel Vision pages");
+    expect(loadingHtml).toContain("Page scan image format");
+    expect(loadingHtml).toContain("Page analysis timeout (seconds)");
+    expect(loadingHtml).toMatch(/<button type="submit" class="primary-button" disabled="">Save<\/button>/);
+    expect(loadingHtml).toMatch(/<button type="button" class="secondary-button" disabled="">Reset to default<\/button>/);
+
+    const hydratedHtml = renderToStaticMarkup(createElement(AnalysisPreferencesForm, {
+      saved: DEFAULTS,
+      draft: analysisPreferencesDraftFrom(DEFAULTS),
+      busy: false,
+      error: null,
+      onChange: vi.fn(),
+      onSave: vi.fn(),
+    }));
+    expect(hydratedHtml).toContain('min="1" max="8"');
+    expect(hydratedHtml).toContain('min="5" max="600"');
+    expect(hydratedHtml).toContain('value="webp"');
+    expect(hydratedHtml).toContain('value="png"');
+    expect(hydratedHtml).toMatch(/<button type="submit" class="primary-button" disabled="">Save<\/button>/);
+    expect(hydratedHtml).toMatch(/<button type="button" class="secondary-button" disabled="">Reset to default<\/button>/);
+
+    const dirtyHtml = renderToStaticMarkup(createElement(AnalysisPreferencesForm, {
+      saved: DEFAULTS,
+      draft: { timeoutDraft: "120", concurrencyDraft: "6", formatDraft: "png" },
+      busy: false,
+      error: null,
+      onChange: vi.fn(),
+      onSave: vi.fn(),
+    }));
+    expect(dirtyHtml).toContain('<button type="submit" class="primary-button">Save</button>');
+    expect(dirtyHtml).toContain('<button type="button" class="secondary-button">Reset to default</button>');
+  });
+
+  it("enforces bounds validation, dirty tracking, and Reset to default state", () => {
+    expect(evaluateAnalysisPreferencesDraft(DEFAULTS, analysisPreferencesDraftFrom(DEFAULTS))).toMatchObject({
+      valid: true,
+      dirty: false,
+      isDefault: true,
+    });
+    expect(evaluateAnalysisPreferencesDraft(DEFAULTS, { timeoutDraft: "60", concurrencyDraft: "0", formatDraft: "webp" }).valid).toBe(false);
+    expect(evaluateAnalysisPreferencesDraft(DEFAULTS, { timeoutDraft: "60", concurrencyDraft: "9", formatDraft: "webp" }).valid).toBe(false);
+    expect(evaluateAnalysisPreferencesDraft(DEFAULTS, { timeoutDraft: "4", concurrencyDraft: "4", formatDraft: "webp" }).valid).toBe(false);
+    expect(evaluateAnalysisPreferencesDraft(DEFAULTS, { timeoutDraft: "601", concurrencyDraft: "4", formatDraft: "webp" }).valid).toBe(false);
+    expect(evaluateAnalysisPreferencesDraft(DEFAULTS, { timeoutDraft: "60", concurrencyDraft: "8", formatDraft: "png" })).toMatchObject({
+      valid: true,
+      dirty: true,
+      isDefault: false,
+    });
+
+    const customSaved: AnalysisPreferences = { pageTimeoutSeconds: 180, visionConcurrency: 8, analysisImageFormat: "png" };
+    const resetDraft = defaultAnalysisPreferencesDraft();
+    expect(resetDraft).toEqual({ timeoutDraft: "60", concurrencyDraft: "4", formatDraft: "webp" });
+    expect(evaluateAnalysisPreferencesDraft(customSaved, resetDraft)).toMatchObject({
+      valid: true,
+      dirty: true,
+      isDefault: true,
+    });
+  });
+
+  it("saves validated preferences via IPC and dispatches yapexam:analysis-preferences-change only on success", async () => {
+    const events = new EventTarget();
+    const notified = vi.fn();
+    events.addEventListener("yapexam:analysis-preferences-change", notified);
+
+    const update = vi.fn(async (patch: Partial<AnalysisPreferences>) => ({
+      ok: true as const,
+      value: { ...DEFAULTS, ...patch },
+    }));
+
+    // Clean or invalid drafts do not call IPC or dispatch events.
+    expect(await saveAnalysisPreferences(DEFAULTS, analysisPreferencesDraftFrom(DEFAULTS), { "settings:updateAnalysisPreferences": update }, events)).toBeNull();
+    expect(await saveAnalysisPreferences(DEFAULTS, { timeoutDraft: "60", concurrencyDraft: "9", formatDraft: "webp" }, { "settings:updateAnalysisPreferences": update }, events)).toBeNull();
+    expect(update).not.toHaveBeenCalled();
+    expect(notified).not.toHaveBeenCalled();
+
+    // Valid dirty draft persists via IPC and notifies open sessions to re-estimate.
+    const saved = await saveAnalysisPreferences(
+      DEFAULTS,
+      { timeoutDraft: "90", concurrencyDraft: "8", formatDraft: "png" },
+      { "settings:updateAnalysisPreferences": update },
+      events,
+    );
+    expect(update).toHaveBeenCalledWith({
+      pageTimeoutSeconds: 90,
+      visionConcurrency: 8,
+      analysisImageFormat: "png",
+    });
+    expect(saved).toEqual({
+      ok: true,
+      value: { pageTimeoutSeconds: 90, visionConcurrency: 8, analysisImageFormat: "png" },
+    });
+    expect(notified).toHaveBeenCalledTimes(1);
+
+    // Failed IPC surfaces the error and does not dispatch a change event.
+    const failing = vi.fn(async () => ({
+      ok: false as const,
+      error: { code: "E_INVALID" as const, message: "Invalid setting", detail: null, retryable: false },
+    }));
+    const failed = await saveAnalysisPreferences(
+      DEFAULTS,
+      { timeoutDraft: "90", concurrencyDraft: "6", formatDraft: "webp" },
+      { "settings:updateAnalysisPreferences": failing },
+      events,
+    );
+    expect(failed).toEqual({ ok: false, message: "Invalid setting" });
+    expect(notified).toHaveBeenCalledTimes(1);
+  });
+});
