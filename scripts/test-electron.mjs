@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { createServer } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 import WebSocket from "ws";
+import { ensureElectronPath } from "./ensure-electron.mjs";
 
 /** Own both the Electron profile and Chromium's process-singleton temp files. */
 export async function withTestElectron(prefix, test) {
@@ -28,11 +29,12 @@ export async function withTestElectron(prefix, test) {
     return result;
   };
   try {
+    const electronPath = ensureElectronPath();
     await mkdir(chromiumTemp);
     await mkdir(userData);
     await writeFile(join(userData, "workspace-version"), "3\n", { flag: "wx", mode: 0o600 });
     return await test(userData, (port, stdio = "ignore", entry = "out/main/index.mjs", flags = []) => {
-      const electron = spawn("node_modules/electron/dist/electron", [
+      const electron = spawn(electronPath, [
         entry, `--remote-debugging-port=${port}`, `--user-data-dir=${userData}`, ...flags,
         ...(process.env.YAPEXAM_TEST_HEADLESS === "1" ? ["--ozone-platform=headless", "--disable-gpu", "--ozone-override-screen-size=1920,1080"] : []),
       ], {

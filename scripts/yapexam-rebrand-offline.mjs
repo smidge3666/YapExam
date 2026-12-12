@@ -6,6 +6,7 @@ import { access, mkdir, readdir, readFile, lstat, writeFile } from "node:fs/prom
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
+import { ensureElectronPath } from "./ensure-electron.mjs";
 import { connectTestPage, eventually, freePort, withTestElectron } from "./test-electron.mjs";
 
 assert.equal(process.platform, "linux", "This profile test uses Linux XDG_CONFIG_HOME");
@@ -64,8 +65,9 @@ await withTestElectron("yapexam-rebrand-", async (overrideDir, launchOverride, s
   });
   const defaultChildren = new Map();
   const pages = new Set();
+  const electronPath = ensureElectronPath();
   function launchDefault(port, launchEntry = entry, extraFlags = []) {
-    const child = spawn("node_modules/electron/dist/electron",
+    const child = spawn(electronPath,
       [launchEntry, `--remote-debugging-port=${port}`, ...flags, ...extraFlags,
         ...(process.env.YAPEXAM_TEST_HEADLESS === "1" ? ["--ozone-platform=headless", "--disable-gpu", "--ozone-override-screen-size=1920,1080"] : [])], {
         env: { ...process.env, NODE_ENV: "production",
