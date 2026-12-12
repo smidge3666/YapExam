@@ -81,3 +81,9 @@ Report actual build/prompt identities, coverage denominators and what was indepe
 ## Isolated fixture diagnostic
 
 The CoS diagnostic seam is a synthetic-text-only, process-local fixture utility, not a supported inference provider. It admits one immutable request, requires explicit matching approval before accepting a bounded fixture reply, and invalidates the request on cancellation, timeout or completion. It has no production IPC, account access, network, PDF image or real-answer input. Consumers still apply ordinary role validation. Run `node --test scripts/cos-fixture-diagnostic.node-check.mjs` for its focused contract checks. Never integrate browser chat automation as a production provider.
+
+## Android Phase 3 verification
+
+In a fresh worktree, generate the offline PDF fixtures with `npm run fixtures` before running the full suite. The Phase 3 host checks passed: 68 mobile tests (21 new adapter tests), mobile build and bundle purity (106 text assets, 532 literal imports, zero forbidden references), 1,529 full-suite tests passed with four skipped, typecheck, desktop build, and `npx cap sync android`. These exercise mocked native RPC contracts, not the Kotlin implementation on Android. JDK 21 was available, but the Android SDK was absent; Gradle assembly and device checks remain unverified.
+
+The Android scaffold declares minSdk 26 and targetSdk 35. The unchanged Practice schema requires SQLite STRICT tables (SQLite 3.37 or later); stock Android API 26–33 system SQLite does not meet that requirement. Practice initialization is expected to fail on those versions rather than weaken the schema. A larger CursorWindow for BLOBs is available from API 28; native BLOB capacity and actual Android behavior still require device verification.
