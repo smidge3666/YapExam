@@ -251,7 +251,16 @@ class MobileNavigationLifecycleTest {
         }
         fun selected(tab: String) = yes("document.querySelector('.settings-nav [aria-selected=true]')?.dataset.settingsTab==='$tab'")
         try {
-            waitFor("Mobile home not loaded", 40_000) { yes("Boolean(document.querySelector('.home-hero'))") }
+            waitFor("Mobile home not loaded or focused", 40_000) {
+                hasFocus(activity) && yes("""
+                    document.hasFocus() && !document.hidden &&
+                    Boolean(document.querySelector('.home-hero')) &&
+                    Boolean(document.querySelector('.app-frame.rail-collapsed')) &&
+                    !document.querySelector('.app-shell[inert]') &&
+                    [...document.querySelectorAll('.app-shell,.home-hero')]
+                        .every(e=>e.getAnimations().every(a=>a.playState!=='running'))
+                """)
+            }
             val drawer = "document.querySelector('.app-frame')"
             drag(activity, ".home-hero", 40f) {
                 waitFor("Drawer did not track a partial drag") {
