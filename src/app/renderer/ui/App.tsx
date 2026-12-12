@@ -63,9 +63,9 @@ import { Practice, PracticeContextPreview, PracticeUpdatePreview } from "./Pract
 import { PRACTICE_STRINGS } from "../i18n.js";
 import { isMobile, isMobileAppActive, isMobileDrawer, registerMobileShell, registerMobilePaper } from "../mobile-lifecycle.js";
 import { bindMobileDrawerSwipe } from "./mobile-drawer-swipe.js";
+import { adjacentSettingsTab, bindMobileSettingsSwipe, revealSettingsTab, SETTINGS_TABS, type SettingsTab } from "./mobile-settings-navigation.js";
 
 type View = "welcome" | "explorer" | "practice";
-type SettingsTab = "general" | "appearance" | "providers" | "models" | "schemas" | "agents" | "debug";
 type PaperFlush = { current: (() => Promise<DraftFlushStatus>) | null };
 type SchemaDeparture = { current: ((after: () => void) => void) | null };
 const draftUnitRevision = (unit: GradableUnit) => JSON.stringify([unit.structureRevision, unit.questionRepairRevision, unit.manualQuestion?.revision]);
@@ -1011,6 +1011,10 @@ function PdfSlotButton({ label, value, onClick }: { label: string; value?: strin
 function Settings({ closing, tab, setTab, schemaDeparture, theme, setTheme, viewerMargin, setViewerMargin, overlayAppearance, providers, models, onModels, onSaved, onDeleted, subjects, onSubjects, roleRouting, onRoleRouting, onClose }: { closing: boolean; tab: SettingsTab; setTab: (tab: SettingsTab) => void; schemaDeparture: SchemaDeparture; theme: Theme; setTheme: (theme: Theme) => void; viewerMargin: number; setViewerMargin: (value: number) => void; overlayAppearance: ReturnType<typeof useOverlayAppearance>; providers: readonly ProviderSummary[]; models: Record<string, readonly DiscoveredModel[]>; onModels: (id: string, values: readonly DiscoveredModel[]) => void; onSaved: () => Promise<void>; onDeleted: () => Promise<void>; subjects: readonly Subject[]; onSubjects: () => Promise<void>; roleRouting: import("@shared/types.js").RoleRoutingTable; onRoleRouting: (routing: import("@shared/types.js").RoleRoutingTable) => void; onClose: () => void }) {
   const update = (key: keyof Theme, value: string) => setTheme({ ...theme, name: "Custom", [key]: value });
   const closeRef = useRef<HTMLButtonElement>(null);
+  const navRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const latestSettings = useRef({ tab, setTab, closing });
+  useLayoutEffect(() => { latestSettings.current = { tab, setTab, closing }; });
   const [horizontalTabs, setHorizontalTabs] = useState(isMobileDrawer);
   useEffect(() => {
     if (!isMobile()) return;
@@ -1024,20 +1028,34 @@ function Settings({ closing, tab, setTab, schemaDeparture, theme, setTheme, view
     closeRef.current?.focus();
     return () => { document.querySelector<HTMLButtonElement>('.sidebar-footer button[title="Settings"]')?.focus(); };
   }, []);
+  useLayoutEffect(() => {
+    if (!horizontalTabs || !navRef.current) return;
+    revealSettingsTab(navRef.current, window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    if (contentRef.current) contentRef.current.scrollTop = 0;
+  }, [horizontalTabs, tab]);
+  useLayoutEffect(() => {
+    const content = contentRef.current;
+    if (!horizontalTabs || !content) return;
+    return bindMobileSettingsSwipe(content, () => isMobileDrawer() && isMobileAppActive() && !latestSettings.current.closing, direction => {
+      const { tab, setTab } = latestSettings.current;
+      const next = adjacentSettingsTab(tab, direction);
+      if (next) setTab(next);
+    });
+  }, [horizontalTabs]);
   return <div className="modal-backdrop settings-backdrop" data-closing={closing} onMouseDown={event => { if (!closing && event.target === event.currentTarget) onClose(); }}>
     <section className="settings-window settings-page" inert={closing} role="dialog" aria-modal="true" aria-labelledby="settings-title" onKeyDown={event => {
       if (event.key === "Escape" && !event.defaultPrevented && !(event.target as HTMLElement).closest(".schema-discard-dialog, .provider-modal, .modal-backdrop:not(.settings-backdrop)")) { event.stopPropagation(); onClose(); }
     }}>
     <header className="page-bar">
       <div className="page-bar-heading"><h1 id="settings-title">Settings</h1></div>
-      <button ref={closeRef} type="button" className="secondary-button" onClick={onClose} title="Close settings">✕ Close</button>
+      <button ref={closeRef} type="button" className="secondary-button" onClick={onClose} title={isMobile() ? "Back from settings" : "Close settings"}>{isMobile() ? "← Back" : "✕ Close"}</button>
     </header>
     <div className="settings-layout">
-    <div className="tabs settings-nav" role="tablist" aria-orientation={horizontalTabs ? "horizontal" : "vertical"} aria-label="Settings">
-      {(["general", "appearance", "models", "providers", "agents", "schemas", "debug"] as const).map((option) => <button type="button" role="tab" aria-selected={tab === option} key={option} className={tab === option ? "selected" : ""} onClick={() => setTab(option)}>{option === "debug" ? DEBUG_STRINGS[currentAppLanguage()].title : option[0]!.toUpperCase() + option.slice(1)}{option === "providers" ? <span className="tab-count">{providers.length}</span> : null}</button>)}
+    <div ref={navRef} className="tabs settings-nav" role="tablist" aria-orientation={horizontalTabs ? "horizontal" : "vertical"} aria-label="Settings">
+      {SETTINGS_TABS.map((option) => <button type="button" role="tab" aria-selected={tab === option} key={option} className={tab === option ? "selected" : ""} onClick={() => setTab(option)}>{option === "debug" ? DEBUG_STRINGS[currentAppLanguage()].title : option[0]!.toUpperCase() + option.slice(1)}{option === "providers" ? <span className="tab-count">{providers.length}</span> : null}</button>)}
     </div>
 
-    <div className="settings-content" role="tabpanel" aria-label={tab === "debug" ? DEBUG_STRINGS[currentAppLanguage()].title.toLowerCase() : tab}>
+    <div ref={contentRef} className="settings-content" role="tabpanel" aria-label={tab === "debug" ? DEBUG_STRINGS[currentAppLanguage()].title.toLowerCase() : tab}>
     {tab === "general" && <GeneralSettings />}
     {tab === "debug" && <DebugSettings />}
     {tab === "appearance" && <section className="panel">

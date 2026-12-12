@@ -2,6 +2,8 @@
 :root[data-mobile="true"] {
   --mobile-keyboard-inset: 0px;
   --chrome-height: 48px;
+  --mobile-pill-radius: 999px;
+  --mobile-card-radius: 20px;
 }
 :root[data-mobile="true"] body { min-width: 0; }
 :root[data-mobile="true"] #root {
@@ -65,7 +67,7 @@
   box-sizing: border-box;
   padding: 8px 12px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--mobile-card-radius);
   background: var(--panel);
   color: var(--text);
   overflow-wrap: anywhere;
@@ -171,11 +173,18 @@
     background: #0008;
   }
   :root[data-mobile="true"] .rail-collapsed .mobile-drawer-backdrop { display: none; }
-  :root[data-mobile="true"] .main-content { padding: 16px 12px 12px; }
+  :root[data-mobile="true"] .main-content { padding: 16px 12px 12px; overflow-x: hidden; }
   :root[data-mobile="true"] .main-content:has(.question-paper-page) { padding: 0; }
   :root[data-mobile="true"] .page { width: 100%; max-width: 100%; gap: 16px; }
   :root[data-mobile="true"] .page-hero { padding-bottom: 16px; }
   :root[data-mobile="true"] .home-hero { padding-block: 20px 16px; }
+  :root[data-mobile="true"] .home-hero h1 {
+    max-width: 100%;
+    font-size: clamp(28px, 8vw, 48px);
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: center;
+  }
   :root[data-mobile="true"] .home-action-tiles { flex-direction: column; gap: 10px; }
   :root[data-mobile="true"] .home-tile {
     display: grid;
@@ -189,6 +198,8 @@
   :root[data-mobile="true"] .home-tile-preview { grid-row: 1 / 3; }
   :root[data-mobile="true"] .home-tile-meta { margin-top: 0; }
   :root[data-mobile="true"] .session-heatmap-scroll { max-width: 100%; overflow-x: auto; }
+  :root[data-mobile="true"] .session-heatmap,
+  :root[data-mobile="true"] .page-section { min-width: 0; max-width: 100%; }
   :root[data-mobile="true"] .session-card-row { align-items: stretch; }
   :root[data-mobile="true"] .nav-item,
   :root[data-mobile="true"] .session-entry,
@@ -205,6 +216,33 @@
   :root[data-mobile="true"] .folder-toggle,
   :root[data-mobile="true"] .session-status-action,
   :root[data-mobile="true"] .icon-button { min-width: 44px; min-height: 44px; }
+  /* Round the interactive chrome, while preserving rectangular document and
+   * drawing surfaces. All selectors remain scoped to the mobile entry. */
+  :root[data-mobile="true"] :is(.primary-button, .secondary-button, .icon-button, .window-control, .close-button, .folder-toggle, .session-status-action, .nav-item, .search-field, .model-picker-trigger, .provider-add-options button, .paper-session-options button) {
+    border-radius: var(--mobile-pill-radius);
+  }
+  :root[data-mobile="true"] :is(.primary-button, .secondary-button, .danger-link) {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: 14px;
+  }
+  :root[data-mobile="true"] :is(.panel, .card, .home-tile, .subject-folder-row, .session-row, .session-entry, .provider-add-options, .paper-session-options) {
+    border-radius: var(--mobile-card-radius);
+    min-width: 0;
+  }
+  :root[data-mobile="true"] .page-actions,
+  :root[data-mobile="true"] .section-head { flex-wrap: wrap; }
+  :root[data-mobile="true"] .sidebar-footer button,
+  :root[data-mobile="true"] .provider-add-options button,
+  :root[data-mobile="true"] .paper-session-options button,
+  :root[data-mobile="true"] .toast button { min-height: 44px; }
+  :root[data-mobile="true"] .brand-button { min-height: 44px; }
+  :root[data-mobile="true"] .link-button,
+  :root[data-mobile="true"] .subject-settings-toggle,
+  :root[data-mobile="true"] button.row { min-width: 44px; min-height: 44px; }
+  :root[data-mobile="true"] .folder-toggle { flex-basis: 44px; }
+  :root[data-mobile="true"] .session-card-row > .card { overflow-wrap: anywhere; }
   :root[data-mobile="true"] .question-paper-page .page-bar {
     gap: 8px;
     padding: 0 8px 4px;
@@ -313,48 +351,146 @@
   :root[data-mobile="true"] .pdf-writing-toolbar .pdf-pen-color input { width: 44px; height: 44px; }
 
   /* The settings header and tab strip stay visible while the content scrolls. */
-  :root[data-mobile="true"] .settings-backdrop { align-items: stretch; justify-items: stretch; }
+  :root[data-mobile="true"] .settings-backdrop {
+    align-items: stretch;
+    justify-items: stretch;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
   :root[data-mobile="true"] .settings-window {
     width: 100%;
     height: 100%;
+    min-width: 0;
+    min-height: 0;
+    max-width: 100%;
     max-height: none;
+    overflow: hidden;
     border: 0;
     border-radius: 0;
     padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
     box-sizing: border-box;
     gap: 0;
   }
-  :root[data-mobile="true"] .settings-window > .page-bar { flex: none; padding: 8px 12px; }
-  :root[data-mobile="true"] .settings-layout { display: flex; flex-direction: column; }
+  :root[data-mobile="true"] .settings-window > .page-bar { flex: none; padding: 8px 12px; gap: 8px; }
+  :root[data-mobile="true"] .settings-layout {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+  }
   :root[data-mobile="true"] .settings-nav.tabs {
     flex: none;
     flex-direction: row;
-    padding: 4px 8px;
+    min-width: 0;
+    max-width: 100%;
+    gap: 6px;
+    padding: 6px 12px;
     overflow-x: auto;
     overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    touch-action: pan-x;
     border-right: 0;
     border-bottom: 1px solid var(--line);
   }
-  :root[data-mobile="true"] .settings-nav.tabs button { flex: none; white-space: nowrap; }
-  :root[data-mobile="true"] .settings-content { flex: 1; padding: 12px; }
+  :root[data-mobile="true"] .settings-nav.tabs button {
+    flex: none;
+    min-height: 44px;
+    border-radius: var(--mobile-pill-radius);
+    font-size: 14px;
+    white-space: nowrap;
+  }
+  :root[data-mobile="true"] .settings-content {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 0;
+    max-width: 100%;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    padding: 12px;
+    overflow-wrap: anywhere;
+    touch-action: pan-y pinch-zoom;
+  }
+  :root[data-mobile="true"] .settings-content :is(.panel, .panel-body, .field, .line-row, .routing-grid, .custom-form, .presets, .answer-preferences, .schema-list-item) {
+    min-width: 0;
+    max-width: 100%;
+  }
+  :root[data-mobile="true"] .settings-content .panel-body { padding: 14px; gap: 16px; }
+  :root[data-mobile="true"] .settings-content > .panel > .panel-body { padding: 12px 4px; }
+  :root[data-mobile="true"] .settings-content :is(.field, .color-control, .line-row strong) { font-size: 14px; }
+  :root[data-mobile="true"] .settings-content :is(.field-note, .panel-note, .line-row small) { font-size: 13px; }
+  :root[data-mobile="true"] .settings-content .color-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  :root[data-mobile="true"] .settings-content .color-control {
+    min-width: 0;
+    min-height: 56px;
+    flex-wrap: wrap;
+    gap: 8px;
+    border-radius: var(--mobile-card-radius);
+  }
+  :root[data-mobile="true"] .settings-content .color-control input[type="color"] {
+    flex: none;
+    width: 44px;
+    height: 44px;
+  }
+  :root[data-mobile="true"] .settings-content .color-control code { overflow-wrap: anywhere; }
+  :root[data-mobile="true"] .settings-content .preset-save { flex-direction: column; align-items: stretch; }
+  :root[data-mobile="true"] .settings-content .preset-save .field { flex: none; min-width: 0; }
+  :root[data-mobile="true"] .settings-content .margin-row input[type="range"] { min-width: 0; }
+  :root[data-mobile="true"] .settings-content input[type="range"] { min-height: 44px; max-width: 100%; }
+  :root[data-mobile="true"] .settings-content .overlay-colour-picker input { height: 44px; }
+  :root[data-mobile="true"] .settings-content .overlay-colour-field,
+  :root[data-mobile="true"] .settings-content .page-map-setting-row { min-width: 0; max-width: 100%; flex-wrap: wrap; }
+  :root[data-mobile="true"] .settings-content .overlay-style-preview { min-width: 0; max-width: 100%; }
+  :root[data-mobile="true"] .settings-content .page-map-setting-row input[type="color"] { flex: none; width: 44px; height: 44px; }
+  :root[data-mobile="true"] .settings-content :is(.overlay-style, .answer-preferences) { border-radius: var(--mobile-card-radius); }
+  :root[data-mobile="true"] .settings-content .answer-actions { flex-wrap: wrap; }
+  :root[data-mobile="true"] .settings-content :is(.field > span:has(> input[type="checkbox"]), .field:has(> input[type="checkbox"]), .schema-settings:has(> input[type="checkbox"])) {
+    min-height: 44px;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+  }
+  :root[data-mobile="true"] .settings-content input[type="checkbox"],
+  :root[data-mobile="true"] .modal input[type="checkbox"] { width: 22px; height: 22px; flex: none; }
   :root[data-mobile="true"] .settings-content .schema-layout { grid-template-columns: minmax(0, 1fr); }
+  :root[data-mobile="true"] .settings-content .schema-list { flex-direction: column; }
+  :root[data-mobile="true"] .settings-content .schema-list-item { min-height: 44px; border-radius: var(--mobile-card-radius); }
+  :root[data-mobile="true"] .settings-content :is(.schema-detail-title, .schema-notebook-head, .schema-file-head) { flex-wrap: wrap; }
+  :root[data-mobile="true"] .settings-content .schema-id-input { width: 100%; }
+  :root[data-mobile="true"] .settings-content .schema-source-toggle { min-height: 44px; white-space: normal; }
   :root[data-mobile="true"] .settings-content .routing-grid:not(.header) { grid-template-columns: minmax(0, 1fr); }
   :root[data-mobile="true"] .settings-content .routing-grid.header { display: none; }
   :root[data-mobile="true"] .settings-content .routing-grid > * { grid-column: 1 !important; }
   :root[data-mobile="true"] .settings-content .custom-form { grid-template-columns: minmax(0, 1fr); }
   :root[data-mobile="true"] .settings-content .inline-row { flex-wrap: wrap; }
+  :root[data-mobile="true"] .settings-content .line-row > :first-child { min-width: 0; overflow-wrap: anywhere; }
+  :root[data-mobile="true"] .settings-content .line-row > button { flex-shrink: 0; }
+  :root[data-mobile="true"] .settings-content .provider-list .row { min-height: 56px; border-radius: var(--mobile-card-radius); }
+  :root[data-mobile="true"] .settings-content .row-avatar { flex: none; }
+  :root[data-mobile="true"] .settings-content .row-text small { max-width: 100%; white-space: normal; }
+  :root[data-mobile="true"] .settings-content .row-meta { flex-shrink: 0; }
+  :root[data-mobile="true"] .settings-content .model-picker-trigger,
+  :root[data-mobile="true"] .settings-content .model-picker-menu button { min-height: 44px; }
+  :root[data-mobile="true"] .settings-content .individual-models > summary { min-height: 44px; }
   :root[data-mobile="true"] .settings-window .modal-backdrop { bottom: 0; }
   :root[data-mobile="true"] .modal-backdrop:not(.settings-backdrop) {
     align-items: end;
     justify-items: stretch;
-    padding: env(safe-area-inset-top) 0 0;
+    grid-template-columns: minmax(0, 1fr);
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
   }
   :root[data-mobile="true"] .modal {
     width: 100%;
     max-width: 100%;
     max-height: calc(100dvh - env(safe-area-inset-top) - var(--mobile-keyboard-inset));
     padding-bottom: max(12px, env(safe-area-inset-bottom));
-    border-radius: 14px 14px 0 0;
+    border-radius: var(--mobile-card-radius) var(--mobile-card-radius) 0 0;
   }
   :root[data-mobile="true"] dialog.modal { margin: auto 0 0; bottom: var(--mobile-keyboard-inset); }
   :root[data-mobile="true"] dialog.modal.provider-modal {
@@ -364,15 +500,45 @@
     position: sticky;
     bottom: 0;
     z-index: 1;
+    flex: none;
+    flex-wrap: wrap;
     padding: 10px 12px;
     background: var(--panel);
     border-top: 1px solid var(--line);
   }
   :root[data-mobile="true"] .settings-window .modal { max-height: 100%; }
-  :root[data-mobile="true"] .modal input:not([type="checkbox"]):not([type="range"]):not([type="color"]),
-  :root[data-mobile="true"] .modal textarea,
-  :root[data-mobile="true"] .settings-content input:not([type="checkbox"]):not([type="range"]):not([type="color"]),
-  :root[data-mobile="true"] .settings-content textarea { font-size: 16px; }
+  :root[data-mobile="true"] :is(.modal, .settings-content) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), select, textarea) {
+    min-width: 0;
+    max-width: 100%;
+    min-height: 44px;
+    font-size: 16px;
+  }
+  :root[data-mobile="true"] :is(.modal, .settings-content) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), select) {
+    border-radius: var(--mobile-pill-radius);
+    padding-inline: 14px;
+  }
+  :root[data-mobile="true"] :is(.modal, .settings-content) textarea { border-radius: 12px; }
+  :root[data-mobile="true"] .modal .pdf-slot { min-height: 48px; border-radius: var(--mobile-card-radius); }
+  :root[data-mobile="true"] .modal .slot-action { flex-shrink: 0; }
+  :root[data-mobile="true"] .modal .modal-header h2 { min-width: 0; overflow-wrap: anywhere; }
+  :root[data-mobile="true"] .modal .modal-actions > button { min-height: 44px; }
+  :root[data-mobile="true"] .modal .inline-row { flex-wrap: wrap; }
+  :root[data-mobile="true"] .modal .inline-row > input { flex: 1 1 120px; }
+  :root[data-mobile="true"] .pi-native-modal > .modal-header { flex-wrap: wrap; }
+  :root[data-mobile="true"] .pi-native-modal .provider-header-actions { flex: none; max-width: 100%; gap: 8px; }
+  :root[data-mobile="true"] .pi-native-modal .provider-header-actions:has(.provider-search) { flex: 1 1 100%; }
+  :root[data-mobile="true"] .pi-native-modal .provider-search { flex: 1 1 0; width: 100%; }
+  :root[data-mobile="true"] .pi-native-modal .close-button { flex: none; }
+  :root[data-mobile="true"] .pi-native-modal .native-factory-row {
+    min-height: 56px;
+    flex-wrap: wrap;
+    align-items: center;
+    border-radius: var(--mobile-card-radius);
+  }
+  :root[data-mobile="true"] .pi-native-modal .native-factory-row .row-meta { white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
+  :root[data-mobile="true"] .provider-modal .model-row summary { min-height: 44px; }
+  :root[data-mobile="true"] .provider-modal .model-levels label { grid-template-columns: minmax(0, 70px) 22px minmax(0, 1fr); }
+  :root[data-mobile="true"] .provider-modal .model-levels input:not([type="checkbox"]) { width: 100%; }
 }
 
 @media (max-width: 767px) {

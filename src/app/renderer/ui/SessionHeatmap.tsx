@@ -1,5 +1,6 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import type { SessionSummary } from "@shared/types.js";
+import { isMobile } from "../mobile-lifecycle.js";
 import { buildSessionCalendar, DEFAULT_HEATMAP, heatLevel, localDay, updateHeatmap, useHeatmap, type HeatmapRange } from "./session-heatmap.js";
 
 const levelLabels = ["0", "1", "2", "3–4", "5+"];
@@ -8,13 +9,21 @@ export function SessionHeatmap({ sessions }: { sessions: readonly SessionSummary
   const preferences = useHeatmap();
   const [, setTick] = useState(0);
   const [hovered, setHovered] = useState<string | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
   const now = new Date();
+  const today = localDay(now);
+  const calendar = preferences.enabled ? buildSessionCalendar(sessions, now, preferences.days, preferences.mondayFirst) : null;
   useEffect(() => {
     const timer = window.setInterval(() => setTick(tick => tick + 1), 60_000);
     return () => window.clearInterval(timer);
   }, []);
-  if (!preferences.enabled) return null;
-  const calendar = buildSessionCalendar(sessions, now, preferences.days, preferences.mondayFirst);
+  // The calendar runs oldest to newest. Start at the recent end on mobile
+  // without moving the page or resetting a manual swipe on hover/timer renders.
+  useLayoutEffect(() => {
+    const scroll = scrollRef.current;
+    if (isMobile() && scroll) scroll.scrollLeft = Math.max(0, scroll.scrollWidth - scroll.clientWidth);
+  }, [preferences.enabled, preferences.days, preferences.mondayFirst, today, calendar?.total]);
+  if (!calendar) return null;
   const monthLabels = new Map<number, string>();
   for (const cell of calendar.cells) {
     if (cell === calendar.cells[0] || cell.date.getDate() === 1) {
@@ -22,10 +31,9 @@ export function SessionHeatmap({ sessions }: { sessions: readonly SessionSummary
     }
   }
   const weekdays = preferences.mondayFirst ? ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] : ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-  const today = localDay(now);
   return <section className="page-section session-heatmap" aria-label="Session activity" style={{ "--heatmap-color": preferences.color ?? "var(--accent)" } as CSSProperties}>
     <div className="section-head"><h2>Session activity</h2><span className="section-note">{calendar.total} session{calendar.total === 1 ? "" : "s"} created · Last {preferences.days} days</span></div>
-    <div className="session-heatmap-scroll">
+    <div className="session-heatmap-scroll" ref={scrollRef}>
       <div className="session-heatmap-grid" style={{ "--heatmap-weeks": calendar.weeks } as CSSProperties}>
         {weekdays.map((day, index) => <span className="heatmap-weekday" key={day} style={{ gridRow: index + 2, gridColumn: 1 }}>{index % 2 === 0 ? day : ""}</span>)}
         {[...monthLabels].map(([week, label]) => <span key={week} className="heatmap-month" style={{ gridRow: 1, gridColumn: week + 2 }}>{label}</span>)}

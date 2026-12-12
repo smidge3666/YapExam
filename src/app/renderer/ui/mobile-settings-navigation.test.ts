@@ -1,0 +1,129 @@
+import { readFileSync } from "node:fs";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { adjacentSettingsTab, bindMobileSettingsSwipe, revealSettingsTab, SETTINGS_TABS } from "./mobile-settings-navigation.js";
+
+class FakeElement {
+  clientWidth = 100;
+  scrollWidth = 100;
+  overflowX = "visible";
+  constructor(readonly selectors: string[] = [], readonly parentElement: FakeElement | null = null) {}
+  closest(selector: string): FakeElement | null {
+    return selector.split(",").some(value => this.selectors.includes(value.trim())) ? this : this.parentElement?.closest(selector) ?? null;
+  }
+  contains(element: FakeElement): boolean {
+    return element === this || !!element.parentElement && this.contains(element.parentElement);
+  }
+}
+
+function fixture() {
+  const content = new FakeElement(), target = new FakeElement([], content), events = new EventTarget();
+  const doc = { hidden: false, querySelector: vi.fn((_selector: string): object | null => null) };
+  vi.stubGlobal("document", doc);
+  vi.stubGlobal("Element", FakeElement);
+  vi.stubGlobal("window", Object.assign(events, { getComputedStyle: (element: FakeElement) => ({ overflowX: element.overflowX }) }));
+  const active = vi.fn(() => true), navigate = vi.fn();
+  const dispose = bindMobileSettingsSwipe(content as unknown as HTMLElement, active, navigate);
+  const touch = (x: number, y: number, node = target, identifier = 1) => ({ clientX: x, clientY: y, target: node, identifier });
+  const dispatch = (type: string, touches: ReturnType<typeof touch>[], changedTouches = touches, cancelable = true) => {
+    const event = Object.assign(new Event(type, { cancelable }), { touches, changedTouches });
+    events.dispatchEvent(event);
+    return event;
+  };
+  const swipe = (a: ReturnType<typeof touch>, b: ReturnType<typeof touch>) => {
+    dispatch("touchstart", [a]);
+    return [dispatch("touchmove", [b]), dispatch("touchend", [], [b])];
+  };
+  const click = (detail = 1) => {
+    const event = Object.assign(new Event("click", { cancelable: true }), { detail });
+    events.dispatchEvent(event);
+    return event;
+  };
+  return { content, target, events, doc, active, navigate, dispose, touch, dispatch, swipe, click };
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("mobile Settings navigation", () => {
+  it("visits all seven adjacent tabs without wrapping past either end", () => {
+    expect(SETTINGS_TABS).toEqual(["general", "appearance", "models", "providers", "agents", "schemas", "debug"]);
+    SETTINGS_TABS.forEach((tab, index) => {
+      expect(adjacentSettingsTab(tab, 1)).toBe(SETTINGS_TABS[index + 1]);
+      expect(adjacentSettingsTab(tab, -1)).toBe(SETTINGS_TABS[index - 1]);
+    });
+  });
+
+  it.each([true, false])("reveals the selected tab in its strip with reduced motion=%s", reduced => {
+    const scrollIntoView = vi.fn(), querySelector = vi.fn(() => ({ scrollIntoView }));
+    revealSettingsTab({ querySelector } as unknown as HTMLElement, reduced);
+    expect(querySelector).toHaveBeenCalledWith('[role="tab"][aria-selected="true"]');
+    expect(scrollIntoView).toHaveBeenCalledExactlyOnceWith({ inline: "center", block: "nearest", behavior: reduced ? "auto" : "smooth" });
+  });
+
+  it("accepts horizontal swipes in both directions, never taps or vertical scrolling", () => {
+    const f = fixture();
+    expect(f.swipe(f.touch(220, 100), f.touch(100, 110)).every(e => e.defaultPrevented)).toBe(true);
+    expect(f.swipe(f.touch(100, 100), f.touch(220, 110)).every(e => e.defaultPrevented)).toBe(true);
+    expect(f.navigate.mock.calls).toEqual([[1], [-1]]);
+    for (const [x, y] of [[101, 101], [108, 220], [160, 160], [120, 100]]) {
+      f.swipe(f.touch(100, 100), f.touch(x!, y!));
+    }
+    expect(f.navigate.mock.calls).toEqual([[1], [-1]]);
+    f.dispose();
+  });
+
+  it("never intercepts controls, CodeMirror, or a nested horizontal scroller", () => {
+    const f = fixture();
+    const scroller = new FakeElement([], f.content);
+    scroller.scrollWidth = 300;
+    scroller.overflowX = "auto";
+    for (const node of [
+      ...["input", "textarea", "select", '[role="slider"]', ".cm-editor", ".model-picker-menu"].map(s => new FakeElement([s], f.content)),
+      new FakeElement([], scroller), new FakeElement(),
+    ]) {
+      expect(f.swipe(f.touch(100, 100, node), f.touch(200, 100, node)).every(e => !e.defaultPrevented)).toBe(true);
+    }
+    expect(f.navigate).not.toHaveBeenCalled();
+    f.dispose();
+  });
+
+  it("does not switch during vertical intent, multi-touch, dialogs, pause, or a disabled layout", () => {
+    const f = fixture();
+    f.dispatch("touchstart", [f.touch(100, 100)]);
+    f.dispatch("touchmove", [f.touch(104, 120)]);
+    expect(f.dispatch("touchmove", [f.touch(200, 100)]).defaultPrevented).toBe(false);
+    f.dispatch("touchend", [], [f.touch(200, 100)]);
+    f.dispatch("touchstart", [f.touch(100, 100)]);
+    f.dispatch("touchmove", [f.touch(120, 100)]);
+    f.dispatch("touchstart", [f.touch(120, 100), f.touch(150, 100, f.target, 2)]);
+    f.dispatch("touchend", [], [f.touch(200, 100)]);
+    f.doc.querySelector.mockReturnValueOnce({});
+    f.swipe(f.touch(100, 100), f.touch(200, 100));
+    f.active.mockReturnValueOnce(false);
+    f.swipe(f.touch(100, 100), f.touch(200, 100));
+    f.dispatch("touchstart", [f.touch(100, 100)]);
+    f.events.dispatchEvent(new Event("yapexam:mobile-pause"));
+    f.dispatch("touchend", [], [f.touch(200, 100)]);
+    expect(f.navigate).not.toHaveBeenCalled();
+    f.dispose();
+  });
+
+  it("suppresses a swipe compatibility click, not keyboard activation or a fresh tap", () => {
+    const f = fixture();
+    f.swipe(f.touch(100, 100), f.touch(200, 100));
+    expect(f.click(0).defaultPrevented).toBe(false);
+    expect(f.click().defaultPrevented).toBe(true);
+    f.swipe(f.touch(100, 100), f.touch(200, 100));
+    f.events.dispatchEvent(new Event("pointerdown"));
+    expect(f.click().defaultPrevented).toBe(false);
+    f.dispose();
+  });
+
+  it("wires both visible dismissal and swipe selection through the existing guarded Settings callbacks", () => {
+    const app = readFileSync(new URL("./App.tsx", import.meta.url), "utf8");
+    expect(app).toContain('onClick={onClose} title={isMobile() ? "Back from settings" : "Close settings"}>{isMobile() ? "← Back" : "✕ Close"}</button>');
+    expect(app).toContain("if (next) setTab(next)");
+    expect(app).toContain("if (tab !== settingsTab) guardSchema(() => openSettingsTab(tab))");
+    expect(app).toContain("if (!settingsClosing) guardSchema(() => setSettingsClosing(true))");
+    expect(app).toContain("if (!settingsClosing) flushSync(() => guardSchema(() => setSettingsClosing(true)))");
+  });
+});
