@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
 const root = fileURLToPath(new URL("../dist-mobile/", import.meta.url));
-const forbidden = /^(?:node:|electron(?:\/|$)|@aws-sdk\/|http-proxy-agent(?:\/|$))/;
+const forbidden = /^(?:node:|electron(?:\/|$)|@aws-sdk\/|http-proxy-agent(?:\/|$)|pdfjs-dist(?:\/|$))/;
 const forbiddenText = /\belectron\b|@aws-sdk|http-proxy-agent|__vite-browser-external/i;
 const violations = [];
 let scanned = 0;
@@ -39,4 +39,4 @@ async function scan(dir) {
 await scan(root);
 if (!scanned) throw new Error("No mobile build output to inspect.");
 if (violations.length) throw new Error(violations.join("\n"));
-console.log(`Mobile bundle purity: ${scanned} text assets, ${imports} literal imports; 0 bare node: imports, 0 electron/@aws-sdk/http-proxy-agent references.`);
+console.log(`Mobile bundle purity: ${scanned} text assets, ${imports} literal imports; 0 bare node: or PDF.js imports, 0 electron/@aws-sdk/http-proxy-agent references.`);

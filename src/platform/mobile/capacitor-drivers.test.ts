@@ -46,7 +46,7 @@ function fixture(overrides: Partial<CapacitorBridge> = {}) {
     keystoreDescribe: vi.fn(async () => ({ available: true, weak: false, backend: "not_linux" as const })),
     keystoreEncrypt: vi.fn(async () => ({ blob: base64 })),
     keystoreDecrypt: vi.fn(async () => ({ plaintext: "synthetic", shouldReEncrypt: false })),
-    pickPdfFile: vi.fn(async () => ({ path: MOBILE_DATA_ROOT + "/.staged-picks/00000000-0000-4000-8000-000000000000.pdf" })),
+    pickPdfFile: vi.fn(async () => ({ path: MOBILE_DATA_ROOT + "/.staged-picks/00000000-0000-4000-8000-000000000000.pdf", displayName: "Kertas Percubaan 化学.PDF" })),
     pickJsonFile: vi.fn(async ({ defaultName }: { defaultName: string }) => ({ path: MOBILE_DATA_ROOT + "/.exports/" + defaultName })),
     copyText: vi.fn(async () => {}),
     openExternalUrl: vi.fn(async () => {}),
@@ -494,8 +494,8 @@ describe("Capacitor native credentials and pickers", () => {
     expect(sanitizeJsonFilename("a".repeat(200))).toBe("a".repeat(120) + ".json");
     expect(await native.pickJsonFile("../unsafe/space name.JSON")).toBe(MOBILE_DATA_ROOT + "/.exports/_unsafe_space_name.json");
     expect(f.rpc.pickJsonFile).toHaveBeenCalledWith({ defaultName: "_unsafe_space_name.json" });
-    expect(await native.pickPdfFile("question")).toBe(MOBILE_DATA_ROOT + "/.staged-picks/00000000-0000-4000-8000-000000000000.pdf");
-    const unsafe = createCapacitorNativePlugin(fixture({ pickJsonFile: async () => ({ path: "/escape" }), pickPdfFile: async () => ({ path: "/escape" }) }).bridge);
+    expect(await native.pickPdfFile("question")).toEqual({ path: MOBILE_DATA_ROOT + "/.staged-picks/00000000-0000-4000-8000-000000000000.pdf", fileName: "Kertas Percubaan 化学.PDF" });
+    const unsafe = createCapacitorNativePlugin(fixture({ pickJsonFile: async () => ({ path: "/escape" }), pickPdfFile: async () => ({ path: "/escape", displayName: "valid.pdf" }) }).bridge);
     await expect(unsafe.pickJsonFile("x")).rejects.toThrow();
     await expect(unsafe.pickPdfFile("scheme")).rejects.toThrow();
     await native.copyText("synthetic");
@@ -503,5 +503,22 @@ describe("Capacitor native credentials and pickers", () => {
     await native.openExternalUrl("https://example.invalid");
     expect(f.rpc.openExternalUrl).toHaveBeenCalledWith({ url: "https://example.invalid" });
     await expect(native.openExternalUrl("https://user:secret@example.invalid")).rejects.toThrow();
+  });
+
+  it("sanitizes untrusted PDF display names independently of the staged path", async () => {
+    const path = MOBILE_DATA_ROOT + "/.staged-picks/00000000-0000-4000-8000-000000000000.pdf";
+    for (const [displayName, fileName] of [
+      ["../unsafe\\name\u0000\n\u202e.pdf", "_unsafe_name___.pdf"],
+      ["Trial Paper", "Trial Paper.pdf"],
+      [".pdf", "scheme.pdf"],
+      ["...", "scheme.pdf"],
+      [null, "scheme.pdf"],
+      ["📝".repeat(150) + ".pdf", "📝".repeat(120) + ".pdf"],
+    ] as const) {
+      const native = createCapacitorNativePlugin(fixture({ pickPdfFile: async () => ({ path, displayName }) }).bridge);
+      await expect(native.pickPdfFile("scheme")).resolves.toEqual({ path, fileName });
+    }
+    const cancelled = createCapacitorNativePlugin(fixture({ pickPdfFile: async () => ({ path: null, displayName: null }) }).bridge);
+    await expect(cancelled.pickPdfFile("scheme")).resolves.toBeNull();
   });
 });

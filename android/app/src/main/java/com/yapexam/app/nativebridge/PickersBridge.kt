@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.system.Os
 import androidx.activity.result.ActivityResult
 import com.getcapacitor.JSObject
@@ -22,6 +23,19 @@ import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
+
+private val UNSAFE_PDF_DISPLAY_NAME = Regex("""[/\\\p{Cc}\p{Cf}\p{Zl}\p{Zp}]""")
+
+/** Provider-controlled display metadata must never become a filesystem path. */
+internal fun sanitizePdfDisplayName(name: String?): String? {
+    val safe = UNSAFE_PDF_DISPLAY_NAME.replace(name ?: return null, "_").trim()
+    val hasSuffix = safe.endsWith(".pdf", ignoreCase = true)
+    val suffix = if (hasSuffix) safe.takeLast(4) else ".pdf"
+    val stem = (if (hasSuffix) safe.dropLast(4) else safe).trim { it == '.' || it.isWhitespace() }
+    val end = stem.offsetByCodePoints(0, minOf(120, stem.codePointCount(0, stem.length)))
+    val limited = stem.substring(0, end).trimEnd { it == '.' || it.isWhitespace() }
+    return limited.takeIf { it.isNotEmpty() }?.plus(suffix)
+}
 
 class PickersBridge(private val context: Context) {
     private companion object {
@@ -75,7 +89,7 @@ class PickersBridge(private val context: Context) {
     fun finishPdf(call: PluginCall?, result: ActivityResult) {
         if (call == null || result.resultCode != Activity.RESULT_OK) {
             picking.set(false)
-            call?.resolve(JSObject().put("path", JSONObject.NULL))
+            call?.resolve(JSObject().put("path", JSONObject.NULL).put("displayName", JSONObject.NULL))
             return
         }
         val uri = result.data?.data
@@ -88,7 +102,10 @@ class PickersBridge(private val context: Context) {
         try {
             executor.execute {
                 try {
-                    call.resolve(JSObject().put("path", stagePdf(uri)))
+                    // Provider metadata is presentation only; the private staged
+                    // path remains a generated UUID regardless of the name.
+                    val displayName = sanitizePdfDisplayName(displayName(uri))
+                    call.resolve(JSObject().put("path", stagePdf(uri)).put("displayName", displayName ?: JSONObject.NULL))
                 } catch (error: PickFailure) {
                     call.reject(error.message ?: "Could not stage PDF", error.code)
                 } catch (_: Exception) {
@@ -111,6 +128,13 @@ class PickersBridge(private val context: Context) {
             Os.chmod(it.absolutePath, 448) // 0700
         }
     }
+
+    private fun displayName(uri: Uri): String? = runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (index >= 0 && cursor.moveToFirst() && !cursor.isNull(index)) cursor.getString(index) else null
+        }
+    }.getOrNull()
 
     private fun stagePdf(uri: Uri): String {
         directory(".staged-picks")

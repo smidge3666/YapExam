@@ -19,6 +19,9 @@ export default defineConfig({
     enforce: "pre",
     resolveId(source, importer) {
       if (source === "pdfjs-dist/build/pdf.worker.mjs?url") return pdfWorker;
+      if (source === "pdfjs-dist/legacy/build/pdf.mjs" && importer?.endsWith("/src/app/main/analysis/pdf-page-count.ts")) {
+        return shim("pdf-page-count-mobile");
+      }
       if (importer?.includes("/pi-ai/dist/") &&
           (/(?:^|\/)provider-env\.js$/.test(source) || /(?:^|\/)auth\/context\.js$/.test(source))) {
         return shim("pi-auth-mobile");
@@ -62,7 +65,7 @@ export default defineConfig({
           }
         }
         for (const id of [...item.imports, ...item.dynamicImports]) {
-          if (/^(?:node:|electron(?:\/|$)|@aws-sdk\/|http-proxy-agent(?:\/|$))/.test(id)) {
+          if (/^(?:node:|electron(?:\/|$)|@aws-sdk\/|http-proxy-agent(?:\/|$)|pdfjs-dist(?:\/|$))/.test(id)) {
             this.error("Forbidden external import in mobile bundle: " + id);
           }
         }

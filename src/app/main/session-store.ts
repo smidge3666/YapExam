@@ -14,6 +14,7 @@ import { SubjectStore } from "./subject-store.js";
 import { parsePageRange } from "./analysis/page-range.js";
 import { countPdfPages } from "./analysis/pdf-page-count.js";
 import { CoverPreviewStore } from "./cover-preview-store.js";
+import type { PickedPdfFile } from "./router-host.js";
 
 interface StoredSession extends SessionSummary { version: 1; }
 
@@ -34,14 +35,16 @@ export class SessionStore {
     this.covers = new CoverPreviewStore(paths);
   }
 
-  async pickPdf(slot: PdfSlot, pickFile: () => Promise<string | null>): Promise<{ selectionId: string; fileName: string; bytes: number } | null> {
-    const path = await pickFile();
-    if (path === null) return null;
+  async pickPdf(slot: PdfSlot, pickFile: () => Promise<PickedPdfFile | null>): Promise<{ selectionId: string; fileName: string; bytes: number } | null> {
+    const picked = await pickFile();
+    if (picked === null) return null;
+    const path = typeof picked === "string" ? picked : picked.path;
     const info = await pdfInfoChecked(path);
+    const fileName = typeof picked === "string" ? info.fileName : picked.fileName.trim() || info.fileName;
     const selectionId = randomBytes(18).toString("hex");
-    this.#pending.set(selectionId, { slot, path, fileName: info.fileName, createdAt: Date.now() });
+    this.#pending.set(selectionId, { slot, path, fileName, createdAt: Date.now() });
     this.prune();
-    return { selectionId, fileName: info.fileName, bytes: info.bytes };
+    return { selectionId, fileName, bytes: info.bytes };
   }
 
   async list(subjectId: string): Promise<readonly SessionSummary[]> {
