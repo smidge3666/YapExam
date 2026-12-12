@@ -1,0 +1,189 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { IDBFactory } from "fake-indexeddb";
+import type { HarnessApi } from "@shared/ipc.js";
+import { INVOKABLE_CHANNELS } from "@shared/ipc.js";
+import { questionPdfUrl } from "@shared/pdf-viewer.js";
+import { Buffer as BrowserBuffer } from "buffer/";
+import { bootstrapMobileApp, ensureMobileWorkspaceVersion } from "./bootstrap.js";
+import { MemoryMobileFsBackend, MOBILE_DATA_ROOT } from "./fs-backend.js";
+import type { YapExamNativePlugin } from "./native-plugin.js";
+import { mkdir, readdir, readFile, setMobileFsBackend, writeFile } from "./shims/node-fs-promises.js";
+import { createMobileShellHost } from "./shell-host-mobile.js";
+import { openNodeSqlDatabase } from "../../app/main/sql-database-node.js";
+
+// The production Vite aliases replace these imports. Keep the rest of Node
+// available to the test runner and the explicitly injected SQLite adapter.
+vi.mock("node:fs/promises", async importOriginal => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  const mobile = await import("./shims/node-fs-promises.js");
+  return {
+    ...actual, ...mobile,
+    mkdir: (path: string, options: Parameters<typeof mobile.mkdir>[1]) =>
+      path.startsWith("/__yapexam_") ? mobile.mkdir(path, options) : actual.mkdir(path, options),
+  };
+});
+vi.mock("node:fs", async importOriginal => ({
+  ...await importOriginal<typeof import("node:fs")>(),
+  ...await import("./shims/node-fs.js"),
+}));
+vi.mock("electron", () => { throw new Error("Mobile boot must not load Electron"); });
+
+// Vitest's module loader itself requires the real Node process while importing
+// modules. Verify actual polyfill installation and restore only that host
+// global for the remainder of this Node-specific integration test.
+vi.mock("./globals.js", async importOriginal => {
+  const actual = await importOriginal<typeof import("./globals.js")>();
+  return {
+    ...actual,
+    installMobileGlobals(native: YapExamNativePlugin) {
+      const nodeProcess = Object.getOwnPropertyDescriptor(globalThis, "process")!;
+      const restore = actual.installMobileGlobals(native);
+      try {
+        expect(globalThis.process).toEqual({ pid: 1, env: {}, argv: [], versions: {} });
+        expect(globalThis.Buffer).toBe(BrowserBuffer);
+      } catch (error) {
+        restore();
+        throw error;
+      } finally {
+        Object.defineProperty(globalThis, "process", nodeProcess);
+      }
+      return restore;
+    },
+  };
+});
+
+function nativeFixture(): YapExamNativePlugin {
+  return {
+    credentials: {
+      describe: async () => ({ available: true, backend: "not_linux", weak: false }),
+      encrypt: async value => ({ blob: Buffer.from(value) }),
+      decrypt: async blob => ({ plaintext: blob.toString(), shouldReEncrypt: false }),
+    },
+    pickPdfFile: vi.fn(async () => null),
+    pickJsonFile: vi.fn(async () => null),
+    openExternalUrl: vi.fn(async () => { throw new Error("Unexpected external browser"); }),
+    copyText: vi.fn(async () => {}),
+    httpOpen: vi.fn(async () => { throw new Error("Unexpected network call"); }),
+    loopbackListen: vi.fn(async () => { throw new Error("Unexpected OAuth listener"); }),
+    speechOpen: vi.fn(() => { throw new Error("Unexpected speech stream"); }),
+  };
+}
+
+function windowFixture() {
+  const document = Object.assign(new EventTarget(), {
+    visibilityState: "visible" as DocumentVisibilityState,
+    hasFocus: () => true,
+  });
+  return Object.assign(new EventTarget(), { document }) as EventTarget & {
+    document: typeof document; harness?: HarnessApi;
+  };
+}
+
+const root = MOBILE_DATA_ROOT;
+const marker = root + "/workspace-version";
+afterEach(() => vi.unstubAllGlobals());
+
+describe("headless mobile boot", () => {
+  it("registers the full allowlist, runs real local router operations, and disposes", async () => {
+    const native = nativeFixture(), fs = new MemoryMobileFsBackend(), window = windowFixture();
+    const indexedDB = new IDBFactory();
+    const openPracticeDb = vi.fn(async () => openNodeSqlDatabase(":memory:"));
+    vi.stubGlobal("window", window);
+    const boot = await bootstrapMobileApp({ native, fs, indexedDB, openPracticeDb, appVersion: "headless-test" });
+    try {
+      expect(window.harness).toBe(boot.harness);
+      expect(INVOKABLE_CHANNELS.every(channel => typeof window.harness![channel] === "function")).toBe(true);
+      expect(openPracticeDb).toHaveBeenCalledWith(root + "/practice/practice.sqlite");
+      expect(await window.harness!["app:bootstrap"](undefined)).toMatchObject({
+        ok: true, value: { appVersion: "headless-test", subjects: [], safeStorage: { available: true, weak: false } },
+      });
+      expect(await window.harness!["subject:create"]({ name: "Chemistry", settings: { schemaId: null, customModels: [], roleOverrides: {} } }))
+        .toMatchObject({ ok: true, value: { name: "Chemistry" } });
+      expect(await window.harness!["subject:list"](undefined)).toMatchObject({ ok: true, value: [{ name: "Chemistry" }] });
+      const schemas = await window.harness!["schema:list"](undefined);
+      expect(schemas).toMatchObject({ ok: true, value: expect.arrayContaining([
+        expect.objectContaining({ id: "spm-science-en", source: "bundled" }),
+      ]) });
+      expect(await window.harness!["practice:list"](undefined)).toEqual({ ok: true, value: [] });
+      expect(await window.harness!["window:minimize"](undefined)).toEqual({ ok: true, value: undefined });
+      expect(await window.harness!["window:toggleFullScreen"](undefined)).toEqual({ ok: true, value: { fullScreen: false } });
+      expect(await readFile(marker, "utf8")).toBe("3\n");
+      expect(questionPdfUrl({ subjectId: "a", sessionId: "b" })).toBe("/_yapexam_pdf/a/b?slot=question");
+      const notify = vi.fn();
+      const unsubscribe = window.harness!.onNotification(notify);
+      const invalid = await window.harness!["subject:create"]({ name: "", settings: { schemaId: null, customModels: [], roleOverrides: {} } });
+      expect(invalid).toMatchObject({ ok: false, error: { code: expect.any(String) } });
+      expect(notify).toHaveBeenCalled();
+      unsubscribe();
+      const calls = notify.mock.calls.length;
+      await window.harness!["subject:create"]({ name: "", settings: { schemaId: null, customModels: [], roleOverrides: {} } });
+      expect(notify).toHaveBeenCalledTimes(calls);
+      expect(native.httpOpen).not.toHaveBeenCalled();
+      expect(native.speechOpen).not.toHaveBeenCalled();
+      expect(native.loopbackListen).not.toHaveBeenCalled();
+    } finally {
+      const disposal = boot.dispose();
+      expect(boot.dispose()).toBe(disposal);
+      await disposal;
+    }
+    expect(window.harness).toBeUndefined();
+    expect(await boot.harness["subject:list"](undefined)).toMatchObject({ ok: false, error: { code: "E_INVALID" } });
+    expect(questionPdfUrl({ subjectId: "a", sessionId: "b" })).toBe("question://id-a/b?slot=question");
+  });
+
+  it("checks the marker byte-for-byte and never writes into an unversioned or unsupported workspace", async () => {
+    for (const content of ["2\n", "3", "3\r\n"]) {
+      setMobileFsBackend(new MemoryMobileFsBackend());
+      await writeFile(marker, content);
+      await expect(ensureMobileWorkspaceVersion()).rejects.toThrow("older or unsupported data format");
+      expect(await readFile(marker, "utf8")).toBe(content);
+      expect(await readdir(root)).toEqual(["workspace-version"]);
+    }
+    setMobileFsBackend(new MemoryMobileFsBackend());
+    await mkdir(marker);
+    await expect(ensureMobileWorkspaceVersion()).rejects.toThrow("older or unsupported data format");
+    setMobileFsBackend(new MemoryMobileFsBackend());
+    await writeFile(root + "/existing.json", "{}");
+    const native = nativeFixture(), fs = new MemoryMobileFsBackend(), window = windowFixture();
+    fs.writeFile(root + "/existing.json", new TextEncoder().encode("{}"), 0o600);
+    const openPracticeDb = vi.fn(async () => openNodeSqlDatabase(":memory:"));
+    await expect(bootstrapMobileApp({ native, fs, window, openPracticeDb, appVersion: "headless-test" }))
+      .rejects.toThrow("older or unsupported data format");
+    expect(fs.readdir(root)).toEqual(["existing.json"]);
+    expect(openPracticeDb).not.toHaveBeenCalled();
+    expect(window.harness).toBeUndefined();
+    setMobileFsBackend(new MemoryMobileFsBackend());
+    await ensureMobileWorkspaceVersion();
+    await writeFile(root + "/existing.json", "{}");
+    await ensureMobileWorkspaceVersion();
+    expect(await readFile(marker, "utf8")).toBe("3\n");
+  });
+
+  it("fires blur resets only for the interested peer operations, and departure resets all", () => {
+    const window = windowFixture();
+    const shell = createMobileShellHost({
+      native: nativeFixture(), window, appVersion: "headless-test",
+      openPracticeDb: async () => { throw new Error("not needed"); },
+    });
+    const persistent = vi.fn(), blur = vi.fn(), removed = vi.fn();
+    shell.peer.onReset(persistent);
+    shell.peer.onReset(blur, { includeBlur: true });
+    shell.peer.onReset(removed, { includeBlur: true })();
+    expect(shell.host.activeAnalysisPeer()).toBe(shell.peer);
+    window.dispatchEvent(new Event("blur"));
+    expect(blur).toHaveBeenCalledTimes(1);
+    expect(persistent).not.toHaveBeenCalled();
+    window.document.visibilityState = "hidden";
+    window.document.dispatchEvent(new Event("visibilitychange"));
+    expect(blur).toHaveBeenCalledTimes(2);
+    expect(shell.peer.isFocused()).toBe(false);
+    shell.depart();
+    expect(shell.peer.isLive()).toBe(false);
+    expect(shell.host.activeAnalysisPeer()).toBeNull();
+    expect(persistent).toHaveBeenCalledTimes(1);
+    expect(blur).toHaveBeenCalledTimes(3);
+    expect(removed).not.toHaveBeenCalled();
+    window.dispatchEvent(new Event("blur"));
+    expect(blur).toHaveBeenCalledTimes(3);
+  });
+});
