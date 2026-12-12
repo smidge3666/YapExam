@@ -1,0 +1,46 @@
+/* A rightward swipe reveals the marking scheme from the left. The controls
+   bottom sheet remains independent; neither panel resizes the PDF canvas. */
+@media (max-width: 959px) {
+  :root[data-mobile="true"] .question-paper .scheme-pane.paper-overlay {
+    inset: 0 auto 0 0;
+    width: min(86%, 440px);
+    height: 100%;
+    max-height: none;
+    border-radius: 0 14px 14px 0;
+    box-shadow: 8px 0 28px #0005;
+    transform: translateX(-100%);
+    transition: transform var(--panel-motion) var(--motion-ease), visibility 0s var(--panel-motion);
+  }
+  :root[data-mobile="true"] .question-paper .scheme-pane.paper-overlay[data-open="true"] {
+    transform: translateX(0);
+    transition: transform var(--panel-motion) var(--motion-ease), visibility 0s;
+  }
+  :root[data-mobile="true"] .question-paper:not([data-active-panel="none"]) .scheme-pane.paper-overlay[data-open="false"] {
+    transition: transform var(--panel-motion) var(--motion-ease), visibility 0s var(--panel-motion);
+  }
+  :root[data-mobile="true"] .question-paper[data-scheme-gesture] .scheme-pane.paper-overlay {
+    z-index: 17;
+    visibility: visible;
+    pointer-events: none;
+    transform: translateX(var(--scheme-swipe-x, -100%));
+    transition: none;
+    will-change: transform;
+  }
+  :root[data-mobile="true"] .question-paper[data-scheme-gesture="settle"] .scheme-pane.paper-overlay {
+    transition: transform var(--panel-motion) var(--scheme-swipe-ease, var(--motion-ease));
+  }
+  :root[data-mobile="true"] .question-paper .scheme-pane .mobile-panel-handle-row { display: none; }
+  :root[data-mobile="true"] .question-paper .scheme-panel-navigation { flex: none; }
+  :root[data-mobile="true"] .paper-view .pdf-mobile-sidebar .sidebar-toggle svg { transform: scaleX(-1); }
+  @starting-style {
+    :root[data-mobile="true"] .question-paper .scheme-pane.paper-overlay[data-open="true"] { transform: translateX(-100%); }
+  }
+}
+@media (max-width: 959px) and (prefers-reduced-motion: reduce) {
+  :root[data-mobile="true"] .question-paper .scheme-pane.paper-overlay,
+  :root[data-mobile="true"] .question-paper .scheme-pane.paper-overlay[data-open="true"],
+  :root[data-mobile="true"] .question-paper:not([data-active-panel="none"]) .scheme-pane.paper-overlay[data-open="false"],
+  :root[data-mobile="true"] .question-paper[data-scheme-gesture="settle"] .scheme-pane.paper-overlay {
+    transition: none;
+  }
+}

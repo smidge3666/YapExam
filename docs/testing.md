@@ -472,3 +472,23 @@ The updated synthetic viewer smoke passed completely twice, including the final 
 Rebased locally onto `origin/main` at `a5c25ff` (PR #76). The integrated viewer smoke retains `visitFresh()` and the independent per-slot render/cache-decode and nonzero event checks, alongside the analysis page-map legend, shared disclosure identity/state, compact page indicator, scheme close and overlay assertions. The redundant zoom-based metrics helper was removed. Product documentation retains both changes.
 
 On the integrated source, `npm test -- --maxWorkers=2` passed (1,688 tests, four skipped); typecheck, desktop/mobile builds, mobile bundle purity and diff checks passed. `YAPEXAM_TEST_HEADLESS=1 node scripts/pdf-viewer-offline.mjs --synthetic` passed end-to-end without timeout, reporting question/scheme events of 18/28 (default OFF), 9/13 (ON) and 6/7 (OFF again). Peak canvas allocation was eight canvases and 8,780,625 pixels, with zero stale paints and zero network attempts. Headless paper-motion, background-analysis and retry-first also passed. Mobile build retained the existing chunk-size warning; native Android device acceptance and live provider calls were not performed.
+
+### Android interactive gesture navigation
+
+On the isolated branch from `a813009`, `npm run fixtures` and `npm test -- --maxWorkers=2` passed (1,692 passed, four skipped; 149 files passed, one skipped). The initial run lacked generated PDF fixtures and failed five page-count checks; generating the fixtures resolved all five. After the final gesture guards and dismissal changes, seven focused Vitest files passed 57/57. `npm run typecheck`, `npm run build`, `npm run build:mobile`, `npm run check:mobile-bundle` (110 text assets, 543 literal imports, zero forbidden references), Capacitor sync, isolated debug APK and instrumentation APK assembly, and `git diff --check` passed. Existing mobile chunk-size warning remains.
+
+On the offline API 37 phone-sized emulator, `MobileNavigationLifecycleTest` injects actual Android touch events and checks live DOM displacement before release, rather than synthesizing renderer touch events. The gesture fixture uses disposable locally generated PDFs and no model calls. The paper test checks default Analysis/Grading, a cancelled-by-short-distance scheme peek, full scheme reveal/render, a single sidebar toggle, leftward session drawer reveal, native Back, and drawing-mode gesture exclusion. Home/Settings/provider checks cover partial and committed drags, explicit touch cancellation, consecutive tabs, and provider-sheet dismissal. Native Back/Home lifecycle is separately tested.
+
+Reproduce after mobile build and Capacitor sync on an airplane-mode emulator using the isolated fixture application:
+
+```sh
+cd android
+./gradlew -PoauthFixture :app:connectedDebugAndroidTest --offline --max-workers=2 \
+  -Pandroid.testInstrumentationRunnerArguments.class=com.yapexam.app.nativebridge.MobileNavigationLifecycleTest \
+  -Pandroid.testInstrumentationRunnerArguments.mobileGestureFixture=true \
+  -Pandroid.testInstrumentationRunnerArguments.mobileNavigationFixture=true
+```
+
+Gesture unit tests also check release velocity, direction rejection, multi-touch, pen cancellation, audio holds, nested overflow, and asynchronous provider-dismissal success/failure. The release uses spring-like CSS easing, not an independently simulated physical spring. Oversized PDF content retains horizontal panning priority. No live microphone stream, actual authentication cancellation, physical hardware, or loaded-PDF input-latency/frame-rate benchmark was exercised; those remain acceptance gaps. No new dependency or live provider request was introduced.
+
+Device results: the initial two-test run passed both Home/Settings/provider and Back/Home (41.829 s). The final rebuilt APK passed Back/Home and the loaded-PDF test, but the combined run failed at the first Settings preview (2/3 passed, 81.85 s). After adding a fixture wait for the Settings opening animation, a targeted retry failed earlier at the first Home drawer partial drag (25.988 s). The cause of the intermittent touch admission is not established. This is not a fully passing Android acceptance run; the intermittent drawer/Settings failure must be investigated before merge.

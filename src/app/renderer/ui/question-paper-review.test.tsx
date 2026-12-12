@@ -12,7 +12,7 @@ import { HandwritingController } from "./handwriting.js";
 
 const mocked = vi.hoisted(() => ({ start: vi.fn(), viewer: vi.fn() }));
 vi.mock("./question-repair.js", () => ({ useQuestionRepair: () => ({ active: false, start: mocked.start, selection: undefined, cancel: vi.fn(), restore: vi.fn() }) }));
-vi.mock("./PdfViewer.js", () => ({ PdfViewer: (props: { overlay?: ViewerOverlayInput; actions?: ReactNode; centerActions?: ReactNode; endActions?: ReactNode }) => { mocked.viewer(props); return <>{props.actions}{props.centerActions}{props.endActions}</>; } }));
+vi.mock("./PdfViewer.js", () => ({ PdfViewer: (props: { overlay?: ViewerOverlayInput; actions?: ReactNode; centerActions?: ReactNode; mobileStartActions?: ReactNode; endActions?: ReactNode }) => { mocked.viewer(props); return <>{props.mobileStartActions}{props.actions}{props.centerActions}{props.endActions}</>; } }));
 
 const session: SessionSummary = { id: "b".repeat(32), subjectId: "a".repeat(32), name: "Paper", createdAt: "", questionPdf: { fileName: "paper.pdf", bytes: 1000, sha256: "a".repeat(64) }, schemePdf: null, pairing: "unknown", pairingNote: null, pageRanges: { question: null, scheme: null } };
 const region: ReviewRegion = { fragmentId: "raw", slot: "question", pageKey: "q:01", box: [0, 0, 1, 1], reason: "unknown_capacity", candidateUnitIds: [] };
@@ -137,6 +137,21 @@ describe("paper controls overlay resize", () => {
 });
 
 describe("mobile paper sheets", () => {
+  it("passes the existing sidebar toggle to the mobile PDF toolbar and retains it when the slot is empty", () => {
+    const props = { subjectId: session.subjectId, session, activePanel: null, onPanelChange: vi.fn(), controls: null, onError: vi.fn(), mobileSidebarToggle: <button aria-controls="app-sidebar">Sidebar fixture</button> };
+    expect(renderToStaticMarkup(<QuestionPaper {...props} />)).not.toContain("Sidebar fixture");
+    vi.stubGlobal("document", { documentElement: { dataset: { mobile: "true" } } });
+    try {
+      const loaded = renderToStaticMarkup(<QuestionPaper {...props} />);
+      expect(loaded.match(/Sidebar fixture/g)).toHaveLength(1);
+      const empty = renderToStaticMarkup(<QuestionPaper {...props} session={{ ...session, questionPdf: null }} />);
+      expect(empty).toContain('class="pdf-mobile-sidebar"><button aria-controls="app-sidebar">Sidebar fixture');
+      const withScheme = { ...session, schemePdf: { fileName: "scheme.pdf", bytes: 1000, sha256: "c".repeat(64) } };
+      const scheme = renderToStaticMarkup(<QuestionPaper {...props} session={withScheme} activePanel="scheme" />);
+      expect(scheme.match(/Sidebar fixture/g)).toHaveLength(1);
+      expect(scheme.indexOf("Sidebar fixture")).toBeGreaterThan(scheme.indexOf('id="paper-scheme"'));
+    } finally { vi.unstubAllGlobals(); }
+  });
   it("places the mobile pencil at the right end of the composer and keeps the orb in the question pane only", () => {
     const props = { subjectId: session.subjectId, session, activePanel: null, onPanelChange: vi.fn(), controls: null, onError: vi.fn(),
       handwriting: new HandwritingController(), composer: <div>Answer composer</div>, audioOrb: () => <div className="floating-audio-orb">Orb fixture</div> };
@@ -160,7 +175,7 @@ describe("mobile paper sheets", () => {
     expect(panelSnapAtHeight(552, 600)).toBe("full");
     expect(panelSnapAtHeight(1000, 1200)).toBe("full");
   });
-  it("adds the mobile handle and bottom control to the existing overlay only on mobile", () => {
+  it("adds the mobile handle without duplicating the header control", () => {
     const props = { subjectId: session.subjectId, session, activePanel: "controls" as const, onPanelChange: vi.fn(), controls: <div>Analysis</div>, onError: vi.fn() };
     const desktop = renderToStaticMarkup(<QuestionPaper {...props} />);
     expect(desktop).not.toContain("mobile-panel-handle");
@@ -170,7 +185,7 @@ describe("mobile paper sheets", () => {
       const mobile = renderToStaticMarkup(<QuestionPaper {...props} />);
       expect(mobile).toContain('data-panel-snap="half"');
       expect(mobile).toContain('class="mobile-panel-handle"');
-      expect(mobile).toContain('class="secondary-button mobile-paper-controls-toggle"');
+      expect(mobile).not.toContain("mobile-paper-controls-toggle");
       expect(mobile.match(/id="paper-controls"/g)).toHaveLength(1);
     } finally { vi.unstubAllGlobals(); }
   });

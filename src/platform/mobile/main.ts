@@ -7,6 +7,7 @@ import { registerLazyOAuthFlows } from "@earendil-works/pi-ai/lazy-oauth";
 import { installMobileLifecycle } from "../../app/renderer/mobile-lifecycle.js";
 import { configureOrbHaptics } from "../../app/renderer/ui/orb-haptics.js";
 import "../../app/renderer/ui/mobile.css";
+import "../../app/renderer/ui/mobile-session-panels.css";
 
 void (async () => {
   let drivers = (window as Window & { yapexamMobileDrivers?: MobileDrivers }).yapexamMobileDrivers;

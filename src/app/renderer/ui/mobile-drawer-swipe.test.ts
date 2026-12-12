@@ -12,7 +12,7 @@ class FakeElement {
   closest(selector: string): FakeElement | null { return this.matches(selector) ? this : this.parentElement?.closest(selector) ?? null; }
 }
 
-function fixture(collapsed = true, shellLeft = 0) {
+function fixture(collapsed = true, shellLeft = 0, fromRight = false) {
   const events = new EventTarget();
   const shell = new FakeElement([".app-shell"]);
   shell.left = shellLeft;
@@ -25,10 +25,12 @@ function fixture(collapsed = true, shellLeft = 0) {
   vi.stubGlobal("window", Object.assign(events, { getComputedStyle: (element: FakeElement) => ({ overflowX: element.overflowX }) }));
   const getCollapsed = vi.fn((): boolean | null => collapsed);
   const setOpen = vi.fn((open: boolean) => { collapsed = !open; });
-  const dispose = bindMobileDrawerSwipe(getCollapsed, setOpen);
+  const dispose = bindMobileDrawerSwipe(getCollapsed, setOpen, () => fromRight);
   const touch = (clientX: number, clientY = 100, target = main, identifier = 1) => ({ clientX, clientY, target, identifier });
+  let time = 0;
   const dispatch = (type: string, touches: ReturnType<typeof touch>[], changedTouches = touches, cancelable = true) => {
     const event = Object.assign(new Event(type, { cancelable }), { touches, changedTouches });
+    Object.defineProperty(event, "timeStamp", { value: time += 120 });
     events.dispatchEvent(event);
     return event;
   };
@@ -39,6 +41,7 @@ function fixture(collapsed = true, shellLeft = 0) {
   });
   const click = (detail = 1) => {
     const event = Object.assign(new Event("click", { cancelable: true }), { detail });
+    Object.defineProperty(event, "timeStamp", { value: time + 1 });
     events.dispatchEvent(event);
     return event;
   };
@@ -48,26 +51,25 @@ function fixture(collapsed = true, shellLeft = 0) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("mobile sidebar drawer swipe", () => {
-  it("opens at the left edge and closes from the drawer or backdrop", () => {
+  it("opens from the middle and closes from the drawer or backdrop", () => {
     const f = fixture();
-    const a = f.touch(64);
-    const result = f.swipe(a, f.touch(120, 110));
+    const a = f.touch(150);
+    const result = f.swipe(a, f.touch(240, 110));
     expect(result.start.defaultPrevented).toBe(false);
     expect(result.move.defaultPrevented).toBe(true);
     expect(result.end.defaultPrevented).toBe(true);
     expect(f.setOpen).toHaveBeenCalledExactlyOnceWith(true);
-    f.swipe(f.touch(200, 100, f.sidebar), f.touch(120, 100, f.sidebar));
+    f.swipe(f.touch(200, 100, f.sidebar), f.touch(100, 100, f.sidebar));
     expect(f.setOpen.mock.calls).toEqual([[true], [false]]);
-    f.swipe(a, f.touch(125));
+    f.swipe(a, f.touch(250));
     f.swipe(f.touch(360, 100, f.backdrop), f.touch(260, 100, f.backdrop));
     expect(f.setOpen.mock.calls).toEqual([[true], [false], [true], [false]]);
     f.dispose();
   });
 
-  it("leaves taps, vertical scroll, diagonal movement, non-edge and wrong-direction swipes alone", () => {
+  it("leaves taps, vertical scroll, diagonal movement and wrong-direction swipes alone", () => {
     const f = fixture();
     for (const [a, b] of [
-      [f.touch(65), f.touch(150)],
       [f.touch(10), f.touch(10)],
       [f.touch(10), f.touch(40, 210)],
       [f.touch(10), f.touch(85, 175)],
@@ -94,9 +96,9 @@ describe("mobile sidebar drawer swipe", () => {
     const earlyClaim = f.dispatch("touchmove", [at(7)]).defaultPrevented;
     expect(earlyClaim).toBe(true);
     // Model native scrolling making later moves noncancelable if the early move was not claimed.
-    expect(f.dispatch("touchmove", [at(60)], [at(60)], earlyClaim).defaultPrevented).toBe(true);
+    expect(f.dispatch("touchmove", [at(100)], [at(100)], earlyClaim).defaultPrevented).toBe(true);
     expect(f.setOpen).not.toHaveBeenCalled();
-    expect(f.dispatch("touchend", [], [at(60)]).defaultPrevented).toBe(true);
+    expect(f.dispatch("touchend", [], [at(100)]).defaultPrevented).toBe(true);
     expect(f.setOpen).toHaveBeenCalledExactlyOnceWith(true);
     f.dispose();
   });
@@ -116,17 +118,12 @@ describe("mobile sidebar drawer swipe", () => {
     f.dispose();
   });
 
-  it("measures the opening edge from the shell inside a landscape safe-area inset", () => {
-    const f = fixture(true, 44);
-    for (const x of [43, 109]) {
-      expect(f.swipe(f.touch(x), f.touch(x + 60)).move.defaultPrevented).toBe(false);
-    }
-    expect(f.setOpen).not.toHaveBeenCalled();
-    for (const x of [44, 84, 108]) {
-      expect(f.swipe(f.touch(x), f.touch(x + 60)).move.defaultPrevented).toBe(true);
-      f.swipe(f.touch(200, 100, f.sidebar), f.touch(140, 100, f.sidebar));
-    }
-    expect(f.setOpen.mock.calls).toEqual([[true], [false], [true], [false], [true], [false]]);
+  it("opens from the right in a session and closes with a rightward swipe", () => {
+    const f = fixture(true, 44, true);
+    expect(f.swipe(f.touch(180), f.touch(300)).move.defaultPrevented).toBe(false);
+    expect(f.swipe(f.touch(220), f.touch(100)).move.defaultPrevented).toBe(true);
+    f.swipe(f.touch(150, 100, f.sidebar), f.touch(260, 100, f.sidebar));
+    expect(f.setOpen.mock.calls).toEqual([[true], [false]]);
     f.dispose();
   });
 
@@ -172,9 +169,9 @@ describe("mobile sidebar drawer swipe", () => {
     const f = fixture();
     const pen = (type: string) => f.events.dispatchEvent(Object.assign(new Event(type), { pointerType: "pen", pointerId: 3 }));
     pen("pointerdown");
-    expect(f.swipe(f.touch(10), f.touch(100)).move.defaultPrevented).toBe(false);
+    expect(f.swipe(f.touch(10), f.touch(110)).move.defaultPrevented).toBe(false);
     pen("pointerup");
-    f.swipe(f.touch(10), f.touch(100));
+    f.swipe(f.touch(10), f.touch(110));
     expect(f.setOpen).toHaveBeenCalledExactlyOnceWith(true);
     f.dispose();
   });
@@ -188,7 +185,7 @@ describe("mobile sidebar drawer swipe", () => {
     expect(f.swipe(f.touch(40, 100, target), f.touch(140, 100, target)).move.defaultPrevented).toBe(false);
     expect(f.swipe(f.touch(10, 100, target), f.touch(100, 100, target)).move.defaultPrevented).toBe(false);
     expect(f.setOpen).not.toHaveBeenCalled();
-    f.swipe(f.touch(10), f.touch(100));
+    f.swipe(f.touch(10), f.touch(110));
     const drawerScroller = new FakeElement([], f.sidebar);
     drawerScroller.scrollWidth = 300;
     drawerScroller.overflowX = "auto";
@@ -200,9 +197,9 @@ describe("mobile sidebar drawer swipe", () => {
   it("does not act while a modal, disabled layout or other blocking state is present", () => {
     const f = fixture();
     f.document.querySelector.mockReturnValueOnce({});
-    f.swipe(f.touch(10), f.touch(100));
+    f.swipe(f.touch(10), f.touch(110));
     f.getCollapsed.mockReturnValueOnce(null);
-    f.swipe(f.touch(10), f.touch(100));
+    f.swipe(f.touch(10), f.touch(110));
     f.dispatch("touchstart", [f.touch(10)]);
     f.dispatch("touchmove", [f.touch(30)]);
     f.document.querySelector.mockReturnValueOnce({});
@@ -214,7 +211,7 @@ describe("mobile sidebar drawer swipe", () => {
   it("blocks drawer gestures during Draw Mode even outside the writing surface", () => {
     const f = fixture();
     f.document.querySelector.mockImplementation(selector => selector.includes('.pdf-viewer[data-writing="true"]') ? {} : null);
-    expect(f.swipe(f.touch(10), f.touch(100)).move.defaultPrevented).toBe(false);
+    expect(f.swipe(f.touch(10), f.touch(110)).move.defaultPrevented).toBe(false);
     expect(f.setOpen).not.toHaveBeenCalled();
     f.dispose();
   });
@@ -237,7 +234,7 @@ describe("mobile sidebar drawer swipe", () => {
     const f = fixture();
     const downstream = vi.fn();
     f.events.addEventListener("click", downstream);
-    f.swipe(f.touch(10), f.touch(100));
+    f.swipe(f.touch(10), f.touch(110));
     expect(f.click(0).defaultPrevented).toBe(false);
     expect(f.click().defaultPrevented).toBe(true);
     expect(downstream).toHaveBeenCalledTimes(1);

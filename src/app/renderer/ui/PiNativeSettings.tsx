@@ -1,3 +1,4 @@
+import { useProviderSheetGesture } from "./useProviderSheetGesture.js";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PiNativeFactory, PiNativePrompt, PiNativeStatus, ProviderSummary, Role } from "@shared/types.js";
 import { isMobile } from "../mobile-lifecycle.js";
@@ -37,6 +38,16 @@ export function PiNativeSettings({ initialId, providers, onChanged, onClose }: {
   const [query, setQuery] = useState("");
   const { inventory, failed } = useNativeInventory(true);
   const dialog = useRef<HTMLDialogElement>(null);
+  const dismissConnection = useRef<(() => Promise<boolean>) | null>(null);
+  const dismissing = useRef(false);
+  const prepareDismiss = async (): Promise<boolean> => {
+    if (dismissing.current) return false;
+    dismissing.current = true;
+    try {
+      return dismissConnection.current ? await dismissConnection.current() : !locked;
+    } finally { dismissing.current = false; }
+  };
+  useProviderSheetGesture(dialog, () => !dismissing.current, onClose, prepareDismiss);
   const language = currentAppLanguage();
   const s = PI_NATIVE_STRINGS[language];
   useLayoutEffect(() => {
@@ -54,7 +65,7 @@ export function PiNativeSettings({ initialId, providers, onChanged, onClose }: {
     <div className="panel-body">
       {selected && factory ? <>
         <button type="button" className="secondary-button" disabled={locked} onClick={() => setSelected(null)}>{s.back}</button>
-        <NativeConnection key={factory.id} factory={factory} providers={providers} language={language} onChanged={onChanged} onLocked={setLocked} />
+        <NativeConnection key={factory.id} factory={factory} providers={providers} language={language} onChanged={onChanged} onLocked={setLocked} dismissConnection={dismissConnection} />
       </> : <>
         {failed ? <p className="banner" role="alert">{s.inventoryError}</p> : !inventory ? <p role="status">{s.loading}</p> : selected && <p className="banner" role="alert">{s.missing}</p>}
         <NativeInventoryRows inventory={inventory ?? []} providers={providers} language={language} onSelect={setSelected} query={search} />
@@ -81,8 +92,8 @@ export function NativeInventoryRows({ inventory, providers, language, onSelect, 
 
 type Action = "connect" | "cancel" | "disconnect" | "open" | "copy" | "respond" | "save-key";
 
-function NativeConnection({ factory, providers, language, onChanged, onLocked }: {
-  factory: PiNativeFactory; providers: readonly ProviderSummary[]; language: AppLanguage; onChanged: () => Promise<void>; onLocked: (locked: boolean) => void;
+function NativeConnection({ factory, providers, language, onChanged, onLocked, dismissConnection }: {
+  factory: PiNativeFactory; providers: readonly ProviderSummary[]; language: AppLanguage; onChanged: () => Promise<void>; onLocked: (locked: boolean) => void; dismissConnection: { current: (() => Promise<boolean>) | null };
 }) {
   const [status, setStatus] = useState<PiNativeStatus | null>(null);
   const [busy, setBusy] = useState<Action | null>(null);
@@ -90,6 +101,7 @@ function NativeConnection({ factory, providers, language, onChanged, onLocked }:
   const alive = useRef(false);
   const generation = useRef(0);
   const busyRef = useRef(false);
+  const completion = useRef<Promise<void> | null>(null);
   const last = useRef<PiNativeStatus | null>(null);
   const changed = useRef(onChanged);
   changed.current = onChanged;
@@ -156,9 +168,33 @@ function NativeConnection({ factory, providers, language, onChanged, onLocked }:
     return () => onLocked(false);
   }, [automatic, busy, status?.state, onLocked]);
 
-  async function run(action: Action, interactionId?: string, value?: string) {
-    if (busyRef.current) return;
+  useLayoutEffect(() => {
+    dismissConnection.current = async () => {
+      if (busyRef.current) {
+        if (busy === "save-key" || busy === "disconnect") return false;
+        await completion.current;
+      }
+      if (!alive.current || busyRef.current) return false;
+      // Re-read local status before closing even if the last poll failed.
+      try {
+        const current = await window.harness["provider:native-status"](request);
+        if (!alive.current || busyRef.current) return false;
+        if (!current.ok) { statusFailure(); return false; }
+        const stateChanged = present(current.value);
+        if (current.value.state !== "connecting") {
+          if (stateChanged || (automatic && current.value.state === "connected")) await changed.current();
+          return true;
+        }
+        return await run("cancel");
+      } catch { statusFailure(); return false; }
+    };
+    return () => { dismissConnection.current = null; };
+  });
+  async function run(action: Action, interactionId?: string, value?: string): Promise<boolean> {
+    if (busyRef.current) return false;
     busyRef.current = true; const ticket = ++generation.current;
+    let complete!: () => void;
+    completion.current = new Promise<void>(resolve => { complete = resolve; });
     if (action === "connect") connecting.current = true;
     setBusy(action); setError("");
     try {
@@ -168,17 +204,18 @@ function NativeConnection({ factory, providers, language, onChanged, onLocked }:
         : action === "respond" && interactionId && value !== undefined ? await api["provider:native-respond"]({ ...request, interactionId, value })
         : action === "save-key" && value !== undefined ? await api["provider:native-save-key"]({ ...request, key: value })
         : action === "connect" || action === "cancel" || action === "disconnect" ? await api[`provider:native-${action}`](request) : null;
-      if (!alive.current || ticket !== generation.current) return;
+      if (!alive.current || ticket !== generation.current) return false;
       if (!result?.ok) setError(result?.error.code === E.KEY_STORE_UNAVAILABLE
         ? PROVIDER_STRINGS[language].storage : result?.error.message.trim() || s.error);
       if (result?.ok && action === "connect") present({ state: "connecting", providerId: last.current?.providerId ?? null, authType: last.current?.authType ?? null, prompt: null });
       const local = await api["provider:native-status"](request);
-      if (!alive.current || ticket !== generation.current) return;
+      if (!alive.current || ticket !== generation.current) return false;
       const stateChanged = local.ok ? present(local.value) : false;
       if (!local.ok) statusFailure();
       if (stateChanged || (result?.ok && (action === "save-key" || action === "disconnect"))) await changed.current();
-    } catch { if (alive.current && ticket === generation.current) statusFailure(); }
-    finally { if (alive.current && ticket === generation.current) { busyRef.current = false; setBusy(null); } }
+      return !!result?.ok && local.ok && local.value.state !== "connecting";
+    } catch { if (alive.current && ticket === generation.current) statusFailure(); return false; }
+    finally { if (alive.current && ticket === generation.current) { busyRef.current = false; setBusy(null); } complete(); }
   }
 
   return <NativeConnectionControls factory={factory} status={status} busy={busy} error={error} providers={providers} language={language} onAction={(action, id, value) => void run(action, id, value)} />;
