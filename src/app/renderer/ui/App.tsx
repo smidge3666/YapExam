@@ -1107,7 +1107,8 @@ function ColorControl({ label, value, onChange }: { label: string; value: string
 function SchemaFiles({ departure, agents = false }: { departure: SchemaDeparture; agents?: boolean }) {
   const language = currentAppLanguage();
   const schemaStrings = SCHEMA_EDITOR_STRINGS[language];
-  const t = agents ? { ...schemaStrings, ...AGENT_EDITOR_STRINGS[language] } : schemaStrings;
+  const agentStrings = AGENT_EDITOR_STRINGS[language];
+  const t = agents ? { ...schemaStrings, ...agentStrings } : schemaStrings;
   const [files, setFiles] = useState<readonly (SchemaRef | AgentPromptRef)[]>([]);
   const [open, setOpen] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
@@ -1118,7 +1119,7 @@ function SchemaFiles({ departure, agents = false }: { departure: SchemaDeparture
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
   const [creating, setCreating] = useState<{ id: string; text: string } | null>(null);
-  const [discard, setDiscard] = useState<{ after: () => void } | null>(null);
+  const [discard, setDiscard] = useState<{ after: () => void; deletion?: boolean } | null>(null);
   const file = files.find(f => f.id === open);
   const dirty = open !== null && draft !== disk;
   const parsed = useMemo(() => agents || open === null ? null : inspectSchemaDraft(draft), [agents, draft, open]);
@@ -1197,7 +1198,7 @@ function SchemaFiles({ departure, agents = false }: { departure: SchemaDeparture
   };
   const remove = () => {
     if (!open) return;
-    requestLeave(() => void run(async () => {
+    const action = () => void run(async () => {
       if (agents) {
         const result = await window.harness["agent:restore"]({ id: open });
         if (!result.ok) { setStatus(result.error.message); return; }
@@ -1212,7 +1213,9 @@ function SchemaFiles({ departure, agents = false }: { departure: SchemaDeparture
       await reload();
       window.dispatchEvent(new Event("yapexam:schema-change"));
       setStatus(t.deleted);
-    }));
+    });
+    if (agents) requestLeave(action);
+    else if (!dirty && !lock.current && !discard) setDiscard({ after: action, deletion: true });
   };
   const create = () => {
     if (!creating) return;
@@ -1240,27 +1243,29 @@ function SchemaFiles({ departure, agents = false }: { departure: SchemaDeparture
         </nav>
         {file && (agents || parsed) && <section className="schema-detail" aria-label={file.fileName} aria-busy={busy}>
           <div className="schema-detail-title"><div><h2>{file.fileName}</h2></div>
-            {(agents || parsed?.mode === "structured") && <span className="settings-help-label"><button type="button" className="link-button schema-source-toggle" disabled={busy || !!discard} onClick={() => { setRawMode(value => !value); setEditing(false); }}>{rawMode ? t.useSettings : t.editSource}</button>
-              {agents && rawMode && <SettingsHelp label={t.editSource}>{t.sourceNote}</SettingsHelp>}</span>}
+            {agents && <span className="settings-help-label"><button type="button" className="link-button schema-source-toggle" disabled={busy || !!discard} onClick={() => { setRawMode(value => !value); setEditing(false); }}>{rawMode ? agentStrings.useSettings : agentStrings.editSource}</button>
+              {agents && rawMode && <SettingsHelp label={agentStrings.editSource}>{agentStrings.sourceNote}</SettingsHelp>}</span>}
           </div>
           <fieldset className="schema-edit-fields" disabled={busy || !!discard}>
             {(agents || parsed?.mode === "structured") && !rawMode ? <>
               {!agents && parsed?.mode === "structured" && <>
                 <SchemaLanguageSetting value={parsed.language}
-                  onChange={value => { try { setDraft(editSchemaLanguage(draft, value)); setStatus(null); } catch { setRawMode(true); setEditing(false); setStatus(t.unsafeEdit); } }} />
-                <SchemaVisionGradingSetting value={parsed.visionGrading === true} onChange={value => { try { setDraft(editSchemaVisionGrading(draft, value)); setStatus(null); } catch { setRawMode(true); setEditing(false); setStatus(t.unsafeEdit); } }} />
+                  onChange={value => { try { setDraft(editSchemaLanguage(draft, value)); setStatus(null); } catch { setStatus(t.unsafeEdit); } }} />
+                <SchemaVisionGradingSetting value={parsed.visionGrading === true} onChange={value => { try { setDraft(editSchemaVisionGrading(draft, value)); setStatus(null); } catch { setStatus(t.unsafeEdit); } }} />
               </>}
-              <div className="schema-notebook-head"><h3>{agents ? "" : t.instructions}</h3><button type="button" className="secondary-button schema-pencil" aria-label={t.edit} aria-pressed={editing} onClick={() => setEditing(value => !value)}><span aria-hidden="true">✎</span> {editing ? t.finishEdit : t.edit}</button></div>
+              <div className="schema-notebook-head"><h3>{agents ? "" : t.instructions}</h3><button type="button" className="secondary-button schema-pencil" aria-label={editing && !agents ? t.finishEdit : t.edit} aria-pressed={editing} onClick={() => setEditing(value => !value)}><span aria-hidden="true">✎</span> {editing ? t.finishEdit : t.edit}</button></div>
               <MarkdownNotebook key={file.id} value={agents ? draft : parsed!.body} onChange={value => setDraft(current => agents ? value : editSchemaBody(current, value))} disabled={!editing || busy || !!discard} />
             </> : <div className="schema-file-editor">
-              {parsed?.mode === "raw" && <p className="panel-note">{t.fallback}</p>}
-              <textarea value={draft} spellCheck={false} aria-label={`${file.fileName} contents`} onChange={event => setDraft(event.target.value)} />
+              {!agents && <><p className="panel-note">{t.fallback}</p><div className="schema-notebook-head"><button type="button" className="secondary-button schema-pencil" aria-pressed={editing} onClick={() => setEditing(value => !value)}>{editing ? t.finishEdit : t.edit}</button></div></>}
+              <textarea value={draft} readOnly={!agents && !editing} spellCheck={false} aria-label={`${file.fileName} contents`} onChange={event => setDraft(event.target.value)} />
             </div>}
           </fieldset>
           <div className="schema-actions">
-            <button type="button" className="primary-button" disabled={busy || !dirty} onClick={save}>{file.source === "bundled" ? t.saveCopy : t.save}</button>
-            <button type="button" className="secondary-button" disabled={busy || !dirty && !editing && !(rawMode && (agents || parsed?.mode === "structured"))} onClick={reset}>{t.cancel}</button>
-            {file.source === "user" && <button type="button" className="danger-link" disabled={busy} onClick={remove}>{t.delete}</button>}
+            <button type="button" className="primary-button" disabled={busy || !!discard || !dirty} onClick={save}>{file.source === "bundled" ? t.saveCopy : t.save}</button>
+            <button type="button" className="secondary-button" disabled={busy || !!discard || !dirty && !editing && !(rawMode && (agents || parsed?.mode === "structured"))} onClick={reset}>{t.cancel}</button>
+            {(file.source === "user" || !agents) && <button type="button" className="danger-link" disabled={busy || !!discard || (!agents && (dirty || file.source === "bundled"))} onClick={remove}>{t.delete}</button>}
+            {!agents && file.source === "bundled" && <span className="panel-note">{schemaStrings.protectedSchema}</span>}
+            {!agents && file.source === "user" && dirty && <span className="panel-note">{schemaStrings.deleteDirty}</span>}
             {status && <span className="schema-status" role="status">{status}</span>}
           </div>
         </section>}
@@ -1288,9 +1293,9 @@ function SchemaFiles({ departure, agents = false }: { departure: SchemaDeparture
       {status && !file && <p className="status-line" role="status">{status}</p>}
     </div>
     {discard && <div className="modal-backdrop"><div className="modal small-modal schema-discard-dialog" role="alertdialog" aria-modal="true" aria-labelledby="schema-discard-title">
-      <div className="modal-header"><h2 id="schema-discard-title">{t.discardTitle}</h2></div>
-      <p className="hint">{t.discardNote}</p>
-      <div className="modal-actions"><button type="button" className="secondary-button" data-mobile-back autoFocus onClick={() => setDiscard(null)}>{t.keepEditing}</button><button type="button" className="primary-button" onClick={() => { const after = discard.after; setDiscard(null); reset(); setCreating(null); after(); }}>{t.discard}</button></div>
+      <div className="modal-header"><h2 id="schema-discard-title">{discard.deletion ? schemaStrings.deleteTitle : t.discardTitle}</h2></div>
+      <p className="hint">{discard.deletion ? <><strong>{file?.fileName}</strong> — {schemaStrings.deleteNote}</> : t.discardNote}</p>
+      <div className="modal-actions"><button type="button" className="secondary-button" data-mobile-back autoFocus onClick={() => setDiscard(null)}>{discard.deletion ? t.cancel : t.keepEditing}</button><button type="button" className="primary-button" onClick={() => { const { after, deletion } = discard; setDiscard(null); if (!deletion) { reset(); setCreating(null); } after(); }}>{discard.deletion ? schemaStrings.delete : t.discard}</button></div>
     </div></div>}
   </div>;
 }

@@ -26,7 +26,7 @@ visionGrading: true
 Apply the printed marking scheme to the student's answer.
 ```
 
-Omit visionGrading for automatic evidence-based routing. Use true where the examination requires vision-capable grading for every question. User files shadow bundled files by stem, even when invalid. The central parser rejects legacy/invalid headers. The editor preserves source bytes outside intended edits, validates before atomic save and supports restoring bundled defaults. Files are capped at 512 KiB.
+Omit visionGrading for automatic evidence-based routing. Use true where the examination requires vision-capable grading for every question. User files shadow bundled files by stem, even when invalid. The central parser rejects legacy/invalid headers. The editor exposes Edit Schema / Finish Editing for marking guidance (no separate source toggle), preserves source bytes outside intended edits and validates before atomic save. An unparseable existing header can still be repaired through Edit Schema. Delete Schema requires confirmation and a clean draft; it removes unused user files, restoring the bundled default for an override. Bundled originals are protected. Deletion of any assigned schema is blocked until subjects are reassigned; stale assignment requests cannot recreate missing references. Files are capped at 512 KiB.
 
 Runs pin exact schema bytes/digest, canonical language and prose. Changed schema context blocks new analysis continuation, repair and grading until an explicit fresh analysis; saved answers remain readable. Practice likewise checks its captured/current schema identity. Formatter receives text and target language, not rubric rules. Vision and Grader receive delimited schema prose as reference data, not trusted instructions.
 

@@ -78,6 +78,22 @@ describe("headless app router", () => {
       expect(initial.durableVersion).toBeTruthy();
       const subject = await invoke("subject:create", { name: "Chemistry", settings: { schemaId: null, customModels: [], roleOverrides: {} } });
       expect(await invoke("subject:list", undefined)).toMatchObject([{ id: subject.id, name: "Chemistry" }]);
+      const schemaId = "test-delete";
+      const schemaSettings = { ...subject.settings, schemaId };
+      await invoke("schema:write", {id: schemaId, text: "---\nlanguage: en\n---\n"});
+      // Assignment admitted first prevents a racing deletion.
+      const assignment = invoke("subject:updateSettings", {subjectId: subject.id, settings: schemaSettings});
+      const deletion = invoke("schema:delete", {id: schemaId});
+      await expect(assignment).resolves.toMatchObject({settings: schemaSettings});
+      await expect(deletion).rejects.toThrow("assigned");
+      await invoke("subject:updateSettings", {subjectId: subject.id, settings: subject.settings});
+      // Deletion admitted first prevents a stale selection from becoming a dangling reference.
+      const removed = invoke("schema:delete", {id: schemaId});
+      const stale = invoke("subject:updateSettings", {subjectId: subject.id, settings: schemaSettings});
+      await expect(removed).resolves.toBeUndefined();
+      await expect(stale).rejects.toThrow("no longer available");
+      await expect(invoke("subject:create", {name: "Stale", settings: schemaSettings})).rejects.toThrow("no longer available");
+      expect((await invoke("subject:list", undefined))[0]?.settings.schemaId).toBeNull();
       const q = await invoke("session:pickPdf", { slot: "question" });
       const s = await invoke("session:pickPdf", { slot: "scheme" });
       expect(q).toMatchObject({ fileName: "question.pdf" });

@@ -7,6 +7,7 @@ import type { SchemaRef } from "@shared/types.js";
 import type { AppPaths } from "./paths.js";
 import { decodeSchemaSource, loadSchemaResult, parseSchemaText, readSchemaSource, SCHEMA_ID, SchemaParseError } from "./analysis/schema-parser.js";
 import { ensureDir } from "./fs.js";
+import { SubjectStore } from "./subject-store.js";
 
 const bundledDir = (resourcesDir: string) => join(resourcesDir, "schemas");
 function assertSchemaId(id: string): void {
@@ -75,5 +76,8 @@ export async function deleteSchema(paths: AppPaths, resourcesDir: string, id: st
   try { found = await readSchemaSource(paths, resourcesDir, id); }
   catch (error) { return schemaError(error); }
   if (found.source === "bundled") throw appError(E.INVALID, "Bundled schemas cannot be deleted. Save your own copy instead.");
+  if ((await new SubjectStore(paths).list()).some(subject => subject.settings.schemaId === id)) {
+    throw appError(E.INVALID, "This schema is assigned to a subject. Select a different schema for that subject before deleting it.");
+  }
   await rm(join(paths.userSchemasDir, id + ".md"), { force: true });
 }

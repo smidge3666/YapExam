@@ -73,6 +73,30 @@ describe("read / write / delete", () => {
     expect(await readSchema(paths,resources,"bundled-one")).toBe(bundled);
     expect((await listSchemas(paths,resources))[0]).toMatchObject({source:"bundled",language:"en"});
   });
+  it("blocks deletion of assigned standalone schemas and overrides without changing subject settings", async () => {
+    const store = new SubjectStore(paths);
+    const settings = { schemaId: "custom", customModels: [], roleOverrides: {} };
+    await writeSchema(paths, resources, "custom", schema("ms"));
+    await writeSchema(paths, resources, "bundled-one", schema("ms"));
+    const subject = await store.create("Chemistry", settings);
+    await expect(deleteSchema(paths, resources, "custom")).rejects.toMatchObject({code: "E_INVALID", message: expect.stringContaining("assigned")});
+    expect(await readSchema(paths, resources, "custom")).toBe(schema("ms"));
+    expect((await new SubjectStore(paths).get(subject.id))?.settings).toEqual(settings);
+    // Concurrent metadata writes must not put the previous schema back.
+    await Promise.all([
+      store.update(subject.id, {settings: {...settings, schemaId: "bundled-one"}}),
+      store.update(subject.id, {name: "Renamed"}),
+      store.update(subject.id, {sessionCount: 1}),
+    ]);
+    expect(await store.get(subject.id)).toMatchObject({name: "Renamed", sessionCount: 1, settings: {schemaId: "bundled-one"}});
+    await expect(deleteSchema(paths, resources, "bundled-one")).rejects.toMatchObject({code: "E_INVALID"});
+    expect(await readSchema(paths, resources, "bundled-one")).toBe(schema("ms"));
+    await deleteSchema(paths, resources, "custom");
+    const reopenedPaths = appPaths(paths.userData);
+    expect(await readSchema(reopenedPaths, resources, "custom").catch(e => e.code)).toBe("E_NOT_FOUND");
+    expect((await listSchemas(reopenedPaths, resources)).map(ref => ref.id)).toEqual(["bundled-one"]);
+    expect((await new SubjectStore(reopenedPaths).get(subject.id))?.settings.schemaId).toBe("bundled-one");
+  });
   it.each(["../escape","a/b","","..","nul\0byte"])("rejects unsafe id %j",async id=>{
     await expect(readSchema(paths,resources,id)).rejects.toMatchObject({code:"E_INVALID"});
     await expect(writeSchema(paths,resources,id,schema("en"))).rejects.toMatchObject({code:"E_INVALID"});
