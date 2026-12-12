@@ -24,6 +24,7 @@ import {
   type PDFDocumentProxy,
 } from "pdfjs-dist";
 import type { Box, SchemeRegion, SchemeRead } from "@shared/analysis.js";
+import { pdfAssetOptions } from "./pdf-viewer-config.js";
 import { RENDERER_ANALYSIS_CONFIG } from "./analysis-renderer-config.js";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.mjs?url";
 
@@ -94,10 +95,7 @@ export class AnalysisRasteriser {
     await this.#close();
     const task = getDocument({
       url,
-      cMapUrl: new URL("pdf-assets/cmaps/", document.baseURI).toString(),
-      standardFontDataUrl: new URL("pdf-assets/standard_fonts/", document.baseURI).toString(),
-      wasmUrl: new URL("pdf-assets/wasm/", document.baseURI).toString(),
-      useWorkerFetch: true,
+      ...pdfAssetOptions(document.baseURI),
       enableXfa: false,
       disableAutoFetch: true,
       disableStream: false,
