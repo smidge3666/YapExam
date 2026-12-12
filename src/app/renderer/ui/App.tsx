@@ -1961,7 +1961,6 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
     return sessionVoice?.attach();
   }, [sessionVoice]);
   const heldVoice = useRef<HeldKey | null>(null);
-  const orbNavigating = useRef(false);
   const consumedVoiceKeys = useRef(new Set<string>());
   const voiceContext = useRef({ address: answerAddress, readOnly: !!selected?.structureReview, leaving, handwriting });
   useLayoutEffect(() => {
@@ -1971,7 +1970,6 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
   useEffect(() => {
     if (!isMobile() || settingsOpen) return;
     let current = true;
-    setDeepgramConfigured(false);
     void window.harness["deepgram:status"](undefined).then(result => {
       if (current) setDeepgramConfigured(result.ok && result.value.configured);
     }).catch(() => {});
@@ -2225,7 +2223,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
             if (nextUnit.structureReview) {
               void sessionVoice.stopStreaming("commit", "release");
             } else {
-              void sessionVoice.switchUnit({ subjectId: session.subjectId, sessionId: session.id, runId, unitId }, !orbNavigating.current && freshUnits.current.has(unitId));
+              void sessionVoice.switchUnit({ subjectId: session.subjectId, sessionId: session.id, runId, unitId }, freshUnits.current.has(unitId));
             }
           }
           onAccepted?.(); setSelection({ runId, unitId });
@@ -2324,11 +2322,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
           overlay={overlay}
           audioOrb={isMobile() && deepgramConfigured && sessionVoice ? navigate =>
             <FloatingAudioOrb key={`${runId}/${session.questionPdf?.sha256}`} controller={sessionVoice} disabled={!answerAddress || !!selected?.structureReview || leaving || !!removingSlot || settingsOpen || !!contextReview}
-              start={startOrb} navigate={direction => {
-                orbNavigating.current = true;
-                try { return navigate(direction); }
-                finally { orbNavigating.current = false; }
-              }}
+              start={startOrb} navigate={navigate}
               canReset={() => !!answerPanel.current?.canResetOrb()}
               reset={async () => {
                 if (answerPanel.current) return answerPanel.current.resetOrb();

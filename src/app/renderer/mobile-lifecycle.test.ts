@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { dismissMobileDialog, installMobileLifecycle, isMobileAppActive, mobileKeyboardInset, registerMobilePaper, registerMobileShell } from "./mobile-lifecycle.js";
+import { dismissMobileDialog, installMobileLifecycle, isMobileAppActive, mobileKeyboardInset, registerMobilePaper, registerMobilePractice, registerMobileShell } from "./mobile-lifecycle.js";
 
 const modalSelector = ".modal-backdrop:not(.settings-backdrop)";
 const repairSelector = ".answer-discard, .scheme-repair, .practice-context";
@@ -35,6 +35,7 @@ function fakePlatform(mobile = true) {
     innerWidth: 390,
     innerHeight: 800,
     visualViewport: viewport,
+    matchMedia(query: string) { return { matches: query === "(max-width: 767px)" && this.innerWidth <= 767 }; },
   });
   vi.stubGlobal("document", doc);
   vi.stubGlobal("window", win);
@@ -78,17 +79,45 @@ describe("mobile lifecycle", () => {
     });
     const dispose = installMobileLifecycle(platform.app, platform.keyboard);
     try {
-      for (const layer of ["dialog", "panel", "drawer", "settings", "session", "home"]) {
+      for (const layer of ["dialog", "drawer", "settings", "panel", "session", "home"]) {
         platform.fire("backButton");
         expect(log.at(-1)).toBe(layer);
+        if (layer === "drawer" || layer === "settings") expect(panel).toBe(true);
         expect(platform.minimizeApp).not.toHaveBeenCalled();
       }
-      expect(log).toEqual(["dialog", "panel", "drawer", "settings", "session", "home"]);
+      expect(log).toEqual(["dialog", "drawer", "settings", "panel", "session", "home"]);
       platform.fire("backButton");
       expect(platform.minimizeApp).toHaveBeenCalledTimes(1);
     } finally {
       dispose(); unregisterPaper(); unregisterShell();
     }
+  });
+
+  it("returns from phone Practice detail through navigation, consuming Back until the draft save completes", () => {
+    const p = fakePlatform();
+    const goHome = vi.fn(() => true);
+    const unregisterShell = registerMobileShell({ closeDrawerOrSettings: () => false, leaveSession: () => false, goHome });
+    const navigate = vi.fn();
+    const unregisterPractice = registerMobilePractice(navigate);
+    const dispose = installMobileLifecycle(p.app, p.keyboard);
+    try {
+      p.fire("backButton");
+      expect(navigate).toHaveBeenCalledExactlyOnceWith(null);
+      expect(goHome).not.toHaveBeenCalled();
+      // The detail stays mounted while its existing asynchronous draft save settles.
+      p.fire("backButton");
+      expect(navigate).toHaveBeenCalledTimes(2);
+      expect(goHome).not.toHaveBeenCalled();
+      p.win.innerWidth = 800;
+      p.fire("backButton");
+      expect(navigate).toHaveBeenCalledTimes(2);
+      expect(goHome).toHaveBeenCalledTimes(1);
+      p.win.innerWidth = 390;
+      unregisterPractice();
+      p.fire("backButton");
+      expect(goHome).toHaveBeenCalledTimes(2);
+      expect(navigate).toHaveBeenCalledTimes(2);
+    } finally { dispose(); unregisterPractice(); unregisterShell(); }
   });
 
   it("dismisses the topmost visible modal; a disabled cancel or busy dialog consumes Back", () => {

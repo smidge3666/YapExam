@@ -1,4 +1,5 @@
 import { renderToStaticMarkup } from "react-dom/server";
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import type { HarnessApi } from "@shared/ipc.js";
 import type { AnswerDraft, AnswerDraftSave } from "@shared/voice.js";
@@ -53,8 +54,16 @@ function draftFixture() {
 }
 
 describe("floating audio orb", () => {
-  it("holds, scrubs down/up, and releases through the same warm controller without reconnecting", async () => {
+  it.each([false, true])("holds, scrubs down/up, and releases without reconnecting (destination reset: %s)", async (resetDestination) => {
     const { controller, api, mic } = controllerFixture();
+    const freshUnits = new Set<string>();
+    if (resetDestination) {
+      const fixture = draftFixture();
+      const undo = await resetOrbDraft({ drafts: fixture.drafts, address: second, previousFresh: false,
+        setFresh: fresh => { if (fresh) freshUnits.add(second.unitId); else freshUnits.delete(second.unitId); },
+        clearEditor: () => {}, canUndo: () => true, save: fixture.save });
+      expect(undo).not.toBeNull();
+    }
     const feedback = vi.fn(), show = vi.fn();
     let pending = Promise.resolve();
     const gesture = new OrbGesture({
@@ -67,7 +76,7 @@ describe("floating audio orb", () => {
         const target = direction === "next" && controller.getSnapshot().active?.unitId === first.unitId ? second :
           direction === "previous" && controller.getSnapshot().active?.unitId === second.unitId ? first : null;
         if (!target) return null;
-        pending = controller.switchUnit(target, false);
+        pending = controller.switchUnit(target, freshUnits.has(target.unitId));
         return target.unitId;
       },
       release: cancel => { pending = controller.stopStreaming(cancel ? "cancel" : "commit", "release"); },
@@ -84,7 +93,7 @@ describe("floating audio orb", () => {
       gesture.move(1, 300, 248);
       await pending;
       expect(api["voice:holdCut"]).toHaveBeenNthCalledWith(1, expect.objectContaining({
-        reason: "switch", mode: "commit", nextUnitId: "2", nextFresh: false,
+        reason: "switch", mode: "commit", nextUnitId: "2", nextFresh: resetDestination,
       }));
       expect(show).toHaveBeenLastCalledWith(true, false, "2");
       gesture.move(1, 300, 200);
@@ -101,6 +110,16 @@ describe("floating audio orb", () => {
       expect(mic).toHaveBeenCalledTimes(1);
       expect(feedback.mock.calls).toEqual([["tick"], ["tick"]]);
     } finally { await controller.close(); controller.dispose(); }
+  });
+
+  it("routes orb selection through the same per-unit freshness check as other paper navigation", () => {
+    // The gesture tests exercise the real voice controller but stub the paper
+    // selection callback. Guard the actual SessionScreen wiring as well.
+    const app = readFileSync(new URL("./App.tsx", import.meta.url), "utf8");
+    expect(app).toMatch(/sessionVoice\.switchUnit\(\{[^}]+\},\s*freshUnits\.current\.has\(unitId\)\)/);
+    expect(app).toContain("start={startOrb} navigate={navigate}");
+    expect(app).not.toContain("orbNavigating");
+    expect(app).not.toContain("setDeepgramConfigured(false)");
   });
 
   it("rejects delayed admission after release or pause, but commits already-admitted holds immediately", async () => {

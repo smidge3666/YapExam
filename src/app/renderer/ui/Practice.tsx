@@ -15,6 +15,7 @@ import { practiceMaximum } from "./practice-marks.js";
 import { SchemeMarkdown } from "./SchemeMarkdown.js";
 import { GradeItems } from "./AnswerPanel.js";
 import { savedMaximum } from "./mark-display.js";
+import { registerMobilePractice } from "../mobile-lifecycle.js";
 import "./practice.css";
 
 export type PracticeDeparture = MutableRefObject<((after: () => void) => void) | null>;
@@ -272,6 +273,9 @@ export function Practice({ subjects, openSource, departure }: { subjects: readon
     return () => { departure.current = null; };
   });
   const navigate = (id: string | null) => { if (id !== selected) void saveDraft(() => setSelected(id)); };
+  useLayoutEffect(() => {
+    if (selected) return registerMobilePractice(navigate);
+  });
   const review = (kind: "known" | "again" | "grade") => {
     if (!detail || recording) return;
     void run(async () => {

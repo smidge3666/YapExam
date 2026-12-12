@@ -9,6 +9,7 @@ type BackHandlers = {
   closeDialog: () => boolean;
   closePanel: () => boolean;
   closeDrawerOrSettings: () => boolean;
+  closePracticeDetail: () => boolean;
   leaveSession: () => boolean;
   goHome: () => boolean;
   minimize: () => void;
@@ -16,8 +17,8 @@ type BackHandlers = {
 
 /** Consume exactly one layer; a busy layer can consume Back without dismissing. */
 export function unwindMobileBack(handlers: BackHandlers) {
-  if (handlers.closeDialog() || handlers.closePanel() || handlers.closeDrawerOrSettings() ||
-      handlers.leaveSession() || handlers.goHome()) return;
+  if (handlers.closeDialog() || handlers.closeDrawerOrSettings() || handlers.closePanel() ||
+      handlers.closePracticeDetail() || handlers.leaveSession() || handlers.goHome()) return;
   handlers.minimize();
 }
 
@@ -25,6 +26,7 @@ type ShellHandlers = Pick<BackHandlers, "closeDrawerOrSettings" | "leaveSession"
 type PaperHandlers = Pick<BackHandlers, "closePanel"> & { pause: () => void | Promise<void> };
 let shell: ShellHandlers | undefined;
 let paper: PaperHandlers | undefined;
+let practiceBack: ((id: null) => void) | undefined;
 let mobileAppActive = true;
 export const isMobileAppActive = () => mobileAppActive;
 
@@ -38,6 +40,13 @@ export function registerMobilePaper(handlers: PaperHandlers) {
   if (!isMobile()) return () => {};
   paper = handlers;
   return () => { if (paper === handlers) paper = undefined; };
+}
+
+/** A selected Practice card owns phone Back through its existing draft-save navigation. */
+export function registerMobilePractice(navigate: (id: null) => void) {
+  if (!isMobile()) return () => {};
+  practiceBack = navigate;
+  return () => { if (practiceBack === navigate) practiceBack = undefined; };
 }
 
 /** Only explicit dismiss controls are invoked; never guess from localized button labels. */
@@ -90,6 +99,11 @@ export function installMobileLifecycle(
     unwindMobileBack({
       closeDialog: () => dismissMobileDialog(document),
       closePanel: () => paper?.closePanel() ?? false,
+      closePracticeDetail: () => {
+        if (!practiceBack || !window.matchMedia("(max-width: 767px)").matches) return false;
+        practiceBack(null);
+        return true;
+      },
       ...shell,
       minimize: () => { void app.minimizeApp().catch(() => {}); },
     });

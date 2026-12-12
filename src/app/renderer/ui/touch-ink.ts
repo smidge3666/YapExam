@@ -11,6 +11,10 @@ export class TouchInkGuard {
   up = (event: Pick<PointerEvent, "pointerType" | "pointerId">) => {
     if (event.pointerType === "touch") this.#touches.delete(event.pointerId);
   };
+  reset = () => {
+    this.#touches.clear();
+    this.cancelTouch();
+  };
   admits(event: Pick<PointerEvent, "pointerType" | "isPrimary" | "button">, fingerDraw: boolean): boolean {
     if (event.pointerType === "touch") return fingerDraw && event.isPrimary && this.#touches.size === 1 && event.button === 0;
     return (event.pointerType === "mouse" || event.pointerType === "pen") &&
@@ -20,10 +24,14 @@ export class TouchInkGuard {
     window.addEventListener("pointerdown", this.down, true);
     window.addEventListener("pointerup", this.up, true);
     window.addEventListener("pointercancel", this.up, true);
+    window.addEventListener("blur", this.reset);
+    window.addEventListener("yapexam:mobile-pause", this.reset);
     return () => {
       window.removeEventListener("pointerdown", this.down, true);
       window.removeEventListener("pointerup", this.up, true);
       window.removeEventListener("pointercancel", this.up, true);
+      window.removeEventListener("blur", this.reset);
+      window.removeEventListener("yapexam:mobile-pause", this.reset);
       this.#touches.clear();
     };
   }
