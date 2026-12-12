@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { readFile, rm, stat, writeFile } from "node:fs/promises";
 import { get as httpGet } from "node:http";
 import { zstdDecompressSync } from "node:zlib";
 import { createModels, getSupportedThinkingLevels, type Api, type Model, type OAuthCredential } from "@earendil-works/pi-ai";
@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { appPaths, chatGPTPlanHostFile, piNativeAuthFile, piNativeDeviceIdFile } from "./paths.js";
 import { trackTempDir } from "./test-support/temp-dirs.js";
 import { PiNativeService, denyNativeAuthContext } from "./pi-native-service.js";
-import { nativeDeviceId, normalizeNativeKey, PiNativeCredentialStore, type PiNativeStorageAdapter } from "./pi-native-credentials.js";
+import { ensureNativeDeviceId, nativeDeviceId, normalizeNativeKey, PiNativeCredentialStore, type PiNativeStorageAdapter } from "./pi-native-credentials.js";
 import { auditNativeFactory } from "./pi-native-inventory.js";
 import type { NativeModelInput } from "./pi-native-transport.js";
 
@@ -102,8 +102,9 @@ function wireResponse(api: Api): Response {
   throw new Error("Unimplemented synthetic wire protocol");
 }
 
-async function fixture() {
+async function fixture(legacy?: string) {
   const paths = appPaths(await trackTempDir("yapexam-native-auth-"));
+  if (legacy !== undefined) await writeFile(chatGPTPlanHostFile(paths), legacy);
   const f = storageFixture();
   const fetcher = vi.fn<typeof fetch>(async () => responsesSse());
   const service = new PiNativeService(paths, f.storage, fetcher);
@@ -214,13 +215,29 @@ describe("Pi native credentials and model admission (synthetic only)", () => {
   });
 
   it("migrates a legacy bare UUID and keeps it stable across reads without modifying the old record", async () => {
-    const f = await fixture(), legacy = JSON.stringify("urn:uuid:" + device);
-    await writeFile(chatGPTPlanHostFile(f.paths), legacy);
+    const legacy = JSON.stringify("urn:uuid:" + device), f = await fixture(legacy);
     expect(nativeDeviceId(f.paths)).toBe(device);
     expect(await readFile(piNativeDeviceIdFile(f.paths), "utf8")).toBe(device);
     expect(await readFile(chatGPTPlanHostFile(f.paths), "utf8")).toBe(legacy);
     expect(nativeDeviceId(f.paths)).toBe(device);
     if (process.platform !== "win32") expect((await stat(piNativeDeviceIdFile(f.paths))).mode & 0o777).toBe(0o600);
+  });
+
+  it("preloads a stable device ID per profile and serves the synchronous callback without disk access", async () => {
+    const paths = appPaths(await trackTempDir("yapexam-native-device-"));
+    const store = new PiNativeCredentialStore(paths, storageFixture().storage);
+    await store.initialize([]);
+    const [id, concurrentId] = await Promise.all([ensureNativeDeviceId(paths), ensureNativeDeviceId(paths)]);
+    expect(concurrentId).toBe(id);
+    expect(await readFile(piNativeDeviceIdFile(paths), "utf8")).toBe(id);
+    // A disk-backed fallback would generate a new identity or recreate the file.
+    await rm(piNativeDeviceIdFile(paths));
+    expect(nativeDeviceId(paths)).toBe(id);
+    expect(await ensureNativeDeviceId(paths)).toBe(id);
+    await expect(stat(piNativeDeviceIdFile(paths))).rejects.toMatchObject({ code: "ENOENT" });
+    const otherProfile = await fixture(JSON.stringify("urn:uuid:" + device));
+    expect(nativeDeviceId(otherProfile.paths)).toBe(device);
+    expect(nativeDeviceId(paths)).toBe(id);
   });
 
   it("serializes SDK OAuth rotation under the store lock and rejects invalidated writes", async () => {
@@ -378,8 +395,7 @@ describe("Sign in with ChatGPT (mocked token endpoint)", () => {
   const token = { access_token: access, refresh_token: "synthetic-refresh", expires_in: 3600,
     scope: "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct", id_token: "synthetic-id-token" };
   it.each(["manual", "callback"] as const)("uses stable identity and persists OAuth through %s", async mode => {
-    const f = await fixture();
-    await writeFile(chatGPTPlanHostFile(f.paths), JSON.stringify("urn:uuid:" + device));
+    const f = await fixture(JSON.stringify("urn:uuid:" + device));
     const tokenFetch = vi.fn<typeof fetch>(async (url, init) => {
       expect(url).toBe("https://auth.openai.com/api/accounts/oauth/token");
       expect(init?.body).toBeInstanceOf(URLSearchParams);

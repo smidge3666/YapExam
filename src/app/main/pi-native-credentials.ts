@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { lstat, mkdir, open, readFile, rm } from "node:fs/promises";
+import { lstat, mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
 import type { AuthOperationOptions, Credential, CredentialInfo, CredentialStore } from "@earendil-works/pi-ai";
 import type { SafeStorageInfo } from "@shared/types.js";
 import { newId } from "./fs.js";
@@ -42,10 +42,58 @@ export function normalizeNativeKey(value: unknown): string {
 }
 
 const uuidV4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const deviceIdCache = new Map<string, string>();
+const deviceIdPreloads = new Map<string, Promise<string>>();
+
+/** Preload once per profile before Pi's synchronous login callback runs. */
+export async function ensureNativeDeviceId(paths: AppPaths): Promise<string> {
+  const cached = deviceIdCache.get(paths.userData);
+  if (cached !== undefined) return cached;
+  const pending = deviceIdPreloads.get(paths.userData);
+  if (pending) return pending;
+  const preload = readOrCreateNativeDeviceId(paths).then(id => {
+    deviceIdCache.set(paths.userData, id);
+    return id;
+  });
+  deviceIdPreloads.set(paths.userData, preload);
+  try { return await preload; }
+  finally { deviceIdPreloads.delete(paths.userData); }
+}
+
+async function readOrCreateNativeDeviceId(paths: AppPaths): Promise<string> {
+  const file = piNativeDeviceIdFile(paths);
+  try {
+    const st = await lstat(file);
+    if (!st.isFile() || st.size > 64) throw new PiNativeFault("storage");
+    const id = await readFile(file, "utf8");
+    if (!uuidV4.test(id)) throw new PiNativeFault("storage");
+    return id;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw new PiNativeFault("storage");
+  }
+  let id = randomUUID();
+  try {
+    const legacy = chatGPTPlanHostFile(paths);
+    const st = await lstat(legacy);
+    if (st.isFile() && st.size <= 128) {
+      const value: unknown = JSON.parse(await readFile(legacy, "utf8"));
+      if (typeof value === "string" && value.startsWith("urn:uuid:") && uuidV4.test(value.slice(9))) id = value.slice(9) as ReturnType<typeof randomUUID>;
+    }
+  } catch { /* A missing or invalid legacy identity is not required. */ }
+  const temporary = file + "." + randomBytes(12).toString("hex") + ".tmp";
+  try {
+    await writeFile(temporary, id, { flag: "wx", mode: 0o600 });
+    await rename(temporary, file);
+    return id;
+  } catch { throw new PiNativeFault("storage"); }
+  finally { await rm(temporary, { force: true }).catch(() => undefined); }
+}
 
 /** Pi's login callback is synchronous. The profile lock and atomic rename protect
  * this non-secret installation identity; the legacy file is read only. */
 export function nativeDeviceId(paths: AppPaths): string {
+  const cached = deviceIdCache.get(paths.userData);
+  if (cached !== undefined) return cached;
   const file = piNativeDeviceIdFile(paths);
   try {
     const st = lstatSync(file);
