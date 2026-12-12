@@ -10,6 +10,7 @@ import { installMobileGlobals } from "./globals.js";
 import type { YapExamNativePlugin } from "./native-plugin.js";
 import { createMobileShellHost, type MobileWindow } from "./shell-host-mobile.js";
 import { lstat, mkdir, readdir, readFile, writeFile, setMobileFsBackend } from "./shims/node-fs-promises.js";
+import { serializePracticeStore } from "./capacitor-sql-database.js";
 
 const WORKSPACE_VERSION = "3\n"; // Same byte-for-byte contract as workspace-version.ts.
 const WORKSPACE_REJECTION_MESSAGE =
@@ -106,7 +107,17 @@ export async function bootstrapMobileApp(options: MobileBootstrapOptions): Promi
         handlers.set(channel, handler);
       },
     };
-    router = await registerAppRouter(registrar, { paths, providers, subjects, sessions, settings }, mobile.host);
+    // Browser JavaScript has no Node AsyncLocalStorage. Serialize Practice
+    // invocations at the store boundary, including standalone reads, so its
+    // internal asynchronous SQL transactions retain exclusive ownership.
+    const { PracticeStore } = await import("../../app/main/practice-store.js");
+    const openPractice = PracticeStore.open;
+    try {
+      PracticeStore.open = async (...args) => serializePracticeStore(await openPractice(...args));
+      router = await registerAppRouter(registrar, { paths, providers, subjects, sessions, settings }, mobile.host);
+    } finally {
+      PracticeStore.open = openPractice;
+    }
     const windowChannels = {
       "window:minimize": async () => ({ ok: true, value: undefined }),
       "window:close": async () => ({ ok: true, value: undefined }),

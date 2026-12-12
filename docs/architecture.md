@@ -77,3 +77,9 @@ Each Practice assessment has its own persisted attempt identity; uncertain/inter
 ## Runtime resources
 
 [resources/agents](../resources/agents) and [resources/schemas](../resources/schemas) contain executable prompt and schema data, not documentation. Main validates user overrides and loads them through shared loaders; editing does not dispatch tasks. Do not hardcode provider/model choices, prompts or exam-specific semantic rules in TypeScript. See [providers](providers.md) and [grading](grading.md).
+
+## Android native bridge (Phase 3)
+
+The Capacitor entrypoint selects the native drivers when running on Android unless a driver is injected. The single native plugin delegates filesystem, SQLite, credential storage, pull HTTP, loopback OAuth, speech, PDF ranges and staging to separate native bridges. The filesystem is confined to the app's private workspace, including the synchronous credential rename. The native picker streams into a private staged file (0600); staging and export directories use 0700. Plugin initialization removes abandoned regular staged PDF copies without following symlinks or creating the workspace. Existing shared import/hash/copy paths can still read whole-file bytes afterward. Staged exports are private paths, not a Share Sheet. Cloud backup and device transfer exclude private workspace and credential data.
+
+The mobile SQLite driver queues whole transactions and transports BLOBs as tagged base64. Because browser JavaScript lacks Node async-local context, mobile bootstrap serializes public PracticeStore invocations (including standalone reads) at the store boundary; calls inside those invocations use the original store receiver. The raw adapter is not a general async-context-aware database for independent concurrent callers, and transaction calls during an active callback reject immediately rather than deadlock. Android OS SQLite compatibility and device validation limits are recorded in [testing](testing.md).

@@ -81,3 +81,13 @@ Report actual build/prompt identities, coverage denominators and what was indepe
 ## Isolated fixture diagnostic
 
 The CoS diagnostic seam is a synthetic-text-only, process-local fixture utility, not a supported inference provider. It admits one immutable request, requires explicit matching approval before accepting a bounded fixture reply, and invalidates the request on cancellation, timeout or completion. It has no production IPC, account access, network, PDF image or real-answer input. Consumers still apply ordinary role validation. Run `node --test scripts/cos-fixture-diagnostic.node-check.mjs` for its focused contract checks. Never integrate browser chat automation as a production provider.
+
+## Android Phase 3 verification
+
+In a fresh worktree, generate the offline PDF fixtures with `npm run fixtures` before running the full suite. The Phase 3 host checks passed: 68 mobile tests (21 new adapter tests), mobile build and bundle purity (106 text assets, 532 literal imports, zero forbidden references), 1,529 full-suite tests passed with four skipped, typecheck, desktop build, and `npx cap sync android`. These exercise mocked native RPC contracts, not the Kotlin implementation on Android. JDK 21 was available, but the Android SDK was absent; Gradle assembly and device checks remain unverified.
+
+The Android scaffold declares minSdk 26 and targetSdk 35. The unchanged Practice schema requires SQLite STRICT tables (SQLite 3.37 or later); stock Android API 26–33 system SQLite does not meet that requirement. Practice initialization is expected to fail on those versions rather than weaken the schema. A larger CursorWindow for BLOBs is available from API 28; native BLOB capacity and actual Android behavior still require device verification.
+
+Phase 3 PR #50 review follow-up: 72 mobile tests (25 adapter tests), 1,533 full-suite tests passed with four skipped, typecheck, mobile build and bundle purity (106 text assets, 532 literal imports, zero forbidden references), desktop build, and Capacitor sync passed. The new Android instrumentation test for staged-file cleanup has not run: the Android SDK remains unavailable.
+
+The HTTP bridge prevents repeated dispatch and strips a zero-delay `Retry-After` on HTTP 503 before OkHttp's follow-up logic. The speech bridge now has the requested matching guard, but inspection of the pinned OkHttp 4.12.0 source shows that `RealCall` bypasses network interceptors for WebSocket calls and `RealWebSocket` replaces the event listener. Therefore a 503 WebSocket upgrade follow-up remains a known no-replay limitation; do not claim the interceptor prevents it or treat the native speech transport as validated.

@@ -1,0 +1,171 @@
+package com.yapexam.app.nativebridge
+
+import androidx.activity.result.ActivityResult
+import com.getcapacitor.JSObject
+import com.getcapacitor.Plugin
+import com.getcapacitor.PluginCall
+import com.getcapacitor.PluginMethod
+import com.getcapacitor.annotation.ActivityCallback
+import com.getcapacitor.annotation.CapacitorPlugin
+
+@CapacitorPlugin(name = "YapExamNative")
+class YapExamNativePlugin : Plugin() {
+    private lateinit var fs: FsBridge
+    private lateinit var sqlite: SqliteBridge
+    private lateinit var keystore: KeystoreBridge
+    private lateinit var http: HttpStreamBridge
+    private lateinit var oauth: OAuthLoopbackBridge
+    private lateinit var speech: SpeechSocketBridge
+    private lateinit var pickers: PickersBridge
+
+    override fun load() {
+        fs = FsBridge(context)
+        sqlite = SqliteBridge(fs)
+        keystore = KeystoreBridge()
+        http = HttpStreamBridge(::emit)
+        oauth = OAuthLoopbackBridge(activity, ::emit)
+        speech = SpeechSocketBridge(::emit)
+        pickers = PickersBridge(context)
+        pickers.cleanupStagedPicks()
+        bridge.webView.addJavascriptInterface(SyncFsInterface(fs), "__yapexamSyncFs")
+    }
+
+    private fun emit(event: String, data: JSObject) {
+        // Capacitor owns the bridge's listener state on its plugin thread.
+        bridge.execute { notifyListeners(event, data) }
+    }
+
+    @PluginMethod
+    fun getAppVersion(call: PluginCall) {
+        val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        if (version == null) call.reject("Application version unavailable")
+        else call.resolve(JSObject().put("version", version))
+    }
+
+    @PluginMethod
+    fun fsStat(call: PluginCall) { fs.fsStat(call) }
+
+    @PluginMethod
+    fun fsReaddir(call: PluginCall) { fs.fsReaddir(call) }
+
+    @PluginMethod
+    fun fsMkdir(call: PluginCall) { fs.fsMkdir(call) }
+
+    @PluginMethod
+    fun fsReadFile(call: PluginCall) { fs.fsReadFile(call) }
+
+    @PluginMethod
+    fun fsReadRange(call: PluginCall) { fs.fsReadRange(call) }
+
+    @PluginMethod
+    fun fsWriteFile(call: PluginCall) { fs.fsWriteFile(call) }
+
+    @PluginMethod
+    fun fsRename(call: PluginCall) { fs.fsRename(call) }
+
+    @PluginMethod
+    fun fsRm(call: PluginCall) { fs.fsRm(call) }
+
+    @PluginMethod
+    fun fsUtimes(call: PluginCall) { fs.fsUtimes(call) }
+
+    @PluginMethod
+    fun sqliteOpen(call: PluginCall) { sqlite.sqliteOpen(call) }
+
+    @PluginMethod
+    fun sqliteExec(call: PluginCall) { sqlite.sqliteExec(call) }
+
+    @PluginMethod
+    fun sqliteRun(call: PluginCall) { sqlite.sqliteRun(call) }
+
+    @PluginMethod
+    fun sqliteGet(call: PluginCall) { sqlite.sqliteGet(call) }
+
+    @PluginMethod
+    fun sqliteAll(call: PluginCall) { sqlite.sqliteAll(call) }
+
+    @PluginMethod
+    fun sqliteBeginTransaction(call: PluginCall) { sqlite.sqliteBeginTransaction(call) }
+
+    @PluginMethod
+    fun sqliteCommitTransaction(call: PluginCall) { sqlite.sqliteCommitTransaction(call) }
+
+    @PluginMethod
+    fun sqliteRollbackTransaction(call: PluginCall) { sqlite.sqliteRollbackTransaction(call) }
+
+    @PluginMethod
+    fun sqliteClose(call: PluginCall) { sqlite.sqliteClose(call) }
+
+    @PluginMethod
+    fun keystoreDescribe(call: PluginCall) { keystore.keystoreDescribe(call) }
+
+    @PluginMethod
+    fun keystoreEncrypt(call: PluginCall) { keystore.keystoreEncrypt(call) }
+
+    @PluginMethod
+    fun keystoreDecrypt(call: PluginCall) { keystore.keystoreDecrypt(call) }
+
+    @PluginMethod
+    fun httpOpen(call: PluginCall) { http.httpOpen(call) }
+
+    @PluginMethod
+    fun httpPull(call: PluginCall) { http.httpPull(call) }
+
+    @PluginMethod
+    fun httpAbort(call: PluginCall) { http.httpAbort(call) }
+
+    @PluginMethod
+    fun loopbackListen(call: PluginCall) { oauth.loopbackListen(call) }
+
+    @PluginMethod
+    fun loopbackRespond(call: PluginCall) { oauth.loopbackRespond(call) }
+
+    @PluginMethod
+    fun loopbackClose(call: PluginCall) { oauth.loopbackClose(call) }
+
+    @PluginMethod
+    fun loopbackCloseAllConnections(call: PluginCall) { oauth.loopbackCloseAllConnections(call) }
+
+    @PluginMethod
+    fun openExternalUrl(call: PluginCall) { oauth.openExternalUrl(call) }
+
+    @PluginMethod
+    fun speechOpen(call: PluginCall) { speech.speechOpen(call) }
+
+    @PluginMethod
+    fun speechSend(call: PluginCall) { speech.speechSend(call) }
+
+    @PluginMethod
+    fun speechClose(call: PluginCall) { speech.speechClose(call) }
+
+    @PluginMethod
+    fun speechTerminate(call: PluginCall) { speech.speechTerminate(call) }
+
+    @PluginMethod
+    fun pickJsonFile(call: PluginCall) { pickers.pickJsonFile(call) }
+
+    @PluginMethod
+    fun copyText(call: PluginCall) { bridge.executeOnMainThread { pickers.copyText(call) } }
+
+    @PluginMethod
+    fun pickPdfFile(call: PluginCall) {
+        bridge.executeOnMainThread {
+            pickers.launchPdf(call) { intent -> startActivityForResult(call, intent, "pdfPicked") }
+        }
+    }
+
+    @ActivityCallback
+    fun pdfPicked(call: PluginCall?, result: ActivityResult) {
+        pickers.finishPdf(call, result)
+    }
+
+    override fun handleOnDestroy() {
+        http.destroy()
+        oauth.destroy()
+        speech.destroy()
+        sqlite.closeAll()
+        pickers.close()
+        bridge.webView.removeJavascriptInterface("__yapexamSyncFs")
+        super.handleOnDestroy()
+    }
+}

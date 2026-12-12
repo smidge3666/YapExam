@@ -1,0 +1,82 @@
+import { registerPlugin, type PluginListenerHandle } from "@capacitor/core";
+import type { SafeStorageInfo, PdfSlot } from "@shared/types.js";
+import type { MobileFsMetadata } from "./fs-backend.js";
+import type { NativeLoopbackResponse } from "./native-plugin.js";
+
+type Path = { path: string };
+type Id = { id: string };
+type Rename = { from: string; to: string };
+export type WireSqlValue = string | number | null | { __blob: string };
+export type WireSqlRow = Record<string, WireSqlValue>;
+type Statement = Id & { sql: string; params?: readonly WireSqlValue[] };
+export type BridgeEvents = {
+  "http:headers": Id & { status: number; statusText: string; headers: Record<string, string[]> };
+  "http:chunk": Id & { data: string };
+  "http:end": Id;
+  "http:error": Id;
+  "loopback:request": Id & { requestId: string; method: string; url: string };
+  "speech:open": Id & { status: number };
+  "speech:message": Id & { text?: string; data?: string };
+  "speech:error": Id & { status?: number };
+  "speech:close": Id & { code: number };
+};
+
+export interface CapacitorBridge {
+  addListener<K extends keyof BridgeEvents>(event: K, listener: (event: BridgeEvents[K]) => void): Promise<PluginListenerHandle>;
+  getAppVersion(): Promise<{ version: string }>;
+  fsStat(options: Path): Promise<MobileFsMetadata>;
+  fsReaddir(options: Path): Promise<{ entries: string[] }>;
+  fsMkdir(options: Path & { mode: number }): Promise<void>;
+  fsReadFile(options: Path): Promise<{ bytes: string }>;
+  fsReadRange(options: Path & { offset: number; length: number }): Promise<{ bytes: string }>;
+  fsWriteFile(options: Path & { bytes: string; mode: number }): Promise<void>;
+  fsRename(options: Rename): Promise<void>;
+  fsRm(options: Path & { recursive: boolean }): Promise<void>;
+  fsUtimes(options: Path & { atimeMs: number; mtimeMs: number }): Promise<void>;
+  sqliteOpen(options: Path): Promise<Id>;
+  sqliteExec(options: Statement): Promise<void>;
+  sqliteRun(options: Statement): Promise<{ changes: number }>;
+  sqliteGet(options: Statement): Promise<{ row: WireSqlRow | null }>;
+  sqliteAll(options: Statement): Promise<{ rows: WireSqlRow[] }>;
+  sqliteBeginTransaction(options: Id): Promise<void>;
+  sqliteCommitTransaction(options: Id): Promise<void>;
+  sqliteRollbackTransaction(options: Id): Promise<void>;
+  sqliteClose(options: Id): Promise<void>;
+  keystoreDescribe(): Promise<SafeStorageInfo>;
+  keystoreEncrypt(options: { plaintext: string }): Promise<{ blob: string }>;
+  keystoreDecrypt(options: { blob: string }): Promise<{ plaintext: string; shouldReEncrypt: boolean }>;
+  pickPdfFile(options: { slot: PdfSlot }): Promise<{ path: string | null }>;
+  pickJsonFile(options: { defaultName: string }): Promise<{ path: string | null }>;
+  copyText(options: { text: string }): Promise<void>;
+  openExternalUrl(options: { url: string }): Promise<void>;
+  httpOpen(options: Id & { url: string; method: string; headers: Record<string, string>; body?: string }): Promise<void>;
+  httpPull(options: Id): Promise<void>;
+  httpAbort(options: Id): Promise<void>;
+  loopbackListen(options: Id & { port: number; host: "localhost" | "127.0.0.1" }): Promise<{ port: number }>;
+  loopbackRespond(options: Id & { requestId: string } & NativeLoopbackResponse): Promise<void>;
+  loopbackClose(options: Id): Promise<void>;
+  loopbackCloseAllConnections(options: Id): Promise<void>;
+  speechOpen(options: Id & { url: string; headers: Record<string, string> }): Promise<void>;
+  speechSend(options: Id & { text?: string; data?: string }): Promise<void>;
+  speechClose(options: Id): Promise<void>;
+  speechTerminate(options: Id): Promise<void>;
+}
+
+export const nativeBridge = registerPlugin<CapacitorBridge>("YapExamNative");
+
+/** The bridge sends JSON, not ArrayBuffers. Keep base64 at this one boundary. */
+export function encodeBase64(bytes: Uint8Array): string {
+  // Avoid spreading large byte arrays onto the stack.
+  let binary = "";
+  for (let offset = 0; offset < bytes.length; offset += 0x4000) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x4000));
+  }
+  return btoa(binary);
+}
+
+export function decodeBase64(value: string): Uint8Array<ArrayBuffer> {
+  const binary = atob(value);
+  const result = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) result[i] = binary.charCodeAt(i);
+  return result;
+}
