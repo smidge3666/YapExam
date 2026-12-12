@@ -1,8 +1,10 @@
 [data-mobile="true"] .floating-audio-orb {
   position: absolute;
-  z-index: 12;
-  right: max(16px, env(safe-area-inset-right));
-  top: 48%;
+  z-index: 11;
+  /* The pane already lives inside the root safe area. Match the pencil's
+     dock inset and clear the live composer height, even when it expands. */
+  right: var(--mobile-paper-dock-right, 16px);
+  bottom: min(calc(max(72px, var(--composer-clearance, 72px)) + var(--mobile-keyboard-inset, 0px)), max(calc(72px + var(--mobile-keyboard-inset, 0px)), calc(100% - 180px)));
   display: flex;
   align-items: center;
   justify-content: center;
@@ -61,17 +63,27 @@
   border-radius: 2px;
   background: currentColor;
 }
-[data-mobile="true"] .audio-orb-hud,
-[data-mobile="true"] .audio-orb-undo {
+[data-mobile="true"] .audio-orb-feedback {
   position: absolute;
   right: 70px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  width: max-content;
+  max-width: min(220px, 58vw);
+  pointer-events: none;
+}
+[data-mobile="true"] .audio-orb-hud,
+[data-mobile="true"] .audio-orb-undo {
   background: var(--panel, #333);
   color: var(--text, #fff);
   border: 1px solid currentColor;
   border-radius: 12px;
   padding: 8px 12px;
   width: max-content;
-  max-width: min(220px, 58vw);
+  max-width: 100%;
+  overflow-wrap: anywhere;
   box-shadow: 0 4px 16px #0003;
 }
 [data-mobile="true"] .floating-audio-orb[data-armed="true"] .audio-orb-hud {
@@ -79,8 +91,8 @@
   color: #fff;
 }
 [data-mobile="true"] .audio-orb-undo {
-  top: 76px;
-  right: 0;
+  /* Keep the reset action beside the orb instead of covering the pencil or
+     falling below the viewport. */
   pointer-events: auto;
 }
 [data-mobile="true"] .audio-orb-undo button {

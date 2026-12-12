@@ -12,10 +12,52 @@ const state: AnalysisStateView = { runId: "run-current", status: "complete_with_
   { pageKey: "q:04", pageNumber: 4, slot: "question", error: "timeout" },
   { pageKey: "s:06", pageNumber: 6, slot: "scheme", error: "malformed_output" },
 ] };
-function render(overrides: Partial<AnalysisStateView> = {}, blockReason: string | null = null, hasEstimate = true, units: GradableUnit[] = [], formatterBlockReason: string | null = null, progress: RunProgressView | null = null) {
+function render(overrides: Partial<AnalysisStateView> = {}, blockReason: string | null = null, hasEstimate = true, units: GradableUnit[] = [], formatterBlockReason: string | null = null, progress: RunProgressView | null = null, sessionOverride: SessionSummary = session) {
   const analysis: SessionAnalysisView = { state: { ...state, ...overrides }, progress, loading: false, units, isActive: () => true, refresh: vi.fn(async () => {}), refreshUnits: vi.fn(async () => {}), loadEstimate: vi.fn(async () => {}), estimate: hasEstimate ? { key: JSON.stringify([session.subjectId, session.id, pdf.sha256, pdf.sha256, null, null]), error: null, value: { question: { pagesTotal: 20, pagesSelected: 20 }, scheme: { pagesTotal: 20, pagesSelected: 20 }, modelCalls: 40, timeMs: null, tokens: null, cost: null, basis: "pages_only" } } : null };
-  return renderToStaticMarkup(createElement(SessionAnalysisPanel, { session, analysis, modelLabel: "test-model", blockReason, formatterBlockReason, onConfigureModel: vi.fn(), hasProvider: true, removingSlot: null, onRemoveSlot: vi.fn(async () => {}), onSetSlot: vi.fn(async () => {}), onError: vi.fn(), onSessionChanged: vi.fn(async () => {}), onSelectReviewUnit: vi.fn() }));
+  return renderToStaticMarkup(createElement(SessionAnalysisPanel, { session: sessionOverride, analysis, modelLabel: "test-model", blockReason, formatterBlockReason, onConfigureModel: vi.fn(), hasProvider: true, removingSlot: null, onRemoveSlot: vi.fn(async () => {}), onSetSlot: vi.fn(async () => {}), onError: vi.fn(), onSessionChanged: vi.fn(async () => {}), onSelectReviewUnit: vi.fn() }));
 }
+
+describe("analysis PDF slot actions", () => {
+  it("preserves desktop headings, file names and generic actions", () => {
+    const html = render();
+    expect(html).toContain('class="analysis-slot-label">Question paper</span>');
+    expect(html).toContain('class="analysis-slot-label">Marking scheme</span>');
+    expect(html.match(/>Replace file<\/button>/g)).toHaveLength(2);
+    expect(html).not.toContain("Replace question paper");
+  });
+  it("uses specific mobile replacement actions with no duplicate role headings, while keeping filenames and remove warnings", () => {
+    vi.stubGlobal("document", { documentElement: { dataset: { mobile: "true" } } });
+    try {
+      const html = render();
+      expect(html).toContain(">Replace question paper</button>");
+      expect(html).toContain(">Replace marking scheme</button>");
+      expect(html).not.toContain("analysis-slot-label");
+      expect(html).not.toContain(">Replace file</button>");
+      expect(html.match(/title="paper.pdf"/g)).toHaveLength(2);
+      expect(html).toContain('aria-label="Remove: Question paper"');
+      expect(html).toContain('aria-label="Remove: Marking scheme"');
+      expect(html).toContain("Analysis will need re-running.");
+      const running = render({ status: "running" });
+      expect(running).toMatch(/<button[^>]+disabled=""[^>]*>Replace question paper<\/button>/);
+      expect(running).toMatch(/<button[^>]+disabled=""[^>]*>Replace marking scheme<\/button>/);
+    } finally { vi.unstubAllGlobals(); }
+  });
+  it("offers import instead of replace for each missing slot", () => {
+    vi.stubGlobal("document", { documentElement: { dataset: { mobile: "true" } } });
+    try {
+      const noQuestion = render({}, null, false, [], null, null, { ...session, questionPdf: null });
+      expect(noQuestion).toContain(">Import question paper</button>");
+      expect(noQuestion).not.toContain(">Replace question paper</button>");
+      expect(noQuestion).not.toContain('aria-label="Remove: Question paper"');
+      expect(noQuestion).toContain(">Replace marking scheme</button>");
+      const noScheme = render({}, null, false, [], null, null, { ...session, schemePdf: null });
+      expect(noScheme).toContain(">Import marking scheme</button>");
+      expect(noScheme).not.toContain(">Replace marking scheme</button>");
+      expect(noScheme).not.toContain('aria-label="Remove: Marking scheme"');
+      expect(noScheme).toContain(">Replace question paper</button>");
+    } finally { vi.unstubAllGlobals(); }
+  });
+});
 
 describe("retry-first analysis actions", () => {
   it("makes retry the only primary action and labels a fresh analysis explicitly", () => {

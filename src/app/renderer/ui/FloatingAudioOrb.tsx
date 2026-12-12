@@ -167,9 +167,6 @@ export function FloatingAudioOrb({ controller, disabled, start, navigate, canRes
   const recording = gesture.held && !!voice.active;
   const waveform = voice.active?.waveform ?? [];
   return <div className="floating-audio-orb" data-held={gesture.held} data-armed={gesture.armed}>
-    {gesture.held && (gesture.armed || gesture.label) && <div className="audio-orb-hud" role="status">
-      {gesture.armed ? ms ? "Lepaskan untuk set semula soalan" : "Release to reset question" : gesture.label}
-    </div>}
     <button type="button" className="audio-orb-button" disabled={disabled}
       aria-label={ms ? "Tahan untuk bercakap" : "Hold to talk"} aria-pressed={recording}
       data-state={recording ? "recording" : voice.sessionState}
@@ -194,6 +191,10 @@ export function FloatingAudioOrb({ controller, disabled, start, navigate, canRes
         <span key={i} style={{ height: `${3 + level * 19}px` }} />)}</span>}
       <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-3 0h6"/></svg>
     </button>
+    <div className="audio-orb-feedback">
+    {gesture.held && (gesture.armed || gesture.label) && <div className="audio-orb-hud" role="status">
+      {gesture.armed ? ms ? "Lepaskan untuk set semula soalan" : "Release to reset question" : gesture.label}
+    </div>}
     {undoAvailable && <div className="audio-orb-undo" role="status">
       {ms ? "Draf dikosongkan" : "Question draft reset"}{" "}
       <button type="button" onClick={() => {
@@ -204,5 +205,6 @@ export function FloatingAudioOrb({ controller, disabled, start, navigate, canRes
       }}>{ms ? "Buat asal" : "Undo"}</button>
     </div>}
     {undoFailed && <div className="audio-orb-undo" role="status">{ms ? "Draf telah berubah atau gagal dipulihkan" : "Draft changed or could not be restored"} <button type="button" onClick={() => setUndoFailed(false)} aria-label={ms ? "Tutup" : "Dismiss"}>×</button></div>}
+    </div>
   </div>;
 }

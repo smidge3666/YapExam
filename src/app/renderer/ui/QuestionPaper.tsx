@@ -318,6 +318,7 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
   const questionPagesLoaded = hasQuestion && questionPageCount.hash === session.questionPdf?.sha256 && questionPageCount.count > 0;
   const drawLabel = ms ? "Mod lukisan" : "Draw mode";
   const toggleWriting = () => { coverDrawing?.setEnabled(!writingEnabled); handwriting?.setEnabled(!writingEnabled); };
+  const drawToggle = drawAllowed && <button type="button" className="write-mode pdf-draw-toggle" aria-label={drawLabel} title={drawLabel} aria-pressed={writingEnabled} disabled={!questionPagesLoaded} onClick={toggleWriting}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="m16 3 5 5-12 12-6 1 1-6L16 3Z"/><path d="m13 6 5 5"/></svg></button>;
   const actions = navigationEnabled && targets.length > 0 ? <div className="pdf-question-navigation" role="group" aria-label={ms ? "Navigasi soalan" : "Question navigation"}>
     <button type="button" className="secondary-button" disabled={!previous} aria-keyshortcuts={questionShortcuts.previous.length === 1 ? questionShortcuts.previous.toUpperCase() : questionShortcuts.previous} aria-label={ms ? "Soalan sebelumnya" : "Previous question"} title={`${ms ? "Soalan sebelumnya" : "Previous question"} (${questionKeyLabel(questionShortcuts.previous)})`} onClick={() => previous && selectTarget(previous)}>↑</button>
     <button type="button" className="secondary-button" disabled={!next} aria-keyshortcuts={questionShortcuts.next.length === 1 ? questionShortcuts.next.toUpperCase() : questionShortcuts.next} aria-label={ms ? "Soalan seterusnya" : "Next question"} title={`${ms ? "Soalan seterusnya" : "Next question"} (${questionKeyLabel(questionShortcuts.next)})`} onClick={() => next && selectTarget(next)}>↓</button>
@@ -364,8 +365,9 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
           {mobile && !practiceSelection && <button type="button" className="secondary-button mobile-paper-controls-toggle" aria-label={ms ? "Analisis, pemarkahan dan skema" : "Analysis, grading and scheme"} aria-controls="paper-controls" aria-expanded={activePanel === "controls" || activePanel === "scheme"} onClick={() => onPanelChange(activePanel === "controls" || activePanel === "scheme" ? null : "controls")}>◫</button>}
         </div>
         <div className="pdf-bottom-center">
-          {drawAllowed && <button type="button" className="write-mode pdf-draw-toggle" aria-label={drawLabel} title={drawLabel} aria-pressed={writingEnabled} disabled={!questionPagesLoaded} onClick={toggleWriting}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="m16 3 5 5-12 12-6 1 1-6L16 3Z"/><path d="m13 6 5 5"/></svg></button>}
+          {!mobile && drawToggle}
           {composer && <div className="pdf-composer-island" ref={composerRef}>{composer}</div>}
+          {mobile && drawToggle}
         </div>
         <div className="pdf-bottom-right" aria-hidden="true" />
       </div>}

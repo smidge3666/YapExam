@@ -18,6 +18,7 @@ import {
   type AnalysisPreferences,
 } from "@shared/analysis-preferences.js";
 import { DrawingPreferenceControls } from "./AnswerPreferences.js";
+import { SettingsHelpLabel } from "./SettingsHelp.js";
 
 export interface AnalysisPreferencesDraft {
   readonly timeoutDraft: string;
@@ -88,27 +89,27 @@ export function AnalysisPreferencesForm(props: {
   const { saved, draft, busy, error, onChange, onSave } = props;
   const { valid, dirty, isDefault } = evaluateAnalysisPreferencesDraft(saved, draft);
   return <form onSubmit={event => { event.preventDefault(); onSave(); }}>
-    <label className="field">Parallel Vision pages
-      <input type="number" min={VISION_CONCURRENCY_MIN} max={VISION_CONCURRENCY_MAX} step={1}
+    <div className="field">
+      <SettingsHelpLabel htmlFor="vision-concurrency-setting" label="Parallel Vision pages" help={`Maximum pages sent to the Vision model at once during Stage 1 scanning (${VISION_CONCURRENCY_MIN}–${VISION_CONCURRENCY_MAX}). Default: ${VISION_CONCURRENCY_DEFAULT}. Lower this if your provider returns rate-limit errors. Applies to the next analysis or retry.`} />
+      <input id="vision-concurrency-setting" type="number" min={VISION_CONCURRENCY_MIN} max={VISION_CONCURRENCY_MAX} step={1}
         value={draft.concurrencyDraft} disabled={saved === null || busy}
         onChange={event => onChange({ ...draft, concurrencyDraft: event.target.value })} />
-    </label>
-    <p className="field-note">Maximum pages sent to the Vision model at once during Stage 1 scanning ({VISION_CONCURRENCY_MIN}–{VISION_CONCURRENCY_MAX}). Default: {VISION_CONCURRENCY_DEFAULT}. Lower this if your provider returns rate-limit errors. Applies to the next analysis or retry.</p>
-    <label className="field">Page scan image format
-      <select value={draft.formatDraft} disabled={saved === null || busy} onChange={event => {
+    </div>
+    <div className="field">
+      <SettingsHelpLabel htmlFor="page-scan-format-setting" label="Page scan image format" help="Format used for initial Stage 1 page scanning. Automatic and manual page retries always use PNG, as do grading, Practice and handwriting. Applies to the next analysis or retry." />
+      <select id="page-scan-format-setting" value={draft.formatDraft} disabled={saved === null || busy} onChange={event => {
         if (validAnalysisImageFormat(event.target.value)) onChange({ ...draft, formatDraft: event.target.value });
       }}>
         <option value="webp">WebP (default — smaller, faster)</option>
         <option value="png">PNG (lossless — compatibility fallback)</option>
       </select>
-    </label>
-    <p className="field-note">Format used for initial Stage 1 page scanning. Automatic and manual page retries always use PNG, as do grading, Practice and handwriting. Applies to the next analysis or retry.</p>
-    <label className="field">Page analysis timeout (seconds)
-      <input type="number" min={PAGE_TIMEOUT_MIN_SECONDS} max={PAGE_TIMEOUT_MAX_SECONDS} step={1}
+    </div>
+    <div className="field">
+      <SettingsHelpLabel htmlFor="page-analysis-timeout-setting" label="Page analysis timeout (seconds)" help={`Maximum time for each Vision model attempt. Default: ${PAGE_TIMEOUT_DEFAULT_SECONDS} seconds. Applies to the next analysis or retry.`} />
+      <input id="page-analysis-timeout-setting" type="number" min={PAGE_TIMEOUT_MIN_SECONDS} max={PAGE_TIMEOUT_MAX_SECONDS} step={1}
         value={draft.timeoutDraft} disabled={saved === null || busy}
         onChange={event => onChange({ ...draft, timeoutDraft: event.target.value })} />
-    </label>
-    <p className="field-note">Maximum time for each Vision model attempt. Default: {PAGE_TIMEOUT_DEFAULT_SECONDS} seconds. Applies to the next analysis or retry.</p>
+    </div>
     <button type="submit" className="primary-button" disabled={saved === null || busy || !valid || !dirty}>Save</button>
     <button type="button" className="secondary-button" disabled={saved === null || busy || isDefault}
       onClick={() => onChange(defaultAnalysisPreferencesDraft())}>Reset to default</button>
@@ -177,16 +178,15 @@ export function GeneralSettings() {
   return <section className="panel">
     <div className="panel-body">
       <h2>General</h2>
-      <label className="field">PDF page preloading
-        <select value={preloadPages} onChange={event => updatePdfPreload(resolvePreloadPages(event.target.value))}>
+      <div className="field">
+        <SettingsHelpLabel htmlFor="pdf-preloading-setting" label="PDF page preloading" help="Previously rendered pages are cached in every mode. Entire PDF prepares the remaining pages of each opened paper in the background, within cache limits." />
+        <select id="pdf-preloading-setting" value={preloadPages} onChange={event => updatePdfPreload(resolvePreloadPages(event.target.value))}>
           {PRELOAD_PAGE_OPTIONS.map(pages => <option key={pages} value={pages}>{pages === "all" ? "Entire PDF (background)" : pages === 0 ? "Visible pages only" : `${pages} page${pages === 1 ? "" : "s"} ahead and behind${pages === 2 ? " (default)" : ""}`}</option>)}
         </select>
-      </label>
-      <p className="field-note">Previously rendered pages are cached in every mode. Entire PDF prepares the remaining pages of each opened paper in the background, within cache limits.</p>
-      <div className="field">PDF cache</div>
+      </div>
+      <div className="field"><SettingsHelpLabel label="PDF cache" help="Only derived page images are removed. Your PDFs, answers and grades are kept." /></div>
       <p className="field-note" data-testid="pdf-cache-usage">{cacheUsage ? `${(cacheUsage.usedBytes / 1048576).toFixed(1)} / ${Math.round(cacheUsage.limitBytes / 1048576)} MiB on disk · ${(cacheUsage.memoryBytes / 1048576).toFixed(1)} MiB in memory` : "Reading cache usage…"}</p>
       <button type="button" className="secondary-button" disabled={cacheBusy} onClick={() => void clearCache()}>{cacheBusy ? "Clearing PDF cache…" : "Clear PDF cache"}</button>
-      <p className="field-note">Only derived page images are removed. Your PDFs, answers and grades are kept.</p>
       {cacheError && <p role="alert">{cacheError}</p>}
       <AnalysisPreferencesForm saved={saved} draft={draft} busy={busy} error={error} onChange={setDraft} onSave={() => void save()} />
       <DrawingPreferenceControls />

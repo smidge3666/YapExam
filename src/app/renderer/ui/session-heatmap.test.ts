@@ -21,7 +21,7 @@ describe("session activity", () => {
     const leap = new Date(2024, 1, 29, 23, 59);
     const end = new Date(2024, 2, 1, 12);
     const rows = [session("leap", leap), session("old", new Date(2023, 0, 1)), session("future", new Date(2024, 2, 1, 13)), { id: "bad", subjectId: "s", createdAt: "invalid" }];
-    for (const days of [90, 180, 365] as const) {
+    for (const days of [30, 60, 90] as const) {
       for (const mondayFirst of [true, false]) {
         const calendar = buildSessionCalendar(rows, end, days, mondayFirst);
         expect(calendar.cells).toHaveLength(days);
@@ -37,9 +37,14 @@ describe("session activity", () => {
   });
   it("validates preferences, persists and resets independently", () => {
     expect(resolveHeatmap({ enabled: "false", days: 4, color: "red", mondayFirst: 0 })).toEqual(DEFAULT_HEATMAP);
+    expect(DEFAULT_HEATMAP.days).toBe(90);
+    for (const days of [180, 365]) {
+      expect(resolveHeatmap({ enabled: false, days, color: "#123456", mondayFirst: false }))
+        .toEqual({ enabled: false, days: 90, color: "#123456", mondayFirst: false });
+    }
     let stored = "";
     const store = createHeatmapStore(() => DEFAULT_HEATMAP, value => { stored = value; });
-    const custom = { enabled: false, days: 180, color: "#123456", mondayFirst: false } as const;
+    const custom = { enabled: false, days: 60, color: "#123456", mondayFirst: false } as const;
     let changes = 0;
     const unsub = store.subscribe(() => changes++);
     store.update(custom);
@@ -50,5 +55,16 @@ describe("session activity", () => {
     expect(changes).toBe(2);
     unsub();
     expect(store.getSnapshot()).toEqual(DEFAULT_HEATMAP);
+  });
+  it("includes exactly the chosen number of local days including today", () => {
+    for (const days of [30, 60, 90] as const) {
+      const inside = new Date(now.getFullYear(), now.getMonth(), now.getDate() - days + 1, 0, 1);
+      const outside = new Date(now.getFullYear(), now.getMonth(), now.getDate() - days, 23, 59);
+      const calendar = buildSessionCalendar([session("inside", inside), session("outside", outside), session("today", now)], now, days, true);
+      expect(calendar.total).toBe(2);
+      expect(calendar.cells[0]?.key).toBe(localDay(inside));
+      expect(calendar.cells.at(-1)?.key).toBe(localDay(now));
+      expect(calendar.weeks).toBeLessThanOrEqual(14);
+    }
   });
 });

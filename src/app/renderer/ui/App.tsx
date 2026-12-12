@@ -36,6 +36,8 @@ import { DEFAULT_THEME, resolveTheme, themeMode, type Theme } from "./palette.js
 import { ThemePresets } from "./ThemePresets.js";
 import { SessionHeatmap, SessionHeatmapSettings } from "./SessionHeatmap.js";
 import { GeneralSettings } from "./GeneralSettings.js";
+import { SettingsHelp, SettingsHelpLabel } from "./SettingsHelp.js";
+import { dismissSettingsHelp } from "./settings-help-dismiss.js";
 import { DebugSettings } from "./DebugSettings.js";
 import { animationDuration, useAnimationSpeed } from "./animation-speed.js";
 import type { RoleRoutingTable } from "@shared/types.js";
@@ -537,7 +539,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
         </div>
       </div>
 
-      {settingsOpen && <Settings closing={settingsClosing} tab={settingsTab} schemaDeparture={schemaDeparture} setTab={tab => { if (tab !== settingsTab) guardSchema(() => openSettingsTab(tab)); }} theme={theme} setTheme={setTheme} viewerMargin={viewerMargin} setViewerMargin={setViewerMargin} overlayAppearance={overlayAppearance} providers={providers} models={models} onModels={onModels} onSaved={refresh} onDeleted={refresh} subjects={subjects} onSubjects={refresh} roleRouting={roleRouting} onRoleRouting={setRoleRouting} onClose={() => { if (!settingsClosing) guardSchema(() => setSettingsClosing(true)); }} />}
+      {settingsOpen && <Settings closing={settingsClosing} tab={settingsTab} schemaDeparture={schemaDeparture} setTab={tab => { if (tab !== settingsTab) guardSchema(() => openSettingsTab(tab)); }} theme={theme} setTheme={setTheme} viewerMargin={viewerMargin} setViewerMargin={setViewerMargin} overlayAppearance={overlayAppearance} providers={providers} models={models} onModels={onModels} onSaved={refresh} onDeleted={refresh} subjects={subjects} onSubjects={refresh} roleRouting={roleRouting} onRoleRouting={setRoleRouting} onClose={() => { if (dismissSettingsHelp(document)) return; if (!settingsClosing) guardSchema(() => setSettingsClosing(true)); }} />}
       <Toasts notifications={notifications} dismiss={dismiss} actions={leaving ? null : voiceActions}
         openSettings={tab => { if (tab === "schemas" && selectedSubject) openSubject(selectedSubject, true); else void leaveSession(() => { setSelectedSession(null); setView("explorer"); showSettings(tab); }); }} />
       {departurePrompt && <div className="modal-backdrop" onClick={event => { if (event.target === event.currentTarget) setDeparturePrompt(null); }}>
@@ -668,9 +670,10 @@ function ExplorerStatusAction({ session, revision, liveProgress, paused, onOpen 
 
 /* ------------------------------------------------------------------- welcome */
 
-function RecentSessions({ rows, subjects, selectedSubject, query, onOpenSession, onBrowse, onSubjects }: { rows: readonly SessionRow[]; subjects: readonly Subject[]; selectedSubject: string | null; query: string; onOpenSession: (session: SessionSummary) => void; onBrowse: () => void; onSubjects: () => Promise<void> }) {
+export function RecentSessions({ rows, subjects, selectedSubject, query, onOpenSession, onBrowse, onSubjects }: { rows: readonly SessionRow[]; subjects: readonly Subject[]; selectedSubject: string | null; query: string; onOpenSession: (session: SessionSummary) => void; onBrowse: () => void; onSubjects: () => Promise<void> }) {
   const recent = rows.filter((row) => matchesQuery(row, query)).sort(newestFirst);
   const latest = recent[0] ?? null;
+  const mobile = isMobile();
   const [showSession, setShowSession] = useState(false);
   const [showSubject, setShowSubject] = useState(false);
   const defaultSubjectId = latest?.session.subjectId ?? (selectedSubject && subjects.some(subject => subject.id === selectedSubject) ? selectedSubject : subjects[0]?.id ?? null);
@@ -685,18 +688,21 @@ function RecentSessions({ rows, subjects, selectedSubject, query, onOpenSession,
         {latest && <button type="button" className="home-tile home-recent-tile" onClick={() => onOpenSession(latest.session)} title={`${latest.session.name} · ${latest.subjectName}`}>
           <span className="home-tile-preview">
             <SessionCoverPreview session={latest.session} />
+            {mobile && <span className="home-tile-subject">{latest.subjectName}</span>}
           </span>
           <span className="home-tile-label">{latest.session.name}</span>
-          <span className="home-tile-meta">{formatDate(latest.session.createdAt)} · {latest.subjectName}</span>
+          {!mobile && <span className="home-tile-meta">{formatDate(latest.session.createdAt)} · {latest.subjectName}</span>}
         </button>}
-        <button type="button" className="home-tile home-new-session-tile" onClick={() => { if (subjects.length > 0) setShowSession(true); else setShowSubject(true); }}>
+        <button type="button" className="home-tile home-new-session-tile" aria-label={mobile ? "New session" : undefined} onClick={() => { if (subjects.length > 0) setShowSession(true); else setShowSubject(true); }}>
           <span className="home-tile-preview home-new-session-box" aria-hidden="true">
             <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
               <path d="M12 5v14M5 12h14" />
             </svg>
           </span>
-          <span className="home-tile-label">New session</span>
-          <span className="home-tile-meta">{subjects.length > 0 ? "Import PDFs" : "Create a subject first"}</span>
+          {!mobile && <>
+            <span className="home-tile-label">New session</span>
+            <span className="home-tile-meta">{subjects.length > 0 ? "Import PDFs" : "Create a subject first"}</span>
+          </>}
         </button>
       </div>
       <div className="home-manage-subjects">
@@ -1091,7 +1097,7 @@ function Settings({ closing, tab, setTab, schemaDeparture, theme, setTheme, view
 }
 
 function ColorControl({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
-  return <label className="color-control"><span>{label}</span><input type="color" value={value} onChange={(event) => onChange(event.target.value)} /><code>{value}</code></label>;
+  return <label className="color-control"><span>{label}</span><input type="color" aria-label={isMobile() ? `Edit ${label} color` : undefined} value={value} onChange={(event) => onChange(event.target.value)} /><code>{value}</code></label>;
 }
 
 /**
@@ -1234,7 +1240,8 @@ function SchemaFiles({ departure, agents = false }: { departure: SchemaDeparture
         </nav>
         {file && (agents || parsed) && <section className="schema-detail" aria-label={file.fileName} aria-busy={busy}>
           <div className="schema-detail-title"><div><h2>{file.fileName}</h2></div>
-            {(agents || parsed?.mode === "structured") && <button type="button" className="link-button schema-source-toggle" disabled={busy || !!discard} onClick={() => { setRawMode(value => !value); setEditing(false); }}>{rawMode ? t.useSettings : t.editSource}</button>}
+            {(agents || parsed?.mode === "structured") && <span className="settings-help-label"><button type="button" className="link-button schema-source-toggle" disabled={busy || !!discard} onClick={() => { setRawMode(value => !value); setEditing(false); }}>{rawMode ? t.useSettings : t.editSource}</button>
+              {agents && rawMode && <SettingsHelp label={t.editSource}>{t.sourceNote}</SettingsHelp>}</span>}
           </div>
           <fieldset className="schema-edit-fields" disabled={busy || !!discard}>
             {(agents || parsed?.mode === "structured") && !rawMode ? <>
@@ -1246,7 +1253,7 @@ function SchemaFiles({ departure, agents = false }: { departure: SchemaDeparture
               <div className="schema-notebook-head"><h3>{agents ? "" : t.instructions}</h3><button type="button" className="secondary-button schema-pencil" aria-label={t.edit} aria-pressed={editing} onClick={() => setEditing(value => !value)}><span aria-hidden="true">✎</span> {editing ? t.finishEdit : t.edit}</button></div>
               <MarkdownNotebook key={file.id} value={agents ? draft : parsed!.body} onChange={value => setDraft(current => agents ? value : editSchemaBody(current, value))} disabled={!editing || busy || !!discard} />
             </> : <div className="schema-file-editor">
-              {parsed?.mode === "raw" ? <p className="panel-note">{t.fallback}</p> : agents && <p className="panel-note">{t.sourceNote}</p>}
+              {parsed?.mode === "raw" && <p className="panel-note">{t.fallback}</p>}
               <textarea value={draft} spellCheck={false} aria-label={`${file.fileName} contents`} onChange={event => setDraft(event.target.value)} />
             </div>}
           </fieldset>
@@ -1296,11 +1303,11 @@ function SchemaVisionGradingSetting({value, onChange}: {value: boolean; onChange
 function SchemaLanguageSetting({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const t = SCHEMA_EDITOR_STRINGS[currentAppLanguage()];
   const tags = [...new Set(["en", "ms", "zh", "ta", "ar", "ja", "fr", "de", "es", "id", "hi", "ko", value])];
-  return <div className="schema-settings"><label className="field">{t.answerLanguage}
-    <select data-testid="schema-answer-language" value={value} onChange={event => onChange(event.target.value)}>
+  return <div className="schema-settings"><div className="field">
+    <SettingsHelpLabel label={t.answerLanguage} htmlFor="schema-answer-language-setting" help={t.languageNote} />
+    <select id="schema-answer-language-setting" data-testid="schema-answer-language" value={value} onChange={event => onChange(event.target.value)}>
       {tags.map(tag => <option key={tag} value={tag}>{languageLabel(tag)} ({tag})</option>)}
-    </select></label>
-    <small className="field-note">{t.languageNote}</small>
+    </select></div>
   </div>;
 }
 
@@ -1590,8 +1597,7 @@ export function ModelSelection({ subjects, providers, roleRouting, onRoleRouting
           <p className="field-note">{providers.length === 0 ? "Add a provider before assigning models." : "No selectable models yet. Connect a provider, or add a supported manual model in Providers."}</p>
           {onConfigureProviders && <button type="button" className="secondary-button" onClick={onConfigureProviders}>Configure providers</button>}
         </div> : null}
-        <div className="field"><span>Model</span><ModelPicker label="Shared model" value={commonValue} triggerLabel={commonLabel} disabled={saving || sharedOptions.length === 0} onChange={value => void setSharedModel(value)} options={sharedOptions.map(option => ({ key: option.value, value: option.value, label: option.label }))} /></div>
-        <p className="field-note">Applies to all three global roles. Subject overrides remain in effect. Each role keeps its supported thinking level; otherwise a supported level is selected.</p>
+        <div className="field"><SettingsHelpLabel label="Model" help="Applies to all three global roles. Subject overrides remain in effect. Each role keeps its supported thinking level; otherwise a supported level is selected." /><ModelPicker label="Shared model" value={commonValue} triggerLabel={commonLabel} disabled={saving || sharedOptions.length === 0} onChange={value => void setSharedModel(value)} options={sharedOptions.map(option => ({ key: option.value, value: option.value, label: option.label }))} /></div>
         {providerOptions.length > 0 && sharedOptions.length === 0 && <p className="panel-note">No model with verified image support is available for all three roles. Individual models can still be assigned below.</p>}
         {overrides.length > 0 && <div className="panel-note"><strong>Subject overrides</strong>{overrides.map(({ subject, role, model }) => <div key={`${subject.id}:${role}`}>{subject.name} · {roleLabel(role)}: {modelLabel(model, role)}</div>)}</div>}
         {routingError && <p className="panel-note" role="alert">{routingError}</p>}

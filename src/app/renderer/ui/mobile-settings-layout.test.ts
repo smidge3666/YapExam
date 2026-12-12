@@ -33,8 +33,11 @@ describe("mobile settings layout", () => {
   });
 
   it("avoids intrinsic-width overflow from appearance and schema controls on phones", () => {
-    expect(rules(".settings-content .color-grid")).toContain("grid-template-columns: minmax(0, 1fr)");
-    expect(rules('.settings-content .color-control input[type="color"]')).toMatch(/width: 44px;[\s\S]*height: 44px;/);
+    expect(rules(".settings-content .color-grid")).toContain("grid-template-columns: repeat(2, minmax(0, 1fr))");
+    expect(rules('.settings-content .color-grid > .color-control')).toContain("grid-template-columns: 22px minmax(0, 1fr) 14px");
+    expect(rules('.settings-content .color-control')).toMatch(/min-height: 44px;[\s\S]*border-radius: var\(--mobile-pill-radius\);/);
+    expect(rules('.settings-content .color-grid > .color-control > span')).toContain("min-width: 0");
+    expect(rules('.settings-content .color-grid > .color-control code')).toContain("min-width: 0");
     expect(rules(".settings-content .preset-save")).toContain("flex-direction: column");
     expect(rules(".settings-content .preset-save .field")).toContain("min-width: 0");
     expect(rules('.settings-content .margin-row input[type="range"]')).toContain("min-width: 0");
@@ -46,12 +49,17 @@ describe("mobile settings layout", () => {
     expect(rules(".settings-content .overlay-style-preview")).toContain("max-width: 100%");
   });
 
-  it("bounds Home content while retaining independent heatmap horizontal scrolling", () => {
+  it("bounds Home content with side-by-side portrait tiles and a fitting heatmap grid", () => {
     expect(rules(".main-content")).toContain("overflow-x: hidden");
     expect(rules(".home-hero h1")).toContain("white-space: normal");
     expect(rules(".page-section")).toMatch(/min-width: 0;[\s\S]*max-width: 100%;/);
     expect(rules(".session-heatmap")).toMatch(/min-width: 0;[\s\S]*max-width: 100%;/);
-    expect(rules(".session-heatmap-scroll")).toContain("overflow-x: auto");
+    expect(rules(".home-action-tiles")).toContain("grid-template-columns: repeat(2, minmax(0, 1fr))");
+    expect(rules(".home-action-tiles:not(:has(.home-recent-tile))")).toContain("grid-template-columns: minmax(0, 1fr)");
+    expect(rules(".session-heatmap-scroll")).toContain("overflow: visible");
+    expect(rules(".session-heatmap-grid")).toContain("grid-template-columns: 26px repeat(var(--heatmap-weeks), minmax(0, 18px))");
+    expect(rules(".session-heatmap-grid")).toContain("min-width: 0");
+    expect(rules(".session-heatmap-grid .heatmap-tile")).toContain("min-width: 0");
     for (const selector of [".link-button", ".subject-settings-toggle", "button.row"]) {
       expect(rules(selector)).toMatch(/min-width: 44px;[\s\S]*min-height: 44px;/);
     }
@@ -67,6 +75,17 @@ describe("mobile settings layout", () => {
     const fields = rules(':is(.modal, .settings-content) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), select)');
     expect(fields).toContain("border-radius: var(--mobile-pill-radius)");
     expect(fields).toContain("padding-inline: 14px");
+  });
+
+  it("keeps color-edit affordances inside tappable, keyboard-visible native labels", () => {
+    for (const selector of [".settings-content .color-control", ".settings-content .overlay-colour-picker", ".settings-content .page-map-setting-row"]) {
+      const pill = rules(selector);
+      expect(pill).toContain("min-height: 44px");
+      expect(pill).toContain("border-radius: var(--mobile-pill-radius)");
+    }
+    const colorLabels = ".settings-content :is(.color-control, .overlay-colour-picker, .page-map-setting-row)";
+    expect(rules(colorLabels + "::after")).toContain("pointer-events: none");
+    expect(rules(colorLabels + ":has(input:focus-visible)")).toContain("outline: 2px solid var(--accent)");
   });
 
   it("keeps native provider search and close controls together and modal actions reachable", () => {
