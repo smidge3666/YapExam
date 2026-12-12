@@ -48,11 +48,15 @@ userData/
 
 Subject/session IDs are validated path-safe 32-character lowercase hexadecimal identifiers. JSON writes use temporary files and atomic replacement. Main owns source selection tokens, checks PDF identity, signatures and size, copies the two source files into the session, and records hashes. Originals are untouched. Session deletion releases readers and the Harness before removing copies. Subject deletion with Practice cards journals the user's explicit decision so an interrupted deletion can be reconciled.
 
+On Android, the document picker copies content URIs into a private UUID-named staging file. The provider's sanitized display filename travels separately from that path and supplies the selection label and default session name; it is never used as a filesystem component. Session copies retain the fixed slot names `question.pdf` and `scheme.pdf`.
+
 Relevant source: [workspace-version.ts](../src/app/main/workspace-version.ts), [subject-store.ts](../src/app/main/subject-store.ts), [session-store.ts](../src/app/main/session-store.ts).
 
 ## PDF viewer
 
 PDF.js uses range reads via the local protocol. Visible pages take precedence over offscreen warm rendering. Keep a bounded nearby-page window, reuse rendered pages, and cache compressed bitmaps for later visits rather than re-rendering unnecessarily. Source-image rejection must not silently blank large scanned pages. Display inversion, saturation, zoom and themes are presentation only: analysis and grading require original-theme source evidence.
+
+The trusted page count parses the actual file with PDF.js rather than trusting the renderer's count. Electron lazily imports the legacy Node-compatible parser; the mobile build resolves that import to the browser PDF.js build and its local worker asset, including when page counting runs before the viewer is initialized. A missing, unreadable or unparseable file still blocks analysis.
 
 The viewer has separate analysis readers and presentation readers. The analysis bitmap bridge serializes raster submission and releases each raster after acknowledgement. Navigation releases the visible viewer readers; active background analysis retains its independent readers until settlement. Idle departure, deletion and app shutdown cancel or drain work before closing the corresponding readers. Stale asynchronous renders must not paint into a new document.
 

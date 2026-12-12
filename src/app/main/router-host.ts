@@ -20,6 +20,9 @@ export interface CredentialStorageAdapter {
   decrypt(blob: Buffer): Promise<{ plaintext: string; shouldReEncrypt: boolean }>;
 }
 
+/** Mobile staging paths are private UUIDs; a separately supplied filename is display only. */
+export type PickedPdfFile = string | { readonly path: string; readonly fileName: string };
+
 export interface ShellHost {
   readonly appVersion: string;
   readonly resourcesDir: string;
@@ -27,7 +30,7 @@ export interface ShellHost {
   readonly fetcher?: typeof fetch;
   readonly openSpeechSocket?: OpenSpeechSocket;
   readonly openPracticeDb: (dbPath: string) => Promise<SqlDatabase>;
-  pickPdfFile(slot: PdfSlot, peer: ClientPeer): Promise<string | null>;
+  pickPdfFile(slot: PdfSlot, peer: ClientPeer): Promise<PickedPdfFile | null>;
   /** The analysis service validates and writes the chosen export path itself. */
   pickJsonFile(defaultName: string, peer: ClientPeer): Promise<string | null>;
   openExternalUrl(url: string): Promise<void>;

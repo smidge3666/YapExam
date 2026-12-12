@@ -1,4 +1,4 @@
-import type { CredentialStorageAdapter } from "../../app/main/router-host.js";
+import type { CredentialStorageAdapter, PickedPdfFile } from "../../app/main/router-host.js";
 import type { PdfSlot } from "../../shared/types.js";
 
 export type { MobileFsBackend } from "./fs-backend.js";
@@ -37,7 +37,7 @@ export interface NativeSpeechConnection {
  * streams and callbacks across the native bridge; no native packages are needed here. */
 export interface YapExamNativePlugin {
   credentials: CredentialStorageAdapter;
-  pickPdfFile(slot: PdfSlot): Promise<string | null>;
+  pickPdfFile(slot: PdfSlot): Promise<PickedPdfFile | null>;
   pickJsonFile(defaultName: string): Promise<string | null>;
   openExternalUrl(url: string): Promise<void>;
   copyText(text: string): Promise<void>;

@@ -9,9 +9,9 @@
  * or a different fixture layout could be miscounted or rejected.
  *
  * This now parses the document with PDF.js — the same library the renderer uses — in the
- * main process, and returns the page tree's own count. `pdfjs-dist` is already a production
- * dependency (the viewer needs it), and the main bundle externalises dependencies, so this
- * adds no package and no new runtime surface beyond a dynamic `import()`.
+ * main process (or the mobile browser core), and returns the page tree's own count. `pdfjs-dist`
+ * is already a production dependency (the viewer needs it), and the desktop main bundle
+ * externalises dependencies.
  *
  * The document is opened with scripting and font loading disabled: this call only needs the
  * catalogue and page tree, and main must not evaluate anything a PDF contains.
@@ -82,11 +82,11 @@ let loaded: Promise<PdfjsModule> | null = null;
 /**
  * Load PDF.js once, lazily.
  *
- * Imported through a runtime specifier so the bundler keeps it external (the main build
- * externalises dependencies). The legacy build is the one that runs without a DOM.
+ * The desktop main build externalises dependencies; the legacy build runs without a DOM.
+ * Keep the specifier literal so the mobile Vite build can resolve it to its browser adapter.
  */
 function loadPdfjs(): Promise<PdfjsModule> {
-  loaded ??= import("pdfjs-dist/legacy/build/pdf.mjs" as string).then(
+  loaded ??= import("pdfjs-dist/legacy/build/pdf.mjs").then(
     (module) => module as unknown as PdfjsModule,
     (error: unknown) => {
       // A missing PDF.js must not silently disable verification; it surfaces as "cannot count".
