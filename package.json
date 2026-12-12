@@ -10,9 +10,9 @@
     "node": ">=22.19.0"
   },
   "scripts": {
-    "dev": "node scripts/copy-pdf-assets.mjs && electron-vite dev",
+    "dev": "node scripts/ensure-electron.mjs && node scripts/copy-pdf-assets.mjs && electron-vite dev",
     "build": "node scripts/copy-pdf-assets.mjs && electron-vite build",
-    "start": "electron-vite preview",
+    "start": "node scripts/ensure-electron.mjs && electron-vite preview",
     "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.web.json --noEmit && tsc -p tsconfig.mobile.json --noEmit",
     "test": "vitest run",
     "spike": "node scripts/spike-gate.mjs",

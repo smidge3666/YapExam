@@ -9,6 +9,8 @@ npm ci
 npm run dev
 ```
 
+Electron 45 omits a package `postinstall` script; `npm run dev`, `npm start`, and `scripts/test-electron.mjs` run `scripts/ensure-electron.mjs` automatically to populate `node_modules/electron` on demand without downloading Electron during mobile-only or headless `npm ci` installs.
+
 For a production bundle and local preview:
 
 ```bash
