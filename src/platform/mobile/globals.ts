@@ -1,6 +1,8 @@
 import { Buffer as BrowserBuffer } from "buffer/";
 import type { YapExamNativePlugin } from "./native-plugin.js";
 import { setMobileHttpPlugin } from "./shims/node-http.js";
+import type { MobileFsBackend } from "./fs-backend.js";
+import { mobilePdfPath, readMobilePdf } from "./pdf-fetch.js";
 
 // buffer@6 handles base64url input as base64, but does not recognize the
 // encoding name. Pi OAuth and session-log cursors need unpadded URL-safe output.
@@ -101,10 +103,54 @@ async function openNative(plugin: Pick<YapExamNativePlugin, "httpOpen">, request
   });
 }
 
-export function createMobileFetch(plugin: Pick<YapExamNativePlugin, "httpOpen">, webFetch: typeof fetch): typeof fetch {
+export function createMobileFetch(plugin: Pick<YapExamNativePlugin, "httpOpen">, webFetch: typeof fetch, fs?: MobileFsBackend): typeof fetch {
   return async (input, init) => {
     const raw = input instanceof Request ? input.url : String(input);
     const url = new URL(raw, globalThis.location?.href ?? "https://localhost/");
+    const path = url.origin === "https://localhost" && fs?.readRange && mobilePdfPath(raw);
+    if (path && fs) {
+      const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+      // Constructing a Request from a non-GET Request can consume its body.
+      // Leave those requests entirely to the WebView.
+      if (method === "GET") {
+        const request = new Request(input instanceof Request ? input : url, init);
+        const signal = request.signal;
+        signal.throwIfAborted();
+        let abort!: () => void;
+        const aborted = new Promise<never>((_resolve, reject) => {
+          abort = () => reject(signal.reason);
+          signal.addEventListener("abort", abort, { once: true });
+        });
+        try {
+          const opened = Promise.resolve().then(() => {
+            signal.throwIfAborted();
+            return webFetch(input, init);
+          }).then(reply => {
+            if (signal.aborted) {
+              cancelBody(reply, signal.reason);
+              throw signal.reason;
+            }
+            return reply;
+          });
+          const reply = await Promise.race([opened, aborted]);
+          if (signal.aborted) {
+            cancelBody(reply, signal.reason);
+            throw signal.reason;
+          }
+          // Capacitor's local server can answer with the HTML app shell if
+          // the private PDF interceptor did not handle the request.
+          if (![200, 206].includes(reply.status) ||
+              reply.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() === "application/pdf") return reply;
+          cancelBody(reply);
+        } catch (error) {
+          signal.throwIfAborted();
+          if (!(error instanceof TypeError)) throw error;
+        } finally {
+          signal.removeEventListener("abort", abort);
+        }
+        return readMobilePdf(fs, path, request);
+      }
+    }
     if (raw.startsWith("/_yapexam_pdf/") || raw.startsWith("/pdf-assets/") || localUrl(url)) return webFetch(input, init);
     if (url.protocol !== "https:" || url.username || url.password) throw new TypeError("Unsupported native fetch URL");
     const request = new Request(input, { ...init, redirect: "error" });
@@ -114,7 +160,7 @@ export function createMobileFetch(plugin: Pick<YapExamNativePlugin, "httpOpen">,
 
 /** Installs only the globals the shared core needs. Return a cleanup function
  * for headless tests and explicit bootstrap disposal. */
-export function installMobileGlobals(plugin: YapExamNativePlugin): () => void {
+export function installMobileGlobals(plugin: YapExamNativePlugin, fs?: MobileFsBackend): () => void {
   const keys = ["Buffer", "process", "fetch"] as const;
   const previous = keys.map(key => Object.getOwnPropertyDescriptor(globalThis, key));
   const webFetch = globalThis.fetch.bind(globalThis);
@@ -124,7 +170,7 @@ export function installMobileGlobals(plugin: YapExamNativePlugin): () => void {
     configurable: true, writable: true, value: { pid: 1, env: {}, argv: [], versions: {} },
   });
   Object.defineProperty(globalThis, "fetch", {
-    configurable: true, writable: true, value: createMobileFetch(plugin, webFetch),
+    configurable: true, writable: true, value: createMobileFetch(plugin, webFetch, fs),
   });
   return () => {
     restoreHttp();
