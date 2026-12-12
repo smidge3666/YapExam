@@ -224,7 +224,7 @@ class SqliteBridge(private val fs: FsBridge) {
                 cursor.setWindow(CursorWindow("yapexam-practice", 16L * 1024L * 1024L))
             }
             cursor
-        }, sql(call), emptyArray(), null)
+        }, sql(call), emptyArray(), "")
     }
 
     private fun row(cursor: Cursor): JSObject {

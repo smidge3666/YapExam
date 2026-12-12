@@ -269,9 +269,9 @@ class FsBridge(context: Context) {
     private fun removeTree(file: File) {
         if (OsConstants.S_ISDIR(existing(file).st_mode)) {
             for (child in file.listFiles() ?: fail("EIO")) removeTree(child)
-            Os.rmdir(file.absolutePath)
+            Os.remove(file.absolutePath)
         } else {
-            Os.unlink(file.absolutePath)
+            Os.remove(file.absolutePath)
         }
     }
 
