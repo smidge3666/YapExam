@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { fsError, MemoryMobileFsBackend, MOBILE_DATA_ROOT } from "./fs-backend.js";
+import { fsError, MemoryMobileFsBackend, MOBILE_DATA_ROOT, type MobileFsBackend, type MobileFsMetadata } from "./fs-backend.js";
 import { createMobileFetch } from "./globals.js";
 import { mobilePdfPath } from "./pdf-fetch.js";
 
@@ -7,6 +7,13 @@ const subject = "a".repeat(32), session = "b".repeat(32);
 const route = `/_yapexam_pdf/${subject}/${session}?slot=question`;
 const path = `${MOBILE_DATA_ROOT}/subjects/${subject}/sessions/${session}/question.pdf`;
 const bytes = Uint8Array.from({ length: 600_000 }, (_, i) => i % 251);
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((ok, fail) => { resolve = ok; reject = fail; });
+  return { promise, resolve, reject };
+}
 
 function fixture() {
   const fs = new MemoryMobileFsBackend();
@@ -17,8 +24,8 @@ function fixture() {
   }
   fs.writeFile(path, bytes, 0o600);
   fs.writeFile(dir + "/scheme.pdf", Uint8Array.of(9, 8, 7), 0o600);
-  const read = vi.spyOn(fs, "readRange");
-  const stat = vi.spyOn(fs, "stat");
+  const read = vi.spyOn(fs as MobileFsBackend, "readRange");
+  const stat = vi.spyOn(fs as MobileFsBackend, "stat");
   const whole = vi.spyOn(fs, "readFile");
   const httpOpen = vi.fn(async () => { throw new Error("provider HTTP forbidden"); });
   const web = vi.fn<typeof fetch>().mockRejectedValue(new TypeError("Failed to fetch"));
@@ -98,6 +105,128 @@ describe("mobile PDF fetch recovery", () => {
     await expect(f.fetch("/pdf-assets/wasm/jbig2.wasm")).rejects.toThrow("Failed to fetch");
     expect(f.stat).not.toHaveBeenCalled();
     expect(f.httpOpen).not.toHaveBeenCalled();
+  });
+  it.each([false, true])("passes non-GET Request bodies untouched (init override: %s)", async override => {
+    const f = fixture();
+    const request = override
+      ? new Request("https://localhost" + route)
+      : new Request("https://localhost" + route, { method: "POST", body: "original PDF request" });
+    const init = override ? { method: "post", body: "override PDF request" } : undefined;
+    f.web.mockImplementationOnce(async (input, options) => {
+      expect(input).toBe(request);
+      expect(options).toBe(init);
+      expect(request.bodyUsed).toBe(false);
+      const body = new Request(input, options);
+      expect(body.method).toBe("POST");
+      expect(await body.text()).toBe(override ? "override PDF request" : "original PDF request");
+      return new Response(null, { status: 400 });
+    });
+    expect((await f.fetch(request, init)).status).toBe(400);
+    expect(f.stat).not.toHaveBeenCalled();
+    expect(f.httpOpen).not.toHaveBeenCalled();
+  });
+  it.each([false, true])("aborts pending WebView fetch and disposes late completion (reject: %s)", async rejectLate => {
+    const f = fixture();
+    const late = deferred<Response>();
+    const cancel = vi.fn();
+    const abort = new AbortController();
+    f.web.mockReturnValueOnce(late.promise);
+    const pending = f.fetch(route, { signal: abort.signal });
+    // Capture the rejection before the underlying transport settles.
+    await vi.waitFor(() => expect(f.web).toHaveBeenCalledOnce());
+    abort.abort();
+    await expect(pending).rejects.toBe(abort.signal.reason);
+    expect(abort.signal.reason).toMatchObject({ name: "AbortError" });
+    expect(f.stat).not.toHaveBeenCalled();
+    if (rejectLate) {
+      late.reject(new TypeError("late WebView failure"));
+      await Promise.resolve();
+    } else {
+      late.resolve(new Response(new ReadableStream({ cancel }), { headers: { "Content-Type": "application/pdf" } }));
+      await vi.waitFor(() => expect(cancel).toHaveBeenCalledExactlyOnceWith(abort.signal.reason));
+    }
+    expect(f.stat).not.toHaveBeenCalled();
+    expect(f.read).not.toHaveBeenCalled();
+    expect(f.httpOpen).not.toHaveBeenCalled();
+  });
+  it.each([false, true])("aborts pending native stat before it settles (reject: %s)", async rejectLate => {
+    const f = fixture();
+    const metadata = f.fs.stat(path);
+    f.stat.mockClear();
+    const late = deferred<MobileFsMetadata>();
+    const abort = new AbortController();
+    f.stat.mockReturnValueOnce(late.promise);
+    const pending = f.fetch(route, { signal: abort.signal });
+    await vi.waitFor(() => expect(f.stat).toHaveBeenCalledOnce());
+    abort.abort();
+    await expect(pending).rejects.toBe(abort.signal.reason);
+    expect(abort.signal.reason).toMatchObject({ name: "AbortError" });
+    expect(f.read).not.toHaveBeenCalled();
+    if (rejectLate) late.reject(fsError("EIO"));
+    else late.resolve(metadata);
+    await late.promise.catch(() => undefined);
+    expect(f.read).not.toHaveBeenCalled();
+  });
+  it("rejects a pending range read immediately and ignores late native bytes", async () => {
+    const f = fixture();
+    const late = deferred<Uint8Array>();
+    const abort = new AbortController();
+    f.read.mockReturnValueOnce(late.promise);
+    const reader = (await f.fetch(route, { signal: abort.signal })).body!.getReader();
+    const pending = reader.read();
+    await vi.waitFor(() => expect(f.read).toHaveBeenCalledExactlyOnceWith(path, 0, 262144));
+    abort.abort();
+    await expect(pending).rejects.toBe(abort.signal.reason);
+    expect(abort.signal.reason).toMatchObject({ name: "AbortError" });
+    late.resolve(bytes.subarray(0, 262144));
+    await late.promise;
+    await expect(reader.read()).rejects.toBe(abort.signal.reason);
+    expect(f.read).toHaveBeenCalledOnce();
+  });
+  it.each(["file", "directory"] as const)("rejects unusable native %s metadata with 404", async kind => {
+    const f = fixture();
+    f.stat.mockReturnValueOnce({ ...f.fs.stat(path), kind, size: kind === "file" ? 0 : 1024 });
+    expect((await f.fetch(route)).status).toBe(404);
+    expect(f.read).not.toHaveBeenCalled();
+  });
+  it("propagates unexpected native stat errors rather than hiding them as missing files", async () => {
+    const f = fixture();
+    const error = fsError("EIO");
+    f.stat.mockRejectedValueOnce(error);
+    await expect(f.fetch(route)).rejects.toBe(error);
+    expect(f.read).not.toHaveBeenCalled();
+  });
+  it("keeps mixed WebView 200 and native 206 origins equal and returns exactly bounded chunks", async () => {
+    const f = fixture();
+    const url = "https://localhost" + route;
+    const full = new Response(bytes, { headers: {
+      "Content-Type": "application/pdf", "Content-Length": String(bytes.length), "Accept-Ranges": "bytes",
+    } });
+    Object.defineProperty(full, "url", { value: url });
+    f.web.mockResolvedValueOnce(full);
+    const initial = await f.fetch(url);
+    expect(initial).toBe(full);
+    expect(initial.status).toBe(200);
+    expect(f.read).not.toHaveBeenCalled();
+    // Model a native driver returning views into a larger backing buffer.
+    f.read.mockImplementation((_path, offset, length) => bytes.subarray(offset, offset + length));
+    const range = await f.fetch(url, { headers: { Range: "bytes=10-300000" } });
+    expect(range.status).toBe(206);
+    expect(range.headers.get("Content-Range")).toBe("bytes 10-300000/600000");
+    expect(new URL(range.url).origin).toBe(new URL(initial.url).origin);
+    const reader = range.body!.getReader();
+    let offset = 10;
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      expect(chunk.value.byteOffset).toBe(0);
+      expect(chunk.value.byteLength).toBe(chunk.value.buffer.byteLength);
+      expect(chunk.value).toEqual(bytes.slice(offset, offset + chunk.value.byteLength));
+      offset += chunk.value.byteLength;
+    }
+    expect(offset).toBe(300001);
+    expect(f.read.mock.calls).toEqual([[path, 10, 262144], [path, 262154, 37847]]);
+    expect(f.whole).not.toHaveBeenCalled();
   });
   it.each(["ENOENT", "EACCES"])("fails closed when native stat returns %s", async code => {
     const f = fixture();

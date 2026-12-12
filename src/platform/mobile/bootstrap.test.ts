@@ -148,9 +148,12 @@ describe("headless mobile boot", () => {
     native.pickPdfFile = async slot => slot === "question"
       ? { path: questionPath, fileName: "Kertas Percubaan 化学.PDF" }
       : { path: schemePath, fileName: "Skema Jawapan.pdf" };
+    const webFetch = vi.fn<typeof fetch>().mockRejectedValue(new TypeError("Failed to fetch"));
+    vi.stubGlobal("fetch", webFetch);
     const boot = await bootstrapMobileApp({ native, fs, window, indexedDB: new IDBFactory(),
       openPracticeDb: async () => openNodeSqlDatabase(":memory:"), appVersion: "headless-test" });
     try {
+      expect(globalThis.fetch).not.toBe(webFetch);
       await mkdir(root + "/.staged-picks");
       await writeFile(questionPath, "%PDF-1.4\nquestion\n");
       await writeFile(schemePath, "%PDF-1.4\nscheme\n");
@@ -171,7 +174,18 @@ describe("headless mobile boot", () => {
       const directory = root + "/subjects/" + subject.value.id + "/sessions/" + session.value.id;
       expect(await readFile(directory + "/question.pdf", "utf8")).toBe("%PDF-1.4\nquestion\n");
       expect(await readFile(directory + "/scheme.pdf", "utf8")).toBe("%PDF-1.4\nscheme\n");
-    } finally { await boot.dispose(); }
+      const route = questionPdfUrl({ subjectId: subject.value.id, sessionId: session.value.id });
+      const readRange = vi.spyOn(fs, "readRange");
+      const response = await globalThis.fetch(route);
+      expect(webFetch).toHaveBeenCalledWith(route, undefined);
+      expect(response.status).toBe(200);
+      expect(await response.text()).toBe("%PDF-1.4\nquestion\n");
+      expect(readRange).toHaveBeenCalledExactlyOnceWith(directory + "/question.pdf", 0, question.value.bytes);
+      expect(native.httpOpen).not.toHaveBeenCalled();
+    } finally {
+      await boot.dispose();
+      expect(globalThis.fetch).toBe(webFetch);
+    }
   });
 
   it("initializes the workspace on a backend without a pre-created mount", async () => {

@@ -109,19 +109,44 @@ export function createMobileFetch(plugin: Pick<YapExamNativePlugin, "httpOpen">,
     const url = new URL(raw, globalThis.location?.href ?? "https://localhost/");
     const path = url.origin === "https://localhost" && fs?.readRange && mobilePdfPath(raw);
     if (path && fs) {
-      const request = new Request(input instanceof Request ? input : url, init);
-      if (request.method === "GET") {
-        request.signal.throwIfAborted();
+      const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+      // Constructing a Request from a non-GET Request can consume its body.
+      // Leave those requests entirely to the WebView.
+      if (method === "GET") {
+        const request = new Request(input instanceof Request ? input : url, init);
+        const signal = request.signal;
+        signal.throwIfAborted();
+        let abort!: () => void;
+        const aborted = new Promise<never>((_resolve, reject) => {
+          abort = () => reject(signal.reason);
+          signal.addEventListener("abort", abort, { once: true });
+        });
         try {
-          const reply = await webFetch(input, init);
+          const opened = Promise.resolve().then(() => {
+            signal.throwIfAborted();
+            return webFetch(input, init);
+          }).then(reply => {
+            if (signal.aborted) {
+              cancelBody(reply, signal.reason);
+              throw signal.reason;
+            }
+            return reply;
+          });
+          const reply = await Promise.race([opened, aborted]);
+          if (signal.aborted) {
+            cancelBody(reply, signal.reason);
+            throw signal.reason;
+          }
           // Capacitor's local server can answer with the HTML app shell if
           // the private PDF interceptor did not handle the request.
           if (![200, 206].includes(reply.status) ||
               reply.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() === "application/pdf") return reply;
           cancelBody(reply);
         } catch (error) {
-          request.signal.throwIfAborted();
+          signal.throwIfAborted();
           if (!(error instanceof TypeError)) throw error;
+        } finally {
+          signal.removeEventListener("abort", abort);
         }
         return readMobilePdf(fs, path, request);
       }

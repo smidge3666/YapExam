@@ -51,14 +51,25 @@ export async function readMobilePdf(
     return response(request, new Uint8Array(0), { status, statusText, headers });
   };
   let info;
+  let abortStat!: () => void;
+  const aborted = new Promise<never>((_resolve, reject) => {
+    abortStat = () => reject(signal.reason);
+    signal.addEventListener("abort", abortStat, { once: true });
+  });
   try {
-    info = await fs.stat(path);
+    const pending = Promise.resolve().then(() => {
+      signal.throwIfAborted();
+      return fs.stat(path);
+    });
+    info = await Promise.race([pending, aborted]);
   } catch (error) {
     signal.throwIfAborted();
     if (["ENOENT", "ENOTDIR", "EACCES", "EISDIR"].includes((error as { code?: string } | null)?.code ?? "")) {
       return empty(404, "Not Found");
     }
     throw error;
+  } finally {
+    signal.removeEventListener("abort", abortStat);
   }
   signal.throwIfAborted();
   if (info.kind !== "file" || !Number.isSafeInteger(info.size) || info.size <= 0) return empty(404, "Not Found");
