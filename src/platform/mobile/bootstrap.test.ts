@@ -60,7 +60,7 @@ function nativeFixture(): YapExamNativePlugin {
       decrypt: async blob => ({ plaintext: blob.toString(), shouldReEncrypt: false }),
     },
     pickPdfFile: vi.fn(async () => null),
-    pickJsonFile: vi.fn(async () => null),
+    beginLogShare: vi.fn(async () => { throw new Error("Unexpected log share"); }),
     openExternalUrl: vi.fn(async () => { throw new Error("Unexpected external browser"); }),
     copyText: vi.fn(async () => {}),
     httpOpen: vi.fn(async () => { throw new Error("Unexpected network call"); }),

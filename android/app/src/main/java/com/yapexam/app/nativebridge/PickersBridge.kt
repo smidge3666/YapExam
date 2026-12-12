@@ -41,7 +41,6 @@ class PickersBridge(private val context: Context) {
     private companion object {
         const val DATA_ROOT = "/__yapexam_data__"
         const val MAX_PDF_BYTES = 200L * 1024 * 1024
-        val UNSAFE_FILENAME = Regex("[^A-Za-z0-9._-]")
     }
 
     private val executor = Executors.newSingleThreadExecutor()
@@ -173,30 +172,6 @@ class PickersBridge(private val context: Context) {
         } finally {
             if (created && !complete) target.delete()
         }
-    }
-
-    fun pickJsonFile(call: PluginCall) {
-        val defaultName = call.data.opt("defaultName") as? String
-        if (defaultName == null) {
-            call.reject("Invalid export filename", "E_INVALID")
-            return
-        }
-        try {
-            directory(".exports")
-            val name = sanitizedJsonName(defaultName)
-            val target = workspaceFile(context, ".exports", name)
-            if (target.exists() && !target.isFile) throw IOException("Invalid export destination")
-            call.resolve(JSObject().put("path", "$DATA_ROOT/.exports/$name"))
-        } catch (_: Exception) {
-            call.reject("Could not prepare JSON export", "E_PICKER")
-        }
-    }
-
-    private fun sanitizedJsonName(name: String): String {
-        // Treat the whole input as a filename; never interpret directories or percent escapes.
-        val safe = UNSAFE_FILENAME.replace(name, "_").trim('.')
-        val stem = if (safe.endsWith(".json", ignoreCase = true)) safe.dropLast(5) else safe
-        return (stem.take(120).trim('.').ifBlank { "export" }) + ".json"
     }
 
     fun copyText(call: PluginCall) {

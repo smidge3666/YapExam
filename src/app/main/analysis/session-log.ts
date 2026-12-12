@@ -244,6 +244,7 @@ async function readRecent(path: string, subjectId: string, sessionId: string, li
 export interface SessionLog {
   readonly path: string;
   read(cursor?: string, limit?: number, recent?: true): Promise<AgentLogPage>;
+  writeSnapshot(write: (chunk: string) => Promise<void>, ensureCurrent: () => void): Promise<void>;
   exportTo(destination: string, ensureCurrent: () => void): Promise<void>;
   close(): Promise<void>;
   flush(): Promise<void>;
@@ -285,8 +286,33 @@ export async function openSessionLog(paths: AppPaths, subjectId: string, session
     const voice = voiceRow(r,c,subjectId,sessionId);
     if (voice) enqueue(join(dirname(path),"session-log.jsonl"),voice);
   }});
+  async function writeSnapshot(write: (chunk: string) => Promise<void>, ensureCurrent: () => void) {
+    await pending;
+    ensureCurrent();
+    if (closed) throw invalid();
+    const input = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const snapshot = { file: input, size: await regularFileSize(input) };
+      await write("[");
+      let cursor: string | undefined, separator = "";
+      do {
+        ensureCurrent();
+        const page = await readPage(path,subjectId,sessionId,codec,cursor,MAX_LIMIT,snapshot);
+        if (page.rows.length) {
+          ensureCurrent();
+          await write(separator + page.rows.map(row => JSON.stringify(row)).join(",\n"));
+          separator = ",\n";
+        }
+        cursor = page.nextCursor ?? undefined;
+      } while (cursor !== undefined);
+      ensureCurrent();
+      await write("]\n");
+      ensureCurrent();
+    } finally { await input.close(); }
+  }
   return {
     path,
+    writeSnapshot,
     read(cursor,limit = DEFAULT_LIMIT,recent) {
       if (closed || !integer(limit) || limit < 1 || limit > MAX_LIMIT || recent && cursor !== undefined) return Promise.reject(invalid());
       const work = pending.then(() => recent ? readRecent(path,subjectId,sessionId,limit) : readPage(path,subjectId,sessionId,codec,cursor,limit));
@@ -302,32 +328,16 @@ export async function openSessionLog(paths: AppPaths, subjectId: string, session
       if (rel !== ".." && !rel.startsWith(".." + sep) && !isAbsolute(rel)) throw invalid();
       const target = join(dir, basename(destination));
       const temp = join(dir, ".agent-log-" + randomBytes(16).toString("hex") + ".tmp");
-      const input = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      const out = await open(temp, "wx", 0o600);
       try {
-        const snapshot = { file: input, size: await regularFileSize(input) };
-        const out = await open(temp, "wx", 0o600);
-        try {
-          try {
-            await out.writeFile("[");
-            let cursor: string | undefined, separator = "";
-            do {
-              ensureCurrent();
-              const page = await readPage(path,subjectId,sessionId,codec,cursor,MAX_LIMIT,snapshot);
-              if (page.rows.length) {
-                await out.writeFile(separator + page.rows.map(row => JSON.stringify(row)).join(",\n"));
-                separator = ",\n";
-              }
-              cursor = page.nextCursor ?? undefined;
-            } while (cursor !== undefined);
-            await out.writeFile("]\n");
-          } finally { await out.close(); }
-          ensureCurrent();
-          await rename(temp, target);
-        } catch (error) {
-          await rm(temp, {force:true});
-          throw error;
-        }
-      } finally { await input.close(); }
+        try { await writeSnapshot(chunk => out.writeFile(chunk), ensureCurrent); }
+        finally { await out.close(); }
+        ensureCurrent();
+        await rename(temp, target);
+      } catch (error) {
+        await rm(temp, {force:true});
+        throw error;
+      }
     },
     async close() { closed = true; detach(); await pending; await Promise.allSettled([...reads]); },
     flush: () => pending,

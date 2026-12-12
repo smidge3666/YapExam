@@ -49,6 +49,7 @@ import {
 } from "./analysis-config.js";
 import { createRealHarness, SessionHarnessManager } from "./harness-manager.js";
 import { openSessionLog, validateAgentLogRequest, type SessionLog } from "./session-log.js";
+import type { LogShareSink } from "../router-host.js";
 import { AnalysisManifestDoc, PageAnalysisDoc, GradableUnitDoc, RunStateDocToken } from "./analysis-docs.js";
 import { AnalysisRunner, type RunClaim, type RunProgress } from "./analysis-runner.js";
 import { BitmapBroker, BitmapRejected, type BitmapAcceptance, type PageBitmap } from "./bitmap-broker.js";
@@ -659,6 +660,34 @@ export class SessionAnalysisService {
     if (path === null) return "canceled" as const;
     await this.withLifecycle(request.subjectId, request.sessionId, () => current().exportTo(path, () => { current(); checkFrame(); }));
     return "saved" as const;
+  }
+
+  async shareAgentLog(raw: unknown, senderId: number, begin: () => Promise<LogShareSink>, checkFrame: () => void, canLaunch: () => boolean): Promise<"shared" | "canceled"> {
+    const {request, current} = this.#logAccess(raw, senderId);
+    if (Object.keys(raw as object).length !== 2) throw appError(E.INVALID, "Invalid export request.");
+    const ensureCurrent = () => { current(); checkFrame(); };
+    ensureCurrent();
+    const sink = await begin();
+    let shared = false;
+    try {
+      await this.withLifecycle(request.subjectId, request.sessionId, async () => {
+        ensureCurrent();
+        await current().writeSnapshot(chunk => sink.write(chunk), ensureCurrent);
+        await sink.publish();
+        ensureCurrent();
+      });
+      // Never launch a native chooser while holding the lifecycle queue.
+      ensureCurrent();
+      if (!canLaunch()) return "canceled";
+      const outcome = await sink.finish();
+      shared = outcome === "shared";
+      return outcome;
+    } finally {
+      if (!shared) {
+        try { await sink.abort(); }
+        catch { log.warn("agentLog.export.cleanup", "Could not clean up private log share"); }
+      }
+    }
   }
 
   /** Latch at IPC arrival, before a serialized close/delete can start draining. */

@@ -519,6 +519,17 @@ describe("5c strict write/read projection", () => {
       expect(await readFile(dest,"utf8")).toBe("original");
       expect(await readdir(dir)).toEqual(["report.json"]);
       await expect(handle.exportTo(paths.settingsFile, () => {})).rejects.toMatchObject({code:"E_INVALID"});
+      // The old Android picker staged JSON inside the workspace, so even a
+      // legitimate export failed desktop's private-destination guard.
+      const staged = join(paths.userData, ".exports");
+      await mkdir(staged);
+      await expect(handle.exportTo(join(staged, "agent-log.json"), () => {})).rejects.toMatchObject({code:"E_INVALID"});
+      expect(await readdir(staged)).toEqual([]);
+      const chunks: string[] = [];
+      await handle.writeSnapshot(async chunk => { chunks.push(chunk); }, () => {});
+      expect(chunks.length).toBeGreaterThan(3);
+      expect(JSON.parse(chunks.join(""))).toEqual(rows);
+      expect(chunks.join("")).not.toContain(marker);
       await handle.exportTo(dest, () => {});
       const data = await readFile(dest,"utf8");
       expect(JSON.parse(data)).toEqual(rows);
@@ -590,6 +601,45 @@ describe("5c registered IPC, foreground selection and lifecycle", () => {
       await invoke("analysis:state",identity);
       finishDialog(join(paths.userData,"..","stale.json"));
       await expect(stale).rejects.toMatchObject({code:"E_INVALID"});
+      const chunks: string[] = [];
+      const sink = {
+        write: vi.fn(async (chunk: string) => { chunks.push(chunk); }),
+        publish: vi.fn(async () => {}),
+        finish: vi.fn(async (): Promise<"shared" | "canceled"> => "shared"),
+        abort: vi.fn(async () => {}),
+      };
+      const begin = vi.fn(async () => sink);
+      await expect(service.shareAgentLog(b,7,begin,()=>{},()=>true)).rejects.toMatchObject({code:"E_INVALID"});
+      await expect(service.shareAgentLog(identity,8,begin,()=>{},()=>true)).rejects.toMatchObject({code:"E_INVALID"});
+      expect(begin).not.toHaveBeenCalled();
+      expect(await service.shareAgentLog(identity,7,begin,()=>{},()=>true)).toBe("shared");
+      expect(JSON.parse(chunks.join("")).map((row: {context: {pageKey: string}}) => row.context.pageKey)).toEqual(["q:11"]);
+      expect(sink.abort).not.toHaveBeenCalled();
+      sink.finish.mockResolvedValueOnce("canceled");
+      expect(await service.shareAgentLog(identity,7,begin,()=>{},()=>true)).toBe("canceled");
+      expect(sink.abort).toHaveBeenCalledTimes(1);
+      sink.finish.mockRejectedValueOnce(new Error("launch failed"));
+      sink.abort.mockRejectedValueOnce(new Error("cleanup failed"));
+      await expect(service.shareAgentLog(identity,7,begin,()=>{},()=>true)).rejects.toThrow("launch failed");
+      expect(sink.abort).toHaveBeenCalledTimes(2);
+      // Change the foreground visit during publish, before the chooser opens.
+      sink.finish.mockClear();
+      expect(await service.shareAgentLog(identity,7,begin,()=>{},()=>false)).toBe("canceled");
+      expect(sink.finish).not.toHaveBeenCalled();
+      expect(sink.abort).toHaveBeenCalledTimes(3);
+      let publishEntered!: () => void, publishRelease!: () => void;
+      const publishing = new Promise<void>(resolve => { publishEntered = resolve; });
+      const publishGate = new Promise<void>(resolve => { publishRelease = resolve; });
+      sink.publish.mockImplementationOnce(async () => { publishEntered(); await publishGate; });
+      const sharing = service.shareAgentLog(identity,7,begin,()=>{},()=>true);
+      const rejectedShare = expect(sharing).rejects.toMatchObject({code:"E_INVALID"});
+      await publishing;
+      await invoke("analysis:state",b);
+      publishRelease();
+      await rejectedShare;
+      expect(sink.finish).not.toHaveBeenCalled();
+      expect(sink.abort).toHaveBeenCalledTimes(4);
+      await invoke("analysis:state",identity);
       const old = service.sessionLogForTest(SUBJECT,SESSION_A)!;
       const originalRead = old.read.bind(old);
       let entered!:()=>void, release!:()=>void;

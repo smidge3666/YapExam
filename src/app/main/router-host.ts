@@ -23,6 +23,15 @@ export interface CredentialStorageAdapter {
 /** Mobile staging paths are private UUIDs; a separately supplied filename is display only. */
 export type PickedPdfFile = string | { readonly path: string; readonly fileName: string };
 
+/** Host-owned, private log snapshot. The renderer never chooses a path. */
+export interface LogShareSink {
+  write(chunk: string): Promise<void>;
+  publish(): Promise<void>;
+  /** Open the chooser, without waiting for delivery or dismissal. */
+  finish(): Promise<"shared" | "canceled">;
+  abort(): Promise<void>;
+}
+
 export interface ShellHost {
   readonly appVersion: string;
   readonly resourcesDir: string;
@@ -32,7 +41,8 @@ export interface ShellHost {
   readonly openPracticeDb: (dbPath: string) => Promise<SqlDatabase>;
   pickPdfFile(slot: PdfSlot, peer: ClientPeer): Promise<PickedPdfFile | null>;
   /** The analysis service validates and writes the chosen export path itself. */
-  pickJsonFile(defaultName: string, peer: ClientPeer): Promise<string | null>;
+  pickJsonFile?(defaultName: string, peer: ClientPeer): Promise<string | null>;
+  beginLogShare?(defaultName: string, peer: ClientPeer): Promise<LogShareSink>;
   openExternalUrl(url: string): Promise<void>;
   copyText(text: string): Promise<void>;
   activeAnalysisPeer(): ClientPeer | null;

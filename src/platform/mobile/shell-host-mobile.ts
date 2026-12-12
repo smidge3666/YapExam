@@ -78,7 +78,7 @@ export function createMobileShellHost(options: {
     openSpeechSocket: createOpenSpeechSocket(native),
     openPracticeDb,
     pickPdfFile: (slot, _peer) => native.pickPdfFile(slot),
-    pickJsonFile: (name, _peer) => native.pickJsonFile(name),
+    beginLogShare: (name, _peer) => native.beginLogShare(name),
     openExternalUrl: url => native.openExternalUrl(url),
     copyText: value => native.copyText(value),
     activeAnalysisPeer: () => peer.isLive() ? peer : null,

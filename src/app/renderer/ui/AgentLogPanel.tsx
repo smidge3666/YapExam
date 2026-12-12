@@ -10,6 +10,7 @@ const words = {
   recentError: ["Could not read recent activity.", "Aktiviti terkini tidak dapat dibaca."],
   export: ["Export", "Eksport"],
   saved: ["Log exported.", "Log dieksport."],
+  shared: ["Share menu opened", "Menu perkongsian dibuka"],
   exportError: ["Could not export log.", "Log tidak dapat dieksport."],
   loading: ["Loading activity…", "Memuatkan aktiviti…"],
   empty: ["No agent activity yet.", "Belum ada aktiviti ejen."],
@@ -208,12 +209,12 @@ export function RecentAgentActivity({ rows, language, error = false }: { rows: r
 function SessionAgentLog({ subjectId, sessionId, language }: AgentLogPanelProps) {
   const [open, setOpen] = useState(false);
   const [recent, setRecent] = useState<{ rows: AgentLogRow[] | null; error: boolean }>({ rows: null, error: false });
-  const [exportState, setExportState] = useState<"idle" | "busy" | "saved" | "failed">("idle");
+  const [exportState, setExportState] = useState<"idle" | "busy" | "saved" | "shared" | "failed">("idle");
   const save = async () => {
     setExportState("busy");
     try {
       const result = await window.harness["agentLog:export"]({subjectId, sessionId});
-      setExportState(result.ok ? result.value === "saved" ? "saved" : "idle" : "failed");
+      setExportState(result.ok ? result.value === "canceled" ? "idle" : result.value : "failed");
     } catch { setExportState("failed"); }
   };
   const [position, setPosition] = useState<Position>(FIRST_PAGE);
@@ -317,7 +318,7 @@ function SessionAgentLog({ subjectId, sessionId, language }: AgentLogPanelProps)
         <button type="button" className="agent-log-next" disabled={nextCursor === null}
           onClick={() => { if (nextCursor !== null) navigate(nextCursor); }}>{t(words.nextPage)}</button>
         <button type="button" className="agent-log-export" disabled={exportState === "busy"} onClick={() => void save()}>{t(words.export)}</button>
-        <span role="status">{exportState === "saved" ? t(words.saved) : exportState === "failed" ? t(words.exportError) : ""}</span>
+        <span role="status">{exportState === "saved" ? t(words.saved) : exportState === "shared" ? t(words.shared) : exportState === "failed" ? t(words.exportError) : ""}</span>
         <span className="agent-log-page" aria-live="polite">{t(words.page)} {position.number}</span>
       </nav>
       {current?.error ? <p className="agent-log-error" role="status">{t(words.readError)}</p>

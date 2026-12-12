@@ -47,7 +47,11 @@ function fixture(overrides: Partial<CapacitorBridge> = {}) {
     keystoreEncrypt: vi.fn(async () => ({ blob: base64 })),
     keystoreDecrypt: vi.fn(async () => ({ plaintext: "synthetic", shouldReEncrypt: false })),
     pickPdfFile: vi.fn(async () => ({ path: MOBILE_DATA_ROOT + "/.staged-picks/00000000-0000-4000-8000-000000000000.pdf", displayName: "Kertas Percubaan 化学.PDF" })),
-    pickJsonFile: vi.fn(async ({ defaultName }: { defaultName: string }) => ({ path: MOBILE_DATA_ROOT + "/.exports/" + defaultName })),
+    logShareBegin: vi.fn(async (_options: { defaultName: string }) => ({ id: "log-share" })),
+    logShareWrite: vi.fn(async (_options: { id: string; base64: string }) => {}),
+    logSharePublish: vi.fn(async (_options: { id: string }) => {}),
+    logShareFinish: vi.fn(async (_options: { id: string }) => ({ outcome: "shared" as const })),
+    logShareAbort: vi.fn(async (_options: { id: string }) => {}),
     copyText: vi.fn(async () => {}),
     openExternalUrl: vi.fn(async () => {}),
     httpOpen: vi.fn(async (_request: Parameters<CapacitorBridge["httpOpen"]>[0]) => {}),
@@ -486,17 +490,32 @@ describe("Capacitor native credentials and pickers", () => {
     expect(f.rpc.keystoreDecrypt).toHaveBeenCalledWith({ blob: base64 });
   });
 
-  it("sanitizes staged JSON names, accepts canonical PDF path and rejects unsafe native paths", async () => {
+  it("sanitizes share names, accepts canonical PDF path and rejects unsafe native paths", async () => {
     const f = fixture();
     const native = createCapacitorNativePlugin(f.bridge);
     expect(sanitizeJsonFilename("..")).toBe("export.json");
     expect(sanitizeJsonFilename("../unsafe/space name.JSON")).toBe("_unsafe_space_name.json");
     expect(sanitizeJsonFilename("a".repeat(200))).toBe("a".repeat(120) + ".json");
-    expect(await native.pickJsonFile("../unsafe/space name.JSON")).toBe(MOBILE_DATA_ROOT + "/.exports/_unsafe_space_name.json");
-    expect(f.rpc.pickJsonFile).toHaveBeenCalledWith({ defaultName: "_unsafe_space_name.json" });
+    const sink = await native.beginLogShare("../unsafe/space name.JSON");
+    expect(f.rpc.logShareBegin).toHaveBeenCalledWith({ defaultName: "_unsafe_space_name.json" });
+    // Split transport bytes even if a multibyte character spans a boundary.
+    const source = "a".repeat(256 * 1024 - 1) + "化学";
+    await sink.write(source);
+    const chunks = f.rpc.logShareWrite.mock.calls.map(([request]) => {
+      expect(request.id).toBe("log-share");
+      const bytes = decodeBase64(request.base64);
+      expect(bytes.length).toBeLessThanOrEqual(256 * 1024);
+      return bytes;
+    });
+    expect(chunks).toHaveLength(2);
+    expect(Buffer.concat(chunks).toString("utf8")).toBe(source);
+    await sink.publish();
+    expect(f.rpc.logSharePublish).toHaveBeenCalledWith({ id: "log-share" });
+    expect(f.rpc.logShareFinish).not.toHaveBeenCalled();
+    expect(await sink.finish()).toBe("shared");
+    expect(f.rpc.logShareFinish).toHaveBeenCalledWith({ id: "log-share" });
     expect(await native.pickPdfFile("question")).toEqual({ path: MOBILE_DATA_ROOT + "/.staged-picks/00000000-0000-4000-8000-000000000000.pdf", fileName: "Kertas Percubaan 化学.PDF" });
-    const unsafe = createCapacitorNativePlugin(fixture({ pickJsonFile: async () => ({ path: "/escape" }), pickPdfFile: async () => ({ path: "/escape", displayName: "valid.pdf" }) }).bridge);
-    await expect(unsafe.pickJsonFile("x")).rejects.toThrow();
+    const unsafe = createCapacitorNativePlugin(fixture({ pickPdfFile: async () => ({ path: "/escape", displayName: "valid.pdf" }) }).bridge);
     await expect(unsafe.pickPdfFile("scheme")).rejects.toThrow();
     await native.copyText("synthetic");
     expect(f.rpc.copyText).toHaveBeenCalledWith({ text: "synthetic" });
