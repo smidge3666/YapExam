@@ -234,3 +234,20 @@ cd android
 Tap only Continue fixture once on each of the three local browser pages, promptly. On the combined run, 19/20 tests passed; the Custom Tabs test timed out waiting for the local link while the host accessibility dump failed to capture it. The integrated OpenAI fixture passed: synthetic PKCE/token exchange, automatic return, rejected reconnect retaining protected credentials and reopened WebView with exactly two exchanges. The standalone retry of `OAuthCustomTabsDeviceTest` with the same flags and timely tap passed (1/1, Gradle successful in 27 s; `automaticReturn=true`). Thus every test passed across the corrected combined run and targeted retry, not all in one invocation. The original combined run before the reset/input corrections had two failures and two intentional browser skips; both corrected tests passed individually and in the later combined run. `git diff --check` passed. The scoped app connected task avoids the known generated-library dependency conflict.
 
 Limitations: active native microphone release while streaming remains unverified because no isolated trusted-input/speech loopback fixture exists; the real native pause event, host lifecycle stopStreaming/flushDrafts tests and orb regressions are narrower evidence. Draft retention and durable readback after chooser pause are verified, but the fixture does not independently prove the draft was still pending at the exact instant of pause (ordinary debounce may already have saved it). Physical hardware, real external receiver apps, and 24-hour wall-clock expiry remain unverified. Retention/expiry is deterministic JVM coverage. Do not interpret this as proof of native background analysis; PR #67 remains docs-only.
+
+### PR #66 integration with PR #68
+
+Merged `origin/main` at `fc641ac` (PR #68) into the diagnostic-sharing branch; tested merge revision `9c7ddc5`. Both historical verification records above are retained. The only merge conflict was `docs/testing.md`; no additional application or fixture changes were required. On the integrated revision, `npm run fixtures`, focused mobile/analysis/AgentLogPanel Vitest (825 passed, one skipped), `npm test -- --maxWorkers=2` (1,671 passed, four skipped; 145 files passed, one skipped), typecheck, desktop and mobile builds, bundle purity (110 text assets, 543 literal imports, zero forbidden references), Capacitor sync and `git diff --check` passed. The mobile chunk-size warning remains.
+
+Using the same offline API 37 emulator and WebView version recorded above, the rebuilt isolated `.oauthfixture` APK passed the following scoped instrumentation run (JUnit XML: 20 tests, 18 passed, two skipped, zero failures/errors; 58.253 s). All three `DiagnosticLogShareTest` cases, `DiagnosticLogWebViewTest`, and `MobileNavigationLifecycleTest` passed, as did native PDF range/cancellation, loopback OAuth, protected commit and other default checks. The browser Custom Tabs and integrated OAuth opt-in tests were intentionally not enabled for this merge rerun; their pre-merge evidence remains above. A forced JVM test-task rerun passed all nine tests.
+
+```sh
+cd android
+./gradlew -PoauthFixture testDebugUnitTest assembleDebug :app:connectedDebugAndroidTest --offline --max-workers=2 \
+  -Pandroid.testInstrumentationRunnerArguments.logShareFixture=true \
+  -Pandroid.testInstrumentationRunnerArguments.logShareWebViewFixture=true \
+  -Pandroid.testInstrumentationRunnerArguments.mobileNavigationFixture=true
+./gradlew -PoauthFixture :app:testDebugUnitTest --rerun --offline --max-workers=2
+```
+
+The integrated device evidence includes actual native Back for drawer/Settings and chooser return, exact draft retention/reopen, and native pause delivery; it does not establish every PR #68 layout/gesture case. Active native streaming microphone release remains unverified, and a draft pending at the exact instant of pause is not independently established. Physical-device and wall-clock retention limitations are unchanged. No live providers, real accounts or external recipients were used.
