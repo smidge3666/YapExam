@@ -311,12 +311,24 @@ export function createCapacitorNativePlugin(bridge: CapacitorBridge): YapExamNat
       }
       return { path, fileName: sanitizePdfDisplayName(displayName, slot + ".pdf") };
     },
-    async pickJsonFile(defaultName) {
+    async beginLogShare(defaultName) {
       const filename = sanitizeJsonFilename(defaultName);
-      const { path } = await bridge.pickJsonFile({ defaultName: filename });
-      if (path === null) return null;
-      if (path !== "/__yapexam_data__/.exports/" + filename) throw new Error("Invalid staged JSON path");
-      return path;
+      const { id } = await bridge.logShareBegin({ defaultName: filename });
+      return {
+        async write(chunk) {
+          const bytes = new TextEncoder().encode(chunk);
+          for (let offset = 0; offset < bytes.length; offset += 256 * 1024) {
+            await bridge.logShareWrite({ id, base64: encodeBase64(bytes.subarray(offset, offset + 256 * 1024)) });
+          }
+        },
+        publish: () => bridge.logSharePublish({ id }),
+        async finish() {
+          const { outcome } = await bridge.logShareFinish({ id });
+          if (outcome !== "shared" && outcome !== "canceled") throw new Error("Invalid share outcome");
+          return outcome;
+        },
+        abort: () => bridge.logShareAbort({ id }),
+      };
     },
     copyText: text => bridge.copyText({ text }),
     async openExternalUrl(url) {

@@ -46,7 +46,11 @@ export interface CapacitorBridge {
   keystoreEncrypt(options: { plaintext: string }): Promise<{ blob: string }>;
   keystoreDecrypt(options: { blob: string }): Promise<{ plaintext: string; shouldReEncrypt: boolean }>;
   pickPdfFile(options: { slot: PdfSlot }): Promise<{ path: string | null; displayName: string | null }>;
-  pickJsonFile(options: { defaultName: string }): Promise<{ path: string | null }>;
+  logShareBegin(options: { defaultName: string }): Promise<Id>;
+  logShareWrite(options: Id & { base64: string }): Promise<void>;
+  logSharePublish(options: Id): Promise<void>;
+  logShareFinish(options: Id): Promise<{ outcome: "shared" | "canceled" }>;
+  logShareAbort(options: Id): Promise<void>;
   copyText(options: { text: string }): Promise<void>;
   openExternalUrl(options: { url: string }): Promise<void>;
   httpOpen(options: Id & { url: string; method: string; headers: Record<string, string>; body?: string }): Promise<void>;

@@ -17,6 +17,7 @@ class YapExamNativePlugin : Plugin() {
     private lateinit var oauth: OAuthLoopbackBridge
     private lateinit var speech: SpeechSocketBridge
     private lateinit var pickers: PickersBridge
+    private lateinit var logShare: DiagnosticLogShareBridge
 
     override fun load() {
         fs = FsBridge(context)
@@ -27,6 +28,8 @@ class YapExamNativePlugin : Plugin() {
         speech = SpeechSocketBridge(::emit)
         pickers = PickersBridge(context)
         pickers.cleanupStagedPicks()
+        logShare = DiagnosticLogShareBridge(activity)
+        logShare.cleanup()
         bridge.webView.addJavascriptInterface(SyncFsInterface(fs), "__yapexamSyncFs")
     }
 
@@ -142,7 +145,26 @@ class YapExamNativePlugin : Plugin() {
     fun speechTerminate(call: PluginCall) { speech.speechTerminate(call) }
 
     @PluginMethod
-    fun pickJsonFile(call: PluginCall) { pickers.pickJsonFile(call) }
+    fun logShareBegin(call: PluginCall) { logShare.begin(call) }
+
+    @PluginMethod
+    fun logShareWrite(call: PluginCall) { logShare.write(call) }
+
+    @PluginMethod
+    fun logSharePublish(call: PluginCall) { logShare.publish(call) }
+
+    @PluginMethod
+    fun logShareFinish(call: PluginCall) { bridge.executeOnMainThread { logShare.finish(call) } }
+
+    @PluginMethod
+    fun logShareAbort(call: PluginCall) { logShare.abort(call) }
+
+    internal fun resetLogShareDocument() {
+        // Discard the old document's writer immediately, and drain any of its
+        // already-queued plugin calls before the new document invokes IPC.
+        logShare.resetDocument()
+        bridge.execute { logShare.resetDocument() }
+    }
 
     @PluginMethod
     fun copyText(call: PluginCall) { bridge.executeOnMainThread { pickers.copyText(call) } }
@@ -162,10 +184,12 @@ class YapExamNativePlugin : Plugin() {
     override fun handleOnResume() {
         super.handleOnResume()
         oauth.setResumed(true)
+        logShare.setResumed(true)
     }
 
     override fun handleOnPause() {
         oauth.setResumed(false)
+        logShare.setResumed(false)
         super.handleOnPause()
     }
 
@@ -175,6 +199,7 @@ class YapExamNativePlugin : Plugin() {
         speech.destroy()
         sqlite.closeAll()
         pickers.close()
+        logShare.close()
         bridge.webView.removeJavascriptInterface("__yapexamSyncFs")
         super.handleOnDestroy()
     }

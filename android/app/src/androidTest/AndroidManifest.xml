@@ -1,0 +1,15 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Installed only with the instrumentation APK, under its own UID. -->
+        <activity
+            android:name="com.yapexam.app.nativebridge.DiagnosticLogReceiverActivity"
+            android:exported="true"
+            android:label="YapExam diagnostic test receiver">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/json" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

@@ -287,9 +287,12 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
 
   handle("agentLog:export", async (request, peer) => {
     if (!peer) throw appError(E.INVALID, "Request denied.");
-    return analysis.exportAgentLog(request, peer.id, () => host.pickJsonFile("agent-log.json", peer), () => {
+    const checkFrame = () => {
       if (!peer.isLive()) throw appError(E.INVALID, "Request denied.");
-    });
+    };
+    if (host.beginLogShare) return analysis.shareAgentLog(request, peer.id, () => host.beginLogShare!("agent-log.json", peer), checkFrame, () => peer.isFocused());
+    if (!host.pickJsonFile) throw appError(E.INVALID, "Export unavailable.");
+    return analysis.exportAgentLog(request, peer.id, () => host.pickJsonFile!("agent-log.json", peer), checkFrame);
   });
   const gradingRequest = (request: import("@shared/voice.js").AnswerRun) => {
     if (!request || typeof request.runId !== "string" || !request.runId || request.runId.length > 128) throw new GradeFault(E.GRADE_STALE);

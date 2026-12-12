@@ -406,7 +406,7 @@ export interface IpcContract {
   "answer:normalize": { request: V.NormalizeAnswer; response: V.NormalizedAnswer };
   "answer:send": { request: V.SendAnswer; response: V.AnswerReceipt };
   "handwriting:save": { request: V.HandwritingSave; response: V.AnswerReceipt };
-  "agentLog:export": { request: Pick<AgentLogRequest, "subjectId" | "sessionId">; response: "saved" | "canceled" };
+  "agentLog:export": { request: Pick<AgentLogRequest, "subjectId" | "sessionId">; response: "saved" | "canceled" | "shared" };
   "agentLog:read": { request: AgentLogRequest; response: AgentLogPage };
   "grading:state": { request: V.AnswerRun; response: GradingState };
   "grading:start": { request: V.AnswerRun; response: GradingState };

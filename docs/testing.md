@@ -256,3 +256,75 @@ PR #62 review follow-up: merged `origin/main` at `a490777` (PR #64), preserving 
 Offline validation on the feature branch: 1,671 tests passed, four skipped (145 files passed, one skipped). The initial fresh-worktree run lacked the generated PDF fixtures; the rerun with both existing synthetic fixtures passed. Final typecheck, desktop and mobile production builds, mobile bundle purity (110 text assets, 543 literal imports, zero forbidden references), and `git diff --check` passed. The mobile build retains its existing chunk-size warning.
 
 A disposable offline Electron renderer with mobile CSS and the mobile flag applied rendered a real synthetic question-paper cover. At 320, 360, 393 and 430 CSS px, equal portrait previews sat side by side, the long title truncated, the subject overlay and plus-only action were visible, and all 90 calendar cells fit with grid/scroller widths matching their scroll widths. Appearance's two-column color controls measured 44 px high after transitions settled, with no horizontal overflow. Screenshots of desktop/mobile Home, mobile Appearance, General and open cache help were inspected. The cache help opened and dismissed before Settings closed; cache usage remained visible. Desktop Home retained its metadata and labels. The smoke profile made no external requests. These are host-renderer checks, not Android WebView or physical-device acceptance; native picker interaction, voice-orb thumb placement and gestures, short landscape/keyboard states, large fonts and native Back remain to be checked on-device. No live providers or real accounts were used.
+
+## Android Phase Five A — diagnostic log sharing
+
+Baseline `a76836e` includes #59, #60, #62, #63 and #64. The old Android staging path under `userData/.exports` was rejected by the existing desktop export destination guard; a regression test preserves that guard. Offline host results: `npm run fixtures`, focused mobile/analysis/AgentLogPanel Vitest (825 passed, one skipped), `npm test -- --maxWorkers=2` (1,651 passed, four skipped; 143 files passed, one skipped), typecheck, desktop/mobile builds, mobile bundle purity (110 text assets, 543 literal imports, zero forbidden references), Capacitor sync and `git diff --check` passed. The mobile build retains its chunk-size warning. JDK 21 Gradle unit tests (six passed, five new) and debug APK assembly passed. The merged manifest retains one non-exported FileProvider at the existing authority with temporary URI grants and only the dedicated cache mapping.
+
+On `emulator-5554`, Medium_Phone_API_37.0 (API 37), WebView 145.0.7632.218, airplane mode enabled with Wi-Fi and mobile data disabled, the isolated `.oauthfixture` app-specific default instrumentation suite succeeded. Three opt-in sharing tests then passed (3/3, 20.412 s, Gradle successful in 32 s): provider rejects out-of-directory paths; actual ACTION_SEND payload grants a distinct-UID local receiver read access but denies writes and sibling reads, including delayed access to the first export after a second publication; real native chooser and Back return to the same activity. The actual WebView paper export fixture seeds only synthetic rows, uses the real UI/router/bridge, verifies selected-paper-only redacted JSON, opens the real chooser, and returns to the same selected paper and open Agent log with honest status. Fixture development exposed and corrected a test-APK Kotlin-runtime dependency, cross-process ResultReceiver subclass parceling, and a detached test bridge without lifecycle callbacks. An initial default device run failed because the emulator disconnected; it succeeded after restarting the AVD read-only. No real account data, external recipient, or live provider was used.
+
+Reproduce using a disposable offline emulator and the freshly built/synced mobile bundle:
+
+```sh
+cd android
+./gradlew -PoauthFixture testDebugUnitTest assembleDebug :app:connectedDebugAndroidTest --offline --max-workers=2
+./gradlew -PoauthFixture :app:connectedDebugAndroidTest --offline --max-workers=2 \
+  -Pandroid.testInstrumentationRunnerArguments.class=com.yapexam.app.nativebridge.DiagnosticLogShareTest,com.yapexam.app.nativebridge.DiagnosticLogWebViewTest \
+  -Pandroid.testInstrumentationRunnerArguments.logShareFixture=true \
+  -Pandroid.testInstrumentationRunnerArguments.logShareWebViewFixture=true
+```
+
+Manual acceptance: on a disposable paper with an unsent draft, open Agent log → Export, press Back without selecting an external destination and verify the same draft and paper remain; feedback must indicate only that the share menu opened. The initial WebView fixture verified selection/disclosure only; the review follow-up below supersedes that limitation with actual draft, Back, PDF and offline OAuth evidence. The root connected task is avoided in favor of the app-specific task to isolate the normal app and avoid the generated library test dependency conflict recorded above.
+
+
+### PR #66 review follow-up — abandoned native writer and draft retention
+
+Tested application/test revision `7ee7748`, on the same independent `a76836e` baseline. The review reproduction leaves an active temporary or published-but-unclaimed file excluded from the old expiry sweep, so a subsequent begin remains busy. Three new deterministic JVM tests cover both abandonment points after 48 hours, replacement-writer stale write/publish/claim/abort, live overlap, elapsed inactivity independent of wall-clock changes, actual progress refresh, document reset and claimed-file delayed reads/retention. The existing byte caps, atomic publication, failure cleanup, narrow FileProvider and desktop path guard remain unchanged. Capacitor's installed BridgeWebViewClient calls reset on page start, but the plugin survives; registering a WebView listener during plugin load was overwritten by Bridge.Builder and failed the first device reload regression. The corrected installed MainActivity client observes main-frame page start and clears unclaimed staging immediately and after previously queued plugin work; a five-minute elapsed inactivity check is a fallback, including before busy admission. The same-Activity WebView test abandons a partial and a published file on separate reloads, confirms the original plugin remains alive, and immediately exports a replacement after each. Claimed exports survive unrelated document reset/blur under the existing retention policy.
+
+Offline host verification: fixtures, focused mobile/analysis/AgentLogPanel Vitest (825 passed, one skipped), full `npm test -- --maxWorkers=2` (1,651 passed, four skipped), typecheck, desktop/mobile builds, mobile bundle purity (110 text assets, 543 literal imports, zero forbidden references), Capacitor sync and `git diff --check` passed at the pre-merge review revision. Host sources were unchanged by that follow-up. The existing chunk-size warning remains. Gradle JVM tests passed (nine total, eight staging and one picker); debug and instrumentation APK assembly passed.
+
+Device: `emulator-5554`, Medium_Phone_API_37.0, API 37, WebView 145.0.7632.218; airplane mode on, Wi-Fi/mobile data off, isolated `.oauthfixture` installation. No real accounts, live providers or external recipient. After correcting the document reset hook, all three DiagnosticLogShareTest cases passed (including both reload abandonment points and distinct-UID read-only receiver/delayed access); the extended real WebView fixture passed after replacing a synthetic DOM input event with Android key input. It seeds only a synthetic finalized two-question paper via the pinned mobile IndexedDB format, selects 1(a), enters a distinctive unsent draft, opens the actual system chooser and presses Android Back without sending. It asserts exact draft and question/paper selection, honest chooser-opened feedback, no submission, absence of draft content from the JSON (including a deliberately forbidden log answer field), drawer and Settings Back, durable draft readback, and restoration after leaving and reopening the paper. The standalone native navigation test verifies Android Back closes the drawer and Settings without leaving Subjects, and native Home/stop/resume delivers exactly one renderer pause event. Native PDF full/range fetch, cancellation and invalid-route checks and one-shot paused OAuth callback tests passed.
+
+Reproduce the same build and device suite (only on a fresh offline isolated emulator; the browser fixtures use synthetic local HTTPS and loopback URLs):
+
+```sh
+npm run fixtures
+npx vitest run src/platform/mobile/ src/app/main/analysis/ src/app/renderer/ui/agent-log-panel.test.tsx --maxWorkers=2
+npm test -- --maxWorkers=2
+npm run typecheck
+npm run build
+npm run build:mobile
+npm run check:mobile-bundle
+npx cap sync android
+cd android
+./gradlew -PoauthFixture testDebugUnitTest assembleDebug :app:connectedDebugAndroidTest --offline --max-workers=2 \
+  -Pandroid.testInstrumentationRunnerArguments.logShareFixture=true \
+  -Pandroid.testInstrumentationRunnerArguments.logShareWebViewFixture=true \
+  -Pandroid.testInstrumentationRunnerArguments.mobileNavigationFixture=true \
+  -Pandroid.testInstrumentationRunnerArguments.customTabsOAuth=true \
+  -Pandroid.testInstrumentationRunnerArguments.integratedOAuth=true \
+  -Pandroid.testInstrumentationRunnerArguments.externalClick=true \
+  -Pandroid.testInstrumentationRunnerArguments.host=localhost \
+  -Pandroid.testInstrumentationRunnerArguments.suppressForeground=true
+```
+
+Tap only Continue fixture once on each of the three local browser pages, promptly. On the combined run, 19/20 tests passed; the Custom Tabs test timed out waiting for the local link while the host accessibility dump failed to capture it. The integrated OpenAI fixture passed: synthetic PKCE/token exchange, automatic return, rejected reconnect retaining protected credentials and reopened WebView with exactly two exchanges. The standalone retry of `OAuthCustomTabsDeviceTest` with the same flags and timely tap passed (1/1, Gradle successful in 27 s; `automaticReturn=true`). Thus every test passed across the corrected combined run and targeted retry, not all in one invocation. The original combined run before the reset/input corrections had two failures and two intentional browser skips; both corrected tests passed individually and in the later combined run. `git diff --check` passed. The scoped app connected task avoids the known generated-library dependency conflict.
+
+Limitations: active native microphone release while streaming remains unverified because no isolated trusted-input/speech loopback fixture exists; the real native pause event, host lifecycle stopStreaming/flushDrafts tests and orb regressions are narrower evidence. Draft retention and durable readback after chooser pause are verified, but the fixture does not independently prove the draft was still pending at the exact instant of pause (ordinary debounce may already have saved it). Physical hardware, real external receiver apps, and 24-hour wall-clock expiry remain unverified. Retention/expiry is deterministic JVM coverage. Do not interpret this as proof of native background analysis; PR #67 remains docs-only.
+
+### PR #66 integration with PR #68
+
+Merged `origin/main` at `fc641ac` (PR #68) into the diagnostic-sharing branch; tested merge revision `9c7ddc5`. Both historical verification records above are retained. The only merge conflict was `docs/testing.md`; no additional application or fixture changes were required. On the integrated revision, `npm run fixtures`, focused mobile/analysis/AgentLogPanel Vitest (825 passed, one skipped), `npm test -- --maxWorkers=2` (1,671 passed, four skipped; 145 files passed, one skipped), typecheck, desktop and mobile builds, bundle purity (110 text assets, 543 literal imports, zero forbidden references), Capacitor sync and `git diff --check` passed. The mobile chunk-size warning remains.
+
+Using the same offline API 37 emulator and WebView version recorded above, the rebuilt isolated `.oauthfixture` APK passed the following scoped instrumentation run (JUnit XML: 20 tests, 18 passed, two skipped, zero failures/errors; 58.253 s). All three `DiagnosticLogShareTest` cases, `DiagnosticLogWebViewTest`, and `MobileNavigationLifecycleTest` passed, as did native PDF range/cancellation, loopback OAuth, protected commit and other default checks. The browser Custom Tabs and integrated OAuth opt-in tests were intentionally not enabled for this merge rerun; their pre-merge evidence remains above. A forced JVM test-task rerun passed all nine tests.
+
+```sh
+cd android
+./gradlew -PoauthFixture testDebugUnitTest assembleDebug :app:connectedDebugAndroidTest --offline --max-workers=2 \
+  -Pandroid.testInstrumentationRunnerArguments.logShareFixture=true \
+  -Pandroid.testInstrumentationRunnerArguments.logShareWebViewFixture=true \
+  -Pandroid.testInstrumentationRunnerArguments.mobileNavigationFixture=true
+./gradlew -PoauthFixture :app:testDebugUnitTest --rerun --offline --max-workers=2
+```
+
+The integrated device evidence includes actual native Back for drawer/Settings and chooser return, exact draft retention/reopen, and native pause delivery; it does not establish every PR #68 layout/gesture case. Active native streaming microphone release remains unverified, and a draft pending at the exact instant of pause is not independently established. Physical-device and wall-clock retention limitations are unchanged. No live providers, real accounts or external recipients were used.

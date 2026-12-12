@@ -3,6 +3,7 @@ package com.yapexam.app
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.os.Bundle
 import android.webkit.PermissionRequest
 import android.webkit.WebResourceRequest
@@ -32,6 +33,15 @@ class MainActivity : BridgeActivity() {
         val activeBridge = bridge ?: return
         val pdf = PdfRangeBridge(this)
         activeBridge.setWebViewClient(object : BridgeWebViewClient(activeBridge) {
+            override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                // Capacitor resets calls/listeners but keeps plugin instances.
+                // The builder replaces listeners registered during plugin load;
+                // observe main-frame document replacement on the installed client.
+                (activeBridge.getPlugin("YapExamNative")?.instance as? YapExamNativePlugin)
+                    ?.resetLogShareDocument()
+            }
+
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
                 pdf.intercept(request) ?: super.shouldInterceptRequest(view, request)
         })

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { join, resolve } from "node:path";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { INVOKABLE_CHANNELS, type IpcRequest, type IpcResponse } from "@shared/ipc.js";
 import type { Result } from "@shared/types.js";
 import { registerAppRouter } from "./app-router.js";
@@ -88,6 +88,32 @@ describe("headless app router", () => {
         pdfs: [{ slot: "question", selectionId: q!.selectionId }, { slot: "scheme", selectionId: s!.selectionId }],
       });
       expect(await invoke("session:list", { subjectId: subject.id })).toMatchObject([{ id: session.id, name: "Test paper" }]);
+      const identity = { subjectId: subject.id, sessionId: session.id };
+      await invoke("analysis:state", identity);
+      expect(await invoke("agentLog:export", identity)).toBe("canceled");
+      const destination = join(root, "agent-log.json");
+      host.pickJsonFile = async () => destination;
+      expect(await invoke("agentLog:export", identity)).toBe("saved");
+      expect(JSON.parse(await readFile(destination, "utf8"))).toEqual(expect.any(Array));
+      const chunks: string[] = [];
+      const sink = {
+        write: vi.fn(async (chunk: string) => { chunks.push(chunk); }),
+        publish: vi.fn(async () => {}),
+        finish: vi.fn(async (): Promise<"shared" | "canceled"> => "shared"),
+        abort: vi.fn(async () => {}),
+      };
+      host.beginLogShare = vi.fn(async () => sink);
+      host.pickJsonFile = vi.fn(async () => { throw new Error("Unexpected desktop picker"); });
+      expect(await invoke("agentLog:export", identity)).toBe("shared");
+      expect(JSON.parse(chunks.join(""))).toEqual(expect.any(Array));
+      expect(host.beginLogShare).toHaveBeenCalledWith("agent-log.json", peer);
+      expect(host.pickJsonFile).not.toHaveBeenCalled();
+      sink.finish.mockResolvedValueOnce("canceled");
+      expect(await invoke("agentLog:export", identity)).toBe("canceled");
+      expect(sink.abort).toHaveBeenCalledOnce();
+      sink.finish.mockRejectedValueOnce(new Error("Share unavailable"));
+      expect(await handlers.get("agentLog:export")!(identity as never, peer)).toMatchObject({ok: false});
+      expect(sink.abort).toHaveBeenCalledTimes(2);
       expect(await invoke("practice:list", undefined)).toEqual([]);
       expect(await handlers.get("practice:list")!(undefined as never, null)).toMatchObject({ ok: false, error: { code: "E_INVALID" } });
       expect(fetcher).not.toHaveBeenCalled();
