@@ -1,10 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { answerSheetFragment, boundaryPoint, exportInk, HandwritingController, insideBox, paintInk, pressureWidth, type InkFragment, type InkPoint } from "./handwriting.js";
 
 import { visiblePaperInk } from "./paper-handwriting.js";
 import type { OverlayBox } from "../pdf/overlay-evidence.js";
 import { DEFAULT_PEN_PREFERENCES, resolvePenPreferences } from "./pen-preferences.js";
+import { TouchInkGuard } from "./touch-ink.js";
 
 const fragment = (unitId = "1(a)", pageNumber = 1, box: InkFragment["box"] = [0.1, 0.2, 0.3, 0.4]): InkFragment => ({ unitId, pageNumber, box, width: 600, height: 800 });
 const dot = (store: HandwritingController, region: InkFragment, point: InkPoint) => { const stroke = store.begin(region, point); expect(stroke).not.toBeNull(); stroke?.finish(); };
@@ -158,8 +159,10 @@ describe("paper handwriting", () => {
 
   it("validates stored pen preferences and clamps size and pressure", () => {
     expect(resolvePenPreferences(null)).toEqual(DEFAULT_PEN_PREFERENCES);
-    expect(resolvePenPreferences({ size: 90, color: "#AB00CD", pressure: false })).toEqual({ size: 12, color: "#ab00cd", pressure: false, smoothing: 50 });
-    expect(resolvePenPreferences({ size: -1, color: "invalid", pressure: "false" })).toEqual({ size: 1, color: "#111111", pressure: true, smoothing: 50 });
+    expect(resolvePenPreferences({ size: 90, color: "#AB00CD", pressure: false })).toEqual({ size: 12, color: "#ab00cd", pressure: false, smoothing: 50, fingerDraw: false });
+    expect(resolvePenPreferences({ size: -1, color: "invalid", pressure: "false" })).toEqual({ size: 1, color: "#111111", pressure: true, smoothing: 50, fingerDraw: false });
+    expect(resolvePenPreferences({ fingerDraw: true }).fingerDraw).toBe(true);
+    expect(resolvePenPreferences({ fingerDraw: "true" }).fingerDraw).toBe(false);
     expect(resolvePenPreferences({ size: NaN }).size).toBe(3);
     expect(resolvePenPreferences({ smoothing: -10 }).smoothing).toBe(0);
     expect(resolvePenPreferences({ smoothing: 250 }).smoothing).toBe(100);
@@ -171,12 +174,91 @@ describe("paper handwriting", () => {
     expect(pressureWidth(2)).toBeCloseTo(1.7);
   });
 
+  it("ignores touch by default and rolls back an admitted finger stroke when a second finger lands", () => {
+    const store = new HandwritingController();
+    const box = fragment();
+    store.setEnabled(true);
+    dot(store, box, { x: .2, y: .3 });
+    const original = store.strokes()[0];
+    let gesture: ReturnType<HandwritingController["begin"]> = null;
+    const guard = new TouchInkGuard(() => gesture?.cancel());
+    const first = { pointerId: 1, pointerType: "touch", isPrimary: true, button: 0 };
+    const second = { pointerId: 2, pointerType: "touch", isPrimary: false, button: 0 };
+    guard.down(first);
+    expect(guard.admits(first, store.fingerDraw)).toBe(false);
+    guard.up(first);
+    store.setPenPreferences({ ...DEFAULT_PEN_PREFERENCES, fingerDraw: true });
+    guard.down(first);
+    expect(guard.admits(first, store.fingerDraw)).toBe(true);
+    let durableEdits = 0;
+    store.subscribeDraft(() => durableEdits++);
+    gesture = store.begin(box, { x: .25, y: .35 });
+    gesture?.move({ x: .3, y: .4 });
+    expect(store.strokes()).toHaveLength(2);
+    guard.down(second);
+    expect(gesture?.active()).toBe(false);
+    expect(store.strokes()).toEqual([original]);
+    expect(durableEdits).toBe(0);
+    expect(guard.admits(second, store.fingerDraw)).toBe(false);
+    guard.up(second);
+    guard.up(first);
+    guard.down(first);
+    expect(guard.admits(first, store.fingerDraw)).toBe(true);
+    gesture = store.begin(box, { x: .2, y: .3 }, true);
+    expect(store.strokes()).toHaveLength(0);
+    guard.down(second);
+    expect(store.strokes()).toEqual([original]);
+    expect(durableEdits).toBe(0);
+    store.undo(box.unitId);
+    expect(store.strokes()).toHaveLength(0);
+  });
+
+  it.each(["blur", "yapexam:mobile-pause"])("recovers from a missed touch release on %s without committing partial ink", (eventName) => {
+    const win = new EventTarget();
+    vi.stubGlobal("window", win);
+    const store = new HandwritingController();
+    const box = fragment();
+    store.setEnabled(true);
+    store.setPenPreferences({ ...DEFAULT_PEN_PREFERENCES, fingerDraw: true });
+    dot(store, box, { x: .2, y: .3 });
+    const original = store.strokes()[0];
+    const durableEdit = vi.fn();
+    store.subscribeDraft(durableEdit);
+    let gesture: ReturnType<HandwritingController["begin"]> = null;
+    const cancel = vi.fn(() => gesture?.cancel());
+    const guard = new TouchInkGuard(cancel);
+    const unbind = guard.bind();
+    const touch = (pointerId: number) => ({ pointerId, pointerType: "touch", isPrimary: true, button: 0 });
+    const down = (pointerId: number) => win.dispatchEvent(Object.assign(new Event("pointerdown"), touch(pointerId)));
+    try {
+      down(1);
+      expect(guard.admits(touch(1), true)).toBe(true);
+      gesture = store.begin(box, { x: .25, y: .35 });
+      gesture?.move({ x: .3, y: .4 });
+      expect(store.strokes()).toHaveLength(2);
+      // WebView never delivers pointerup or pointercancel for pointer 1.
+      win.dispatchEvent(new Event(eventName));
+      expect(gesture?.active()).toBe(false);
+      expect(store.strokes()).toEqual([original]);
+      expect(durableEdit).not.toHaveBeenCalled();
+      down(2);
+      expect(guard.admits(touch(2), true)).toBe(true);
+      expect(cancel).toHaveBeenCalledTimes(1);
+      unbind();
+      win.dispatchEvent(new Event("blur"));
+      win.dispatchEvent(new Event("yapexam:mobile-pause"));
+      down(3);
+      expect(guard.admits(touch(3), true)).toBe(false);
+      expect(cancel).toHaveBeenCalledTimes(1);
+    } finally { unbind(); vi.unstubAllGlobals(); }
+  });
+
   it("snapshots pen color and size across changes, undo, and inverted paper", () => {
     const store = new HandwritingController(); store.setEnabled(true);
     const box = fragment();
-    store.setPenPreferences({ size: 2, color: "#111111", pressure: false, smoothing: 0 });
+    store.setPenPreferences({ size: 2, color: "#111111", pressure: false, smoothing: 0, fingerDraw: false });
     dot(store, box, { x: .2, y: .3 });
-    store.setPenPreferences({ size: 12, color: "#cc2222", pressure: true, smoothing: 100 });
+    store.setPenPreferences({ size: 12, color: "#cc2222", pressure: true, smoothing: 100, fingerDraw: false });
     dot(store, box, { x: .3, y: .4 });
     expect(store.strokes().map(s => s.smoothing)).toEqual([0, 100]);
     expect(store.strokes().map(s => [s.nib, s.color])).toEqual([[2/800, "#111111"], [12/800, "#cc2222"]]);
@@ -195,7 +277,7 @@ describe("paper handwriting", () => {
   it("renders supported pressure as variable width, leaves mouse and disabled pressure fixed", () => {
     const store = new HandwritingController(); store.setEnabled(true);
     const box = fragment();
-    const settings = { size: 12, color: "#0000ff", pressure: true, smoothing: 50 };
+    const settings = { size: 12, color: "#0000ff", pressure: true, smoothing: 50, fingerDraw: false };
     store.setPenPreferences(settings);
     const stroke = store.begin(box, { x: .15, y: .3, pressure: 0 })!;
     stroke.move({ x: .35, y: .3, pressure: 1 }); stroke.finish();
@@ -220,7 +302,7 @@ describe("paper handwriting", () => {
   it("exports full source boxes with original colors, including printed content near the bottom and clipped ink", async () => {
     const store = new HandwritingController(); store.setEnabled(true);
     const box = fragment();
-    store.setPenPreferences({ size: 12, color: "#cc2222", pressure: true, smoothing: 100 });
+    store.setPenPreferences({ size: 12, color: "#cc2222", pressure: true, smoothing: 100, fingerDraw: false });
     dot(store, box, { x: .2, y: .3, pressure: 1 });
     const original = store.strokes()[0]!;
     const bytes = await exportInk(store.strokes(), box.unitId, async (page, edge) => {

@@ -11,7 +11,7 @@ export type InkPoint = { x: number; y: number; pressure?: number };
 export type InkFragment = { unitId: string; pageNumber: number; box: Box; width: number; height: number; sourceId?: string; trimTrailing?: boolean };
 export type InkStroke = { fragment: InkFragment; points: readonly InkPoint[]; nib?: number; color?: string; smoothing?: number };
 
-type Gesture = { move(point: InkPoint): void; finish(): void; active(): boolean };
+type Gesture = { move(point: InkPoint): void; finish(): void; cancel(): void; active(): boolean };
 type InkCanvas = Pick<HTMLCanvasElement, "width" | "height" | "getContext" | "toBlob">;
 type CanvasFactory = (width: number, height: number) => InkCanvas;
 export type InkSourcePage = { image: CanvasImageSource; width: number; height: number; dispose?: () => void };
@@ -177,6 +177,7 @@ export class HandwritingController {
   tool: "pen" | "eraser" = "pen";
   #penPreferences: Readonly<PenPreferences> = DEFAULT_PEN_PREFERENCES;
   setPenPreferences = (value: PenPreferences): void => { this.#penPreferences = resolvePenPreferences(value); };
+  get fingerDraw(): boolean { return this.#penPreferences.fingerDraw; }
   #version = 0;
   #strokes = new Map<string, readonly InkStroke[]>();
   #history = new Map<string, (readonly InkStroke[])[]>();
@@ -303,6 +304,17 @@ export class HandwritingController {
       }
       if (remembered) this.#notifyDraft(unit);
     };
+    // A second finger turns an in-progress stroke into a pinch. Restore the
+    // pre-gesture ink (including erased strokes) without adding an undo step.
+    const cancel = () => {
+      if (!active()) return;
+      this.#gesture = null; this.#gestureUnit = null;
+      this.#finishGesture = null;
+      if (remembered) {
+        this.#history.get(unit)?.pop();
+        this.#change(unit, original);
+      }
+    };
     const move = (next: InkPoint) => {
       if (!active() || !Number.isFinite(next.x) || !Number.isFinite(next.y)) return;
       next = normalize(next, previous.pressure);
@@ -320,7 +332,7 @@ export class HandwritingController {
     };
     this.#finishGesture = finish;
     move(point);
-    return { active, move, finish };
+    return { active, move, finish, cancel };
   }
 }
 

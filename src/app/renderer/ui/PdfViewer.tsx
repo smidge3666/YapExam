@@ -1,4 +1,4 @@
-import { forwardRef, useLayoutEffect, useImperativeHandle, useRef, useState, useSyncExternalStore } from "react";
+import { forwardRef, useContext, useLayoutEffect, useImperativeHandle, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { GradeReview, type SavedAnswerView } from "./AnswerPanel.js";
 import type { PdfViewerErrorKind } from "@shared/types.js";
@@ -23,6 +23,8 @@ import { usePdfPreloadPages } from "./pdf-preload-preference.js";
 import { pdfMetricsPreference } from "../storage.js";
 import { exportInk, isAnswerSheetFragment, type HandwritingController } from "./handwriting.js";
 import { bindPaperHandwriting } from "./paper-handwriting.js";
+import { AnswerPreferencesContext } from "./AnswerPreferences.js";
+import { bindPdfPinch } from "./pdf-pinch.js";
 import type { CoverInkController } from "./cover-ink.js";
 import type { OverlayBox } from "../pdf/overlay-evidence.js";
 import { AnalysisRasteriser } from "../analysis-rasteriser.js";
@@ -110,6 +112,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   const [pages, setPages] = useState<readonly PageGeometry[]>([]);
   const [scale, setScale] = useState(1);
   const [zoom, setZoom] = useState<number>(C.defaultZoom);
+  const zoomRef = useRef<number>(C.defaultZoom);
   const [current, setCurrent] = useState(1);
   const [metrics, setMetrics] = useState<ViewerMetrics | null>(null);
   const showMetrics = useSyncExternalStore(pdfMetricsPreference.subscribe, pdfMetricsPreference.getSnapshot);
@@ -119,6 +122,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   const S = PDF_VIEWER_STRINGS[currentPdfViewerLanguage()];
   const displayPreferences = usePdfDisplayPreferences();
   const preloadPages = usePdfPreloadPages();
+  const { penPreferences } = useContext(AnswerPreferencesContext);
   const slot = documentKey.endsWith("/scheme") ? "scheme" : "question";
   const sourceHash = (slot === "scheme" ? session.schemePdf : session.questionPdf)?.sha256;
 
@@ -167,6 +171,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     const close = pdfSlotReaders.register(documentKey, () => controller.dispose());
     if (!close) return;
     controllerRef.current = controller;
+    if (document.documentElement?.dataset.mobile === "true") controller.setZoom(zoomRef.current);
     const forceCleanup = () => { void controller.forceCleanup(); };
     window.addEventListener("pdf-viewer-force-cleanup", forceCleanup);
     void controller.open(url);
@@ -180,6 +185,15 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   useLayoutEffect(() => { controllerRef.current?.setPreloadPages(preloadPages); }, [preloadPages, documentKey, url, session.id, onError]);
 
   useLayoutEffect(() => { controllerRef.current?.setBackgroundPaused(backgroundPaused); }, [backgroundPaused, documentKey, url, session.id, sourceHash, onError]);
+  useLayoutEffect(() => {
+    if (document.documentElement?.dataset.mobile !== "true") return;
+    const scroll = hostRef.current?.querySelector<HTMLElement>(".pdf-scroll");
+    const stack = scroll?.querySelector<HTMLElement>(".pdf-page-stack");
+    if (!scroll || !stack) return;
+    return bindPdfPinch(scroll, stack, () => zoomRef.current, next => {
+      zoomRef.current = next; setZoom(next); controllerRef.current?.setZoom(next);
+    });
+  }, [documentKey, url]);
 
   const strings = APP_STRINGS[currentAppLanguage()];
   const { units, gradeRows, savedAnswer, runId, status, structure, onSelect, onDrawSelect, selectedUnitId, onSchemeRepair, onQuestionRepair, onReviewRepair, onQuestionRestore, onRemoveQuestion, practiceBookmark } = overlay ?? {};
@@ -307,13 +321,15 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     return () => { alive = false; unregister(); };
   }, [handwriting, sourceHash, slot, documentKey, url]);
 
-  const changeZoom = (next: number) => { setZoom(next); controllerRef.current?.setZoom(next); };
+  const changeZoom = (next: number) => { zoomRef.current = next; setZoom(next); controllerRef.current?.setZoom(next); };
   const onScroll = () => controllerRef.current?.onScroll();
 
   const writing = drawingAllowed && (coverInk?.drawing.enabled ?? handwriting?.enabled ?? false);
-  const controls = <div className="pdf-toolbar"><div className="pdf-toolbar-start"><span className="pdf-page-indicator">{S.pageOf(current, pages.length || null)}</span><select value={zoom} onChange={(event) => changeZoom(Number(event.target.value))} aria-label={S.zoom}>{C.zoomSteps.map((step) => <option key={step} value={step}>{Math.round(step * 100)}%</option>)}</select>{actions}{showMetrics && metrics && <span className="pdf-debug-metrics" aria-label={DEBUG_STRINGS[currentAppLanguage()].metricsLabel} title={`Prepared ${metrics.warmPages} / ${metrics.documentPages} pages${metrics.warmFailedPages ? ` · ${metrics.warmFailedPages} unavailable` : ""}`}>{metrics.liveCanvases} canvases</span>}</div><div className="pdf-toolbar-center">{centerActions}</div><div className="pdf-toolbar-end">{endActions}</div></div>;
+  const zoomOptions: readonly number[] = (C.zoomSteps as readonly number[]).includes(zoom)
+    ? C.zoomSteps : [...C.zoomSteps, zoom].sort((a, b) => a - b);
+  const controls = <div className="pdf-toolbar"><div className="pdf-toolbar-start"><span className="pdf-page-indicator">{S.pageOf(current, pages.length || null)}</span><select value={zoom} onChange={(event) => changeZoom(Number(event.target.value))} aria-label={S.zoom}>{zoomOptions.map((step) => <option key={step} value={step}>{Math.round(step * 100)}%</option>)}</select>{actions}{showMetrics && metrics && <span className="pdf-debug-metrics" aria-label={DEBUG_STRINGS[currentAppLanguage()].metricsLabel} title={`Prepared ${metrics.warmPages} / ${metrics.documentPages} pages${metrics.warmFailedPages ? ` · ${metrics.warmFailedPages} unavailable` : ""}`}>{metrics.liveCanvases} canvases</span>}</div><div className="pdf-toolbar-center">{centerActions}</div><div className="pdf-toolbar-end">{endActions}</div></div>;
 
-  return <div className="pdf-viewer" ref={hostRef} data-writing={writing || undefined} data-cover-drawing={coverInk?.ready || undefined} data-pdf-inverted={displayPreferences.invert || undefined} style={{ "--pdf-loading-label": JSON.stringify(S.loadingPage), "--pdf-display-filter": pdfDisplayFilterCss(displayPreferences) } as React.CSSProperties}>
+  return <div className="pdf-viewer" ref={hostRef} data-writing={writing || undefined} data-finger-draw={writing && handwriting?.enabled && penPreferences.fingerDraw || undefined} data-cover-drawing={coverInk?.ready || undefined} data-pdf-inverted={displayPreferences.invert || undefined} style={{ "--pdf-loading-label": JSON.stringify(S.loadingPage), "--pdf-display-filter": pdfDisplayFilterCss(displayPreferences) } as React.CSSProperties}>
     {controls}
     {feedback && feedback.unitId === selectedUnitId && createPortal(
       feedback.kind === "grade" ? <GradeReview row={gradeRows?.find(row => row.unitId === feedback.unitId)} revision={feedback.revision} language={currentAppLanguage()} />

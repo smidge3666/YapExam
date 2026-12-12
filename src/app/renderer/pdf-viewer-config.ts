@@ -18,3 +18,16 @@ export const PDF_VIEWER_CONFIG = {
   resizeDebounceMs: 120,
   idleCleanupMs: 30_000, // keep shared PDF resources warm during normal reading.
 } as const;
+
+export function isMobilePdfViewer(): boolean {
+  return typeof document !== "undefined" && document.documentElement?.dataset.mobile === "true";
+}
+
+export function pdfViewerLimits(mobile = isMobilePdfViewer()) {
+  return mobile ? {
+    hardCanvasCap: 6, totalCanvasPixels: 12_000_000, perCanvasPixels: 4_000_000,
+    pdfJsCanvasAreaBytes: 16_000_000, dprCap: 1.5, renderConcurrency: 1,
+  } : PDF_VIEWER_CONFIG;
+}
+
+export const MOBILE_RENDER_CACHE_MEMORY_LIMIT = 16 * 1024 * 1024;

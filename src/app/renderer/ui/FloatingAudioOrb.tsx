@@ -1,0 +1,208 @@
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { SessionVoiceController } from "../voice/session-voice.js";
+import { currentAppLanguage } from "../i18n.js";
+import { orbHaptic } from "./orb-haptics.js";
+import "./floating-audio-orb.css";
+
+export type OrbUndo = () => Promise<boolean>;
+type Direction = "previous" | "next";
+type GestureActions = {
+  start(admit: () => boolean): Promise<boolean>;
+  navigate(direction: Direction): string | null;
+  release(cancel: boolean): void;
+  reset(): Promise<OrbUndo | null>;
+  canReset(): boolean;
+  feedback(kind: "tick" | "warning"): void;
+  show(held: boolean, armed: boolean, label: string | null): void;
+  offerUndo(undo: OrbUndo): void;
+};
+type Hold = { id: number; x: number; y: number; started: boolean; armed: boolean; label: string | null };
+export const SCRUB_DISTANCE = 48;
+export const RESET_DISTANCE = 96;
+export const RESET_VERTICAL_LIMIT = 32;
+export const UNDO_MS = 5000;
+
+/** Pointer ownership and thresholds are independent of React selection renders. */
+export class OrbGesture {
+  private hold: Hold | null = null;
+  constructor(private readonly actions: GestureActions) {}
+  down(id: number, x: number, y: number): boolean {
+    if (this.hold) return false;
+    const hold: Hold = { id, x, y, started: false, armed: false, label: null };
+    this.hold = hold;
+    this.actions.show(true, false, null);
+    void this.actions.start(() => {
+      if (this.hold !== hold) return false;
+      hold.started = true;
+      return true;
+    }).then(started => {
+      if (this.hold !== hold) return;
+      if (!started) { this.hold = null; this.actions.show(false, false, null); }
+    }, () => {
+      if (this.hold === hold) this.end(id, true);
+    });
+    return true;
+  }
+  move(id: number, x: number, y: number): void {
+    const hold = this.hold;
+    if (!hold || id !== hold.id || !hold.started) return;
+    const dx = x - hold.x, dy = y - hold.y;
+    const armed = dx <= -RESET_DISTANCE && Math.abs(dy) <= RESET_VERTICAL_LIMIT && this.actions.canReset();
+    if (armed !== hold.armed) {
+      hold.armed = armed;
+      if (armed) this.actions.feedback("warning");
+      this.actions.show(true, armed, hold.label);
+    }
+    // A sideways gesture must not also change the selected question.
+    if (armed || Math.abs(dx) >= SCRUB_DISTANCE || Math.abs(dy) < SCRUB_DISTANCE) return;
+    hold.y = y;
+    const label = this.actions.navigate(dy < 0 ? "previous" : "next");
+    if (label !== null) {
+      hold.label = label;
+      this.actions.feedback("tick");
+      this.actions.show(true, false, label);
+    }
+  }
+  end(id: number, cancelled = false): void {
+    const hold = this.hold;
+    if (!hold || id !== hold.id) return;
+    this.hold = null;
+    this.actions.show(false, false, null);
+    if (!hold.started) return;
+    if (hold.armed && !cancelled && this.actions.canReset()) {
+      // reset owns cancellation and serializes it with the draft write.
+      void this.actions.reset().then(undo => { if (undo) this.actions.offerUndo(undo); }).catch(() => {});
+    } else this.actions.release(cancelled);
+  }
+  cancel(): void {
+    if (this.hold) this.end(this.hold.id, true);
+  }
+  /** App pause owns the voice commit; invalidate even a not-yet-admitted hold. */
+  interrupt(commit = false): void {
+    const hold = this.hold;
+    this.hold = null;
+    this.actions.show(false, false, null);
+    if (commit && hold?.started) this.actions.release(false);
+  }
+}
+
+/** Expiry and single-use semantics shared by UI and offline tests. */
+export class OrbUndoWindow {
+  private timer?: ReturnType<typeof setTimeout>;
+  private undo: OrbUndo | null = null;
+  constructor(private readonly changed: (available: boolean) => void) {}
+  offer(undo: OrbUndo): void {
+    this.clear();
+    this.undo = undo;
+    this.changed(true);
+    this.timer = setTimeout(() => this.clear(), UNDO_MS);
+  }
+  clear(): void {
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    this.undo = null;
+    this.changed(false);
+  }
+  async restore(): Promise<boolean> {
+    const undo = this.undo;
+    this.clear();
+    return undo ? undo() : false;
+  }
+}
+
+export function FloatingAudioOrb({ controller, disabled, start, navigate, canReset, reset }: {
+  controller: SessionVoiceController;
+  disabled: boolean;
+  start(admit: () => boolean): Promise<boolean>;
+  navigate(direction: Direction): string | null;
+  canReset(): boolean;
+  reset(): Promise<OrbUndo | null>;
+}) {
+  const voice = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getServerSnapshot);
+  const [gesture, setGesture] = useState({ held: false, armed: false, label: null as string | null });
+  const [undoAvailable, setUndoAvailable] = useState(false);
+  const [undoFailed, setUndoFailed] = useState(false);
+  const undoBusy = useRef(false);
+  const live = useRef(false);
+  const latest = useRef({ start, navigate, canReset, reset });
+  latest.current = { start, navigate, canReset, reset };
+  const undoWindow = useRef<OrbUndoWindow | null>(null);
+  if (!undoWindow.current) undoWindow.current = new OrbUndoWindow(available => { if (live.current) setUndoAvailable(available); });
+  const recognizer = useRef<OrbGesture | null>(null);
+  if (!recognizer.current) recognizer.current = new OrbGesture({
+    start: current => latest.current.start(current),
+    navigate: direction => controller.isStreaming ? latest.current.navigate(direction) : null,
+    release: cancel => { if (controller.getSnapshot().active?.mode === "hold") void controller.stopStreaming(cancel ? "cancel" : "commit", "release"); },
+    canReset: () => controller.isStreaming && latest.current.canReset(),
+    reset: () => latest.current.reset(),
+    feedback: orbHaptic,
+    show: (held, armed, label) => { if (live.current) setGesture({ held, armed, label }); },
+    offerUndo: undo => { if (live.current) { setUndoFailed(false); undoWindow.current?.offer(undo); } },
+  });
+  useEffect(() => {
+    live.current = true;
+    let hadActive = !!controller.getSnapshot().active;
+    const unsubscribe = controller.subscribe(() => {
+      const active = !!controller.getSnapshot().active;
+      if (hadActive && !active) recognizer.current?.interrupt();
+      hadActive = active;
+    });
+    const pause = () => recognizer.current?.interrupt();
+    const hide = () => { if (document.hidden) recognizer.current?.interrupt(true); };
+    window.addEventListener("yapexam:mobile-pause", pause);
+    document.addEventListener("visibilitychange", hide);
+    return () => {
+      live.current = false;
+      unsubscribe();
+      window.removeEventListener("yapexam:mobile-pause", pause);
+      document.removeEventListener("visibilitychange", hide);
+      recognizer.current?.cancel();
+      undoWindow.current?.clear();
+    };
+  }, [controller]);
+  useEffect(() => {
+    if (disabled) recognizer.current?.interrupt(true);
+  }, [disabled]);
+  const ms = currentAppLanguage() === "ms";
+  const recording = gesture.held && !!voice.active;
+  const waveform = voice.active?.waveform ?? [];
+  return <div className="floating-audio-orb" data-held={gesture.held} data-armed={gesture.armed}>
+    {gesture.held && (gesture.armed || gesture.label) && <div className="audio-orb-hud" role="status">
+      {gesture.armed ? ms ? "Lepaskan untuk set semula soalan" : "Release to reset question" : gesture.label}
+    </div>}
+    <button type="button" className="audio-orb-button" disabled={disabled}
+      aria-label={ms ? "Tahan untuk bercakap" : "Hold to talk"} aria-pressed={recording}
+      data-state={recording ? "recording" : voice.sessionState}
+      onPointerDown={event => {
+        if (event.button !== 0 || !event.isPrimary || disabled || undoBusy.current) return;
+        try { event.currentTarget.setPointerCapture(event.pointerId); }
+        catch { return; }
+        if (!recognizer.current?.down(event.pointerId, event.clientX, event.clientY)) {
+          event.currentTarget.releasePointerCapture(event.pointerId);
+          return;
+        }
+        event.preventDefault();
+      }}
+      onPointerMove={event => recognizer.current?.move(event.pointerId, event.clientX, event.clientY)}
+      onPointerUp={event => {
+        recognizer.current?.move(event.pointerId, event.clientX, event.clientY);
+        recognizer.current?.end(event.pointerId);
+      }}
+      onPointerCancel={event => recognizer.current?.end(event.pointerId, true)}
+      onLostPointerCapture={event => recognizer.current?.end(event.pointerId, true)}>
+      {recording && <span className="audio-orb-waveform" aria-hidden="true">{waveform.map((level, i) =>
+        <span key={i} style={{ height: `${3 + level * 19}px` }} />)}</span>}
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-3 0h6"/></svg>
+    </button>
+    {undoAvailable && <div className="audio-orb-undo" role="status">
+      {ms ? "Draf dikosongkan" : "Question draft reset"}{" "}
+      <button type="button" onClick={() => {
+        if (undoBusy.current || !undoWindow.current) return;
+        undoBusy.current = true;
+        void undoWindow.current.restore().then(ok => { if (live.current) setUndoFailed(!ok); },
+          () => { if (live.current) setUndoFailed(true); }).finally(() => { undoBusy.current = false; });
+      }}>{ms ? "Buat asal" : "Undo"}</button>
+    </div>}
+    {undoFailed && <div className="audio-orb-undo" role="status">{ms ? "Draf telah berubah atau gagal dipulihkan" : "Draft changed or could not be restored"} <button type="button" onClick={() => setUndoFailed(false)} aria-label={ms ? "Tutup" : "Dismiss"}>×</button></div>}
+  </div>;
+}

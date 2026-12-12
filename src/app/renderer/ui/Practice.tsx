@@ -15,6 +15,7 @@ import { practiceMaximum } from "./practice-marks.js";
 import { SchemeMarkdown } from "./SchemeMarkdown.js";
 import { GradeItems } from "./AnswerPanel.js";
 import { savedMaximum } from "./mark-display.js";
+import { registerMobilePractice } from "../mobile-lifecycle.js";
 import "./practice.css";
 
 export type PracticeDeparture = MutableRefObject<((after: () => void) => void) | null>;
@@ -108,7 +109,7 @@ export function PracticeUpdatePreview({ preview, card, candidates, onConfirm, on
       {old?.id === chosen.id ? <><PracticePrompt card={old} images={old.images} /><PracticeRubric unit={old.unit} images={old.images} /></> : <p role="status">{t.loading}</p>}</>}
     <p>{t.newVersion} · {practiceMaximum(preview.unit) ?? "?"} {t.marks}</p>
     <PracticePrompt card={preview} images={preview.assets} /><PracticeRubric unit={preview.unit} images={preview.assets} />
-    <div className="modal-actions"><button type="button" autoFocus className="secondary-button" disabled={busy} onClick={onClose}>{t.keepVersion}</button>
+    <div className="modal-actions"><button type="button" data-mobile-back autoFocus className="secondary-button" disabled={busy} onClick={onClose}>{t.keepVersion}</button>
       {conflict && <button type="button" className="secondary-button" disabled={busy} onClick={onDistinct}>{t.distinct}</button>}
       <button type="button" className="primary-button" disabled={busy || !chosen || old?.id !== chosen.id || old.revision !== chosen.revision} onClick={() => { if (chosen) onConfirm(chosen); }}>{t.update}</button></div>
   </div></div>;
@@ -156,7 +157,7 @@ export function PracticeContextPreview({ address, regions, question, onClose, on
     {error && <p role="alert">{error}</p>}
     {!error && pictures.length !== regions.length && <p role="status">{t.loading}</p>}
     <div className="practice-prompt">{pictures.map((src, i) => <figure key={i}><img src={src} alt={`${t.region} ${i+1} · ${regions[i]!.pageKey}`}/><figcaption>{regions[i]!.pageKey}</figcaption></figure>)}</div>
-    <div className="modal-actions"><button type="button" autoFocus className="secondary-button" disabled={busy} onClick={onClose}>{t.cancel}</button>
+    <div className="modal-actions"><button type="button" data-mobile-back autoFocus className="secondary-button" disabled={busy} onClick={onClose}>{t.cancel}</button>
       <button type="button" className="primary-button" disabled={busy || !!error || !pictures.length || pictures.length !== regions.length} onClick={onConfirm}>{t.contextSave}</button></div>
   </div></div>;
 }
@@ -170,6 +171,14 @@ export function Practice({ subjects, openSource, departure }: { subjects: readon
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<PracticeFilter>("all");
   const [selected, setSelected] = useState<string | null>(null);
+  const mobile = typeof document !== "undefined" && document.documentElement.dataset.mobile === "true";
+  const pageRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (mobile && window.matchMedia("(max-width: 767px)").matches) {
+      const scroll = pageRef.current?.closest(".main-content");
+      if (scroll) scroll.scrollTop = 0;
+    }
+  }, [mobile, selected]);
   const [detail, setDetail] = useState<PracticeDetail | null>(null);
   const [draft, setDraft] = useState("");
   const [revealed, setRevealed] = useState(false);
@@ -264,6 +273,9 @@ export function Practice({ subjects, openSource, departure }: { subjects: readon
     return () => { departure.current = null; };
   });
   const navigate = (id: string | null) => { if (id !== selected) void saveDraft(() => setSelected(id)); };
+  useLayoutEffect(() => {
+    if (selected) return registerMobilePractice(navigate);
+  });
   const review = (kind: "known" | "again" | "grade") => {
     if (!detail || recording) return;
     void run(async () => {
@@ -312,10 +324,10 @@ export function Practice({ subjects, openSource, departure }: { subjects: readon
       } finally { setFormatting(false); }
     });
   };
-  return <div className="page practice-page">
+  return <div className="page practice-page" ref={pageRef}>
     <header className="page-hero"><div className="section-label">{t.nav}</div><h1>{t.title}</h1><p>{t.description}</p></header>
     {error && <div className="banner error" role="alert">{error}</div>}
-    <div className="practice-layout">
+    <div className="practice-layout" data-detail={mobile && !!selected || undefined}>
       <aside className="practice-list">
         <label>{t.subject}<select value={key} disabled={controlsBusy} onChange={event => { const next = event.target.value; void saveDraft(() => { setKey(next); setSelected(null); }); }}>
           <option value="">{t.allSubjects} ({cards.length})</option>
@@ -330,6 +342,7 @@ export function Practice({ subjects, openSource, departure }: { subjects: readon
         </button>)}
       </aside>
       <section className="practice-review" aria-label={t.review}>
+        {mobile && <button type="button" className="secondary-button mobile-practice-back" disabled={controlsBusy} onClick={() => navigate(null)}>{currentAppLanguage() === "ms" ? "← Kembali" : "← Back to cards"}</button>}
         {!detail ? <p className="hint" role="status">{selected ? t.loading : t.choose}</p> : <>
           <div className="practice-actions"><button type="button" className="secondary-button" disabled={controlsBusy || index <= 0} onClick={() => navigate(visible[index - 1]!.id)}>{t.previous}</button>
             <span>{index < 0 ? "–" : index + 1} / {visible.length}</span>
@@ -368,7 +381,7 @@ export function Practice({ subjects, openSource, departure }: { subjects: readon
           </div>
           <button type="button" className="danger-link" disabled={controlsBusy} onClick={() => setRemove(true)}>{t.remove}</button>
           {remove && <div className="modal-backdrop"><div className="modal small-modal" role="alertdialog" aria-modal="true" aria-label={t.remove}>
-            <p>{t.removeWarning}</p><div className="modal-actions"><button type="button" className="secondary-button" autoFocus disabled={busy} onClick={() => setRemove(false)}>{t.cancel}</button><button type="button" className="danger-link" disabled={busy} onClick={() => void run(async () => {
+            <p>{t.removeWarning}</p><div className="modal-actions"><button type="button" className="secondary-button" data-mobile-back autoFocus disabled={busy} onClick={() => setRemove(false)}>{t.cancel}</button><button type="button" className="danger-link" disabled={busy} onClick={() => void run(async () => {
               const result = await window.harness["practice:remove"]({ id: detail.id, revision: detail.revision });
               if (!result.ok) { setError(result.error.message); return; }
               setCards(previous => previous.filter(card => card.id !== detail.id)); setSelected(null); setRemove(false);

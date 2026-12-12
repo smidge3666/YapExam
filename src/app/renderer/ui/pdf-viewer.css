@@ -87,6 +87,10 @@
 .pdf-page canvas{display:block;width:100%;height:100%}
 .pdf-page .pdf-handwriting-ink{position:absolute;inset:0;display:block;width:100%;height:100%;pointer-events:none;z-index:1}
 .pdf-viewer[data-writing="true"] .pdf-overlay-box{cursor:crosshair;user-select:none}
+html[data-mobile="true"] .pdf-scroll{touch-action:pan-x pan-y}
+html[data-mobile="true"] .answer-sheet-canvas{touch-action:pan-x pan-y}
+html[data-mobile="true"] .answer-sheet-canvas[data-finger-draw="true"],
+html[data-mobile="true"] .pdf-viewer[data-finger-draw="true"] .pdf-overlay-box:is([aria-pressed="true"],[data-stimulus-ink="true"]){touch-action:none}
 .pdf-viewer[data-writing="true"][data-cover-drawing="true"] .pdf-page[data-page="1"]{cursor:crosshair;user-select:none}
 .pdf-bottom-bar{position:absolute;left:16px;right:16px;bottom:16px;z-index:6;display:flex;align-items:flex-end;gap:12px;pointer-events:none;transition:right var(--panel-motion) var(--motion-ease)}
 .question-paper:is([data-active-panel="controls"],[data-active-panel="scheme"]) .pdf-bottom-bar{right:calc(16px + min(var(--scheme-width),calc(100% - 120px)))}

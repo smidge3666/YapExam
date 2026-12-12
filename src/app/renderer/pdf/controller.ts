@@ -7,8 +7,8 @@ import {
   type RenderTask,
 } from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.mjs?url";
-import { PDF_VIEWER_CONFIG as C } from "../pdf-viewer-config.js";
-import { preloadWindow, type PreloadPages } from "./preload-window.js";
+import { PDF_VIEWER_CONFIG as C, isMobilePdfViewer, pdfViewerLimits } from "../pdf-viewer-config.js";
+import { effectivePreloadPages, preloadWindow, type PreloadPages } from "./preload-window.js";
 import {
   type PdfRenderCacheIdentity, type PixelDimensions,
   baselineDimensions, sufficient, renderCachePage, lookupBitmap, pendingBitmap,
@@ -185,6 +185,11 @@ export class PdfViewerController {
   #selectedUnitId: string | null = null;
   #feedback: (DisclosureAnchor & { page: number; host: HTMLDivElement }) | null = null;
   #preloadPages: PreloadPages = C.defaultPreloadPages;
+  readonly #mobile = isMobilePdfViewer();
+  readonly #limits = pdfViewerLimits(this.#mobile);
+  get #effectivePreloadPages(): PreloadPages {
+    return effectivePreloadPages(this.#preloadPages, this.#mobile, window.innerWidth);
+  }
   #resizeObserver: ResizeObserver | null = null;
   #loading: PDFDocumentLoadingTask | null = null;
   #document: PDFDocumentProxy | null = null;
@@ -246,7 +251,7 @@ export class PdfViewerController {
         rangeChunkSize: C.rangeChunkBytes,
         enableHWA: true,
         maxImageSize: C.pdfJsImagePixels,
-        canvasMaxAreaInBytes: C.pdfJsCanvasAreaBytes,
+        canvasMaxAreaInBytes: this.#limits.pdfJsCanvasAreaBytes,
         verbosity: 0,
       });
       this.#loading = task;
@@ -372,7 +377,12 @@ export class PdfViewerController {
     // Only the attribute changes: no re-layout, so a keyboard user does not lose their place.
     for (const record of this.#pages.values()) {
       for (const node of record.overlayLayer.querySelectorAll<HTMLElement>(".pdf-overlay-box")) {
-        if (node.dataset.stimulus === "true" || node.dataset.review === "true") continue;
+        if (node.dataset.stimulus === "true") {
+          const source = this.#overlayData.get(record.pageNumber)?.find(box => box.id === node.dataset.boxId);
+          node.dataset.stimulusInk = String(!!unitId && !!source?.stimulusUnitIds?.includes(unitId));
+          continue;
+        }
+        if (node.dataset.review === "true") continue;
         const selected = node.dataset.unitId === unitId;
         node.setAttribute("aria-pressed", String(selected));
         for (const button of node.parentElement?.querySelectorAll<HTMLButtonElement>(".pdf-overlay-disclosure:not(.pdf-scheme-menu)") ?? []) {
@@ -439,6 +449,7 @@ export class PdfViewerController {
       }
       if (item.stimulusUnitIds) {
         entry.dataset.stimulus = "true";
+        entry.dataset.stimulusInk = String(!!this.#selectedUnitId && item.stimulusUnitIds.includes(this.#selectedUnitId));
         entry.setAttribute("aria-label", item.label);
         entry.title = item.label;
         list.append(fragment);
@@ -780,17 +791,17 @@ export class PdfViewerController {
     const top = this.#scroll.scrollTop;
     const height = this.#scroll.clientHeight;
     const center = top + height / 2;
-    const dpr = Math.min(window.devicePixelRatio || 1, C.dprCap);
+    const dpr = Math.min(window.devicePixelRatio || 1, this.#limits.dprCap);
     const targets = preloadWindow([...this.#pages.values()].map(record => {
       const area = Math.max(1, record.geometry.width * record.geometry.height * this.#scale ** 2);
-      const backingScale = Math.max(0.1, Math.min(dpr, Math.sqrt(C.perCanvasPixels / area)));
+      const backingScale = Math.max(0.1, Math.min(dpr, Math.sqrt(this.#limits.perCanvasPixels / area)));
       return { pageNumber: record.pageNumber, top: record.wrapper.offsetTop, height: record.wrapper.offsetHeight, pixels: Math.ceil(area * backingScale ** 2) };
-    }), top, height, this.#preloadPages);
+    }), top, height, this.#effectivePreloadPages, this.#mobile);
     this.#queue.length = 0;
     for (const record of this.#pages.values()) {
       const active = targets.has(record.pageNumber);
       if (!active && record !== this.#warmRecord) {
-        if (this.#preloadPages === 0 || !record.canvas) {
+        if (this.#mobile || this.#preloadPages === 0 || !record.canvas) {
           if (record.active || record.canvas || record.pendingCanvas) this.#release(record);
         } else if (record.active) this.#cancelPending(record);
       }
@@ -813,7 +824,7 @@ export class PdfViewerController {
     if (this.#queue.some(job => job.visible)) this.#stopWarm();
     signalCacheParticipant();
     // If scrolling outruns both speculative jobs, preempt one to make room for visible work.
-    if (this.#running.size >= C.renderConcurrency && this.#queue.some(job => job.visible && !this.#running.has(job.pageNumber))) {
+    if (this.#running.size >= this.#limits.renderConcurrency && this.#queue.some(job => job.visible && !this.#running.has(job.pageNumber))) {
       const speculative = [...this.#running].map(page => this.#pages.get(page)!)
         .filter(record => record.active && !this.#visible(record) && record.task)
         .sort((a, b) => Math.abs(this.#middle(b) - center) - Math.abs(this.#middle(a) - center));
@@ -846,7 +857,7 @@ export class PdfViewerController {
         if (job.generation === cacheGeneration() && this.#allocated.has(canvas)) this.#cacheCanvas(job.record, canvas, job.epoch);
       }
     }
-    while (this.#running.size < C.renderConcurrency && this.#queue.length > 0) {
+    while (this.#running.size < this.#limits.renderConcurrency && this.#queue.length > 0) {
       // A canceled render still owns its page until its task settles. Leave its replacement queued.
       // Don't compete for the decoder while a visible page is still loading. Once
       // visible work settles, fill BOTH slots with adjacent pages rather than serializing them.
@@ -876,13 +887,13 @@ export class PdfViewerController {
   #dimensions(record: PageRecord, warm = false): PixelDimensions {
     const { width, height } = record.geometry;
     if (warm) return baselineDimensions(width, height);
-    const scale = Math.min((window.devicePixelRatio || 1) * this.#scale, C.dprCap * this.#scale,
-      Math.sqrt(C.perCanvasPixels / Math.max(1, width * height)));
+    const scale = Math.min((window.devicePixelRatio || 1) * this.#scale, this.#limits.dprCap * this.#scale,
+      Math.sqrt(this.#limits.perCanvasPixels / Math.max(1, width * height)));
     return { pixelWidth: Math.max(1, Math.floor(width * scale)), pixelHeight: Math.max(1, Math.floor(height * scale)) };
   }
 
   #maybeWarm(): void {
-    if (this.#disposed || !this.#identity || this.#preloadPages !== "all" || this.#backgroundPaused ||
+    if (this.#disposed || !this.#identity || this.#effectivePreloadPages !== "all" || this.#backgroundPaused ||
         document.hidden || this.#resizeTimer || this.#warmRecord || this.#warmTimer ||
         this.#queue.length || this.#running.size || !this.#document || cacheIsClearing()) return;
     const center = this.#scroll.scrollTop + this.#scroll.clientHeight / 2;
@@ -1099,7 +1110,7 @@ export class PdfViewerController {
    */
   #allocateCanvas(record: PageRecord, target: PixelDimensions, warm: boolean): HTMLCanvasElement | null {
     const pixels = target.pixelWidth * target.pixelHeight;
-    const fits = () => this.#allocated.size < C.hardCanvasCap && this.#livePixels + pixels <= C.totalCanvasPixels;
+    const fits = () => this.#allocated.size < this.#limits.hardCanvasCap && this.#livePixels + pixels <= this.#limits.totalCanvasPixels;
     const center = this.#scroll.scrollTop + this.#scroll.clientHeight / 2;
     const victims = [...this.#pages.values()]
       .filter(r => r.canvas && r !== record && !this.#visible(r) && !this.#pinned.has(r.canvas) && (!warm || !r.active))

@@ -4,6 +4,7 @@ import {
   PDF_RENDER_CACHE_MEMORY_LIMIT,
   type PdfRenderCachePage, type PdfRenderCacheKey, type PdfRenderCacheEntry,
 } from "@shared/pdf-render-cache.js";
+import { isMobilePdfViewer, MOBILE_RENDER_CACHE_MEMORY_LIMIT } from "../pdf-viewer-config.js";
 
 export type PdfRenderCacheIdentity = Pick<PdfRenderCachePage, "subjectId" | "sessionId" | "slot" | "sha256">;
 export interface PixelDimensions { pixelWidth: number; pixelHeight: number }
@@ -87,7 +88,7 @@ export function validPng(data: ArrayBuffer, key: PixelDimensions): boolean {
     d.getUint32(16) === key.pixelWidth && d.getUint32(20) === key.pixelHeight;
 }
 
-const memory = new CompressedPageCache();
+const memory = new CompressedPageCache(isMobilePdfViewer() ? MOBILE_RENDER_CACHE_MEMORY_LIMIT : PDF_RENDER_CACHE_MEMORY_LIMIT);
 let generation = 0;
 let diskEpoch: number | null = null;
 let clearing = false;

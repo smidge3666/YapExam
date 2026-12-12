@@ -4,6 +4,7 @@ import { HandwritingController, inkColor, insideBox, type InkPoint, type InkStro
 import { coverFragment, COVER_UNIT_ID, type CoverInkController } from "./cover-ink.js";
 
 import { compileStroke, toSvgPathData } from "./ink-geometry.js";
+import { TouchInkGuard } from "./touch-ink.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 let nextViewer = 0;
@@ -25,7 +26,7 @@ export function bindPaperHandwriting(host: HTMLElement, pages: readonly PageGeom
   let nextClip = 0, frame: number | null = null, disposed = false;
   type Layer = { svg: SVGSVGElement; defs: SVGDefsElement; clips: Map<string, SVGClipPathElement>; paths: Map<InkStroke, SVGPathElement> };
   const layers = new Map<number, Layer>();
-  let active: { pointerId: number; wrapper: HTMLElement; unitId: string; boxId: string; box: OverlayBox["box"]; gesture: NonNullable<ReturnType<HandwritingController["begin"]>>; cover?: boolean } | null = null;
+  let active: { pointerId: number; pointerType: string; wrapper: HTMLElement; unitId: string; boxId: string; box: OverlayBox["box"]; gesture: NonNullable<ReturnType<HandwritingController["begin"]>>; cover?: boolean } | null = null;
   const wrapperFor = (page: number) => host.querySelector<HTMLElement>(`.pdf-page[data-page="${page}"]`);
   const point = (event: PointerEvent, wrapper: HTMLElement): InkPoint => {
     const rect = wrapper.getBoundingClientRect();
@@ -35,13 +36,16 @@ export function bindPaperHandwriting(host: HTMLElement, pages: readonly PageGeom
     if (event.pointerType === "pen" && event.type !== "pointerup" && Number.isFinite(event.pressure)) p.pressure = event.pressure;
     return p;
   };
-  const finish = (flush = true) => {
+  const finish = (flush = true, cancel = false) => {
     const old = active; active = null;
     if (!old) return;
-    old.gesture.finish();
+    if (cancel) old.gesture.cancel(); else old.gesture.finish();
     if (old.wrapper.hasPointerCapture(old.pointerId)) old.wrapper.releasePointerCapture(old.pointerId);
     if (!disposed && flush) refresh();
   };
+  const mobile = document.documentElement?.dataset.mobile === "true";
+  const guard = new TouchInkGuard(() => { if (active?.pointerType === "touch") finish(true, true); });
+  const unbindGuard = mobile ? guard.bind() : undefined;
   const currentFragment = (wrapper: HTMLElement, boxId: string, unitId: string) => {
     const page = Number(wrapper.dataset.page);
     const current = selection();
@@ -132,7 +136,7 @@ export function bindPaperHandwriting(host: HTMLElement, pages: readonly PageGeom
     if (!disposed && frame === null) frame = requestAnimationFrame(refresh);
   };
   const down = (event: PointerEvent) => {
-    if (!drawingAllowed || (!store?.enabled && !cover?.drawing.enabled) || active || (event.pointerType !== "mouse" && event.pointerType !== "pen") || (event.button !== 0 && !(event.pointerType === "pen" && event.button === 5))) return;
+    if (!drawingAllowed || (!store?.enabled && !cover?.drawing.enabled) || active || !guard.admits(event, mobile && !!store?.fingerDraw)) return;
     const target = event.target instanceof Element ? event.target.closest<HTMLElement>(".pdf-overlay-box") : null;
     const wrapper = event.target instanceof Element ? event.target.closest<HTMLElement>(".pdf-page") : null;
     if (!wrapper) return;
@@ -142,6 +146,7 @@ export function bindPaperHandwriting(host: HTMLElement, pages: readonly PageGeom
     // Any detected region takes precedence over cover ink, including an
     // unselectable shared or review region. Never turn a rejected question gesture into cover ink.
     if (!target) {
+      if (event.pointerType === "touch") return;
       if (!cover?.drawing.enabled || page.pageNumber !== 1 ||
           (selection().boxes.get(1) ?? []).some(box => insideBox(initial, box.box)) ||
           !(event.target instanceof Element) || !(event.target === wrapper || event.target.closest(".pdf-page-inner, .pdf-overlay-layer")) ||
@@ -151,7 +156,7 @@ export function bindPaperHandwriting(host: HTMLElement, pages: readonly PageGeom
       const gesture = cover.drawing.begin(fragment, initial, eraser);
       if (!gesture) return;
       onDrawTarget?.("cover");
-      active = { pointerId: event.pointerId, wrapper, unitId: COVER_UNIT_ID, boxId: "", box: fragment.box, gesture, cover: true };
+      active = { pointerId: event.pointerId, pointerType: event.pointerType, wrapper, unitId: COVER_UNIT_ID, boxId: "", box: fragment.box, gesture, cover: true };
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
       event.preventDefault(); event.stopPropagation();
       try { wrapper.setPointerCapture(event.pointerId); } catch { finish(); }
@@ -166,6 +171,7 @@ export function bindPaperHandwriting(host: HTMLElement, pages: readonly PageGeom
     const currentUnit = selection().selectedUnitId;
     const unitId = source.stimulusUnitIds ? currentUnit : source.unitId;
     if (!unitId || !admitsInk(source, unitId)) return;
+    if (event.pointerType === "touch" && unitId !== currentUnit) return;
     if (unitId !== currentUnit && (eraser || !selectUnit(unitId))) {
       event.preventDefault(); event.stopPropagation(); return;
     }
@@ -174,7 +180,7 @@ export function bindPaperHandwriting(host: HTMLElement, pages: readonly PageGeom
     const gesture = store.begin({ unitId, pageNumber: page.pageNumber, box: box.box, width: page.width, height: page.height, ...(box.sourceId ? {sourceId:box.sourceId} : {}), ...(box.isAnswerSpace ? {trimTrailing: !box.requiresVisualGrading} : {}) }, point(event, wrapper), eraser);
     if (!gesture) { event.preventDefault(); event.stopPropagation(); return; }
     onDrawTarget?.("question");
-    active = { pointerId: event.pointerId, wrapper, unitId, boxId, box: box.box, gesture };
+    active = { pointerId: event.pointerId, pointerType: event.pointerType, wrapper, unitId, boxId, box: box.box, gesture };
     // A real drawing gesture moves keyboard focus from the text composer to the paper.
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     // The wrapper is not replaced by overlay polling or PDF bitmap eviction.
@@ -185,6 +191,7 @@ export function bindPaperHandwriting(host: HTMLElement, pages: readonly PageGeom
     const stroke = active;
     if (!stroke || event.pointerId !== stroke.pointerId) return;
     event.preventDefault(); event.stopPropagation();
+    if (stroke.pointerType === "touch" && !store?.fingerDraw) { finish(true, true); return; }
     if (!activeAdmitted(stroke)) { finish(); return; }
     const samples = event.getCoalescedEvents?.() ?? [];
     for (const sample of samples.length ? samples : [event]) {
@@ -195,11 +202,12 @@ export function bindPaperHandwriting(host: HTMLElement, pages: readonly PageGeom
   const up = (event: PointerEvent) => {
     const stroke = active;
     if (event.pointerId !== stroke?.pointerId) return;
+    if (stroke.pointerType === "touch" && !store?.fingerDraw) { finish(true, true); return; }
     if (event.type === "pointerup") {
       event.preventDefault(); event.stopPropagation();
       if (activeAdmitted(stroke)) stroke.gesture.move(point(event, stroke.wrapper));
     }
-    finish();
+    finish(true, stroke.pointerType === "touch" && event.type === "pointercancel");
   };
   const click = (event: MouseEvent) => {
     // Mouse/pen activation is handled by pointerdown in Draw mode. Prevent a
@@ -221,7 +229,7 @@ export function bindPaperHandwriting(host: HTMLElement, pages: readonly PageGeom
   refresh();
   const dispose = () => {
     disposed = true;
-    finish(); unsubscribe?.(); unsubscribeCover?.();
+    finish(); unsubscribe?.(); unsubscribeCover?.(); unbindGuard?.();
     if (frame !== null) cancelAnimationFrame(frame);
     host.removeEventListener("pointerdown", down, true); host.removeEventListener("pointermove", move, true);
     host.removeEventListener("pointerup", up, true); host.removeEventListener("pointercancel", up, true);
