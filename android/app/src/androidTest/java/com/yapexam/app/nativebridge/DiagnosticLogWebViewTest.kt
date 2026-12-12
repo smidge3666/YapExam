@@ -392,6 +392,26 @@ class DiagnosticLogWebViewTest {
             waitFor("Android Back did not close Settings") { js(opened, "!document.querySelector('.settings-window')") == "true" }
             assertEquals("Settings Back changed paper or draft", "true", js(opened, "$selected && $selectedQuestion && $exactDraft"))
 
+            // Check the real session action menu, then cancel deletion without touching the fixture.
+            js(opened, "document.querySelector('.paper-session-menu-toggle').click(); true")
+            waitFor("Session delete option is not reachable") {
+                js(opened, """(() => {
+                    const b=document.querySelector('.paper-session-options button');
+                    if(!b || b.disabled) return false;
+                    const r=b.getBoundingClientRect();
+                    return r.width>=140 && r.height>=44 && r.left>=0 && r.right<=innerWidth+1 &&
+                        b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+                })()""") == "true"
+            }
+            js(opened, "document.querySelector('.paper-session-options button').click(); true")
+            waitFor("Delete confirmation missing") {
+                js(opened, "Boolean(document.querySelector('.analysis-departure-dialog'))") == "true"
+            }
+            back()
+            waitFor("Delete cancellation changed the paper or draft") {
+                js(opened, "!document.querySelector('.analysis-departure-dialog') && $selected && $selectedQuestion && $exactDraft") == "true"
+            }
+
             // Reopen the session through actual navigation, which closes its Harness.
             if (js(opened, "document.querySelector('.sidebar-toggle')?.getAttribute('aria-expanded')==='false'") == "true")
                 js(opened, "document.querySelector('.sidebar-toggle').click(); true")

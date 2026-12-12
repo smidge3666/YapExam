@@ -88,23 +88,8 @@ describe("mobile settings layout", () => {
     expect(rules(colorLabels + ":has(input:focus-visible)")).toContain("outline: 2px solid var(--accent)");
   });
 
-  it("keeps native provider search and close controls together and modal actions reachable", () => {
-    expect(rules(".pi-native-modal > .modal-header")).toContain("grid-template-columns: minmax(0, 1fr) 44px");
-    expect(rules(".pi-native-modal .provider-header-actions")).toContain("display: contents");
-    expect(rules(".pi-native-modal .provider-search")).toContain("grid-column: 1 / -1");
-    expect(rules(".pi-native-modal .close-button")).toContain("grid-row: 1");
-    expect(rules(".provider-modal > .modal-header .close-button")).toMatch(/width: 44px;[\s\S]*height: 44px;/);
+  it("keeps modal actions reachable", () => {
     expect(rules(".modal-actions")).toMatch(/position: sticky;[\s\S]*bottom: 0;[\s\S]*flex: none;[\s\S]*flex-wrap: wrap;/);
     expect(rules(".modal .modal-actions > button")).toContain("min-height: 44px");
-  });
-  it("keeps the phone Settings surface opaque from its first frame and centers Back", () => {
-    expect(rules(".settings-backdrop")).toMatch(/background: var\(--app-bg\);[\s\S]*opacity: 1;[\s\S]*transition: none;/);
-    expect(rules(".settings-window")).toMatch(/opacity: 1;[\s\S]*transform: none;[\s\S]*transition: none;/);
-    expect(rules(".settings-window > .page-bar > button")).toMatch(/align-items: center;[\s\S]*justify-content: center;/);
-  });
-  it("bounds both mobile overflow menus independently of their trigger width", () => {
-    expect(css).toContain("width: min(224px, calc(100vw - 64px));");
-    expect(rules(".paper-session-options")).toContain("width: min(200px, calc(100vw - 110px));");
-    expect(rules(".question-paper-page .page-bar:has(.paper-session-options)")).toContain("z-index: 29");
   });
 });

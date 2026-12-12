@@ -440,7 +440,6 @@
     justify-items: stretch;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
-    bottom: 0;
     background: var(--app-bg);
     backdrop-filter: none;
     opacity: 1;
