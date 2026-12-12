@@ -26,6 +26,7 @@ class YapExamNativePlugin : Plugin() {
         oauth = OAuthLoopbackBridge(activity, ::emit)
         speech = SpeechSocketBridge(::emit)
         pickers = PickersBridge(context)
+        pickers.cleanupStagedPicks()
         bridge.webView.addJavascriptInterface(SyncFsInterface(fs), "__yapexamSyncFs")
     }
 

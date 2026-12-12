@@ -38,9 +38,9 @@ class MainActivity : BridgeActivity() {
         activeBridge.webView.webChromeClient = object : BridgeWebChromeClient(activeBridge) {
             override fun onPermissionRequest(request: PermissionRequest) {
                 val origin = request.origin
-                if (origin.scheme != "https" || origin.host != "localhost" ||
+                if (origin?.scheme != "https" || origin.host != "localhost" ||
                     origin.port !in listOf(-1, 443) ||
-                    !request.resources.contentEquals(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) ||
+                    request.resources?.contentEquals(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) != true ||
                     microphoneRequest != null) {
                     request.deny()
                     return

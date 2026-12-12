@@ -4,7 +4,8 @@ import { createCapacitorFsBackend } from "./capacitor-fs-backend.js";
 import { openCapacitorSqlDatabase, serializePracticeStore } from "./capacitor-sql-database.js";
 import { createCapacitorNativePlugin, sanitizeJsonFilename } from "./capacitor-native-plugin.js";
 import { decodeBase64, encodeBase64, type BridgeEvents, type CapacitorBridge } from "./capacitor-bridge.js";
-import { MOBILE_DATA_ROOT } from "./fs-backend.js";
+import { MOBILE_DATA_ROOT, fsError } from "./fs-backend.js";
+import * as mobileFs from "./shims/node-fs-promises.js";
 import { createServer, setMobileHttpPlugin } from "./shims/node-http.js";
 
 const file = MOBILE_DATA_ROOT + "/file";
@@ -110,6 +111,43 @@ describe("Capacitor filesystem and driver assembly", () => {
     await db.close();
   });
 
+  it("masks POSIX file-type bits in shim copyFile, writeFile and mkdir", async () => {
+    const f = fixture({
+      fsStat: async ({ path }) => {
+        if (path !== file) throw fsError("ENOENT");
+        return { kind: "file", size: bytes.length, mode: 0o600, mtimeMs: 1, ctimeMs: 2 };
+      },
+    });
+    mobileFs.setMobileFsBackend(createCapacitorFsBackend(f.bridge));
+    try {
+      await mobileFs.copyFile(file, file + "-copy");
+      expect(f.rpc.fsWriteFile).toHaveBeenCalledWith({ path: file + "-copy", bytes: base64, mode: 0o600 });
+      await mobileFs.writeFile(file, bytes);
+      expect(f.rpc.fsWriteFile).toHaveBeenCalledWith({ path: file, bytes: base64, mode: 0o600 });
+      await mobileFs.writeFile(file + "-new", bytes, { mode: 0o100640 });
+      expect(f.rpc.fsWriteFile).toHaveBeenCalledWith({ path: file + "-new", bytes: base64, mode: 0o640 });
+      await mobileFs.mkdir(file + "-dir", { mode: 0o040700 });
+      expect(f.rpc.fsMkdir).toHaveBeenCalledWith({ path: file + "-dir", mode: 0o700 });
+    } finally {
+      mobileFs.setMobileFsBackend(undefined);
+    }
+  });
+
+  it("rejects invalid modes before dispatch and masks all accepted permission bits", async () => {
+    const f = fixture();
+    const fs = createCapacitorFsBackend(f.bridge);
+    for (const mode of [-1, 0.5, NaN, Infinity, 0o200000, Number.MAX_SAFE_INTEGER + 1]) {
+      await expect(fs.mkdir(file, mode)).rejects.toMatchObject({ code: "EINVAL" });
+      await expect(fs.writeFile(file, bytes, mode)).rejects.toMatchObject({ code: "EINVAL" });
+    }
+    expect(f.rpc.fsMkdir).not.toHaveBeenCalled();
+    expect(f.rpc.fsWriteFile).not.toHaveBeenCalled();
+    await fs.mkdir(file, 0o177777);
+    expect(f.rpc.fsMkdir).toHaveBeenCalledWith({ path: file, mode: 0o777 });
+    await fs.writeFile(file, bytes, 0o100000);
+    expect(f.rpc.fsWriteFile).toHaveBeenCalledWith({ path: file, bytes: base64, mode: 0 });
+  });
+
   it.each(["ENOENT", "EEXIST", "EACCES", "ENOTDIR", "EISDIR"])("preserves %s without exposing native messages", async code => {
     const f = fixture({ fsStat: async () => { throw { code, message: "private native path" }; } });
     await expect(createCapacitorFsBackend(f.bridge).stat(file)).rejects.toMatchObject({ code, message: code });
@@ -176,6 +214,29 @@ describe("Capacitor SQLite", () => {
     await db.close();
     expect(order).toEqual(["begin", "first", "second", "rollback", "begin", "third", "commit", "close"]);
   });
+
+  it("rejects nested transactions without deadlocking the outer transaction or subsequent operations", async () => {
+    const f = fixture();
+    const db = await openCapacitorSqlDatabase(f.bridge, dbPath);
+    const nested = vi.fn(async () => { await db.run("nested"); });
+    await db.transaction(async () => {
+      await db.run("outer first");
+      await expect(db.transaction(nested)).rejects.toThrow("Nested SQLite transactions are not supported.");
+      await db.run("outer second");
+    });
+    expect(nested).not.toHaveBeenCalled();
+    expect(f.rpc.sqliteBeginTransaction).toHaveBeenCalledTimes(1);
+    expect(f.rpc.sqliteCommitTransaction).toHaveBeenCalledTimes(1);
+    expect(f.rpc.sqliteRollbackTransaction).not.toHaveBeenCalled();
+    await expect(db.transaction(async () => {
+      await db.transaction(nested);
+    })).rejects.toThrow("Nested SQLite transactions are not supported.");
+    expect(f.rpc.sqliteRollbackTransaction).toHaveBeenCalledTimes(1);
+    await db.transaction(async () => { await db.run("recovered"); });
+    expect(await db.get("SELECT")).toEqual({ bytes, n: 4, nullable: null });
+    expect(f.rpc.sqliteCommitTransaction).toHaveBeenCalledTimes(2);
+    await db.close();
+  }, 1000);
 
   it("serializes standalone reads at the mobile PracticeStore entry boundary", async () => {
     const order: string[] = [];
@@ -272,6 +333,27 @@ describe("Capacitor native HTTP", () => {
     f.emit("http:headers", { id: id2, ...status });
     await (await next).body!.cancel();
     expect(f.rpc.httpAbort).toHaveBeenCalledWith({ id: id2 });
+    expect(f.listenerCount()).toBe(0);
+  });
+
+  it("does not redundantly abort when native reports a terminal HTTP error", async () => {
+    const f = fixture();
+    const native = createCapacitorNativePlugin(f.bridge);
+    const first = native.httpOpen(new Request("https://example.invalid"));
+    const failure = expect(first).rejects.toThrow();
+    await vi.waitFor(() => expect(f.rpc.httpOpen).toHaveBeenCalledTimes(1));
+    f.emit("http:error", { id: f.rpc.httpOpen.mock.calls[0]![0].id });
+    await failure;
+    const second = native.httpOpen(new Request("https://example.invalid"));
+    await vi.waitFor(() => expect(f.rpc.httpOpen).toHaveBeenCalledTimes(2));
+    const id = f.rpc.httpOpen.mock.calls[1]![0].id;
+    f.emit("http:headers", { id, ...status });
+    const reader = (await second).body!.getReader();
+    const read = expect(reader.read()).rejects.toThrow();
+    await vi.waitFor(() => expect(f.rpc.httpPull).toHaveBeenCalledWith({ id }));
+    f.emit("http:error", { id });
+    await read;
+    expect(f.rpc.httpAbort).not.toHaveBeenCalled();
     expect(f.listenerCount()).toBe(0);
   });
 

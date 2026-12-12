@@ -45,21 +45,26 @@ export async function openCapacitorSqlDatabase(bridge: CapacitorBridge, path: st
       }),
     all: <T extends Record<string, unknown>>(sql: string, values: readonly SqlParam[] = []) =>
       operation(async () => (await bridge.sqliteAll({ id, sql, params: params(values) })).rows.map(decodeRow<T>)),
-    transaction: fn => queue(async () => {
-      checkOpen();
-      await bridge.sqliteBeginTransaction(connection);
-      transactionActive = true;
-      try {
-        const result = await fn();
-        transactionActive = false;
-        await bridge.sqliteCommitTransaction(connection);
-        return result;
-      } catch (error) {
-        transactionActive = false;
-        try { await bridge.sqliteRollbackTransaction(connection); } catch { /* Preserve original failure. */ }
-        throw error;
-      }
-    }),
+    transaction: async fn => {
+      // In a WebView we cannot distinguish a nested callback from an unrelated
+      // caller. The serialized PracticeStore boundary owns transaction admission.
+      if (transactionActive) throw new Error("Nested SQLite transactions are not supported.");
+      return queue(async () => {
+        checkOpen();
+        await bridge.sqliteBeginTransaction(connection);
+        transactionActive = true;
+        try {
+          const result = await fn();
+          transactionActive = false;
+          await bridge.sqliteCommitTransaction(connection);
+          return result;
+        } catch (error) {
+          transactionActive = false;
+          try { await bridge.sqliteRollbackTransaction(connection); } catch { /* Preserve original failure. */ }
+          throw error;
+        }
+      });
+    },
     close: () => queue(async () => {
       if (closed) return;
       closed = true;

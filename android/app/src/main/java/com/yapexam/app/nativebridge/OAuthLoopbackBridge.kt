@@ -17,7 +17,7 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
-import java.net.URI
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.util.UUID
 import java.util.concurrent.Executors
 
@@ -243,10 +243,12 @@ class OAuthLoopbackBridge(
     }
 
     fun openExternalUrl(call: PluginCall) {
-        val url = call.getString("url")
-        try {
-            val uri = URI(requireNotNull(url))
-            require(uri.scheme == "https" && uri.host != null && uri.rawUserInfo == null)
+        val parsed = try {
+            val httpUrl = requireNotNull(call.getString("url")).toHttpUrl()
+            require(httpUrl.isHttps && httpUrl.host.isNotEmpty() && httpUrl.username.isEmpty() && httpUrl.password.isEmpty())
+            Uri.parse(httpUrl.toString()).also {
+                require(it.scheme == "https" && !it.host.isNullOrEmpty() && it.userInfo.isNullOrEmpty())
+            }
         } catch (_: Exception) {
             call.reject("Unsupported external URL", "EACCES")
             return
@@ -256,7 +258,7 @@ class OAuthLoopbackBridge(
                 check(synchronized(lock) { !destroyed })
                 val tabs = CustomTabsIntent.Builder().build()
                 if (context !is Activity) tabs.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                tabs.launchUrl(context, Uri.parse(url))
+                tabs.launchUrl(context, parsed)
                 call.resolve()
             } catch (_: Exception) {
                 call.reject("External browser could not be opened", "E_BROWSER")

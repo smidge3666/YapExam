@@ -136,8 +136,8 @@ class FsBridge(context: Context) {
 
     private fun mode(call: PluginCall): Int {
         val value = number(call, "mode")
-        if (value > 511) fail("EINVAL")
-        return value.toInt()
+        if (value > 65535) fail("EINVAL")
+        return value.toInt() and 511
     }
 
     private fun encode(bytes: ByteArray) = JSObject().put("bytes", Base64.encodeToString(bytes, Base64.NO_WRAP))
@@ -237,7 +237,8 @@ class FsBridge(context: Context) {
         if (target == root) fail("EISDIR")
         val stat = metadata(target)
         if (stat != null && !OsConstants.S_ISREG(stat.st_mode)) fail("EISDIR")
-        val permissions = stat?.let { it.st_mode and 511 } ?: mode(call)
+        val requestedMode = mode(call)
+        val permissions = stat?.let { it.st_mode and 511 } ?: requestedMode
         val bytes = Base64.decode(call.getString("bytes") ?: fail("EINVAL"), Base64.NO_WRAP)
         val temp = File.createTempFile(".yapexam-write-", ".tmp", target.parentFile)
         try {

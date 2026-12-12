@@ -11,6 +11,11 @@ function dataPath(path: string): string {
   return path;
 }
 
+function permissions(mode: number): number {
+  if (!Number.isSafeInteger(mode) || mode < 0 || mode > 0o177777) throw fsError("EINVAL");
+  return mode & 0o777;
+}
+
 function errno(error: unknown): NodeJS.ErrnoException {
   const code = typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
   return fsError(typeof code === "string" && /^E[A-Z0-9]+$/.test(code) ? code : "EIO");
@@ -27,13 +32,13 @@ export function createCapacitorFsBackend(
   return {
     stat: path => call(() => bridge.fsStat({ path: dataPath(path) })),
     readdir: path => call(async () => (await bridge.fsReaddir({ path: dataPath(path) })).entries),
-    mkdir: (path, mode) => call(() => bridge.fsMkdir({ path: dataPath(path), mode })),
+    mkdir: (path, mode) => call(() => bridge.fsMkdir({ path: dataPath(path), mode: permissions(mode) })),
     readFile: path => call(async () => decodeBase64((await bridge.fsReadFile({ path: dataPath(path) })).bytes)),
     readRange: (path, offset, length) => call(async () => {
       if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) || length < 0) throw fsError("EINVAL");
       return decodeBase64((await bridge.fsReadRange({ path: dataPath(path), offset, length })).bytes);
     }),
-    writeFile: (path, bytes, mode) => call(() => bridge.fsWriteFile({ path: dataPath(path), bytes: encodeBase64(bytes), mode })),
+    writeFile: (path, bytes, mode) => call(() => bridge.fsWriteFile({ path: dataPath(path), mode: permissions(mode), bytes: encodeBase64(bytes) })),
     rename: (from, to) => call(() => bridge.fsRename({ from: dataPath(from), to: dataPath(to) })),
     rm: (path, recursive) => call(() => bridge.fsRm({ path: dataPath(path), recursive })),
     utimes: (path, atimeMs, mtimeMs) => call(() => bridge.fsUtimes({ path: dataPath(path), atimeMs, mtimeMs })),

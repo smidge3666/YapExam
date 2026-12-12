@@ -5,13 +5,13 @@ import com.getcapacitor.JSObject
 import com.getcapacitor.PluginCall
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import org.json.JSONArray
 import java.io.IOException
-import java.net.URI
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -37,6 +37,7 @@ class HttpStreamBridge(private val emit: (String, JSObject) -> Unit) {
         .followSslRedirects(false)
         .retryOnConnectionFailure(false)
         .readTimeout(0, TimeUnit.MILLISECONDS)
+        .writeTimeout(0, TimeUnit.MILLISECONDS)
         .addNetworkInterceptor { chain ->
             // Some HTTP follow-ups (e.g. 503 Retry-After: 0) are independent of
             // retryOnConnectionFailure. Never dispatch the same request twice.
@@ -55,11 +56,11 @@ class HttpStreamBridge(private val emit: (String, JSObject) -> Unit) {
         try {
             val id = requireNotNull(call.getString("id"))
             val url = requireNotNull(call.getString("url"))
-            val uri = URI(url)
-            require(uri.scheme == "https" && uri.host != null && uri.rawUserInfo == null)
+            val httpUrl = url.toHttpUrl()
+            require(httpUrl.isHttps && httpUrl.host.isNotEmpty() && httpUrl.username.isEmpty() && httpUrl.password.isEmpty())
             val method = requireNotNull(call.getString("method"))
             val guard = DispatchGuard()
-            val request = Request.Builder().url(url).tag(DispatchGuard::class.java, guard)
+            val request = Request.Builder().url(httpUrl).tag(DispatchGuard::class.java, guard)
             val headers = requireNotNull(call.getObject("headers"))
             for (name in headers.keys()) {
                 request.header(name, headers.get(name) as String)
@@ -153,7 +154,7 @@ class HttpStreamBridge(private val emit: (String, JSObject) -> Unit) {
                             }
                         }
                     }
-                    if (count == -1) response.close()
+                    if (count == -1) runCatching { response.close() }
                     call.resolve()
                 } catch (_: Exception) {
                     fail(stream)

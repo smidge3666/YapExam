@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.system.Os
 import androidx.activity.result.ActivityResult
 import com.getcapacitor.JSObject
 import com.getcapacitor.PluginCall
@@ -15,6 +16,7 @@ import java.io.DataInputStream
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.StandardOpenOption
 import java.util.UUID
 import java.util.concurrent.Executors
@@ -30,6 +32,23 @@ class PickersBridge(private val context: Context) {
 
     private val executor = Executors.newSingleThreadExecutor()
     private val picking = AtomicBoolean(false)
+
+    /** Only abandoned staged source copies survive a cold start. Do not
+     * create the workspace here: bootstrap owns fresh workspace admission. */
+    fun cleanupStagedPicks() {
+        runCatching {
+            val dir = workspaceFile(context, ".staged-picks").toPath()
+            if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) return
+            Files.newDirectoryStream(dir).use { entries ->
+                for (entry in entries) {
+                    if (Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS)) {
+                        // Unlink only the entry itself; never walk a directory or a symlink.
+                        runCatching { Files.deleteIfExists(entry) }
+                    }
+                }
+            }
+        }
+    }
 
     fun launchPdf(call: PluginCall, launch: (Intent) -> Unit) {
         val slot = call.data.opt("slot")
@@ -89,6 +108,7 @@ class PickersBridge(private val context: Context) {
         if (!dir.isDirectory && !dir.mkdir() && !dir.isDirectory) throw IOException("Could not create directory")
         return workspaceFile(context, name).also {
             if (!it.isDirectory) throw IOException("Invalid directory")
+            Os.chmod(it.absolutePath, 448) // 0700
         }
     }
 
@@ -110,6 +130,7 @@ class PickersBridge(private val context: Context) {
                 }
                 Files.newOutputStream(target.toPath(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).use { output ->
                     created = true
+                    Os.chmod(target.absolutePath, 384) // 0600 before copying any PDF bytes
                     output.write(header)
                     var count = header.size.toLong()
                     val buffer = ByteArray(64 * 1024)

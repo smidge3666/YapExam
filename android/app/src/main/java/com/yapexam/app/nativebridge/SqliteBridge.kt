@@ -168,7 +168,7 @@ class SqliteBridge(private val fs: FsBridge) {
                     db.compileStatement("PRAGMA synchronous").use { check(it.simpleQueryForLong() == 2L) }
                 }
                 "pragmasecure_delete=on" -> {
-                    if (Build.VERSION.SDK_INT >= 34) {
+                    if (Build.VERSION.SDK_INT >= 30) {
                         db.execPerConnectionSQL("PRAGMA secure_delete=ON", emptyArray())
                         db.compileStatement("PRAGMA secure_delete").use { check(it.simpleQueryForLong() == 1L) }
                     } else {

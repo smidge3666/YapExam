@@ -4,6 +4,7 @@ import android.util.Base64
 import com.getcapacitor.JSObject
 import com.getcapacitor.PluginCall
 import okhttp3.ConnectionPool
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -11,12 +12,17 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
-import java.net.URI
+import java.io.IOException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** An admitted socket remains owned until OkHttp confirms its terminal callback. */
 class SpeechSocketBridge(private val emit: (String, JSObject) -> Unit) {
+    private class DispatchGuard {
+        val dispatched = AtomicBoolean(false)
+    }
+
     private class Session(val id: String, val client: OkHttpClient) {
         lateinit var socket: WebSocket
         var opened = false
@@ -34,15 +40,28 @@ class SpeechSocketBridge(private val emit: (String, JSObject) -> Unit) {
         .followRedirects(false)
         .followSslRedirects(false)
         .retryOnConnectionFailure(false)
+        // Keep the same one-dispatch policy as HTTP. OkHttp 4.12's
+        // RealCall skips network interceptors for WebSocket upgrades, so this
+        // alone does not establish a no-replay guarantee for newWebSocket.
+        .addNetworkInterceptor { chain ->
+            val guard = checkNotNull(chain.request().tag(DispatchGuard::class.java))
+            if (!guard.dispatched.compareAndSet(false, true)) throw IOException("Speech upgrade replay denied")
+            val response = chain.proceed(chain.request())
+            val retryAfter = response.header("Retry-After")
+            if (response.code == 503 && retryAfter != null && retryAfter.matches(Regex("0+"))) {
+                response.newBuilder().removeHeader("Retry-After").build()
+            } else response
+        }
         .build()
 
     fun speechOpen(call: PluginCall) {
         try {
             val id = requireNotNull(call.getString("id"))
             val url = requireNotNull(call.getString("url"))
-            val uri = URI(url)
-            require(uri.scheme == "wss" && uri.host != null && uri.rawUserInfo == null)
-            val request = Request.Builder().url(url)
+            require(url.startsWith("wss://"))
+            val httpUrl = ("https://" + url.removePrefix("wss://")).toHttpUrl()
+            require(httpUrl.isHttps && httpUrl.host.isNotEmpty() && httpUrl.username.isEmpty() && httpUrl.password.isEmpty())
+            val request = Request.Builder().url(httpUrl).tag(DispatchGuard::class.java, DispatchGuard())
             val headers = requireNotNull(call.getObject("headers"))
             for (name in headers.keys()) request.header(name, headers.get(name) as String)
             // A failed HTTP upgrade must not leave an idle pooled connection.

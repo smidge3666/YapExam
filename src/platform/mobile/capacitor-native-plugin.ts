@@ -120,7 +120,7 @@ function openHttp(bridge: CapacitorBridge, request: Request): Promise<Response> 
           cleanup();
         })),
         listeners.add(bridge.addListener("http:error", event => {
-          if (event.id === id) fail(networkError());
+          if (event.id === id) fail(networkError(), false);
         })),
       ]);
       if (finished) return;
