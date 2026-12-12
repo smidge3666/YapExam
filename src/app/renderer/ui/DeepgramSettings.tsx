@@ -1,6 +1,44 @@
-import { useEffect, useRef, useState } from "react";
-import { DEEPGRAM_PROFILES, type DeepgramStatus } from "@shared/types.js";
+import { useEffect, useId, useRef, useState } from "react";
+import { DEEPGRAM_PROFILES, type DeepgramProfile, type DeepgramStatus } from "@shared/types.js";
 import { APP_STRINGS, currentAppLanguage } from "../i18n.js";
+import { isMobile } from "../mobile-lifecycle.js";
+
+export function DeepgramProfileControl({ profile, mobile, onChange }: {
+  profile: DeepgramProfile | null;
+  mobile: boolean;
+  onChange: (profile: DeepgramProfile) => void;
+}) {
+  const strings = APP_STRINGS[currentAppLanguage()];
+  const groupName = useId();
+  if (mobile) {
+    return (
+      <fieldset className="deepgram-profile-options" role="radiogroup" aria-labelledby={groupName}>
+        <legend id={groupName}>{strings["providers.deepgram.profile"]}</legend>
+        {DEEPGRAM_PROFILES.map((p) => (
+          <label className="deepgram-profile-option" key={p}>
+            <input type="radio" name={groupName} value={p} checked={profile === p}
+              onChange={() => onChange(p)} />
+            <span>{p}</span>
+          </label>
+        ))}
+      </fieldset>
+    );
+  }
+  return (
+    <label className="field">
+      {strings["providers.deepgram.profile"]}{" "}
+      <select value={profile ?? ""} onChange={(e) => {
+        const sttProfile = DEEPGRAM_PROFILES.find((p) => p === e.target.value);
+        if (sttProfile) onChange(sttProfile);
+      }}>
+        <option disabled value="">{strings["providers.deepgram.select"]}</option>
+        {DEEPGRAM_PROFILES.map((p) => (
+          <option key={p} value={p}>{p}</option>
+        ))}
+      </select>
+    </label>
+  );
+}
 
 export function DeepgramSettings() {
   const [status, setStatus] = useState<DeepgramStatus | null>(null);
@@ -70,29 +108,14 @@ export function DeepgramSettings() {
           {strings[status?.configured ? "providers.deepgram.replace" : "providers.deepgram.set"]}
         </button>
       </form>
-      <label className="field">
-        {strings["providers.deepgram.profile"]}{" "}
-        <select
-          value={status?.sttProfile ?? ""}
-          onChange={(e) => {
-            const sttProfile = DEEPGRAM_PROFILES.find((p) => p === e.target.value);
-            if (sttProfile)
-              void run(async () => {
-                const r = await api["deepgram:setProfile"]({ sttProfile });
-                if (r.ok) setStatus((s) => s && { ...s, ...r.value });
-              });
-          }}
-        >
-          <option disabled value="">
-            {strings["providers.deepgram.select"]}
-          </option>
-          {DEEPGRAM_PROFILES.map((p) => (
-            <option key={p} value={p}>
-              {p}
-            </option>
-          ))}
-        </select>
-      </label>
+      <DeepgramProfileControl profile={status?.sttProfile ?? null} mobile={isMobile()}
+        onChange={(sttProfile) => {
+          void run(async () => {
+            const r = await api["deepgram:setProfile"]({ sttProfile });
+            if (r.ok) setStatus((s) => s && { ...s, ...r.value });
+          });
+        }}
+      />
       <button
         className="secondary-button"
         type="button"
