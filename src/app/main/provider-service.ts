@@ -5,7 +5,7 @@ import type {
   ProviderErrorKind,
 } from "@shared/types.js";
 import { providerErrorKindFromCause, providerErrorKindFromStatus } from "@shared/errors.js";
-import { ProviderStore } from "./provider-store.js";
+import type { ProviderStore } from "./provider-store.js";
 
 const DISCOVERY_TIMEOUT_MS = 15_000;
 
@@ -13,6 +13,7 @@ const DISCOVERY_TIMEOUT_MS = 15_000;
 export async function testProvider(
   store: ProviderStore,
   probe: ProviderProbe,
+  fetcher: typeof fetch = fetch,
 ): Promise<ProviderTestResult> {
   const started = performance.now();
   let baseUrl: string;
@@ -38,7 +39,7 @@ export async function testProvider(
     const headers: Record<string, string> = { Accept: "application/json" };
     if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
 
-    const response = await fetch(endpoint, {
+    const response = await fetcher(endpoint, {
       method: "GET",
       headers,
       signal: controller.signal,

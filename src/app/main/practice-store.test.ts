@@ -46,12 +46,12 @@ describe("PracticeStore", () => {
     paths = appPaths(await trackTempDir("practice-store-"));
     mkdirSync(subjectDir(paths, subjectId), { recursive: true });
     writeFileSync(subjectFile(paths, subjectId), JSON.stringify({ ...subject, version: 1 }));
-    store = new PracticeStore(paths);
+    store = await PracticeStore.open(paths);
   });
-  afterEach(() => store.close());
-  function save() { return store.save(snapshot(), request).card; }
-  function review(id: string, revision: number, attemptId: string, kind: "known" | "again" = "known") {
-    return store.review({ id, revision, attemptId, kind, answer: "answer" });
+  afterEach(async () => await store.close());
+  async function save() { return (await store.save(snapshot(), request)).card; }
+  async function review(id: string, revision: number, attemptId: string, kind: "known" | "again" = "known") {
+    return await store.review({ id, revision, attemptId, kind, answer: "answer" });
   }
   function structuredSnapshot(): PracticeSnapshot {
     const s = snapshot();
@@ -71,25 +71,25 @@ describe("PracticeStore", () => {
     s.digest = practiceContentDigest(s);
     return s;
   }
-  it("keeps verified v4 cards independently gradeable and archived cards readable with exact v4 digest",()=>{
+  it("keeps verified v4 cards independently gradeable and archived cards readable with exact v4 digest",async ()=>{
     const s = structuredSnapshot();
-    const card = store.save(s,request).card;
-    store.close();
-    store = new PracticeStore(paths);
-    expect(store.detail(card.id)).toMatchObject({snapshotVersion:4,digest:s.digest,unit:{structureRevision:s.unit.structureRevision}});
-    expect(store.save(structuredSnapshot(),request).kind).toBe("unchanged");
-    store.beginGrade(card.id,card.assessmentRevision,"v4-grade");
-    expect(store.grade({id:card.id,revision:card.assessmentRevision,attemptId:"v4-grade",answer:"reason"},grade(2),"policy").status).toBe("correct");
-    store.beginSubjectDeletion(subjectId,"keep",1);
+    const card = (await store.save(s,request)).card;
+    await store.close();
+    store = await PracticeStore.open(paths);
+    expect((await store.detail(card.id))).toMatchObject({snapshotVersion:4,digest:s.digest,unit:{structureRevision:s.unit.structureRevision}});
+    expect((await store.save(structuredSnapshot(),request)).kind).toBe("unchanged");
+    await store.beginGrade(card.id,card.assessmentRevision,"v4-grade");
+    expect((await store.grade({id:card.id,revision:card.assessmentRevision,attemptId:"v4-grade",answer:"reason"},grade(2),"policy")).status).toBe("correct");
+    await store.beginSubjectDeletion(subjectId,"keep",1);
     rmSync(subjectDir(paths,subjectId),{recursive:true});
-    store.finishSubjectDeletion(subjectId);
-    store.close();
-    store = new PracticeStore(paths);
-    expect(store.detail(card.id)).toMatchObject({liveSubjectId:null,snapshotVersion:4,digest:s.digest});
-    expect(()=>store.beginGrade(card.id,card.assessmentRevision,"archived-grade")).toThrow();
-    expect(review(card.id,card.assessmentRevision,"local").attemptCount).toBe(2);
+    await store.finishSubjectDeletion(subjectId);
+    await store.close();
+    store = await PracticeStore.open(paths);
+    expect((await store.detail(card.id))).toMatchObject({liveSubjectId:null,snapshotVersion:4,digest:s.digest});
+    await expect(store.beginGrade(card.id,card.assessmentRevision,"archived-grade")).rejects.toThrow();
+    expect((await review(card.id,card.assessmentRevision,"local")).attemptCount).toBe(2);
   });
-  it("reopens independently gradable full-page snapshots and rejects missing, duplicate or unrelated pages",()=>{
+  it("reopens independently gradable full-page snapshots and rejects missing, duplicate or unrelated pages",async ()=>{
     const s = structuredSnapshot();
     const scheme = s.unit.schemeRegions![0]!;
     const second = {...scheme,pageKey:scheme.pageKey!,partIndex:1,fragmentId:"second",box:[.1,.7,.3,.1] as typeof scheme.box};
@@ -98,11 +98,11 @@ describe("PracticeStore", () => {
     s.unit.rubric!.schemeText += "\nSecond marking point";
     s.assets = s.assets.map(a=>({...a,figureId:`source-page-${a.pageKey}`,box:[0,0,1,1]}));
     s.digest = practiceContentDigest(s);
-    const valid = store.save(s,request).card;
-    store.close();
-    store = new PracticeStore(paths);
-    expect(store.detail(valid.id)).toMatchObject({unit:{rubric:{schemeText:s.unit.rubric!.schemeText}},assets:s.assets.map(({bytes:_bytes,...a})=>a)});
-    expect(()=>store.beginGrade(valid.id,valid.assessmentRevision,"full-page-grade")).not.toThrow();
+    const valid = (await store.save(s,request)).card;
+    await store.close();
+    store = await PracticeStore.open(paths);
+    expect((await store.detail(valid.id))).toMatchObject({unit:{rubric:{schemeText:s.unit.rubric!.schemeText}},assets:s.assets.map(({bytes:_bytes,...a})=>a)});
+    await expect(store.beginGrade(valid.id,valid.assessmentRevision,"full-page-grade")).resolves.toBeUndefined();
     for (const assets of [
       s.assets.slice(0,1),
       [...s.assets,{...s.assets[1]!,id:"duplicate"}],
@@ -111,18 +111,18 @@ describe("PracticeStore", () => {
     ]) {
       const invalid={...s,assets};
       invalid.digest=practiceContentDigest(invalid);
-      expect(()=>store.save(invalid,request)).toThrow();
+      await expect(store.save(invalid,request)).rejects.toThrow();
     }
   });
-  it("fails closed on stale v4 digest, invalid canonical crop, unversioned rubric and persisted tampering",()=>{
+  it("fails closed on stale v4 digest, invalid canonical crop, unversioned rubric and persisted tampering",async ()=>{
     const s = structuredSnapshot();
-    expect(()=>store.save({...s,unit:{...s.unit,structureRevision:"b".repeat(64)}},request)).toThrow();
-    expect(()=>store.save({...s,snapshotVersion:undefined},request)).toThrow();
+    await expect(store.save({...s,unit:{...s.unit,structureRevision:"b".repeat(64)}},request)).rejects.toThrow();
+    await expect(store.save({...s,snapshotVersion:undefined},request)).rejects.toThrow();
     const malformed = structuredSnapshot();
     malformed.assets[1]!.figureId = "source-scheme-1";
     malformed.digest = practiceContentDigest(malformed);
-    expect(()=>store.save(malformed,request)).toThrow();
-    const card = store.save(s,request).card;
+    await expect(store.save(malformed,request)).rejects.toThrow();
+    const card = (await store.save(s,request)).card;
     const db = new DatabaseSync(practiceDatabaseFile(paths));
     try {
       const row = db.prepare("SELECT data FROM cards WHERE id=?").get(card.id)!;
@@ -130,9 +130,9 @@ describe("PracticeStore", () => {
       data.unit.structureRevision = "c".repeat(64);
       db.prepare("UPDATE cards SET data=? WHERE id=?").run(JSON.stringify(data),card.id);
     } finally { db.close(); }
-    expect(()=>store.detail(card.id)).toThrow(/verified practice card/);
+    await expect(store.detail(card.id)).rejects.toThrow(/verified practice card/);
   });
-  it("requires independent clean coverage of every visual detached answer space",()=>{
+  it("requires independent clean coverage of every visual detached answer space",async ()=>{
     const s = structuredSnapshot();
     const box = s.assets[0]!.box;
     s.unit.answerSpaces = [
@@ -140,170 +140,170 @@ describe("PracticeStore", () => {
       {pageKey:"q:03",box,requiresVisualGrading:true},
     ];
     s.digest = practiceContentDigest(s);
-    expect(()=>store.save(s,request)).toThrow();
+    await expect(store.save(s,request)).rejects.toThrow();
     s.assets.push({...s.assets[0]!,id:"grid",pageKey:"q:03",figureId:"source-answer-space-grid",box:[.1,.2,.2,.2]});
     s.digest = practiceContentDigest(s);
-    expect(()=>store.save(s,request)).toThrow();
+    await expect(store.save(s,request)).rejects.toThrow();
     s.assets.at(-1)!.box = box;
     s.digest = practiceContentDigest(s);
-    const saved = store.save(s,request).card;
-    expect(()=>store.beginGrade(saved.id,saved.assessmentRevision,"grid-grade")).not.toThrow();
+    const saved = (await store.save(s,request)).card;
+    await expect(store.beginGrade(saved.id,saved.assessmentRevision,"grid-grade")).resolves.toBeUndefined();
   });
-  it("requires a complete ordered visual source pair and preserves exact asset checksums across reopen",()=>{
+  it("requires a complete ordered visual source pair and preserves exact asset checksums across reopen",async ()=>{
     const s = snapshot();
     s.unit.requiresVisualGrading = true;
     s.unit.schemeRegions = [{pageNumber:2,box:[.1,.2,.3,.4]}];
     const base = s.assets[0]!;
     s.assets = [{...base,id:"question",figureId:"source-question",evidenceKind:"question"}];
-    expect(()=>store.save(s,request)).toThrow();
+    await expect(store.save(s,request)).rejects.toThrow();
     s.assets.push({...base,id:"scheme",pageKey:"s:03",figureId:"source-scheme",evidenceKind:"scheme"});
-    expect(()=>store.save(s,request)).toThrow();
+    await expect(store.save(s,request)).rejects.toThrow();
     s.assets[1]!.pageKey = "s:02";
-    const saved = store.save(s,request).card;
-    store.close();
-    store = new PracticeStore(paths);
-    expect(store.detail(saved.id)!.images.map(a=>[a.evidenceKind,a.checksum])).toEqual([["question",sha(png)],["scheme",sha(png)]]);
-    expect(()=>store.beginGrade(saved.id,saved.assessmentRevision,"visual-grade")).not.toThrow();
+    const saved = (await store.save(s,request)).card;
+    await store.close();
+    store = await PracticeStore.open(paths);
+    expect((await store.detail(saved.id))!.images.map(a=>[a.evidenceKind,a.checksum])).toEqual([["question",sha(png)],["scheme",sha(png)]]);
+    await expect(store.beginGrade(saved.id,saved.assessmentRevision,"visual-grade")).resolves.toBeUndefined();
   });
-  it("copies image blobs atomically, survives reopening, and deduplicates across sessions/runs", () => {
-    const card = save();
+  it("copies image blobs atomically, survives reopening, and deduplicates across sessions/runs", async () => {
+    const card = (await save());
     const next = snapshot();
     next.source.sessionId = "1".repeat(32);
     next.source.runId = "2".repeat(32);
     next.unit.runId = next.source.runId;
-    const duplicate = store.save(next, next.source);
+    const duplicate = (await store.save(next, next.source));
     expect(duplicate.kind).toBe("unchanged");
     expect(duplicate.card.id).toBe(card.id);
-    expect(store.list()).toHaveLength(1);
-    expect(store.list()[0]!.assets[0]).not.toHaveProperty("bytes");
-    store.close();
-    store = new PracticeStore(paths);
-    expect(Buffer.from(store.detail(card.id)!.images[0]!.bytes)).toEqual(png);
-    expect(store.detail(card.id)!.stimuli).toEqual(snapshot().stimuli);
+    expect((await store.list())).toHaveLength(1);
+    expect((await store.list())[0]!.assets[0]).not.toHaveProperty("bytes");
+    await store.close();
+    store = await PracticeStore.open(paths);
+    expect(Buffer.from((await store.detail(card.id))!.images[0]!.bytes)).toEqual(png);
+    expect((await store.detail(card.id))!.stimuli).toEqual(snapshot().stimuli);
   });
-  it("requires an explicit update for changed Markdown and blocks unresolved marks", () => {
-    const card = save();
+  it("requires an explicit update for changed Markdown and blocks unresolved marks", async () => {
+    const card = (await save());
     const next = snapshot();
     next.unit.rubric!.schemeText = "**Revised evidence** [2]";
-    expect(store.save(next, request).kind).toBe("update");
-    expect(store.get(card.id)!.unit.rubric!.schemeText).toBe("**Evidence** [2]");
+    expect((await store.save(next, request)).kind).toBe("update");
+    expect((await store.get(card.id))!.unit.rubric!.schemeText).toBe("**Evidence** [2]");
     next.unit.marks = { ...next.unit.marks!, status: "conflict", maximum: null };
     next.unit.rubric!.marks = { ...next.unit.rubric!.marks, status: "conflict", maximum: null };
-    expect(() => store.save(next, request)).toThrow();
+    await expect(store.save(next, request)).rejects.toThrow();
     next.gradingBlock = "Conflicting printed marks";
-    const updated = store.save(next, { ...request, expected: { id: card.id, revision: card.revision } }).card;
-    expect(() => store.beginGrade(updated.id, updated.assessmentRevision, "conflict")).toThrow();
-    expect(review(updated.id, updated.assessmentRevision, "local")).toBeDefined();
+    const updated = (await store.save(next, { ...request, expected: { id: card.id, revision: card.revision } })).card;
+    await expect(store.beginGrade(updated.id, updated.assessmentRevision, "conflict")).rejects.toThrow();
+    expect((await review(updated.id, updated.assessmentRevision, "local"))).toBeDefined();
   });
-  it("preserves current version on invalid update, resets material changes and rejects stale grades", () => {
-    const card = save();
-    const assessed = review(card.id, 1, "attempt-1");
+  it("preserves current version on invalid update, resets material changes and rejects stale grades", async () => {
+    const card = (await save());
+    const assessed = (await review(card.id, 1, "attempt-1"));
     expect(assessed.status).toBe("correct");
     const next = snapshot();
     next.unit.questionText = "Explain the result.";
-    expect(store.save(next, request).kind).toBe("update");
+    expect((await store.save(next, request)).kind).toBe("update");
     const expected = { ...request, expected: { id: card.id, revision: card.revision } };
     const broken = snapshot();
     broken.assets[0]!.checksum = "0".repeat(64);
-    expect(() => store.save(broken, expected)).toThrow();
-    expect(store.detail(card.id)!.latest?.attemptId).toBe("attempt-1");
-    const changed = store.save(next, expected).card;
+    await expect(store.save(broken, expected)).rejects.toThrow();
+    expect((await store.detail(card.id))!.latest?.attemptId).toBe("attempt-1");
+    const changed = (await store.save(next, expected)).card;
     expect(changed).toMatchObject({ revision: 2, assessmentRevision: 2, latest: null, best: null, status: "unpractised", attemptCount: 1 });
-    expect(() => review(card.id, 1, "attempt-2")).toThrow();
-    expect(() => store.save(next, expected)).toThrow();
+    await expect(review(card.id, 1, "attempt-2")).rejects.toThrow();
+    await expect(store.save(next, expected)).rejects.toThrow();
   });
-  it("treats schema identity, raw digest and target language changes as explicit material updates", () => {
-    const card = save();
-    review(card.id, 1, "attempt-1");
+  it("treats schema identity, raw digest and target language changes as explicit material updates", async () => {
+    const card = (await save());
+    await review(card.id, 1, "attempt-1");
     const expected = { ...request, expected: { id: card.id, revision: card.revision } };
     for (const changes of [
       { settings: { ...settings, schemaId: "another-schema" } },
       { schemaDigest: "b".repeat(64) },
       { schemaLanguage: "ms" },
     ]) {
-      expect(store.save({ ...snapshot(), ...changes }, request).kind).toBe("update");
-      expect(store.get(card.id)).toMatchObject({ schemaDigest: card.schemaDigest, schemaLanguage: card.schemaLanguage, latest: { attemptId: "attempt-1" } });
+      expect((await store.save({ ...snapshot(), ...changes }, request)).kind).toBe("update");
+      expect((await store.get(card.id))).toMatchObject({ schemaDigest: card.schemaDigest, schemaLanguage: card.schemaLanguage, latest: { attemptId: "attempt-1" } });
     }
-    const updated = store.save({ ...snapshot(), schemaDigest: "b".repeat(64), schemaLanguage: "ms" }, expected).card;
+    const updated = (await store.save({ ...snapshot(), schemaDigest: "b".repeat(64), schemaLanguage: "ms" }, expected)).card;
     expect(updated).toMatchObject({ revision: 2, assessmentRevision: 2, schemaDigest: "b".repeat(64), schemaLanguage: "ms", latest: null });
     expect(updated.originalGrade).toEqual(card.originalGrade);
-    expect(() => store.beginGrade(card.id, 1, "stale")).toThrow();
+    await expect(store.beginGrade(card.id, 1, "stale")).rejects.toThrow();
   });
-  it("permits local review with no usable schema but refuses AI grading and incomplete identities", () => {
-    expect(() => store.save({ ...snapshot(), schemaDigest: null }, request)).toThrow();
-    expect(() => store.save({ ...snapshot(), schemaLanguage: "EN" }, request)).toThrow();
-    expect(() => store.save({ ...snapshot(), settings: { ...settings, schemaId: null } }, request)).toThrow();
-    const saved = store.save({ ...snapshot(), settings: { ...settings, schemaId: null }, schemaDigest: null, schemaLanguage: null }, request).card;
-    expect(review(saved.id, saved.assessmentRevision, "local").status).toBe("correct");
-    expect(() => store.beginGrade(saved.id, saved.assessmentRevision, "grade")).toThrow();
+  it("permits local review with no usable schema but refuses AI grading and incomplete identities", async () => {
+    await expect(store.save({ ...snapshot(), schemaDigest: null }, request)).rejects.toThrow();
+    await expect(store.save({ ...snapshot(), schemaLanguage: "EN" }, request)).rejects.toThrow();
+    await expect(store.save({ ...snapshot(), settings: { ...settings, schemaId: null } }, request)).rejects.toThrow();
+    const saved = (await store.save({ ...snapshot(), settings: { ...settings, schemaId: null }, schemaDigest: null, schemaLanguage: null }, request)).card;
+    expect((await review(saved.id, saved.assessmentRevision, "local")).status).toBe("correct");
+    await expect(store.beginGrade(saved.id, saved.assessmentRevision, "grade")).rejects.toThrow();
   });
   it("rejects an older Practice database without upgrading its version", async () => {
     const oldPaths = appPaths(await trackTempDir("practice-legacy-"));
-    const oldStore = new PracticeStore(oldPaths);
-    oldStore.close();
+    const oldStore = await PracticeStore.open(oldPaths);
+    await oldStore.close();
     const oldDb = new DatabaseSync(practiceDatabaseFile(oldPaths));
     oldDb.exec("PRAGMA user_version=3");
     oldDb.close();
-    expect(() => new PracticeStore(oldPaths)).toThrow("fresh workspace");
+    await expect(PracticeStore.open(oldPaths)).rejects.toThrow("fresh workspace");
     const reopened = new DatabaseSync(practiceDatabaseFile(oldPaths));
     expect(reopened.prepare("PRAGMA user_version").get()?.user_version).toBe(3);
     reopened.close();
   });
-  it("requires explicit identity reconciliation and keeps different subjects and PDFs distinct", () => {
-    const card = save();
+  it("requires explicit identity reconciliation and keeps different subjects and PDFs distinct", async () => {
+    const card = (await save());
     const moved = snapshot();
     moved.source.locator = "A/3(c)/q:03/1";
-    expect(store.save(moved, request).kind).toBe("conflict");
-    expect(store.save(moved, { ...request, distinct: true }).card.id).not.toBe(card.id);
+    expect((await store.save(moved, request)).kind).toBe("conflict");
+    expect((await store.save(moved, { ...request, distinct: true })).card.id).not.toBe(card.id);
     const third = snapshot();
     third.source.locator = "A/3(c)/q:04/1";
-    const conflict = store.save(third, request);
+    const conflict = (await store.save(third, request));
     expect(conflict.kind).toBe("conflict");
     if (conflict.kind === "conflict") expect(conflict.candidates).toHaveLength(2);
     const other = snapshot();
     other.source.questionSha256 = "a".repeat(64);
-    expect(store.save(other, request).kind).toBe("saved");
-    expect(store.list()).toHaveLength(3);
+    expect((await store.save(other, request)).kind).toBe("saved");
+    expect((await store.list())).toHaveLength(3);
   });
-  it("keeps receipt IDs only, does not count old duplicate attempts, compares numeric maxima/policies", () => {
-    const card = save();
+  it("keeps receipt IDs only, does not count old duplicate attempts, compares numeric maxima/policies", async () => {
+    const card = (await save());
     expect(card.status).toBe("needs-practice");
     expect(card.latest).toBeNull();
-    store.draft(card.id, card.revision, "draft");
-    expect(review(card.id, 1, "a").status).toBe("correct");
-    expect(review(card.id, 1, "b", "again").status).toBe("needs-practice");
-    expect(review(card.id, 1, "a").attemptCount).toBe(2);
-    expect(store.detail(card.id)!.latest?.attemptId).toBe("b");
+    await store.draft(card.id, card.revision, "draft");
+    expect((await review(card.id, 1, "a")).status).toBe("correct");
+    expect((await review(card.id, 1, "b", "again")).status).toBe("needs-practice");
+    expect((await review(card.id, 1, "a")).attemptCount).toBe(2);
+    expect((await store.detail(card.id))!.latest?.attemptId).toBe("b");
     const r = { id: card.id, revision: 1, attemptId: "c", answer: "answer" };
-    store.beginGrade(card.id, 1, "c");
-    expect(store.grade(r, grade(2), "policy1").best).toEqual({ score: 2, max: 2, policy: "policy1" });
-    store.beginGrade(card.id, 1, "d");
-    expect(store.grade({ ...r, attemptId: "d" }, grade(1), "policy1").best?.score).toBe(2);
-    store.beginGrade(card.id, 1, "e");
-    expect(store.grade({ ...r, attemptId: "e" }, grade(1), "policy2").best?.score).toBe(1);
-    expect(store.detail(card.id)!.draft).toBe("draft");
-    expect(store.detail(card.id)!.attemptCount).toBe(5);
-    expect(store.hasAttempt(card.id, 1, "a")).toBe(true);
-    store.remove(card.id, card.revision);
+    await store.beginGrade(card.id, 1, "c");
+    expect((await store.grade(r, grade(2), "policy1")).best).toEqual({ score: 2, max: 2, policy: "policy1" });
+    await store.beginGrade(card.id, 1, "d");
+    expect((await store.grade({ ...r, attemptId: "d" }, grade(1), "policy1")).best?.score).toBe(2);
+    await store.beginGrade(card.id, 1, "e");
+    expect((await store.grade({ ...r, attemptId: "e" }, grade(1), "policy2")).best?.score).toBe(1);
+    expect((await store.detail(card.id))!.draft).toBe("draft");
+    expect((await store.detail(card.id))!.attemptCount).toBe(5);
+    expect((await store.hasAttempt(card.id, 1, "a"))).toBe(true);
+    await store.remove(card.id, card.revision);
     const db = new DatabaseSync(practiceDatabaseFile(paths));
     try {
       expect(db.prepare("SELECT count(*) n FROM assets").get()?.n).toBe(0);
       expect(db.prepare("SELECT count(*) n FROM receipts").get()?.n).toBe(0);
     } finally { db.close(); }
   });
-  it("archives on keep, retains independent identity when same label is recreated", () => {
-    const card = save();
-    store.renameSubject({ ...subject, name: "Biology renamed" });
-    expect(store.detail(card.id)!.subjectLabel).toBe("Biology renamed");
-    store.beginSubjectDeletion(subjectId, "keep", 1);
-    expect(() => save()).toThrow();
-    expect(store.get(card.id)).toBeNull();
-    expect(store.lookup({ practiceSubjectKey: subjectId, questionSha256: card.source.questionSha256, locator: card.source.locator })).toBeNull();
+  it("archives on keep, retains independent identity when same label is recreated", async () => {
+    const card = (await save());
+    await store.renameSubject({ ...subject, name: "Biology renamed" });
+    expect((await store.detail(card.id))!.subjectLabel).toBe("Biology renamed");
+    await store.beginSubjectDeletion(subjectId, "keep", 1);
+    await expect(save()).rejects.toThrow();
+    expect((await store.get(card.id))).toBeNull();
+    expect((await store.lookup({ practiceSubjectKey: subjectId, questionSha256: card.source.questionSha256, locator: card.source.locator }))).toBeNull();
     rmSync(subjectDir(paths, subjectId), { recursive: true });
-    store.close();
-    store = new PracticeStore(paths);
-    store.recoverSubjects([]);
-    expect(store.detail(card.id)).toMatchObject({ liveSubjectId: null, practiceSubjectKey: subjectId, subjectLabel: "Biology renamed" });
+    await store.close();
+    store = await PracticeStore.open(paths);
+    await store.recoverSubjects([]);
+    expect((await store.detail(card.id))).toMatchObject({ liveSubjectId: null, practiceSubjectKey: subjectId, subjectLabel: "Biology renamed" });
     const next = snapshot();
     const id = "1".repeat(32);
     next.practiceSubjectKey = id;
@@ -312,78 +312,94 @@ describe("PracticeStore", () => {
     next.subjectLabel = "Biology renamed";
     mkdirSync(subjectDir(paths, id), { recursive: true });
     writeFileSync(subjectFile(paths, id), JSON.stringify({ ...subject, id, version: 1 }));
-    expect(store.save(next, next.source).card.id).not.toBe(card.id);
-    expect(store.list()).toHaveLength(2);
+    expect((await store.save(next, next.source)).card.id).not.toBe(card.id);
+    expect((await store.list())).toHaveLength(2);
   });
-  it("recovers deletion only after directory removal and checks preflight counts", () => {
-    const card = save();
-    expect(() => store.beginSubjectDeletion(subjectId, "delete", 0)).toThrow();
-    store.beginSubjectDeletion(subjectId, "delete", 1);
-    store.close();
-    store = new PracticeStore(paths);
-    store.recoverSubjects([subject]);
-    expect(store.detail(card.id)).not.toBeNull();
-    store.beginSubjectDeletion(subjectId, "delete", 1);
-    expect(() => store.finishSubjectDeletion(subjectId)).toThrow();
+  it("recovers deletion only after directory removal and checks preflight counts", async () => {
+    const card = (await save());
+    await expect(store.beginSubjectDeletion(subjectId, "delete", 0)).rejects.toThrow();
+    await store.beginSubjectDeletion(subjectId, "delete", 1);
+    await store.close();
+    store = await PracticeStore.open(paths);
+    await store.recoverSubjects([subject]);
+    expect((await store.detail(card.id))).not.toBeNull();
+    await store.beginSubjectDeletion(subjectId, "delete", 1);
+    await expect(store.finishSubjectDeletion(subjectId)).rejects.toThrow();
     rmSync(subjectDir(paths, subjectId), { recursive: true });
-    store.close();
-    store = new PracticeStore(paths);
-    store.recoverSubjects([]);
-    expect(store.list()).toEqual([]);
+    await store.close();
+    store = await PracticeStore.open(paths);
+    await store.recoverSubjects([]);
+    expect((await store.list())).toEqual([]);
   });
-  it("fails closed when persisted image bytes are missing", () => {
-    const card = save();
+  it("fails closed when persisted image bytes are missing", async () => {
+    const card = (await save());
     const db = new DatabaseSync(practiceDatabaseFile(paths));
     try { db.exec("DELETE FROM assets"); } finally { db.close(); }
-    expect(() => store.detail(card.id)).toThrow(/missing or damaged/);
+    await expect(store.detail(card.id)).rejects.toThrow(/missing or damaged/);
   });
-  it("recovers deletion when the manifest is gone but its directory survives", () => {
-    const card = save();
-    store.beginSubjectDeletion(subjectId, "keep", 1);
+  it("recovers deletion when the manifest is gone but its directory survives", async () => {
+    const card = (await save());
+    await store.beginSubjectDeletion(subjectId, "keep", 1);
     rmSync(subjectFile(paths, subjectId));
     expect(existsSync(subjectDir(paths, subjectId))).toBe(true);
-    store.close();
-    store = new PracticeStore(paths);
-    store.recoverSubjects([]);
-    expect(store.detail(card.id)?.liveSubjectId).toBeNull();
-    expect(() => save()).toThrow(/no longer exists/);
+    await store.close();
+    store = await PracticeStore.open(paths);
+    await store.recoverSubjects([]);
+    expect((await store.detail(card.id))?.liveSubjectId).toBeNull();
+    await expect(save()).rejects.toThrow(/no longer exists/);
   });
-  it("retains an uncertain grade admission across restart without counting it", () => {
-    const card = save();
+  it("retains an uncertain grade admission across restart without counting it", async () => {
+    const card = (await save());
     const r = { id: card.id, revision: 1, attemptId: "grade-1", answer: "answer" };
-    expect(() => store.grade(r, grade(2), "policy1")).toThrow(/admission/);
-    store.beginGrade(card.id, 1, r.attemptId);
-    store.close();
-    store = new PracticeStore(paths);
-    expect(store.detail(card.id)!.attemptCount).toBe(0);
-    expect(store.hasAttempt(card.id, 1, r.attemptId)).toBe(false);
-    expect(() => store.beginGrade(card.id, 1, r.attemptId)).toThrow(/already admitted/);
-    expect(() => review(card.id, 1, r.attemptId)).toThrow(/admission/);
+    await expect(store.grade(r, grade(2), "policy1")).rejects.toThrow(/admission/);
+    await store.beginGrade(card.id, 1, r.attemptId);
+    await store.close();
+    store = await PracticeStore.open(paths);
+    expect((await store.detail(card.id))!.attemptCount).toBe(0);
+    expect((await store.hasAttempt(card.id, 1, r.attemptId))).toBe(false);
+    await expect(store.beginGrade(card.id, 1, r.attemptId)).rejects.toThrow(/already admitted/);
+    await expect(review(card.id, 1, r.attemptId)).rejects.toThrow(/admission/);
     const retry = { ...r, attemptId: "grade-2" };
-    store.beginGrade(card.id, 1, retry.attemptId);
-    expect(store.grade(retry, grade(2), "policy1").attemptCount).toBe(1);
-    expect(store.grade(retry, grade(2), "policy1").attemptCount).toBe(1);
+    await store.beginGrade(card.id, 1, retry.attemptId);
+    expect((await store.grade(retry, grade(2), "policy1")).attemptCount).toBe(1);
+    expect((await store.grade(retry, grade(2), "policy1")).attemptCount).toBe(1);
   });
-  it("rejects a late grade after archiving while preserving self-check", () => {
-    const card = save();
+  it("rejects a late grade after archiving while preserving self-check", async () => {
+    const card = (await save());
     const r = { id: card.id, revision: 1, attemptId: "grade-1", answer: "answer" };
-    store.beginGrade(card.id, 1, r.attemptId);
-    store.beginSubjectDeletion(subjectId, "keep", 1);
+    await store.beginGrade(card.id, 1, r.attemptId);
+    await store.beginSubjectDeletion(subjectId, "keep", 1);
     rmSync(subjectDir(paths, subjectId), { recursive: true });
-    store.finishSubjectDeletion(subjectId);
-    expect(() => store.grade(r, grade(2), "policy1")).toThrow();
-    expect(review(card.id, 1, "self-check").attemptCount).toBe(1);
+    await store.finishSubjectDeletion(subjectId);
+    await expect(store.grade(r, grade(2), "policy1")).rejects.toThrow();
+    expect((await review(card.id, 1, "self-check")).attemptCount).toBe(1);
   });
-  it("rolls back a replacement when blob insertion fails inside the transaction", () => {
-    const card = save();
-    review(card.id, 1, "prior");
+  it("serializes concurrent duplicate captures, grade admissions and completion receipts", async () => {
+    const [first, second] = await Promise.all([store.save(snapshot(), request), store.save(snapshot(), request)]);
+    expect(first.kind).toBe("saved");
+    expect(second.kind).toBe("unchanged");
+    expect(second.card.id).toBe(first.card.id);
+    const card = first.card;
+    const r = { id: card.id, revision: card.assessmentRevision, attemptId: "concurrent-grade", answer: "answer" };
+    const admissions = await Promise.allSettled([
+      store.beginGrade(r.id, r.revision, r.attemptId), store.beginGrade(r.id, r.revision, r.attemptId),
+    ]);
+    expect(admissions.map(a => a.status)).toEqual(["fulfilled", "rejected"]);
+    const [committed, duplicate] = await Promise.all([store.grade(r, grade(2), "policy"), store.grade(r, grade(2), "policy")]);
+    expect(committed.attemptCount).toBe(1);
+    expect(duplicate.attemptCount).toBe(1);
+    expect(await store.hasAttempt(r.id, r.revision, r.attemptId)).toBe(true);
+  });
+  it("rolls back a replacement when blob insertion fails inside the transaction", async () => {
+    const card = (await save());
+    await review(card.id, 1, "prior");
     const db = new DatabaseSync(practiceDatabaseFile(paths));
     try { db.exec("CREATE TRIGGER fail_blob BEFORE INSERT ON assets BEGIN SELECT RAISE(ABORT, 'fixture failure'); END"); }
     finally { db.close(); }
     const changed = snapshot();
     changed.unit.questionText = "Different question.";
-    expect(() => store.save(changed, { ...request, expected: { id: card.id, revision: card.revision } })).toThrow();
-    const restored = store.detail(card.id)!;
+    await expect(store.save(changed, { ...request, expected: { id: card.id, revision: card.revision } })).rejects.toThrow();
+    const restored = (await store.detail(card.id))!;
     expect(restored.revision).toBe(1);
     expect(restored.latest?.attemptId).toBe("prior");
     expect(Buffer.from(restored.images[0]!.bytes)).toEqual(png);

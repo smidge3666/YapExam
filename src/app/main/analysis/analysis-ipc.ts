@@ -19,7 +19,7 @@ import { sameSchema } from "./schema-context.js";
  * store and is called inside the model caller's closure.
  */
 
-import { BrowserWindow } from "electron";
+import type { ClientPeer, ShellHost } from "../router-host.js";
 import type { IpcRequest, IpcResponse } from "@shared/ipc.js";
 import { E, appError } from "@shared/errors.js";
 import { ANALYSIS_CONFIG, pageAnalysisConfig } from "./analysis-config.js";
@@ -59,14 +59,16 @@ export interface AnalysisHandlerDeps {
   /** Which schema is active for this session's subject, if any. */
   readonly activeSchemaId: (subjectId: string) => Promise<string | null>;
   readonly sessionService: SessionAnalysisService;
+  readonly activeAnalysisPeer: ShellHost["activeAnalysisPeer"];
+  readonly broadcast: ShellHost["broadcast"];
 }
 
 type Invoke = <C extends keyof AnalysisChannels>(
   channel: C,
   fn: (
     request: AnalysisChannels[C]["request"],
-    /** The sender's window, when the channel needs to bind a reply to it. */
-    window: import("electron").BrowserWindow | null,
+    /** The sender's peer, when the channel needs to bind a reply to it. */
+    peer: ClientPeer | null,
   ) => Promise<AnalysisChannels[C]["response"]>,
 ) => void;
 
@@ -155,7 +157,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
   }
 
   /**
-   * Push one page request to the renderer (contract §9.1) and return its `webContents` id.
+   * Push one page request to the renderer (contract §9.1) and return its peer id.
    *
    * Only one window may answer: sending to every window would let a second window submit
    * bytes for a page it never rendered. The most recently focused live window that has an
@@ -163,13 +165,13 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
    * is unambiguous.
    */
   const requestPage = (request: IpcRequest<"analysis:requestPage">): number | null => {
-    const window = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows().find((w) => !w.isDestroyed());
-    if (!window || window.isDestroyed()) return null;
-    window.webContents.send("analysis:requestPage", request);
-    return window.webContents.id;
+    const peer = deps.activeAnalysisPeer();
+    if (!peer || !peer.isLive()) return null;
+    peer.send("analysis:requestPage", request);
+    return peer.id;
   };
 
-  // The session service asks for bitmaps; it must not know about BrowserWindow.
+  // The session service asks for bitmaps; it must not know about the platform host.
   sessionService.setPageRequester(requestPage);
   // A harness fault must reach the user, not only the log (rule 14).
   sessionService.setNotifier((title, message, severity) => clerk.notify(title, message, severity));
@@ -183,32 +185,29 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
    * so broadcasting carries no authority.
    */
   sessionService.setProgressSink((progress) => {
-    for (const window of BrowserWindow.getAllWindows()) {
-      if (window.isDestroyed()) continue;
-      window.webContents.send("analysis:progress", {
-        subjectId: progress.subjectId,
-        sessionId: progress.sessionId,
-        runId: progress.runId,
-        seq: progress.seq,
-        status: progress.status,
-        pagesDone: progress.pagesDone,
-        pagesTotal: progress.pagesTotal,
-        pagesFailed: progress.pagesFailed,
-        modelCalls: progress.modelCalls,
-        currentPageKey: progress.currentPageKey,
-        currentPageKeys: progress.currentPageKeys,
-        ...(progress.activePageKeysBySlot ? { activePageKeysBySlot: progress.activePageKeysBySlot } : {}),
-        settledPage: progress.settledPage,
-        remainingPages: progress.remainingPages,
-        eta: progress.eta,
-        slowPages: progress.slowPages,
-        ...(progress.slowPageKeys ? { slowPageKeys: progress.slowPageKeys } : {}),
-        ...(progress.structureState ? { structureState: progress.structureState } : {}),
-        pairing: progress.pairing,
-        pairingReasons: progress.pairingReasons,
-        pairingCoverage: progress.pairingCoverage,
-      } satisfies IpcRequest<"analysis:progress">);
-    }
+    deps.broadcast("analysis:progress", {
+      subjectId: progress.subjectId,
+      sessionId: progress.sessionId,
+      runId: progress.runId,
+      seq: progress.seq,
+      status: progress.status,
+      pagesDone: progress.pagesDone,
+      pagesTotal: progress.pagesTotal,
+      pagesFailed: progress.pagesFailed,
+      modelCalls: progress.modelCalls,
+      currentPageKey: progress.currentPageKey,
+      currentPageKeys: progress.currentPageKeys,
+      ...(progress.activePageKeysBySlot ? { activePageKeysBySlot: progress.activePageKeysBySlot } : {}),
+      settledPage: progress.settledPage,
+      remainingPages: progress.remainingPages,
+      eta: progress.eta,
+      slowPages: progress.slowPages,
+      ...(progress.slowPageKeys ? { slowPageKeys: progress.slowPageKeys } : {}),
+      ...(progress.structureState ? { structureState: progress.structureState } : {}),
+      pairing: progress.pairing,
+      pairingReasons: progress.pairingReasons,
+      pairingCoverage: progress.pairingCoverage,
+    } satisfies IpcRequest<"analysis:progress">);
   });
 
   /** The schema for a session's subject, or a typed refusal. */
@@ -256,13 +255,13 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
     };
   };
 
-  handle("agentLog:read", async (request, window) => {
-    if (!window || window.isDestroyed()) throw appError(E.INVALID, "Request denied.");
-    return sessionService.readAgentLog(request, window.webContents.id);
+  handle("agentLog:read", async (request, peer) => {
+    if (!peer || !peer.isLive()) throw appError(E.INVALID, "Request denied.");
+    return sessionService.readAgentLog(request, peer.id);
   });
-  handle("questionRepair:read", async (request, window) => {
-    if (!window || window.isDestroyed()) throw appError(E.INVALID,"Request denied.");
-    return sessionService.readQuestionRepair(request,window.webContents.id,async (signal,schemaSnapshot,version) => {
+  handle("questionRepair:read", async (request, peer) => {
+    if (!peer || !peer.isLive()) throw appError(E.INVALID,"Request denied.");
+    return sessionService.readQuestionRepair(request,peer.id,async (signal,schemaSnapshot,version) => {
       const prompt = await loadPagePrompt(paths,resourcesDir,version === 4 ? "manual-repair-v4" : "vision");
       const resolved = await resolveVisionTarget(request.subjectId);
       const currentSchema = await schemaFor(request.subjectId);
@@ -282,17 +281,17 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
       return result.text;
     });
   });
-  handle("questionRepair:apply", async (request,window) => {
-    if (!window || window.isDestroyed()) throw appError(E.INVALID,"Request denied.");
-    await sessionService.changeQuestionRepair(request,window.webContents.id,false);
+  handle("questionRepair:apply", async (request,peer) => {
+    if (!peer || !peer.isLive()) throw appError(E.INVALID,"Request denied.");
+    await sessionService.changeQuestionRepair(request,peer.id,false);
   });
-  handle("questionRepair:restore", async (request,window) => {
-    if (!window || window.isDestroyed()) throw appError(E.INVALID,"Request denied.");
-    await sessionService.changeQuestionRepair(request,window.webContents.id,true);
+  handle("questionRepair:restore", async (request,peer) => {
+    if (!peer || !peer.isLive()) throw appError(E.INVALID,"Request denied.");
+    await sessionService.changeQuestionRepair(request,peer.id,true);
   });
-  handle("schemeRepair:read", async (request, window) => {
-    if (!window || window.isDestroyed()) throw appError(E.INVALID, "Request denied.");
-    return sessionService.readSchemeRepair(request, window.webContents.id, async (unit, signal, schemaSnapshot, version) => {
+  handle("schemeRepair:read", async (request, peer) => {
+    if (!peer || !peer.isLive()) throw appError(E.INVALID, "Request denied.");
+    return sessionService.readSchemeRepair(request, peer.id, async (unit, signal, schemaSnapshot, version) => {
       const prompt = await loadPagePrompt(paths, resourcesDir, version === 4 ? "manual-repair-v4" : "vision");
       const resolved = await resolveVisionTarget(request.subjectId);
       const images = request.pieces.map(piece => ({ bytes: new Uint8Array(piece.bytes), mimeType: "image/png", pixelWidth: piece.pixelWidth, pixelHeight: piece.pixelHeight }));
@@ -313,20 +312,20 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
       return result.text;
     });
   });
-  handle("schemeRepair:apply", async (request, window) => {
-    if (!window || window.isDestroyed()) throw appError(E.INVALID, "Request denied.");
-    await sessionService.changeSchemeRepair(request, window.webContents.id, false);
+  handle("schemeRepair:apply", async (request, peer) => {
+    if (!peer || !peer.isLive()) throw appError(E.INVALID, "Request denied.");
+    await sessionService.changeSchemeRepair(request, peer.id, false);
   });
-  handle("schemeRepair:restore", async (request, window) => {
-    if (!window || window.isDestroyed()) throw appError(E.INVALID, "Request denied.");
-    await sessionService.changeSchemeRepair(request, window.webContents.id, true);
+  handle("schemeRepair:restore", async (request, peer) => {
+    if (!peer || !peer.isLive()) throw appError(E.INVALID, "Request denied.");
+    await sessionService.changeSchemeRepair(request, peer.id, true);
   });
-  handle("analysis:removeUnit", async (request, window) => {
-    if (!window || window.isDestroyed()) throw appError(E.INVALID, "Request denied.");
-    await sessionService.removeUnit(request, window.webContents.id);
+  handle("analysis:removeUnit", async (request, peer) => {
+    if (!peer || !peer.isLive()) throw appError(E.INVALID, "Request denied.");
+    await sessionService.removeUnit(request, peer.id);
   });
-  handle("analysis:state", async ({ subjectId, sessionId, background }, window) => {
-    const completeVisit = background !== true && window ? sessionService.beginAgentLogVisit(subjectId, sessionId, window.webContents.id) : undefined;
+  handle("analysis:state", async ({ subjectId, sessionId, background }, peer) => {
+    const completeVisit = background !== true && peer ? sessionService.beginAgentLogVisit(subjectId, sessionId, peer.id) : undefined;
     return sessionService.withLifecycle(subjectId, sessionId, async () => {
       const alreadyOpen = sessionService.isOpen(subjectId, sessionId);
       if (background === true && !alreadyOpen && !await sessionService.hasStoredAnalysis(subjectId, sessionId)) {
@@ -536,8 +535,8 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
     if (!request || typeof request.runId !== "string" || !request.runId.length || request.runId.length > 256) throw appError(E.INVALID, "Invalid retry run.");
     return retryAnalysis(request.subjectId, request.sessionId, { runId: request.runId });
   });
-  handle("analysis:retryStructure", (request, window) => {
-    if (!window || window.isDestroyed() || !request || typeof request.runId !== "string" || !request.runId.length || request.runId.length > 256) throw appError(E.INVALID, "Invalid structuring retry.");
+  handle("analysis:retryStructure", (request, peer) => {
+    if (!peer || !peer.isLive() || !request || typeof request.runId !== "string" || !request.runId.length || request.runId.length > 256) throw appError(E.INVALID, "Invalid structuring retry.");
     return retryAnalysis(request.subjectId, request.sessionId, { runId: request.runId, structure: true });
   });
 
@@ -693,7 +692,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
     }, true, deps.visionConcurrency?.());
   }
 
-  handle("analysis:submitBitmap", async (request, window) => {
+  handle("analysis:submitBitmap", async (request, peer) => {
     // The submitted payload is re-checked here: a declared digest, a bounded size, a real
     // ArrayBuffer and a well-formed page key. The shared type is a contract, not a check.
     if (!isValidBitmapRequest(request)) {
@@ -731,7 +730,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
       purpose: request.purpose,
       reason: request.reason,
       // The reply must come from the renderer that was asked, not merely one that exists.
-      senderId: window?.webContents.id ?? null,
+      senderId: peer?.id ?? null,
     });
 
     if (!outcome.accepted && outcome.code === "too_large") {

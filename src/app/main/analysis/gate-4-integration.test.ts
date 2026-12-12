@@ -35,11 +35,6 @@ import { dirname } from "node:path";
 import { SessionStore } from "../session-store.js";
 import { SubjectStore } from "../subject-store.js";
 
-// The IPC handler broadcasts progress through Electron; this suite runs in Node.
-vi.mock("electron", () => ({
-  BrowserWindow: { getAllWindows: () => [], getFocusedWindow: () => null },
-}));
-
 /** The real stores, over a session directory the test seeded itself. */
 async function openStore(paths: ReturnType<typeof appPaths>): Promise<SessionStore> {
   const subjects = new SubjectStore(paths);
@@ -184,6 +179,8 @@ function installHandlers(service: SessionAnalysisService, paths: ReturnType<type
       hasProvider: () => true,
       activeSchemaId,
       sessionService: service,
+      activeAnalysisPeer: () => null,
+      broadcast: () => {},
       prepareStructure,
     },
   );

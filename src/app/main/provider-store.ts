@@ -1,7 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { keyFile } from "./paths.js";
 import { ensureDir, readJson, writeJsonAtomic } from "./fs.js";
-import { decryptKey, encryptKey } from "./safe-storage.js";
+import type { CredentialStorageAdapter } from "./router-host.js";
+
 import type {
   ApiCompatibleProviderSummary,
   DiscoveredModel,
@@ -10,6 +11,11 @@ import type {
   ThinkingLevelMap,
 } from "@shared/types.js";
 import type { AppPaths } from "./paths.js";
+
+const defaultVault: Pick<CredentialStorageAdapter, "encrypt" | "decrypt"> = {
+  encrypt: async plaintext => (await import("./safe-storage.js")).encryptKey(plaintext),
+  decrypt: async blob => (await import("./safe-storage.js")).decryptKey(blob),
+};
 
 interface ProviderRecord extends ApiCompatibleProviderSummary {
   readonly thinkingLevelMap: ThinkingLevelMap;
@@ -32,7 +38,7 @@ export class ProviderStore {
   readonly #paths: AppPaths;
   #cache = new Map<string, ProviderRecord>();
 
-  constructor(paths: AppPaths) {
+  constructor(paths: AppPaths, private readonly vault: Pick<CredentialStorageAdapter, "encrypt" | "decrypt"> = defaultVault) {
     this.#paths = paths;
   }
 
@@ -102,7 +108,7 @@ export class ProviderStore {
         const { rm } = await import("node:fs/promises");
         await rm(keyFile(this.#paths, providerId), { force: true });
       } else {
-        const encrypted = await encryptKey(input.apiKey);
+        const encrypted = await this.vault.encrypt(input.apiKey);
         await writeFileMode600(keyFile(this.#paths, providerId), encrypted.blob);
       }
     }
@@ -124,9 +130,9 @@ export class ProviderStore {
     if (!provider?.hasKey) return null;
     try {
       const blob = await readFile(keyFile(this.#paths, providerId));
-      const decrypted = await decryptKey(blob);
+      const decrypted = await this.vault.decrypt(blob);
       if (decrypted.shouldReEncrypt) {
-        const encrypted = await encryptKey(decrypted.plaintext);
+        const encrypted = await this.vault.encrypt(decrypted.plaintext);
         await writeFileMode600(keyFile(this.#paths, providerId), encrypted.blob);
       }
       return decrypted.plaintext;

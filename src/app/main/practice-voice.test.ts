@@ -4,7 +4,7 @@ import { PracticeVoice } from "./practice-voice.js";
 import type { OpenSpeechSocket } from "./voice/deepgram-stream.js";
 
 const address = { id: "a".repeat(32), revision: 1, captureId: "b".repeat(32) };
-function setup() {
+function setup(current?: () => Promise<boolean>) {
   let valid = true;
   let depart: (() => void) | undefined;
   const push = vi.fn();
@@ -26,10 +26,24 @@ function setup() {
   }
   const credential = vi.fn(async () => ({ credential: "offline", profile: "nova-3-multilingual" as const }));
   const socket: OpenSpeechSocket = () => { const ws = new FakeSocket(); return { ws: ws as unknown as WebSocket, status: () => 101, terminate: () => ws.close(), dispose: () => {} }; };
-  const voice = new PracticeVoice({ current: r => valid && r.id === address.id && r.revision === 1, credential, acquire: () => release, notify: vi.fn(), socket });
+  const voice = new PracticeVoice({ current: current ?? (r => valid && r.id === address.id && r.revision === 1), credential, acquire: () => release, notify: vi.fn(), socket });
   return { voice, peer, push, release, credential, depart: () => depart?.(), invalidate: () => {valid = false;} };
 }
 describe("practice voice lifecycle", () => {
+  it("reserves async card admission and cancels a departed peer before requesting credentials", async () => {
+    let resolve!: (value: boolean) => void;
+    const pending = new Promise<boolean>(settle => { resolve = settle; });
+    const { voice, peer, credential, release, depart } = setup(() => pending);
+    const first = voice.start(address, peer);
+    expect(voice.busy).toBe(true);
+    expect(() => voice.start({...address,captureId:"c".repeat(32)},peer)).toThrow(expect.objectContaining({code:E.ANSWER_BUSY}));
+    depart();
+    resolve(true);
+    await expect(first).rejects.toMatchObject({code:E.VOICE_INTERRUPTED});
+    expect(credential).not.toHaveBeenCalled();
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(voice.busy).toBe(false);
+  });
   it("rejects an unknown revision without requesting credentials or microphone", () => {
     const {voice, peer, credential} = setup();
     expect(() => voice.start({...address,revision:2},peer)).toThrow(expect.objectContaining({code:E.ANSWER_STALE}));
