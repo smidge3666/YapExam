@@ -29,7 +29,9 @@ import javax.net.ssl.X509TrustManager
 @RunWith(AndroidJUnit4::class)
 class OAuthNativeTransportTest {
     // Public test-only certificate/key, never installed in Android's system trust.
-    private class LocalTlsFixture : AutoCloseable {
+    internal class LocalTlsFixture(
+        private val oauth: ((String) -> Pair<Int, String>)? = null
+    ) : AutoCloseable {
         private val assets = InstrumentationRegistry.getInstrumentation().context.assets
         private val cert = assets.open("oauth-fixture/fixture-cert.pem").use {
             CertificateFactory.getInstance("X.509").generateCertificate(it)
@@ -97,6 +99,11 @@ class OAuthNativeTransportTest {
                                     check(received.contentEquals("fixture=synthetic".toByteArray()))
                                     check(contentType == "application/x-www-form-urlencoded")
                                     Triple("200 OK", "Content-Type: application/json\r\n", "{\"result\":\"fixture\"}")
+                                }
+                                "/oauth" -> {
+                                    check(request.startsWith("POST ") && contentType == "application/x-www-form-urlencoded")
+                                    val (status, result) = requireNotNull(oauth).invoke(received.toString(Charsets.UTF_8))
+                                    Triple(if (status == 200) "200 OK" else "400 Bad Request", "Content-Type: application/json\r\n", result)
                                 }
                                 "/busy" -> Triple("503 Service Unavailable", "Retry-After: 0\r\n", "fixture")
                                 "/redirect" -> Triple("302 Found", "Location: https://127.0.0.1:$port/target\r\n", "")
