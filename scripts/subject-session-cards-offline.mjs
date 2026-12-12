@@ -1,0 +1,172 @@
+// Built Electron acceptance for subject cards, including the mobile renderer layout.
+// Use only synthetic PDFs and a disposable profile. No native Android picker or WebView.
+import assert from "node:assert/strict";
+import { readFile, writeFile, stat } from "node:fs/promises";
+import { join, dirname } from "node:path";
+import { withTestElectron, connectTestPage, eventually, freePort } from "./test-electron.mjs";
+import { loopbackMainEntry } from "./smoke/harness.mjs";
+
+// Build a one-page PDF with visible printed text and a line (including a landscape cover).
+function paper(text, width, height) {
+  const content = `BT /F1 24 Tf 24 ${height - 48} Td (${text}) Tj ET 2 w 30 60 m 120 100 l S\n`;
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${width} ${height}] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>`,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    `<< /Length ${Buffer.byteLength(content)} >>\nstream\n${content}endstream`,
+  ];
+  let pdf = "%PDF-1.7\n";
+  const offsets = objects.map((object, index) => {
+    const offset = Buffer.byteLength(pdf);
+    pdf += `${index + 1} 0 obj\n${object}\nendobj\n`;
+    return offset;
+  });
+  const xref = Buffer.byteLength(pdf);
+  return Buffer.from(pdf + `xref\n0 6\n0000000000 65535 f \n${offsets.map(o => String(o).padStart(10, "0") + " 00000 n \n").join("")}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+}
+
+await withTestElectron("yapexam-subject-cards-", async (profile, launch) => {
+  const root = dirname(profile);
+  const question1 = join(root, "Long synthetic examination paper.pdf");
+  const question2 = join(root, "Landscape paper.pdf");
+  const scheme = join(root, "Scheme.pdf");
+  const original1 = paper("Synthetic written question", 420, 594);
+  const original2 = paper("Landscape cover", 594, 420);
+  await writeFile(question1, original1);
+  await writeFile(question2, original2);
+  await writeFile(scheme, paper("Synthetic marking scheme", 420, 594));
+  const entry = await loopbackMainEntry(profile);
+  const source = await readFile(entry, "utf8");
+  await writeFile(entry, `import { app, dialog, session } from "electron";
+    app.commandLine.appendSwitch("disable-background-networking");
+    app.commandLine.appendSwitch("host-resolver-rules", "MAP * ~NOTFOUND, EXCLUDE 127.0.0.1");
+    void app.whenReady().then(() => session.defaultSession.webRequest.onBeforeRequest(({ url }, cb) => cb({ cancel: /^(https?|wss?):/.test(url) })));
+    const questions = ${JSON.stringify([question1, question2])};
+    dialog.showOpenDialog = async (_window, options) => ({ canceled: false, filePaths: [options.title === "Choose question paper PDF" ? questions.shift() : ${JSON.stringify(scheme)}] });
+    ${source}`);
+  const port = await freePort();
+  const electron = launch(port, "ignore", entry, ["--password-store=basic"]);
+  const page = await connectTestPage(port, electron);
+  const ev = page.evaluate;
+  const poll = (expr, label) => eventually(() => ev("Boolean(" + expr + ")"), label, 20000);
+  const click = async selector => {
+    await poll(`document.querySelector(${JSON.stringify(selector)}) && !document.querySelector(${JSON.stringify(selector)}).disabled`, selector);
+    await ev(`document.querySelector(${JSON.stringify(selector)}).click()`);
+  };
+  const button = async (scope, label) => {
+    const expr = `[...document.querySelectorAll(${JSON.stringify(scope + " button")})].find(b => b.textContent.trim() === ${JSON.stringify(label)} && !b.disabled)`;
+    await poll(expr, label);
+    await ev(`(${expr}).click()`);
+  };
+  const fill = async (selector, text) => {
+    await poll(`document.querySelector(${JSON.stringify(selector)})`, selector);
+    await ev(`(() => { const e = document.querySelector(${JSON.stringify(selector)}); e.focus(); e.select(); })()`);
+    await page.send("Input.insertText", { text });
+    await poll(`document.querySelector(${JSON.stringify(selector)}).value === ${JSON.stringify(text)}`, text);
+  };
+  const ipc = async (name, args) => {
+    const reply = await ev(`window.harness[${JSON.stringify(name)}](${args === undefined ? "undefined" : JSON.stringify(args)})`);
+    assert.equal(reply.ok, true, JSON.stringify(reply.error));
+    return reply.value;
+  };
+  const title = "Long synthetic examination paper title that must truncate on narrow screens";
+  try {
+    await poll("document.querySelector('.home-page')", "Home");
+    const mobileCss = await readFile("src/app/renderer/ui/mobile.css", "utf8");
+    await page.send("Emulation.setDeviceMetricsOverride", { width: 360, height: 800, deviceScaleFactor: 1, mobile: true });
+    await ev(`(() => { document.documentElement.dataset.mobile="true"; const style=document.createElement("style"); style.textContent=${JSON.stringify(mobileCss)}; document.head.append(style); })()`);
+    await click(".home-new-session-tile");
+    await fill(".modal input", "Biology");
+    await button(".modal", "Create subject");
+    await poll("document.querySelector('.subject-hero h1')?.textContent === 'Biology'", "automatic subject navigation from Home");
+    assert.equal(await ev("document.querySelectorAll('main button[aria-label=\"New session\"]').length"), 1);
+    assert.equal(await ev("document.querySelector('.empty-block')?.textContent.trim()"), "No sessions yet");
+    const subject = (await ipc("subject:list"))[0];
+    console.log("PASS mobile subject creation opens its Sessions screen with one add action");
+
+    for (const name of [title, "Landscape paper"]) {
+      await click(".subject-sessions-head button");
+      await click(".modal .pdf-slot:first-child");
+      await poll("document.querySelector('.modal .pdf-slot:first-child').classList.contains('chosen')", "question picked");
+      await click(".modal .pdf-slot:last-child");
+      await poll("document.querySelector('.modal .pdf-slot:last-child').classList.contains('chosen')", "scheme picked");
+      await fill(".modal input", name);
+      await button(".modal", "Create session");
+      await poll(`[...document.querySelectorAll('.subject-session-title')].some(e => e.textContent === ${JSON.stringify(name)}) && !document.querySelector('.modal-backdrop')`, "new session card");
+    }
+    await poll("document.querySelectorAll('.subject-session-preview img.session-cover-image').length === 2 && [...document.querySelectorAll('.subject-session-preview img')].every(i => i.naturalWidth > 0)", "two real PDF covers");
+    const sessions = await ipc("session:list", { subjectId: subject.id });
+    assert.equal(sessions.length, 2);
+    const first = sessions.find(s => s.name === title);
+    const dir = join(profile, "subjects", subject.id, "sessions", first.id);
+    const thumb = join(dir, "cover-thumb.png");
+    await eventually(async () => !!(await stat(thumb).catch(() => null)), "thumbnail cached");
+    const before = await stat(thumb);
+    assert.deepEqual(await readFile(join(dir, "question.pdf")), original1);
+    console.log("PASS existing import workflow creates two cards and stores cached original page previews");
+
+    for (const width of [320, 360, 393, 430]) {
+      await page.send("Emulation.setDeviceMetricsOverride", { width, height: 800, deviceScaleFactor: 1, mobile: true });
+      await poll(`innerWidth === ${width}`, "mobile viewport");
+      const layout = await ev(`(() => {
+        const cards = [...document.querySelectorAll('.subject-session-card')];
+        const titles = [...document.querySelectorAll('.subject-session-title')];
+        const long = titles.find(e => e.textContent === ${JSON.stringify(title)});
+        const r = cards.map(e => e.getBoundingClientRect());
+        const preview = cards.map(e => e.querySelector('.subject-session-preview').getBoundingClientRect());
+        const images = cards.map(e => e.querySelector('img').getBoundingClientRect());
+        return { sideBySide: Math.abs(r[0].top-r[1].top)<2, fits: r.every(x => x.left>=0 && x.right<=innerWidth), square: preview.every(x => Math.abs(x.width-x.height)<2), unclipped: images.every((x,i) => x.width<=preview[i].width+1 && x.height<=preview[i].height+1), truncated: long.scrollWidth>long.clientWidth && getComputedStyle(long).textOverflow==='ellipsis', hitbox: cards.every(e=>e.querySelector('.subject-session-menu-toggle').getBoundingClientRect().width>=44) };
+      })()`);
+      assert.deepEqual(layout, { sideBySide: true, fits: true, square: true, unclipped: true, truncated: true, hitbox: true }, JSON.stringify({ width, layout }));
+    }
+    assert.equal((await stat(thumb)).mtimeMs, before.mtimeMs);
+    console.log("PASS 320/360/393/430px mobile grid, square cover areas, full portrait/landscape previews, ellipsis, 44px actions, no cache rewrite");
+
+    const menu = name => `button[aria-label=${JSON.stringify("Session actions for " + name)}]`;
+    await click(menu(title));
+    await click(`button[aria-label=${JSON.stringify("Rename " + title)}]`);
+    await fill(".modal input", "Renamed paper");
+    await button(".modal", "Save");
+    await poll("document.querySelector('.subject-session-open[title=\"Renamed paper\"]')", "renamed card");
+    await click(".subject-session-open[title=\"Renamed paper\"]");
+    await poll("document.querySelector('.question-pane .pdf-page canvas')", "open real question PDF from card");
+    await button(".page-bar-actions", "Close");
+    await poll("document.querySelector('.subject-session-open[title=\"Renamed paper\"]')", "return to cards");
+    console.log("PASS card rename persists and card opens the PDF");
+
+    await ev("delete document.documentElement.dataset.mobile");
+    await page.send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 800, deviceScaleFactor: 1, mobile: false });
+    await poll("innerWidth === 1100", "desktop viewport");
+    assert.equal(await ev(`(() => { const r=[...document.querySelectorAll('.subject-session-card')].map(e=>e.getBoundingClientRect()); return r.length===2 && Math.abs(r[0].top-r[1].top)<2 && r.every(x=>x.width>=160 && x.right<=innerWidth); })()`), true);
+    await click(menu("Landscape paper"));
+    await click('button[aria-label="Delete Landscape paper"]');
+    await poll("document.querySelector('[role=alertdialog]')", "delete confirmation");
+    await button(".modal", "Cancel");
+    assert.equal((await ipc("session:list", { subjectId: subject.id })).length, 2);
+    await click(menu("Landscape paper"));
+    await click('button[aria-label="Delete Landscape paper"]');
+    await poll("document.querySelector('[role=alertdialog]')", "delete confirmation");
+    await button(".modal", "Delete session");
+    await poll("document.querySelectorAll('.subject-session-card').length === 1 && !document.querySelector('.modal-backdrop')", "deleted card");
+    assert.deepEqual((await ipc("session:list", { subjectId: subject.id })).map(s=>s.name), ["Renamed paper"]);
+    assert.deepEqual(await readFile(question2), original2);
+    assert.deepEqual(await readFile(question1), original1);
+    console.log("PASS desktop card layout, confirmed deletion, cancellation, retained session and untouched original PDFs");
+    await page.send("Emulation.setDeviceMetricsOverride", { width: 360, height: 800, deviceScaleFactor: 1, mobile: true });
+    await ev('document.documentElement.dataset.mobile="true"');
+    if (await ev("document.querySelector('.sidebar-toggle').getAttribute('aria-expanded') !== 'true'")) await click(".sidebar-toggle");
+    await click(".sidebar-subjects-tab");
+    await button("main", "New subject");
+    await fill(".modal input", "Chemistry");
+    await button(".modal", "Create subject");
+    await poll("document.querySelector('.subject-hero h1')?.textContent === 'Chemistry'", "automatic subject navigation from Subjects");
+    assert.equal(await ev("document.querySelectorAll('.subject-session-card').length"), 0);
+    assert.equal(await ev("document.querySelector('.empty-block')?.textContent.trim()"), "No sessions yet");
+    await click(".sidebar-toggle");
+    await ev("[...document.querySelectorAll('.folder-name')].find(e => e.textContent === 'Biology').click()");
+    await poll("document.querySelector('.subject-hero h1')?.textContent === 'Biology' && document.querySelector('.subject-session-open[title=\"Renamed paper\"]')", "existing sessions after subject switch");
+    console.log("PASS Subjects creation automatically opens the new subject, and switching back retains the existing session");
+
+  } finally { page.close(); }
+});

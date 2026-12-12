@@ -2,6 +2,7 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, u
 import { flushSync } from "react-dom";
 import { QuestionPaper } from "./QuestionPaper.js";
 import { SessionCoverPreview } from "./SessionCoverPreview.js";
+import { SubjectSessionCards } from "./SubjectSessionCards.js";
 import { getCoverInkController, forgetCoverInk } from "./cover-ink.js";
 import { forgetCoverThumb } from "../pdf/cover-thumb-queue.js";
 import { useHandwriting } from "./handwriting.js";
@@ -347,6 +348,50 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
     }
   };
 
+  // A card can refer to a detached session with a running Analysis or a thumbnail
+  // reader. Use the same departure barriers as deletion from the open paper.
+  const deleteSessionCard = async (session: SessionSummary, confirmed: boolean): Promise<{ deleted: true } | { deleted: false; active: boolean }> => {
+    const { subjectId, id: sessionId } = session;
+    if (navigation.current || checkingDeparture.current || subjectScreenId.current !== subjectId) throw new Error("Session is no longer available on this screen.");
+    navigation.current = true;
+    const ids = { subjectId, sessionId };
+    const prefix = `${subjectId}/${sessionId}`;
+    let blocked = false, deleted = false;
+    try {
+      if (!confirmed) {
+        setCheckingClose(true);
+        const status = await window.harness["analysis:closeHarness"]({ ...ids, checkOnly: true });
+        if (!status.ok) throw new Error(status.error.message);
+        return { deleted: false, active: status.value.analysisActive === true };
+      }
+      flushSync(() => setLeaving(true));
+      bridge.blockSession(subjectId, sessionId);
+      blocked = true;
+      const closed = await window.harness["analysis:closeHarness"](ids);
+      if (!closed.ok) throw new Error(closed.error.message);
+      if (!closed.value.closed) throw new Error(APP_STRINGS[currentAppLanguage()]["session.close.teardownError"]);
+      await bridge.drain();
+      await pdfSlotReaders.withClosed(`${prefix}/question`, () =>
+        pdfSlotReaders.withClosed(`${prefix}/scheme`, async () => {
+          invalidatePdfRenderCache();
+          const result = await window.harness["session:delete"](ids);
+          if (!result.ok) throw new Error(result.error.message);
+          deleted = true;
+          forgetAnalysis(subjectId, sessionId);
+          forgetCoverInk(subjectId, sessionId);
+          forgetCoverThumb(subjectId, sessionId);
+        }));
+      await refresh();
+      return { deleted: true };
+    } finally {
+      if (blocked && !deleted) bridge.allowSession(subjectId, sessionId);
+      refreshStatus();
+      navigation.current = false;
+      setCheckingClose(false);
+      setLeaving(false);
+    }
+  };
+
   // The subject screen can have multiple detached child Harnesses and rasterisers.
   // Hold navigation and both slot barriers until main acknowledges deletion.
   const deleteSubjectSessions = async (request: IpcRequest<"subject:delete">, confirmed: boolean): Promise<{ deleted: true } | { deleted: false; active: boolean }> => {
@@ -519,7 +564,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
             <label className="search-field"><span className="search-glyph" aria-hidden="true">⌕</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search sessions…" aria-label="Search sessions" /></label>
           </div>
 
-          <SessionList rows={sessions} subjects={subjects} query={query} selectedSubject={view === "explorer" ? selectedSubject : null} selectedSession={selectedSession} statusRevision={statusRevision} analysisRows={analysisRows} statusReadPaused={leaving} previewPaused={sidebarCollapsed} onSelectSession={openSession} onOpenSubject={openSubject} />
+          <SessionList rows={sessions} subjects={subjects} query={query} selectedSubject={view === "explorer" ? selectedSubject : null} selectedSession={selectedSession} statusRevision={statusRevision} analysisRows={analysisRows} statusReadPaused={leaving} previewPaused={sidebarCollapsed || leaving} onSelectSession={openSession} onOpenSubject={openSubject} />
 
           <div className="sidebar-footer">
             <button type="button" className={`nav-item ${settingsOpen ? "active" : ""}`} onClick={() => openSettingsTab(selectedSession ? "general" : "appearance")} title="Settings"><span className="nav-glyph" aria-hidden="true">⚙</span><span>SETTINGS</span></button>
@@ -531,9 +576,9 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
         <div className="main-column">
           <WindowChrome collapsed={sidebarCollapsed} onToggleSidebar={toggleSidebar} onClose={() => guardSchema(() => { const close = () => { void window.harness["window:close"](undefined); }; if (view === "practice" && practiceDeparture.current) practiceDeparture.current(close); else close(); })} />
           <main className="main-content">
-            {view === "welcome" && <RecentSessions rows={sessions} subjects={subjects} selectedSubject={selectedSubject} query={query} onOpenSession={openSession} onBrowse={openSubjects} onSubjects={refresh} />}
+            {view === "welcome" && <RecentSessions rows={sessions} subjects={subjects} selectedSubject={selectedSubject} query={query} onOpenSession={openSession} onBrowse={openSubjects} onSubjects={refresh} onOpenSubject={openSubject} />}
             {view === "practice" && <Practice subjects={subjects} openSource={openPracticeSource} departure={practiceDeparture} />}
-            {view === "explorer" && <ExplorerContent providers={providers} subjects={subjects} selectedSubject={selectedSubject} setSelectedSubject={id => { setSelectedSubject(id); setConfigurationSubject(null); }} configurationSubject={configurationSubject} setConfigurationSubject={setConfigurationSubject} selectedSession={selectedSession} setSelectedSession={setSelectedSession} onSubjects={refresh} onDeleteSubject={deleteSubjectSessions} reportPdfError={reportPdfError} roleRouting={roleRouting} leaving={leaving} readerRevision={readerRevision} onOpenSession={openSession} onConfigureModel={() => openSettingsTab("models")} refreshStatus={refreshStatus} onClose={() => void leaveSession(() => setSelectedSession(null))} onDelete={() => void leaveSession(() => { setSelectedSession(null); void refresh(); }, true)} paperDeparture={paperDeparture} paperFlush={paperFlush} settingsOpen={settingsOpen} />}
+            {view === "explorer" && <ExplorerContent providers={providers} subjects={subjects} selectedSubject={selectedSubject} setSelectedSubject={id => { setSelectedSubject(id); setConfigurationSubject(null); }} configurationSubject={configurationSubject} setConfigurationSubject={setConfigurationSubject} selectedSession={selectedSession} setSelectedSession={setSelectedSession} onSubjects={refresh} onDeleteSubject={deleteSubjectSessions} onDeleteSession={deleteSessionCard} reportPdfError={reportPdfError} roleRouting={roleRouting} leaving={leaving} readerRevision={readerRevision} onOpenSession={openSession} onConfigureModel={() => openSettingsTab("models")} refreshStatus={refreshStatus} onClose={() => void leaveSession(() => setSelectedSession(null))} onDelete={() => void leaveSession(() => { setSelectedSession(null); void refresh(); }, true)} paperDeparture={paperDeparture} paperFlush={paperFlush} settingsOpen={settingsOpen} />}
 
           </main>
         </div>
@@ -670,7 +715,7 @@ function ExplorerStatusAction({ session, revision, liveProgress, paused, onOpen 
 
 /* ------------------------------------------------------------------- welcome */
 
-export function RecentSessions({ rows, subjects, selectedSubject, query, onOpenSession, onBrowse, onSubjects }: { rows: readonly SessionRow[]; subjects: readonly Subject[]; selectedSubject: string | null; query: string; onOpenSession: (session: SessionSummary) => void; onBrowse: () => void; onSubjects: () => Promise<void> }) {
+export function RecentSessions({ rows, subjects, selectedSubject, query, onOpenSession, onBrowse, onSubjects, onOpenSubject }: { rows: readonly SessionRow[]; subjects: readonly Subject[]; selectedSubject: string | null; query: string; onOpenSession: (session: SessionSummary) => void; onBrowse: () => void; onSubjects: () => Promise<void>; onOpenSubject: (id: string) => void }) {
   const recent = rows.filter((row) => matchesQuery(row, query)).sort(newestFirst);
   const latest = recent[0] ?? null;
   const mobile = isMobile();
@@ -713,13 +758,13 @@ export function RecentSessions({ rows, subjects, selectedSubject, query, onOpenS
     <SessionHeatmap sessions={rows.map(row => row.session)} />
 
     {showSession && defaultSubjectId && <SessionDialog subjectId={defaultSubjectId} subjects={subjects} close={() => setShowSession(false)} onCreated={async () => { setShowSession(false); await onSubjects(); }} />}
-    {showSubject && <SubjectDialog close={() => setShowSubject(false)} onCreated={async () => { setShowSubject(false); await onSubjects(); }} />}
+    {showSubject && <SubjectDialog close={() => setShowSubject(false)} onCreated={async created => { setShowSubject(false); await onSubjects(); if (mobile) onOpenSubject(created.id); }} />}
   </div>;
 }
 
 /* ------------------------------------------------------------------ explorer */
 
-function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubject, configurationSubject, setConfigurationSubject, selectedSession, setSelectedSession, onSubjects, onDeleteSubject, reportPdfError, roleRouting, leaving, readerRevision, refreshStatus, onOpenSession, onConfigureModel, onClose, onDelete, paperDeparture, paperFlush, settingsOpen }: {
+function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubject, configurationSubject, setConfigurationSubject, selectedSession, setSelectedSession, onSubjects, onDeleteSubject, onDeleteSession, reportPdfError, roleRouting, leaving, readerRevision, refreshStatus, onOpenSession, onConfigureModel, onClose, onDelete, paperDeparture, paperFlush, settingsOpen }: {
   providers: readonly ProviderSummary[];
   subjects: readonly Subject[];
   selectedSubject: string | null;
@@ -729,6 +774,7 @@ function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubj
   selectedSession: SessionSummary | null;
   setSelectedSession: Dispatch<SetStateAction<SessionSummary | null>>;
   onSubjects: () => Promise<void>;
+  onDeleteSession: (session: SessionSummary, confirmed: boolean) => Promise<{ deleted: true } | { deleted: false; active: boolean }>;
   onDeleteSubject: (request: IpcRequest<"subject:delete">, confirmed: boolean) => Promise<{ deleted: true } | { deleted: false; active: boolean }>;
   reportPdfError: (kind: import("@shared/types.js").PdfViewerErrorKind, message: string, page?: number) => void;
   roleRouting: RoleRoutingTable;
@@ -747,6 +793,9 @@ function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubj
   const [showSubject, setShowSubject] = useState(false);
   const [showSession, setShowSession] = useState(false);
   const [renaming, setRenaming] = useState<SessionSummary | null>(null);
+  const [deletingSession, setDeletingSession] = useState<{ session: SessionSummary; active: boolean } | null>(null);
+  const [sessionDeleteBusy, setSessionDeleteBusy] = useState(false);
+  const [sessionDeleteError, setSessionDeleteError] = useState<string | null>(null);
   const [practiceDelete, setPracticeDelete] = useState<{ subjectId: string; count: number; active: boolean } | null>(null);
   const [subjectDeleteBusy, setSubjectDeleteBusy] = useState(false);
   const [subjectDeleteError, setSubjectDeleteError] = useState<string | null>(null);
@@ -782,6 +831,29 @@ function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubj
     refreshStatus();
   };
 
+  const requestSessionDelete = async (session: SessionSummary) => {
+    if (sessionDeleteBusy) return;
+    setSessionDeleteBusy(true); setSessionDeleteError(null);
+    try {
+      const result = await onDeleteSession(session, false);
+      if (!result.deleted) setDeletingSession({ session, active: result.active });
+    } catch (error) { setSessionDeleteError(error instanceof Error ? error.message : "Could not delete session."); }
+    finally { setSessionDeleteBusy(false); }
+  };
+  const confirmSessionDelete = async () => {
+    if (!deletingSession || sessionDeleteBusy || deletingSession.session.subjectId !== subject?.id) return;
+    const session = deletingSession.session;
+    setSessionDeleteBusy(true); setSessionDeleteError(null);
+    try {
+      const result = await onDeleteSession(session, true);
+      if (result.deleted) {
+        setSessions(previous => previous.filter(row => row.id !== session.id));
+        setDeletingSession(null);
+      }
+    } catch (error) { setSessionDeleteError(error instanceof Error ? error.message : "Could not delete session."); }
+    finally { setSessionDeleteBusy(false); }
+  };
+
   // This action is only rendered on the subject screen, with no selected viewer.
   const deleteSubject = async () => {
     if (!subject || subjectDeleteBusy) return;
@@ -811,7 +883,7 @@ function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubj
     return <div className="page">
       <header className="page-hero"><div className="section-label">SUBJECTS</div><h1>Nothing here yet</h1></header>
       <div className="empty-block"><strong>No subjects</strong><button type="button" className="primary-button" onClick={() => setShowSubject(true)}>Create subject</button></div>
-      {showSubject && <SubjectDialog close={() => setShowSubject(false)} onCreated={async () => { setShowSubject(false); await onSubjects(); }} />}
+      {showSubject && <SubjectDialog close={() => setShowSubject(false)} onCreated={async created => { setShowSubject(false); await onSubjects(); if (isMobile()) setSelectedSubject(created.id); }} />}
     </div>;
   }
 
@@ -819,12 +891,13 @@ function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubj
     return <div className="page">
       <header className="page-hero"><div className="section-label">SUBJECTS</div><h1>Subjects</h1><p>Pick a subject from the sidebar.</p></header>
       <div className="page-actions"><button type="button" className="primary-button" onClick={() => setShowSubject(true)}>New subject</button></div>
-      {showSubject && <SubjectDialog close={() => setShowSubject(false)} onCreated={async () => { setShowSubject(false); await onSubjects(); }} />}
+      {showSubject && <SubjectDialog close={() => setShowSubject(false)} onCreated={async created => { setShowSubject(false); await onSubjects(); if (isMobile()) setSelectedSubject(created.id); }} />}
       <div className="card-list">{subjects.map((value) => <button type="button" className="card" key={value.id} onClick={() => setSelectedSubject(value.id)}><span className="card-title">{value.name}</span><span className="card-sub">{value.sessionCount} session{value.sessionCount === 1 ? "" : "s"}</span></button>)}</div>
     </div>;
   }
 
   const configurationOpen = configurationSubject === subject.id;
+  const subjectSessions = sessions.filter(session => session.subjectId === subject.id);
   return <div className="page">
     <header className="page-hero subject-hero">
       <div className="section-label">SUBJECT</div>
@@ -833,12 +906,9 @@ function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubj
           <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M10 2h4l.6 3 2.1 1.2 2.9-1 2 3.5-2.3 2v2.5l2.3 2-2 3.5-2.9-1-2.1 1.2-.6 3h-4l-.6-3-2.1-1.2-2.9 1-2-3.5 2.3-2v-2.5l-2.3-2 2-3.5 2.9 1L9.4 5z"/><circle cx="12" cy="12" r="3"/></svg>
         </button>
       </div>
-      <p>{sessions.length} session{sessions.length === 1 ? "" : "s"}{subject.settings.schemaId ? ` · schema ${subject.settings.schemaId}` : " · no schema selected"}</p>
+      <p>{subjectSessions.length} session{subjectSessions.length === 1 ? "" : "s"}{subject.settings.schemaId ? ` · schema ${subject.settings.schemaId}` : " · no schema selected"}</p>
     </header>
 
-    <div className="page-actions">
-      <button type="button" className="primary-button" onClick={() => setShowSession(true)}>＋ New session</button>
-    </div>
     {subjectDeleteError && <div className="banner error" role="alert">{subjectDeleteError}</div>}
     {practiceDelete?.subjectId === subject.id && <div className="modal-backdrop"><div className="modal small-modal" role="alertdialog" aria-modal="true" aria-labelledby="practice-delete-subject-title" onKeyDown={event => { if (event.key === "Escape" && !subjectDeleteBusy) setPracticeDelete(null); }}>
       <div className="modal-header"><h2 id="practice-delete-subject-title">{PRACTICE_STRINGS[currentAppLanguage()].subjectDelete}</h2></div>
@@ -855,10 +925,9 @@ function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubj
 
     <div className={`subject-layout${configurationOpen ? " configuration-open" : ""}`}>
     <section className="page-section">
-      <div className="section-head"><h2>Sessions</h2></div>
-      {sessions.length === 0
-        ? <div className="empty-block"><strong>No sessions yet</strong><button type="button" className="secondary-button" onClick={() => setShowSession(true)}>Import PDFs</button></div>
-        : <div className="card-list">{sessions.map((session) => <div className="session-card-row" key={session.id}><button type="button" className="card" onClick={() => onOpenSession(session)}><span className="card-title">{session.name}</span><span className="card-sub">{formatDate(session.createdAt)} · {session.schemePdf ? "question + scheme ready" : "question paper only"}</span></button><button type="button" className="secondary-button" aria-label={`Rename ${session.name}`} onClick={() => setRenaming(session)}>Rename</button></div>)}</div>}
+      <div className="section-head subject-sessions-head"><h2>Sessions</h2><button type="button" className="icon-button" aria-label="New session" title="New session" onClick={() => setShowSession(true)}>＋</button></div>
+      {sessionDeleteError && !deletingSession && <div className="banner error" role="alert">{sessionDeleteError}</div>}
+      <SubjectSessionCards key={subject.id} sessions={subjectSessions} paused={leaving} onOpen={onOpenSession} onRename={setRenaming} onDelete={session => void requestSessionDelete(session)} />
     </section>
     <div id="subject-configuration" hidden={!configurationOpen} inert={!configurationOpen}>
       <SubjectConfiguration key={subject.id} subject={subject} onSaved={onSubjects} />
@@ -867,6 +936,15 @@ function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubj
     </div>
 
     {showSession && <SessionDialog subjectId={subject.id} close={() => setShowSession(false)} onCreated={async () => { setShowSession(false); await onSubjects(); }} />}
+    {deletingSession?.session.subjectId === subject.id && <div className="modal-backdrop" data-mobile-back-blocked={sessionDeleteBusy} onClick={event => { if (!sessionDeleteBusy && event.target === event.currentTarget) setDeletingSession(null); }}>
+      <div className="modal small-modal" role="alertdialog" aria-modal="true" aria-labelledby="card-delete-title" onKeyDown={event => { if (event.key === "Escape" && !sessionDeleteBusy) setDeletingSession(null); }}>
+        <div className="modal-header"><h2 id="card-delete-title">{APP_STRINGS[currentAppLanguage()][deletingSession.active ? "session.close.deleteWarning" : "session.delete.title"]}</h2></div>
+        <p className="hint">{deletingSession.session.name}</p>
+        <p>{APP_STRINGS[currentAppLanguage()][deletingSession.active ? "session.close.deleteBody" : "session.delete.body"]}</p>
+        {sessionDeleteError && <p className="inline-error" role="alert">{sessionDeleteError}</p>}
+        <div className="modal-actions"><button type="button" className="secondary-button" data-mobile-back autoFocus disabled={sessionDeleteBusy} onClick={() => { setDeletingSession(null); setSessionDeleteError(null); }}>Cancel</button><button type="button" className="danger-link" disabled={sessionDeleteBusy} onClick={() => void confirmSessionDelete()}>{APP_STRINGS[currentAppLanguage()][deletingSession.active ? "session.close.stopDelete" : "session.delete.confirm"]}</button></div>
+      </div>
+    </div>}
     {renaming?.subjectId === subject.id && <RenameSessionDialog session={renaming} close={() => setRenaming(null)} onSaved={async updated => { setSessions(previous => previous.map(row => row.id === updated.id ? updated : row)); setRenaming(null); await onSubjects(); }} />}
   </div>;
 }
@@ -923,7 +1001,7 @@ function SubjectConfiguration({ subject, onSaved }: { subject: Subject; onSaved:
 
 /* -------------------------------------------------------------------- modals */
 
-function SubjectDialog({ close, onCreated }: { close: () => void; onCreated: () => Promise<void> }) {
+function SubjectDialog({ close, onCreated }: { close: () => void; onCreated: (subject: Subject) => Promise<void> }) {
   const [name, setName] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -931,7 +1009,7 @@ function SubjectDialog({ close, onCreated }: { close: () => void; onCreated: () 
     setBusy(true);
     const result = await window.harness["subject:create"]({ name, settings: { schemaId: null, customModels: [], roleOverrides: {} } });
     setBusy(false);
-    if (result.ok) await onCreated();
+    if (result.ok) await onCreated(result.value);
     else setError(result.error.message);
   };
   return <div className="modal-backdrop" data-mobile-back-blocked={busy} onClick={(event) => { if (event.target === event.currentTarget) close(); }}>

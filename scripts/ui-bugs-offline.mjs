@@ -110,8 +110,8 @@ try {
     };
     try {
       await boot();
-      check("welcome no SPM-specific hero or redundant no-subject copy", await evaluate("!document.querySelector('.page-hero p') && !document.querySelector('main').textContent.includes('Practise SPM') && [...document.querySelectorAll('main .empty-block')].some(e => e.textContent.trim() === 'No subjectsCreate a subject')"));
-      await button("main", "Create a subject");
+      check("welcome no SPM-specific hero or redundant no-subject copy", await evaluate("!document.querySelector('.page-hero p') && !document.querySelector('main').textContent.includes('Practise SPM') && !!document.querySelector('.home-new-session-tile') && !!document.querySelector('.home-manage-subjects button')"));
+      await button("main", "Manage subjects");
       await poll("document.querySelector('main h1')?.textContent === 'Nothing here yet'", "empty subjects");
       check("empty subjects retains useful text and create action, removes hero subtext and diamond", await evaluate("!document.querySelector('.page-hero p') && !document.querySelector('main .empty-icon') && [...document.querySelectorAll('main .empty-block')].some(e=>e.textContent.includes('No subjects') && [...e.querySelectorAll('button')].some(b=>b.textContent.trim()==='Create subject'&&!b.disabled)) && !document.querySelector('main').textContent.includes('Create your first subject')"));
       await button("main", "Create subject");
@@ -136,7 +136,7 @@ try {
       check("reopened subject settings reflect persisted selections", await evaluate("document.querySelector(" + JSON.stringify(schemaSelect) + ").value === " + JSON.stringify(schemaId)));
       await click("button[aria-label='Subject settings']");
       // First session: untouched automatic name follows a replacement question.
-      await button("main", "＋ New session");
+      await click("button[aria-label='New session']");
       await pick(0, firstName + ".PDF");
       check("question filename populates real editable name without PDF extension", await currentName() === firstName);
       await pick(0, secondName + ".pdf");
@@ -147,7 +147,7 @@ try {
       await eventually(async () => (await sessionNames(subject.id)).includes(secondName), "automatic session persisted");
       await poll("!document.querySelector('.modal-backdrop')", "automatic session modal closed");
       // Second session: explicit edits survive both paper selections.
-      await button("main", "＋ New session");
+      await click("button[aria-label='New session']");
       await pick(0, firstName + ".PDF");
       await fill(input, customName);
       await pick(1, "Answer Scheme.pdf");
@@ -157,6 +157,7 @@ try {
       await button(".modal", "Create session");
       await eventually(async () => (await sessionNames(subject.id)).includes(customName), "custom session persisted");
       await poll("!document.querySelector('.modal-backdrop')", "custom session modal closed");
+      await click("button[aria-label='Session actions for " + customName + "']");
       await click("button[aria-label='Rename " + customName + "']");
       check("rename opens with existing name", await currentName() === customName);
       await fill(input, renamed);

@@ -93,6 +93,16 @@ describe("mobile lifecycle", () => {
     }
   });
 
+  it("dismisses an open subject session overflow before leaving the subject", () => {
+    const p = fakePlatform();
+    const selector = ".subject-session-menu-toggle[aria-expanded='true']";
+    const click = vi.fn(() => p.elements.delete(selector));
+    p.elements.set(selector, [{ closest: () => null, getClientRects: () => [1], click }]);
+    expect(dismissMobileDialog(p.doc as unknown as Document)).toBe(true);
+    expect(click).toHaveBeenCalledTimes(1);
+    expect(dismissMobileDialog(p.doc as unknown as Document)).toBe(false);
+  });
+
   it("returns from phone Practice detail through navigation, consuming Back until the draft save completes", () => {
     const p = fakePlatform();
     const goHome = vi.fn(() => true);
