@@ -19,7 +19,7 @@ function fixture(collapsed = true, shellLeft = 0) {
   const main = new FakeElement([], shell);
   const sidebar = new FakeElement(["#app-sidebar"], shell);
   const backdrop = new FakeElement([".mobile-drawer-backdrop"], shell);
-  const document = { hidden: false, querySelector: vi.fn((): object | null => null) };
+  const document = { hidden: false, querySelector: vi.fn((_selector: string): object | null => null) };
   vi.stubGlobal("Element", FakeElement);
   vi.stubGlobal("document", document);
   vi.stubGlobal("window", Object.assign(events, { getComputedStyle: (element: FakeElement) => ({ overflowX: element.overflowX }) }));
@@ -84,10 +84,7 @@ describe("mobile sidebar drawer swipe", () => {
 
   it("claims incremental horizontal intent before native scrolling, but preserves taps and the open threshold", () => {
     const f = fixture();
-    const scroller = new FakeElement([".pdf-scroll"], f.main);
-    scroller.scrollWidth = 300;
-    scroller.overflowX = "auto";
-    const at = (dx: number) => f.touch(10 + dx, 100, scroller);
+    const at = (dx: number) => f.touch(10 + dx);
     expect(f.dispatch("touchstart", [at(0)]).defaultPrevented).toBe(false);
     expect(f.dispatch("touchmove", [at(4)]).defaultPrevented).toBe(false);
     expect(f.dispatch("touchend", [], [at(4)]).defaultPrevented).toBe(false);
@@ -182,14 +179,16 @@ describe("mobile sidebar drawer swipe", () => {
     f.dispose();
   });
 
-  it("allows a deliberate edge swipe over horizontal content, but preserves non-edge panning", () => {
+  it("preserves nested horizontal scrolling even at the opening edge or inside the drawer", () => {
     const f = fixture();
     const scroller = new FakeElement([], f.main);
     scroller.scrollWidth = 300;
     scroller.overflowX = "auto";
     const target = new FakeElement([], scroller);
     expect(f.swipe(f.touch(40, 100, target), f.touch(140, 100, target)).move.defaultPrevented).toBe(false);
-    expect(f.swipe(f.touch(10, 100, target), f.touch(100, 100, target)).move.defaultPrevented).toBe(true);
+    expect(f.swipe(f.touch(10, 100, target), f.touch(100, 100, target)).move.defaultPrevented).toBe(false);
+    expect(f.setOpen).not.toHaveBeenCalled();
+    f.swipe(f.touch(10), f.touch(100));
     const drawerScroller = new FakeElement([], f.sidebar);
     drawerScroller.scrollWidth = 300;
     drawerScroller.overflowX = "auto";
@@ -208,6 +207,14 @@ describe("mobile sidebar drawer swipe", () => {
     f.dispatch("touchmove", [f.touch(30)]);
     f.document.querySelector.mockReturnValueOnce({});
     f.dispatch("touchend", [], [f.touch(100)]);
+    expect(f.setOpen).not.toHaveBeenCalled();
+    f.dispose();
+  });
+
+  it("blocks drawer gestures during Draw Mode even outside the writing surface", () => {
+    const f = fixture();
+    f.document.querySelector.mockImplementation(selector => selector.includes('.pdf-viewer[data-writing="true"]') ? {} : null);
+    expect(f.swipe(f.touch(10), f.touch(100)).move.defaultPrevented).toBe(false);
     expect(f.setOpen).not.toHaveBeenCalled();
     f.dispose();
   });

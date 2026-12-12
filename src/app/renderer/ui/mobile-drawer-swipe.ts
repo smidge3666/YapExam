@@ -4,14 +4,13 @@ const THRESHOLD = 56;
 const SLOP = 6;
 const DOMINANCE = 1.4;
 
-const BLOCKING_LAYER = '[aria-modal="true"], dialog[open], .modal-backdrop, .answer-discard, .scheme-repair, .practice-context, .floating-audio-orb[data-held="true"]';
+const BLOCKING_LAYER = '[aria-modal="true"], dialog[open], .modal-backdrop, .answer-discard, .scheme-repair, .practice-context, .floating-audio-orb[data-held="true"], .pdf-viewer[data-writing="true"]';
 const OTHER_GESTURE = 'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], .floating-audio-orb, .pdf-viewer[data-writing="true"], .answer-sheet-canvas, .scheme-selecting, .scheme-resize-handle, .mobile-panel-handle';
 
-function excludedTarget(target: Element, opening: boolean): boolean {
+function excludedTarget(target: Element): boolean {
   if (!target.closest(".app-shell") || target.closest(OTHER_GESTURE)) return true;
-  // The deliberate left-edge open gesture takes precedence over horizontal
-  // panning; closing from a scroller must leave that scroller alone.
-  if (opening) return false;
+  // Preserve intentional horizontal scrolling in both directions, even at
+  // the edge; the explicit drawer toggle remains available there.
   for (let node: Element | null = target; node; node = node.parentElement) {
     if (node.scrollWidth > node.clientWidth + 1 && /^(auto|scroll|overlay)$/.test(window.getComputedStyle(node).overflowX)) return true;
     if (node.matches(".app-shell")) break;
@@ -35,7 +34,7 @@ export function bindMobileDrawerSwipe(getCollapsed: () => boolean | null, setOpe
     if (event.defaultPrevented) return;
     const touch = event.touches[0]!;
     const collapsed = available();
-    if (collapsed === null || !(touch.target instanceof Element) || excludedTarget(touch.target, collapsed)) return;
+    if (collapsed === null || !(touch.target instanceof Element) || excludedTarget(touch.target)) return;
     const shell = touch.target.closest(".app-shell");
     const edgeX = touch.clientX - (shell?.getBoundingClientRect().left ?? 0);
     if (collapsed ? edgeX < 0 || edgeX > EDGE : !touch.target.closest("#app-sidebar, .mobile-drawer-backdrop")) return;
