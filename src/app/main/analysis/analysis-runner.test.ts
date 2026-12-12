@@ -1204,4 +1204,164 @@ describe("v4 parallel Stage 1 Vision worker pool", () => {
       await f.close();
     }
   });
+
+  it("recovers multiple same-slot v4 tasks even when visionConcurrency is omitted", async () => {
+    const endpoint = await heldV4Endpoint();
+    const f = await openRun({ baseUrl: endpoint.baseUrl });
+    const base = v4InputFor(f.conversationId, "v4-recover-default-concurrency", [1, 2, 3], [1], 4);
+    const { visionConcurrency: _omitted, ...inputWithoutConcurrency } = base;
+    await f.harness.commit(async tx => {
+      const manifest = await tx.doc(AnalysisManifestDoc);
+      manifest.runId = base.runId;
+      manifest.extractionVersion = 4;
+      manifest.pageKeys = ["q:01", "q:02", "q:03", "s:01"];
+      manifest.structure = { ...base.structure, state: "extracting", canRetry: false, inputDigest: null, projection: null };
+      for (const page of [
+        { slot: "question" as const, pageNumber: 1 },
+        { slot: "question" as const, pageNumber: 2 },
+        { slot: "scheme" as const, pageNumber: 1 },
+      ]) {
+        await tx.createTask(
+          AnalyzePageTask,
+          { runId: base.runId, pageKey: pageKeyFor(page.slot, page.pageNumber), slot: page.slot, pageNumber: page.pageNumber, extractionVersion: 4 },
+          { ownership: { kind: "conversation" }, conversationId: f.conversationId },
+        );
+      }
+    }, ctx);
+    await f.close();
+
+    const harness = await Harness.open(
+      await openNodeSqliteStorage(f.dbPath),
+      { models: () => ({}) as never, registry: AnalysisRunner.registry(), onReport: () => {} },
+      ctx,
+    );
+    const runner = new AnalysisRunner({ harness });
+    let pending: Promise<RunProgress> | undefined;
+    try {
+      pending = runner.start(inputWithoutConcurrency, { ...f.deps, requestBitmap: fastBitmap });
+      await Promise.all(["q:01", "q:02", "s:01"].map(key => endpoint.wait(key)));
+      for (const key of ["q:01", "q:02", "s:01"]) endpoint.release(key);
+      await endpoint.wait("q:03");
+      endpoint.release("q:03");
+      expect(await pending).toMatchObject({ status: "complete", pagesDone: 4, pagesTotal: 4, modelCalls: 4 });
+      expect((await harness.inspect(ctx)).tasks).toHaveLength(0);
+    } finally {
+      runner.stop();
+      await endpoint.close();
+      await pending?.catch(() => undefined);
+      await harness.close(ctx);
+    }
+  });
+
+  it("ignores visionConcurrency on legacy v3 runs and rejects multiple same-slot v3 recovered tasks", async () => {
+    const endpoint = await heldEndpoint();
+    const f = await openRun({ baseUrl: endpoint.baseUrl });
+    const runner = new AnalysisRunner({ harness: f.harness });
+    let pending: Promise<RunProgress> | undefined;
+    try {
+      pending = runner.start({ ...inputFor(f.conversationId, "v3-ignores-concurrency", [1, 2], [1, 2]), visionConcurrency: 4 }, f.deps);
+      await Promise.all([endpoint.wait("q:01"), endpoint.wait("s:01")]);
+      await new Promise(resolve => setTimeout(resolve, 30));
+      expect(endpoint.peak).toBe(2);
+      expect(endpoint.slotPeak).toEqual({ question: 1, scheme: 1 });
+      endpoint.release("q:01");
+      endpoint.release("s:01");
+      await Promise.all([endpoint.wait("q:02"), endpoint.wait("s:02")]);
+      endpoint.release("q:02");
+      endpoint.release("s:02");
+      expect(await pending).toMatchObject({ status: "complete", pagesDone: 4, modelCalls: 4 });
+    } finally {
+      runner.stop();
+      await endpoint.close();
+      await pending?.catch(() => undefined);
+      await f.close();
+    }
+
+    // Seed two same-slot v3 tasks and verify legacy recovery still refuses them.
+    const f2 = await openRun();
+    try {
+      await f2.harness.commit(async tx => {
+        for (const pageNumber of [1, 2]) {
+          await tx.createTask(
+            AnalyzePageTask,
+            { runId: "v3-dup-slot", pageKey: pageKeyFor("question", pageNumber), slot: "question", pageNumber },
+            { ownership: { kind: "conversation" }, conversationId: f2.conversationId },
+          );
+        }
+      }, ctx);
+      await f2.close();
+      const reopened = await Harness.open(
+        await openNodeSqliteStorage(f2.dbPath),
+        { models: () => ({}) as never, registry: AnalysisRunner.registry(), onReport: () => {} },
+        ctx,
+      );
+      try {
+        const v3Runner = new AnalysisRunner({ harness: reopened });
+        await expect(
+          v3Runner.start({ ...inputFor(f2.conversationId, "v3-dup-slot", [1, 2], []), visionConcurrency: 4 }, f2.deps),
+        ).rejects.toThrow(/Recovered Vision tasks conflict/i);
+      } finally {
+        await reopened.close(ctx);
+      }
+    } finally {
+      await f2.close().catch(() => undefined);
+    }
+  });
+
+  it("clears active state when a worker faults during admission so draining siblings publish no ghost active page", async () => {
+    const endpoint = await heldV4Endpoint();
+    const f = await openRun({ baseUrl: endpoint.baseUrl });
+    const progress: RunProgress[] = [];
+    const originalCommit = f.harness.commit.bind(f.harness);
+    let injected = false;
+    const wrappedHarness = new Proxy(f.harness, {
+      get(target, prop, receiver) {
+        if (prop === "commit") {
+          return async (fn: Parameters<typeof target.commit>[0], context: Parameters<typeof target.commit>[1]) => {
+            return originalCommit(async tx => {
+              const guardedTx = new Proxy(tx, {
+                get(txTarget, txProp, txReceiver) {
+                  if (txProp === "createTask") {
+                    return (def: unknown, taskInput: { pageKey?: string }, opts: unknown) => {
+                      if (!injected && taskInput?.pageKey === "q:02") {
+                        injected = true;
+                        throw new Error("synthetic admission fault");
+                      }
+                      return (txTarget.createTask as (...a: unknown[]) => unknown)(def, taskInput, opts);
+                    };
+                  }
+                  const val = Reflect.get(txTarget, txProp, txReceiver);
+                  return typeof val === "function" ? val.bind(txTarget) : val;
+                },
+              });
+              return fn(guardedTx as never);
+            }, context);
+          };
+        }
+        const value = Reflect.get(target, prop, receiver);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const runner = new AnalysisRunner({ harness: wrappedHarness, onProgress: p => progress.push(p) });
+    let pending: Promise<RunProgress> | undefined;
+    try {
+      pending = runner.start(
+        v4InputFor(f.conversationId, "v4-worker-fault", [1, 2], [], 2),
+        { ...f.deps, requestBitmap: fastBitmap },
+      );
+      await endpoint.wait("q:01");
+      await vi.waitFor(() => expect(injected).toBe(true));
+      endpoint.release("q:01");
+      await expect(pending).rejects.toThrow("synthetic admission fault");
+      const q1Settled = progress.find(p => p.settledPage?.pageKey === "q:01");
+      expect(q1Settled).toBeDefined();
+      expect(q1Settled?.activePageKeysBySlot?.question).toEqual([]);
+      expect(q1Settled?.currentPageKeys.question).toBeNull();
+    } finally {
+      runner.stop();
+      await endpoint.close();
+      await pending?.catch(() => undefined);
+      await f.close();
+    }
+  });
 });

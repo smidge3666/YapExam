@@ -10,8 +10,9 @@ import type { ParsedSchema } from "./schema-parser.js";
  *
  * Three decisions are visible in the code and worth stating:
  *
- * 1. Admission is sequential within each slot. Durable can execute the two slots in
- *    parallel; only the runner decides when each slot may advance.
+ * 1. For v4 runs, Stage 1 pages are independent and admitted through a bounded shared
+ *    worker pool across both slots (`visionConcurrency`, 1–8). Legacy v3 runs remain
+ *    strictly sequential per slot because each page carries predecessor context.
  * 2. **A committed page is never re-admitted.** The check is on the Document that the
  *    commit wrote, so it survives a restart and cannot be fooled by a stale in-memory
  *    counter (contract §3.2, rule 17).
@@ -23,7 +24,7 @@ import type { ParsedSchema } from "./schema-parser.js";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { ConversationId, Harness, Registry, TaskId } from "@earendil-works/pi-durable";
 import { loadDefinitionHelpers } from "../durable.js";
-import { PageAnalysisDoc, PageAttemptCursorDoc, RunStateDocToken, AnalysisManifestDoc } from "./analysis-docs.js";
+import { PageAnalysisDoc, PageAttemptCursorDoc, RunStateDocToken, AnalysisManifestDoc, type PageDoc } from "./analysis-docs.js";
 import {
   AnalyzePageTask, createAnalyzePageTask,
   initialPage, writePage,
@@ -52,6 +53,7 @@ import type {
   StructureState,
 } from "@shared/analysis.js";
 import { validVisionConcurrency } from "@shared/analysis-preferences.js";
+import { ANALYSIS_CONFIG } from "./analysis-config.js";
 import { log } from "../logger.js";
 import { estimateRemaining } from "./estimate.js";
 
@@ -310,7 +312,9 @@ export class AnalysisRunner {
     // Inspect and reserve while the scheduler is paused, before changing the manifest.
     // A conflicting Vision task is never safe to wake.
     const isV4 = extractionVersionOf(input) === 4;
-    const workerCount = isV4 && validVisionConcurrency(input.visionConcurrency) ? input.visionConcurrency : undefined;
+    const workerCount = isV4
+      ? (validVisionConcurrency(input.visionConcurrency) ? input.visionConcurrency : ANALYSIS_CONFIG.visionConcurrency)
+      : undefined;
     const recovered = new Map<string, { page: RunPage; id: TaskId }>();
     const recoveredSlots = new Set<PaperSlot>();
     const recoveredStructure: TaskId[] = [];
@@ -410,6 +414,7 @@ export class AnalysisRunner {
       sessionId: input.sessionId,
       runId: input.runId,
       pagesTotal: pages.length,
+      ...(workerCount !== undefined ? { visionConcurrency: workerCount } : {}),
     });
 
     const activeBySlot: Record<PaperSlot, Set<string>> = { question: new Set(), scheme: new Set() };
@@ -463,19 +468,29 @@ export class AnalysisRunner {
     const resumedAt = performance.now();
     harness.resume();
     await Promise.all(recoveredStructure.map(id => harness.waitForTask(id, BACKGROUND_CONTEXT)));
+    const clearActive = (page: RunPage) => {
+      activeBySlot[page.slot].delete(page.pageKey);
+      attempts.delete(page.pageKey);
+      slow.delete(page.pageKey);
+    };
     const settle = async (page: RunPage, id: TaskId, recoveredTask: boolean, startedAt: number) => {
       let status: PageStatus | null;
+      let elapsed: number;
+      let outcome: PageDoc | undefined;
       try {
-        status = await this.#settleTask(harness, input, active, page, id, recoveredTask);
-      } finally {
-        active.tasks.delete(id);
+        try {
+          status = await this.#settleTask(harness, input, active, page, id, recoveredTask);
+        } finally {
+          active.tasks.delete(id);
+        }
+        elapsed = performance.now() - startedAt;
+        outcome = await harness.snapshot(PageAnalysisDoc, pageDocKey(input.runId, page.pageKey), context);
+      } catch (error) {
+        clearActive(page);
+        throw error;
       }
-      const elapsed = performance.now() - startedAt;
-      const outcome = await harness.snapshot(PageAnalysisDoc, pageDocKey(input.runId, page.pageKey), context);
       await project(() => {
-        activeBySlot[page.slot].delete(page.pageKey);
-        attempts.delete(page.pageKey);
-        slow.delete(page.pageKey);
+        clearActive(page);
         if (status !== null && outcome?.producer !== "local_blank") samples[page.slot].push(elapsed);
       }, status === null ? null : { slot: page.slot, pageKey: page.pageKey, status });
     };
@@ -485,12 +500,18 @@ export class AnalysisRunner {
       if (input.preserveRunTotals ? existing?.status !== "failed" : existing?.status === "committed" || existing?.status === "failed") return;
       await project(() => { activeBySlot[page.slot].add(page.pageKey); });
       const startedAt = performance.now();
-      const id = await this.#admit(harness, input, active, page);
+      let id: TaskId | null;
+      try {
+        id = await this.#admit(harness, input, active, page);
+      } catch (error) {
+        clearActive(page);
+        throw error;
+      }
       if (id !== null) {
         this.#trackTask(active, id);
         await settle(page, id, false, startedAt);
       } else {
-        await project(() => { activeBySlot[page.slot].delete(page.pageKey); });
+        await project(() => { clearActive(page); });
       }
     };
     const guarded = async (work: () => Promise<void>) => {

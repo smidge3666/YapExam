@@ -72,6 +72,9 @@ describe("analysis preferences", () => {
     for (const value of [undefined, null, "", "jpeg", "PNG", 123]) {
       await expect(store.updateAnalysisPreferences({ analysisImageFormat: value as never })).rejects.toBeDefined();
     }
+    for (const badPatch of [undefined, null, [], "webp", 42, {}, { unknownKey: true }, { visionConcurrency: 4, extra: 1 }]) {
+      await expect(store.updateAnalysisPreferences(badPatch as never)).rejects.toBeDefined();
+    }
     expect(store.analysisPreferences).toEqual({
       pageTimeoutSeconds: 60,
       visionConcurrency: 4,

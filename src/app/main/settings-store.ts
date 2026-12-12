@@ -5,6 +5,8 @@ import { readJson, writeJsonAtomic } from "./fs.js";
 import {
   ANALYSIS_IMAGE_FORMAT_DEFAULT,
   PAGE_TIMEOUT_DEFAULT_SECONDS,
+  PAGE_TIMEOUT_MAX_SECONDS,
+  PAGE_TIMEOUT_MIN_SECONDS,
   VISION_CONCURRENCY_DEFAULT,
   VISION_CONCURRENCY_MAX,
   VISION_CONCURRENCY_MIN,
@@ -15,6 +17,12 @@ import {
   type AnalysisPreferences,
 } from "@shared/analysis-preferences.js";
 import { E, appError } from "@shared/errors.js";
+
+const ALLOWED_ANALYSIS_PREFERENCE_KEYS = new Set([
+  "pageTimeoutSeconds",
+  "visionConcurrency",
+  "analysisImageFormat",
+]);
 
 interface SettingsFile {
   version: 1;
@@ -84,7 +92,9 @@ export class SettingsStore {
     });
   }
   async updatePageTimeout(seconds: unknown): Promise<number> {
-    if (!validPageTimeoutSeconds(seconds)) throw appError(E.INVALID, "Page timeout must be a whole number from 5 to 600 seconds.");
+    if (!validPageTimeoutSeconds(seconds)) {
+      throw appError(E.INVALID, `Page timeout must be a whole number from ${PAGE_TIMEOUT_MIN_SECONDS} to ${PAGE_TIMEOUT_MAX_SECONDS} seconds.`);
+    }
     return this.#enqueue(async () => {
       await writeJsonAtomic(this.paths.settingsFile, this.#snapshot({ pageTimeoutSeconds: seconds }));
       this.#pageTimeoutSeconds = seconds;
@@ -96,12 +106,21 @@ export class SettingsStore {
       throw appError(E.INVALID, "Analysis preferences must be an object.");
     }
     const raw = patch as Record<string, unknown>;
+    const keys = Object.keys(raw);
+    if (keys.length === 0) {
+      throw appError(E.INVALID, "At least one analysis preference must be provided.");
+    }
+    for (const key of keys) {
+      if (!ALLOWED_ANALYSIS_PREFERENCE_KEYS.has(key)) {
+        throw appError(E.INVALID, `Unknown analysis preference: ${key}.`);
+      }
+    }
     let nextTimeout: number | undefined;
     let nextConcurrency: number | undefined;
     let nextFormat: AnalysisImageFormat | undefined;
     if (Object.hasOwn(raw, "pageTimeoutSeconds")) {
       if (!validPageTimeoutSeconds(raw.pageTimeoutSeconds)) {
-        throw appError(E.INVALID, "Page timeout must be a whole number from 5 to 600 seconds.");
+        throw appError(E.INVALID, `Page timeout must be a whole number from ${PAGE_TIMEOUT_MIN_SECONDS} to ${PAGE_TIMEOUT_MAX_SECONDS} seconds.`);
       }
       nextTimeout = raw.pageTimeoutSeconds;
     }

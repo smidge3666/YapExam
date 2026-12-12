@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { SessionSummary } from "@shared/types.js";
 import { SessionAnalysisPanel } from "./SessionAnalysisPanel.js";
-import { structureAllowsUnits, type AnalysisStateView, type SessionAnalysisView } from "./use-session-analysis.js";
+import { structureAllowsUnits, type AnalysisStateView, type RunProgressView, type SessionAnalysisView } from "./use-session-analysis.js";
 import { emptyUnit, type GradableUnit } from "@shared/gradable-unit.js";
 
 const pdf = { fileName: "paper.pdf", bytes: 1000, sha256: "a".repeat(64) };
@@ -12,8 +12,8 @@ const state: AnalysisStateView = { runId: "run-current", status: "complete_with_
   { pageKey: "q:04", pageNumber: 4, slot: "question", error: "timeout" },
   { pageKey: "s:06", pageNumber: 6, slot: "scheme", error: "malformed_output" },
 ] };
-function render(overrides: Partial<AnalysisStateView> = {}, blockReason: string | null = null, hasEstimate = true, units: GradableUnit[] = [], formatterBlockReason: string | null = null) {
-  const analysis: SessionAnalysisView = { state: { ...state, ...overrides }, progress: null, loading: false, units, isActive: () => true, refresh: vi.fn(async () => {}), refreshUnits: vi.fn(async () => {}), loadEstimate: vi.fn(async () => {}), estimate: hasEstimate ? { key: JSON.stringify([session.subjectId, session.id, pdf.sha256, pdf.sha256, null, null]), error: null, value: { question: { pagesTotal: 20, pagesSelected: 20 }, scheme: { pagesTotal: 20, pagesSelected: 20 }, modelCalls: 40, timeMs: null, tokens: null, cost: null, basis: "pages_only" } } : null };
+function render(overrides: Partial<AnalysisStateView> = {}, blockReason: string | null = null, hasEstimate = true, units: GradableUnit[] = [], formatterBlockReason: string | null = null, progress: RunProgressView | null = null) {
+  const analysis: SessionAnalysisView = { state: { ...state, ...overrides }, progress, loading: false, units, isActive: () => true, refresh: vi.fn(async () => {}), refreshUnits: vi.fn(async () => {}), loadEstimate: vi.fn(async () => {}), estimate: hasEstimate ? { key: JSON.stringify([session.subjectId, session.id, pdf.sha256, pdf.sha256, null, null]), error: null, value: { question: { pagesTotal: 20, pagesSelected: 20 }, scheme: { pagesTotal: 20, pagesSelected: 20 }, modelCalls: 40, timeMs: null, tokens: null, cost: null, basis: "pages_only" } } : null };
   return renderToStaticMarkup(createElement(SessionAnalysisPanel, { session, analysis, modelLabel: "test-model", blockReason, formatterBlockReason, onConfigureModel: vi.fn(), hasProvider: true, removingSlot: null, onRemoveSlot: vi.fn(async () => {}), onSetSlot: vi.fn(async () => {}), onError: vi.fn(), onSessionChanged: vi.fn(async () => {}), onSelectReviewUnit: vi.fn() }));
 }
 
@@ -89,15 +89,59 @@ describe("v4 structure controls", () => {
     expect(interrupted).not.toContain("Continue analysis");
     expect(render({ status: "stopped", pagesDone: 20, structure: structure("interrupted") })).toContain("Continue analysis");
   });
-  it("displays multiple concurrently active pages per slot and slow badges", () => {
-    const parallelHtml = render({
+  it("displays multiple concurrently active pages per slot, per-page slow badges, and atomic progress fallback", () => {
+    const baseProgress: RunProgressView = {
+      runId: "run-current",
+      seq: 5,
       status: "running",
-      structure: structure("extracting"),
-      activePageKeys: { question: "q:01", scheme: "s:01" },
+      structureState: "extracting",
+      pagesDone: 2,
+      pagesTotal: 40,
+      pagesFailed: 0,
+      modelCalls: 2,
+      currentPageKey: "q:01",
+      currentPageKeys: { question: "q:01", scheme: "s:01" },
       activePageKeysBySlot: { question: ["q:01", "q:02", "q:03"], scheme: ["s:01"] },
+      remainingPages: { question: 18, scheme: 20 },
+      eta: null,
+      settledPage: null,
+      slowPages: { question: { pageKey: "q:01", attempt: 1 }, scheme: null },
+      slowPageKeys: { question: [{ pageKey: "q:01", attempt: 1 }], scheme: [] },
+      pairing: "unknown",
+      pairingCoverage: "none",
+      pairingReasons: [],
+    };
+    // Subset slow: marks only the slow page number specifically.
+    const subsetSlowHtml = render({ status: "running", pageProgressSeq: 4, structure: structure("extracting") }, null, true, [], null, baseProgress);
+    expect(subsetSlowHtml).toContain("Question paper: pages 1 (slow response), 2, 3");
+    expect(subsetSlowHtml).toContain("Marking scheme: page 1");
+    expect(subsetSlowHtml).not.toContain("Marking scheme: page 1 (slow response)");
+
+    // All pages in a slot slow: slot-level suffix without repeating per page.
+    const allSlowHtml = render({ status: "running", pageProgressSeq: 4, structure: structure("extracting") }, null, true, [], null, {
+      ...baseProgress,
+      activePageKeysBySlot: { question: ["q:01", "q:02"], scheme: [] },
+      slowPageKeys: { question: [{ pageKey: "q:01", attempt: 1 }, { pageKey: "q:02", attempt: 1 }], scheme: [] },
     });
-    expect(parallelHtml).toContain("Question paper: pages 1, 2, 3");
-    expect(parallelHtml).toContain("Marking scheme: page 1");
+    expect(allSlowHtml).toContain("Question paper: pages 1, 2 (slow response)");
+
+    // Legacy progress without activePageKeysBySlot or slowPageKeys falls back to progress.currentPageKeys
+    // and progress.slowPages — never mixing with stale analysis.state.activePageKeysBySlot.
+    const { activePageKeysBySlot: _omitActive, slowPageKeys: _omitSlow, ...legacyProgress } = baseProgress;
+    const legacyHtml = render({
+      status: "running",
+      pageProgressSeq: 4,
+      structure: structure("extracting"),
+      activePageKeys: { question: "q:09", scheme: "s:09" },
+      activePageKeysBySlot: { question: ["q:09", "q:10"], scheme: ["s:09"] },
+    }, null, true, [], null, {
+      ...legacyProgress,
+      currentPageKeys: { question: "q:02", scheme: null },
+      slowPages: { question: { pageKey: "q:02", attempt: 1 }, scheme: null },
+    });
+    expect(legacyHtml).toContain("Question paper: page 2 (slow response)");
+    expect(legacyHtml).not.toContain("page 9");
+    expect(legacyHtml).not.toContain("pages 9");
   });
   it("masks provisional units, including a prior terminal projection during an accepted running push, while preserving legacy behavior", () => {
     for (const phase of ["extracting", "structuring", "interrupted"] as const) {

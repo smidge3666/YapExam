@@ -315,10 +315,10 @@ export class BitmapBroker {
       };
     }
 
-    const terminal = (code: BitmapRejectionCode, message: string): BitmapAcceptance => {
+    const terminal = (code: BitmapRejectionCode, message: string, mimeType?: string): BitmapAcceptance => {
       clearTimeout(pending.timer);
       this.#pending.delete(key);
-      pending.reject(new BitmapRejected(code, message));
+      pending.reject(new BitmapRejected(code, message, mimeType));
       return { accepted: false, code, message };
     };
     if (input.kind === "blank") {
@@ -336,7 +336,7 @@ export class BitmapBroker {
     const encoding = pending.request.purpose === "analysis" ? pending.request.encoding : undefined;
     if (encoding && (input.mimeType !== encoding.mimeType || !matchesBitmapHeader(input.bytes, input.mimeType, input.pixelWidth, input.pixelHeight) ||
         Math.max(input.pixelWidth, input.pixelHeight) !== input.longEdgePx)) {
-      return terminal("encode_format", "The requested image format could not be encoded.");
+      return terminal("encode_format", "The requested image format could not be encoded.", encoding.mimeType);
     }
     if (encoding && createHash("sha256").update(input.bytes).digest("hex") !== input.sha256) {
       return terminal("duplicate", "the bitmap did not match its declared digest");
@@ -466,6 +466,7 @@ export class BitmapRejected extends Error {
   constructor(
     readonly code: BitmapRejectionCode,
     message: string,
+    readonly mimeType?: string,
   ) {
     super(message);
     this.name = "BitmapRejected";

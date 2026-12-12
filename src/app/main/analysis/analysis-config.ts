@@ -32,11 +32,6 @@ export function analysisEncodingOverrideFromArgs(args: readonly string[]): Analy
   return null;
 }
 
-/** Compatibility helper for callers expecting a resolved format from CLI args alone. */
-export function analysisEncodingFromArgs(args: readonly string[]): AnalysisImageFormat {
-  return analysisEncodingOverrideFromArgs(args) ?? ANALYSIS_IMAGE_FORMAT_DEFAULT;
-}
-
 export const ANALYSIS_CONFIG = Object.freeze({
   renderLongEdgePx: 1600,
   imageBytesCap: ANALYSIS_ENCODING_PROFILES.png.imageBytesCap,

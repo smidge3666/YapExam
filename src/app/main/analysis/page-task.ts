@@ -248,7 +248,8 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
             } catch (error) {
               if (error instanceof BitmapRejected && error.code === "encode_format") {
                 validationCheck = "encode_format";
-                return { ...classify("page_failed"), message: "The requested image format could not be encoded.", retryable: false };
+                const retryWithPng = !isRetryAttempt && error.mimeType === "image/webp";
+                return { ...classify("page_failed"), message: "The requested image format could not be encoded.", retryable: retryWithPng };
               }
               const failure = classify(
                 error instanceof BitmapRejected && error.code === "too_large"
@@ -342,6 +343,11 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
             event("analysis.task.start", { model: modelId, thinking,
               imageBytes: bitmap.bytes.byteLength + contextImages.reduce((n, c) => n + (c.image?.bytes.byteLength ?? 0), 0),
               ...(task.input.failedPageRepair ? { imageCount: 1 + contextImages.filter(c => c.image !== null).length } : {}) });
+            const withWebpFallback = (classified: ClassifiedFailure): ClassifiedFailure =>
+              !isRetryAttempt && bitmap.mimeType === "image/webp" &&
+              classified.code === "plan_unsupported" && (classified.status === 400 || classified.status === 422)
+                ? { ...classified, retryable: true }
+                : classified;
             let reply: PageCallResult;
             try {
               modelCalled = true;
@@ -373,20 +379,20 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
                 onSlow: (ms) => event("analysis.model.slow", { ms }),
               });
             } catch (thrown) {
-              return classifyModelFailure({
+              return withWebpFallback(classifyModelFailure({
                 thrown,
                 errorMessage: null,
                 status: null,
                 timedOut: false,
                 aborted: runtime.signal.aborted,
-              });
+              }));
             }
             page = { ...page, usage: reply.usage, latencyMs: reply.latencyMs };
             reportedUsage = true;
             if (signal.aborted) return null;
             if (reply.stopReason !== "stop" || (reply.status ?? 0) >= 400) {
               retryAfterMs = reply.status === 429 || reply.nativeFailure === "rate_limited" ? reply.retryAfterMs : null;
-              return classifyModelFailure({ ...reply, thrown: null, aborted: runtime.signal.aborted });
+              return withWebpFallback(classifyModelFailure({ ...reply, thrown: null, aborted: runtime.signal.aborted }));
             }
             if (physical) {
               const parsed = parsePageObservation(reply.text, diagnostic => { validation = diagnostic; });
@@ -459,10 +465,11 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
             error: failure && { code: failure.code, message: failure.message, ...(validation ? { validation } : {}) },
           };
           if (failure?.retryable && attempt - priorAttempts <= config.retryCap) {
-            const baseBackoff = retryAfterMs ?? config.backoffBaseMs * 2 ** (attempt - priorAttempts - 1);
-            // Add modest jitter on live runs when no server Retry-After is specified so concurrent
-            // workers recovering from a shared 429/5xx do not retry in lockstep.
-            const jitter = !deps.sleep && retryAfterMs === null ? Math.round(baseBackoff * Math.random() * 0.25) : 0;
+            const baseBackoff = Math.min(config.backoffMaxMs, retryAfterMs ?? config.backoffBaseMs * 2 ** (attempt - priorAttempts - 1));
+            // Add positive-only jitter on live runs (including Retry-After) so concurrent
+            // workers recovering from a shared 429/5xx do not retry in lockstep, while never
+            // sleeping less than the clamped base/Retry-After delay or exceeding backoffMaxMs.
+            const jitter = !deps.sleep ? Math.round(baseBackoff * Math.random() * 0.25) : 0;
             const backoffMs = Math.min(config.backoffMaxMs, baseBackoff + jitter);
             event("analysis.task.retry", { code: failure.code, backoffMs, validationCheck });
             try {

@@ -130,11 +130,17 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
   const structurePresentation = presentedStructure ? structureMessage(presentedStructure, ms) : null;
   const hasRun = !!analysis.state?.runId;
   const progress = analysis.progress;
-  const activePageKeys = progress?.currentPageKeys ?? analysis.state?.activePageKeys;
-  const activePageKeysBySlot = progress?.activePageKeysBySlot ?? analysis.state?.activePageKeysBySlot ?? (activePageKeys ? {
-    question: activePageKeys.question ? [activePageKeys.question] : [],
-    scheme: activePageKeys.scheme ? [activePageKeys.scheme] : [],
-  } : undefined);
+  const toSlotLists = (keys: { readonly question: string | null; readonly scheme: string | null } | undefined) => keys ? {
+    question: keys.question ? [keys.question] : [],
+    scheme: keys.scheme ? [keys.scheme] : [],
+  } : undefined;
+  const useProgressActive = !!progress &&
+    (!analysis.state?.runId || (progress.runId === analysis.state.runId && progress.seq > analysis.state.pageProgressSeq));
+  const activePageKeysBySlot = useProgressActive
+    ? (progress.status === "running" || progress.status === "stopping"
+      ? (progress.activePageKeysBySlot ?? toSlotLists(progress.currentPageKeys))
+      : { question: [], scheme: [] })
+    : (analysis.state?.activePageKeysBySlot ?? toSlotLists(analysis.state?.activePageKeys));
   const presented = presentStatus({
     status: retrying ? (stoppingRetry ? "stopping" : "running") : status,
     pagesFailed: progress?.pagesFailed ?? analysis.state?.pagesFailed ?? 0,
@@ -417,13 +423,22 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
           {(["question", "scheme"] as const).flatMap(slot => {
             const pageKeys = activePageKeysBySlot[slot];
             if (!pageKeys.length) return [];
-            const slowEntries = progress?.slowPageKeys?.[slot] ?? (progress?.slowPages[slot] ? [progress.slowPages[slot]] : []);
+            const slowSource = useProgressActive ? progress : null;
+            const slowEntries = slowSource?.slowPageKeys?.[slot] ?? (slowSource?.slowPages[slot] ? [slowSource.slowPages[slot]] : []);
             const slowSet = new Set(slowEntries.map(entry => entry.pageKey));
-            const label = pageKeys.length === 1
-              ? t["analysis.activePage"](t[`session.slot.${slot}`], Number(pageKeys[0]!.split(":")[1]))
-              : t["analysis.activePages"](t[`session.slot.${slot}`], pageKeys.map(key => Number(key.split(":")[1])).join(", "));
-            const anySlow = pageKeys.some(key => slowSet.has(key));
-            return [label + (anySlow ? ` (${t["analysis.slow"]})` : "")];
+            if (pageKeys.length === 1) {
+              const pageKey = pageKeys[0]!;
+              return [t["analysis.activePage"](t[`session.slot.${slot}`], Number(pageKey.split(":")[1])) +
+                (slowSet.has(pageKey) ? ` (${t["analysis.slow"]})` : "")];
+            }
+            if (pageKeys.every(key => slowSet.has(key))) {
+              return [`${t["analysis.activePages"](t[`session.slot.${slot}`], pageKeys.map(key => Number(key.split(":")[1])).join(", "))} (${t["analysis.slow"]})`];
+            }
+            const formatted = pageKeys.map(key => {
+              const num = Number(key.split(":")[1]);
+              return slowSet.has(key) ? `${num} (${t["analysis.slow"]})` : String(num);
+            }).join(", ");
+            return [t["analysis.activePages"](t[`session.slot.${slot}`], formatted)];
           }).join(" · ")}
         </p>}
 
