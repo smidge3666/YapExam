@@ -1,0 +1,51 @@
+import { useEffect, useRef, useState } from "react";
+import type { SessionSummary } from "@shared/types.js";
+import { SessionCoverPreview } from "./SessionCoverPreview.js";
+
+type Props = {
+  sessions: readonly SessionSummary[];
+  paused?: boolean;
+  onOpen: (session: SessionSummary) => void;
+  onRename: (session: SessionSummary) => void;
+  onDelete: (session: SessionSummary) => void;
+};
+
+/** Subject presentation only. Reuses the same lazy cover/ink cache as Home and sidebar. */
+export function SubjectSessionCards({ sessions, paused, onOpen, onRename, onDelete }: Props) {
+  const [menuId, setMenuId] = useState<string | null>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!menuId) return;
+    const dismiss = (event: PointerEvent) => {
+      if (!menu.current?.contains(event.target as Node)) setMenuId(null);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        menu.current?.querySelector("button")?.focus();
+        setMenuId(null);
+      }
+    };
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [menuId]);
+  if (!sessions.length) return <div className="empty-block"><strong>No sessions yet</strong></div>;
+  return <div className="subject-session-grid">
+    {sessions.map(session => <div className="subject-session-card" key={session.id}>
+      <button type="button" className="subject-session-open" title={session.name} onClick={() => onOpen(session)}>
+        <span className="subject-session-preview"><SessionCoverPreview session={session} paused={paused} /></span>
+        <span className="subject-session-title">{session.name}</span>
+      </button>
+      <div className="subject-session-menu" ref={menuId === session.id ? menu : undefined}>
+        <button type="button" className="icon-button subject-session-menu-toggle" data-session-menu-id={session.id} title="Session actions" aria-label={`Session actions for ${session.name}`} aria-expanded={menuId === session.id} onClick={() => setMenuId(id => id === session.id ? null : session.id)}>⋯</button>
+        {menuId === session.id && <div className="subject-session-options" aria-label="Session actions">
+          <button type="button" aria-label={`Rename ${session.name}`} onClick={() => { setMenuId(null); onRename(session); }}>Rename</button>
+          <button type="button" className="danger-link" aria-label={`Delete ${session.name}`} onClick={() => { setMenuId(null); onDelete(session); }}>Delete</button>
+        </div>}
+      </div>
+    </div>)}
+  </div>;
+}

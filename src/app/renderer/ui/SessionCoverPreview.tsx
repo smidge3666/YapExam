@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { COVER_UNIT_ID } from "@shared/cover-preview.js";
 import type { SessionSummary } from "@shared/types.js";
 import { COVER_PREVIEW_STRINGS, currentAppLanguage } from "../i18n.js";
@@ -73,14 +73,14 @@ export function SessionCoverPreview({ session, paused = false }: { session: Sess
   const geometry = controller?.geometry;
   const strokes = controller?.drawing.draftStrokes(COVER_UNIT_ID) ?? [];
   return <span ref={host} className="session-cover-preview" aria-hidden="true" title={strings.coverPage}>
-    {src && visible ? <span className="session-cover-paper" style={{ aspectRatio: ratio ?? "210 / 297" }}>
+    {src && visible ? <span className="session-cover-paper" style={{ aspectRatio: ratio ?? "210 / 297", "--cover-ratio": ratio ?? 210 / 297 } as CSSProperties}>
       <img className="session-cover-image" src={src} alt="" draggable={false} onError={() => setPreview({ controller, src: null })}
         onLoad={event => {
           const { naturalWidth, naturalHeight } = event.currentTarget;
           if (sha256 && naturalWidth > 0 && naturalHeight > 0) setNaturalRatio({ sha256, ratio: naturalWidth / naturalHeight });
         }} />
       {geometry && <CoverInkOverlay width={geometry.width} height={geometry.height} strokes={strokes} />}
-    </span> : <span className={`session-cover-placeholder${sha256 && src === undefined ? " session-cover-loading" : ""}`} style={{ aspectRatio: ratio }}
+    </span> : <span className={`session-cover-placeholder${sha256 && src === undefined ? " session-cover-loading" : ""}`} style={{ aspectRatio: ratio, "--cover-ratio": ratio ?? 210 / 297 } as CSSProperties}
       title={sha256 && src === undefined ? strings.loading : strings.unavailable}>
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
         <path d="M6 3h8l4 4v14H6zM14 3v5h5M9 12h6M9 16h6" strokeLinejoin="round" strokeLinecap="round" />

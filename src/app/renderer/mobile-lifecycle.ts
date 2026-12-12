@@ -57,7 +57,11 @@ export function dismissMobileDialog(doc: Document): boolean {
   const top = (selector: string) => Array.from(doc.querySelectorAll<HTMLElement>(selector)).filter(visible).at(-1);
   const dialog = top("dialog[open]") ?? top(".modal-backdrop:not(.settings-backdrop)") ??
     top(".answer-discard, .scheme-repair, .practice-context");
-  if (!dialog) return dismissSettingsHelp(doc);
+  if (!dialog) {
+    const sessionMenu = top(".subject-session-menu-toggle[aria-expanded='true']");
+    if (sessionMenu) { sessionMenu.click(); return true; }
+    return dismissSettingsHelp(doc);
+  }
   if (dialog.dataset.mobileBackBlocked === "true") return true;
   const dismiss = dialog.querySelector<HTMLButtonElement>("button[data-mobile-back], button.close-button, button.discard-cancel");
   if (dismiss && !dismiss.disabled) dismiss.click();

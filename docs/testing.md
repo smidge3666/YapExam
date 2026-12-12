@@ -40,6 +40,7 @@ Use disposable profiles, mocked provider responses and an isolated loopback-only
 | Background paper analysis | background-analysis-offline.mjs (synthetic loopback; concurrent grading, re-entry, sidebar settlement and subject deletion) |
 | Manual scheme repair | manual-scheme-repair.mjs (also --departure) |
 | Handwriting | handwriting-offline.mjs (including immediate cross-question strokes during an outgoing draft save and the virtual Answer sheet) |
+| Subject and session cards | subject-session-cards-offline.mjs (synthetic PDF pair import, responsive desktop/mobile card layout, rename and confirmed deletion) |
 | Cover drawings and sidebar previews | cover-preview-offline.mjs (generate fixtures with `npm run fixtures`; pre-analysis rendering, live vector overlay, autosave and clean source integrity) |
 | Draft autosave and native shutdown | draft-close-offline.mjs |
 | Question navigation and shortcuts | question-navigation-offline.mjs (W/S, toolbar controls, remapping/conflicts, arrow boundaries and side panes, composer and Write Mode reveal clearance, unsent drafts, delayed saves, latest target and failed-save retry, Space on a focused control during pending navigation); speech-navigation-offline.mjs (delayed loopback FIFO Finalize, continuous active navigation in both directions and via toolbar/remapped shortcuts, warm reuse and idle PCM gate, append and automatic submission, Escape/empty cuts, Formatter failure retaining raw speech evidence, durable reopen and no implicit grading); smoke.mjs voice settings (mic binding precedence, key release and focus behavior) |
@@ -328,3 +329,21 @@ cd android
 ```
 
 The integrated device evidence includes actual native Back for drawer/Settings and chooser return, exact draft retention/reopen, and native pause delivery; it does not establish every PR #68 layout/gesture case. Active native streaming microphone release remains unverified, and a draft pending at the exact instant of pause is not independently established. Physical-device and wall-clock retention limitations are unchanged. No live providers, real accounts or external recipients were used.
+
+## Subject and session presentation verification
+
+On the isolated subject-session-cards branch, the full Vitest suite passed (1,675 tests, four skipped; 146 files passed, one skipped). Typecheck, desktop build, mobile build and mobile bundle purity (110 text assets, 543 literal imports, zero forbidden references) passed. The mobile build retains its existing chunk-size warning.
+
+Run `YAPEXAM_TEST_HEADLESS=1 node scripts/subject-session-cards-offline.mjs` after the desktop build. The disposable Electron profile uses generated synthetic portrait and landscape PDFs and the real import/session router with a mocked OS picker. The smoke verified mobile subject creation, one Sessions add action, two imported covers, card geometry at 320/360/393/430 CSS px, unclipped original pages, title ellipsis, 44 px actions, stable thumbnail cache mtime across resizing, rename, PDF opening, desktop grid, cancellation and confirmed deletion, and unchanged original PDFs. The existing cover-preview smoke also passed, including live vector ink, autosave and unchanged source PDF/thumbnail. These are desktop and mobile-renderer layout checks, not native Android WebView or picker acceptance. No live providers or real profiles were used.
+
+### PR #71 review follow-up
+
+The full Vitest suite passed (1,677 tests, four skipped; 146 files passed, one skipped), along with typecheck, desktop and mobile builds, mobile bundle purity (110 text assets, 543 literal imports, zero forbidden references) and `git diff --check`. The existing mobile chunk-size warning remains.
+
+- `subject-session-cards-offline.mjs`: the actual built Electron confirmation keeps forward/reverse Tab and programmatic external focus inside its native modal; Escape, Cancel and actual backdrop clicks restore the invoking overflow button. Successful deletion focuses the Sessions add button. Import, rename, open, cover rendering, responsive layouts, navigation and cache reuse still pass.
+- `background-analysis-offline.mjs`: a held synthetic loopback run remains active after card cancellation. A gated synthetic Harness-close error at the IPC boundary verifies busy focus containment, disabled actions, ignored Escape/backdrop, preserved PDFs, no premature session deletion and recovery of the dialog and paper. A real confirmed retry cancels both outstanding target requests, deletes only that session and restores Add focus; the other paper's grade survives reopening. Existing multi-session background analysis and subject deletion checks pass.
+- Slot-reader tests verify both slots remain blocked throughout the mutation and failure of either slot refuses deletion, including retry. Mobile lifecycle tests verify a busy native confirmation consumes Back without dismissing the underlying overlay and a ready confirmation permits cancellation.
+- `rasterizer-offline.mjs --close-only`: all four open-paper deletion interruption cases (initial encoding, blank proof, fallback encoding and mixed renderer/provider work) and subsequent independent-session analysis passed. The fixture now opens the existing paper overflow menu and explicitly pins two Vision workers for its two-lane departure assertions; production defaults are unchanged. No unreleased descriptors, workers or canvases, late interrupted submissions, or departure failure notifications were observed.
+- `cover-preview-offline.mjs` and `ui-bugs-offline.mjs` passed.
+
+These checks used disposable offline profiles and synthetic data. Android Back was verified at the renderer lifecycle boundary, not on a native device; native WebView/picker acceptance remains unverified.

@@ -133,7 +133,7 @@ const instrumentation = String.raw`(() => {
     if (cut === "blank" && !closedAtRead && rec.request.pageKey === "q:01") {
       closedAtRead = true;
       requestsAtBlankClose = requests.map(r=>r.pageKey);
-      const button = [...document.querySelectorAll(".page-bar button")].find(b => b.textContent.trim() === "Delete session");
+      const button = [...document.querySelectorAll(".paper-session-options button")].find(b => b.textContent.trim() === "Delete session");
       if (!button) throw Error("Delete session control absent at blank proof");
       button.click();
     }
@@ -291,6 +291,10 @@ async function runProfile(profile) {
         return result.value;
       };
       const click = (selector,label) => evaluate(`(()=>{const b=[...document.querySelectorAll(${JSON.stringify(selector)})].find(x=>!x.disabled&&x.textContent.trim()===${JSON.stringify(label)});if(!b)return false;b.click();return true})()`);
+      const openDeleteMenu = async () => {
+        await eventually(()=>evaluate(`(()=>{const b=document.querySelector('.paper-session-menu-toggle');if(!b||b.disabled)return false;if(b.getAttribute('aria-expanded')!=='true')b.click();return true})()`),"open session actions");
+        await eventually(()=>evaluate("Boolean(document.querySelector('.paper-session-options button:not(:disabled)'))"),"delete menu ready");
+      };
       const state = session => value("analysis:state",{subjectId:SUBJECT,sessionId:session.sessionId});
       const open = async session => {
         const result = await evaluate(openSessionByName(session.name));
@@ -424,6 +428,9 @@ async function runProfile(profile) {
         console.log("PASS cap "+JSON.stringify({profile,cap,initialBytes:stress[0].bytes,fallbackBytes:stress[1].bytes,decoded:wire.decoded,calls:actual}));
         await close(capSession);
       }
+      // The departure fixture deliberately holds one page per slot; pin its
+      // concurrency independently of the production default and benchmarks.
+      if (closeSessions.length) await value("settings:updateAnalysisPreferences",{visionConcurrency:2});
       for(const [cut,session] of closeSessions) {
         await open(session);
         await evaluate(`window.rasterTest.reset();window.rasterTest.arm(${JSON.stringify(cut)})`);
@@ -433,6 +440,7 @@ async function runProfile(profile) {
         const logText=()=>readFile(join(userData,"logs","main.log"),"utf8").catch(error=>{if(error.code==="ENOENT")return "";throw error;});
         const logOffset=(await logText()).length;
         hold=true;
+        if(cut==="blank") await openDeleteMenu();
         const admitted=await start(session);
         let beforeDeparture;
         if(cut==="blank") {
@@ -448,7 +456,8 @@ async function runProfile(profile) {
             await eventually(()=>held.length===1,"first slot held inside loopback Vision");
             assert.deepEqual(calls.slice(offset).map(c=>c.pageKey),["q:01"]);
           }
-          await eventually(()=>click(".page-bar button","Delete session"),"Delete during "+cut);
+          await openDeleteMenu();
+          await eventually(()=>click(".paper-session-options button","Delete session"),"Delete during "+cut);
         }
         await eventually(()=>evaluate("Boolean(document.querySelector('.analysis-departure-dialog'))"),"departure confirmation "+cut);
         if(cut==="blank") await eventually(()=>evaluate("window.rasterTest.callbacks.length>0"),"held scheme encode while warning is open");
@@ -457,7 +466,8 @@ async function runProfile(profile) {
           await eventually(()=>evaluate("!document.querySelector('.analysis-departure-dialog')"),"dismiss departure warning");
           assert.equal((await state(session)).status,"running","Cancel leaves analysis running");
           assert.equal(held.length,1,"no provider cancellation on Cancel");
-          await eventually(()=>click(".page-bar button","Delete session"),"reopen deletion warning");
+          await openDeleteMenu();
+          await eventually(()=>click(".paper-session-options button","Delete session"),"reopen deletion warning");
           await eventually(()=>evaluate("Boolean(document.querySelector('.analysis-departure-dialog'))"),"deletion warning");
         }
         const beforeConsent=await evaluate(`(() => {const before={notifications:window.rasterCloseNotifications.slice(),errorToasts:[...document.querySelectorAll('.toast.error')].map(e=>e.textContent)};window.rasterCloseNotifications.length=0;return before})()`);
