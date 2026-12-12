@@ -7,7 +7,7 @@ import {
   type RenderTask,
 } from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.mjs?url";
-import { PDF_VIEWER_CONFIG as C, isMobilePdfViewer, pdfViewerLimits } from "../pdf-viewer-config.js";
+import { PDF_VIEWER_CONFIG as C, isMobilePdfViewer, pdfAssetOptions, pdfViewerLimits } from "../pdf-viewer-config.js";
 import { effectivePreloadPages, preloadWindow, type PreloadPages } from "./preload-window.js";
 import {
   type PdfRenderCacheIdentity, type PixelDimensions,
@@ -240,10 +240,7 @@ export class PdfViewerController {
     try {
       const task = getDocument({
         url,
-        cMapUrl: new URL("pdf-assets/cmaps/", document.baseURI).toString(),
-        standardFontDataUrl: new URL("pdf-assets/standard_fonts/", document.baseURI).toString(),
-        wasmUrl: new URL("pdf-assets/wasm/", document.baseURI).toString(),
-        useWorkerFetch: true,
+        ...pdfAssetOptions(document.baseURI),
         enableXfa: false,
         // Stream local bytes while reading, and reduce custom-protocol range round trips.
         disableAutoFetch: false,
