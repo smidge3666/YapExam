@@ -44,7 +44,7 @@ describe("session creation", () => {
   it("copies both PDFs into the session folder and records the pair", async () => {
     const question = await chooseFor("question", "question-paper.pdf");
     const scheme = await chooseFor("scheme", "answer-scheme.pdf");
-    expect(question?.fileName).toBeTruthy();
+    expect(question?.fileName).toBe("question-paper.pdf");
 
     // The renderer never sees a path — only a token and a display name.
     expect(question).not.toHaveProperty("path");
@@ -77,6 +77,21 @@ describe("session creation", () => {
     );
     expect(manifest).not.toContain(question!.selectionId);
     expect(manifest).not.toContain(root);
+  });
+
+  it("returns the mobile display name without using it as a source or destination path", async () => {
+    const path = await choose("00000000-0000-4000-8000-000000000000.pdf");
+    const question = await store.pickPdf("question", async () => ({ path, fileName: "Kertas Percubaan 化学.PDF" }));
+    const scheme = await chooseFor("scheme", "scheme-original.pdf");
+    expect(question).toEqual({ selectionId: expect.any(String), fileName: "Kertas Percubaan 化学.PDF", bytes: PDF.length });
+    const session = await store.create({
+      subjectId, name: question!.fileName.replace(/\.pdf$/i, ""),
+      pdfs: [{ slot: "question", selectionId: question!.selectionId }, { slot: "scheme", selectionId: scheme!.selectionId }],
+    });
+    expect(session.name).toBe("Kertas Percubaan 化学");
+    expect(session.questionPdf?.fileName).toBe("question.pdf");
+    expect(await readFile(join(root, "subjects", subjectId, "sessions", session.id, "question.pdf"))).toEqual(PDF);
+    expect(await readFile(path)).toEqual(PDF);
   });
 
   it("does not guess slots or warn from filenames", async () => {

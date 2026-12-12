@@ -33,6 +33,17 @@ export function sanitizeJsonFilename(name: string): string {
   return (safe.replace(/\.json$/i, "").slice(0, 120).replace(/^\.+|\.+$/g, "") || "export") + ".json";
 }
 
+/** Display metadata only: preserve readable Unicode and spaces without
+ * separators, invisible controls, unbounded text or a missing PDF suffix. */
+function sanitizePdfDisplayName(name: unknown, fallback: string): string {
+  if (typeof name !== "string") return fallback;
+  const safe = name.replace(/[\/\\\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "_").trim();
+  const suffix = safe.match(/\.pdf$/i)?.[0] ?? ".pdf";
+  const stem = safe.replace(/\.pdf$/i, "").replace(/^[.\s]+|[.\s]+$/gu, "");
+  const limited = Array.from(stem).slice(0, 120).join("").replace(/[.\s]+$/gu, "");
+  return limited ? limited + suffix : fallback;
+}
+
 function openHttp(bridge: CapacitorBridge, request: Request): Promise<Response> {
   secureUrl(request.url, "https:");
   const signal = request.signal;
@@ -293,12 +304,12 @@ export function createCapacitorNativePlugin(bridge: CapacitorBridge): YapExamNat
       decrypt: blob => bridge.keystoreDecrypt({ blob: encodeBase64(blob) }),
     },
     async pickPdfFile(slot) {
-      const { path } = await bridge.pickPdfFile({ slot });
+      const { path, displayName } = await bridge.pickPdfFile({ slot });
       if (path === null) return null;
       if (typeof path !== "string" || !/^\/__yapexam_data__\/\.staged-picks\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.pdf$/.test(path)) {
         throw new Error("Invalid staged PDF path");
       }
-      return path;
+      return { path, fileName: sanitizePdfDisplayName(displayName, slot + ".pdf") };
     },
     async pickJsonFile(defaultName) {
       const filename = sanitizeJsonFilename(defaultName);

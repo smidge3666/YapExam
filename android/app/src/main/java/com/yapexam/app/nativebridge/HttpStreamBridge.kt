@@ -1,6 +1,7 @@
 package com.yapexam.app.nativebridge
 
 import android.util.Base64
+import android.util.Log
 import com.getcapacitor.JSObject
 import com.getcapacitor.PluginCall
 import okhttp3.Call
@@ -18,6 +19,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /** Native response bodies are read only when JS requests the next bounded chunk. */
 class HttpStreamBridge(private val emit: (String, JSObject) -> Unit) {
+    private companion object {
+        const val TAG = "YapExamNativeHttp"
+    }
     private class DispatchGuard {
         val dispatched = AtomicBoolean(false)
         var retryAfter: String? = null
@@ -76,10 +80,15 @@ class HttpStreamBridge(private val emit: (String, JSObject) -> Unit) {
                 try {
                     stream.call.enqueue(object : Callback {
                         override fun onFailure(call: Call, e: IOException) {
+                            if (!call.isCanceled()) Log.w(TAG, "HTTP transport failed")
                             fail(stream)
                         }
 
                         override fun onResponse(call: Call, response: Response) {
+                            // Status and stage only: no URL, headers, body, code,
+                            // exception message or credential in device logs.
+                            if (response.isSuccessful) Log.d(TAG, "HTTP headers received: ${response.code}")
+                            else Log.w(TAG, "HTTP non-success status: ${response.code}")
                             val noBody = method == "HEAD" || response.code == 204 || response.code == 205 ||
                                 response.body == null
                             var keep = false
@@ -121,6 +130,7 @@ class HttpStreamBridge(private val emit: (String, JSObject) -> Unit) {
             }
             call.resolve()
         } catch (_: Exception) {
+            Log.w(TAG, "HTTP open failed")
             call.reject("HTTP request could not be opened", "E_HTTP")
         }
     }
@@ -134,6 +144,7 @@ class HttpStreamBridge(private val emit: (String, JSObject) -> Unit) {
             val stream = streams[id]
             val response = stream?.response
             if (stream == null || response == null || stream.reading || destroyed) {
+                Log.w(TAG, "HTTP pull rejected")
                 call.reject("HTTP stream is not readable", "E_HTTP")
                 return
             }
@@ -157,6 +168,7 @@ class HttpStreamBridge(private val emit: (String, JSObject) -> Unit) {
                     if (count == -1) runCatching { response.close() }
                     call.resolve()
                 } catch (_: Exception) {
+                    if (!stream.call.isCanceled()) Log.w(TAG, "HTTP body read failed")
                     fail(stream)
                     call.reject("HTTP stream read failed", "E_HTTP")
                 }

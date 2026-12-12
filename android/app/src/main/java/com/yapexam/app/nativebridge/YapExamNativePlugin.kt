@@ -159,6 +159,16 @@ class YapExamNativePlugin : Plugin() {
         pickers.finishPdf(call, result)
     }
 
+    override fun handleOnResume() {
+        super.handleOnResume()
+        oauth.setResumed(true)
+    }
+
+    override fun handleOnPause() {
+        oauth.setResumed(false)
+        super.handleOnPause()
+    }
+
     override fun handleOnDestroy() {
         http.destroy()
         oauth.destroy()

@@ -141,6 +141,39 @@ describe("headless mobile boot", () => {
     await expect(readFile(marker, "utf8")).rejects.toMatchObject({ code: "ENOSYS" });
   });
 
+  it("preserves picked PDF names through the mobile router and copies into fixed session slots", async () => {
+    const native = nativeFixture(), fs = new MemoryMobileFsBackend(), window = windowFixture();
+    const questionPath = root + "/.staged-picks/00000000-0000-4000-8000-000000000001.pdf";
+    const schemePath = root + "/.staged-picks/00000000-0000-4000-8000-000000000002.pdf";
+    native.pickPdfFile = async slot => slot === "question"
+      ? { path: questionPath, fileName: "Kertas Percubaan 化学.PDF" }
+      : { path: schemePath, fileName: "Skema Jawapan.pdf" };
+    const boot = await bootstrapMobileApp({ native, fs, window, indexedDB: new IDBFactory(),
+      openPracticeDb: async () => openNodeSqlDatabase(":memory:"), appVersion: "headless-test" });
+    try {
+      await mkdir(root + "/.staged-picks");
+      await writeFile(questionPath, "%PDF-1.4\nquestion\n");
+      await writeFile(schemePath, "%PDF-1.4\nscheme\n");
+      const subject = await boot.harness["subject:create"]({ name: "Chemistry", settings: { schemaId: null, customModels: [], roleOverrides: {} } });
+      const question = await boot.harness["session:pickPdf"]({ slot: "question" });
+      const scheme = await boot.harness["session:pickPdf"]({ slot: "scheme" });
+      if (!subject.ok || !question.ok || !question.value || !scheme.ok || !scheme.value) throw new Error("Could not pick fixture PDFs");
+      expect(question.value).toEqual({ fileName: "Kertas Percubaan 化学.PDF", selectionId: expect.any(String), bytes: expect.any(Number) });
+      expect(scheme.value.fileName).toBe("Skema Jawapan.pdf");
+      const session = await boot.harness["session:create"]({
+        subjectId: subject.value.id, name: question.value.fileName.replace(/\.pdf$/i, ""),
+        pdfs: [{ slot: "question", selectionId: question.value.selectionId }, { slot: "scheme", selectionId: scheme.value.selectionId }],
+      });
+      if (!session.ok) throw new Error(session.error.message);
+      expect(session.value.name).toBe("Kertas Percubaan 化学");
+      expect(session.value.questionPdf?.fileName).toBe("question.pdf");
+      expect(session.value.schemePdf?.fileName).toBe("scheme.pdf");
+      const directory = root + "/subjects/" + subject.value.id + "/sessions/" + session.value.id;
+      expect(await readFile(directory + "/question.pdf", "utf8")).toBe("%PDF-1.4\nquestion\n");
+      expect(await readFile(directory + "/scheme.pdf", "utf8")).toBe("%PDF-1.4\nscheme\n");
+    } finally { await boot.dispose(); }
+  });
+
   it("initializes the workspace on a backend without a pre-created mount", async () => {
     const backend = new MemoryMobileFsBackend(false);
     setMobileFsBackend(backend);

@@ -24,9 +24,26 @@ import java.util.concurrent.Executors
 /** The browser callback listener is IPv4 loopback only and owns every accepted socket. */
 class OAuthLoopbackBridge(
     private val context: Context,
-    private val emit: (String, JSObject) -> Unit
+    private val emit: (String, JSObject) -> Unit,
+    private val launchBrowser: (Context, Uri) -> Unit = { owner, url ->
+        val tabs = CustomTabsIntent.Builder().build()
+        if (owner !is Activity) tabs.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        tabs.launchUrl(owner, url)
+    },
+    private val foregroundApp: (Context) -> Unit = { owner ->
+        val activity = owner as? Activity
+        if (activity != null && !activity.isFinishing && !activity.isDestroyed) {
+            // Return to the existing singleTask activity. Never forward the
+            // OAuth callback URL or credentials through an Intent.
+            activity.startActivity(Intent(activity, activity.javaClass)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        }
+    }
 ) {
-    private class Pending(val socket: Socket, val method: String)
+    private class Pending(val socket: Socket, val method: String, val event: JSObject) {
+        var dispatched = false
+    }
+    private data class BrowserCallback(val listenerId: String, val path: String, val state: String)
     private class Listener(val id: String, val server: ServerSocket) {
         var closed = false
         val clients = mutableSetOf<Socket>()
@@ -37,6 +54,8 @@ class OAuthLoopbackBridge(
     private val listeners = mutableMapOf<String, Listener>()
     private val workers = Executors.newCachedThreadPool()
     private var destroyed = false
+    private var resumed = false
+    private var browserCallback: BrowserCallback? = null
     private val token = Regex("[!#$%&'*+.^_" + "\u0060" + "|~0-9A-Za-z-]+")
 
     fun loopbackListen(call: PluginCall) {
@@ -104,12 +123,19 @@ class OAuthLoopbackBridge(
             val requestId = UUID.randomUUID().toString()
             synchronized(lock) {
                 if (!listener.closed && listener.clients.contains(client)) {
-                    listener.pending[requestId] = Pending(client, parts[0])
-                    emit("loopback:request", JSObject()
+                    val pending = Pending(client, parts[0], JSObject()
                         .put("id", listener.id)
                         .put("requestId", requestId)
                         .put("method", parts[0])
                         .put("url", target))
+                    listener.pending[requestId] = pending
+                    if (matchesBrowserCallback(listener, parts[0], target)) {
+                        // Wake the existing app task before asking the WebView to
+                        // exchange the code. Pi still validates the callback.
+                        browserCallback = null
+                        returnToApp(listener)
+                    }
+                    if (resumed) dispatch(pending)
                     dispatched = true
                 }
             }
@@ -117,6 +143,37 @@ class OAuthLoopbackBridge(
             // Invalid or incomplete browser request: never expose raw request data.
         } finally {
             if (!dispatched) forget(listener, client)
+        }
+    }
+
+    private fun dispatch(pending: Pending) {
+        if (pending.dispatched) return
+        pending.dispatched = true
+        emit("loopback:request", pending.event)
+    }
+
+    fun setResumed(value: Boolean) {
+        synchronized(lock) {
+            if (destroyed) return
+            resumed = value
+            if (value) listeners.values.forEach { listener ->
+                listener.pending.values.forEach(::dispatch)
+            }
+        }
+    }
+
+    private fun matchesBrowserCallback(listener: Listener, method: String, target: String): Boolean {
+        val expected = browserCallback ?: return false
+        if (expected.listenerId != listener.id || method != "GET") return false
+        val url = runCatching { ("http://127.0.0.1" + target).toHttpUrl() }.getOrNull() ?: return false
+        return url.encodedPath == expected.path && url.queryParameter("state") == expected.state &&
+            (!url.queryParameter("code").isNullOrEmpty() || !url.queryParameter("error").isNullOrEmpty())
+    }
+
+    private fun returnToApp(listener: Listener) {
+        Handler(Looper.getMainLooper()).post {
+            if (synchronized(lock) { destroyed || listener.closed }) return@post
+            runCatching { foregroundApp(context) }
         }
     }
 
@@ -224,6 +281,7 @@ class OAuthLoopbackBridge(
     private fun close(listener: Listener) {
         synchronized(lock) {
             listener.closed = true
+            if (browserCallback?.listenerId == listener.id) browserCallback = null
             if (listeners[listener.id] === listener) listeners.remove(listener.id)
             runCatching { listener.server.close() }
         }
@@ -243,6 +301,18 @@ class OAuthLoopbackBridge(
     }
 
     fun openExternalUrl(call: PluginCall) {
+        val expected = runCatching {
+            val authorization = requireNotNull(call.getString("url")).toHttpUrl()
+            val redirect = authorization.queryParameter("redirect_uri")?.toHttpUrl()
+            val state = authorization.queryParameter("state")
+            if (redirect == null || redirect.scheme != "http" || redirect.host !in listOf("127.0.0.1", "localhost") ||
+                !redirect.username.isEmpty() || !redirect.password.isEmpty() || state.isNullOrEmpty()) null
+            else synchronized(lock) {
+                listeners.values.singleOrNull { it.server.localPort == redirect.port }?.let {
+                    BrowserCallback(it.id, redirect.encodedPath, state)
+                }
+            }
+        }.getOrNull()
         val parsed = try {
             val httpUrl = requireNotNull(call.getString("url")).toHttpUrl()
             require(httpUrl.isHttps && httpUrl.host.isNotEmpty() && httpUrl.username.isEmpty() && httpUrl.password.isEmpty())
@@ -255,12 +325,14 @@ class OAuthLoopbackBridge(
         }
         Handler(Looper.getMainLooper()).post {
             try {
-                check(synchronized(lock) { !destroyed })
-                val tabs = CustomTabsIntent.Builder().build()
-                if (context !is Activity) tabs.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                tabs.launchUrl(context, parsed)
+                synchronized(lock) {
+                    check(!destroyed)
+                    browserCallback = expected?.takeIf { listeners.containsKey(it.listenerId) }
+                }
+                launchBrowser(context, parsed)
                 call.resolve()
             } catch (_: Exception) {
+                synchronized(lock) { if (browserCallback == expected) browserCallback = null }
                 call.reject("External browser could not be opened", "E_BROWSER")
             }
         }
@@ -269,6 +341,7 @@ class OAuthLoopbackBridge(
     fun destroy() {
         val active = synchronized(lock) {
             destroyed = true
+            browserCallback = null
             listeners.values.toList()
         }
         active.forEach { close(it) }
