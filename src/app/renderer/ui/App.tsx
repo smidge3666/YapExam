@@ -1,4 +1,5 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from "react";
+import { SettingsSelect } from "./SettingsSelect.js";
+import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from "react";
 import { flushSync } from "react-dom";
 import { QuestionPaper } from "./QuestionPaper.js";
 import { SessionCoverPreview } from "./SessionCoverPreview.js";
@@ -11,7 +12,7 @@ import { AnswerDrafts } from "./answer-drafts.js";
 import { PdfDisplayFilter } from "./PdfDisplayFilter.js";
 import { AnalysisPageMap, PageMapColorSettings } from "./AnalysisPageMap.js";
 import { PageMapThemeContext } from "./page-map-palette.js";
-import { SidebarBrand, WindowChrome } from "./WindowChrome.js";
+import { SidebarBrand, SidebarToggle, WindowChrome } from "./WindowChrome.js";
 import type {
   AppNotification,
   CustomModel,
@@ -58,7 +59,7 @@ import { stopSessionCapture } from "../voice/capture.js";
 import { SessionVoiceController } from "../voice/session-voice.js";
 import { FloatingAudioOrb } from "./FloatingAudioOrb.js";
 import { consumeHoldKeyDown, consumeHoldKeyUp, wasHoldKeyConsumed, forgetConsumedHoldKey, prepareHeldUnit, matchesHoldShortcut, releasesHold, type HeldKey } from "../voice/shortcut.js";
-import { AnswerPreferenceControls, AnswerPreferencesContext, QuestionPreferenceControls, useAnswerPreferences } from "./AnswerPreferences.js";
+import { AnswerPreferencesContext, useAnswerPreferences } from "./AnswerPreferences.js";
 import { OverlayAppearance, useOverlayAppearance } from "./OverlayAppearance.js";
 import type { AnswerAddress, VoiceCode } from "@shared/voice.js";
 import type { GradableUnit } from "@shared/gradable-unit.js";
@@ -66,6 +67,8 @@ import type { PracticeCard, PracticeRegion, PracticeSnapshot, PracticeDeleteChoi
 import { Practice, PracticeContextPreview, PracticeUpdatePreview } from "./Practice.js";
 import { PRACTICE_STRINGS } from "../i18n.js";
 import { isMobile, isMobileAppActive, isMobileDrawer, registerMobileShell, registerMobilePaper } from "../mobile-lifecycle.js";
+import { resistSwipe, shouldCommitSwipe } from "./useInteractiveSwipe.js";
+import { useProviderSheetGesture } from "./useProviderSheetGesture.js";
 import { bindMobileDrawerSwipe } from "./mobile-drawer-swipe.js";
 import { adjacentSettingsTab, bindMobileSettingsSwipe, revealSettingsTab, SETTINGS_TABS, type SettingsTab } from "./mobile-settings-navigation.js";
 
@@ -162,6 +165,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
   const [collapsed, setCollapsed] = useState(isMobileDrawer);
   /** A paper opens with the sidebar collapsed; the top-left toggle restores it. */
   const paperOpen = view === "explorer" && Boolean(selectedSession);
+  const mobilePaperToolbar = isMobile() && paperOpen && subjects.some(subject => subject.id === selectedSubject && subject.id === selectedSession?.subjectId);
   const [showPaperSidebar, setShowPaperSidebar] = useState(false);
   const sidebarCollapsed = paperOpen ? !showPaperSidebar : collapsed;
   const closeMobileDrawer = () => {
@@ -537,9 +541,10 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
 
   // Keep the listener alive across drawer state changes so a swipe's synthetic
   // click cannot land on the newly revealed sidebar or paper.
-  const drawerSwipe = useRef<{ getCollapsed: () => boolean | null; setOpen: (open: boolean) => void } | null>(null);
+  const drawerSwipe = useRef<{ getCollapsed: () => boolean | null; setOpen: (open: boolean) => void; fromRight: () => boolean } | null>(null);
   useLayoutEffect(() => {
     drawerSwipe.current = {
+      fromRight: () => paperOpen,
       getCollapsed: () => isMobileDrawer() && isMobileAppActive() && !settingsOpen && !nativeClosing &&
         !checkingClose && !leaving && !departurePrompt && !navigation.current && !checkingDeparture.current ? sidebarCollapsed : null,
       setOpen: open => {
@@ -551,7 +556,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
   });
   useLayoutEffect(() => {
     if (!isMobile()) return;
-    return bindMobileDrawerSwipe(() => drawerSwipe.current?.getCollapsed() ?? null, open => drawerSwipe.current?.setOpen(open));
+    return bindMobileDrawerSwipe(() => drawerSwipe.current?.getCollapsed() ?? null, open => drawerSwipe.current?.setOpen(open), () => drawerSwipe.current?.fromRight() ?? false);
   }, []);
 
   return <AnswerPreferencesContext.Provider value={answerPreferences}><AnswerActionsContext.Provider value={setVoiceActions}>
@@ -581,13 +586,13 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
           </div>
         </aside>
 
-        {isMobile() && !sidebarCollapsed && <button type="button" className="mobile-drawer-backdrop" aria-label={currentAppLanguage() === "ms" ? "Tutup bar sisi" : "Close sidebar"} onClick={closeMobileDrawer} />}
+        {isMobile() && <button type="button" tabIndex={sidebarCollapsed ? -1 : 0} aria-hidden={sidebarCollapsed} className="mobile-drawer-backdrop" aria-label={currentAppLanguage() === "ms" ? "Tutup bar sisi" : "Close sidebar"} onClick={closeMobileDrawer} />}
         <div className="main-column">
-          <WindowChrome collapsed={sidebarCollapsed} onToggleSidebar={toggleSidebar} onClose={() => guardSchema(() => { const close = () => { void window.harness["window:close"](undefined); }; if (view === "practice" && practiceDeparture.current) practiceDeparture.current(close); else close(); })} />
+          {!mobilePaperToolbar && <WindowChrome collapsed={sidebarCollapsed} onToggleSidebar={toggleSidebar} onClose={() => guardSchema(() => { const close = () => { void window.harness["window:close"](undefined); }; if (view === "practice" && practiceDeparture.current) practiceDeparture.current(close); else close(); })} />}
           <main className="main-content">
             {view === "welcome" && <RecentSessions rows={sessions} subjects={subjects} selectedSubject={selectedSubject} query={query} onOpenSession={openSession} onBrowse={openSubjects} onSubjects={refresh} onOpenSubject={openSubject} />}
             {view === "practice" && <Practice subjects={subjects} openSource={openPracticeSource} departure={practiceDeparture} />}
-            {view === "explorer" && <ExplorerContent providers={providers} subjects={subjects} selectedSubject={selectedSubject} setSelectedSubject={id => { setSelectedSubject(id); setConfigurationSubject(null); }} configurationSubject={configurationSubject} setConfigurationSubject={setConfigurationSubject} selectedSession={selectedSession} setSelectedSession={setSelectedSession} onSubjects={refresh} onDeleteSubject={deleteSubjectSessions} onDeleteSession={deleteSessionCard} reportPdfError={reportPdfError} roleRouting={roleRouting} leaving={leaving} readerRevision={readerRevision} onOpenSession={openSession} onConfigureModel={() => openSettingsTab("models")} refreshStatus={refreshStatus} onClose={() => void leaveSession(() => setSelectedSession(null))} onDelete={() => void leaveSession(() => { setSelectedSession(null); void refresh(); }, true)} paperDeparture={paperDeparture} paperFlush={paperFlush} settingsOpen={settingsOpen} />}
+            {view === "explorer" && <ExplorerContent providers={providers} subjects={subjects} selectedSubject={selectedSubject} setSelectedSubject={id => { setSelectedSubject(id); setConfigurationSubject(null); }} configurationSubject={configurationSubject} setConfigurationSubject={setConfigurationSubject} selectedSession={selectedSession} setSelectedSession={setSelectedSession} onSubjects={refresh} onDeleteSubject={deleteSubjectSessions} onDeleteSession={deleteSessionCard} reportPdfError={reportPdfError} roleRouting={roleRouting} leaving={leaving} readerRevision={readerRevision} onOpenSession={openSession} onConfigureModel={() => openSettingsTab("models")} refreshStatus={refreshStatus} onClose={() => void leaveSession(() => setSelectedSession(null))} onDelete={() => void leaveSession(() => { setSelectedSession(null); void refresh(); }, true)} paperDeparture={paperDeparture} paperFlush={paperFlush} settingsOpen={settingsOpen} mobileSidebarToggle={mobilePaperToolbar ? <SidebarToggle collapsed={sidebarCollapsed} onToggle={toggleSidebar} /> : undefined} />}
 
           </main>
         </div>
@@ -773,7 +778,7 @@ export function RecentSessions({ rows, subjects, selectedSubject, query, onOpenS
 
 /* ------------------------------------------------------------------ explorer */
 
-function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubject, configurationSubject, setConfigurationSubject, selectedSession, setSelectedSession, onSubjects, onDeleteSubject, onDeleteSession, reportPdfError, roleRouting, leaving, readerRevision, refreshStatus, onOpenSession, onConfigureModel, onClose, onDelete, paperDeparture, paperFlush, settingsOpen }: {
+function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubject, configurationSubject, setConfigurationSubject, selectedSession, setSelectedSession, onSubjects, onDeleteSubject, onDeleteSession, reportPdfError, roleRouting, leaving, readerRevision, refreshStatus, onOpenSession, onConfigureModel, onClose, onDelete, paperDeparture, paperFlush, settingsOpen, mobileSidebarToggle }: {
   providers: readonly ProviderSummary[];
   subjects: readonly Subject[];
   selectedSubject: string | null;
@@ -797,6 +802,7 @@ function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubj
   paperDeparture: SchemaDeparture;
   paperFlush: PaperFlush;
   settingsOpen: boolean;
+  mobileSidebarToggle?: React.ReactNode;
 }) {
   const [sessions, setSessions] = useState<readonly SessionSummary[]>([]);
   const [showSubject, setShowSubject] = useState(false);
@@ -900,7 +906,7 @@ function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubj
   };
 
   if (selectedSession && subject && selectedSession.subjectId === subject.id) {
-    return <SessionScreen key={`${selectedSession.subjectId}/${selectedSession.id}/${readerRevision}`} session={selectedSession} subject={subject} providers={providers} roleRouting={roleRouting} leaving={leaving} onClose={onClose} onDelete={onDelete} onSessionChanged={refreshOpenSession} reportPdfError={reportPdfError} onConfigureModel={onConfigureModel} paperDeparture={paperDeparture} paperFlush={paperFlush} settingsOpen={settingsOpen} />;
+    return <SessionScreen key={`${selectedSession.subjectId}/${selectedSession.id}/${readerRevision}`} session={selectedSession} subject={subject} providers={providers} roleRouting={roleRouting} leaving={leaving} onClose={onClose} onDelete={onDelete} onSessionChanged={refreshOpenSession} reportPdfError={reportPdfError} onConfigureModel={onConfigureModel} paperDeparture={paperDeparture} paperFlush={paperFlush} settingsOpen={settingsOpen} mobileSidebarToggle={mobileSidebarToggle} />;
   }
 
   if (subjects.length === 0) {
@@ -949,9 +955,9 @@ function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubj
 
     <div className={`subject-layout${configurationOpen ? " configuration-open" : ""}`}>
     <section className="page-section">
-      <div className="section-head subject-sessions-head"><h2>Sessions</h2><button type="button" className="icon-button" ref={sessionAdd} aria-label="New session" title="New session" onClick={() => setShowSession(true)}>＋</button></div>
+      <div className="section-head subject-sessions-head"><h2>Sessions</h2>{!isMobile() && <button type="button" className="icon-button" ref={sessionAdd} aria-label="New session" title="New session" onClick={() => setShowSession(true)}>＋</button>}</div>
       {sessionDeleteError && !deletingSession && <div className="banner error" role="alert">{sessionDeleteError}</div>}
-      <SubjectSessionCards key={subject.id} sessions={subjectSessions} paused={leaving} onOpen={onOpenSession} onRename={setRenaming} onDelete={session => void requestSessionDelete(session)} />
+      <SubjectSessionCards key={subject.id} sessions={subjectSessions} addSession={isMobile() ? { ref: sessionAdd, onClick: () => setShowSession(true) } : undefined} paused={leaving} onOpen={onOpenSession} onRename={setRenaming} onDelete={session => void requestSessionDelete(session)} />
     </section>
     <div id="subject-configuration" hidden={!configurationOpen} inert={!configurationOpen}>
       <SubjectConfiguration key={subject.id} subject={subject} onSaved={onSubjects} />
@@ -1114,6 +1120,7 @@ function Settings({ closing, tab, setTab, schemaDeparture, theme, setTheme, view
   const closeRef = useRef<HTMLButtonElement>(null);
   const navRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  const pagerRef = useRef<HTMLDivElement>(null);
   const latestSettings = useRef({ tab, setTab, closing });
   useLayoutEffect(() => { latestSettings.current = { tab, setTab, closing }; });
   const [horizontalTabs, setHorizontalTabs] = useState(isMobileDrawer);
@@ -1135,28 +1142,74 @@ function Settings({ closing, tab, setTab, schemaDeparture, theme, setTheme, view
     if (contentRef.current) contentRef.current.scrollTop = 0;
   }, [horizontalTabs, tab]);
   useLayoutEffect(() => {
-    const content = contentRef.current;
-    if (!horizontalTabs || !content) return;
-    return bindMobileSettingsSwipe(content, () => isMobileDrawer() && isMobileAppActive() && !latestSettings.current.closing, direction => {
+    const pager = pagerRef.current;
+    if (!horizontalTabs || !pager || closing) return;
+    let originTab: SettingsTab | undefined;
+    let next: SettingsTab | undefined, direction: 1 | -1 = 1, width = 1;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let settling = false, initialScroll = 0, destinationScroll = 0;
+    const clear = () => {
+      clearTimeout(timer);
+      settling = false;
+      pager.removeAttribute("data-paging");
+      pager.style.removeProperty("--settings-offset");
+      navRef.current?.style.removeProperty("--settings-progress");
+      navRef.current?.querySelector("[data-swipe-destination]")?.removeAttribute("data-swipe-destination");
+      if (navRef.current) revealSettingsTab(navRef.current, true);
+    };
+    const render = (offset: number) => {
+      const advance = Math.max(0, offset * direction);
+      const limit = Math.min(64, width * .18);
+      const displacement = resistSwipe(advance, limit);
+      pager.style.setProperty("--settings-offset", `${displacement * direction}px`);
+      const progress = Math.min(1, advance / (width * .28));
+      const nav = navRef.current;
+      if (nav) {
+        nav.style.setProperty("--settings-progress", String(progress));
+        nav.scrollLeft = initialScroll + (destinationScroll - initialScroll) * progress;
+      }
+    };
+    const dispose = bindMobileSettingsSwipe(pager, () => isMobileDrawer() && isMobileAppActive() && !latestSettings.current.closing, d => {
       const { tab, setTab } = latestSettings.current;
-      const next = adjacentSettingsTab(tab, direction);
+      const next = adjacentSettingsTab(tab, d);
       if (next) setTab(next);
+    }, {
+      start: d => {
+        if (settling) return false;
+        direction = d;
+        originTab = latestSettings.current.tab;
+        next = adjacentSettingsTab(originTab, d < 0 ? 1 : -1);
+        if (!next) return false;
+        width = Math.max(1, pager.clientWidth);
+        const nav = navRef.current;
+        if (nav) {
+          initialScroll = nav.scrollLeft;
+          const button = nav.querySelector<HTMLElement>(`[data-settings-tab="${next}"]`);
+          destinationScroll = button ? Math.max(0, Math.min(nav.scrollWidth - nav.clientWidth, button.offsetLeft + button.offsetWidth / 2 - nav.offsetLeft - nav.clientWidth / 2)) : initialScroll;
+          button?.setAttribute("data-swipe-destination", "");
+        }
+        pager.setAttribute("data-paging", "drag");
+        render(0);
+        return true;
+      },
+      move: render,
+      end: result => {
+        const commit = !!next && !result.cancelled && result.offset * direction > 0 && shouldCommitSwipe(result.offset * direction, result.velocity * direction, width * .28);
+        if (commit && next && latestSettings.current.tab === originTab && !latestSettings.current.closing) {
+          const destination = next;
+          clear();
+          latestSettings.current.setTab(destination);
+          return;
+        }
+        settling = true;
+        pager.setAttribute("data-paging", "settle");
+        render(0);
+        timer = setTimeout(clear, window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 280);
+      },
     });
-  }, [horizontalTabs]);
-  return <div className="modal-backdrop settings-backdrop" data-closing={closing} onMouseDown={event => { if (!closing && event.target === event.currentTarget) onClose(); }}>
-    <section className="settings-window settings-page" inert={closing} role="dialog" aria-modal="true" aria-labelledby="settings-title" onKeyDown={event => {
-      if (event.key === "Escape" && !event.defaultPrevented && !(event.target as HTMLElement).closest(".schema-discard-dialog, .provider-modal, .modal-backdrop:not(.settings-backdrop)")) { event.stopPropagation(); onClose(); }
-    }}>
-    <header className="page-bar">
-      <div className="page-bar-heading"><h1 id="settings-title">Settings</h1></div>
-      <button ref={closeRef} type="button" className="secondary-button" onClick={onClose} title={isMobile() ? "Back from settings" : "Close settings"}>{isMobile() ? <><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M19 12H5m7-7-7 7 7 7" /></svg><span>Back</span></> : "✕ Close"}</button>
-    </header>
-    <div className="settings-layout">
-    <div ref={navRef} className="tabs settings-nav" role="tablist" aria-orientation={horizontalTabs ? "horizontal" : "vertical"} aria-label="Settings">
-      {SETTINGS_TABS.map((option) => <button type="button" role="tab" aria-selected={tab === option} key={option} className={tab === option ? "selected" : ""} onClick={() => setTab(option)}>{option === "debug" ? DEBUG_STRINGS[currentAppLanguage()].title : option[0]!.toUpperCase() + option.slice(1)}{option === "providers" ? <span className="tab-count">{providers.length}</span> : null}</button>)}
-    </div>
-
-    <div ref={contentRef} className="settings-content" role="tabpanel" aria-label={tab === "debug" ? DEBUG_STRINGS[currentAppLanguage()].title.toLowerCase() : tab}>
+    return () => { dispose(); clear(); };
+  }, [horizontalTabs, tab, closing]);
+  const renderPage = () => <>
     {tab === "general" && <GeneralSettings />}
     {tab === "debug" && <DebugSettings />}
     {tab === "appearance" && <section className="panel">
@@ -1174,21 +1227,69 @@ function Settings({ closing, tab, setTab, schemaDeparture, theme, setTheme, view
           <ColorControl label="Accent" value={theme.accent} onChange={(value) => update("accent", value)} />
         </div>
         <label className="field">Viewer margin
-          <div className="margin-row"><input type="range" min={0} max={300} value={viewerMargin} onChange={(event) => setViewerMargin(Number(event.target.value))} /><code>{viewerMargin}px</code></div>
+          {isMobile() ? <MobileViewerMargin value={viewerMargin} onCommit={setViewerMargin} /> : <div className="margin-row"><input type="range" min={0} max={300} value={viewerMargin} onChange={(event) => setViewerMargin(Number(event.target.value))} /><code>{viewerMargin}px</code></div>}
         </label>
         <OverlayAppearance preferences={overlayAppearance} />
         <PageMapColorSettings />
         <SessionHeatmapSettings />
-        <AnswerPreferenceControls />
-        <QuestionPreferenceControls />
       </div>
     </section>}
 
     {tab === "providers" && <Providers providers={providers} models={models} onModels={onModels} onSaved={onSaved} onDeleted={onDeleted} />}
     {tab === "models" && <ModelSelection subjects={subjects} providers={providers} roleRouting={roleRouting} onRoleRouting={onRoleRouting} onSubjects={onSubjects} onConfigureProviders={() => setTab("providers")} />}
     {(tab === "schemas" || tab === "agents") && <SchemaFiles key={tab} departure={schemaDeparture} agents={tab === "agents"} />}
+  </>;
+  return <div className="modal-backdrop settings-backdrop" data-closing={closing} onMouseDown={event => { if (!closing && event.target === event.currentTarget) onClose(); }}>
+    <section className="settings-window settings-page" inert={closing} role="dialog" aria-modal="true" aria-labelledby="settings-title" onKeyDown={event => {
+      if (event.key === "Escape" && !event.defaultPrevented && !(event.target as HTMLElement).closest(".schema-discard-dialog, .provider-modal, .modal-backdrop:not(.settings-backdrop)")) { event.stopPropagation(); onClose(); }
+    }}>
+    <header className="page-bar">
+      <div className="page-bar-heading"><h1 id="settings-title">Settings</h1></div>
+      <button ref={closeRef} type="button" className="secondary-button" onClick={onClose} title={isMobile() ? "Back from settings" : "Close settings"}>{isMobile() ? <><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M19 12H5m7-7-7 7 7 7" /></svg><span>Back</span></> : "✕ Close"}</button>
+    </header>
+    <div className="settings-layout">
+    <div ref={navRef} className="tabs settings-nav" role="tablist" aria-orientation={horizontalTabs ? "horizontal" : "vertical"} aria-label="Settings">
+      {SETTINGS_TABS.map((option) => <button type="button" role="tab" data-settings-tab={option} aria-selected={tab === option} key={option} className={tab === option ? "selected" : ""} onClick={() => setTab(option)}>{option === "debug" ? DEBUG_STRINGS[currentAppLanguage()].title : option[0]!.toUpperCase() + option.slice(1)}{option === "providers" ? <span className="tab-count">{providers.length}</span> : null}</button>)}
+    </div>
+
+    <div ref={pagerRef} className="settings-pager">
+    <div ref={contentRef} className="settings-content settings-current" role="tabpanel" aria-label={tab === "debug" ? DEBUG_STRINGS[currentAppLanguage()].title.toLowerCase() : tab}>
+      {renderPage()}
+    </div>
     </div></div></section>
   </div>;
+}
+
+// Native range movement updates the visual preference and readout without
+// rerendering the paper or rewriting storage on every pointer move.
+function MobileViewerMargin({ value, onCommit }: { value: number; onCommit: (value: number) => void }) {
+  const [draft, setDraft] = useState(value);
+  const latest = useRef(value);
+  const held = useRef(false);
+  const persisted = useRef(value);
+  persisted.current = value;
+  useLayoutEffect(() => () => {
+    if (held.current) {
+      held.current = false;
+      document.documentElement.style.setProperty("--viewer-margin", `${persisted.current}px`);
+    }
+  }, []);
+  useEffect(() => { if (!held.current) { latest.current = value; setDraft(value); } }, [value]);
+  const commit = () => {
+    if (!held.current) return;
+    held.current = false;
+    onCommit(latest.current);
+  };
+  return <div className="margin-row"><input type="range" min={0} max={300} value={draft}
+    onPointerDown={() => { held.current = true; }}
+    onPointerUp={commit} onPointerCancel={commit} onLostPointerCapture={commit} onBlur={commit}
+    onChange={event => {
+      const next = Number(event.target.value);
+      latest.current = next;
+      setDraft(next);
+      document.documentElement.style.setProperty("--viewer-margin", `${next}px`);
+      if (!held.current) onCommit(next);
+    }} /><code>{draft}px</code></div>;
 }
 
 function ColorControl({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
@@ -1324,19 +1425,9 @@ function SchemaFiles({ departure, agents = false }: { departure: SchemaDeparture
     });
   };
 
-  return <div className="panel schema-workspace">
-    <div className="panel-head">
-      <h2>{t.files}</h2>
-      {!agents && <button type="button" className="icon-button" disabled={busy} onClick={() => requestLeave(() => { setOpen(null); setDraft(""); setDisk(""); setEditing(false); setCreating({ id: "", text: `---\nlanguage: en\n---\n\n# Examination guide\n` }); setStatus(null); })} title={t.newFile} aria-label={t.newFile}>＋</button>}
-    </div>
-    <div className="panel-body tight">
-      <div className="schema-layout">
-        <nav className="schema-list" aria-label={t.files}>
-          {files.map(item => <button type="button" key={item.id} className={`schema-list-item ${open === item.id ? "selected" : ""}`} data-schema-id={agents ? undefined : item.id} data-agent-id={agents ? item.id : undefined} aria-pressed={open === item.id} disabled={busy} onClick={() => select(item.id)}>
-            <strong>{item.fileName}</strong>
-          </button>)}
-        </nav>
-        {file && (agents || parsed) && <section className="schema-detail" aria-label={file.fileName} aria-busy={busy}>
+  const inlineSchema = isMobile() && !agents;
+  const FileList = inlineSchema ? "div" : "nav";
+  const detail = file && (agents || parsed) && <section className="schema-detail" aria-label={file.fileName} aria-busy={busy}>
           <div className="schema-detail-title"><div><h2>{file.fileName}</h2></div>
             {agents && <span className="settings-help-label"><button type="button" className="link-button schema-source-toggle" disabled={busy || !!discard} onClick={() => { setRawMode(value => !value); setEditing(false); }}>{rawMode ? agentStrings.useSettings : agentStrings.editSource}</button>
               {agents && rawMode && <SettingsHelp label={agentStrings.editSource}>{agentStrings.sourceNote}</SettingsHelp>}</span>}
@@ -1363,7 +1454,21 @@ function SchemaFiles({ departure, agents = false }: { departure: SchemaDeparture
             {!agents && file.source === "user" && dirty && <span className="panel-note">{schemaStrings.deleteDirty}</span>}
             {status && <span className="schema-status" role="status">{status}</span>}
           </div>
-        </section>}
+        </section>;
+
+  return <div className="panel schema-workspace">
+    <div className="panel-head">
+      <h2>{t.files}</h2>
+      {!agents && <button type="button" className="icon-button" disabled={busy} onClick={() => requestLeave(() => { setOpen(null); setDraft(""); setDisk(""); setEditing(false); setCreating({ id: "", text: `---\nlanguage: en\n---\n\n# Examination guide\n` }); setStatus(null); })} title={t.newFile} aria-label={t.newFile}>＋</button>}
+    </div>
+    <div className="panel-body tight">
+      <div className="schema-layout" data-inline-schema={inlineSchema || undefined}>
+        <FileList className="schema-list" role={inlineSchema ? "group" : undefined} aria-label={t.files}>
+          {files.map(item => <Fragment key={item.id}><button type="button" className={`schema-list-item ${open === item.id ? "selected" : ""}`} data-schema-id={agents ? undefined : item.id} data-agent-id={agents ? item.id : undefined} aria-pressed={open === item.id} disabled={busy} onClick={() => select(item.id)}>
+            <strong>{item.fileName}</strong>
+          </button>{inlineSchema && file?.id === item.id && detail}</Fragment>)}
+        </FileList>
+        {!inlineSchema && detail}
         {!file && !creating && !files.length && <p className="panel-note">{t.empty}</p>}
       </div>
       {creating && <div className="schema-file creating">
@@ -1415,14 +1520,14 @@ function SchemaLanguageSetting({ value, onChange }: { value: string; onChange: (
   };
   return <div className="schema-settings"><div className="field">
     <SettingsHelpLabel label={t.answerLanguage} htmlFor="schema-answer-language-setting" help={t.languageNote} />
-    <select id="schema-answer-language-setting" data-testid="schema-answer-language" value={custom === null ? value : ""} onChange={event => {
+    <SettingsSelect label={t.answerLanguage} id="schema-answer-language-setting" data-testid="schema-answer-language" value={custom === null ? value : ""} onValueChange={nextValue => {
       setInvalid(false);
-      if (event.target.value === "") setCustom(value);
-      else { setCustom(null); onChange(event.target.value); }
+      if (nextValue === "") setCustom(value);
+      else { setCustom(null); onChange(nextValue); }
     }}>
       {tags.map(tag => <option key={tag} value={tag}>{languageLabel(tag)} ({tag})</option>)}
       <option value="">{t.customLanguage}</option>
-    </select>
+    </SettingsSelect>
     {custom !== null && <>
       <label className="field">{t.customLanguageTag}
         <input autoFocus value={custom} data-testid="schema-custom-language" spellCheck={false} autoCapitalize="none" aria-invalid={invalid}
@@ -1492,6 +1597,7 @@ export function ProviderForm({ provider, models, onModels, onSaved, onDeleted, o
   const [configs, setConfigs] = useState(provider?.modelConfigs ?? []);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
+  useProviderSheetGesture(dialog, () => !busy, onClose);
   const [found, setFound] = useState<readonly DiscoveredModel[]>(models);
   const [manualModelIds, setManualModelIds] = useState<readonly string[]>(provider?.manualModelIds ?? []);
   const [manualModelInput, setManualModelInput] = useState("");
@@ -1560,7 +1666,7 @@ function ModelThinkingRow({ model, value, onChange }: { model: DiscoveredModel; 
   ].filter(Boolean).join(" · ");
   return <details className="model-row">
     <summary><strong>{model.id}</strong><small>{meta}</small>
-      <select value={value.mode} onClick={(event) => event.stopPropagation()} onChange={(event) => onChange(event.target.value === "reported" ? { mode: "reported" } : { mode: "custom", levels: {} })}><option value="reported">Use reported</option><option value="custom">Custom</option></select>
+      <SettingsSelect label="Thinking policy" value={value.mode} onClick={event => { event.stopPropagation(); if (isMobile()) event.preventDefault(); }} onValueChange={nextValue => onChange(nextValue === "reported" ? { mode: "reported" } : { mode: "custom", levels: {} })}><option value="reported">Use reported</option><option value="custom">Custom</option></SettingsSelect>
     </summary>
     {custom && <div className="model-levels">{THINKING_LEVELS.map((level) => {
       const entry = value.levels[level] ?? { enabled: false, value: "" };
@@ -1747,7 +1853,7 @@ export function ModelSelection({ subjects, providers, roleRouting, onRoleRouting
               ...providerOptions.filter(option => roleAllowed(option.providerId, role) && (option.value !== current || isAvailable(option.providerId, option.modelId, role))).map(option => ({ key: `p:${option.value}`, value: option.value, label: optionLabel(option.label, role, option), disabled: !isAvailable(option.providerId, option.modelId, role) })),
               ...customOptions.filter(option => isAvailable(option.providerId, option.modelId, role)).map(option => ({ key: `c:${option.label}`, value: `${option.providerId}:${option.modelId}`, label: optionLabel(option.label, role, option), group: "Subject selections" })),
             ]} />
-            <select value={thinking} disabled={saving || !selected || !isAvailable(selected.providerId, selected.modelId, role)} onChange={(event) => void setRoleThinking(role, event.target.value as import("@shared/types.js").ThinkingLevel)}>{THINKING_LEVELS.map((level) => <option key={level} value={level} disabled={!supportedLevels.includes(level)}>{level}</option>)}</select>
+            <SettingsSelect label={`${role} thinking level`} value={thinking} disabled={saving || !selected || !isAvailable(selected.providerId, selected.modelId, role)} onValueChange={nextValue => void setRoleThinking(role, nextValue as import("@shared/types.js").ThinkingLevel)}>{THINKING_LEVELS.map((level) => <option key={level} value={level} disabled={!supportedLevels.includes(level)}>{level}</option>)}</SettingsSelect>
             {providerOptions.length > 0 && !hasRoleOptions && <p className="panel-note" style={{ gridColumn: "2 / -1", margin: 0 }}>No available models for this role. {onConfigureProviders && <button type="button" className="secondary-button" onClick={onConfigureProviders}>Configure providers</button>}</p>}
             {warning && <p className="panel-note" style={{ gridColumn: "2 / -1", margin: 0 }} role="status">{warning}</p>}
             {!supportedLevels.includes(thinking) && <p className="panel-note" style={{ gridColumn: "2 / -1", margin: 0 }} role="status">{PI_CATALOG_STRINGS[currentAppLanguage()].incompatible}</p>}
@@ -1768,7 +1874,7 @@ export function ModelSelection({ subjects, providers, roleRouting, onRoleRouting
             {(subject.settings.customModels ?? []).map((model, index) => <div className="line-row" key={`${model.providerId}:${model.modelId}:${index}`}><div><strong>{modelLabel(model)}</strong><small>{model.thinkingLevel}</small></div><button type="button" className="danger-link" onClick={() => void removeCustom(subject, index)}>Remove</button></div>)}
             {adding === subject.id && <div className="custom-form">
               <div className="field"><span>Model ID</span><ModelPicker label="Model ID" value={customModelValue} onChange={setCustomModelValue} options={[{ key: "empty", value: "", label: "Select model…" }, ...providerOptions.map(option => ({ key: option.value, value: option.value, label: option.label }))]} /></div>
-              <label><span>Thinking level</span><select value={customThinking} onChange={(event) => setCustomThinking(event.target.value as import("@shared/types.js").ThinkingLevel)}>{THINKING_LEVELS.map((level) => <option key={level} value={level} disabled={!allowedThinking(customModelValue.split(":")[0] ?? "", customModelValue.split(":").slice(1).join(":")).includes(level)}>{level}</option>)}</select></label>
+              <div className="field custom-thinking-field"><label htmlFor="custom-thinking-level">Thinking level</label><SettingsSelect id="custom-thinking-level" label="Thinking level" value={customThinking} onValueChange={nextValue => setCustomThinking(nextValue as import("@shared/types.js").ThinkingLevel)}>{THINKING_LEVELS.map((level) => <option key={level} value={level} disabled={!allowedThinking(customModelValue.split(":")[0] ?? "", customModelValue.split(":").slice(1).join(":")).includes(level)}>{level}</option>)}</SettingsSelect></div>
               {!customThinkingAllowed && <p role="status" className="panel-note">{PI_CATALOG_STRINGS[currentAppLanguage()].incompatible}</p>}
               <div className="inline-row end"><button type="button" className="secondary-button" onClick={() => setAdding(null)}>Cancel</button><button type="button" className="primary-button" disabled={!customModelValue || !customThinkingAllowed} onClick={() => void addCustom(subject)}>Add model</button></div>
             </div>}
@@ -1828,7 +1934,7 @@ function Toasts({ notifications, dismiss, actions, openSettings }: {
  * It holds no analysis state of its own, so there is exactly one place that can be wrong about
  * "which run is on screen".
  */
-function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouting: roleRoutingSnapshot, leaving, onClose, onDelete, onSessionChanged, reportPdfError, onConfigureModel, paperDeparture, paperFlush, settingsOpen }: {
+function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouting: roleRoutingSnapshot, leaving, onClose, onDelete, onSessionChanged, reportPdfError, onConfigureModel, paperDeparture, paperFlush, settingsOpen, mobileSidebarToggle }: {
   session: SessionSummary;
   subject: Subject;
   providers: readonly ProviderSummary[];
@@ -1841,6 +1947,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
   paperDeparture: SchemaDeparture;
   paperFlush: PaperFlush;
   settingsOpen: boolean;
+  mobileSidebarToggle?: React.ReactNode;
   reportPdfError: (kind: import("@shared/types.js").PdfViewerErrorKind, message: string, page?: number) => void;
 }) {
   const t = APP_STRINGS[currentAppLanguage()];
@@ -2153,7 +2260,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
     }).catch(() => {});
     return () => { current = false; };
   }, [settingsOpen, sessionVoice]);
-  const startOrb = async (admit: () => boolean): Promise<boolean> => {
+  const startOrb = async (admit: () => boolean, mode: "hold" | "toggle"): Promise<boolean> => {
     const current = () => {
       const context = voiceContext.current;
       const composer = document.querySelector(".pdf-composer-island");
@@ -2165,7 +2272,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
     const address = current();
     if (!sessionVoice || !address || !await drafts.load(address) || !await drafts.flush(address) ||
         current() !== address || !admit()) return false;
-    void sessionVoice.startStreaming(address, "hold", freshUnits.current.has(address.unitId));
+    void sessionVoice.startStreaming(address, mode, freshUnits.current.has(address.unitId));
     return sessionVoice.isStreaming;
   };
   useEffect(() => {
@@ -2290,6 +2397,11 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
     }
   };
   const [paperPanel, setPaperPanel] = useState<"controls" | "scheme" | "sheet" | null>("controls");
+  const wasAnalyzing = useRef(visionActive);
+  useLayoutEffect(() => {
+    if (isMobile() && wasAnalyzing.current && !visionActive && (status === "complete" || status === "complete_with_failures")) setPaperPanel(panel => panel === null ? "controls" : panel);
+    wasAnalyzing.current = visionActive;
+  }, [visionActive, status]);
   const [sessionMenuOpen, setSessionMenuOpen] = useState(false);
   const sessionMenu = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -2494,6 +2606,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
           session={session}
           activePanel={paperPanel === "sheet" ? "sheet" : schemeOpen ? "scheme" : sidePanelHidden ? null : "controls"}
           onPanelChange={setPaperPanel}
+          mobileSidebarToggle={mobileSidebarToggle}
           suspendedSlot={removingSlot}
           backgroundPaused={visionActive || grading.running || answerBusy || leaving || !!removingSlot}
           onError={reportPdfError}

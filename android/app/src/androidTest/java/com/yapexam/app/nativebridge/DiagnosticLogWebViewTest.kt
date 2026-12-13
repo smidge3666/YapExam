@@ -295,8 +295,9 @@ class DiagnosticLogWebViewTest {
             closeControls(opened)
             js(opened, "($question).click(); true")
             waitFor("Question composer did not hydrate") {
-                js(opened, "$selectedQuestion && Boolean($editor && !$editor.readOnly && !$editor.disabled && document.querySelector('.hold-to-talk')?.disabled===false)") == "true"
+                js(opened, "$selectedQuestion && Boolean($editor && !$editor.readOnly && !$editor.disabled)") == "true"
             }
+            assertEquals("true", js(opened, "!document.querySelector('.hold-to-talk')"))
             // Use Android key input into the actual editable WebView textarea.
             assertEquals("true", js(opened, """(() => { const textarea=$editor; textarea.focus();
                 return document.activeElement===textarea; })()"""))

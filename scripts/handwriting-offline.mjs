@@ -165,7 +165,7 @@ try {
       check("pressure setting persists when disabled", await evaluate('!document.querySelector(".drawing-pressure-setting input").checked'));
       await evaluate('document.querySelector(".drawing-pressure-setting input").click()');
       await poll('JSON.parse(localStorage.getItem("yapexam-pen-preferences")).pressure===true', "enable pressure setting");
-      check("smoothing defaults to 50%", await evaluate('document.querySelector(".drawing-smoothing-setting input").value==="50"'));
+      check("smoothing defaults to 5%", await evaluate('document.querySelector(".drawing-smoothing-setting input").value==="5"'));
       await evaluate(`(() => { const e=document.querySelector(".drawing-smoothing-setting input"); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(e,"75"); e.dispatchEvent(new Event("input",{bubbles:true})); e.dispatchEvent(new Event("change",{bubbles:true})); })()`);
       await poll('JSON.parse(localStorage.getItem("yapexam-pen-preferences")).smoothing===75', "smoothing stored");
       await closeSettings();

@@ -325,6 +325,19 @@ it("supports Alt alone or in a combo and ignores composition and AltGraph", () =
   expect(shortcutFromKey(key(" ", "Space", { getModifierState: name => name === "AltGraph" }))).toBe("unsupported");
 });
 
+it("does not activate default or custom hold-to-talk bindings on Android", () => {
+  const event = (key: string) => ({ key, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false,
+    getModifierState: () => false }) as unknown as KeyboardEvent;
+  const custom = { ...DEFAULT_HOLD_SHORTCUT, key: "F2" };
+  expect(matchesHoldShortcut(event(" "), DEFAULT_HOLD_SHORTCUT)).toBe(true);
+  expect(matchesHoldShortcut(event("F2"), custom)).toBe(true);
+  vi.stubGlobal("document", { documentElement: { dataset: { mobile: "true" } } });
+  try {
+    expect(matchesHoldShortcut(event(" "), DEFAULT_HOLD_SHORTCUT)).toBe(false);
+    expect(matchesHoldShortcut(event("F2"), custom)).toBe(false);
+  } finally { vi.unstubAllGlobals(); }
+});
+
 it("gives printable mic bindings precedence over activation controls, but not editable fields or selects", () => {
   class Target {
     constructor(readonly tag: string, readonly isContentEditable = false) {}

@@ -30,6 +30,14 @@ describe("subject session cards", () => {
     expect(html).toContain("No sessions yet");
     expect(html).not.toContain("<button");
   });
+  it("renders exactly one mobile plus card, including an empty subject", () => {
+    for (const sessions of [[], rows]) {
+      const html = renderToStaticMarkup(<SubjectSessionCards sessions={sessions} addSession={{ref: {current: null}, onClick: vi.fn()}} onOpen={vi.fn()} onRename={vi.fn()} onDelete={vi.fn()} />);
+      expect(html.match(/aria-label="New session"/g)).toHaveLength(1);
+      expect(html).toContain("subject-new-session-card home-new-session-box");
+      expect(html).not.toContain("empty-block");
+    }
+  });
   it("keeps the preview square, title on one line, and mobile actions touch sized", () => {
     const css = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
     const mobile = readFileSync(new URL("./mobile.css", import.meta.url), "utf8");

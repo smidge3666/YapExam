@@ -6,6 +6,7 @@ import type { GradableUnit } from "@shared/gradable-unit.js";
 import type { AnswerAddress, AnswerRun, DraftAddress, ReviewedAnswer, SendAnswer, VoicePipelineEvent } from "@shared/voice.js";
 import type { GradeRow, GradingState } from "@shared/analysis.js";
 import { currentAppLanguage, DRAFT_STRINGS, GRADING_STRINGS, HANDWRITING_STRINGS, VOICE_STRINGS, type AppLanguage } from "../i18n.js";
+import { isMobile } from "../mobile-lifecycle.js";
 import { sameAnswer, WAVEFORM_BARS } from "../voice/capture.js";
 import { labelHoldShortcut } from "../voice/shortcut.js";
 import type { SessionVoiceController } from "../voice/session-voice.js";
@@ -17,6 +18,12 @@ import type { AnswerDrafts } from "./answer-drafts.js";
 import type { OrbUndo } from "./FloatingAudioOrb.js";
 import { canResetOrb, resetOrbDraft } from "./orb-reset.js";
 import "./answer-composer.css";
+
+export function compactAnswerPlaceholder(unit: Pick<GradableUnit, "printedUnitId" | "marks" | "questionMarks">, fallback: string): string {
+  const id = (unit.printedUnitId ?? fallback).replace(/^(\d+)\s*\(([a-z])\)/i, "$1$2").toUpperCase();
+  const maximum = unit.marks ? (unit.marks.status === "resolved" ? unit.marks.maximum : null) : unit.questionMarks;
+  return maximum === null || maximum === undefined ? id : `${id} (${maximum}M)`;
+}
 
 export type PanelHandle = { requestDiscard(after: () => void): void; requestNavigate(after: () => void, options?: { drawSwitch?: boolean }): void; whenNavigationSettled(): Promise<boolean> | undefined; cancelReading(): void; savingInk(): boolean; draftWorkPending(): boolean; hasDraftText(): boolean; canStartOrb(): boolean; canResetOrb(): boolean; resetOrb(): Promise<OrbUndo | null> };
 type Action = "re-record" | "retry";
@@ -517,7 +524,10 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   }, [operation, inkPhase]);
   useLayoutEffect(() => { onSavedChange?.(address, saved); }, [address, saved, onSavedChange]);
   useLayoutEffect(() => () => onSavedChange?.(address, null), [address, onSavedChange]);
-  const revealMic = useCallback(() => { holdButton.current?.focus(); }, []);
+  const revealMic = useCallback(() => {
+    if (isMobile()) document.querySelector<HTMLButtonElement>(".audio-orb-button")?.focus({ preventScroll: true });
+    else holdButton.current?.focus();
+  }, []);
 
   useLayoutEffect(() => {
     if (lastPolicyKey.current === policyKey) return;
@@ -833,10 +843,10 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
       {gradeFault(reviewReason, GRADING_STRINGS[currentAppLanguage()])}
     </p>}
     {capture.phase !== "idle" && <div className="answer-live">
-      <div className="answer-waveform" aria-hidden="true" data-phase={capture.phase}>
+      {!isMobile() && <div className="answer-waveform" aria-hidden="true" data-phase={capture.phase}>
         {(capture.waveform ?? Array<number>(WAVEFORM_BARS).fill(0)).map((level, index) =>
           <span key={index} style={{ height: `${3 + level * 31}px` }} />)}
-      </div>
+      </div>}
       {!active?.fresh && appendBase && <span className="answer-append-label">{t.appending}</span>}
       <p className="answer-preview" aria-label={t.preview}>
         {!active?.fresh && appendBase && <>{appendBase} </>}
@@ -845,7 +855,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     </div>}
     <div className="answer-composer">
       <div className="composer-row">
-      <label className="answer-editor"><span className="composer-sr-only">{t.questionPlaceholder(unit.printedUnitId ?? address.unitId)}</span><textarea ref={editorRef} value={draft?.text ?? ""} placeholder={loaded && draftLoaded ? t.questionPlaceholder(unit.printedUnitId ?? address.unitId) : loadStatus} rows={1} readOnly={busy || !draftLoaded}
+      <label className="answer-editor"><span className="composer-sr-only">{t.questionPlaceholder(unit.printedUnitId ?? address.unitId)}</span><textarea ref={editorRef} value={draft?.text ?? ""} placeholder={loaded && draftLoaded ? (isMobile() ? compactAnswerPlaceholder(unit, address.unitId) : t.questionPlaceholder(unit.printedUnitId ?? address.unitId)) : loadStatus} rows={1} readOnly={busy || !draftLoaded}
         onChange={event => {
           const text = event.target.value;
           if (!draftLoaded || lock.current || pendingNavRef.current || capture.phase !== "idle") return;
@@ -868,7 +878,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
             onClick={() => void clearText()}>
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 6m-2-6V4m0 7h7"/></svg>
           </button>}
-          <button type="button" className="composer-icon hold-to-talk" ref={holdButton}
+          {!isMobile() && <button type="button" className="composer-icon hold-to-talk" ref={holdButton}
             data-warm={voice?.sessionState === "warm" ? "true" : undefined}
             title={voice?.sessionState === "warm" ? t.warmReady + " · " + t.holdTooltip(shortcutLabel) : t.holdTooltip(shortcutLabel)} aria-label={recording ? t.stopMicLabel(shortcutLabel) : t.holdLabel(shortcutLabel)}
             aria-pressed={recording} disabled={!sessionVoice || !loaded || !draftLoaded || operation !== null || discard !== null || inkPhase !== null || navigationPending}
@@ -878,7 +888,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
             }}>
             <svg aria-hidden="true" viewBox="0 0 24 24">{recording ? <rect x="7" y="7" width="10" height="10" rx="1"/> : <><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-3 0h6"/></>}</svg>
             <span className="composer-tool-label">{t.hold}</span><kbd className="composer-sr-only">{shortcutLabel}</kbd>
-          </button>
+          </button>}
           <button type="button" className="composer-icon answer-normalize" hidden={recording || !hasText} disabled={!loaded || !draftLoaded || busy || pipelineBusy || !hasText || !!normalizeReason}
             aria-label={t.normalize} title={normalizeReason ?? t.normalize} onClick={() => void run("normalize")}>
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m4 20 11-11 3 3L7 23zM15 3v4M13 5h4M21 8v4M19 10h4M5 6v4M3 8h4"/></svg>

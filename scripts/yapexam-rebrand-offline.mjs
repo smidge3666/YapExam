@@ -154,10 +154,11 @@ await withTestElectron("yapexam-rebrand-", async (overrideDir, launchOverride, s
   const independentState = run => run.page.evaluate(`${JSON.stringify(independentKeys)}.map(k=>localStorage.getItem(k))`);
   async function changeAppearance(run) {
     await appearance(run);
-    await changeValue(run, '[data-testid="overlay-full-border-hex"]', '#123456');
+    await changeValue(run, '[data-testid="overlay-full-border-picker"]', '#123456');
     await changeValue(run, '[data-testid="page-map-color-committed"]', '#654321');
     await changeValue(run, '.settings-content label.field > .margin-row input[type=range]', '73');
-    await run.page.evaluate("(() => {const b=[...document.querySelectorAll('.answer-preferences button')][0];b.focus();b.click();})()");
+    await tab(run, "General");
+    await run.page.evaluate("(() => {const b=[...document.querySelectorAll('.answer-preferences button')].find(b=>b.textContent==='Change shortcut');b.focus();b.click();})()");
     await run.page.send("Input.dispatchKeyEvent", { type: "keyDown", key: "F2", code: "F2", windowsVirtualKeyCode: 113 });
     await run.page.send("Input.dispatchKeyEvent", { type: "keyUp", key: "F2", code: "F2", windowsVirtualKeyCode: 113 });
     await run.poll("JSON.parse(localStorage.getItem('yapexam-overlay-palette'))?.full?.border==='#123456' && JSON.parse(localStorage.getItem('yapexam-page-map-palette'))?.overrides?.committed==='#654321' && localStorage.getItem('yapexam-viewer-margin')==='73' && JSON.parse(localStorage.getItem('yapexam-hold-shortcut'))?.key==='F2'", "nondefault appearance preferences saved");
@@ -223,12 +224,14 @@ await withTestElectron("yapexam-rebrand-", async (overrideDir, launchOverride, s
     check("fresh profile has all four Debug defaults", true);
     await setDebug(run, debugChanged);
     await changeAppearance(run);
-    await run.page.evaluate("document.querySelector('[data-testid=overlay-reset-all]').click();document.querySelector('[data-testid=page-map-settings] .section-head button').click();document.querySelectorAll('.answer-preferences button')[1].click()");
+    await run.page.evaluate("[...document.querySelectorAll('.answer-preferences button')].find(b=>b.textContent==='Reset to default').click()");
+    await appearance(run);
+    await run.page.evaluate("document.querySelector('[data-testid=overlay-reset-all]').click();document.querySelector('[data-testid=page-map-settings] .section-head button').click()");
     await run.poll("JSON.parse(localStorage.getItem('yapexam-overlay-palette'))?.full?.border!=='#123456' && Object.keys(JSON.parse(localStorage.getItem('yapexam-page-map-palette'))?.overrides??{}).length===0 && JSON.parse(localStorage.getItem('yapexam-hold-shortcut'))?.key===' '", "Appearance resets applied");
     await debug(run);
     assert.deepEqual(await debugUi(run), debugChanged);
     assert.deepEqual(await storedDebug(run), debugChanged.map(String));
-    check("Appearance overlay, page-map and shortcut resets preserve Debug settings", true);
+    check("Appearance overlay and page-map resets plus General shortcut reset preserve Debug settings", true);
     await changeAppearance(run);
     // No current shell control calls setAppLanguage; write the documented key,
     // then verify actual localized controls after restarting the real app.
@@ -255,6 +258,7 @@ await withTestElectron("yapexam-rebrand-", async (overrideDir, launchOverride, s
     check("appearance preference survives restart in UI", await run.page.evaluate(
       "document.querySelector('[data-testid=theme-preset-select]')?.value === 'Catppuccin Mocha' && getComputedStyle(document.documentElement).getPropertyValue('--app-bg').trim() === '#1e1e2e'"));
     check("custom theme preset survives restart", await run.page.evaluate("!!document.querySelector('[data-testid=theme-preset-select] option[value=\"My Mocha\"]')"));
+    await tab(run, "General");
     check("language preference survives restart in UI", await run.page.evaluate(
       "localStorage.getItem('yapexam-language') === 'ms' && document.querySelector('.answer-preferences')?.textContent.includes('Pintasan tahan untuk bercakap')"));
     await debug(run);

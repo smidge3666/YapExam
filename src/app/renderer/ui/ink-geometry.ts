@@ -1,5 +1,6 @@
 import type { InkStroke } from "./handwriting.js";
-import { DEFAULT_PEN_PREFERENCES } from "./pen-preferences.js";
+// Preserve the historical rendering of saved strokes that predate per-stroke smoothing.
+const LEGACY_STROKE_SMOOTHING = 50;
 
 export type Vec2 = { readonly x: number; readonly y: number };
 type PathSegment = (Vec2 & { readonly kind: "line" }) | (Vec2 & { readonly kind: "quad"; readonly cx: number; readonly cy: number });
@@ -39,7 +40,7 @@ function appendDistinct(points: Sample[], p: Sample): void {
 }
 export function stabilizeStroke(stroke: InkStroke): Sample[] {
   const { width, height } = stroke.fragment;
-  const s = clamp(stroke.smoothing ?? DEFAULT_PEN_PREFERENCES.smoothing, 0, 100) / 100;
+  const s = clamp(stroke.smoothing ?? LEGACY_STROKE_SMOOTHING, 0, 100) / 100;
   const raw = stroke.points.map(p => ({ x: p.x * width, y: p.y * height, pressure: p.pressure }));
   if (!raw.length) return [];
   const minDist = s ? Math.max(.35, (stroke.nib ?? .0035) * Math.max(width, height) * .12) : 0;
@@ -120,7 +121,7 @@ export function compileStroke(stroke: InkStroke): CompiledStroke {
   const nib = (stroke.nib ?? .0035) * Math.max(stroke.fragment.width, stroke.fragment.height);
   const radii = p.map(v => nib * pressureWidth(v.pressure) / 2);
   const maxRadius = radii.reduce((a, b) => Math.max(a, b), 0);
-  const smooth = (stroke.smoothing ?? DEFAULT_PEN_PREFERENCES.smoothing) > 0;
+  const smooth = (stroke.smoothing ?? LEGACY_STROKE_SMOOTHING) > 0;
   let compiled: CompiledStroke;
   if (p.length === 1) {
     compiled = { kind: "dot", x: first.x, y: first.y, radius: maxRadius, maxRadius };

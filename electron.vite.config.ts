@@ -62,7 +62,7 @@ export default defineConfig({
       name: "pdf-raster-scheduling",
       enforce: "pre",
       transform(code, id) {
-        if (id.endsWith("/pdfjs-dist/build/pdf.mjs")) return rasterScheduling(code);
+        if (/[/\\]pdfjs-dist[/\\]build[/\\]pdf\.mjs(?:\?|$)/.test(id)) return rasterScheduling(code);
       },
     }],
   },

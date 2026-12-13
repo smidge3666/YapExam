@@ -64,9 +64,10 @@ describe("floating audio orb", () => {
         clearEditor: () => {}, canUndo: () => true, save: fixture.save });
       expect(undo).not.toBeNull();
     }
-    const feedback = vi.fn(), show = vi.fn();
+    const feedback = vi.fn(), show = vi.fn(), track = vi.fn();
     let pending = Promise.resolve();
     const gesture = new OrbGesture({
+      track,
       start: async admit => {
         if (!admit()) return false;
         pending = controller.startStreaming(first, "hold");
@@ -108,6 +109,7 @@ describe("floating audio orb", () => {
       expect(api["voice:sessionOpen"]).toHaveBeenCalledTimes(1);
       expect(api["voice:sessionClose"]).not.toHaveBeenCalled();
       expect(mic).toHaveBeenCalledTimes(1);
+      expect(track.mock.calls).toEqual([[0, 47], [0, 48], [0, 0]]);
       expect(feedback.mock.calls).toEqual([["tick"], ["tick"]]);
     } finally { await controller.close(); controller.dispose(); }
   });
@@ -125,13 +127,19 @@ describe("floating audio orb", () => {
   it("rejects delayed admission after release or pause, but commits already-admitted holds immediately", async () => {
     let allow!: () => boolean;
     let finish!: (value: boolean) => void;
-    const release = vi.fn();
+    const release = vi.fn(), track = vi.fn(), navigate = vi.fn(() => null);
     const gesture = new OrbGesture({
+      track,
       start: admit => { allow = admit; return new Promise(resolve => { finish = resolve; }); },
-      navigate: () => null, release, canReset: () => true, reset: async () => null, feedback: vi.fn(), show: vi.fn(), offerUndo: vi.fn(),
+      navigate, release, canReset: () => true, reset: async () => null, feedback: vi.fn(), show: vi.fn(), offerUndo: vi.fn(),
     });
     gesture.down(1, 300, 200);
+    gesture.move(1, 290, 260);
+    expect(track).toHaveBeenCalledExactlyOnceWith(-10, 60);
+    expect(navigate).not.toHaveBeenCalled();
     gesture.end(1);
+    gesture.move(1, 260, 200);
+    expect(track).toHaveBeenCalledTimes(1);
     expect(allow()).toBe(false);
     finish(false);
     await Promise.resolve();
@@ -156,7 +164,7 @@ describe("floating audio orb", () => {
     const reset = vi.fn(async () => undo), feedback = vi.fn(), show = vi.fn(), offerUndo = vi.fn();
     const navigate = vi.fn(() => "2");
     let writable = true;
-    const gesture = new OrbGesture({ start: async admit => admit(), navigate, release,
+    const gesture = new OrbGesture({ track: vi.fn(), start: async admit => admit(), navigate, release,
       canReset: () => writable, reset, feedback, show, offerUndo });
     gesture.down(1, 300, 200);
     gesture.move(1, 205, 200);

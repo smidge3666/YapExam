@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   CompressedPageCache, baselineDimensions, bitmapKey, renderCachePage,
   selectResolution, sufficient, validPng, lookupBitmap, lookupVisibleBitmap, decodeBitmap,
-  encodeBitmap, clearPdfRenderCache, invalidatePdfRenderCache, pendingBitmap,
+  encodeBitmap, clearPdfRenderCache, invalidatePdfRenderCache, pendingBitmap, cacheHasBitmap,
 } from "./render-cache.js";
 
 const identity = { subjectId: "subject", sessionId: "session", slot: "question" as const, sha256: "a".repeat(64) };
@@ -109,21 +109,35 @@ describe("compressed display cache", () => {
     expect(closeB).toHaveBeenCalledTimes(1);
   });
 
-  it("never queues disk work after a visible page has bypassed an unfinished encode", async () => {
+  it("never looks up a populated cache after a visible page has bypassed an unfinished encode", async () => {
     vi.useFakeTimers();
     const lookup = vi.fn();
-    vi.stubGlobal("window", { harness: { "pdfCache:lookup": lookup } });
+    const write = vi.fn().mockResolvedValue(ok(true));
+    const get = vi.spyOn(CompressedPageCache.prototype, "get");
+    const entries = vi.spyOn(CompressedPageCache.prototype, "entries");
+    const k = key(100, 200);
+    vi.stubGlobal("window", { harness: { "pdfCache:lookup": lookup, "pdfCache:write": write } });
     let finish!: BlobCallback;
     const canvas = { toBlob: (callback: BlobCallback) => { finish = callback; } } as HTMLCanvasElement;
     try {
-      const encoding = encodeBitmap(key(100, 200), canvas, 1, () => true, vi.fn());
-      const visible = lookupVisibleBitmap(page, key(100, 200));
-      await vi.advanceTimersByTimeAsync(35);
+      const encoding = encodeBitmap(k, canvas, 1, () => true, vi.fn());
+      const visible = lookupVisibleBitmap(page, k);
+      await vi.advanceTimersByTimeAsync(32);
       expect(await visible).toEqual({ candidate: null, epoch: null });
-      finish(null);
-      await encoding;
+      get.mockClear();
+      entries.mockClear();
+      finish(new Blob([png(k)], { type: "image/png" }));
+      expect(await encoding).toBe(true);
+      expect(write).toHaveBeenCalledOnce();
+      expect(get).not.toHaveBeenCalled();
+      expect(entries).toHaveBeenCalledTimes(1); // insertion only, not lookupBitmap
       expect(lookup).not.toHaveBeenCalled();
-    } finally { vi.useRealTimers(); }
+      expect(cacheHasBitmap(k)).toBe(true);
+    } finally {
+      get.mockRestore();
+      entries.mockRestore();
+      vi.useRealTimers();
+    }
   });
 
   it("lets visible pages bypass slow disk metadata while clear still drains the lookup", async () => {

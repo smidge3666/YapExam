@@ -10,9 +10,34 @@ import { panelSnapAtHeight } from "./MobilePanelHandle.js";
 import { STORAGE_KEYS } from "../storage.js";
 import { HandwritingController } from "./handwriting.js";
 
-const mocked = vi.hoisted(() => ({ start: vi.fn(), viewer: vi.fn() }));
-vi.mock("./question-repair.js", () => ({ useQuestionRepair: () => ({ active: false, start: mocked.start, selection: undefined, cancel: vi.fn(), restore: vi.fn() }) }));
-vi.mock("./PdfViewer.js", () => ({ PdfViewer: (props: { overlay?: ViewerOverlayInput; actions?: ReactNode; centerActions?: ReactNode; endActions?: ReactNode }) => { mocked.viewer(props); return <>{props.actions}{props.centerActions}{props.endActions}</>; } }));
+type MenuTestState = { open: boolean; captureState: boolean; sessionId: string; deps?: readonly unknown[]; commit?: () => void };
+const mocked = vi.hoisted(() => ({ start: vi.fn(), viewer: vi.fn(), repairActive: false, menu: undefined as MenuTestState | undefined }));
+vi.mock("react", async importOriginal => {
+  const react = await importOriginal<typeof import("react")>();
+  return {
+    ...react,
+    useState: (initial: unknown) => {
+      const result = react.useState(initial);
+      const menu = mocked.menu;
+      if (!menu?.captureState) return result;
+      menu.captureState = false;
+      return [menu.open, (next: boolean | ((previous: boolean) => boolean)) => {
+        menu.open = typeof next === "function" ? next(menu.open) : next;
+      }];
+    },
+    useLayoutEffect: (effect: () => void, deps?: readonly unknown[]) => {
+      react.useLayoutEffect(effect, deps);
+      const menu = mocked.menu;
+      if (menu && deps?.length === 2 && typeof deps[0] === "boolean" && deps[1] === menu.sessionId &&
+          (!menu.deps || deps.some((dep, index) => dep !== menu.deps?.[index]))) {
+        menu.deps = deps;
+        menu.commit = effect;
+      }
+    },
+  };
+});
+vi.mock("./question-repair.js", () => ({ useQuestionRepair: () => ({ active: mocked.repairActive, start: mocked.start, selection: undefined, cancel: vi.fn(), restore: vi.fn() }) }));
+vi.mock("./PdfViewer.js", () => ({ PdfViewer: (props: { overlay?: ViewerOverlayInput; mobileStartActions?: ReactNode; actions?: ReactNode; centerActions?: ReactNode; endActions?: ReactNode }) => { mocked.viewer(props); return <>{props.mobileStartActions}{props.actions}{props.centerActions}{props.endActions}</>; } }));
 
 const session: SessionSummary = { id: "b".repeat(32), subjectId: "a".repeat(32), name: "Paper", createdAt: "", questionPdf: { fileName: "paper.pdf", bytes: 1000, sha256: "a".repeat(64) }, schemePdf: null, pairing: "unknown", pairingNote: null, pageRanges: { question: null, scheme: null } };
 const region: ReviewRegion = { fragmentId: "raw", slot: "question", pageKey: "q:01", box: [0, 0, 1, 1], reason: "unknown_capacity", candidateUnitIds: [] };
@@ -52,6 +77,17 @@ describe("question paper review activation", () => {
     expect(html).toContain('class="pdf-bottom-bar"');
     expect(html).toContain('class="pdf-bottom-left"><button type="button" class="secondary-button pdf-select-question">Select question</button>');
   });
+  it("moves mobile context jumps and question reselection off the toolbar", () => {
+    vi.stubGlobal("document", { documentElement: { dataset: { mobile: "true" } } });
+    try {
+      const unit = { ...emptyUnit("1a"), runId: "run", stimulusSources: [{ pageKey: "q:02", partIndex: 0 }] };
+      const { html, props } = render({ units: [unit], runId: "run", status: "complete", selectedUnitId: unit.unitId });
+      expect(html).toContain('class="mobile-pdf-menu-toggle"');
+      expect(html).not.toContain("pdf-select-question");
+      expect(html).not.toContain("Previous question");
+      expect(props.centerActions).toBeNull();
+    } finally { vi.unstubAllGlobals(); }
+  });
   it("still activates a genuine review region and passes ordinary selection through unchanged", () => {
     const onSelect = vi.fn();
     const unit = { ...emptyUnit("verified"), runId: "run" };
@@ -75,8 +111,11 @@ describe("question paper review activation", () => {
 });
 
 describe("paper controls overlay resize", () => {
-  it.each([false, true])("keeps scheme in the shared overlay with compact close controls (mobile=%s)", mobile => {
-    if (mobile) vi.stubGlobal("document", { documentElement: { dataset: { mobile: "true" } } });
+  it.each(["desktop", "narrow", "wide"])("keeps scheme in the shared overlay with compact close controls (%s)", layout => {
+    if (layout !== "desktop") {
+      vi.stubGlobal("document", { documentElement: { dataset: { mobile: "true" } } });
+      vi.stubGlobal("window", { matchMedia: () => ({ matches: layout === "narrow" }) });
+    }
     try {
       const withScheme = { ...session, schemePdf: { ...session.questionPdf!, fileName: "scheme.pdf" } };
       const onPanelChange = vi.fn();
@@ -86,16 +125,10 @@ describe("paper controls overlay resize", () => {
       expect(html).not.toContain("scheme-panel-navigation");
       expect(html.match(/aria-label="Close marking scheme"/g)).toHaveLength(1);
       const action = mocked.viewer.mock.lastCall?.[0].endActions;
-      if (mobile) {
-        expect(action).toBeUndefined();
-        expect(html).not.toContain("paper-scheme-close");
-        expect(html).toContain('class="mobile-panel-close secondary-button" aria-label="Close marking scheme">×</button>');
-      } else {
-        expect(html).toContain('aria-label="Close marking scheme" title="Close marking scheme">×</button>');
-        action.props.onClick();
-        expect(onPanelChange).toHaveBeenCalledExactlyOnceWith("controls");
-        expect(html).not.toContain("mobile-panel-close");
-      }
+      expect(html).toContain('aria-label="Close marking scheme" title="Close marking scheme">×</button>');
+      action.props.onClick();
+      expect(onPanelChange).toHaveBeenCalledExactlyOnceWith("controls");
+      expect(html.slice(html.indexOf('id="paper-scheme"'))).not.toContain("mobile-panel-close");
     } finally { vi.unstubAllGlobals(); }
   });
 
@@ -136,17 +169,88 @@ describe("paper controls overlay resize", () => {
   });
 });
 
+describe("mobile PDF overflow lifecycle", () => {
+  it("closes on session change, repair, practice selection, and loss of available actions", () => {
+    vi.stubGlobal("document", { documentElement: { dataset: { mobile: "true" } } });
+    const state: MenuTestState = { open: false, captureState: true, sessionId: session.id };
+    mocked.menu = state;
+    const unit = { ...emptyUnit("1a"), runId: "run", stimulusSources: [{ pageKey: "q:02", partIndex: 0 }] };
+    const overlay: ViewerOverlayInput = { units: [unit], runId: "run", status: "complete", selectedUnitId: unit.unitId };
+    const selection = { enabled: true, regions: [], onSelect: vi.fn(), onCancel: vi.fn() };
+    const renderMenu = (id = session.id, practice = false, available = true) => {
+      state.sessionId = id;
+      state.captureState = true;
+      const html = renderToStaticMarkup(<QuestionPaper subjectId={session.subjectId} session={{...session, id}} activePanel={null} onPanelChange={vi.fn()} controls={null} onError={vi.fn()} overlay={available ? overlay : undefined} onRepairChanged={vi.fn(async () => {})} practiceSelection={practice ? selection : undefined} />);
+      const commit = state.commit;
+      state.commit = undefined;
+      commit?.();
+      return html;
+    };
+    const open = () => {
+      const trigger = findElement(mocked.viewer.mock.lastCall?.[0].endActions, el => el.props.className === "mobile-pdf-menu-toggle");
+      expect(trigger).toBeDefined();
+      (trigger!.props.onClick as () => void)();
+      expect(state.open).toBe(true);
+      expect(renderMenu(state.sessionId)).toContain('class="mobile-pdf-menu"');
+    };
+    try {
+      renderMenu();
+      open();
+      const nextId = "c".repeat(32);
+      renderMenu(nextId);
+      expect(state.open).toBe(false);
+      expect(renderMenu(nextId)).toContain('aria-expanded="false"');
+      open();
+      mocked.repairActive = true;
+      expect(renderMenu(nextId)).not.toContain('class="mobile-pdf-menu"');
+      expect(state.open).toBe(false);
+      mocked.repairActive = false;
+      expect(renderMenu(nextId)).not.toContain('class="mobile-pdf-menu"');
+      open();
+      expect(renderMenu(nextId, true)).not.toContain('class="mobile-pdf-menu"');
+      expect(state.open).toBe(false);
+      expect(renderMenu(nextId)).not.toContain('class="mobile-pdf-menu"');
+      open();
+      expect(renderMenu(nextId, false, false)).not.toContain('class="mobile-pdf-menu"');
+      expect(state.open).toBe(false);
+      expect(renderMenu(nextId)).not.toContain('class="mobile-pdf-menu"');
+    } finally {
+      mocked.menu = undefined;
+      mocked.repairActive = false;
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 describe("mobile paper sheets", () => {
-  it("places the mobile pencil at the right end of the composer and keeps the orb in the question pane only", () => {
+  it("passes the existing sidebar toggle to the mobile PDF toolbar and retains it when the slot is empty", () => {
+    const props = { subjectId: session.subjectId, session, activePanel: null, onPanelChange: vi.fn(), controls: null, onError: vi.fn(), mobileSidebarToggle: <button aria-controls="app-sidebar">Sidebar fixture</button> };
+    expect(renderToStaticMarkup(<QuestionPaper {...props} />)).not.toContain("Sidebar fixture");
+    vi.stubGlobal("document", { documentElement: { dataset: { mobile: "true" } } });
+    vi.stubGlobal("window", { matchMedia: () => ({ matches: true }) });
+    try {
+      const loaded = renderToStaticMarkup(<QuestionPaper {...props} />);
+      expect(loaded.match(/Sidebar fixture/g)).toHaveLength(1);
+      const empty = renderToStaticMarkup(<QuestionPaper {...props} session={{ ...session, questionPdf: null }} />);
+      expect(empty).toContain('class="pdf-mobile-sidebar"><button aria-controls="app-sidebar">Sidebar fixture');
+      const withScheme = { ...session, schemePdf: { fileName: "scheme.pdf", bytes: 1000, sha256: "c".repeat(64) } };
+      const scheme = renderToStaticMarkup(<QuestionPaper {...props} session={withScheme} activePanel="scheme" />);
+      expect(scheme.match(/Sidebar fixture/g)).toHaveLength(1);
+      expect(scheme.indexOf("Sidebar fixture")).toBeGreaterThan(scheme.indexOf('id="paper-scheme"'));
+    } finally { vi.unstubAllGlobals(); }
+  });
+  it("keeps the mobile pencil in the bottom dock and keeps the orb in the question pane only", () => {
     const props = { subjectId: session.subjectId, session, activePanel: null, onPanelChange: vi.fn(), controls: null, onError: vi.fn(),
-      handwriting: new HandwritingController(), composer: <div>Answer composer</div>, audioOrb: () => <div className="floating-audio-orb">Orb fixture</div> };
+      handwriting: new HandwritingController(), composer: <div>Answer composer</div>, mobileSidebarToggle: <button>Sidebar fixture</button>, audioOrb: () => <div className="floating-audio-orb">Orb fixture</div> };
     const desktop = renderToStaticMarkup(<QuestionPaper {...props} />);
     expect(desktop.indexOf("pdf-draw-toggle")).toBeLessThan(desktop.indexOf("pdf-composer-island"));
     expect(desktop).not.toContain("Orb fixture");
     vi.stubGlobal("document", { documentElement: { dataset: { mobile: "true" } } });
+    vi.stubGlobal("window", { matchMedia: () => ({ matches: true }) });
     try {
       const mobile = renderToStaticMarkup(<QuestionPaper {...props} />);
       expect(mobile.indexOf("pdf-draw-toggle")).toBeGreaterThan(mobile.indexOf("pdf-composer-island"));
+      expect(mocked.viewer.mock.lastCall?.[0].mobileStartActions).toBeTruthy();
       expect(mobile.match(/class="write-mode pdf-draw-toggle"/g)).toHaveLength(1);
       expect(mobile).toMatch(/class="floating-audio-orb">Orb fixture<\/div><\/div><aside id="paper-controls"/);
     } finally { vi.unstubAllGlobals(); }
@@ -160,17 +264,30 @@ describe("mobile paper sheets", () => {
     expect(panelSnapAtHeight(552, 600)).toBe("full");
     expect(panelSnapAtHeight(1000, 1200)).toBe("full");
   });
-  it("adds the mobile handle and bottom control to the existing overlay only on mobile", () => {
+  it.each([true, false])("eagerly mounts the closed scheme wrapper only on narrow mobile (%s)", narrow => {
+    vi.stubGlobal("document", { documentElement: { dataset: { mobile: "true" } } });
+    vi.stubGlobal("window", { matchMedia: () => ({ matches: narrow }) });
+    try {
+      const props = { subjectId: session.subjectId, session: { ...session, schemePdf: { fileName: "scheme.pdf", bytes: 1000, sha256: "c".repeat(64) } }, onPanelChange: vi.fn(), controls: null, onError: vi.fn() };
+      const closed = renderToStaticMarkup(<QuestionPaper {...props} activePanel={null} />);
+      expect(closed.includes('id="paper-scheme"')).toBe(narrow);
+      const open = renderToStaticMarkup(<QuestionPaper {...props} activePanel="scheme" />);
+      expect(open).toContain('id="paper-scheme"');
+      expect(open.slice(open.indexOf('id="paper-scheme"'))).not.toContain("mobile-panel-handle");
+    } finally { vi.unstubAllGlobals(); }
+  });
+  it("adds the mobile handle without duplicating the header control", () => {
     const props = { subjectId: session.subjectId, session, activePanel: "controls" as const, onPanelChange: vi.fn(), controls: <div>Analysis</div>, onError: vi.fn() };
     const desktop = renderToStaticMarkup(<QuestionPaper {...props} />);
     expect(desktop).not.toContain("mobile-panel-handle");
     expect(desktop).not.toContain("mobile-paper-controls-toggle");
     vi.stubGlobal("document", { documentElement: { dataset: { mobile: "true" } } });
+    vi.stubGlobal("window", { matchMedia: () => ({ matches: true }) });
     try {
       const mobile = renderToStaticMarkup(<QuestionPaper {...props} />);
       expect(mobile).toContain('data-panel-snap="half"');
       expect(mobile).toContain('class="mobile-panel-handle"');
-      expect(mobile).toContain('class="secondary-button mobile-paper-controls-toggle"');
+      expect(mobile).not.toContain("mobile-paper-controls-toggle");
       expect(mobile.match(/id="paper-controls"/g)).toHaveLength(1);
     } finally { vi.unstubAllGlobals(); }
   });

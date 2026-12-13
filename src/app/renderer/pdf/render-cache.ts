@@ -191,12 +191,19 @@ export async function lookupVisibleBitmap(page: PdfRenderCachePage, target: Pixe
   const inFlight = pendingBitmap(key);
   // An encoder can publish to memory before the disk write settles. A late
   // completion must never launch another disk lookup after the deadline.
+  let timedOut = false;
   const lookup = inFlight && !cacheHasBitmap(key)
-    ? inFlight.then(() => cacheHasBitmap(key) ? lookupBitmap(page, target) : { candidate: null, epoch: null })
+    ? inFlight.then(() => {
+      if (timedOut) return { candidate: null, epoch: null };
+      return cacheHasBitmap(key) ? lookupBitmap(page, target) : { candidate: null, epoch: null };
+    })
     : lookupBitmap(page, target);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const fallback = new Promise<CacheLookup>(resolve => {
-    timer = setTimeout(() => resolve({ candidate: null, epoch: null }), 32);
+    timer = setTimeout(() => {
+      timedOut = true;
+      resolve({ candidate: null, epoch: null });
+    }, 32);
   });
   try { return await Promise.race([lookup, fallback]); }
   finally { clearTimeout(timer); }
