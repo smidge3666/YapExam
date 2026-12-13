@@ -448,3 +448,9 @@ With the fix, dismissing an unfinished attempt left no provider. Retrying and di
 - All seven scoped Android tests above passed on the offline API 37 emulator in 72.137 seconds. The local Chrome fixture verified callback validation, PKCE, model rendering, protected storage, rejected reconnect and WebView reload. It received exactly two synthetic exchanges across the successful login and rejected reconnect.
 
 This follow-up used disposable profiles and mocked providers only. No live authentication, model requests or paid calls were made.
+
+## Mobile paper microphone orb
+
+After the desktop build, run `YAPEXAM_TEST_HEADLESS=1 node scripts/mobile-orb-offline.mjs`. This uses the mobile layout in a disposable 360 × 800 Electron renderer with emulated touch input, a fake Chromium microphone and loopback speech. It leaves Formatter unconfigured so finalized transcripts remain available for draft checks. Run `YAPEXAM_TEST_HEADLESS=1 node scripts/speech-navigation-offline.mjs` for desktop speech and automatic formatting.
+
+Both checks passed. The mobile run measured the orb within one CSS pixel of the contact through transcript growth and question switches, verified distinct drafts on one microphone track and connection, and checked release, cancellation, reset, Undo, blur and reduced motion. The zoomed paper retained its scroll offsets during a drag below the navigation threshold and the drawer stayed closed. Android WebView gestures, native microphone permission, haptics and device pause during recording still need device verification.
