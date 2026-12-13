@@ -789,17 +789,17 @@
     box-sizing: border-box;
     background: var(--app-bg);
   }
+  :root[data-mobile="true"] .settings-pager > .settings-content[data-settings-page="adjacent"] {
+    transform: translate3d(calc(var(--settings-adjacent-start, 100%) + var(--settings-offset, 0px)), 0, 0);
+  }
   :root[data-mobile="true"] .settings-pager[data-paging] > .settings-content {
     will-change: transform;
   }
   :root[data-mobile="true"] .settings-pager[data-paging] > .settings-content[data-settings-page="current"] {
     transform: translate3d(var(--settings-offset, 0px), 0, 0);
   }
-  :root[data-mobile="true"] .settings-pager[data-paging] > .settings-content[data-settings-page="adjacent"] {
-    transform: translate3d(calc(var(--settings-adjacent-start, 100%) + var(--settings-offset, 0px)), 0, 0);
-  }
   :root[data-mobile="true"] .settings-pager[data-paging="settle"] > .settings-content {
-    transition: transform 270ms cubic-bezier(.22,.78,.22,1.04);
+    transition: transform 270ms cubic-bezier(.22, 1, .36, 1);
   }
   :root[data-mobile="true"] .settings-nav [data-swipe-destination] {
     background: color-mix(in srgb, var(--accent) calc(var(--settings-progress, 0) * 23%), transparent);
