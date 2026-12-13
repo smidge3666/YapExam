@@ -2,6 +2,8 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, u
 import { flushSync } from "react-dom";
 import { QuestionPaper } from "./QuestionPaper.js";
 import { SessionCoverPreview } from "./SessionCoverPreview.js";
+import { SubjectSessionCards } from "./SubjectSessionCards.js";
+import { SessionCardDeleteDialog } from "./SessionCardDeleteDialog.js";
 import { getCoverInkController, forgetCoverInk } from "./cover-ink.js";
 import { forgetCoverThumb } from "../pdf/cover-thumb-queue.js";
 import { useHandwriting } from "./handwriting.js";
@@ -189,7 +191,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
   useLayoutEffect(() => {
     if (!settingsClosing) return;
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
-    if (reduced.matches) { finishSettingsClose(); return; }
+    if (isMobileDrawer() || reduced.matches) { finishSettingsClose(); return; }
     // Keep the dialog mounted and the underlying shell inert through the exit.
     const timer = window.setTimeout(finishSettingsClose, animationDuration(280, animationSpeed));
     const onReduced = () => { if (reduced.matches) finishSettingsClose(); };
@@ -269,6 +271,18 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
     void window.harness["renderer:log"]({ documentKey: pdfDocumentKey, kind, message, ...(page ? { pageNumber: page } : {}) });
   }, [pdfDocumentKey]);
 
+  // Only call inside both reader barriers after main has acknowledged Harness closure.
+  const removeClosedSession = async (ids: IpcRequest<"session:delete">) => {
+    invalidatePdfRenderCache();
+    const result = await window.harness["session:delete"](ids);
+    if (result.ok) {
+      forgetAnalysis(ids.subjectId, ids.sessionId);
+      forgetCoverInk(ids.subjectId, ids.sessionId);
+      forgetCoverThumb(ids.subjectId, ids.sessionId);
+    }
+    return result;
+  };
+
   // Flush drafts before leaving. Deletion and mobile hardware Back can require
   // confirmation to stop active analysis; ordinary desktop navigation retains it.
   const leaveSession = (after: () => void, deleting = false, confirmStop = false) => guardSchema(() => {
@@ -321,21 +335,13 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
       if (!closed.value.closed) return;
       bridge.blockSession(previous.subjectId, previous.id);
       await bridge.drain();
-      await pdfSlotReaders.withClosed(`${prefix}/question`, () =>
-        pdfSlotReaders.withClosed(`${prefix}/scheme`, async () => {
-          restoreViewers = true;
-          if (deleting) {
-            invalidatePdfRenderCache();
-            if (!(await window.harness["session:delete"](ids)).ok) return;
-            forgetAnalysis(ids.subjectId, ids.sessionId);
-            forgetCoverInk(ids.subjectId, ids.sessionId);
-            forgetCoverThumb(ids.subjectId, ids.sessionId);
-          }
-          flushSync(() => { after(); refreshStatus(); });
-          departed = true;
-          restoreViewers = false;
-        }),
-      );
+      await pdfSlotReaders.withSessionClosed(ids.subjectId, ids.sessionId, async () => {
+        restoreViewers = true;
+        if (deleting && !(await removeClosedSession(ids)).ok) return;
+        flushSync(() => { after(); refreshStatus(); });
+        departed = true;
+        restoreViewers = false;
+      });
     } catch {
       reportPdfError("worker_failure", APP_STRINGS[currentAppLanguage()]["session.close.teardownError"]);
       restoreViewers = true; // The other slot may already have acknowledged release.
@@ -343,6 +349,44 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
       navigation.current = false;
       if (!departed) bridge.allowSession(previous.subjectId, previous.id);
       if (restoreViewers) setReaderRevision((value) => value + 1);
+      setLeaving(false);
+    }
+  };
+
+  // A card can refer to a detached session with a running Analysis or a thumbnail
+  // reader. Use the same departure barriers as deletion from the open paper.
+  const deleteSessionCard = async (session: SessionSummary, confirmed: boolean): Promise<{ deleted: true } | { deleted: false; active: boolean }> => {
+    const { subjectId, id: sessionId } = session;
+    if (navigation.current || checkingDeparture.current || subjectScreenId.current !== subjectId) throw new Error("Session is no longer available on this screen.");
+    navigation.current = true;
+    const ids = { subjectId, sessionId };
+    let blocked = false, deleted = false;
+    try {
+      if (!confirmed) {
+        setCheckingClose(true);
+        const status = await window.harness["analysis:closeHarness"]({ ...ids, checkOnly: true });
+        if (!status.ok) throw new Error(status.error.message);
+        return { deleted: false, active: status.value.analysisActive === true };
+      }
+      flushSync(() => setLeaving(true));
+      bridge.blockSession(subjectId, sessionId);
+      blocked = true;
+      const closed = await window.harness["analysis:closeHarness"](ids);
+      if (!closed.ok) throw new Error(closed.error.message);
+      if (!closed.value.closed) throw new Error(APP_STRINGS[currentAppLanguage()]["session.close.teardownError"]);
+      await bridge.drain();
+      await pdfSlotReaders.withSessionClosed(ids.subjectId, ids.sessionId, async () => {
+        const result = await removeClosedSession(ids);
+        if (!result.ok) throw new Error(result.error.message);
+        deleted = true;
+      });
+      await refresh();
+      return { deleted: true };
+    } finally {
+      if (blocked && !deleted) bridge.allowSession(subjectId, sessionId);
+      refreshStatus();
+      navigation.current = false;
+      setCheckingClose(false);
       setLeaving(false);
     }
   };
@@ -519,7 +563,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
             <label className="search-field"><span className="search-glyph" aria-hidden="true">⌕</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search sessions…" aria-label="Search sessions" /></label>
           </div>
 
-          <SessionList rows={sessions} subjects={subjects} query={query} selectedSubject={view === "explorer" ? selectedSubject : null} selectedSession={selectedSession} statusRevision={statusRevision} analysisRows={analysisRows} statusReadPaused={leaving} previewPaused={sidebarCollapsed} onSelectSession={openSession} onOpenSubject={openSubject} />
+          <SessionList rows={sessions} subjects={subjects} query={query} selectedSubject={view === "explorer" ? selectedSubject : null} selectedSession={selectedSession} statusRevision={statusRevision} analysisRows={analysisRows} statusReadPaused={leaving} previewPaused={sidebarCollapsed || leaving} onSelectSession={openSession} onOpenSubject={openSubject} />
 
           <div className="sidebar-footer">
             <button type="button" className={`nav-item ${settingsOpen ? "active" : ""}`} onClick={() => openSettingsTab(selectedSession ? "general" : "appearance")} title="Settings"><span className="nav-glyph" aria-hidden="true">⚙</span><span>SETTINGS</span></button>
@@ -531,9 +575,9 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
         <div className="main-column">
           <WindowChrome collapsed={sidebarCollapsed} onToggleSidebar={toggleSidebar} onClose={() => guardSchema(() => { const close = () => { void window.harness["window:close"](undefined); }; if (view === "practice" && practiceDeparture.current) practiceDeparture.current(close); else close(); })} />
           <main className="main-content">
-            {view === "welcome" && <RecentSessions rows={sessions} subjects={subjects} selectedSubject={selectedSubject} query={query} onOpenSession={openSession} onBrowse={openSubjects} onSubjects={refresh} />}
+            {view === "welcome" && <RecentSessions rows={sessions} subjects={subjects} selectedSubject={selectedSubject} query={query} onOpenSession={openSession} onBrowse={openSubjects} onSubjects={refresh} onOpenSubject={openSubject} />}
             {view === "practice" && <Practice subjects={subjects} openSource={openPracticeSource} departure={practiceDeparture} />}
-            {view === "explorer" && <ExplorerContent providers={providers} subjects={subjects} selectedSubject={selectedSubject} setSelectedSubject={id => { setSelectedSubject(id); setConfigurationSubject(null); }} configurationSubject={configurationSubject} setConfigurationSubject={setConfigurationSubject} selectedSession={selectedSession} setSelectedSession={setSelectedSession} onSubjects={refresh} onDeleteSubject={deleteSubjectSessions} reportPdfError={reportPdfError} roleRouting={roleRouting} leaving={leaving} readerRevision={readerRevision} onOpenSession={openSession} onConfigureModel={() => openSettingsTab("models")} refreshStatus={refreshStatus} onClose={() => void leaveSession(() => setSelectedSession(null))} onDelete={() => void leaveSession(() => { setSelectedSession(null); void refresh(); }, true)} paperDeparture={paperDeparture} paperFlush={paperFlush} settingsOpen={settingsOpen} />}
+            {view === "explorer" && <ExplorerContent providers={providers} subjects={subjects} selectedSubject={selectedSubject} setSelectedSubject={id => { setSelectedSubject(id); setConfigurationSubject(null); }} configurationSubject={configurationSubject} setConfigurationSubject={setConfigurationSubject} selectedSession={selectedSession} setSelectedSession={setSelectedSession} onSubjects={refresh} onDeleteSubject={deleteSubjectSessions} onDeleteSession={deleteSessionCard} reportPdfError={reportPdfError} roleRouting={roleRouting} leaving={leaving} readerRevision={readerRevision} onOpenSession={openSession} onConfigureModel={() => openSettingsTab("models")} refreshStatus={refreshStatus} onClose={() => void leaveSession(() => setSelectedSession(null))} onDelete={() => void leaveSession(() => { setSelectedSession(null); void refresh(); }, true)} paperDeparture={paperDeparture} paperFlush={paperFlush} settingsOpen={settingsOpen} />}
 
           </main>
         </div>
@@ -670,7 +714,7 @@ function ExplorerStatusAction({ session, revision, liveProgress, paused, onOpen 
 
 /* ------------------------------------------------------------------- welcome */
 
-export function RecentSessions({ rows, subjects, selectedSubject, query, onOpenSession, onBrowse, onSubjects }: { rows: readonly SessionRow[]; subjects: readonly Subject[]; selectedSubject: string | null; query: string; onOpenSession: (session: SessionSummary) => void; onBrowse: () => void; onSubjects: () => Promise<void> }) {
+export function RecentSessions({ rows, subjects, selectedSubject, query, onOpenSession, onBrowse, onSubjects, onOpenSubject }: { rows: readonly SessionRow[]; subjects: readonly Subject[]; selectedSubject: string | null; query: string; onOpenSession: (session: SessionSummary) => void; onBrowse: () => void; onSubjects: () => Promise<void>; onOpenSubject: (id: string) => void }) {
   const recent = rows.filter((row) => matchesQuery(row, query)).sort(newestFirst);
   const latest = recent[0] ?? null;
   const mobile = isMobile();
@@ -713,13 +757,13 @@ export function RecentSessions({ rows, subjects, selectedSubject, query, onOpenS
     <SessionHeatmap sessions={rows.map(row => row.session)} />
 
     {showSession && defaultSubjectId && <SessionDialog subjectId={defaultSubjectId} subjects={subjects} close={() => setShowSession(false)} onCreated={async () => { setShowSession(false); await onSubjects(); }} />}
-    {showSubject && <SubjectDialog close={() => setShowSubject(false)} onCreated={async () => { setShowSubject(false); await onSubjects(); }} />}
+    {showSubject && <SubjectDialog close={() => setShowSubject(false)} onCreated={async created => { setShowSubject(false); await onSubjects(); if (mobile) onOpenSubject(created.id); }} />}
   </div>;
 }
 
 /* ------------------------------------------------------------------ explorer */
 
-function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubject, configurationSubject, setConfigurationSubject, selectedSession, setSelectedSession, onSubjects, onDeleteSubject, reportPdfError, roleRouting, leaving, readerRevision, refreshStatus, onOpenSession, onConfigureModel, onClose, onDelete, paperDeparture, paperFlush, settingsOpen }: {
+function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubject, configurationSubject, setConfigurationSubject, selectedSession, setSelectedSession, onSubjects, onDeleteSubject, onDeleteSession, reportPdfError, roleRouting, leaving, readerRevision, refreshStatus, onOpenSession, onConfigureModel, onClose, onDelete, paperDeparture, paperFlush, settingsOpen }: {
   providers: readonly ProviderSummary[];
   subjects: readonly Subject[];
   selectedSubject: string | null;
@@ -729,6 +773,7 @@ function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubj
   selectedSession: SessionSummary | null;
   setSelectedSession: Dispatch<SetStateAction<SessionSummary | null>>;
   onSubjects: () => Promise<void>;
+  onDeleteSession: (session: SessionSummary, confirmed: boolean) => Promise<{ deleted: true } | { deleted: false; active: boolean }>;
   onDeleteSubject: (request: IpcRequest<"subject:delete">, confirmed: boolean) => Promise<{ deleted: true } | { deleted: false; active: boolean }>;
   reportPdfError: (kind: import("@shared/types.js").PdfViewerErrorKind, message: string, page?: number) => void;
   roleRouting: RoleRoutingTable;
@@ -747,6 +792,12 @@ function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubj
   const [showSubject, setShowSubject] = useState(false);
   const [showSession, setShowSession] = useState(false);
   const [renaming, setRenaming] = useState<SessionSummary | null>(null);
+  const [deletingSession, setDeletingSession] = useState<{ session: SessionSummary; active: boolean } | null>(null);
+  const [sessionDeleteBusy, setSessionDeleteBusy] = useState(false);
+  const [sessionDeleteError, setSessionDeleteError] = useState<string | null>(null);
+  const deleteFocusTarget = useRef<SessionSummary | null>(null);
+  const subjectPage = useRef<HTMLDivElement>(null);
+  const sessionAdd = useRef<HTMLButtonElement>(null);
   const [practiceDelete, setPracticeDelete] = useState<{ subjectId: string; count: number; active: boolean } | null>(null);
   const [subjectDeleteBusy, setSubjectDeleteBusy] = useState(false);
   const [subjectDeleteError, setSubjectDeleteError] = useState<string | null>(null);
@@ -758,6 +809,17 @@ function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubj
     if (selectedSubject) void window.harness["session:list"]({ subjectId: selectedSubject }).then((result) => { if (current && result.ok) setSessions(result.value); });
     return () => { current = false; };
   }, [selectedSubject, subjects]);
+
+  // Restore the invoking overflow control after Cancel, Escape, Back or a failed
+  // preflight. Successful deletion leaves no invoking card, so focus Add instead.
+  useLayoutEffect(() => {
+    const target = deleteFocusTarget.current;
+    if (!target || sessionDeleteBusy || deletingSession || leaving) return;
+    deleteFocusTarget.current = null;
+    if (target.subjectId !== subject?.id || selectedSession) return;
+    const trigger = subjectPage.current?.querySelector<HTMLButtonElement>(`[data-session-menu-id="${target.id}"]`);
+    (trigger ?? sessionAdd.current)?.focus({ preventScroll: true });
+  }, [sessionDeleteBusy, deletingSession, leaving, subject?.id, selectedSession]);
 
   /**
    * Re-read the open session's summary from main.
@@ -780,6 +842,30 @@ function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubj
     // A removed session leaves the screen rather than rendering a stale summary.
     setSelectedSession((current) => current?.id === selectedSession.id ? updated ?? null : current);
     refreshStatus();
+  };
+
+  const requestSessionDelete = async (session: SessionSummary) => {
+    if (sessionDeleteBusy) return;
+    deleteFocusTarget.current = session;
+    setSessionDeleteBusy(true); setSessionDeleteError(null);
+    try {
+      const result = await onDeleteSession(session, false);
+      if (!result.deleted) setDeletingSession({ session, active: result.active });
+    } catch (error) { setSessionDeleteError(error instanceof Error ? error.message : "Could not delete session."); }
+    finally { setSessionDeleteBusy(false); }
+  };
+  const confirmSessionDelete = async () => {
+    if (!deletingSession || sessionDeleteBusy || deletingSession.session.subjectId !== subject?.id) return;
+    const session = deletingSession.session;
+    setSessionDeleteBusy(true); setSessionDeleteError(null);
+    try {
+      const result = await onDeleteSession(session, true);
+      if (result.deleted) {
+        setSessions(previous => previous.filter(row => row.id !== session.id));
+        setDeletingSession(null);
+      }
+    } catch (error) { setSessionDeleteError(error instanceof Error ? error.message : "Could not delete session."); }
+    finally { setSessionDeleteBusy(false); }
   };
 
   // This action is only rendered on the subject screen, with no selected viewer.
@@ -811,7 +897,7 @@ function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubj
     return <div className="page">
       <header className="page-hero"><div className="section-label">SUBJECTS</div><h1>Nothing here yet</h1></header>
       <div className="empty-block"><strong>No subjects</strong><button type="button" className="primary-button" onClick={() => setShowSubject(true)}>Create subject</button></div>
-      {showSubject && <SubjectDialog close={() => setShowSubject(false)} onCreated={async () => { setShowSubject(false); await onSubjects(); }} />}
+      {showSubject && <SubjectDialog close={() => setShowSubject(false)} onCreated={async created => { setShowSubject(false); await onSubjects(); if (isMobile()) setSelectedSubject(created.id); }} />}
     </div>;
   }
 
@@ -819,13 +905,14 @@ function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubj
     return <div className="page">
       <header className="page-hero"><div className="section-label">SUBJECTS</div><h1>Subjects</h1><p>Pick a subject from the sidebar.</p></header>
       <div className="page-actions"><button type="button" className="primary-button" onClick={() => setShowSubject(true)}>New subject</button></div>
-      {showSubject && <SubjectDialog close={() => setShowSubject(false)} onCreated={async () => { setShowSubject(false); await onSubjects(); }} />}
+      {showSubject && <SubjectDialog close={() => setShowSubject(false)} onCreated={async created => { setShowSubject(false); await onSubjects(); if (isMobile()) setSelectedSubject(created.id); }} />}
       <div className="card-list">{subjects.map((value) => <button type="button" className="card" key={value.id} onClick={() => setSelectedSubject(value.id)}><span className="card-title">{value.name}</span><span className="card-sub">{value.sessionCount} session{value.sessionCount === 1 ? "" : "s"}</span></button>)}</div>
     </div>;
   }
 
   const configurationOpen = configurationSubject === subject.id;
-  return <div className="page">
+  const subjectSessions = sessions.filter(session => session.subjectId === subject.id);
+  return <div className="page" ref={subjectPage}>
     <header className="page-hero subject-hero">
       <div className="section-label">SUBJECT</div>
       <div className="subject-title-row"><h1>{subject.name}</h1>
@@ -833,12 +920,9 @@ function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubj
           <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M10 2h4l.6 3 2.1 1.2 2.9-1 2 3.5-2.3 2v2.5l2.3 2-2 3.5-2.9-1-2.1 1.2-.6 3h-4l-.6-3-2.1-1.2-2.9 1-2-3.5 2.3-2v-2.5l-2.3-2 2-3.5 2.9 1L9.4 5z"/><circle cx="12" cy="12" r="3"/></svg>
         </button>
       </div>
-      <p>{sessions.length} session{sessions.length === 1 ? "" : "s"}{subject.settings.schemaId ? ` · schema ${subject.settings.schemaId}` : " · no schema selected"}</p>
+      <p>{subjectSessions.length} session{subjectSessions.length === 1 ? "" : "s"}{subject.settings.schemaId ? ` · schema ${subject.settings.schemaId}` : " · no schema selected"}</p>
     </header>
 
-    <div className="page-actions">
-      <button type="button" className="primary-button" onClick={() => setShowSession(true)}>＋ New session</button>
-    </div>
     {subjectDeleteError && <div className="banner error" role="alert">{subjectDeleteError}</div>}
     {practiceDelete?.subjectId === subject.id && <div className="modal-backdrop"><div className="modal small-modal" role="alertdialog" aria-modal="true" aria-labelledby="practice-delete-subject-title" onKeyDown={event => { if (event.key === "Escape" && !subjectDeleteBusy) setPracticeDelete(null); }}>
       <div className="modal-header"><h2 id="practice-delete-subject-title">{PRACTICE_STRINGS[currentAppLanguage()].subjectDelete}</h2></div>
@@ -855,10 +939,9 @@ function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubj
 
     <div className={`subject-layout${configurationOpen ? " configuration-open" : ""}`}>
     <section className="page-section">
-      <div className="section-head"><h2>Sessions</h2></div>
-      {sessions.length === 0
-        ? <div className="empty-block"><strong>No sessions yet</strong><button type="button" className="secondary-button" onClick={() => setShowSession(true)}>Import PDFs</button></div>
-        : <div className="card-list">{sessions.map((session) => <div className="session-card-row" key={session.id}><button type="button" className="card" onClick={() => onOpenSession(session)}><span className="card-title">{session.name}</span><span className="card-sub">{formatDate(session.createdAt)} · {session.schemePdf ? "question + scheme ready" : "question paper only"}</span></button><button type="button" className="secondary-button" aria-label={`Rename ${session.name}`} onClick={() => setRenaming(session)}>Rename</button></div>)}</div>}
+      <div className="section-head subject-sessions-head"><h2>Sessions</h2><button type="button" className="icon-button" ref={sessionAdd} aria-label="New session" title="New session" onClick={() => setShowSession(true)}>＋</button></div>
+      {sessionDeleteError && !deletingSession && <div className="banner error" role="alert">{sessionDeleteError}</div>}
+      <SubjectSessionCards key={subject.id} sessions={subjectSessions} paused={leaving} onOpen={onOpenSession} onRename={setRenaming} onDelete={session => void requestSessionDelete(session)} />
     </section>
     <div id="subject-configuration" hidden={!configurationOpen} inert={!configurationOpen}>
       <SubjectConfiguration key={subject.id} subject={subject} onSaved={onSubjects} />
@@ -867,6 +950,8 @@ function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubj
     </div>
 
     {showSession && <SessionDialog subjectId={subject.id} close={() => setShowSession(false)} onCreated={async () => { setShowSession(false); await onSubjects(); }} />}
+    {deletingSession?.session.subjectId === subject.id && <SessionCardDeleteDialog session={deletingSession.session} active={deletingSession.active} busy={sessionDeleteBusy} error={sessionDeleteError}
+      onCancel={() => { setDeletingSession(null); setSessionDeleteError(null); }} onConfirm={() => void confirmSessionDelete()} />}
     {renaming?.subjectId === subject.id && <RenameSessionDialog session={renaming} close={() => setRenaming(null)} onSaved={async updated => { setSessions(previous => previous.map(row => row.id === updated.id ? updated : row)); setRenaming(null); await onSubjects(); }} />}
   </div>;
 }
@@ -923,7 +1008,7 @@ function SubjectConfiguration({ subject, onSaved }: { subject: Subject; onSaved:
 
 /* -------------------------------------------------------------------- modals */
 
-function SubjectDialog({ close, onCreated }: { close: () => void; onCreated: () => Promise<void> }) {
+function SubjectDialog({ close, onCreated }: { close: () => void; onCreated: (subject: Subject) => Promise<void> }) {
   const [name, setName] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -931,7 +1016,7 @@ function SubjectDialog({ close, onCreated }: { close: () => void; onCreated: () 
     setBusy(true);
     const result = await window.harness["subject:create"]({ name, settings: { schemaId: null, customModels: [], roleOverrides: {} } });
     setBusy(false);
-    if (result.ok) await onCreated();
+    if (result.ok) await onCreated(result.value);
     else setError(result.error.message);
   };
   return <div className="modal-backdrop" data-mobile-back-blocked={busy} onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
@@ -1054,7 +1139,7 @@ function Settings({ closing, tab, setTab, schemaDeparture, theme, setTheme, view
     }}>
     <header className="page-bar">
       <div className="page-bar-heading"><h1 id="settings-title">Settings</h1></div>
-      <button ref={closeRef} type="button" className="secondary-button" onClick={onClose} title={isMobile() ? "Back from settings" : "Close settings"}>{isMobile() ? "← Back" : "✕ Close"}</button>
+      <button ref={closeRef} type="button" className="secondary-button" onClick={onClose} title={isMobile() ? "Back from settings" : "Close settings"}>{isMobile() ? <><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M19 12H5m7-7-7 7 7 7" /></svg><span>Back</span></> : "✕ Close"}</button>
     </header>
     <div className="settings-layout">
     <div ref={navRef} className="tabs settings-nav" role="tablist" aria-orientation={horizontalTabs ? "horizontal" : "vertical"} aria-label="Settings">
@@ -1107,7 +1192,8 @@ function ColorControl({ label, value, onChange }: { label: string; value: string
 function SchemaFiles({ departure, agents = false }: { departure: SchemaDeparture; agents?: boolean }) {
   const language = currentAppLanguage();
   const schemaStrings = SCHEMA_EDITOR_STRINGS[language];
-  const t = agents ? { ...schemaStrings, ...AGENT_EDITOR_STRINGS[language] } : schemaStrings;
+  const agentStrings = AGENT_EDITOR_STRINGS[language];
+  const t = agents ? { ...schemaStrings, ...agentStrings } : schemaStrings;
   const [files, setFiles] = useState<readonly (SchemaRef | AgentPromptRef)[]>([]);
   const [open, setOpen] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
@@ -1118,7 +1204,7 @@ function SchemaFiles({ departure, agents = false }: { departure: SchemaDeparture
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
   const [creating, setCreating] = useState<{ id: string; text: string } | null>(null);
-  const [discard, setDiscard] = useState<{ after: () => void } | null>(null);
+  const [discard, setDiscard] = useState<{ after: () => void; deletion?: boolean } | null>(null);
   const file = files.find(f => f.id === open);
   const dirty = open !== null && draft !== disk;
   const parsed = useMemo(() => agents || open === null ? null : inspectSchemaDraft(draft), [agents, draft, open]);
@@ -1197,7 +1283,7 @@ function SchemaFiles({ departure, agents = false }: { departure: SchemaDeparture
   };
   const remove = () => {
     if (!open) return;
-    requestLeave(() => void run(async () => {
+    const action = () => void run(async () => {
       if (agents) {
         const result = await window.harness["agent:restore"]({ id: open });
         if (!result.ok) { setStatus(result.error.message); return; }
@@ -1212,7 +1298,9 @@ function SchemaFiles({ departure, agents = false }: { departure: SchemaDeparture
       await reload();
       window.dispatchEvent(new Event("yapexam:schema-change"));
       setStatus(t.deleted);
-    }));
+    });
+    if (agents) requestLeave(action);
+    else if (!dirty && !lock.current && !discard) setDiscard({ after: action, deletion: true });
   };
   const create = () => {
     if (!creating) return;
@@ -1240,27 +1328,29 @@ function SchemaFiles({ departure, agents = false }: { departure: SchemaDeparture
         </nav>
         {file && (agents || parsed) && <section className="schema-detail" aria-label={file.fileName} aria-busy={busy}>
           <div className="schema-detail-title"><div><h2>{file.fileName}</h2></div>
-            {(agents || parsed?.mode === "structured") && <span className="settings-help-label"><button type="button" className="link-button schema-source-toggle" disabled={busy || !!discard} onClick={() => { setRawMode(value => !value); setEditing(false); }}>{rawMode ? t.useSettings : t.editSource}</button>
-              {agents && rawMode && <SettingsHelp label={t.editSource}>{t.sourceNote}</SettingsHelp>}</span>}
+            {agents && <span className="settings-help-label"><button type="button" className="link-button schema-source-toggle" disabled={busy || !!discard} onClick={() => { setRawMode(value => !value); setEditing(false); }}>{rawMode ? agentStrings.useSettings : agentStrings.editSource}</button>
+              {agents && rawMode && <SettingsHelp label={agentStrings.editSource}>{agentStrings.sourceNote}</SettingsHelp>}</span>}
           </div>
           <fieldset className="schema-edit-fields" disabled={busy || !!discard}>
             {(agents || parsed?.mode === "structured") && !rawMode ? <>
               {!agents && parsed?.mode === "structured" && <>
-                <SchemaLanguageSetting value={parsed.language}
-                  onChange={value => { try { setDraft(editSchemaLanguage(draft, value)); setStatus(null); } catch { setRawMode(true); setEditing(false); setStatus(t.unsafeEdit); } }} />
-                <SchemaVisionGradingSetting value={parsed.visionGrading === true} onChange={value => { try { setDraft(editSchemaVisionGrading(draft, value)); setStatus(null); } catch { setRawMode(true); setEditing(false); setStatus(t.unsafeEdit); } }} />
+                <SchemaLanguageSetting key={file.id + ":" + parsed.language} value={parsed.language}
+                  onChange={value => { try { setDraft(editSchemaLanguage(draft, value)); setStatus(null); } catch { setStatus(t.unsafeEdit); } }} />
+                <SchemaVisionGradingSetting value={parsed.visionGrading === true} onChange={value => { try { setDraft(editSchemaVisionGrading(draft, value)); setStatus(null); } catch { setStatus(t.unsafeEdit); } }} />
               </>}
-              <div className="schema-notebook-head"><h3>{agents ? "" : t.instructions}</h3><button type="button" className="secondary-button schema-pencil" aria-label={t.edit} aria-pressed={editing} onClick={() => setEditing(value => !value)}><span aria-hidden="true">✎</span> {editing ? t.finishEdit : t.edit}</button></div>
+              <div className="schema-notebook-head"><h3>{agents ? "" : t.instructions}</h3><button type="button" className="secondary-button schema-pencil" aria-label={editing && !agents ? t.finishEdit : t.edit} aria-pressed={editing} onClick={() => setEditing(value => !value)}><span aria-hidden="true">✎</span> {editing ? t.finishEdit : t.edit}</button></div>
               <MarkdownNotebook key={file.id} value={agents ? draft : parsed!.body} onChange={value => setDraft(current => agents ? value : editSchemaBody(current, value))} disabled={!editing || busy || !!discard} />
             </> : <div className="schema-file-editor">
-              {parsed?.mode === "raw" && <p className="panel-note">{t.fallback}</p>}
-              <textarea value={draft} spellCheck={false} aria-label={`${file.fileName} contents`} onChange={event => setDraft(event.target.value)} />
+              {!agents && <><p className="panel-note">{t.fallback}</p><div className="schema-notebook-head"><button type="button" className="secondary-button schema-pencil" aria-pressed={editing} onClick={() => setEditing(value => !value)}>{editing ? t.finishEdit : t.edit}</button></div></>}
+              <textarea value={draft} readOnly={!agents && !editing} spellCheck={false} aria-label={`${file.fileName} contents`} onChange={event => setDraft(event.target.value)} />
             </div>}
           </fieldset>
           <div className="schema-actions">
-            <button type="button" className="primary-button" disabled={busy || !dirty} onClick={save}>{file.source === "bundled" ? t.saveCopy : t.save}</button>
-            <button type="button" className="secondary-button" disabled={busy || !dirty && !editing && !(rawMode && (agents || parsed?.mode === "structured"))} onClick={reset}>{t.cancel}</button>
-            {file.source === "user" && <button type="button" className="danger-link" disabled={busy} onClick={remove}>{t.delete}</button>}
+            <button type="button" className="primary-button" disabled={busy || !!discard || !dirty} onClick={save}>{file.source === "bundled" ? t.saveCopy : t.save}</button>
+            <button type="button" className="secondary-button" disabled={busy || !!discard || !dirty && !editing && !(rawMode && (agents || parsed?.mode === "structured"))} onClick={reset}>{t.cancel}</button>
+            {(file.source === "user" || !agents) && <button type="button" className="danger-link" disabled={busy || !!discard || (!agents && (dirty || file.source === "bundled"))} onClick={remove}>{t.delete}</button>}
+            {!agents && file.source === "bundled" && <span className="panel-note">{schemaStrings.protectedSchema}</span>}
+            {!agents && file.source === "user" && dirty && <span className="panel-note">{schemaStrings.deleteDirty}</span>}
             {status && <span className="schema-status" role="status">{status}</span>}
           </div>
         </section>}
@@ -1288,9 +1378,9 @@ function SchemaFiles({ departure, agents = false }: { departure: SchemaDeparture
       {status && !file && <p className="status-line" role="status">{status}</p>}
     </div>
     {discard && <div className="modal-backdrop"><div className="modal small-modal schema-discard-dialog" role="alertdialog" aria-modal="true" aria-labelledby="schema-discard-title">
-      <div className="modal-header"><h2 id="schema-discard-title">{t.discardTitle}</h2></div>
-      <p className="hint">{t.discardNote}</p>
-      <div className="modal-actions"><button type="button" className="secondary-button" data-mobile-back autoFocus onClick={() => setDiscard(null)}>{t.keepEditing}</button><button type="button" className="primary-button" onClick={() => { const after = discard.after; setDiscard(null); reset(); setCreating(null); after(); }}>{t.discard}</button></div>
+      <div className="modal-header"><h2 id="schema-discard-title">{discard.deletion ? schemaStrings.deleteTitle : t.discardTitle}</h2></div>
+      <p className="hint">{discard.deletion ? <><strong>{file?.fileName}</strong> — {schemaStrings.deleteNote}</> : t.discardNote}</p>
+      <div className="modal-actions"><button type="button" className="secondary-button" data-mobile-back autoFocus onClick={() => setDiscard(null)}>{discard.deletion ? t.cancel : t.keepEditing}</button><button type="button" className="primary-button" onClick={() => { const { after, deletion } = discard; setDiscard(null); if (!deletion) { reset(); setCreating(null); } after(); }}>{discard.deletion ? schemaStrings.delete : t.discard}</button></div>
     </div></div>}
   </div>;
 }
@@ -1303,11 +1393,39 @@ function SchemaVisionGradingSetting({value, onChange}: {value: boolean; onChange
 function SchemaLanguageSetting({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const t = SCHEMA_EDITOR_STRINGS[currentAppLanguage()];
   const tags = [...new Set(["en", "ms", "zh", "ta", "ar", "ja", "fr", "de", "es", "id", "hi", "ko", value])];
+  const [custom, setCustom] = useState<string | null>(null);
+  const [invalid, setInvalid] = useState(false);
+  const applyCustom = () => {
+    if (custom === null) return;
+    let canonical: string;
+    try { canonical = new Intl.Locale(custom).toString(); }
+    catch { setInvalid(true); return; }
+    onChange(canonical);
+    setCustom(null); setInvalid(false);
+  };
   return <div className="schema-settings"><div className="field">
     <SettingsHelpLabel label={t.answerLanguage} htmlFor="schema-answer-language-setting" help={t.languageNote} />
-    <select id="schema-answer-language-setting" data-testid="schema-answer-language" value={value} onChange={event => onChange(event.target.value)}>
+    <select id="schema-answer-language-setting" data-testid="schema-answer-language" value={custom === null ? value : ""} onChange={event => {
+      setInvalid(false);
+      if (event.target.value === "") setCustom(value);
+      else { setCustom(null); onChange(event.target.value); }
+    }}>
       {tags.map(tag => <option key={tag} value={tag}>{languageLabel(tag)} ({tag})</option>)}
-    </select></div>
+      <option value="">{t.customLanguage}</option>
+    </select>
+    {custom !== null && <>
+      <label className="field">{t.customLanguageTag}
+        <input autoFocus value={custom} data-testid="schema-custom-language" spellCheck={false} autoCapitalize="none" aria-invalid={invalid}
+          onChange={event => { setCustom(event.target.value); setInvalid(false); }}
+          onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); applyCustom(); } }} />
+      </label>
+      {invalid && <span className="field-note" role="alert">{t.invalidLanguageTag}</span>}
+      <div className="inline-row">
+        <button type="button" className="secondary-button" data-testid="schema-custom-language-apply" onClick={applyCustom}>{t.applyLanguageTag}</button>
+        <button type="button" className="secondary-button" data-testid="schema-custom-language-cancel" onClick={() => { setCustom(null); setInvalid(false); }}>{t.cancel}</button>
+      </div>
+    </>}
+    </div>
   </div>;
 }
 

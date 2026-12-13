@@ -25,6 +25,12 @@ export class SlotReaders {
     return close;
   }
 
+  /** Both slots must acknowledge release before a whole-session mutation. */
+  withSessionClosed<T>(subjectId: string, sessionId: string, mutate: () => Promise<T>): Promise<T> {
+    const prefix = `${subjectId}/${sessionId}`;
+    return this.withClosed(`${prefix}/question`, () => this.withClosed(`${prefix}/scheme`, mutate));
+  }
+
   async withClosed<T>(key: string, mutate: () => Promise<T>): Promise<T> {
     if (this.#blocked.has(key)) throw new Error("slot close already in progress");
     this.#blocked.add(key);

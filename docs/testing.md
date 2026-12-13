@@ -36,10 +36,12 @@ Use disposable profiles, mocked provider responses and an isolated loopback-only
 | --- | --- |
 | Viewer and raster recovery | pdf-viewer-offline.mjs, rasterizer-offline.mjs (confirmed deletion teardown; `--close-only` uses synthetic PDFs) |
 | UI and composer | ui-bugs-offline.mjs, smoke.mjs |
+| Schema and agent management | smoke.mjs --schema-editor, smoke.mjs --agents-editor; schema-service, schema-draft, app-router and mobile bootstrap/filesystem tests |
 | Analysis retry | retry-first-offline.mjs |
 | Background paper analysis | background-analysis-offline.mjs (synthetic loopback; concurrent grading, re-entry, sidebar settlement and subject deletion) |
 | Manual scheme repair | manual-scheme-repair.mjs (also --departure) |
 | Handwriting | handwriting-offline.mjs (including immediate cross-question strokes during an outgoing draft save and the virtual Answer sheet) |
+| Subject and session cards | subject-session-cards-offline.mjs (synthetic PDF pair import, responsive desktop/mobile card layout, rename and confirmed deletion) |
 | Cover drawings and sidebar previews | cover-preview-offline.mjs (generate fixtures with `npm run fixtures`; pre-analysis rendering, live vector overlay, autosave and clean source integrity) |
 | Draft autosave and native shutdown | draft-close-offline.mjs |
 | Question navigation and shortcuts | question-navigation-offline.mjs (W/S, toolbar controls, remapping/conflicts, arrow boundaries and side panes, composer and Write Mode reveal clearance, unsent drafts, delayed saves, latest target and failed-save retry, Space on a focused control during pending navigation); speech-navigation-offline.mjs (delayed loopback FIFO Finalize, continuous active navigation in both directions and via toolbar/remapped shortcuts, warm reuse and idle PCM gate, append and automatic submission, Escape/empty cuts, Formatter failure retaining raw speech evidence, durable reopen and no implicit grading); smoke.mjs voice settings (mic binding precedence, key release and focus behavior) |
@@ -50,6 +52,12 @@ Use disposable profiles, mocked provider responses and an isolated loopback-only
 | PDF regression | test-phase2.mjs |
 
 Historical script names are retained because they are executable entry points, not an active roadmap. See [scripts](../scripts). Focused Vitest suites live next to their source. Use src/app/main/test-support/temp-dirs.ts tracked helpers (trackTempDir, trackTempDirForSuite or trackTempDirSync) rather than bare mkdtemp for test fixtures; clean up disposable profiles after runs. The desktop harness is [test-electron.mjs](../scripts/test-electron.mjs).
+
+## Schema management (PR #70 review follow-up)
+
+Offline host verification: `npm test -- --maxWorkers=2` passed 1,676 tests with four skipped (145 test files passed, one skipped). Focused schema-service, schema-draft, app-router, mobile bootstrap and mobile filesystem tests passed 42/42. The new regressions simulate case-insensitive lookup of a user override under alternate casing (including bundled fallback), exercise genuinely separate case-sensitive entries and bundled-only assignments on Linux, and preserve the original stale-assignment and mutation-serialization checks. The existing canonical language policy accepts custom tags without changing unrelated header/body bytes and rejects invalid tags.
+
+Built headless Electron schema smoke passed 30/30, including structured custom-tag entry for existing and new schemas, invalid-tag rejection, cancellation, canonical save, reopening and subject language resolution after restart. The agent smoke passed 6/6, including its unchanged notebook/source toggle and restoring the bundled prompt; the old agent-count wait was corrected to match the three existing editable roles. Typecheck, desktop build, mobile build, mobile bundle purity (110 text assets, 543 literal imports, zero forbidden references), and diff check passed. Native Windows/macOS case-insensitive filesystem and Android UI behavior were not exercised; case-insensitive coverage is simulated. No live provider calls were made. The additional Practice smoke startup limitation reported on the original PR remains unverified by this follow-up.
 
 ## Mathematics answer-space feature verification
 
@@ -257,6 +265,61 @@ Offline validation on the feature branch: 1,671 tests passed, four skipped (145 
 
 A disposable offline Electron renderer with mobile CSS and the mobile flag applied rendered a real synthetic question-paper cover. At 320, 360, 393 and 430 CSS px, equal portrait previews sat side by side, the long title truncated, the subject overlay and plus-only action were visible, and all 90 calendar cells fit with grid/scroller widths matching their scroll widths. Appearance's two-column color controls measured 44 px high after transitions settled, with no horizontal overflow. Screenshots of desktop/mobile Home, mobile Appearance, General and open cache help were inspected. The cache help opened and dismissed before Settings closed; cache usage remained visible. Desktop Home retained its metadata and labels. The smoke profile made no external requests. These are host-renderer checks, not Android WebView or physical-device acceptance; native picker interaction, voice-orb thumb placement and gestures, short landscape/keyboard states, large fonts and native Back remain to be checked on-device. No live providers or real accounts were used.
 
+## Android rendering and interaction defect verification (2026-12-12)
+
+Based on `a813009`, this patch is restricted to existing mobile Settings rendering, provider menu/modal and paper session overflow controls; the desktop modal layout and motion, gesture navigation and session cards are unchanged.
+
+On the offline API 37 `emulator-5554`, with the isolated debug `.oauthfixture` app and no provider account, the prior APK's first Settings frame had backdrop and window opacity 0 and a translated/scaled window. At 411 CSS px viewport width the provider menu measured 44 CSS px wide, and its first option only 34.48 px wide and 128 px tall. The prior close control was hittable at this size in the geometry probe; the reported intermittent inability to dismiss it was not independently reproduced. The shared dropdown minimum-width reset also applied to the session menu; the attempted pre-fix session interaction was interrupted by a renderer/navigation change before the menu could be measured.
+
+The rebuilt APK was exercised with native `adb shell input tap` and Back events, WebView hit testing and first-frame computed-style sampling. At both 411 × 914 and 320 × 640 CSS px (emulator physical size temporarily reduced to 840 × 1680 and then restored), all sampled Settings entry frames were opaque with no window translation or scaling. Provider menu width was 224 px, its first option approximately 214 × 44 px, and native and custom provider Close controls were hittable (44 × 44 px). Both dialogs closed by touch; Android Back dismissed the native dialog without leaving Settings. The paper session dropdown measured 200 px with a 190 × 44 px deletion option; Android Back closed just the overflow, Cancel retained the same synthetic paper, and confirmed deletion at the smaller viewport returned to the session list. Tests used a disposable generated question PDF and subject/session only; no provider authentication, requests or real profiles were used. Physical hardware, OEM-specific keyboard behavior and other viewport configurations remain unverified.
+
+Host verification: `npm run fixtures`, full Vitest rerun (1,673 passed, four skipped; 145 files passed, one skipped), typecheck, desktop build, mobile build, bundle purity (110 text assets, 543 literal imports, zero forbidden references), Capacitor sync, and offline Gradle `-PoauthFixture :app:assembleDebug` passed. The initial full run exposed an outdated literal-text assertion for the Back button; it was updated for the centered SVG and label, and the full rerun passed. The existing mobile chunk-size warning remains.
+
+### PR #69 review follow-up — Settings keyboard avoidance
+
+Reproduced on the installed original PR build (`8672d0f`), offline API 37 WebView: at 411 × 914 CSS px with a simulated 260 px overlay inset, the Settings scroll area ended at 890.29 px and the last Appearance control ended at 853.67 px despite full scroll, beyond the visible boundary of 654 px. Removed only the overriding phone Settings `bottom: 0` declaration so the existing shared keyboard inset applies; opaque first-frame styling, desktop animation, navigation, provider and deletion logic are unchanged.
+
+The existing opt-in `MobileNavigationLifecycleTest` now samples the first six Settings frames, verifies the last control is fully visible and hit-testable at maximum scroll in both keyboard layouts, checks Back alignment and dismissal, and measures provider menu option and native dialog close-control reachability. Overlay is simulated by supplying a 260 px residual CSS inset without resizing the WebView; resize is simulated by reducing the native WebView's layout height by the corresponding physical pixels with zero residual inset. These are actual Android WebView layout checks, not physical IME/OEM keyboard acceptance. The existing lifecycle unit test also checks inset calculation and adjustResize deduplication. The extended `DiagnosticLogWebViewTest` checks the actual session deletion option's reachability, confirmation, and Android Back cancellation with the paper, selected question and exact draft preserved. These checks replace the PR-specific literal JSX and CSS layout assertions; unrelated host assertions are retained.
+
+| Viewport before keyboard (CSS px) | Mode | Visible bottom | Last control bottom | Scroll area bottom |
+| --- | --- | ---: | ---: | ---: |
+| 411 × 914 | Overlay | 654 | 593.48 | 630.29 |
+| 411 × 914 | Resize | 654 | 593.86 | 630.48 |
+| 360 × 800 | Overlay | 540 | 479.10 | 516.00 |
+| 360 × 800 | Resize | 540 | 479.48 | 516.19 |
+
+All four cases reached maximum scroll, with the last control hit-testable, Back arrow centered (0 px vertical offset) and Settings opacity 1. The combined offline Gradle run passed both device tests (2/2, zero failures/skips); the navigation test passed again at 360 × 800 (1/1) after temporarily changing emulator size to 945 × 2100 physical px at density 420 and restoring it afterward. No live providers, credentials or external recipients were used.
+
+Reproduction: after mobile build and Capacitor sync, run from `android/` with the isolated offline emulator:
+
+```sh
+./gradlew -PoauthFixture :app:assembleDebug :app:connectedDebugAndroidTest --offline --max-workers=2 \
+  -Pandroid.testInstrumentationRunnerArguments.class=com.yapexam.app.nativebridge.MobileNavigationLifecycleTest,com.yapexam.app.nativebridge.DiagnosticLogWebViewTest \
+  -Pandroid.testInstrumentationRunnerArguments.mobileNavigationFixture=true \
+  -Pandroid.testInstrumentationRunnerArguments.logShareWebViewFixture=true
+```
+
+Full offline Vitest: 1,671 passed, four skipped (145 files passed, one skipped; two CSS-only tests replaced by device assertions). Typecheck, desktop and mobile builds, mobile bundle purity (110 text assets, 543 literal imports, zero forbidden references), Capacitor sync, isolated Gradle assembly, and `git diff --check` passed. Existing mobile chunk-size warning and physical-device limitations remain.
+
+### PR #69 second review follow-up — nested Settings dialogs
+
+On the original reviewed APK (`dcccbfb`), the Android WebView geometry probe opened Settings → Schemas → New schema, focused the unsaved ID field, supplied a 260 CSS px residual inset and requested departure. At 360 × 800 the visible boundary was 540 px, but the nested backdrop and dialog ended at 800 px, with both confirmation buttons at y=721.24–765.24 px. Removing the nested mobile backdrop's obsolete `bottom: 0` override restores the shared residual-inset rule. The fixed backdrop is viewport-relative now that the phone Settings transform and backdrop filter are absent; no desktop CSS, navigation or provider behavior changed.
+
+The extended `MobileNavigationLifecycleTest` opens the real unsaved schema form, focuses its ID input (fixture-only inputmode disables the competing native IME), requests departure and verifies both Keep editing and Discard actions' bounds and center hit tests. It checks the backdrop and dialog bottom against the visible boundary within two CSS px, checks the residual inset (260 px overlay, zero on native WebView resize), exercises Keep editing followed by Discard, and verifies return to Appearance without creating a schema. It retains the existing first-frame, Settings scroll, Back and provider assertions.
+
+| Viewport before keyboard (CSS px) | Mode | Visible bottom | Dialog bottom | Both buttons' vertical bounds |
+| --- | --- | ---: | ---: | --- |
+| 360 × 800 | Overlay | 540 | 540.00 | 461.24–505.24 |
+| 360 × 800 | Resize | 540 | 540.19 | 461.43–505.43 |
+| 411 × 914 | Overlay | 654 | 654.29 | 575.52–619.52 |
+| 411 × 914 | Resize | 654 | 654.48 | 575.71–619.71 |
+
+All four fixed cases passed with both buttons hit-testable; the equivalent boundaries in both keyboard modes rule out double-counting the keyboard. The API 37 emulator was launched read-only, with airplane mode enabled and Wi-Fi/mobile data disabled, and only the isolated `.oauthfixture` app was installed. The initial baseline instrumentation attempt and first fixed combined run failed before the nested-dialog check at shell boot/focus, with a System UI ANR dialog observed; the initial fixed combined run also failed the diagnostic fixture's typed-draft assertion. The baseline reproduction above used the actual old APK through WebView inspection. After clearing the emulator interruption, direct instrumentation against the rebuilt APK passed navigation at 360 × 800 (1/1, 16.138 s) and navigation plus DiagnosticLogWebViewTest at 411 × 914 (2/2, 45.391 s). The latter covers the existing session-delete confirmation/cancellation and draft preservation. The emulator size was restored. These are real WebView layout and interaction tests with simulated keyboard geometry, not physical IME/OEM or hardware acceptance.
+
+Offline checks: fixtures, full Vitest (1,671 passed, four skipped; 145 files passed, one skipped), typecheck, desktop/mobile builds, bundle purity (110 text assets, 543 literal imports, zero forbidden references), Capacitor sync, offline debug and instrumentation APK assembly and diff checks passed. The existing mobile chunk-size warning remains.
+
+Integration with the still-open PR #72 at `78aa116`: aligned the existing `isMobile` import's location in PiNativeSettings.tsx with #72 and moved this PR's complete historical verification section next to the mobile UI evidence, leaving the other historical records unchanged. A disposable three-way merge had no conflicts, exactly one `isMobile` import, and all nonblank lines of both prior verification documents. Typecheck and five focused host suites passed (32/32: mobile lifecycle, Settings navigation/layout, Pi-native interaction and mocked mobile OpenAI OAuth). Neither PR was merged into the other; no real profiles, credentials or live provider requests were used in this follow-up.
+
 ## Android Phase Five A — diagnostic log sharing
 
 Baseline `a76836e` includes #59, #60, #62, #63 and #64. The old Android staging path under `userData/.exports` was rejected by the existing desktop export destination guard; a regression test preserves that guard. Offline host results: `npm run fixtures`, focused mobile/analysis/AgentLogPanel Vitest (825 passed, one skipped), `npm test -- --maxWorkers=2` (1,651 passed, four skipped; 143 files passed, one skipped), typecheck, desktop/mobile builds, mobile bundle purity (110 text assets, 543 literal imports, zero forbidden references), Capacitor sync and `git diff --check` passed. The mobile build retains its chunk-size warning. JDK 21 Gradle unit tests (six passed, five new) and debug APK assembly passed. The merged manifest retains one non-exported FileProvider at the existing authority with temporary URI grants and only the dedicated cache mapping.
@@ -328,6 +391,30 @@ cd android
 ```
 
 The integrated device evidence includes actual native Back for drawer/Settings and chooser return, exact draft retention/reopen, and native pause delivery; it does not establish every PR #68 layout/gesture case. Active native streaming microphone release remains unverified, and a draft pending at the exact instant of pause is not independently established. Physical-device and wall-clock retention limitations are unchanged. No live providers, real accounts or external recipients were used.
+
+## Subject and session presentation verification
+
+On the isolated subject-session-cards branch, the full Vitest suite passed (1,675 tests, four skipped; 146 files passed, one skipped). Typecheck, desktop build, mobile build and mobile bundle purity (110 text assets, 543 literal imports, zero forbidden references) passed. The mobile build retains its existing chunk-size warning.
+
+Run `YAPEXAM_TEST_HEADLESS=1 node scripts/subject-session-cards-offline.mjs` after the desktop build. The disposable Electron profile uses generated synthetic portrait and landscape PDFs and the real import/session router with a mocked OS picker. The smoke verified mobile subject creation, one Sessions add action, two imported covers, card geometry at 320/360/393/430 CSS px, unclipped original pages, title ellipsis, 44 px actions, stable thumbnail cache mtime across resizing, rename, PDF opening, desktop grid, cancellation and confirmed deletion, and unchanged original PDFs. The existing cover-preview smoke also passed, including live vector ink, autosave and unchanged source PDF/thumbnail. These are desktop and mobile-renderer layout checks, not native Android WebView or picker acceptance. No live providers or real profiles were used.
+
+### PR #71 review follow-up
+
+The full Vitest suite passed (1,677 tests, four skipped; 146 files passed, one skipped), along with typecheck, desktop and mobile builds, mobile bundle purity (110 text assets, 543 literal imports, zero forbidden references) and `git diff --check`. The existing mobile chunk-size warning remains.
+
+- `subject-session-cards-offline.mjs`: the actual built Electron confirmation keeps forward/reverse Tab and programmatic external focus inside its native modal; Escape, Cancel and actual backdrop clicks restore the invoking overflow button. Successful deletion focuses the Sessions add button. Import, rename, open, cover rendering, responsive layouts, navigation and cache reuse still pass.
+- `background-analysis-offline.mjs`: a held synthetic loopback run remains active after card cancellation. A gated synthetic Harness-close error at the IPC boundary verifies busy focus containment, disabled actions, ignored Escape/backdrop, preserved PDFs, no premature session deletion and recovery of the dialog and paper. A real confirmed retry cancels both outstanding target requests, deletes only that session and restores Add focus; the other paper's grade survives reopening. Existing multi-session background analysis and subject deletion checks pass.
+- Slot-reader tests verify both slots remain blocked throughout the mutation and failure of either slot refuses deletion, including retry. Mobile lifecycle tests verify a busy native confirmation consumes Back without dismissing the underlying overlay and a ready confirmation permits cancellation.
+- `rasterizer-offline.mjs --close-only`: all four open-paper deletion interruption cases (initial encoding, blank proof, fallback encoding and mixed renderer/provider work) and subsequent independent-session analysis passed. The fixture now opens the existing paper overflow menu and explicitly pins two Vision workers for its two-lane departure assertions; production defaults are unchanged. No unreleased descriptors, workers or canvases, late interrupted submissions, or departure failure notifications were observed.
+- `cover-preview-offline.mjs` and `ui-bugs-offline.mjs` passed.
+
+These checks used disposable offline profiles and synthetic data. Android Back was verified at the renderer lifecycle boundary, not on a native device; native WebView/picker acceptance remains unverified.
+
+### PR #71 final UX smoke follow-up
+
+Reproduced the navigation smoke failure on reviewed revision `5535bc7`: `YAPEXAM_TEST_HEADLESS=1 node scripts/smoke.mjs --ux-only` exited 1 at the removed subject-page `.page-actions` element (null `textContent`). The replacement assertion verifies exactly one enabled New session action in the Sessions heading, no redundant creation/import controls, and initially hidden/inert subject configuration. It also opens the existing paper-pair import dialog, checks both PDF selection actions and the disabled initial Create session action, then cancels back to the same subject. The smoke now uses the existing loopback-only main entry. Audited tracked scripts for the retired subject-page selectors and related session/navigation controls; remaining sidebar row selectors and open-paper overflow selectors are valid, and no other changes were needed.
+
+On the freshly rebuilt branch, all required checks passed: `npm run fixtures`, `npm test -- --maxWorkers=2` (1,677 passed, four skipped; 146 files passed, one skipped), typecheck, desktop/mobile builds, mobile bundle purity (110 text assets, 543 literal imports, zero forbidden references), and `git diff --check`. The mobile build retains its existing chunk-size warning. With `YAPEXAM_TEST_HEADLESS=1` and disposable profiles, `node scripts/smoke.mjs --ux-only` passed 14/14 checks (including the added import-workflow check), `node scripts/subject-session-cards-offline.mjs`, `node scripts/background-analysis-offline.mjs`, and `node scripts/ui-bugs-offline.mjs` all exited 0; the additional `node scripts/smoke.mjs core` passed 10/10 checks. No application code changed. The prior native Android acceptance limitations remain; no native device run or live provider request was made. Existing verification evidence is retained.
 
 ## Android OpenAI browser sign-in
 

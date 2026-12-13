@@ -93,6 +93,16 @@ describe("mobile lifecycle", () => {
     }
   });
 
+  it("dismisses an open subject session overflow before leaving the subject", () => {
+    const p = fakePlatform();
+    const selector = ".subject-session-menu-toggle[aria-expanded='true']";
+    const click = vi.fn(() => p.elements.delete(selector));
+    p.elements.set(selector, [{ closest: () => null, getClientRects: () => [1], click }]);
+    expect(dismissMobileDialog(p.doc as unknown as Document)).toBe(true);
+    expect(click).toHaveBeenCalledTimes(1);
+    expect(dismissMobileDialog(p.doc as unknown as Document)).toBe(false);
+  });
+
   it("returns from phone Practice detail through navigation, consuming Back until the draft save completes", () => {
     const p = fakePlatform();
     const goHome = vi.fn(() => true);
@@ -147,6 +157,24 @@ describe("mobile lifecycle", () => {
     expect(underneath.click).toHaveBeenCalledTimes(1);
     p.elements.clear();
     expect(dismissMobileDialog(doc)).toBe(false);
+  });
+
+  it("consumes Back on a busy native card dialog rather than its underlying closing overlay", () => {
+    const p = fakePlatform();
+    const cancel = vi.fn();
+    const dialog = fakeDialog(cancel, true, false, true);
+    const underlying = fakeDialog();
+    p.elements.set("dialog[open]", [dialog.element]);
+    p.elements.set(modalSelector, [underlying.element]);
+    const doc = p.doc as unknown as Document;
+    expect(dismissMobileDialog(doc)).toBe(true);
+    expect(cancel).not.toHaveBeenCalled();
+    expect(underlying.click).not.toHaveBeenCalled();
+    const ready = fakeDialog(cancel);
+    p.elements.set("dialog[open]", [ready.element]);
+    expect(dismissMobileDialog(doc)).toBe(true);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(underlying.click).not.toHaveBeenCalled();
   });
 
   it("dismisses Settings help before allowing Back to unwind Settings", () => {

@@ -8,6 +8,14 @@ describe("schema draft", () => {
     expect(edited).toBe(source.replace("en #", '"ms" #'));
     expect(inspectSchemaDraft(edited)).toEqual({ mode: "structured", language: "ms", body: "\r\n# Guide\r\n" });
   });
+  it("canonicalizes custom language tags using the existing policy without rewriting other bytes", () => {
+    const source = "---\r\nlanguage: en # target\r\nvisionGrading: true\r\n---\r\n# Guide\r\n";
+    const edited = editSchemaLanguage(source, "zh-hant-tw");
+    expect(edited).toBe(source.replace("en #", '"zh-Hant-TW" #'));
+    expect(inspectSchemaDraft(edited)).toMatchObject({mode: "structured", language: "zh-Hant-TW", visionGrading: true});
+    expect(editSchemaLanguage(edited, "ZH-hant-tw")).toBe(edited);
+    for (const invalid of ["", "en_US", " en", "zh-Hant-TW "]) expect(() => editSchemaLanguage(source, invalid)).toThrow();
+  });
   it("edits the visual checkbox without rewriting comments, prose or newline style", () => {
     const source = '---\r\nlanguage: en # note\r\n---\r\n# guide\r\n';
     const enabled = editSchemaVisionGrading(source,true);
