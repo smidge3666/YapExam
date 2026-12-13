@@ -141,15 +141,27 @@ await withTestElectron("yapexam-viewer-offline-", async (profile, launch) => {
     const s = await open(paperName + " scheme", ".scheme-pane", schemePages, () => evaluate("document.querySelector('.paper-scheme-toggle, .pdf-pane-actions button').click()"));
     if (!baseline) {
       assert.deepEqual(await questionGeometry(), beforeScheme, "overlay must not resize or reposition question paper");
-      assert.equal(await evaluate("getComputedStyle(document.querySelector('.scheme-pane')).position === 'absolute' && !!document.querySelector('.scheme-pane[data-open=true] .paper-scheme-close')"), true);
+      assert.equal(await evaluate("getComputedStyle(document.querySelector('.scheme-pane')).position === 'absolute' && !!document.querySelector('.scheme-pane[data-open=true] .pdf-toolbar .paper-scheme-close') && !document.querySelector('.scheme-panel-navigation')"), true);
     }
     const s2 = await visit(".scheme-pane", 2);
+    if (!baseline) {
+      // The synthetic scheme has tiny pages; the existing viewer defines the
+      // current page by the point one third down the scroll viewport.
+      await eventually(() => evaluate(`(() => {
+        const pane = document.querySelector('.scheme-pane'), scroll = pane.querySelector('.pdf-scroll');
+        const center = scroll.scrollTop + scroll.clientHeight / 3;
+        const current = [...scroll.querySelectorAll('.pdf-page')].filter(p => p.offsetTop <= center).at(-1)?.dataset.page ?? "1";
+        return Number(current) > 1 && pane.querySelector('.pdf-page-indicator')?.textContent === current + '/${schemePages}';
+      })()`), "compact scheme page indicator");
+      assert.equal(await evaluate("document.querySelector('.scheme-pane .paper-scheme-close').textContent"), "×");
+    }
     if (all) for (let n = 3; n < schemePages; n++) assert.ok((await visit(".scheme-pane", n)).ink > 10, "scheme page " + n + " rendered no source content");
     const s20 = await visit(".scheme-pane", schemePages);
     if (!baseline) {
       for (const [name, pixels] of Object.entries({q,q2,q28,s,s2,s20})) assert.ok(pixels.ink > 10, name + " rendered no source content");
       await waitMetrics(false, "default OFF");
       await evaluate(`(() => { const select = document.querySelector('.scheme-pane .pdf-toolbar select'); select.value = '2'; select.dispatchEvent(new Event('change', {bubbles:true})); })()`);
+      await visit(".scheme-pane", schemePages);
       await eventually(() => evaluate(`${canvas('.scheme-pane',schemePages)}?.width > ${s20.width} * 1.5`), "scheme 200% replacement bitmap", 30000);
       assert.ok((await sample(".scheme-pane",schemePages)).ink > 10, "zoomed scheme retains content");
       assert.equal(await evaluate("document.querySelectorAll('.pdf-loading-document').length"), 0, "loading status clears after open");
@@ -162,7 +174,7 @@ await withTestElectron("yapexam-viewer-offline-", async (profile, launch) => {
       // The inspector and scheme now share one overlay area. Configure the
       // filter with the inspector active, then reopen the scheme to verify it.
       await evaluate("document.querySelector('.paper-controls-toggle').click()");
-      await eventually(() => evaluate("!document.querySelector('.scheme-pane') && !document.querySelector('.session-side-panel').inert"), "return to paper controls");
+      await eventually(() => evaluate("!document.querySelector('.scheme-pane') && !document.querySelector('.controls-pane').inert"), "return to paper controls");
       await evaluate("document.querySelector('.pdf-filter-disclosure summary').click()");
       await evaluate("document.querySelector('.pdf-display-filter input[type=checkbox]').click()");
       await eventually(() => evaluate("Array.from(document.querySelectorAll('.question-pane canvas')).length > 0 && Array.from(document.querySelectorAll('.question-pane canvas')).every(c => getComputedStyle(c).filter.includes('invert(1)'))"), "question inversion");
@@ -177,13 +189,13 @@ await withTestElectron("yapexam-viewer-offline-", async (profile, launch) => {
       assert.deepEqual(await questionGeometry(), beforeScheme, "close scheme must leave question scroll and geometry unchanged");
       assert.equal(await evaluate("document.querySelector('.pdf-display-filter input[type=checkbox]').checked"), true, "filter survives overlay switching");
       await evaluate("document.querySelector('.paper-controls-toggle').click()");
-      await eventually(() => evaluate("document.querySelector('.session-side-panel').inert && getComputedStyle(document.querySelector('.session-side-panel')).visibility === 'hidden'"), "collapse paper controls");
+      await eventually(() => evaluate("document.querySelector('.controls-pane').inert && getComputedStyle(document.querySelector('.session-side-panel')).visibility === 'hidden'"), "collapse paper controls");
       assert.deepEqual(await questionGeometry(), beforeScheme, "controls collapse must leave question geometry unchanged");
       await evaluate("document.querySelector('.paper-controls-toggle').click()");
-      await eventually(() => evaluate("!document.querySelector('.session-side-panel').inert"), "restore paper controls");
+      await eventually(() => evaluate("!document.querySelector('.controls-pane').inert"), "restore paper controls");
       await evaluate("document.querySelector('.pdf-display-filter input[type=checkbox]').click()");
       await evaluate("document.querySelector('.page-map-slot .page-map-cell[data-page=\"2\"]')?.click()");
-      await eventually(() => evaluate("document.querySelector('.question-pane .pdf-page-indicator')?.textContent.includes('2')"), "page-map navigation");
+      await eventually(() => evaluate("document.querySelector('.question-pane .pdf-page-indicator')?.textContent === '2/' + document.querySelectorAll('.question-pane .pdf-page').length"), "page-map navigation");
       console.log("PASS page map, raw-pixel-safe inversion and right rail collapse");
       // With both viewers mounted, exercise the actual Debug checkbox. Scroll
       // to different pages in each state so each controller must emit new

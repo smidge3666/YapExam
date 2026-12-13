@@ -10,8 +10,8 @@ export function panelSnapAtHeight(height: number, availableHeight: number): Pane
 }
 
 /** A grab handle for the existing paper overlay; no second panel tree. */
-export function MobilePanelHandle({ open, snap, onSnap, onClose, ms }: {
-  open: boolean; snap: PanelSnap; onSnap: (snap: PanelSnap) => void; onClose: () => void; ms: boolean;
+export function MobilePanelHandle({ open, snap, onSnap, onClose, closeButton, ms }: {
+  open: boolean; snap: PanelSnap; onSnap: (snap: PanelSnap) => void; onClose: () => void; closeButton?: { label: string; onClick: () => void }; ms: boolean;
 }) {
   const drag = useRef<{ id: number; y: number; height: number; total: number; panel: HTMLElement; handle: HTMLButtonElement; moved: boolean } | null>(null);
   const suppressClick = useRef(false);
@@ -73,6 +73,6 @@ export function MobilePanelHandle({ open, snap, onSnap, onClose, ms }: {
       }}>
       <span aria-hidden="true" />
     </button>
-    <button type="button" className="mobile-panel-close secondary-button" aria-label={ms ? "Tutup panel" : "Close panel"} onClick={onClose}>×</button>
+    <button type="button" className="mobile-panel-close secondary-button" aria-label={closeButton?.label ?? (ms ? "Tutup panel" : "Close panel")} onClick={closeButton?.onClick ?? onClose}>×</button>
   </div>;
 }

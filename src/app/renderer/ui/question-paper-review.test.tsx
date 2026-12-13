@@ -12,7 +12,7 @@ import { HandwritingController } from "./handwriting.js";
 
 const mocked = vi.hoisted(() => ({ start: vi.fn(), viewer: vi.fn() }));
 vi.mock("./question-repair.js", () => ({ useQuestionRepair: () => ({ active: false, start: mocked.start, selection: undefined, cancel: vi.fn(), restore: vi.fn() }) }));
-vi.mock("./PdfViewer.js", () => ({ PdfViewer: (props: { overlay?: ViewerOverlayInput; actions?: ReactNode; centerActions?: ReactNode }) => { mocked.viewer(props); return <>{props.actions}{props.centerActions}</>; } }));
+vi.mock("./PdfViewer.js", () => ({ PdfViewer: (props: { overlay?: ViewerOverlayInput; actions?: ReactNode; centerActions?: ReactNode; endActions?: ReactNode }) => { mocked.viewer(props); return <>{props.actions}{props.centerActions}{props.endActions}</>; } }));
 
 const session: SessionSummary = { id: "b".repeat(32), subjectId: "a".repeat(32), name: "Paper", createdAt: "", questionPdf: { fileName: "paper.pdf", bytes: 1000, sha256: "a".repeat(64) }, schemePdf: null, pairing: "unknown", pairingNote: null, pageRanges: { question: null, scheme: null } };
 const region: ReviewRegion = { fragmentId: "raw", slot: "question", pageKey: "q:01", box: [0, 0, 1, 1], reason: "unknown_capacity", candidateUnitIds: [] };
@@ -75,6 +75,24 @@ describe("question paper review activation", () => {
 });
 
 describe("paper controls overlay resize", () => {
+  it.each([false, true])("keeps scheme in the shared overlay with compact close controls (mobile=%s)", mobile => {
+    if (mobile) vi.stubGlobal("document", { documentElement: { dataset: { mobile: "true" } } });
+    try {
+      const withScheme = { ...session, schemePdf: { ...session.questionPdf!, fileName: "scheme.pdf" } };
+      const onPanelChange = vi.fn();
+      const html = renderToStaticMarkup(<QuestionPaper subjectId={session.subjectId} session={withScheme} activePanel="scheme" onPanelChange={onPanelChange} controls={<div>Analysis</div>} onError={vi.fn()} />);
+      expect(html).toContain('class="pdf-pane scheme-pane paper-overlay" data-open="true"');
+      expect(html).toContain('class="paper-overlay controls-pane" data-open="false"');
+      expect(html).not.toContain("scheme-panel-navigation");
+      expect(html).toContain('aria-label="Close marking scheme" title="Close marking scheme">×</button>');
+      const action = mocked.viewer.mock.lastCall?.[0].endActions;
+      action.props.onClick();
+      expect(onPanelChange).toHaveBeenCalledExactlyOnceWith("controls");
+      if (mobile) expect(html).toContain('class="mobile-panel-close secondary-button" aria-label="Close marking scheme">×</button>');
+      else expect(html).not.toContain("mobile-panel-close");
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it.each(["Analysis", "Grading"])("renders a pinned separator outside the %s scroll container", tab => {
     const html = renderToStaticMarkup(<QuestionPaper subjectId={session.subjectId} session={session} activePanel="controls" onPanelChange={vi.fn()} controls={<div role="tabpanel">{tab}</div>} onError={vi.fn()} />);
     expect(html).toContain('class="paper-overlay controls-pane" data-open="true"');

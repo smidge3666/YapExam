@@ -72,7 +72,7 @@
 }
 .question-pane .pdf-toolbar > *{flex-shrink:0}
 .pdf-toolbar-start > *,.pdf-toolbar-center > *,.pdf-toolbar-end > *{flex-shrink:0}
-.pdf-page-indicator{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--themed-text,#b5b5b5)}
+.pdf-page-indicator{font:10px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--muted);font-variant-numeric:tabular-nums}
 .pdf-toolbar select{background:var(--themed-panel,#222222);color:var(--text);border:1px solid var(--themed-line,#3a3a3a);border-radius:6px;padding:4px 6px;font-size:11px}
 .pdf-debug-metrics{color:var(--themed-muted,#6f6f6f);font:10px ui-monospace,SFMono-Regular,Menlo,monospace}
 
@@ -108,7 +108,7 @@ html[data-mobile="true"] .pdf-viewer[data-finger-draw="true"] .pdf-overlay-box:i
 .pdf-draw-toggle[aria-pressed="true"]{box-shadow:0 0 0 2px var(--app-bg),0 0 0 4px var(--accent),0 10px 28px #0005}
 .pdf-draw-toggle:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 @media(prefers-reduced-motion:reduce){.pdf-draw-toggle,.pdf-bottom-bar,.question-pane > .pdf-viewer > .pdf-toolbar,.question-pane > .pdf-toolbar{transition:none}}
-.scheme-panel-navigation{display:flex;justify-content:flex-end;padding:6px 10px;border-bottom:1px solid var(--line);background:var(--panel);flex:none}
+.pdf-toolbar .paper-scheme-close{display:inline-grid;place-items:center;width:28px;height:28px;padding:0;font-size:18px;line-height:1}
 .pdf-writing-toolbar{position:absolute;z-index:12;top:46px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:5px;max-width:calc(100% - 24px);padding:6px;border:1px solid var(--line);background:var(--panel);border-radius:8px;box-shadow:0 4px 14px #0004;font-size:11px;white-space:nowrap}
 .pdf-writing-toolbar{flex-wrap:wrap;justify-content:center}
 .pdf-writing-toolbar .pdf-pen-size{display:flex;align-items:center;gap:3px}

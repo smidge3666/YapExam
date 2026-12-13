@@ -385,7 +385,7 @@
   :root[data-mobile="true"] .mobile-panel-handle span { width: 36px; height: 5px; border-radius: 4px; background: var(--muted); }
   :root[data-mobile="true"] .mobile-panel-close { min-width: 44px; margin-inline-end: 4px; }
   :root[data-mobile="true"] .paper-overlay .controls-scroll { overscroll-behavior: contain; }
-  :root[data-mobile="true"] .scheme-panel-navigation { padding: 2px 8px; }
+  :root[data-mobile="true"] .pdf-toolbar .paper-scheme-close { display: none; }
   :root[data-mobile="true"] .pdf-toolbar,
   :root[data-mobile="true"] .question-paper:is([data-active-panel="controls"],[data-active-panel="scheme"]) .question-pane > .pdf-viewer > .pdf-toolbar,
   :root[data-mobile="true"] .question-paper:is([data-active-panel="controls"],[data-active-panel="scheme"]) .question-pane > .pdf-toolbar {
