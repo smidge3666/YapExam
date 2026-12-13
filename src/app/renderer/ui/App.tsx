@@ -12,7 +12,7 @@ import { AnswerDrafts } from "./answer-drafts.js";
 import { PdfDisplayFilter } from "./PdfDisplayFilter.js";
 import { AnalysisPageMap, PageMapColorSettings } from "./AnalysisPageMap.js";
 import { PageMapThemeContext } from "./page-map-palette.js";
-import { SidebarBrand, WindowChrome } from "./WindowChrome.js";
+import { SidebarBrand, SidebarToggle, WindowChrome } from "./WindowChrome.js";
 import type {
   AppNotification,
   CustomModel,
@@ -163,6 +163,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
   const [collapsed, setCollapsed] = useState(isMobileDrawer);
   /** A paper opens with the sidebar collapsed; the top-left toggle restores it. */
   const paperOpen = view === "explorer" && Boolean(selectedSession);
+  const mobilePaperToolbar = isMobile() && paperOpen && subjects.some(subject => subject.id === selectedSubject && subject.id === selectedSession?.subjectId);
   const [showPaperSidebar, setShowPaperSidebar] = useState(false);
   const sidebarCollapsed = paperOpen ? !showPaperSidebar : collapsed;
   const closeMobileDrawer = () => {
@@ -574,11 +575,11 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
 
         {isMobile() && !sidebarCollapsed && <button type="button" className="mobile-drawer-backdrop" aria-label={currentAppLanguage() === "ms" ? "Tutup bar sisi" : "Close sidebar"} onClick={closeMobileDrawer} />}
         <div className="main-column">
-          <WindowChrome collapsed={sidebarCollapsed} onToggleSidebar={toggleSidebar} onClose={() => guardSchema(() => { const close = () => { void window.harness["window:close"](undefined); }; if (view === "practice" && practiceDeparture.current) practiceDeparture.current(close); else close(); })} />
+          {!mobilePaperToolbar && <WindowChrome collapsed={sidebarCollapsed} onToggleSidebar={toggleSidebar} onClose={() => guardSchema(() => { const close = () => { void window.harness["window:close"](undefined); }; if (view === "practice" && practiceDeparture.current) practiceDeparture.current(close); else close(); })} />}
           <main className="main-content">
             {view === "welcome" && <RecentSessions rows={sessions} subjects={subjects} selectedSubject={selectedSubject} query={query} onOpenSession={openSession} onBrowse={openSubjects} onSubjects={refresh} onOpenSubject={openSubject} />}
             {view === "practice" && <Practice subjects={subjects} openSource={openPracticeSource} departure={practiceDeparture} />}
-            {view === "explorer" && <ExplorerContent providers={providers} subjects={subjects} selectedSubject={selectedSubject} setSelectedSubject={id => { setSelectedSubject(id); setConfigurationSubject(null); }} configurationSubject={configurationSubject} setConfigurationSubject={setConfigurationSubject} selectedSession={selectedSession} setSelectedSession={setSelectedSession} onSubjects={refresh} onDeleteSubject={deleteSubjectSessions} onDeleteSession={deleteSessionCard} reportPdfError={reportPdfError} roleRouting={roleRouting} leaving={leaving} readerRevision={readerRevision} onOpenSession={openSession} onConfigureModel={() => openSettingsTab("models")} refreshStatus={refreshStatus} onClose={() => void leaveSession(() => setSelectedSession(null))} onDelete={() => void leaveSession(() => { setSelectedSession(null); void refresh(); }, true)} paperDeparture={paperDeparture} paperFlush={paperFlush} settingsOpen={settingsOpen} />}
+            {view === "explorer" && <ExplorerContent providers={providers} subjects={subjects} selectedSubject={selectedSubject} setSelectedSubject={id => { setSelectedSubject(id); setConfigurationSubject(null); }} configurationSubject={configurationSubject} setConfigurationSubject={setConfigurationSubject} selectedSession={selectedSession} setSelectedSession={setSelectedSession} onSubjects={refresh} onDeleteSubject={deleteSubjectSessions} onDeleteSession={deleteSessionCard} reportPdfError={reportPdfError} roleRouting={roleRouting} leaving={leaving} readerRevision={readerRevision} onOpenSession={openSession} onConfigureModel={() => openSettingsTab("models")} refreshStatus={refreshStatus} onClose={() => void leaveSession(() => setSelectedSession(null))} onDelete={() => void leaveSession(() => { setSelectedSession(null); void refresh(); }, true)} paperDeparture={paperDeparture} paperFlush={paperFlush} settingsOpen={settingsOpen} mobileSidebarToggle={mobilePaperToolbar ? <SidebarToggle collapsed={sidebarCollapsed} onToggle={toggleSidebar} /> : undefined} />}
 
           </main>
         </div>
@@ -764,7 +765,7 @@ export function RecentSessions({ rows, subjects, selectedSubject, query, onOpenS
 
 /* ------------------------------------------------------------------ explorer */
 
-function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubject, configurationSubject, setConfigurationSubject, selectedSession, setSelectedSession, onSubjects, onDeleteSubject, onDeleteSession, reportPdfError, roleRouting, leaving, readerRevision, refreshStatus, onOpenSession, onConfigureModel, onClose, onDelete, paperDeparture, paperFlush, settingsOpen }: {
+function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubject, configurationSubject, setConfigurationSubject, selectedSession, setSelectedSession, onSubjects, onDeleteSubject, onDeleteSession, reportPdfError, roleRouting, leaving, readerRevision, refreshStatus, onOpenSession, onConfigureModel, onClose, onDelete, paperDeparture, paperFlush, settingsOpen, mobileSidebarToggle }: {
   providers: readonly ProviderSummary[];
   subjects: readonly Subject[];
   selectedSubject: string | null;
@@ -788,6 +789,7 @@ function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubj
   paperDeparture: SchemaDeparture;
   paperFlush: PaperFlush;
   settingsOpen: boolean;
+  mobileSidebarToggle?: React.ReactNode;
 }) {
   const [sessions, setSessions] = useState<readonly SessionSummary[]>([]);
   const [showSubject, setShowSubject] = useState(false);
@@ -891,7 +893,7 @@ function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubj
   };
 
   if (selectedSession && subject && selectedSession.subjectId === subject.id) {
-    return <SessionScreen key={`${selectedSession.subjectId}/${selectedSession.id}/${readerRevision}`} session={selectedSession} subject={subject} providers={providers} roleRouting={roleRouting} leaving={leaving} onClose={onClose} onDelete={onDelete} onSessionChanged={refreshOpenSession} reportPdfError={reportPdfError} onConfigureModel={onConfigureModel} paperDeparture={paperDeparture} paperFlush={paperFlush} settingsOpen={settingsOpen} />;
+    return <SessionScreen key={`${selectedSession.subjectId}/${selectedSession.id}/${readerRevision}`} session={selectedSession} subject={subject} providers={providers} roleRouting={roleRouting} leaving={leaving} onClose={onClose} onDelete={onDelete} onSessionChanged={refreshOpenSession} reportPdfError={reportPdfError} onConfigureModel={onConfigureModel} paperDeparture={paperDeparture} paperFlush={paperFlush} settingsOpen={settingsOpen} mobileSidebarToggle={mobileSidebarToggle} />;
   }
 
   if (subjects.length === 0) {
@@ -1821,7 +1823,7 @@ function Toasts({ notifications, dismiss, actions, openSettings }: {
  * It holds no analysis state of its own, so there is exactly one place that can be wrong about
  * "which run is on screen".
  */
-function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouting: roleRoutingSnapshot, leaving, onClose, onDelete, onSessionChanged, reportPdfError, onConfigureModel, paperDeparture, paperFlush, settingsOpen }: {
+function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouting: roleRoutingSnapshot, leaving, onClose, onDelete, onSessionChanged, reportPdfError, onConfigureModel, paperDeparture, paperFlush, settingsOpen, mobileSidebarToggle }: {
   session: SessionSummary;
   subject: Subject;
   providers: readonly ProviderSummary[];
@@ -1834,6 +1836,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
   paperDeparture: SchemaDeparture;
   paperFlush: PaperFlush;
   settingsOpen: boolean;
+  mobileSidebarToggle?: React.ReactNode;
   reportPdfError: (kind: import("@shared/types.js").PdfViewerErrorKind, message: string, page?: number) => void;
 }) {
   const t = APP_STRINGS[currentAppLanguage()];
@@ -2477,6 +2480,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
     <div className="session-screen-body" inert={leaving || removingQuestion}>
       <div className="question-paper-host">
         <QuestionPaper
+          mobileSidebarToggle={mobileSidebarToggle}
           subjectId={subject.id}
           session={session}
           activePanel={paperPanel === "sheet" ? "sheet" : schemeOpen ? "scheme" : sidePanelHidden ? null : "controls"}

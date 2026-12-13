@@ -37,7 +37,7 @@ vi.mock("react", async importOriginal => {
   };
 });
 vi.mock("./question-repair.js", () => ({ useQuestionRepair: () => ({ active: mocked.repairActive, start: mocked.start, selection: undefined, cancel: vi.fn(), restore: vi.fn() }) }));
-vi.mock("./PdfViewer.js", () => ({ PdfViewer: (props: { overlay?: ViewerOverlayInput; leadingActions?: ReactNode; actions?: ReactNode; centerActions?: ReactNode; endActions?: ReactNode }) => { mocked.viewer(props); return <>{props.leadingActions}{props.actions}{props.centerActions}{props.endActions}</>; } }));
+vi.mock("./PdfViewer.js", () => ({ PdfViewer: (props: { overlay?: ViewerOverlayInput; mobileStartActions?: ReactNode; actions?: ReactNode; centerActions?: ReactNode; endActions?: ReactNode }) => { mocked.viewer(props); return <>{props.mobileStartActions}{props.actions}{props.centerActions}{props.endActions}</>; } }));
 
 const session: SessionSummary = { id: "b".repeat(32), subjectId: "a".repeat(32), name: "Paper", createdAt: "", questionPdf: { fileName: "paper.pdf", bytes: 1000, sha256: "a".repeat(64) }, schemePdf: null, pairing: "unknown", pairingNote: null, pageRanges: { question: null, scheme: null } };
 const region: ReviewRegion = { fragmentId: "raw", slot: "question", pageKey: "q:01", box: [0, 0, 1, 1], reason: "unknown_capacity", candidateUnitIds: [] };
@@ -226,17 +226,17 @@ describe("mobile PDF overflow lifecycle", () => {
 });
 
 describe("mobile paper sheets", () => {
-  it("places the mobile pencil in the leading toolbar slot and keeps the orb in the question pane only", () => {
+  it("keeps the mobile pencil in the bottom dock and keeps the orb in the question pane only", () => {
     const props = { subjectId: session.subjectId, session, activePanel: null, onPanelChange: vi.fn(), controls: null, onError: vi.fn(),
-      handwriting: new HandwritingController(), composer: <div>Answer composer</div>, audioOrb: () => <div className="floating-audio-orb">Orb fixture</div> };
+      handwriting: new HandwritingController(), composer: <div>Answer composer</div>, mobileSidebarToggle: <button>Sidebar fixture</button>, audioOrb: () => <div className="floating-audio-orb">Orb fixture</div> };
     const desktop = renderToStaticMarkup(<QuestionPaper {...props} />);
     expect(desktop.indexOf("pdf-draw-toggle")).toBeLessThan(desktop.indexOf("pdf-composer-island"));
     expect(desktop).not.toContain("Orb fixture");
     vi.stubGlobal("document", { documentElement: { dataset: { mobile: "true" } } });
     try {
       const mobile = renderToStaticMarkup(<QuestionPaper {...props} />);
-      expect(mobile.indexOf("pdf-draw-toggle")).toBeLessThan(mobile.indexOf("pdf-composer-island"));
-      expect(mocked.viewer.mock.lastCall?.[0].leadingActions).toBeTruthy();
+      expect(mobile.indexOf("pdf-draw-toggle")).toBeGreaterThan(mobile.indexOf("pdf-composer-island"));
+      expect(mocked.viewer.mock.lastCall?.[0].mobileStartActions).toBeTruthy();
       expect(mobile.match(/class="write-mode pdf-draw-toggle"/g)).toHaveLength(1);
       expect(mobile).toMatch(/class="floating-audio-orb">Orb fixture<\/div><\/div><aside id="paper-controls"/);
     } finally { vi.unstubAllGlobals(); }

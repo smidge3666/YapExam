@@ -1,4 +1,3 @@
-import { isMobile } from "../mobile-lifecycle.js";
 import { createContext, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Ref } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { E } from "@shared/errors.js";

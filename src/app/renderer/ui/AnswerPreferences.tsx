@@ -1,4 +1,3 @@
-import { isMobile } from "../mobile-lifecycle.js";
 import { SettingsSelect } from "./SettingsSelect.js";
 import { createContext, useContext, useRef, useState } from "react";
 import { currentAppLanguage, VOICE_STRINGS } from "../i18n.js";
