@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PiNativeFactory, PiNativePrompt, PiNativeStatus, ProviderSummary, Role } from "@shared/types.js";
+import { isMobile } from "../mobile-lifecycle.js";
 import { E } from "@shared/errors.js";
 import { PROVIDER_STRINGS, PI_NATIVE_STRINGS, currentAppLanguage, type AppLanguage } from "../i18n.js";
 
@@ -38,7 +39,13 @@ export function PiNativeSettings({ initialId, providers, onChanged, onClose }: {
   const dialog = useRef<HTMLDialogElement>(null);
   const language = currentAppLanguage();
   const s = PI_NATIVE_STRINGS[language];
-  useLayoutEffect(() => { if (dialog.current && !dialog.current.open) dialog.current.showModal(); }, []);
+  useLayoutEffect(() => {
+    const element = dialog.current;
+    if (!element || element.open) return;
+    // Do not summon the mobile keyboard merely by opening the provider list.
+    if (isMobile()) element.querySelector("button.close-button")?.setAttribute("autofocus", "");
+    element.showModal();
+  }, []);
   const factory = inventory?.find(row => row.id === selected);
   const search = query.trim().toLowerCase();
   const browsing = !factory && !selected;

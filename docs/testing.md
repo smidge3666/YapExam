@@ -265,6 +265,61 @@ Offline validation on the feature branch: 1,671 tests passed, four skipped (145 
 
 A disposable offline Electron renderer with mobile CSS and the mobile flag applied rendered a real synthetic question-paper cover. At 320, 360, 393 and 430 CSS px, equal portrait previews sat side by side, the long title truncated, the subject overlay and plus-only action were visible, and all 90 calendar cells fit with grid/scroller widths matching their scroll widths. Appearance's two-column color controls measured 44 px high after transitions settled, with no horizontal overflow. Screenshots of desktop/mobile Home, mobile Appearance, General and open cache help were inspected. The cache help opened and dismissed before Settings closed; cache usage remained visible. Desktop Home retained its metadata and labels. The smoke profile made no external requests. These are host-renderer checks, not Android WebView or physical-device acceptance; native picker interaction, voice-orb thumb placement and gestures, short landscape/keyboard states, large fonts and native Back remain to be checked on-device. No live providers or real accounts were used.
 
+## Android rendering and interaction defect verification (2026-12-12)
+
+Based on `a813009`, this patch is restricted to existing mobile Settings rendering, provider menu/modal and paper session overflow controls; the desktop modal layout and motion, gesture navigation and session cards are unchanged.
+
+On the offline API 37 `emulator-5554`, with the isolated debug `.oauthfixture` app and no provider account, the prior APK's first Settings frame had backdrop and window opacity 0 and a translated/scaled window. At 411 CSS px viewport width the provider menu measured 44 CSS px wide, and its first option only 34.48 px wide and 128 px tall. The prior close control was hittable at this size in the geometry probe; the reported intermittent inability to dismiss it was not independently reproduced. The shared dropdown minimum-width reset also applied to the session menu; the attempted pre-fix session interaction was interrupted by a renderer/navigation change before the menu could be measured.
+
+The rebuilt APK was exercised with native `adb shell input tap` and Back events, WebView hit testing and first-frame computed-style sampling. At both 411 × 914 and 320 × 640 CSS px (emulator physical size temporarily reduced to 840 × 1680 and then restored), all sampled Settings entry frames were opaque with no window translation or scaling. Provider menu width was 224 px, its first option approximately 214 × 44 px, and native and custom provider Close controls were hittable (44 × 44 px). Both dialogs closed by touch; Android Back dismissed the native dialog without leaving Settings. The paper session dropdown measured 200 px with a 190 × 44 px deletion option; Android Back closed just the overflow, Cancel retained the same synthetic paper, and confirmed deletion at the smaller viewport returned to the session list. Tests used a disposable generated question PDF and subject/session only; no provider authentication, requests or real profiles were used. Physical hardware, OEM-specific keyboard behavior and other viewport configurations remain unverified.
+
+Host verification: `npm run fixtures`, full Vitest rerun (1,673 passed, four skipped; 145 files passed, one skipped), typecheck, desktop build, mobile build, bundle purity (110 text assets, 543 literal imports, zero forbidden references), Capacitor sync, and offline Gradle `-PoauthFixture :app:assembleDebug` passed. The initial full run exposed an outdated literal-text assertion for the Back button; it was updated for the centered SVG and label, and the full rerun passed. The existing mobile chunk-size warning remains.
+
+### PR #69 review follow-up — Settings keyboard avoidance
+
+Reproduced on the installed original PR build (`8672d0f`), offline API 37 WebView: at 411 × 914 CSS px with a simulated 260 px overlay inset, the Settings scroll area ended at 890.29 px and the last Appearance control ended at 853.67 px despite full scroll, beyond the visible boundary of 654 px. Removed only the overriding phone Settings `bottom: 0` declaration so the existing shared keyboard inset applies; opaque first-frame styling, desktop animation, navigation, provider and deletion logic are unchanged.
+
+The existing opt-in `MobileNavigationLifecycleTest` now samples the first six Settings frames, verifies the last control is fully visible and hit-testable at maximum scroll in both keyboard layouts, checks Back alignment and dismissal, and measures provider menu option and native dialog close-control reachability. Overlay is simulated by supplying a 260 px residual CSS inset without resizing the WebView; resize is simulated by reducing the native WebView's layout height by the corresponding physical pixels with zero residual inset. These are actual Android WebView layout checks, not physical IME/OEM keyboard acceptance. The existing lifecycle unit test also checks inset calculation and adjustResize deduplication. The extended `DiagnosticLogWebViewTest` checks the actual session deletion option's reachability, confirmation, and Android Back cancellation with the paper, selected question and exact draft preserved. These checks replace the PR-specific literal JSX and CSS layout assertions; unrelated host assertions are retained.
+
+| Viewport before keyboard (CSS px) | Mode | Visible bottom | Last control bottom | Scroll area bottom |
+| --- | --- | ---: | ---: | ---: |
+| 411 × 914 | Overlay | 654 | 593.48 | 630.29 |
+| 411 × 914 | Resize | 654 | 593.86 | 630.48 |
+| 360 × 800 | Overlay | 540 | 479.10 | 516.00 |
+| 360 × 800 | Resize | 540 | 479.48 | 516.19 |
+
+All four cases reached maximum scroll, with the last control hit-testable, Back arrow centered (0 px vertical offset) and Settings opacity 1. The combined offline Gradle run passed both device tests (2/2, zero failures/skips); the navigation test passed again at 360 × 800 (1/1) after temporarily changing emulator size to 945 × 2100 physical px at density 420 and restoring it afterward. No live providers, credentials or external recipients were used.
+
+Reproduction: after mobile build and Capacitor sync, run from `android/` with the isolated offline emulator:
+
+```sh
+./gradlew -PoauthFixture :app:assembleDebug :app:connectedDebugAndroidTest --offline --max-workers=2 \
+  -Pandroid.testInstrumentationRunnerArguments.class=com.yapexam.app.nativebridge.MobileNavigationLifecycleTest,com.yapexam.app.nativebridge.DiagnosticLogWebViewTest \
+  -Pandroid.testInstrumentationRunnerArguments.mobileNavigationFixture=true \
+  -Pandroid.testInstrumentationRunnerArguments.logShareWebViewFixture=true
+```
+
+Full offline Vitest: 1,671 passed, four skipped (145 files passed, one skipped; two CSS-only tests replaced by device assertions). Typecheck, desktop and mobile builds, mobile bundle purity (110 text assets, 543 literal imports, zero forbidden references), Capacitor sync, isolated Gradle assembly, and `git diff --check` passed. Existing mobile chunk-size warning and physical-device limitations remain.
+
+### PR #69 second review follow-up — nested Settings dialogs
+
+On the original reviewed APK (`dcccbfb`), the Android WebView geometry probe opened Settings → Schemas → New schema, focused the unsaved ID field, supplied a 260 CSS px residual inset and requested departure. At 360 × 800 the visible boundary was 540 px, but the nested backdrop and dialog ended at 800 px, with both confirmation buttons at y=721.24–765.24 px. Removing the nested mobile backdrop's obsolete `bottom: 0` override restores the shared residual-inset rule. The fixed backdrop is viewport-relative now that the phone Settings transform and backdrop filter are absent; no desktop CSS, navigation or provider behavior changed.
+
+The extended `MobileNavigationLifecycleTest` opens the real unsaved schema form, focuses its ID input (fixture-only inputmode disables the competing native IME), requests departure and verifies both Keep editing and Discard actions' bounds and center hit tests. It checks the backdrop and dialog bottom against the visible boundary within two CSS px, checks the residual inset (260 px overlay, zero on native WebView resize), exercises Keep editing followed by Discard, and verifies return to Appearance without creating a schema. It retains the existing first-frame, Settings scroll, Back and provider assertions.
+
+| Viewport before keyboard (CSS px) | Mode | Visible bottom | Dialog bottom | Both buttons' vertical bounds |
+| --- | --- | ---: | ---: | --- |
+| 360 × 800 | Overlay | 540 | 540.00 | 461.24–505.24 |
+| 360 × 800 | Resize | 540 | 540.19 | 461.43–505.43 |
+| 411 × 914 | Overlay | 654 | 654.29 | 575.52–619.52 |
+| 411 × 914 | Resize | 654 | 654.48 | 575.71–619.71 |
+
+All four fixed cases passed with both buttons hit-testable; the equivalent boundaries in both keyboard modes rule out double-counting the keyboard. The API 37 emulator was launched read-only, with airplane mode enabled and Wi-Fi/mobile data disabled, and only the isolated `.oauthfixture` app was installed. The initial baseline instrumentation attempt and first fixed combined run failed before the nested-dialog check at shell boot/focus, with a System UI ANR dialog observed; the initial fixed combined run also failed the diagnostic fixture's typed-draft assertion. The baseline reproduction above used the actual old APK through WebView inspection. After clearing the emulator interruption, direct instrumentation against the rebuilt APK passed navigation at 360 × 800 (1/1, 16.138 s) and navigation plus DiagnosticLogWebViewTest at 411 × 914 (2/2, 45.391 s). The latter covers the existing session-delete confirmation/cancellation and draft preservation. The emulator size was restored. These are real WebView layout and interaction tests with simulated keyboard geometry, not physical IME/OEM or hardware acceptance.
+
+Offline checks: fixtures, full Vitest (1,671 passed, four skipped; 145 files passed, one skipped), typecheck, desktop/mobile builds, bundle purity (110 text assets, 543 literal imports, zero forbidden references), Capacitor sync, offline debug and instrumentation APK assembly and diff checks passed. The existing mobile chunk-size warning remains.
+
+Integration with the still-open PR #72 at `78aa116`: aligned the existing `isMobile` import's location in PiNativeSettings.tsx with #72 and moved this PR's complete historical verification section next to the mobile UI evidence, leaving the other historical records unchanged. A disposable three-way merge had no conflicts, exactly one `isMobile` import, and all nonblank lines of both prior verification documents. Typecheck and five focused host suites passed (32/32: mobile lifecycle, Settings navigation/layout, Pi-native interaction and mocked mobile OpenAI OAuth). Neither PR was merged into the other; no real profiles, credentials or live provider requests were used in this follow-up.
+
 ## Android Phase Five A — diagnostic log sharing
 
 Baseline `a76836e` includes #59, #60, #62, #63 and #64. The old Android staging path under `userData/.exports` was rejected by the existing desktop export destination guard; a regression test preserves that guard. Offline host results: `npm run fixtures`, focused mobile/analysis/AgentLogPanel Vitest (825 passed, one skipped), `npm test -- --maxWorkers=2` (1,651 passed, four skipped; 143 files passed, one skipped), typecheck, desktop/mobile builds, mobile bundle purity (110 text assets, 543 literal imports, zero forbidden references), Capacitor sync and `git diff --check` passed. The mobile build retains its chunk-size warning. JDK 21 Gradle unit tests (six passed, five new) and debug APK assembly passed. The merged manifest retains one non-exported FileProvider at the existing authority with temporary URI grants and only the dedicated cache mapping.

@@ -88,11 +88,7 @@ describe("mobile settings layout", () => {
     expect(rules(colorLabels + ":has(input:focus-visible)")).toContain("outline: 2px solid var(--accent)");
   });
 
-  it("keeps native provider search and close controls together and modal actions reachable", () => {
-    expect(rules(".pi-native-modal > .modal-header")).toContain("flex-wrap: wrap");
-    expect(rules(".pi-native-modal .provider-header-actions:has(.provider-search)")).toContain("flex: 1 1 100%");
-    expect(rules(".pi-native-modal .provider-search")).toContain("flex: 1 1 0");
-    expect(rules(".pi-native-modal .close-button")).toContain("flex: none");
+  it("keeps modal actions reachable", () => {
     expect(rules(".modal-actions")).toMatch(/position: sticky;[\s\S]*bottom: 0;[\s\S]*flex: none;[\s\S]*flex-wrap: wrap;/);
     expect(rules(".modal .modal-actions > button")).toContain("min-height: 44px");
   });
