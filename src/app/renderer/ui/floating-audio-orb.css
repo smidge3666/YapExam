@@ -131,6 +131,9 @@
   overflow-wrap: anywhere;
   box-shadow: 0 4px 16px #0003;
 }
+[data-mobile="true"] .audio-orb-hud {
+  translate: 0 var(--orb-drag-y, 0px);
+}
 [data-mobile="true"] .floating-audio-orb[data-armed="true"] .audio-orb-hud {
   transform: translateY(-72px);
   background: #a32032;

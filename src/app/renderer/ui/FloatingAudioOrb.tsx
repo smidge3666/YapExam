@@ -137,7 +137,10 @@ export function FloatingAudioOrb({ controller, disabled, start, navigate, canRes
   const recognizer = useRef<OrbGesture | null>(null);
   if (!recognizer.current) recognizer.current = new OrbGesture({
     start: current => latest.current.start(current),
-    track: (dx, dy) => dock.current?.style.setProperty("--orb-drag", `${dx}px ${dy}px`),
+    track: (dx, dy) => {
+      dock.current?.style.setProperty("--orb-drag", `${dx}px ${dy}px`);
+      dock.current?.style.setProperty("--orb-drag-y", `${dy}px`);
+    },
     navigate: direction => controller.isStreaming ? latest.current.navigate(direction) : null,
     release: cancel => { if (controller.getSnapshot().active?.mode === "hold") void controller.stopStreaming(cancel ? "cancel" : "commit", "release"); },
     canReset: () => controller.isStreaming && latest.current.canReset(),
@@ -207,6 +210,7 @@ export function FloatingAudioOrb({ controller, disabled, start, navigate, canRes
         anchor.style.setProperty("--orb-x", `${event.clientX - pane.left}px`);
         anchor.style.setProperty("--orb-y", `${event.clientY - pane.top}px`);
         anchor.style.setProperty("--orb-drag", "0px 0px");
+        anchor.style.setProperty("--orb-drag-y", "0px");
         event.preventDefault();
         event.stopPropagation();
       }}
