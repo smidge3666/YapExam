@@ -53,6 +53,31 @@ Use disposable profiles, mocked provider responses and an isolated loopback-only
 
 Historical script names are retained because they are executable entry points, not an active roadmap. See [scripts](../scripts). Focused Vitest suites live next to their source. Use src/app/main/test-support/temp-dirs.ts tracked helpers (trackTempDir, trackTempDirForSuite or trackTempDirSync) rather than bare mkdtemp for test fixtures; clean up disposable profiles after runs. The desktop harness is [test-electron.mjs](../scripts/test-electron.mjs).
 
+## Paper opening, departure and raster progress (2026-12-13)
+
+Run these checks after the desktop build and fixture generation with `YAPEXAM_TEST_HEADLESS=1` on headless Linux.
+
+- `node scripts/pdf-viewer-offline.mjs --synthetic` logs layout, first paint and jump timings with ink and backing dimensions. Check both slots, retained pages and fresh renders.
+- `node scripts/rasterizer-offline.mjs --close-only` interrupts initial, blank, fallback and mixed work. The next independent session must finish both pages even with display frame callbacks withheld. The rasteriser unit tests also require timeout, cancellation and recovery for a genuinely silent task.
+- `node scripts/background-analysis-offline.mjs` covers two papers, continued analysis, re-entry, failed teardown and deletion. `node scripts/draft-close-offline.mjs` holds review pending and injects a draft write failure, then checks persistence across restart.
+- `node scripts/question-navigation-offline.mjs` injects one failed saved-answer read on first selection. Before the fix, the composer stayed in Loading and the test timed out waiting for Retry. Verify Send and the microphone stay disabled, then retry and continue typing and navigating. A brief placeholder during a successful saved-answer or draft read is expected.
+
+**Android timings.** Two paired runs on an API 37 emulator compared debug builds from `4f132ba` and `a5c25ff` with the fixes on each base, before integrating the subsequent analysis UI changes. Each build alternated four visits each to two unanalysed sessions, one with `fixtures/40-text.pdf` (136,285 bytes) and one padded with a 5,000,002-byte PDF comment before `startxref`. Each pair started with cleared disposable data. The second patched app needed a relaunch before WebView attachment. Via WebView debugging, poll the first attached page canvas every 8 ms after sidebar selection, jump to page 34 after 30 ms, close immediately after its canvas appears and wait 1.2 seconds before the next visit. Closure ends when the paper screen unmounts. This measures canvas availability, excluding app startup and physical screen presentation.
+
+| Median elapsed time, ms | Before | After |
+| --- | ---: | ---: |
+| Open to page 1, small PDF (8 visits per side) | 817 | 612 |
+| Open to page 1, padded PDF (8 visits per side) | 1853 | 1654 |
+| Layout ready to page 1 (16 visits per side) | 218 | 20 |
+| Jump to page 34 (16 visits per side) | 285 | 104 |
+| Close (16 visits per side) | 453 | 134 |
+
+Results include cold and repeat visits. The first pair's pooled open median regressed from 1382 to 1546 ms and the second improved from 1853 to 1436 ms. Initial layout remains variable. Bitmap decode was already fast (8 ms median before, 10.5 ms after). Serialized metadata calls took up to 1891 ms before and 1755 ms after, so visible work now bounds how long it waits on them. Closing no longer reread both hidden status rows. A cold close still took 1503 ms, including 1253 ms waiting for the host while its initial state read finished. A separate demand-only range experiment slowed the padded document and was dropped. These timings are diagnostics, not thresholds for hardware or large scanned papers.
+
+On Electron a single synthetic 40-page scan sample against `4f132ba` measured 1746 → 1683 ms to page 1, 143 → 154 ms to page 2 and 429 → 143 ms to page 40. Ink counts and backing dimensions matched. The original script failed a later panel selector check, subsequently updated upstream.
+
+**Android Home reproduction.** In a disposable API 37 debug app in airplane mode, a test-only probe opened `fixtures/40-text.pdf` in the analysis rasteriser, rendered page 1 at a 1600 px long edge, armed page 2 for 2.5 seconds later, then went Home for 26 seconds. Before the change PDF.js requested an animation frame at +2595 ms, received no callback and hit the silence watchdog at +23593 ms. With the detached scheduler, page 2 completed through PNG hashing while hidden at +2686 ms. The foreground page 1 digest was identical across builds. This isolates a cause of the watchdog error. Screen lock, process suspension and a complete background provider run remain outside this reproduction. The [original background gate](#android-phase-five-background-execution-gate) records the earlier results.
+
 ## Schema management (PR #70 review follow-up)
 
 Offline host verification: `npm test -- --maxWorkers=2` passed 1,676 tests with four skipped (145 test files passed, one skipped). Focused schema-service, schema-draft, app-router, mobile bootstrap and mobile filesystem tests passed 42/42. The new regressions simulate case-insensitive lookup of a user override under alternate casing (including bundled fallback), exercise genuinely separate case-sensitive entries and bundled-only assignments on Linux, and preserve the original stale-assignment and mutation-serialization checks. The existing canonical language policy accepts custom tags without changing unrelated header/body bytes and rejects invalid tags.
