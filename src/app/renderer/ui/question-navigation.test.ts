@@ -44,6 +44,18 @@ describe("question navigation", () => {
       expect(questionAction(event, custom)).toBeNull();
     }
   });
+  it("does not consume the previous-question shortcut on Android, including custom bindings", () => {
+    vi.stubGlobal("document", { documentElement: { dataset: { mobile: "true" } } });
+    vi.stubGlobal("Element", class {});
+    const preventDefault = vi.fn();
+    for (const bindings of [DEFAULT_QUESTION_SHORTCUTS, { previous: "ArrowUp", next: "4" }]) {
+      expect(consumeQuestionShortcut(key(bindings.previous, { preventDefault }), bindings)).toBeNull();
+      expect(preventDefault).not.toHaveBeenCalled();
+      expect(consumeQuestionShortcut(key(bindings.next, { preventDefault }), bindings)).toBe("next");
+      expect(preventDefault).toHaveBeenCalledOnce();
+      preventDefault.mockClear();
+    }
+  });
   it("preserves existing mic and pen bindings, repairs collisions and persists new preferences", () => {
     const voice = { ...DEFAULT_HOLD_SHORTCUT, key: "w" };
     const drawing = { pen: "s", eraser: "e" };

@@ -1,4 +1,5 @@
 import { readStored, STORAGE_KEYS, writeStored } from "../storage.js";
+import { isMobile } from "../mobile-lifecycle.js";
 import { currentAppLanguage } from "../i18n.js";
 import { shortcutFromKey, type HoldShortcut } from "../voice/shortcut.js";
 import { DRAWING_KEYS, voiceUsesDrawingKey, type DrawingShortcuts } from "./drawing-shortcuts.js";
@@ -43,7 +44,7 @@ export function questionAction(event: KeyboardEvent, bindings: QuestionShortcuts
 /** Consume a matched shortcut even at a list boundary, except arrows in an open side pane. */
 export function consumeQuestionShortcut(event: KeyboardEvent, bindings: QuestionShortcuts): keyof QuestionShortcuts | null {
   const action = questionAction(event, bindings);
-  if (!action) return null;
+  if (!action || (isMobile() && action === "previous")) return null;
   if (event.key.startsWith("Arrow") && event.target instanceof Element &&
       event.target.closest('.scheme-pane[data-open="true"], .controls-pane[data-open="true"]')) return null;
   event.preventDefault();

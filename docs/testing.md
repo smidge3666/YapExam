@@ -448,3 +448,9 @@ With the fix, dismissing an unfinished attempt left no provider. Retrying and di
 - All seven scoped Android tests above passed on the offline API 37 emulator in 72.137 seconds. The local Chrome fixture verified callback validation, PKCE, model rendering, protected storage, rejected reconnect and WebView reload. It received exactly two synthetic exchanges across the successful login and rejected reconnect.
 
 This follow-up used disposable profiles and mocked providers only. No live authentication, model requests or paid calls were made.
+
+## Settings organization and pen defaults
+
+Offline verification on the settings-organization branch: generated synthetic PDF fixtures, full Vitest (1,688 passed, four skipped; 146 files passed, one skipped), typecheck, desktop and mobile production builds, mobile bundle purity (110 text assets, 543 literal imports, zero forbidden references), and diff checks passed. New regressions check desktop versus Android shortcut settings, default/custom Android hold and previous-question key rejection, continued next-question key handling, preservation of saved pressure and smoothing values, and legacy ink geometry. The mobile build retains the existing chunk-size warning.
+
+With disposable headless Electron profiles, the settings smoke passed 30/30; question-navigation and handwriting offline scripts exited 0, including desktop rebinding, 5% smoothing, pressure sensitivity, and stored preferences. The rebrand/restart smoke passed 38 checks with DISPLAY unset (native X11 title not tested in headless mode). These checks exercise the host renderer and platform-gated shortcut logic, not a native Android keyboard or physical stylus. No live provider calls or real profiles were used.

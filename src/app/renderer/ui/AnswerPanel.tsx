@@ -7,6 +7,7 @@ import type { AnswerAddress, AnswerRun, DraftAddress, ReviewedAnswer, SendAnswer
 import type { GradeRow, GradingState } from "@shared/analysis.js";
 import { currentAppLanguage, DRAFT_STRINGS, GRADING_STRINGS, HANDWRITING_STRINGS, VOICE_STRINGS, type AppLanguage } from "../i18n.js";
 import { sameAnswer, WAVEFORM_BARS } from "../voice/capture.js";
+import { isMobile } from "../mobile-lifecycle.js";
 import { labelHoldShortcut } from "../voice/shortcut.js";
 import type { SessionVoiceController } from "../voice/session-voice.js";
 import { AnswerPreferencesContext } from "./AnswerPreferences.js";
@@ -352,6 +353,8 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   const { shortcut, debugMode } = useContext(AnswerPreferencesContext);
   const gradeBlocked = structuredGradingNeedsReview(unit);
   const shortcutLabel = labelHoldShortcut(shortcut, t.shortcutKeys);
+  const mobile = isMobile();
+
   const api = window.harness;
   const voice = useSyncExternalStore(
     useCallback(listener => sessionVoice?.subscribe(listener) ?? (() => {}), [sessionVoice]),
@@ -858,14 +861,14 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
           </button>}
           <button type="button" className="composer-icon hold-to-talk" ref={holdButton}
             data-warm={voice?.sessionState === "warm" ? "true" : undefined}
-            title={voice?.sessionState === "warm" ? t.warmReady + " · " + t.holdTooltip(shortcutLabel) : t.holdTooltip(shortcutLabel)} aria-label={recording ? t.stopMicLabel(shortcutLabel) : t.holdLabel(shortcutLabel)}
+            title={mobile ? (recording ? t.stopDictation : t.startDictation) : voice?.sessionState === "warm" ? t.warmReady + " · " + t.holdTooltip(shortcutLabel) : t.holdTooltip(shortcutLabel)} aria-label={mobile ? (recording ? t.stopDictation : t.startDictation) : recording ? t.stopMicLabel(shortcutLabel) : t.holdLabel(shortcutLabel)}
             aria-pressed={recording} disabled={!sessionVoice || !loaded || !draftLoaded || operation !== null || discard !== null || inkPhase !== null || navigationPending}
             onClick={event => {
               if (!event.nativeEvent.isTrusted) return;
               void startToggle();
             }}>
             <svg aria-hidden="true" viewBox="0 0 24 24">{recording ? <rect x="7" y="7" width="10" height="10" rx="1"/> : <><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-3 0h6"/></>}</svg>
-            <span className="composer-tool-label">{t.hold}</span><kbd className="composer-sr-only">{shortcutLabel}</kbd>
+            <span className="composer-tool-label">{mobile ? (recording ? t.stopDictation : t.startDictation) : t.hold}</span>{!mobile && <kbd className="composer-sr-only">{shortcutLabel}</kbd>}
           </button>
           <button type="button" className="composer-icon answer-normalize" hidden={recording || !hasText} disabled={!loaded || !draftLoaded || busy || pipelineBusy || !hasText || !!normalizeReason}
             aria-label={t.normalize} title={normalizeReason ?? t.normalize} onClick={() => void run("normalize")}>

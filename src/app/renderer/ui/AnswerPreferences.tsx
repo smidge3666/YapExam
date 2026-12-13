@@ -6,6 +6,7 @@ import { DEFAULT_DRAWING_SHORTCUTS, DRAWING_KEYS, readDrawingShortcuts, voiceUse
 import { DEFAULT_QUESTION_SHORTCUTS, QUESTION_KEYS, questionKeyAvailable, questionKeyLabel, readQuestionShortcuts, writeQuestionShortcuts, type QuestionShortcuts } from "./question-navigation.js";
 
 import { DEFAULT_PEN_PREFERENCES, readPenPreferences, resolvePenPreferences, writePenPreferences, type PenPreferences } from "./pen-preferences.js";
+import { isMobile } from "../mobile-lifecycle.js";
 import { SettingsHelp, SettingsHelpLabel } from "./SettingsHelp.js";
 
 export function useAnswerPreferences() {
@@ -59,6 +60,7 @@ export function AnswerPreferenceControls() {
     if (!bind(value)) { setFeedback("drawing-conflict"); return; }
     setListening(false); setFeedback("bound");
   };
+  if (isMobile()) return null;
   return <div className="answer-preferences">
     <div className="field" role="group" aria-label={t.shortcutSetting}>
       <span className="settings-help-label"><strong>{t.shortcutSetting}</strong><SettingsHelp label={t.shortcutSetting}>{t.shortcutHelp}</SettingsHelp></span>
@@ -95,7 +97,7 @@ export function QuestionPreferenceControls() {
   const { shortcut, drawingShortcuts, questionShortcuts, bindQuestion } = useContext(AnswerPreferencesContext);
   const ms = currentAppLanguage() === "ms";
   return <div className="answer-preferences" role="group" aria-label={ms ? "Pintasan soalan" : "Question shortcuts"}>
-    {(["previous", "next"] as const).map(direction => <div className="field" key={direction}>
+    {(["previous", "next"] as const).filter(direction => !isMobile() || direction === "next").map(direction => <div className="field" key={direction}>
       {direction === "previous" ? <SettingsHelpLabel htmlFor="previous-question-shortcut" label={ms ? "Soalan sebelumnya" : "Previous question"} help={ms ? "Pintasan soalan hanya aktif di luar medan teks. Draf disimpan secara automatik." : "Question shortcuts work outside text fields. Drafts are saved automatically."} />
         : <label htmlFor="next-question-shortcut">{ms ? "Soalan seterusnya" : "Next question"}</label>}
       <select id={`${direction}-question-shortcut`} value={questionShortcuts[direction]} onChange={event => bindQuestion(direction, event.target.value)}>
@@ -126,7 +128,7 @@ export function DrawingPreferenceControls() {
     </div>
     <div className="field drawing-smoothing-setting">
       <span className="settings-help-label"><label htmlFor="drawing-smoothing-setting">{ms ? "Pelicinan garisan" : "Stroke smoothing"} — {penPreferences.smoothing}%</label>
-        <SettingsHelp label={ms ? "Pelicinan garisan" : "Stroke smoothing"}>{ms ? "Licinkan getaran tangan dan stilus. 0% melukis input mentah; 50% seimbang untuk tulisan tangan." : "Smooth hand and stylus jitter. 0% draws raw input; 50% is balanced for handwriting."}</SettingsHelp></span>
+        <SettingsHelp label={ms ? "Pelicinan garisan" : "Stroke smoothing"}>{ms ? "Licinkan getaran tangan dan stilus. 0% melukis input mentah; 5% ialah lalai untuk tulisan tangan." : "Smooth hand and stylus jitter. 0% draws raw input; 5% is the default for handwriting."}</SettingsHelp></span>
       <input id="drawing-smoothing-setting" type="range" min={0} max={100} step={1} aria-label={ms ? "Pelicinan garisan" : "Stroke smoothing"} value={penPreferences.smoothing} onChange={event => updatePen({ smoothing: Number(event.target.value) })} />
     </div>
   </div>;

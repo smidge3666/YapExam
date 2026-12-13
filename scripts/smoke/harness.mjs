@@ -362,7 +362,7 @@ export function pageHelpers({ evaluate, send }) {
     await evaluate(`[...document.querySelectorAll('.settings-nav [role=tab]')].find(b => b.textContent === ${JSON.stringify(name)}).click()`);
     await poll(`document.querySelector(${JSON.stringify(selector)}) && document.querySelector('.settings-nav [aria-selected=true]')?.textContent === ${JSON.stringify(name)}`, name + " settings");
   };
-  const openAnswerSettings = async (name = "Appearance") => {
+  const openAnswerSettings = async (name = "General") => {
     await evaluate(`document.querySelector('button[title="Settings"]').click()`);
     await poll(`Boolean(document.querySelector('.settings-window'))`, "settings modal");
     await selectSettingsTab(name, name === "Debug" ? '[data-testid="debug-marking-scheme"]' : '.answer-preferences');

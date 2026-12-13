@@ -18,6 +18,25 @@ const DEFAULTS: AnalysisPreferences = {
 };
 
 describe("GeneralSettings analysis preferences", () => {
+  it("keeps desktop shortcuts and writing preferences in General, hiding only the two removed Android shortcuts", () => {
+    const desktop = renderToStaticMarkup(createElement(GeneralSettings));
+    expect(desktop).toContain("Current shortcut: Space");
+    expect(desktop).toContain('id="previous-question-shortcut"');
+    expect(desktop).toContain('id="next-question-shortcut"');
+    expect(desktop).toContain("Stroke smoothing");
+    expect(desktop).toContain('value="5"');
+    vi.stubGlobal("document", { documentElement: { dataset: { mobile: "true" } } });
+    try {
+      const mobile = renderToStaticMarkup(createElement(GeneralSettings));
+      expect(mobile).not.toContain("Current shortcut:");
+      expect(mobile).not.toContain('id="previous-question-shortcut"');
+      expect(mobile).toContain('id="next-question-shortcut"');
+      expect(mobile).toContain('id="pen-shortcut-setting"');
+      expect(mobile).toContain('id="eraser-shortcut-setting"');
+      expect(mobile).toContain("Pen pressure sensitivity");
+      expect(mobile).toContain('value="5"');
+    } finally { vi.unstubAllGlobals(); }
+  });
   it("renders disabled controls before initial preferences load and hydrated controls once loaded", () => {
     const loadingHtml = renderToStaticMarkup(createElement(GeneralSettings));
     expect(loadingHtml).toContain("Parallel Vision pages");

@@ -58,7 +58,7 @@ import { stopSessionCapture } from "../voice/capture.js";
 import { SessionVoiceController } from "../voice/session-voice.js";
 import { FloatingAudioOrb } from "./FloatingAudioOrb.js";
 import { consumeHoldKeyDown, consumeHoldKeyUp, wasHoldKeyConsumed, forgetConsumedHoldKey, prepareHeldUnit, matchesHoldShortcut, releasesHold, type HeldKey } from "../voice/shortcut.js";
-import { AnswerPreferenceControls, AnswerPreferencesContext, QuestionPreferenceControls, useAnswerPreferences } from "./AnswerPreferences.js";
+import { AnswerPreferencesContext, useAnswerPreferences } from "./AnswerPreferences.js";
 import { OverlayAppearance, useOverlayAppearance } from "./OverlayAppearance.js";
 import type { AnswerAddress, VoiceCode } from "@shared/voice.js";
 import type { GradableUnit } from "@shared/gradable-unit.js";
@@ -1169,8 +1169,6 @@ function Settings({ closing, tab, setTab, schemaDeparture, theme, setTheme, view
         <OverlayAppearance preferences={overlayAppearance} />
         <PageMapColorSettings />
         <SessionHeatmapSettings />
-        <AnswerPreferenceControls />
-        <QuestionPreferenceControls />
       </div>
     </section>}
 
