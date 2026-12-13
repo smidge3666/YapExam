@@ -21,6 +21,13 @@ describe("shared vector geometry", () => {
     expect(jitter(medium)).toBeLessThan(jitter(raw));
     expect(jitter(high)).toBeLessThan(jitter(medium));
   });
+  it("keeps historical rendering for saved strokes lacking a smoothing field", () => {
+    const points = [{x:.1,y:.2},{x:.2,y:.3},{x:.4,y:.2},{x:.5,y:.4}];
+    const historical = stroke(points, 50);
+    const legacy = { ...historical, smoothing: undefined };
+    expect(stabilizeStroke(legacy)).toEqual(stabilizeStroke(historical));
+    expect(toSvgPathData(compileStroke(legacy))).toBe(toSvgPathData(compileStroke(historical)));
+  });
   it("compiles a circle and fixed quadratic curves, caching immutable strokes", () => {
     const dot = compileStroke(stroke([{x:.2,y:.3}]));
     expect(dot.kind).toBe("dot"); expect(toSvgPathData(dot)).toMatch(/^M .* A .* Z$/);

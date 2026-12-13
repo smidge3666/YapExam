@@ -222,8 +222,8 @@ export async function faultAndVoiceChecks(ctx) {
   await ctx.evaluate(`[...document.querySelectorAll('.settings-nav [role=tab]')].find(b => b.textContent === 'Debug').click()`);
   await ctx.poll(`document.querySelector('[data-testid=debug-marking-scheme]')`, "debug preferences");
   check("Debug checkbox defaults OFF", await ctx.evaluate(`!document.querySelector('[data-testid=debug-marking-scheme]').checked`));
-  await ctx.evaluate(`[...document.querySelectorAll('.settings-nav [role=tab]')].find(b => b.textContent === 'Appearance').click()`);
-  await ctx.poll(`document.querySelector('.answer-preferences')`, "appearance preferences");
+  await ctx.evaluate(`[...document.querySelectorAll('.settings-nav [role=tab]')].find(b => b.textContent === 'General').click()`);
+  await ctx.poll(`document.querySelector('.answer-preferences')`, "general preferences");
   await ctx.evaluate(`(() => { const button = document.querySelector('.answer-preferences button'); button.focus(); button.click(); })()`);
   await ctx.key("keyDown", "F2", 113); await ctx.key("keyUp", "F2", 113);
   await ctx.poll(`document.querySelector('.answer-preferences').textContent.includes('Current shortcut: F2')`, "binding set");

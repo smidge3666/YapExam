@@ -44,6 +44,30 @@ describe("question navigation", () => {
       expect(questionAction(event, custom)).toBeNull();
     }
   });
+  it("does not consume the previous-question shortcut on Android, including custom bindings", () => {
+    vi.stubGlobal("document", { documentElement: { dataset: { mobile: "true" } } });
+    vi.stubGlobal("Element", class {});
+    const preventDefault = vi.fn();
+    for (const bindings of [DEFAULT_QUESTION_SHORTCUTS, { previous: "ArrowUp", next: "4" }]) {
+      expect(questionAction(key(bindings.previous), bindings)).toBeNull();
+      expect(consumeQuestionShortcut(key(bindings.previous, { preventDefault }), bindings)).toBeNull();
+      expect(preventDefault).not.toHaveBeenCalled();
+      expect(consumeQuestionShortcut(key(bindings.next, { preventDefault }), bindings)).toBe("next");
+      expect(preventDefault).toHaveBeenCalledOnce();
+      preventDefault.mockClear();
+    }
+  });
+  it("dispatches a reused previous key to next on Android and preserves it on reload", () => {
+    vi.stubGlobal("document", { documentElement: { dataset: { mobile: "true" } } });
+    const preventDefault = vi.fn();
+    const voice = { ...DEFAULT_HOLD_SHORTCUT, key: "w" };
+    const bindings = { previous: "w", next: "w" };
+    const resolved = resolveQuestionShortcuts(bindings, voice, DEFAULT_DRAWING_SHORTCUTS);
+    expect(resolved).toEqual(bindings);
+    expect(questionAction(key("w"), resolved)).toBe("next");
+    expect(consumeQuestionShortcut(key("w", { preventDefault }), resolved)).toBe("next");
+    expect(preventDefault).toHaveBeenCalledOnce();
+  });
   it("preserves existing mic and pen bindings, repairs collisions and persists new preferences", () => {
     const voice = { ...DEFAULT_HOLD_SHORTCUT, key: "w" };
     const drawing = { pen: "s", eraser: "e" };
